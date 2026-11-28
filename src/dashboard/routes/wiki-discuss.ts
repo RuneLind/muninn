@@ -109,7 +109,7 @@ export interface DiscussRouteDeps extends DiscussEngineDeps {
   mirror?: DiscussMirrorFactory | null;
   /** Publishes a pane refusal on its thread to /chat (PR 4); default
    *  `publishWikiRefusal` when `mirror` is the default too, else none. */
-  refusalMirror?: ((threadId: string, message: string) => Promise<void>) | null;
+  refusalMirror?: ((threadId: string, message: string, reason?: string) => Promise<void>) | null;
   /** The continue route's reads and its one write; default the DB's. */
   continueStore?: { get: typeof getDiscussTurn; list: typeof listDiscussTurns; handedOver: typeof markDiscussTurnHandedOver };
 }
@@ -172,7 +172,7 @@ export function registerWikiDiscussRoute(app: Hono, config: Config, deps: Discus
       // closed, after the thread was checked as theirs on this bot and page);
       // never one raised before that check, whose text the request controls.
       if (refusalMirror && started.ownThread) {
-        await refusalMirror(started.ownThread, started.body.error).catch((err) => log.warn("discuss refusal mirror failed: {error}", { error: String(err) }));
+        await refusalMirror(started.ownThread, started.body.error, started.body.reason).catch((err) => log.warn("discuss refusal mirror failed: {error}", { error: String(err) }));
       }
       return c.json(started.body, started.status);
     }
@@ -394,7 +394,8 @@ export function registerWikiDiscussRoute(app: Hono, config: Config, deps: Discus
 
   // «Start over»: close the page's live thread; it stays readable and
   // deletable under «Earlier discussions». Refusals: 403 role · 415 · 413 ·
-  // 400 body · 404 not a live wiki thread · 500.
+  // 400 body · 404 not a live wiki thread · 409 `busy` a turn still running on
+  // it (the engine's own busy rule) · 500.
   app.post(WIKI_DISCUSS_THREAD_CLOSE_PATH, gate, smallLimit, async (c) => {
     let raw: unknown;
     try {
@@ -407,6 +408,12 @@ export function registerWikiDiscussRoute(app: Hono, config: Config, deps: Discus
     try {
       const thread = await getThreadById(threadId.toLowerCase());
       if (!thread || thread.kind !== "wiki" || thread.closedAt !== undefined) return c.json({ error: "no live wiki thread with that id", reason: "unknown-thread" }, 404);
+      // Closing mid-turn would leave the answer landing in a closed thread.
+      // Checked, not locked: a turn started between this read and the close
+      // still runs into the closed thread, as before this check.
+      if (await engine.turnRunning(thread.id)) {
+        return c.json({ error: "a turn is still running on this discussion; start over once it has ended", reason: "busy" }, 409);
+      }
       const closed = await closeWikiThread(thread.id);
       log.info("discuss thread closed on {wiki} {relPath}", { wiki: thread.wiki, relPath: thread.relPath, threadId: thread.id, closed });
       return c.json({ closed });

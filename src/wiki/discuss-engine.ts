@@ -567,6 +567,17 @@ export interface DiscussEngine {
   /** The thread's user for a page read (`GET /api/wiki/discuss/thread`): the
    *  posted id (refused unless /chat lists it), else the bot's default user. */
   resolveUser(botName: string, posted: string | undefined): Promise<{ userId: string; username: string | null; users: { id: string; name: string }[] } | DiscussRefusal>;
+  /** A turn is in flight on the thread, by the rule `start` refuses `busy` on
+   *  ({@link lastDiscussTurnRunning}): what «Start over» checks before closing. */
+  turnRunning(threadId: string): Promise<boolean>;
+}
+
+/** The discussion's last turn is still running: a `running` row whose
+ *  heartbeat is younger than `staleRunningMs` (an older one belongs to a dead
+ *  process and is closed `abandoned` by the next start). */
+export function lastDiscussTurnRunning(turns: readonly DiscussTurn[], staleRunningMs: number, now = Date.now()): boolean {
+  const last = turns[turns.length - 1];
+  return !!last && last.endState === "running" && now - last.heartbeatAt < staleRunningMs;
 }
 
 function abbreviate(s: string | undefined, max = 300): string {
@@ -799,8 +810,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
         return refuse(409, { error: "a card's follow-up asks about its card's passage, and this one names another; select the passage again to ask", reason: "origin" });
       }
     }
-    const last = earlier[earlier.length - 1];
-    if (last && last.endState === "running" && Date.now() - last.heartbeatAt < staleRunningMs) {
+    if (lastDiscussTurnRunning(earlier, staleRunningMs)) {
       // `thread` is the requester's: checked above, or found by their user, bot and page.
       return refuse(409, { error: "the discussion's last turn is still running", reason: "busy" }, thread?.id);
     }
@@ -1177,7 +1187,11 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     }
   }
 
-  return { start, resolveUser };
+  async function turnRunning(threadId: string): Promise<boolean> {
+    return lastDiscussTurnRunning(await store.list(threadId), staleRunningMs);
+  }
+
+  return { start, resolveUser, turnRunning };
 }
 
 let shared: DiscussEngine | null = null;

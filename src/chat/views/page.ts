@@ -897,6 +897,8 @@ const CHAT_SCRIPT = `
       var conv = conversations[event.conversationId];
       if (conv) {
         conv.messages.push(event.message);
+        // A wiki thread's own turn starts with its user message and ends with its answer (wiki-thread-bar.ts).
+        noteWikiLiveMessage(event.message.threadId || null, event.message.sender);
         // Reset the in-flight live snapshot so tools/tokens from a prior
         // response don't bleed into the next turn.
         if (event.message.sender === 'user') {
@@ -1038,6 +1040,9 @@ const CHAT_SCRIPT = `
     if (event.type === 'transient_error') {
       if (event.conversationId !== activeConvId) return;
       var teThreadId = event.threadId || null;
+      // A wiki thread refused as closed was closed elsewhere: read-only here with
+      // the D14 note, not the reader pane's wording.
+      if (event.reason === 'closed' && teThreadId && isWikiThread(teThreadId)) { wikiThreadClosedHere(teThreadId, null); return; }
       if (activeThreadId && teThreadId !== activeThreadId) return;
       showChatTransientError(event.message || 'The turn could not run.');
       return;
@@ -1182,15 +1187,20 @@ const CHAT_SCRIPT = `
     // the same slot.
     if (wikiSend && (!sendRes || !sendRes.ok)) {
       var refusal = 'The message was not sent.';
+      var refusalReason = null;
       if (sendRes) {
         try {
           var errBody = await sendRes.json();
           if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
+          if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
         } catch {}
       } else {
         refusal = 'The message was not sent: the server did not answer.';
       }
       if (activeThreadId === sentThreadId && !chatInput.value) chatInput.value = typed;
+      // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
+      // note in the bar and the box, in place of the reader pane's wording.
+      if (refusalReason === 'closed') { wikiThreadClosedHere(sentThreadId, null); return; }
       if (activeThreadId === sentThreadId) showChatTransientError(refusal);
     }
   }
@@ -1268,6 +1278,9 @@ const CHAT_SCRIPT = `
         chatMessages.appendChild(banner);
       }
 
+      // A wiki thread this tab still has live that the read names closed (Start
+      // over in another tab or the reader): drawn again, read-only.
+      if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) { selectThread(threadId); return; }
       // A wiki thread's page bar, before the replay: a chip reads the page it names.
       if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true);
       for (var i = 0; i < msgs.length; i++) {

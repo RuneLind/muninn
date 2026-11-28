@@ -106,7 +106,7 @@ test("a wiki thread's read carries each user message's turn and the page; a chat
   const res = await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`);
   expect(res.status).toBe(200);
   const body = (await res.json()) as { messages: Msg[]; wikiPage?: unknown };
-  expect(body.wikiPage).toEqual({ wiki: "harbour", relPath: REL, traceKey: null, title: "Harbour note" });
+  expect(body.wikiPage).toEqual({ wiki: "harbour", relPath: REL, traceKey: null, title: "Harbour note", closedAt: null, turnRunning: false });
   const users = body.messages.filter((m) => m.sender === "user");
   expect(users.map((m) => m.turn)).toEqual([
     { id: explain.id, question: EXPLAIN_QUESTION, passage: PASSAGE },
@@ -158,4 +158,64 @@ test("the list-only thread read: the page's closed threads for the thread's own 
   expect(perList.closed.map((t) => t.id)).toEqual([per.id]);
   // A user /chat does not list for the bot is refused, as on the full read.
   expect((await a.request(q("nobody"))).status).toBe(422);
+});
+
+/** A turn started on the thread and left running, as the engine leaves one mid-answer. */
+async function runningTurn(threadId: string, userId: string, question: string): Promise<{ id: string }> {
+  const started = await startDiscussTurn(
+    {
+      discussionId: threadId,
+      threadId,
+      wiki: "harbour",
+      relPath: REL,
+      pageHash: "h",
+      userMessage: { userId, botName: "ivar", content: question },
+      selection: null,
+      question,
+      location: null,
+      botName: "ivar",
+      connector: "claude-sdk",
+      model: null,
+      surface: null,
+    },
+    { staleRunningMs: 60_000 },
+  );
+  return { id: started.id };
+}
+
+const closeReq = (a: Hono, threadId: string) =>
+  a.request(WIKI_DISCUSS_THREAD_CLOSE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
+
+test("Start over is refused (409 busy) while the thread's last turn runs, by the engine's own busy rule: a stale running turn does not hold it", async () => {
+  const a = app();
+  const thread = await wikiThread("kari");
+  await turn(thread.id, "kari", "Who opens it?", null);
+  const live = await runningTurn(thread.id, "kari", "And who closes it?");
+  const refused = await closeReq(a, thread.id);
+  expect(refused.status).toBe(409);
+  expect(((await refused.json()) as { reason?: string }).reason).toBe("busy");
+  const [still] = await getDb()`SELECT closed_at FROM threads WHERE id = ${thread.id}`;
+  expect(still!.closed_at).toBeNull();
+  // A running row whose heartbeat is past the engine's stale bound belongs to a dead process: it does not hold Start over.
+  await getDb()`UPDATE wiki_discuss_turns SET heartbeat_at = now() - interval '1 hour' WHERE id = ${live.id}`;
+  expect((await closeReq(a, thread.id)).status).toBe(200);
+});
+
+test("the read says whether the wiki thread is closed and whether a turn runs on it", async () => {
+  const a = app();
+  const thread = await wikiThread("kari");
+  await turn(thread.id, "kari", "Who opens it?", null);
+  const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: "kari" });
+  const read = async () =>
+    ((await (await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).json()) as { wikiPage: { closedAt: number | null; turnRunning: boolean } }).wikiPage;
+  expect(await read()).toMatchObject({ closedAt: null, turnRunning: false });
+  const live = await runningTurn(thread.id, "kari", "And who closes it?");
+  expect(await read()).toMatchObject({ closedAt: null, turnRunning: true });
+  await finishDiscussTurn(live.id, { endState: "error", answer: "" });
+  expect(await read()).toMatchObject({ closedAt: null, turnRunning: false });
+  // Closed elsewhere (another tab's Start over): the read says so.
+  expect((await closeReq(a, thread.id)).status).toBe(200);
+  const closed = await read();
+  expect(typeof closed.closedAt).toBe("number");
+  expect(closed.turnRunning).toBe(false);
 });

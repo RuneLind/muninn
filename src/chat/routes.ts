@@ -70,7 +70,10 @@ function stripSharePrompts(prompts: BotConfig["prompts"]): BotConfig["prompts"] 
 /**
  * A wiki thread's extras on /chat's message read (Discuss v3 P4): each user
  * message's turn (from the ledger, joined on `user_message_id`) and the page
- * the header names, its title from the wiki index as the thread read finds it.
+ * the header names, its title from the wiki index as the thread read finds it,
+ * with the thread's own state: `closedAt` (closed anywhere, so a /chat tab that
+ * listed it live learns it on its next read) and `turnRunning` (the engine's
+ * busy rule, which «Start over» waits on).
  * Null for any other thread, and for a wiki thread that is not the
  * conversation's own user's on its bot: the messages are already read for that
  * user only, and the page must not be named from someone else's thread.
@@ -80,7 +83,11 @@ async function wikiThreadRead(
   userId: string,
   botName: string,
   msgs: { id: string; role: string }[],
-): Promise<{ turns: Map<string, ChatWikiTurn>; page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null } } | null> {
+  engine: DiscussEngine,
+): Promise<{
+  turns: Map<string, ChatWikiTurn>;
+  page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null; closedAt: number | null; turnRunning: boolean };
+} | null> {
   if (!isValidUuid(threadId)) return null;
   const thread = await getThreadById(threadId);
   if (!thread || thread.kind !== "wiki" || thread.userId !== userId || thread.botName !== botName) return null;
@@ -95,7 +102,11 @@ async function wikiThreadRead(
       log.warn("wiki thread title lookup failed: {error}", { error: err instanceof Error ? err.message : String(err) });
     }
   }
-  return { turns, page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title } };
+  const turnRunning = await engine.turnRunning(thread.id);
+  return {
+    turns,
+    page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title, closedAt: thread.closedAt ?? null, turnRunning },
+  };
 }
 
 /**
@@ -594,7 +605,7 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       fromPeerId: m.fromPeerId,
       model: m.model,
     }));
-    const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs) : null;
+    const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
     if (!wiki) return c.json({ messages });
     return c.json({
       messages: messages.map((m) => {

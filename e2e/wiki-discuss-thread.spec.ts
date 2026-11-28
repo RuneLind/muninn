@@ -563,7 +563,7 @@ test("/chat on a seeded Explain thread: the page bar and the chip, Continue, Sta
   expect((chatRead.messages as { text: string }[]).map((m) => m.text)).toEqual(["A chat line."]);
   expect((chatRead.messages as Record<string, unknown>[]).every((m) => !("turn" in m))).toBe(true);
   if (process.env.E2E_P4_JSON) await writeFile(process.env.E2E_P4_JSON, JSON.stringify({ wikiRead: readBody, chatRead }, null, 2));
-  expect(readBody.wikiPage).toEqual({ wiki: WIKI, relPath: REL2, traceKey: null, title: "Harbour plan" });
+  expect(readBody.wikiPage).toEqual({ wiki: WIKI, relPath: REL2, traceKey: null, title: "Harbour plan", closedAt: null, turnRunning: false });
   expect(readBody.messages.find((m) => m.sender === "user")?.turn).toEqual({ id: turnId, question: EXPLAIN_QUESTION, passage: PASSAGE2 });
 
   const bar = page.locator("#chatWikiBar");
@@ -621,4 +621,69 @@ test("/chat on a seeded Explain thread: the page bar and the chip, Continue, Sta
   await expect(page.locator("#chatWikiBar [data-wiki-start-over]")).toBeVisible();
   await expect(page.locator("#chatWikiBar [data-wiki-earlier-list] > summary")).toHaveText("Earlier discussions (1)");
   await shot(page, "p4-3-chat-new-thread");
+});
+
+const OUTSIDE_CLOSED_TEXT = "Closed with Start over: the page's next question starts a new discussion.";
+
+/** A live thread of REL2 with one answered turn, as the engine stores it (any live one of the page is closed first). */
+async function seedOutside(name: string): Promise<string> {
+  await sql!`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND wiki = ${WIKI} AND rel_path = ${REL2} AND user_id = ${USER} AND closed_at IS NULL`;
+  const [t] = await sql!`
+    INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path)
+    VALUES (${USER}, ${BOT}, ${name}, false, 'wiki', ${WIKI}, ${REL2}) RETURNING id`;
+  const id = t!.id as string;
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, platform, thread_id, created_at)
+    VALUES (${USER}, ${BOT}, 'user', 'Who runs the crane?', 'wiki', 'web', ${id}, now() - interval '2 minutes')`;
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, platform, thread_id, created_at)
+    VALUES (${USER}, ${BOT}, 'assistant', 'OUTSIDE-ANSWER: the harbour office.', 'wiki', 'web', ${id}, now() - interval '1 minute')`;
+  return id;
+}
+
+/** Another tab's Start over. */
+async function closeOutside(id: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/wiki/discuss/thread/close`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId: id }) });
+  expect(res.status).toBe(200);
+}
+
+async function expectClosedView(page: Page): Promise<void> {
+  const bar = page.locator("#chatWikiBar");
+  await expect(page.locator("#chatHeader .chat-title")).toContainText("(closed)");
+  await expect(page.locator("#chatInput")).toBeDisabled();
+  await expect(page.locator("#chatInput")).toHaveAttribute("placeholder", OUTSIDE_CLOSED_TEXT);
+  await expect(bar.locator("[data-wiki-closed]")).toHaveText(OUTSIDE_CLOSED_TEXT);
+  await expect(bar.locator("[data-wiki-start-over]")).toHaveCount(0);
+}
+
+async function openLive(page: Page, id: string): Promise<void> {
+  await page.goto(`${BASE}/chat?bot=${BOT}&thread=${id}&user=${USER}`);
+  await expect(page.locator("#chatMessages")).toContainText("OUTSIDE-ANSWER", { timeout: 20_000 });
+  await expect(page.locator("#chatWikiBar [data-wiki-start-over]")).toBeVisible();
+  await expect(page.locator("#chatInput")).toBeEnabled();
+}
+
+test("/chat on a wiki thread closed from outside (another tab's Start over): re-selecting it reads it closed from the message read", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await seedOutside("wiki: harbour outside 1");
+  await openLive(page, id);
+  await closeOutside(id);
+  await page.locator(".thread-item:not(.wiki)").first().click();
+  await page.locator(`.thread-item.wiki[data-id="${id}"]`).click();
+  await expectClosedView(page);
+  await shot(page, "p4-4-closed-outside-reselected");
+});
+
+test("/chat on a wiki thread closed from outside: a send refused 409 closed turns the view read-only with the D14 note, not the pane's wording", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await seedOutside("wiki: harbour outside 2");
+  await openLive(page, id);
+  await closeOutside(id);
+  const sent = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/messages"));
+  await page.locator("#chatInput").fill("Asked after it was closed elsewhere");
+  await page.locator("#chatSend").click();
+  const res = await sent;
+  expect(res.status()).toBe(409);
+  expect(((await res.json()) as { reason?: string }).reason).toBe("closed");
+  await expectClosedView(page);
+  await expect(page.locator("#chatMessages")).not.toContainText("ask without it");
+  await shot(page, "p4-5-closed-outside-send-refused");
 });

@@ -28,7 +28,16 @@ async function appendBlockSource(): Promise<string> {
   return src.slice(start, end);
 }
 
-async function harness(threads: Record<string, unknown>[], activeThreadId: string) {
+type FetchCall = { url: string; init?: { method?: string; body?: string } };
+type HarnessOpts = { conversations?: Record<string, unknown>; activeConvId?: string | null; fetchAnswer?: (url: string) => { ok: boolean; status?: number; body: unknown } };
+
+async function harness(threads: Record<string, unknown>[], activeThreadId: string, opts: HarnessOpts = {}) {
+  const fetches: FetchCall[] = [];
+  const authedFetch = (url: string, init?: FetchCall["init"]) => {
+    fetches.push({ url, init });
+    const a = opts.fetchAnswer ? opts.fetchAnswer(url) : { ok: false, status: 500, body: null };
+    return Promise.resolve({ ok: a.ok, status: a.status ?? (a.ok ? 200 : 500), json: () => Promise.resolve(a.body) });
+  };
   const win = new Window();
   const document = win.document;
   const chatMessages = document.createElement("div");
@@ -49,14 +58,23 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
     "function escapeHtml(s){ return String(s); } function escapeAttr(s){ return String(s); }" +
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
     "function peerDisplayName(n){ return n; }" +
-    "var conversations = {}; var activeConvId = null; var navigator = {};" +
-    "function authedFetch(){ return Promise.resolve({ ok: false, json: function(){ return Promise.resolve(null); } }); }" +
+    "var conversations = ctx.conversations; var activeConvId = ctx.activeConvId; var navigator = {};" +
+    "var authedFetch = ctx.authedFetch;" +
     "function lookUpLinkedThread(){ return Promise.resolve(); } function selectThread(){} function renderThreadList(){}" +
     threadKindScript() +
     wikiThreadBarScript() +
     (await appendBlockSource()) +
     "return { appendMessage: appendMessage, renderWikiBar: renderWikiBar, applyWikiTurns: applyWikiTurns };";
-  const made = new Function("ctx", body)({ document, chatMessages, threads, formatWebHtml, activeThreadId }) as {
+  const made = new Function("ctx", body)({
+    document,
+    chatMessages,
+    threads,
+    formatWebHtml,
+    activeThreadId,
+    conversations: opts.conversations ?? {},
+    activeConvId: opts.activeConvId ?? null,
+    authedFetch,
+  }) as {
     appendMessage: (msg: Record<string, unknown>, convType: string, isLive: boolean) => void;
     renderWikiBar: (threadId: string | null, page: Record<string, unknown> | null, fromRead: boolean) => void;
     applyWikiTurns: (threadId: string, msgs: Record<string, unknown>[]) => void;
@@ -65,6 +83,7 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
     made,
     chatMessages,
     bar,
+    fetches,
     /** A stored assistant row as `GET /chat/conversations/:id/messages` sends it to a web conversation. */
     showStored(threadId: string, content: string): string {
       chatMessages.innerHTML = "";
@@ -151,7 +170,7 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
     expect(h.bar.hidden).toBe(true);
   });
 
-  test("Continue sits under the last answer, naming the newest turn; a live user bubble the read knows becomes its chip", async () => {
+  test("Continue sits under the last answer, naming its turn; a live user bubble the read knows becomes its chip", async () => {
     const h = await harness([chat, openWiki], openWiki.id);
     h.made.renderWikiBar(openWiki.id, PAGE, false);
     h.made.appendMessage({ id: "u1", sender: "user", text: STORED_EXPLAIN, timestamp: 1, threadId: openWiki.id }, "web", true);
@@ -161,8 +180,8 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
     expect(cont?.previousElementSibling?.classList.contains("msg-bot")).toBe(true);
     expect(cont?.querySelector("[data-chat-continue]")?.textContent).toBe("\u2318 Continue in Claude Code");
     expect(h.chatMessages.querySelector('.msg-user[data-user-message-id="u1"] .chat-explain-chip')).not.toBeNull();
-    // Applied again (a later answer): still one control.
-    h.made.applyWikiTurns(openWiki.id, [{ id: "u1", sender: "user", turn: explainTurn, threadId: openWiki.id }]);
+    // Applied again (a later read): still one control.
+    h.made.applyWikiTurns(openWiki.id, [{ id: "u1", sender: "user", turn: explainTurn, threadId: openWiki.id }, { id: "b1", sender: "bot" }]);
     expect(h.chatMessages.querySelectorAll(".chat-wiki-continue").length).toBe(1);
   });
 
@@ -172,5 +191,67 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
     h.made.appendMessage({ id: "b1", sender: "bot", text: "<p>x</p>", timestamp: 2, threadId: openWiki.id }, "web", false);
     h.made.applyWikiTurns(openWiki.id, [{ id: "b1", sender: "bot" }]);
     expect(h.chatMessages.querySelector(".chat-wiki-continue")).toBeNull();
+  });
+
+  const tick = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  const posted = (h: { fetches: FetchCall[] }, suffix: string) => h.fetches.filter((f) => f.url.endsWith(suffix) && f.init?.method === "POST");
+
+  test("Continue names the turn whose answer it sits under: a newer turn with no answer (failed, or still running) is not named", async () => {
+    const h = await harness([chat, openWiki], openWiki.id, { fetchAnswer: () => ({ ok: true, body: { prompt: "P" } }) });
+    h.made.renderWikiBar(openWiki.id, PAGE, false);
+    const t1 = { id: "aaaaaaaa-1111-4111-8111-111111111111", question: "Q1", passage: null };
+    const t2 = { id: "aaaaaaaa-2222-4222-8222-222222222222", question: "Q2", passage: null };
+    const t3 = { id: "aaaaaaaa-3333-4333-8333-333333333333", question: "Q3", passage: null };
+    const read = [
+      { id: "u1", sender: "user", text: "Q1", timestamp: 1, threadId: openWiki.id, turn: t1 },
+      { id: "b1", sender: "bot", text: "<p>ANSWER-1</p>", timestamp: 2, threadId: openWiki.id },
+      { id: "u2", sender: "user", text: "Q2", timestamp: 3, threadId: openWiki.id, turn: t2 },
+      { id: "b2", sender: "bot", text: "<p>ANSWER-2</p>", timestamp: 4, threadId: openWiki.id },
+      // Turn 3 ended `error` with no answer stored (or is still running).
+      { id: "u3", sender: "user", text: "Q3", timestamp: 5, threadId: openWiki.id, turn: t3 },
+    ];
+    for (const m of read) h.made.appendMessage(m, "web", false);
+    h.made.applyWikiTurns(openWiki.id, read);
+    const cont = h.chatMessages.querySelector(".chat-wiki-continue");
+    expect(cont?.previousElementSibling?.textContent).toContain("ANSWER-2");
+    (cont?.querySelector("[data-chat-continue]") as unknown as { click(): void }).click();
+    await tick();
+    const calls = posted(h, "/api/wiki/discuss/continue");
+    expect(calls.length).toBe(1);
+    expect(JSON.parse(calls[0]!.init!.body!)).toEqual({ turnId: t2.id });
+  });
+
+  test("Continue is not drawn when no turn has an answer yet", async () => {
+    const h = await harness([chat, openWiki], openWiki.id);
+    h.made.renderWikiBar(openWiki.id, PAGE, false);
+    const read = [{ id: "u1", sender: "user", text: "Q1", timestamp: 1, threadId: openWiki.id, turn: { id: "t1", question: "Q1", passage: null } }];
+    for (const m of read) h.made.appendMessage(m, "web", false);
+    h.made.applyWikiTurns(openWiki.id, read);
+    expect(h.chatMessages.querySelector(".chat-wiki-continue")).toBeNull();
+  });
+
+  test("Start over is not held back by a chat turn running on the conversation: the idle wiki thread closes", async () => {
+    // A copy: closing it marks the thread object closed.
+    const h = await harness([chat, { ...openWiki }], openWiki.id, {
+      conversations: { c1: { status: "thinking" } },
+      activeConvId: "c1",
+      fetchAnswer: () => ({ ok: true, body: { closed: true } }),
+    });
+    h.made.renderWikiBar(openWiki.id, { ...PAGE, closedAt: null, turnRunning: false }, true);
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await tick();
+    expect(posted(h, "/api/wiki/discuss/thread/close").length).toBe(1);
+    expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent ?? "").toBe("");
+  });
+
+  test("Start over is refused while the wiki thread's own turn runs (from the read), with no close posted", async () => {
+    const h = await harness([chat, openWiki], openWiki.id, { fetchAnswer: () => ({ ok: true, body: { closed: true } }) });
+    h.made.renderWikiBar(openWiki.id, { ...PAGE, closedAt: null, turnRunning: true }, true);
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await tick();
+    expect(posted(h, "/api/wiki/discuss/thread/close").length).toBe(0);
+    expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toContain("still running");
   });
 });

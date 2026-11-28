@@ -9,11 +9,11 @@
 // ledger row, and «⌘ Continue in Claude Code» under the last answer.
 //
 // Relies on IIFE-scoped names declared elsewhere:
-//   State:   threads, activeThreadId, activeConvId, conversations
+//   State:   threads, activeThreadId, activeConvId
 //   DOM:     chatMessages, chatInput, chatSend
 //   Helpers: escapeHtml, escapeAttr, authedFetch
 //   Funcs:   findThread, isWikiThread, isClosedWikiThread, lookUpLinkedThread,
-//            selectThread
+//            selectThread, renderThreadList
 // Every DOM lookup is inside a function, so a harness can load the script with
 // no page around it.
 
@@ -32,9 +32,41 @@ export function wikiThreadBarScript(): string {
   var WIKI_EXPLAIN_QUESTION = ${JSON.stringify(EXPLAIN_QUESTION)};
   var WIKI_CLOSED_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_TEXT)};
   // The page the active wiki thread's read named ({threadId, wiki, relPath,
-  // traceKey, title}), and that read's newest turn id (Continue's turn).
+  // traceKey, title}), and the newest answer the read ties to a turn
+  // ({turnId, messageId}: Continue sits under that answer and names that turn).
   var activeWikiPage = null;
-  var wikiLastTurnId = null;
+  var wikiContinueAnswer = null;
+  // Per wiki thread: a turn of its own is in flight. Set from the read's
+  // \`turnRunning\` (the engine's busy rule), then by the live messages: its user
+  // message starts a turn, its answer (every turn ends in one, «(unfinished)»
+  // on a failure) ends it. Never the conversation's \`status\`, which a wiki
+  // turn does not set and a chat turn on another thread does.
+  var wikiTurnLive = {};
+
+  function noteWikiLiveMessage(threadId, sender) {
+    if (!threadId || !isWikiThread(threadId)) return;
+    if (sender === 'user') wikiTurnLive[threadId] = true;
+    else if (sender === 'bot') wikiTurnLive[threadId] = false;
+  }
+
+  // A thread closed anywhere is read-only here: header, box and bar (D14).
+  function wikiThreadClosedHere(threadId, closedAt) {
+    var t = findThread(threadId);
+    if (!t) return;
+    if (!t.closedAt) t.closedAt = closedAt || Date.now();
+    if (activeThreadId === threadId) selectThread(threadId);
+    else renderThreadList();
+  }
+
+  // The message read names the thread closed while this tab still has it
+  // live (closed in another tab or in the reader): true once it is marked, and
+  // the caller selects the thread again to draw it read-only.
+  function wikiReadSaysClosed(threadId, page) {
+    var t = findThread(threadId);
+    if (!t || t.kind !== 'wiki' || t.closedAt || !page || !page.closedAt) return false;
+    t.closedAt = page.closedAt;
+    return true;
+  }
 
   function wikiPageHref(wiki, relPath, turnId) {
     return '/wiki?wiki=' + encodeURIComponent(wiki || '') + '&relPath=' + encodeURIComponent(relPath || '')
@@ -69,9 +101,10 @@ export function wikiThreadBarScript(): string {
       bar.hidden = true;
       bar.innerHTML = '';
       activeWikiPage = null;
-      wikiLastTurnId = null;
+      wikiContinueAnswer = null;
       return;
     }
+    if (fromRead && page) wikiTurnLive[threadId] = !!page.turnRunning;
     var p = page || { wiki: t.wiki || '', relPath: t.relPath || null, traceKey: t.traceKey || null, title: null };
     activeWikiPage = { threadId: threadId, wiki: p.wiki, relPath: p.relPath, traceKey: p.traceKey, title: p.title };
     var closed = isClosedWikiThread(threadId);
@@ -134,9 +167,10 @@ export function wikiThreadBarScript(): string {
 
   // «Start over»: the tab's close route. The thread stays readable here, read-only;
   // the page's next Explain or question opens the new one (D14).
+  // Refused while this thread's own turn runs; the close route refuses it too
+  // (409 \`busy\`), and its words are shown when this tab did not know.
   async function wikiStartOver(threadId) {
-    var conv = conversations[activeConvId];
-    if (conv && conv.status) { wikiBarError('A turn is still running on this discussion; start over once it has ended.'); return; }
+    if (wikiTurnLive[threadId]) { wikiBarError('A turn is still running on this discussion; start over once it has ended.'); return; }
     var btn = document.querySelector('#chatWikiBar [data-wiki-start-over]');
     if (btn) btn.disabled = true;
     var error = '';
@@ -160,21 +194,26 @@ export function wikiThreadBarScript(): string {
       wikiBarError('Start over failed: ' + error + '.');
       return;
     }
-    var t = findThread(threadId);
-    if (t) t.closedAt = Date.now();
-    if (activeThreadId === threadId) selectThread(threadId);
-    else renderThreadList();
+    wikiThreadClosedHere(threadId, null);
   }
 
-  // The read's turns: the newest one is Continue's, and a live user bubble
+  // The read's turns: Continue's is the one the newest answer answers (the
+  // turn of the user message before it), so a newer turn with no answer yet,
+  // running or failed with none stored, is never named. A live user bubble
   // that the read now knows as an Explain turn becomes its chip.
   function applyWikiTurns(threadId, msgs) {
     if (activeThreadId !== threadId) return;
-    wikiLastTurnId = null;
+    wikiContinueAnswer = null;
+    var askedTurn = null;
     for (var i = 0; i < msgs.length; i++) {
       var m = msgs[i];
-      if (!m || !m.turn) continue;
-      wikiLastTurnId = m.turn.id;
+      if (!m) continue;
+      if (m.sender === 'bot') {
+        wikiContinueAnswer = askedTurn && m.id ? { turnId: askedTurn, messageId: m.id } : null;
+        continue;
+      }
+      if (m.sender === 'user') askedTurn = m.turn ? m.turn.id : null;
+      if (!m.turn) continue;
       var bubble = chatMessages.querySelector('.msg-user[data-user-message-id="' + escapeAttr(m.id) + '"]');
       if (bubble && !bubble.querySelector('.chat-explain-chip')) {
         var chip = wikiTurnChip(m);
@@ -185,19 +224,18 @@ export function wikiThreadBarScript(): string {
     placeWikiContinue();
   }
 
-  // «⌘ Continue in Claude Code» under the last answer (D4), naming the newest turn.
+  // «⌘ Continue in Claude Code» under the newest answer (D4), naming its turn.
   function placeWikiContinue() {
     var old = chatMessages.querySelector('.chat-wiki-continue');
     if (old) old.remove();
-    if (!wikiLastTurnId || !isWikiThread(activeThreadId)) return;
-    var bots = chatMessages.querySelectorAll('.msg-bot');
-    var last = bots.length ? bots[bots.length - 1] : null;
+    if (!wikiContinueAnswer || !isWikiThread(activeThreadId)) return;
+    var last = chatMessages.querySelector('.msg-bot[data-client-id="' + escapeAttr(wikiContinueAnswer.messageId) + '"]');
     if (!last) return;
     var box = document.createElement('div');
     box.className = 'chat-wiki-continue';
     box.innerHTML = '<button type="button" class="chat-wiki-btn" data-chat-continue>\\u2318 Continue in Claude Code</button>'
       + '<span class="chat-wiki-cont-status" data-chat-continue-status></span>';
-    var turnId = wikiLastTurnId;
+    var turnId = wikiContinueAnswer.turnId;
     box.querySelector('[data-chat-continue]').onclick = function() { wikiContinue(box, turnId); };
     last.parentNode.insertBefore(box, last.nextSibling);
   }
