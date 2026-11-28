@@ -23,6 +23,7 @@ import { registerWikiDiscussRoute, WIKI_DISCUSS_THREAD_CLOSE_PATH } from "../das
 import { EXPLAIN_QUESTION } from "../wiki/discuss-bounds.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
+import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
@@ -106,7 +107,7 @@ test("a wiki thread's read carries each user message's turn and the page; a chat
   const res = await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`);
   expect(res.status).toBe(200);
   const body = (await res.json()) as { messages: Msg[]; wikiPage?: unknown };
-  expect(body.wikiPage).toEqual({ wiki: "harbour", relPath: REL, traceKey: null, title: "Harbour note", closedAt: null, turnRunning: false });
+  expect(body.wikiPage).toEqual({ wiki: "harbour", relPath: REL, traceKey: null, title: "Harbour note", closedAt: null, turnRunning: false, readOnly: false });
   const users = body.messages.filter((m) => m.sender === "user");
   expect(users.map((m) => m.turn)).toEqual([
     { id: explain.id, question: EXPLAIN_QUESTION, passage: PASSAGE },
@@ -218,4 +219,20 @@ test("the read says whether the wiki thread is closed and whether a turn runs on
   const closed = await read();
   expect(typeof closed.closedAt).toBe("number");
   expect(closed.turnRunning).toBe(false);
+});
+
+test("the read says whether the thread's wiki is read-only here, by the reader's own root rule (fix round 1 batch 2, D)", async () => {
+  const a = app();
+  const thread = await wikiThread("kari");
+  const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: "kari" });
+  const read = async () =>
+    ((await (await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).json()) as { wikiPage: { readOnly?: boolean } }).wikiPage;
+  expect((await read()).readOnly).toBe(false);
+  __setReadonlyWikiRootsForTest([path.join(dir, "harbour")]);
+  try {
+    expect((await read()).readOnly).toBe(true);
+  } finally {
+    __setReadonlyWikiRootsForTest();
+  }
+  expect((await read()).readOnly).toBe(false);
 });

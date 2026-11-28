@@ -563,7 +563,7 @@ test("/chat on a seeded Explain thread: the page bar and the chip, Continue, Sta
   expect((chatRead.messages as { text: string }[]).map((m) => m.text)).toEqual(["A chat line."]);
   expect((chatRead.messages as Record<string, unknown>[]).every((m) => !("turn" in m))).toBe(true);
   if (process.env.E2E_P4_JSON) await writeFile(process.env.E2E_P4_JSON, JSON.stringify({ wikiRead: readBody, chatRead }, null, 2));
-  expect(readBody.wikiPage).toEqual({ wiki: WIKI, relPath: REL2, traceKey: null, title: "Harbour plan", closedAt: null, turnRunning: false });
+  expect(readBody.wikiPage).toEqual({ wiki: WIKI, relPath: REL2, traceKey: null, title: "Harbour plan", closedAt: null, turnRunning: false, readOnly: false });
   expect(readBody.messages.find((m) => m.sender === "user")?.turn).toEqual({ id: turnId, question: EXPLAIN_QUESTION, passage: PASSAGE2 });
 
   const bar = page.locator("#chatWikiBar");
@@ -686,4 +686,72 @@ test("/chat on a wiki thread closed from outside: a send refused 409 closed turn
   await expectClosedView(page);
   await expect(page.locator("#chatMessages")).not.toContainText("ask without it");
   await shot(page, "p4-5-closed-outside-send-refused");
+});
+
+test("/chat's «Earlier discussions» opens as a popover over the messages: the bar keeps its height (fix round 1 batch 2, F)", async ({ page }) => {
+  test.setTimeout(120_000);
+  // Four closed threads of the page and a live one.
+  let id = "";
+  for (let i = 1; i <= 5; i++) id = await seedOutside(`wiki: harbour earlier ${i}`);
+  await openLive(page, id);
+  const bar = page.locator("#chatWikiBar");
+  const summary = bar.locator("[data-wiki-earlier-list] > summary");
+  await expect(summary).toBeVisible();
+  const before = (await bar.boundingBox())!;
+  const msgsBefore = (await page.locator("#chatMessages").boundingBox())!;
+  const titleBefore = (await bar.locator("[data-wiki-page-title]").boundingBox())!;
+  await summary.click();
+  const list = bar.locator("[data-wiki-earlier-list] ul");
+  await expect(list).toBeVisible();
+  await expect(list.locator("[data-wiki-earlier]").first()).toBeVisible();
+  const after = (await bar.boundingBox())!;
+  expect(after.height).toBe(before.height);
+  expect((await page.locator("#chatMessages").boundingBox())!.y).toBe(msgsBefore.y);
+  expect((await bar.locator("[data-wiki-page-title]").boundingBox())!.y).toBe(titleBefore.y);
+  // The list lies over the messages, not under them — over the request curtain
+  // too (absolute, z-index 10 in .chat-body), shown here as during a turn.
+  await page.evaluate(() => {
+    const rp = document.getElementById("requestProgress")!;
+    rp.style.transition = "none";
+    rp.classList.add("visible");
+    rp.style.height = "400px";
+  });
+  const box = (await list.boundingBox())!;
+  // The setup holds: with the list out of the way, the curtain is what lies there.
+  const under = await page.evaluate(([x, y]) => {
+    const ul = document.querySelector("#chatWikiBar [data-wiki-earlier-list] ul") as HTMLElement;
+    ul.style.visibility = "hidden";
+    const hit = document.elementFromPoint(x!, y!)?.closest("#requestProgress") !== null;
+    ul.style.visibility = "";
+    return hit;
+  }, [box.x + box.width / 2, box.y + box.height - 4]);
+  expect(under).toBe(true);
+  const top = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-wiki-earlier-list]") !== null, [box.x + box.width / 2, box.y + box.height - 4]);
+  expect(top).toBe(true);
+  await page.evaluate(() => {
+    const rp = document.getElementById("requestProgress")!;
+    rp.classList.remove("visible");
+    rp.style.height = "";
+    rp.style.transition = "";
+  });
+  await shot(page, "p4-6-earlier-popover");
+  // Both themes: the popover paints the bar's own panel token, opaque, over the messages.
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    const [listBg, barBg] = await page.evaluate(() => [
+      getComputedStyle(document.querySelector("#chatWikiBar [data-wiki-earlier-list] ul")!).backgroundColor,
+      getComputedStyle(document.querySelector("#chatWikiBar")!).backgroundColor,
+    ]);
+    expect(listBg).toBe(barBg);
+    expect(listBg).not.toBe("rgba(0, 0, 0, 0)");
+    expect((await bar.boundingBox())!.height).toBe(before.height);
+    await shot(page, `p4-6-earlier-popover-${theme}`);
+  }
+  // Escape closes it; so does a click outside.
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await summary.click();
+  await expect(list).toBeVisible();
+  await page.locator("#chatMessages").click({ position: { x: 5, y: 5 } });
+  await expect(list).toBeHidden();
 });

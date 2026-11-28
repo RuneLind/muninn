@@ -1263,9 +1263,18 @@ const CHAT_SCRIPT = `
     try {
       var url = '/chat/conversations/' + activeConvId + '/messages';
       if (threadId) url += '?thread=' + encodeURIComponent(threadId);
+      var readConvId = activeConvId;
       var res = await authedFetch(url);
       var data = await res.json();
       var msgs = data.messages || [];
+      // The user moved to another thread (or conversation) while this read was
+      // out: it draws nothing, so the bar, the messages and the selection stay
+      // the active thread's. A wiki thread it names closed elsewhere is still
+      // marked closed in the list; the user is not switched back to it.
+      if ((threadId || null) !== activeThreadId || readConvId !== activeConvId) {
+        if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) renderThreadList();
+        return;
+      }
 
       var conv = conversations[activeConvId];
       chatMessages.innerHTML = '';

@@ -26,11 +26,15 @@ export const CHAT_WIKI_CONTINUE_PATH = "/api/wiki/discuss/continue";
 
 /** What a closed wiki thread's box and bar say (D14). */
 export const CHAT_WIKI_CLOSED_TEXT = "Closed with Start over: the page's next question starts a new discussion.";
+/** The bar's note on a closed thread whose wiki is read-only here: its page
+ *  starts no new discussion, so D14's note would be false. */
+export const CHAT_WIKI_CLOSED_READONLY_TEXT = "Closed. This wiki is read-only here: nothing on it is sent to a model.";
 
 export function wikiThreadBarScript(): string {
   return `
   var WIKI_EXPLAIN_QUESTION = ${JSON.stringify(EXPLAIN_QUESTION)};
   var WIKI_CLOSED_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_TEXT)};
+  var WIKI_CLOSED_READONLY_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_READONLY_TEXT)};
   // The page the active wiki thread's read named ({threadId, wiki, relPath,
   // traceKey, title}), and the newest answer the read ties to a turn
   // ({turnId, messageId}: Continue sits under that answer and names that turn).
@@ -42,6 +46,9 @@ export function wikiThreadBarScript(): string {
   // on a failure) ends it. Never the conversation's \`status\`, which a wiki
   // turn does not set and a chat turn on another thread does.
   var wikiTurnLive = {};
+  // Per wiki thread: the read's \`readOnly\` (the reader's root rule). Start
+  // over is drawn only once a read has said false; Continue never when true.
+  var wikiReadOnly = {};
 
   function noteWikiLiveMessage(threadId, sender) {
     if (!threadId || !isWikiThread(threadId)) return;
@@ -104,7 +111,11 @@ export function wikiThreadBarScript(): string {
       wikiContinueAnswer = null;
       return;
     }
-    if (fromRead && page) wikiTurnLive[threadId] = !!page.turnRunning;
+    if (fromRead && page) {
+      wikiTurnLive[threadId] = !!page.turnRunning;
+      wikiReadOnly[threadId] = page.readOnly === true;
+    }
+    var writable = wikiReadOnly[threadId] === false;
     var p = page || { wiki: t.wiki || '', relPath: t.relPath || null, traceKey: t.traceKey || null, title: null };
     activeWikiPage = { threadId: threadId, wiki: p.wiki, relPath: p.relPath, traceKey: p.traceKey, title: p.title };
     var closed = isClosedWikiThread(threadId);
@@ -113,10 +124,10 @@ export function wikiThreadBarScript(): string {
       + '<span class="chat-wiki-page" data-wiki-page-title>' + escapeHtml(name) + '</span>'
       + '<span class="chat-wiki-name">' + escapeHtml(p.wiki || '') + '</span>'
       + (p.relPath ? '<a class="chat-wiki-back" data-wiki-back href="' + escapeAttr(wikiPageHref(p.wiki, p.relPath)) + '">\\u21a9 Back to the page</a>' : '')
-      + (p.relPath && !closed ? '<button type="button" class="chat-wiki-btn" data-wiki-start-over>Start over</button>' : '')
+      + (p.relPath && !closed && writable ? '<button type="button" class="chat-wiki-btn" data-wiki-start-over>Start over</button>' : '')
       + '<span class="chat-wiki-earlier-slot" data-wiki-earlier-slot></span>'
       + '</div>'
-      + (closed ? '<div class="chat-wiki-closed" data-wiki-closed>' + escapeHtml(WIKI_CLOSED_TEXT) + '</div>' : '')
+      + (closed ? '<div class="chat-wiki-closed" data-wiki-closed>' + escapeHtml(wikiReadOnly[threadId] ? WIKI_CLOSED_READONLY_TEXT : WIKI_CLOSED_TEXT) + '</div>' : '')
       + '<div class="chat-wiki-error" data-wiki-bar-error hidden></div>';
     bar.innerHTML = html;
     bar.hidden = false;
@@ -155,6 +166,7 @@ export function wikiThreadBarScript(): string {
     }).join('');
     var more = total > data.closed.length ? '<li class="chat-wiki-earlier-more">' + escapeHtml((total - data.closed.length) + ' older not shown') + '</li>' : '';
     slot.innerHTML = '<details class="chat-wiki-earlier" data-wiki-earlier-list><summary>Earlier discussions (' + total + ')</summary><ul>' + items + more + '</ul></details>';
+    installWikiEarlierDismiss();
     slot.querySelectorAll('[data-wiki-earlier]').forEach(function(btn) {
       btn.onclick = async function() {
         var id = btn.getAttribute('data-wiki-earlier');
@@ -162,6 +174,23 @@ export function wikiThreadBarScript(): string {
         await lookUpLinkedThread(id);
         if (findThread(id)) selectThread(id);
       };
+    });
+  }
+
+  // The opened list is a popover (chat-styles.ts): Escape or a click outside
+  // it closes it. Installed once, on the first list drawn.
+  var wikiEarlierDismissInstalled = false;
+  function installWikiEarlierDismiss() {
+    if (wikiEarlierDismissInstalled) return;
+    wikiEarlierDismissInstalled = true;
+    function openList() { return document.querySelector('#chatWikiBar [data-wiki-earlier-list][open]'); }
+    document.addEventListener('keydown', function(e) {
+      var d = e.key === 'Escape' ? openList() : null;
+      if (d) d.open = false;
+    });
+    document.addEventListener('click', function(e) {
+      var d = openList();
+      if (d && !d.contains(e.target)) d.open = false;
     });
   }
 
@@ -228,7 +257,7 @@ export function wikiThreadBarScript(): string {
   function placeWikiContinue() {
     var old = chatMessages.querySelector('.chat-wiki-continue');
     if (old) old.remove();
-    if (!wikiContinueAnswer || !isWikiThread(activeThreadId)) return;
+    if (!wikiContinueAnswer || !isWikiThread(activeThreadId) || wikiReadOnly[activeThreadId] === true) return;
     var last = chatMessages.querySelector('.msg-bot[data-client-id="' + escapeAttr(wikiContinueAnswer.messageId) + '"]');
     if (!last) return;
     var box = document.createElement('div');

@@ -36,6 +36,8 @@ import { listWikiTurnsByUserMessage, type ChatWikiTurn } from "../db/wiki-discus
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../wiki/registry.ts";
 import { getWikiIndex } from "../wiki/store.ts";
+import { isReadonlyWikiRoot } from "../wiki/readonly.ts";
+import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 
 const log = getLog("chat");
 
@@ -86,16 +88,21 @@ async function wikiThreadRead(
   engine: DiscussEngine,
 ): Promise<{
   turns: Map<string, ChatWikiTurn>;
-  page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null; closedAt: number | null; turnRunning: boolean };
+  page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null; closedAt: number | null; turnRunning: boolean; readOnly: boolean };
 } | null> {
   if (!isValidUuid(threadId)) return null;
   const thread = await getThreadById(threadId);
   if (!thread || thread.kind !== "wiki" || thread.userId !== userId || thread.botName !== botName) return null;
   const turns = await listWikiTurnsByUserMessage(thread.id, msgs.filter((m) => m.role === "user").map((m) => m.id));
+  const { entry, unknownWiki } = resolveWikiRequest(getWikiRegistry(), thread.wiki, undefined, process.env.WIKI_DIR);
+  // The reader's own rule for its Discuss tab (`/wiki`'s `readonlyWiki`, the
+  // engine's egress prologue): the root the wiki is served from is listed
+  // read-only. /chat then offers no Start over and no Continue.
+  const servedRoot = readonlyCandidateRoot(entry, unknownWiki);
+  const readOnly = servedRoot !== null && isReadonlyWikiRoot(servedRoot);
   let title: string | null = null;
   if (thread.relPath) {
     try {
-      const { entry, unknownWiki } = resolveWikiRequest(getWikiRegistry(), thread.wiki, undefined, process.env.WIKI_DIR);
       if (!unknownWiki) title = (await getWikiIndex({ root: entry?.root }))?.resolveRelPath(thread.relPath)?.title ?? null;
     } catch (err) {
       // The header falls back to the path; the messages still read.
@@ -105,7 +112,7 @@ async function wikiThreadRead(
   const turnRunning = await engine.turnRunning(thread.id);
   return {
     turns,
-    page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title, closedAt: thread.closedAt ?? null, turnRunning },
+    page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title, closedAt: thread.closedAt ?? null, turnRunning, readOnly },
   };
 }
 
