@@ -38,8 +38,7 @@
  *   article's top with a note when there is none; its classic stream keeps
  *   running meanwhile. A card is shown exactly while the element its
  *   selection ends in is laid out (`syncCardVisibility`).
- *   Not after an Apply of its own turn (its outcome is on the Discuss tab),
- *   and not on another page.
+ *   Not on another page.
  * - Keyboard: the ContextMenu key or ⇧F10 opens the menu at the selection
  *   with focus on its first item; arrows move (↑/↓ in the menu, ←/→ in the
  *   bar), Escape closes with focus back where it was. The bar hides while its
@@ -70,6 +69,14 @@
  *   «⌘ Continue in Claude Code» once the card has two turns (D4), «Open in
  *   chat ↗» in place of «Open in Discuss →», Collapse and «⧉ Copy answer».
  *   A send refused 409 `closed` closes the card and says so.
+ * - «Put in the page» (Discuss v3 P3): «✎ Put this in the page» in the
+ *   card's box sends an Edit turn (the box's text, else `PUT_QUESTION`), as
+ *   does a box «Change the wording» filled (`data-sel-edit-next`) and an
+ *   overtaken edit's «Ask again»; the diff, Apply and its outcomes stay on the
+ *   card, found by any of its turns (`setInlineCardHooks`), and the Discuss
+ *   tab opens only when no card shows the turn. After an Apply that wrote,
+ *   the render puts the card back at its passage, else at the edit's new text
+ *   (`appliedEditTarget` on the place the Apply stored), else at the top.
  * - «One button» (Discuss v3 P1): the handoff's passage control is a bar item
  *   («⌘ Ask Claude Code», or «💬 Ask about this» where the wiki has an agent
  *   and no handoff), offered up to the handoff's own bound: a selection past
@@ -100,16 +107,20 @@ import {
   discussPopOutHrefHere,
   onDiscussChange,
   pickDiscussUser,
+  setInlineCardHooks,
   startInlineTurn,
 } from "./wiki-discuss-tab.ts";
+import { revealRange } from "./wiki-hash-target.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX } from "../../../wiki/discuss-bounds.ts";
-import { discussTurnBodyParts, findSamePassage, holdPassage, turnLive, type DiscussTurnView, type HeldPassage } from "./wiki-discuss-state.ts";
+import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, rewordDraft, turnLive, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 import {
   CARD_CLOSED_ELSEWHERE,
   cardContinueHtml,
   cardTurnHtml,
   EXPLAIN_QUESTION,
   FOLLOW_QUESTION,
+  PUT_QUESTION,
+  SEND_AS_EDIT,
   SEL_BAR_ID,
   SEL_CARD_CLASS,
   SEL_HANDOFF_BTN_ID,
@@ -485,7 +496,9 @@ export const MOVED_UNFINDABLE = "The page was drawn again, and the passage this 
 
 /** The held card, taken out by a render of its page: back under its passage,
  *  or at the article's top saying the passage is gone. Dropped on another
- *  page and after an Apply of its own turn (the Discuss tab shows that outcome). */
+ *  page. A card with an applied edit (Discuss v3 P3) that its passage's own
+ *  place no longer holds (the edit rewrote it) goes to the edit's new text,
+ *  found by the text around it ({@link appliedCardPlace}). */
 function reattachCard(): void {
   const h = held;
   if (!h || h.el.isConnected) return;
@@ -495,18 +508,16 @@ function reattachCard(): void {
     return;
   }
   const key = h.el.getAttribute("data-sel-turn");
-  if (key && discussTurnForCard(key)?.turn.edit?.state === "applied") {
-    held = null;
-    dropCard(h.el);
-    return;
-  }
   const wrap = document.getElementById("articleWrap");
   const a = article();
   // Not a page view (an Ask answer took the pane): kept for the page's next render.
   if (!wrap || !a) return;
   // Only a copy with its own surroundings still around it: a copy of the
   // words elsewhere, after the passage itself was rewritten, is not its place.
-  const found = h.passage ? findSamePassage(wrap, h.passage) : null;
+  // An edit elsewhere leaves the passage alone, so this comes first.
+  const found = (h.passage ? findSamePassage(wrap, h.passage) : null) ?? appliedCardPlace(h.el, a);
+  const justApplied = appliedHere === h.el;
+  appliedHere = null;
   h.el.querySelector(`.${MOVED_CLASS}`)?.remove();
   if (found) insertCard(h.el, found.range);
   else {
@@ -517,7 +528,24 @@ function reattachCard(): void {
     h.el.style.display = "";
   }
   if (key) paintTurnCard(h.el);
+  if (justApplied && found) revealRange(a, found.range, found.block);
   h.el.scrollIntoView?.({ block: "nearest" });
+  if (justApplied) h.el.querySelector<HTMLElement>(".wiki-discuss-edit-done")?.focus({ preventScroll: true });
+}
+
+/** The card whose Apply wrote the page, until the render that follows puts it back. */
+let appliedHere: HTMLElement | null = null;
+
+/** Where a card's newest applied edit put its new text: the edit's `after`
+ *  read as rendered words, told from other copies by the page text around it
+ *  (the place the Apply stored, else its preview). Null without an applied
+ *  edit, or one applied before P3 stored no place and no preview is held. */
+function appliedCardPlace(card: Element, a: Element): FoundPassage | null {
+  const place = cardKeys(card)
+    .map((k) => appliedEditPlace(discussTurnForCard(k)?.turn.edit))
+    .filter((p) => !!p && !!p.after.trim())
+    .at(-1);
+  return place ? appliedEditTarget(a, place) : null;
 }
 
 function article(): HTMLElement | null {
@@ -861,6 +889,7 @@ function placeCard(s: Shown, html: string): HTMLElement | null {
   // A held card out for a render (not in the pane): replaced too.
   if (held) dropCard(held.el);
   held = null;
+  appliedHere = null;
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   const card = tpl.content.firstElementChild as HTMLElement | null;
@@ -1072,7 +1101,7 @@ function paintTurnCard(card: Element): void {
     : !found[0]!.hit
       ? `<div class="wiki-discuss-hint">This turn is no longer in the page's discussion.</div>`
       : found
-          .map(({ key, hit }, i) => (hit ? cardTurnHtml(key, i === 0 ? null : hit.turn.question, discussTurnBodyParts(hit.turn, hit.current), hit.turn.state === "done" && !!hit.turn.text) : ""))
+          .map(({ key, hit }, i) => (hit ? cardTurnHtml(key, i === 0 ? null : hit.turn.question, discussTurnBodyParts(hit.turn, hit.current, true), hit.turn.state === "done" && !!hit.turn.text) : ""))
           .join("");
   if (drawnBody.get(body) !== html) {
     body.innerHTML = html;
@@ -1101,12 +1130,13 @@ function paintCardFoot(card: Element, turns: (DiscussTurnView | null)[], closed:
     // holds it is not this card's own running turn. A hidden box shows none.
     const held = open ? discussHeldOffHere() : null;
     const why = held && !turns.some((t) => t && turnLive(t)) ? held : null;
-    const send = form.querySelector<HTMLButtonElement>("[data-sel-followup-send]");
     const input = form.querySelector<HTMLInputElement>("[data-sel-followup-input]");
-    if (send && send.disabled !== !!held) {
-      // A click on Send left focus on it: disabling it would drop focus to <body>.
-      if (held && document.activeElement === send) input?.focus();
-      send.disabled = !!held;
+    // Send and «✎ Put this in the page» wait alike (one turn at a time).
+    for (const btn of Array.from(form.querySelectorAll<HTMLButtonElement>("[data-sel-followup-send], [data-sel-put]"))) {
+      if (btn.disabled === !!held) continue;
+      // A click left focus on it: disabling it would drop focus to <body>.
+      if (held && document.activeElement === btn) input?.focus();
+      btn.disabled = !!held;
     }
     const msg = card.querySelector<HTMLElement>(".wiki-sel-follow-msg");
     if (msg && why) {
@@ -1145,19 +1175,28 @@ function paintCardFoot(card: Element, turns: (DiscussTurnView | null)[], closed:
  *  not start) stay until the next send; a read-only wiki never sends. */
 const FOLLOW_MSG_HELD_ATTR = "data-sel-follow-held";
 
-/** The follow-up box's send (Discuss v3 P2): an Explore turn of the page's
- *  thread naming the card's first turn as its origin (D9), about the passage
- *  that turn stored, so it works after the selection is gone. The posted user
- *  follows R2 like every send; the card's head keeps the name it was filled
- *  with (R6). A refusal before the request shows under the box. */
-function sendFollowUp(card: HTMLElement): void {
+/** The follow-up box's send (Discuss v3 P2): a turn of the page's thread
+ *  naming the card's first turn as its origin (D9), about the passage that
+ *  turn stored, so it works after the selection is gone. An Explore turn,
+ *  except (Discuss v3 P3) «✎ Put this in the page» (`put`: the box's text,
+ *  else {@link PUT_QUESTION}), a box «Change the wording» marked, and an
+ *  overtaken edit's «Ask again» (`again`: that turn's question, the box left
+ *  as it is): each an Edit turn, since only an Edit turn gets the rules that
+ *  let it propose an edit. The posted user follows R2 like every send; the
+ *  card's head keeps the name it was filled with (R6). A refusal before the
+ *  request shows under the box. */
+function sendFollowUp(card: HTMLElement, how: "box" | "put" | { again: string } = "box"): void {
+  const form = card.querySelector<HTMLFormElement>("form.wiki-sel-follow");
   const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]");
   const msg = card.querySelector<HTMLElement>(".wiki-sel-follow-msg");
   const keys = cardKeys(card);
   const first = keys[0] ? (discussTurnForCard(keys[0])?.turn ?? null) : null;
-  const q = input?.value.trim() ?? "";
+  const typed = input?.value.trim() ?? "";
+  const again = typeof how === "object" ? (discussTurnForCard(how.again)?.turn.question ?? "") : "";
+  const q = typeof how === "object" ? again : how === "put" ? typed || PUT_QUESTION : typed;
   if (!input || !q || !first?.turnId || !first.passage || discussSendBlocked()) return;
-  const r = startInlineTurn(q.slice(0, HANDOFF_QUESTION_MAX), first.passage, null, "explore", { originTurnId: first.turnId });
+  const edit = how !== "box" || !!form?.hasAttribute(EDIT_NEXT_ATTR);
+  const r = startInlineTurn(q.slice(0, HANDOFF_QUESTION_MAX), first.passage, null, edit ? "edit" : "explore", { originTurnId: first.turnId });
   if ("refused" in r) {
     if (msg) msg.textContent = r.refused;
     if (msg && r.busy) msg.setAttribute(FOLLOW_MSG_HELD_ATTR, "");
@@ -1165,9 +1204,51 @@ function sendFollowUp(card: HTMLElement): void {
   }
   if (msg) msg.textContent = "";
   msg?.removeAttribute(FOLLOW_MSG_HELD_ATTR);
-  input.value = "";
+  if (typeof how !== "object") {
+    input.value = "";
+    markEditNext(card, false);
+  }
   card.setAttribute("data-sel-turns", [...keys, r.key].join(" "));
   paintTurnCard(card);
+}
+
+/** On the card's box form: its next Send is an Edit turn («Change the wording» filled it). */
+const EDIT_NEXT_ATTR = "data-sel-edit-next";
+
+function markEditNext(card: Element, on: boolean): void {
+  const form = card.querySelector<HTMLFormElement>("form.wiki-sel-follow");
+  if (!form || form.hasAttribute(EDIT_NEXT_ATTR) === on) return;
+  form.toggleAttribute(EDIT_NEXT_ATTR, on);
+  const send = form.querySelector<HTMLButtonElement>("[data-sel-followup-send]");
+  if (send) send.textContent = on ? SEND_AS_EDIT : "Send";
+}
+
+/** «Change the wording» from a card (the tab's handler, through
+ *  `setInlineCardHooks`): the card's box takes the prompt ahead of any draft,
+ *  focused at its end, and is marked to send an Edit turn. */
+function rewordInCard(card: HTMLElement): void {
+  const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]");
+  if (!input) return;
+  input.value = rewordDraft(input.value);
+  markEditNext(card, true);
+  card.removeAttribute("data-sel-collapsed");
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+/** Unfold a card (an Apply's outcome on it) and bring it into view. */
+function revealCard(card: HTMLElement): void {
+  if (card.hasAttribute("data-sel-collapsed")) setCollapsed(card, false);
+  card.scrollIntoView?.({ block: "nearest" });
+}
+
+function setCollapsed(card: Element, fold: boolean): void {
+  card.toggleAttribute("data-sel-collapsed", fold);
+  const btn = card.querySelector<HTMLElement>("[data-sel-card-collapse]");
+  if (!btn) return;
+  btn.setAttribute("aria-expanded", String(!fold));
+  btn.textContent = fold ? "▸" : "▾";
+  btn.title = fold ? "Expand this card" : "Collapse this card";
 }
 
 /** Fill a pending card's sub line once, from its own turn (the head is one
@@ -1434,11 +1515,14 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
     const collapse = t.closest?.<HTMLElement>(`.${SEL_CARD_CLASS} [data-sel-card-collapse]`);
     if (collapse) {
       const card = collapse.closest(`.${SEL_CARD_CLASS}`);
-      const fold = !card?.hasAttribute("data-sel-collapsed");
-      card?.toggleAttribute("data-sel-collapsed", fold);
-      collapse.setAttribute("aria-expanded", String(!fold));
-      collapse.textContent = fold ? "▸" : "▾";
-      collapse.title = fold ? "Expand this card" : "Collapse this card";
+      if (card) setCollapsed(card, !card.hasAttribute("data-sel-collapsed"));
+      return;
+    }
+    // «✎ Put this in the page» and an overtaken edit's «Ask again» (Discuss v3 P3).
+    const put = t.closest?.<HTMLElement>(`.${SEL_CARD_CLASS} [data-sel-put], .${SEL_CARD_CLASS} [data-sel-ask-again]`);
+    if (put) {
+      const card = put.closest<HTMLElement>(`.${SEL_CARD_CLASS}`);
+      if (card) sendFollowUp(card, put.hasAttribute("data-sel-put") ? "put" : { again: put.dataset.selAskAgain ?? "" });
       return;
     }
     const copy = t.closest?.<HTMLElement>(`.${SEL_CARD_CLASS} [data-sel-copy-answer]`);
@@ -1472,6 +1556,11 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
   );
   window.addEventListener("resize", queueReposition);
   onDiscussChange(paintTurnCards);
+  setInlineCardHooks({
+    reveal: revealCard,
+    applied: (card) => void (appliedHere = card),
+    reword: rewordInCard,
+  });
   // The «Runs as» line follows the reads and picks while the tooltip or box shows.
   onDiscussChange(() => {
     if (document.getElementById(SEL_TIP_ID)?.style.display === "block") refreshTip();

@@ -419,3 +419,27 @@ test("after a browser reload, the Discuss tab's chip on a follow-up reaches its 
     await shot(page, `4-reload-chip-${seq}`);
   }
 });
+
+test("«✎ Put this in the page» runs an Edit turn on the engine: the box's text is its question, stored with mode edit and the card's first turn as its origin (Discuss v3 P3)", async ({ page }) => {
+  test.setTimeout(240_000);
+  await openPage(page);
+  await explainGamma(page);
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await expect(card(page).locator("[data-sel-put]")).toBeEnabled({ timeout: 30_000 });
+  await card(page).locator("[data-sel-followup-input]").fill("Name the gate in the page.");
+  await card(page).locator("[data-sel-put]").click();
+  await expect(card(page).locator(".wiki-sel-turn")).toHaveCount(2);
+  await expect(card(page).locator(".wiki-sel-turn").nth(1).locator(".wiki-sel-turn-q")).toHaveText("Name the gate in the page.");
+  await expect(card(page).locator(".wiki-sel-turn").nth(1).locator(".wiki-discuss-answer")).toContainText("FOLLOW-ANSWER", { timeout: 90_000 });
+  await expect.poll(async () => (await rows()).length, { timeout: 30_000 }).toBe(2);
+  const stored = (await sql!`
+    SELECT w.id, w.seq, w.origin_turn_id, w.surface->>'mode' AS mode, w.question, w.location
+    FROM wiki_discuss_turns w JOIN threads t ON t.id = w.thread_id
+    WHERE t.kind = 'wiki' AND t.wiki = ${WIKI} AND t.rel_path = ${REL} AND t.closed_at IS NULL
+    ORDER BY w.seq`) as unknown as { id: string; origin_turn_id: string | null; mode: string; question: string; location: { fromLine?: number } | null }[];
+  expect(stored.map((r) => r.mode)).toEqual(["explore", "edit"]);
+  expect(stored[1]!.origin_turn_id).toBe(stored[0]!.id);
+  expect(stored[1]!.question).toBe("Name the gate in the page.");
+  // About the same copy as the card's first turn.
+  expect(stored[1]!.location?.fromLine).toBe(GAMMA_LINE);
+});

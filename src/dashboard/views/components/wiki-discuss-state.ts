@@ -81,6 +81,9 @@ export interface DiscussTurnView {
   proposedEdit: boolean;
   /** The proposed edit's preview and Apply (P4), once the tab asked for them. */
   edit: DiscussEditView | null;
+  /** The proposed edit's new text, from the `done` frame or the stored row:
+   *  what an overtaken edit shows in its card when no preview was fetched. */
+  proposedNew?: string | null;
   /** «Continue in Claude Code»: where its request stands. */
   handover: { state: "busy" | "done" | "failed"; note: string; prompt?: string } | null;
   /** The chip found no such passage in the page as it is now. */
@@ -150,6 +153,39 @@ export interface DiscussEditView {
   /** The card's way on when it holds no Apply: `preview` previews the same
    *  turn again (fresh hashes); `lost` asks again whether a lost Apply wrote. */
   retry?: "preview" | "lost" | null;
+  /** Where an applied edit's new text stands, as the Apply stored it (Discuss
+   *  v3 P3): what an applied turn read back from the thread has in place of
+   *  its preview. Absent on an edit applied before P3. */
+  placed?: DiscussEditPlace | null;
+}
+
+/** An applied edit's new text and the page text around it. */
+export interface DiscussEditPlace {
+  after: string;
+  beforeCtx: string;
+  afterCtx: string;
+}
+
+/** Where an applied edit's new text stands: the stored place, else the
+ *  preview the Apply sent (held only in the session that applied it). */
+export function appliedEditPlace(e: DiscussEditView | null | undefined): DiscussEditPlace | null {
+  if (e?.state !== "applied") return null;
+  if (e.placed) return e.placed;
+  return e.preview ? { after: e.preview.after, beforeCtx: e.preview.beforeCtx, afterCtx: e.preview.afterCtx } : null;
+}
+
+/** The first edit's new text in a stored or streamed `proposed_edit`, or null. */
+function proposedNewOf(proposed: unknown): string | null {
+  const first = proposed && typeof proposed === "object" ? (proposed as { edits?: unknown }).edits : null;
+  const e = Array.isArray(first) ? (first[0] as { new?: unknown } | undefined) : undefined;
+  return typeof e?.new === "string" ? e.new : null;
+}
+
+/** The place a claim stored beside `appliedAt` (P3), or null when it has none. */
+function storedPlaceOf(proposed: unknown): DiscussEditPlace | null {
+  if (!proposed || typeof proposed !== "object") return null;
+  const p = proposed as { after?: unknown; beforeCtx?: unknown; afterCtx?: unknown };
+  return typeof p.after === "string" && typeof p.beforeCtx === "string" && typeof p.afterCtx === "string" ? { after: p.after, beforeCtx: p.beforeCtx, afterCtx: p.afterCtx } : null;
 }
 
 /** A refusal that may pass on its own: no answer, a server error the route
@@ -389,7 +425,8 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   if (t.endState === "done") {
     view.state = "done";
     view.proposedEdit = t.proposedEdit !== null && t.proposedEdit !== undefined;
-    if (view.proposedEdit && t.editAppliedAt) view.edit = { state: "applied", preview: null, message: "This edit is applied to the page." };
+    view.proposedNew = proposedNewOf(t.proposedEdit);
+    if (view.proposedEdit && t.editAppliedAt) view.edit = { state: "applied", preview: null, message: "This edit is applied to the page.", placed: storedPlaceOf(t.proposedEdit) };
   } else {
     view.state = t.endState === "running" ? "dropped" : END_STATES.has(t.endState) ? (t.endState as DiscussTurnState) : "error";
     view.message = STORED_END_WORDS[t.endState] ?? STORED_END_WORDS.error!;
@@ -731,6 +768,7 @@ export function applyDiscussFrame(t: DiscussTurnView, event: string, data: Recor
       if (typeof data.model === "string" && data.model) t.model = data.model;
       if (typeof data.durationMs === "number") t.durationMs = data.durationMs;
       t.proposedEdit = data.proposedEdit !== null && data.proposedEdit !== undefined;
+      t.proposedNew = proposedNewOf(data.proposedEdit);
       return {};
     case "app_error":
       t.state = typeof data.endState === "string" && END_STATES.has(data.endState) ? (data.endState as DiscussTurnState) : "error";
@@ -823,10 +861,11 @@ function lineSpan(p: DiscussEditPreview): string {
  * the range struck and what replaces it, with the page around it; then the
  * lint findings the edit adds, and Apply, «Change the wording» and Discard.
  */
-export function discussEditHtml(t: DiscussTurnView, current: boolean): string {
+export function discussEditHtml(t: DiscussTurnView, current: boolean, inCard = false): string {
   const key = esc(t.key);
   const e = t.edit;
   if (!current && e?.state !== "applied") {
+    if (inCard && e?.state !== "discarded") return overtakenEditHtml(t);
     return `<div class="wiki-discuss-edit-note">This answer proposed an edit. A newer turn follows, so it is no longer offered.</div>`;
   }
   if (!e || e.state === "loading") return `<div class="wiki-discuss-edit" data-edit-state="loading"><div class="wiki-discuss-status"><span class="spinner"></span><span>Previewing the proposed edit…</span></div></div>`;
@@ -866,6 +905,23 @@ export function discussEditHtml(t: DiscussTurnView, current: boolean): string {
   }
   parts.push(`</div>`);
   return parts.join("");
+}
+
+/** The line an overtaken edit's card shows (Discuss v3 P3). */
+export const DISCUSS_OVERTAKEN_LINE = "A newer turn of this discussion ran since, so this edit is no longer offered: only the newest turn's edit can be applied.";
+
+/** An inline card's edit that a newer turn of the thread overtook (Discuss v3
+ *  P3): the proposed text, the line, and «Ask again», which asks the same
+ *  question again as an Edit turn of the card (the selection menu sends it).
+ *  The text is the preview's when one was fetched, else the stored edit's. */
+function overtakenEditHtml(t: DiscussTurnView): string {
+  const text = t.edit?.preview?.after ?? t.proposedNew ?? null;
+  return (
+    `<div class="wiki-discuss-edit" data-edit-state="overtaken"><div class="wiki-discuss-edit-head">Proposed edit</div>` +
+    (text !== null ? `<div class="wiki-discuss-diff"><div class="wiki-discuss-diff-new"><ins>${esc(text)}</ins></div></div>` : "") +
+    `<div class="wiki-discuss-edit-note">${esc(DISCUSS_OVERTAKEN_LINE)}</div>` +
+    `<div class="wiki-discuss-actions"><button type="button" class="wiki-discuss-continue" data-sel-ask-again="${esc(t.key)}">Ask again</button></div></div>`
+  );
 }
 
 /** How many tool lines a turn shows: the newest, with «and K more» for the rest. */
@@ -914,7 +970,7 @@ export function discussTurnMetaText(t: Pick<DiscussTurnView, "model" | "connecto
  * the error and the proposed edit's card. The pane's turn and the selection
  * menu's inline card (Discuss v2 PR 5) both draw it, so the two never differ.
  */
-export function discussTurnBodyParts(t: DiscussTurnView, current: boolean): string[] {
+export function discussTurnBodyParts(t: DiscussTurnView, current: boolean, inCard = false): string[] {
   const parts: string[] = [];
   if (turnLive(t)) {
     const phase = t.state === "sending" ? "Starting the turn…" : discussPhaseWords(t.phase);
@@ -926,7 +982,7 @@ export function discussTurnBodyParts(t: DiscussTurnView, current: boolean): stri
   const meta = discussTurnMetaText(t);
   if (meta) parts.push(`<div class="wiki-discuss-model">${esc(meta)}</div>`);
   if (t.message) parts.push(`<div class="wiki-discuss-error" role="alert">${esc(t.message)}</div>`);
-  if (t.proposedEdit && t.state === "done") parts.push(discussEditHtml(t, current));
+  if (t.proposedEdit && t.state === "done") parts.push(discussEditHtml(t, current, inCard));
   return parts;
 }
 

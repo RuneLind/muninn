@@ -1703,3 +1703,43 @@ describe("discussRunsAs (Discuss v3 P1): who the next turn runs as", () => {
     expect(discussRunsAs(view({ whoKnown: true, whoRefusal: null, userId: "u1", userName: "Kari" }), null)).toEqual({ state: "user", userId: "u1", name: "Kari" });
   });
 });
+
+describe("Discuss v3 P3: an applied edit's place, and an overtaken edit in a card", () => {
+  const proposed = { edits: [{ old: "at nine", new: "at ten" }], dropped: [], overLimit: false };
+
+  test("a stored applied turn carries the place its Apply stored; one applied before P3 has none; the edit's new text is kept either way", () => {
+    const at = "2026-11-28T10:00:00.000Z";
+    const placed = discussState.turnFromStored({ ...stored({ id: "a1", seq: 1 }), endState: "done", proposedEdit: { ...proposed, appliedAt: at, after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" }, editAppliedAt: Date.parse(at) });
+    expect(placed.edit).toMatchObject({ state: "applied", placed: { after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" } });
+    expect(discussState.appliedEditPlace(placed.edit)).toEqual({ after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" });
+    expect(placed.proposedNew).toBe("at ten");
+    const old = discussState.turnFromStored({ ...stored({ id: "a2", seq: 1 }), endState: "done", proposedEdit: { ...proposed, appliedAt: at }, editAppliedAt: Date.parse(at) });
+    expect(old.edit?.placed).toBeNull();
+    expect(discussState.appliedEditPlace(old.edit)).toBeNull();
+  });
+
+  test("appliedEditPlace: the stored place first, else the preview the Apply sent; nothing for an edit not applied", () => {
+    const preview = { after: "P", beforeCtx: "b", afterCtx: "a" } as discussState.DiscussEditPreview;
+    expect(discussState.appliedEditPlace({ state: "applied", preview, message: null })).toEqual({ after: "P", beforeCtx: "b", afterCtx: "a" });
+    expect(discussState.appliedEditPlace({ state: "applied", preview, message: null, placed: { after: "S", beforeCtx: "", afterCtx: "" } })?.after).toBe("S");
+    expect(discussState.appliedEditPlace({ state: "ready", preview, message: null })).toBeNull();
+    expect(discussState.appliedEditPlace(null)).toBeNull();
+  });
+
+  test("an overtaken edit: in a card its text, the line and «Ask again», no Apply; in the tab the old note", () => {
+    const t = discussState.newTurn("k1", "Q", null);
+    Object.assign(t, { state: "done", proposedEdit: true, proposedNew: "at ten", edit: { state: "ready", preview: null, message: null } });
+    const card = discussState.discussEditHtml(t, false, true);
+    expect(card).toContain('data-edit-state="overtaken"');
+    expect(card).toContain("<ins>at ten</ins>");
+    expect(card).toContain("A newer turn of this discussion ran since, so this edit is no longer offered");
+    expect(card).toContain('data-sel-ask-again="k1"');
+    expect(card).not.toContain("data-discuss-apply");
+    expect(discussState.discussEditHtml(t, false)).toContain("A newer turn follows, so it is no longer offered.");
+    // A discarded edit stays discarded; an applied one shows as applied even when overtaken.
+    t.edit = { state: "discarded", preview: null, message: null };
+    expect(discussState.discussEditHtml(t, false, true)).not.toContain("overtaken");
+    t.edit = { state: "applied", preview: null, message: "Applied." };
+    expect(discussState.discussEditHtml(t, false, true)).toContain('data-edit-state="applied"');
+  });
+});

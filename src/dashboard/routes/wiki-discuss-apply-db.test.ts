@@ -338,6 +338,7 @@ describe("preview", () => {
 describe("apply", () => {
   test("writes the range only, keeps every fact wrapper, one log entry, one commit, and marks the turn applied", async () => {
     const { id } = await turnWith(edit(OLD, NEW));
+    const shown = (await preview(id)).body;
     const before = commits();
     const res = await post(await previewed(id));
     expect(res.status).toBe(200);
@@ -352,6 +353,12 @@ describe("apply", () => {
     expect(log.match(/^## \[/gm)?.length).toBe(1);
     expect(log).toContain("## [2026-11-20] update | Ferry plan\n- Discuss: applied the wiki agent's edit");
     expect((await getDiscussTurn(id))!.editAppliedAt).not.toBeNull();
+    // The claim stores where the new text stands (Discuss v3 P3): the plan's
+    // `after` and the page around it, as the preview showed them.
+    const stored = (await getDiscussTurn(id))!.proposedEdit as Record<string, unknown>;
+    expect(typeof stored.appliedAt).toBe("string");
+    expect([stored.after, stored.beforeCtx, stored.afterCtx]).toEqual([NEW, shown.beforeCtx, shown.afterCtx]);
+    expect(shown.beforeCtx).toContain("status_date");
     // A second Apply of the same turn is refused.
     expect((await preview(id)).body).toMatchObject({ reason: "applied" });
   });
@@ -482,6 +489,10 @@ describe("apply", () => {
     }
     expect(await pageText()).toBe(PAGE);
     expect((await getDiscussTurn(id))!.editAppliedAt).toBeNull();
+    // The claim given back takes the place stored with it too (Discuss v3 P3).
+    const raw = (await getDiscussTurn(id))!.proposedEdit as Record<string, unknown>;
+    for (const k of ["appliedAt", "after", "beforeCtx", "afterCtx"]) expect(k in raw).toBe(false);
+    expect(raw).toEqual(edit(OLD, NEW));
     expect((await post(await previewed(id))).status).toBe(200);
     expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
   });

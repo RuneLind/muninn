@@ -271,7 +271,8 @@ export function registerWikiDiscussApplyRoute(app: Hono, config: Config, guards:
           // Claim the turn before the write, inside the section: an Apply from a
           // second tab whose fresh preview still resolves (new text holding the
           // old) finds the turn taken and writes nothing.
-          const claimed = await deps.turns.markApplied(turn.id);
+          // With the new text's place (P3): a card finds it after a reload, when no preview exists.
+          const claimed = await deps.turns.markApplied(turn.id, { after: plan.after, beforeCtx: plan.beforeCtx, afterCtx: plan.afterCtx });
           const at = claimed?.proposedEdit && typeof claimed.proposedEdit === "object" ? (claimed.proposedEdit as { appliedAt?: unknown }).appliedAt : undefined;
           if (typeof at !== "string") {
             takenElsewhere = true;

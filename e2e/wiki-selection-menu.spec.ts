@@ -25,9 +25,9 @@
  * state, in light and dark.
  *
  * Fix round 1 batch 2: a card in a collapsed DecisionLog item is visible (the
- * compact lens rule hid it), and an inline card's «Change the wording» and
- * Apply show the Discuss tab (the reword box lives there; Apply's render
- * removes the card). Those two stub the turn as `wiki-discuss-apply.spec.ts`
+ * compact lens rule hid it); an inline card's «Change the wording» and
+ * Apply keep to the card since Discuss v3 P3 (the reword fills the card's box;
+ * Apply's render puts the card back at the new text). Those two stub the turn as `wiki-discuss-apply.spec.ts`
  * does (a row with a hand-written edit, the discuss POST answered in the
  * page); the preview and Apply are the real routes. Apply writes the page, so
  * its test runs last.
@@ -1487,14 +1487,14 @@ async function followCardWithEdit(page: Page) {
   return card;
 }
 
-test("«Change the wording» on an inline card shows the Discuss tab, its box holding the draft and focused", async ({ page }) => {
+test("«Change the wording» on an inline card fills the card's own box, focused and marked to send an Edit turn; the Discuss tab stays closed (Discuss v3 P3)", async ({ page }) => {
   const card = await followCardWithEdit(page);
   await card.locator("[data-discuss-reword]").click();
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
-  const input = page.locator("#wikiDiscussInput");
-  await expect(input).toBeVisible();
+  const input = card.locator("[data-sel-followup-input]");
   await expect(input).toHaveValue("Propose another wording for that edit, for the same passage: ");
   await expect(input).toBeFocused();
+  await expect(card.locator("[data-sel-followup-send]")).toHaveText("Send as edit");
+  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
   await shot(page, "9-reword-from-card");
   expect(await pageText()).toBe(PAGE);
 });
@@ -1574,18 +1574,17 @@ test("class check S2: Explain from another selection while an inline Apply runs 
   expect(await pageText()).toBe(PAGE);
 });
 
-test("Apply on an inline card with the tab closed: the page renders again without the card, and the reader is on Discuss looking at the applied turn", async ({ page }) => {
+test("Apply on an inline card: the page renders again with the card back at the new text, its applied note focused; the Discuss tab stays closed (Discuss v3 P3)", async ({ page }) => {
   const card = await followCardWithEdit(page);
   await card.locator("[data-discuss-apply]").click();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText(FOLLOW_NEW);
-  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
-  const applied = page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]');
+  await expect.poll(() => pageText()).toBe(PAGE.replace(FOLLOW_OLD, FOLLOW_NEW));
+  const applied = card.locator('.wiki-discuss-edit[data-edit-state="applied"]');
   await expect(applied).toBeVisible();
   await expect(applied).toContainText("Applied to the page, with a log.md entry and a commit.");
   await expect(applied.locator(".wiki-discuss-edit-done")).toBeFocused();
+  await expect(card.locator(".wiki-sel-card-moved")).toHaveCount(0);
+  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
   await shot(page, "10-applied-from-card");
-  expect(await pageText()).toBe(PAGE.replace(FOLLOW_OLD, FOLLOW_NEW));
 });
 
 test.describe("touch selection in a DecisionLog", () => {

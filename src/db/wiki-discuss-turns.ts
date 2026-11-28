@@ -422,27 +422,44 @@ export async function markDiscussTurnHandedOver(id: string): Promise<DiscussTurn
   return row ? mapRow(row) : null;
 }
 
+/** Where an applied edit's new text stands (Discuss v3 P3): its `after` and
+ *  the page text around it, as the apply route's plan has them. Stored with
+ *  the claim so a card (and P5's mark) finds the new text after a reload,
+ *  when no preview exists: the passage's own sides do not do, since an edit
+ *  usually reaches past the selection on both sides. */
+export interface DiscussEditPlace {
+  after: string;
+  beforeCtx: string;
+  afterCtx: string;
+}
+
+/** The keys a claim adds to `proposed_edit`, all removed when it is given back. */
+const CLAIM_KEYS = ["appliedAt", "after", "beforeCtx", "afterCtx"];
+
 /** The turn's proposed edit is claimed for the page (P4's Apply, inside the
  *  wiki's write section, before the write: the conditional update is what
  *  lets one turn's edit be written at most once). Recorded in
  *  the edit itself, as `proposed_edit.appliedAt` (no column of its own: the
- *  use count reads it beside `handed_over_at`), the first time only. Returns
- *  the turn, or null when there is no such turn or it carries no edit. */
-export async function markDiscussEditApplied(id: string): Promise<DiscussTurn | null> {
+ *  use count reads it beside `handed_over_at`), the first time only, with the
+ *  edit's `place` beside it when given. Returns the turn, or null when there
+ *  is no such turn or it carries no edit. */
+export async function markDiscussEditApplied(id: string, place?: DiscussEditPlace): Promise<DiscussTurn | null> {
+  const where = place ? { after: place.after, beforeCtx: place.beforeCtx, afterCtx: place.afterCtx } : {};
   const [row] = await getDb()`
     UPDATE wiki_discuss_turns
-    SET proposed_edit = proposed_edit || jsonb_build_object('appliedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+    SET proposed_edit = proposed_edit || ${getDb().json(where)}::jsonb || jsonb_build_object('appliedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
     WHERE id = ${id} AND proposed_edit IS NOT NULL AND jsonb_typeof(proposed_edit) = 'object' AND NOT (proposed_edit ? 'appliedAt')
     RETURNING *`;
   return row ? mapRow(row) : null;
 }
 
 /** Undo {@link markDiscussEditApplied} when the write it claimed the turn for
- *  did not happen. Only the claim stamped `appliedAt` is removed, so a later
- *  claim is never undone. True when the claim was released. */
+ *  did not happen: `appliedAt` and the place stored with it. Only the claim
+ *  stamped `appliedAt` is removed, so a later claim is never undone. True
+ *  when the claim was released. */
 export async function releaseDiscussEditClaim(id: string, appliedAt: string): Promise<boolean> {
   const rows = await getDb()`
-    UPDATE wiki_discuss_turns SET proposed_edit = proposed_edit - 'appliedAt'
+    UPDATE wiki_discuss_turns SET proposed_edit = proposed_edit - ${CLAIM_KEYS}::text[]
     WHERE id = ${id} AND jsonb_typeof(proposed_edit) = 'object' AND proposed_edit->>'appliedAt' = ${appliedAt}
     RETURNING id`;
   return rows.length > 0;

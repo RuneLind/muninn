@@ -12,13 +12,15 @@
  *   read-only guard sees) sends nothing, whether the default is the inline
  *   turn or the classic Explain stream (no agent).
  * - An action's press does not bring the bar back on the release that follows.
- * - An inline card's edit controls that need the tab show it (fix round 1
- *   batch 2): «Change the wording» opens it before filling its box, and an
- *   Apply that renders the page again (written, commit failed, or a lost answer
- *   the check finds written) opens it on the applied turn, which the render
- *   then focuses; an outcome with no render stays on the card while the card
- *   is there, else (closed or replaced while Apply ran) opens the tab on the
- *   turn (fix round 2 batch 2, R2-4).
+ * - An inline card's edit controls stay on the card (Discuss v3 P3):
+ *   «Change the wording» fills the card's own box, marked to send an Edit
+ *   turn; an Apply that renders the page again (written, commit failed, or a
+ *   lost answer the check finds written) brings the card back at the edit's
+ *   new text, its outcome focused; an outcome with no render stays on the card
+ *   while the card is there, else (closed or replaced while Apply ran, or
+ *   hidden with its text) opens the tab on the turn (fix round 2 batch 2,
+ *   R2-4). «✎ Put this in the page» and an overtaken edit's «Ask again» are
+ *   Edit turns of the card.
  * - «Where else»/«History» answers (fix round 1 batch 3, F7): one with a PR row
  *   the route is refreshing (`stale: true`) is asked again, any answer is
  *   reused only within `MENTIONS_FRESH_MS`, and a page render (an Apply's)
@@ -31,9 +33,8 @@
  * - A render of the same page (fix round 1 batch 4, F10) puts the open
  *   Explain card back under its passage, the same element, its turn still
  *   painting and its classic stream not aborted; at the article's top with a
- *   note when the passage is gone. Not after an Apply of its own turn, not
- *   once closed, and not on another page (its classic stream aborts). A
- *   passage the page shows twice comes back under the copy it was on; a
+ *   note when the passage is gone. Not once closed, and not on another page
+ *   (its classic stream aborts). A passage the page shows twice comes back under the copy it was on; a
  *   rewritten paragraph whose words survive elsewhere sends it to the top
  *   with the note, never under that other copy (fix round 2 batch 2, R2-5).
  * - Keyboard (F11): ⇧F10 or the ContextMenu key opens the menu with focus on
@@ -67,7 +68,7 @@ import { DISCUSS_TAB, discussRunsAsHere, initDiscussTab, pickDiscussUser, setDis
 import { discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
 import { DISCUSS_WAITING_MS, DISCUSS_WAITING_TEXT, LOST_APPLY_APPLIED } from "../components/wiki-discuss-state.ts";
 import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, placeInlineCard, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
-import { inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
+import { FOLLOW_QUESTION, PUT_QUESTION, inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
 import { initKeyTrace, openTrace } from "../components/wiki-key-trace.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -505,36 +506,57 @@ async function followCardWithEdit(turnId: string, seq: number): Promise<Element>
   return card;
 }
 
-test("«Change the wording» on an inline card shows the tab, then fills and focuses its box", async () => {
+// Discuss v3 P3: the edit's controls stay on the card. «Change the wording»
+// fills the card's own box and marks it for an Edit turn; an Apply that wrote
+// renders the page and the card comes back at the edit's new text, focused on
+// its outcome; the Discuss tab is never shown while a card shows the turn.
+test("P3: «Change the wording» on an inline card fills and focuses the card's own box, marked to send an Edit turn; the tab stays closed", async () => {
   const card = await followCardWithEdit("turn-5", 5);
   (card.querySelector("[data-discuss-reword]") as HTMLButtonElement).click();
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(document.getElementById("discussBody")!.style.display).toBe("flex");
-  const input = document.getElementById("wikiDiscussInput") as HTMLTextAreaElement;
+  expect(switched).toEqual([]);
+  const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]")!;
   expect(input.value).toBe("Propose another wording for that edit, for the same passage: ");
-  expect(document.activeElement).toBe(input);
+  expect(document.activeElement === input).toBe(true);
+  expect((document.getElementById("wikiDiscussInput") as HTMLTextAreaElement).value).toBe("");
+  const send = card.querySelector<HTMLButtonElement>("[data-sel-followup-send]")!;
+  expect(send.textContent).toBe("Send as edit");
+  input.value += "shorter";
+  card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ mode: "edit", originTurnId: "turn-5", question: "Propose another wording for that edit, for the same passage: shorter" });
+  // Sent: the mark goes with the text, and the next box send is Explore again.
+  expect(send.textContent).toBe("Send");
+  expect(card.querySelector("form.wiki-sel-follow")!.hasAttribute("data-sel-edit-next")).toBe(false);
+  // The file's turns share one thread and the next test's is seq 6: this one sits between.
+  push!("turn", { turnId: "turn-5b", seq: 5.5, discussionId: "thread-1" });
+  push!("done", { answer: "Reworded.", proposedEdit: null });
+  close!();
+  await settle();
 });
 
-test("Apply on an inline card with the tab closed: the tab opens on the applied turn, focused after the page renders again", async () => {
+/** The applied card after its Apply rendered the page: back at the new text (`EDIT_NEW`), its note focused, the tab closed. */
+function expectAppliedCardAtNewText(card: Element, note: string): void {
+  expect(card.isConnected).toBe(true);
+  expect(switched).toEqual([]);
+  expect(card.querySelector(".wiki-sel-card-moved")).toBeNull();
+  // Inside the article, right after the new text (the bare run the card sits under).
+  expect(card.previousSibling?.textContent).toBe(EDIT_NEW);
+  const done = card.querySelector(".wiki-discuss-edit-done");
+  expect(done?.textContent).toBe(note);
+  expect(document.activeElement === done).toBe(true);
+}
+
+test("P3: Apply on an inline card: the page renders again and the card comes back at the new text, its applied note focused; the tab stays closed", async () => {
   const card = await followCardWithEdit("turn-6", 6);
-  const key = card.getAttribute("data-sel-turn");
   const before = reloads;
   (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
   await settle();
-  // The page was rendered again: the inline card went with it.
   expect(reloads).toBe(before + 1);
-  expect(document.querySelector("#articleWrap .wiki-sel-card")).toBeNull();
-  // The outcome is on the pane's turn, the tab shown and its note focused.
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.contains("active")).toBe(true);
-  const done = document.querySelector(`#discussBody [data-turn-key="${key}"] [data-edit-state="applied"] .wiki-discuss-edit-done`);
-  expect(done?.textContent).toBe("Applied to the page, with a log.md entry and a commit.");
-  expect(document.activeElement).toBe(done);
+  expectAppliedCardAtNewText(card, "Applied to the page, with a log.md entry and a commit.");
 });
 
-test("Apply on an inline card whose commit failed: the tab shows that outcome too", async () => {
+test("P3: Apply on an inline card whose commit failed: that outcome on the card at the new text", async () => {
   const card = await followCardWithEdit("turn-7", 7);
-  const key = card.getAttribute("data-sel-turn");
   applyAnswer = () => json({ ok: true, committed: false, uncommitted: true });
   try {
     (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
@@ -542,15 +564,11 @@ test("Apply on an inline card whose commit failed: the tab shows that outcome to
   } finally {
     applyAnswer = () => json({ ok: true, committed: true });
   }
-  expect(switched).toEqual([DISCUSS_TAB]);
-  const done = document.querySelector(`#discussBody [data-turn-key="${key}"] [data-edit-state="applied"] .wiki-discuss-edit-done`);
-  expect(done?.textContent).toBe("Applied to the page, but the commit failed: the page now has changes no commit holds.");
-  expect(document.activeElement).toBe(done);
+  expectAppliedCardAtNewText(card, "Applied to the page, but the commit failed: the page now has changes no commit holds.");
 });
 
-test("Apply on an inline card whose answer was lost, the check finding it written: the tab shows that outcome", async () => {
+test("P3: Apply on an inline card whose answer was lost, the check finding it written: that outcome on the card at the new text", async () => {
   const card = await followCardWithEdit("turn-8", 8);
-  const key = card.getAttribute("data-sel-turn");
   applyAnswer = gateway;
   checkAnswers.push(() => json({ ok: false, reason: "applied", error: "already applied" }, 409));
   try {
@@ -560,23 +578,22 @@ test("Apply on an inline card whose answer was lost, the check finding it writte
     applyAnswer = () => json({ ok: true, committed: true });
     checkAnswers.length = 0;
   }
-  expect(switched).toEqual([DISCUSS_TAB]);
-  const done = document.querySelector(`#discussBody [data-turn-key="${key}"] [data-edit-state="applied"] .wiki-discuss-edit-done`);
-  expect(done?.textContent).toBe(LOST_APPLY_APPLIED);
-  expect(document.activeElement).toBe(done);
+  expectAppliedCardAtNewText(card, LOST_APPLY_APPLIED);
 });
 
-test("a lost Apply the check cannot settle stays on the inline card; its «Check again» finding it written shows the tab", async () => {
+test("P3: a lost Apply the check cannot settle stays on the inline card; its «Check again» finding it written puts the card at the new text", async () => {
   const card = await followCardWithEdit("turn-9", 9);
-  const key = card.getAttribute("data-sel-turn");
   applyAnswer = gateway;
   checkAnswers.push(gateway, () => json({ ok: false, reason: "applied", error: "already applied" }, 409));
   try {
     (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
     await settle();
-    // Nothing was rendered again: the card says so itself, the tab left closed.
     expect(card.isConnected).toBe(true);
     expect(switched).toEqual([]);
+    // Unsettled: the box waits, saying why (Send and «✎ Put this in the page» alike).
+    expect(card.querySelector<HTMLButtonElement>("[data-sel-followup-send]")!.disabled).toBe(true);
+    expect(card.querySelector<HTMLButtonElement>("[data-sel-put]")!.disabled).toBe(true);
+    expect(card.querySelector(".wiki-sel-follow-msg")?.textContent).toContain("Apply's answer was lost");
     const again = card.querySelector<HTMLButtonElement>("[data-discuss-repreview]");
     expect(again?.textContent).toBe("Check again");
     again!.click();
@@ -585,10 +602,7 @@ test("a lost Apply the check cannot settle stays on the inline card; its «Check
     applyAnswer = () => json({ ok: true, committed: true });
     checkAnswers.length = 0;
   }
-  expect(switched).toEqual([DISCUSS_TAB]);
-  const done = document.querySelector(`#discussBody [data-turn-key="${key}"] [data-edit-state="applied"] .wiki-discuss-edit-done`);
-  expect(done?.textContent).toBe(LOST_APPLY_APPLIED);
-  expect(document.activeElement).toBe(done);
+  expectAppliedCardAtNewText(card, LOST_APPLY_APPLIED);
 });
 
 /** A press on an action and the release that follows it (which the bar takes as its own). */
@@ -955,15 +969,18 @@ test("a closed card does not come back on a render", async () => {
   }
 });
 
-test("Apply on an inline card: its render does not bring the card back, nor does a later render", async () => {
+test("P3: Apply on an inline card: its render brings the card back at the new text, and so does a later render", async () => {
   const card = await followCardWithEdit("turn-25", 25);
   (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
   await settle();
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(document.querySelector("#articleWrap .wiki-sel-card")).toBeNull();
+  expect(switched).toEqual([]);
+  expect(card.isConnected).toBe(true);
   renderPage(EDIT_NEW);
   await settle();
-  expect(document.querySelector("#articleWrap .wiki-sel-card")).toBeNull();
+  expect(card.isConnected).toBe(true);
+  expect(card.previousSibling?.textContent).toBe(EDIT_NEW);
+  expect(card.querySelector(".wiki-sel-card-moved")).toBeNull();
+  card.querySelector<HTMLButtonElement>("[data-sel-card-close]")!.click();
 });
 
 test("a passage the page shows twice: the card comes back under the copy it was on", async () => {
@@ -3159,5 +3176,34 @@ test("fix round 2 batch 1: a card whose box is hidden (its first turn never got 
     discussWiki = "w";
     threadRead = null;
     localStorage.clear();
+  }
+});
+
+test("P3: «✎ Put this in the page» with an empty box is an Edit turn asking to work the answer in; a later turn overtakes that edit: the card shows its text, the line and «Ask again», which asks the same question as an Edit turn", async () => {
+  discussWiki = "w-p3-put";
+  try {
+    const card = await followCardWithEdit("turn-p1", 1);
+    const box = card.querySelector<HTMLInputElement>("[data-sel-followup-input]")!;
+    box.value = "";
+    card.querySelector<HTMLButtonElement>("[data-sel-put]")!.click();
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ mode: "edit", question: PUT_QUESTION, originTurnId: "turn-p1", sentFrom: "card" });
+    push!("turn", { turnId: "turn-p2", seq: 2, discussionId: "thread-1" });
+    push!("done", { answer: "Not now.", proposedEdit: null });
+    close!();
+    await settle();
+    const first = card.querySelector(".wiki-sel-turn")!;
+    const overtaken = first.querySelector('[data-edit-state="overtaken"]');
+    expect(overtaken?.querySelector("ins")?.textContent).toBe(EDIT_NEW);
+    expect(overtaken?.textContent).toContain("A newer turn of this discussion ran since");
+    expect(card.querySelector("[data-discuss-apply]")).toBeNull();
+    expect(switched).toEqual([]);
+    overtaken!.querySelector<HTMLButtonElement>("[data-sel-ask-again]")!.click();
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ mode: "edit", question: FOLLOW_QUESTION, originTurnId: "turn-p1" });
+    expect(card.getAttribute("data-sel-turns")?.split(" ").length).toBe(3);
+    await endTurn();
+  } finally {
+    discussWiki = "w";
   }
 });

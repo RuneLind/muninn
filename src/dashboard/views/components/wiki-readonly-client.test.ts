@@ -246,3 +246,16 @@ describe("Discuss's proposed edit (P4): Apply and «Change the wording»", () =>
     expect(doc.dispatch("click", new FakeEl(["[data-discuss-discard]"])).prevented).toBe(false);
   });
 });
+
+describe("Discuss v3 P3: the card's Edit-turn controls", () => {
+  test("«✎ Put this in the page» and «Ask again» are egress controls: a read-only wiki cancels their clicks", async () => {
+    const { WIKI_READONLY_EGRESS_SELECTOR } = await import("./wiki-readonly-client.ts");
+    const { doc, reached } = install({ wiki: true });
+    for (const sel of ["[data-sel-put]", "[data-sel-ask-again]"]) {
+      expect(WIKI_READONLY_EGRESS_SELECTOR.split(",").map((s) => s.trim())).toContain(sel);
+      const click = doc.dispatch("click", new FakeEl([sel]));
+      expect(click.prevented).toBe(true);
+      expect(reached).not.toContain(`click:${sel}`);
+    }
+  });
+});
