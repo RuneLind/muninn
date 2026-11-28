@@ -70,6 +70,15 @@ import { DISCUSS_WAITING_MS, DISCUSS_WAITING_TEXT, LOST_APPLY_APPLIED } from "..
 import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, placeInlineCard, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
 import { FOLLOW_QUESTION, PUT_QUESTION, inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
 import { initKeyTrace, openTrace } from "../components/wiki-key-trace.ts";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Hono } from "hono";
+import type { Config } from "../../../config.ts";
+import type { DiscussTurn } from "../../../db/wiki-discuss-turns.ts";
+import { WIKI_AGENT_RULES_FILE } from "../../../wiki/discuss-agent.ts";
+import { registerWikiDiscussApplyRoute, WIKI_DISCUSS_APPLY_PATH } from "../../routes/wiki-discuss-apply.ts";
+import { testTempDirSync } from "../../../test/temp-dir.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -104,7 +113,7 @@ let applyAnswer: () => Response = () => json({ ok: true, committed: true });
 /** While set, an Apply request (not a preview) waits for it: an Apply in flight. */
 let applyGate: Promise<void> | null = null;
 /** Answers for the preview requests that follow, before the default preview. */
-const checkAnswers: (() => Response)[] = [];
+const checkAnswers: (() => Response | Promise<Response>)[] = [];
 const gateway = () => new Response("Bad Gateway", { status: 502 });
 /** Every `GET /api/wiki/mentions` key asked, and whether its PR row is still being refreshed. */
 const mentionsAsked: string[] = [];
@@ -3268,6 +3277,31 @@ test("fix round 1 batch 2 C: «Change the wording», then its prompt replaced by
   expect(kept.post).toMatchObject({ mode: "edit", question: "Propose another wording for that edit, for the same passage: shorter" });
 });
 
+/** The two turn ids of the test below: uuids, as the apply route takes them. */
+const D1 = "5d0c3a1e-6b2f-4c8a-9e71-0a1b2c3d4e01";
+const D2 = "5d0c3a1e-6b2f-4c8a-9e71-0a1b2c3d4e02";
+/** The real apply route (`registerWikiDiscussApplyRoute`) over a wiki with the
+ *  agent and the discussion's turns held in memory: what a check is answered
+ *  with, not a hand-written body. */
+function realApplyRoute(wiki: string, turns: { id: string; seq: number; editAppliedAt: number | null }[]): Hono {
+  const root = testTempDirSync(path.join(tmpdir(), "muninn-sel-menu-apply-"));
+  writeFileSync(path.join(root, WIKI_AGENT_RULES_FILE), "# Rules\n\nPropose one edit.\n");
+  const rows = turns.map((t) => ({ ...t, discussionId: "thread-d", wiki, relPath: REL, endState: "done", proposedEdit: { edits: [{ old: EDIT_OLD, new: EDIT_NEW }], dropped: [], overLimit: false } }) as unknown as DiscussTurn);
+  const app = new Hono();
+  const refuse = () => {
+    throw new Error("the check writes nothing");
+  };
+  registerWikiDiscussApplyRoute(app, {} as Config, { readonlyRefusal: () => null, egressRefusal: () => null }, () => ({
+    registry: () => [{ name: wiki, root, source: "extra" }],
+    isReadonlyRoot: () => false,
+    bots: () => [],
+    turns: { get: async (id) => rows.find((r) => r.id === id) ?? null, list: async () => rows, markApplied: refuse, releaseClaim: refuse },
+    commit: refuse,
+    now: Date.now,
+  }));
+  return app;
+}
+
 test("fix round 1 batch 2 D: a newer turn merged into the discussion while the card's Apply runs, then its answer is lost: the card keeps its controls and its box stays held off until «Check again» settles it", async () => {
   discussWiki = "w-r1b2-d";
   const empty = { userId: "u1", bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] };
@@ -3280,7 +3314,7 @@ test("fix round 1 batch 2 D: a newer turn merged into the discussion while the c
     turn: { id, discussionId: "thread-d", seq, selection: null, question, answer: "A.", endState: "done", error: null, toolCalls: [], proposedEdit, editAppliedAt: null, createdAt: seq },
   });
   const newer = () => {
-    threadRead = () => json({ ...empty, thread: { id: "thread-d" }, messages: [row("d-1", 1, "Q", { edits: [{ old: EDIT_OLD, new: EDIT_NEW }], dropped: [], overLimit: false }), row("d-2", 2, "Elsewhere?", null)] });
+    threadRead = () => json({ ...empty, thread: { id: "thread-d" }, messages: [row(D1, 1, "Q", { edits: [{ old: EDIT_OLD, new: EDIT_NEW }], dropped: [], overLimit: false }), row(D2, 2, "Elsewhere?", null)] });
     // A thread read again: what a delete of an earlier discussion does.
     const del = document.createElement("button");
     del.setAttribute("data-discuss-delete-thread", "old-thread");
@@ -3289,13 +3323,13 @@ test("fix round 1 batch 2 D: a newer turn merged into the discussion while the c
     del.remove();
   };
   try {
-    const card = await followCardWithEdit("d-1", 1);
+    const card = await followCardWithEdit(D1, 1);
     const box = cardBox(card);
     checkAnswers.push(gateway);
     await applyHeld(card, gateway, async () => {
       newer();
       await settle();
-      expect(document.querySelector('#discussBody [data-turn-key="s:d-2"]')).toBeTruthy();
+      expect(document.querySelector(`#discussBody [data-turn-key="s:${D2}"]`)).toBeTruthy();
       // Still running: «Applying…», no «Ask again», the box held off.
       expect(card.querySelector("[data-discuss-apply]")?.textContent).toBe("Applying…");
       expect(card.querySelector("[data-sel-ask-again]")).toBeNull();
@@ -3309,12 +3343,20 @@ test("fix round 1 batch 2 D: a newer turn merged into the discussion while the c
     expect(box.send.disabled).toBe(true);
     expect(card.querySelector<HTMLButtonElement>("[data-sel-put]")!.disabled).toBe(true);
     expect(box.msg.textContent).toContain("Apply's answer was lost");
-    // «Check again» works on the overtaken turn: the check finds it written.
-    checkAnswers.push(() => json({ ok: false, reason: "applied", error: "already applied" }, 409));
+    // «Check again» works on the overtaken turn: the lost Apply wrote, and the
+    // route itself (fix round 2, 2) answers the check on that overtaken turn.
+    const before = reloads;
+    checkAnswers.push(() => realApplyRoute(discussWiki, [{ id: D1, seq: 1, editAppliedAt: Date.now() }, { id: D2, seq: 2, editAppliedAt: null }]).request(WIKI_DISCUSS_APPLY_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ turnId: D1, preview: true }) }));
     card.querySelector<HTMLButtonElement>("[data-discuss-repreview]")!.click();
     await settle();
-    expect(card.querySelector(".wiki-discuss-edit-done")?.textContent).toBe(LOST_APPLY_APPLIED);
-    expect(box.send.disabled).toBe(false);
+    expect(checkAnswers.length).toBe(0);
+    // Not settled as overtaken (the route's `superseded`): no «Ask again», no «no longer offered».
+    expect(card.querySelector(".wiki-discuss-edit")?.textContent ?? "").not.toContain("no longer offered");
+    expect(card.querySelector("[data-sel-ask-again]")).toBeNull();
+    // Written: the page rendered again, the card back at the new text with the written outcome, Send open again.
+    expect(reloads).toBe(before + 1);
+    expectAppliedCardAtNewText(card, LOST_APPLY_APPLIED);
+    expect(cardBox(card).send.disabled).toBe(false);
   } finally {
     checkAnswers.length = 0;
     g.confirm = realConfirm;

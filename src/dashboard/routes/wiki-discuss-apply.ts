@@ -18,8 +18,9 @@
  * 400 body · 404 unknown turn · 404 the turn's wiki is not configured here ·
  * 403 `readonly` a read-only root · 404 `no-agent` (422 `rules-too-large`,
  * 503 `rules-unreadable` as the discuss route answers) · 409 `not-done` the turn
- * did not end done · 409 `superseded` a newer turn of the discussion exists ·
- * 409 `applied` already applied · 409 `no-page` a trace turn · 404 no page · 409 `refused` (`code`
+ * did not end done · 409 `applied` already applied (ahead of `superseded`, so
+ * an overtaken turn's lost Apply can be found written) · 409 `superseded` a
+ * newer turn of the discussion exists · 409 `no-page` a trace turn · 404 no page · 409 `refused` (`code`
  * `not-writable`) a page `writeWikiPage` refuses · 409 unreadable · 409 `stale`
  * the page changed since the preview's base hash · 409 `refused` the edit
  * cannot apply (its `code` names why) · 409 `changed` the preview hash no longer
@@ -163,10 +164,12 @@ export function registerWikiDiscussApplyRoute(app: Hono, config: Config, guards:
     if (rulesRefused) return c.json(rulesRefused.body, rulesRefused.status);
     if (rules.state !== "ok") return c.json({ error: "this wiki has no wiki agent (no .wiki-agent.md the agent accepts at its root)", reason: "no-agent" }, 404);
     if (turn.endState !== "done") return c.json({ error: `the turn ended ${turn.endState}, not done; only a finished turn's edit applies`, reason: "not-done" }, 409);
+    // Applied before superseded: «Check again» on a lost Apply whose turn was
+    // overtaken meanwhile must learn that it wrote (fix round 2), as must an Apply.
+    if (turn.editAppliedAt !== null) return c.json({ error: "this edit is already applied", reason: "applied" }, 409);
     // The newest turn of the discussion (highest seq) is the current one; an older turn's edit is not offered.
     const newest = (await deps.turns.list(turn.discussionId)).reduce((m, t) => Math.max(m, t.seq), turn.seq);
     if (newest > turn.seq) return c.json({ error: `a newer turn (${newest}) of this discussion exists; only the newest turn's edit applies`, reason: "superseded" }, 409);
-    if (turn.editAppliedAt !== null) return c.json({ error: "this edit is already applied", reason: "applied" }, 409);
 
     // A trace turn (Discuss v2, PR 6) has no page: nothing to edit.
     if (turn.relPath === null) return c.json({ error: "this turn is about a trace, not a page; there is no page to edit", reason: "no-page" }, 409);

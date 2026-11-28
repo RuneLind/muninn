@@ -560,6 +560,20 @@ describe("the turn and the wiki", () => {
     expect((await preview(failed.id))).toMatchObject({ status: 409, body: { reason: "not-done" } });
   });
 
+  test("a turn whose edit is applied, then overtaken by a newer turn: preview and Apply answer applied, not superseded (fix round 2, 2)", async () => {
+    const first = await turnWith(edit(OLD, NEW));
+    const shown = await previewed(first.id);
+    expect((await post(shown)).status).toBe(200);
+    expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
+    await turnWith(edit("The north pier", "The south pier"), { discussionId: first.discussionId });
+    // What «Check again» on the overtaken card asks: the lost Apply wrote.
+    expect(await preview(first.id)).toMatchObject({ status: 409, body: { reason: "applied" } });
+    const again = await post(shown);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ reason: "applied" });
+    expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
+  });
+
   test("a wiki without the agent: 404; a read-only root and a read-only instance: 403; an unknown turn: 404; a viewer: 403", async () => {
     const noAgent = await turnWith(edit(OLD, NEW), { wiki: NOAGENT });
     expect((await preview(noAgent.id))).toMatchObject({ status: 404, body: { reason: "no-agent" } });

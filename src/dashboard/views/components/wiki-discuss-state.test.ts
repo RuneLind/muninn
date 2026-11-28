@@ -1837,3 +1837,73 @@ describe("Discuss v3 P3 fix round 1 batch 1 (A): an applied edit inside inline m
     expect(lead(a, found!.range)).not.toContain("The ferry leaves at ten.");
   });
 });
+
+describe("Discuss v3 P3 fix round 2 (1): an applied edit in an indented list item, and every place `editWords`'s marks sit on a line", () => {
+  const S = "";
+  const E = "";
+  const resolve = (): WikiPageMeta | undefined => undefined;
+  /** A real Apply's plan (`resolveDiscussEdit`) and the page it writes, rendered as the reader renders it. */
+  const applied = (page: string, edit: { old: string; new: string }) => {
+    const plan = resolveDiscussEdit(page, "ferry.md", { edits: [edit], dropped: [], overLimit: false });
+    if (!plan.ok) throw new Error(plan.reason);
+    return { plan, a: article(renderWikiHtml(plan.content, resolve)) };
+  };
+  for (const [name, page, old, next] of [
+    ["a nested bullet", "# Ferry\n\n- Top item\n  - The ferry leaves at nine.\n- Last item\n", "- The ferry leaves at nine.", "- The ferry leaves at ten."],
+    ["a nested ordered item", "# Ferry\n\n1. Top item\n   1. The ferry leaves at nine.\n2. Last item\n", "1. The ferry leaves at nine.", "1. The ferry leaves at ten."],
+  ] as const) {
+    test(`${name}, its marker inside the edit, standing once: found`, () => {
+      const { plan, a } = applied(page, { old, new: next });
+      expect(plan.beforeCtx.endsWith("\n" + " ".repeat(page.includes("   1.") ? 3 : 2))).toBe(true);
+      expect(discussState.editWords(plan.beforeCtx, plan.after, plan.afterCtx).text).toBe("The ferry leaves at ten.");
+      expect(discussState.appliedEditTarget(a, plan)?.range.toString()).toBe("The ferry leaves at ten.");
+    });
+  }
+  test("a mark ahead of a line's block markers, wherever it sits, lets the line rules read the line", () => {
+    // At column 0 (the lead split), after the indentation, between a quote and a bullet, a bullet and a checkbox.
+    expect(discussState.markdownWords(`Top\n${S}- item${E}`)).toBe(`Top\n${S}item${E}`);
+    expect(discussState.markdownWords(`Top\n  ${S}- item${E}`)).toBe(`Top\n${S}item${E}`);
+    expect(discussState.markdownWords(`   ${S}1. item`)).toBe(`${S}item`);
+    expect(discussState.markdownWords(`  ${S}## Heading${E}`)).toBe(`${S}Heading${E}`);
+    expect(discussState.markdownWords(`> ${S}- item`)).toBe(`${S}item`);
+    expect(discussState.markdownWords(`- ${S}[ ] task${E}`)).toBe(`${S}task${E}`);
+    // Inside the marker run itself: `-` cut from its space.
+    expect(discussState.markdownWords(`  -${S} item`)).toBe(`${S}item`);
+    // Both marks ahead of the markers (an edit of the marker alone): kept in order.
+    expect(discussState.markdownWords(`${S}${E}- item`)).toBe(`${S}${E}item`);
+  });
+  test("a mark ahead of a table row's pipe: the row is still read cell by cell", () => {
+    expect(discussState.markdownWords(`${S}| a | b |${E}`)).toBe(`${S}  a   b  ${E}`);
+    expect(discussState.markdownWords(`- ${S}| a | b |`)).toBe(`${S}  a   b  `);
+  });
+  test("a mark at a line's end: a separator row is still dropped, and the mark kept (the trail split)", () => {
+    const read = discussState.markdownWords(`| a |\n|---|${E}\n| b |`);
+    expect(read).not.toContain("---");
+    expect(read.split(E).length).toBe(2);
+    expect(discussState.markdownWords(`text${E}`)).toBe(`text${E}`);
+  });
+  test("a separator row with marks at both ends and inside is dropped, its marks kept in order", () => {
+    expect(discussState.markdownWords(`${S}|--${E}-|`)).toBe(`${S}${E}`);
+    expect(discussState.markdownWords(`${S}|---|`)).toBe(S);
+  });
+  test("a fence's opening and closing lines are dropped, their marks kept", () => {
+    expect(discussState.markdownWords(`${S}\`\`\`ts\ncode\n\`\`\`${E}`)).toBe(`${S}\ncode\n${E}`);
+    expect(discussState.markdownWords(`\`\`\`${E}\ncode\n${S}\`\`\``)).toBe(`${E}\ncode\n${S}`);
+    // A mark inside the fence run: still a fence, which a `# ` inside it shows.
+    expect(discussState.markdownWords(`\`\`${S}\`ts\n# kept\n\`\`${E}\`\n# Heading`)).toBe(`${S}\n# kept\n${E}\nHeading`);
+    // A line inside the fence keeps its marks where they are.
+    expect(discussState.markdownWords(`\`\`\`\nco${S}de${E}\n\`\`\``)).toBe(`co${S}de${E}`);
+  });
+  test("a mark inside a line's text stays where it is", () => {
+    expect(discussState.markdownWords(`- The ferry ${S}leaves${E} at ten.`)).toBe(`The ferry ${S}leaves${E} at ten.`);
+  });
+  test("editWords reads the three parts apart when a mark is doubled or lost", () => {
+    expect(discussState.editWords(`ctx ${S} x `, "new", "")).toEqual({ before: `ctx ${S} x `, text: "new", after: "" });
+    expect(discussState.editWords("", "new", ` y ${E} z`)).toEqual({ before: "", text: "new", after: ` y ${E} z` });
+    // An end mark inside the new text itself: the first one is not the edit's end.
+    expect(discussState.editWords("", `ne${E}w`, " after")).toEqual({ before: "", text: `ne${E}w`, after: " after" });
+    // A cut inside a link's URL: both marks lost with it.
+    expect(discussState.editWords("See [a](https://x.invalid/", "p", ") now.")).toEqual({ before: "See [a](https://x.invalid/", text: "p", after: ") now." });
+    expect(discussState.editWords("- Top item\n  ", "- The ferry leaves at ten.", "\n- Last").text).toBe("The ferry leaves at ten.");
+  });
+});

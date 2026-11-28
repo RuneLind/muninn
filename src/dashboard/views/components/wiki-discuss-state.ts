@@ -1495,39 +1495,57 @@ export function markdownWords(md: string): string {
   const out: string[] = [];
   let fence: string | null = null;
   for (const line of md.replace(/\r\n?/g, "\n").split("\n")) {
-    // `editWords`'s marks at a line's edges: the line rules read the line
-    // without them, and a line those rules drop keeps them.
-    const lead = /^[\uE000\uE001]*/.exec(line)![0];
-    const trail = /[\uE000\uE001]*$/.exec(line.slice(lead.length))![0];
-    const raw = line.slice(lead.length, line.length - trail.length);
+    // `editWords`'s marks, wherever they sit: the line rules read the line
+    // without any (`raw`), and a line those rules drop keeps them all, in order.
+    const marks = line.replace(/[^\uE000\uE001]/g, "");
+    const raw = marks ? line.replace(/[\uE000\uE001]/g, "") : line;
     const open = /^\s*(`{3,}|~{3,})/.exec(raw);
     if (fence !== null) {
       if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && !raw.trim().slice(open[1]!.length).trim()) {
         fence = null;
-        if (lead || trail) out.push(lead + trail);
+        if (marks) out.push(marks);
       } else out.push(line);
       continue;
     }
     if (open) {
       fence = open[1]!;
-      if (lead || trail) out.push(lead + trail);
+      if (marks) out.push(marks);
       continue;
     }
     if (/^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(raw)) {
-      if (lead || trail) out.push(lead + trail);
+      if (marks) out.push(marks);
       continue;
     }
-    const l = raw
-      .replace(/^[ \t]*(?:>[ \t]?)+/, "")
-      .replace(/^[ \t]*\[![\w-]+\][+-]?[ \t]*/, "")
-      .replace(/^[ \t]*#{1,6}[ \t]+/, "")
-      .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/, "")
-      .replace(/^\[[ xX]\][ \t]+/, "");
+    // The block markers taken off the front, measured on `raw`: a mark inside
+    // them or the indentation before them goes ahead of the text (where the
+    // table test below reads past it); any other stays where it is, a mark at
+    // the line's end too, since no rule reading `l` anchors at its end.
+    let cut = 0;
+    for (const rule of BLOCK_MARKER_RULES) cut += rule.exec(raw.slice(cut))?.[0].length ?? 0;
+    let lead = "";
+    let l = marks ? "" : raw.slice(cut);
+    for (let i = 0, at = 0; marks && i < line.length; i++) {
+      const ch = line[i]!;
+      if (ch !== EDIT_START && ch !== EDIT_END) {
+        if (at++ >= cut) l += ch;
+      } else if (at <= cut) lead += ch;
+      else l += ch;
+    }
     // A table row: its cells read one by one, as the reader splits them (a pipe inside a code span too).
-    out.push(lead + (/^\s*\|/.test(l) ? l.split("|").map(inlineWords).join(" ") : inlineWords(l)) + trail);
+    out.push(lead + (/^\s*\|/.test(l) ? l.split("|").map(inlineWords).join(" ") : inlineWords(l)));
   }
   return out.join("\n");
 }
+
+/** The block markers {@link markdownWords} takes off a line's front, in
+ *  order: quotes, a callout, a heading, a bullet or number, a checkbox. */
+const BLOCK_MARKER_RULES = [
+  /^[ \t]*(?:>[ \t]?)+/,
+  /^[ \t]*\[![\w-]+\][+-]?[ \t]*/,
+  /^[ \t]*#{1,6}[ \t]+/,
+  /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/,
+  /^\[[ xX]\][ \t]+/,
+];
 
 /** What the mark needs from a preview. */
 export interface EditMarkSource {
@@ -1580,7 +1598,7 @@ const EDIT_END = "\uE001";
  * link or wiki-link label, emphasis or a code span leaves `leaves [` before
  * and `](url) from` after, which read alone keep their markup and match no
  * copy's surroundings. Read apart only when a mark is lost (the cut inside a
- * link's URL or a tag).
+ * link's URL or a tag) or the text already holds one.
  */
 export function editWords(beforeCtx: string, text: string, afterCtx: string): { before: string; text: string; after: string } {
   const read = markdownWords(beforeCtx + EDIT_START + text + EDIT_END + afterCtx);
