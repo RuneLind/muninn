@@ -1907,3 +1907,80 @@ describe("Discuss v3 P3 fix round 2 (1): an applied edit in an indented list ite
     expect(discussState.editWords("- Top item\n  ", "- The ferry leaves at ten.", "\n- Last").text).toBe("The ferry leaves at ten.");
   });
 });
+
+describe("Discuss v3 P3 class check (round 3): every line rule in markdownWords reads the mark-free line", () => {
+  const S = "";
+  const E = "";
+  const mw = discussState.markdownWords;
+  const resolve = (): WikiPageMeta | undefined => undefined;
+  const applied = (page: string, edit: { old: string; new: string }) => {
+    const plan = resolveDiscussEdit(page, "ferry.md", { edits: [edit], dropped: [], overLimit: false });
+    if (!plan.ok) throw new Error(plan.reason);
+    return { plan, a: article(renderWikiHtml(plan.content, resolve)) };
+  };
+  test("fence opening line: a mark in its indentation, inside its run, after its info string", () => {
+    expect(mw(`  ${S}\`\`\`ts\n# kept\n\`\`\`\n# Heading`)).toBe(`${S}\n# kept\nHeading`);
+    expect(mw(`~${S}~~\n# kept\n~~~`)).toBe(`${S}\n# kept`);
+    expect(mw(`\`\`\`ts${E}\n# kept\n\`\`\``)).toBe(`${E}\n# kept`);
+  });
+  test("fence closing line: a mark in its indentation or at its end still closes it", () => {
+    expect(mw(`\`\`\`\ncode\n  ${E}\`\`\`\n# Heading`)).toBe(`code\n${E}\nHeading`);
+    expect(mw(`\`\`\`\ncode\n\`\`\`${E}\n# Heading`)).toBe(`code\n${E}\nHeading`);
+  });
+  test("separator row: a mark in its indentation is dropped with it, kept", () => {
+    expect(mw(`  ${S}|---|---|`)).toBe(S);
+    expect(mw(`  |---|---|${E}`)).toBe(E);
+  });
+  for (const [rule, line, words] of [
+    ["quote", "  > text", "text"],
+    ["callout", "  [!note]+ text", "text"],
+    ["heading", "  ## text", "text"],
+    ["bullet", "  - text", "text"],
+    ["number", "  12) text", "text"],
+    ["checkbox", "- [x] text", "text"],
+  ] as const) {
+    test(`block marker «${rule}»: a mark at every edge it reads`, () => {
+      // Every split point of the marker prefix, the start mark there.
+      const prefix = line.length - words.length;
+      for (let i = 0; i <= prefix; i++) expect(mw(line.slice(0, i) + S + line.slice(i))).toBe(S + words);
+      // An end mark at the line's end, and both marks on an edit of the marker alone.
+      expect(mw(line + E)).toBe(words + E);
+      expect(mw(line.slice(0, prefix) + S + E + words)).toBe(S + E + words);
+    });
+  }
+  test("block markers run in order: a quote before a heading, a callout or a bullet; a bullet before a checkbox", () => {
+    expect(mw("> # Heading")).toBe("Heading");
+    expect(mw(`> ${S}# Heading${E}`)).toBe(`${S}Heading${E}`);
+    expect(mw("> [!note] text")).toBe("text");
+    expect(mw("> - item")).toBe("item");
+    expect(mw("- [ ] task")).toBe("task");
+  });
+  test("table row test: a start mark in the indentation of an indented row (a table nested in a list item)", () => {
+    expect(mw(`  ${S}| The ferry leaves at nine. | x |${E}`)).toBe(`  ${S}  The ferry leaves at nine.   x  ${E}`);
+    expect(mw(` ${S} | a | b |`)).toBe(` ${S}   a   b  `);
+    expect(mw(`\t${S}| a |`)).toBe(`\t${S}  a  `);
+  });
+  test("table cell split: a mark at a pipe goes with the cell it touches, a mark in a cell stays in it", () => {
+    expect(mw(`  | a ${S}| b |${E}`)).toBe(`    a ${S}  b  ${E}`);
+    expect(mw(`  | a |${S} b ${E}| c |`)).toBe(`    a  ${S} b ${E}  c  `);
+    expect(mw(`  | **a${S}b** | c |`)).toBe(`    a${S}b   c  `);
+  });
+  test("inline emphasis at a line's edges: a mark there reads as the line's start or end did", () => {
+    expect(mw(`${S}_at nine_${E}`)).toBe(`${S}at nine${E}`);
+    expect(mw(`  - ${S}*at nine*${E}`)).toBe(`${S}at nine${E}`);
+  });
+  for (const [name, page, old, next] of [
+    ["a table nested in a list item", "# Ferry\n\n- Item\n\n  | Col | Other |\n  |---|---|\n  | The ferry leaves at nine. | x |\n\n- Last item\n", "| The ferry leaves at nine. | x |", "| The ferry leaves at ten. | x |"],
+    ["a table nested in a numbered list item", "# Ferry\n\n1. Item\n\n   | Col | Other |\n   |---|---|\n   | The ferry leaves at nine. | x |\n\n2. Last item\n", "| The ferry leaves at nine. | x |", "| The ferry leaves at ten. | x |"],
+    ["a table nested two list levels deep", "# Ferry\n\n- Top\n  - Item\n\n    | Col | Other |\n    |---|---|\n    | The ferry leaves at nine. | x |\n\n- Last item\n", "| The ferry leaves at nine. | x |", "| The ferry leaves at ten. | x |"],
+  ] as const) {
+    test(`${name}, the edit starting at the row's pipe: appliedEditTarget finds the single copy`, () => {
+      const { plan, a } = applied(page, { old, new: next });
+      expect(plan.beforeCtx.endsWith(" ")).toBe(true);
+      expect(discussState.editWords(plan.beforeCtx, plan.after, plan.afterCtx).text.trim().replace(/\s+/g, " ")).toBe("The ferry leaves at ten. x");
+      expect(a.querySelectorAll("table").length).toBe(1);
+      // A range across cells reads their text with no space between.
+      expect(discussState.appliedEditTarget(a, plan)?.range.toString().replace(/\s+/g, "")).toBe("Theferryleavesatten.x");
+    });
+  }
+});

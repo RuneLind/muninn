@@ -1491,12 +1491,23 @@ function inlineWords(line: string): string {
  * written. Enough to find a passage and score its surroundings, where white
  * space is ignored; the route's `markText` is the fallback.
  */
+// `editWords`'s marks against the line rules (class check, fix round 3). Every
+// rule below reads `raw`, the line with its marks taken off; the marks go back
+// by their offset in `raw` afterwards:
+// - fence open/close, separator row: tested on `raw`; the line is dropped and
+//   keeps all its marks, in order. A line inside a fence is kept as written.
+// - BLOCK_MARKER_RULES (order pinned by a test): measured on `raw`; a mark at
+//   or before the cut goes ahead of the text.
+// - table-row test and cell split: on the clean rest; a mark joins the cell
+//   whose span holds its offset (at a pipe: the cell before it).
+// - inlineWords then reads each piece WITH its marks (round 1: a cut inside a
+//   link label or emphasis must survive). Its one anchored rule, emphasis,
+//   tests `^`/`$`; a mark at the piece's edge matches `[^\w*]` wherever the
+//   anchor did, so the result is the same.
 export function markdownWords(md: string): string {
   const out: string[] = [];
   let fence: string | null = null;
   for (const line of md.replace(/\r\n?/g, "\n").split("\n")) {
-    // `editWords`'s marks, wherever they sit: the line rules read the line
-    // without any (`raw`), and a line those rules drop keeps them all, in order.
     const marks = line.replace(/[^\uE000\uE001]/g, "");
     const raw = marks ? line.replace(/[\uE000\uE001]/g, "") : line;
     const open = /^\s*(`{3,}|~{3,})/.exec(raw);
@@ -1516,25 +1527,40 @@ export function markdownWords(md: string): string {
       if (marks) out.push(marks);
       continue;
     }
-    // The block markers taken off the front, measured on `raw`: a mark inside
-    // them or the indentation before them goes ahead of the text (where the
-    // table test below reads past it); any other stays where it is, a mark at
-    // the line's end too, since no rule reading `l` anchors at its end.
     let cut = 0;
     for (const rule of BLOCK_MARKER_RULES) cut += rule.exec(raw.slice(cut))?.[0].length ?? 0;
+    const body = raw.slice(cut);
+    // Each mark with its offset in `body`; one at or before the cut is `lead`.
     let lead = "";
-    let l = marks ? "" : raw.slice(cut);
+    const placed: [number, string][] = [];
     for (let i = 0, at = 0; marks && i < line.length; i++) {
       const ch = line[i]!;
-      if (ch !== EDIT_START && ch !== EDIT_END) {
-        if (at++ >= cut) l += ch;
-      } else if (at <= cut) lead += ch;
-      else l += ch;
+      if (ch !== EDIT_START && ch !== EDIT_END) at++;
+      else if (at <= cut) lead += ch;
+      else placed.push([at - cut, ch]);
     }
     // A table row: its cells read one by one, as the reader splits them (a pipe inside a code span too).
-    out.push(lead + (/^\s*\|/.test(l) ? l.split("|").map(inlineWords).join(" ") : inlineWords(l)));
+    const spans: [number, number][] = [];
+    if (/^\s*\|/.test(body)) for (let from = 0, to; from <= body.length; from = to + 1) spans.push([from, (to = indexOrEnd(body, "|", from))]);
+    else spans.push([0, body.length]);
+    let next = 0;
+    out.push(lead + spans.map(([from, to]) => {
+      let piece = "";
+      let at = from;
+      for (; next < placed.length && placed[next]![0] <= to; next++) {
+        piece += body.slice(at, placed[next]![0]) + placed[next]![1];
+        at = placed[next]![0];
+      }
+      return inlineWords(piece + body.slice(at, to));
+    }).join(" "));
   }
   return out.join("\n");
+}
+
+/** Where `ch` next stands in `s` from `from`, else the end of `s`. */
+function indexOrEnd(s: string, ch: string, from: number): number {
+  const i = s.indexOf(ch, from);
+  return i === -1 ? s.length : i;
 }
 
 /** The block markers {@link markdownWords} takes off a line's front, in
