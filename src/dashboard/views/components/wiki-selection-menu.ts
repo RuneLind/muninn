@@ -112,7 +112,7 @@ import {
 } from "./wiki-discuss-tab.ts";
 import { revealRange } from "./wiki-hash-target.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX } from "../../../wiki/discuss-bounds.ts";
-import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, rewordDraft, turnLive, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
+import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, rewordDraft, startsWithRewordPrompt, turnLive, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 import {
   CARD_CLOSED_ELSEWHERE,
   cardContinueHtml,
@@ -1181,7 +1181,8 @@ const FOLLOW_MSG_HELD_ATTR = "data-sel-follow-held";
  *  naming the card's first turn as its origin (D9), about the passage that
  *  turn stored, so it works after the selection is gone. An Explore turn,
  *  except (Discuss v3 P3) «✎ Put this in the page» (`put`: the box's text,
- *  else {@link PUT_QUESTION}), a box «Change the wording» marked, and an
+ *  else {@link PUT_QUESTION}), a box «Change the wording» marked (while its
+ *  prompt still starts the box), and an
  *  overtaken edit's «Ask again» (`again`: that turn's question, the box left
  *  as it is): each an Edit turn, since only an Edit turn gets the rules that
  *  let it propose an edit. The posted user follows R2 like every send; the
@@ -1214,7 +1215,10 @@ function sendFollowUp(card: HTMLElement, how: "box" | "put" | { again: string } 
   paintTurnCard(card);
 }
 
-/** On the card's box form: its next Send is an Edit turn («Change the wording» filled it). */
+/** On the card's box form: its next Send is an Edit turn («Change the wording»
+ *  filled it). The mark belongs to that prompt: it holds while the box still
+ *  starts with it, and an edit that empties the box or replaces the prompt
+ *  takes it off ({@link followInputEdited}); only the button puts it back. */
 const EDIT_NEXT_ATTR = "data-sel-edit-next";
 
 function markEditNext(card: Element, on: boolean): void {
@@ -1223,6 +1227,13 @@ function markEditNext(card: Element, on: boolean): void {
   form.toggleAttribute(EDIT_NEXT_ATTR, on);
   const send = form.querySelector<HTMLButtonElement>("[data-sel-followup-send]");
   if (send) send.textContent = on ? SEND_AS_EDIT : "Send";
+}
+
+/** The card's box was edited: a box no longer starting with «Change the
+ *  wording»'s prompt (emptied, or the prompt replaced) sends Explore again. */
+function followInputEdited(input: HTMLInputElement): void {
+  const card = input.closest(`.${SEL_CARD_CLASS}`);
+  if (card && !startsWithRewordPrompt(input.value)) markEditNext(card, false);
 }
 
 /** «Change the wording» from a card (the tab's handler, through
@@ -1541,6 +1552,11 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
     e.preventDefault();
     const card = form.closest<HTMLElement>(`.${SEL_CARD_CLASS}`);
     if (card) sendFollowUp(card);
+  });
+  // Its box edited: the «Change the wording» mark goes with its prompt.
+  document.addEventListener("input", (e) => {
+    const input = (e.target as HTMLElement | null)?.closest?.<HTMLInputElement>(`.${SEL_CARD_CLASS} [data-sel-followup-input]`);
+    if (input) followInputEdited(input);
   });
   // The bar is placed in the viewport: it follows the selection when the page
   // scrolls or resizes. The menu closes on a scroll that moves the selection,

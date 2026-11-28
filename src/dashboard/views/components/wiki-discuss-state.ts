@@ -857,14 +857,15 @@ function lineSpan(p: DiscussEditPreview): string {
 
 /**
  * The proposed edit's card (P4). Only the current turn's edit is offered: an
- * older turn's says a newer turn follows. The diff shows the file's text in
+ * older turn's says a newer turn follows, unless it is unsettled
+ * ({@link editUnsettled}), which keeps its card until it settles. The diff shows the file's text in
  * the range struck and what replaces it, with the page around it; then the
  * lint findings the edit adds, and Apply, «Change the wording» and Discard.
  */
 export function discussEditHtml(t: DiscussTurnView, current: boolean, inCard = false): string {
   const key = esc(t.key);
   const e = t.edit;
-  if (!current && e?.state !== "applied") {
+  if (!current && e?.state !== "applied" && !editUnsettled(e)) {
     if (inCard && e?.state !== "discarded") return overtakenEditHtml(t);
     return `<div class="wiki-discuss-edit-note">This answer proposed an edit. A newer turn follows, so it is no longer offered.</div>`;
   }
@@ -905,6 +906,13 @@ export function discussEditHtml(t: DiscussTurnView, current: boolean, inCard = f
   }
   parts.push(`</div>`);
   return parts.join("");
+}
+
+/** An Apply running, or one whose answer was lost and is not settled: its
+ *  edit keeps its controls (Check again, Discard) when a newer turn ran, and
+ *  holds off every send until it settles (fix round 1 batch 2, D). */
+export function editUnsettled(e: DiscussTurnView["edit"] | null | undefined): boolean {
+  return e?.state === "applying" || e?.retry === "lost";
 }
 
 /** The line an overtaken edit's card shows (Discuss v3 P3). */
@@ -1447,7 +1455,13 @@ export const DISCUSS_REWORD_PROMPT = "Propose another wording for that edit, for
  *  already starts with the prompt, its trailing space edited or not, is kept. */
 export function rewordDraft(current: string): string {
   if (!current.trim()) return DISCUSS_REWORD_PROMPT;
-  return current.trimStart().startsWith(DISCUSS_REWORD_PROMPT.trimEnd()) ? current : DISCUSS_REWORD_PROMPT + current;
+  return startsWithRewordPrompt(current) ? current : DISCUSS_REWORD_PROMPT + current;
+}
+
+/** Whether the box still starts with «Change the wording»'s prompt (its
+ *  trailing space edited or not): a card's Edit-turn mark holds only then. */
+export function startsWithRewordPrompt(text: string): boolean {
+  return text.trimStart().startsWith(DISCUSS_REWORD_PROMPT.trimEnd());
 }
 
 /** One line's inline markdown as the reader shows it: a code span's text

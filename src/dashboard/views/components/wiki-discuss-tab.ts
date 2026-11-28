@@ -77,6 +77,7 @@ import {
   editMarkTarget,
   editMarkWords,
   openFoldsAround,
+  editUnsettled,
   rewordDraft,
   currentTurn,
   discussEarlierHtml,
@@ -358,10 +359,11 @@ export function startInlineTurn(question: string, passage: DiscussPassage, selec
 
 /** What holds off a new turn of `d` (its refusal): a turn of it still
  *  running, from the tab or a card, or an Apply in flight or with a lost
- *  answer not settled. Null when a turn may start. */
+ *  answer not settled, on any turn (a newer turn that arrived meanwhile from
+ *  /chat or another tab does not settle it). Null when a turn may start. */
 function heldOff(d: DiscussionView): { refused: string; busy: true; busyWhy?: string } | null {
   if (discussionLive(d)) return { refused: "This page's discussion has a turn still running: ask when it has ended.", busy: true };
-  const unsettled = currentTurn(d)?.edit;
+  const unsettled = d.turns.map((t) => t.edit).find(editUnsettled);
   if (unsettled?.state === "applying")
     return { refused: "This page's discussion has an Apply still running: ask when it has ended.", busy: true, busyWhy: "an Apply in the page's discussion is still running, so not in it" };
   if (unsettled?.retry === "lost")
@@ -659,7 +661,8 @@ function retryEdit(key: string, offPane = false): void {
   const d = here();
   const t = turnByKey(key);
   const e = t?.edit;
-  if (!d || !t || !e?.retry || (e.state !== "refused" && e.state !== "failed") || currentTurn(d) !== t || discussSendBlocked()) return;
+  // A lost Apply is settled on its own turn, current or not (fix round 1 batch 2, D).
+  if (!d || !t || !e?.retry || (e.state !== "refused" && e.state !== "failed") || (currentTurn(d) !== t && e.retry !== "lost") || discussSendBlocked()) return;
   if (e.retry === "lost") void settleLostApply(d, t, e.preview ?? null, offPane);
   else void previewEdit(t);
 }

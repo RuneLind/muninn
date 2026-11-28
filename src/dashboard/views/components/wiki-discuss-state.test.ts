@@ -1745,6 +1745,31 @@ describe("Discuss v3 P3: an applied edit's place, and an overtaken edit in a car
     t.edit = { state: "applied", preview: null, message: "Applied." };
     expect(discussState.discussEditHtml(t, false, true)).toContain('data-edit-state="applied"');
   });
+
+  test("fix round 1 batch 2 D: an unsettled edit (a lost Apply answer, an Apply running) keeps its controls when a newer turn ran, in a card and in the tab", () => {
+    const t = discussState.newTurn("k2", "Q", null);
+    const preview = { before: "at nine", after: "at ten", beforeCtx: "", afterCtx: "", fromLine: 1, toLine: 1, baseHash: "b", previewHash: "p", findings: [] } as unknown as discussState.DiscussEditPreview;
+    Object.assign(t, { state: "done", proposedEdit: true, proposedNew: "at ten" });
+    for (const inCard of [true, false]) {
+      t.edit = { state: "failed", preview: null, message: "Apply's answer did not arrive.", retry: "lost" };
+      const lost = discussState.discussEditHtml(t, false, inCard);
+      expect(lost).toContain('data-discuss-repreview="k2">Check again');
+      expect(lost).toContain('data-discuss-discard="k2"');
+      expect(lost).not.toContain("data-sel-ask-again");
+      expect(lost).not.toContain("no longer offered");
+      t.edit = { state: "refused", preview: null, message: "Lost, then refused.", retry: "lost" };
+      expect(discussState.discussEditHtml(t, false, inCard)).toContain("Check again");
+      t.edit = { state: "applying", preview, message: null };
+      const applying = discussState.discussEditHtml(t, false, inCard);
+      expect(applying).toContain('data-edit-state="applying"');
+      expect(applying).toContain("Applying…");
+      expect(applying).toContain('data-discuss-discard="k2" disabled');
+      expect(applying).not.toContain("data-sel-ask-again");
+    }
+    // Settled (a refusal that is not a lost answer): overtaken as before.
+    t.edit = { state: "refused", preview: null, message: "Stale.", retry: "preview" };
+    expect(discussState.discussEditHtml(t, false, true)).toContain("data-sel-ask-again");
+  });
 });
 
 describe("Discuss v3 P3 fix round 1 batch 1 (A): an applied edit inside inline markup lands on the edited copy, or nowhere", () => {

@@ -3219,3 +3219,106 @@ test("P3: «✎ Put this in the page» with an empty box is an Edit turn asking 
     discussWiki = "w";
   }
 });
+
+/** «Change the wording» on a fresh card, then the box edited by `edit` (an
+ *  `input` event as typing gives) and submitted: the POST and the Send label. */
+async function rewordThenEdit(wiki: string, edit: (input: HTMLInputElement) => void): Promise<{ post: Record<string, unknown> | undefined; label: string; marked: boolean }> {
+  discussWiki = wiki;
+  threadRead = () => json({ userId: "u1", bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  try {
+    const card = await followCardWithEdit(`${wiki}-1`, 1);
+    (card.querySelector("[data-discuss-reword]") as HTMLButtonElement).click();
+    const box = cardBox(card);
+    expect(box.send.textContent).toBe("Send as edit");
+    edit(box.input);
+    box.input.dispatchEvent(new Event("input", { bubbles: true }));
+    const label = box.send.textContent ?? "";
+    const marked = card.querySelector("form.wiki-sel-follow")!.hasAttribute("data-sel-edit-next");
+    const before = posts.length;
+    card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    const post = posts.length > before ? posts.at(-1) : undefined;
+    push!("turn", { turnId: `${wiki}-2`, seq: 2, discussionId: `thread-${wiki}` });
+    await endTurn();
+    return { post, label, marked };
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+  }
+}
+
+test("fix round 1 batch 2 C: «Change the wording», then the box emptied and a new question typed: an Explore turn, Send reads «Send» again", async () => {
+  const r = await rewordThenEdit("w-b2c-clear", (input) => {
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.value = "What does this paragraph mean?";
+  });
+  expect(r.label).toBe("Send");
+  expect(r.marked).toBe(false);
+  expect(r.post).toMatchObject({ mode: "explore", question: "What does this paragraph mean?" });
+});
+
+test("fix round 1 batch 2 C: «Change the wording», then its prompt replaced by another text: an Explore turn; a prompt kept and added to stays an Edit turn", async () => {
+  const replaced = await rewordThenEdit("w-b2c-replace", (input) => void (input.value = "Who wrote this?"));
+  expect(replaced.label).toBe("Send");
+  expect(replaced.marked).toBe(false);
+  expect(replaced.post).toMatchObject({ mode: "explore", question: "Who wrote this?" });
+  const kept = await rewordThenEdit("w-b2c-kept", (input) => void (input.value += "shorter"));
+  expect(kept.label).toBe("Send as edit");
+  expect(kept.post).toMatchObject({ mode: "edit", question: "Propose another wording for that edit, for the same passage: shorter" });
+});
+
+test("fix round 1 batch 2 D: a newer turn merged into the discussion while the card's Apply runs, then its answer is lost: the card keeps its controls and its box stays held off until «Check again» settles it", async () => {
+  discussWiki = "w-r1b2-d";
+  const empty = { userId: "u1", bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] };
+  threadRead = () => json(empty);
+  const realConfirm = g.confirm;
+  g.confirm = () => true;
+  // A turn run elsewhere (/chat, another tab): the read lists it after the card's.
+  const row = (id: string, seq: number, question: string, proposedEdit: unknown) => ({
+    id: `m-${id}`, role: "user", content: question, createdAt: seq,
+    turn: { id, discussionId: "thread-d", seq, selection: null, question, answer: "A.", endState: "done", error: null, toolCalls: [], proposedEdit, editAppliedAt: null, createdAt: seq },
+  });
+  const newer = () => {
+    threadRead = () => json({ ...empty, thread: { id: "thread-d" }, messages: [row("d-1", 1, "Q", { edits: [{ old: EDIT_OLD, new: EDIT_NEW }], dropped: [], overLimit: false }), row("d-2", 2, "Elsewhere?", null)] });
+    // A thread read again: what a delete of an earlier discussion does.
+    const del = document.createElement("button");
+    del.setAttribute("data-discuss-delete-thread", "old-thread");
+    document.body.appendChild(del);
+    del.click();
+    del.remove();
+  };
+  try {
+    const card = await followCardWithEdit("d-1", 1);
+    const box = cardBox(card);
+    checkAnswers.push(gateway);
+    await applyHeld(card, gateway, async () => {
+      newer();
+      await settle();
+      expect(document.querySelector('#discussBody [data-turn-key="s:d-2"]')).toBeTruthy();
+      // Still running: «Applying…», no «Ask again», the box held off.
+      expect(card.querySelector("[data-discuss-apply]")?.textContent).toBe("Applying…");
+      expect(card.querySelector("[data-sel-ask-again]")).toBeNull();
+      expect(box.send.disabled).toBe(true);
+      expect(box.msg.textContent).toContain("an Apply still running");
+    });
+    // Lost: «Check again» and «Discard» stay, no «Ask again», the box held off with the reason.
+    expect(card.querySelector("[data-discuss-repreview]")?.textContent).toBe("Check again");
+    expect(card.querySelector("[data-discuss-discard]")).toBeTruthy();
+    expect(card.querySelector("[data-sel-ask-again]")).toBeNull();
+    expect(box.send.disabled).toBe(true);
+    expect(card.querySelector<HTMLButtonElement>("[data-sel-put]")!.disabled).toBe(true);
+    expect(box.msg.textContent).toContain("Apply's answer was lost");
+    // «Check again» works on the overtaken turn: the check finds it written.
+    checkAnswers.push(() => json({ ok: false, reason: "applied", error: "already applied" }, 409));
+    card.querySelector<HTMLButtonElement>("[data-discuss-repreview]")!.click();
+    await settle();
+    expect(card.querySelector(".wiki-discuss-edit-done")?.textContent).toBe(LOST_APPLY_APPLIED);
+    expect(box.send.disabled).toBe(false);
+  } finally {
+    checkAnswers.length = 0;
+    g.confirm = realConfirm;
+    discussWiki = "w";
+    threadRead = null;
+  }
+});
