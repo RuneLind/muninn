@@ -2,6 +2,7 @@ import { test, expect, describe } from "bun:test";
 import path from "node:path";
 import { connectorSelectorScript } from "./connector-selector.ts";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
+import { CHAT_WIKI_CLOSED_NEUTRAL_TEXT, CHAT_WIKI_CLOSED_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
 
 /**
  * Regression harness for the connector STAMP — the chat page's habit of writing
@@ -336,6 +337,8 @@ async function pageHarness(opts: {
     "function escapeHtml(s){return s;} function escapeAttr(s){return s;} function timeAgo(){return '';}" +
     "function getBotInfo(){return null;} function getSkipExtractions(){return false;} function scrollToBottom(){}" +
     "async function selectBot(_b, t){ activeConvId = 'C1'; activeThreadId = null; await loadThreads(t); }" +
+    // The real bar (renderWikiBar, WIKI_CLOSED_TEXT, wikiThreadClosedHere); its own tests are wiki-thread-messages.test.ts's.
+    wikiThreadBarScript() +
     threadManagerScript() +
     connectorSelectorScript() +
     (await deepLinkBlockSource()) +
@@ -364,7 +367,7 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
   const MAIN = { id: "M1", name: "main", kind: "chat" };
   const wikiT1 = (closedAt?: number) => ({ id: "T1", name: "wiki: plans/a.mdx", kind: "wiki", botName: "jarvis", userId: "u1", wiki: "mimir", relPath: "plans/a.mdx", ...(closedAt ? { closedAt } : {}) });
 
-  test("one the list omits but a lookup finds open: no selector, no stamp, a header naming it, and a 409 closed gives the text back (the Jira control: jira-entry.test.ts)", async () => {
+  test("one the list omits but a lookup finds open: no selector, no stamp, a header naming it, and a 409 closed (closed elsewhere) turns it read-only with the closed note, keeping the text (the Jira control: jira-entry.test.ts)", async () => {
     const h = await pageHarness({ list: [MAIN], byId: wikiT1(), sendStatus: 409, sendError: { error: "the discussion was closed with Start over", reason: "closed" } });
     await h.made.handleDeepLink();
     expect(h.made.active()).toBe("T1");
@@ -376,7 +379,12 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     expect(h.patches).toEqual([]);
     expect(h.sends).toHaveLength(1);
     expect(h.input.value).toBe("Is it still open?");
-    expect(h.notices).toEqual(["the discussion was closed with Start over"]);
+    // Not the pane's wording: the view is the closed thread's, its note and all (Discuss v3 P4 fix round 1, B).
+    // No read has named the wiki writable here (the harness stubs it), so the note is the neutral one, not D14's (fix round 2).
+    expect(h.notices).toEqual([]);
+    expect(h.title()).toContain("(closed)");
+    expect(h.input.disabled).toBe(true);
+    expect(h.input.placeholder).toBe(CHAT_WIKI_CLOSED_NEUTRAL_TEXT);
   });
 
   test("a closed one is read-only: the box is disabled, a send does nothing, nothing is stamped", async () => {
@@ -388,7 +396,9 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     expect(h.title()).toContain("(closed)");
     expect(h.input.disabled).toBe(true);
     expect(h.send.disabled).toBe(true);
-    expect(h.input.placeholder).toBe("Closed with Start over: the page's Discuss tab starts a new discussion.");
+    // Before a read names the wiki writable: the neutral note (fix round 2); D14's text itself is pinned here.
+    expect(h.input.placeholder).toBe(CHAT_WIKI_CLOSED_NEUTRAL_TEXT);
+    expect(CHAT_WIKI_CLOSED_TEXT).toBe("Closed with Start over: the page's next question starts a new discussion.");
     h.input.value = "typed anyway";
     await h.made.sendMessage();
     expect(h.sends).toEqual([]);
