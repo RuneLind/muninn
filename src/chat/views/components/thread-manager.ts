@@ -14,7 +14,7 @@
 //
 // Defines for the other scripts (threadKindScript): findThread, isWikiThread,
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
-// renderWikiBar and WIKI_CLOSED_TEXT (a closed wiki thread's placeholder).
+// renderWikiBar and wikiClosedNote (a closed wiki thread's placeholder).
 
 import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKER } from "../../../wiki/discuss-bounds.ts";
 
@@ -333,10 +333,11 @@ export function threadManagerScript(): string {
     // Highlight in sidebar
     renderThreadList();
 
-    // Enable input; a closed wiki thread is read-only (its page starts a new one)
+    // Enable input; a closed wiki thread is read-only, its note the bar's (D14's
+    // only once a read has named the wiki writable)
     chatInput.disabled = closedWiki;
     chatSend.disabled = closedWiki;
-    chatInput.placeholder = closedWiki ? WIKI_CLOSED_TEXT : 'Type a message...';
+    chatInput.placeholder = closedWiki ? wikiClosedNote(threadId) : 'Type a message...';
     // A wiki thread's page bar (wiki-thread-bar.ts); the message read fills in its title.
     renderWikiBar(threadId, null, false);
 

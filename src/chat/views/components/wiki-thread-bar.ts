@@ -24,17 +24,20 @@ export const CHAT_WIKI_THREAD_PATH = "/api/wiki/discuss/thread";
 export const CHAT_WIKI_CLOSE_PATH = "/api/wiki/discuss/thread/close";
 export const CHAT_WIKI_CONTINUE_PATH = "/api/wiki/discuss/continue";
 
-/** What a closed wiki thread's box and bar say (D14). */
+/** What a closed wiki thread's box and bar say once a read has named its wiki writable (D14). */
 export const CHAT_WIKI_CLOSED_TEXT = "Closed with Start over: the page's next question starts a new discussion.";
-/** The bar's note on a closed thread whose wiki is read-only here: its page
- *  starts no new discussion, so D14's note would be false. */
+/** The note on a closed thread whose wiki is read-only here: its page starts
+ *  no new discussion, so D14's note would be false. */
 export const CHAT_WIKI_CLOSED_READONLY_TEXT = "Closed. This wiki is read-only here: nothing on it is sent to a model.";
+/** The note before any read has said which (the switch's first draw, a failed read). */
+export const CHAT_WIKI_CLOSED_NEUTRAL_TEXT = "Closed: this discussion is read-only.";
 
 export function wikiThreadBarScript(): string {
   return `
   var WIKI_EXPLAIN_QUESTION = ${JSON.stringify(EXPLAIN_QUESTION)};
   var WIKI_CLOSED_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_TEXT)};
   var WIKI_CLOSED_READONLY_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_READONLY_TEXT)};
+  var WIKI_CLOSED_NEUTRAL_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_NEUTRAL_TEXT)};
   // The page the active wiki thread's read named ({threadId, wiki, relPath,
   // traceKey, title}), and the newest answer the read ties to a turn
   // ({turnId, messageId}: Continue sits under that answer and names that turn).
@@ -49,11 +52,35 @@ export function wikiThreadBarScript(): string {
   // Per wiki thread: the read's \`readOnly\` (the reader's root rule). Start
   // over is drawn only once a read has said false; Continue never when true.
   var wikiReadOnly = {};
+  // Per wiki thread: how many live messages have moved \`wikiTurnLive\`. A read
+  // stamped before a live message seeds nothing: the live message is newer.
+  var wikiLiveSeq = {};
 
   function noteWikiLiveMessage(threadId, sender) {
     if (!threadId || !isWikiThread(threadId)) return;
-    if (sender === 'user') wikiTurnLive[threadId] = true;
-    else if (sender === 'bot') wikiTurnLive[threadId] = false;
+    if (sender !== 'user' && sender !== 'bot') return;
+    wikiTurnLive[threadId] = sender === 'user';
+    wikiLiveSeq[threadId] = (wikiLiveSeq[threadId] || 0) + 1;
+  }
+
+  function wikiLiveStamp(threadId) {
+    return wikiLiveSeq[threadId] || 0;
+  }
+
+  // A read's \`wikiPage\` (the thread read's, or the re-read after a live
+  // answer): \`readOnly\` always, \`turnRunning\` only when no live message has
+  // arrived since the read was sent (\`stamp\`; none given: always).
+  function seedWikiTurnState(threadId, page, stamp) {
+    if (!threadId || !page) return;
+    wikiReadOnly[threadId] = page.readOnly === true;
+    if (stamp === undefined || stamp === wikiLiveStamp(threadId)) wikiTurnLive[threadId] = !!page.turnRunning;
+  }
+
+  // A closed wiki thread's note, box and bar alike: D14's only once a read
+  // has named the wiki writable, the read-only one once it named it read-only.
+  function wikiClosedNote(threadId) {
+    var ro = wikiReadOnly[threadId];
+    return ro === true ? WIKI_CLOSED_READONLY_TEXT : ro === false ? WIKI_CLOSED_TEXT : WIKI_CLOSED_NEUTRAL_TEXT;
   }
 
   // A thread closed anywhere is read-only here: header, box and bar (D14).
@@ -99,8 +126,8 @@ export function wikiThreadBarScript(): string {
 
   // Called on every thread switch (page null until the read answers) and again
   // once the message read answers (fromRead: its \`wikiPage\`, or null when it
-  // named none). Hidden on any other thread.
-  function renderWikiBar(threadId, page, fromRead) {
+  // named none; stamp: wikiLiveStamp when it was sent). Hidden on any other thread.
+  function renderWikiBar(threadId, page, fromRead, stamp) {
     var bar = document.getElementById('chatWikiBar');
     if (!bar) return;
     var t = findThread(threadId);
@@ -111,10 +138,7 @@ export function wikiThreadBarScript(): string {
       wikiContinueAnswer = null;
       return;
     }
-    if (fromRead && page) {
-      wikiTurnLive[threadId] = !!page.turnRunning;
-      wikiReadOnly[threadId] = page.readOnly === true;
-    }
+    if (fromRead && page) seedWikiTurnState(threadId, page, stamp);
     var writable = wikiReadOnly[threadId] === false;
     var p = page || { wiki: t.wiki || '', relPath: t.relPath || null, traceKey: t.traceKey || null, title: null };
     activeWikiPage = { threadId: threadId, wiki: p.wiki, relPath: p.relPath, traceKey: p.traceKey, title: p.title };
@@ -127,10 +151,11 @@ export function wikiThreadBarScript(): string {
       + (p.relPath && !closed && writable ? '<button type="button" class="chat-wiki-btn" data-wiki-start-over>Start over</button>' : '')
       + '<span class="chat-wiki-earlier-slot" data-wiki-earlier-slot></span>'
       + '</div>'
-      + (closed ? '<div class="chat-wiki-closed" data-wiki-closed>' + escapeHtml(wikiReadOnly[threadId] ? WIKI_CLOSED_READONLY_TEXT : WIKI_CLOSED_TEXT) + '</div>' : '')
+      + (closed ? '<div class="chat-wiki-closed" data-wiki-closed>' + escapeHtml(wikiClosedNote(threadId)) + '</div>' : '')
       + '<div class="chat-wiki-error" data-wiki-bar-error hidden></div>';
     bar.innerHTML = html;
     bar.hidden = false;
+    if (closed && activeThreadId === threadId) chatInput.placeholder = wikiClosedNote(threadId);
     var so = bar.querySelector('[data-wiki-start-over]');
     if (so) so.onclick = function() { wikiStartOver(threadId); };
     // Once per switch: on the read's render, not the switch's first one.
@@ -313,13 +338,17 @@ export function wikiThreadBarScript(): string {
   }
 
   // A live answer on the active wiki thread: read the turns again for
-  // Continue's turn and any new chip (live messages carry no turn).
+  // Continue's turn and any new chip (live messages carry no turn), and the
+  // turn state again: a thread read that landed after the answer may have
+  // seeded a turn the answer had already ended.
   async function refreshWikiTurns(threadId) {
     if (!activeConvId || !threadId) return;
+    var stamp = wikiLiveStamp(threadId);
     try {
       var res = await authedFetch('/chat/conversations/' + activeConvId + '/messages?thread=' + encodeURIComponent(threadId));
       if (!res.ok) return;
       var data = await res.json();
+      seedWikiTurnState(threadId, data.wikiPage, stamp);
       applyWikiTurns(threadId, data.messages || []);
     } catch {}
   }

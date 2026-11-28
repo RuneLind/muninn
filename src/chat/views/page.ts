@@ -1264,6 +1264,7 @@ const CHAT_SCRIPT = `
       var url = '/chat/conversations/' + activeConvId + '/messages';
       if (threadId) url += '?thread=' + encodeURIComponent(threadId);
       var readConvId = activeConvId;
+      var readStamp = wikiLiveStamp(threadId);
       var res = await authedFetch(url);
       var data = await res.json();
       var msgs = data.messages || [];
@@ -1291,7 +1292,7 @@ const CHAT_SCRIPT = `
       // over in another tab or the reader): drawn again, read-only.
       if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) { selectThread(threadId); return; }
       // A wiki thread's page bar, before the replay: a chip reads the page it names.
-      if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true);
+      if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
       for (var i = 0; i < msgs.length; i++) {
         appendMessage(msgs[i], conv ? conv.type : 'web', false);
       }
@@ -1311,6 +1312,9 @@ const CHAT_SCRIPT = `
       refreshJiraCards();
       scrollToBottom();
     } catch {
+      // A failed read (rejected, or a body that is not JSON) for a thread the
+      // user has left says nothing over the thread now shown.
+      if ((threadId || null) !== activeThreadId || readConvId !== activeConvId) return;
       chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
     }
   }

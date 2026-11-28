@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { Window } from "happy-dom";
-import { threadKindScript } from "./thread-manager.ts";
-import { wikiThreadBarScript } from "./wiki-thread-bar.ts";
+import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
+import { CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { EXPLAIN_QUESTION, STORED_EDIT_MARKER } from "../../../wiki/discuss-bounds.ts";
 import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-discuss-state.ts";
@@ -47,6 +47,7 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
   document.body.appendChild(bar);
   const body =
     "var document = ctx.document; var chatMessages = ctx.chatMessages; var threads = ctx.threads;" +
+    "var chatInput = ctx.document.createElement('textarea');" +
     "var formatWebHtml = ctx.formatWebHtml; var activeThreadId = ctx.activeThreadId;" +
     "var selectedBot = 'ivar'; var selectedUsername = 'Kari'; var bots = [];" +
     "var RESEARCH_MARKER = '<!-- research-card -->'; var isResearchThread = false; var devRun = null;" +
@@ -64,7 +65,8 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
     threadKindScript() +
     wikiThreadBarScript() +
     (await appendBlockSource()) +
-    "return { appendMessage: appendMessage, renderWikiBar: renderWikiBar, applyWikiTurns: applyWikiTurns };";
+    "return { appendMessage: appendMessage, renderWikiBar: renderWikiBar, applyWikiTurns: applyWikiTurns," +
+    " noteWikiLiveMessage: noteWikiLiveMessage, refreshWikiTurns: refreshWikiTurns };";
   const made = new Function("ctx", body)({
     document,
     chatMessages,
@@ -78,6 +80,8 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
     appendMessage: (msg: Record<string, unknown>, convType: string, isLive: boolean) => void;
     renderWikiBar: (threadId: string | null, page: Record<string, unknown> | null, fromRead: boolean) => void;
     applyWikiTurns: (threadId: string, msgs: Record<string, unknown>[]) => void;
+    noteWikiLiveMessage: (threadId: string, sender: string) => void;
+    refreshWikiTurns: (threadId: string) => Promise<void>;
   };
   return {
     made,
@@ -161,7 +165,8 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
     expect(h.bar.querySelector("[data-wiki-back]")?.getAttribute("href")).toBe("/wiki?wiki=harbour&relPath=notes%2Fharbour.md");
     expect(h.bar.querySelector("[data-wiki-start-over]")).not.toBeNull();
     expect(h.bar.querySelector("[data-wiki-closed]")).toBeNull();
-    h.made.renderWikiBar(closedWiki.id, PAGE, false);
+    // D14's note once a read has named the wiki writable (fix round 2: before that, a neutral one).
+    h.made.renderWikiBar(closedWiki.id, { ...PAGE, readOnly: false }, true);
     expect(h.bar.querySelector("[data-wiki-start-over]")).toBeNull();
     expect(h.bar.querySelector("[data-wiki-closed]")?.textContent).toBe("Closed with Start over: the page's next question starts a new discussion.");
     expect(h.bar.querySelector("[data-wiki-back]")).not.toBeNull();
@@ -311,29 +316,58 @@ async function loadThreadSource(): Promise<string> {
 /**
  * Two thread reads in flight, answered out of order (fix round 1 batch 2, E):
  * the real `loadThreadMessages`, the real bar and the real `appendMessage`, with
- * each read's response held until the test releases it.
+ * each read's response held until the test releases it (`answer`), fails it
+ * (`fail`: the fetch rejects) or hands back a response of its own (`answerRaw`:
+ * a 502 HTML page). `realSelect` loads the real thread manager (its
+ * `selectThread`, the box's placeholder) in place of the recording stub.
  */
-async function raceHarness(threads: Record<string, unknown>[]) {
-  const pending = new Map<string, (body: unknown) => void>();
+type Held = { resolve: (r: unknown) => void; reject: (e: unknown) => void };
+async function raceHarness(threads: Record<string, unknown>[], opts: { realSelect?: boolean } = {}) {
+  const pending = new Map<string, Held[]>();
   const selected: string[] = [];
-  const authedFetch = (url: string) => {
+  const fetches: FetchCall[] = [];
+  const authedFetch = (url: string, init?: FetchCall["init"]) => {
+    fetches.push({ url, init });
+    if (url === "/api/wiki/discuss/thread/close" && init?.method === "POST") {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ closed: true }) });
+    }
     const m = /[?&]thread=([^&]+)/.exec(url);
     if (!m || !url.startsWith("/chat/conversations/")) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) });
-    return new Promise((resolve) => {
-      pending.set(decodeURIComponent(m[1]!), (body) => resolve({ ok: true, status: 200, json: () => Promise.resolve(body) }));
+    return new Promise((resolve, reject) => {
+      const id = decodeURIComponent(m[1]!);
+      pending.set(id, [...(pending.get(id) ?? []), { resolve, reject }]);
     });
+  };
+  /** The `which`-th read still held for the thread, taken off the queue. */
+  const take = (threadId: string, which = 0): Held => {
+    const q = pending.get(threadId) ?? [];
+    const h = q[which];
+    if (!h) throw new Error(`no read held for ${threadId} at ${which}`);
+    q.splice(which, 1);
+    return h;
   };
   const win = new Window();
   const document = win.document;
+  document.body.innerHTML =
+    '<div id="threadModalBackdrop"></div><input id="threadModalName"><input id="threadModalDesc"><select id="threadModalConnector"></select>' +
+    '<div id="threadConnectorHint"></div><button id="threadModalCancel"></button><button id="threadModalSave"></button>' +
+    '<button id="autoRespondPill"></button><div id="chatDescription"></div><button id="newThreadBtn"></button><button id="threadModalClose"></button>';
   const chatMessages = document.createElement("div");
   document.body.appendChild(chatMessages);
   const bar = document.createElement("div");
   bar.id = "chatWikiBar";
   document.body.appendChild(bar);
+  const chatInput = document.createElement("textarea");
+  const chatSend = document.createElement("button");
+  const chatHeader = document.createElement("div");
+  chatHeader.innerHTML = '<span class="chat-title"></span>';
+  const threadList = document.createElement("div");
+  document.body.append(chatInput, chatSend, chatHeader, threadList);
   const body =
     "var document = ctx.document; var chatMessages = ctx.chatMessages; var threads = ctx.threads;" +
+    "var chatInput = ctx.chatInput; var chatSend = ctx.chatSend; var chatHeader = ctx.chatHeader; var threadList = ctx.threadList;" +
     "var formatWebHtml = ctx.formatWebHtml; var activeThreadId = null;" +
-    "var selectedBot = 'ivar'; var selectedUsername = 'Kari'; var bots = [];" +
+    "var selectedBot = 'ivar'; var selectedUserId = 'u1'; var selectedUsername = 'Kari'; var bots = [];" +
     "var RESEARCH_MARKER = '<!-- research-card -->'; var isResearchThread = false; var devRun = null; var devRunEvents = {};" +
     "var pendingHandoffRoles = []; var pendingOrchestrate = false; var awaitingSpecReview = false;" +
     "var specGenerated = false; var specApproved = false; var researchIssueKey = null; var reportExists = false;" +
@@ -341,25 +375,42 @@ async function raceHarness(threads: Record<string, unknown>[]) {
     "var inspectorTab = 'details'; var inspectorUserPickedTab = false; var inspectorAgentsAutoFocused = false; var inspectorAgentsHasNew = false;" +
     "function sanitizeHtml(h){ return h; } function enhanceCodeTabs(){} function enhanceCodeBlocks(){}" +
     "function augmentIndexLinks(){} function augmentIssueLinks(){} function renderSlackMrkdwn(s){ return s; }" +
-    "function avatarColor(){ return '#000'; } function formatTime(){ return ''; }" +
+    "function avatarColor(){ return '#000'; } function formatTime(){ return ''; } function timeAgo(){ return ''; }" +
     "function escapeHtml(s){ return String(s); } function escapeAttr(s){ return String(s); }" +
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
-    "function peerDisplayName(n){ return n; } function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){}" +
-    "function fetchDevRun(){} function renderRunAffordance(){}" +
+    "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){}" +
+    "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
     "var conversations = { c1: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
     "var authedFetch = ctx.authedFetch;" +
-    "function lookUpLinkedThread(){ return Promise.resolve(); } function renderThreadList(){}" +
-    "function selectThread(id){ ctx.selected.push(id); activeThreadId = id; }" +
-    threadKindScript() +
+    (opts.realSelect
+      ? threadManagerScript()
+      : "function peerDisplayName(n){ return n; } function lookUpLinkedThread(){ return Promise.resolve(); } function renderThreadList(){}" +
+        "function selectThread(id){ ctx.selected.push(id); activeThreadId = id; }" +
+        threadKindScript()) +
     wikiThreadBarScript() +
     (await appendBlockSource()) +
     (await loadThreadSource()) +
-    "return { load: loadThreadMessages, active: function(){ return activeThreadId; } };";
-  const made = new Function("ctx", body)({ document, chatMessages, threads, formatWebHtml, authedFetch, selected }) as {
+    "return { load: loadThreadMessages, active: function(){ return activeThreadId; }, select: selectThread," +
+    " noteLive: noteWikiLiveMessage, refresh: refreshWikiTurns };";
+  const made = new Function("ctx", body)({ document, chatMessages, threads, formatWebHtml, authedFetch, selected, chatInput, chatSend, chatHeader, threadList }) as {
     load: (threadId: string) => Promise<void>;
     active: () => string | null;
+    select: (threadId: string) => void;
+    noteLive: (threadId: string, sender: string) => void;
+    refresh: (threadId: string) => Promise<void>;
   };
-  return { made, chatMessages, bar, selected, pending };
+  return {
+    made,
+    chatMessages,
+    bar,
+    chatInput,
+    selected,
+    fetches,
+    held: (threadId: string) => (pending.get(threadId) ?? []).length,
+    answer: (threadId: string, body: unknown, which = 0) => take(threadId, which).resolve({ ok: true, status: 200, json: () => Promise.resolve(body) }),
+    answerRaw: (threadId: string, res: unknown, which = 0) => take(threadId, which).resolve(res),
+    fail: (threadId: string, err: unknown, which = 0) => take(threadId, which).reject(err),
+  };
 }
 
 describe("a thread read that answers after the user has moved on (fix round 1 batch 2, E)", () => {
@@ -379,10 +430,10 @@ describe("a thread read that answers after the user has moved on (fix round 1 ba
     const a = h.made.load(wikiA.id);
     const b = h.made.load(wikiB.id);
     await settle();
-    h.pending.get(wikiB.id)!(readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
+    h.answer(wikiB.id, readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
     await b;
     expect(h.bar.querySelector("[data-wiki-page-title]")?.textContent).toBe("Ferry note");
-    h.pending.get(wikiA.id)!(readOf(wikiA.id, "HARBOUR-ANSWER", pageOf(wikiA.relPath, "Harbour note")));
+    h.answer(wikiA.id, readOf(wikiA.id, "HARBOUR-ANSWER", pageOf(wikiA.relPath, "Harbour note")));
     await a;
     await settle();
     expect(h.made.active()).toBe(wikiB.id);
@@ -397,14 +448,173 @@ describe("a thread read that answers after the user has moved on (fix round 1 ba
     const a = h.made.load(wikiA.id);
     const b = h.made.load(wikiB.id);
     await settle();
-    h.pending.get(wikiB.id)!(readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
+    h.answer(wikiB.id, readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
     await b;
-    h.pending.get(wikiA.id)!(readOf(wikiA.id, "HARBOUR-ANSWER", pageOf(wikiA.relPath, "Harbour note", 1234)));
+    h.answer(wikiA.id, readOf(wikiA.id, "HARBOUR-ANSWER", pageOf(wikiA.relPath, "Harbour note", 1234)));
     await a;
     await settle();
     expect(h.selected).toEqual([]);
     expect(h.made.active()).toBe(wikiB.id);
     expect(h.bar.querySelector("[data-wiki-page-title]")?.textContent).toBe("Ferry note");
     expect(threadA.closedAt).toBe(1234);
+  });
+});
+
+const D14 = "next question starts a new discussion";
+const settleAll = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const closePosts = (h: { fetches: FetchCall[] }) => h.fetches.filter((f) => f.url.endsWith("/api/wiki/discuss/thread/close") && f.init?.method === "POST");
+
+describe("a turn the read calls running that has since ended (fix round 2, finding 1)", () => {
+  const livePage = (turnRunning: boolean) => ({ ...PAGE, closedAt: null, turnRunning, readOnly: false });
+
+  test("a stale read landing after the live answer is corrected by the re-read the answer triggers: Start over posts the close", async () => {
+    const h = await harness([chat, { ...openWiki }], openWiki.id, {
+      conversations: { c1: { type: "web" } },
+      activeConvId: "c1",
+      fetchAnswer: (url) =>
+        url.startsWith("/chat/conversations/")
+          ? { ok: true, body: { messages: [], wikiPage: livePage(false) } }
+          : { ok: true, body: { closed: true } },
+    });
+    // The live answer ends the turn; then the read sent before it lands, saying the turn runs.
+    h.made.noteWikiLiveMessage(openWiki.id, "bot");
+    h.made.renderWikiBar(openWiki.id, livePage(true), true);
+    // The answer's re-read (refreshWikiTurns) answers: no turn runs.
+    await h.made.refreshWikiTurns(openWiki.id);
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await settleAll();
+    expect(closePosts(h).length).toBe(1);
+    expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent ?? "").toBe("");
+  });
+
+  test("the thread read sent before the live answer, landing after the re-read, does not set the turn running again", async () => {
+    const h = await raceHarness([{ ...openWiki }]);
+    const load = h.made.load(openWiki.id);
+    await settleAll();
+    // The live answer arrives while the read is out; page.ts re-reads on it.
+    h.made.noteLive(openWiki.id, "bot");
+    const refresh = h.made.refresh(openWiki.id);
+    await settleAll();
+    expect(h.held(openWiki.id)).toBe(2);
+    // The re-read answers first (no turn runs), then the older read (computed mid-turn).
+    h.answer(openWiki.id, { messages: [], wikiPage: livePage(false) }, 1);
+    await refresh;
+    h.answer(openWiki.id, { messages: [], wikiPage: livePage(true) }, 0);
+    await load;
+    await settleAll();
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await settleAll();
+    expect(closePosts(h).length).toBe(1);
+  });
+
+  test("control: a read sent after the live user message still refuses Start over while the turn runs", async () => {
+    const h = await raceHarness([{ ...openWiki }]);
+    h.made.noteLive(openWiki.id, "user");
+    const load = h.made.load(openWiki.id);
+    await settleAll();
+    h.answer(openWiki.id, { messages: [], wikiPage: livePage(true) });
+    await load;
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await settleAll();
+    expect(closePosts(h).length).toBe(0);
+    expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toContain("still running");
+  });
+});
+
+describe("a late thread read that fails after the user has moved on (fix round 2, finding 2)", () => {
+  const wikiA = { id: "t-a", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md" };
+  const wikiB = { id: "t-b", name: "wiki: ferry", kind: "wiki", wiki: "harbour", relPath: "notes/ferry.md" };
+  const readB = {
+    messages: [{ id: "t-b-b1", sender: "bot", text: "<p>FERRY-ANSWER</p>", timestamp: 1, threadId: wikiB.id }],
+    wikiPage: { wiki: "harbour", relPath: wikiB.relPath, traceKey: null, title: "Ferry note", closedAt: null, turnRunning: false, readOnly: false },
+  };
+  const drawBThenFailA = async (failA: (h: Awaited<ReturnType<typeof raceHarness>>) => void) => {
+    const h = await raceHarness([{ ...wikiA }, { ...wikiB }]);
+    const a = h.made.load(wikiA.id);
+    const b = h.made.load(wikiB.id);
+    await settleAll();
+    h.answer(wikiB.id, readB);
+    await b;
+    expect(h.chatMessages.textContent).toContain("FERRY-ANSWER");
+    failA(h);
+    await a;
+    await settleAll();
+    return h;
+  };
+
+  test("A's read rejecting after B drew leaves B's messages and bar", async () => {
+    const h = await drawBThenFailA((h) => h.fail(wikiA.id, new TypeError("Failed to fetch")));
+    expect(h.made.active()).toBe(wikiB.id);
+    expect(h.chatMessages.textContent).toContain("FERRY-ANSWER");
+    expect(h.chatMessages.textContent).not.toContain("Failed to load messages");
+    expect(h.bar.querySelector("[data-wiki-page-title]")?.textContent).toBe("Ferry note");
+  });
+
+  test("A's read answering a non-JSON body (a 502 page) after B drew leaves B's messages", async () => {
+    const h = await drawBThenFailA((h) =>
+      h.answerRaw(wikiA.id, { ok: false, status: 502, json: () => Promise.reject(new SyntaxError("Unexpected token '<'")) }),
+    );
+    expect(h.chatMessages.textContent).toContain("FERRY-ANSWER");
+    expect(h.chatMessages.textContent).not.toContain("Failed to load messages");
+  });
+
+  test("control: the active thread's own failed read still says it failed", async () => {
+    const h = await raceHarness([{ ...wikiB }]);
+    const b = h.made.load(wikiB.id);
+    await settleAll();
+    h.fail(wikiB.id, new TypeError("Failed to fetch"));
+    await b;
+    expect(h.chatMessages.textContent).toContain("Failed to load messages");
+  });
+});
+
+describe("a closed thread on a read-only wiki, selected in /chat (fix round 2, finding 3)", () => {
+  const MAIN = { id: "t-main", name: "main", kind: "chat" };
+  const closedRO = { id: "t-ro", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md", closedAt: 5 };
+  const read = (readOnly: boolean) => ({
+    messages: [{ id: "t-ro-b1", sender: "bot", text: "<p>OLD-ANSWER</p>", timestamp: 1, threadId: closedRO.id }],
+    wikiPage: { ...PAGE, closedAt: 5, turnRunning: false, readOnly },
+  });
+  const note = (h: { bar: { querySelector(s: string): { textContent: string | null } | null } }) => h.bar.querySelector("[data-wiki-closed]")?.textContent ?? "";
+
+  test("before the read answers, neither the box nor the bar says the page's next question starts a new discussion; after a read-only read both say read-only", async () => {
+    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
+    h.made.select(closedRO.id);
+    await settleAll();
+    expect(h.chatInput.disabled).toBe(true);
+    expect(note(h)).not.toBe("");
+    expect(h.chatInput.placeholder).not.toContain(D14);
+    expect(note(h)).not.toContain(D14);
+    h.answer(closedRO.id, read(true));
+    await settleAll();
+    expect(h.chatMessages.textContent).toContain("OLD-ANSWER");
+    expect(h.chatInput.placeholder).not.toContain(D14);
+    expect(note(h)).not.toContain(D14);
+    expect(h.chatInput.placeholder).toBe(CHAT_WIKI_CLOSED_READONLY_TEXT);
+    expect(note(h)).toBe(CHAT_WIKI_CLOSED_READONLY_TEXT);
+  });
+
+  test("a failed read leaves neither saying it", async () => {
+    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
+    h.made.select(closedRO.id);
+    await settleAll();
+    h.fail(closedRO.id, new TypeError("Failed to fetch"));
+    await settleAll();
+    expect(h.chatMessages.textContent).toContain("Failed to load messages");
+    expect(h.chatInput.placeholder).not.toContain(D14);
+    expect(note(h)).not.toContain(D14);
+    expect(note(h)).not.toBe("");
+  });
+
+  test("control: a read saying the wiki is writable puts D14's note in both", async () => {
+    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
+    h.made.select(closedRO.id);
+    await settleAll();
+    h.answer(closedRO.id, read(false));
+    await settleAll();
+    expect(h.chatInput.placeholder).toContain(D14);
+    expect(note(h)).toContain(D14);
   });
 });
