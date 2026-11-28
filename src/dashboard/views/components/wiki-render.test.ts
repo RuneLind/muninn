@@ -299,7 +299,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-11-28, P2 fix round 1 batch 2 (Continue on the newest answered turn, the card's own prompt box, a closed card's refused turn off the tab): +256 bytes to 1,018,532 (344,832 gzipped), so the pin moves to 1,018,700.
 // 2026-11-28, P2 fix round 1 batch 3 (the card's Send waits, with its reason, on any running turn or Apply): +457 bytes to 1,018,989 (344,914 gzipped), so the pin moves to 1,019,100.
 // 2026-11-28, Discuss v3 P3 (Put this in the page, the edit kept on the card, the overtaken edit, the card re-placed at the applied text): +3,277 bytes to 1,022,301 (345,872 gzipped), so the pin moves to 1,022,400.
-const WIKI_CLIENT_MAX_BYTES = 1_022_400;
+// 2026-11-28, P3 fix round 1 batch 1 (an applied edit's words read as one markdown line, a copy not told apart declines, a folded card unfolds on its Apply's render): +845 bytes to 1,023,146 (346,116 gzipped), so the pin moves to 1,023,300.
+const WIKI_CLIENT_MAX_BYTES = 1_023_300;
 
 test("wikiClientScript stays under its size pin", async () => {
   const js = await wikiClientScript();

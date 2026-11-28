@@ -627,13 +627,18 @@ export function selectionMenuStyles(): string {
     .wiki-sel-turn-q { font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
     .wiki-sel-turn-tools, .wiki-sel-cont { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
     .wiki-sel-card-foot:empty { display: none; }
-    .wiki-sel-follow { display: flex; gap: 6px; margin-top: 8px; }
+    .wiki-sel-follow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .wiki-sel-follow[hidden] { display: none; }
     .wiki-sel-follow-input { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-primary); }
     .wiki-sel-follow-input:focus { outline: none; border-color: var(--accent); }
     .wiki-sel-follow-input::placeholder { color: var(--text-dim); }
     .wiki-sel-follow-msg:empty { display: none; }
     .wiki-sel-follow-msg { margin-top: 4px; font-size: 12px; color: var(--danger, var(--text-secondary)); }
+    /* An error or outcome can hold an absolute path: it wraps inside the card. */
+    .wiki-sel-follow-msg, .${SEL_CARD_CLASS} :is(.wiki-discuss-error, .wiki-discuss-edit-done, .wiki-discuss-edit-note, .wiki-discuss-edit-why) { overflow-wrap: anywhere; }
+    /* In a label grid's item (ul.label-grid > li is a grid) the card is a grid
+       item: across both columns, not in the label's. */
+    .label-grid > li > .${SEL_CARD_CLASS} { grid-column: 1 / -1; }
     .wiki-sel-meta, .wiki-sel-log, .wiki-sel-empty { font-size: 12.5px; color: var(--text-secondary); margin: 4px 0; }
     .wiki-sel-files { margin: 4px 0; padding-left: 18px; }
     .wiki-sel-file { margin: 3px 0; }

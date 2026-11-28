@@ -32,6 +32,9 @@ import { formatWebHtml } from "../../../web/web-format.ts";
 import { plainSnippet } from "../../../wiki/find-everywhere.ts";
 import { DISCUSS_TEXT_SKIP, discussContext } from "./wiki-discuss-text.ts";
 import { STORED_EDIT_MARKER, extractProposedEdit, stripProposedEdit } from "../../../wiki/discuss-agent.ts";
+import { resolveDiscussEdit } from "../../../wiki/discuss-apply.ts";
+import { renderWikiHtml } from "../../../wiki/render.ts";
+import type { WikiPageMeta } from "../../../wiki/store.ts";
 
 const passage = { selection: "The summer route adds a stop.", before: "", after: "", atStart: true, atEnd: true, heading: "Design" };
 
@@ -1741,5 +1744,71 @@ describe("Discuss v3 P3: an applied edit's place, and an overtaken edit in a car
     expect(discussState.discussEditHtml(t, false, true)).not.toContain("overtaken");
     t.edit = { state: "applied", preview: null, message: "Applied." };
     expect(discussState.discussEditHtml(t, false, true)).toContain('data-edit-state="applied"');
+  });
+});
+
+describe("Discuss v3 P3 fix round 1 batch 1 (A): an applied edit inside inline markup lands on the edited copy, or nowhere", () => {
+  const filler = Array.from({ length: 6 }, (_, k) => `Filler ${k} about the harbour.\n`).join("\n");
+  /** The words just before a found range: which line it landed on. */
+  const lead = (a: Element, r: Range) => {
+    const x = a.ownerDocument.createRange();
+    x.setStart(a, 0);
+    x.setEnd(r.startContainer, r.startOffset);
+    return x.toString().trimEnd();
+  };
+  /** A real Apply's plan (`resolveDiscussEdit`) and the page it writes, rendered
+   *  as the reader renders it (`renderWikiHtml`: wikilinks become links). */
+  const resolve = (target: string): WikiPageMeta | undefined =>
+    target === "plans/ferry" ? { name: "ferry", title: "Ferry plan", type: "plan", domain: "ai", tags: [], aliases: [], relPath: "plans/ferry.md" } : undefined;
+  const applied = (page: string, edit: { old: string; new: string }) => {
+    const plan = resolveDiscussEdit(page, "ferry.md", { edits: [edit], dropped: [], overLimit: false });
+    if (!plan.ok) throw new Error(plan.reason);
+    return { plan, a: article(renderWikiHtml(plan.content, resolve)) };
+  };
+  for (const [name, winter] of [
+    ["a link label", "Winter: the ferry leaves [at nine](https://x.invalid/w) from pier two."],
+    ["a wiki-link label", "Winter: the ferry leaves [[plans/ferry|at nine]] from pier two."],
+    ["emphasis", "Winter: the ferry leaves _at nine_ from pier two."],
+    ["a code span", "Winter: the ferry leaves `at nine` from pier two."],
+    ["plain text", "Winter: the ferry leaves at nine from pier two."],
+  ] as const) {
+    test(`new text inside ${name}, also standing earlier in the page: the edited copy`, () => {
+      const { plan, a } = applied(`# Ferry\n\nSummer: the ferry leaves at ten from pier one.\n\n${filler}\n${winter}\n`, { old: "at nine", new: "at ten" });
+      const found = discussState.appliedEditTarget(a, plan);
+      expect(found?.range.toString()).toBe("at ten");
+      expect(lead(a, found!.range).endsWith("Winter: the ferry leaves")).toBe(true);
+    });
+  }
+  test("a label the edit starts inside of: the edited copy", () => {
+    const { plan, a } = applied(`# Ferry\n\nSummer: the ferry leaves at ten from pier one.\n\n${filler}\nWinter: [the ferry leaves at nine](https://x.invalid/w) from pier two.\n`, { old: "at nine", new: "at ten" });
+    const found = discussState.appliedEditTarget(a, plan);
+    expect(lead(a, found!.range).endsWith("Winter: the ferry leaves")).toBe(true);
+  });
+  test("new text standing twice, neither copy told apart by its surroundings: no place (the card goes to the top, «moved»)", () => {
+    const a = article(formatWebHtml(`Intro.\n\n${filler}\nThe ferry leaves at ten.\n\n${filler}\nThe ferry leaves at ten.\n`));
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "", afterCtx: "" })).toBeNull();
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "Something else entirely.\n\n", afterCtx: "\n\nNothing like the page.\n" })).toBeNull();
+  });
+  test("new text standing twice with the same surroundings both times: a tie is no place either", () => {
+    const block = "The pier notice reads as follows.\n\nThe ferry leaves at ten.\n\nAsk at the kiosk for tickets.\n";
+    const a = article(formatWebHtml(`Intro.\n\n${block}\n${filler}\n${block}`));
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "The pier notice reads as follows.\n\n", afterCtx: "\n\nAsk at the kiosk for tickets.\n" })).toBeNull();
+  });
+  test("new text standing twice, one copy ahead by fewer than SAME_PASSAGE_CHARS of a longer context: no place", () => {
+    const a = article(formatWebHtml(`Summer: the ferry leaves at ten.\n\n${filler}\nWinter: the ferry leaves at ten.\n`));
+    // «Winter:» (7) against «er:» (3): told apart, but not by 16 characters of a 25-character context.
+    expect(discussState.appliedEditTarget(a, { after: "the ferry leaves at ten.", beforeCtx: "Quite unrelated. Winter: ", afterCtx: "" })).toBeNull();
+    // The whole context matched, shorter than 16 (the page's edge): found.
+    expect(discussState.appliedEditTarget(a, { after: "the ferry leaves at ten.", beforeCtx: "Winter: ", afterCtx: "" })?.range.toString()).toBe("the ferry leaves at ten.");
+  });
+  test("new text standing once: found whatever its surroundings say", () => {
+    const a = article(formatWebHtml(`Intro.\n\n${filler}\nThe ferry leaves at ten.\n`));
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "Something else.\n\n", afterCtx: "" })?.range.toString()).toBe("The ferry leaves at ten.");
+  });
+  test("findPassage itself keeps its first-copy tie-break for its other callers", () => {
+    const a = article(formatWebHtml(`Intro.\n\n${filler}\nThe ferry leaves at ten.\n\n${filler}\nThe ferry leaves at ten.\n`));
+    const found = findPassage(a, "The ferry leaves at ten.", { before: "", after: "" });
+    expect(lead(a, found!.range).endsWith("Filler 5 about the harbour.")).toBe(true);
+    expect(lead(a, found!.range)).not.toContain("The ferry leaves at ten.");
   });
 });

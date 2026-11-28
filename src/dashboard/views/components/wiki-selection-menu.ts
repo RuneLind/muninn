@@ -528,6 +528,8 @@ function reattachCard(): void {
     h.el.style.display = "";
   }
   if (key) paintTurnCard(h.el);
+  // Folded while Apply ran: the outcome is in the body a fold hides.
+  if (justApplied && h.el.hasAttribute("data-sel-collapsed")) setCollapsed(h.el, false);
   if (justApplied && found) revealRange(a, found.range, found.block);
   h.el.scrollIntoView?.({ block: "nearest" });
   if (justApplied) h.el.querySelector<HTMLElement>(".wiki-discuss-edit-done")?.focus({ preventScroll: true });

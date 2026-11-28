@@ -896,3 +896,49 @@ test("card: an edit overtaken by a newer turn shows the proposed text, says a ne
   expect(sent.body).toMatchObject({ mode: "edit", originTurnId: t1 });
   expect(await discussTabOpened(page)).toBe(false);
 });
+
+test("card (fix round 1 batch 1 E): in a list whose every item opens with a bold label, the card spans the whole item and its follow-up form fits", async ({ page }) => {
+  // Three items or more, each opening with a bold label: the reader draws a label grid.
+  const RULES = "\n## Pier rules\n\n- **R7.** The north pier closes at dusk on weekdays.\n- **R8.** The south pier keeps its winter hours all year.\n- **R9.** The ferry office opens at eight.\n";
+  await resetPage(PAGE + RULES);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const d = randomUUID();
+  await openWatched(page);
+  await expect(page.locator("#articleWrap ul.label-grid")).toHaveCount(1);
+  await explainInCard(page, d, "keeps its winter hours", "R8.", edit("The south pier keeps its winter hours all year.", "The south pier keeps summer hours from May."));
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  const m = await selCard(page).evaluate((card) => {
+    const li = card.closest("ul.label-grid > li")!;
+    const cs = getComputedStyle(li);
+    const form = card.querySelector<HTMLElement>("form.wiki-sel-follow")!;
+    return {
+      inLi: !!li,
+      card: card.getBoundingClientRect().width,
+      liContent: li.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+      formHidden: form.hidden,
+      formScroll: form.scrollWidth,
+      formClient: form.clientWidth,
+      cardScroll: card.scrollWidth,
+      cardClient: card.clientWidth,
+    };
+  });
+  expect(m.inLi).toBe(true);
+  expect(m.formHidden).toBe(false);
+  expect(m.card).toBeGreaterThanOrEqual(m.liContent - 1);
+  expect(m.formScroll).toBeLessThanOrEqual(m.formClient);
+  expect(m.cardScroll).toBeLessThanOrEqual(m.cardClient);
+  // A card squeezed as narrow as the label column was: the form wraps, and a
+  // write-failed message naming an absolute path wraps inside the card.
+  const narrow = await selCard(page).evaluate((card) => {
+    card.style.width = "140px";
+    const form = card.querySelector<HTMLElement>("form.wiki-sel-follow")!;
+    const msg = card.querySelector<HTMLElement>(".wiki-sel-follow-msg")!;
+    msg.textContent = "The write failed: /Users/someone/source/private/a-very-long-wiki-root/plans/ferry.mdx is not writable.";
+    const out = { formScroll: form.scrollWidth, formClient: form.clientWidth, cardScroll: card.scrollWidth, cardClient: card.clientWidth };
+    msg.textContent = "";
+    card.style.width = "";
+    return out;
+  });
+  expect(narrow.formScroll).toBeLessThanOrEqual(narrow.formClient);
+  expect(narrow.cardScroll).toBeLessThanOrEqual(narrow.cardClient);
+});

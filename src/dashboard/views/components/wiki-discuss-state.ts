@@ -1292,18 +1292,37 @@ function foundAt(article: Element, range: Range): FoundPassage {
  * page order. Null when it is not in the page.
  */
 export function findPassage(article: Element, selection: string, context?: PassageContext | null): FoundPassage | null {
+  const picked = pickPassage(article, selection, context);
+  return picked ? picked.found : null;
+}
+
+/** {@link findPassage}'s pick with how well it was told apart: `copies` on
+ *  the page, the winner's context `score` and the `runnerUp`'s (0 with one
+ *  copy), and `most`, the characters the context could match at best. */
+interface PickedPassage {
+  found: FoundPassage;
+  copies: number;
+  score: number;
+  runnerUp: number;
+  most: number;
+}
+
+function pickPassage(article: Element, selection: string, context?: PassageContext | null): PickedPassage | null {
   const copies = passageCopies(article, selection);
   if (!copies) return null;
   let hit = copies.hits[0]!;
   const before = compact(context?.before ?? "");
   const after = compact(context?.after ?? "");
+  let best = 0;
+  let runnerUp = 0;
   if (copies.hits.length > 1 && (before || after)) {
-    let best = 0;
     copies.scores(before, after).forEach((sc, i) => {
-      if (sc.b + sc.a > best) [best, hit] = [sc.b + sc.a, copies.hits[i]!];
+      const s = sc.b + sc.a;
+      if (s > best) [runnerUp, best, hit] = [best, s, copies.hits[i]!];
+      else if (s > runnerUp) runnerUp = s;
     });
   }
-  return foundAt(article, copies.range(hit));
+  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length };
 }
 
 /** How many characters (white space dropped) of each side of a passage's
@@ -1461,18 +1480,29 @@ function inlineWords(line: string): string {
 export function markdownWords(md: string): string {
   const out: string[] = [];
   let fence: string | null = null;
-  for (const raw of md.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const line of md.replace(/\r\n?/g, "\n").split("\n")) {
+    // `editWords`'s marks at a line's edges: the line rules read the line
+    // without them, and a line those rules drop keeps them.
+    const lead = /^[\uE000\uE001]*/.exec(line)![0];
+    const trail = /[\uE000\uE001]*$/.exec(line.slice(lead.length))![0];
+    const raw = line.slice(lead.length, line.length - trail.length);
     const open = /^\s*(`{3,}|~{3,})/.exec(raw);
     if (fence !== null) {
-      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && !raw.trim().slice(open[1]!.length).trim()) fence = null;
-      else out.push(raw);
+      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && !raw.trim().slice(open[1]!.length).trim()) {
+        fence = null;
+        if (lead || trail) out.push(lead + trail);
+      } else out.push(line);
       continue;
     }
     if (open) {
       fence = open[1]!;
+      if (lead || trail) out.push(lead + trail);
       continue;
     }
-    if (/^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(raw)) continue;
+    if (/^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(raw)) {
+      if (lead || trail) out.push(lead + trail);
+      continue;
+    }
     const l = raw
       .replace(/^[ \t]*(?:>[ \t]?)+/, "")
       .replace(/^[ \t]*\[![\w-]+\][+-]?[ \t]*/, "")
@@ -1480,7 +1510,7 @@ export function markdownWords(md: string): string {
       .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/, "")
       .replace(/^\[[ xX]\][ \t]+/, "");
     // A table row: its cells read one by one, as the reader splits them (a pipe inside a code span too).
-    out.push(/^\s*\|/.test(l) ? l.split("|").map(inlineWords).join(" ") : inlineWords(l));
+    out.push(lead + (/^\s*\|/.test(l) ? l.split("|").map(inlineWords).join(" ") : inlineWords(l)) + trail);
   }
   return out.join("\n");
 }
@@ -1513,7 +1543,39 @@ export function editMarkTarget(article: Element, p: EditMarkSource): FoundPassag
  *  the article does not show), the copy picked by the edit's surroundings,
  *  which the write left as they were. */
 export function appliedEditTarget(article: Element, p: { after: string; beforeCtx: string; afterCtx: string }): FoundPassage | null {
-  return editMarkTarget(article, { before: p.after, beforeCtx: p.beforeCtx, afterCtx: p.afterCtx, markText: "" });
+  const r = editWords(p.beforeCtx, p.after, p.afterCtx);
+  if (!r.text.trim()) return null;
+  const picked = pickPassage(article, r.text, { before: r.before, after: r.after });
+  if (!picked) return null;
+  if (picked.copies === 1) return picked.found;
+  // More than one copy: only one its surroundings tell apart (D10: never a
+  // guessed place). Told apart = the best score alone, and at least
+  // SAME_PASSAGE_CHARS of context, or all of it when it is shorter (page edge).
+  const enough = Math.min(SAME_PASSAGE_CHARS, picked.most);
+  return picked.score > picked.runnerUp && picked.score >= Math.max(1, enough) ? picked.found : null;
+}
+
+/** Marks the edit's two ends inside one markdown reading; private-use
+ *  characters no inline rule matches. */
+const EDIT_START = "\uE000";
+const EDIT_END = "\uE001";
+
+/**
+ * An edit's new text and its stored surroundings as the reader shows their
+ * words, read as ONE line of markdown and cut apart again: a cut inside a
+ * link or wiki-link label, emphasis or a code span leaves `leaves [` before
+ * and `](url) from` after, which read alone keep their markup and match no
+ * copy's surroundings. Read apart only when a mark is lost (the cut inside a
+ * link's URL or a tag).
+ */
+export function editWords(beforeCtx: string, text: string, afterCtx: string): { before: string; text: string; after: string } {
+  const read = markdownWords(beforeCtx + EDIT_START + text + EDIT_END + afterCtx);
+  const s = read.indexOf(EDIT_START);
+  const e = read.indexOf(EDIT_END);
+  if (s === -1 || e < s || read.indexOf(EDIT_START, s + 1) !== -1 || read.indexOf(EDIT_END, e + 1) !== -1) {
+    return { before: markdownWords(beforeCtx), text: markdownWords(text), after: markdownWords(afterCtx) };
+  }
+  return { before: read.slice(0, s), text: read.slice(s + 1, e), after: read.slice(e + 1) };
 }
 
 /** The words a mark's range covers, as {@link findPassage} reads the page

@@ -1382,6 +1382,18 @@ test("R2-4: an inline Apply refused with its card still there: the card shows th
   expect(card.querySelector(".wiki-discuss-edit")?.textContent).toContain(STALE);
 });
 
+test("fix round 1 batch 1 B: an inline card collapsed while its Apply runs, the write rendering the page: it comes back unfolded at the new text, its applied note focused, its fold button saying so", async () => {
+  const card = await followCardWithEdit("turn-49", 49);
+  const fold = card.querySelector<HTMLButtonElement>("[data-sel-card-collapse]")!;
+  await applyHeld(card, () => json({ ok: true, committed: true }), async () => {
+    fold.click();
+    expect(card.hasAttribute("data-sel-collapsed")).toBe(true);
+  });
+  expect(card.hasAttribute("data-sel-collapsed")).toBe(false);
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  expectAppliedCardAtNewText(card, "Applied to the page, with a log.md entry and a commit.");
+});
+
 // ── Class check (round 3) ───────────────────────────────────────────────
 // Surface 1: where a held card goes back. The context is read off the live
 // range in DOM order (`holdPassage`), so a triple-click's element-boundary
