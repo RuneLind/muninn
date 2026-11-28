@@ -340,14 +340,21 @@ export function wikiThreadBarScript(): string {
   // A live answer on the active wiki thread: read the turns again for
   // Continue's turn and any new chip (live messages carry no turn), and the
   // turn state again: a thread read that landed after the answer may have
-  // seeded a turn the answer had already ended.
+  // seeded a turn the answer had already ended. It acts only as the newest
+  // re-read, with no thread read started since (\`threadReadGen\`, page.ts) and
+  // the thread still shown: an older one never redraws over newer data.
+  var wikiRefreshSeq = 0;
   async function refreshWikiTurns(threadId) {
     if (!activeConvId || !threadId) return;
     var stamp = wikiLiveStamp(threadId);
+    var seq = ++wikiRefreshSeq;
+    var readGen = threadReadGen;
+    var convId = activeConvId;
     try {
-      var res = await authedFetch('/chat/conversations/' + activeConvId + '/messages?thread=' + encodeURIComponent(threadId));
+      var res = await authedFetch('/chat/conversations/' + convId + '/messages?thread=' + encodeURIComponent(threadId));
       if (!res.ok) return;
       var data = await res.json();
+      if (seq !== wikiRefreshSeq || readGen !== threadReadGen || activeThreadId !== threadId || activeConvId !== convId) return;
       seedWikiTurnState(threadId, data.wikiPage, stamp);
       applyWikiTurns(threadId, data.messages || []);
     } catch {}

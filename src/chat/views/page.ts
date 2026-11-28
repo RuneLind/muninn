@@ -1227,8 +1227,14 @@ const CHAT_SCRIPT = `
   }
 
   // Load messages filtered by thread from DB
+  // Every thread read takes the next generation. Only the newest read may act
+  // on the view, and only while its thread and conversation are still shown:
+  // an older read of the same thread (clicked twice, or A→B→A) landing last
+  // draws nothing, fails silently and seeds nothing (class check, round 3).
+  var threadReadGen = 0;
   async function loadThreadMessages(threadId) {
     if (!activeConvId) return;
+    var readGen = ++threadReadGen;
     activeThreadId = threadId || null;
     // The «Lag Jira-sak» picker belongs to ONE message in the thread being left,
     // and the message list below is about to be replaced wholesale — leaving the
@@ -1260,22 +1266,31 @@ const CHAT_SCRIPT = `
     awaitingSpecReview = false;
     specGenerated = false;
     specApproved = false;
+    var readConvId = activeConvId;
+    var readThreadId = threadId || null;
+    function readIsCurrent() {
+      return readGen === threadReadGen && readThreadId === activeThreadId && readConvId === activeConvId;
+    }
     try {
       var url = '/chat/conversations/' + activeConvId + '/messages';
       if (threadId) url += '?thread=' + encodeURIComponent(threadId);
-      var readConvId = activeConvId;
       var readStamp = wikiLiveStamp(threadId);
       var res = await authedFetch(url);
       var data = await res.json();
-      var msgs = data.messages || [];
-      // The user moved to another thread (or conversation) while this read was
-      // out: it draws nothing, so the bar, the messages and the selection stay
-      // the active thread's. A wiki thread it names closed elsewhere is still
-      // marked closed in the list; the user is not switched back to it.
-      if ((threadId || null) !== activeThreadId || readConvId !== activeConvId) {
-        if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) renderThreadList();
+      // Not the view's newest read: it draws nothing. A wiki thread it names
+      // closed elsewhere is still marked closed (a close is final); the thread
+      // still shown is selected again so a fresh read draws it read-only, and
+      // the user is never switched back to a thread they left.
+      if (!readIsCurrent()) {
+        if (res.ok && data && isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) {
+          if (readConvId === activeConvId && readThreadId === activeThreadId) selectThread(threadId);
+          else renderThreadList();
+        }
         return;
       }
+      // A refusal (404 conversation gone, an auth error) is a failed read, not an empty thread.
+      if (!res.ok || !data) throw new Error('thread read ' + res.status);
+      var msgs = data.messages || [];
 
       var conv = conversations[activeConvId];
       chatMessages.innerHTML = '';
@@ -1312,9 +1327,9 @@ const CHAT_SCRIPT = `
       refreshJiraCards();
       scrollToBottom();
     } catch {
-      // A failed read (rejected, or a body that is not JSON) for a thread the
-      // user has left says nothing over the thread now shown.
-      if ((threadId || null) !== activeThreadId || readConvId !== activeConvId) return;
+      // A failed read (rejected, a body that is not JSON, a refusal) that is
+      // not the view's newest says nothing over what the view now shows.
+      if (!readIsCurrent()) return;
       chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
     }
   }

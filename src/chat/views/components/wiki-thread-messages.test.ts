@@ -60,7 +60,7 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
     "function peerDisplayName(n){ return n; }" +
     "var conversations = ctx.conversations; var activeConvId = ctx.activeConvId; var navigator = {};" +
-    "var authedFetch = ctx.authedFetch;" +
+    "var authedFetch = ctx.authedFetch; var threadReadGen = 0;" +
     "function lookUpLinkedThread(){ return Promise.resolve(); } function selectThread(){} function renderThreadList(){}" +
     threadKindScript() +
     wikiThreadBarScript() +
@@ -380,7 +380,7 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     "function scrollToBottom(){} function attachFeedbackControls(){} function loadToolCallsFromTrace(){}" +
     "function closeJiraEntry(){} function resetJiraCards(){} function refreshJiraCards(){}" +
     "function fetchDevRun(){} function renderRunAffordance(){} function updateInspector(){} function syncConnectorDropdown(){}" +
-    "var conversations = { c1: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
+    "var conversations = { c1: { type: 'web', messages: [] }, c2: { type: 'web', messages: [] } }; var activeConvId = 'c1'; var navigator = {};" +
     "var authedFetch = ctx.authedFetch;" +
     (opts.realSelect
       ? threadManagerScript()
@@ -391,13 +391,18 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     (await appendBlockSource()) +
     (await loadThreadSource()) +
     "return { load: loadThreadMessages, active: function(){ return activeThreadId; }, select: selectThread," +
-    " noteLive: noteWikiLiveMessage, refresh: refreshWikiTurns };";
+    " noteLive: noteWikiLiveMessage, refresh: refreshWikiTurns," +
+    // A move that starts no read: the bot/user switch's reset (clearChat's placeholder), or a conversation change.
+    " moveTo: function(convId, threadId){ activeConvId = convId; activeThreadId = threadId; chatMessages.innerHTML = '<div class=\"empty-state\">Select a thread from the sidebar</div>'; }," +
+    " setConv: function(convId){ activeConvId = convId; } };";
   const made = new Function("ctx", body)({ document, chatMessages, threads, formatWebHtml, authedFetch, selected, chatInput, chatSend, chatHeader, threadList }) as {
     load: (threadId: string) => Promise<void>;
     active: () => string | null;
     select: (threadId: string) => void;
     noteLive: (threadId: string, sender: string) => void;
     refresh: (threadId: string) => Promise<void>;
+    moveTo: (convId: string, threadId: string | null) => void;
+    setConv: (convId: string) => void;
   };
   return {
     made,
@@ -616,5 +621,223 @@ describe("a closed thread on a read-only wiki, selected in /chat (fix round 2, f
     await settleAll();
     expect(h.chatInput.placeholder).toContain(D14);
     expect(note(h)).toContain(D14);
+  });
+});
+
+/**
+ * Class check (fix round 3): a late thread read acts on the page only when it
+ * is the newest read a view started AND its thread and conversation are still
+ * the active ones. Every cell of {read: newest, stale} × {outcome} × {where the
+ * user is when it lands}; each cell says what the judged read leaves: a draw,
+ * the failure note, or nothing (the page exactly as it was before it landed).
+ */
+type Race = Awaited<ReturnType<typeof raceHarness>>;
+const OUTCOMES = ["success", "rejected fetch", "non-JSON body (502 HTML)", "non-ok JSON"] as const;
+const WHERES = ["same thread never left", "same thread revisited (A→B→A)", "other thread", "other conversation"] as const;
+type Outcome = (typeof OUTCOMES)[number];
+type Where = (typeof WHERES)[number];
+type Freshness = "newest" | "stale";
+
+/** What each cell must leave; the table in PR #917's body lists the same. */
+export function expectedEffect(read: Freshness, outcome: Outcome, where: Where): "draw" | "failure note" | "nothing" {
+  if (read === "stale") return "nothing";
+  if (where === "other thread" || where === "other conversation") return "nothing";
+  return outcome === "success" ? "draw" : "failure note";
+}
+
+describe("class check (round 3): only the newest read a view started acts on that view", () => {
+  const wikiA = { id: "t-a", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md" };
+  const wikiB = { id: "t-b", name: "wiki: ferry", kind: "wiki", wiki: "harbour", relPath: "notes/ferry.md" };
+  const pageOf = (relPath: string, title: string, closedAt: number | null = null) => ({ wiki: "harbour", relPath, traceKey: null, title, closedAt, turnRunning: false, readOnly: false });
+  const readOf = (threadId: string, text: string, page: unknown) => ({
+    messages: [{ id: threadId + "-" + text, sender: "bot", text: `<p>${text}</p>`, timestamp: 1, threadId }],
+    wikiPage: page,
+  });
+  const A_PAGE = pageOf(wikiA.relPath, "Harbour note");
+
+  /** Starts the judged read and puts the user where the cell says; returns the judged read's index in A's queue. */
+  const place = async (h: Race, read: Freshness, where: Where): Promise<number> => {
+    if (read === "newest") {
+      if (where === "same thread never left") {
+        h.made.load(wikiA.id);
+        await settleAll();
+        return 0;
+      }
+      if (where === "same thread revisited (A→B→A)") {
+        h.made.load(wikiA.id);
+        h.made.load(wikiB.id);
+        await settleAll();
+        h.answer(wikiB.id, readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
+        await settleAll();
+        h.made.load(wikiA.id);
+        await settleAll();
+        return 1; // the revisit's read; the first A read is still out at 0
+      }
+      h.made.load(wikiA.id);
+      await settleAll();
+      // A move that starts no read: re-clicking the bot pill resets the thread
+      // (other thread); a conversation change keeping the same thread id is the
+      // case only the conversation half of the guard refuses (no path reaches it today).
+      if (where === "other thread") h.made.moveTo("c1", null);
+      else h.made.moveTo("c2", wikiA.id);
+      return 0;
+    }
+    if (where === "same thread never left") {
+      h.made.load(wikiA.id);
+      h.made.load(wikiA.id);
+      await settleAll();
+      h.answer(wikiA.id, readOf(wikiA.id, "NEWER-ANSWER", A_PAGE), 1);
+      await settleAll();
+      return 0;
+    }
+    if (where === "same thread revisited (A→B→A)") {
+      h.made.load(wikiA.id);
+      h.made.load(wikiB.id);
+      await settleAll();
+      h.answer(wikiB.id, readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
+      await settleAll();
+      h.made.load(wikiA.id);
+      await settleAll();
+      h.answer(wikiA.id, readOf(wikiA.id, "NEWER-ANSWER", A_PAGE), 1);
+      await settleAll();
+      return 0;
+    }
+    h.made.load(wikiA.id);
+    await settleAll();
+    if (where === "other conversation") h.made.setConv("c2");
+    h.made.load(wikiB.id);
+    await settleAll();
+    h.answer(wikiB.id, readOf(wikiB.id, "FERRY-ANSWER", pageOf(wikiB.relPath, "Ferry note")));
+    await settleAll();
+    return 0;
+  };
+
+  const land = (h: Race, outcome: Outcome, which: number, page: unknown = A_PAGE) => {
+    if (outcome === "success") h.answer(wikiA.id, readOf(wikiA.id, "JUDGED-ANSWER", page), which);
+    else if (outcome === "rejected fetch") h.fail(wikiA.id, new TypeError("Failed to fetch"), which);
+    else if (outcome === "non-JSON body (502 HTML)") h.answerRaw(wikiA.id, { ok: false, status: 502, json: () => Promise.reject(new SyntaxError("Unexpected token '<'")) }, which);
+    else h.answerRaw(wikiA.id, { ok: false, status: 404, json: () => Promise.resolve({ error: "Conversation not found" }) }, which);
+  };
+
+  for (const read of ["newest", "stale"] as const) {
+    for (const outcome of OUTCOMES) {
+      for (const where of WHERES) {
+        const effect = expectedEffect(read, outcome, where);
+        test(`${read} read · ${outcome} · ${where} → ${effect}`, async () => {
+          const h = await raceHarness([{ ...wikiA }, { ...wikiB }]);
+          const which = await place(h, read, where);
+          const activeBefore = h.made.active();
+          const msgsBefore = h.chatMessages.innerHTML;
+          const barBefore = h.bar.innerHTML;
+          land(h, outcome, which);
+          await settleAll();
+          expect(h.made.active()).toBe(activeBefore);
+          if (effect === "nothing") {
+            expect(h.chatMessages.innerHTML).toBe(msgsBefore);
+            expect(h.bar.innerHTML).toBe(barBefore);
+          } else if (effect === "draw") {
+            expect(h.chatMessages.textContent).toContain("JUDGED-ANSWER");
+            expect(h.bar.querySelector("[data-wiki-page-title]")?.textContent).toBe("Harbour note");
+          } else {
+            expect(h.chatMessages.textContent).toContain("Failed to load messages");
+            expect(h.chatMessages.textContent).not.toContain("JUDGED-ANSWER");
+          }
+          expect(h.selected).toEqual([]);
+        });
+      }
+    }
+  }
+
+  test("a stale read naming the still-shown thread closed elsewhere draws nothing itself: the thread is selected again (a fresh read) to draw it closed", async () => {
+    const threadA = { ...wikiA } as Record<string, unknown>;
+    const h = await raceHarness([threadA, { ...wikiB }]);
+    const which = await place(h, "stale", "same thread never left");
+    land(h, "success", which, pageOf(wikiA.relPath, "Harbour note", 99));
+    await settleAll();
+    expect(threadA.closedAt).toBe(99);
+    expect(h.selected).toEqual([wikiA.id]);
+    expect(h.chatMessages.textContent).not.toContain("JUDGED-ANSWER");
+  });
+});
+
+describe("class check (round 3): the re-read after a live answer acts only while no newer read has started", () => {
+  const t1 = { id: "aaaaaaaa-1111-4111-8111-111111111111", question: "Q1", passage: null };
+  const t2 = { id: "aaaaaaaa-2222-4222-8222-222222222222", question: "Q2", passage: null };
+  const two = [
+    { id: "u1", sender: "user", text: "Q1", timestamp: 1, threadId: openWiki.id, turn: t1 },
+    { id: "b1", sender: "bot", text: "<p>ANSWER-1</p>", timestamp: 2, threadId: openWiki.id },
+    { id: "u2", sender: "user", text: "Q2", timestamp: 3, threadId: openWiki.id, turn: t2 },
+    { id: "b2", sender: "bot", text: "<p>ANSWER-2</p>", timestamp: 4, threadId: openWiki.id },
+  ];
+  const one = two.slice(0, 2);
+  const page = (turnRunning: boolean) => ({ ...PAGE, closedAt: null, turnRunning, readOnly: false });
+  const continueUnder = (h: Race) => h.chatMessages.querySelector(".chat-wiki-continue")?.previousElementSibling?.textContent ?? "";
+  const drawn = async () => {
+    const h = await raceHarness([{ ...openWiki }]);
+    h.made.load(openWiki.id);
+    await settleAll();
+    h.answer(openWiki.id, { messages: two, wikiPage: page(false) });
+    await settleAll();
+    expect(continueUnder(h)).toContain("ANSWER-2");
+    return h;
+  };
+
+  test("a re-read sent before a newer thread read, landing after it, neither moves Continue back nor sets the turn running", async () => {
+    const h = await drawn();
+    h.made.refresh(openWiki.id);
+    h.made.load(openWiki.id);
+    await settleAll();
+    expect(h.held(openWiki.id)).toBe(2);
+    h.answer(openWiki.id, { messages: two, wikiPage: page(false) }, 1);
+    await settleAll();
+    h.answer(openWiki.id, { messages: one, wikiPage: page(true) }, 0);
+    await settleAll();
+    expect(continueUnder(h)).toContain("ANSWER-2");
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await settleAll();
+    expect(closePosts(h).length).toBe(1);
+  });
+
+  test("of two re-reads, the older landing last does not move Continue back", async () => {
+    const h = await drawn();
+    h.made.refresh(openWiki.id);
+    h.made.refresh(openWiki.id);
+    await settleAll();
+    h.answer(openWiki.id, { messages: two, wikiPage: page(false) }, 1);
+    await settleAll();
+    h.answer(openWiki.id, { messages: one, wikiPage: page(false) }, 0);
+    await settleAll();
+    expect(continueUnder(h)).toContain("ANSWER-2");
+  });
+});
+
+describe("the round-2 claims, pinned (class check round 3)", () => {
+  const page = (o: { turnRunning: boolean; readOnly: boolean }) => ({ ...PAGE, closedAt: null, ...o });
+
+  test("the re-read takes its stamp before the fetch: a live user message arriving while it is out keeps Start over refused", async () => {
+    const h = await raceHarness([{ ...openWiki }]);
+    h.made.load(openWiki.id);
+    await settleAll();
+    h.answer(openWiki.id, { messages: [], wikiPage: page({ turnRunning: false, readOnly: false }) });
+    await settleAll();
+    h.made.refresh(openWiki.id);
+    await settleAll();
+    h.made.noteLive(openWiki.id, "user");
+    h.answer(openWiki.id, { messages: [], wikiPage: page({ turnRunning: false, readOnly: false }) });
+    await settleAll();
+    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
+    await settleAll();
+    expect(closePosts(h).length).toBe(0);
+    expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toContain("still running");
+  });
+
+  test("readOnly is seeded by a read whose stamp moved: a writable read sent before a live answer still offers Start over", async () => {
+    const h = await raceHarness([{ ...openWiki }]);
+    h.made.load(openWiki.id);
+    await settleAll();
+    h.made.noteLive(openWiki.id, "bot");
+    h.answer(openWiki.id, { messages: [], wikiPage: page({ turnRunning: false, readOnly: false }) });
+    await settleAll();
+    expect(h.bar.querySelector("[data-wiki-start-over]")).not.toBeNull();
   });
 });
