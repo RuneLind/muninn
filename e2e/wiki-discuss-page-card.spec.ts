@@ -700,6 +700,46 @@ test.describe("Wiki reader: the page card, «Ask here» in a card, the Explained
     await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
   });
 
+  // A memo reopen after a browser reload places its card without scrolling
+  // the page: a `#hash` target the reload scrolled to stays in view
+  // (PR 920 fix round 2 R1; the passage card's half was lost since P5).
+  for (const kind of ["page", "passage"] as const) {
+    test(`PR 920 fix round 2 R1 (${kind} card): a memo reopen after a reload keeps the #hash target in view`, async ({ page }) => {
+      test.setTimeout(180_000);
+      await openPage(page, WIKI, CHIP_REL);
+      let card: Locator;
+      if (kind === "page") {
+        await page.locator("#wikiDiscussBtn").click();
+        card = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+        await expect(card).toBeVisible();
+        await card.locator("[data-sel-followup-input]").fill("What does this page decide?");
+        await card.locator("[data-sel-followup-input]").press("Enter");
+        await expect(card.locator(".wiki-sel-turn").first().locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
+      } else {
+        // Deep in the long run, far below the DecisionLog the hash names.
+        await selectText(page, DEEP);
+        card = await askHere(page, "What does line 50 say?");
+      }
+      const hash = kind === "page" ? "data" : "d5";
+      await page.evaluate((h) => void (location.hash = h), hash);
+      await page.reload();
+      await expect(page.locator("#articleWrap .wiki-article")).toContainText("Paragraph 43 in the fold");
+      await expect(card).toHaveCount(1);
+      await expect(card.locator(".wiki-sel-turn").first()).toBeVisible();
+      // Let any late scroll (the read's paint, the reopen) land first.
+      await page.waitForTimeout(1000);
+      const seen = await page.evaluate((h) => {
+        const el = document.getElementById(h);
+        const wrap = document.getElementById("articleWrap")!;
+        const a = el?.getBoundingClientRect();
+        const b = wrap.getBoundingClientRect();
+        return { found: !!el, inView: !!a && a.top >= b.top - 1 && a.top < b.bottom, scrollTop: wrap.scrollTop, targetTop: a?.top ?? null };
+      }, hash);
+      expect(seen.found, `#${hash} is on the page`).toBe(true);
+      expect(seen.inView, `#${hash} in view after the reload (${JSON.stringify(seen)})`).toBe(true);
+    });
+  }
+
   test("PR 920 fix round 1 H2: an HTML explainer in the agent's wiki has no page card and no Explained tab; 💬 Discuss opens the chat dialog", async ({ page }) => {
     const sent: string[] = [];
     page.on("request", (r) => {

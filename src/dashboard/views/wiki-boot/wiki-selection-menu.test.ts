@@ -3727,6 +3727,48 @@ test("PR 920 fix round 1 F3: with the page card open, a pick (R3) and an R4 rese
   }
 });
 
+test("PR 920 fix round 2 R2: the page card's head names the kept user K (R1) a send runs as, not the read's default user, while the view holds no thread", async () => {
+  discussWiki = "w-r2-kept";
+  // Another tab kept Per for the bot; the engine does not take a posted id
+  // (userPostable false), so the read names its default user Kari and no
+  // thread; the users it lists name Per.
+  localStorage.setItem("muninn-discuss-bot-w-r2-kept", "b-r2");
+  localStorage.setItem("muninn-discuss-user-b-r2", "u3");
+  const users = [{ id: "u1", name: "Kari" }, { id: "u3", name: "Per" }];
+  threadRead = () => json({ userId: "u1", userName: "Kari", userPostable: false, userChoosable: true, users, bot: "b-r2", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  try {
+    renderPageWithHead();
+    await settle();
+    openPageCard({ focus: true });
+    await settle();
+    await settle();
+    expect(discussRunsAsHere()).toEqual({ state: "user", userId: "u3", name: "Per" });
+    expect(pageCard()?.querySelector(".wiki-sel-card-sub")?.textContent).toBe("· a turn in Per's discussion of this page");
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 2 R3: a read's refusal stands in the page card's head in the user's place, never «…»", async () => {
+  discussWiki = "w-r3-refused";
+  threadRead = () => json({ error: "down" }, 503);
+  try {
+    renderPageWithHead();
+    await settle();
+    openPageCard({ focus: true });
+    await settle();
+    await settle();
+    expect(discussRunsAsHere()).toEqual({ state: "refused", text: "down" });
+    expect(pageCard()?.querySelector(".wiki-sel-card-sub")?.textContent).toBe("· down");
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
 test("PR 920 fix round 1 F2: the page card reopened folded (a reload's memo) previews its current edit only once unfolded", async () => {
   discussWiki = "w-f2-fold";
   threadRead = () => json(editThreadBody("f2-fold-edit", "th-fold", { userId: "u1", userName: "Kari" }));

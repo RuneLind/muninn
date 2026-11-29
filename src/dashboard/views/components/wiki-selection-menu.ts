@@ -921,8 +921,10 @@ function dropCard(card: Element): void {
 
 /** Put a card under the selection's paragraph (before the frame on an
  *  explainer; `insert` for the page card), replacing any card already open
- *  on the page (D11). */
-function placeCard(s: Shown, html: string, insert: (card: HTMLElement) => boolean = (c) => insertCard(c, s.range)): HTMLElement | null {
+ *  on the page (D11), and bring it into view unless `quiet` (a reload's memo
+ *  reopen leaves the page where the reload put it, a `#hash` target: PR 920
+ *  fix round 2 R1). */
+function placeCard(s: Shown, html: string, insert: (card: HTMLElement) => boolean = (c) => insertCard(c, s.range), quiet = false): HTMLElement | null {
   for (const old of Array.from(document.querySelectorAll(`#articleWrap .${SEL_CARD_CLASS}`))) {
     old.remove();
     dropCard(old);
@@ -935,7 +937,7 @@ function placeCard(s: Shown, html: string, insert: (card: HTMLElement) => boolea
   tpl.innerHTML = html;
   const card = tpl.content.firstElementChild as HTMLElement | null;
   if (!card || !insert(card)) return null;
-  card.scrollIntoView?.({ block: "nearest" });
+  if (!quiet) card.scrollIntoView?.({ block: "nearest" });
   cardStateChanged();
   return card;
 }
@@ -1090,8 +1092,9 @@ function openPageCardHere(): HTMLElement | null {
  * passage. `follow` (R4) only for the reader's own show (💬 Discuss); a full
  * read of the thread runs first either way. `scrollTo` a turn's key brings
  * that turn into view (an Explained row, a `&turn=` link); `focus` puts the
- * caret in its box; `collapsed` opens a new card folded (a reload's memo).
- * Null off a page, without the wiki agent or on an explainer ({@link discussPageOn}).
+ * caret in its box; `collapsed` opens a new card folded (a reload's memo);
+ * `quiet` scrolls nothing (the memo reopen, an Apply's reopen that reveals it
+ * itself). Null off a page, without the wiki agent or on an explainer ({@link discussPageOn}).
  */
 export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: string; quiet?: boolean; collapsed?: boolean } = {}): HTMLElement | null {
   const rel = deps?.relPath();
@@ -1101,10 +1104,11 @@ export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: 
   // replaced by a fresh one: 💬 Discuss is how its note says to ask again.
   let card = openPageCardHere();
   if (card?.hasAttribute("data-sel-closed")) card = null;
-  if (card) revealCard(card);
-  else {
+  if (card) {
+    if (!o.quiet) revealCard(card);
+  } else {
     const s: Shown = { text: "", heading: "", range: null, explainer: false, items: [] };
-    card = placeCard(s, inlineCardHtml("page", pageCardSub().sub, "", ""), insertPageCard);
+    card = placeCard(s, inlineCardHtml("page", pageCardSub().sub, "", ""), insertPageCard, o.quiet);
     if (!card) return null;
     held = { el: card, wiki: deps.wiki(), relPath: rel, passage: null, page: true };
     // Reopened folded (a reload's memo): folded before its first paint, so its
@@ -1113,7 +1117,7 @@ export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: 
     paintTurnCard(card);
     cardStateChanged();
   }
-  if (o.scrollTo) card.querySelector<HTMLElement>(`[data-sel-turn-key="${CSS.escape(o.scrollTo)}"]`)?.scrollIntoView?.({ block: "nearest" });
+  if (o.scrollTo && !o.quiet) card.querySelector<HTMLElement>(`[data-sel-turn-key="${CSS.escape(o.scrollTo)}"]`)?.scrollIntoView?.({ block: "nearest" });
   if (o.focus) card.querySelector<HTMLInputElement>("[data-sel-followup-input]")?.focus();
   return card;
 }
@@ -1236,12 +1240,13 @@ export function threadCardKeys(card: Element): string[] {
  * Explained row, a ✨ mark, a link in, a browser reload, D6) under `range`,
  * replacing any card open, as a new Explain does (D11). `held` is the
  * passage a render puts it back by (read off `range` when not given); `sub`
- * its head's line (the thread's user, set once, R6).
+ * its head's line (the thread's user, set once, R6); `quiet` places it
+ * without scrolling the page (a reload's memo, PR 920 fix round 2 R1).
  */
-export function openTurnCard(o: { keys: string[]; kind: CardKind; range: Range; held?: HeldPassage | null; collapsed?: boolean; sub: string }): HTMLElement | null {
+export function openTurnCard(o: { keys: string[]; kind: CardKind; range: Range; held?: HeldPassage | null; collapsed?: boolean; sub: string; quiet?: boolean }): HTMLElement | null {
   if (!o.keys.length) return null;
   const s: Shown = { text: "", heading: "", range: o.range, explainer: false, items: [] };
-  const card = placeCard(s, inlineCardHtml(o.kind, o.sub, "", o.keys[0]!));
+  const card = placeCard(s, inlineCardHtml(o.kind, o.sub, "", o.keys[0]!), undefined, o.quiet);
   if (!card) return null;
   card.setAttribute("data-sel-turns", o.keys.join(" "));
   holdCard(card, s, o.held ?? undefined);

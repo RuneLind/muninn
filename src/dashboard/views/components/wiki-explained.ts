@@ -481,7 +481,7 @@ function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean; turnKe
   if (!f || !a) return null;
   const d = discussionHere();
   const name = d?.userId ? discussUserNameHere(d.userId) : null;
-  const card = openTurnCard({ keys, kind: g.action === "follow" ? "follow" : g.action === "ask" ? "ask" : "explain", range: f.range, held: g.held, collapsed: o.collapsed, sub: inlineTurnSub(name) });
+  const card = openTurnCard({ keys, kind: g.action === "follow" ? "follow" : g.action === "ask" ? "ask" : "explain", range: f.range, held: g.held, collapsed: o.collapsed, sub: inlineTurnSub(name), quiet: o.quiet });
   if (card && !o.quiet) revealRange(a, f.range, f.block);
   if (card) for (const t of g.turns) rowOutcomes.delete(t.key);
   return card;
