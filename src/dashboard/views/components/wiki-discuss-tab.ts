@@ -89,6 +89,7 @@ import {
   applyThreadWho,
   dropStoredCopy,
   mergeThreadTurns,
+  settleLightTurns,
   turnLive,
   turnsFromThread,
   type EarlierDiscussions,
@@ -596,7 +597,11 @@ async function runTurn(d: DiscussionView, key: string, question: string, passage
       return;
     }
     const out = applyDiscussFrame(turn, frame.event, data);
-    if (out.discussionId && !d.discussionId) d.discussionId = out.discussionId;
+    if (out.discussionId) {
+      // The thread this view posts to now: a light snapshot of another one goes.
+      settleLightTurns(d, out.discussionId);
+      if (!d.discussionId) d.discussionId = out.discussionId;
+    }
     if (frame.event === "turn") {
       dropStoredCopy(d, turn);
       if (typeof data.userId === "string") {
@@ -683,7 +688,6 @@ async function settleLostApply(d: DiscussionView, t: DiscussTurnView, shown: Dis
   const preview = shown ?? lostPreview.get(t.key) ?? null;
   if (!t.turnId || !preview) return;
   lostPreview.set(t.key, preview);
-  delete t.fromLight; // acted on here: a full read keeps it as it is
   t.edit = { state: "applying", preview, message: "Apply's answer did not arrive: checking whether it wrote…" };
   paint();
   const r = await postApply({ turnId: t.turnId, preview: true });
@@ -748,7 +752,6 @@ async function applyEdit(key: string, offPane = false): Promise<void> {
   const t = turnByKey(key);
   if (!d || !t?.turnId || t.edit?.state !== "ready" || !t.edit.preview || currentTurn(d) !== t || discussSendBlocked()) return;
   const preview = t.edit.preview;
-  delete t.fromLight; // acted on here: a full read keeps it as it is
   t.edit = { state: "applying", preview, message: null };
   paint();
   const r = await postApply({ turnId: t.turnId, baseHash: preview.baseHash, previewHash: preview.previewHash });
@@ -794,7 +797,6 @@ function rewordEdit(key: string, offPane = false): void {
 function discardEdit(key: string): void {
   const t = turnByKey(key);
   if (!t?.edit || t.edit.state === "applying" || t.edit.state === "applied") return;
-  delete t.fromLight; // acted on here: a full read keeps it as it is
   t.edit = { state: "discarded", preview: null, message: null };
   paint();
 }
@@ -828,8 +830,12 @@ function paintEditMark(range: Range | null): void {
   else registry.delete(DISCUSS_EDIT_MARK_HIGHLIGHT);
 }
 
+/** A turn of the open page by key: one the tab draws, or one only a card
+ *  still draws (`closedCardTurns`: an unsettled Apply's outcome and «Check
+ *  again» land there). */
 function turnByKey(key: string): DiscussTurnView | null {
-  return here()?.turns.find((t) => t.key === key) ?? null;
+  const d = here();
+  return d?.turns.find((t) => t.key === key) ?? d?.closedCardTurns?.find((t) => t.key === key) ?? null;
 }
 
 /** The chip: reveal the passage in the article as it is now, or say it is gone. */
@@ -863,7 +869,6 @@ async function continueInClaudeCode(key: string, from: HTMLElement): Promise<voi
   const t = turnByKey(key);
   if (!t?.turnId || t.handover?.state === "busy") return;
   const card = from.closest<HTMLElement>(".wiki-sel-card");
-  delete t.fromLight; // acted on here: a full read keeps it as it is
   t.handover = { state: "busy", note: "Building the prompt…" };
   paint();
   let prompt: string | null = null;
@@ -1146,8 +1151,7 @@ async function loadThread(d: DiscussionView): Promise<void> {
       if (d.userListed) adoptUser(botOf(d), b.userId);
     }
     // It outranks the light read's snapshot (closed elsewhere, ended since).
-    const gone = mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(b.messages) ? (b.messages as StoredThreadMessage[]) : []), "full");
-    for (const t of gone) anchors.delete(t.key);
+    mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(b.messages) ? (b.messages as StoredThreadMessage[]) : []), "full");
     d.earlier = {
       closed: Array.isArray(b.closed) ? (b.closed as EarlierDiscussions["closed"]) : [],
       closedTotal: typeof b.closedTotal === "number" ? b.closedTotal : undefined,
@@ -1199,9 +1203,9 @@ function whoRefusalText(r: { status: number; body: Record<string, unknown> | nul
 /**
  * The light read (Discuss v3 P1, `?who=1`): the user fields, once per page per
  * session, when a page renders on a wiki with the agent on; skipped once a
- * full read ran or runs. Since P5 it also reads the live thread's id and
- * turns, held as a snapshot the full read replaces ({@link mergeThreadTurns}),
- * and it previews no edit. It reads as R1 does ({@link readThreadR1},
+ * full read ran or runs. Since P5 it also reads the live thread's turns and
+ * id as display data ({@link mergeThreadTurns}): never the id a send posts
+ * (fix round 2), and it previews no edit. It reads as R1 does ({@link readThreadR1},
  * the re-reads and their `holds` guard included). Its answer sets U, the
  * names and `userListed` (the server's `userPostable`, as on the full read),
  * and never K: only a full read or a turn adopts K, so a browser that only read
@@ -1230,9 +1234,10 @@ async function loadWho(d: DiscussionView): Promise<void> {
       // A refusal's picker from an earlier light read is answered now.
       d.userPick = null;
       // Discuss v3 P5: the live thread's turns (the Explained tab, the ✨
-      // marks, a card reopened after a reload), held until a full read
-      // replaces them. No edit preview here: a page render alone posts
-      // nothing (the tab's full read or a card shown previews it).
+      // marks, a card reopened after a reload), display data until a full
+      // read or a turn names the thread a send posts to. No edit preview
+      // here: a page render alone posts nothing (the tab's full read or a
+      // card shown previews it).
       const thread = r.body.thread as { id?: unknown } | null;
       const threadId = thread && typeof thread.id === "string" ? thread.id : null;
       mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(r.body.messages) ? (r.body.messages as StoredThreadMessage[]) : []), "light");
