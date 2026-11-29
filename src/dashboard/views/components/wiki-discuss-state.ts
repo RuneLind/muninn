@@ -1466,25 +1466,17 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
  * copy, one matching character picks a copy), so anything below the bar is
  * no place (D10: never a guessed place).
  *
- * `cutSides` (an applied edit's stored place): the write stops its context at
- * a fence, a component tag or frontmatter, so a short side there is not the
- * page's edge. Such a side counts when it matches whole and the OTHER side
- * matches all of its own context, at least {@link SAME_PASSAGE_CHARS}: never
- * two short sides. Fix round 1 batch 4's sweep of edits next to a zone: 17 of
- * 1,014 placed before it, 852 after; the other side at only 16 characters put
- * 5 more edited-away copies on a twin, all of it none more.
+ * An applied edit's stored context stops at a fence, a component tag or
+ * frontmatter, so a side cut short there is held to the same bar: such an
+ * edit gets the D10 row after a reload (right after the session's own Apply,
+ * {@link placeExplained} places it by {@link appliedEditTarget} instead).
  */
-function placedPick(p: PickedPassage | null, cutSides = false): FoundPassage | null {
+function placedPick(p: PickedPassage | null): FoundPassage | null {
   if (!p) return null;
   if (p.wants.b + p.wants.a === 0) return p.copies === 1 ? p.found : null;
   if (p.score <= p.runnerUp) return null;
-  const { b, a, nb, na } = p.sides;
   const side = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
-  if (side(b, p.wants.b, nb) && side(a, p.wants.a, na)) return p.found;
-  if (!cutSides) return null;
-  const cut = (got: number, want: number) => want < SAME_PASSAGE_CHARS && got === want;
-  const whole = (got: number, want: number) => want >= SAME_PASSAGE_CHARS && got === want;
-  return (cut(b, p.wants.b) && whole(a, p.wants.a)) || (whole(b, p.wants.b) && cut(a, p.wants.a)) ? p.found : null;
+  return side(p.sides.b, p.wants.b, p.sides.nb) && side(p.sides.a, p.wants.a, p.sides.na) ? p.found : null;
 }
 
 /** {@link findPassage} under {@link placedPick}'s bar, or null. */
@@ -1493,12 +1485,11 @@ export function findPassagePlaced(article: Element, selection: string, context?:
 }
 
 /** Where an applied edit's new text stands ({@link appliedEditTarget}'s
- *  reading), under {@link placedPick}'s bar with its sides cut at zones: the
- *  place after a reload. */
+ *  reading), under {@link placedPick}'s bar: the place after a reload. */
 export function appliedEditPlaced(article: Element, p: DiscussEditPlace): FoundPassage | null {
   const r = editWords(p.beforeCtx, p.after, p.afterCtx);
   if (!r.text.trim()) return null;
-  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true), true);
+  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true));
 }
 
 /** What places an Explained group (Discuss v3 P5): its first turn's passage

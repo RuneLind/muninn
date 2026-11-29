@@ -283,11 +283,12 @@ function countTurnPosts(page: Page): { n: number } {
   return c;
 }
 
-/** A real mouse drag over the first copy of `text` after `after`'s first copy. */
-async function dragSelect(page: Page, text: string, after: string): Promise<void> {
+/** A real mouse drag over the first copy of `text` after `after`'s first copy
+ *  (`skip`: that many copies later). */
+async function dragSelect(page: Page, text: string, after: string, skip = 0): Promise<void> {
   await page.evaluate(() => getSelection()!.removeAllRanges());
   const at = await page.evaluate(
-    ({ text, after }) => {
+    ({ text, after, skip }) => {
       const article = document.querySelector("#articleWrap .wiki-article")!;
       const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
       const nodes: { t: Text; at: number }[] = [];
@@ -299,7 +300,8 @@ async function dragSelect(page: Page, text: string, after: string): Promise<void
       }
       const from = all.indexOf(after);
       if (from === -1) throw new Error(`no text ${after}`);
-      const i = all.indexOf(text, from);
+      let i = all.indexOf(text, from);
+      for (let k = 0; k < skip && i !== -1; k++) i = all.indexOf(text, i + 1);
       if (i === -1) throw new Error(`no text ${text}`);
       const find = (n: number, end: boolean) => nodes.findLast((x) => (end ? x.at < n : x.at <= n))!;
       const s = find(i, false);
@@ -316,7 +318,7 @@ async function dragSelect(page: Page, text: string, after: string): Promise<void
       const b = rects[rects.length - 1]!;
       return { x0: a.left + 1, y0: a.top + a.height / 2, x1: b.right - 1, y1: b.top + b.height / 2 };
     },
-    { text, after },
+    { text, after, skip },
   );
   await page.mouse.move(at.x0, at.y0);
   await page.mouse.down();
@@ -330,10 +332,10 @@ async function turnsSettled(): Promise<void> {
   await expect.poll(async () => (await sql!`SELECT count(*)::int AS n FROM wiki_discuss_turns WHERE wiki = ${WIKI} AND end_state = 'running'`)[0]!.n, { timeout: 60_000 }).toBe(0);
 }
 
-/** Explain on `text` after `after`: a card answered with `n` turns. */
-async function explain(page: Page, text: string, after: string): Promise<void> {
+/** Explain on `text` after `after` (`skip`: see {@link dragSelect}): a card answered. */
+async function explain(page: Page, text: string, after: string, skip = 0): Promise<void> {
   await turnsSettled();
-  await dragSelect(page, text, after);
+  await dragSelect(page, text, after, skip);
   await page.locator("#wikiSelBar #wikiExplainBtn").click();
   await expect(card(page)).toBeVisible();
   await expect(card(page).locator(".wiki-discuss-answer").first()).toContainText("EXPLAINED-ANSWER", { timeout: 90_000 });
@@ -510,7 +512,7 @@ test("an applied edit's card comes back after a reload at the new text, which st
   await shot(page, "3-applied-after-reload");
 });
 
-test("fix round 1 batch 4 (4a): an edit applied right after a Fold's closing tag (its context cut there) gets its mark at the new text right after the Apply, and after a reload its card and mark come back there", async ({ page }) => {
+test("fix round 1 batch 4 (4a): an edit applied right after a Fold's closing tag (its context cut there) gets its mark at the new text right after the Apply; after a reload it is the D10 row (the placing bar stays two-sided)", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "ramp shuts early", "The fold note");
@@ -527,12 +529,70 @@ test("fix round 1 batch 4 (4a): an edit applied right after a Fold's closing tag
   await expect(marks(page)).toHaveCount(1);
   expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(FOLD_NEW);
 
+  // After a reload: the before side, cut to blank lines at the tag, is under
+  // the bar, so no place (D10), no mark and no card.
   await page.reload();
-  await expect(card(page)).toBeVisible({ timeout: 30_000 });
-  await expect(card(page).locator(".wiki-sel-card-moved")).toHaveCount(0);
-  await expect.poll(() => cardAfter(page, "shuts at noon.", "R2, behind.")).toBe(true);
-  await expect(marks(page)).toHaveCount(1);
-  expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(FOLD_NEW);
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(rowsEl(page)).toHaveCount(1, { timeout: 30_000 });
+  await expect(rowsEl(page).first()).toHaveAttribute("data-unplaced", "");
+  await expect(marks(page)).toHaveCount(0);
+  await expect(card(page)).toHaveCount(0);
+});
+
+/** Which copy of `word` (0-based, page order) the Discuss chip flashed: the
+ *  first flash seen within 3 s of the press (it fades), else -1. */
+function flashedCopy(page: Page, word: string): Promise<number> {
+  return page.evaluate(async (word) => {
+    const until = Date.now() + 3_000;
+    for (;;) {
+      const k = once();
+      if (k !== -1 || Date.now() > until) return k;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    function once(): number {
+      const article = document.querySelector("#articleWrap .wiki-article")!;
+      const hl = (globalThis as unknown as { CSS: { highlights?: Map<string, Set<Range>> } }).CSS.highlights?.get("wiki-range-flash");
+      const range = hl && hl.size ? [...hl][0]! : null;
+      if (!range) return -1;
+      const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+      let k = 0;
+      for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+        if (n.parentElement?.closest(".wiki-sel-card, button")) continue;
+        for (let at = n.data.indexOf(word); at !== -1; at = n.data.indexOf(word, at + 1), k++) {
+          const copy = document.createRange();
+          copy.setStart(n, at);
+          copy.setEnd(n, at + word.length);
+          if (range.compareBoundaryPoints(Range.START_TO_START, copy) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, copy) >= 0) return k;
+        }
+      }
+      return -1;
+    }
+  }, word);
+}
+
+// Fix round 1 batch 4 (4b), the production wiring: a mark drawn mid text node
+// moves the Discuss chips' kept selections along (`discussAnchors()` at the
+// insert). The middle «QZW» copies stand in identical text for more than the
+// 1,000 characters of context the chip's fallback search reads, so that
+// search gives the first of them (copy 9): only the kept selection reaches copy 14.
+test("fix round 1 batch 4 (4b): a mark drawn earlier in the same text node keeps a later chip's selection, which still reaches its own copy", async ({ page }) => {
+  test.setTimeout(300_000);
+  const para = "Twin lead words open this paragraph. " + Array.from({ length: 24 }, () => "The ferry log keeps each crossing with the ramp time, the cars aboard and the deckhand who signed QZW off.").join(" ");
+  await writePage(PAGE.replace("## After", `${para}\n\n## After`));
+  await openPage(page);
+  // The chip's passage first (its selection kept), then a passage before it in the same text node.
+  await explain(page, "QZW", "Twin lead", 14);
+  await explain(page, "Twin lead", "Twin lead");
+  const split = await page.evaluate(() => {
+    const m = Array.from(document.querySelectorAll("#articleWrap .wiki-explained-mark")).find((x) => x.previousSibling?.textContent?.endsWith("Twin lead"));
+    return m ? (m.nextSibling?.textContent ?? "").startsWith(" words open this paragraph.") : false;
+  });
+  expect(split).toBe(true);
+  await page.locator('[data-conntab="discuss"]').click();
+  const chip = page.locator('.wiki-discuss-turn[data-turn-seq="1"] [data-discuss-chip]');
+  await expect(chip).toBeVisible({ timeout: 30_000 });
+  await chip.click();
+  expect(await flashedCopy(page, "QZW")).toBe(14);
 });
 
 test("fix round 1 batch 4 (4c): the crumb for a passage with an apostrophe is the same button across repaints", async ({ page }) => {

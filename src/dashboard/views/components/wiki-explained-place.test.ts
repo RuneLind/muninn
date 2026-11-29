@@ -221,8 +221,10 @@ describe("appliedEditPlaced: an applied edit's new text, under the bar", () => {
   });
 });
 
-// Fix round 1 batch 4 (4a): the write's context stops at a zone (a fence, a
-// component tag, frontmatter), so a short side there is not the page's edge.
+// The write's context stops at a zone (a fence, a component tag,
+// frontmatter); a side cut short there is held to the same two-sided bar, so
+// such an edit is the D10 row after a reload (right after the session's own
+// Apply the card's call places it, the last row here).
 describe("appliedEditPlaced: a side the write cut at a zone", () => {
   const build = (html: string) => {
     const win = new Window();
@@ -235,16 +237,16 @@ describe("appliedEditPlaced: a side the write cut at a zone", () => {
   const NEW = "The rule compares the frontmatter date";
   const fence = `<p>Intro words for the page here.</p><pre><code>const x = 1;</code></pre><p>${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
   const after = " of the brief today.\n\nMore text follows after this paragraph for context.\n";
-  test("new text right after a fence (before-context cut to blank lines): placed there", () => {
-    expect(appliedEditPlaced(build(fence), { after: NEW, beforeCtx: "\n\n", afterCtx: after })?.range.toString()).toBe(NEW);
+  test("new text right after a fence (before-context cut to blank lines): no place after a reload", () => {
+    expect(appliedEditPlaced(build(fence), { after: NEW, beforeCtx: "\n\n", afterCtx: after })).toBeNull();
   });
-  test("new text first in a component's body, after its tag line (before-context cut to a few words): placed there", () => {
+  test("new text first in a component's body, after its tag line (before-context cut to a few words): no place after a reload", () => {
     const html = `<details open><summary>More</summary><p>Folded text inside.</p></details><p>Note: ${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
-    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nNote: ", afterCtx: after })?.range.toString()).toBe(NEW);
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nNote: ", afterCtx: after })).toBeNull();
   });
-  test("new text right before a fence (after-context cut): placed there", () => {
+  test("new text right before a fence (after-context cut): no place after a reload", () => {
     const html = `<p>Intro words for the page here. To check it, run this command:</p><pre><code>bun run check</code></pre><p>Closing words.</p>`;
-    expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "Intro words for the page here. To check it, ", afterCtx: "\n\n" })?.range.toString()).toBe("run this command:");
+    expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "Intro words for the page here. To check it, ", afterCtx: "\n\n" })).toBeNull();
   });
   test("guard: the cut side's few words differ at the only copy: no place", () => {
     const html = `<details open><summary>More</summary><p>Folded text inside.</p></details><p>Other: ${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
@@ -262,6 +264,21 @@ describe("appliedEditPlaced: a side the write cut at a zone", () => {
   test("guard: both sides cut to a few words: no place after a reload, even for the only copy", () => {
     const html = `<pre><code>a</code></pre><p>Run: ${NEW} now</p><pre><code>b</code></pre>`;
     expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nRun: ", afterCtx: " now\n\n" })).toBeNull();
+  });
+  // D10: a one-side bar puts an edited-away copy on a twin. The stored place:
+  // new text right after a fence, its after side cut at the next fence.
+  const twinStored = { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: " Then run the build:\n\n" };
+  test("D10: own copy edited away, a twin in another section with the same next sentence before its own fence: no place", () => {
+    const html = `<pre><code>x</code></pre><p>Check the logs instead. Then run the build:</p><pre><code>y</code></pre><h2>Deploy</h2><p>Open the dashboard. Check the output first. Then run the build:</p><pre><code>z</code></pre>`;
+    expect(appliedEditPlaced(build(html), twinStored)).toBeNull();
+  });
+  test("D10: own copy edited away, a twin in a list after a heading: no place", () => {
+    const html = `<pre><code>x</code></pre><p>Something else now.</p><h2>Other</h2><ul><li>Check the output first. Then run the build:</li></ul><pre><code>z</code></pre>`;
+    expect(appliedEditPlaced(build(html), twinStored)).toBeNull();
+  });
+  test("D10: list marker after a component stored, own copy edited away, a twin in another list: no place", () => {
+    const html = `<details><summary>S</summary><p>t</p></details><ul><li>Gone words. Then run the build:</li></ul><pre><code>y</code></pre><ul><li>Check the output first. Then run the build:</li></ul><pre><code>z</code></pre>`;
+    expect(appliedEditPlaced(build(html), { ...twinStored, beforeCtx: "\n\n- " })).toBeNull();
   });
   test("right after the Apply (the session's preview, not a stored place): the card's own call places it, the mark with it", () => {
     const html = `<pre><code>a</code></pre><p>Run: ${NEW} now</p><pre><code>b</code></pre>`;
