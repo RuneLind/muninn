@@ -460,11 +460,17 @@ test("«Explain with context» answers in an inline card under the paragraph: a 
   const rows = page.locator("#explainedBody .wiki-explained-row");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("The night route");
+  // One turn in that row: a read-back copy of the turn would join the same
+  // group and read «2 turns» while the row count stays 1 (the turn-id join in
+  // `mergeThreadTurns`; `dropStoredCopy` is the `turn` frame's side of it).
+  const ONE_TURN = /(^|· )1 turn( ·|$)/;
+  await expect(rows.first().locator(".wiki-explained-meta")).toHaveText(ONE_TURN);
   await shot(page, "4-explain-row-in-pane");
   // After a reload the reader reads it back from the thread, still once.
   await page.reload();
   await page.locator('[data-conntab="explained"]').click();
   await expect(page.locator("#explainedBody .wiki-explained-row")).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator("#explainedBody .wiki-explained-row .wiki-explained-meta")).toHaveText(ONE_TURN);
 });
 
 test("«Where else» lists the fixture's files and «History» its commits, with no model; a key chip opens its Trace", async ({ page }) => {
