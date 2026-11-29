@@ -2,12 +2,12 @@
  * The Explained tab, the pure half (Discuss v3 P5, mimir plan
  * muninn-wiki-discuss-v3): the page thread's turns grouped into cards, the
  * rows in last-turn order, their markup, the ✨ mark's and the breadcrumb
- * button's markup, and what the per-page `sessionStorage` entry holds. No DOM
- * globals; the behaviour is `wiki-explained.ts`.
+ * button's markup, the mark's insert, and what the per-page `sessionStorage`
+ * entry holds. No DOM globals; the behaviour is `wiki-explained.ts`.
  */
 
 import { escHtml as esc } from "./escape.ts";
-import { appliedEditPlace, turnLive, type DiscussEditPlace, type DiscussPassage, type DiscussTurnView, type DiscussionView, type HeldPassage } from "./wiki-discuss-state.ts";
+import { appliedEditFresh, appliedEditPlace, splitTextKeepingAnchors, turnLive, type DiscussAnchor, type DiscussEditPlace, type DiscussPassage, type DiscussTurnView, type DiscussionView, type HeldPassage } from "./wiki-discuss-state.ts";
 import { EXPLAIN_QUESTION, FOLLOW_QUESTION } from "./wiki-selection-menu-model.ts";
 
 /** The group of the turns about the whole page (no passage; every turn sent
@@ -26,6 +26,8 @@ export interface ExplainedGroup {
   held: HeldPassage | null;
   /** Where the group's newest applied edit put its new text, as stored. */
   applied: DiscussEditPlace | null;
+  /** That edit was applied in this session (see `appliedEditFresh`). */
+  appliedFresh: boolean;
   action: ExplainedAction;
   /** When its newest turn ran, null when not known. */
   lastAt: number | null;
@@ -59,13 +61,15 @@ export function explainedGroups(d: DiscussionView | null): ExplainedGroup[] {
     const first = turns[0]!;
     const page = id === PAGE_GROUP;
     const own = !page && (first.turnId === id || `key:${first.key}` === id);
-    const applied = page ? null : (turns.map((t) => appliedEditPlace(t.edit)).filter((p): p is DiscussEditPlace => !!p && !!p.after.trim()).at(-1) ?? null);
+    const newest = page ? undefined : turns.filter((t) => !!appliedEditPlace(t.edit)?.after.trim()).at(-1);
+    const applied = newest ? appliedEditPlace(newest.edit) : null;
     out.push({
       id,
       turns,
       passage: page ? null : first.passage,
       held: own ? (first.held ?? null) : null,
       applied,
+      appliedFresh: !!newest && appliedEditFresh(newest.edit),
       action: page ? "page" : first.question === FOLLOW_QUESTION ? "follow" : first.question === EXPLAIN_QUESTION ? "explain" : "ask",
       lastAt: turns.map((t) => t.createdAt ?? null).filter((x): x is number => typeof x === "number").at(-1) ?? null,
     });
@@ -217,7 +221,39 @@ export function explainedMarkHtml(groupId: string, turns: number): string {
 
 /** The breadcrumb button: the current card's first words and how many passages are explained. */
 export function explainedCrumbHtml(id: string, words: string, passages: number): string {
-  return `<button type="button" class="wiki-explained-crumb" id="${id}" title="Go to the current explained passage">✨ «${esc(firstWords(words, 4))}» · ${passages} explained</button>`;
+  return `<button type="button" class="wiki-explained-crumb" id="${id}" title="Go to the current explained passage">${esc(explainedCrumbText(words, passages))}</button>`;
+}
+
+/** The crumb button's text, as the browser reads it back: what a repaint
+ *  compares (its markup reads back with other escaping, fix round 1 batch 4). */
+export function explainedCrumbText(words: string, passages: number): string {
+  return `✨ «${firstWords(words, 4)}» · ${passages} explained`;
+}
+
+/**
+ * Put a ✨ mark right after `range`, out of a link (a press on it opens no
+ * page). In the middle of a text node the node is split with every kept chip
+ * selection in `anchors` moved along, so none goes stale (fix round 1 batch
+ * 4); at a node's edge nothing is split.
+ */
+export function insertExplainedMark(a: Element, range: Range, el: Element, anchors: Iterable<DiscussAnchor>): void {
+  const end = range.endContainer;
+  const link = (end.nodeType === 1 ? (end as Element) : end.parentElement)?.closest("a");
+  if (link && a.contains(link)) {
+    link.after(el);
+    return;
+  }
+  if (end.nodeType !== 3) {
+    const at = range.cloneRange();
+    at.collapse(false);
+    at.insertNode(el);
+    return;
+  }
+  const text = end as Text;
+  const o = range.endOffset;
+  if (o >= text.data.length) text.after(el);
+  else if (o === 0) text.before(el);
+  else splitTextKeepingAnchors(text, o, anchors).before(el);
 }
 
 /** The per-page `sessionStorage` entry: the open card's first turn and its collapsed flag. */

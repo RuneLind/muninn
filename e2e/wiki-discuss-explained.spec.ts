@@ -45,6 +45,9 @@ const USER = "e2e-explained-user";
 const ANSWER = "EXPLAINED-ANSWER: the gate is named here.";
 const OLD = "with the date on the Brief's Status line.";
 const NEW = "with the Status line, not the frontmatter.";
+/** First after a Fold's closing tag: the write's context stops at that tag (fix round 1 batch 4). */
+const FOLD_OLD = "The fold note says the ramp shuts early.";
+const FOLD_NEW = "The fold note says the ramp shuts at noon.";
 /** «TWFA» stands on many lines, in the shapes the felttap page has. */
 const PAGE = [
   "---",
@@ -89,6 +92,8 @@ const PAGE = [
   "Folded TWFA text here.",
   "",
   "</Fold>",
+  "",
+  FOLD_OLD,
   "",
   "## Rules",
   "",
@@ -503,6 +508,45 @@ test("an applied edit's card comes back after a reload at the new text, which st
   await expect(marks(page)).toHaveCount(1);
   expect(await marks(page).first().evaluate((m) => m.closest("li")?.textContent ?? "")).toContain("R2, behind.");
   await shot(page, "3-applied-after-reload");
+});
+
+test("fix round 1 batch 4 (4a): an edit applied right after a Fold's closing tag (its context cut there) gets its mark at the new text right after the Apply, and after a reload its card and mark come back there", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "ramp shuts early", "The fold note");
+  const [t1] = await ledger();
+  await sql!`UPDATE wiki_discuss_turns SET proposed_edit = ${sql!.json({ edits: [{ claimIndex: 0, verdict: "", old: FOLD_OLD, new: FOLD_NEW, reason: "The ramp shuts at noon." }], dropped: [], overLimit: false } as never)} WHERE id = ${t1!.id}`;
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await ready.locator("[data-discuss-apply]").click();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(FOLD_OLD, FOLD_NEW));
+  await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
+  // Right after the Apply: the mark at the new text, where the card is.
+  await expect(marks(page)).toHaveCount(1);
+  expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(FOLD_NEW);
+
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  await expect(card(page).locator(".wiki-sel-card-moved")).toHaveCount(0);
+  await expect.poll(() => cardAfter(page, "shuts at noon.", "R2, behind.")).toBe(true);
+  await expect(marks(page)).toHaveCount(1);
+  expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(FOLD_NEW);
+});
+
+test("fix round 1 batch 4 (4c): the crumb for a passage with an apostrophe is the same button across repaints", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "Brief's Status", "compares the frontmatter");
+  const crumb = page.locator("#wikiExplainedCrumb");
+  await expect(crumb).toContainText("«Brief's Status» · 1 explained");
+  await crumb.evaluate((el) => ((el as HTMLElement & { probe?: number }).probe = 1));
+  // Showing the tab repaints the crumb (and the list).
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(rowsEl(page)).toHaveCount(1);
+  await page.waitForTimeout(300);
+  expect(await page.locator("#wikiExplainedCrumb").evaluate((el) => (el as HTMLElement & { probe?: number }).probe ?? null)).toBe(1);
 });
 
 test("a phrase that stands twice: the mark is at the selected copy, and Explain on the other copy runs a turn", async ({ page }) => {

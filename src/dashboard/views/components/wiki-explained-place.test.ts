@@ -10,8 +10,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { appliedEditPlaced, holdPassage, placeExplained, type DiscussPassage, type HeldPassage } from "./wiki-discuss-state.ts";
+import { anchorRange, appliedEditPlaced, holdPassage, keepAnchor, placeExplained, type DiscussPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 import { discussContext } from "./wiki-discuss-text.ts";
+import * as explainedModel from "./wiki-explained-model.ts";
 import { explainedMarkHtml } from "./wiki-explained-model.ts";
 
 const W = "TWFA";
@@ -217,5 +218,105 @@ describe("appliedEditPlaced: an applied edit's new text, under the bar", () => {
   });
   test("new text standing once: placed whatever the context", () => {
     expect(appliedEditPlaced(build(html), { after: "The rule compares", beforeCtx: "", afterCtx: "" })?.range.toString()).toBe("The rule compares");
+  });
+});
+
+// Fix round 1 batch 4 (4a): the write's context stops at a zone (a fence, a
+// component tag, frontmatter), so a short side there is not the page's edge.
+describe("appliedEditPlaced: a side the write cut at a zone", () => {
+  const build = (html: string) => {
+    const win = new Window();
+    const article = win.document.createElement("div");
+    article.className = "wiki-article";
+    article.innerHTML = html;
+    win.document.body.appendChild(article);
+    return article as unknown as Element;
+  };
+  const NEW = "The rule compares the frontmatter date";
+  const fence = `<p>Intro words for the page here.</p><pre><code>const x = 1;</code></pre><p>${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
+  const after = " of the brief today.\n\nMore text follows after this paragraph for context.\n";
+  test("new text right after a fence (before-context cut to blank lines): placed there", () => {
+    expect(appliedEditPlaced(build(fence), { after: NEW, beforeCtx: "\n\n", afterCtx: after })?.range.toString()).toBe(NEW);
+  });
+  test("new text first in a component's body, after its tag line (before-context cut to a few words): placed there", () => {
+    const html = `<details open><summary>More</summary><p>Folded text inside.</p></details><p>Note: ${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nNote: ", afterCtx: after })?.range.toString()).toBe(NEW);
+  });
+  test("new text right before a fence (after-context cut): placed there", () => {
+    const html = `<p>Intro words for the page here. To check it, run this command:</p><pre><code>bun run check</code></pre><p>Closing words.</p>`;
+    expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "Intro words for the page here. To check it, ", afterCtx: "\n\n" })?.range.toString()).toBe("run this command:");
+  });
+  test("guard: the cut side's few words differ at the only copy: no place", () => {
+    const html = `<details open><summary>More</summary><p>Folded text inside.</p></details><p>Other: ${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nNote: ", afterCtx: after })).toBeNull();
+  });
+  test("guard: the copy after the fence edited away, a twin elsewhere with other text after it: no place", () => {
+    const html = `<pre><code>const x = 1;</code></pre><p>Zqxv edited words of the brief today.</p><p>More text follows after this paragraph for context.</p><p>Elsewhere ${NEW} is quoted with different words after it.</p>`;
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: after })).toBeNull();
+  });
+  test("guard: the copy after the fence edited away, a twin whose next words match 30 characters but not all the stored side: no place", () => {
+    const tail = " of the brief today, as the plan says.";
+    const html = `<pre><code>const x = 1;</code></pre><p>Zqxv edited words${tail}</p><p>More text follows after this paragraph for context.</p><p>Elsewhere ${NEW}${tail} Other words close it.</p>`;
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: `${tail}\n\nMore text follows after this paragraph for context.\n` })).toBeNull();
+  });
+  test("guard: both sides cut to a few words: no place after a reload, even for the only copy", () => {
+    const html = `<pre><code>a</code></pre><p>Run: ${NEW} now</p><pre><code>b</code></pre>`;
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nRun: ", afterCtx: " now\n\n" })).toBeNull();
+  });
+  test("right after the Apply (the session's preview, not a stored place): the card's own call places it, the mark with it", () => {
+    const html = `<pre><code>a</code></pre><p>Run: ${NEW} now</p><pre><code>b</code></pre>`;
+    const a = build(html);
+    const applied = { after: NEW, beforeCtx: "\n\nRun: ", afterCtx: " now\n\n" };
+    const gone = { selection: "the old words", before: "x", after: "y", atStart: false, atEnd: false, heading: "" };
+    expect(placeExplained(a, a, { passage: gone, held: null, applied, appliedFresh: true } as Parameters<typeof placeExplained>[2])?.range.toString()).toBe(NEW);
+    expect(placeExplained(a, a, { passage: gone, held: null, applied, appliedFresh: false } as Parameters<typeof placeExplained>[2])).toBeNull();
+  });
+});
+
+// Fix round 1 batch 4 (4b): a mark put in the middle of a text node splits it;
+// a selection kept for the chip past the split still finds its own text.
+describe("insertExplainedMark: a kept selection survives a mark put in before it", () => {
+  const setup = () => {
+    const win = new Window();
+    const doc = win.document;
+    const article = doc.createElement("div");
+    article.className = "wiki-article";
+    article.innerHTML = `<p>alpha beta gamma delta <a href="/x">link words</a> tail</p>`;
+    doc.body.appendChild(article);
+    const text = article.querySelector("p")!.firstChild as unknown as Text;
+    const range = (from: string, to: string) => {
+      const r = (doc as unknown as Document).createRange();
+      r.setStart(text, text.data.indexOf(from));
+      r.setEnd(text, text.data.indexOf(to) + to.length);
+      return r;
+    };
+    const mark = () => {
+      const tpl = doc.createElement("template");
+      tpl.innerHTML = explainedMarkHtml("g", 1);
+      return tpl.content.firstElementChild as unknown as Element;
+    };
+    return { article: article as unknown as Element, text, range, mark };
+  };
+  test("a mark after «beta», mid-node: the kept «gamma» (later in the same node) is still the reader's selection, the kept «alpha» too", () => {
+    const { article, range, mark } = setup();
+    const gamma = keepAnchor(range("gamma", "gamma"));
+    const alpha = keepAnchor(range("alpha", "alpha"));
+    explainedModel.insertExplainedMark(article, range("beta", "beta"), mark(), [gamma, alpha]);
+    expect(article.querySelector(".wiki-explained-mark")?.previousSibling?.textContent).toBe("alpha beta");
+    expect(anchorRange(gamma, article)?.toString()).toBe("gamma");
+    expect(anchorRange(alpha, article)?.toString()).toBe("alpha");
+  });
+  test("a mark at a text node's end splits nothing; one ending in a link goes after the link", () => {
+    const { article, text, range, mark } = setup();
+    const r = range("alpha", "delta ");
+    explainedModel.insertExplainedMark(article, r, mark(), []);
+    expect(text.data).toBe("alpha beta gamma delta ");
+    expect(article.querySelector("p")!.childNodes.length).toBe(4);
+    const link = article.querySelector("a")!;
+    const lr = (article.ownerDocument as Document).createRange();
+    lr.setStart(link.firstChild!, 0);
+    lr.setEnd(link.firstChild!, 4);
+    explainedModel.insertExplainedMark(article, lr, mark(), []);
+    expect(link.nextElementSibling?.classList.contains("wiki-explained-mark")).toBe(true);
   });
 });

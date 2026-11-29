@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { newTurn, type DiscussTurnView, type DiscussionView } from "./wiki-discuss-state.ts";
 import { currentGroup, EXPLAINED_LOADING, EXPLAINED_UNPLACED, explainedCrumbHtml, explainedGroups, explainedListHtml, explainedRead, firstWords, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type LoadKind, type OpenNow, type ReopenSource } from "./wiki-explained-model.ts";
+import * as explainedModel from "./wiki-explained-model.ts";
 import { EXPLAIN_QUESTION, FOLLOW_QUESTION } from "./wiki-selection-menu-model.ts";
 
 const passage = (selection: string) => ({ selection, before: "before it ", after: " after it", atStart: false, atEnd: false, heading: "Brief" });
@@ -74,6 +75,15 @@ describe("explainedGroups", () => {
     const [g] = explainedGroups(view([first, t2]));
     expect(g!.action).toBe("follow");
     expect(g!.applied).toEqual({ after: "newest", beforeCtx: "3", afterCtx: "4" });
+  });
+
+  test("fix round 1 batch 4: an edit applied in this session (its preview, no stored place) is fresh; one read back from the thread is not", () => {
+    const t = turn({ id: "a", seq: 1, sel: "x" });
+    const preview = { before: "x", after: "new words", beforeCtx: "\n\n", afterCtx: " tail", fromLine: 1, toLine: 1, note: null, findings: [], pageChangedSinceTurn: false, logEntry: "", baseHash: "b", previewHash: "p", markText: "" };
+    t.edit = { state: "applied", preview, message: null };
+    expect(explainedGroups(view([t]))[0]!.appliedFresh).toBe(true);
+    t.edit = { state: "applied", preview: null, message: null, placed: { after: "new words", beforeCtx: "\n\n", afterCtx: " tail" } };
+    expect(explainedGroups(view([t]))[0]!.appliedFresh).toBe(false);
   });
 });
 
@@ -355,5 +365,20 @@ describe("reopenDecision: every cell", () => {
   });
   test("a memo is a reload's only: the same memo with a card placed since load still reopens on a reload (the open state decides, not the history)", () => {
     expect(reopenDecision({ source: "memo", open: "none", load: "reload", openedSinceLoad: true })).toEqual({ place: true, outcome: "card" });
+  });
+});
+
+// Fix round 1 batch 4 (4c): the crumb is compared by its text, which the
+// browser reads back as written whatever the escaping; its markup is not.
+describe("explainedCrumbText", () => {
+  test("the crumb button's text as a browser reads it back, for words with ' \" & and <", async () => {
+    const { Window } = await import("happy-dom");
+    const win = new Window();
+    for (const words of [`the Brief's Status line`, `a "quoted" word`, `R&D <tag> here`]) {
+      const box = win.document.createElement("div");
+      box.innerHTML = explainedCrumbHtml("crumb", words, 3);
+      expect(box.firstElementChild!.textContent).toBe(explainedModel.explainedCrumbText(words, 3));
+      expect(explainedModel.explainedCrumbText(words, 3)).toContain(" · 3 explained");
+    }
   });
 });

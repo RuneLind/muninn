@@ -3,7 +3,7 @@
  * The Explained tab (Discuss v3 P5, mimir plan muninn-wiki-discuss-v3): the
  * page thread's cards as a list in the side pane, a ✨ mark after each
  * explained passage, and the breadcrumb button to the current card. The pure
- * half (groups, rows, markup) is `wiki-explained-model.ts`.
+ * half (groups, rows, markup) and the mark's insert are `wiki-explained-model.ts`.
  *
  * - The turns come from the page's light thread read, which carries the live
  *   thread's messages since P5 (`loadWho` in `wiki-discuss-tab.ts`): one
@@ -33,9 +33,9 @@
  */
 
 import { revealRange } from "./wiki-hash-target.ts";
-import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab, showTurnInDiscuss } from "./wiki-discuss-tab.ts";
+import { discussAgentOn, discussAnchors, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab, showTurnInDiscuss } from "./wiki-discuss-tab.ts";
 import { findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
-import { currentGroup, explainedCrumbHtml, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
+import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
 import { hasBox, inlineTurnSub } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
@@ -150,20 +150,7 @@ const placed = new Set<string>();
 let marksFor: { article: Element; sig: string } | null = null;
 
 function placeSig(groups: ExplainedGroup[]): string {
-  return JSON.stringify(groups.filter((g) => g.id !== PAGE_GROUP).map((g) => [g.id, g.passage, g.held, g.applied]));
-}
-
-/** Put the mark right after the passage; out of a link, so a press on it opens no page. */
-function insertMark(a: Element, range: Range, el: Element): void {
-  const end = range.endContainer;
-  const link = (end.nodeType === 1 ? (end as Element) : end.parentElement)?.closest("a");
-  if (link && a.contains(link)) {
-    link.after(el);
-    return;
-  }
-  const at = range.cloneRange();
-  at.collapse(false);
-  at.insertNode(el);
+  return JSON.stringify(groups.filter((g) => g.id !== PAGE_GROUP).map((g) => [g.id, g.passage, g.held, g.applied, g.appliedFresh]));
 }
 
 /** Draw the marks again when the article or what places a group changed;
@@ -198,7 +185,7 @@ function syncMarks(groups: ExplainedGroup[]): void {
       tpl.innerHTML = explainedMarkHtml(g.id, g.turns.length);
       const el = tpl.content.firstElementChild;
       if (!el) continue;
-      insertMark(a, f.range, el);
+      insertExplainedMark(a, f.range, el, discussAnchors());
       placed.add(g.id);
     }
     marksFor = { article: a, sig };
@@ -267,10 +254,10 @@ function syncCrumb(groups: ExplainedGroup[]): void {
     btn?.remove();
     return;
   }
-  const html = explainedCrumbHtml(CRUMB_ID, cur.passage.selection, withPassage.length);
-  if (btn?.outerHTML === html) return;
+  // Compared by its text: its markup reads back with other escaping (' " &).
+  if (btn?.textContent === explainedCrumbText(cur.passage.selection, withPassage.length)) return;
   btn?.remove();
-  bc.insertAdjacentHTML("beforeend", html);
+  bc.insertAdjacentHTML("beforeend", explainedCrumbHtml(CRUMB_ID, cur.passage.selection, withPassage.length));
 }
 
 function syncTab(): void {

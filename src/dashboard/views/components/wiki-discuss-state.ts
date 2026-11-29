@@ -173,6 +173,12 @@ export interface DiscussEditPlace {
   afterCtx: string;
 }
 
+/** Whether an applied edit's place is this session's own Apply: its preview,
+ *  no place read back from the thread. */
+export function appliedEditFresh(e: DiscussEditView | null | undefined): boolean {
+  return e?.state === "applied" && !e.placed && !!e.preview;
+}
+
 /** Where an applied edit's new text stands: the stored place, else the
  *  preview the Apply sent (held only in the session that applied it). */
 export function appliedEditPlace(e: DiscussEditView | null | undefined): DiscussEditPlace | null {
@@ -1270,6 +1276,18 @@ export function keepAnchor(range: Range): DiscussAnchor {
   return { start: new WeakRef(range.startContainer), startOffset: range.startOffset, end: new WeakRef(range.endContainer), endOffset: range.endOffset, rendered: renderedPassageText(range) };
 }
 
+/** Split `text` at `offset` (something goes in there) and move each kept
+ *  anchor's boundary past the split onto the new node, so the kept selection
+ *  stays the reader's selection. Returns the new node. */
+export function splitTextKeepingAnchors(text: Text, offset: number, anchors: Iterable<DiscussAnchor>): Text {
+  const rest = text.splitText(offset);
+  for (const a of anchors) {
+    if (a.start?.deref() === text && a.startOffset > offset) [a.start, a.startOffset] = [new WeakRef(rest), a.startOffset - offset];
+    if (a.end?.deref() === text && a.endOffset > offset) [a.end, a.endOffset] = [new WeakRef(rest), a.endOffset - offset];
+  }
+  return rest;
+}
+
 /** The kept selection as a range, while it is still in `article` over the
  *  same text; else null, and the anchor lets go of its boundaries for good. */
 export function anchorRange(anchor: DiscussAnchor, article: Element): Range | null {
@@ -1447,13 +1465,26 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
  * placement sweep). `findPassage` never declines (no context gives the first
  * copy, one matching character picks a copy), so anything below the bar is
  * no place (D10: never a guessed place).
+ *
+ * `cutSides` (an applied edit's stored place): the write stops its context at
+ * a fence, a component tag or frontmatter, so a short side there is not the
+ * page's edge. Such a side counts when it matches whole and the OTHER side
+ * matches all of its own context, at least {@link SAME_PASSAGE_CHARS}: never
+ * two short sides. Fix round 1 batch 4's sweep of edits next to a zone: 17 of
+ * 1,014 placed before it, 852 after; the other side at only 16 characters put
+ * 5 more edited-away copies on a twin, all of it none more.
  */
-function placedPick(p: PickedPassage | null): FoundPassage | null {
+function placedPick(p: PickedPassage | null, cutSides = false): FoundPassage | null {
   if (!p) return null;
   if (p.wants.b + p.wants.a === 0) return p.copies === 1 ? p.found : null;
   if (p.score <= p.runnerUp) return null;
+  const { b, a, nb, na } = p.sides;
   const side = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
-  return side(p.sides.b, p.wants.b, p.sides.nb) && side(p.sides.a, p.wants.a, p.sides.na) ? p.found : null;
+  if (side(b, p.wants.b, nb) && side(a, p.wants.a, na)) return p.found;
+  if (!cutSides) return null;
+  const cut = (got: number, want: number) => want < SAME_PASSAGE_CHARS && got === want;
+  const whole = (got: number, want: number) => want >= SAME_PASSAGE_CHARS && got === want;
+  return (cut(b, p.wants.b) && whole(a, p.wants.a)) || (whole(b, p.wants.b) && cut(a, p.wants.a)) ? p.found : null;
 }
 
 /** {@link findPassage} under {@link placedPick}'s bar, or null. */
@@ -1462,11 +1493,12 @@ export function findPassagePlaced(article: Element, selection: string, context?:
 }
 
 /** Where an applied edit's new text stands ({@link appliedEditTarget}'s
- *  reading), under {@link placedPick}'s bar: the place after a reload. */
+ *  reading), under {@link placedPick}'s bar with its sides cut at zones: the
+ *  place after a reload. */
 export function appliedEditPlaced(article: Element, p: DiscussEditPlace): FoundPassage | null {
   const r = editWords(p.beforeCtx, p.after, p.afterCtx);
   if (!r.text.trim()) return null;
-  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true));
+  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true), true);
 }
 
 /** What places an Explained group (Discuss v3 P5): its first turn's passage
@@ -1475,6 +1507,9 @@ export interface ExplainedPlaceSource {
   passage: DiscussPassage | null;
   held: HeldPassage | null;
   applied: DiscussEditPlace | null;
+  /** `applied` is the session's own Apply (its preview, no stored place):
+   *  placed by the card's call ({@link appliedEditTarget}), not the bar. */
+  appliedFresh?: boolean;
 }
 
 /**
@@ -1484,7 +1519,8 @@ export interface ExplainedPlaceSource {
  * pane it was held in); the stored selection with its `before`/`after`
  * under {@link placedPick}'s bar (a turn from before P2 stored no context, so
  * it is placed only where its words stand once); then the new text of the
- * group's newest applied edit, under the same bar. Never `location`: it
+ * group's newest applied edit, under the same bar (right after the session's
+ * own Apply, the card's call instead, so mark and card agree). Never `location`: it
  * holds source line numbers, which the rendered page does not carry.
  */
 export function placeExplained(root: Element, article: Element, g: ExplainedPlaceSource): FoundPassage | null {
@@ -1496,7 +1532,8 @@ export function placeExplained(root: Element, article: Element, g: ExplainedPlac
     const f = findPassagePlaced(article, g.passage.selection, g.passage);
     if (f) return f;
   }
-  return g.applied && g.applied.after.trim() ? appliedEditPlaced(article, g.applied) : null;
+  if (!g.applied || !g.applied.after.trim()) return null;
+  return g.appliedFresh ? appliedEditTarget(article, g.applied) : appliedEditPlaced(article, g.applied);
 }
 
 /** How many characters (white space dropped) of each side of a passage's

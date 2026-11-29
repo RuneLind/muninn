@@ -174,6 +174,12 @@ let turnSeq = 0;
  *  its boundaries, held weakly so a re-rendered article is not kept alive,
  *  and the text it covered as rendered. */
 const anchors = new Map<string, DiscussAnchor>();
+
+/** The kept chip selections, for an insert that splits a text node (the
+ *  Explained marks) to move along. */
+export function discussAnchors(): Iterable<DiscussAnchor> {
+  return anchors.values();
+}
 /** The edit mark now: for which turn's preview (turn key and preview hash),
  *  in which article, over which range (null: not found there) and the words
  *  that range covered when it was found. */
