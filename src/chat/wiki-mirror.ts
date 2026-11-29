@@ -50,12 +50,12 @@ export function chatWikiMirror(): DiscussMirrorFactory {
  * engine marked `ownThread`. Addressed by the conversation's id, never created:
  * with no conversation in memory no /chat tab is showing the thread. PR 4.
  */
-export async function publishWikiRefusal(threadId: string, message: string): Promise<void> {
+export async function publishWikiRefusal(threadId: string, message: string, reason?: string): Promise<void> {
   const thread = await getThreadById(threadId);
   if (!thread || thread.kind !== "wiki") return;
   const convId = await chatState.botConversationId(thread.userId, thread.botName);
   if (chatState.conversationOwner(convId) !== thread.userId) return;
-  chatState.publishTransientError(convId, message, thread.id);
+  chatState.publishTransientError(convId, message, thread.id, reason);
 }
 
 /**
@@ -77,7 +77,8 @@ export async function runWikiThreadTurnFromChat(opts: {
 }): Promise<DiscussRefusal | { started: true; turnId: string }> {
   const { thread } = opts;
   const refused = (r: DiscussRefusal): DiscussRefusal => {
-    chatState.publishTransientError(opts.conversationId, r.body.error, thread.id);
+    // The refusal's reason rides along: /chat reads `closed` as the thread closed elsewhere.
+    chatState.publishTransientError(opts.conversationId, r.body.error, thread.id, r.body.reason);
     return r;
   };
   // `wiki === ""` is the default root (the WIKI_DIR override, or a registry with

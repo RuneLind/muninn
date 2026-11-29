@@ -32,6 +32,12 @@ import { agentStatus } from "../observability/agent-status.ts";
 import { applyCors, corsHeaders } from "../auth/cors.ts";
 import { sharedDiscussEngine, type DiscussEngine } from "../wiki/discuss-engine.ts";
 import { chatUsersFor, runWikiThreadTurnFromChat } from "./wiki-mirror.ts";
+import { listWikiTurnsByUserMessage, type ChatWikiTurn } from "../db/wiki-discuss-chat.ts";
+import { getWikiRegistry } from "../wiki/registry-memo.ts";
+import { resolveWikiRequest } from "../wiki/registry.ts";
+import { getWikiIndex } from "../wiki/store.ts";
+import { isReadonlyWikiRoot } from "../wiki/readonly.ts";
+import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 
 const log = getLog("chat");
 
@@ -61,6 +67,53 @@ function stripSharePrompts(prompts: BotConfig["prompts"]): BotConfig["prompts"] 
   if (!prompts) return prompts;
   const { share: _share, shareVariants: _shareVariants, ...rest } = prompts;
   return rest;
+}
+
+/**
+ * A wiki thread's extras on /chat's message read (Discuss v3 P4): each user
+ * message's turn (from the ledger, joined on `user_message_id`) and the page
+ * the header names, its title from the wiki index as the thread read finds it,
+ * with the thread's own state: `closedAt` (closed anywhere, so a /chat tab that
+ * listed it live learns it on its next read) and `turnRunning` (the engine's
+ * busy rule, which «Start over» waits on).
+ * Null for any other thread, and for a wiki thread that is not the
+ * conversation's own user's on its bot: the messages are already read for that
+ * user only, and the page must not be named from someone else's thread.
+ */
+async function wikiThreadRead(
+  threadId: string,
+  userId: string,
+  botName: string,
+  msgs: { id: string; role: string }[],
+  engine: DiscussEngine,
+): Promise<{
+  turns: Map<string, ChatWikiTurn>;
+  page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null; closedAt: number | null; turnRunning: boolean; readOnly: boolean };
+} | null> {
+  if (!isValidUuid(threadId)) return null;
+  const thread = await getThreadById(threadId);
+  if (!thread || thread.kind !== "wiki" || thread.userId !== userId || thread.botName !== botName) return null;
+  const turns = await listWikiTurnsByUserMessage(thread.id, msgs.filter((m) => m.role === "user").map((m) => m.id));
+  const { entry, unknownWiki } = resolveWikiRequest(getWikiRegistry(), thread.wiki, undefined, process.env.WIKI_DIR);
+  // The reader's own rule for its Discuss tab (`/wiki`'s `readonlyWiki`, the
+  // engine's egress prologue): the root the wiki is served from is listed
+  // read-only. /chat then offers no Start over and no Continue.
+  const servedRoot = readonlyCandidateRoot(entry, unknownWiki);
+  const readOnly = servedRoot !== null && isReadonlyWikiRoot(servedRoot);
+  let title: string | null = null;
+  if (thread.relPath) {
+    try {
+      if (!unknownWiki) title = (await getWikiIndex({ root: entry?.root }))?.resolveRelPath(thread.relPath)?.title ?? null;
+    } catch (err) {
+      // The header falls back to the path; the messages still read.
+      log.warn("wiki thread title lookup failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  const turnRunning = await engine.turnRunning(thread.id);
+  return {
+    turns,
+    page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title, closedAt: thread.closedAt ?? null, turnRunning, readOnly },
+  };
 }
 
 /**
@@ -549,17 +602,24 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
       threadId || undefined,
       true,
     );
+    const messages = msgs.map((m) => ({
+      id: m.id,
+      sender: roleToSender(m.role),
+      text: raw ? m.content : (isWeb && m.role === "assistant" ? formatWebHtml(m.content) : m.content),
+      timestamp: m.createdAt,
+      threadId: m.threadId,
+      traceId: m.traceId,
+      fromPeerId: m.fromPeerId,
+      model: m.model,
+    }));
+    const wiki = threadId ? await wikiThreadRead(threadId, conversation.userId, conversation.botName, msgs, discussEngine()) : null;
+    if (!wiki) return c.json({ messages });
     return c.json({
-      messages: msgs.map((m) => ({
-        id: m.id,
-        sender: roleToSender(m.role),
-        text: raw ? m.content : (isWeb && m.role === "assistant" ? formatWebHtml(m.content) : m.content),
-        timestamp: m.createdAt,
-        threadId: m.threadId,
-        traceId: m.traceId,
-        fromPeerId: m.fromPeerId,
-        model: m.model,
-      })),
+      messages: messages.map((m) => {
+        const turn = m.sender === "user" ? wiki.turns.get(m.id) : undefined;
+        return turn ? { ...m, turn: { id: turn.id, question: turn.question, passage: turn.passage } } : m;
+      }),
+      wikiPage: wiki.page,
     });
   });
 

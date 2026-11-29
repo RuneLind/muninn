@@ -16,6 +16,7 @@ import { jiraCardClientScript } from "./components/jira-card-client.ts";
 import { connectorSelectorScript } from "./components/connector-selector.ts";
 import { researchCardScript } from "./components/research-card.ts";
 import { threadManagerScript } from "./components/thread-manager.ts";
+import { wikiThreadBarScript } from "./components/wiki-thread-bar.ts";
 import { knowledgeLinksScript } from "./components/knowledge-links.ts";
 import { authedFetchScript, EXPIRED_BANNER_ID } from "./components/authed-fetch.ts";
 import type { AuthRole } from "../../auth/role.ts";
@@ -80,6 +81,7 @@ export async function renderChatPage(opts?: { role?: AuthRole | null; authProvid
         <button class="chat-header-pill auto-respond-pill" id="autoRespondPill" hidden></button>
         <span class="chat-status" id="chatStatus"></span>
       </div>
+      <div class="chat-wiki-bar" id="chatWikiBar" hidden></div>
       <div class="chat-body">
         ${requestProgressHtml()}
         <div class="chat-messages" id="chatMessages">
@@ -710,12 +712,16 @@ const CHAT_SCRIPT = `
   // ── Thread manager functions (from thread-manager.ts) ──
   ${threadManagerScript()}
 
+  // ── A wiki thread's page bar, chip and Continue (from wiki-thread-bar.ts) ──
+  ${wikiThreadBarScript()}
+
   function clearChat() {
     chatMessages.innerHTML = '<div class="empty-state">Select a thread from the sidebar</div>';
     chatInput.disabled = true;
     chatSend.disabled = true;
     chatHeader.querySelector('.chat-title').textContent = 'Select a thread';
     document.getElementById('chatDescription').textContent = '';
+    renderWikiBar(null, null, false);
     var arPill = document.getElementById('autoRespondPill');
     if (arPill) { arPill.hidden = true; arPill.classList.remove('paused'); }
     connectorDropdown.value = selectedConnectorId;
@@ -891,6 +897,8 @@ const CHAT_SCRIPT = `
       var conv = conversations[event.conversationId];
       if (conv) {
         conv.messages.push(event.message);
+        // A wiki thread's own turn starts with its user message and ends with its answer (wiki-thread-bar.ts).
+        noteWikiLiveMessage(event.message.threadId || null, event.message.sender);
         // Reset the in-flight live snapshot so tools/tokens from a prior
         // response don't bleed into the next turn.
         if (event.message.sender === 'user') {
@@ -908,6 +916,8 @@ const CHAT_SCRIPT = `
               conv.status = '';
             }
             appendMessage(event.message, conv.type, true);
+            // A wiki answer: Continue's turn and any chip come from the read.
+            if (event.message.sender === 'bot' && isWikiThread(activeThreadId)) refreshWikiTurns(activeThreadId);
           }
           updateInspector();
         }
@@ -1030,6 +1040,9 @@ const CHAT_SCRIPT = `
     if (event.type === 'transient_error') {
       if (event.conversationId !== activeConvId) return;
       var teThreadId = event.threadId || null;
+      // A wiki thread refused as closed was closed elsewhere: read-only here with
+      // the D14 note, not the reader pane's wording.
+      if (event.reason === 'closed' && teThreadId && isWikiThread(teThreadId)) { wikiThreadClosedHere(teThreadId, null); return; }
       if (activeThreadId && teThreadId !== activeThreadId) return;
       showChatTransientError(event.message || 'The turn could not run.');
       return;
@@ -1174,15 +1187,20 @@ const CHAT_SCRIPT = `
     // the same slot.
     if (wikiSend && (!sendRes || !sendRes.ok)) {
       var refusal = 'The message was not sent.';
+      var refusalReason = null;
       if (sendRes) {
         try {
           var errBody = await sendRes.json();
           if (errBody && typeof errBody.error === 'string') refusal = errBody.error;
+          if (errBody && typeof errBody.reason === 'string') refusalReason = errBody.reason;
         } catch {}
       } else {
         refusal = 'The message was not sent: the server did not answer.';
       }
       if (activeThreadId === sentThreadId && !chatInput.value) chatInput.value = typed;
+      // Closed elsewhere (409 \`closed\`): the view turns read-only with the D14
+      // note in the bar and the box, in place of the reader pane's wording.
+      if (refusalReason === 'closed') { wikiThreadClosedHere(sentThreadId, null); return; }
       if (activeThreadId === sentThreadId) showChatTransientError(refusal);
     }
   }
@@ -1209,8 +1227,14 @@ const CHAT_SCRIPT = `
   }
 
   // Load messages filtered by thread from DB
+  // Every thread read takes the next generation. Only the newest read may act
+  // on the view, and only while its thread and conversation are still shown:
+  // an older read of the same thread (clicked twice, or A→B→A) landing last
+  // draws nothing, fails silently and seeds nothing (class check, round 3).
+  var threadReadGen = 0;
   async function loadThreadMessages(threadId) {
     if (!activeConvId) return;
+    var readGen = ++threadReadGen;
     activeThreadId = threadId || null;
     // The «Lag Jira-sak» picker belongs to ONE message in the thread being left,
     // and the message list below is about to be replaced wholesale — leaving the
@@ -1242,11 +1266,30 @@ const CHAT_SCRIPT = `
     awaitingSpecReview = false;
     specGenerated = false;
     specApproved = false;
+    var readConvId = activeConvId;
+    var readThreadId = threadId || null;
+    function readIsCurrent() {
+      return readGen === threadReadGen && readThreadId === activeThreadId && readConvId === activeConvId;
+    }
     try {
       var url = '/chat/conversations/' + activeConvId + '/messages';
       if (threadId) url += '?thread=' + encodeURIComponent(threadId);
+      var readStamp = wikiLiveStamp(threadId);
       var res = await authedFetch(url);
       var data = await res.json();
+      // Not the view's newest read: it draws nothing. A wiki thread it names
+      // closed elsewhere is still marked closed (a close is final); the thread
+      // still shown is selected again so a fresh read draws it read-only, and
+      // the user is never switched back to a thread they left.
+      if (!readIsCurrent()) {
+        if (res.ok && data && isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) {
+          if (readConvId === activeConvId && readThreadId === activeThreadId) selectThread(threadId);
+          else renderThreadList();
+        }
+        return;
+      }
+      // A refusal (404 conversation gone, an auth error) is a failed read, not an empty thread.
+      if (!res.ok || !data) throw new Error('thread read ' + res.status);
       var msgs = data.messages || [];
 
       var conv = conversations[activeConvId];
@@ -1260,9 +1303,15 @@ const CHAT_SCRIPT = `
         chatMessages.appendChild(banner);
       }
 
+      // A wiki thread this tab still has live that the read names closed (Start
+      // over in another tab or the reader): drawn again, read-only.
+      if (isWikiThread(threadId) && wikiReadSaysClosed(threadId, data.wikiPage)) { selectThread(threadId); return; }
+      // A wiki thread's page bar, before the replay: a chip reads the page it names.
+      if (isWikiThread(threadId)) renderWikiBar(threadId, data.wikiPage || null, true, readStamp);
       for (var i = 0; i < msgs.length; i++) {
         appendMessage(msgs[i], conv ? conv.type : 'web', false);
       }
+      if (isWikiThread(threadId)) applyWikiTurns(threadId, msgs);
       // Phase 5: after replaying history, render the research affordance off
       // dev_run state (not a positional reply counter). Per-message rendering is
       // skipped during replay (isLive=false) so this single fetch+render decides
@@ -1278,6 +1327,9 @@ const CHAT_SCRIPT = `
       refreshJiraCards();
       scrollToBottom();
     } catch {
+      // A failed read (rejected, a body that is not JSON, a refusal) that is
+      // not the view's newest says nothing over what the view now shows.
+      if (!readIsCurrent()) return;
       chatMessages.innerHTML = '<div class="empty-state">Failed to load messages</div>';
     }
   }
@@ -1443,7 +1495,11 @@ const CHAT_SCRIPT = `
     } else {
       div.className = 'msg msg-user';
       body.className = 'msg-body';
-      body.textContent = msg.text;
+      // An Explain turn on a wiki thread reads as its chip (wiki-thread-bar.ts).
+      var explainChip = wikiTurnChip(msg);
+      if (explainChip) body.appendChild(explainChip);
+      else body.textContent = msg.text;
+      if (msg.id) div.dataset.userMessageId = msg.id;
       headName = selectedUsername || 'You';
       dotColor = avatarColor(selectedUsername || 'user');
     }

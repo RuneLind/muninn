@@ -50,7 +50,7 @@ export type ChatEvent =
   | { type: "dev_run_event"; conversationId: string; runId: string; threadId?: string; event: DevRunEvent }
   /** A refusal or failure shown once and never stored (a wiki thread's
    *  Discuss refusal: `no-agent`, egress, busy). */
-  | { type: "transient_error"; conversationId: string; threadId?: string | null; message: string };
+  | { type: "transient_error"; conversationId: string; threadId?: string | null; message: string; reason?: string };
 
 type EventSubscriber = (event: ChatEvent) => void;
 
@@ -260,8 +260,8 @@ export class ChatState {
   }
 
   /** Broadcast an error that is shown once and stored nowhere (ephemeral). */
-  publishTransientError(conversationId: string, message: string, threadId?: string | null): void {
-    this.publish({ type: "transient_error", conversationId, message, threadId });
+  publishTransientError(conversationId: string, message: string, threadId?: string | null, reason?: string): void {
+    this.publish({ type: "transient_error", conversationId, message, threadId, ...(reason ? { reason } : {}) });
   }
 
   /** Signal subscribers to clear any streaming bubble (e.g. when tool calls start) */
