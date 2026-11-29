@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { newTurn, type DiscussTurnView, type DiscussionView } from "./wiki-discuss-state.ts";
-import { EXPLAINED_UNPLACED, explainedGroups, explainedListHtml, firstWords, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type LoadKind, type OpenNow, type ReopenSource } from "./wiki-explained-model.ts";
+import { currentGroup, EXPLAINED_LOADING, EXPLAINED_UNPLACED, explainedCrumbHtml, explainedGroups, explainedListHtml, explainedRead, firstWords, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type LoadKind, type OpenNow, type ReopenSource } from "./wiki-explained-model.ts";
 import { EXPLAIN_QUESTION, FOLLOW_QUESTION } from "./wiki-selection-menu-model.ts";
 
 const passage = (selection: string) => ({ selection, before: "before it ", after: " after it", atStart: false, atEnd: false, heading: "Brief" });
@@ -79,13 +79,13 @@ describe("explainedGroups", () => {
 
 describe("explainedListHtml", () => {
   const groups = explainedGroups(view([turn({ id: "a", seq: 1, sel: "TWFA is the rule that reads the field" }), turn({ id: "b", seq: 2, sel: "pier" }), turn({ id: "c", seq: 3, sel: null, q: "chat" })]));
-  test("one row per card, the first «current»; an unplaced one says so and links to chat, its open button disabled; the whole-page row", () => {
+  test("one row per card, the newest passage card «current»; an unplaced one says so and links to chat, its open button disabled; the whole-page row", () => {
     const html = explainedListHtml(groups, { placed: new Set(["b"]), chatHref: "/chat?thread=th", others: null, now: 0 });
     const rows = html.split('<div class="wiki-explained-row"').slice(1);
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toContain('data-explained-group="page" data-current');
+    expect(rows[0]).toContain('data-explained-group="page"');
     expect(rows[0]).toContain("The whole page");
-    expect(rows[1]).toContain('data-explained-group="b"');
+    expect(rows[1]).toContain('data-explained-group="b" data-current');
     expect(rows[1]).not.toContain("data-unplaced");
     expect(rows[2]).toContain('data-explained-group="a" data-unplaced');
     expect(rows[2]).toContain(EXPLAINED_UNPLACED);
@@ -102,7 +102,78 @@ describe("explainedListHtml", () => {
   });
 });
 
-test("groupForLink: `current` is the newest group with a passage; an id is any turn of a group", () => {
+describe("«current» is the newest passage group (P5 fix round 1 batch 3): the whole-page group is no card until P6", () => {
+  // The newest turn is about the whole page: its row is first, but not «current».
+  const groups = explainedGroups(view([turn({ id: "a", seq: 1, sel: "alpha words here" }), turn({ id: "b", seq: 2, sel: "beta words here" }), turn({ id: "p", seq: 3, sel: null, q: "page" })]));
+  test("the order keeps the whole-page group first", () => {
+    expect(groups.map((g) => g.id)).toEqual([PAGE_GROUP, "b", "a"]);
+  });
+  test("the row marker is on the newest passage group, never on the whole-page row", () => {
+    const rows = explainedListHtml(groups, { placed: new Set(["a", "b"]), chatHref: null, others: null, now: 0 }).split('<div class="wiki-explained-row"').slice(1);
+    expect(rows[0]).not.toContain("data-current");
+    expect(rows[0]).not.toContain("wiki-explained-current");
+    expect(rows[1]).toContain('data-explained-group="b" data-current');
+    expect(rows[1]).toContain('<span class="wiki-explained-current">current</span>');
+    expect(rows[2]).not.toContain("data-current");
+  });
+  test("currentGroup, `&turn=current` and the crumb's words name that same group", () => {
+    expect(currentGroup(groups)?.id).toBe("b");
+    expect(groupForLink(groups, "current")?.id).toBe("b");
+    const g = currentGroup(groups)!;
+    expect(explainedCrumbHtml("x", g.passage!.selection, 2)).toContain("«beta words here» · 2 explained");
+  });
+  test("a group with no passage (a follow-up whose origin is outside the read, sent with none) is not «current» either", () => {
+    const g = explainedGroups(view([turn({ id: "a", seq: 1, sel: "alpha words here" }), turn({ id: "f", seq: 2, sel: null, q: "more", origin: "gone" })]));
+    expect(g.map((x) => x.id)).toEqual(["gone", "a"]);
+    expect(currentGroup(g)?.id).toBe("a");
+    expect(groupForLink(g, "current")?.id).toBe("a");
+  });
+  test("only whole-page turns: no group is «current», and no row carries the marker", () => {
+    const only = explainedGroups(view([turn({ id: "p", seq: 1, sel: null, q: "page" })]));
+    expect(currentGroup(only)).toBeNull();
+    expect(groupForLink(only, "current")).toBeNull();
+    expect(explainedListHtml(only, { placed: new Set(), chatHref: null, others: null, now: 0 })).not.toContain("data-current");
+  });
+});
+
+describe("explainedRead and the list while the turns are not known (P5 fix round 1 batch 3)", () => {
+  const base = view([]);
+  test("loading until a read names the turns: no view yet, nothing read, the light read in flight, the full read in flight after a refused light read", () => {
+    expect(explainedRead(null)).toEqual({ state: "loading" });
+    expect(explainedRead({ ...base })).toEqual({ state: "loading" });
+    expect(explainedRead({ ...base, whoLoading: true })).toEqual({ state: "loading" });
+    expect(explainedRead({ ...base, whoRefusal: "no user", load: "loading" })).toEqual({ state: "loading" });
+  });
+  test("known once the light read named the user or the full read is done", () => {
+    expect(explainedRead({ ...base, whoKnown: true })).toEqual({ state: "known" });
+    expect(explainedRead({ ...base, load: "done" })).toEqual({ state: "known" });
+    expect(explainedRead({ ...base, whoKnown: true, load: "failed", loadError: "x" })).toEqual({ state: "known" });
+  });
+  test("unread when the light read was refused or failed with no full read running, or the full read failed: the reason", () => {
+    expect(explainedRead({ ...base, whoRefusal: "No chat user is set up" })).toEqual({ state: "unread", text: "The page's discussion could not be read: No chat user is set up." });
+    expect(explainedRead({ ...base, load: "failed", loadError: "The page's discussion could not be read (500).", whoRefusal: "x" })).toEqual({ state: "unread", text: "The page's discussion could not be read (500)." });
+    expect(explainedRead({ ...base, load: "failed" })).toEqual({ state: "unread", text: "The page's discussion could not be read." });
+    // A reason that ends a sentence is not given a second period.
+    expect(explainedRead({ ...base, whoRefusal: "No bot is set up." })).toEqual({ state: "unread", text: "The page's discussion could not be read: No bot is set up." });
+  });
+  test("the list: the loading line, the reason, the empty text only when known; rows whatever the read", () => {
+    const o = { placed: new Set<string>(), chatHref: null, others: null, now: 0 };
+    const loading = explainedListHtml([], { ...o, read: { state: "loading" } });
+    expect(loading).toContain(EXPLAINED_LOADING);
+    expect(loading).not.toContain("Nothing is explained");
+    const unread = explainedListHtml([], { ...o, read: { state: "unread", text: "The page's discussion could not be read (500)." } });
+    expect(unread).toContain("could not be read (500).");
+    expect(unread).not.toContain("Nothing is explained");
+    expect(explainedListHtml([], { ...o, read: { state: "known" } })).toContain("Nothing is explained on this page yet");
+    // No read given: the turns count as known.
+    expect(explainedListHtml([], o)).toContain("Nothing is explained on this page yet");
+    const one = explainedGroups(view([turn({ id: null, seq: null, sel: "y", state: "sending" })]));
+    expect(explainedListHtml(one, { ...o, read: { state: "loading" } })).toContain('class="wiki-explained-row"');
+    expect(explainedListHtml(one, { ...o, read: { state: "loading" } })).not.toContain(EXPLAINED_LOADING);
+  });
+});
+
+test("groupForLink: `current` is currentGroup (the newest group with a passage); an id is any turn of a group", () => {
   const groups = explainedGroups(view([turn({ id: "a", seq: 1, sel: "x" }), turn({ id: "c", seq: 2, sel: "x", origin: "a" }), turn({ id: "d", seq: 3, sel: null })]));
   expect(groupForLink(groups, "current")?.id).toBe("a");
   expect(groupForLink(groups, "c")?.id).toBe("a");

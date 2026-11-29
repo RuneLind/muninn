@@ -307,7 +307,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-11-29, P5 fix round 2 (the light read writes display data only; light turns settled against the thread a send posts to): +181 bytes to 1,036,844, so the pin moves to 1,037,000.
 // 2026-11-29, P5 fix round 1 batch 2 (one reopen policy: a link, the memo and an Apply's end never replace an open card; the memo is a reload's only): +1,682 bytes from 3fe31b5f (1,036,844) to 1,038,526 (351,508 gzipped), so the pin moves to 1,038,700.
 // 2026-11-29, P5 fix round 1 batch 2 correction (an Apply's end replaces an idle card, never a draft or a running turn; graph mode and a streaming classic card read): +379 bytes from 8e1b7117 (1,038,526) to 1,038,905 (351,641 gzipped), so the pin moves to 1,039,100.
-const WIKI_CLIENT_MAX_BYTES = 1_039_100;
+// 2026-11-29, P5 fix round 1 batch 3 («current» is the newest passage group everywhere; the Explained tab's loading and unread lines; a link to a whole-page turn ends on the Discuss tab): +789 bytes from 6227d924 (1,038,905) to 1,039,694 (351,882 gzipped), so the pin moves to 1,039,900.
+const WIKI_CLIENT_MAX_BYTES = 1_039_900;
 
 test("wikiClientScript stays under its size pin", async () => {
   const js = await wikiClientScript();

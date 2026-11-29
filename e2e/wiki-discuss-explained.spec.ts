@@ -870,6 +870,62 @@ test("fix round 1 batch 2 (R3): a card left on page A by a navigation in the rea
   expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
 });
 
+test("fix round 1 batch 3 (R4): a link in to a whole-page turn ends on the Discuss tab at that turn; the whole-page row, first, is not «current»", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  await page.locator('[data-conntab="discuss"]').click();
+  await page.locator("#wikiDiscussInput").fill("What is this page about?");
+  await page.locator("#wikiDiscussAskBtn").click();
+  await expect.poll(async () => (await ledger()).length, { timeout: 60_000 }).toBe(2);
+  await turnsSettled();
+  const t = (await ledger())[1]!;
+  expect(t.selection).toBeNull();
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&turn=${t.id}`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/\bactive\b/, { timeout: 30_000 });
+  await expect(page.locator("#discussBody")).toContainText("What is this page about?", { timeout: 30_000 });
+  // Nothing switches away once the read has landed.
+  await page.waitForTimeout(2000);
+  await expect(page.locator(".wiki-conn-tab.active")).toHaveAttribute("data-conntab", "discuss");
+  expect(new URL(page.url()).searchParams.has("turn")).toBe(false);
+  // The whole-page turn is the newest: its row is first, the passage's row is «current», as the crumb says.
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(rowsEl(page)).toHaveCount(2);
+  await expect(rowsEl(page).nth(0)).toHaveAttribute("data-explained-group", "page");
+  await expect(rowsEl(page).nth(0)).not.toHaveAttribute("data-current", "");
+  await expect(rowsEl(page).nth(1)).toHaveAttribute("data-current", "");
+  await expect(rowsEl(page).nth(1)).toHaveAttribute("data-explained-group", (await ledger())[0]!.id);
+  await expect(page.locator("#wikiExplainedCrumb")).toContainText("«TWFA» · 1 explained");
+});
+
+test("fix round 1 batch 3 (R5): the Explained tab says it is reading while the read is on its way, then lists the rows; a read that fails says so, not «loading»", async ({ page }) => {
+  test.setTimeout(240_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  await slowReads(page, 8000);
+  await page.reload();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(page.locator("#explainedBody")).toContainText("Reading the page's discussion…");
+  await expect(page.locator("#explainedBody")).not.toContainText("Nothing is explained on this page yet");
+  await expect(rowsEl(page)).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator("#explainedBody")).not.toContainText("Reading the page's discussion…");
+
+  // Every read of the discussion fails: the reason, never «loading» and never «nothing explained».
+  await page.unroute(/\/api\/wiki\/discuss\/thread\?/);
+  await page.route(/\/api\/wiki\/discuss\/thread\?/, (route) =>
+    route.request().method() === "GET" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "e2e read failure" }) }) : route.continue(),
+  );
+  await page.reload();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(page.locator("#explainedBody")).toContainText("could not be read", { timeout: 30_000 });
+  await expect(page.locator("#explainedBody")).toContainText("e2e read failure");
+  await expect(page.locator("#explainedBody")).not.toContainText("Reading the page's discussion…");
+  await expect(page.locator("#explainedBody")).not.toContainText("Nothing is explained on this page yet");
+});
+
 test("Start over: from the Discuss tab the marks and the list empty; from elsewhere, the card's next send is refused as closed, the card says so, and the marks and the list empty", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);

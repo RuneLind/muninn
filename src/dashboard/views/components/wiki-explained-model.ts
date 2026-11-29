@@ -118,6 +118,36 @@ export function otherPageLinks(
   return out;
 }
 
+/** «current» (P5 fix round 1 batch 3, D5: «the newest [passage] marked
+ *  current»): the newest group with a passage. The whole-page group is no
+ *  card until P6, so it is never «current», even when its turn is the newest;
+ *  the row marker, the breadcrumb button, `&turn=current` and «On other
+ *  pages» all name this group. */
+export function currentGroup(groups: ExplainedGroup[]): ExplainedGroup | null {
+  return groups.find((g) => g.id !== PAGE_GROUP && !!g.passage) ?? null;
+}
+
+/** Where the view's turns stand for the tab: known once the light read named
+ *  the user or the full read is done; unread when the light read was refused
+ *  or failed with no full read running, or the full read failed; else loading. */
+export type ExplainedRead = { state: "loading" } | { state: "known" } | { state: "unread"; text: string };
+
+export function explainedRead(d: DiscussionView | null): ExplainedRead {
+  if (!d) return { state: "loading" };
+  if (d.whoKnown || d.load === "done") return { state: "known" };
+  if (d.load === "failed") return { state: "unread", text: d.loadError || unreadText(d.whoRefusal ?? null) };
+  if (d.whoRefusal && d.load !== "loading") return { state: "unread", text: unreadText(d.whoRefusal) };
+  return { state: "loading" };
+}
+
+function unreadText(reason: string | null): string {
+  const r = reason?.trim().replace(/\.$/, "");
+  return r ? `The page's discussion could not be read: ${r}.` : "The page's discussion could not be read.";
+}
+
+/** The tab's line while the turns are not known yet. */
+export const EXPLAINED_LOADING = "Reading the page's discussion…";
+
 export interface ExplainedListOpts {
   /** Groups with a place on the page now (the rest are D10 rows). */
   placed: ReadonlySet<string>;
@@ -126,28 +156,32 @@ export interface ExplainedListOpts {
   /** «On other pages»: null while not read (or not readable here). */
   others: OtherPageLink[] | null;
   now: number;
+  /** Where the turns stand; the empty text shows only when they are known (default). */
+  read?: ExplainedRead;
 }
 
 /** The line a D10 row shows (D10: a guessed place would put an answer under text it was not about). */
 export const EXPLAINED_UNPLACED = "Not found on the page as it is now, so it has no place here.";
 
 /**
- * The tab's body: a row per card, the first marked «current»; a row whose
+ * The tab's body: a row per card, {@link currentGroup}'s marked «current»; a row whose
  * passage has no place says so and opens the thread in /chat instead; then
  * «The whole discussion in chat ↗» and «On other pages».
  */
 export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts): string {
-  const rows = groups.map((g, i) => {
+  const cur = currentGroup(groups)?.id ?? null;
+  const rows = groups.map((g) => {
+    const isCur = g.id === cur;
     const n = g.turns.length;
     const words = g.passage ? `“${esc(firstWords(g.passage.selection))}”` : "The whole page";
     const meta = [ACTION_WORDS[g.action], `${n} turn${n === 1 ? "" : "s"}`, when(g.lastAt, o.now)].filter(Boolean).join(" · ");
     const unplaced = g.id !== PAGE_GROUP && !o.placed.has(g.id);
-    const attrs = `data-explained-group="${esc(g.id)}"${i === 0 ? " data-current" : ""}${unplaced ? " data-unplaced" : ""}`;
+    const attrs = `data-explained-group="${esc(g.id)}"${isCur ? " data-current" : ""}${unplaced ? " data-unplaced" : ""}`;
     const title = g.id === PAGE_GROUP ? "Open these turns in the Discuss tab" : unplaced ? "" : "Show this passage and open its card";
     return (
       `<div class="wiki-explained-row" ${attrs}>` +
       `<button type="button" class="wiki-explained-open" data-explained-open="${esc(g.id)}"${title ? ` title="${title}"` : ""}${unplaced ? " disabled" : ""}>` +
-      `<span class="wiki-explained-words">${words}</span>${i === 0 ? `<span class="wiki-explained-current">current</span>` : ""}` +
+      `<span class="wiki-explained-words">${words}</span>${isCur ? `<span class="wiki-explained-current">current</span>` : ""}` +
       `<span class="wiki-explained-meta">${esc(meta)}</span></button>` +
       (unplaced
         ? `<div class="wiki-explained-gone">${esc(EXPLAINED_UNPLACED)}${o.chatHref ? ` <a href="${esc(o.chatHref)}" target="_blank" rel="noopener">Open its turns in chat ↗</a>` : ""}</div>`
@@ -155,9 +189,14 @@ export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts
       `</div>`
     );
   });
+  const read = o.read ?? { state: "known" };
   const list = rows.length
     ? `<div class="wiki-explained-list">${rows.join("")}</div>`
-    : `<div class="wiki-discuss-hint">Nothing is explained on this page yet. Select a passage and choose «✨ Explain with context».</div>`;
+    : read.state === "loading"
+      ? `<div class="wiki-discuss-hint" data-explained-loading>${EXPLAINED_LOADING}</div>`
+      : read.state === "unread"
+        ? `<div class="wiki-discuss-hint">${esc(read.text)}</div>`
+        : `<div class="wiki-discuss-hint">Nothing is explained on this page yet. Select a passage and choose «✨ Explain with context».</div>`;
   const chat = o.chatHref ? `<a class="wiki-explained-chat" href="${esc(o.chatHref)}" target="_blank" rel="noopener">The whole discussion in chat ↗</a>` : "";
   const others = o.others?.length
     ? `<div class="wiki-explained-others"><div class="wiki-explained-others-head">On other pages</div>` +
@@ -197,11 +236,10 @@ export function readOpenCardMemo(raw: string | null): OpenCardMemo | null {
   }
 }
 
-/** The group a link's `&turn=` names: `current` is the newest group with a
- *  passage, an id any turn of a group (P4's chip links a turn, which may be a
- *  follow-up). */
+/** The group a link's `&turn=` names: `current` is {@link currentGroup}, an
+ *  id any turn of a group (P4's chip links a turn, which may be a follow-up). */
 export function groupForLink(groups: ExplainedGroup[], turn: string): ExplainedGroup | null {
-  if (turn === "current") return groups.find((g) => g.id !== PAGE_GROUP) ?? null;
+  if (turn === "current") return currentGroup(groups);
   return groups.find((g) => g.id === turn || g.turns.some((t) => t.turnId === turn)) ?? null;
 }
 

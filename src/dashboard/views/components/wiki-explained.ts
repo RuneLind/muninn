@@ -33,9 +33,9 @@
  */
 
 import { revealRange } from "./wiki-hash-target.ts";
-import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab } from "./wiki-discuss-tab.ts";
+import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab, showTurnInDiscuss } from "./wiki-discuss-tab.ts";
 import { findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
-import { explainedCrumbHtml, explainedGroups, explainedListHtml, explainedMarkHtml, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
+import { currentGroup, explainedCrumbHtml, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
 import { hasBox, inlineTurnSub } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
@@ -251,7 +251,7 @@ function tabShown(): boolean {
 function paintList(groups: ExplainedGroup[]): void {
   const body = document.getElementById(EXPLAINED_BODY_ID);
   if (!body) return;
-  const html = explainedListHtml(groups, { placed, chatHref: discussPopOutHrefHere(), others: others?.page === pageKey() ? others.links : null, now: Date.now() });
+  const html = explainedListHtml(groups, { placed, chatHref: discussPopOutHrefHere(), others: others?.page === pageKey() ? others.links : null, now: Date.now(), read: explainedRead(discussionHere()) });
   if (body.dataset.drawn !== html) {
     body.innerHTML = html;
     body.dataset.drawn = html;
@@ -261,12 +261,13 @@ function paintList(groups: ExplainedGroup[]): void {
 function syncCrumb(groups: ExplainedGroup[]): void {
   const bc = document.getElementById("wikiBreadcrumb");
   const withPassage = groups.filter((g) => g.id !== PAGE_GROUP && g.passage);
+  const cur = currentGroup(groups);
   const btn = document.getElementById(CRUMB_ID);
-  if (!bc || !explainedOn() || !withPassage.length) {
+  if (!bc || !explainedOn() || !cur?.passage) {
     btn?.remove();
     return;
   }
-  const html = explainedCrumbHtml(CRUMB_ID, withPassage[0]!.passage!.selection, withPassage.length);
+  const html = explainedCrumbHtml(CRUMB_ID, cur.passage.selection, withPassage.length);
   if (btn?.outerHTML === html) return;
   btn?.remove();
   bc.insertAdjacentHTML("beforeend", html);
@@ -334,9 +335,11 @@ function maybeRestore(groups: ExplainedGroup[]): void {
   if (link && link.relPath === deps.relPath()) {
     const g = groupForLink(groups, link.turn);
     if (!g) return;
-    // The whole-page group opens a tab, not a card: nothing to replace.
+    // The whole-page group opens the Discuss tab at the linked turn, not a
+    // card: nothing to replace, and never the Explained tab after it.
     if (g.id === PAGE_GROUP) {
-      if (!openGroup(g.id)) openTab();
+      const t = g.turns.find((x) => x.turnId === link.turn) ?? g.turns[g.turns.length - 1];
+      if (t) showTurnInDiscuss(t.key);
       return;
     }
     if (askReopen("link", g, load).place && !openGroup(g.id)) openTab();
@@ -499,7 +502,7 @@ export function initExplained(d: ExplainedDeps): void {
       return;
     }
     if (t.closest(`#${CRUMB_ID}`)) {
-      const g = groupsHere().find((x) => x.id !== PAGE_GROUP && x.passage);
+      const g = currentGroup(groupsHere());
       if (g && !openGroup(g.id)) openTab();
       return;
     }
