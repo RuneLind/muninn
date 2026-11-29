@@ -167,6 +167,9 @@ class MemThreads implements DiscussThreadStore {
     this.rows.push(t);
     return t;
   };
+  /** The light read's messages (Discuss v3 P5), by thread id. */
+  messagesBy = new Map<string, Awaited<ReturnType<NonNullable<DiscussThreadStore["messages"]>>>>();
+  messages = async (threadId: string) => this.messagesBy.get(threadId) ?? [];
 }
 
 interface Calls {
@@ -1180,11 +1183,11 @@ describe("copilotDiscussReach", () => {
 
 describe("the thread read's light form (`?who=1`, Discuss v3 P1)", () => {
   const read = (app: Hono, q: Record<string, string>) => app.request(`${WIKI_DISCUSS_THREAD_PATH}?${new URLSearchParams({ wiki: "agent", relPath: "plans/ferry.mdx", who: "1", ...q }).toString()}`);
-  test("the user fields, the bot and the live thread's id only: no messages, closed list or one-shot turns", async () => {
+  test("the user fields, the bot and the live thread's id, with its messages (none here): no closed list or one-shot turns", async () => {
     const { app } = setup({ deps: { authMode: () => "off" } });
     const res = await read(app, {});
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ userId: "kari", userName: "Kari", userPostable: true, userChoosable: true, users: [{ id: "kari", name: "Kari" }], thread: null, bot: "ivar" });
+    expect(await res.json()).toEqual({ userId: "kari", userName: "Kari", userPostable: true, userChoosable: true, users: [{ id: "kari", name: "Kari" }], thread: null, bot: "ivar", messages: [] });
   });
   test("a posted user: that user; one not listed is refused as the full read refuses it", async () => {
     const { app } = setup({ deps: { authMode: () => "off", chatUsers: async () => [{ id: "kari", name: "Kari" }, { id: "ola", name: "Ola" }] } });
@@ -1199,15 +1202,38 @@ describe("the thread read's light form (`?who=1`, Discuss v3 P1)", () => {
   });
   test("fix round 3: on an authenticating instance no `users`, but `userPostable` says whether the engine takes the user if posted", async () => {
     const { app } = setup({ deps: { authMode: () => "entra" } });
-    expect(await (await read(app, {})).json()).toEqual({ userId: "kari", userName: "Kari", userPostable: true, userChoosable: false, users: [], thread: null, bot: "ivar" });
+    expect(await (await read(app, {})).json()).toEqual({ userId: "kari", userName: "Kari", userPostable: true, userChoosable: false, users: [], thread: null, bot: "ivar", messages: [] });
     const { app: unlisted } = setup({ deps: { authMode: () => "entra", defaultUser: async () => "per" } });
-    expect(await (await read(unlisted, {})).json()).toEqual({ userId: "per", userName: null, userPostable: false, userChoosable: false, users: [], thread: null, bot: "ivar" });
+    expect(await (await read(unlisted, {})).json()).toEqual({ userId: "per", userName: null, userPostable: false, userChoosable: false, users: [], thread: null, bot: "ivar", messages: [] });
   });
   test("fix round 1 F2: the user's live thread of the page goes out as its id, the full read's other input to `userListed`", async () => {
     const threads = new MemThreads();
     threads.rows.push({ id: "t-kari", userId: "kari", botName: "ivar", name: "ferry", isActive: false, autoRespondPaused: false, createdAt: 1, updatedAt: 1, kind: "wiki", wiki: "agent", relPath: "plans/ferry.mdx" });
     const { app } = setup({ threads, deps: { authMode: () => "entra" } });
     expect(await (await read(app, {})).json()).toMatchObject({ userId: "kari", users: [], thread: { id: "t-kari" } });
+  });
+  // Discuss v3 P5: the light read carries the live thread's messages (the
+  // Explained tab's rows), and only the resolved user's live thread: another
+  // user's thread of the same page and a closed one of this user stay out.
+  test("P5: the resolved user's live thread's messages, each turn on its first message; never another user's thread or a closed one", async () => {
+    const threads = new MemThreads();
+    const row = (id: string, userId: string, closedAt?: number): Thread => ({ id, userId, botName: "ivar", name: "ferry", isActive: false, autoRespondPaused: false, createdAt: 1, updatedAt: 1, kind: "wiki", wiki: "agent", relPath: "plans/ferry.mdx", ...(closedAt ? { closedAt } : {}) });
+    threads.rows.push(row("t-kari-old", "kari", 5), row("t-ola", "ola"), row("t-kari", "kari"));
+    const turn = { id: "w1" } as never;
+    const msg = (id: string, threadUser: string, role: "user" | "assistant") => ({ id, role, content: `${threadUser} ${role}`, createdAt: 1, model: null, durationMs: null, turn });
+    threads.messagesBy.set("t-kari", [msg("m1", "kari", "user"), msg("m2", "kari", "assistant")]);
+    threads.messagesBy.set("t-ola", [msg("m3", "ola", "user")]);
+    threads.messagesBy.set("t-kari-old", [msg("m4", "kari-old", "user")]);
+    for (const auth of ["off", "entra"] as const) {
+      const { app } = setup({ threads, deps: { authMode: () => auth, chatUsers: async () => [{ id: "kari", name: "Kari" }, { id: "ola", name: "Ola" }] } });
+      const b = (await (await read(app, {})).json()) as { thread: { id: string }; messages: { id: string; content: string; turn: unknown }[]; closed?: unknown; oneShot?: unknown };
+      expect(b.thread).toEqual({ id: "t-kari" });
+      expect(b.messages.map((m) => [m.id, m.content, m.turn !== null])).toEqual([["m1", "kari user", true], ["m2", "kari assistant", false]]);
+      expect("closed" in b || "oneShot" in b).toBe(false);
+      // Posting another user's id reads that user's own thread, by the full read's user rule.
+      const ola = (await (await read(app, { userId: "ola" })).json()) as { thread: { id: string }; messages: { id: string }[] };
+      expect({ auth, thread: ola.thread, ids: ola.messages.map((m) => m.id) }).toEqual({ auth, thread: { id: "t-ola" }, ids: ["m3"] });
+    }
   });
   test("fix round 2 batch 1: a default user who is not a chat user but holds the page's thread: the id the client posts (none: not `userPostable`) starts the turn; posting theirs is refused", async () => {
     const T = "7d3c1a52-0b6e-4c1f-9a7e-2f0d8b4c6e11"; // the route takes a uuid discussionId

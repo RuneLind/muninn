@@ -108,6 +108,13 @@ export interface DiscussTurnView {
   /** A card's send was refused because the page's discussion was started over
    *  elsewhere (409 `closed`): the card closes and says so. */
   closedElsewhere?: boolean;
+  /** When the turn ran (the ledger row's, or when this tab sent it): the
+   *  Explained tab's «when the last one ran» (Discuss v3 P5). */
+  createdAt?: number | null;
+  /** Read back by the light read (Discuss v3 P5) and not yet confirmed by a
+   *  full read of its thread ({@link settleLightTurns}), whatever the reader
+   *  did with it here. */
+  fromLight?: boolean;
 }
 
 /** How long a Discuss send may wait for response headers before the turn says so. */
@@ -164,6 +171,12 @@ export interface DiscussEditPlace {
   after: string;
   beforeCtx: string;
   afterCtx: string;
+}
+
+/** Whether an applied edit's place is this session's own Apply: its preview,
+ *  no place read back from the thread. */
+export function appliedEditFresh(e: DiscussEditView | null | undefined): boolean {
+  return e?.state === "applied" && !e.placed && !!e.preview;
 }
 
 /** Where an applied edit's new text stands: the stored place, else the
@@ -328,9 +341,14 @@ export interface DiscussionView {
   userPick?: { users: { id: string; name: string }[]; message: string } | null;
   /** «Earlier discussions»: the page's closed threads and old one-shot turns. */
   earlier?: EarlierDiscussions | null;
-  /** Card follow-ups refused 409 `closed`: off `turns`, so the tab never
-   *  draws them, kept for the card that reads why it closed. */
+  /** Turns off `turns`, so the tab never draws them, kept for the card that
+   *  shows them: card follow-ups refused 409 `closed`, and a light-read turn
+   *  whose Apply was unsettled when its thread turned out not to be the live
+   *  one ({@link settleLightTurns}). */
   closedCardTurns?: DiscussTurnView[];
+  /** The thread the light read's turns (`fromLight`) are of (Discuss v3 P5):
+   *  display data («Open in chat ↗» before a full read), never posted. */
+  lightThreadId?: string | null;
 }
 
 // ── The page's thread as `GET /api/wiki/discuss/thread` answers it (PR 4) ──
@@ -415,6 +433,7 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   view.originTurnId = t.originTurnId ?? null;
   view.held = storedHeld(t);
   view.sentFrom = t.sentFrom ?? null;
+  view.createdAt = typeof t.createdAt === "number" ? t.createdAt : null;
   view.turnId = t.id;
   view.seq = t.seq;
   view.text = t.answer ?? "";
@@ -495,13 +514,32 @@ export function turnsFromThread(messages: StoredThreadMessage[]): DiscussTurnVie
 }
 
 /**
- * Add the thread read's turns to the discussion: a turn the tab already holds
- * (same turn id) is kept as the tab has it, since it may be streaming or carry
- * an edit card's state; nothing the tab holds is removed. The read's thread
- * becomes the discussion id when the tab has none yet.
+ * Join a thread read's turns to the discussion. `from` is the read that
+ * answered: the light read (`?who=1`, at page open) or the full read (the
+ * tab shown, a turn started, a reload after Start over, a delete or a pick).
+ *
+ * The light read writes display data only (Discuss v3 P5, fix round 2): its
+ * turns (marked `fromLight`) and their thread (`lightThreadId`), what the
+ * Explained tab, the marks and a card reopened after a reload read; never
+ * `discussionId`, the id a send posts. A send before any full read posts no
+ * id, so the engine runs it on the user's live thread. A view that already
+ * posts to a thread takes nothing from a light read.
+ *
+ * The full read first settles the light turns against its thread
+ * ({@link settleLightTurns}), then its thread becomes the discussion id when
+ * the tab has none (one a turn of this tab set stays). Then the read's turns
+ * the tab does not hold (same turn id) are added. Returns the light turns
+ * dropped.
  */
-export function mergeThreadTurns(d: DiscussionView, threadId: string | null, stored: DiscussTurnView[]): void {
-  if (threadId && !d.discussionId) d.discussionId = threadId;
+export function mergeThreadTurns(d: DiscussionView, threadId: string | null, stored: DiscussTurnView[], from: "light" | "full" = "full"): DiscussTurnView[] {
+  let dropped: DiscussTurnView[] = [];
+  if (from === "light") {
+    if (d.discussionId) return dropped;
+    d.lightThreadId = threadId;
+  } else {
+    dropped = settleLightTurns(d, threadId, stored);
+    if (threadId && !d.discussionId) d.discussionId = threadId;
+  }
   const have = new Set(d.turns.map((t) => t.turnId).filter((x): x is string => !!x));
   // A turn this tab is starting has no id yet: the read may already list it
   // as running. It is the newest; the `turn` event files it under its id.
@@ -509,8 +547,67 @@ export function mergeThreadTurns(d: DiscussionView, threadId: string | null, sto
   for (const t of stored) {
     if (t.turnId && have.has(t.turnId)) continue;
     if (sending && t.state === "dropped") continue;
+    if (from === "light") t.fromLight = true;
     d.turns.push(t);
   }
+  return dropped;
+}
+
+/**
+ * The thread the view posts to is known: `threadId` from a full read
+ * (`fresh`, its turns) or from a `turn` event of this tab's own turn (no
+ * `fresh`; null: a full read with no live thread). The light read's turns
+ * are settled against it, so `turns` never holds two threads' turns (`seq`
+ * is per thread: `currentTurn` would rank a closed thread's turn over the
+ * live one's):
+ *
+ *   the light thread, a full read: each light turn is refreshed in place
+ *     from the read's copy (a turn running at page open is `done` now),
+ *     keeping the tab's state on it (its edit card unless the read says it
+ *     is applied, handover, tool group, passage-gone mark), or dropped when
+ *     the read no longer lists it; `fromLight` and `lightThreadId` cleared.
+ *   the light thread, a `turn` event: kept as they are, for the full read.
+ *   another thread, or none: every light turn is dropped, acted on here or
+ *     not (a closed thread's turns are «Earlier discussions» now). One whose
+ *     Apply is unsettled (running, or its answer lost) moves to
+ *     `closedCardTurns`: its card keeps drawing it, not current, so the
+ *     Apply's outcome or «Check again» lands there; the tab no longer
+ *     draws it.
+ *
+ * Returns the turns dropped.
+ */
+export function settleLightTurns(d: DiscussionView, threadId: string | null, fresh?: DiscussTurnView[]): DiscussTurnView[] {
+  if (!d.turns.some((t) => t.fromLight)) {
+    if (fresh) d.lightThreadId = null;
+    return [];
+  }
+  const same = !!threadId && threadId === d.lightThreadId;
+  if (same && !fresh) return [];
+  const byId = new Map((fresh ?? []).filter((t) => t.turnId).map((t) => [t.turnId!, t]));
+  const dropped: DiscussTurnView[] = [];
+  const kept: DiscussTurnView[] = [];
+  for (const t of d.turns) {
+    if (!t.fromLight) {
+      kept.push(t);
+      continue;
+    }
+    const f = same && t.turnId ? byId.get(t.turnId) : undefined;
+    if (!f) {
+      dropped.push(t);
+      continue;
+    }
+    // In place: a preview in flight and the cards hold this object or its key.
+    Object.assign(t, f, { key: t.key, edit: f.edit ?? t.edit, handover: t.handover, toolsOpen: t.toolsOpen, passageGone: t.passageGone });
+    delete t.fromLight;
+    kept.push(t);
+  }
+  d.turns = kept;
+  d.lightThreadId = null;
+  for (const t of dropped) {
+    delete t.fromLight;
+    if (editUnsettled(t.edit)) (d.closedCardTurns ??= []).push(t);
+  }
+  return dropped;
 }
 
 /** The `turn` event gave `t` its id: drop a read-back copy of the same turn. */
@@ -520,11 +617,13 @@ export function dropStoredCopy(d: DiscussionView, t: DiscussTurnView): void {
 }
 
 /** The pop-out link: the page's thread in /chat (`src=wiki` keeps /chat from
- *  stamping its remembered connector on it). Null until the thread, its bot
- *  and its user are known. */
+ *  stamping its remembered connector on it); before a full read, the light
+ *  read's thread (a link, not a send). Null until the thread, its bot and
+ *  its user are known. */
 export function discussPopOutHref(d: DiscussionView | null): string | null {
-  if (!d?.discussionId || !d.bot || !d.userId) return null;
-  const q = new URLSearchParams({ bot: d.bot, thread: d.discussionId, user: d.userId, src: "wiki" });
+  const thread = d?.discussionId ?? d?.lightThreadId;
+  if (!d || !thread || !d.bot || !d.userId) return null;
+  const q = new URLSearchParams({ bot: d.bot, thread, user: d.userId, src: "wiki" });
   return `/chat?${q.toString()}`;
 }
 
@@ -1177,6 +1276,18 @@ export function keepAnchor(range: Range): DiscussAnchor {
   return { start: new WeakRef(range.startContainer), startOffset: range.startOffset, end: new WeakRef(range.endContainer), endOffset: range.endOffset, rendered: renderedPassageText(range) };
 }
 
+/** Split `text` at `offset` (something goes in there) and move each kept
+ *  anchor's boundary past the split onto the new node, so the kept selection
+ *  stays the reader's selection. Returns the new node. */
+export function splitTextKeepingAnchors(text: Text, offset: number, anchors: Iterable<DiscussAnchor>): Text {
+  const rest = text.splitText(offset);
+  for (const a of anchors) {
+    if (a.start?.deref() === text && a.startOffset > offset) [a.start, a.startOffset] = [new WeakRef(rest), a.startOffset - offset];
+    if (a.end?.deref() === text && a.endOffset > offset) [a.end, a.endOffset] = [new WeakRef(rest), a.endOffset - offset];
+  }
+  return rest;
+}
+
 /** The kept selection as a range, while it is still in `article` over the
  *  same text; else null, and the anchor lets go of its boundaries for good. */
 export function anchorRange(anchor: DiscussAnchor, article: Element): Range | null {
@@ -1201,8 +1312,10 @@ export function anchorRange(anchor: DiscussAnchor, article: Element): Range | nu
 interface PassageCopies {
   hits: { from: number; to: number }[];
   range(h: { from: number; to: number }): Range;
-  /** How long each copy's surroundings match `before` (its end) and `after` (its start). */
-  scores(before: string, after: string): { b: number; a: number }[];
+  /** How long each copy's surroundings match `before` (its end) and `after`
+   *  (its start), and how long those surroundings are (`nb`, `na`: shorter
+   *  than the context's bound only at the article's edge). */
+  scores(before: string, after: string): { b: number; a: number; nb: number; na: number }[];
 }
 
 function passageCopies(article: Element, selection: string): PassageCopies | null {
@@ -1272,11 +1385,9 @@ function passageCopies(article: Element, selection: string): PassageCopies | nul
         const b = at(h.to - 1);
         const s = reading.at(a.node, a.offset);
         const e = reading.at(b.node, b.offset + 1);
-        if (s === null || e === null) return { b: 0, a: 0 };
-        return {
-          b: commonSuffix(compact(reading.text.slice(Math.max(0, s - HANDOFF_CONTEXT_MAX), s)), before),
-          a: commonPrefix(compact(reading.text.slice(e, e + HANDOFF_CONTEXT_MAX)), after),
-        };
+        if (s === null || e === null) return { b: 0, a: 0, nb: 0, na: 0 };
+        const side = { b: compact(reading.text.slice(Math.max(0, s - HANDOFF_CONTEXT_MAX), s)), a: compact(reading.text.slice(e, e + HANDOFF_CONTEXT_MAX)) };
+        return { b: commonSuffix(side.b, before), a: commonPrefix(side.a, after), nb: side.b.length, na: side.a.length };
       });
     },
   };
@@ -1313,9 +1424,14 @@ interface PickedPassage {
   score: number;
   runnerUp: number;
   most: number;
+  /** The winner's score on each side (`b` its text before, `a` after) and
+   *  that text's length (`nb`, `na`); scored for a lone copy too when asked. */
+  sides: { b: number; a: number; nb: number; na: number };
+  /** The context's own length on each side (white space dropped). */
+  wants: { b: number; a: number };
 }
 
-function pickPassage(article: Element, selection: string, context?: PassageContext | null): PickedPassage | null {
+function pickPassage(article: Element, selection: string, context?: PassageContext | null, scoreLone = false): PickedPassage | null {
   const copies = passageCopies(article, selection);
   if (!copies) return null;
   let hit = copies.hits[0]!;
@@ -1323,14 +1439,92 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
   const after = compact(context?.after ?? "");
   let best = 0;
   let runnerUp = 0;
-  if (copies.hits.length > 1 && (before || after)) {
+  let sides = { b: 0, a: 0, nb: 0, na: 0 };
+  // A lone copy is scored only for the placing bar: the chip's search builds no context reading for it.
+  if ((before || after) && (copies.hits.length > 1 || scoreLone)) {
     copies.scores(before, after).forEach((sc, i) => {
       const s = sc.b + sc.a;
-      if (s > best) [runnerUp, best, hit] = [best, s, copies.hits[i]!];
+      if (s > best) [runnerUp, best, hit, sides] = [best, s, copies.hits[i]!, sc];
       else if (s > runnerUp) runnerUp = s;
     });
   }
-  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length };
+  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length, sides, wants: { b: before.length, a: after.length } };
+}
+
+/**
+ * The bar a {@link pickPassage} result must pass to be a placed passage
+ * (Discuss v3 P5). With no context (a turn from before P2): its words stand
+ * once on the page. With context: the picked copy scores best alone, and on
+ * EACH side matches at least {@link SAME_PASSAGE_CHARS} characters of the
+ * context, or all of a shorter side that reached the page's edge where the
+ * copy's own side reaches it too, as `findSamePassage` requires of the held
+ * passage; a lone copy too. One side
+ * is not enough: a word inside a longer repeated phrase (`repos/melosys-…`)
+ * shares 16 characters on one side with another copy, and with its own copy
+ * edited away it landed there in 116 of 1,200 real-page cases (the P5
+ * placement sweep). `findPassage` never declines (no context gives the first
+ * copy, one matching character picks a copy), so anything below the bar is
+ * no place (D10: never a guessed place).
+ *
+ * An applied edit's stored context stops at a fence, a component tag or
+ * frontmatter, so a side cut short there is held to the same bar: such an
+ * edit gets the D10 row after a reload (right after the session's own Apply,
+ * {@link placeExplained} places it by {@link appliedEditTarget} instead).
+ */
+function placedPick(p: PickedPassage | null): FoundPassage | null {
+  if (!p) return null;
+  if (p.wants.b + p.wants.a === 0) return p.copies === 1 ? p.found : null;
+  if (p.score <= p.runnerUp) return null;
+  const side = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
+  return side(p.sides.b, p.wants.b, p.sides.nb) && side(p.sides.a, p.wants.a, p.sides.na) ? p.found : null;
+}
+
+/** {@link findPassage} under {@link placedPick}'s bar, or null. */
+export function findPassagePlaced(article: Element, selection: string, context?: PassageContext | null): FoundPassage | null {
+  return placedPick(pickPassage(article, selection, context, true));
+}
+
+/** Where an applied edit's new text stands ({@link appliedEditTarget}'s
+ *  reading), under {@link placedPick}'s bar: the place after a reload. */
+export function appliedEditPlaced(article: Element, p: DiscussEditPlace): FoundPassage | null {
+  const r = editWords(p.beforeCtx, p.after, p.afterCtx);
+  if (!r.text.trim()) return null;
+  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true));
+}
+
+/** What places an Explained group (Discuss v3 P5): its first turn's passage
+ *  and held passage, and the place its newest applied edit stored. */
+export interface ExplainedPlaceSource {
+  passage: DiscussPassage | null;
+  held: HeldPassage | null;
+  applied: DiscussEditPlace | null;
+  /** `applied` is the session's own Apply (its preview, no stored place):
+   *  placed by the card's call ({@link appliedEditTarget}), not the bar. */
+  appliedFresh?: boolean;
+}
+
+/**
+ * Where a group's passage stands in the page as rendered now, or null (the
+ * D10 row: no mark, no card). In order: the held passage where it was
+ * (`findSamePassage`, what puts a card back after a render; `root` is the
+ * pane it was held in); the stored selection with its `before`/`after`
+ * under {@link placedPick}'s bar (a turn from before P2 stored no context, so
+ * it is placed only where its words stand once); then the new text of the
+ * group's newest applied edit, under the same bar (right after the session's
+ * own Apply, the card's call instead, so mark and card agree). Never `location`: it
+ * holds source line numbers, which the rendered page does not carry.
+ */
+export function placeExplained(root: Element, article: Element, g: ExplainedPlaceSource): FoundPassage | null {
+  if (g.held) {
+    const f = findSamePassage(root, g.held);
+    if (f) return f;
+  }
+  if (g.passage) {
+    const f = findPassagePlaced(article, g.passage.selection, g.passage);
+    if (f) return f;
+  }
+  if (!g.applied || !g.applied.after.trim()) return null;
+  return g.appliedFresh ? appliedEditTarget(article, g.applied) : appliedEditPlaced(article, g.applied);
 }
 
 /** How many characters (white space dropped) of each side of a passage's

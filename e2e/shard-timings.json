@@ -55,6 +55,7 @@
     "wiki-diagram-sanitizer.spec.ts": 8.7,
     "wiki-diagram.spec.ts": 14.3,
     "wiki-discuss-apply.spec.ts": 20,
+    "wiki-discuss-explained.spec.ts": 24,
     "wiki-discuss-follow-up.spec.ts": 13.6,
     "wiki-discuss-handoff.spec.ts": 15.9,
     "wiki-discuss-tab.spec.ts": 61.9,

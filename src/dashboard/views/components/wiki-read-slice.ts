@@ -72,6 +72,10 @@ export const WIKI_READ_SLICE_HIDDEN_SELECTOR = [
   // `/api/wiki/discuss/continue` are in the dropped `wiki` group.
   '[data-conntab="discuss"]',
   "#discussBody",
+  // Discuss v3 P5's Explained tab: its turns are the same thread's.
+  '[data-conntab="explained"]',
+  "#explainedBody",
+  "#wikiExplainedCrumb",
   // P4's Apply and «Change the wording»: `POST /api/wiki/discuss/apply` is in the same group.
   "[data-discuss-apply]",
   "[data-discuss-reword]",

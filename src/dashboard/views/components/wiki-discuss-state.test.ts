@@ -1478,6 +1478,59 @@ describe("the page's thread read back (Discuss v2 PR 4)", () => {
     expect(d.turns.map((t) => t.key)).toEqual(["t9"]);
   });
 
+  test("the full read outranks the light read: its thread replaces the light one, its copy refreshes a light turn in place, keeping the tab's edit card", () => {
+    const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: null, turns: [] };
+    discussState.mergeThreadTurns(d, "th-1", discussState.turnsFromThread([...pair(stored({ id: "r1", seq: 1, proposedEdit: { edits: [] } })), ...pair(stored({ id: "r2", seq: 2, endState: "running", answer: "" }))]), "light");
+    expect([d.discussionId, d.lightThreadId]).toEqual([null, "th-1"]);
+    const [r1, r2] = d.turns;
+    r1!.edit = { state: "ready", preview: null, message: null }; // a card shown previewed it
+    discussState.mergeThreadTurns(d, "th-1", discussState.turnsFromThread([...pair(stored({ id: "r1", seq: 1, proposedEdit: { edits: [] } })), ...pair(stored({ id: "r2", seq: 2, answer: "ended" }))]), "full");
+    expect(d.turns).toHaveLength(2);
+    expect(d.turns[0]).toBe(r1!);
+    expect(d.turns[1]).toBe(r2!);
+    expect(r1!.edit?.state).toBe("ready");
+    expect([r2!.state, r2!.text, r2!.message]).toEqual(["done", "ended", null]);
+    expect(d.turns.some((t) => t.fromLight)).toBe(false);
+    expect(d.lightThreadId ?? null).toBeNull();
+  });
+
+  test("a full read of another thread (or none) drops every light turn, acted on or not, and keeps every turn the tab ran; an unsettled Apply's turn is parked for its card", () => {
+    const own = newTurn("t1", "q", null);
+    applyDiscussFrame(own, "turn", { turnId: "r9", seq: 9, discussionId: "th-1" });
+    const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: null, turns: [] };
+    discussState.mergeThreadTurns(d, "th-1", discussState.turnsFromThread([...pair(stored({ id: "r1", seq: 1 })), ...pair(stored({ id: "r2", seq: 2 })), ...pair(stored({ id: "r3", seq: 3 }))]), "light");
+    d.turns[1]!.edit = { state: "discarded", preview: null, message: null }; // acted on here
+    d.turns[2]!.edit = { state: "applying", preview: null, message: null }; // an Apply in flight
+    d.turns.push(own);
+    const dropped = discussState.mergeThreadTurns(d, null, [], "full");
+    expect(d.turns.map((t) => t.key)).toEqual(["t1"]);
+    expect(d.discussionId).toBeNull();
+    expect(dropped.map((t) => t.key)).toEqual(["s:r1", "s:r2", "s:r3"]);
+    expect((d.closedCardTurns ?? []).map((t) => t.key)).toEqual(["s:r3"]);
+    // An id the tab's own turn set (no light read held it) is not the full read's to replace.
+    const e: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: "th-own", turns: [] };
+    discussState.mergeThreadTurns(e, "th-2", [], "full");
+    expect(e.discussionId).toBe("th-own");
+    // A light read never writes the id a send posts, and adds nothing once one is held.
+    discussState.mergeThreadTurns(e, "th-3", discussState.turnsFromThread(pair(stored({ id: "r4", seq: 1 }))), "light");
+    expect([e.discussionId, e.lightThreadId ?? null, e.turns.length]).toEqual(["th-own", null, 0]);
+  });
+
+  test("a turn event names the thread the view posts to: another thread's light turns go, the light thread's stay for the full read to confirm", () => {
+    const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: null, turns: [] };
+    discussState.mergeThreadTurns(d, "th-1", discussState.turnsFromThread(pair(stored({ id: "r1", seq: 1 }))), "light");
+    discussState.settleLightTurns(d, "th-1");
+    expect([d.turns.map((t) => t.key), d.turns[0]!.fromLight, d.lightThreadId]).toEqual([["s:r1"], true, "th-1"]);
+    discussState.settleLightTurns(d, "th-2");
+    expect([d.turns, d.lightThreadId]).toEqual([[], null]);
+    // A light read of a thread with no turns yet: a full read with none live forgets it, so «Open in chat» names no closed thread.
+    const e: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: null, turns: [], bot: "ivar", userId: "kari" };
+    discussState.mergeThreadTurns(e, "th-1", [], "light");
+    expect(discussState.discussPopOutHref(e)).toContain("thread=th-1");
+    discussState.mergeThreadTurns(e, null, [], "full");
+    expect([e.lightThreadId, discussState.discussPopOutHref(e)]).toEqual([null, null]);
+  });
+
   test("pop out names the bot, the thread and the user, with src=wiki; nothing until all three are known", () => {
     const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: "th-1", turns: [], bot: "ivar", userId: "kari" };
     const href = discussState.discussPopOutHref(d)!;

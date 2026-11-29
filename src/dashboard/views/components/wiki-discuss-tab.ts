@@ -89,6 +89,7 @@ import {
   applyThreadWho,
   dropStoredCopy,
   mergeThreadTurns,
+  settleLightTurns,
   turnLive,
   turnsFromThread,
   type EarlierDiscussions,
@@ -173,6 +174,12 @@ let turnSeq = 0;
  *  its boundaries, held weakly so a re-rendered article is not kept alive,
  *  and the text it covered as rendered. */
 const anchors = new Map<string, DiscussAnchor>();
+
+/** The kept chip selections, for an insert that splits a text node (the
+ *  Explained marks) to move along. */
+export function discussAnchors(): Iterable<DiscussAnchor> {
+  return anchors.values();
+}
 /** The edit mark now: for which turn's preview (turn key and preview hash),
  *  in which article, over which range (null: not found there) and the words
  *  that range covered when it was found. */
@@ -226,6 +233,12 @@ function ensureHere(): DiscussionView | null {
     discussions.set(k, d);
   }
   return d;
+}
+
+/** The open page's discussion, as the tab holds it (the Explained tab reads
+ *  its turns; Discuss v3 P5). Null off a page or before anything was read. */
+export function discussionHere(): DiscussionView | null {
+  return here();
 }
 
 /** Whether this page offers the tab. */
@@ -409,6 +422,10 @@ export interface InlineCardHooks {
   applied(card: HTMLElement): void;
   /** «Change the wording»: the card's own box takes the prompt and sends an Edit turn. */
   reword(card: HTMLElement): void;
+  /** Discuss v3 P5: open the card of turn `key`'s passage again (its card was
+   *  closed or replaced while an Apply ran, `render` when the Apply wrote);
+   *  null when the outcome goes to the tab. */
+  reopen?(key: string, render: boolean): HTMLElement | null;
 }
 let cardHooks: InlineCardHooks | null = null;
 export function setInlineCardHooks(h: InlineCardHooks): void {
@@ -513,6 +530,7 @@ function schedulePaint(): void {
 async function runTurn(d: DiscussionView, key: string, question: string, passage: DiscussPassage | null, selected: Range | null, box: BoxSend | null, opts: TurnOpts): Promise<void> {
   const mode = opts.mode;
   const turn = newTurn(key, question, passage);
+  turn.createdAt = Date.now();
   turn.sentFrom = opts.sentFrom ?? null;
   turn.originTurnId = opts.originTurnId ?? null;
   // Only a first turn holds its passage (a follow-up's card's first turn does).
@@ -586,7 +604,11 @@ async function runTurn(d: DiscussionView, key: string, question: string, passage
       return;
     }
     const out = applyDiscussFrame(turn, frame.event, data);
-    if (out.discussionId && !d.discussionId) d.discussionId = out.discussionId;
+    if (out.discussionId) {
+      // The thread this view posts to now: a light snapshot of another one goes.
+      settleLightTurns(d, out.discussionId);
+      if (!d.discussionId) d.discussionId = out.discussionId;
+    }
     if (frame.event === "turn") {
       dropStoredCopy(d, turn);
       if (typeof data.userId === "string") {
@@ -690,13 +712,20 @@ const lostPreview = new Map<string, DiscussEditPreview>();
  *  card (`offPane`) ends on that card (Discuss v3 P3), found by any of its
  *  turns: with no render the card is unfolded and brought into view; before
  *  a render it is marked, and the render puts it back at the new text
- *  (`reattachCard`). Only when no card shows the turn (the reader closed or
- *  replaced it while Apply ran, or its text is hidden by graph mode or a
- *  lens) does the outcome go to the tab, which is still there until P6. */
+ *  (`reattachCard`). When no card shows the turn (the reader closed or
+ *  replaced it while Apply ran, or its text is hidden) the card opens again
+ *  as `reopenDecision` allows; the outcome goes to the tab, still there
+ *  until P6, where that would drop a typed follow-up or a running turn, or
+ *  where the card would not be seen: its passage under graph mode, or under
+ *  a lens when nothing renders (a render's switch to All reveals it). */
 function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, offPane = false): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
-  const card = offPane && cardHooks ? inlineCardShowing(t.key) : null;
+  // A card closed or replaced while the Apply ran opens again at its passage
+  // (Discuss v3 P5), so the outcome lands on it, unless that would drop a
+  // typed follow-up or a running turn, or its passage is hidden
+  // (`reopenDecision`): then the tab.
+  const card = offPane && cardHooks ? (inlineCardShowing(t.key) ?? cardHooks.reopen?.(t.key, reload) ?? null) : null;
   if (!reload) {
     if (card) cardHooks!.reveal(card);
     else if (offPane) showTurnInDiscuss(t.key);
@@ -813,8 +842,12 @@ function paintEditMark(range: Range | null): void {
   else registry.delete(DISCUSS_EDIT_MARK_HIGHLIGHT);
 }
 
+/** A turn of the open page by key: one the tab draws, or one only a card
+ *  still draws (`closedCardTurns`: an unsettled Apply's outcome and «Check
+ *  again» land there). */
 function turnByKey(key: string): DiscussTurnView | null {
-  return here()?.turns.find((t) => t.key === key) ?? null;
+  const d = here();
+  return d?.turns.find((t) => t.key === key) ?? d?.closedCardTurns?.find((t) => t.key === key) ?? null;
 }
 
 /** The chip: reveal the passage in the article as it is now, or say it is gone. */
@@ -1005,7 +1038,7 @@ function resetView(d: DiscussionView): void {
   for (const t of d.turns) anchors.delete(t.key);
   readGen.set(d, (readGen.get(d) ?? 0) + 1);
   // The light read too: the next page render reads «Runs as» again.
-  Object.assign(d, { turns: [], discussionId: null, earlier: null, userId: null, userListed: false, userName: null, userMenu: false, userPick: null, load: undefined, whoKnown: false, whoLoading: false, whoRefusal: null });
+  Object.assign(d, { turns: [], discussionId: null, lightThreadId: null, earlier: null, userId: null, userListed: false, userName: null, userMenu: false, userPick: null, load: undefined, whoKnown: false, whoLoading: false, whoRefusal: null });
 }
 
 /** The route named the wiki's bot (a thread read or a refusal): kept for the
@@ -1129,16 +1162,15 @@ async function loadThread(d: DiscussionView): Promise<void> {
       d.userListed = b.userPostable === true;
       if (d.userListed) adoptUser(botOf(d), b.userId);
     }
-    mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(b.messages) ? (b.messages as StoredThreadMessage[]) : []));
+    // It outranks the light read's snapshot (closed elsewhere, ended since).
+    mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(b.messages) ? (b.messages as StoredThreadMessage[]) : []), "full");
     d.earlier = {
       closed: Array.isArray(b.closed) ? (b.closed as EarlierDiscussions["closed"]) : [],
       closedTotal: typeof b.closedTotal === "number" ? b.closedTotal : undefined,
       oneShot: Array.isArray(b.oneShot) ? (b.oneShot as EarlierDiscussions["oneShot"]) : [],
     };
     d.load = "done";
-    // A read-back current turn with an edit not yet applied: its card, as a streamed turn gets.
-    const cur = currentTurn(d);
-    if (cur && cur.state === "done" && cur.proposedEdit && !cur.edit && cur.turnId) void previewEdit(cur);
+    previewReadBack(d);
   } else {
     d.load = "failed";
     if (!d.whoKnown) {
@@ -1158,6 +1190,22 @@ async function loadThread(d: DiscussionView): Promise<void> {
   schedulePaint();
 }
 
+/** A read-back current turn with an edit not yet applied: its card, as a
+ *  streamed turn gets. Only when the tab (its full read) or a card shows it. */
+function previewReadBack(d: DiscussionView): void {
+  const cur = currentTurn(d);
+  if (cur && cur.state === "done" && cur.proposedEdit && !cur.edit && cur.turnId) void previewEdit(cur);
+}
+
+/** A card of turns `keys` is shown unfolded (Discuss v3 P5: opened again
+ *  after a reload, from a mark or a row): the current turn's edit is
+ *  previewed when the card holds it, as the tab's read does. */
+export function previewDiscussCard(keys: string[]): void {
+  const d = here();
+  const cur = d ? currentTurn(d) : null;
+  if (d && cur && keys.includes(cur.key)) previewReadBack(d);
+}
+
 /** A read's refusal in the «Runs as» user's place. */
 function whoRefusalText(r: { status: number; body: Record<string, unknown> | null }): string {
   if (typeof r.body?.error === "string" && r.body.error) return r.body.error;
@@ -1165,9 +1213,11 @@ function whoRefusalText(r: { status: number; body: Record<string, unknown> | nul
 }
 
 /**
- * The light read (Discuss v3 P1, `?who=1`): the user fields only, once per
- * page per session, when a page renders on a wiki with the agent on; skipped
- * once a full read ran or runs. It reads as R1 does ({@link readThreadR1},
+ * The light read (Discuss v3 P1, `?who=1`): the user fields, once per page per
+ * session, when a page renders on a wiki with the agent on; skipped once a
+ * full read ran or runs. Since P5 it also reads the live thread's turns and
+ * id as display data ({@link mergeThreadTurns}): never the id a send posts
+ * (fix round 2), and it previews no edit. It reads as R1 does ({@link readThreadR1},
  * the re-reads and their `holds` guard included). Its answer sets U, the
  * names and `userListed` (the server's `userPostable`, as on the full read),
  * and never K: only a full read or a turn adopts K, so a browser that only read
@@ -1195,6 +1245,14 @@ async function loadWho(d: DiscussionView): Promise<void> {
       d.whoRefusal = null;
       // A refusal's picker from an earlier light read is answered now.
       d.userPick = null;
+      // Discuss v3 P5: the live thread's turns (the Explained tab, the ✨
+      // marks, a card reopened after a reload), display data until a full
+      // read or a turn names the thread a send posts to. No edit preview
+      // here: a page render alone posts nothing (the tab's full read or a
+      // card shown previews it).
+      const thread = r.body.thread as { id?: unknown } | null;
+      const threadId = thread && typeof thread.id === "string" ? thread.id : null;
+      mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(r.body.messages) ? (r.body.messages as StoredThreadMessage[]) : []), "light");
     } else {
       d.whoRefusal = whoRefusalText(r);
       // The full read's refusal path: the bot learned, R5, and the users to

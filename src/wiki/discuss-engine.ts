@@ -77,6 +77,7 @@ import {
   type DiscussStoredPassage,
   type DiscussToolCall,
   type DiscussTurn,
+  type ThreadMessageWithTurn,
 } from "../db/wiki-discuss-turns.ts";
 import { researchMcpServer } from "../research/mcp-server.ts";
 import { WIKI_TOOL_NAMES, type BotWiki } from "../research/wiki-tools.ts";
@@ -329,6 +330,9 @@ export interface DiscussThreadStore {
   /** A key's trace thread (PR 6); default the DB's. */
   liveTrace?: typeof getLiveWikiTraceThread;
   getOrCreateTrace?: typeof getOrCreateWikiTraceThread;
+  /** A thread's messages joined to their turns, for the page read's live
+   *  form (Discuss v3 P5); default the DB's. The engine itself never reads it. */
+  messages?: (threadId: string) => Promise<ThreadMessageWithTurn[]>;
 }
 
 const dbThreads: DiscussThreadStore = { get: getThreadById, live: getLiveWikiThread, getOrCreate: getOrCreateWikiThread, liveTrace: getLiveWikiTraceThread, getOrCreateTrace: getOrCreateWikiTraceThread };

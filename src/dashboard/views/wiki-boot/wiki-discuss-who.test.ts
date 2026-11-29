@@ -296,7 +296,10 @@ const UNKNOWN7 = "\u0000unknown-u7";
 const lazyText = (t: string): string => (t === `! ${NOUSER}` ? `! ${noUserText()}` : t === `! ${UNKNOWN7}` ? `! ${unknownText("u7")}` : t);
 const BOTH = ["u1", "u2"];
 
-/* Light read, the view holds no thread. Rows by outcome; auth off, then on. */
+/* Light read, the view holds no thread. Rows by outcome; auth off, then on.
+ * Since Discuss v3 P5 the light read carries the live thread's turns, as
+ * display data: the thread it returns is never held (T stays null; P5 fix
+ * round 2), so a send after it posts what it posted before P5. */
 const LIGHT: Row[] = [
   { kind: "light", outcome: "okListed", holds: false, auth: "off", want: W("u1", null, 200, "u1 Kari", BOTH, true, null, false) },
   { kind: "light", outcome: "okListed", holds: false, auth: "on", want: W("u1", null, 200, "u1 Kari", [], false, null, false), pins: "C1" },
