@@ -160,6 +160,9 @@ export const WIKI_READONLY_EGRESS_SELECTOR = [
   // Discuss v3 P2: an inline card's follow-up box (its input's Enter submits).
   "[data-sel-followup-send]",
   "[data-sel-followup-input]",
+  // Discuss v3 P3: the card's «✎ Put this in the page» and an overtaken edit's «Ask again» (Edit turns).
+  "[data-sel-put]",
+  "[data-sel-ask-again]",
   // P4's «Change the wording»: it fills the box for a turn the route refuses here.
   "[data-discuss-reword]",
   // P4's «Preview again» / «Check again»: a preview request to the apply route.

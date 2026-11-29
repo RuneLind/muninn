@@ -81,6 +81,9 @@ export interface DiscussTurnView {
   proposedEdit: boolean;
   /** The proposed edit's preview and Apply (P4), once the tab asked for them. */
   edit: DiscussEditView | null;
+  /** The proposed edit's new text, from the `done` frame or the stored row:
+   *  what an overtaken edit shows in its card when no preview was fetched. */
+  proposedNew?: string | null;
   /** «Continue in Claude Code»: where its request stands. */
   handover: { state: "busy" | "done" | "failed"; note: string; prompt?: string } | null;
   /** The chip found no such passage in the page as it is now. */
@@ -150,6 +153,39 @@ export interface DiscussEditView {
   /** The card's way on when it holds no Apply: `preview` previews the same
    *  turn again (fresh hashes); `lost` asks again whether a lost Apply wrote. */
   retry?: "preview" | "lost" | null;
+  /** Where an applied edit's new text stands, as the Apply stored it (Discuss
+   *  v3 P3): what an applied turn read back from the thread has in place of
+   *  its preview. Absent on an edit applied before P3. */
+  placed?: DiscussEditPlace | null;
+}
+
+/** An applied edit's new text and the page text around it. */
+export interface DiscussEditPlace {
+  after: string;
+  beforeCtx: string;
+  afterCtx: string;
+}
+
+/** Where an applied edit's new text stands: the stored place, else the
+ *  preview the Apply sent (held only in the session that applied it). */
+export function appliedEditPlace(e: DiscussEditView | null | undefined): DiscussEditPlace | null {
+  if (e?.state !== "applied") return null;
+  if (e.placed) return e.placed;
+  return e.preview ? { after: e.preview.after, beforeCtx: e.preview.beforeCtx, afterCtx: e.preview.afterCtx } : null;
+}
+
+/** The first edit's new text in a stored or streamed `proposed_edit`, or null. */
+function proposedNewOf(proposed: unknown): string | null {
+  const first = proposed && typeof proposed === "object" ? (proposed as { edits?: unknown }).edits : null;
+  const e = Array.isArray(first) ? (first[0] as { new?: unknown } | undefined) : undefined;
+  return typeof e?.new === "string" ? e.new : null;
+}
+
+/** The place a claim stored beside `appliedAt` (P3), or null when it has none. */
+function storedPlaceOf(proposed: unknown): DiscussEditPlace | null {
+  if (!proposed || typeof proposed !== "object") return null;
+  const p = proposed as { after?: unknown; beforeCtx?: unknown; afterCtx?: unknown };
+  return typeof p.after === "string" && typeof p.beforeCtx === "string" && typeof p.afterCtx === "string" ? { after: p.after, beforeCtx: p.beforeCtx, afterCtx: p.afterCtx } : null;
 }
 
 /** A refusal that may pass on its own: no answer, a server error the route
@@ -389,7 +425,8 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   if (t.endState === "done") {
     view.state = "done";
     view.proposedEdit = t.proposedEdit !== null && t.proposedEdit !== undefined;
-    if (view.proposedEdit && t.editAppliedAt) view.edit = { state: "applied", preview: null, message: "This edit is applied to the page." };
+    view.proposedNew = proposedNewOf(t.proposedEdit);
+    if (view.proposedEdit && t.editAppliedAt) view.edit = { state: "applied", preview: null, message: "This edit is applied to the page.", placed: storedPlaceOf(t.proposedEdit) };
   } else {
     view.state = t.endState === "running" ? "dropped" : END_STATES.has(t.endState) ? (t.endState as DiscussTurnState) : "error";
     view.message = STORED_END_WORDS[t.endState] ?? STORED_END_WORDS.error!;
@@ -731,6 +768,7 @@ export function applyDiscussFrame(t: DiscussTurnView, event: string, data: Recor
       if (typeof data.model === "string" && data.model) t.model = data.model;
       if (typeof data.durationMs === "number") t.durationMs = data.durationMs;
       t.proposedEdit = data.proposedEdit !== null && data.proposedEdit !== undefined;
+      t.proposedNew = proposedNewOf(data.proposedEdit);
       return {};
     case "app_error":
       t.state = typeof data.endState === "string" && END_STATES.has(data.endState) ? (data.endState as DiscussTurnState) : "error";
@@ -819,14 +857,16 @@ function lineSpan(p: DiscussEditPreview): string {
 
 /**
  * The proposed edit's card (P4). Only the current turn's edit is offered: an
- * older turn's says a newer turn follows. The diff shows the file's text in
+ * older turn's says a newer turn follows, unless it is unsettled
+ * ({@link editUnsettled}), which keeps its card until it settles. The diff shows the file's text in
  * the range struck and what replaces it, with the page around it; then the
  * lint findings the edit adds, and Apply, «Change the wording» and Discard.
  */
-export function discussEditHtml(t: DiscussTurnView, current: boolean): string {
+export function discussEditHtml(t: DiscussTurnView, current: boolean, inCard = false): string {
   const key = esc(t.key);
   const e = t.edit;
-  if (!current && e?.state !== "applied") {
+  if (!current && e?.state !== "applied" && !editUnsettled(e)) {
+    if (inCard && e?.state !== "discarded") return overtakenEditHtml(t);
     return `<div class="wiki-discuss-edit-note">This answer proposed an edit. A newer turn follows, so it is no longer offered.</div>`;
   }
   if (!e || e.state === "loading") return `<div class="wiki-discuss-edit" data-edit-state="loading"><div class="wiki-discuss-status"><span class="spinner"></span><span>Previewing the proposed edit…</span></div></div>`;
@@ -866,6 +906,30 @@ export function discussEditHtml(t: DiscussTurnView, current: boolean): string {
   }
   parts.push(`</div>`);
   return parts.join("");
+}
+
+/** An Apply running, or one whose answer was lost and is not settled: its
+ *  edit keeps its controls (Check again, Discard) when a newer turn ran, and
+ *  holds off every send until it settles (fix round 1 batch 2, D). */
+export function editUnsettled(e: DiscussTurnView["edit"] | null | undefined): boolean {
+  return e?.state === "applying" || e?.retry === "lost";
+}
+
+/** The line an overtaken edit's card shows (Discuss v3 P3). */
+export const DISCUSS_OVERTAKEN_LINE = "A newer turn of this discussion ran since, so this edit is no longer offered: only the newest turn's edit can be applied.";
+
+/** An inline card's edit that a newer turn of the thread overtook (Discuss v3
+ *  P3): the proposed text, the line, and «Ask again», which asks the same
+ *  question again as an Edit turn of the card (the selection menu sends it).
+ *  The text is the preview's when one was fetched, else the stored edit's. */
+function overtakenEditHtml(t: DiscussTurnView): string {
+  const text = t.edit?.preview?.after ?? t.proposedNew ?? null;
+  return (
+    `<div class="wiki-discuss-edit" data-edit-state="overtaken"><div class="wiki-discuss-edit-head">Proposed edit</div>` +
+    (text !== null ? `<div class="wiki-discuss-diff"><div class="wiki-discuss-diff-new"><ins>${esc(text)}</ins></div></div>` : "") +
+    `<div class="wiki-discuss-edit-note">${esc(DISCUSS_OVERTAKEN_LINE)}</div>` +
+    `<div class="wiki-discuss-actions"><button type="button" class="wiki-discuss-continue" data-sel-ask-again="${esc(t.key)}">Ask again</button></div></div>`
+  );
 }
 
 /** How many tool lines a turn shows: the newest, with «and K more» for the rest. */
@@ -914,7 +978,7 @@ export function discussTurnMetaText(t: Pick<DiscussTurnView, "model" | "connecto
  * the error and the proposed edit's card. The pane's turn and the selection
  * menu's inline card (Discuss v2 PR 5) both draw it, so the two never differ.
  */
-export function discussTurnBodyParts(t: DiscussTurnView, current: boolean): string[] {
+export function discussTurnBodyParts(t: DiscussTurnView, current: boolean, inCard = false): string[] {
   const parts: string[] = [];
   if (turnLive(t)) {
     const phase = t.state === "sending" ? "Starting the turn…" : discussPhaseWords(t.phase);
@@ -926,7 +990,7 @@ export function discussTurnBodyParts(t: DiscussTurnView, current: boolean): stri
   const meta = discussTurnMetaText(t);
   if (meta) parts.push(`<div class="wiki-discuss-model">${esc(meta)}</div>`);
   if (t.message) parts.push(`<div class="wiki-discuss-error" role="alert">${esc(t.message)}</div>`);
-  if (t.proposedEdit && t.state === "done") parts.push(discussEditHtml(t, current));
+  if (t.proposedEdit && t.state === "done") parts.push(discussEditHtml(t, current, inCard));
   return parts;
 }
 
@@ -1236,18 +1300,37 @@ function foundAt(article: Element, range: Range): FoundPassage {
  * page order. Null when it is not in the page.
  */
 export function findPassage(article: Element, selection: string, context?: PassageContext | null): FoundPassage | null {
+  const picked = pickPassage(article, selection, context);
+  return picked ? picked.found : null;
+}
+
+/** {@link findPassage}'s pick with how well it was told apart: `copies` on
+ *  the page, the winner's context `score` and the `runnerUp`'s (0 with one
+ *  copy), and `most`, the characters the context could match at best. */
+interface PickedPassage {
+  found: FoundPassage;
+  copies: number;
+  score: number;
+  runnerUp: number;
+  most: number;
+}
+
+function pickPassage(article: Element, selection: string, context?: PassageContext | null): PickedPassage | null {
   const copies = passageCopies(article, selection);
   if (!copies) return null;
   let hit = copies.hits[0]!;
   const before = compact(context?.before ?? "");
   const after = compact(context?.after ?? "");
+  let best = 0;
+  let runnerUp = 0;
   if (copies.hits.length > 1 && (before || after)) {
-    let best = 0;
     copies.scores(before, after).forEach((sc, i) => {
-      if (sc.b + sc.a > best) [best, hit] = [sc.b + sc.a, copies.hits[i]!];
+      const s = sc.b + sc.a;
+      if (s > best) [runnerUp, best, hit] = [best, s, copies.hits[i]!];
+      else if (s > runnerUp) runnerUp = s;
     });
   }
-  return foundAt(article, copies.range(hit));
+  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length };
 }
 
 /** How many characters (white space dropped) of each side of a passage's
@@ -1372,7 +1455,13 @@ export const DISCUSS_REWORD_PROMPT = "Propose another wording for that edit, for
  *  already starts with the prompt, its trailing space edited or not, is kept. */
 export function rewordDraft(current: string): string {
   if (!current.trim()) return DISCUSS_REWORD_PROMPT;
-  return current.trimStart().startsWith(DISCUSS_REWORD_PROMPT.trimEnd()) ? current : DISCUSS_REWORD_PROMPT + current;
+  return startsWithRewordPrompt(current) ? current : DISCUSS_REWORD_PROMPT + current;
+}
+
+/** Whether the box still starts with «Change the wording»'s prompt (its
+ *  trailing space edited or not): a card's Edit-turn mark holds only then. */
+export function startsWithRewordPrompt(text: string): boolean {
+  return text.trimStart().startsWith(DISCUSS_REWORD_PROMPT.trimEnd());
 }
 
 /** One line's inline markdown as the reader shows it: a code span's text
@@ -1402,32 +1491,87 @@ function inlineWords(line: string): string {
  * written. Enough to find a passage and score its surroundings, where white
  * space is ignored; the route's `markText` is the fallback.
  */
+// `editWords`'s marks against the line rules (class check, fix round 3). Every
+// rule below reads `raw`, the line with its marks taken off; the marks go back
+// by their offset in `raw` afterwards:
+// - fence open/close, separator row: tested on `raw`; the line is dropped and
+//   keeps all its marks, in order. A line inside a fence is kept as written.
+// - BLOCK_MARKER_RULES (order pinned by a test): measured on `raw`; a mark at
+//   or before the cut goes ahead of the text.
+// - table-row test and cell split: on the clean rest; a mark joins the cell
+//   whose span holds its offset (at a pipe: the cell before it).
+// - inlineWords then reads each piece WITH its marks (round 1: a cut inside a
+//   link label or emphasis must survive). Its one anchored rule, emphasis,
+//   tests `^`/`$`; a mark at the piece's edge matches `[^\w*]` wherever the
+//   anchor did, so the result is the same.
 export function markdownWords(md: string): string {
   const out: string[] = [];
   let fence: string | null = null;
-  for (const raw of md.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const line of md.replace(/\r\n?/g, "\n").split("\n")) {
+    const marks = line.replace(/[^\uE000\uE001]/g, "");
+    const raw = marks ? line.replace(/[\uE000\uE001]/g, "") : line;
     const open = /^\s*(`{3,}|~{3,})/.exec(raw);
     if (fence !== null) {
-      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && !raw.trim().slice(open[1]!.length).trim()) fence = null;
-      else out.push(raw);
+      if (open && open[1]![0] === fence[0] && open[1]!.length >= fence.length && !raw.trim().slice(open[1]!.length).trim()) {
+        fence = null;
+        if (marks) out.push(marks);
+      } else out.push(line);
       continue;
     }
     if (open) {
       fence = open[1]!;
+      if (marks) out.push(marks);
       continue;
     }
-    if (/^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(raw)) continue;
-    const l = raw
-      .replace(/^[ \t]*(?:>[ \t]?)+/, "")
-      .replace(/^[ \t]*\[![\w-]+\][+-]?[ \t]*/, "")
-      .replace(/^[ \t]*#{1,6}[ \t]+/, "")
-      .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/, "")
-      .replace(/^\[[ xX]\][ \t]+/, "");
+    if (/^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(raw)) {
+      if (marks) out.push(marks);
+      continue;
+    }
+    let cut = 0;
+    for (const rule of BLOCK_MARKER_RULES) cut += rule.exec(raw.slice(cut))?.[0].length ?? 0;
+    const body = raw.slice(cut);
+    // Each mark with its offset in `body`; one at or before the cut is `lead`.
+    let lead = "";
+    const placed: [number, string][] = [];
+    for (let i = 0, at = 0; marks && i < line.length; i++) {
+      const ch = line[i]!;
+      if (ch !== EDIT_START && ch !== EDIT_END) at++;
+      else if (at <= cut) lead += ch;
+      else placed.push([at - cut, ch]);
+    }
     // A table row: its cells read one by one, as the reader splits them (a pipe inside a code span too).
-    out.push(/^\s*\|/.test(l) ? l.split("|").map(inlineWords).join(" ") : inlineWords(l));
+    const spans: [number, number][] = [];
+    if (/^\s*\|/.test(body)) for (let from = 0, to; from <= body.length; from = to + 1) spans.push([from, (to = indexOrEnd(body, "|", from))]);
+    else spans.push([0, body.length]);
+    let next = 0;
+    out.push(lead + spans.map(([from, to]) => {
+      let piece = "";
+      let at = from;
+      for (; next < placed.length && placed[next]![0] <= to; next++) {
+        piece += body.slice(at, placed[next]![0]) + placed[next]![1];
+        at = placed[next]![0];
+      }
+      return inlineWords(piece + body.slice(at, to));
+    }).join(" "));
   }
   return out.join("\n");
 }
+
+/** Where `ch` next stands in `s` from `from`, else the end of `s`. */
+function indexOrEnd(s: string, ch: string, from: number): number {
+  const i = s.indexOf(ch, from);
+  return i === -1 ? s.length : i;
+}
+
+/** The block markers {@link markdownWords} takes off a line's front, in
+ *  order: quotes, a callout, a heading, a bullet or number, a checkbox. */
+const BLOCK_MARKER_RULES = [
+  /^[ \t]*(?:>[ \t]?)+/,
+  /^[ \t]*\[![\w-]+\][+-]?[ \t]*/,
+  /^[ \t]*#{1,6}[ \t]+/,
+  /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/,
+  /^\[[ xX]\][ \t]+/,
+];
 
 /** What the mark needs from a preview. */
 export interface EditMarkSource {
@@ -1457,7 +1601,39 @@ export function editMarkTarget(article: Element, p: EditMarkSource): FoundPassag
  *  the article does not show), the copy picked by the edit's surroundings,
  *  which the write left as they were. */
 export function appliedEditTarget(article: Element, p: { after: string; beforeCtx: string; afterCtx: string }): FoundPassage | null {
-  return editMarkTarget(article, { before: p.after, beforeCtx: p.beforeCtx, afterCtx: p.afterCtx, markText: "" });
+  const r = editWords(p.beforeCtx, p.after, p.afterCtx);
+  if (!r.text.trim()) return null;
+  const picked = pickPassage(article, r.text, { before: r.before, after: r.after });
+  if (!picked) return null;
+  if (picked.copies === 1) return picked.found;
+  // More than one copy: only one its surroundings tell apart (D10: never a
+  // guessed place). Told apart = the best score alone, and at least
+  // SAME_PASSAGE_CHARS of context, or all of it when it is shorter (page edge).
+  const enough = Math.min(SAME_PASSAGE_CHARS, picked.most);
+  return picked.score > picked.runnerUp && picked.score >= Math.max(1, enough) ? picked.found : null;
+}
+
+/** Marks the edit's two ends inside one markdown reading; private-use
+ *  characters no inline rule matches. */
+const EDIT_START = "\uE000";
+const EDIT_END = "\uE001";
+
+/**
+ * An edit's new text and its stored surroundings as the reader shows their
+ * words, read as ONE line of markdown and cut apart again: a cut inside a
+ * link or wiki-link label, emphasis or a code span leaves `leaves [` before
+ * and `](url) from` after, which read alone keep their markup and match no
+ * copy's surroundings. Read apart only when a mark is lost (the cut inside a
+ * link's URL or a tag) or the text already holds one.
+ */
+export function editWords(beforeCtx: string, text: string, afterCtx: string): { before: string; text: string; after: string } {
+  const read = markdownWords(beforeCtx + EDIT_START + text + EDIT_END + afterCtx);
+  const s = read.indexOf(EDIT_START);
+  const e = read.indexOf(EDIT_END);
+  if (s === -1 || e < s || read.indexOf(EDIT_START, s + 1) !== -1 || read.indexOf(EDIT_END, e + 1) !== -1) {
+    return { before: markdownWords(beforeCtx), text: markdownWords(text), after: markdownWords(afterCtx) };
+  }
+  return { before: read.slice(0, s), text: read.slice(s + 1, e), after: read.slice(e + 1) };
 }
 
 /** The words a mark's range covers, as {@link findPassage} reads the page

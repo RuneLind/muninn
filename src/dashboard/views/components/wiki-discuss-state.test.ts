@@ -32,6 +32,9 @@ import { formatWebHtml } from "../../../web/web-format.ts";
 import { plainSnippet } from "../../../wiki/find-everywhere.ts";
 import { DISCUSS_TEXT_SKIP, discussContext } from "./wiki-discuss-text.ts";
 import { STORED_EDIT_MARKER, extractProposedEdit, stripProposedEdit } from "../../../wiki/discuss-agent.ts";
+import { resolveDiscussEdit } from "../../../wiki/discuss-apply.ts";
+import { renderWikiHtml } from "../../../wiki/render.ts";
+import type { WikiPageMeta } from "../../../wiki/store.ts";
 
 const passage = { selection: "The summer route adds a stop.", before: "", after: "", atStart: true, atEnd: true, heading: "Design" };
 
@@ -1702,4 +1705,282 @@ describe("discussRunsAs (Discuss v3 P1): who the next turn runs as", () => {
     expect(discussRunsAs(view({ whoRefusal: "pick the user" }), null)).toEqual({ state: "refused", text: "pick the user" });
     expect(discussRunsAs(view({ whoKnown: true, whoRefusal: null, userId: "u1", userName: "Kari" }), null)).toEqual({ state: "user", userId: "u1", name: "Kari" });
   });
+});
+
+describe("Discuss v3 P3: an applied edit's place, and an overtaken edit in a card", () => {
+  const proposed = { edits: [{ old: "at nine", new: "at ten" }], dropped: [], overLimit: false };
+
+  test("a stored applied turn carries the place its Apply stored; one applied before P3 has none; the edit's new text is kept either way", () => {
+    const at = "2026-11-28T10:00:00.000Z";
+    const placed = discussState.turnFromStored({ ...stored({ id: "a1", seq: 1 }), endState: "done", proposedEdit: { ...proposed, appliedAt: at, after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" }, editAppliedAt: Date.parse(at) });
+    expect(placed.edit).toMatchObject({ state: "applied", placed: { after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" } });
+    expect(discussState.appliedEditPlace(placed.edit)).toEqual({ after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" });
+    expect(placed.proposedNew).toBe("at ten");
+    const old = discussState.turnFromStored({ ...stored({ id: "a2", seq: 1 }), endState: "done", proposedEdit: { ...proposed, appliedAt: at }, editAppliedAt: Date.parse(at) });
+    expect(old.edit?.placed).toBeNull();
+    expect(discussState.appliedEditPlace(old.edit)).toBeNull();
+  });
+
+  test("appliedEditPlace: the stored place first, else the preview the Apply sent; nothing for an edit not applied", () => {
+    const preview = { after: "P", beforeCtx: "b", afterCtx: "a" } as discussState.DiscussEditPreview;
+    expect(discussState.appliedEditPlace({ state: "applied", preview, message: null })).toEqual({ after: "P", beforeCtx: "b", afterCtx: "a" });
+    expect(discussState.appliedEditPlace({ state: "applied", preview, message: null, placed: { after: "S", beforeCtx: "", afterCtx: "" } })?.after).toBe("S");
+    expect(discussState.appliedEditPlace({ state: "ready", preview, message: null })).toBeNull();
+    expect(discussState.appliedEditPlace(null)).toBeNull();
+  });
+
+  test("an overtaken edit: in a card its text, the line and «Ask again», no Apply; in the tab the old note", () => {
+    const t = discussState.newTurn("k1", "Q", null);
+    Object.assign(t, { state: "done", proposedEdit: true, proposedNew: "at ten", edit: { state: "ready", preview: null, message: null } });
+    const card = discussState.discussEditHtml(t, false, true);
+    expect(card).toContain('data-edit-state="overtaken"');
+    expect(card).toContain("<ins>at ten</ins>");
+    expect(card).toContain("A newer turn of this discussion ran since, so this edit is no longer offered");
+    expect(card).toContain('data-sel-ask-again="k1"');
+    expect(card).not.toContain("data-discuss-apply");
+    expect(discussState.discussEditHtml(t, false)).toContain("A newer turn follows, so it is no longer offered.");
+    // A discarded edit stays discarded; an applied one shows as applied even when overtaken.
+    t.edit = { state: "discarded", preview: null, message: null };
+    expect(discussState.discussEditHtml(t, false, true)).not.toContain("overtaken");
+    t.edit = { state: "applied", preview: null, message: "Applied." };
+    expect(discussState.discussEditHtml(t, false, true)).toContain('data-edit-state="applied"');
+  });
+
+  test("fix round 1 batch 2 D: an unsettled edit (a lost Apply answer, an Apply running) keeps its controls when a newer turn ran, in a card and in the tab", () => {
+    const t = discussState.newTurn("k2", "Q", null);
+    const preview = { before: "at nine", after: "at ten", beforeCtx: "", afterCtx: "", fromLine: 1, toLine: 1, baseHash: "b", previewHash: "p", findings: [] } as unknown as discussState.DiscussEditPreview;
+    Object.assign(t, { state: "done", proposedEdit: true, proposedNew: "at ten" });
+    for (const inCard of [true, false]) {
+      t.edit = { state: "failed", preview: null, message: "Apply's answer did not arrive.", retry: "lost" };
+      const lost = discussState.discussEditHtml(t, false, inCard);
+      expect(lost).toContain('data-discuss-repreview="k2">Check again');
+      expect(lost).toContain('data-discuss-discard="k2"');
+      expect(lost).not.toContain("data-sel-ask-again");
+      expect(lost).not.toContain("no longer offered");
+      t.edit = { state: "refused", preview: null, message: "Lost, then refused.", retry: "lost" };
+      expect(discussState.discussEditHtml(t, false, inCard)).toContain("Check again");
+      t.edit = { state: "applying", preview, message: null };
+      const applying = discussState.discussEditHtml(t, false, inCard);
+      expect(applying).toContain('data-edit-state="applying"');
+      expect(applying).toContain("Applying…");
+      expect(applying).toContain('data-discuss-discard="k2" disabled');
+      expect(applying).not.toContain("data-sel-ask-again");
+    }
+    // Settled (a refusal that is not a lost answer): overtaken as before.
+    t.edit = { state: "refused", preview: null, message: "Stale.", retry: "preview" };
+    expect(discussState.discussEditHtml(t, false, true)).toContain("data-sel-ask-again");
+  });
+});
+
+describe("Discuss v3 P3 fix round 1 batch 1 (A): an applied edit inside inline markup lands on the edited copy, or nowhere", () => {
+  const filler = Array.from({ length: 6 }, (_, k) => `Filler ${k} about the harbour.\n`).join("\n");
+  /** The words just before a found range: which line it landed on. */
+  const lead = (a: Element, r: Range) => {
+    const x = a.ownerDocument.createRange();
+    x.setStart(a, 0);
+    x.setEnd(r.startContainer, r.startOffset);
+    return x.toString().trimEnd();
+  };
+  /** A real Apply's plan (`resolveDiscussEdit`) and the page it writes, rendered
+   *  as the reader renders it (`renderWikiHtml`: wikilinks become links). */
+  const resolve = (target: string): WikiPageMeta | undefined =>
+    target === "plans/ferry" ? { name: "ferry", title: "Ferry plan", type: "plan", domain: "ai", tags: [], aliases: [], relPath: "plans/ferry.md" } : undefined;
+  const applied = (page: string, edit: { old: string; new: string }) => {
+    const plan = resolveDiscussEdit(page, "ferry.md", { edits: [edit], dropped: [], overLimit: false });
+    if (!plan.ok) throw new Error(plan.reason);
+    return { plan, a: article(renderWikiHtml(plan.content, resolve)) };
+  };
+  for (const [name, winter] of [
+    ["a link label", "Winter: the ferry leaves [at nine](https://x.invalid/w) from pier two."],
+    ["a wiki-link label", "Winter: the ferry leaves [[plans/ferry|at nine]] from pier two."],
+    ["emphasis", "Winter: the ferry leaves _at nine_ from pier two."],
+    ["a code span", "Winter: the ferry leaves `at nine` from pier two."],
+    ["plain text", "Winter: the ferry leaves at nine from pier two."],
+  ] as const) {
+    test(`new text inside ${name}, also standing earlier in the page: the edited copy`, () => {
+      const { plan, a } = applied(`# Ferry\n\nSummer: the ferry leaves at ten from pier one.\n\n${filler}\n${winter}\n`, { old: "at nine", new: "at ten" });
+      const found = discussState.appliedEditTarget(a, plan);
+      expect(found?.range.toString()).toBe("at ten");
+      expect(lead(a, found!.range).endsWith("Winter: the ferry leaves")).toBe(true);
+    });
+  }
+  test("a label the edit starts inside of: the edited copy", () => {
+    const { plan, a } = applied(`# Ferry\n\nSummer: the ferry leaves at ten from pier one.\n\n${filler}\nWinter: [the ferry leaves at nine](https://x.invalid/w) from pier two.\n`, { old: "at nine", new: "at ten" });
+    const found = discussState.appliedEditTarget(a, plan);
+    expect(lead(a, found!.range).endsWith("Winter: the ferry leaves")).toBe(true);
+  });
+  test("new text standing twice, neither copy told apart by its surroundings: no place (the card goes to the top, «moved»)", () => {
+    const a = article(formatWebHtml(`Intro.\n\n${filler}\nThe ferry leaves at ten.\n\n${filler}\nThe ferry leaves at ten.\n`));
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "", afterCtx: "" })).toBeNull();
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "Something else entirely.\n\n", afterCtx: "\n\nNothing like the page.\n" })).toBeNull();
+  });
+  test("new text standing twice with the same surroundings both times: a tie is no place either", () => {
+    const block = "The pier notice reads as follows.\n\nThe ferry leaves at ten.\n\nAsk at the kiosk for tickets.\n";
+    const a = article(formatWebHtml(`Intro.\n\n${block}\n${filler}\n${block}`));
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "The pier notice reads as follows.\n\n", afterCtx: "\n\nAsk at the kiosk for tickets.\n" })).toBeNull();
+  });
+  test("new text standing twice, one copy ahead by fewer than SAME_PASSAGE_CHARS of a longer context: no place", () => {
+    const a = article(formatWebHtml(`Summer: the ferry leaves at ten.\n\n${filler}\nWinter: the ferry leaves at ten.\n`));
+    // «Winter:» (7) against «er:» (3): told apart, but not by 16 characters of a 25-character context.
+    expect(discussState.appliedEditTarget(a, { after: "the ferry leaves at ten.", beforeCtx: "Quite unrelated. Winter: ", afterCtx: "" })).toBeNull();
+    // The whole context matched, shorter than 16 (the page's edge): found.
+    expect(discussState.appliedEditTarget(a, { after: "the ferry leaves at ten.", beforeCtx: "Winter: ", afterCtx: "" })?.range.toString()).toBe("the ferry leaves at ten.");
+  });
+  test("new text standing once: found whatever its surroundings say", () => {
+    const a = article(formatWebHtml(`Intro.\n\n${filler}\nThe ferry leaves at ten.\n`));
+    expect(discussState.appliedEditTarget(a, { after: "The ferry leaves at ten.", beforeCtx: "Something else.\n\n", afterCtx: "" })?.range.toString()).toBe("The ferry leaves at ten.");
+  });
+  test("findPassage itself keeps its first-copy tie-break for its other callers", () => {
+    const a = article(formatWebHtml(`Intro.\n\n${filler}\nThe ferry leaves at ten.\n\n${filler}\nThe ferry leaves at ten.\n`));
+    const found = findPassage(a, "The ferry leaves at ten.", { before: "", after: "" });
+    expect(lead(a, found!.range).endsWith("Filler 5 about the harbour.")).toBe(true);
+    expect(lead(a, found!.range)).not.toContain("The ferry leaves at ten.");
+  });
+});
+
+describe("Discuss v3 P3 fix round 2 (1): an applied edit in an indented list item, and every place `editWords`'s marks sit on a line", () => {
+  const S = "";
+  const E = "";
+  const resolve = (): WikiPageMeta | undefined => undefined;
+  /** A real Apply's plan (`resolveDiscussEdit`) and the page it writes, rendered as the reader renders it. */
+  const applied = (page: string, edit: { old: string; new: string }) => {
+    const plan = resolveDiscussEdit(page, "ferry.md", { edits: [edit], dropped: [], overLimit: false });
+    if (!plan.ok) throw new Error(plan.reason);
+    return { plan, a: article(renderWikiHtml(plan.content, resolve)) };
+  };
+  for (const [name, page, old, next] of [
+    ["a nested bullet", "# Ferry\n\n- Top item\n  - The ferry leaves at nine.\n- Last item\n", "- The ferry leaves at nine.", "- The ferry leaves at ten."],
+    ["a nested ordered item", "# Ferry\n\n1. Top item\n   1. The ferry leaves at nine.\n2. Last item\n", "1. The ferry leaves at nine.", "1. The ferry leaves at ten."],
+  ] as const) {
+    test(`${name}, its marker inside the edit, standing once: found`, () => {
+      const { plan, a } = applied(page, { old, new: next });
+      expect(plan.beforeCtx.endsWith("\n" + " ".repeat(page.includes("   1.") ? 3 : 2))).toBe(true);
+      expect(discussState.editWords(plan.beforeCtx, plan.after, plan.afterCtx).text).toBe("The ferry leaves at ten.");
+      expect(discussState.appliedEditTarget(a, plan)?.range.toString()).toBe("The ferry leaves at ten.");
+    });
+  }
+  test("a mark ahead of a line's block markers, wherever it sits, lets the line rules read the line", () => {
+    // At column 0 (the lead split), after the indentation, between a quote and a bullet, a bullet and a checkbox.
+    expect(discussState.markdownWords(`Top\n${S}- item${E}`)).toBe(`Top\n${S}item${E}`);
+    expect(discussState.markdownWords(`Top\n  ${S}- item${E}`)).toBe(`Top\n${S}item${E}`);
+    expect(discussState.markdownWords(`   ${S}1. item`)).toBe(`${S}item`);
+    expect(discussState.markdownWords(`  ${S}## Heading${E}`)).toBe(`${S}Heading${E}`);
+    expect(discussState.markdownWords(`> ${S}- item`)).toBe(`${S}item`);
+    expect(discussState.markdownWords(`- ${S}[ ] task${E}`)).toBe(`${S}task${E}`);
+    // Inside the marker run itself: `-` cut from its space.
+    expect(discussState.markdownWords(`  -${S} item`)).toBe(`${S}item`);
+    // Both marks ahead of the markers (an edit of the marker alone): kept in order.
+    expect(discussState.markdownWords(`${S}${E}- item`)).toBe(`${S}${E}item`);
+  });
+  test("a mark ahead of a table row's pipe: the row is still read cell by cell", () => {
+    expect(discussState.markdownWords(`${S}| a | b |${E}`)).toBe(`${S}  a   b  ${E}`);
+    expect(discussState.markdownWords(`- ${S}| a | b |`)).toBe(`${S}  a   b  `);
+  });
+  test("a mark at a line's end: a separator row is still dropped, and the mark kept (the trail split)", () => {
+    const read = discussState.markdownWords(`| a |\n|---|${E}\n| b |`);
+    expect(read).not.toContain("---");
+    expect(read.split(E).length).toBe(2);
+    expect(discussState.markdownWords(`text${E}`)).toBe(`text${E}`);
+  });
+  test("a separator row with marks at both ends and inside is dropped, its marks kept in order", () => {
+    expect(discussState.markdownWords(`${S}|--${E}-|`)).toBe(`${S}${E}`);
+    expect(discussState.markdownWords(`${S}|---|`)).toBe(S);
+  });
+  test("a fence's opening and closing lines are dropped, their marks kept", () => {
+    expect(discussState.markdownWords(`${S}\`\`\`ts\ncode\n\`\`\`${E}`)).toBe(`${S}\ncode\n${E}`);
+    expect(discussState.markdownWords(`\`\`\`${E}\ncode\n${S}\`\`\``)).toBe(`${E}\ncode\n${S}`);
+    // A mark inside the fence run: still a fence, which a `# ` inside it shows.
+    expect(discussState.markdownWords(`\`\`${S}\`ts\n# kept\n\`\`${E}\`\n# Heading`)).toBe(`${S}\n# kept\n${E}\nHeading`);
+    // A line inside the fence keeps its marks where they are.
+    expect(discussState.markdownWords(`\`\`\`\nco${S}de${E}\n\`\`\``)).toBe(`co${S}de${E}`);
+  });
+  test("a mark inside a line's text stays where it is", () => {
+    expect(discussState.markdownWords(`- The ferry ${S}leaves${E} at ten.`)).toBe(`The ferry ${S}leaves${E} at ten.`);
+  });
+  test("editWords reads the three parts apart when a mark is doubled or lost", () => {
+    expect(discussState.editWords(`ctx ${S} x `, "new", "")).toEqual({ before: `ctx ${S} x `, text: "new", after: "" });
+    expect(discussState.editWords("", "new", ` y ${E} z`)).toEqual({ before: "", text: "new", after: ` y ${E} z` });
+    // An end mark inside the new text itself: the first one is not the edit's end.
+    expect(discussState.editWords("", `ne${E}w`, " after")).toEqual({ before: "", text: `ne${E}w`, after: " after" });
+    // A cut inside a link's URL: both marks lost with it.
+    expect(discussState.editWords("See [a](https://x.invalid/", "p", ") now.")).toEqual({ before: "See [a](https://x.invalid/", text: "p", after: ") now." });
+    expect(discussState.editWords("- Top item\n  ", "- The ferry leaves at ten.", "\n- Last").text).toBe("The ferry leaves at ten.");
+  });
+});
+
+describe("Discuss v3 P3 class check (round 3): every line rule in markdownWords reads the mark-free line", () => {
+  const S = "";
+  const E = "";
+  const mw = discussState.markdownWords;
+  const resolve = (): WikiPageMeta | undefined => undefined;
+  const applied = (page: string, edit: { old: string; new: string }) => {
+    const plan = resolveDiscussEdit(page, "ferry.md", { edits: [edit], dropped: [], overLimit: false });
+    if (!plan.ok) throw new Error(plan.reason);
+    return { plan, a: article(renderWikiHtml(plan.content, resolve)) };
+  };
+  test("fence opening line: a mark in its indentation, inside its run, after its info string", () => {
+    expect(mw(`  ${S}\`\`\`ts\n# kept\n\`\`\`\n# Heading`)).toBe(`${S}\n# kept\nHeading`);
+    expect(mw(`~${S}~~\n# kept\n~~~`)).toBe(`${S}\n# kept`);
+    expect(mw(`\`\`\`ts${E}\n# kept\n\`\`\``)).toBe(`${E}\n# kept`);
+  });
+  test("fence closing line: a mark in its indentation or at its end still closes it", () => {
+    expect(mw(`\`\`\`\ncode\n  ${E}\`\`\`\n# Heading`)).toBe(`code\n${E}\nHeading`);
+    expect(mw(`\`\`\`\ncode\n\`\`\`${E}\n# Heading`)).toBe(`code\n${E}\nHeading`);
+  });
+  test("separator row: a mark in its indentation is dropped with it, kept", () => {
+    expect(mw(`  ${S}|---|---|`)).toBe(S);
+    expect(mw(`  |---|---|${E}`)).toBe(E);
+  });
+  for (const [rule, line, words] of [
+    ["quote", "  > text", "text"],
+    ["callout", "  [!note]+ text", "text"],
+    ["heading", "  ## text", "text"],
+    ["bullet", "  - text", "text"],
+    ["number", "  12) text", "text"],
+    ["checkbox", "- [x] text", "text"],
+  ] as const) {
+    test(`block marker «${rule}»: a mark at every edge it reads`, () => {
+      // Every split point of the marker prefix, the start mark there.
+      const prefix = line.length - words.length;
+      for (let i = 0; i <= prefix; i++) expect(mw(line.slice(0, i) + S + line.slice(i))).toBe(S + words);
+      // An end mark at the line's end, and both marks on an edit of the marker alone.
+      expect(mw(line + E)).toBe(words + E);
+      expect(mw(line.slice(0, prefix) + S + E + words)).toBe(S + E + words);
+    });
+  }
+  test("block markers run in order: a quote before a heading, a callout or a bullet; a bullet before a checkbox", () => {
+    expect(mw("> # Heading")).toBe("Heading");
+    expect(mw(`> ${S}# Heading${E}`)).toBe(`${S}Heading${E}`);
+    expect(mw("> [!note] text")).toBe("text");
+    expect(mw("> - item")).toBe("item");
+    expect(mw("- [ ] task")).toBe("task");
+  });
+  test("table row test: a start mark in the indentation of an indented row (a table nested in a list item)", () => {
+    expect(mw(`  ${S}| The ferry leaves at nine. | x |${E}`)).toBe(`  ${S}  The ferry leaves at nine.   x  ${E}`);
+    expect(mw(` ${S} | a | b |`)).toBe(` ${S}   a   b  `);
+    expect(mw(`\t${S}| a |`)).toBe(`\t${S}  a  `);
+  });
+  test("table cell split: a mark at a pipe goes with the cell it touches, a mark in a cell stays in it", () => {
+    expect(mw(`  | a ${S}| b |${E}`)).toBe(`    a ${S}  b  ${E}`);
+    expect(mw(`  | a |${S} b ${E}| c |`)).toBe(`    a  ${S} b ${E}  c  `);
+    expect(mw(`  | **a${S}b** | c |`)).toBe(`    a${S}b   c  `);
+  });
+  test("inline emphasis at a line's edges: a mark there reads as the line's start or end did", () => {
+    expect(mw(`${S}_at nine_${E}`)).toBe(`${S}at nine${E}`);
+    expect(mw(`  - ${S}*at nine*${E}`)).toBe(`${S}at nine${E}`);
+  });
+  for (const [name, page, old, next] of [
+    ["a table nested in a list item", "# Ferry\n\n- Item\n\n  | Col | Other |\n  |---|---|\n  | The ferry leaves at nine. | x |\n\n- Last item\n", "| The ferry leaves at nine. | x |", "| The ferry leaves at ten. | x |"],
+    ["a table nested in a numbered list item", "# Ferry\n\n1. Item\n\n   | Col | Other |\n   |---|---|\n   | The ferry leaves at nine. | x |\n\n2. Last item\n", "| The ferry leaves at nine. | x |", "| The ferry leaves at ten. | x |"],
+    ["a table nested two list levels deep", "# Ferry\n\n- Top\n  - Item\n\n    | Col | Other |\n    |---|---|\n    | The ferry leaves at nine. | x |\n\n- Last item\n", "| The ferry leaves at nine. | x |", "| The ferry leaves at ten. | x |"],
+  ] as const) {
+    test(`${name}, the edit starting at the row's pipe: appliedEditTarget finds the single copy`, () => {
+      const { plan, a } = applied(page, { old, new: next });
+      expect(plan.beforeCtx.endsWith(" ")).toBe(true);
+      expect(discussState.editWords(plan.beforeCtx, plan.after, plan.afterCtx).text.trim().replace(/\s+/g, " ")).toBe("The ferry leaves at ten. x");
+      expect(a.querySelectorAll("table").length).toBe(1);
+      // A range across cells reads their text with no space between.
+      expect(discussState.appliedEditTarget(a, plan)?.range.toString().replace(/\s+/g, "")).toBe("Theferryleavesatten.x");
+    });
+  }
 });

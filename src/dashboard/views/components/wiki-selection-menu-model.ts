@@ -400,11 +400,16 @@ export function inlineTurnSub(userName: string | null | undefined): string {
 
 /** The card's follow-up box placeholder (Discuss v3 P2). */
 export const CARD_FOLLOW_PLACEHOLDER = "Ask a follow-up about this passage";
+/** «✎ Put this in the page» with an empty box (Discuss v3 P3): the Edit turn's question. */
+export const PUT_QUESTION = "Work your last answer into the page at this passage, in the page's own words and form. Propose it as an edit.";
+/** The box's Send while «Change the wording» marked it to send an Edit turn. */
+export const SEND_AS_EDIT = "Send as edit";
 
 /** A card's frame: its title and ✕; a thread turn's card (Discuss v3 P2)
  *  also «Open in chat ↗» (its href set when the thread is known), Collapse,
  *  and a foot under the turns: «⌘ Continue in Claude Code» (painted once the
- *  card has a follow-up, D4) and the follow-up box. `data-sel-turn` is the
+ *  card has a follow-up, D4) and the follow-up box with «✎ Put this in the
+ *  page» (Discuss v3 P3: an Edit turn). `data-sel-turn` is the
  *  card's first turn's key, `data-sel-turns` every turn's in order. The foot is
  *  outside the body the turns repaint, so a typed follow-up survives a repaint.
  *  `data-reader-only` keeps it out of every read of the page's own text (a
@@ -424,7 +429,8 @@ export function inlineCardHtml(kind: CardKind, sub: string, body: string, turnKe
     (turnKey
       ? `<div class="wiki-sel-card-foot"><div class="wiki-sel-card-cont"></div>` +
         `<form class="wiki-sel-follow" hidden><input type="text" class="wiki-sel-follow-input" data-sel-followup-input maxlength="${HANDOFF_QUESTION_MAX}" placeholder="${esc(CARD_FOLLOW_PLACEHOLDER)}" aria-label="Follow-up question">` +
-        `<button type="submit" class="wiki-sel-card-btn" data-sel-followup-send>Send</button></form>` +
+        `<button type="submit" class="wiki-sel-card-btn" data-sel-followup-send>Send</button>` +
+        `<button type="button" class="wiki-sel-card-btn" data-sel-put title="Ask the wiki agent to propose an edit of the page from this answer (the box's text, if any, says how)">✎ Put this in the page</button></form>` +
         `<div class="wiki-sel-follow-msg" role="status"></div></div>`
       : "") +
     `</div>`
@@ -621,13 +627,18 @@ export function selectionMenuStyles(): string {
     .wiki-sel-turn-q { font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
     .wiki-sel-turn-tools, .wiki-sel-cont { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
     .wiki-sel-card-foot:empty { display: none; }
-    .wiki-sel-follow { display: flex; gap: 6px; margin-top: 8px; }
+    .wiki-sel-follow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .wiki-sel-follow[hidden] { display: none; }
     .wiki-sel-follow-input { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-primary); }
     .wiki-sel-follow-input:focus { outline: none; border-color: var(--accent); }
     .wiki-sel-follow-input::placeholder { color: var(--text-dim); }
     .wiki-sel-follow-msg:empty { display: none; }
     .wiki-sel-follow-msg { margin-top: 4px; font-size: 12px; color: var(--danger, var(--text-secondary)); }
+    /* An error or outcome can hold an absolute path: it wraps inside the card. */
+    .wiki-sel-follow-msg, .${SEL_CARD_CLASS} :is(.wiki-discuss-error, .wiki-discuss-edit-done, .wiki-discuss-edit-note, .wiki-discuss-edit-why) { overflow-wrap: anywhere; }
+    /* In a label grid's item (ul.label-grid > li is a grid) the card is a grid
+       item: across both columns, not in the label's. */
+    .label-grid > li > .${SEL_CARD_CLASS} { grid-column: 1 / -1; }
     .wiki-sel-meta, .wiki-sel-log, .wiki-sel-empty { font-size: 12.5px; color: var(--text-secondary); margin: 4px 0; }
     .wiki-sel-files { margin: 4px 0; padding-left: 18px; }
     .wiki-sel-file { margin: 3px 0; }

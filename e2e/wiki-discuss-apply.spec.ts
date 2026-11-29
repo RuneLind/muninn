@@ -604,3 +604,341 @@ test("Apply's answer lost and the server did not write: the article is not rende
   expect(await wrap.evaluate((el) => el.scrollTop)).toBe(scrolled);
   expect(await pageText()).toBe(PAGE + "\n" + FILLER + "\nThe last berth closes at noon.\n");
 });
+
+// ── Discuss v3 P3: the edit asked, shown and applied in the inline card ──────
+//
+// The card's turns are stubbed the same way (rows inserted here, the POST
+// answered in the page), on ONE discussion so the apply route's newest-turn
+// rule sees them all. A stub answers exactly one POST, so each is registered
+// right before the action that sends it, and it records the body it answered.
+
+const selCard = (page: Page) => page.locator('#articleWrap .wiki-sel-card[data-sel-turn]');
+/** The card's turn by its position (0 = the first turn). */
+const cardTurn = (page: Page, i: number) => selCard(page).locator(".wiki-sel-turn").nth(i);
+
+/** A finished turn row of `discussionId`; its id. `originTurnId` makes it a card's follow-up. */
+async function insertCardTurn(discussionId: string, seq: number, proposedEdit: unknown, originTurnId: string | null = null): Promise<string> {
+  const [row] = await sql!`
+    INSERT INTO wiki_discuss_turns (discussion_id, seq, wiki, rel_path, page_hash, question, answer, end_state, bot_name, connector, proposed_edit, finished_at, origin_turn_id, sent_from)
+    VALUES (${discussionId}, ${seq}, ${WIKI}, ${REL}, ${sha256(await pageText())}, 'card turn', 'An answer.', 'done', 'e2e', 'claude-sdk', ${proposedEdit === null ? null : sql!.json(proposedEdit as never)}, now(), ${originTurnId}, 'card')
+    RETURNING id`;
+  return row!.id as string;
+}
+
+/** Answer the next discuss POST with `turnId`'s frames; the posted body lands in the returned holder. */
+async function stubCardTurn(page: Page, turnId: string, discussionId: string, seq: number, proposedEdit: unknown): Promise<{ body: Record<string, unknown> | null }> {
+  const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const sent: { body: Record<string, unknown> | null } = { body: null };
+  const body =
+    frame("turn", { turnId, discussionId, seq, location: null }) +
+    frame("done", { turnId, discussionId, endState: "done", answer: `CARD-ANSWER ${seq}: R2 reads the Status line.`, proposedEdit, toolCalls: [] }) +
+    frame("end", {});
+  await page.route(
+    "**/api/wiki/discuss",
+    (route) => {
+      sent.body = route.request().postDataJSON() as Record<string, unknown>;
+      return route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body });
+    },
+    { times: 1 },
+  );
+  return sent;
+}
+
+/** The page open, and a flag in it that turns true if the Discuss tab is ever made active. */
+async function openWatched(page: Page): Promise<void> {
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The night route is unchanged.");
+  await page.evaluate(() => {
+    const tab = document.querySelector('[data-conntab="discuss"]')!;
+    const w = window as unknown as { __discussTabOpened: boolean };
+    w.__discussTabOpened = tab.classList.contains("active");
+    new MutationObserver(() => {
+      if (tab.classList.contains("active")) w.__discussTabOpened = true;
+    }).observe(tab, { attributes: true, attributeFilter: ["class"] });
+  });
+}
+const discussTabOpened = (page: Page) => page.evaluate(() => (window as unknown as { __discussTabOpened: boolean }).__discussTabOpened);
+
+/** A real mouse drag over the first copy of `text` after `after`'s first copy, in the article. */
+async function dragSelect(page: Page, text: string, after: string): Promise<void> {
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  const at = await page.evaluate(
+    ({ text, after }) => {
+      const article = document.querySelector("#articleWrap .wiki-article")!;
+      const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+      const nodes: { t: Text; at: number }[] = [];
+      let all = "";
+      for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
+        nodes.push({ t, at: all.length });
+        all += t.data;
+      }
+      const i = all.indexOf(text, all.indexOf(after));
+      if (i === -1) throw new Error(`no text ${text}`);
+      const find = (n: number, end: boolean) => nodes.findLast((x) => (end ? x.at < n : x.at <= n))!;
+      const s = find(i, false);
+      const e = find(i + text.length, true);
+      // In the middle of the pane first: the bar hides for a selection the pane does not show.
+      s.t.parentElement!.scrollIntoView({ block: "center" });
+      const r = document.createRange();
+      r.setStart(s.t, i - s.at);
+      r.setEnd(e.t, i + text.length - e.at);
+      const rects = r.getClientRects();
+      const a = rects[0]!;
+      const b = rects[rects.length - 1]!;
+      return { x0: a.left + 1, y0: a.top + a.height / 2, x1: b.right - 1, y1: b.top + b.height / 2 };
+    },
+    { text, after },
+  );
+  await page.mouse.move(at.x0, at.y0);
+  await page.mouse.down();
+  await page.mouse.move(at.x1, at.y1, { steps: 8 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe(text);
+}
+
+/** The page file once it reads `want` (the Apply's answer and the render can come before the test reads it). */
+const pageBecomes = (want: string) => expect.poll(() => pageText()).toBe(want);
+
+/** Explain on `text` (after `after`), its stubbed first turn answered; returns that turn's id. */
+async function explainInCard(page: Page, discussionId: string, text: string, after: string, proposedEdit: unknown): Promise<string> {
+  const t1 = await insertCardTurn(discussionId, 1, proposedEdit);
+  await stubCardTurn(page, t1, discussionId, 1, proposedEdit);
+  await dragSelect(page, text, after);
+  await page.locator("#wikiSelBar #wikiExplainBtn").click();
+  await expect(selCard(page)).toBeVisible();
+  await expect(cardTurn(page, 0).locator(".wiki-discuss-answer")).toContainText("CARD-ANSWER 1");
+  return t1;
+}
+
+/** The text of the list item (else the block) the card sits in or right after,
+ *  without the card's own text (its diff repeats the new text and its context). */
+const cardPlace = (page: Page) =>
+  selCard(page).evaluate((el) => {
+    const at = el.closest("li") ?? el.previousElementSibling;
+    if (!at) return "(article top)";
+    const copy = at.cloneNode(true) as Element;
+    copy.querySelectorAll(".wiki-sel-card").forEach((c) => c.remove());
+    return copy.textContent ?? "";
+  });
+
+/** A turn's stored `proposed_edit`. */
+async function storedEdit(id: string): Promise<Record<string, unknown>> {
+  const [row] = await sql!`SELECT proposed_edit FROM wiki_discuss_turns WHERE id = ${id}`;
+  return row!.proposed_edit as Record<string, unknown>;
+}
+
+test("card: Apply of an edit that reaches past the selection on both sides leaves the card «Applied» at the new text, stores the edit's place, and never opens the Discuss tab", async ({ page }) => {
+  expect(git("remote").trim()).toBe("");
+  const d = randomUUID();
+  await openWatched(page);
+  // «the date» is inside OLD, which reaches past it on both sides.
+  const t1 = await explainInCard(page, d, "the date", "compares the frontmatter", edit(OLD, NEW));
+  const ready = selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible();
+  await ready.locator("[data-discuss-apply]").click();
+  await pageBecomes(PAGE.replace(OLD, NEW));
+  const applied = selCard(page).locator('.wiki-discuss-edit[data-edit-state="applied"]');
+  await expect(applied).toBeVisible();
+  await expect(applied).toContainText("Applied to the page, with a log.md entry and a commit.");
+  // At the new text: in the bullet the edit rewrote, with no «moved» note.
+  await expect.poll(() => cardPlace(page)).toContain("not with any date in the frontmatter.");
+  await expect(selCard(page).locator(".wiki-sel-card-moved")).toHaveCount(0);
+  const stored = await storedEdit(t1);
+  expect(stored).toMatchObject({ appliedAt: expect.any(String), after: NEW, beforeCtx: expect.stringContaining("status_date"), afterCtx: expect.stringContaining("night route") });
+  expect(await discussTabOpened(page)).toBe(false);
+});
+
+test("card: new text that stands three times on the page; the card goes to the copy the edit wrote, told apart by the stored context", async ({ page }) => {
+  expect(git("remote").trim()).toBe("");
+  const d = randomUUID();
+  await openWatched(page);
+  // After the edit «the Status line is checked.» reads the same in Intro, R1 and R2.
+  const t1 = await explainInCard(page, d, "berth list", "R1: the", edit("the berth list is current.", "the Status line is checked."));
+  const ready = selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible();
+  await ready.locator("[data-discuss-apply]").click();
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
+  await expect.poll(() => cardPlace(page)).toContain("R1: the Status line is checked.");
+  await expect(selCard(page).locator(".wiki-sel-card-moved")).toHaveCount(0);
+  expect(await storedEdit(t1)).toMatchObject({ after: "the Status line is checked.", beforeCtx: expect.stringContaining("R1:") });
+  expect(await discussTabOpened(page)).toBe(false);
+});
+
+test("card: a follow-up turn's edit refused (page changed, then a preview hash that no longer fits) stays open on the card with «Preview again», and then applies there; the Discuss tab never opens", async ({ page }) => {
+  expect(git("remote").trim()).toBe("");
+  const d = randomUUID();
+  await openWatched(page);
+  const t1 = await explainInCard(page, d, "the date", "compares the frontmatter", null);
+  // A follow-up from the card's box whose answer proposes the edit.
+  const t2 = await insertCardTurn(d, 2, edit(OLD, NEW), t1);
+  await stubCardTurn(page, t2, d, 2, edit(OLD, NEW));
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await selCard(page).locator("[data-sel-followup-input]").fill("Put it right?");
+  await selCard(page).locator("[data-sel-followup-send]").click();
+  const second = cardTurn(page, 1);
+  await expect(second.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+
+  // Page changed since the preview.
+  const edited = PAGE.replace("The north pier", "The south pier");
+  await resetPage(edited);
+  await second.locator("[data-discuss-apply]").click();
+  const refused = second.locator('.wiki-discuss-edit[data-edit-state="refused"]');
+  await expect(refused).toContainText("The page changed since the edit was shown.");
+  await expect(refused.locator("[data-discuss-apply]")).toHaveCount(0);
+  expect(await discussTabOpened(page)).toBe(false);
+
+  // A preview hash that no longer fits what Apply writes.
+  await refused.locator("[data-discuss-repreview]").click();
+  await expect(second.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (typeof body.baseHash === "string") await route.continue({ postData: JSON.stringify({ ...body, previewHash: "0".repeat(64) }) });
+    else await route.continue();
+  });
+  await second.locator("[data-discuss-apply]").click();
+  await expect(second.locator('.wiki-discuss-edit[data-edit-state="refused"]')).toContainText("What Apply writes changed since the preview.");
+  expect(await discussTabOpened(page)).toBe(false);
+  await page.unroute("**/api/wiki/discuss/apply");
+  expect(await pageText()).toBe(edited);
+
+  await second.locator("[data-discuss-repreview]").click();
+  await second.locator('.wiki-discuss-edit[data-edit-state="ready"] [data-discuss-apply]').click();
+  await expect(cardTurn(page, 1).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
+  expect(await pageText()).toBe(edited.replace(OLD, NEW));
+  await expect.poll(() => cardPlace(page)).toContain("not with any date in the frontmatter.");
+  expect(await storedEdit(t2)).toMatchObject({ appliedAt: expect.any(String), after: NEW });
+  expect(await discussTabOpened(page)).toBe(false);
+});
+
+test("card: Apply's answer lost and not settled keeps «Check again» and «Discard» on the card, and the box (Send, Put this in the page) says why it waits", async ({ page }) => {
+  const d = randomUUID();
+  await openWatched(page);
+  await explainInCard(page, d, "the date", "compares the frontmatter", edit(OLD, NEW));
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  // Neither Apply nor the check after it reaches the server.
+  await page.route("**/api/wiki/discuss/apply", (route) => route.abort());
+  await selCard(page).locator("[data-discuss-apply]").click();
+  const failed = selCard(page).locator('.wiki-discuss-edit[data-edit-state="failed"]');
+  await expect(failed.locator("[data-discuss-repreview]")).toHaveText("Check again");
+  await expect(failed.locator("[data-discuss-discard]")).toBeVisible();
+  await expect(selCard(page).locator("[data-sel-followup-send]")).toBeDisabled();
+  await expect(selCard(page).locator("[data-sel-put]")).toBeDisabled();
+  await expect(selCard(page).locator(".wiki-sel-follow-msg")).toContainText("Apply's answer was lost");
+  expect(await discussTabOpened(page)).toBe(false);
+  await page.unroute("**/api/wiki/discuss/apply");
+  await failed.locator("[data-discuss-repreview]").click();
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toContainText("whether it wrote is unknown");
+  await expect(selCard(page).locator("[data-sel-followup-send]")).toBeEnabled();
+  expect(await pageText()).toBe(PAGE);
+});
+
+test("card: «✎ Put this in the page» sends the box's text as an Edit turn naming the card's first turn; its edit applies in the card", async ({ page }) => {
+  const d = randomUUID();
+  await openWatched(page);
+  const t1 = await explainInCard(page, d, "the date", "compares the frontmatter", null);
+  const t2 = await insertCardTurn(d, 2, edit(OLD, NEW), t1);
+  const sent = await stubCardTurn(page, t2, d, 2, edit(OLD, NEW));
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await selCard(page).locator("[data-sel-followup-input]").fill("Say it is the Status line.");
+  await selCard(page).locator("[data-sel-put]").click();
+  await expect(cardTurn(page, 1).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  expect(sent.body).toMatchObject({ mode: "edit", originTurnId: t1, question: "Say it is the Status line.", sentFrom: "card", selection: "the date" });
+  await expect(selCard(page).locator("[data-sel-followup-input]")).toHaveValue("");
+  await cardTurn(page, 1).locator("[data-discuss-apply]").click();
+  await expect(cardTurn(page, 1).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
+  await expect.poll(() => cardPlace(page)).toContain("not with any date in the frontmatter.");
+  expect(await discussTabOpened(page)).toBe(false);
+});
+
+test("card: «Change the wording» fills the card's own box and marks it, so its Send is an Edit turn; the Discuss tab never opens", async ({ page }) => {
+  const d = randomUUID();
+  await openWatched(page);
+  const t1 = await explainInCard(page, d, "the date", "compares the frontmatter", edit(OLD, NEW));
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await selCard(page).locator("[data-discuss-reword]").click();
+  const input = selCard(page).locator("[data-sel-followup-input]");
+  await expect(input).toHaveValue("Propose another wording for that edit, for the same passage: ");
+  await expect(input).toBeFocused();
+  expect(await discussTabOpened(page)).toBe(false);
+  const t2 = await insertCardTurn(d, 2, edit(OLD, NEW), t1);
+  const sent = await stubCardTurn(page, t2, d, 2, edit(OLD, NEW));
+  await input.press("End");
+  await input.pressSequentially("shorter");
+  await input.press("Enter");
+  await expect(cardTurn(page, 1).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  expect(sent.body).toMatchObject({ mode: "edit", originTurnId: t1, question: "Propose another wording for that edit, for the same passage: shorter" });
+  expect(await discussTabOpened(page)).toBe(false);
+});
+
+test("card: an edit overtaken by a newer turn shows the proposed text, says a newer turn ran, offers «Ask again» and no Apply", async ({ page }) => {
+  const d = randomUUID();
+  await openWatched(page);
+  const t1 = await explainInCard(page, d, "the date", "compares the frontmatter", edit(OLD, NEW));
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  // A plain follow-up from the same card is the thread's newest turn now.
+  const t2 = await insertCardTurn(d, 2, null, t1);
+  await stubCardTurn(page, t2, d, 2, null);
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  await selCard(page).locator("[data-sel-followup-input]").fill("Why the Status line?");
+  await selCard(page).locator("[data-sel-followup-send]").click();
+  await expect(cardTurn(page, 1).locator(".wiki-discuss-answer")).toContainText("CARD-ANSWER 2");
+  const overtaken = cardTurn(page, 0).locator('.wiki-discuss-edit[data-edit-state="overtaken"]');
+  await expect(overtaken).toBeVisible();
+  await expect(overtaken.locator("ins")).toHaveText(NEW);
+  await expect(overtaken).toContainText("A newer turn of this discussion ran");
+  await expect(selCard(page).locator("[data-discuss-apply]")).toHaveCount(0);
+  // «Ask again»: the same question as an Edit turn of the card.
+  const t3 = await insertCardTurn(d, 3, edit(OLD, NEW), t1);
+  const sent = await stubCardTurn(page, t3, d, 3, edit(OLD, NEW));
+  await overtaken.locator("[data-sel-ask-again]").click();
+  await expect(cardTurn(page, 2).locator('.wiki-discuss-edit[data-edit-state="ready"] [data-discuss-apply]')).toBeVisible();
+  expect(sent.body).toMatchObject({ mode: "edit", originTurnId: t1 });
+  expect(await discussTabOpened(page)).toBe(false);
+});
+
+test("card (fix round 1 batch 1 E): in a list whose every item opens with a bold label, the card spans the whole item and its follow-up form fits", async ({ page }) => {
+  // Three items or more, each opening with a bold label: the reader draws a label grid.
+  const RULES = "\n## Pier rules\n\n- **R7.** The north pier closes at dusk on weekdays.\n- **R8.** The south pier keeps its winter hours all year.\n- **R9.** The ferry office opens at eight.\n";
+  await resetPage(PAGE + RULES);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const d = randomUUID();
+  await openWatched(page);
+  await expect(page.locator("#articleWrap ul.label-grid")).toHaveCount(1);
+  await explainInCard(page, d, "keeps its winter hours", "R8.", edit("The south pier keeps its winter hours all year.", "The south pier keeps summer hours from May."));
+  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
+  const m = await selCard(page).evaluate((card) => {
+    const li = card.closest("ul.label-grid > li")!;
+    const cs = getComputedStyle(li);
+    const form = card.querySelector<HTMLElement>("form.wiki-sel-follow")!;
+    return {
+      inLi: !!li,
+      card: card.getBoundingClientRect().width,
+      liContent: li.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+      formHidden: form.hidden,
+      formScroll: form.scrollWidth,
+      formClient: form.clientWidth,
+      cardScroll: card.scrollWidth,
+      cardClient: card.clientWidth,
+    };
+  });
+  expect(m.inLi).toBe(true);
+  expect(m.formHidden).toBe(false);
+  expect(m.card).toBeGreaterThanOrEqual(m.liContent - 1);
+  expect(m.formScroll).toBeLessThanOrEqual(m.formClient);
+  expect(m.cardScroll).toBeLessThanOrEqual(m.cardClient);
+  // A card squeezed as narrow as the label column was: the form wraps, and a
+  // write-failed message naming an absolute path wraps inside the card.
+  const narrow = await selCard(page).evaluate((card) => {
+    card.style.width = "140px";
+    const form = card.querySelector<HTMLElement>("form.wiki-sel-follow")!;
+    const msg = card.querySelector<HTMLElement>(".wiki-sel-follow-msg")!;
+    msg.textContent = "The write failed: /Users/someone/source/private/a-very-long-wiki-root/plans/ferry.mdx is not writable.";
+    const out = { formScroll: form.scrollWidth, formClient: form.clientWidth, cardScroll: card.scrollWidth, cardClient: card.clientWidth };
+    msg.textContent = "";
+    card.style.width = "";
+    return out;
+  });
+  expect(narrow.formScroll).toBeLessThanOrEqual(narrow.formClient);
+  expect(narrow.cardScroll).toBeLessThanOrEqual(narrow.cardClient);
+});

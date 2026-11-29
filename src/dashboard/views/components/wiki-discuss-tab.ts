@@ -43,7 +43,9 @@
  * whether it wrote, never claiming it did not; «Change the wording» puts
  * its prompt ahead of any draft in the follow-up box (the reader sends it,
  * and the turn carries the discussion with this edit); Discard drops the
- * card in this tab only. Apply
+ * card in this tab only. On an inline card (Discuss v3 P3) the same controls
+ * keep their outcome on the card (`InlineCardHooks`, `finishApply`), and
+ * «Change the wording» fills the card's own box for an Edit turn. Apply
  * is in the read-only write selectors, «Change the wording» in the egress
  * ones, and both in `WIKI_READ_SLICE_HIDDEN_SELECTOR`.
  *
@@ -75,6 +77,7 @@ import {
   editMarkTarget,
   editMarkWords,
   openFoldsAround,
+  editUnsettled,
   rewordDraft,
   currentTurn,
   discussEarlierHtml,
@@ -356,10 +359,11 @@ export function startInlineTurn(question: string, passage: DiscussPassage, selec
 
 /** What holds off a new turn of `d` (its refusal): a turn of it still
  *  running, from the tab or a card, or an Apply in flight or with a lost
- *  answer not settled. Null when a turn may start. */
+ *  answer not settled, on any turn (a newer turn that arrived meanwhile from
+ *  /chat or another tab does not settle it). Null when a turn may start. */
 function heldOff(d: DiscussionView): { refused: string; busy: true; busyWhy?: string } | null {
   if (discussionLive(d)) return { refused: "This page's discussion has a turn still running: ask when it has ended.", busy: true };
-  const unsettled = currentTurn(d)?.edit;
+  const unsettled = d.turns.map((t) => t.edit).find(editUnsettled);
   if (unsettled?.state === "applying")
     return { refused: "This page's discussion has an Apply still running: ask when it has ended.", busy: true, busyWhy: "an Apply in the page's discussion is still running, so not in it" };
   if (unsettled?.retry === "lost")
@@ -392,6 +396,29 @@ export function discussTurnForCard(key: string): { turn: DiscussTurnView; curren
   const d = here();
   const t = d?.turns.find((x) => x.key === key) ?? d?.closedCardTurns?.find((x) => x.key === key) ?? null;
   return d && t ? { turn: t, current: currentTurn(d) === t } : null;
+}
+
+/** What the selection menu does for an inline card the tab's edit controls
+ *  act from (Discuss v3 P3); the menu registers them at boot, since it
+ *  imports this module and not the other way round. */
+export interface InlineCardHooks {
+  /** An Apply that wrote nothing: unfold the card and bring it into view. */
+  reveal(card: HTMLElement): void;
+  /** An Apply that wrote: the page renders again, and the card, put back at
+   *  the new text, takes focus on its outcome. */
+  applied(card: HTMLElement): void;
+  /** «Change the wording»: the card's own box takes the prompt and sends an Edit turn. */
+  reword(card: HTMLElement): void;
+}
+let cardHooks: InlineCardHooks | null = null;
+export function setInlineCardHooks(h: InlineCardHooks): void {
+  cardHooks = h;
+}
+
+/** The inline card in the article drawing turn `key`, any of its turns (a
+ *  card holds them all in `data-sel-turns` since P2), or null. */
+function inlineCardFor(key: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`#articleWrap .${SEL_CARD_CLASS}[data-sel-turns~="${CSS.escape(key)}"]`);
 }
 
 /** The pane on this page's thread (an inline Apply whose card is gone),
@@ -634,7 +661,8 @@ function retryEdit(key: string, offPane = false): void {
   const d = here();
   const t = turnByKey(key);
   const e = t?.edit;
-  if (!d || !t || !e?.retry || (e.state !== "refused" && e.state !== "failed") || currentTurn(d) !== t || discussSendBlocked()) return;
+  // A lost Apply is settled on its own turn, current or not (fix round 1 batch 2, D).
+  if (!d || !t || !e?.retry || (e.state !== "refused" && e.state !== "failed") || (currentTurn(d) !== t && e.retry !== "lost") || discussSendBlocked()) return;
   if (e.retry === "lost") void settleLostApply(d, t, e.preview ?? null, offPane);
   else void previewEdit(t);
 }
@@ -659,30 +687,36 @@ const lostPreview = new Map<string, DiscussEditPreview>();
 
 /** Paint the card; render the page again when it reads as written, keeping
  *  the reader on the tab when it is the one shown. An Apply from an inline
- *  card (`offPane`) ends on the tab whenever the card is not there to show
- *  the outcome: always before a render (which removes the card), and with no
- *  render when the reader closed or replaced the card while Apply ran. */
+ *  card (`offPane`) ends on that card (Discuss v3 P3), found by any of its
+ *  turns: with no render the card is unfolded and brought into view; before
+ *  a render it is marked, and the render puts it back at the new text
+ *  (`reattachCard`). Only when no card shows the turn (the reader closed or
+ *  replaced it while Apply ran, or its text is hidden by graph mode or a
+ *  lens) does the outcome go to the tab, which is still there until P6. */
 function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, offPane = false): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
+  const card = offPane && cardHooks ? inlineCardShowing(t.key) : null;
   if (!reload) {
-    if (offPane && !inlineCardShows(t.key)) showTurnInDiscuss(t.key);
+    if (card) cardHooks!.reveal(card);
+    else if (offPane) showTurnInDiscuss(t.key);
     return;
   }
-  if (offPane) openDiscussTab();
+  if (card) cardHooks!.applied(card);
+  else if (offPane) openDiscussTab();
   const tab = document.querySelector<HTMLElement>(`[data-conntab="${DISCUSS_TAB}"]`);
   if (tab?.classList.contains("active")) afterApply = { page: `${deps.wiki()}\n${d.relPath}`, key: t.key };
   deps.reload?.();
 }
 
-/** Is an inline card in the article showing turn `key`, where the reader can
- *  see it? One hidden with its text (graph mode, a lens) shows nothing; where
- *  nothing is laid out there is no telling, and it counts as shown. */
-function inlineCardShows(key: string): boolean {
-  const card = document.querySelector(`#articleWrap .${SEL_CARD_CLASS}[data-sel-turn="${CSS.escape(key)}"]`);
-  if (!card) return false;
+/** The inline card showing turn `key` where the reader can see it, or null.
+ *  One hidden with its text (graph mode, a lens) shows nothing; where nothing
+ *  is laid out there is no telling, and it counts as shown. */
+function inlineCardShowing(key: string): HTMLElement | null {
+  const card = inlineCardFor(key);
+  if (!card) return null;
   const wrap = document.getElementById("articleWrap");
-  return !wrap || !hasBox(wrap) || hasBox(card);
+  return !wrap || !hasBox(wrap) || hasBox(card) ? card : null;
 }
 
 async function postApply(body: Record<string, unknown>): Promise<{ ok: boolean; status: number; body: Record<string, unknown> | null }> {
@@ -726,11 +760,15 @@ async function applyEdit(key: string, offPane = false): Promise<void> {
 }
 
 /** «Change the wording»: the follow-up box asks for another wording, ahead of
- *  any draft the reader had typed; the reader sends it. The box is in the tab:
- *  from an inline card (`offPane`) the tab is shown first. */
+ *  any draft the reader had typed; the reader sends it. From an inline card
+ *  (`offPane`) it is that card's own box, marked to send an Edit turn (an
+ *  Explore turn gets no edit rules, so it could return no edit); the tab is
+ *  shown only when no card holds the turn. */
 function rewordEdit(key: string, offPane = false): void {
   const t = turnByKey(key);
   if (!t || discussSendBlocked()) return;
+  const card = offPane && cardHooks ? inlineCardFor(key) : null;
+  if (card) return cardHooks!.reword(card);
   if (offPane) openDiscussTab();
   const input = document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement | null;
   if (!input) return;
