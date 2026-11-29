@@ -40,7 +40,7 @@
  *   «Check again» previews a lost Apply's turn again.
  */
 
-import { revealRange } from "./wiki-hash-target.ts";
+import { hashTargetFor, revealRange } from "./wiki-hash-target.ts";
 import { discussionHere, discussPageOn, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
 import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
@@ -382,8 +382,17 @@ function maybeRestore(groups: ExplainedGroup[]): void {
   const g = memo ? groupForLink(groups, memo.turn) : null;
   // The page card is a card like the others since P6: its memo reopens it
   // (PR 920 fix round 1 F2).
+  // Where the page stays (class check, reload scroll): a `#hash` that names
+  // an element in the article, by the reader's own resolution, keeps that
+  // element where it is, whichever of the hash reveal and this reopen ran
+  // first; with none (no hash, a stale one) the card comes into view, as the
+  // render leaves the article at its top.
   if (g && askReopen("memo", g, load).place) {
-    openGroup(g.id, { collapsed: memo!.collapsed, quiet: true });
+    const wrap = document.getElementById("articleWrap");
+    const target = wrap ? hashTargetFor(wrap) : null;
+    const before = target?.getBoundingClientRect().top;
+    openGroup(g.id, { collapsed: memo!.collapsed, scroll: target ? "none" : "card" });
+    if (wrap && target && before !== undefined) wrap.scrollTop += target.getBoundingClientRect().top - before;
     return;
   }
   // Not reopened: the memo says what is open now (a thread card), else nothing.
@@ -454,18 +463,27 @@ function openTab(): void {
   schedule();
 }
 
+/** What opening a group scrolls: `reveal` the card and its passage, flashed
+ *  (a row, a link, the crumb); `card` the card alone (a reload's memo with no
+ *  hash target); `none` nothing (an Apply's reopen, which `finishApply`
+ *  reveals; a memo whose hash names an element in the article). */
+type GroupScroll = "reveal" | "card" | "none";
+
 /**
  * Open group `id`'s card at its passage with every turn, or bring the open
  * one into view. The whole-page group opens the page card under the title
  * (P6, D13), scrolled to `turnKey` when given (ruling 2). Null when the group
  * has no place (D10) or no card opened. The group's outcome line, if an
  * Apply put one on its row, is done: the card shows the outcome now.
+ * `scroll` is {@link GroupScroll}.
  */
-function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean; turnKey?: string } = {}): HTMLElement | null {
+function openGroup(id: string, o: { collapsed?: boolean; scroll?: GroupScroll; turnKey?: string } = {}): HTMLElement | null {
+  const scroll = o.scroll ?? "reveal";
+  const quiet = scroll === "none";
   const g = groupsHere().find((x) => x.id === id);
   if (!g) return null;
   if (g.id === PAGE_GROUP) {
-    const card = openPageCard({ scrollTo: o.turnKey ?? g.turns[g.turns.length - 1]?.key, quiet: o.quiet, collapsed: o.collapsed });
+    const card = openPageCard({ scrollTo: o.turnKey ?? g.turns[g.turns.length - 1]?.key, quiet, collapsed: o.collapsed });
     if (card) for (const t of g.turns) rowOutcomes.delete(t.key);
     return card;
   }
@@ -475,14 +493,14 @@ function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean; turnKe
   const f = placeGroup(g);
   if (open?.isConnected && threadCardKeys(open)[0] === keys[0]) {
     revealCard(open);
-    if (a && f && !o.quiet) revealRange(a, f.range, f.block);
+    if (a && f && scroll === "reveal") revealRange(a, f.range, f.block);
     return open;
   }
   if (!f || !a) return null;
   const d = discussionHere();
   const name = d?.userId ? discussUserNameHere(d.userId) : null;
-  const card = openTurnCard({ keys, kind: g.action === "follow" ? "follow" : g.action === "ask" ? "ask" : "explain", range: f.range, held: g.held, collapsed: o.collapsed, sub: inlineTurnSub(name), quiet: o.quiet });
-  if (card && !o.quiet) revealRange(a, f.range, f.block);
+  const card = openTurnCard({ keys, kind: g.action === "follow" ? "follow" : g.action === "ask" ? "ask" : "explain", range: f.range, held: g.held, collapsed: o.collapsed, sub: inlineTurnSub(name), quiet });
+  if (card && scroll === "reveal") revealRange(a, f.range, f.block);
   if (card) for (const t of g.turns) rowOutcomes.delete(t.key);
   return card;
 }
@@ -529,7 +547,7 @@ function reopenFor(key: string, render: boolean): HTMLElement | null {
   const f = placeGroup(g);
   const r = askReopen("apply", g, "in-app", render, f ? passageSeen(f) : "shown");
   if (r.outcome === "open-card") return openThreadCard();
-  return r.place ? openGroup(g.id, { quiet: true }) : null;
+  return r.place ? openGroup(g.id, { scroll: "none" }) : null;
 }
 
 /** An Apply's outcome no card can show (P6, ruling 1): the tab is shown and

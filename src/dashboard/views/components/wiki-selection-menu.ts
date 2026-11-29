@@ -921,9 +921,9 @@ function dropCard(card: Element): void {
 
 /** Put a card under the selection's paragraph (before the frame on an
  *  explainer; `insert` for the page card), replacing any card already open
- *  on the page (D11), and bring it into view unless `quiet` (a reload's memo
- *  reopen leaves the page where the reload put it, a `#hash` target: PR 920
- *  fix round 2 R1). */
+ *  on the page (D11), and bring it into view unless `quiet` (a caller that
+ *  scrolls itself or must leave the page still: an Apply's reopen, a reload's
+ *  memo whose `#hash` names an element, `GroupScroll` in wiki-explained.ts). */
 function placeCard(s: Shown, html: string, insert: (card: HTMLElement) => boolean = (c) => insertCard(c, s.range), quiet = false): HTMLElement | null {
   for (const old of Array.from(document.querySelectorAll(`#articleWrap .${SEL_CARD_CLASS}`))) {
     old.remove();
@@ -1093,8 +1093,8 @@ function openPageCardHere(): HTMLElement | null {
  * read of the thread runs first either way. `scrollTo` a turn's key brings
  * that turn into view (an Explained row, a `&turn=` link); `focus` puts the
  * caret in its box; `collapsed` opens a new card folded (a reload's memo);
- * `quiet` scrolls nothing (the memo reopen, an Apply's reopen that reveals it
- * itself). Null off a page, without the wiki agent or on an explainer ({@link discussPageOn}).
+ * `quiet` scrolls nothing (an Apply's reopen that reveals it itself, a
+ * memo reopen under a `#hash` target). Null off a page, without the wiki agent or on an explainer ({@link discussPageOn}).
  */
 export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: string; quiet?: boolean; collapsed?: boolean } = {}): HTMLElement | null {
   const rel = deps?.relPath();
@@ -1241,7 +1241,8 @@ export function threadCardKeys(card: Element): string[] {
  * replacing any card open, as a new Explain does (D11). `held` is the
  * passage a render puts it back by (read off `range` when not given); `sub`
  * its head's line (the thread's user, set once, R6); `quiet` places it
- * without scrolling the page (a reload's memo, PR 920 fix round 2 R1).
+ * without scrolling the page (a memo reopen under a `#hash` target, an
+ * Apply's reopen).
  */
 export function openTurnCard(o: { keys: string[]; kind: CardKind; range: Range; held?: HeldPassage | null; collapsed?: boolean; sub: string; quiet?: boolean }): HTMLElement | null {
   if (!o.keys.length) return null;

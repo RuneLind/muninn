@@ -1,6 +1,6 @@
 import { test, expect, describe } from "bun:test";
 import { Window } from "happy-dom";
-import { HASH_FLASH_CLASS, revealHashTarget } from "./wiki-hash-target.ts";
+import { HASH_FLASH_CLASS, hashTargetFor, revealHashTarget } from "./wiki-hash-target.ts";
 import { headingSlug } from "./wiki-ref-links.ts";
 import { anchorSlug } from "../../../format/query-block.ts";
 import { questionCardAnchor } from "../../../format/question-grid.ts";
@@ -107,4 +107,32 @@ describe("revealHashTarget: a written fragment reaches the id each producer mint
       expect(revealHashTarget(root, "#beta-r11")).toBe(false);
     });
   });
+});
+
+/** The memo reopen's question (PR 920 class check, reload scroll): does the
+ *  URL's hash name an element the reader reveals? The same answer as the
+ *  reveal's own, case by case, a target inside a closed fold included. */
+describe("hashTargetFor names what revealHashTarget reveals", () => {
+  const CASES: { hash: string; found: string | null }[] = [
+    { hash: "", found: null },
+    { hash: "#", found: null },
+    { hash: "#%E0%A4%A", found: null }, // does not decode
+    { hash: "#no-such-anchor", found: null },
+    { hash: "#wikiList", found: null }, // page chrome, outside the article
+    { hash: "#D5", found: "d5" }, // a DecisionLog item by its written id
+    { hash: "#folded", found: "folded" }, // inside a closed <details>
+  ];
+  for (const c of CASES) {
+    test(`${c.hash || "(no hash)"} → ${c.found ?? "nothing"}`, () => {
+      withArticle(["d5"], (root, doc) => {
+        const fold = doc.createElement("details");
+        const inner = doc.createElement("p");
+        inner.id = "folded";
+        fold.appendChild(inner);
+        root.appendChild(fold);
+        expect(hashTargetFor(root, c.hash)?.id ?? null).toBe(c.found);
+        expect(revealHashTarget(root, c.hash)).toBe(c.found !== null);
+      });
+    });
+  }
 });

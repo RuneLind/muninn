@@ -52,17 +52,25 @@ export function hashTarget(root: Element, id: string): Element | null {
   return null;
 }
 
-/** Resolve a `#fragment` to an element inside `root` and reveal it
- *  ({@link revealElement}). Returns whether a target was found. */
-export function revealHashTarget(root: Element, hash: string = location.hash): boolean {
-  if (hash.length < 2) return false;
+/** The element inside `root` a `#fragment` names, the one
+ *  {@link revealHashTarget} reveals: null for no hash, one that does not
+ *  decode, or an id the page does not have inside `root`. An id inside a
+ *  closed fold counts, since the reveal opens it. */
+export function hashTargetFor(root: Element, hash: string = location.hash): Element | null {
+  if (hash.length < 2) return null;
   let id: string;
   try {
     id = decodeURIComponent(hash.slice(1));
   } catch {
-    return false;
+    return null;
   }
-  const el = hashTarget(root, id);
+  return hashTarget(root, id);
+}
+
+/** Resolve a `#fragment` to an element inside `root` and reveal it
+ *  ({@link revealElement}). Returns whether a target was found. */
+export function revealHashTarget(root: Element, hash: string = location.hash): boolean {
+  const el = hashTargetFor(root, hash);
   if (!el) return false;
   revealElement(root, el);
   return true;

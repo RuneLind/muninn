@@ -700,44 +700,105 @@ test.describe("Wiki reader: the page card, «Ask here» in a card, the Explained
     await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
   });
 
-  // A memo reopen after a browser reload places its card without scrolling
-  // the page: a `#hash` target the reload scrolled to stays in view
-  // (PR 920 fix round 2 R1; the passage card's half was lost since P5).
+  // Class check (reload scroll), PR 920: where a reload leaves the page when
+  // a card's memo reopens it, one test per cell. The render puts the article
+  // at its top and keeps no scroll position, so with no hash, or a hash that
+  // names nothing in the article, the card comes into view (the page card at
+  // the turn it opens at, its newest); a hash that names an element in the
+  // article keeps that element in view (fix round 2 R1, folded in here).
+  // The page card holds four turns, so its newest is below the fold at the top
+  // and the card is taller than the shift a hash target must survive.
+  // One more page-card cell turns the browser's own scroll anchoring off:
+  // Chromium's keeps the target in place by itself when the card goes in
+  // above it after the hash reveal, which hides whether the reopen does.
+  const MEMO_HASH = { none: null, inside: { page: "data", passage: "d5" }, stale: "no-such-anchor" } as const;
   for (const kind of ["page", "passage"] as const) {
-    test(`PR 920 fix round 2 R1 (${kind} card): a memo reopen after a reload keeps the #hash target in view`, async ({ page }) => {
-      test.setTimeout(180_000);
-      await openPage(page, WIKI, CHIP_REL);
-      let card: Locator;
-      if (kind === "page") {
-        await page.locator("#wikiDiscussBtn").click();
-        card = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
-        await expect(card).toBeVisible();
-        await card.locator("[data-sel-followup-input]").fill("What does this page decide?");
-        await card.locator("[data-sel-followup-input]").press("Enter");
-        await expect(card.locator(".wiki-sel-turn").first().locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
-      } else {
-        // Deep in the long run, far below the DecisionLog the hash names.
-        await selectText(page, DEEP);
-        card = await askHere(page, "What does line 50 say?");
-      }
-      const hash = kind === "page" ? "data" : "d5";
-      await page.evaluate((h) => void (location.hash = h), hash);
-      await page.reload();
-      await expect(page.locator("#articleWrap .wiki-article")).toContainText("Paragraph 43 in the fold");
-      await expect(card).toHaveCount(1);
-      await expect(card.locator(".wiki-sel-turn").first()).toBeVisible();
-      // Let any late scroll (the read's paint, the reopen) land first.
-      await page.waitForTimeout(1000);
-      const seen = await page.evaluate((h) => {
-        const el = document.getElementById(h);
-        const wrap = document.getElementById("articleWrap")!;
-        const a = el?.getBoundingClientRect();
-        const b = wrap.getBoundingClientRect();
-        return { found: !!el, inView: !!a && a.top >= b.top - 1 && a.top < b.bottom, scrollTop: wrap.scrollTop, targetTop: a?.top ?? null };
-      }, hash);
-      expect(seen.found, `#${hash} is on the page`).toBe(true);
-      expect(seen.inView, `#${hash} in view after the reload (${JSON.stringify(seen)})`).toBe(true);
-    });
+    for (const [state, noAnchoring] of [["none", false], ["inside", false], ["stale", false], ...(kind === "page" ? [["inside", true] as const] : [])] as const) {
+      const hashName = state === "none" ? "no hash" : state === "inside" ? "a hash naming an element in the article" : "a stale hash";
+      test(`class check reload scroll (${kind} card, ${hashName}${noAnchoring ? ", no browser scroll anchoring" : ""}): ${state === "inside" ? "the hash target stays in view" : "the card comes into view"}`, async ({ page }) => {
+        test.setTimeout(240_000);
+        if (noAnchoring) {
+          await page.addInitScript(() => {
+            document.addEventListener("DOMContentLoaded", () => {
+              const st = document.createElement("style");
+              st.textContent = "#articleWrap, #articleWrap * { overflow-anchor: none !important; }";
+              document.head.append(st);
+            });
+          });
+        }
+        const memoKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("muninn-explained-open\n")));
+        await openPage(page, WIKI, CHIP_REL);
+        let card: Locator;
+        if (kind === "page") {
+          await page.locator("#wikiDiscussBtn").click();
+          card = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+          await expect(card).toBeVisible();
+          // The thread outlives a test: ask until the card holds four turns.
+          for (let k = 0; k === 0 || (await card.locator(".wiki-sel-turn").count()) < 4; k++) {
+            await card.locator("[data-sel-followup-input]").fill(`What does this page decide, take ${k}?`);
+            await card.locator("[data-sel-followup-input]").press("Enter");
+            await expect(card.locator(".wiki-sel-turn").last().locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
+            await expect(card.locator(".wiki-sel-turn").last().locator(".wiki-sel-turn-q")).toHaveText(`What does this page decide, take ${k}?`);
+          }
+        } else {
+          // Deep in the long run, far below the DecisionLog `#d5` names.
+          await selectText(page, DEEP);
+          card = await askHere(page, "What does line 50 say?");
+        }
+        await expect.poll(memoKeys).toHaveLength(1);
+        const v = MEMO_HASH[state];
+        const hash = v === null ? null : typeof v === "string" ? v : v[kind];
+        if (hash) await page.evaluate((h) => void (location.hash = h), hash);
+        await page.reload();
+        await expect(page.locator("#articleWrap .wiki-article")).toContainText("Paragraph 43 in the fold");
+        await expect(card).toHaveCount(1);
+        await expect(card.locator(".wiki-sel-turn").first()).toBeAttached();
+        // Let any late scroll (the read's paint, the reopen, marks) land first.
+        await page.waitForTimeout(1500);
+        const seen = await page.evaluate(
+          ([h, kind]) => {
+            const wrap = document.getElementById("articleWrap")!;
+            const w = wrap.getBoundingClientRect();
+            const target = h ? document.getElementById(h) : null;
+            const card = document.querySelector<HTMLElement>(`#articleWrap .wiki-sel-card${kind === "page" ? "[data-sel-page]" : ""}`)!;
+            const turns = card.querySelectorAll(".wiki-sel-turn");
+            // The page card opens at its newest turn (ruling 2); a passage card is the card.
+            const shown = (kind === "page" ? turns[turns.length - 1] : card)!.getBoundingClientRect();
+            const t = target?.getBoundingClientRect();
+            return {
+              targetFound: !!target,
+              targetInView: !!t && t.top >= w.top - 1 && t.top < w.bottom,
+              cardInView: Math.min(shown.bottom, w.bottom) - Math.max(shown.top, w.top) >= Math.min(40, shown.height),
+              turns: turns.length,
+              scrollTop: Math.round(wrap.scrollTop),
+              cardTop: Math.round(shown.top),
+              targetTop: t ? Math.round(t.top) : null,
+              wrap: [Math.round(w.top), Math.round(w.bottom)],
+            };
+          },
+          [hash, kind] as const,
+        );
+        const anchoring = noAnchoring ? await page.evaluate(() => getComputedStyle(document.getElementById("articleWrap")!).overflowAnchor) : "auto";
+        console.log(`cell ${kind}/${state}${noAnchoring ? "/no-anchoring" : ""}: ${JSON.stringify({ ...seen, anchoring })}`);
+        expect(anchoring, "the browser's scroll anchoring as the cell needs it").toBe(noAnchoring ? "none" : "auto");
+        if (state === "inside") {
+          expect(seen.targetFound, `#${hash} is on the page`).toBe(true);
+          expect(seen.targetInView, `#${hash} in view after the reload (${JSON.stringify(seen)})`).toBe(true);
+        } else {
+          if (hash) expect(seen.targetFound, `#${hash} names nothing`).toBe(false);
+          expect(seen.cardInView, `the ${kind} card in view after the reload (${JSON.stringify(seen)})`).toBe(true);
+        }
+        if (kind === "passage" && state === "stale") {
+          // An unchanged row of the table: the crumb still scrolls to its card's passage.
+          await closeCard(page);
+          await page.evaluate(() => void (document.getElementById("articleWrap")!.scrollTop = 0));
+          expect((await revealed(page, DEEP)).inView).toBe(false);
+          await page.locator("#wikiExplainedCrumb").click();
+          await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+          await expect.poll(async () => (await revealed(page, DEEP)).inView, { message: "the crumb's passage in view" }).toBe(true);
+        }
+      });
+    }
   }
 
   test("PR 920 fix round 1 H2: an HTML explainer in the agent's wiki has no page card and no Explained tab; 💬 Discuss opens the chat dialog", async ({ page }) => {
