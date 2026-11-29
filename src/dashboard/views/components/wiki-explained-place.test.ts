@@ -335,9 +335,14 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
     const html = `<details class="fold" open><summary>More</summary><div class="fold-body"><p>Folded text inside.</p></div></details><p>Note: ${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
     expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nNote: ", afterCtx: after, beforeCut: true })?.range.toString()).toBe(NEW);
   });
-  test("first in a Fold's body (before side cut at its opening tag, its summary next in the reading): placed", () => {
+  test("first in a Fold's body (before side cut at its opening tag, its summary next in the reading), the body going on past 120 characters: placed", () => {
+    const rest = " of the brief today, and the rule then reads the Status line of the Brief before it reads anything in the frontmatter at all.";
+    const html = `<p>Lead paragraph.</p><details class="fold" open><summary>More</summary><div class="fold-body"><p>${NEW}${rest}</p></div></details><p>More text follows after this paragraph for context.</p>`;
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: rest.slice(0, 120), beforeCut: true })?.range.toString()).toBe(NEW);
+  });
+  test("guard: first in a short Fold body (both sides cut, the after side 16 characters): no place, even for its own copy (F1's twin reads the same)", () => {
     const html = `<p>Lead paragraph.</p><details class="fold" open><summary>More</summary><div class="fold-body"><p>${NEW} of the brief today.</p></div></details><p>More text follows after this paragraph for context.</p>`;
-    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: " of the brief today.\n\n", beforeCut: true, afterCut: true })?.range.toString()).toBe(NEW);
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: " of the brief today.\n\n", beforeCut: true, afterCut: true })).toBeNull();
   });
   test("last in a Callout's body (after side cut at its closing tag): placed", () => {
     const html = `<p>Lead paragraph.</p><div class="callout callout-info"><div class="callout-body"><p>Intro words for the page here. To check it, run this command:</p></div></div><p>Closing words.</p>`;
@@ -375,6 +380,29 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
   test("guard: both sides cut to a few words: no place, even for the only copy (a twin of an edited-away line between two fences reads the same)", () => {
     const html = `<pre><code>a</code></pre><p>Run: ${NEW} now</p><pre><code>b</code></pre>`;
     expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\nRun: ", afterCtx: " now\n\n", beforeCut: true, afterCut: true })).toBeNull();
+  });
+  // Fix round 1 (review of #921): a side passing by a zone's edge needs the other side
+  // not cut, whole and ≥ 16 characters: a cut or edge-empty side is no evidence.
+  test("guard (F1): both sides cut, the after side 16 characters: own copy edited away, a twin fence to fence in another section: no place", () => {
+    const stored = { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: " Then run the build:\n\n", beforeCut: true, afterCut: true };
+    const html = `<section><h2>Staging</h2><pre>deploy staging</pre><p>Watch the dashboard. Then run the build:</p><pre>bun run build</pre></section><section><h2>Prod</h2><pre>deploy prod</pre><p>Check the output first. Then run the build:</p><pre>bun run build</pre></section>`;
+    expect(appliedEditPlaced(build(html), stored)).toBeNull();
+    const callout = `<pre>x</pre><p>Watch the dashboard. Then run the build:</p><pre>y</pre><div class="callout"><div class="callout-body"><p>Check the output first. Then run the build:</p></div></div>`;
+    expect(appliedEditPlaced(build(callout), stored)).toBeNull();
+  });
+  test("guard (F2): one side cut, the other empty at the article's edge: another copy now at that edge after a zone: no place", () => {
+    const last = `<p>Intro.</p><pre>a</pre><p>Check the output first.</p>`;
+    expect(appliedEditPlaced(build(last), { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: "\n", beforeCut: true })).toBeNull();
+    const first = `<p>Check the output first.</p><pre>a</pre><p>Outro.</p>`;
+    expect(appliedEditPlaced(build(first), { after: "Check the output first.", beforeCtx: "", afterCtx: "\n\n", afterCut: true })).toBeNull();
+  });
+  test("guard (F2): one side cut, the other a few words that reached the article's edge: another copy now there after a zone: no place", () => {
+    const html = `<p>Intro.</p><pre>a</pre><p>Check the output first. The end.</p>`;
+    expect(appliedEditPlaced(build(html), { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: " The end.\n", beforeCut: true })).toBeNull();
+  });
+  test("guard (F3): both sides cut and empty (a line alone between two zones): a lone copy between two other zones: no place", () => {
+    const html = `<pre>x</pre><p>Something rewritten.</p><pre>y</pre><h2>B</h2><pre>x2</pre><p>Check the output first.</p><pre>y2</pre>`;
+    expect(appliedEditPlaced(build(html), { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: "\n\n", beforeCut: true, afterCut: true })).toBeNull();
   });
   const twinStored = { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: " Then run the build:\n\n", beforeCut: true, afterCut: true };
   test("guard: own copy edited away, a twin in another section with the same next sentence before its own fence: no place", () => {

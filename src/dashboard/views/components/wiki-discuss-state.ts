@@ -1423,8 +1423,8 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
  * An applied edit's stored context stops at a fence, a component tag,
  * frontmatter or a fact-check block. A side the Apply recorded as cut there
  * (`cut`, D15) may be short where the copy's own side also stands at a zone
- * edge past all of it ({@link PassageCopies.zoneEdge}); the other side still
- * needs its 16. Only the page side tells a copy next to a zone from a twin
+ * edge past all of it ({@link PassageCopies.zoneEdge}); the other side must
+ * then be uncut and match all its stored text, at least 16 characters. Only the page side tells a copy next to a zone from a twin
  * whose own copy was edited away: P5's client-only version, which took any
  * whole short side, put that edit on the twin. A side not recorded as cut
  * (every turn from before D15) is held to the plain bar, so such an edit
@@ -1436,20 +1436,23 @@ function placedPick(p: PickedPassage | null, cut?: { b?: boolean; a?: boolean })
   // A cut side short of 16: all of it, then a zone's edge (or the article's).
   const side = (s: "b" | "a", got: number, want: number, have: number) => want < SAME_PASSAGE_CHARS && got === want && (have === want || (!!cut?.[s] && p.zoneEdge(s, want)));
   if (p.wants.b + p.wants.a === 0) {
-    // No context to score: a lone copy, and with a cut side (a passage between two zones) one
-    // standing at a zone or the article's edge on both sides (`sides` is unscored here, so not `have`).
-    if (p.copies !== 1) return null;
-    return !cut?.b && !cut?.a ? p.found : p.zoneEdge("b", 0) && p.zoneEdge("a", 0) ? p.found : null;
+    // No context to score: a lone copy. With a cut side (a line alone between zones) no place:
+    // any lone copy between two zones elsewhere reads the same.
+    if (cut?.b || cut?.a) return null;
+    return p.copies === 1 ? p.found : null;
   }
   if (p.score <= p.runnerUp) return null;
   const plain = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
-  // One side passes by a zone's edge alone: the other must match ALL its stored text, not 16 characters
-  // of it (the P5 sweep with 16, 32 or 64: a near twin of the edited-away copy took the place).
+  // One side passes by a zone's edge alone: the other must be a side the write did not cut, at
+  // least 16 characters, matched in ALL its stored text (the D15 sweep with 16, 32 or 64: a near
+  // twin of the edited-away copy took the place). A cut side's whole is only its few characters,
+  // and a side empty at the article's edge is none: neither tells a twin apart (review of #921).
   const b = plain(p.sides.b, p.wants.b, p.sides.nb);
   const a = plain(p.sides.a, p.wants.a, p.sides.na);
   if (b && a) return p.found;
-  if (!b && a && side("b", p.sides.b, p.wants.b, p.sides.nb) && p.wholeSide("a")) return p.found;
-  if (b && !a && side("a", p.sides.a, p.wants.a, p.sides.na) && p.wholeSide("b")) return p.found;
+  const strong = (s: "b" | "a", got: number) => !cut?.[s] && got >= SAME_PASSAGE_CHARS && p.wholeSide(s);
+  if (!b && a && side("b", p.sides.b, p.wants.b, p.sides.nb) && strong("a", p.sides.a)) return p.found;
+  if (b && !a && side("a", p.sides.a, p.wants.a, p.sides.na) && strong("b", p.sides.b)) return p.found;
   return null;
 }
 
