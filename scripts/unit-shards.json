@@ -319,7 +319,8 @@
       "src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts",
       "src/dashboard/views/wiki-boot/wiki-key-trace-poll.test.ts",
-      "src/chat/wiki-thread-read-db.test.ts"
+      "src/chat/wiki-thread-read-db.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-discuss-light-full.test.ts"
     ]
   ]
 }

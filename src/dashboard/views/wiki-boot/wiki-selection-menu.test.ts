@@ -67,7 +67,7 @@ import { GlobalWindow } from "happy-dom";
 import { DISCUSS_TAB, discussRunsAsHere, initDiscussTab, pickDiscussUser, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
 import { discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
 import { DISCUSS_WAITING_MS, DISCUSS_WAITING_TEXT, LOST_APPLY_APPLIED } from "../components/wiki-discuss-state.ts";
-import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, placeInlineCard, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
+import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, openTurnCard, placeInlineCard, revealCard, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
 import { FOLLOW_QUESTION, PUT_QUESTION, inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
 import { initKeyTrace, openTrace } from "../components/wiki-key-trace.ts";
 import { writeFileSync } from "node:fs";
@@ -3360,6 +3360,62 @@ test("fix round 1 batch 2 D: a newer turn merged into the discussion while the c
   } finally {
     checkAnswers.length = 0;
     g.confirm = realConfirm;
+    discussWiki = "w";
+    threadRead = null;
+  }
+});
+
+test("P5 fix round 1: a page render previews no edit; a reopened card of the current turn does, once shown unfolded", async () => {
+  discussWiki = "w-reopen";
+  const T1 = "th-reopen";
+  const row = (id: string, seq: number) => ({ id, discussionId: T1, seq, selection: NIGHT, question: "Edit?", answer: "Here.", endState: "done", error: null, toolCalls: [], proposedEdit: { before: EDIT_OLD, after: EDIT_NEW }, editAppliedAt: null, createdAt: seq });
+  threadRead = (url: string) =>
+    url.includes("who=1")
+      ? json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b-reopen", thread: { id: T1 }, messages: [{ id: "m1", role: "user", content: "Edit?", createdAt: 1, turn: row("r-re-1", 1) }, { id: "m2", role: "assistant", content: "Here.", createdAt: 2, turn: null }] })
+      : json({}, 500);
+  const inner = globalThis.fetch;
+  const previews: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/wiki/discuss/apply" && JSON.parse(String(init?.body)).preview === true) previews.push(String(init?.body));
+    return inner(input, init);
+  }) as typeof fetch;
+  try {
+    renderPage();
+    await settle();
+    expect(previews).toEqual([]);
+    const range = () => {
+      const article = document.querySelector(".wiki-article")!;
+      const walker = document.createTreeWalker(article, 4);
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        const i = (t.textContent ?? "").indexOf(NIGHT);
+        if (i === -1) continue;
+        const r = document.createRange();
+        r.setStart(t, i);
+        r.setEnd(t, i + NIGHT.length);
+        return r;
+      }
+      throw new Error("no passage");
+    };
+    // Opened unfolded: the current turn's edit is previewed at once.
+    const open = openTurnCard({ keys: ["s:r-re-1"], kind: "explain", range: range(), sub: "" })!;
+    expect(open).toBeTruthy();
+    await settle();
+    expect(previews.map((b) => JSON.parse(b))).toEqual([{ turnId: "r-re-1", preview: true }]);
+    open.remove();
+    // Another page view (a fresh discussion): opened folded (a reload's remembered card), nothing until unfolded.
+    discussWiki = "w-reopen-2";
+    renderPage();
+    await settle();
+    expect(previews).toHaveLength(1);
+    const card = openTurnCard({ keys: ["s:r-re-1"], kind: "explain", range: range(), collapsed: true, sub: "" })!;
+    await settle();
+    expect(previews).toHaveLength(1);
+    revealCard(card);
+    await settle();
+    expect(previews).toHaveLength(2);
+    card.remove();
+  } finally {
+    globalThis.fetch = inner;
     discussWiki = "w";
     threadRead = null;
   }

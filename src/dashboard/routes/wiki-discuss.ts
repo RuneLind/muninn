@@ -276,7 +276,8 @@ export function registerWikiDiscussRoute(app: Hono, config: Config, deps: Discus
   // `no-bot` · 422 `no-user` / `unknown-user` (the engine's user rule) · 500.
   // Beside `userId`: `userName` (its /chat name), `userChoosable` and `users`
   // (the bot's /chat users, empty unless choosable), for the tab's «as <name> ▾».
-  // `?who=1` is the light read: those fields, `bot` and the live thread's id only.
+  // `?who=1` is the light read: those fields, `bot`, the live thread's id and
+  // (since Discuss v3 P5) its messages with their turns; no closed list or one-shot turns.
   // `?closed=1` is the list-only read: `userId`, `bot`, `closed` (no messages) and `closedTotal`.
   //
   // `?traceKey=` in place of `relPath` reads a key's live trace thread (PR 6,

@@ -111,6 +111,10 @@ export interface DiscussTurnView {
   /** When the turn ran (the ledger row's, or when this tab sent it): the
    *  Explained tab's «when the last one ran» (Discuss v3 P5). */
   createdAt?: number | null;
+  /** Read back by the light read (Discuss v3 P5) and not yet confirmed by a
+   *  full read or acted on in this tab: the full read replaces it, or drops
+   *  it when the full read no longer lists it ({@link mergeThreadTurns}). */
+  fromLight?: boolean;
 }
 
 /** How long a Discuss send may wait for response headers before the turn says so. */
@@ -334,6 +338,10 @@ export interface DiscussionView {
   /** Card follow-ups refused 409 `closed`: off `turns`, so the tab never
    *  draws them, kept for the card that reads why it closed. */
   closedCardTurns?: DiscussTurnView[];
+  /** The thread id a light read set as `discussionId` (Discuss v3 P5), until
+   *  a full read lands: while `discussionId` is still that id, the full
+   *  read's thread replaces it (null when the thread was closed meanwhile). */
+  lightThreadId?: string | null;
 }
 
 // ── The page's thread as `GET /api/wiki/discuss/thread` answers it (PR 4) ──
@@ -499,13 +507,54 @@ export function turnsFromThread(messages: StoredThreadMessage[]): DiscussTurnVie
 }
 
 /**
- * Add the thread read's turns to the discussion: a turn the tab already holds
- * (same turn id) is kept as the tab has it, since it may be streaming or carry
- * an edit card's state; nothing the tab holds is removed. The read's thread
- * becomes the discussion id when the tab has none yet.
+ * Join a thread read's turns to the discussion. `from` is the read that
+ * answered: the light read (`?who=1`, at page open) or the full read (the
+ * tab shown, a turn started, a reload after Start over, a delete or a pick).
+ *
+ * The full read is authoritative over what a light read put in the view
+ * (Discuss v3 P5): while `discussionId` is still the id the light read set,
+ * the full read's thread replaces it (null when the thread was closed or none
+ * is live), and each light-read turn is refreshed in place from the full
+ * read's copy of the same turn id (a turn running at page open is `done`
+ * now), or dropped when the full read no longer lists it. A refresh keeps
+ * the tab's own state on the turn (its edit card, handover, tool group,
+ * passage-gone mark). Kept as the tab has it, whatever the read says: a turn
+ * the tab ran or holds from a full read, and a light-read turn the reader
+ * acted on here (an Apply, a Discard, a handover clears `fromLight`).
+ *
+ * Then the read's turns the tab does not hold (same turn id) are added; a
+ * light read's are marked `fromLight`. The read's thread becomes the
+ * discussion id when the tab has none. Returns the turns dropped, so the
+ * caller can let go of what it keeps by their keys.
  */
-export function mergeThreadTurns(d: DiscussionView, threadId: string | null, stored: DiscussTurnView[]): void {
-  if (threadId && !d.discussionId) d.discussionId = threadId;
+export function mergeThreadTurns(d: DiscussionView, threadId: string | null, stored: DiscussTurnView[], from: "light" | "full" = "full"): DiscussTurnView[] {
+  const dropped: DiscussTurnView[] = [];
+  if (from === "full") {
+    if (d.lightThreadId && d.discussionId === d.lightThreadId) d.discussionId = threadId;
+    d.lightThreadId = null;
+    const fresh = new Map(stored.filter((t) => t.turnId).map((t) => [t.turnId!, t]));
+    const kept: DiscussTurnView[] = [];
+    for (const t of d.turns) {
+      if (!t.fromLight) {
+        kept.push(t);
+        continue;
+      }
+      delete t.fromLight;
+      const f = t.turnId ? fresh.get(t.turnId) : undefined;
+      if (!f) {
+        dropped.push(t);
+        continue;
+      }
+      // In place: a preview in flight and the cards hold this object or its key.
+      Object.assign(t, f, { key: t.key, edit: f.edit ?? t.edit, handover: t.handover, toolsOpen: t.toolsOpen, passageGone: t.passageGone });
+      kept.push(t);
+    }
+    d.turns = kept;
+  }
+  if (threadId && !d.discussionId) {
+    d.discussionId = threadId;
+    if (from === "light") d.lightThreadId = threadId;
+  }
   const have = new Set(d.turns.map((t) => t.turnId).filter((x): x is string => !!x));
   // A turn this tab is starting has no id yet: the read may already list it
   // as running. It is the newest; the `turn` event files it under its id.
@@ -513,8 +562,10 @@ export function mergeThreadTurns(d: DiscussionView, threadId: string | null, sto
   for (const t of stored) {
     if (t.turnId && have.has(t.turnId)) continue;
     if (sending && t.state === "dropped") continue;
+    if (from === "light") t.fromLight = true;
     d.turns.push(t);
   }
+  return dropped;
 }
 
 /** The `turn` event gave `t` its id: drop a read-back copy of the same turn. */

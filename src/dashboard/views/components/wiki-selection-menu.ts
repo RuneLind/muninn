@@ -107,6 +107,7 @@ import {
   discussPopOutHrefHere,
   onDiscussChange,
   pickDiscussUser,
+  previewDiscussCard,
   setInlineCardHooks,
   startInlineTurn,
 } from "./wiki-discuss-tab.ts";
@@ -1065,6 +1066,8 @@ export function openTurnCard(o: { keys: string[]; kind: CardKind; range: Range; 
   holdCard(card, s, o.held ?? undefined);
   paintTurnCard(card);
   if (o.collapsed) setCollapsed(card, true);
+  // Shown unfolded: its current turn's edit is previewed now (never by the page's light read).
+  else previewDiscussCard(o.keys);
   cardStateChanged();
   return card;
 }
@@ -1316,6 +1319,8 @@ export function revealCard(card: HTMLElement): void {
 
 function setCollapsed(card: Element, fold: boolean): void {
   card.toggleAttribute("data-sel-collapsed", fold);
+  // Unfolded: a card opened folded previews its current turn's edit now.
+  if (!fold && card.hasAttribute("data-sel-turns")) previewDiscussCard(cardKeys(card));
   const btn = card.querySelector<HTMLElement>("[data-sel-card-collapse]");
   if (!btn) return;
   btn.setAttribute("aria-expanded", String(!fold));
