@@ -36,9 +36,21 @@ export const DISCUSS_BODY_MAX = 256 * 1024;
 
 /** The one line a thread's stored assistant message carries in place of the
  *  proposed edit's JSON block: the edit itself is the ledger row's. Here, not
- *  in `discuss-agent.ts`, so the reader bundle can match it exactly
- *  («Earlier discussions» replaces it: a closed thread has no Apply). */
-export const STORED_EDIT_MARKER = "_(Proposed edit: preview and apply it in the page's Discuss tab.)_";
+ *  in `discuss-agent.ts`, so the reader bundle and /chat can match it exactly
+ *  (where nothing can apply the edit they show {@link EARLIER_EDIT_NOTE}). */
+export const STORED_EDIT_MARKER = "_(Proposed edit: preview and apply it in its card on the wiki page.)_";
+/** Every marker text a stored answer may carry, the current one first. A
+ *  stored message keeps the text it was written with: the first text named
+ *  the pane's Discuss tab, which Discuss v3 P6 removed. Both matchers (/chat's
+ *  `wikiAnswerForThread`, the reader's «Before threads») accept all of them. */
+export const STORED_EDIT_MARKERS: readonly string[] = [STORED_EDIT_MARKER, "_(Proposed edit: preview and apply it in the page's Discuss tab.)_"];
+
+/** `text` with every known stored-edit marker replaced by `note`. */
+export function replaceStoredEditMarkers(text: string, note: string): string {
+  let out = text;
+  for (const m of STORED_EDIT_MARKERS) if (out.includes(m)) out = out.split(m).join(note);
+  return out;
+}
 /** What an answer shows in place of its proposed edit where nothing can apply
  *  it: «Earlier discussions» (a closed thread's {@link STORED_EDIT_MARKER}, an
  *  old one-shot turn's edit block) and /chat on a closed wiki thread. */

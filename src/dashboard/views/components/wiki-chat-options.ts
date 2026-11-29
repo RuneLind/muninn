@@ -96,7 +96,7 @@ import {
 import { DRAFT_PLAN_ATTR } from "./wiki-issue-rows.ts";
 import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
-import { discussAgentOn, openDiscussTab } from "./wiki-discuss-tab.ts";
+import { discussAgentOn, openDiscussPageCard } from "./wiki-discuss-tab.ts";
 
 // ── The shell port ────────────────────────────────────────────────────
 
@@ -1255,10 +1255,10 @@ function wireChatOptions(): void {
     // unconditionally), exactly as the plain escalate button does.
     if (t.closest("#wikiChatEscOptBtn")) openChatOptions("escalate");
     else if (t.closest("#wikiNewChatBtn")) openChatOptions("direct");
-    // On a wiki with a wiki agent (Discuss P3) the button opens the Discuss tab.
+    // On a wiki with a wiki agent the button opens the page card under the
+    // title (Discuss v3 P6, D13; the Discuss tab until then).
     else if (t.closest("#" + DISCUSS_ARTICLE_BTN_ID)) {
-      if (discussAgentOn()) openDiscussTab(true, true); // the reader's own show: follows the kept user (R4)
-      else openArticleChat();
+      if (!(discussAgentOn() && openDiscussPageCard(true))) openArticleChat(); // the reader's own show: follows the kept user (R4)
     }
     else if (t.closest("[" + DRAFT_PLAN_ATTR + "]")) {
       openArticleChat(t.closest("[" + DRAFT_PLAN_ATTR + "]")!.getAttribute(DRAFT_PLAN_ATTR) || undefined);

@@ -112,6 +112,24 @@ describe("explainedListHtml", () => {
     expect(page).not.toContain(EXPLAINED_UNPLACED);
     expect(page).not.toMatch(/data-explained-open="page"[^>]* disabled/);
   });
+  test("P6: the whole-page row opens the page card (its title says so), never «current»", () => {
+    const html = explainedListHtml(groups, { placed: new Set(["b"]), chatHref: null, others: null, now: 0 });
+    const page = html.split('<div class="wiki-explained-row"').slice(1).find((r) => r.includes(`data-explained-group="${PAGE_GROUP}"`))!;
+    expect(page).toContain('title="Open the page card under the title"');
+    expect(page).not.toContain("Discuss tab");
+    expect(page).not.toContain("data-current");
+  });
+  test("P6 (ruling 1): a row an Apply's outcome was routed to says it on one line, «Check again» only for a lost answer; other rows say nothing", () => {
+    const out = (kind: "applied" | "refused" | "busy" | "check") => explainedListHtml(groups, { placed: new Set(["b"]), chatHref: null, others: null, now: 0, outcomes: new Map([["b", { kind, text: `outcome <${kind}>`, key: "s:b" }]]) });
+    for (const kind of ["applied", "refused", "busy", "check"] as const) {
+      const rows = out(kind).split('<div class="wiki-explained-row"').slice(1);
+      const b = rows.find((r) => r.includes('data-explained-group="b"'))!;
+      expect(b).toContain(`<div class="wiki-explained-outcome" data-outcome="${kind}" role="status"><span>outcome &lt;${kind}&gt;</span>`);
+      expect(b.includes('data-discuss-repreview="s:b"')).toBe(kind === "check");
+      for (const r of rows.filter((r) => r !== b)) expect(r).not.toContain("wiki-explained-outcome");
+    }
+    expect(explainedListHtml(groups, { placed: new Set(["b"]), chatHref: null, others: null, now: 0 })).not.toContain("wiki-explained-outcome");
+  });
   test("«On other pages» lists each link; none, and no chat link, leave no foot", () => {
     const html = explainedListHtml(groups, { placed: new Set(), chatHref: null, others: [{ title: "Other <plan>", href: "/wiki?wiki=w&relPath=o.md&turn=current" }], now: 0 });
     expect(html).toContain("On other pages");
@@ -309,8 +327,9 @@ memo other-classic in-app 0 -> 0 none
  * The batch 2 correction: every cell for an Apply's end (what is open × the
  * load kind, which an Apply ignores × whether the Apply wrote, so the page
  * renders). `1 card` opens the Apply's card, replacing an idle card (D11);
- * `0 open-card` keeps the Apply's own card; `0 tab` sends the outcome to the
- * Discuss tab and leaves the open card as it is.
+ * `0 open-card` keeps the Apply's own card; `0 row` sends the outcome to its
+ * group's row in the Explained tab (P6; the Discuss tab until then) and leaves
+ * the open card as it is.
  */
 const APPLY_TABLE = `
 apply none reload 0 -> 1 card
@@ -325,36 +344,36 @@ apply same-shown load 0 -> 0 open-card
 apply same-shown load 1 -> 0 open-card
 apply same-shown in-app 0 -> 0 open-card
 apply same-shown in-app 1 -> 0 open-card
-apply same-hidden reload 0 -> 0 tab
+apply same-hidden reload 0 -> 0 row
 apply same-hidden reload 1 -> 0 open-card
-apply same-hidden load 0 -> 0 tab
+apply same-hidden load 0 -> 0 row
 apply same-hidden load 1 -> 0 open-card
-apply same-hidden in-app 0 -> 0 tab
+apply same-hidden in-app 0 -> 0 row
 apply same-hidden in-app 1 -> 0 open-card
-apply same-graph reload 0 -> 0 tab
-apply same-graph reload 1 -> 0 tab
-apply same-graph load 0 -> 0 tab
-apply same-graph load 1 -> 0 tab
-apply same-graph in-app 0 -> 0 tab
-apply same-graph in-app 1 -> 0 tab
+apply same-graph reload 0 -> 0 row
+apply same-graph reload 1 -> 0 row
+apply same-graph load 0 -> 0 row
+apply same-graph load 1 -> 0 row
+apply same-graph in-app 0 -> 0 row
+apply same-graph in-app 1 -> 0 row
 apply other-idle reload 0 -> 1 card
 apply other-idle reload 1 -> 1 card
 apply other-idle load 0 -> 1 card
 apply other-idle load 1 -> 1 card
 apply other-idle in-app 0 -> 1 card
 apply other-idle in-app 1 -> 1 card
-apply other-draft reload 0 -> 0 tab
-apply other-draft reload 1 -> 0 tab
-apply other-draft load 0 -> 0 tab
-apply other-draft load 1 -> 0 tab
-apply other-draft in-app 0 -> 0 tab
-apply other-draft in-app 1 -> 0 tab
-apply other-streaming reload 0 -> 0 tab
-apply other-streaming reload 1 -> 0 tab
-apply other-streaming load 0 -> 0 tab
-apply other-streaming load 1 -> 0 tab
-apply other-streaming in-app 0 -> 0 tab
-apply other-streaming in-app 1 -> 0 tab
+apply other-draft reload 0 -> 0 row
+apply other-draft reload 1 -> 0 row
+apply other-draft load 0 -> 0 row
+apply other-draft load 1 -> 0 row
+apply other-draft in-app 0 -> 0 row
+apply other-draft in-app 1 -> 0 row
+apply other-streaming reload 0 -> 0 row
+apply other-streaming reload 1 -> 0 row
+apply other-streaming load 0 -> 0 row
+apply other-streaming load 1 -> 0 row
+apply other-streaming in-app 0 -> 0 row
+apply other-streaming in-app 1 -> 0 row
 apply other-classic reload 0 -> 1 card
 apply other-classic reload 1 -> 1 card
 apply other-classic load 0 -> 1 card
@@ -386,12 +405,12 @@ describe("reopenDecision: every cell", () => {
     expect(reopenDecision({ source: "link", open: "other-idle", load: "load", openedSinceLoad: false, render: true })).toEqual({ place: false, outcome: "none" });
   });
   // Fix round 2 batch 2 (F1): a card the Apply would place under hidden text.
-  test("an Apply placing a card where its passage is hidden: graph mode always the tab; a lens the tab with no render and the card with one; shown or not given, the card", () => {
+  test("an Apply placing a card where its passage is hidden: graph mode always the row; a lens the row with no render and the card with one; shown or not given, the card", () => {
     for (const open of ["none", "other-idle", "other-classic"] as OpenNow[]) {
       for (const render of [false, true]) {
         const ask = { source: "apply" as const, open, load: "in-app" as const, openedSinceLoad: false, render };
-        expect(reopenDecision({ ...ask, passage: "graph" })).toEqual({ place: false, outcome: "tab" });
-        expect(reopenDecision({ ...ask, passage: "lens" })).toEqual(render ? { place: true, outcome: "card" } : { place: false, outcome: "tab" });
+        expect(reopenDecision({ ...ask, passage: "graph" })).toEqual({ place: false, outcome: "row" });
+        expect(reopenDecision({ ...ask, passage: "lens" })).toEqual(render ? { place: true, outcome: "card" } : { place: false, outcome: "row" });
         expect(reopenDecision({ ...ask, passage: "shown" })).toEqual({ place: true, outcome: "card" });
         expect(reopenDecision(ask)).toEqual({ place: true, outcome: "card" });
       }
@@ -424,3 +443,22 @@ describe("explainedCrumbText", () => {
     }
   });
 });
+
+describe("rowOutcomeOf (Discuss v3 P6, ruling 1): a turn's Apply outcome as a row line", () => {
+  const preview = { before: "a", after: "b", beforeCtx: "", afterCtx: "", fromLine: 1, toLine: 1, baseHash: "x", previewHash: "y" } as never;
+  const withEdit = (edit: DiscussTurnView["edit"]) => {
+    const t = turn({ id: "e", seq: 1, sel: "x" });
+    t.edit = edit;
+    return t;
+  };
+  test("applied, refused with its reason, a lost answer to check, Apply running; nothing for an edit offered, loading, discarded or none", () => {
+    expect(explainedModel.rowOutcomeOf(withEdit({ state: "applied", preview, message: "Applied to the page." }))).toEqual({ kind: "applied", text: "Applied to the page.", key: "s:e" });
+    expect(explainedModel.rowOutcomeOf(withEdit({ state: "refused", preview, message: "The page changed." }))).toEqual({ kind: "refused", text: "The page changed.", key: "s:e" });
+    expect(explainedModel.rowOutcomeOf(withEdit({ state: "failed", preview, message: "Apply's answer was lost.", retry: "lost" }))).toEqual({ kind: "check", text: "Apply's answer was lost.", key: "s:e" });
+    expect(explainedModel.rowOutcomeOf(withEdit({ state: "refused", preview, message: null, retry: "lost" }))?.kind).toBe("check");
+    expect(explainedModel.rowOutcomeOf(withEdit({ state: "applying", preview, message: null }))).toEqual({ kind: "busy", text: "Applying the edit…", key: "s:e" });
+    for (const state of ["ready", "loading", "discarded"] as const) expect(explainedModel.rowOutcomeOf(withEdit({ state, preview, message: null }))).toBeNull();
+    expect(explainedModel.rowOutcomeOf(withEdit(null))).toBeNull();
+  });
+});
+

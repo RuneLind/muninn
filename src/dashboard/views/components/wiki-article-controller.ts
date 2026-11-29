@@ -1045,13 +1045,13 @@ export function switchConnTab(tab: string, focus?: boolean): void {
   // The STALE tab is absent where its routes are (the read slice) and hidden
   // on a read-only instance (D25): the rail stays on Connections there. Decided
   // before the active mark, so only the tab actually shown is marked (A12).
-  // Discuss's tab (P3) only on a page whose wiki has an agent for this viewer; Explained (v3 P5, `explainedOn`) also needs an article.
-  if ((tab === "stale" && !staleTabAvailable()) || (tab === "discuss" && !discussAgentOn()) || (tab === "explained" && !(discussAgentOn() && document.querySelector("#articleWrap .wiki-article")))) tab = "conn";
+  // Explained (Discuss v3 P5, `explainedOn`) only on a page whose wiki has an agent for this viewer, with an article.
+  if ((tab === "stale" && !staleTabAvailable()) || (tab === "explained" && !(discussAgentOn() && document.querySelector("#articleWrap .wiki-article")))) tab = "conn";
   document.querySelectorAll(".wiki-conn-tab").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-conntab") === tab);
   });
   // Each tab's body and how it shows; Connections' when no other tab is on.
-  const bodies: [string, string, string][] = [["connBody", "conn", ""], ["askBody", "ask", "flex"], ["staleBody", "stale", ""], ["discussBody", "discuss", "flex"], ["explainedBody", "explained", "flex"]];
+  const bodies: [string, string, string][] = [["connBody", "conn", ""], ["askBody", "ask", "flex"], ["staleBody", "stale", ""], ["explainedBody", "explained", "flex"]];
   for (const [id, name, display] of bodies) {
     const el = document.getElementById(id);
     if (el) el.style.display = tab === name || (name === "conn" && !bodies.some((b) => b[1] === tab)) ? display : "none";

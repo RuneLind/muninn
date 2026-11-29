@@ -207,11 +207,12 @@ describe("Done's attributes in the read-only selectors", () => {
   });
 });
 
-describe("Discuss's tab (P3): the controls that call the agent", () => {
-  test("a read-only wiki cancels their click and the box's Enter; a mousedown on them reaches the page; the read slice hides them", async () => {
+describe("the controls that call the wiki agent (P3; the Discuss tab's own went with it in Discuss v3 P6)", () => {
+  test("a read-only wiki cancels their click; a mousedown on them reaches the page; the read slice hides them; the tab's box and body are gone from both lists", async () => {
     const { WIKI_READ_SLICE_HIDDEN_SELECTOR } = await import("./wiki-read-slice.ts");
+    const { WIKI_READONLY_EGRESS_SELECTOR } = await import("./wiki-readonly-client.ts");
     const { doc, reached } = install({ wiki: true });
-    for (const sel of ["#wikiDiscussAskBtn", '[data-handoff="ask-here"]', "[data-discuss-continue]"]) {
+    for (const sel of ['[data-handoff="ask-here"]', "[data-discuss-continue]"]) {
       const el = new FakeEl([sel]);
       const click = doc.dispatch("click", el);
       expect(click.prevented).toBe(true);
@@ -220,10 +221,10 @@ describe("Discuss's tab (P3): the controls that call the agent", () => {
       expect(doc.dispatch("mousedown", el).immediateStopped).toBe(false);
       expect(WIKI_READ_SLICE_HIDDEN_SELECTOR.split(",")).toContain(sel);
     }
-    const input = new FakeEl(["#wikiDiscussInput"]);
-    expect(doc.dispatch("keydown", input, "Enter").prevented).toBe(true);
-    expect(doc.dispatch("keydown", input, "a").prevented).toBe(false);
-    for (const sel of ['[data-conntab="discuss"]', "#discussBody"]) expect(WIKI_READ_SLICE_HIDDEN_SELECTOR.split(",")).toContain(sel);
+    for (const sel of ['[data-conntab="discuss"]', "#discussBody", "#wikiDiscussAskBtn", "#wikiDiscussInput"]) {
+      expect(WIKI_READ_SLICE_HIDDEN_SELECTOR.split(",")).not.toContain(sel);
+      expect(WIKI_READONLY_EGRESS_SELECTOR.split(",")).not.toContain(sel);
+    }
   });
 });
 

@@ -423,8 +423,8 @@ export const E2E_PORTS = {
   "wiki-live-facts": 3251,
   // Discuss P1: «Ask Claude Code» copies a prompt; a read-only wiki and an opted-out one beside it.
   "wiki-discuss-handoff": 3252,
-  // Discuss P3: the Discuss tab against a claude-sdk bot on the fake Messages API; a read-only wiki beside it.
-  "wiki-discuss-tab": 3253,
+  // Discuss v3 P6: the page card, «Ask here» in a card and the Explained rows that took the Discuss tab's place, against a claude-sdk bot on the fake Messages API; a read-only wiki beside it.
+  "wiki-discuss-page-card": 3253,
   // Discuss P4: the proposed edit's diff card and Apply, on a git wiki with no remote.
   "wiki-discuss-apply": 3254,
   // Discuss v2 PR 4: the pane on the page's thread, a follow-up, Edit → Apply, pop out to /chat.

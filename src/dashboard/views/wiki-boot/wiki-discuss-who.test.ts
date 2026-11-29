@@ -1,7 +1,7 @@
 /**
  * Discuss v3 P1 fix round 2 batch 1: who answers, enumerated. One table walks
  * the state space of the page view's user: the read (the light `?who=1` read
- * at page render, the full read when the tab shows, a pick's re-read) × its
+ * at page render, the full read when the reader opens the page card, a pick's re-read) × its
  * outcome × whether the view holds the page's thread × `MUNINN_AUTH` on/off,
  * and asserts every output the reader or the engine sees: the `userId` a
  * send posts (`sendUserOf`, R2) and what the engine does with it, «Runs as»
@@ -21,13 +21,22 @@
  * C1 posted nothing on an authenticating instance before it). The second
  * test is fix round 3's class table over the id an inline send posts.
  *
- * Own process: it installs happy-dom's globals and wires the tab's and the
+ * Discuss v3 P6 retired the pane's Discuss tab: the reader's own full read
+ * is the page card's (`loadDiscussThread(true)`, R4), a send is a card's
+ * (`startInlineTurn`, here the page card's form), and nothing in the reader
+ * reads the full thread a second time while the view holds it (the tab's
+ * Delete of an earlier thread did). The rows that needed that second read
+ * (a full read with a thread held, a stale light read with one held, and the
+ * class table's read landing during a POST with the thread already held) are
+ * unreachable and gone; the class table's flight rows without a thread still
+ * land the send's own full read during the POST.
+ *
+ * Own process: it installs happy-dom's globals and wires the module's and the
  * menu's document listeners once, so it is alone in its `bun test` link.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { DISCUSS_TAB, discussRunsAsHere, discussWhoUsersHere, initDiscussTab, pickDiscussUser, retryDiscussWho, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
-import { discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
+import { discussRunsAsHere, discussWhoUsersHere, initDiscussTab, loadDiscussThread, pickDiscussUser, retryDiscussWho, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 import { initSelectionMenu, setSelectionMenuPage } from "../components/wiki-selection-menu.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -185,8 +194,8 @@ beforeAll(() => {
     if (url.startsWith("/chat/threads/") && init?.method === "DELETE") return json({ ok: true });
     return json({}, 404);
   }) as typeof fetch;
-  document.body.innerHTML = `<div id="articleWrap"></div><button data-conntab="${DISCUSS_TAB}" hidden>Discuss</button>${discussTabBodyHtml()}`;
-  initDiscussTab({ wiki: () => wiki, relPath: () => REL, switchTab: tabSwitch });
+  document.body.innerHTML = `<div id="articleWrap"></div>`;
+  initDiscussTab({ wiki: () => wiki, relPath: () => REL });
   initSelectionMenu({
     wiki: () => wiki,
     relPath: () => REL,
@@ -208,11 +217,6 @@ afterAll(() => {
   saved.clear();
 });
 
-/** The shell's `switchConnTab`: the tab marked, its body shown. */
-function tabSwitch(tab: string): void {
-  document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.toggle("active", tab === DISCUSS_TAB);
-  document.getElementById("discussBody")!.style.display = tab === DISCUSS_TAB ? "flex" : "none";
-}
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => {
   for (let i = 0; i < 8; i++) await flush();
@@ -225,22 +229,13 @@ function render(): void {
   setDiscussAgentEnabled(true);
   setSelectionMenuPage({ mentions: false, discussWho: { bot: BOT, origin: "owner", connector: "copilot-sdk", model: "m-1" } });
 }
-/** The Discuss tab's click (the full read). */
+/** The reader's own show (💬 Discuss's page card, R4: it follows the kept user): the full read. */
 function showTab(): void {
-  (document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`) as HTMLElement).click();
+  loadDiscussThread(true);
 }
-/** A Delete of an earlier thread (the full read again, keeping the live thread). */
-function deleteEarlier(): void {
-  const b = document.createElement("button");
-  b.dataset.discussDeleteThread = "t-closed";
-  document.body.appendChild(b);
-  b.click();
-  b.remove();
-}
-/** The tab's own box sends a turn. */
+/** The page card's box sends a turn about the whole page. */
 async function send(): Promise<void> {
-  (document.getElementById("wikiDiscussInput") as HTMLTextAreaElement).value = "Why?";
-  (document.getElementById("wikiDiscussAskBtn") as HTMLElement).click();
+  startInlineTurn("Why?", null, "explore");
   await settle();
 }
 const lightReads = (w = wiki) => srv.reads.filter((u) => u.searchParams.get("who") === "1" && u.searchParams.get("wiki") === w).length;
@@ -251,8 +246,6 @@ let rowSeq = 0;
 function fresh(o: { auth: "off" | "on"; def?: string | null; K?: string; botKnown?: boolean; users?: { id: string; name: string }[]; threads?: [string, string][] }): void {
   wiki = `w${++rowSeq}`;
   BOT = `b${rowSeq}`;
-  // The tab off: a render with it shown reads the full thread, not the light read.
-  tabSwitch("conn");
   localStorage.clear();
   for (const gt of srv.gates) gt.release();
   for (const r of srv.heldReads) r();
@@ -319,7 +312,7 @@ const LIGHT: Row[] = [
   { kind: "light", outcome: "net0", holds: false, auth: "on", want: W(null, null, 200, `! ${NET}`, [], null, null, true) },
   { kind: "light", outcome: "5xx", holds: false, auth: "off", want: W(null, null, 200, `! ${DOWN}`, [], null, null, true) },
   { kind: "light", outcome: "5xx", holds: false, auth: "on", want: W(null, null, 200, `! ${DOWN}`, [], null, null, true) },
-  // Stale: the full read (the tab shown) starts while it is in flight; its answer (as u2) is dropped.
+  // Stale: the full read (the page card opened) starts while it is in flight; its answer (as u2) is dropped.
   { kind: "light", outcome: "stale", holds: false, auth: "off", want: W("u1", null, 200, "u1 Kari", BOTH, true, "u1", false) },
   { kind: "light", outcome: "stale", holds: false, auth: "on", want: W("u1", null, 200, "u1 Kari", [], false, "u1", false), pins: "C1" },
 ];
@@ -344,14 +337,12 @@ const LIGHT_HOLDS: Row[] = [
   { kind: "light", outcome: "net0", holds: true, auth: "on", want: W("u2", "t-u2", 200, `! ${NET}`, [], null, "u2", true) },
   { kind: "light", outcome: "5xx", holds: true, auth: "off", want: W("u2", "t-u2", 200, `! ${DOWN}`, [], null, "u2", true) },
   { kind: "light", outcome: "5xx", holds: true, auth: "on", want: W("u2", "t-u2", 200, `! ${DOWN}`, [], null, "u2", true) },
-  // Stale: a Delete's full read starts while it is in flight; its answer (as u1) is dropped.
-  { kind: "light", outcome: "stale", holds: true, auth: "off", want: W("u2", "t-u2", 200, "u2 Ola", BOTH, true, "u2", false) },
-  { kind: "light", outcome: "stale", holds: true, auth: "on", want: W("u2", "t-u2", 200, "u2 Ola", [], false, "u2", false) },
+  // (Stale with a thread held needed a second full read, the tab's Delete: unreachable since P6.)
   // The wiki now answers on another bot, whose kept user is u1: a view holding T reads no one else (no re-read as u1).
   { kind: "light", outcome: "botChange", holds: true, auth: "off", want: W("u2", "t-u2", 200, "u2 Ola", BOTH, true, "u1", false) },
 ];
 
-/* Full read (the tab shown; the page's light read is dropped as stale), no thread held before it. */
+/* Full read (the page card opened; the page's light read is dropped as stale), no thread held before it. */
 const FULL: Row[] = [
   { kind: "full", outcome: "okListed", holds: false, auth: "off", want: W("u1", null, 200, "u1 Kari", BOTH, true, "u1", false) },
   { kind: "full", outcome: "okListed", holds: false, auth: "on", want: W("u1", null, 200, "u1 Kari", [], false, "u1", false), pins: "C1" },
@@ -380,26 +371,9 @@ const FULL: Row[] = [
   { kind: "full", outcome: "botChange", holds: false, auth: "on", want: W("u2", "t-u2", 200, "u2 Ola", [], false, "u2", false) },
 ];
 
-/* Full read with a thread held (a Delete of an earlier thread after a good
- * first read). A failed read keeps what the first one named (`whoKnown`). */
-const FULL_HOLDS: Row[] = [
-  { kind: "full", outcome: "okListed", holds: true, auth: "off", want: W("u2", "t-u2", 200, "u2 Ola", BOTH, true, "u2", false) },
-  { kind: "full", outcome: "okListed", holds: true, auth: "on", want: W("u2", "t-u2", 200, "u2 Ola", [], false, "u2", false) },
-  { kind: "full", outcome: "okUnlisted", holds: true, auth: "off", want: W(null, "t9", 200, "u9 u9", BOTH, true, null, false), pins: "1" },
-  { kind: "full", outcome: "okUnlisted", holds: true, auth: "on", want: W(null, "t9", 200, "u9 u9", [], false, null, false), pins: "1" },
-  { kind: "full", outcome: "noUser", holds: true, auth: "off", want: W(null, "t9", 422, "u9 u9", BOTH, true, null, false), pins: "1" },
-  { kind: "full", outcome: "noUser", holds: true, auth: "on", want: W(null, "t9", 422, "u9 u9", BOTH, true, null, false), pins: "1" },
-  { kind: "full", outcome: "unknownUser", holds: true, auth: "off", want: W("u7", "t7", 422, "u7 Per", BOTH, true, null, false) },
-  { kind: "full", outcome: "unknownUser", holds: true, auth: "on", want: W("u7", "t7", 422, "u7 Per", BOTH, true, null, false) },
-  { kind: "full", outcome: "noBot", holds: true, auth: "off", want: W("u2", "t-u2", 503, "u2 Ola", BOTH, true, "u2", false) },
-  { kind: "full", outcome: "noBot", holds: true, auth: "on", want: W("u2", "t-u2", 503, "u2 Ola", [], false, "u2", false) },
-  { kind: "full", outcome: "net0", holds: true, auth: "off", want: W("u2", "t-u2", 200, "u2 Ola", BOTH, true, "u2", false) },
-  { kind: "full", outcome: "net0", holds: true, auth: "on", want: W("u2", "t-u2", 200, "u2 Ola", [], false, "u2", false) },
-  { kind: "full", outcome: "5xx", holds: true, auth: "off", want: W("u2", "t-u2", 200, "u2 Ola", BOTH, true, "u2", false) },
-  { kind: "full", outcome: "5xx", holds: true, auth: "on", want: W("u2", "t-u2", 200, "u2 Ola", [], false, "u2", false) },
-  { kind: "full", outcome: "stale", holds: true, auth: "off", want: W("u2", "t-u2", 200, "u2 Ola", BOTH, true, "u2", false) },
-  { kind: "full", outcome: "stale", holds: true, auth: "on", want: W("u2", "t-u2", 200, "u2 Ola", [], false, "u2", false) },
-];
+/* Full read with a thread held: since P6 unreachable (the tab's Delete of an
+ * earlier thread was the reader's only second full read; a pick and a send
+ * refused as closed drop the thread first). The rows are gone. */
 
 /* A pick's re-read (R3: it drops T, so never holds). A pick posts a listed
  * id: okKept, okUnlisted, okUnlistedHolds and noUser cannot follow one. */
@@ -454,15 +428,8 @@ async function drive(row: Row): Promise<void> {
       srv.bot = `${BOT}-2`;
       localStorage.setItem(`muninn-discuss-user-${BOT}-2`, "u1");
     }
-    const held = o === "stale" ? gate(true, answerAs("u1")) : null;
     retryDiscussWho();
     await settle();
-    if (held) {
-      deleteEarlier();
-      await settle();
-      held.release();
-      await settle();
-    }
     return;
   }
   if (kind === "full" && !holds) {
@@ -489,28 +456,7 @@ async function drive(row: Row): Promise<void> {
     }
     return;
   }
-  if (kind === "full") {
-    const unlisted = o === "okUnlisted" || o === "noUser";
-    const u7 = o === "unknownUser";
-    fresh({ auth, def: unlisted ? "u9" : "u1", K: unlisted ? undefined : u7 ? "u7" : "u2", users: u7 ? [KARI, OLA, PER] : undefined, threads: unlisted ? [["u9", "t9"]] : u7 ? [["u7", "t7"]] : [["u2", "t-u2"]] });
-    render();
-    await settle();
-    showTab();
-    await settle();
-    srv.fail = fail;
-    if (o === "noUser") srv.def = null;
-    if (u7) srv.users = [KARI, OLA];
-    const held = o === "stale" ? gate(false, answerAs("u1")) : null;
-    deleteEarlier();
-    await settle();
-    if (held) {
-      deleteEarlier();
-      await settle();
-      held.release();
-      await settle();
-    }
-    return;
-  }
+  if (kind === "full") throw new Error("a full read with a thread held is unreachable since P6");
   // pick
   fresh({ auth });
   render();
@@ -676,7 +622,7 @@ const SEQUENCES: { name: string; pins?: string; run: () => Promise<string | null
   },
 ];
 
-const ROWS = [...LIGHT, ...LIGHT_HOLDS, ...FULL, ...FULL_HOLDS, ...PICK];
+const ROWS = [...LIGHT, ...LIGHT_HOLDS, ...FULL, ...PICK];
 
 test("who answers, enumerated: every read × outcome × thread held × auth row, and the sequence rows", async () => {
   const failures: string[] = [];
@@ -718,13 +664,16 @@ test("who answers, enumerated: every read × outcome × thread held × auth row,
  *   D0      the bot's default user at the start: u1 (a chat user) or u9 (not
  *           one: the engine runs a turn as it only when nothing is posted).
  *   T       the view holds the page's thread before S (U's thread, from the
- *           full read when the tab shows) or not (only the light read ran,
- *           so S's own full read runs beside its POST).
+ *           full read when the page card opens) or not (only the light read
+ *           ran, so S's own full read runs beside its POST).
  *   move    the default user: unchanged; moved to u3 between the read and S;
- *           moved to u3 between a first send S1 (the tab's box) and S.
+ *           moved to u3 between a first send S1 (the page card's box) and S.
  *   flight  no; or yes: S's POST is held after the engine resolved its user,
- *           the default moves to u4, a full read (a Delete's) lands, then the
- *           POST answers. The read names u4 whenever it posts no id.
+ *           the default moves to u4, the reads held meanwhile land, then the
+ *           POST answers. Without T that is S's own full read, which names
+ *           u4 whenever it posts no id; with T no read is in flight (since
+ *           P6 nothing reads the held thread again; the tab's Delete did),
+ *           so the move shows only in a later send.
  *
  * The head names the id S posted (by the name the view knows), else, when S
  * posted none, the `turn` frame's user (pending «…» until then: never
@@ -735,8 +684,10 @@ test("who answers, enumerated: every read × outcome × thread held × auth row,
  * take u9's thread (u9 is refused `unknown-user`; none runs as the new
  * default, who does not own it), so the honest outcome is the engine's
  * refusal: the card says «not sent» and the turn shows the refusal; «Runs
- * as» names u9 until a read names the new default (with flight, u4: the
- * read landed). Which thread a send names after that is the thread-pairing
+ * as» names u9 until a read names the new default. With flight no read
+ * lands in these rows since P6 (the view's full read already ran: S1's, or
+ * the page card's), so it still names u9; the tab's Delete was the read that
+ * named u4 here before. Which thread a send names after that is the thread-pairing
  * gap R4 lists, not the posted id this table closes.
  */
 type ClassAxes = { auth: "off" | "on"; K: "none" | "u2" | "u7"; D0: "u1" | "u9"; T: "no" | "yes"; move: "none" | "readSend" | "sends"; flight: "no" | "yes" };
@@ -774,13 +725,13 @@ const CLASS = [
   C("off", "none", "u9", "no", "readSend", "no", null, null, 200, "Lise", null, "u3 Lise"),
   C("off", "none", "u9", "no", "readSend", "yes", null, null, 200, "Lise", "…", "u3 Lise"),
   C("off", "none", "u9", "no", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("off", "none", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("off", "none", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("off", "none", "u9", "yes", "none", "no", null, "t-u9", 200, "u9", null, "u9 u9"),
   C("off", "none", "u9", "yes", "none", "yes", null, "t-u9", 200, "u9", "…", "u9 u9"),
   C("off", "none", "u9", "yes", "readSend", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("off", "none", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("off", "none", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("off", "none", "u9", "yes", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("off", "none", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("off", "none", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("off", "u2", "u1", "no", "none", "no", "u2", null, 200, "Ola", null, "u2 Ola"),
   C("off", "u2", "u1", "no", "none", "yes", "u2", null, 200, "Ola", "Ola", "u2 Ola"),
   C("off", "u2", "u1", "no", "readSend", "no", "u2", null, 200, "Ola", null, "u2 Ola"),
@@ -822,13 +773,13 @@ const CLASS = [
   C("off", "u7", "u9", "no", "readSend", "no", null, null, 200, "Lise", null, "u3 Lise"),
   C("off", "u7", "u9", "no", "readSend", "yes", null, null, 200, "Lise", "…", "u3 Lise"),
   C("off", "u7", "u9", "no", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("off", "u7", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("off", "u7", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("off", "u7", "u9", "yes", "none", "no", null, "t-u9", 200, "u9", null, "u9 u9"),
   C("off", "u7", "u9", "yes", "none", "yes", null, "t-u9", 200, "u9", "…", "u9 u9"),
   C("off", "u7", "u9", "yes", "readSend", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("off", "u7", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("off", "u7", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("off", "u7", "u9", "yes", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("off", "u7", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("off", "u7", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("on", "none", "u1", "no", "none", "no", "u1", null, 200, "Kari", null, "u1 Kari"),
   C("on", "none", "u1", "no", "none", "yes", "u1", null, 200, "Kari", "Kari", "u1 Kari"),
   C("on", "none", "u1", "no", "readSend", "no", "u1", null, 200, "Kari", null, "u1 Kari"),
@@ -846,13 +797,13 @@ const CLASS = [
   C("on", "none", "u9", "no", "readSend", "no", null, null, 200, "Lise", null, "u3 Lise"),
   C("on", "none", "u9", "no", "readSend", "yes", null, null, 200, "Lise", "…", "u3 Lise"),
   C("on", "none", "u9", "no", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("on", "none", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("on", "none", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("on", "none", "u9", "yes", "none", "no", null, "t-u9", 200, "u9", null, "u9 u9"),
   C("on", "none", "u9", "yes", "none", "yes", null, "t-u9", 200, "u9", "…", "u9 u9"),
   C("on", "none", "u9", "yes", "readSend", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("on", "none", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("on", "none", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("on", "none", "u9", "yes", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("on", "none", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("on", "none", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("on", "u2", "u1", "no", "none", "no", "u2", null, 200, "Ola", null, "u2 Ola"),
   C("on", "u2", "u1", "no", "none", "yes", "u2", null, 200, "Ola", "Ola", "u2 Ola"),
   C("on", "u2", "u1", "no", "readSend", "no", "u2", null, 200, "Ola", null, "u2 Ola"),
@@ -894,13 +845,13 @@ const CLASS = [
   C("on", "u7", "u9", "no", "readSend", "no", null, null, 200, "Lise", null, "u3 Lise"),
   C("on", "u7", "u9", "no", "readSend", "yes", null, null, 200, "Lise", "…", "u3 Lise"),
   C("on", "u7", "u9", "no", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("on", "u7", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("on", "u7", "u9", "no", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("on", "u7", "u9", "yes", "none", "no", null, "t-u9", 200, "u9", null, "u9 u9"),
   C("on", "u7", "u9", "yes", "none", "yes", null, "t-u9", 200, "u9", "…", "u9 u9"),
   C("on", "u7", "u9", "yes", "readSend", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("on", "u7", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("on", "u7", "u9", "yes", "readSend", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
   C("on", "u7", "u9", "yes", "sends", "no", null, "t-u9", 409, "not sent", null, "u9 u9"),
-  C("on", "u7", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u4 Mari"),
+  C("on", "u7", "u9", "yes", "sends", "yes", null, "t-u9", 409, "not sent", "…", "u9 u9"),
 ];
 
 /** The newest inline turn card's head: the name, «…», «not sent», or null (no card). */
@@ -948,8 +899,6 @@ async function driveClass(a: ClassAxes): Promise<ClassWant> {
     srv.holdReads = true;
     srv.holdPost = true;
     await inlineSend();
-    await settle();
-    deleteEarlier();
     await settle();
     srv.def = "u4";
     srv.holdReads = false;

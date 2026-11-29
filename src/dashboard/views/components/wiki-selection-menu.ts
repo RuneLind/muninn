@@ -14,10 +14,9 @@
  *   keyboard's Shift+arrow steps. A right-click inside the selection opens
  *   the menu instead; ⇧-right-click, or a right-click outside the selection, is the browser's.
  * - «Explain with context» on a wiki with a wiki agent is a turn of the page's
- *   thread, sent through the pane's own entry (`startInlineTurn`): the same
- *   turn record the pane draws, so it is never a second copy, and the pane
- *   need not be open. Its card repaints on `onDiscussChange` and links to the
- *   thread in /chat. Where the thread cannot take it (the selection is no
+ *   thread, sent through `startInlineTurn` (`wiki-discuss-tab.ts`, which
+ *   holds the turn records). Its card repaints on `onDiscussChange` and links
+ *   to the thread in /chat. Where the thread cannot take it (the selection is no
  *   passage, or a turn of the discussion is still running) the card streams
  *   the classic `/api/wiki/explain` answer instead. Without an agent (and on
  *   an explainer, whose card goes before its frame) the card streams that
@@ -73,10 +72,16 @@
  *   card's box sends an Edit turn (the box's text, else `PUT_QUESTION`), as
  *   does a box «Change the wording» filled (`data-sel-edit-next`) and an
  *   overtaken edit's «Ask again»; the diff, Apply and its outcomes stay on the
- *   card, found by any of its turns (`setInlineCardHooks`), and the Discuss
- *   tab opens only when no card shows the turn. After an Apply that wrote,
+ *   card, found by any of its turns (`setInlineCardHooks`); with no card to
+ *   show it, the Explained tab's row does (P6). After an Apply that wrote,
  *   the render puts the card back at its passage, else at the edit's new text
  *   (`appliedEditTarget` on the place the Apply stored), else at the top.
+ * - The page card (Discuss v3 P6, D13): 💬 Discuss in the page header opens
+ *   a card under the article head (`openPageCard`) that holds every turn of
+ *   the thread with no passage (typed in the retired Discuss tab, from /chat,
+ *   or in its own box); its box sends a turn with no passage. «Ask here» in
+ *   P1's panel answers in a card at the passage it captured, or in the page
+ *   card (`askCard`); a passage it cannot place any more is a D10 row.
  * - «One button» (Discuss v3 P1): the handoff's passage control is a bar item
  *   («⌘ Ask Claude Code», or «💬 Ask about this» where the wiki has an agent
  *   and no handoff), offered up to the handoff's own bound: a selection past
@@ -97,6 +102,9 @@ import { nearestHeading } from "./wiki-nearest-heading.ts";
 import { discussHandoffMode, mayBePassage, openDiscussHandoff, readSelectionPassage } from "./wiki-discuss-handoff.ts";
 import {
   discussAgentOn,
+  discussionHere,
+  loadDiscussThread,
+  type AskPlace,
   discussRunsAsHere,
   discussHeldOffHere,
   discussSendBlocked,
@@ -113,13 +121,17 @@ import {
 } from "./wiki-discuss-tab.ts";
 import { revealRange } from "./wiki-hash-target.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX } from "../../../wiki/discuss-bounds.ts";
-import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, rewordDraft, startsWithRewordPrompt, turnLive, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
+import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, rewordDraft, startsWithRewordPrompt, turnLive, type DiscussPassage, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 import {
   CARD_CLOSED_ELSEWHERE,
   cardContinueHtml,
   cardTurnHtml,
   EXPLAIN_QUESTION,
   FOLLOW_QUESTION,
+  PAGE_CARD_ATTR,
+  PAGE_CARD_CLOSED_ELSEWHERE,
+  PAGE_CARD_EMPTY,
+  PAGE_PUT_QUESTION,
   PUT_QUESTION,
   SEND_AS_EDIT,
   SEL_BAR_ID,
@@ -205,7 +217,7 @@ let repositionQueued = false;
 let actedOnPress = false;
 /** The open Explain / Oppfølging / Trace card, kept so a render of its page can put
  *  it back; `passage` null when the page's text has no copy of it to find. */
-let held: { el: HTMLElement; wiki: string; relPath: string; passage: HeldPassage | null } | null = null;
+let held: { el: HTMLElement; wiki: string; relPath: string; passage: HeldPassage | null; page?: true } | null = null;
 let reattachQueued = false;
 /** Until then a `contextmenu` belongs to the keyboard gesture that opened the menu. */
 let keyMenuUntil = 0;
@@ -513,6 +525,30 @@ function reattachCard(): void {
   const a = article();
   // Not a page view (an Ask answer took the pane): kept for the page's next render.
   if (!wrap || !a) return;
+  // The page card (P6) has no passage: back under the article head, and after
+  // its own Apply the edit's new text is shown.
+  if (h.page) {
+    const justApplied = appliedHere === h.el;
+    appliedHere = null;
+    insertPageCard(h.el);
+    paintTurnCard(h.el);
+    if (justApplied && h.el.hasAttribute("data-sel-collapsed")) setCollapsed(h.el, false);
+    if (!justApplied) {
+      h.el.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    h.el.querySelector<HTMLElement>(".wiki-discuss-edit-done")?.focus({ preventScroll: true });
+    // The card is at the top, away from the edit, so the new text is revealed
+    // instead, once the render's own scroll to the top has run (as the tab did).
+    const reveal = () => {
+      const now = article();
+      const f = now && h.el.isConnected ? appliedCardPlace(h.el, now) : null;
+      if (now && f) revealRange(now, f.range, f.block);
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(reveal);
+    else setTimeout(reveal, 0);
+    return;
+  }
   // Only a copy with its own surroundings still around it: a copy of the
   // words elsewhere, after the passage itself was rewritten, is not its place.
   // An edit elsewhere leaves the passage alone, so this comes first.
@@ -883,8 +919,9 @@ function dropCard(card: Element): void {
 }
 
 /** Put a card under the selection's paragraph (before the frame on an
- *  explainer), replacing any card already open on the page. */
-function placeCard(s: Shown, html: string): HTMLElement | null {
+ *  explainer; `insert` for the page card), replacing any card already open
+ *  on the page (D11). */
+function placeCard(s: Shown, html: string, insert: (card: HTMLElement) => boolean = (c) => insertCard(c, s.range)): HTMLElement | null {
   for (const old of Array.from(document.querySelectorAll(`#articleWrap .${SEL_CARD_CLASS}`))) {
     old.remove();
     dropCard(old);
@@ -896,7 +933,7 @@ function placeCard(s: Shown, html: string): HTMLElement | null {
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   const card = tpl.content.firstElementChild as HTMLElement | null;
-  if (!card || !insertCard(card, s.range)) return null;
+  if (!card || !insert(card)) return null;
   card.scrollIntoView?.({ block: "nearest" });
   cardStateChanged();
   return card;
@@ -933,8 +970,26 @@ function insertCard(card: HTMLElement, range: Range | null): boolean {
   return true;
 }
 
+/** The page card's place (Discuss v3 P6, D13): under the article head (the
+ *  title and its meta row), else before an explainer's frame, else at the
+ *  article's top. It belongs to no passage, so it is always shown. */
+function insertPageCard(card: HTMLElement): boolean {
+  const wrap = document.getElementById("articleWrap");
+  if (!wrap) return false;
+  const head = wrap.querySelector(".wiki-article-head");
+  const frame = document.querySelector(".wiki-explainer-frame");
+  const a = article();
+  if (head?.parentNode) head.parentNode.insertBefore(card, head.nextSibling);
+  else if (frame?.parentNode) frame.parentNode.insertBefore(card, frame);
+  else if (a) a.insertBefore(card, a.firstChild);
+  else wrap.insertBefore(card, wrap.firstChild);
+  cardAnchor.delete(card);
+  card.style.display = "";
+  return true;
+}
+
 /** Where each card's text is: the element holding its selection's end, or an
- *  explainer's frame. None for a card at the article's top. */
+ *  explainer's frame. None for a card at the article's top or the page card. */
 const cardAnchor = new WeakMap<Element, Element>();
 
 /** A card is shown exactly while the text it belongs to is: graph mode hides
@@ -994,26 +1049,133 @@ function threadCard(kind: CardKind, s: Shown, question: string, mode: "explore" 
   // card's place outlives the selection, and the card holds the same one.
   const wrap = document.getElementById("articleWrap");
   const heldPassage = wrap && s.range ? holdPassage(wrap, s.range) : null;
-  const r = startInlineTurn(question, p, passage.range, mode, { held: heldPassage });
+  const r = startInlineTurn(question, p, mode, { held: heldPassage });
   if ("refused" in r && r.busy && fallback) return fallback(r.busyWhy ?? "the page's discussion is busy, so not in it");
   if ("refused" in r) {
     placeCard(s, inlineCardHtml(kind, "", `<div class="wiki-discuss-error" role="alert">${escText(r.refused)}</div>`, null));
     return;
   }
-  // The head names the id the turn's POST carried (R6), set now when a read
-  // has named it; else «…» (or a read's refusal) is reserved, filled once
-  // from the card's own turn (`fillPendingWho`). Never «Runs as»: a POST
-  // that carried no id runs as the engine's default user, which may have
-  // moved since the read «Runs as» comes from.
-  const sent = discussTurnForCard(r.key)?.turn.sentUser;
+  placeTurnCard(kind, s, r.key, heldPassage);
+}
+
+/** A card for the turn `key` just sent at `s.range`, held by `heldPassage`.
+ *  The head names the id the turn's POST carried (R6), set now when a read
+ *  has named it; else «…» (or a read's refusal) is reserved, filled once
+ *  from the card's own turn (`fillPendingWho`). Never «Runs as»: a POST
+ *  that carried no id runs as the engine's default user, which may have
+ *  moved since the read «Runs as» comes from. */
+function placeTurnCard(kind: CardKind, s: Shown, key: string, heldPassage: HeldPassage | null): HTMLElement | null {
+  const sent = discussTurnForCard(key)?.turn.sentUser;
   const name = typeof sent === "string" ? discussUserNameHere(sent) : null;
   const runsAs = discussRunsAsHere();
-  const card = placeCard(s, inlineCardHtml(kind, name ? inlineTurnSub(name) : runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"), "", r.key));
-  if (!card) return;
+  const card = placeCard(s, inlineCardHtml(kind, name ? inlineTurnSub(name) : runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"), "", key));
+  if (!card) return null;
   if (!name) card.setAttribute(WHO_PENDING_ATTR, "");
   holdCard(card, s, heldPassage);
   paintTurnCard(card);
   cardStateChanged();
+  return card;
+}
+
+// ── The page card (Discuss v3 P6, D13) and «Ask here» in a card ──────────
+
+/** The page card open on the page shown (on it, or out for a render), or null. */
+function openPageCardHere(): HTMLElement | null {
+  const open = openThreadCard();
+  return open?.hasAttribute(PAGE_CARD_ATTR) ? open : null;
+}
+
+/**
+ * Open the page card under the article head, replacing any card open (D11),
+ * or bring the open one into view. It holds every turn of the thread with no
+ * passage. `follow` (R4) only for the reader's own show (💬 Discuss); a full
+ * read of the thread runs first either way. `scrollTo` a turn's key brings
+ * that turn into view (an Explained row, a `&turn=` link); `focus` puts the
+ * caret in its box. Null off a page or without the wiki agent.
+ */
+export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: string; quiet?: boolean } = {}): HTMLElement | null {
+  const rel = deps?.relPath();
+  if (!deps || !rel || !discussAgentOn()) return null;
+  loadDiscussThread(!!o.follow);
+  // A page card closed because its thread was started over elsewhere is
+  // replaced by a fresh one: 💬 Discuss is how its note says to ask again.
+  let card = openPageCardHere();
+  if (card?.hasAttribute("data-sel-closed")) card = null;
+  if (card) revealCard(card);
+  else {
+    const d = discussionHere();
+    const name = d?.userId ? discussUserNameHere(d.userId) : null;
+    const runsAs = discussRunsAsHere();
+    const s: Shown = { text: "", heading: "", range: null, explainer: false, items: [] };
+    card = placeCard(s, inlineCardHtml("page", name ? inlineTurnSub(name) : runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"), "", ""), insertPageCard);
+    if (!card) return null;
+    if (!name) card.setAttribute(WHO_PENDING_ATTR, "");
+    held = { el: card, wiki: deps.wiki(), relPath: rel, passage: null, page: true };
+    paintTurnCard(card);
+    previewDiscussCard(cardKeys(card));
+    cardStateChanged();
+  }
+  if (o.scrollTo) card.querySelector<HTMLElement>(`[data-sel-turn-key="${CSS.escape(o.scrollTo)}"]`)?.scrollIntoView?.({ block: "nearest" });
+  if (o.focus) card.querySelector<HTMLInputElement>("[data-sel-followup-input]")?.focus();
+  return card;
+}
+
+/** The page card's turns: the thread's turns with no passage and no origin
+ *  (the Explained tab's whole-page group), oldest first, plus the ones this
+ *  card sent that were refused (shown with their refusal; one refused 409
+ *  `closed` sits in `closedCardTurns` and closes the card). */
+function pageCardKeys(card: Element): string[] {
+  const d = discussionHere();
+  const sent = new Set((card.getAttribute(SENT_ATTR) ?? "").split(" ").filter(Boolean));
+  const mine = (t: DiscussTurnView) => sent.has(t.key);
+  const turns = (d?.turns ?? []).filter((t) => !t.passage && !t.originTurnId && (!!t.turnId || turnLive(t) || mine(t)));
+  const order = (t: DiscussTurnView) => t.seq ?? Number.MAX_SAFE_INTEGER;
+  const keys = [...turns].sort((x, y) => order(x) - order(y)).map((t) => t.key);
+  for (const t of d?.closedCardTurns ?? []) if (mine(t) && !keys.includes(t.key)) keys.push(t.key);
+  return keys;
+}
+/** The keys the page card itself sent, in order. */
+const SENT_ATTR = "data-sel-sent";
+
+/** A turn with no passage from the page card's box (or «Ask here» on the
+ *  whole page): its refusal, or null once sent. */
+function sendPageTurn(card: HTMLElement, question: string, mode: "explore" | "edit"): string | null {
+  const r = startInlineTurn(question.slice(0, HANDOFF_QUESTION_MAX), null, mode);
+  if ("refused" in r) return r.refused;
+  card.setAttribute(SENT_ATTR, [...(card.getAttribute(SENT_ATTR) ?? "").split(" ").filter(Boolean), r.key].join(" "));
+  paintTurnCard(card);
+  return null;
+}
+
+/**
+ * «Ask here» from P1's panel (Discuss v3 P6): a passage's question answered
+ * in a card at the passage, placed by the range the panel read if it is still
+ * in the article, else by the held passage it captured when it opened
+ * (`findSamePassage`); a whole-page question in the page card. A passage that
+ * cannot be placed any more still sends its turn (with its held passage) and
+ * shows the Explained tab, where it is a D10 row. The refusal text when
+ * nothing was sent, else null.
+ */
+function askCard(question: string, passage: DiscussPassage | null, place: AskPlace): string | null {
+  const q = question.trim();
+  if (!q) return "Type a question first.";
+  if (!passage) {
+    const card = openPageCard();
+    return card ? sendPageTurn(card, q, "explore") : "The turn could not start here.";
+  }
+  const wrap = document.getElementById("articleWrap");
+  const r0 = place.range;
+  const live = r0 && wrap && r0.startContainer.isConnected && wrap.contains(r0.endContainer) ? r0 : null;
+  const range = live ?? (wrap && place.held ? (findSamePassage(wrap, place.held)?.range ?? null) : null);
+  const heldPassage = place.held ?? (wrap && range ? holdPassage(wrap, range) : null);
+  const r = startInlineTurn(q.slice(0, HANDOFF_QUESTION_MAX), passage, "explore", { held: heldPassage });
+  if ("refused" in r) return r.refused;
+  if (!range) {
+    explainedHooks?.showList();
+    return null;
+  }
+  placeTurnCard("ask", { text: "", heading: "", range, explainer: false, items: [] }, r.key, heldPassage);
+  return null;
 }
 
 // ── Explained (Discuss v3 P5): a card opened again, and what it reports ──
@@ -1026,9 +1188,15 @@ export interface ExplainedHooks {
   reExplain(range: Range): boolean;
   /** The open thread card was placed, closed, folded or unfolded. */
   cardChanged(): void;
-  /** The card of turn `key`'s passage, opened again at its place (`render`:
-   *  the Apply that asks wrote), or null for the tab. */
+  /** The card of turn `key`'s group, opened again at its place (`render`:
+   *  the Apply that asks wrote), or null for the Explained tab's row. */
   reopen(key: string, render: boolean): HTMLElement | null;
+  /** Discuss v3 P6: an Apply's outcome no card can show, on its group's row. */
+  outcomeToRow(key: string): void;
+  /** Discuss v3 P6: open the card of turn `key`'s group (the reader asked), or null. */
+  openFor(key: string): HTMLElement | null;
+  /** Discuss v3 P6: show the Explained tab («Ask here» whose passage has no place). */
+  showList(): void;
 }
 let explainedHooks: ExplainedHooks | null = null;
 export function setExplainedHooks(h: ExplainedHooks): void {
@@ -1161,6 +1329,7 @@ function escText(s: string): string {
 /** A thread card's turn keys, oldest first (Discuss v3 P2: its first turn
  *  and each follow-up sent from it). */
 function cardKeys(card: Element): string[] {
+  if (card.hasAttribute(PAGE_CARD_ATTR)) return pageCardKeys(card);
   return (card.getAttribute("data-sel-turns") ?? card.getAttribute("data-sel-turn") ?? "").split(" ").filter(Boolean);
 }
 
@@ -1169,22 +1338,33 @@ function cardKeys(card: Element): string[] {
  *  One of them refused because the discussion was started over elsewhere
  *  closes the card with a note. Then its foot ({@link paintCardFoot}). */
 function paintTurnCard(card: Element): void {
+  const page = card.hasAttribute(PAGE_CARD_ATTR);
   const keys = cardKeys(card);
   const body = card.querySelector(".wiki-sel-card-body");
-  if (!keys.length || !body) return;
+  if ((!keys.length && !page) || !body) return;
+  // The page card's turns are read from the discussion on each paint: kept
+  // on the card so the edit controls find it by any of them (`inlineCardFor`).
+  if (page) {
+    const v = keys.join(" ");
+    if (card.getAttribute("data-sel-turns") !== v) card.setAttribute("data-sel-turns", v);
+    if (card.getAttribute("data-sel-turn") !== (keys[0] ?? "")) card.setAttribute("data-sel-turn", keys[0] ?? "");
+  }
   fillPendingWho(card);
   const found = keys.map((key) => ({ key, hit: discussTurnForCard(key) }));
   const closed = found.some((f) => f.hit?.turn.closedElsewhere);
   // The sub line is set once, when `threadCard` places the card (or filled
   // once by `fillPendingWho`): a repaint after a thread read named the user
-  // moved the text below under the reader's drag (#913 CI).
+  // moved the text below under the reader's drag (#913 CI). Every turn of the
+  // page card shows its question (none is Explain's fixed one).
   const html = closed
-    ? `<div class="wiki-discuss-hint" role="status">${escText(CARD_CLOSED_ELSEWHERE)}</div>`
-    : !found[0]!.hit
-      ? `<div class="wiki-discuss-hint">This turn is no longer in the page's discussion.</div>`
-      : found
-          .map(({ key, hit }, i) => (hit ? cardTurnHtml(key, i === 0 ? null : hit.turn.question, discussTurnBodyParts(hit.turn, hit.current, true), hit.turn.state === "done" && !!hit.turn.text) : ""))
-          .join("");
+    ? `<div class="wiki-discuss-hint" role="status">${escText(page ? PAGE_CARD_CLOSED_ELSEWHERE : CARD_CLOSED_ELSEWHERE)}</div>`
+    : page && !keys.length
+      ? `<div class="wiki-discuss-hint">${escText(PAGE_CARD_EMPTY)}</div>`
+      : !found[0]!.hit
+        ? `<div class="wiki-discuss-hint">This turn is no longer in the page's discussion.</div>`
+        : found
+            .map(({ key, hit }, i) => (hit ? cardTurnHtml(key, i === 0 && !page ? null : hit.turn.question, discussTurnBodyParts(hit.turn, hit.current, true), hit.turn.state === "done" && !!hit.turn.text) : ""))
+            .join("");
   if (drawnBody.get(body) !== html) {
     body.innerHTML = html;
     drawnBody.set(body, html);
@@ -1203,9 +1383,15 @@ function paintCardFoot(card: Element, turns: (DiscussTurnView | null)[], closed:
   const first = turns[0] ?? null;
   const last = turns[turns.length - 1] ?? null;
   const form = card.querySelector<HTMLFormElement>("form.wiki-sel-follow");
+  const page = card.hasAttribute(PAGE_CARD_ATTR);
   if (form) {
-    const open = !closed && !!first?.turnId && !!first.passage && first.state !== "refused";
+    // The page card's box is where its first question is typed (P6).
+    const open = !closed && (page || (!!first?.turnId && !!first.passage && first.state !== "refused"));
     if (form.hidden === open) form.hidden = !open;
+    // «✎ Put this in the page» needs an answer to put: the page card's waits for one.
+    const put = form.querySelector<HTMLElement>("[data-sel-put]");
+    const putShown = !page || turns.some((t) => !!t?.turnId && t.state === "done" && !!t.text);
+    if (put && put.hidden === putShown) put.hidden = !putShown;
     // Send waits while any turn of the discussion (this card's or the tab's)
     // or an Apply runs; the input stays enabled so its focus and a drafted
     // question survive, as in the tab's box. The reason shows only when what
@@ -1272,14 +1458,18 @@ function sendFollowUp(card: HTMLElement, how: "box" | "put" | { again: string } 
   const form = card.querySelector<HTMLFormElement>("form.wiki-sel-follow");
   const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]");
   const msg = card.querySelector<HTMLElement>(".wiki-sel-follow-msg");
+  const page = card.hasAttribute(PAGE_CARD_ATTR);
   const keys = cardKeys(card);
   const first = keys[0] ? (discussTurnForCard(keys[0])?.turn ?? null) : null;
   const typed = input?.value.trim() ?? "";
   const again = typeof how === "object" ? (discussTurnForCard(how.again)?.turn.question ?? "") : "";
-  const q = typeof how === "object" ? again : how === "put" ? typed || PUT_QUESTION : typed;
-  if (!input || !q || !first?.turnId || !first.passage || discussSendBlocked()) return;
+  const q = typeof how === "object" ? again : how === "put" ? typed || (page ? PAGE_PUT_QUESTION : PUT_QUESTION) : typed;
+  if (!input || !q || discussSendBlocked()) return;
+  // A passage card's turns name its first turn as their origin (D9); the
+  // page card's have no passage and no origin (P6, D13).
+  if (!page && (!first?.turnId || !first.passage)) return;
   const edit = how !== "box" || !!form?.hasAttribute(EDIT_NEXT_ATTR);
-  const r = startInlineTurn(q.slice(0, HANDOFF_QUESTION_MAX), first.passage, null, edit ? "edit" : "explore", { originTurnId: first.turnId });
+  const r = page ? startInlineTurn(q.slice(0, HANDOFF_QUESTION_MAX), null, edit ? "edit" : "explore") : startInlineTurn(q.slice(0, HANDOFF_QUESTION_MAX), first!.passage, edit ? "edit" : "explore", { originTurnId: first!.turnId! });
   if ("refused" in r) {
     if (msg) msg.textContent = r.refused;
     if (msg && r.busy) msg.setAttribute(FOLLOW_MSG_HELD_ATTR, "");
@@ -1291,7 +1481,8 @@ function sendFollowUp(card: HTMLElement, how: "box" | "put" | { again: string } 
     input.value = "";
     markEditNext(card, false);
   }
-  card.setAttribute("data-sel-turns", [...keys, r.key].join(" "));
+  if (page) card.setAttribute(SENT_ATTR, [...(card.getAttribute(SENT_ATTR) ?? "").split(" ").filter(Boolean), r.key].join(" "));
+  else card.setAttribute("data-sel-turns", [...keys, r.key].join(" "));
   paintTurnCard(card);
 }
 
@@ -1358,6 +1549,20 @@ function setCollapsed(card: Element, fold: boolean): void {
  *  named, a read's refusal shows its text and the card stays pending. */
 function fillPendingWho(card: Element): void {
   if (!card.hasAttribute(WHO_PENDING_ATTR)) return;
+  // The page card (P6) names the thread's user once a read names it, as an
+  // Explained row's card does; until then «…», or a read's refusal.
+  if (card.hasAttribute(PAGE_CARD_ATTR)) {
+    const d = discussionHere();
+    const name = d?.userId ? discussUserNameHere(d.userId) : null;
+    if (name) {
+      card.removeAttribute(WHO_PENDING_ATTR);
+      setCardSub(card, inlineTurnSub(name));
+      return;
+    }
+    const runsAs = discussRunsAsHere();
+    setCardSub(card, runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"));
+    return;
+  }
   const key = card.getAttribute("data-sel-turn");
   const turn = key ? (discussTurnForCard(key)?.turn ?? null) : null;
   const id = typeof turn?.sentUser === "string" ? turn.sentUser : (turn?.userId ?? null);
@@ -1663,6 +1868,10 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
     applied: (card) => void (appliedHere = card),
     reword: rewordInCard,
     reopen: (key, render) => explainedHooks?.reopen(key, render) ?? null,
+    outcomeToRow: (key) => explainedHooks?.outcomeToRow(key),
+    openFor: (key) => explainedHooks?.openFor(key) ?? null,
+    ask: askCard,
+    openPage: (o) => openPageCard(o),
   });
   // The «Runs as» line follows the reads and picks while the tooltip or box shows.
   onDiscussChange(() => {

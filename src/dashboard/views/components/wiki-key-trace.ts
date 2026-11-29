@@ -126,7 +126,7 @@ interface TraceState {
 }
 
 const traces = new WeakMap<HTMLElement, TraceState>();
-/** Every card not dropped: the Discuss tab's user rules (R3) reach them. */
+/** Every card not dropped: the page discussion's user rules (R3) reach them. */
 const openTraces = new Set<TraceState>();
 
 function turnsEl(st: TraceState): HTMLElement | null {
@@ -192,7 +192,7 @@ function syncTraceSend(card: HTMLElement, busy: boolean): void {
   if (input && btn) btn.disabled = busy || !input.value.trim();
 }
 
-/** The id a read or a send of the card posts, by the Discuss tab's R1/R2:
+/** The id a read or a send of the card posts, by the page discussion's R1/R2:
  *  U when the server said it is postable; else none with the key's thread
  *  (the engine's default user, its owner), K without. */
 function postedUserOf(st: TraceState): string | null {

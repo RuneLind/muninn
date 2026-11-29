@@ -9,10 +9,12 @@
  *     width too wide for the window is bounded, and the collapsed strip has no
  *     handle. A drag that loses its capture ends (the rail's trap), and a rail
  *     drag re-bounds the pane. `wiki-pane-width.test.ts` holds the rules, not the DOM chain.
- *  2. **A Discuss answer's list markers stay inside the pane**: each item's
- *     text starts at least 1.2em inside the pane (an outside marker hangs about
+ *  2. **A Discuss answer's list markers stay inside its card**: each item's
+ *     text starts at least 1.2em inside the card (an outside marker hangs about
  *     that far left of it), a nested item another 1em in; and a long path in
- *     inline code wraps only after a `/` or `-`, measured per character.
+ *     inline code wraps only after a `/` or `-`, measured per character. The
+ *     answer was measured in the pane's Discuss tab until Discuss v3 P6 removed
+ *     it; the page card draws the same answer markup in the article column.
  *  3. **The Trace follow-up box reads as a field and «Send» is off while it is
  *     empty**: its background is the resolved `--bg-inset` in the dark theme
  *     (a body probe, so the token is proven to resolve); a send refused before
@@ -20,7 +22,7 @@
  *
  * No model and no bot: the discuss POST and the thread reads are answered in
  * the page (`page.route`). Its own muninn with `e2eEnv()`, on a git wiki in a
- * temp dir (`WIKI_EXTRA`): the Discuss tab needs `.wiki-agent.md`, the key
+ * temp dir (`WIKI_EXTRA`): the page card needs `.wiki-agent.md`, the key
  * marks and the Trace card a git work tree with a commit and a `keys` kind.
  */
 
@@ -53,7 +55,7 @@ const ANSWER = [
   "",
   `- **${LONG_PATH}** — the open row`,
   "  - a nested note under the first file",
-  "- `" + SLASH_PATH + "` — the tab's styles",
+  "- `" + SLASH_PATH + "` — the card styles",
   "- `log.md` — one line",
   "",
   `Read \`${LONG_PATH}\` first.`,
@@ -268,19 +270,22 @@ test("a wider rail narrows the pane to what it leaves the article, and a narrowe
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`a Discuss answer keeps its list markers inside the pane and breaks a long path only after / or - (${theme})`, async ({ page }) => {
+  test(`a Discuss answer keeps its list markers inside its card and breaks a long path only after / or - (${theme})`, async ({ page }) => {
     await page.addInitScript((t) => localStorage.setItem("muninn-theme", t), theme);
+    // Narrow enough that neither path fits the article column's card on one line.
+    await page.setViewportSize({ width: 900, height: 1000 });
     await openPage(page);
-    await page.locator('[data-conntab="discuss"]').click();
+    await page.locator("#wikiDiscussBtn").click();
+    const pageCard = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+    await expect(pageCard).toBeVisible();
     await stubTurn(page, ANSWER);
-    await page.locator("#wikiDiscussInput").fill(`where else is ${KEY}?`);
-    await page.locator("#wikiDiscussAskBtn").click();
-    const answer = page.locator(".wiki-discuss-turns .wiki-discuss-answer").last();
+    await pageCard.locator("[data-sel-followup-input]").fill(`where else is ${KEY}?`);
+    await pageCard.locator("[data-sel-followup-input]").press("Enter");
+    const answer = pageCard.locator(".wiki-discuss-answer").last();
     await expect(answer).toContainText("Read");
-    expect(await paneWidth(page)).toBe(PANE_WIDTH_DEFAULT);
 
     const m = await answer.evaluate((el) => {
-      const paneLeft = el.closest(".wiki-conn-pane")!.getBoundingClientRect().left;
+      const paneLeft = el.closest(".wiki-sel-card")!.getBoundingClientRect().left;
       const em = parseFloat(getComputedStyle(el).fontSize);
       const items = Array.from(el.querySelectorAll("li")).map((li) => {
         const parent = li.parentElement!.closest("li");
@@ -311,13 +316,13 @@ for (const theme of ["light", "dark"] as const) {
     const nested = m.items.filter((it) => it.nested !== null);
     expect(nested).toHaveLength(1);
     expect(nested[0]!.nested).toBeGreaterThanOrEqual(m.em);
-    // Neither path fits a 300px pane on one line: each wraps, and only after a separator.
+    // Neither path fits the narrow card on one line: each wraps, and only after a separator.
     expect(m.wraps.length).toBeGreaterThan(0);
     for (const c of m.wraps) expect(["/", "-"]).toContain(c);
     // A copy of the answer reads the path as written (the <wbr>s add no text).
     expect(await answer.textContent()).toContain(LONG_PATH);
     expect(await answer.textContent()).toContain(SLASH_PATH);
-    await answer.screenshot({ path: test.info().outputPath(`pane-answer-${theme}.png`) });
+    await answer.screenshot({ path: test.info().outputPath(`card-answer-${theme}.png`) });
   });
 }
 

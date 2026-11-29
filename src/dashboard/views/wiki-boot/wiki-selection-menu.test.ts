@@ -1,6 +1,9 @@
 /**
- * Discuss v2 PR 5: the selection menu's controller against the Discuss tab's
- * own state, in a booted document.
+ * Discuss v2 PR 5: the selection menu's controller against the page
+ * discussion's own state (`wiki-discuss-tab.ts`), in a booted document. Since
+ * Discuss v3 P6 there is no pane tab: an outcome no card can show goes to the
+ * Explained tab's row, which this file records through a stub of the
+ * Explained hooks (`rowed`).
  *
  * - «Explain with context» sends ONE turn through the pane's entry, with the
  *   passage's fields and `mode: "explore"`, without opening the pane; the
@@ -18,8 +21,8 @@
  *   lost answer the check finds written) brings the card back at the edit's
  *   new text, its outcome focused; an outcome with no render stays on the card
  *   while the card is there, else (closed or replaced while Apply ran, or
- *   hidden with its text) opens the tab on the turn (fix round 2 batch 2,
- *   R2-4). «✎ Put this in the page» and an overtaken edit's «Ask again» are
+ *   hidden with its text) goes to the Explained tab's row for its group (the
+ *   Discuss tab until P6; fix round 2 batch 2, R2-4). «✎ Put this in the page» and an overtaken edit's «Ask again» are
  *   Edit turns of the card.
  * - «Where else»/«History» answers (fix round 1 batch 3, F7): one with a PR row
  *   the route is refreshing (`stale: true`) is asked again, any answer is
@@ -59,16 +62,16 @@
  *   names the user once a read lands; a touch selection that settles under the
  *   long-press's menu leaves the menu, and one that collapsed unseen is forgotten.
  *
- * Own process: it installs happy-dom's globals and wires the tab's and the
- * menu's document listeners once, so it is alone in its `bun test` link.
+ * Own process: it installs happy-dom's globals and wires the discussion's and
+ * the menu's document listeners once, so it is alone in its `bun test` link.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { DISCUSS_TAB, discussRunsAsHere, initDiscussTab, pickDiscussUser, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
-import { discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
-import { DISCUSS_WAITING_MS, DISCUSS_WAITING_TEXT, LOST_APPLY_APPLIED } from "../components/wiki-discuss-state.ts";
-import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, openTurnCard, placeInlineCard, revealCard, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
-import { FOLLOW_QUESTION, PUT_QUESTION, inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
+import { askInDiscuss, discussionHere, discussRunsAsHere, discussTurnForCard, discussWhoUsersHere, initDiscussTab, openDiscussPageCard, pickDiscussUser, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
+import { holdPassage } from "../components/wiki-discuss-state.ts";
+import { DISCUSS_WAITING_MS, DISCUSS_WAITING_TEXT, LOST_APPLY_APPLIED, mergeThreadTurns, turnsFromThread } from "../components/wiki-discuss-state.ts";
+import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, openPageCard, openTurnCard, placeInlineCard, revealCard, setExplainedHooks, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
+import { FOLLOW_QUESTION, PAGE_CARD_CLOSED_ELSEWHERE, PAGE_CARD_EMPTY, PAGE_PUT_QUESTION, PUT_QUESTION, inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
 import { initKeyTrace, openTrace } from "../components/wiki-key-trace.ts";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,7 +91,7 @@ const realFetch = globalThis.fetch;
 const REL = "plans/ferry.mdx";
 /** The page the menu's shell says is open (another one is a navigation). */
 let menuRel = REL;
-/** The wiki the Discuss tab is on (a test may move to a fresh one), and a thread read it answers. */
+/** The wiki the page discussion is on (a test may move to a fresh one), and a thread read it answers. */
 let discussWiki = "w";
 let threadRead: ((url: string) => Response) | null = null;
 const posts: Record<string, unknown>[] = [];
@@ -104,8 +107,11 @@ let close: (() => void) | null = null;
 let postGate: Promise<void> | null = null;
 /** While set, a Discuss POST is answered with it instead of a stream (a refusal). */
 let postAnswer: (() => Response) | null = null;
-/** Every tab the shell was asked to show. */
-const switched: string[] = [];
+/** Every turn whose Apply outcome went to the Explained tab's row (no card showed it, P6). */
+const rowed: string[] = [];
+/** The turns «Change the wording» asked the Explained module to open a card for (P6), and its list shown. */
+const openedFor: string[] = [];
+let listShown = 0;
 /** The pages rendered again after an Apply. */
 let reloads = 0;
 /** What the next Apply request is answered with. */
@@ -132,12 +138,6 @@ let explainAnswer: (() => Response) | null = null;
 const EDIT_OLD = "The morning route adds a stop.";
 const EDIT_NEW = "The morning route adds two stops.";
 
-/** The shell's tab switch, as `switchConnTab` does it: the tab marked, its body shown. */
-function showTab(tab: string): void {
-  switched.push(tab);
-  document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.toggle("active", tab === DISCUSS_TAB);
-  document.getElementById("discussBody")!.style.display = tab === DISCUSS_TAB ? "flex" : "none";
-}
 
 beforeAll(() => {
   const win = new GlobalWindow({ url: "http://localhost:3011/wiki" });
@@ -208,11 +208,10 @@ beforeAll(() => {
     }
     return json({}, 404);
   }) as typeof fetch;
-  document.body.innerHTML = `<div id="articleWrap"></div><button data-conntab="${DISCUSS_TAB}" hidden>Discuss</button>${discussTabBodyHtml()}`;
+  document.body.innerHTML = `<div id="articleWrap"></div>`;
   initDiscussTab({
     wiki: () => discussWiki,
     relPath: () => REL,
-    switchTab: showTab,
     // The shell's render: the agent off, the article again (the card gone), the agent on.
     reload: () => {
       reloads++;
@@ -230,6 +229,10 @@ beforeAll(() => {
     factcheck: () => {},
     hrefFor: (r) => `/wiki?relPath=${r}`,
   });
+  // The Explained module's hooks (it is not booted here): no card is opened
+  // again for an Apply's outcome, so a card closed or replaced while Apply ran
+  // sends it to the row, recorded in `rowed`.
+  setExplainedHooks({ reExplain: () => false, cardChanged: () => {}, reopen: () => null, outcomeToRow: (key) => void rowed.push(key), openFor: (key) => (openedFor.push(key), null), showList: () => void listShown++ });
 });
 
 afterAll(() => {
@@ -298,8 +301,8 @@ test("«Explain with context»: one turn through the pane's entry, drawn by the 
   expect(posts[0]).toMatchObject({ wiki: "w", relPath: REL, mode: "explore", selection: NIGHT, heading: "Brief" });
   expect(String(posts[0]!.question)).toContain("Explain this passage with context");
   expect(explainAsked.length).toBe(0);
-  // The pane was not opened: the shell was never asked to show the tab.
-  expect(switched).toEqual([]);
+  // No outcome went anywhere but the card.
+  expect(rowed).toEqual([]);
 
   const card = document.querySelector('#articleWrap .wiki-sel-card[data-sel-card="explain"]')!;
   expect(card).toBeTruthy();
@@ -315,10 +318,10 @@ test("«Explain with context»: one turn through the pane's entry, drawn by the 
   close!();
   await settle();
   expect(card.querySelector(".wiki-discuss-answer")?.textContent).toContain("CARD-ANSWER whole.");
-  // The pane holds the same turn, once.
-  const turns = document.querySelectorAll("#discussBody .wiki-discuss-turn");
+  // The discussion holds the same turn, once (one record, the card draws it).
+  const turns = discussionHere()!.turns.filter((t) => t.turnId === "turn-1");
   expect(turns.length).toBe(1);
-  expect(turns[0]!.querySelector(".wiki-discuss-answer")?.textContent).toContain("CARD-ANSWER whole.");
+  expect(turns[0]!.text).toContain("CARD-ANSWER whole.");
   // Discuss v3 P2: the first turn is the card's, and holds its passage.
   expect(posts[0]).toMatchObject({ sentFrom: "card", held: { at: expect.any(Number) } });
   expect(posts[0]!.originTurnId).toBeUndefined();
@@ -363,10 +366,10 @@ test("«Explain with context»: one turn through the pane's entry, drawn by the 
   expect(fold.getAttribute("aria-expanded")).toBe("false");
   fold.click();
   expect(card.hasAttribute("data-sel-collapsed")).toBe(false);
-  expect(switched).toEqual([]);
+  expect(rowed).toEqual([]);
 });
 
-test("«Add to Oppfølging» is an Edit turn for itself only: the pane's toggle stays Explore", async () => {
+test("«Add to Oppfølging» is an Edit turn for itself only", async () => {
   renderPage();
   await selectText("The morning route adds a stop.");
   press(barEl().querySelector('[data-selact="follow"]')!);
@@ -376,9 +379,8 @@ test("«Add to Oppfølging» is an Edit turn for itself only: the pane's toggle 
   push!("done", { answer: "Proposed.", proposedEdit: null });
   close!();
   await settle();
-  expect(document.querySelector('[data-discuss-mode="explore"]')!.getAttribute("aria-pressed")).toBe("true");
   // The Explain card's two turns (its follow-up included), then this one.
-  expect(document.querySelectorAll("#discussBody .wiki-discuss-turn").length).toBe(3);
+  expect(discussionHere()!.turns.filter((t) => t.turnId).length).toBe(3);
   // The new card replaced the first.
   expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(1);
 });
@@ -492,12 +494,10 @@ test("the read slice leaves only Copy: no bar, the browser's own right-click men
 });
 
 /** «Add to Oppfølging» on the morning sentence, its turn ending with an edit
- *  the preview answers: the inline card offers Apply. The tab is not shown. */
+ *  the preview answers: the inline card offers Apply. */
 async function followCardWithEdit(turnId: string, seq: number): Promise<Element> {
   renderPage();
-  showTab("conn");
-  switched.length = 0;
-  // A press in the article takes focus from the tab's box.
+  rowed.length = 0;
   (document.activeElement as HTMLElement | null)?.blur?.();
   await selectText(EDIT_OLD);
   press(barEl().querySelector('[data-selact="follow"]')!);
@@ -511,22 +511,20 @@ async function followCardWithEdit(turnId: string, seq: number): Promise<Element>
   await settle();
   const card = document.querySelector('#articleWrap .wiki-sel-card[data-sel-card="follow"]')!;
   expect(card.querySelector('[data-edit-state="ready"] [data-discuss-apply]')).toBeTruthy();
-  expect(document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.contains("active")).toBe(false);
   return card;
 }
 
 // Discuss v3 P3: the edit's controls stay on the card. «Change the wording»
 // fills the card's own box and marks it for an Edit turn; an Apply that wrote
 // renders the page and the card comes back at the edit's new text, focused on
-// its outcome; the Discuss tab is never shown while a card shows the turn.
-test("P3: «Change the wording» on an inline card fills and focuses the card's own box, marked to send an Edit turn; the tab stays closed", async () => {
+// its outcome; no outcome leaves a card that shows the turn.
+test("P3: «Change the wording» on an inline card fills and focuses the card's own box, marked to send an Edit turn", async () => {
   const card = await followCardWithEdit("turn-5", 5);
   (card.querySelector("[data-discuss-reword]") as HTMLButtonElement).click();
-  expect(switched).toEqual([]);
+  expect(rowed).toEqual([]);
   const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]")!;
   expect(input.value).toBe("Propose another wording for that edit, for the same passage: ");
   expect(document.activeElement === input).toBe(true);
-  expect((document.getElementById("wikiDiscussInput") as HTMLTextAreaElement).value).toBe("");
   const send = card.querySelector<HTMLButtonElement>("[data-sel-followup-send]")!;
   expect(send.textContent).toBe("Send as edit");
   input.value += "shorter";
@@ -543,10 +541,10 @@ test("P3: «Change the wording» on an inline card fills and focuses the card's 
   await settle();
 });
 
-/** The applied card after its Apply rendered the page: back at the new text (`EDIT_NEW`), its note focused, the tab closed. */
+/** The applied card after its Apply rendered the page: back at the new text (`EDIT_NEW`), its note focused, nothing on a row. */
 function expectAppliedCardAtNewText(card: Element, note: string): void {
   expect(card.isConnected).toBe(true);
-  expect(switched).toEqual([]);
+  expect(rowed).toEqual([]);
   expect(card.querySelector(".wiki-sel-card-moved")).toBeNull();
   // Inside the article, right after the new text (the bare run the card sits under).
   expect(card.previousSibling?.textContent).toBe(EDIT_NEW);
@@ -555,7 +553,7 @@ function expectAppliedCardAtNewText(card: Element, note: string): void {
   expect(document.activeElement === done).toBe(true);
 }
 
-test("P3: Apply on an inline card: the page renders again and the card comes back at the new text, its applied note focused; the tab stays closed", async () => {
+test("P3: Apply on an inline card: the page renders again and the card comes back at the new text, its applied note focused", async () => {
   const card = await followCardWithEdit("turn-6", 6);
   const before = reloads;
   (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
@@ -598,7 +596,7 @@ test("P3: a lost Apply the check cannot settle stays on the inline card; its «C
     (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
     await settle();
     expect(card.isConnected).toBe(true);
-    expect(switched).toEqual([]);
+    expect(rowed).toEqual([]);
     // Unsettled: the box waits, saying why (Send and «✎ Put this in the page» alike).
     expect(card.querySelector<HTMLButtonElement>("[data-sel-followup-send]")!.disabled).toBe(true);
     expect(card.querySelector<HTMLButtonElement>("[data-sel-put]")!.disabled).toBe(true);
@@ -982,7 +980,7 @@ test("P3: Apply on an inline card: its render brings the card back at the new te
   const card = await followCardWithEdit("turn-25", 25);
   (card.querySelector("[data-discuss-apply]") as HTMLButtonElement).click();
   await settle();
-  expect(switched).toEqual([]);
+  expect(rowed).toEqual([]);
   expect(card.isConnected).toBe(true);
   renderPage(EDIT_NEW);
   await settle();
@@ -1173,8 +1171,9 @@ test("R2-2: a scroll that does not move the selection leaves the menu open; the 
     expect(menuEl().style.display).toBe("block");
   };
   await openMenu();
-  // The Discuss pane following its stream, and a code block beside the selection.
-  scroll(document.getElementById("discussBody")!);
+  // The Explained pane, and a code block beside the selection.
+  document.body.insertAdjacentHTML("beforeend", `<div id="paneScroller"></div>`);
+  scroll(document.getElementById("paneScroller")!);
   scroll(document.getElementById("inCode")!);
   await settle();
   expect(menuEl().style.display).toBe("block");
@@ -1300,12 +1299,20 @@ test("R2-3: an explainer's Explain is a card before its frame, the page kept", a
 
 // Fix round 2 batch 2, R2-4: an Apply pressed on the inline card whose outcome
 // renders nothing stays on the card only while the card is there to show it.
-// Closed (✕) or replaced by another card while Apply ran, the outcome opens the
-// Discuss tab on the turn; with the card still there, the tab stays closed.
+// Closed (✕) or replaced by another card while Apply ran, the outcome goes to
+// the Explained tab's row for its group (P6; the Discuss tab until then).
 const STALE = "The page changed since the preview: preview it again.";
 const stale = () => json({ ok: false, stale: true, error: STALE }, 409);
-const tabActive = () => document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.contains("active");
-const paneEdit = (key: string | null) => document.querySelector(`#discussBody [data-turn-key="${key}"] .wiki-discuss-edit`);
+/** The edit of turn `key`, as the discussion holds it. */
+const editOf = (key: string | null) => (key ? (discussTurnForCard(key)?.turn.edit ?? null) : null);
+/** A press on a control the row or a card carries (`data-discuss-*`), wherever it sits. */
+const pressDiscuss = (attr: string, key: string | null) => {
+  const b = document.createElement("button");
+  b.setAttribute(attr, key ?? "");
+  document.body.appendChild(b);
+  b.click();
+  b.remove();
+};
 
 /** Apply pressed and held in flight; `meanwhile` runs; then the route answers `answer`. */
 async function applyHeld(card: Element, answer: () => Response, meanwhile: () => Promise<void>): Promise<void> {
@@ -1331,62 +1338,45 @@ const closeCard = (card: Element) => async () => {
   expect(card.isConnected).toBe(false);
 };
 
-test("R2-4: an inline Apply refused after its card was closed: the Discuss tab shows the turn's refusal, scrolled to", async () => {
+test("R2-4: an inline Apply refused after its card was closed: the outcome goes to its group's Explained row, the refusal on the turn", async () => {
   const card = await followCardWithEdit("turn-45", 45);
   const key = card.getAttribute("data-sel-turn");
-  // Which turns the pane scrolls into view.
-  const proto = (globalThis as unknown as { HTMLElement: { prototype: { scrollIntoView: (...a: unknown[]) => void } } }).HTMLElement.prototype;
-  const realScroll = proto.scrollIntoView;
-  const scrolled: (string | null)[] = [];
-  proto.scrollIntoView = function (this: Element) {
-    if (this.closest("#discussBody")) scrolled.push(this.getAttribute("data-turn-key"));
-  };
-  try {
-    await applyHeld(card, stale, closeCard(card));
-  } finally {
-    proto.scrollIntoView = realScroll;
-  }
-  expect(scrolled).toContain(key);
+  await applyHeld(card, stale, closeCard(card));
   expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(0);
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(tabActive()).toBe(true);
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("refused");
-  expect(paneEdit(key)?.textContent).toContain(STALE);
+  expect(rowed).toEqual([key!]);
+  expect(editOf(key)?.state).toBe("refused");
+  expect(editOf(key)?.message).toContain(STALE);
 });
 
-test("R2-4: an inline Apply refused after another card replaced it: the Discuss tab shows the turn's refusal", async () => {
+test("R2-4: an inline Apply refused after another card replaced it: the outcome goes to its group's Explained row", async () => {
   const card = await followCardWithEdit("turn-46", 46);
   const key = card.getAttribute("data-sel-turn");
   await applyHeld(card, stale, async () => {
     await whereElse();
     expect(card.isConnected).toBe(false);
   });
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(tabActive()).toBe(true);
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("refused");
-  expect(paneEdit(key)?.textContent).toContain(STALE);
+  expect(rowed).toEqual([key!]);
+  expect(editOf(key)?.state).toBe("refused");
+  expect(editOf(key)?.message).toContain(STALE);
 });
 
-test("R2-4: an inline Apply whose answer was lost, unsettled after its card was closed: the Discuss tab, with «Check again»", async () => {
+test("R2-4: an inline Apply whose answer was lost, unsettled after its card was closed: the Explained row, with «Check again» left to press", async () => {
   const card = await followCardWithEdit("turn-47", 47);
   const key = card.getAttribute("data-sel-turn");
   checkAnswers.push(gateway);
   await applyHeld(card, gateway, closeCard(card));
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(tabActive()).toBe(true);
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("failed");
-  expect(document.querySelector(`#discussBody [data-turn-key="${key}"] [data-discuss-repreview]`)?.textContent).toBe("Check again");
+  expect(rowed).toEqual([key!]);
+  expect(editOf(key)).toMatchObject({ state: "failed", retry: "lost" });
   // Settled by the reader (Discard): later tests start inline turns again.
-  (document.querySelector(`#discussBody [data-turn-key="${key}"] [data-discuss-discard]`) as HTMLButtonElement).click();
-  expect(paneEdit(key) === null || paneEdit(key)?.getAttribute("data-edit-state") === "discarded").toBe(true);
+  pressDiscuss("data-discuss-discard", key);
+  expect(editOf(key) === null || editOf(key)?.state === "discarded").toBe(true);
 });
 
-test("R2-4: an inline Apply refused with its card still there: the card shows the refusal, the tab stays closed", async () => {
+test("R2-4: an inline Apply refused with its card still there: the card shows the refusal, nothing on a row", async () => {
   const card = await followCardWithEdit("turn-48", 48);
   await applyHeld(card, stale, async () => {});
   expect(card.isConnected).toBe(true);
-  expect(switched).toEqual([]);
-  expect(tabActive()).toBe(false);
+  expect(rowed).toEqual([]);
   expect(card.querySelector(".wiki-discuss-edit")?.getAttribute("data-edit-state")).toBe("refused");
   expect(card.querySelector(".wiki-discuss-edit")?.textContent).toContain(STALE);
 });
@@ -1511,7 +1501,7 @@ test("class check S1: a selection with no text the page can be searched for (a d
 // held off while an Apply runs or its lost answer is not settled: it would
 // become the current turn and hide that outcome («A newer turn follows»).
 
-test("class check S2: Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the 409 then shows on the Discuss tab", async () => {
+test("class check S2: Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the 409 then goes to the Explained row", async () => {
   const card = await followCardWithEdit("turn-61", 61);
   const key = card.getAttribute("data-sel-turn");
   const before = posts.length;
@@ -1527,11 +1517,9 @@ test("class check S2: Explain from another selection while an inline Apply runs 
     const classic = document.querySelector('#articleWrap .wiki-sel-card[data-sel-card="explain"]:not([data-sel-turn])')!;
     expect(classic.querySelector(".wiki-sel-card-sub")?.textContent).toBe("· an Apply in the page's discussion is still running, so not in it");
   });
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(tabActive()).toBe(true);
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("refused");
-  expect(paneEdit(key)?.textContent).toContain(STALE);
-  expect(paneEdit(key)?.textContent).not.toContain("A newer turn follows");
+  expect(rowed).toEqual([key!]);
+  expect(editOf(key)?.state).toBe("refused");
+  expect(editOf(key)?.message).toContain(STALE);
 });
 
 test("class check S2: «Add to Oppfølging» while an inline Apply runs is refused in its card, saying why; no turn starts", async () => {
@@ -1561,16 +1549,14 @@ test("class check S2: a lost Apply not settled holds off a new inline turn; its 
   await settle();
   expect(posts.length).toBe(before);
   expect(document.querySelector('#articleWrap .wiki-sel-card[data-sel-card="explain"] .wiki-sel-card-sub')?.textContent).toBe("· an Apply in the page's discussion has no known outcome yet, so not in it");
-  // The card was replaced: the turn is still the current one, «Check again» in the pane works.
-  const again = document.querySelector<HTMLButtonElement>(`#discussBody [data-turn-key="${key}"] [data-discuss-repreview]`);
-  expect(again?.textContent).toBe("Check again");
+  // The card was replaced: the turn is still the current one, «Check again» (the Explained row's) works.
+  expect(editOf(key)).toMatchObject({ state: "failed", retry: "lost" });
   checkAnswers.push(gateway);
-  again!.click();
+  pressDiscuss("data-discuss-repreview", key);
   await settle();
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("failed");
-  expect(paneEdit(key)?.textContent).not.toContain("A newer turn follows");
+  expect(editOf(key)).toMatchObject({ state: "failed", retry: "lost" });
   // Discard settles it by hand: a new inline turn starts again.
-  (document.querySelector(`#discussBody [data-turn-key="${key}"] [data-discuss-discard]`) as HTMLButtonElement).click();
+  pressDiscuss("data-discuss-discard", key);
   await selectText(NIGHT);
   act(document.getElementById("wikiExplainBtn")!);
   await settle();
@@ -1578,47 +1564,12 @@ test("class check S2: a lost Apply not settled holds off a new inline turn; its 
   await endTurn();
 });
 
-test("class check S2: a pane Apply refused while the reader is on another tab leaves the tab as the reader set it", async () => {
-  const card = await followCardWithEdit("turn-64", 64);
-  const key = card.getAttribute("data-sel-turn");
-  // The same turn in the pane: its Apply pressed there.
-  showTab(DISCUSS_TAB);
-  switched.length = 0;
-  let release!: () => void;
-  applyGate = new Promise<void>((r) => (release = r));
-  applyAnswer = stale;
-  const proto = (globalThis as unknown as { HTMLElement: { prototype: { scrollIntoView: (...a: unknown[]) => void } } }).HTMLElement.prototype;
-  const realScroll = proto.scrollIntoView;
-  const scrolled: (string | null)[] = [];
-  proto.scrollIntoView = function (this: Element) {
-    if (this.closest("#discussBody")) scrolled.push(this.getAttribute("data-turn-key"));
-  };
-  try {
-    (document.querySelector(`#discussBody [data-turn-key="${key}"] [data-discuss-apply]`) as HTMLButtonElement).click();
-    await settle();
-    // The card is closed and the reader moves to another tab while it runs.
-    (card.querySelector("[data-sel-card-close]") as HTMLButtonElement).click();
-    showTab("conn");
-    switched.length = 0;
-    release();
-    await settle();
-  } finally {
-    proto.scrollIntoView = realScroll;
-    applyGate = null;
-    applyAnswer = () => json({ ok: true, committed: true });
-  }
-  expect(switched).toEqual([]);
-  expect(tabActive()).toBe(false);
-  expect(scrolled).toEqual([]);
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("refused");
-});
-
 /** Give `el` a laid-out box, or none, for the visibility checks (happy-dom lays nothing out). */
 function boxOf(el: Element, has: () => boolean): void {
   (el as unknown as { getClientRects: () => unknown[] }).getClientRects = () => (has() ? [{ width: 100, height: 20 }] : []);
 }
 
-test("class check S2: an inline Apply refused while its card is hidden with its text (graph mode) shows on the Discuss tab", async () => {
+test("class check S2: an inline Apply refused while its card is hidden with its text (graph mode) goes to the Explained row", async () => {
   const card = await followCardWithEdit("turn-65", 65);
   const key = card.getAttribute("data-sel-turn");
   const wrap = document.getElementById("articleWrap")!;
@@ -1632,9 +1583,8 @@ test("class check S2: an inline Apply refused while its card is hidden with its 
     delete (wrap as unknown as Record<string, unknown>).getClientRects;
   }
   expect(card.isConnected).toBe(true);
-  expect(switched).toEqual([DISCUSS_TAB]);
-  expect(tabActive()).toBe(true);
-  expect(paneEdit(key)?.getAttribute("data-edit-state")).toBe("refused");
+  expect(rowed).toEqual([key!]);
+  expect(editOf(key)?.state).toBe("refused");
 });
 
 // Surface 3: the card and the bar stay where the reader sees them.
@@ -1788,8 +1738,7 @@ test("class check S2: the page renders again while an inline Apply runs: the car
     expect(card.querySelector("[data-discuss-apply]")?.textContent).toBe("Applying…");
   });
   expect(card.isConnected).toBe(true);
-  expect(switched).toEqual([]);
-  expect(tabActive()).toBe(false);
+  expect(rowed).toEqual([]);
   expect(card.querySelector(".wiki-discuss-edit")?.getAttribute("data-edit-state")).toBe("refused");
   expect(card.querySelector(".wiki-discuss-edit")?.textContent).toContain(STALE);
 });
@@ -1971,12 +1920,12 @@ test("PR 913 F4 + CI, Discuss v3 P1: a turn card's head names the «Runs as» us
     push!("done", { answer: "ok", proposedEdit: null });
     close!();
     await settle();
-    // «as Kari ▾» → Ola: the card's turn is still Kari's, never repainted.
-    (document.querySelector("#discussBody [data-discuss-as]") as HTMLButtonElement).click();
-    document.querySelector<HTMLSelectElement>("#discussBody .wiki-discuss-user-select")!.value = "u2";
-    (document.querySelector("#discussBody [data-discuss-pick-user]") as HTMLButtonElement).click();
+    // A pick of Ola (R3; the who box's own handler also closes the card, the
+    // pane's «as» menu that left it open went with the tab in P6): the card's
+    // turn is still Kari's, never repainted.
+    pickDiscussUser("u2");
     await settle();
-    expect(document.querySelector("#discussBody [data-discuss-as]")!.textContent).toBe("as Ola ▾");
+    expect(discussRunsAsHere()).toMatchObject({ state: "user", name: "Ola" });
     expect(sub()).toBe("· a turn in Kari's discussion of this page");
     // A card placed now names the picked user from the moment it is placed.
     await selectText("Check the berth list.");
@@ -2128,19 +2077,16 @@ test("a send held back past 5 s: the inline card and the pane both say it is sti
     act(document.getElementById("wikiExplainBtn")!);
     await settle();
     const card = document.querySelector('#articleWrap .wiki-sel-card[data-sel-card="explain"][data-sel-turn]')!;
-    const pane = () => document.querySelector("#discussBody .wiki-discuss-turn");
     expect(card.querySelector(".wiki-discuss-status")?.textContent).toBe("Starting the turn…");
     expect(waiting(card)).toBeNull();
     expect(held.size).toBe(1);
     for (const cb of held.values()) cb();
     await settle();
     expect(waiting(card)).toBe(DISCUSS_WAITING_TEXT);
-    expect(waiting(pane())).toBe(DISCUSS_WAITING_TEXT);
     answer();
     await settle();
     expect(held.size).toBe(0);
     expect(waiting(card)).toBeNull();
-    expect(waiting(pane())).toBeNull();
     push!("turn", { turnId: "wait-1", seq: 1, discussionId: "thread-wait" });
     push!("done", { answer: "taken", proposedEdit: null });
     close!();
@@ -2436,7 +2382,7 @@ test("fix round 1 batch 2 F1c: a card placed while the light read is pending, th
   }
 });
 
-test("fix round 2 batch 2 F1: a card whose POST was refused `no-user` says «not sent», and a pick in the Discuss tab afterwards never names the picked user in it", async () => {
+test("fix round 2 batch 2 F1: a card whose POST was refused `no-user` says «not sent», and a pick afterwards never names the picked user in it", async () => {
   discussWiki = "w-r2b2";
   const noUser = () => json({ error: "pick the user this discussion belongs to: b-f has no default chat user", reason: "no-user", bot: "b-f", users: [{ id: "u1", name: "Kari" }, { id: "u2", name: "Ola" }] }, 422);
   threadRead = (url: string) => {
@@ -2457,9 +2403,10 @@ test("fix round 2 batch 2 F1: a card whose POST was refused `no-user` says «not
     expect(subEl.textContent).toBe("· not sent");
     expect(card.hasAttribute("data-sel-who-pending")).toBe(false);
     postAnswer = null;
-    // The refusal's picker in the Discuss tab (the path that leaves inline cards open).
-    document.querySelector<HTMLSelectElement>("#discussBody .wiki-discuss-user-select")!.value = "u2";
-    (document.querySelector("#discussBody [data-discuss-pick-user]") as HTMLButtonElement).click();
+    // A pick of the refusal's user (R3, called as such: the who box's handler
+    // also closes the card, the tab's picker that left it open is gone since P6).
+    expect(discussWhoUsersHere().users.map((u) => u.id)).toEqual(["u1", "u2"]);
+    pickDiscussUser("u2");
     await settle();
     expect(discussRunsAsHere()).toEqual({ state: "user", userId: "u2", name: "Ola" });
     expect(card.isConnected).toBe(true);
@@ -2975,7 +2922,7 @@ test("fix round 1 batch 2 D: a card's Continue whose copy fails focuses and sele
   }
 });
 
-test("fix round 1 batch 2 F: after a card's 409 closed the Discuss tab holds only the re-read thread's turns, and the card still says why it closed", async () => {
+test("fix round 1 batch 2 F: after a card's 409 closed the discussion holds only the re-read thread's turns, and the card still says why it closed", async () => {
   discussWiki = "w-b2-f";
   let reread = false;
   const fresh = { id: "f-new", discussionId: "thread-f-new", seq: 1, selection: null, question: "Fresh?", answer: "Fresh answer.", endState: "done", error: null, toolCalls: [], proposedEdit: null, editAppliedAt: null, createdAt: 5 };
@@ -2989,8 +2936,7 @@ test("fix round 1 batch 2 F: after a card's 409 closed the Discuss tab holds onl
     postAnswer = () => json({ error: "that discussion was closed (Start over); ask without it to start a new one", reason: "closed" }, 409);
     sendCardFollowUp(card, "Still there?");
     await settle();
-    const tabTurns = Array.from(document.querySelectorAll("#discussBody .wiki-discuss-turn"));
-    expect(tabTurns.map((t) => t.querySelector(".wiki-discuss-q")?.textContent ?? "")).toEqual(["Fresh?"]);
+    expect(discussionHere()!.turns.map((t) => t.question)).toEqual(["Fresh?"]);
     expect(card.hasAttribute("data-sel-closed")).toBe(true);
     expect(card.querySelector(".wiki-sel-card-body")!.textContent).toContain("started over elsewhere");
   } finally {
@@ -3012,17 +2958,17 @@ function cardBox(card: Element): { input: HTMLInputElement; send: HTMLButtonElem
   };
 }
 
-test("fix round 1 batch 3 E: a Discuss-tab turn running while a card is open disables the card's Send with the reason; when it ends, Send is back and the reason gone", async () => {
+test("fix round 1 batch 3 E: a whole-page turn (the page card's form) running while a card is open disables the card's Send with the reason; when it ends, Send is back and the reason gone", async () => {
   discussWiki = "w-b3-tab";
   threadRead = () => json({ userId: "u1", bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
   try {
     const card = await cardWithFollowUp("tb");
     const box = cardBox(card);
     expect(box.send.disabled).toBe(false);
-    (document.getElementById("wikiDiscussInput") as HTMLTextAreaElement).value = "From the tab?";
-    (document.getElementById("wikiDiscussAskBtn") as HTMLElement).click();
+    expect("key" in startInlineTurn("About the page?", null, "explore")).toBe(true);
     await settle();
-    expect(posts.at(-1)).toMatchObject({ question: "From the tab?", sentFrom: "tab" });
+    expect(posts.at(-1)).toMatchObject({ question: "About the page?", sentFrom: "card" });
+    expect(posts.at(-1)!.selection).toBeUndefined();
     expect(box.send.disabled).toBe(true);
     expect(box.input.disabled).toBe(false);
     expect(box.msg.textContent).toContain("turn still running");
@@ -3169,7 +3115,7 @@ test("fix round 2 batch 1: while the card's own follow-up runs, before and after
   }
 });
 
-test("fix round 2 batch 1: a card whose box is hidden (its first turn never got an id) shows no busy line while a Discuss-tab turn runs", async () => {
+test("fix round 2 batch 1: a card whose box is hidden (its first turn never got an id) shows no busy line while a whole-page turn runs", async () => {
   discussWiki = "w-r2b1-gate";
   threadRead = () => json({ userId: "u1", bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
   postAnswer = () => json({ error: "the model is not reachable" }, 500);
@@ -3183,10 +3129,9 @@ test("fix round 2 batch 1: a card whose box is hidden (its first turn never got 
     postAnswer = null;
     const box = cardBox(card);
     expect(card.querySelector<HTMLFormElement>("form.wiki-sel-follow")!.hidden).toBe(true);
-    (document.getElementById("wikiDiscussInput") as HTMLTextAreaElement).value = "From the tab?";
-    (document.getElementById("wikiDiscussAskBtn") as HTMLElement).click();
+    startInlineTurn("About the page?", null, "explore");
     await settle();
-    expect(posts.at(-1)).toMatchObject({ question: "From the tab?", sentFrom: "tab" });
+    expect(posts.at(-1)).toMatchObject({ question: "About the page?", sentFrom: "card" });
     expect(card.isConnected).toBe(true);
     expect(card.querySelector<HTMLFormElement>("form.wiki-sel-follow")!.hidden).toBe(true);
     expect(box.msg.textContent).toBe("");
@@ -3218,7 +3163,7 @@ test("P3: «✎ Put this in the page» with an empty box is an Edit turn asking 
     expect(overtaken?.querySelector("ins")?.textContent).toBe(EDIT_NEW);
     expect(overtaken?.textContent).toContain("A newer turn of this discussion ran since");
     expect(card.querySelector("[data-discuss-apply]")).toBeNull();
-    expect(switched).toEqual([]);
+    expect(rowed).toEqual([]);
     overtaken!.querySelector<HTMLButtonElement>("[data-sel-ask-again]")!.click();
     await settle();
     expect(posts.at(-1)).toMatchObject({ mode: "edit", question: FOLLOW_QUESTION, originTurnId: "turn-p1" });
@@ -3314,13 +3259,11 @@ test("fix round 1 batch 2 D: a newer turn merged into the discussion while the c
     turn: { id, discussionId: "thread-d", seq, selection: null, question, answer: "A.", endState: "done", error: null, toolCalls: [], proposedEdit, editAppliedAt: null, createdAt: seq },
   });
   const newer = () => {
-    threadRead = () => json({ ...empty, thread: { id: "thread-d" }, messages: [row(D1, 1, "Q", { edits: [{ old: EDIT_OLD, new: EDIT_NEW }], dropped: [], overLimit: false }), row(D2, 2, "Elsewhere?", null)] });
-    // A thread read again: what a delete of an earlier discussion does.
-    const del = document.createElement("button");
-    del.setAttribute("data-discuss-delete-thread", "old-thread");
-    document.body.appendChild(del);
-    del.click();
-    del.remove();
+    // A read that lands with the /chat turn D2 after D1 (the tab's Delete of
+    // an earlier discussion read the thread again; nothing in the reader does
+    // while it holds the thread since P6, so the merge a read does stands in).
+    mergeThreadTurns(discussionHere()!, "thread-d", turnsFromThread([row(D1, 1, "Q", { edits: [{ old: EDIT_OLD, new: EDIT_NEW }], dropped: [], overLimit: false }), row(D2, 2, "Elsewhere?", null)] as never), "full");
+    setDiscussAgentEnabled(true); // a paint
   };
   try {
     const card = await followCardWithEdit(D1, 1);
@@ -3329,7 +3272,7 @@ test("fix round 1 batch 2 D: a newer turn merged into the discussion while the c
     await applyHeld(card, gateway, async () => {
       newer();
       await settle();
-      expect(document.querySelector(`#discussBody [data-turn-key="s:${D2}"]`)).toBeTruthy();
+      expect(discussionHere()!.turns.some((t) => t.key === `s:${D2}`)).toBe(true);
       // Still running: «Applying…», no «Ask again», the box held off.
       expect(card.querySelector("[data-discuss-apply]")?.textContent).toBe("Applying…");
       expect(card.querySelector("[data-sel-ask-again]")).toBeNull();
@@ -3420,3 +3363,219 @@ test("P5 fix round 1: a page render previews no edit; a reopened card of the cur
     threadRead = null;
   }
 });
+
+// ── Discuss v3 P6: the page card, «Ask here» in a card, «Change the wording» with no card ──
+
+/** The page with its head (the title block the page card goes under). */
+function renderPageWithHead(): void {
+  renderPage();
+  document.getElementById("articleWrap")!.insertAdjacentHTML("afterbegin", `<div class="wiki-article-head"><h1>Ferry</h1></div>`);
+}
+const pageCard = () => document.querySelector<HTMLElement>("#articleWrap .wiki-sel-card[data-sel-page]");
+
+test("P6 page card: 💬 Discuss opens it under the article head; its box sends a turn with no passage and no origin; it holds every whole-page turn, the read's ones (from /chat, the old tab) included", async () => {
+  discussWiki = "w-p6-page";
+  const old = { id: "p6-old", discussionId: "thread-p6", seq: 1, selection: null, question: "Typed in the old tab?", answer: "Old answer.", endState: "done", error: null, toolCalls: [], proposedEdit: null, editAppliedAt: null, createdAt: 1 };
+  const passageTurn = { ...old, id: "p6-pass", seq: 2, selection: NIGHT, question: "Explain this passage with context: what it means, why it is here, and what led to it.", answer: "Passage answer." };
+  const messages = [old, passageTurn].flatMap((t) => [{ id: `m-${t.id}`, role: "user", content: t.question, createdAt: t.seq, turn: t }, { id: `a-${t.id}`, role: "assistant", content: t.answer, createdAt: t.seq, turn: null }]);
+  threadRead = () => json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b", thread: { id: "thread-p6", name: "wiki: f", createdAt: 1 }, messages, closed: [], closedTotal: 0, oneShot: [] });
+  try {
+    renderPageWithHead();
+    await settle();
+    // An Explain card is open: the page card replaces it (D11).
+    await selectText(NIGHT);
+    act(document.getElementById("wikiExplainBtn")!);
+    await settle();
+    await endTurn();
+    expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(1);
+    expect(openDiscussPageCard(true)).toBe(true);
+    await settle();
+    const card = pageCard()!;
+    expect(card).toBeTruthy();
+    expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(1);
+    expect(card.previousElementSibling?.classList.contains("wiki-article-head")).toBe(true);
+    expect(card.querySelector(".wiki-sel-card-title")?.textContent).toContain("The whole page");
+    expect(card.querySelector(".wiki-sel-card-sub")?.textContent).toBe("· a turn in Kari's discussion of this page");
+    // The whole-page turn the read holds is in it, its question shown; the passage turn is not.
+    const turns = () => Array.from(card.querySelectorAll(".wiki-sel-turn"));
+    expect(turns().map((t) => t.querySelector(".wiki-sel-turn-q")?.textContent)).toEqual(["Typed in the old tab?"]);
+    expect(card.textContent).not.toContain("Passage answer.");
+    // The box is open and focused; «✎ Put this in the page» is offered (there is an answer).
+    const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]")!;
+    expect(card.querySelector<HTMLFormElement>("form.wiki-sel-follow")!.hidden).toBe(false);
+    expect(document.activeElement === input).toBe(true);
+    expect(card.querySelector<HTMLElement>("[data-sel-put]")!.hidden).toBe(false);
+    const n = posts.length;
+    input.value = "What is this page for?";
+    card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(posts.length).toBe(n + 1);
+    expect(posts.at(-1)).toMatchObject({ question: "What is this page for?", mode: "explore", sentFrom: "card", discussionId: "thread-p6" });
+    for (const k of ["selection", "originTurnId", "held", "before", "after"]) expect(posts.at(-1)![k]).toBeUndefined();
+    push!("turn", { turnId: "p6-new", seq: 3, discussionId: "thread-p6" });
+    push!("done", { answer: "It is for the ferry.", proposedEdit: null });
+    close!();
+    await settle();
+    expect(turns().map((t) => t.querySelector(".wiki-sel-turn-q")?.textContent)).toEqual(["Typed in the old tab?", "What is this page for?"]);
+    expect(card.getAttribute("data-sel-turns")!.split(" ").length).toBe(2);
+    // Two answered turns: «⌘ Continue in Claude Code» (D4).
+    expect(card.querySelector("[data-discuss-continue]")).toBeTruthy();
+    // «✎ Put this in the page» with an empty box: an Edit turn with the page's own question, still no passage.
+    (card.querySelector("[data-sel-put]") as HTMLButtonElement).click();
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ question: PAGE_PUT_QUESTION, mode: "edit" });
+    expect(posts.at(-1)!.selection).toBeUndefined();
+    await endTurn();
+    // 💬 Discuss again: the same card, brought into view, not a second one.
+    openDiscussPageCard(true);
+    await settle();
+    expect(pageCard() === card).toBe(true);
+    expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(1);
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+  }
+});
+
+test("P6 page card: empty, it says what it is for and offers no «✎ Put this in the page»; a render of the page puts it back under the head, no «moved» note", async () => {
+  discussWiki = "w-p6-empty";
+  threadRead = () => json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  try {
+    renderPageWithHead();
+    await settle();
+    const card = openPageCard({ focus: true })!;
+    await settle();
+    expect(card.querySelector(".wiki-sel-card-body")!.textContent).toBe(PAGE_CARD_EMPTY);
+    expect(card.querySelector<HTMLElement>("[data-sel-put]")!.hidden).toBe(true);
+    renderPageWithHead();
+    await settle();
+    expect(card.isConnected).toBe(true);
+    expect(card.previousElementSibling?.classList.contains("wiki-article-head")).toBe(true);
+    expect(card.querySelector(".wiki-sel-card-moved")).toBeNull();
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+  }
+});
+
+test("P6 page card: a send refused as closed elsewhere (Start over in /chat) closes the card and says to open 💬 Discuss again; the thread is read again", async () => {
+  discussWiki = "w-p6-closed";
+  const reads: string[] = [];
+  threadRead = (url) => {
+    reads.push(url);
+    return json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b", thread: url.includes("who=1") || reads.length > 2 ? null : { id: "thread-old", name: "x", createdAt: 1 }, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  };
+  postAnswer = () => json({ error: "that discussion was closed", reason: "closed" }, 409);
+  try {
+    renderPageWithHead();
+    await settle();
+    const card = openPageCard()!;
+    await settle();
+    const before = reads.length;
+    card.querySelector<HTMLInputElement>("[data-sel-followup-input]")!.value = "Still there?";
+    card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ discussionId: "thread-old" });
+    expect(card.hasAttribute("data-sel-closed")).toBe(true);
+    expect(card.querySelector(".wiki-sel-card-body")!.textContent).toBe(PAGE_CARD_CLOSED_ELSEWHERE);
+    expect(card.querySelector<HTMLFormElement>("form.wiki-sel-follow")!.hidden).toBe(true);
+    expect(reads.length).toBeGreaterThan(before);
+    expect(discussionHere()!.discussionId).toBeNull();
+    // 💬 Discuss again, as the note says: a fresh page card, open, in its place.
+    postAnswer = null;
+    const fresh = openPageCard()!;
+    await settle();
+    expect(fresh === card).toBe(false);
+    expect(card.isConnected).toBe(false);
+    expect(fresh.hasAttribute("data-sel-closed")).toBe(false);
+    expect(fresh.querySelector<HTMLFormElement>("form.wiki-sel-follow")!.hidden).toBe(false);
+    expect(fresh.querySelectorAll(".wiki-sel-turn").length).toBe(0);
+  } finally {
+    postAnswer = null;
+    discussWiki = "w";
+    threadRead = null;
+  }
+});
+
+test("P6 «Ask here»: a passage's question answers in a card at the passage; once the live range is gone, the held place still puts it there; with no place, the Explained tab shows its row; the whole page answers in the page card", async () => {
+  discussWiki = "w-p6-ask";
+  threadRead = () => json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  const passageOf = (text: string) => ({ selection: text, before: "", after: "", atStart: false, atEnd: false, heading: "Brief" });
+  const rangeOver = (text: string): Range => {
+    const walker = document.createTreeWalker(document.querySelector(".wiki-article")!, 4);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const i = (t.textContent ?? "").indexOf(text);
+      if (i === -1) continue;
+      const r = document.createRange();
+      r.setStart(t, i);
+      r.setEnd(t, i + text.length);
+      return r;
+    }
+    throw new Error(text);
+  };
+  try {
+    renderPageWithHead();
+    await settle();
+    // A live range: the card under its paragraph, an Explore turn holding its place.
+    const live = rangeOver(NIGHT);
+    expect(askInDiscuss("Why unchanged?", passageOf(NIGHT), { range: live, held: holdPassage(document.getElementById("articleWrap")!, live) })).toBeNull();
+    await settle();
+    let card = document.querySelector<HTMLElement>('#articleWrap .wiki-sel-card[data-sel-card="ask"]')!;
+    expect(card).toBeTruthy();
+    expect(card.previousSibling?.nodeName).toBe("BR");
+    expect(posts.at(-1)).toMatchObject({ question: "Why unchanged?", mode: "explore", sentFrom: "card", selection: NIGHT, held: { at: expect.any(Number) } });
+    expect(posts.at(-1)!.originTurnId).toBeUndefined();
+    await endTurn();
+    // The range is from an article a render replaced: the held place puts the card at the same passage.
+    const stale = rangeOver(EDIT_OLD);
+    const held = holdPassage(document.getElementById("articleWrap")!, stale);
+    renderPageWithHead();
+    await settle();
+    expect(askInDiscuss("And the morning?", passageOf(EDIT_OLD), { range: stale, held })).toBeNull();
+    await settle();
+    card = document.querySelector<HTMLElement>('#articleWrap .wiki-sel-card[data-sel-card="ask"]')!;
+    expect(card.previousSibling?.textContent).toBe(EDIT_OLD);
+    await endTurn();
+    // No range and no held place: the turn is sent, the Explained tab shown for its row (D10).
+    const shown = listShown;
+    const n = posts.length;
+    document.querySelectorAll("#articleWrap .wiki-sel-card").forEach((c) => c.remove());
+    expect(askInDiscuss("Where did it go?", passageOf("Words the page no longer has."), { range: null, held: null })).toBeNull();
+    await settle();
+    expect(posts.length).toBe(n + 1);
+    expect(listShown).toBe(shown + 1);
+    expect(document.querySelector('#articleWrap .wiki-sel-card[data-sel-card="ask"]')).toBeNull();
+    // A turn still running: refused before any card, in the words the panel shows.
+    expect(askInDiscuss("Again?", null)).toContain("still running");
+    await endTurn();
+    // The whole page: the page card, the turn in it with no passage.
+    expect(askInDiscuss("About the whole page?", null)).toBeNull();
+    await settle();
+    expect(pageCard()?.querySelector(".wiki-sel-turn-q")?.textContent).toBe("About the whole page?");
+    expect(posts.at(-1)!.selection).toBeUndefined();
+    await endTurn();
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+  }
+});
+
+test("P6: «Change the wording» on a turn no card shows asks the Explained module to open its group's card, never a tab", async () => {
+  const card = await followCardWithEdit("turn-p6-rw", 1000);
+  const key = card.getAttribute("data-sel-turn")!;
+  (card.querySelector("[data-sel-card-close]") as HTMLButtonElement).click();
+  openedFor.length = 0;
+  const b = document.createElement("button");
+  b.setAttribute("data-discuss-reword", key);
+  document.body.appendChild(b);
+  b.click();
+  b.remove();
+  expect(openedFor).toEqual([key]);
+  // Settled: later tests start turns again.
+  const d = document.createElement("button");
+  d.setAttribute("data-discuss-discard", key);
+  document.body.appendChild(d);
+  d.click();
+  d.remove();
+});
+

@@ -68,10 +68,6 @@ export const WIKI_READ_SLICE_HIDDEN_SELECTOR = [
   '[data-selact="handoff"]',
   "#wikiDiscussHandoffPageBtn",
   "#wikiDiscussHandoffPanel",
-  // Discuss P3's tab and its body: `POST /api/wiki/discuss` and
-  // `/api/wiki/discuss/continue` are in the dropped `wiki` group.
-  '[data-conntab="discuss"]',
-  "#discussBody",
   // Discuss v3 P5's Explained tab: its turns are the same thread's.
   '[data-conntab="explained"]',
   "#explainedBody",

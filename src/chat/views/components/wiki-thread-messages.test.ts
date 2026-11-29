@@ -4,15 +4,18 @@ import { Window } from "happy-dom";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
 import { CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
-import { EXPLAIN_QUESTION, STORED_EDIT_MARKER } from "../../../wiki/discuss-bounds.ts";
+import { EXPLAIN_QUESTION, STORED_EDIT_MARKER, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-discuss-state.ts";
 
 /**
  * How /chat draws a wiki thread's stored answer (Discuss v2 PR 4, fix round 2).
  * A turn that proposed an edit is stored with `STORED_EDIT_MARKER` in place of
- * its edit block, pointing to the page's Discuss tab. On an open wiki thread
- * that is right (the pane shows the edit card); a closed one has no Apply
- * anywhere, so /chat says what «Earlier discussions» says instead.
+ * its edit block, pointing to the edit's card on the page. On an open wiki
+ * thread that is right; a closed one has no Apply anywhere, so /chat says the
+ * earlier discussion cannot apply it. An answer stored before Discuss v3 P6
+ * carries the retired marker that named the pane's Discuss tab: every known
+ * marker matches (`STORED_EDIT_MARKERS`), and an open thread shows the
+ * current one in its place.
  *
  * Harness: the REAL `appendMessage` (with the header and label helpers next to
  * it) lifted out of `views/page.ts`, plus the real `threadKindScript()`, over a
@@ -97,35 +100,46 @@ async function harness(threads: Record<string, unknown>[], activeThreadId: strin
   };
 }
 
-const ANSWER = `The page says six; the timetable says seven.\n\n${STORED_EDIT_MARKER}\n\nRead: notes/harbour.md`;
+const answerWith = (marker: string) => `The page says six; the timetable says seven.\n\n${marker}\n\nRead: notes/harbour.md`;
+const ANSWER = answerWith(STORED_EDIT_MARKER);
+/** The marker every answer stored before Discuss v3 P6 carries. */
+const OLD_MARKER = "_(Proposed edit: preview and apply it in the page's Discuss tab.)_";
 const closedWiki = { id: "t-closed", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md", closedAt: 5 };
 const openWiki = { id: "t-open", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md" };
 const chat = { id: "t-chat", name: "main", kind: "chat" };
 const NOTE_TEXT = "(This answer proposed an edit; an earlier discussion cannot apply it.)";
 
 describe("/chat on a wiki thread whose turn proposed an edit", () => {
-  test("a closed one says the earlier discussion cannot apply it, not to preview and apply it in the Discuss tab", async () => {
-    expect(EARLIER_EDIT_NOTE).toContain("earlier discussion cannot apply it");
-    const h = await harness([chat, closedWiki], closedWiki.id);
-    const text = h.showStored(closedWiki.id, ANSWER);
-    expect(text).not.toContain("preview and apply");
-    expect(text).toContain(NOTE_TEXT);
-    // The rest of the answer stays.
-    expect(text).toContain("The page says six; the timetable says seven.");
-    expect(text).toContain("Read: notes/harbour.md");
+  test("the known markers: the current one first, then the retired one that named the Discuss tab", () => {
+    expect(STORED_EDIT_MARKERS).toEqual([STORED_EDIT_MARKER, OLD_MARKER]);
+    expect(STORED_EDIT_MARKER).not.toContain("Discuss tab");
   });
 
-  test("an open one keeps the pointer: the page's Discuss tab has the edit card", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    const text = h.showStored(openWiki.id, ANSWER);
-    expect(text).toContain("(Proposed edit: preview and apply it in the page's Discuss tab.)");
-    expect(text).not.toContain("earlier discussion cannot apply");
-  });
+  for (const [label, marker] of [["current", STORED_EDIT_MARKER], ["retired (before P6)", OLD_MARKER]] as const) {
+    test(`a closed one with the ${label} marker says the earlier discussion cannot apply it`, async () => {
+      expect(EARLIER_EDIT_NOTE).toContain("earlier discussion cannot apply it");
+      const h = await harness([chat, closedWiki], closedWiki.id);
+      const text = h.showStored(closedWiki.id, answerWith(marker));
+      expect(text).not.toContain("preview and apply");
+      expect(text).toContain(NOTE_TEXT);
+      // The rest of the answer stays.
+      expect(text).toContain("The page says six; the timetable says seven.");
+      expect(text).toContain("Read: notes/harbour.md");
+    });
 
-  test("a chat thread's message is left as it is", async () => {
+    test(`an open one with the ${label} marker shows the current pointer: the edit's card on the page`, async () => {
+      const h = await harness([chat, openWiki], openWiki.id);
+      const text = h.showStored(openWiki.id, answerWith(marker));
+      expect(text).toContain("(Proposed edit: preview and apply it in its card on the wiki page.)");
+      expect(text).not.toContain("Discuss tab");
+      expect(text).not.toContain("earlier discussion cannot apply");
+    });
+  }
+
+  test("a chat thread's message is left as it is, whichever marker it carries", async () => {
     const h = await harness([chat, closedWiki], chat.id);
-    const text = h.showStored(chat.id, ANSWER);
-    expect(text).toContain("(Proposed edit: preview and apply it in the page's Discuss tab.)");
+    expect(h.showStored(chat.id, ANSWER)).toContain("(Proposed edit: preview and apply it in its card on the wiki page.)");
+    expect(h.showStored(chat.id, answerWith(OLD_MARKER))).toContain("(Proposed edit: preview and apply it in the page's Discuss tab.)");
   });
 });
 

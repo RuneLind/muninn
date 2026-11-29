@@ -40,7 +40,7 @@ export type ThreadKind = "chat" | "wiki";
  *  stamp a connector on it, delete it by `/deltopic`). */
 export class WikiThreadRefused extends Error {
   constructor(what: string) {
-    super(`a wiki page's Discuss thread cannot ${what}; open it from the page's Discuss tab`);
+    super(`a wiki page's Discuss thread cannot ${what}; ask on its page in the wiki reader`);
     this.name = "WikiThreadRefused";
   }
 }

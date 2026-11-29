@@ -16,7 +16,7 @@
 // isClosedWikiThread, wikiAnswerForThread. Uses wiki-thread-bar.ts's
 // renderWikiBar and wikiClosedNote (a closed wiki thread's placeholder).
 
-import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKER } from "../../../wiki/discuss-bounds.ts";
+import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 
 /**
  * What /chat knows of a thread's kind, over the IIFE's `threads`: a wiki
@@ -42,17 +42,25 @@ export function threadKindScript(): string {
     var t = findThread(threadId);
     return !!t && t.kind === 'wiki' && !!t.closedAt;
   }
-  // A stored wiki answer carries the edit marker in place of its edit block,
-  // pointing to the page's Discuss tab. A closed thread has no Apply there, so
-  // its answers say what «Earlier discussions» says. With html set, the text
-  // is formatWebHtml output (a web conversation's assistant row); else markdown.
-  var WIKI_STORED_EDIT_MARKER = ${JSON.stringify(STORED_EDIT_MARKER)};
+  // A stored wiki answer carries an edit marker in place of its edit block,
+  // pointing to the edit's card on the page. A closed thread has no Apply
+  // there, so its answers say the earlier discussion cannot apply it; an open
+  // thread's answer stored with an older marker (one that named the retired
+  // Discuss tab) shows the current one. Every known marker matches
+  // (STORED_EDIT_MARKERS). With html set, the text is formatWebHtml output
+  // (a web conversation's assistant row); else markdown.
+  var WIKI_STORED_EDIT_MARKERS = ${JSON.stringify(STORED_EDIT_MARKERS)};
   var WIKI_EARLIER_EDIT_NOTE = ${JSON.stringify(EARLIER_EDIT_NOTE)};
   function wikiAnswerForThread(threadId, text, html) {
-    if (typeof text !== 'string' || !isClosedWikiThread(threadId)) return text;
-    var marker = html ? formatWebHtml(WIKI_STORED_EDIT_MARKER) : WIKI_STORED_EDIT_MARKER;
-    if (text.indexOf(marker) === -1) return text;
-    return text.split(marker).join(html ? formatWebHtml(WIKI_EARLIER_EDIT_NOTE) : WIKI_EARLIER_EDIT_NOTE);
+    if (typeof text !== 'string' || !isWikiThread(threadId)) return text;
+    var closed = isClosedWikiThread(threadId);
+    var note = closed ? WIKI_EARLIER_EDIT_NOTE : WIKI_STORED_EDIT_MARKERS[0];
+    var noteText = html ? formatWebHtml(note) : note;
+    for (var i = closed ? 0 : 1; i < WIKI_STORED_EDIT_MARKERS.length; i++) {
+      var marker = html ? formatWebHtml(WIKI_STORED_EDIT_MARKERS[i]) : WIKI_STORED_EDIT_MARKERS[i];
+      if (text.indexOf(marker) !== -1) text = text.split(marker).join(noteText);
+    }
+    return text;
   }
   `;
 }

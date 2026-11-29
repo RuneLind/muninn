@@ -53,8 +53,9 @@
  * Class check (round 3): a triple-clicked head title the body repeats, and a
  * selection across two DecisionLog items shown newest first, come back under
  * their passage when the unchanged page renders again; Explain while an
- * inline Apply runs is the classic card, so the Apply's 409 still shows on
- * the Discuss tab; an explainer's card hides with its frame in graph mode.
+ * inline Apply runs is the classic card, so the Apply's 409 still shows, on
+ * its Explained row (the Discuss tab until Discuss v3 P6); an explainer's
+ * card hides with its frame in graph mode.
  * The fixture gains `plans/frame.html` and `plans/titled.mdx` (no key), in
  * the first commit, and the DecisionLog page text before and after its log.
  */
@@ -416,11 +417,12 @@ test("the bar and the right-click menu offer the same actions; ⇧-right-click i
   await expect(bar(page).locator('[data-selact="follow"]')).toHaveCount(0);
 });
 
-test("«Explain with context» answers in an inline card under the paragraph: a turn of the page's thread, once in the pane", async ({ page }) => {
+test("«Explain with context» answers in an inline card under the paragraph: a turn of the page's thread, one Explained row", async ({ page }) => {
   test.setTimeout(180_000);
   await openPage(page);
-  // The pane is not on the Discuss tab: the turn needs no open pane.
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  // No Discuss tab (Discuss v3 P6), and the Explained tab is not shown: the turn needs no open pane.
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveCount(0);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   await dragSelect(page, NIGHT);
   await bar(page).locator("#wikiExplainBtn").click();
   const card = page.locator('#articleWrap .wiki-sel-card[data-sel-card="explain"]');
@@ -436,7 +438,7 @@ test("«Explain with context» answers in an inline card under the paragraph: a 
   expect(order.card).toBeGreaterThan(order.night);
   expect(order.card).toBeLessThan(order.morning);
   await expect(card.locator(".wiki-discuss-answer")).toContainText("EXPLAIN-ANSWER", { timeout: 90_000 });
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   await shot(page, "3-explain-card-answered");
 
   // The request carried the selection and its place; an Explore turn.
@@ -452,19 +454,17 @@ test("«Explain with context» answers in an inline card under the paragraph: a 
   expect(row!.selection).toBe(NIGHT);
 
   // The card links to the thread in /chat (Discuss v3 P2: «Open in chat ↗»
-  // replaced «Open in Discuss →»); the pane holds the same turn, once.
+  // replaced «Open in Discuss →»); the Explained tab lists the turn's passage, once.
   await expect(card.locator("[data-sel-card-chat]")).toHaveAttribute("href", new RegExp(`thread=${thread!.id}`));
-  await page.locator('[data-conntab="discuss"]').click();
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
-  const turns = page.locator("#discussBody .wiki-discuss-turn");
-  await expect(turns).toHaveCount(1);
-  await expect(turns.first().locator(".wiki-discuss-answer")).toContainText("EXPLAIN-ANSWER");
-  await expect(turns.first().locator(".wiki-discuss-chip")).toContainText("The night route");
-  await shot(page, "4-explain-turn-in-pane");
-  // After a reload the pane reads it back from the thread, still once.
+  await page.locator('[data-conntab="explained"]').click();
+  const rows = page.locator("#explainedBody .wiki-explained-row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("The night route");
+  await shot(page, "4-explain-row-in-pane");
+  // After a reload the reader reads it back from the thread, still once.
   await page.reload();
-  await page.locator('[data-conntab="discuss"]').click();
-  await expect(page.locator("#discussBody .wiki-discuss-turn")).toHaveCount(1);
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(page.locator("#explainedBody .wiki-explained-row")).toHaveCount(1, { timeout: 30_000 });
 });
 
 test("«Where else» lists the fixture's files and «History» its commits, with no model; a key chip opens its Trace", async ({ page }) => {
@@ -993,13 +993,16 @@ test("fix round 2 R2-1: Enter and ⇧F10 inside an answerable Question card and 
   test.info().annotations.push({ type: "R2-1 started", description: started.join(",") });
 });
 
-test("fix round 2 R2-2: the menu stays open while the Discuss pane scrolls; the article's scroll still closes it", async ({ page }) => {
+test("fix round 2 R2-2: the menu stays open while the right pane scrolls; the article's scroll still closes it", async ({ page }) => {
   await openPage(page, LONG);
-  await page.locator('[data-conntab="discuss"]').click();
-  await expect(page.locator("#discussBody")).toBeVisible();
-  // As a streaming turn makes it: taller than the pane, so its follow scroll moves it.
-  await page.locator("#discussBody").evaluate((b) => b.insertAdjacentHTML("beforeend", `<div id="e2eTall" style="height:3000px;flex:none"></div>`));
-  const paneScroll = (to: number) => page.locator("#discussBody").evaluate((b, to) => ((b.scrollTop = to), b.scrollTop), to);
+  // The Explained tab's body (the Discuss tab's until Discuss v3 P6): a pane scroller.
+  await page.locator('[data-conntab="explained"]').click();
+  await expect(page.locator("#explainedBody")).toBeVisible();
+  // Its list painted (the read landed), so nothing repaints over the block below.
+  await expect(page.locator("#explainedBody")).toContainText("Nothing is explained on this page yet", { timeout: 30_000 });
+  // Taller than the pane, so a scroll moves it.
+  await page.locator("#explainedBody").evaluate((b) => b.insertAdjacentHTML("beforeend", `<div id="e2eTall" style="height:3000px;flex:none"></div>`));
+  const paneScroll = (to: number) => page.locator("#explainedBody").evaluate((b, to) => ((b.scrollTop = to), b.scrollTop), to);
   const at = await dragSelect(page, LONG_TARGET);
   await expect(bar(page)).toBeVisible();
 
@@ -1464,7 +1467,7 @@ const pageText = () => readFile(path.join(root, REL), "utf8");
 
 /** «Add to Oppfølging» on the morning sentence, its turn stubbed to end with an
  *  edit (a row with that edit, the discuss POST answered in the page); the real
- *  preview gives the inline card its Apply. The Discuss tab is not shown. */
+ *  preview gives the inline card its Apply. The Explained tab is not shown. */
 async function followCardWithEdit(page: Page) {
   const proposedEdit = { edits: [{ claimIndex: 0, verdict: "", old: FOLLOW_OLD, new: FOLLOW_NEW, reason: "Two stops now." }], dropped: [], overLimit: false };
   const hash = createHash("sha256").update(await pageText()).digest("hex");
@@ -1480,28 +1483,28 @@ async function followCardWithEdit(page: Page) {
     frame("end", {});
   await page.route("**/api/wiki/discuss", (route) => route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body }), { times: 1 });
   await openPage(page);
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   await dragSelect(page, FOLLOW_OLD);
   await bar(page).locator('[data-selact="follow"]').click();
   const card = page.locator('#articleWrap .wiki-sel-card[data-sel-card="follow"]');
   await expect(card.locator('.wiki-discuss-edit[data-edit-state="ready"] [data-discuss-apply]')).toBeVisible();
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   return card;
 }
 
-test("«Change the wording» on an inline card fills the card's own box, focused and marked to send an Edit turn; the Discuss tab stays closed (Discuss v3 P3)", async ({ page }) => {
+test("«Change the wording» on an inline card fills the card's own box, focused and marked to send an Edit turn; the Explained tab is not opened (Discuss v3 P3)", async ({ page }) => {
   const card = await followCardWithEdit(page);
   await card.locator("[data-discuss-reword]").click();
   const input = card.locator("[data-sel-followup-input]");
   await expect(input).toHaveValue("Propose another wording for that edit, for the same passage: ");
   await expect(input).toBeFocused();
   await expect(card.locator("[data-sel-followup-send]")).toHaveText("Send as edit");
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   await shot(page, "9-reword-from-card");
   expect(await pageText()).toBe(PAGE);
 });
 
-test("fix round 2 R2-4 (Discuss v3 P5): Apply on an inline card, the card closed while Apply runs, the page changed meanwhile: the card opens again with the turn's refusal, not the Discuss tab", async ({ page }) => {
+test("fix round 2 R2-4 (Discuss v3 P5): Apply on an inline card, the card closed while Apply runs, the page changed meanwhile: the card opens again with the turn's refusal, not its Explained row", async ({ page }) => {
   const card = await followCardWithEdit(page);
   const key = await card.getAttribute("data-sel-turn");
   // The real Apply request, held until the card is closed and the page has changed on disk.
@@ -1524,7 +1527,7 @@ test("fix round 2 R2-4 (Discuss v3 P5): Apply on an inline card, the card closed
     expect(answer.status()).toBe(409);
     const refused = page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"] .wiki-discuss-edit[data-edit-state="refused"]`);
     await expect(refused).toBeVisible();
-    await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+    await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
     await shot(page, "18-refused-after-card-closed");
   } finally {
     await page.unroute("**/api/wiki/discuss/apply");
@@ -1533,7 +1536,7 @@ test("fix round 2 R2-4 (Discuss v3 P5): Apply on an inline card, the card closed
   expect(await pageText()).toBe(PAGE);
 });
 
-test("class check S2 (Discuss v3 P5): Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the Apply's 409 then opens the Apply's card again, in its place, not the Discuss tab", async ({ page }) => {
+test("class check S2 (Discuss v3 P5): Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the Apply's 409 then opens the Apply's card again, in its place, not its Explained row", async ({ page }) => {
   const card = await followCardWithEdit(page);
   const key = await card.getAttribute("data-sel-turn");
   const discussPosts: string[] = [];
@@ -1567,7 +1570,7 @@ test("class check S2 (Discuss v3 P5): Explain from another selection while an in
     const turn = page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"]`);
     await expect(turn.locator('.wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
     await expect(turn).not.toContainText("A newer turn follows");
-    await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+    await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
     expect(discussPosts.length).toBe(0);
   } finally {
     await page.unroute("**/api/wiki/discuss/apply");
@@ -1576,7 +1579,7 @@ test("class check S2 (Discuss v3 P5): Explain from another selection while an in
   expect(await pageText()).toBe(PAGE);
 });
 
-test("fix round 1 batch 2 correction: an Apply's 409 while a classic Explain card is still streaming leaves that card and its stream; the outcome is in the Discuss tab", async ({ page }) => {
+test("fix round 1 batch 2 correction: an Apply's 409 while a classic Explain card is still streaming leaves that card and its stream; the outcome is on its Explained row", async ({ page }) => {
   const card = await followCardWithEdit(page);
   const key = await card.getAttribute("data-sel-turn");
   let endStream: () => void = () => {};
@@ -1605,8 +1608,9 @@ test("fix round 1 batch 2 correction: an Apply's 409 while a classic Explain car
     const applied = page.waitForResponse((r) => r.url().includes("/api/wiki/discuss/apply") && r.request().postData()?.includes("previewHash") === true && !r.request().postData()?.includes('"preview":true'));
     release();
     expect((await applied).status()).toBe(409);
-    await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
-    await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
+    // Ruling 1 (Discuss v3 P6): the Explained tab, the group's row showing the refusal on one line.
+    await expect(page.locator('[data-conntab="explained"]')).toHaveClass(/\bactive\b/);
+    await expect(page.locator('#explainedBody .wiki-explained-outcome[data-outcome="refused"]')).toHaveCount(1);
     await expect(page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"]`)).toHaveCount(0);
     // The stream the reader started still lands in its card.
     endStream();
@@ -1621,7 +1625,7 @@ test("fix round 1 batch 2 correction: an Apply's 409 while a classic Explain car
   expect(await pageText()).toBe(PAGE);
 });
 
-test("Apply on an inline card: the page renders again with the card back at the new text, its applied note focused; the Discuss tab stays closed (Discuss v3 P3)", async ({ page }) => {
+test("Apply on an inline card: the page renders again with the card back at the new text, its applied note focused; the Explained tab is not opened (Discuss v3 P3)", async ({ page }) => {
   const card = await followCardWithEdit(page);
   await card.locator("[data-discuss-apply]").click();
   await expect.poll(() => pageText()).toBe(PAGE.replace(FOLLOW_OLD, FOLLOW_NEW));
@@ -1630,7 +1634,7 @@ test("Apply on an inline card: the page renders again with the card back at the 
   await expect(applied).toContainText("Applied to the page, with a log.md entry and a commit.");
   await expect(applied.locator(".wiki-discuss-edit-done")).toBeFocused();
   await expect(card.locator(".wiki-sel-card-moved")).toHaveCount(0);
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   await shot(page, "10-applied-from-card");
 });
 

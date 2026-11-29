@@ -1691,7 +1691,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // rendered article. No-op on a page with none of them.
       const reader = data.reader;
       // Discuss P1: «Ask Claude Code» where the wiki opts in, for an admin;
-      // P3: the Discuss tab where the wiki has an agent.
+      // P3: the wiki agent (the cards, the page card and the Explained tab).
       setDiscussHandoffEnabled(reader?.discussHandoff === true, reader?.discussAgent === true);
       setSelectionMenuPage(reader);
       const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
@@ -2706,7 +2706,7 @@ export function boot(): { dispose(): void } {
   initRailResize();
   initPaneResize();
   initDiscussHandoff({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath });
-  initDiscussTab({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath, switchTab: (tab) => switchConnTab(tab), reload: () => reloadPageInPlace(currentRelPath ?? undefined) });
+  initDiscussTab({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath, reload: () => reloadPageInPlace(currentRelPath ?? undefined) });
   initExplained({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath, switchTab: (tab) => switchConnTab(tab), titleFor: (rel) => allPages.find((p) => p.relPath === rel)?.title ?? null });
   initPaneToggles();
   // The one-time cleanup that ships with the removal of `Recently opened`: the

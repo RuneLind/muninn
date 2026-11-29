@@ -7,7 +7,12 @@
  *
  * - The turns come from the page's light thread read, which carries the live
  *   thread's messages since P5 (`loadWho` in `wiki-discuss-tab.ts`): one
- *   request per page open, no closed threads or one-shot turns.
+ *   request per page open, no closed threads or one-shot turns. Showing the
+ *   tab runs the full read once per page (P6), whose one-shot turns are the
+ *   closed «Before threads» list at the bottom.
+ * - The whole-page group is the page card's (P6, D13): its row, a `&turn=`
+ *   link to one of its turns and an Apply's outcome open the page card under
+ *   the title, never «current».
  * - Placing a group (`placeExplained`) never guesses (D10): the held passage
  *   where it was, then the stored selection and its context under a bar, then
  *   an applied edit's stored place under the same bar. A group with no place
@@ -22,23 +27,25 @@
  *   and is taken off the URL, so a later reload follows `sessionStorage`.
  * - A link and the memo never replace a card the reader has open; an
  *   Apply's end replaces an idle one (D11) but never a typed follow-up or a
- *   running turn, whose outcome goes to the Discuss tab (`reopenDecision`
- *   in the model, P5 fix round 1 batch 2). The reader's own presses (rows,
- *   marks, the crumb, D6) replace the open card, as a new Explain does.
+ *   running turn (`reopenDecision` in the model, P5 fix round 1 batch 2):
+ *   that outcome goes to this tab, on its group's row (P6, ruling 1), which
+ *   opens the card as any row does. The reader's own presses (rows, marks,
+ *   the crumb, D6) replace the open card, as a new Explain does.
  * - D6: Explain on a selection at an explained group's place (a follow-up
  *   group's too) opens its card and sends nothing (`reExplain`, the selection
  *   menu's hook).
- * - Shown exactly where the Discuss tab is (a wiki agent, not read-only) and
- *   the page has an article (not an explainer, which has no text to mark).
- *   None of its controls sends anything: rows, marks and the crumb open cards.
+ * - Shown exactly where the wiki agent is (not read-only) and the page has an
+ *   article (not an explainer, which has no text to mark). None of its
+ *   controls sends a turn: rows, marks and the crumb open cards; a row's
+ *   «Check again» previews a lost Apply's turn again.
  */
 
 import { revealRange } from "./wiki-hash-target.ts";
-import { discussAgentOn, discussAnchors, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab, showTurnInDiscuss } from "./wiki-discuss-tab.ts";
-import { findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
-import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource } from "./wiki-explained-model.ts";
+import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
+import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
+import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
 import { hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
-import { cardStreaming, openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
+import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 
 export const EXPLAINED_TAB = "explained";
@@ -125,7 +132,7 @@ function article(): HTMLElement | null {
   return document.querySelector<HTMLElement>("#articleWrap .wiki-article");
 }
 
-/** The tab is offered here: the Discuss tab's gate, and an article to mark. */
+/** The tab is offered here: the wiki agent's gate, and an article to mark. */
 export function explainedOn(): boolean {
   return discussAgentOn() && !!article();
 }
@@ -183,7 +190,7 @@ function syncMarks(groups: ExplainedGroup[]): void {
       tpl.innerHTML = explainedMarkHtml(g.id, g.turns.length);
       const el = tpl.content.firstElementChild;
       if (!el) continue;
-      insertExplainedMark(a, f.range, el, discussAnchors());
+      insertExplainedMark(a, f.range, el, []);
       placed.add(g.id);
     }
     marksFor = { article: a, sig };
@@ -235,13 +242,37 @@ function tabShown(): boolean {
   return !!document.querySelector(`[data-conntab="${EXPLAINED_TAB}"].active`);
 }
 
+/** Turns whose Apply outcome no card could show (P6, ruling 1): their
+ *  group's row says it until the reader opens that group's card. */
+const rowOutcomes = new Set<string>();
+
+/** The routed outcomes by group id (a turn's newest one per group). */
+function outcomesFor(groups: ExplainedGroup[]): Map<string, RowOutcome> {
+  const out = new Map<string, RowOutcome>();
+  for (const g of groups) {
+    for (const t of g.turns) {
+      if (!rowOutcomes.has(t.key)) continue;
+      const o = rowOutcomeOf(t);
+      if (o) out.set(g.id, o);
+    }
+  }
+  return out;
+}
+
 function paintList(groups: ExplainedGroup[]): void {
   const body = document.getElementById(EXPLAINED_BODY_ID);
   if (!body) return;
-  const html = explainedListHtml(groups, { placed, chatHref: discussPopOutHrefHere(), others: others?.page === pageKey() ? others.links : null, now: Date.now(), read: explainedRead(discussionHere()) });
+  const d = discussionHere();
+  const html =
+    explainedListHtml(groups, { placed, chatHref: discussPopOutHrefHere(), others: others?.page === pageKey() ? others.links : null, now: Date.now(), read: explainedRead(d), outcomes: outcomesFor(groups) }) +
+    beforeThreadsHtml(d?.oneShot);
   if (body.dataset.drawn !== html) {
+    // «Before threads» stays open across a repaint the reader opened it for.
+    const wasOpen = !!body.querySelector("details[data-explained-before][open]");
     body.innerHTML = html;
     body.dataset.drawn = html;
+    const det = body.querySelector<HTMLDetailsElement>("details[data-explained-before]");
+    if (det && wasOpen) det.open = true;
   }
 }
 
@@ -335,11 +366,11 @@ function maybeRestore(groups: ExplainedGroup[]): void {
   if (link && link.relPath === deps.relPath()) {
     const g = groupForLink(groups, link.turn);
     if (!g) return;
-    // The whole-page group opens the Discuss tab at the linked turn, not a
-    // card: nothing to replace, and never the Explained tab after it.
+    // The whole-page group opens the page card scrolled to the linked turn
+    // (P6, ruling 2), by the same link rule as any card.
     if (g.id === PAGE_GROUP) {
       const t = g.turns.find((x) => x.turnId === link.turn) ?? g.turns[g.turns.length - 1];
-      if (t) showTurnInDiscuss(t.key);
+      if (askReopen("link", g, load).place) openGroup(g.id, { turnKey: t?.key });
       return;
     }
     if (askReopen("link", g, load).place && !openGroup(g.id)) openTab();
@@ -395,6 +426,8 @@ function repaint(): void {
   if (tabShown()) {
     paintList(groups);
     void loadOthers();
+    // The full read, once per page: its one-shot turns are «Before threads».
+    if (explainedOn() && !discussionHere()?.load) loadDiscussThread(false);
   }
   maybeRestore(groups);
   rememberCard(false);
@@ -409,15 +442,18 @@ function openTab(): void {
 
 /**
  * Open group `id`'s card at its passage with every turn, or bring the open
- * one into view. The whole-page group opens the Discuss tab (until P6 gives
- * it a card). Null when the group has no place (D10) or no card opened.
+ * one into view. The whole-page group opens the page card under the title
+ * (P6, D13), scrolled to `turnKey` when given (ruling 2). Null when the group
+ * has no place (D10) or no card opened. The group's outcome line, if an
+ * Apply put one on its row, is done: the card shows the outcome now.
  */
-function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean } = {}): HTMLElement | null {
+function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean; turnKey?: string } = {}): HTMLElement | null {
   const g = groupsHere().find((x) => x.id === id);
   if (!g) return null;
   if (g.id === PAGE_GROUP) {
-    openDiscussTab();
-    return null;
+    const card = openPageCard({ scrollTo: o.turnKey ?? g.turns[g.turns.length - 1]?.key, quiet: o.quiet });
+    if (card) for (const t of g.turns) rowOutcomes.delete(t.key);
+    return card;
   }
   const keys = g.turns.map((t) => t.key);
   const open = openThreadCard();
@@ -431,8 +467,9 @@ function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean } = {})
   if (!f || !a) return null;
   const d = discussionHere();
   const name = d?.userId ? discussUserNameHere(d.userId) : null;
-  const card = openTurnCard({ keys, kind: g.action === "follow" ? "follow" : "explain", range: f.range, held: g.held, collapsed: o.collapsed, sub: inlineTurnSub(name) });
+  const card = openTurnCard({ keys, kind: g.action === "follow" ? "follow" : g.action === "ask" ? "ask" : "explain", range: f.range, held: g.held, collapsed: o.collapsed, sub: inlineTurnSub(name) });
   if (card && !o.quiet) revealRange(a, f.range, f.block);
+  if (card) for (const t of g.turns) rowOutcomes.delete(t.key);
   return card;
 }
 
@@ -468,9 +505,10 @@ function sameRange(x: Range, y: Range): boolean {
 
 /** Where an Apply's outcome lands when no card shows its turn (Discuss v3
  *  P5): its card opened again (over no card or an idle one) where its passage
- *  shows, its own card (shown, or hidden by a lens when `render`), or null
- *  for the tab, as `reopenDecision` says. A turn parked out of the thread
- *  (`closedCardTurns`) has no group here, so its outcome goes to the tab. */
+ *  shows (the page card for a whole-page turn, P6), its own card (shown, or
+ *  hidden by a lens when `render`), or null for its group's row, as
+ *  `reopenDecision` says. A turn parked out of the thread
+ *  (`closedCardTurns`) has no group here: null, and no row shows it. */
 function reopenFor(key: string, render: boolean): HTMLElement | null {
   const g = groupsHere().find((x) => x.turns.some((t) => t.key === key));
   if (!g) return null;
@@ -478,6 +516,20 @@ function reopenFor(key: string, render: boolean): HTMLElement | null {
   const r = askReopen("apply", g, "in-app", render, f ? passageSeen(f) : "shown");
   if (r.outcome === "open-card") return openThreadCard();
   return r.place ? openGroup(g.id, { quiet: true }) : null;
+}
+
+/** An Apply's outcome no card can show (P6, ruling 1): the tab is shown and
+ *  the turn's group's row says the outcome on one line. */
+function outcomeToRow(key: string): void {
+  rowOutcomes.add(key);
+  openTab();
+}
+
+/** «Change the wording» with no card showing turn `key` (P6, ruling 1): the
+ *  card of its group, opened as a row opens it. */
+function openFor(key: string): HTMLElement | null {
+  const g = groupsHere().find((x) => x.turns.some((t) => t.key === key));
+  return g ? openGroup(g.id, { turnKey: key }) : null;
 }
 
 /** Wire the tab once, at boot. */
@@ -492,6 +544,9 @@ export function initExplained(d: ExplainedDeps): void {
       schedule();
     },
     reopen: reopenFor,
+    outcomeToRow,
+    openFor,
+    showList: openTab,
   });
   document.addEventListener("click", (e) => {
     const t = e.target as HTMLElement | null;

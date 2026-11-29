@@ -12,7 +12,7 @@
 
 import { escHtml as esc } from "./escape.ts";
 import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
-import { EARLIER_EDIT_NOTE, HANDOFF_CONTEXT_MAX, HANDOFF_SELECTION_MAX, STORED_EDIT_MARKER } from "../../../wiki/discuss-bounds.ts";
+import { EARLIER_EDIT_NOTE, HANDOFF_CONTEXT_MAX, HANDOFF_SELECTION_MAX, replaceStoredEditMarkers } from "../../../wiki/discuss-bounds.ts";
 import { replaceProposedEdit } from "../../../wiki/discuss-edit-block.ts";
 import { DISCUSS_TEXT_HIDDEN, DISCUSS_TEXT_SKIP, discussReading } from "./wiki-discuss-text.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
@@ -86,8 +86,6 @@ export interface DiscussTurnView {
   proposedNew?: string | null;
   /** «Continue in Claude Code»: where its request stands. */
   handover: { state: "busy" | "done" | "failed"; note: string; prompt?: string } | null;
-  /** The chip found no such passage in the page as it is now. */
-  passageGone: boolean;
   /** The send's request had no answer after {@link DISCUSS_WAITING_MS}. */
   waiting?: boolean;
   /** The user the route ran the turn as (its `turn` frame): an inline card's
@@ -318,10 +316,6 @@ export interface DiscussionView {
    *  for that id, from the read or `turn` frame that named it (never derived
    *  from `users`, from holding a thread or from a send answered as it). */
   userListed?: boolean;
-  /** The «as <name> ▾» picker is open. */
-  userMenu?: boolean;
-  /** The mode the next turn is sent in (the Explore/Edit toggle). */
-  mode?: "explore" | "edit";
   /** Where the thread read stands for this page. */
   load?: "loading" | "done" | "failed";
   /** Discuss v3 P1: a read (the light one or the full one) has named the
@@ -334,13 +328,11 @@ export interface DiscussionView {
   whoRefusal?: string | null;
   /** Why the thread read failed; a successful read clears it. */
   loadError?: string | null;
-  /** Why «Start over» or a Delete failed; kept through the read that follows
-   *  it, cleared by the reader's next action. */
-  actionError?: string | null;
   /** The route answered `no-user`/`unknown-user`: the users to pick from. */
   userPick?: { users: { id: string; name: string }[]; message: string } | null;
-  /** «Earlier discussions»: the page's closed threads and old one-shot turns. */
-  earlier?: EarlierDiscussions | null;
+  /** The page's old one-shot turns (v1, no thread), from the full read: the
+   *  Explained tab's closed «Before threads» list (Discuss v3 P6). */
+  oneShot?: StoredDiscussTurn[] | null;
   /** Turns off `turns`, so the tab never draws them, kept for the card that
    *  shows them: card follow-ups refused 409 `closed`, and a light-read turn
    *  whose Apply was unsettled when its thread turned out not to be the live
@@ -395,25 +387,6 @@ export interface StoredThreadMessage {
   /** The stored message's model (an answer's: the one the connector reported). */
   model?: string | null;
   turn: StoredDiscussTurn | null;
-}
-
-/** A closed thread's message as the thread read sends it: no ledger row. */
-export interface EarlierThreadMessage {
-  id: string;
-  role: string;
-  content: string;
-  createdAt: number;
-}
-
-export interface EarlierDiscussions {
-  /** The page's closed wiki threads (Start over), newest first, with their
-   *  first messages; `messageTotal` counts all of a thread's messages. The read
-   *  sends at most its bound of threads, and of messages per thread. */
-  closed: { id: string; name: string; createdAt: number; closedAt: number | null; messages: EarlierThreadMessage[]; messageTotal?: number }[];
-  /** How many closed threads the page has (more than `closed` holds when the read left some out). */
-  closedTotal?: number;
-  /** The page's old one-shot turns (v1, no thread), oldest first. */
-  oneShot: StoredDiscussTurn[];
 }
 
 /** Words for a stored turn that did not end done. */
@@ -597,7 +570,7 @@ export function settleLightTurns(d: DiscussionView, threadId: string | null, fre
       continue;
     }
     // In place: a preview in flight and the cards hold this object or its key.
-    Object.assign(t, f, { key: t.key, edit: f.edit ?? t.edit, handover: t.handover, toolsOpen: t.toolsOpen, passageGone: t.passageGone });
+    Object.assign(t, f, { key: t.key, edit: f.edit ?? t.edit, handover: t.handover, toolsOpen: t.toolsOpen });
     delete t.fromLight;
     kept.push(t);
   }
@@ -634,93 +607,49 @@ function shortDate(ms: number | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** What «Earlier discussions» shows in place of a proposed edit (defined in
- *  `discuss-bounds.ts`, which /chat shares): a closed thread or an old
+/** What an answer shows in place of its proposed edit where nothing can
+ *  apply it (defined in `discuss-bounds.ts`, which /chat shares): an old
  *  one-shot turn has no edit card, so no Apply. */
 export { EARLIER_EDIT_NOTE };
 
-/** One exchange, its proposed edit replaced by {@link EARLIER_EDIT_NOTE}. A
- *  closed thread's message carries {@link STORED_EDIT_MARKER} (matched
- *  exactly); an old one-shot turn's answer is the ledger's raw one, whose edit
- *  block is found as the server finds it (`replaceProposedEdit`). */
-function earlierExchange(q: string, a: string, stored: "message" | "ledger"): string {
-  const answer = stored === "message" ? a.split(STORED_EDIT_MARKER).join(EARLIER_EDIT_NOTE) : replaceProposedEdit(a, EARLIER_EDIT_NOTE);
-  return (
-    `<div class="wiki-discuss-earlier-turn">` +
-    `<div class="wiki-discuss-q">${esc(q)}</div>` +
-    (answer ? `<div class="wiki-discuss-answer">${breakablePaths(renderStreamingBody(answer))}</div>` : "") +
-    `</div>`
-  );
+/** An old one-shot turn's answer as «Before threads» shows it: its edit block
+ *  (the ledger's raw answer, found as the server finds it,
+ *  `replaceProposedEdit`) and any stored-edit marker, current or retired
+ *  (`STORED_EDIT_MARKERS`), replaced by {@link EARLIER_EDIT_NOTE}. */
+export function beforeThreadsAnswer(answer: string): string {
+  return replaceStoredEditMarkers(replaceProposedEdit(answer, EARLIER_EDIT_NOTE), EARLIER_EDIT_NOTE);
 }
 
 /**
- * «Earlier discussions»: a collapsed `<details>` with the page's closed
- * threads (read-only, each with Delete) and its old one-shot turns grouped by
- * discussion (read-only). Empty string when there are none. Its own classes,
- * never `.wiki-discuss-turn`: nothing in it is a turn of the live thread.
+ * «Before threads» (Discuss v3 P6): the page's v1 one-shot turns, which have
+ * no thread, as a closed `<details>` at the bottom of the Explained tab,
+ * grouped by their discussion and read-only. Empty string when there are none.
  */
-export function discussEarlierHtml(e: EarlierDiscussions | null | undefined): string {
-  if (!e || (e.closed.length === 0 && e.oneShot.length === 0)) return "";
-  const groups: string[] = [];
-  for (const t of e.closed) {
-    const items: string[] = [];
-    let q: string | null = null;
-    for (const m of t.messages) {
-      if (m.role === "user") {
-        if (q !== null) items.push(earlierExchange(q, "", "message"));
-        q = m.content;
-      } else if (m.role === "assistant") {
-        items.push(earlierExchange(q ?? "", m.content, "message"));
-        q = null;
-      }
-    }
-    if (q !== null) items.push(earlierExchange(q, "", "message"));
-    const more = (t.messageTotal ?? 0) - t.messages.length;
-    if (more > 0) items.push(`<div class="wiki-discuss-hint">${more} later message${more === 1 ? "" : "s"} not shown.</div>`);
-    groups.push(
-      `<div class="wiki-discuss-earlier-group" data-earlier-thread="${esc(t.id)}">` +
-        `<div class="wiki-discuss-earlier-head"><span>${esc(t.name)}${t.closedAt ? ` · closed ${esc(shortDate(t.closedAt))}` : ""}</span>` +
-        `<button type="button" class="wiki-discuss-earlier-delete" data-discuss-delete-thread="${esc(t.id)}" title="Delete this discussion and its turns">Delete</button></div>` +
-        (items.length ? items.join("") : `<div class="wiki-discuss-hint">No turns.</div>`) +
-        `</div>`,
-    );
-  }
+export function beforeThreadsHtml(oneShot: readonly StoredDiscussTurn[] | null | undefined): string {
+  if (!oneShot?.length) return "";
   const byDiscussion = new Map<string, StoredDiscussTurn[]>();
-  for (const t of e.oneShot) {
+  for (const t of oneShot) {
     const list = byDiscussion.get(t.discussionId) ?? [];
     list.push(t);
     byDiscussion.set(t.discussionId, list);
   }
+  const groups: string[] = [];
   for (const [id, turns] of byDiscussion) {
     turns.sort((a, b) => a.seq - b.seq);
     groups.push(
-      `<div class="wiki-discuss-earlier-group" data-earlier-oneshot="${esc(id)}">` +
-        `<div class="wiki-discuss-earlier-head"><span>Before threads · ${esc(shortDate(turns[0]!.createdAt))}</span></div>` +
-        turns.map((t) => earlierExchange(t.selection ? `> ${t.selection.replace(/\s+/g, " ").trim()}\n\n${t.question}` : t.question, t.answer, "ledger")).join("") +
+      `<div class="wiki-explained-before-group" data-before-thread="${esc(id)}">` +
+        `<div class="wiki-explained-before-head">${esc(shortDate(turns[0]!.createdAt))}</div>` +
+        turns
+          .map((t) => {
+            const q = t.selection ? `> ${t.selection.replace(/\s+/g, " ").trim()}\n\n${t.question}` : t.question;
+            const answer = beforeThreadsAnswer(t.answer ?? "");
+            return `<div class="wiki-explained-before-turn"><div class="wiki-discuss-q">${esc(q)}</div>${answer ? `<div class="wiki-discuss-answer">${breakablePaths(renderStreamingBody(answer))}</div>` : ""}</div>`;
+          })
+          .join("") +
         `</div>`,
     );
   }
-  const closedTotal = Math.max(e.closedTotal ?? 0, e.closed.length);
-  const n = closedTotal + byDiscussion.size;
-  const left = closedTotal - e.closed.length;
-  const head =
-    left > 0
-      ? `<div class="wiki-discuss-hint">Showing the ${e.closed.length} most recently closed of ${closedTotal} discussions: delete one to see an older one.</div>`
-      : "";
-  return `<details class="wiki-discuss-earlier"><summary>Earlier discussions (${n})</summary>${head}${groups.join("")}</details>`;
-}
-
-/** The user picker the tab shows when the route needs the thread's user. */
-export function discussUserPickHtml(p: { users: { id: string; name: string }[]; message: string; current?: string | null; plain?: boolean } | null | undefined): string {
-  if (!p) return "";
-  const opts = p.users.map((u) => `<option value="${esc(u.id)}"${u.id === p.current ? " selected" : ""}>${esc(u.name)} (${esc(u.id)})${u.id === p.current ? " · current" : ""}</option>`).join("");
-  return (
-    (p.plain ? `<div class="wiki-discuss-hint">${esc(p.message)}</div>` : `<div class="wiki-discuss-error" role="alert">${esc(p.message)}</div>`) +
-    (p.users.length
-      ? `<div class="wiki-discuss-actions"><select class="wiki-discuss-user-select" aria-label="The user this discussion belongs to">${opts}</select>` +
-        `<button type="button" class="wiki-discuss-continue" data-discuss-pick-user>Use this user</button></div>`
-      : "")
-  );
+  return `<details class="wiki-explained-before" data-explained-before><summary>Before threads (${oneShot.length})</summary>${groups.join("")}</details>`;
 }
 
 /** The thread read's user fields onto the discussion: `userName`, and the
@@ -731,7 +660,6 @@ export function applyThreadWho(d: DiscussionView, b: Record<string, unknown>): v
   d.users = d.userChoosable && Array.isArray(b.users)
     ? (b.users as { id?: unknown; name?: unknown }[]).filter((u) => typeof u?.id === "string").map((u) => ({ id: u.id as string, name: typeof u.name === "string" && u.name ? u.name : (u.id as string) }))
     : [];
-  if (!d.userChoosable) d.userMenu = false;
 }
 
 /** Who the next turn runs as: «…» until a read answers, a read's refusal,
@@ -762,22 +690,6 @@ export function discussUserName(d: DiscussionView | null, id: string): string | 
   return (id === d.userId ? d.userName : null) ?? d.users?.find((u) => u.id === id)?.name ?? (d.whoKnown ? id : null);
 }
 
-/** The «as <name> ▾» button in the tab's bar: the thread's user by name, a
- *  button only when the reader may switch; empty while no name is known. */
-export function discussUserButtonHtml(d: DiscussionView | null, blockedWhy: string | null = null): string {
-  const name = d?.userName;
-  if (!d || !name) return "";
-  if (!d.userChoosable || !(d.users ?? []).length) return `<span class="wiki-discuss-as" title="Whose discussion this is">as ${esc(name)}</span>`;
-  const title = blockedWhy ?? "Whose discussion this is: choose another /chat user";
-  return `<button type="button" class="wiki-discuss-as" data-discuss-as aria-expanded="${!!d.userMenu}"${blockedWhy ? " disabled" : ""} title="${esc(title)}">as ${esc(name)} ▾</button>`;
-}
-
-/** The picker «as <name> ▾» opens: the bot's /chat users, the current one marked. */
-export function discussUserMenuPick(d: DiscussionView | null): { users: { id: string; name: string }[]; message: string; current: string | null; plain: true } | null {
-  if (!d?.userMenu || !d.userChoosable || !(d.users ?? []).length) return null;
-  return { users: d.users!, message: "Each user has their own discussion of this page. Pick whose to show (kept in this browser).", current: d.userId ?? null, plain: true };
-}
-
 export function newTurn(key: string, question: string, passage: DiscussPassage | null): DiscussTurnView {
   return {
     key,
@@ -797,7 +709,6 @@ export function newTurn(key: string, question: string, passage: DiscussPassage |
     proposedEdit: false,
     edit: null,
     handover: null,
-    passageGone: false,
   };
 }
 
@@ -942,14 +853,6 @@ export function discussPhaseWords(phase: string | null | undefined): string {
   return phase != null && Object.hasOwn(PHASE_WORDS, phase) ? PHASE_WORDS[phase]! : "Working…";
 }
 
-/** The quote a chip shows; the chip itself carries the whole passage. */
-const CHIP_MAX = 160;
-
-function chipText(s: string): string {
-  const flat = s.replace(/\s+/g, " ").trim();
-  return flat.length <= CHIP_MAX ? flat : `${flat.slice(0, CHIP_MAX - 1)}…`;
-}
-
 function lineSpan(p: DiscussEditPreview): string {
   return p.fromLine === p.toLine ? `line ${p.fromLine}` : `lines ${p.fromLine}–${p.toLine}`;
 }
@@ -1091,108 +994,6 @@ export function discussTurnBodyParts(t: DiscussTurnView, current: boolean, inCar
   if (t.message) parts.push(`<div class="wiki-discuss-error" role="alert">${esc(t.message)}</div>`);
   if (t.proposedEdit && t.state === "done") parts.push(discussEditHtml(t, current, inCard));
   return parts;
-}
-
-/** One turn's markup. Every control keys on `data-discuss-*` and the turn's key.
- *  `current`: the discussion's current turn ({@link currentTurn}), the only one whose edit is offered. */
-export function discussTurnHtml(t: DiscussTurnView, current = true): string {
-  const key = esc(t.key);
-  const parts: string[] = [`<div class="wiki-discuss-turn" data-turn-key="${key}" data-turn-state="${t.state}"${t.seq !== null ? ` data-turn-seq="${t.seq}"` : ""}>`];
-  if (t.passage) {
-    parts.push(`<button type="button" class="wiki-discuss-chip" data-discuss-chip="${key}" title="Show this passage in the page">“${esc(chipText(t.passage.selection))}”</button>`);
-    if (t.passageGone) parts.push(`<div class="wiki-discuss-gone" role="status">That passage is no longer in the page.</div>`);
-  } else parts.push(`<div class="wiki-discuss-whole">About the whole page</div>`);
-  parts.push(`<div class="wiki-discuss-q">${esc(t.question)}</div>`);
-  parts.push(...discussTurnBodyParts(t, current));
-  if (t.turnId && !turnLive(t) && t.state !== "refused") {
-    const h = t.handover;
-    parts.push(
-      `<div class="wiki-discuss-actions"><button type="button" class="wiki-discuss-continue" data-discuss-continue="${key}"${h?.state === "busy" ? " disabled" : ""}>Continue in Claude Code</button>` +
-        `<span class="wiki-discuss-cont-status" role="status">${h ? esc(h.note) : ""}</span></div>` +
-        (h?.state === "failed" && h.prompt ? `<textarea class="wiki-discuss-cont-out" readonly aria-label="The prompt">${esc(h.prompt)}</textarea>` : ""),
-    );
-  }
-  parts.push("</div>");
-  return parts.join("");
-}
-
-const HINT_HTML = `<div class="wiki-discuss-hint">Select a passage and choose «Ask here», or ask about the whole page below. The wiki agent reads the page and the code it names, and answers here.</div>`;
-
-/** Oldest first by `seq` (an unnumbered turn last). */
-function turnsInOrder(d: DiscussionView): DiscussTurnView[] {
-  return [...d.turns].sort((a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER));
-}
-
-/** The turns list's markup, oldest first. */
-export function discussTurnsHtml(d: DiscussionView | null): string {
-  if (!d || d.turns.length === 0) return HINT_HTML;
-  const cur = currentTurn(d);
-  return turnsInOrder(d).map((t) => discussTurnHtml(t, t === cur)).join("");
-}
-
-/** The markup each turn element was drawn from. */
-const drawn = new WeakMap<Element, string>();
-
-/**
- * Bring a drawn turn element to `fresh`'s markup in place: its attributes, and
- * only the parts whose markup changed. While a turn streams, its chip and its
- * question stay the same nodes, so a press on the chip survives the repaints;
- * the answer and the status line are redrawn.
- */
-function patchTurn(el: Element, fresh: Element): void {
-  for (const { name } of Array.from(el.attributes)) if (!fresh.hasAttribute(name)) el.removeAttribute(name);
-  for (const { name, value } of Array.from(fresh.attributes)) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
-  const want = Array.from(fresh.children);
-  const old = Array.from(el.children);
-  let k = 0;
-  for (const part of want) {
-    // The next old part with the same markup is kept; the old parts it skips are gone.
-    const html = part.outerHTML;
-    let j = k;
-    while (j < old.length && old[j]!.outerHTML !== html) j++;
-    if (j < old.length) {
-      for (; k < j; k++) old[k]!.remove();
-      k = j + 1;
-      continue;
-    }
-    el.insertBefore(part, old[k] ?? null);
-  }
-  for (; k < old.length; k++) old[k]!.remove();
-}
-
-/**
- * Bring `list` to `d`'s turns, redrawing only a turn whose markup changed: a
- * finished turn's element stays the same node while another turn streams, so
- * a selection, focus or a press in it survives the repaints. A list the pane
- * rendered anew holds no turn element and is drawn whole.
- */
-export function patchDiscussTurns(list: HTMLElement, d: DiscussionView | null): void {
-  if (!d || d.turns.length === 0) {
-    if (list.innerHTML !== HINT_HTML) list.innerHTML = HINT_HTML;
-    return;
-  }
-  const turns = turnsInOrder(d);
-  const keys = new Set(turns.map((t) => t.key));
-  const have = new Map<string, Element>();
-  for (const el of Array.from(list.children)) {
-    const k = el.getAttribute("data-turn-key");
-    if (k !== null && keys.has(k) && drawn.has(el) && !have.has(k)) have.set(k, el);
-    else el.remove();
-  }
-  const tpl = list.ownerDocument.createElement("template");
-  const cur = currentTurn(d);
-  turns.forEach((t, i) => {
-    const html = discussTurnHtml(t, t === cur);
-    let el = have.get(t.key);
-    if (!el || drawn.get(el) !== html) {
-      tpl.innerHTML = html;
-      const fresh = tpl.content.firstElementChild!;
-      if (el) patchTurn(el, fresh);
-      else el = fresh;
-      drawn.set(el, html);
-    }
-    if (list.children[i] !== el) list.insertBefore(el, list.children[i] ?? null);
-  });
 }
 
 // ── Where a passage sits in the rendered article ─────────────────────────

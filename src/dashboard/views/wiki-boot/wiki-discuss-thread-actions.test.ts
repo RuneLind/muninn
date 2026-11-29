@@ -1,19 +1,27 @@
 /**
- * Discuss v2 PR 4, fix round 1 batch 2: what the pane keeps across a reload.
+ * Discuss v2 PR 4, fix round 1 batch 2, and the user rules R1–R6 (#913): what
+ * the page's discussion keeps across pages and reads.
  *
  * - A user picked after a `no-user` refusal is remembered with the wiki's bot,
  *   so the next page (a fresh discussion, as a new session has) reads and
  *   sends with that user instead of meeting the picker again.
- * - A failed Delete under «Earlier discussions» stays shown after the thread
- *   read that follows it, until the reader's next action.
+ * - Whose thread a view holds follows R1–R6 (`wiki-discuss-tab.ts`).
  *
- * Own process: it installs happy-dom's globals and wires the tab's document
- * listeners once, so it is alone in its `bun test` link.
+ * Since Discuss v3 P6 the pane's Discuss tab is gone: the reader's own show
+ * is the page card opened from 💬 Discuss (`loadDiscussThread(true)`, R4), a
+ * send is a card's (here the page card's form, `startInlineTurn` with no
+ * passage), a pick is the who box's (`pickDiscussUser`), and the refusal's
+ * users are the who box's (`discussWhoUsersHere`). The tab's own controls
+ * (Delete under «Earlier discussions», «Start over», the «as ▾» menu and its
+ * picker) went with it, and so did their tests; their homes are /chat's
+ * thread header and the who box, tested there.
+ *
+ * Own process: it installs happy-dom's globals and wires the module's
+ * document listeners once, so it is alone in its `bun test` link.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { DISCUSS_TAB, discussTurnForCard, initDiscussTab, openDiscussTab, setDiscussAgentEnabled, showTurnInDiscuss, startInlineTurn } from "../components/wiki-discuss-tab.ts";
-import { DISCUSS_ASK_BTN_ID, DISCUSS_INPUT_ID, DISCUSS_START_OVER_ID, discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
+import { discussionHere, discussRunsAsHere, discussTurnForCard, discussWhoUsersHere, initDiscussTab, loadDiscussThread, pickDiscussUser, previewDiscussCard, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -45,7 +53,7 @@ beforeAll(() => {
     if (url.startsWith("/api/wiki/discuss/thread?")) reads.push(url);
     return route(url, init);
   }) as typeof fetch;
-  initDiscussTab({ wiki: () => wiki, relPath: () => relPath, switchTab: () => {} });
+  initDiscussTab({ wiki: () => wiki, relPath: () => relPath });
 });
 
 afterAll(() => {
@@ -66,13 +74,19 @@ const settle = async () => {
   await new Promise((r) => setTimeout(r, 20));
 };
 
-/** The page renders with the tab, and the reader opens it (the first thread read). */
+/** The page renders and the reader opens its page card (💬 Discuss: the full read, R4). */
 async function openTab(): Promise<void> {
-  document.body.innerHTML = `<button data-conntab="${DISCUSS_TAB}" hidden>Discuss</button>${discussTabBodyHtml()}`;
   setDiscussAgentEnabled(true);
-  (document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`) as HTMLButtonElement).click();
+  loadDiscussThread(true);
   await settle();
 }
+/** The name «Runs as» shows, or null while none is known. */
+const runsName = (): string | null => {
+  const r = discussRunsAsHere();
+  return r.state === "user" ? r.name : null;
+};
+/** The questions of the view's turns, oldest first. */
+const turnQuestions = (): string => (discussionHere()?.turns ?? []).map((t) => t.question).join(" | ");
 
 const emptyThread = (userId: string, bot: string, closed: unknown[] = []) => ({ userId, bot, thread: null, messages: [], closed, closedTotal: closed.length, oneShot: [] });
 
@@ -89,10 +103,9 @@ test("a user picked after a no-user refusal is kept with the wiki's bot: the nex
   };
 
   await openTab();
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select");
-  expect(sel !== null).toBe(true);
-  sel!.value = "u1";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  // The refusal's users are the who box's to pick from.
+  expect(discussWhoUsersHere()).toMatchObject({ users: [{ id: "u1", name: "Kari" }], choosable: true });
+  expect(pickDiscussUser("u1")).toEqual({ ok: true });
   await settle();
   expect(new URL(reads.at(-1)!, "http://x").searchParams.get("userId")).toBe("u1");
   expect(localStorage.getItem("muninn-discuss-bot-jarvis")).toBe("jarvis-bot");
@@ -103,8 +116,7 @@ test("a user picked after a no-user refusal is kept with the wiki's bot: the nex
   await openTab();
   expect(reads.length).toBe(before + 1);
   expect(new URL(reads.at(-1)!, "http://x").searchParams.get("userId")).toBe("u1");
-  expect(document.querySelector(".wiki-discuss-user-select")).toBe(null);
-  document.body.innerHTML = "";
+  expect(discussionHere()!.userPick ?? null).toBe(null);
 });
 
 test("the bot a no-user refusal names is kept at once: a pick whose read then fails still reaches the next page", async () => {
@@ -119,14 +131,11 @@ test("the bot a no-user refusal names is kept at once: a pick whose read then fa
   };
   await openTab();
   expect(localStorage.getItem("muninn-discuss-bot-mimir")).toBe("mimir-bot");
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!;
-  sel.value = "u1";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  pickDiscussUser("u1");
   await settle();
   relPath = "plans/e.mdx";
   await openTab();
   expect(new URL(reads.at(-1)!, "http://x").searchParams.get("userId")).toBe("u1");
-  document.body.innerHTML = "";
 });
 
 test("a stale kept user is still dropped on unknown-user, and the picker returns", async () => {
@@ -144,251 +153,77 @@ test("a stale kept user is still dropped on unknown-user, and the picker returns
   };
   await openTab();
   expect(localStorage.getItem("muninn-discuss-user-jarvis-bot")).toBe(null);
-  expect(document.querySelector(".wiki-discuss-user-select") !== null).toBe(true);
-  document.body.innerHTML = "";
-});
-
-test("a failed Delete under «Earlier discussions» is still shown after the read that follows it, and the next action clears it", async () => {
-  wiki = "w2";
-  relPath = "plans/del.mdx";
-  localStorage.clear();
-  const C1 = crypto.randomUUID();
-  const closed = [{ id: C1, name: "wiki: del", createdAt: 1, closedAt: 2, messages: [{ id: "m1", role: "user", content: "Old?", createdAt: 1 }], messageTotal: 1 }];
-  let deleteStatus = 403;
-  let deletes = 0;
-  route = (url, init) => {
-    if (url.startsWith("/api/wiki/discuss/thread?")) return json(emptyThread("kari", "ivar", deleteStatus === 204 && deletes > 1 ? [] : closed));
-    if (url === `/chat/threads/${C1}` && init?.method === "DELETE") {
-      deletes++;
-      return deleteStatus === 204 ? new Response(null, { status: 204 }) : json({ error: "Not your thread" }, deleteStatus);
-    }
-    return json({}, 404);
-  };
-
-  await openTab();
-  (document.querySelector(`[data-discuss-delete-thread="${C1}"]`) as HTMLButtonElement).click();
-  await settle();
-  expect(deletes).toBe(1);
-  const note = document.querySelector<HTMLElement>(".wiki-discuss-user")!;
-  expect(note.hidden).toBe(false);
-  expect(note.textContent).toContain("could not be deleted (403)");
-  // The thread is still listed: the delete did not happen.
-  expect(document.querySelector(`[data-earlier-thread="${C1}"]`) !== null).toBe(true);
-
-  // The reader tries again and it goes through: the old failure is gone with it.
-  deleteStatus = 204;
-  (document.querySelector(`[data-discuss-delete-thread="${C1}"]`) as HTMLButtonElement).click();
-  await settle();
-  expect(deletes).toBe(2);
-  expect(note.textContent ?? "").not.toContain("could not be deleted");
-  expect(note.hidden).toBe(true);
-  document.body.innerHTML = "";
-});
-
-test("a Delete answered 404 (the thread is already gone, say from another tab) is no failure: no note, and the read after it drops the row", async () => {
-  wiki = "w3";
-  relPath = "plans/gone.mdx";
-  localStorage.clear();
-  const C1 = crypto.randomUUID();
-  const closed = [{ id: C1, name: "wiki: gone", createdAt: 1, closedAt: 2, messages: [{ id: "m1", role: "user", content: "Old?", createdAt: 1 }], messageTotal: 1 }];
-  let deleted = false;
-  let deletes = 0;
-  reads.length = 0;
-  route = (url, init) => {
-    if (url.startsWith("/api/wiki/discuss/thread?")) return json(emptyThread("kari", "ivar", deleted ? [] : closed));
-    if (url === `/chat/threads/${C1}` && init?.method === "DELETE") {
-      deletes++;
-      // Deleted elsewhere just before this click: the route no longer finds it.
-      deleted = true;
-      return json({ error: "Thread not found or is the main thread" }, 404);
-    }
-    return json({}, 404);
-  };
-
-  await openTab();
-  const readsBefore = reads.length;
-  (document.querySelector(`[data-discuss-delete-thread="${C1}"]`) as HTMLButtonElement).click();
-  await settle();
-  expect(deletes).toBe(1);
-  expect(reads.length).toBe(readsBefore + 1);
-  const note = document.querySelector<HTMLElement>(".wiki-discuss-user")!;
-  expect(note.textContent ?? "").not.toContain("could not be deleted");
-  expect(note.hidden).toBe(true);
-  expect(document.querySelector(`[data-earlier-thread="${C1}"]`) !== null).toBe(false);
-  document.body.innerHTML = "";
+  expect(discussWhoUsersHere().users.map((u) => u.id)).toEqual(["u1"]);
 });
 
 // ── Fix round 2: test-only pins ──────────────────────────────────────────
 
-const C9 = "c9999999-0000-4000-8000-000000000009";
-const closedRow = (id: string) => ({ id, name: "wiki: x", createdAt: 1, closedAt: 2, messages: [{ id: `m-${id}`, role: "user", content: "Old?", createdAt: 1 }], messageTotal: 1 });
 const readUser = (url: string) => new URL(url, "http://x").searchParams.get("userId");
-const del = (id: string) => (document.querySelector(`[data-discuss-delete-thread="${id}"]`) as HTMLButtonElement).click();
-const noteText = () => document.querySelector<HTMLElement>(".wiki-discuss-user")?.textContent ?? "";
+const liveRow = (thread: string) => ({ ...emptyThread("kari", "ivar"), thread: { id: thread, name: "wiki: x", createdAt: 1 } });
 
-/** Thread reads answered in order by `handlers` (the last repeats); deletes answer 204. */
+/** Thread reads answered in order by `handlers` (the last repeats). */
 function readsInOrder(handlers: ((url: string) => Response | Promise<Response>)[]): void {
   let n = 0;
-  route = (url, init) => {
+  route = (url) => {
     if (url.startsWith("/api/wiki/discuss/thread?")) return handlers[Math.min(n++, handlers.length - 1)]!(url);
-    if (url.startsWith("/chat/threads/") && init?.method === "DELETE") return new Response(null, { status: 204 });
     return json({}, 404);
   };
 }
 
-test("the read retried after an unknown-user refusal is dropped when a newer read started meanwhile", async () => {
+test("the read retried after an unknown-user refusal is dropped when a newer read (a pick) started meanwhile", async () => {
   wiki = "s1";
   relPath = "plans/s1.mdx";
   localStorage.clear();
   localStorage.setItem("muninn-discuss-bot-s1", "ivar");
   localStorage.setItem("muninn-discuss-user-ivar", "gone");
-  const C1 = crypto.randomUUID();
+  const STALE = crypto.randomUUID();
   let release: () => void = () => {};
   const held = new Promise<void>((r) => (release = r));
   readsInOrder([
-    () => json(emptyThread("gone", "ivar", [closedRow(C1)])),
     (url) => (readUser(url) === "gone" ? json({ error: "Unknown user", reason: "unknown-user", users: [] }, 422) : json({}, 500)),
     async () => {
-      await held;
-      return json(emptyThread("kari", "ivar", [closedRow(C9)]));
+      await held; // the retry as the default user
+      return json(liveRow(STALE));
     },
-    () => json(emptyThread("kari", "ivar", [])),
+    () => json({ ...emptyThread("kari", "ivar"), userPostable: true }),
   ]);
-  await openTab();
-  del(C1); // read 2 refused, read 3 (the retry) held
+  setDiscussAgentEnabled(true);
+  loadDiscussThread(true); // read 1 refused, read 2 (the retry) held
   await settle();
-  del(C1); // read 4: the newest
+  pickDiscussUser("kari"); // read 3: the newest
   await settle();
   release();
   await settle();
-  expect(document.querySelector(`[data-earlier-thread="${C9}"]`) !== null).toBe(false);
-  expect(document.querySelector(`[data-earlier-thread="${C1}"]`) !== null).toBe(false);
-  document.body.innerHTML = "";
+  expect(discussionHere()!.discussionId).toBeNull();
+  expect(discussionHere()!.lightThreadId ?? null).toBeNull();
 });
 
-test("the read again for the bot's kept user (the wiki moved to another bot) is dropped when a newer read started meanwhile", async () => {
+test("the read again for the bot's kept user (the wiki moved to another bot) is dropped when a newer read (a pick) started meanwhile", async () => {
   wiki = "s2";
   relPath = "plans/s2.mdx";
   localStorage.clear();
   localStorage.setItem("muninn-discuss-bot-s2", "old");
   localStorage.setItem("muninn-discuss-user-new", "u-new");
-  const C1 = crypto.randomUUID();
+  const STALE = crypto.randomUUID();
   let release: () => void = () => {};
   const held = new Promise<void>((r) => (release = r));
   readsInOrder([
-    () => json(emptyThread("d", "old", [closedRow(C1)])),
-    () => json(emptyThread("d", "new", [closedRow(C1)])),
+    () => json(emptyThread("d", "new")),
     async () => {
-      await held;
-      return json(emptyThread("u-new", "new", [closedRow(C9)]));
+      await held; // the re-read for the new bot's kept user
+      return json({ ...liveRow(STALE), userId: "u-new", bot: "new" });
     },
-    () => json(emptyThread("u-new", "new", [])),
+    () => json(emptyThread("d", "new")),
   ]);
-  await openTab();
-  del(C1); // read 2 names the new bot; read 3 (for its kept user) held
+  setDiscussAgentEnabled(true);
+  loadDiscussThread(true); // read 1 names the new bot; read 2 (for its kept user) held
   await settle();
-  del(C1); // read 4: the newest
+  pickDiscussUser("d"); // read 3: the newest
   await settle();
   release();
   await settle();
-  expect(document.querySelector(`[data-earlier-thread="${C9}"]`) !== null).toBe(false);
-  document.body.innerHTML = "";
-});
-
-/** A page whose read shows a live thread and closed C1; a Delete of C1 fails (403). */
-async function withFailedDelete(w: string, threadRead: (url: string) => Response | Promise<Response> = () => json({ ...emptyThread("kari", "ivar", []), thread: { id: crypto.randomUUID(), name: "wiki: live", createdAt: 1 } })) {
-  wiki = w;
-  relPath = `plans/${w}.mdx`;
-  localStorage.clear();
-  const C1 = crypto.randomUUID();
-  const T = crypto.randomUUID();
-  const posts: string[] = [];
-  let first = true;
-  route = (url, init) => {
-    if (url.startsWith("/api/wiki/discuss/thread?")) {
-      if (first) {
-        first = false;
-        return json({ ...emptyThread("kari", "ivar", [closedRow(C1)]), thread: { id: T, name: "wiki: live", createdAt: 1 } });
-      }
-      return threadRead(url);
-    }
-    if (url === `/chat/threads/${C1}` && init?.method === "DELETE") return json({ error: "Not your thread" }, 403);
-    if (url === "/api/wiki/discuss/thread/close") return json({ closed: true });
-    if (url === "/api/wiki/discuss") {
-      posts.push(String(init?.body));
-      return json({ error: "stop here", reason: "busy" }, 429);
-    }
-    return json({}, 404);
-  };
-  await openTab();
-  del(C1);
-  await settle();
-  expect(noteText()).toContain("could not be deleted (403)");
-  return { posts };
-}
-
-test("a turn clears a failed Delete's note", async () => {
-  const { posts } = await withFailedDelete("n1");
-  (document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement).value = "Next?";
-  (document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement).click();
-  await settle();
-  expect(posts).toHaveLength(1);
-  expect(noteText()).not.toContain("could not be deleted");
-  document.body.innerHTML = "";
-});
-
-test("«Start over» clears a failed Delete's note", async () => {
-  await withFailedDelete("n2");
-  document.getElementById(DISCUSS_START_OVER_ID)!.click();
-  await settle();
-  expect(noteText()).not.toContain("could not be deleted");
-  document.body.innerHTML = "";
-});
-
-test("a user pick clears a failed Delete's note", async () => {
-  await withFailedDelete("n3", (url) =>
-    readUser(url) === "u1" ? json(emptyThread("u1", "ivar")) : json({ error: "Pick a user", reason: "no-user", bot: "ivar", users: [{ id: "u1", name: "Kari" }] }, 422),
-  );
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select");
-  expect(sel !== null).toBe(true);
-  expect(noteText()).toContain("could not be deleted (403)");
-  sel!.value = "u1";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
-  await settle();
-  expect(noteText()).not.toContain("could not be deleted");
-  document.body.innerHTML = "";
-});
-
-test("a failed «Start over» is an action error: a read that lands after it leaves the note standing", async () => {
-  wiki = "so";
-  relPath = "plans/so.mdx";
-  localStorage.clear();
-  const C1 = crypto.randomUUID();
-  const T = crypto.randomUUID();
-  const live = (closed: unknown[]) => json({ ...emptyThread("kari", "ivar", closed), thread: { id: T, name: "wiki: live", createdAt: 1 } });
-  let release: () => void = () => {};
-  const held = new Promise<void>((r) => (release = r));
-  let n = 0;
-  route = async (url, init) => {
-    if (url.startsWith("/api/wiki/discuss/thread?")) {
-      if (++n === 1) return live([closedRow(C1)]);
-      await held;
-      return live([]);
-    }
-    if (url === `/chat/threads/${C1}` && init?.method === "DELETE") return new Response(null, { status: 204 });
-    if (url === "/api/wiki/discuss/thread/close") return json({ error: "boom" }, 500);
-    return json({}, 404);
-  };
-  await openTab();
-  del(C1); // its read is held
-  await settle();
-  document.getElementById(DISCUSS_START_OVER_ID)!.click();
-  await settle();
-  expect(noteText()).toContain("Start over failed: boom.");
-  release();
-  await settle();
-  expect(noteText()).toContain("Start over failed: boom.");
-  document.body.innerHTML = "";
+  expect(discussionHere()!.discussionId).toBeNull();
+  expect(discussionHere()!.userId).toBe("d");
 });
 
 test("a thread read naming the wiki's bot keeps it for the wiki", async () => {
@@ -398,10 +233,9 @@ test("a thread read naming the wiki's bot keeps it for the wiki", async () => {
   readsInOrder([() => json(emptyThread("kari", "lb-bot"))]);
   await openTab();
   expect(localStorage.getItem("muninn-discuss-bot-lb")).toBe("lb-bot");
-  document.body.innerHTML = "";
 });
 
-test("«as <name> ▾» switches the page's discussion to another user's own thread: kept for the bot, read again, the other user's turns gone", async () => {
+test("a pick in the who box switches the page's discussion to another user's own thread: kept for the bot, read again, the other user's turns gone", async () => {
   wiki = "harbour";
   relPath = "plans/s.mdx";
   reads.length = 0;
@@ -416,34 +250,16 @@ test("«as <name> ▾» switches the page's discussion to another user's own thr
     return json({ userId, userName: name, userPostable: users.some((u) => u.id === userId), userChoosable: true, users, bot: "harbour-bot", thread: { id: `th-${userId}`, name: "t", createdAt: 1 }, messages: [{ id: `m-${userId}`, role: "user", content: row.question, createdAt: 1, turn: row }], closed: [], closedTotal: 0, oneShot: [] });
   };
   await openTab();
-  const as = document.querySelector<HTMLButtonElement>("[data-discuss-as]");
-  expect(as?.textContent).toBe("as Popp ▾");
-  expect(document.querySelector(".wiki-discuss-turns")!.textContent).toContain("Popp's question");
-  as!.click();
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!;
-  expect(sel.value).toBe("popp");
-  sel.value = "rune";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  expect(runsName()).toBe("Popp");
+  expect(discussWhoUsersHere()).toMatchObject({ users, choosable: true, blocked: null });
+  expect(turnQuestions()).toContain("Popp's question");
+  expect(pickDiscussUser("rune")).toEqual({ ok: true });
   await settle();
   expect(new URL(reads.at(-1)!, "http://x").searchParams.get("userId")).toBe("rune");
   expect(localStorage.getItem("muninn-discuss-user-harbour-bot")).toBe("rune");
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Rune ▾");
-  const turns = document.querySelector(".wiki-discuss-turns")!.textContent!;
-  expect(turns).toContain("Rune's question");
-  expect(turns).not.toContain("Popp's question");
-  expect(document.querySelector(".wiki-discuss-user-select")).toBe(null);
-  document.body.innerHTML = "";
-});
-
-test("not choosable (an authenticating instance): the name shows with no picker button", async () => {
-  wiki = "harbour2";
-  relPath = "plans/n.mdx";
-  localStorage.clear();
-  route = (url) => (url.startsWith("/api/wiki/discuss/thread?") ? json({ ...emptyThread("popp", "harbour-bot"), userName: "Popp", userChoosable: false, users: [] }) : json({}, 404));
-  await openTab();
-  expect(document.querySelector(".wiki-discuss-as")?.textContent).toBe("as Popp");
-  expect(document.querySelector("[data-discuss-as]")).toBe(null);
-  document.body.innerHTML = "";
+  expect(runsName()).toBe("Rune");
+  expect(turnQuestions()).toContain("Rune's question");
+  expect(turnQuestions()).not.toContain("Popp's question");
 });
 
 // ── PR 913 fix round 1 batch 1 ───────────────────────────────────────────
@@ -479,36 +295,32 @@ test("F1: a user picked on another page of the wiki: back on a page read before,
     return json({ error: "stub" }, 404);
   };
   await openTab(); // page A: Popp's live thread
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Popp ▾");
+  expect(runsName()).toBe("Popp");
   relPath = "plans/b.mdx";
-  await openTab(); // page B, then «as Rune» there
-  (document.querySelector("[data-discuss-as]") as HTMLButtonElement).click();
-  document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!.value = "rune";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  await openTab(); // page B, then a pick of Rune there
+  pickDiscussUser("rune");
   await settle();
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Rune ▾");
+  expect(runsName()).toBe("Rune");
 
   relPath = "plans/a.mdx";
   const before = reads.length;
   await openTab(); // back on page A
   expect(reads.slice(before).map((u) => new URL(u, "http://x").searchParams.get("userId"))).toEqual(["rune"]);
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Rune ▾");
-  expect(document.querySelector(".wiki-discuss-turns")!.textContent).not.toContain("Popp's question");
-  // Read once: showing the tab again reads nothing more.
+  expect(runsName()).toBe("Rune");
+  expect(turnQuestions()).not.toContain("Popp's question");
+  // Read once: opening the page card again reads nothing more.
   const after = reads.length;
   await openTab();
   expect(reads.length).toBe(after);
   // The next turn: Rune's id, and no thread of Popp's.
-  (document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement).value = "Hello?";
-  (document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement).click();
+  startInlineTurn("Hello?", null, "explore");
   await settle();
   expect(posts.length).toBe(1);
   expect(posts[0]!.userId).toBe("rune");
   expect(posts[0]!.discussionId).toBeUndefined();
-  document.body.innerHTML = "";
 });
 
-test("F5: a refusal's picker while «as <name> ▾» was open: the menu closes, and the refusal's user is taken", async () => {
+test("F5: a send refused unknown-user: the refusal's users are the who box's, and the refusal's user picked there is taken", async () => {
   wiki = "f5";
   relPath = "plans/r.mdx";
   reads.length = 0;
@@ -520,51 +332,14 @@ test("F5: a refusal's picker while «as <name> ▾» was open: the menu closes, 
     return json({}, 404);
   };
   await openTab();
-  (document.querySelector("[data-discuss-as]") as HTMLButtonElement).click();
-  expect(document.querySelector("[data-discuss-as]")!.getAttribute("aria-expanded")).toBe("true");
-  (document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement).value = "Hello?";
-  (document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement).click();
+  startInlineTurn("Hello?", null, "explore");
   await settle();
-  // The refusal's picker replaced the menu: the button says the menu is closed.
-  expect(document.querySelector("[data-discuss-as]")!.getAttribute("aria-expanded")).toBe("false");
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!;
-  expect(Array.from(sel.options).map((o) => o.value)).toEqual(["kari"]);
-  sel.value = "kari";
+  expect(discussWhoUsersHere()).toMatchObject({ users: [{ id: "kari", name: "Kari" }], choosable: true });
   const before = reads.length;
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  pickDiscussUser("kari");
   await settle();
   expect(reads.slice(before).map((u) => new URL(u, "http://x").searchParams.get("userId"))).toEqual(["kari"]);
   expect(localStorage.getItem("muninn-discuss-user-f1-bot")).toBe("kari");
-  document.body.innerHTML = "";
-});
-
-test("F5: «as <name> ▾» opened over a refusal's picker replaces it: the menu's users, and a pick from it switches", async () => {
-  wiki = "f5b";
-  relPath = "plans/r.mdx";
-  reads.length = 0;
-  localStorage.clear();
-  const threadRead = perUserReads();
-  route = (url, init) => {
-    if (url.startsWith("/api/wiki/discuss/thread?")) return threadRead(url);
-    if (url === "/api/wiki/discuss" && init?.method === "POST") return json({ error: "not a chat user", reason: "unknown-user", bot: "f1-bot", users: [{ id: "kari", name: "Kari" }] }, 422);
-    return json({}, 404);
-  };
-  await openTab();
-  (document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement).value = "Hello?";
-  (document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement).click();
-  await settle();
-  expect(Array.from(document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!.options).map((o) => o.value)).toEqual(["kari"]);
-  (document.querySelector("[data-discuss-as]") as HTMLButtonElement).click();
-  expect(document.querySelector("[data-discuss-as]")!.getAttribute("aria-expanded")).toBe("true");
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!;
-  expect(Array.from(sel.options).map((o) => o.value)).toEqual(["popp", "rune"]);
-  sel.value = "rune";
-  const before = reads.length;
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
-  await settle();
-  expect(reads.slice(before).map((u) => new URL(u, "http://x").searchParams.get("userId"))).toEqual(["rune"]);
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Rune ▾");
-  document.body.innerHTML = "";
 });
 
 // ── PR 913 fix round 2 batch 1 ───────────────────────────────────────────
@@ -604,15 +379,13 @@ function d1Reads(failFor: Set<string>) {
 }
 
 async function pickAs(userId: string): Promise<void> {
-  (document.querySelector("[data-discuss-as]") as HTMLButtonElement).click();
-  document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!.value = userId;
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  pickDiscussUser(userId);
   await settle();
 }
 
+/** The page card's box: a whole-page question. */
 async function askBox(text: string): Promise<void> {
-  (document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement).value = text;
-  (document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement).click();
+  startInlineTurn(text, null, "explore");
   await settle();
 }
 
@@ -644,26 +417,24 @@ test("D1: a user kept by another window while a page's turn runs: the follow-up 
   await settle();
   localStorage.setItem("muninn-discuss-user-d-bot", "rune"); // another window picked Rune
   const before = reads.length;
-  await openTab(); // back on A while its turn runs: no switch
+  await openTab(); // the page card opened on A while its turn runs: no switch
   expect(reads.length).toBe(before);
   stream!.push("done", { answer: "Done.", proposedEdit: null });
   stream!.end();
   await settle();
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Popp ▾");
+  expect(runsName()).toBe("Popp");
   await askBox("Follow-up?");
   expect(posts[1]).toMatchObject({ discussionId: "th-popp-plans/a.mdx", userId: "popp" });
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Popp ▾");
-  expect(document.querySelector(".wiki-discuss-turns")!.textContent).toContain("Popp's question");
+  expect(runsName()).toBe("Popp");
+  expect(turnQuestions()).toContain("Popp's question");
 
   // Shown again with no turn running: Rune's discussion. Its read fails here,
-  // so nothing of Popp's is left: no name, no earlier discussions.
+  // so nothing of Popp's is left: no name, no turns.
   fail.add("rune:plans/a.mdx");
   await openTab();
   expect(new URL(reads.at(-1)!, "http://x").searchParams.get("userId")).toBe("rune");
-  expect(document.querySelector(".wiki-discuss-as")).toBe(null);
-  expect(document.querySelector(".wiki-discuss-earlier")).toBe(null);
-  expect(document.querySelector(".wiki-discuss-turns")!.textContent).not.toContain("Popp's question");
-  document.body.innerHTML = "";
+  expect(discussionHere()!.userName ?? null).toBe(null);
+  expect(turnQuestions()).not.toContain("Popp's question");
 });
 
 test("D2a: a turn event for one user never writes the kept user back over one another window kept meanwhile", async () => {
@@ -688,7 +459,6 @@ test("D2a: a turn event for one user never writes the kept user back over one an
   stream!.push("done", { answer: "Done.", proposedEdit: null });
   stream!.end();
   await settle();
-  document.body.innerHTML = "";
 });
 
 test("D2b: a read for one user never writes the kept user back over a pick made while it was in flight", async () => {
@@ -707,14 +477,13 @@ test("D2b: a read for one user never writes the kept user back over a pick made 
   localStorage.setItem("muninn-discuss-user-d-bot", "popp");
   relPath = "plans/c.mdx";
   await openTab();
-  localStorage.setItem("muninn-discuss-user-d-bot", "rune"); // the pick, as pickUser writes it
+  localStorage.setItem("muninn-discuss-user-d-bot", "rune"); // the pick, as pickDiscussUser writes it
   gate!();
   await settle();
   expect(localStorage.getItem("muninn-discuss-user-d-bot")).toBe("rune");
-  document.body.innerHTML = "";
 });
 
-test("D1b: a page render with the tab shown follows a user another window kept (no turn running)", async () => {
+test("D1b: a page render alone never follows a user another window kept; opening the page card does (no turn running)", async () => {
   wiki = "d1b";
   relPath = "plans/a.mdx";
   reads.length = 0;
@@ -722,19 +491,23 @@ test("D1b: a page render with the tab shown follows a user another window kept (
   route = (url) => (url.startsWith("/api/wiki/discuss/thread?") ? d1Reads(new Set())(url) : json({}, 404));
   await openTab(); // A, Popp's
   localStorage.setItem("muninn-discuss-user-d-bot", "rune"); // another window
-  // The shell renders A again with the Discuss tab still shown.
-  document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.add("active");
+  // The shell renders A again (since P6 no tab is shown to read in full).
+  const before = reads.length;
   setDiscussAgentEnabled(true);
   await settle();
+  expect(reads.length).toBe(before);
+  expect(runsName()).toBe("Popp");
+  // 💬 Discuss: the page card, the reader's own show (R4).
+  loadDiscussThread(true);
+  await settle();
   expect(userOf(reads.at(-1)!)).toBe("rune");
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Rune ▾");
-  document.body.innerHTML = "";
+  expect(runsName()).toBe("Rune");
 });
 
 // ── PR 913 class check: the user state (R1–R6) ───────────────────────────
 
 /** Each user's own live thread on every page (Rune's only when `runeHolds`),
- *  Popp's with a closed one under «Earlier discussions»; the route's default
+ *  Popp's with a closed one; the route's default
  *  user is `def.user`; a user in `refused` answers 422 unknown-user. */
 function stateReads(opts: { runeHolds?: boolean; def?: { user: string }; refused?: Set<string> } = {}) {
   const users = [{ id: "popp", name: "Popp" }, { id: "rune", name: "Rune" }];
@@ -761,31 +534,6 @@ const pairs = (b: Record<string, unknown>) => b.discussionId === undefined || St
 const KEPT = "muninn-discuss-user-s-bot";
 const userOf = (u: string) => new URL(u, "http://x").searchParams.get("userId");
 
-test("V1: Delete under «Earlier discussions» on a view read for Popp while Rune is kept elsewhere: the next follow-up pairs its thread and user", async () => {
-  wiki = "v1";
-  relPath = "plans/a.mdx";
-  reads.length = 0;
-  localStorage.clear();
-  const posts: Record<string, unknown>[] = [];
-  const threadRead = stateReads({ runeHolds: true });
-  route = (url, init) => {
-    if (url.startsWith("/api/wiki/discuss/thread?")) return threadRead(url);
-    if (url === "/api/wiki/discuss" && init?.method === "POST") posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-    return json({}, 404);
-  };
-  await openTab();
-  localStorage.setItem(KEPT, "rune"); // another window picked Rune
-  (document.querySelector(".wiki-discuss-earlier > summary") as HTMLElement).click();
-  (document.querySelector("[data-discuss-delete-thread]") as HTMLButtonElement).click();
-  await settle();
-  // R1: the view holds Popp's thread, so its re-read is as Popp.
-  expect(userOf(reads.at(-1)!)).toBe("popp");
-  await askBox("Follow-up?");
-  expect(posts.length).toBe(1);
-  expect(pairs(posts[0]!)).toBe(true);
-  document.body.innerHTML = "";
-});
-
 test("V2: the thread's user refused unknown-user while another user is kept: the kept user stays", async () => {
   wiki = "v2";
   relPath = "plans/a.mdx";
@@ -800,7 +548,6 @@ test("V2: the thread's user refused unknown-user while another user is kept: the
   localStorage.setItem(KEPT, "rune");
   await askBox("Follow-up?"); // sent as popp, refused
   expect(localStorage.getItem(KEPT)).toBe("rune");
-  document.body.innerHTML = "";
 });
 
 test("V3: a thread stays with its user when /chat's default user changes: the first read's user is kept and the next page reads with it", async () => {
@@ -816,11 +563,10 @@ test("V3: a thread stays with its user when /chat's default user changes: the fi
   relPath = "plans/b.mdx";
   await openTab();
   expect(userOf(reads.at(-1)!)).toBe("popp");
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Popp ▾");
-  document.body.innerHTML = "";
+  expect(runsName()).toBe("Popp");
 });
 
-test("V4: `showTurnInDiscuss` on an inline turn of a view read for another user than the kept one keeps the turn", async () => {
+test("V4: a full read the reader did not ask to follow (the Explained tab shown) on a view read for another user than the kept one keeps an inline turn", async () => {
   wiki = "v4";
   relPath = "plans/a.mdx";
   reads.length = 0;
@@ -833,7 +579,7 @@ test("V4: `showTurnInDiscuss` on an inline turn of a view read for another user 
   };
   await openTab();
   localStorage.setItem(KEPT, "rune");
-  const r = startInlineTurn("Explain?", { selection: "x", before: "", after: "", atStart: true, atEnd: true, heading: "" }, null, "explore");
+  const r = startInlineTurn("Explain?", { selection: "x", before: "", after: "", atStart: true, atEnd: true, heading: "" }, "explore");
   expect("key" in r).toBe(true);
   const key = (r as { key: string }).key;
   await settle();
@@ -841,10 +587,9 @@ test("V4: `showTurnInDiscuss` on an inline turn of a view read for another user 
   stream!.push("done", { answer: "ok", proposedEdit: null });
   stream!.end();
   await settle();
-  showTurnInDiscuss(key);
+  loadDiscussThread(false);
   await settle();
   expect(discussTurnForCard(key)).not.toBe(null);
-  document.body.innerHTML = "";
 });
 
 test("V5: a threaded send refused unknown-user, another user picked in the refusal's picker: the next send pairs its thread and user", async () => {
@@ -863,18 +608,16 @@ test("V5: a threaded send refused unknown-user, another user picked in the refus
   };
   await openTab(); // Popp's thread
   await askBox("First?");
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!;
-  sel.value = "rune";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  expect(discussWhoUsersHere().users.map((u) => u.id)).toEqual(["rune"]);
+  pickDiscussUser("rune");
   await settle();
   await askBox("Again?");
   expect(posts.length).toBe(2);
   expect(posts[1]!.userId).toBe("rune");
   expect(pairs(posts[1]!)).toBe(true);
-  document.body.innerHTML = "";
 });
 
-test("R3: a pick is refused while a turn of the bot runs on another page: the «as» button is off and says why", async () => {
+test("R3: a pick is refused while a turn of the bot runs on another page: the who box says why, and a refusal's pick keeps nothing", async () => {
   wiki = "r3a";
   relPath = "plans/a.mdx";
   reads.length = 0;
@@ -893,24 +636,19 @@ test("R3: a pick is refused while a turn of the bot runs on another page: the «
   await askBox("Long?"); // A's turn runs
   relPath = "plans/b.mdx";
   await openTab();
-  const as = document.querySelector<HTMLButtonElement>("[data-discuss-as]")!;
-  expect(as.disabled).toBe(true);
-  expect(as.title).toContain("still running");
-  // The refusal's picker (B's send as Popp refused, so R5 cleared Popp): a
+  expect(discussWhoUsersHere().blocked).toContain("still running");
+  // The refusal's users (B's send as Popp refused, so R5 cleared Popp): a
   // pick there is refused too, saying why, and keeps nothing.
   await askBox("On B?");
   expect(localStorage.getItem(KEPT)).toBe(null);
-  const sel = document.querySelector<HTMLSelectElement>(".wiki-discuss-user-select")!;
-  sel.value = "rune";
-  (document.querySelector("[data-discuss-pick-user]") as HTMLButtonElement).click();
+  const r = pickDiscussUser("rune");
+  expect("refused" in r && r.refused).toContain("still running");
   await settle();
   expect(localStorage.getItem(KEPT)).toBe(null);
-  expect(document.querySelector(".wiki-discuss-user")!.textContent).toContain("still running");
   stream!.push("done", { answer: "ok", proposedEdit: null });
   stream!.end();
   await settle();
-  expect(document.querySelector<HTMLButtonElement>("[data-discuss-as]")!.disabled).toBe(false);
-  document.body.innerHTML = "";
+  expect(discussWhoUsersHere().blocked).toBe(null);
 });
 
 test("R3: a pick resets every view of the bot in the tab: a page read before sends as the picked user with no old thread, unshown", async () => {
@@ -928,17 +666,16 @@ test("R3: a pick resets every view of the bot in the tab: a page read before sen
   relPath = "plans/b.mdx";
   await openTab();
   await pickAs("rune");
-  // Back on A by a send that does not show the tab (the selection menu's inline turn).
+  // Back on A by a send that opens no page card (the selection menu's inline turn).
   relPath = "plans/a.mdx";
-  startInlineTurn("Explain?", { selection: "x", before: "", after: "", atStart: true, atEnd: true, heading: "" }, null, "explore");
+  startInlineTurn("Explain?", { selection: "x", before: "", after: "", atStart: true, atEnd: true, heading: "" }, "explore");
   await settle();
   expect(posts.length).toBe(1);
   expect(posts[0]!.userId).toBe("rune");
   expect(posts[0]!.discussionId).toBeUndefined();
-  document.body.innerHTML = "";
 });
 
-test("R4: a user kept by another window is followed on a tab show (the tab's click, the breadcrumb's open) with no turn running", async () => {
+test("R4: a user kept by another window is followed when the page card opens (💬 Discuss) with no turn running", async () => {
   wiki = "r4";
   relPath = "plans/a.mdx";
   reads.length = 0;
@@ -946,15 +683,18 @@ test("R4: a user kept by another window is followed on a tab show (the tab's cli
   route = (url) => (url.startsWith("/api/wiki/discuss/thread?") ? stateReads()(url) : json({}, 404));
   await openTab(); // Popp's; Popp kept by adoption
   localStorage.setItem(KEPT, "rune");
-  await openTab(); // the tab's click
+  await openTab(); // 💬 Discuss again
   expect(userOf(reads.at(-1)!)).toBe("rune");
-  expect(document.querySelector("[data-discuss-as]")!.textContent).toBe("as Rune ▾");
-  // Another window back to Popp; the breadcrumb's 💬 Discuss (openDiscussTab with follow).
+  expect(runsName()).toBe("Rune");
+  // Another window back to Popp; the Explained tab shown is no show to follow (R4).
   localStorage.setItem(KEPT, "popp");
-  openDiscussTab(true, true);
+  const before = reads.length;
+  loadDiscussThread(false);
+  await settle();
+  expect(reads.length).toBe(before);
+  loadDiscussThread(true);
   await settle();
   expect(userOf(reads.at(-1)!)).toBe("popp");
-  document.body.innerHTML = "";
 });
 
 test("R1/R2: a default user the route would refuse as a posted id (not listed) is neither kept nor sent, holding a thread or not", async () => {
@@ -991,7 +731,6 @@ test("R1/R2: a default user the route would refuse as a posted id (not listed) i
   expect({ userId: posts[1]!.userId, discussionId: posts[1]!.discussionId }).toEqual({ userId: undefined, discussionId: "th-ghost" });
   stream!.end();
   await settle();
-  document.body.innerHTML = "";
 });
 
 test("R4: Apply's own page render does not follow a user another window kept: the applied turn stays", async () => {
@@ -1015,18 +754,22 @@ test("R4: Apply's own page render does not follow a user another window kept: th
     return json({}, 404);
   };
   await openTab();
-  document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`)!.classList.add("active");
+  // The card showing the turn previews its edit (since P6 the read alone does not).
+  previewDiscussCard(["s:pe1"]);
   await settle();
-  const apply = document.querySelector<HTMLButtonElement>("[data-discuss-apply]")!;
+  expect(discussTurnForCard("s:pe1")?.turn.edit?.state).toBe("ready");
+  const apply = document.createElement("button");
+  apply.dataset.discussApply = "s:pe1";
+  document.body.appendChild(apply);
   localStorage.setItem("muninn-discuss-user-a-bot", "rune"); // another window
   apply.click();
   await settle();
+  expect(discussTurnForCard("s:pe1")?.turn.edit?.state).toBe("applied");
   const before = reads.length;
   // The shell's render after the Apply: the agent off, then on again.
   setDiscussAgentEnabled(false);
   setDiscussAgentEnabled(true);
   await settle();
   expect(reads.length).toBe(before);
-  expect(document.querySelector(".wiki-discuss-turns")!.textContent).toContain("Fix it?");
-  document.body.innerHTML = "";
+  expect(turnQuestions()).toContain("Fix it?");
 });

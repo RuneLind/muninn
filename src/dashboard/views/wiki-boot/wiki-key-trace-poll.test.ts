@@ -22,8 +22,7 @@
  */
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { DISCUSS_TAB, initDiscussTab, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
-import { discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
+import { discussWhoUsersHere, initDiscussTab, loadDiscussThread, pickDiscussUser, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
 import { initSelectionMenu, inlineCardLive, placeInlineCard, setSelectionMenuPage } from "../components/wiki-selection-menu.ts";
 import { inlineCardHtml } from "../components/wiki-selection-menu-model.ts";
 import { initKeyTrace, openTrace } from "../components/wiki-key-trace.ts";
@@ -67,7 +66,7 @@ interface HeldRead {
 const reads: HeldRead[] = [];
 /** Each thread read's URL, in order (PR 913 D3c reads its userId). */
 const readUrls: URL[] = [];
-/** The page's own thread read (the Discuss tab's), when a test answers it. */
+/** The page's own thread read (the page discussion's), when a test answers it. */
 let pageRead: ((url: URL) => Response) | null = null;
 interface HeldPost {
   body: Record<string, unknown>;
@@ -187,8 +186,8 @@ beforeAll(() => {
     }
     return json({}, 404);
   }) as typeof fetch;
-  document.body.innerHTML = `<div id="articleWrap"></div><button data-conntab="${DISCUSS_TAB}" hidden>Discuss</button>${discussTabBodyHtml()}`;
-  initDiscussTab({ wiki: () => "w", relPath: () => menuRel, switchTab: () => {} });
+  document.body.innerHTML = `<div id="articleWrap"></div>`;
+  initDiscussTab({ wiki: () => "w", relPath: () => menuRel });
   initSelectionMenu({
     wiki: () => "w",
     relPath: () => menuRel,
@@ -776,7 +775,7 @@ test("D3c a running turn's poll reads the thread for the user it was read for, t
   }
 });
 
-test("R3 a pick in the Discuss tab resets a Trace card of the same bot: its old thread dropped, read again for the picked user", async () => {
+test("R3 a pick in the who box resets a Trace card of the same bot: its old thread dropped, read again for the picked user", async () => {
   localStorage.setItem("muninn-discuss-bot-w", "b");
   localStorage.setItem("muninn-discuss-user-b", "popp");
   const users = [{ id: "popp", name: "Popp" }, { id: "rune", name: "Rune" }];
@@ -788,11 +787,9 @@ test("R3 a pick in the Discuss tab resets a Trace card of the same bot: its old 
     const card = await openCard();
     await reads[0]!.answer(json({ userId: "popp", bot: "b", thread: { id: "th-popp" }, messages: [{ id: "m1", role: "user", content: Q1, turn: { id: "t1", seq: 1, question: Q1, answer: "A1", endState: "done", error: null, assistantMessageId: null } }, { id: "m2", role: "assistant", content: "A1.", turn: null }] }));
     expect(states(card)).toEqual(["done"]);
-    (document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`) as HTMLButtonElement).click();
+    loadDiscussThread(true); // the page card opened: the page's full read
     await settle(true);
-    (document.querySelector("#discussBody [data-discuss-as]") as HTMLButtonElement).click();
-    document.querySelector<HTMLSelectElement>("#discussBody .wiki-discuss-user-select")!.value = "rune";
-    (document.querySelector("#discussBody [data-discuss-pick-user]") as HTMLButtonElement).click();
+    expect(pickDiscussUser("rune")).toEqual({ ok: true });
     await settle(true);
     expect(states(card)).toEqual([]);
     expect(reads.length).toBe(2);
@@ -803,7 +800,7 @@ test("R3 a pick in the Discuss tab resets a Trace card of the same bot: its old 
   }
 });
 
-test("R3 a Trace turn of the bot still running holds off a pick: the «as» button is off", async () => {
+test("R3 a Trace turn of the bot still running holds off a pick: the who box says why, and a pick is refused", async () => {
   localStorage.setItem("muninn-discuss-bot-w", "b");
   const users = [{ id: "popp", name: "Popp" }, { id: "rune", name: "Rune" }];
   pageRead = () => json({ userId: "popp", userName: "Popp", userChoosable: true, users, bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
@@ -813,9 +810,10 @@ test("R3 a Trace turn of the bot still running holds off a pick: the «as» butt
     summarize(card).click();
     await settle();
     const s = await posts[0]!.stream(); // the Trace turn runs
-    (document.querySelector(`[data-conntab="${DISCUSS_TAB}"]`) as HTMLButtonElement).click();
+    loadDiscussThread(true);
     await settle(true);
-    expect(document.querySelector<HTMLButtonElement>("#discussBody [data-discuss-as]")!.disabled).toBe(true);
+    expect(discussWhoUsersHere().blocked).toContain("still running");
+    expect(pickDiscussUser("rune")).toMatchObject({ refused: expect.stringContaining("still running") });
     await s.push("done", { answer: "ok" });
     await s.end();
   } finally {

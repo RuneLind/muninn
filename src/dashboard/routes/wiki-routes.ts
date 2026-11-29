@@ -634,7 +634,7 @@ const ASK_CHAT_NAME_ATTEMPTS = 50;
  *  new thread. */
 const wikiThreadTaken = {
   nameTaken: true,
-  error: "That thread is a wiki page's discussion — open it from the page's Discuss tab, or start a new thread.",
+  error: "That thread is a wiki page's discussion — ask on its page in the wiki reader, or start a new thread.",
 } as const;
 
 /** Test-only: override (pass a partial) or reset (no arg) the ask→chat deps. */

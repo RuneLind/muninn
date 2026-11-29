@@ -1,19 +1,25 @@
 /**
- * Discuss v2 PR 4 (mimir plan muninn-wiki-discuss-v2): the Discuss pane on the
- * page's wiki thread, and the same thread in /chat.
+ * Discuss v2 PR 4 (mimir plan muninn-wiki-discuss-v2): the page's wiki
+ * thread in the reader, and the same thread in /chat. Since Discuss v3 P6 the
+ * reader's side is the page card (💬 Discuss), not the pane's Discuss tab.
  *
- * What the unit and DB tests cannot reach: the pane reading the thread back
- * and the turns it streams, in a browser, against a REAL claude-sdk one-shot
- * on the fake Messages API; the prompt the model receives on a follow-up (the
- * fake records every request, so the spec reads what turn 2 actually sent);
- * the Explore/Edit toggle reaching the system prompt; Apply on the page file;
- * «Continue in Claude Code»; «Pop out ↗» opening /chat on the same thread
- * (both turns there, the «Wiki» group, no connector selector), a turn sent
- * from /chat appearing in the pane after a reload, a refused /chat send
- * keeping its text and showing the refusal; «Start over» moving the thread
- * under «Earlier discussions» beside an old one-shot turn, and Delete; the
- * «as <name> ▾» picker switching the pane to a second /chat user's own thread,
- * and the turn's tool calls as a /chat-style tool group with its model line;
+ * What the unit and DB tests cannot reach: the page card reading the thread
+ * back and the turns it streams, in a browser, against a REAL claude-sdk
+ * one-shot on the fake Messages API; the prompt the model receives on a
+ * follow-up (the fake records every request, so the spec reads what turn 2
+ * actually sent); «✎ Put this in the page» (an Edit turn, where the tab had
+ * its Explore/Edit toggle) reaching the system prompt; Apply on the page
+ * file; «⌘ Continue in Claude Code»; «Open in chat ↗» (the tab's «Pop out ↗»)
+ * opening /chat on the same thread (every turn there, the «Wiki» group, no
+ * connector selector, the stored edit's pointer), a turn sent from /chat
+ * appearing in the page card after a reload, a refused /chat send keeping its
+ * text and showing the refusal; the page's one-shot turns under the Explained
+ * tab's «Before threads»; /chat's «Start over» with the page card open: its
+ * next send is refused, the card closes saying why, and 💬 Discuss starts a
+ * new thread; a stored answer with the marker that named the retired Discuss
+ * tab still shows its note in /chat; the who box (the tab's «as <name> ▾»)
+ * switching the page to a second /chat user's own thread, and the turn's
+ * tool calls as a /chat-style tool group with its model line;
  * and (Discuss v3 P4) a seeded Explain thread in /chat: the page bar with the
  * page's title, the Explain chip, «⌘ Continue in Claude Code», «Start over»
  * leaving it read-only under «Earlier discussions», and the page's next
@@ -244,34 +250,64 @@ test.afterAll(async () => {
   if (scratch) await rm(scratch, { recursive: true, force: true });
 });
 
-// Tall enough that a screenshot shows two turns of the pane.
+// Tall enough that a screenshot shows two turns of the page card.
 test.use({ viewport: { width: 1280, height: 1400 } });
 
-const turn = (page: Page, seq: number) => page.locator(`#discussBody .wiki-discuss-turn[data-turn-seq="${seq}"]`);
+const pageCard = (page: Page) => page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+/** The page card's turn `seq` (its turns are the thread's whole-page turns, oldest first). */
+const turn = (page: Page, seq: number) => pageCard(page).locator(".wiki-sel-turn").nth(seq - 1);
+/** The marker every stored answer before Discuss v3 P6 carries. */
+const OLD_MARKER = "_(Proposed edit: preview and apply it in the page's Discuss tab.)_";
 
-async function ask(page: Page, question: string, seq: number): Promise<void> {
-  await page.locator("#wikiDiscussInput").fill(question);
-  await page.locator("#wikiDiscussAskBtn").click();
-  await expect(turn(page, seq)).toHaveAttribute("data-turn-state", "done", { timeout: 90_000 });
-  await expect(turn(page, seq).locator(".wiki-discuss-q")).toHaveText(question);
+/** A question from the page card's box (`put`: «✎ Put this in the page», an Edit turn). */
+async function ask(page: Page, question: string, seq: number, how: "send" | "put" = "send"): Promise<void> {
+  const input = pageCard(page).locator("[data-sel-followup-input]");
+  await input.fill(question);
+  if (how === "put") await pageCard(page).locator("[data-sel-put]").click();
+  else await input.press("Enter");
+  await expect(turn(page, seq).locator(".wiki-sel-turn-q")).toHaveText(question);
+  await expect(turn(page, seq).locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
 }
 
+/** The page, its page card opened from 💬 Discuss. */
 async function openPane(page: Page): Promise<void> {
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
   await expect(page.locator("#articleWrap .wiki-article")).toContainText("The morning route adds a stop.");
-  await page.locator('[data-conntab="discuss"]').click();
-  await expect(page.locator("#discussBody")).toBeVisible();
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveCount(0);
+  await page.locator("#wikiDiscussBtn").click();
+  await expect(pageCard(page)).toBeVisible();
 }
 
-test("the pane on the page's thread: follow-up with history, Edit → Apply, Continue, pop out to /chat and back, Start over beside an old one-shot turn", async ({ page, context }) => {
+/** The who box from Explain's tooltip (the tab's «as <name> ▾» until P6), and a pick of `user` in it. */
+async function pickInWhoBox(page: Page, user: string): Promise<void> {
+  // The page card above the article grows when a turn's edit preview lands
+  // (a «Previewing…» line becomes the edit card), moving the text under a drag.
+  await expect(page.locator('#articleWrap .wiki-sel-card [data-edit-state="loading"]')).toHaveCount(0);
+  await dragSelect(page, "morning route");
+  await page.locator("#wikiSelBar #wikiExplainBtn").hover();
+  await page.locator("#wikiSelTip [data-selwho-open]").click();
+  const box = page.locator("#wikiSelWho");
+  await expect(box).toBeVisible();
+  await box.locator(`[data-selwho-user="${user}"]`).click();
+}
+
+test("the page card on the page's thread: follow-up with history, Put in the page → Apply, Continue, open in /chat and back, Before threads, /chat's Start over under an open card", async ({ page, context }) => {
   test.setTimeout(300_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openPane(page);
-  // No thread yet: no pop-out and no Start over; the old one-shot turn waits, collapsed.
-  await expect(page.locator("#wikiDiscussPopout")).toBeHidden();
-  await expect(page.locator("#wikiDiscussStartOver")).toBeHidden();
-  await expect(page.locator(".wiki-discuss-earlier > summary")).toHaveText("Earlier discussions (1)");
-  await expect(page.locator(".wiki-discuss-earlier")).not.toHaveAttribute("open", "");
+  // No thread yet: no «Open in chat ↗». The old one-shot turn waits under «Before threads», collapsed.
+  await expect(pageCard(page).locator("[data-sel-card-chat]")).toBeHidden();
+  await page.locator('[data-conntab="explained"]').click();
+  const before = page.locator("#explainedBody details[data-explained-before]");
+  await expect(before.locator("> summary")).toHaveText("Before threads (1)");
+  await expect(before).not.toHaveAttribute("open", "");
+  await before.locator("> summary").click();
+  await expect(before).toContainText(OLD_Q);
+  await expect(before).toContainText("It was, in October.");
+  // Its raw edit block reads as the server reads it: the note, no JSON.
+  await expect(before).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
+  await expect(before).not.toContainText("adds two stops");
+  await shot(page, "0-before-threads");
 
   // 1. Ask, then follow up: both on one thread; turn 2's request carries turn 1.
   await ask(page, Q1, 1);
@@ -289,16 +325,14 @@ test("the pane on the page's thread: follow-up with history, Edit → Apply, Con
   expect(req2).not.toContain("EDIT-RULES-SENTINEL");
   const [thread] = await sql!`SELECT id, kind, is_active, user_id, bot_name FROM threads WHERE kind = 'wiki' AND wiki = ${WIKI} AND closed_at IS NULL`;
   expect(thread).toMatchObject({ kind: "wiki", is_active: false, user_id: USER, bot_name: BOT });
-  const rows = await sql!`SELECT seq, thread_id FROM wiki_discuss_turns WHERE thread_id = ${thread!.id} ORDER BY seq`;
+  const rows = await sql!`SELECT seq, thread_id, selection FROM wiki_discuss_turns WHERE thread_id = ${thread!.id} ORDER BY seq`;
   expect(rows.map((r) => r.seq)).toEqual([1, 2]);
-  await expect(page.locator("#wikiDiscussPopout")).toBeVisible();
-  await page.locator("#discussBody").evaluate((el) => (el.scrollTop = 0));
-  await shot(page, "1-pane-two-turns-tool-lines");
+  expect(rows.map((r) => r.selection)).toEqual([null, null]);
+  await expect(pageCard(page).locator("[data-sel-card-chat]")).toBeVisible();
+  await shot(page, "1-page-card-two-turns-tool-lines");
 
-  // 2. Edit → Apply: the Edit turn's request carries the edit rules; Apply writes the page.
-  await page.locator('[data-discuss-mode="edit"]').click();
-  await expect(page.locator('[data-discuss-mode="edit"]')).toHaveAttribute("aria-pressed", "true");
-  await ask(page, Q3, 3);
+  // 2. «✎ Put this in the page» with the box's text: an Edit turn whose request carries the edit rules; Apply writes the page.
+  await ask(page, Q3, 3, "put");
   expect(await requestAsking(Q3)).toContain("EDIT-RULES-SENTINEL");
   const card = turn(page, 3).locator('.wiki-discuss-edit[data-edit-state="ready"]');
   await expect(card).toBeVisible({ timeout: 30_000 });
@@ -307,26 +341,29 @@ test("the pane on the page's thread: follow-up with history, Edit → Apply, Con
   await card.locator("[data-discuss-apply]").click();
   await expect(turn(page, 3).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
   expect(await readFile(path.join(root, REL), "utf8")).toContain(NEW_LINE);
+  // The page rendered again: the page card is back under the head.
+  expect(await pageCard(page).evaluate((c) => c.previousElementSibling?.classList.contains("wiki-article-head") ?? false)).toBe(true);
 
-  // 3. «Continue in Claude Code» still returns a prompt.
+  // 3. «⌘ Continue in Claude Code» still returns a prompt, up to the newest answered turn.
   const cont = page.waitForResponse((r) => r.url().endsWith("/api/wiki/discuss/continue"));
-  await turn(page, 3).locator("[data-discuss-continue]").click();
+  await pageCard(page).locator("[data-discuss-continue]").click();
   const contBody = (await (await cont).json()) as { prompt?: string };
   expect(contBody.prompt).toContain(Q3);
-  await expect(turn(page, 3).locator(".wiki-discuss-cont-status")).toContainText(/Copied|copy it by hand/);
+  await expect(pageCard(page).locator(".wiki-sel-card-cont .wiki-discuss-cont-status")).toContainText(/Copied|copy it by hand/);
 
-  // 4. Pop out: /chat on the same thread, every turn there, under «Wiki», no connector selector.
-  const href = await page.locator("#wikiDiscussPopout").getAttribute("href");
+  // 4. «Open in chat ↗»: /chat on the same thread, every turn there, under «Wiki», no connector selector.
+  const href = await pageCard(page).locator("[data-sel-card-chat]").getAttribute("href");
   const q = new URL(href!, BASE).searchParams;
   expect([q.get("bot"), q.get("thread"), q.get("user"), q.get("src")]).toEqual([BOT, thread!.id, USER, "wiki"]);
-  const [chat] = await Promise.all([context.waitForEvent("page"), page.locator("#wikiDiscussPopout").click()]);
+  const [chat] = await Promise.all([context.waitForEvent("page"), pageCard(page).locator("[data-sel-card-chat]").click()]);
   await chat.waitForLoadState();
   const msgs = chat.locator("#chatMessages");
   await expect(msgs).toContainText(Q1, { timeout: 20_000 });
   await expect(msgs).toContainText(Q2);
   await expect(msgs).toContainText(Q3);
-  // The open thread keeps the pointer: the pane has the edit card.
-  await expect(msgs).toContainText("Proposed edit: preview and apply it in the page's Discuss tab.");
+  // The open thread keeps the pointer, to the edit's card on the page (P6's marker).
+  await expect(msgs).toContainText("Proposed edit: preview and apply it in its card on the wiki page.");
+  await expect(msgs).not.toContainText("Discuss tab");
   await expect(chat.locator(".thread-group-label")).toHaveText("Wiki");
   await expect(chat.locator(`.thread-item.wiki[data-id="${thread!.id}"]`)).toHaveClass(/active/);
   await expect(chat.locator("#connectorSelector")).toBeHidden();
@@ -346,7 +383,7 @@ test("the pane on the page's thread: follow-up with history, Edit → Apply, Con
   await expect(insContext).not.toContainText("Memories");
   await expect(insContext).toContainText("no personal context");
   await expect(msgs).toContainText(Q2);
-  await shot(chat, "4-chat-popped-out-wiki-thread");
+  await shot(chat, "4-chat-opened-wiki-thread");
 
   // 5. A turn sent from /chat; a second send while it runs is refused, keeps its text and shows why.
   const botBefore = await chat.locator("#chatMessages .msg-bot").count();
@@ -365,35 +402,35 @@ test("the pane on the page's thread: follow-up with history, Edit → Apply, Con
   await expect
     .poll(async () => (await sql!`SELECT count(*)::int AS n FROM wiki_discuss_turns WHERE thread_id = ${thread!.id} AND end_state = 'done'`)[0]!.n, { timeout: 90_000 })
     .toBe(4);
-  await chat.close();
 
-  // The /chat turn shows in the pane after a reload, on the same thread.
+  // The /chat turn (it carries no passage) shows in the page card after a reload, on the same thread.
   await openPane(page);
-  await expect(turn(page, 4).locator(".wiki-discuss-q")).toHaveText(Q4, { timeout: 20_000 });
-  await expect(turn(page, 1).locator(".wiki-discuss-q")).toHaveText(Q1);
-  expect(await page.locator("#discussBody .wiki-discuss-turn").count()).toBe(4);
+  await expect(turn(page, 4).locator(".wiki-sel-turn-q")).toHaveText(Q4, { timeout: 20_000 });
+  await expect(turn(page, 1).locator(".wiki-sel-turn-q")).toHaveText(Q1);
+  expect(await pageCard(page).locator(".wiki-sel-turn").count()).toBe(4);
 
-  // 6. Start over: the thread moves under «Earlier discussions», beside the old one-shot turn.
-  await page.locator("#wikiDiscussStartOver").click();
-  await expect(page.locator("#discussBody .wiki-discuss-turn")).toHaveCount(0);
-  await expect(page.locator(".wiki-discuss-earlier > summary")).toHaveText("Earlier discussions (2)");
-  await page.locator(".wiki-discuss-earlier > summary").click();
-  const closedGroup = page.locator(`[data-earlier-thread="${thread!.id}"]`);
-  await expect(closedGroup).toContainText(Q1);
-  await expect(closedGroup).toContainText(Q4);
-  await expect(page.locator("[data-earlier-oneshot]")).toContainText(OLD_Q);
-  await expect(page.locator("[data-earlier-oneshot]")).toContainText("It was, in October.");
-  // Its raw edit block reads as the server reads it: the note, no JSON.
-  await expect(page.locator("[data-earlier-oneshot]")).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
-  await expect(page.locator("[data-earlier-oneshot]")).not.toContainText("adds two stops");
-  // Turn 3 proposed an edit: the closed thread says so, without pointing to an Apply it has not got.
-  await expect(closedGroup).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
-  await expect(closedGroup).not.toContainText("preview and apply");
-  await shot(page, "3-earlier-discussions-open");
+  // 6. /chat's Start over with the page card open: the card's next send is refused as closed,
+  // the card closes saying why, and the thread is read again.
+  const closeRes = chat.waitForResponse((r) => r.url().endsWith("/api/wiki/discuss/thread/close"));
+  await chat.locator("#chatWikiBar [data-wiki-start-over]").click();
+  expect((await closeRes).status()).toBe(200);
+  await expect(chat.locator("#chatHeader .chat-title")).toContainText("(closed)");
+  // Turn 3's edit: no pointer to an Apply the closed thread has not got.
+  await expect(chat.locator("#chatMessages")).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
+  await expect(chat.locator("#chatMessages")).not.toContainText("preview and apply");
+  await chat.close();
+  const refusedSend = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/wiki/discuss"));
+  await pageCard(page).locator("[data-sel-followup-input]").fill("Still on the old thread?");
+  await pageCard(page).locator("[data-sel-followup-input]").press("Enter");
+  expect((await refusedSend).status()).toBe(409);
+  await expect(pageCard(page)).toHaveAttribute("data-sel-closed", "");
+  await expect(pageCard(page).locator(".wiki-sel-card-body")).toHaveText("This page's discussion was started over elsewhere, so this card is closed. Open 💬 Discuss again to ask in the new discussion.");
+  await expect(pageCard(page).locator("form.wiki-sel-follow")).toBeHidden();
+  await shot(page, "6-page-card-closed-elsewhere");
   // The closed thread is gone from /chat's list.
   const list = (await (await fetch(`${BASE}/chat/threads/${USER}/${BOT}`)).json()) as { threads: { id: string }[] };
   expect(list.threads.map((t) => t.id)).not.toContain(thread!.id);
-  // The pop-out link opened again after Start over: /chat still knows it is a wiki thread
+  // The «Open in chat ↗» link opened again: /chat still knows it is a wiki thread
   // (looked up by id), shows it read-only, and stamps nothing on it.
   const reopened = await context.newPage();
   const patches: string[] = [];
@@ -403,38 +440,47 @@ test("the pane on the page's thread: follow-up with history, Edit → Apply, Con
   await reopened.goto(new URL(href!, BASE).toString());
   await expect(reopened.locator("#chatMessages")).toContainText(Q4, { timeout: 20_000 });
   await expect(reopened.locator("#chatHeader .chat-title")).toContainText("(closed)");
-  // Turn 3's edit: no pointer to an Apply the closed thread has not got.
-  await expect(reopened.locator("#chatMessages")).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
-  await expect(reopened.locator("#chatMessages")).not.toContainText("preview and apply");
   await expect(reopened.locator("#chatInput")).toBeDisabled();
   await expect(reopened.locator("#connectorSelector")).toBeHidden();
-  await expect(reopened.locator("#inspectorContext")).toContainText("no personal context");
-  await expect(reopened.locator("#inspectorContext")).not.toContainText("Memories");
   await expect(reopened.locator(`.thread-item[data-id="${thread!.id}"]`)).toHaveCount(0);
   await shot(reopened, "6-chat-closed-wiki-thread-read-only");
   expect(patches).toEqual([]);
   await reopened.close();
-  // Delete it: its turns go with it; the one-shot turn stays.
-  page.once("dialog", (d) => void d.accept());
-  await closedGroup.locator("[data-discuss-delete-thread]").click();
-  await expect(closedGroup).toHaveCount(0);
-  await expect(page.locator(".wiki-discuss-earlier > summary")).toHaveText("Earlier discussions (1)");
-  expect((await sql!`SELECT count(*)::int AS n FROM wiki_discuss_turns WHERE thread_id = ${thread!.id}`)[0]!.n).toBe(0);
-  // A new ask starts a new thread.
-  await page.locator('[data-discuss-mode="explore"]').click();
+  // 💬 Discuss again: a new page card, empty; a new ask starts a new thread.
+  await page.locator("#wikiDiscussBtn").click();
+  await expect(pageCard(page)).not.toHaveAttribute("data-sel-closed", "");
+  await expect(pageCard(page).locator(".wiki-sel-turn")).toHaveCount(0);
   await ask(page, "A fresh start?", 1);
   const [fresh] = await sql!`SELECT id FROM threads WHERE kind = 'wiki' AND wiki = ${WIKI} AND user_id = ${USER} AND closed_at IS NULL`;
   expect(fresh!.id).not.toBe(thread!.id);
 });
 
-test("«as <name> ▾» switches the pane to another /chat user's own thread of the page; tool calls read as a /chat tool group with the model line", async ({ page }) => {
+test("/chat on a closed wiki thread whose stored answer carries the marker that named the retired Discuss tab: the note shows, not the old pointer", async ({ page }) => {
+  // An answer stored before Discuss v3 P6, in a thread closed since.
+  const [t] = await sql!`
+    INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path, closed_at)
+    VALUES (${USER}, ${BOT}, 'wiki: old marker', false, 'wiki', ${WIKI}, ${REL}, now())
+    RETURNING id`;
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, platform, thread_id, created_at)
+    VALUES (${USER}, ${BOT}, 'user', 'Fix the berth line?', 'wiki', 'web', ${t!.id}, now() - interval '2 minutes')`;
+  await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, platform, thread_id, created_at)
+    VALUES (${USER}, ${BOT}, 'assistant', ${`The berth list moved.\n\n${OLD_MARKER}\n\nRead: plans/ferry.mdx`}, 'wiki', 'web', ${t!.id}, now() - interval '1 minute')`;
+  await page.goto(`${BASE}/chat?bot=${BOT}&thread=${t!.id}&user=${USER}&src=wiki`);
+  const msgs = page.locator("#chatMessages");
+  await expect(msgs).toContainText("The berth list moved.", { timeout: 20_000 });
+  await expect(msgs).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
+  await expect(msgs).not.toContainText("Discuss tab");
+  await expect(msgs).not.toContainText("preview and apply");
+  await expect(msgs).toContainText("Read: plans/ferry.mdx");
+});
+
+test("the who box switches the page to another /chat user's own thread; tool calls read as a /chat tool group with the model line", async ({ page }) => {
   test.setTimeout(180_000);
   // Runs after the first test, on the fresh thread it ends with.
   await openPane(page);
-  // The thread read names the user the route resolved (the bot's default here).
-  const as = page.locator("#discussBody [data-discuss-as]");
-  await expect(as).toHaveText("as E2E Thread ▾");
-  await expect(turn(page, 1).locator(".wiki-discuss-q")).toHaveText("A fresh start?");
+  // The page card names the user the route resolved (the bot's default here).
+  await expect(pageCard(page).locator(".wiki-sel-card-sub")).toHaveText("· a turn in E2E Thread's discussion of this page");
+  await expect(turn(page, 1).locator(".wiki-sel-turn-q")).toHaveText("A fresh start?");
 
   // The tool group: «Used 1 tool», closed once the turn ended; opened, a human line, no JSON.
   const tools = turn(page, 1).locator(".wiki-discuss-tools");
@@ -448,34 +494,31 @@ test("«as <name> ▾» switches the pane to another /chat user's own thread of 
   await expect(turn(page, 1).locator(".wiki-discuss-model")).toHaveText(/^claude-fake · claude-sdk · \d+\.\d s$/);
   await shot(page, "7-tool-group-and-model-line");
 
-  // Switch to the other user: their thread (none yet), kept for the bot, the read carrying their id.
-  await as.click();
-  const select = page.locator("#discussBody .wiki-discuss-user-select");
-  await expect(select).toHaveValue(USER);
+  // Switch to the other user in the who box: their thread (none yet), kept for the bot, the read carrying their id; the page card closes.
   const reread = page.waitForRequest((r) => r.url().includes("/api/wiki/discuss/thread?") && new URL(r.url()).searchParams.get("userId") === USER2);
-  await select.selectOption(USER2);
-  await page.locator("#discussBody [data-discuss-pick-user]").click();
+  await pickInWhoBox(page, USER2);
   await reread;
-  await expect(as).toHaveText("as E2E Other ▾");
-  await expect(page.locator("#discussBody .wiki-discuss-turn")).toHaveCount(0);
-  await expect(select).toHaveCount(0);
+  await expect(pageCard(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("#wikiDiscussBtn").click();
+  await expect(pageCard(page).locator(".wiki-sel-card-sub")).toHaveText("· a turn in E2E Other's discussion of this page");
+  await expect(pageCard(page).locator(".wiki-sel-turn")).toHaveCount(0);
   await shot(page, "8-switched-user");
 
   // A turn now lands on the other user's own thread; the first user's thread is untouched.
-  await page.locator('[data-discuss-mode="explore"]').click();
   await ask(page, "Asked as the other user?", 1);
   const live = await sql!`SELECT user_id FROM threads WHERE kind = 'wiki' AND wiki = ${WIKI} AND closed_at IS NULL ORDER BY user_id`;
   expect(live.map((r) => r.user_id)).toEqual([USER, USER2]);
 
   // A reload keeps the choice; switching back shows the first user's turn again.
   await openPane(page);
-  await expect(as).toHaveText("as E2E Other ▾");
-  await expect(turn(page, 1).locator(".wiki-discuss-q")).toHaveText("Asked as the other user?");
-  await as.click();
-  await select.selectOption(USER);
-  await page.locator("#discussBody [data-discuss-pick-user]").click();
-  await expect(as).toHaveText("as E2E Thread ▾");
-  await expect(turn(page, 1).locator(".wiki-discuss-q")).toHaveText("A fresh start?");
+  await expect(pageCard(page).locator(".wiki-sel-card-sub")).toHaveText("· a turn in E2E Other's discussion of this page");
+  await expect(turn(page, 1).locator(".wiki-sel-turn-q")).toHaveText("Asked as the other user?");
+  await pickInWhoBox(page, USER);
+  await expect(pageCard(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("#wikiDiscussBtn").click();
+  await expect(turn(page, 1).locator(".wiki-sel-turn-q")).toHaveText("A fresh start?");
 });
 
 test("a send the browser holds back past 5 s says it is still waiting on the turn, and the line clears when the response arrives", async ({ page }) => {
@@ -489,9 +532,9 @@ test("a send the browser holds back past 5 s says it is still waiting on the tur
     await route.continue();
   });
   const q = "Held back by the browser?";
-  await page.locator("#wikiDiscussInput").fill(q);
-  await page.locator("#wikiDiscussAskBtn").click();
-  const sending = page.locator('#discussBody .wiki-discuss-turn[data-turn-state="sending"]');
+  await pageCard(page).locator("[data-sel-followup-input]").fill(q);
+  await pageCard(page).locator("[data-sel-followup-input]").press("Enter");
+  const sending = pageCard(page).locator(".wiki-sel-turn").filter({ has: page.locator(".wiki-sel-turn-q", { hasText: q }) });
   await expect(sending.locator(".wiki-discuss-status")).toHaveText("Starting the turn…");
   await expect(sending.locator("[data-discuss-waiting]")).toHaveCount(0);
   await expect(sending.locator("[data-discuss-waiting]")).toHaveText(
@@ -499,9 +542,8 @@ test("a send the browser holds back past 5 s says it is still waiting on the tur
     { timeout: 6_500 },
   );
   await shot(page, "9-waiting-line");
-  await expect(page.locator("#discussBody [data-discuss-waiting]")).toHaveCount(0, { timeout: 15_000 });
-  const asked = page.locator("#discussBody .wiki-discuss-turn").filter({ has: page.locator(".wiki-discuss-q", { hasText: q }) });
-  await expect(asked).toHaveAttribute("data-turn-state", "done", { timeout: 90_000 });
+  await expect(pageCard(page).locator("[data-discuss-waiting]")).toHaveCount(0, { timeout: 15_000 });
+  await expect(sending.locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
 });
 
 /** A real mouse drag over the first copy of `text` in the article. */
@@ -585,7 +627,7 @@ test("/chat on a seeded Explain thread: the page bar and the chip, Continue, Sta
   await expect(cont.locator("[data-chat-continue-status]")).toContainText(/Copied|copy it by hand/);
   await shot(page, "p4-1-chat-wiki-bar-chip");
 
-  // Start over: closed through the tab's route; read-only here, listed under Earlier discussions.
+  // Start over: closed through the reader's route; read-only here, listed under Earlier discussions.
   const closeRes = page.waitForResponse((r) => r.url().endsWith("/api/wiki/discuss/thread/close"));
   await bar.locator("[data-wiki-start-over]").click();
   expect((await closeRes).status()).toBe(200);
