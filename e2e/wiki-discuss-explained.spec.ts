@@ -487,6 +487,38 @@ test("explain two passages, reload: both marks and the open card are back; a fol
   expect((await ledger()).length).toBe(4);
 });
 
+test("fix round 1 batch 5 (5c): Explain on a follow-up card's passage opens that card and sends nothing (D6); after a reload one mark stands on the copy", async ({ page }) => {
+  test.setTimeout(300_000);
+  // «Add to Oppfølging» is offered only on a page with that heading; added last, so no copy moves.
+  await writePage(PAGE + "\n## Oppfølging\n\n- An open point.\n");
+  await openPage(page);
+  await turnsSettled();
+  await dragSelect(page, "TWFA", "TWFA delta closes");
+  await page.locator('#wikiSelBar [data-selact="follow"]').click();
+  await expect(card(page)).toHaveAttribute("data-sel-card", "follow");
+  await expect(card(page).locator(".wiki-discuss-answer").first()).toContainText("EXPLAINED-ANSWER", { timeout: 90_000 });
+  await turnsSettled();
+  await expect.poll(async () => (await ledger()).length).toBe(1);
+  const delta = copyIndex("TWFA delta closes");
+  await card(page).locator("[data-sel-card-close]").click();
+
+  const posts = countTurnPosts(page);
+  await dragSelect(page, "TWFA", "TWFA delta closes");
+  await page.locator("#wikiSelBar #wikiExplainBtn").click();
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toHaveAttribute("data-sel-card", "follow");
+  await expect(card(page).locator(".wiki-sel-turn")).toHaveCount(1);
+  await page.waitForTimeout(500);
+  expect(posts.n).toBe(0);
+  await turnsSettled();
+  expect((await ledger()).length).toBe(1);
+
+  await page.reload();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await expect(marks(page)).toHaveCount(1, { timeout: 30_000 });
+  expect(await markedCopies(page, "TWFA")).toEqual([{ copy: delta, count: "1" }]);
+});
+
 test("an applied edit's card comes back after a reload at the new text, which stands twice, the edit having reached past the selection on both sides", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);

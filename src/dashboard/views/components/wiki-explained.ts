@@ -25,8 +25,9 @@
  *   running turn, whose outcome goes to the Discuss tab (`reopenDecision`
  *   in the model, P5 fix round 1 batch 2). The reader's own presses (rows,
  *   marks, the crumb, D6) replace the open card, as a new Explain does.
- * - D6: Explain on a selection at an explained group's place opens its card
- *   and sends nothing (`reExplain`, the selection menu's hook).
+ * - D6: Explain on a selection at an explained group's place (a follow-up
+ *   group's too) opens its card and sends nothing (`reExplain`, the selection
+ *   menu's hook).
  * - Shown exactly where the Discuss tab is (a wiki agent, not read-only) and
  *   the page has an article (not an explainer, which has no text to mark).
  *   None of its controls sends anything: rows, marks and the crumb open cards.
@@ -422,7 +423,9 @@ function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean } = {})
   return card;
 }
 
-/** D6: the selection's copy, compared with each explained group's place. */
+/** D6: the selection's copy, compared with each explained group's place. A
+ *  follow-up («Oppfølging») group counts too: one card and one ✨ mark per
+ *  copy, or a second Explain there stacked two marks (fix round 1 batch 5). */
 function reExplain(range: Range): boolean {
   const wrap = document.getElementById("articleWrap");
   if (!wrap || !explainedOn()) return false;
@@ -430,7 +433,7 @@ function reExplain(range: Range): boolean {
   const copy = held ? findSamePassage(wrap, held) : null;
   if (!copy) return false;
   for (const g of groupsHere()) {
-    if (g.id === PAGE_GROUP || g.action === "follow") continue;
+    if (g.id === PAGE_GROUP) continue;
     const f = placeGroup(g);
     if (f && sameRange(f.range, copy.range)) {
       openGroup(g.id);

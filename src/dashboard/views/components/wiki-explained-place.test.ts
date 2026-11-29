@@ -148,6 +148,19 @@ test("two copies the stored context matches equally (≥ 16 characters on one si
   expect(placeExplained(wrap as unknown as Element, article as unknown as Element, { passage, held: null, applied: null })).toBeNull();
 });
 
+test("two copies the stored context matches equally on BOTH sides (≥ 16 characters each): no place, the tie alone refuses it", () => {
+  const win = new Window();
+  const wrap = win.document.createElement("div");
+  const article = win.document.createElement("div");
+  article.className = "wiki-article";
+  article.innerHTML = `<p>Same lead words before ${W} same tail words after.</p><p>Same lead words before ${W} same tail words after.</p>`;
+  wrap.appendChild(article);
+  win.document.body.appendChild(wrap);
+  // 19 characters match on each side at each copy: the edge rule passes, only «best alone» refuses.
+  const passage = { selection: W, before: "Same lead words before ", after: " same tail words after.", atStart: false, atEnd: false, heading: "" };
+  expect(placeExplained(wrap as unknown as Element, article as unknown as Element, { passage, held: null, applied: null })).toBeNull();
+});
+
 test("the selected copy edited away while its words still stand once elsewhere: no place (that copy is another passage); with no context stored, the lone copy is placed", () => {
   const win = new Window();
   const wrap = win.document.createElement("div");

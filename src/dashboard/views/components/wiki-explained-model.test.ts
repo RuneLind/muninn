@@ -104,6 +104,14 @@ describe("explainedListHtml", () => {
     expect(rows[2]).toContain("“TWFA is the rule that reads …”");
     expect(html).toContain("The whole discussion in chat ↗");
   });
+  test("the whole-page row is never the D10 row, with no group placed", () => {
+    const html = explainedListHtml(groups, { placed: new Set(), chatHref: "/chat?thread=th", others: null, now: 0 });
+    const page = html.split('<div class="wiki-explained-row"').slice(1).find((r) => r.includes(`data-explained-group="${PAGE_GROUP}"`))!;
+    expect(page).toContain("The whole page");
+    expect(page).not.toContain("data-unplaced");
+    expect(page).not.toContain(EXPLAINED_UNPLACED);
+    expect(page).not.toMatch(/data-explained-open="page"[^>]* disabled/);
+  });
   test("«On other pages» lists each link; none, and no chat link, leave no foot", () => {
     const html = explainedListHtml(groups, { placed: new Set(), chatHref: null, others: [{ title: "Other <plan>", href: "/wiki?wiki=w&relPath=o.md&turn=current" }], now: 0 });
     expect(html).toContain("On other pages");
