@@ -1184,3 +1184,49 @@ test("Start over from elsewhere: with no card open, the next read of the page em
   await expect(marks(page)).toHaveCount(0);
   await expect(rowsEl(page)).toHaveCount(0);
 });
+
+// PR 920 fix round 1 batch 2 (G1): the Explained tab, opened to show the
+// reader something, unfolds the right pane and leaves focus first, as the
+// Discuss tab's `openDiscussTab` did; else the outcome sits in a hidden pane.
+
+test("PR 920 fix round 1 G1: in focus mode, an Apply whose card graph mode hides puts its outcome on its Explained row with the right pane shown", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "pier opens at six", "The north pier");
+  const [t1] = await ledger();
+  await editOn(t1!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await page.locator('.wiki-conn-pane button.wiki-pane-btn[data-pane-toggle="focus"]:visible').first().click();
+  await expect(page.locator(".wiki-layout")).toHaveClass(/\bfocus-mode\b/);
+  const { seen, release } = await holdApply(page);
+  await ready.locator("[data-discuss-apply]").click();
+  await seen;
+  await page.locator("#wikiGraphToggle").click();
+  await expect(card(page)).toBeHidden();
+  release();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
+  await expectRowOutcome(page, t1!.id, "applied");
+  await expect(page.locator(".wiki-layout")).not.toHaveClass(/\bfocus-mode\b/);
+  await expect(page.locator(`#explainedBody .wiki-explained-row[data-explained-group="${t1!.id}"] .wiki-explained-outcome`)).toBeVisible();
+});
+
+test("PR 920 fix round 1 G1: a link in to a turn whose passage is gone (D10) shows its Explained row with the folded right pane unfolded, the stored fold kept", async ({ page }) => {
+  test.setTimeout(240_000);
+  await openPage(page);
+  await explain(page, "pier opens at six", "The south pier");
+  const [t1] = await ledger();
+  await writePage(PAGE.replace("The south pier opens at six.\n", "The south ramp is closed.\n"));
+  await page.locator('.wiki-conn-pane button.wiki-pane-btn[data-pane-toggle="right"]:visible').first().click();
+  await expect(page.locator(".wiki-layout")).toHaveClass(/\bright-collapsed\b/);
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&turn=${t1!.id}`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await expect(page.locator('[data-conntab="explained"]')).toHaveClass(/\bactive\b/, { timeout: 30_000 });
+  await expect(rowsEl(page).first()).toHaveAttribute("data-unplaced", "", { timeout: 30_000 });
+  await expect(rowsEl(page).first()).toBeVisible();
+  await expect(page.locator(".wiki-layout")).not.toHaveClass(/\bright-collapsed\b/);
+  // For this sitting only: the reader's stored fold is left as it was.
+  expect(await page.evaluate(() => localStorage.getItem("muninn.wiki.panes.v1"))).toBe("collapsed");
+  await expect(card(page)).toHaveCount(0);
+});

@@ -47,6 +47,7 @@ import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, 
 import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
+import { revealRightPane } from "./wiki-pane-toggle.ts";
 
 export const EXPLAINED_TAB = "explained";
 export const EXPLAINED_BODY_ID = "explainedBody";
@@ -440,9 +441,14 @@ function repaint(): void {
   rememberCard(false);
 }
 
-/** Show the tab (a D10 group opened from a link or the crumb). */
+/** Show the tab to show the reader something there: an Apply's outcome on
+ *  its row, «Ask here»'s D10 row, a D10 group opened from a link or the
+ *  crumb. The right pane is unfolded and focus left first, as the Discuss
+ *  tab's `openDiscussTab` did: a tab switched inside a folded pane or in
+ *  focus mode shows nothing (PR 920 fix round 1 G1). */
 function openTab(): void {
   if (!deps || !explainedOn()) return;
+  revealRightPane();
   deps.switchTab(EXPLAINED_TAB);
   schedule();
 }

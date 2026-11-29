@@ -344,11 +344,14 @@ test("«Explain with context»: one turn through the pane's entry, drawn by the 
   expect(posts.length).toBe(2);
   expect(posts[1]).toMatchObject({ originTurnId: "turn-1", sentFrom: "card", mode: "explore", question: "And on Sundays?", selection: NIGHT, before: posts[0]!.before, after: posts[0]!.after, discussionId: "thread-1" });
   expect(posts[1]!.held).toBeUndefined();
-  expect(input.value).toBe("");
+  // The question stays in the box until the server takes the turn (PR 920 fix round 1 G2).
+  expect(input.value).toBe("And on Sundays?");
   // Send waits while the follow-up runs (the input keeps its focus); the card holds both turns in order.
   expect(card.querySelector<HTMLButtonElement>("[data-sel-followup-send]")!.disabled).toBe(true);
   expect(input.disabled).toBe(false);
   push!("turn", { turnId: "turn-1f", seq: 2, discussionId: "thread-1", originTurnId: "turn-1" });
+  await settle();
+  expect(input.value).toBe("");
   push!("done", { answer: "FOLLOW-ANSWER.", proposedEdit: null });
   close!();
   await settle();
@@ -531,11 +534,14 @@ test("P3: «Change the wording» on an inline card fills and focuses the card's 
   card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await settle();
   expect(posts.at(-1)).toMatchObject({ mode: "edit", originTurnId: "turn-5", question: "Propose another wording for that edit, for the same passage: shorter" });
-  // Sent: the mark goes with the text, and the next box send is Explore again.
-  expect(send.textContent).toBe("Send");
-  expect(card.querySelector("form.wiki-sel-follow")!.hasAttribute("data-sel-edit-next")).toBe(false);
   // The file's turns share one thread and the next test's is seq 6: this one sits between.
   push!("turn", { turnId: "turn-5b", seq: 5.5, discussionId: "thread-1" });
+  await settle();
+  // Taken by the server (its `turn` frame, PR 920 fix round 1 G2): the mark
+  // goes with the text, and the next box send is Explore again.
+  expect(input.value).toBe("");
+  expect(send.textContent).toBe("Send");
+  expect(card.querySelector("form.wiki-sel-follow")!.hasAttribute("data-sel-edit-next")).toBe(false);
   push!("done", { answer: "Reworded.", proposedEdit: null });
   close!();
   await settle();
@@ -3741,6 +3747,149 @@ test("PR 920 fix round 1 F2: the page card reopened folded (a reload's memo) pre
       await settle();
       expect(previews).toEqual(["f2-fold-edit"]);
     });
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+// ── PR 920 fix round 1 batch 2: the card's box keeps a refused question (G2), and says why a typed one waits (G3) ──
+
+const submitBox = (card: Element) => card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+const typeInBox = (input: HTMLInputElement, text: string) => {
+  input.value = text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const whoNoThread = () => json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+
+test("PR 920 fix round 1 G2: a page-card question refused (409 busy), failed (no answer) or a 5xx stays in the box; an accepted one stays until the server's `turn` frame, then the box is cleared", async () => {
+  discussWiki = "w-g2-page";
+  threadRead = whoNoThread;
+  const answers: [string, () => Response][] = [
+    ["busy", () => json({ error: "the discussion is busy", reason: "busy" }, 409)],
+    ["no answer", () => {
+      throw new TypeError("fetch failed");
+    }],
+    ["5xx", () => json({ error: "boom" }, 502)],
+  ];
+  try {
+    renderPageWithHead();
+    await settle();
+    const card = openPageCard({ focus: true })!;
+    await settle();
+    const box = cardBox(card);
+    for (const [name, answer] of answers) {
+      postAnswer = answer;
+      const n = posts.length;
+      box.input.value = `About the whole page (${name})?`;
+      submitBox(card);
+      await settle();
+      expect(posts.length).toBe(n + 1);
+      expect(box.input.value).toBe(`About the whole page (${name})?`);
+    }
+    postAnswer = null;
+    box.input.value = "Accepted?";
+    submitBox(card);
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ question: "Accepted?" });
+    // The POST is answered with a stream, but no `turn` frame yet: still in
+    // the box, and no reason under it (the sent question is no draft).
+    expect(box.input.value).toBe("Accepted?");
+    expect(box.send.disabled).toBe(true);
+    expect(box.msg.textContent).toBe("");
+    push!("turn", { turnId: "g2-t1", seq: 1, discussionId: "th-g2" });
+    await settle();
+    expect(box.input.value).toBe("");
+    await endTurn();
+  } finally {
+    postAnswer = null;
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 G2: a passage card's follow-up refused 409 busy stays in its box (one send path for both cards)", async () => {
+  discussWiki = "w-g2-pass";
+  threadRead = whoNoThread;
+  try {
+    const card = await cardWithFollowUp("g2p");
+    postAnswer = () => json({ error: "the discussion is busy", reason: "busy" }, 409);
+    sendCardFollowUp(card, "Busy now?");
+    await settle();
+    expect(cardBox(card).input.value).toBe("Busy now?");
+  } finally {
+    postAnswer = null;
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 G2: a «Change the wording» draft refused 409 busy keeps its text and its Edit mark; accepted, both go on the `turn` frame", async () => {
+  discussWiki = "w-g2-reword";
+  threadRead = whoNoThread;
+  try {
+    const card = await followCardWithEdit("g2-rw", 1);
+    (card.querySelector("[data-discuss-reword]") as HTMLButtonElement).click();
+    const box = cardBox(card);
+    box.input.value += "shorter";
+    const draft = box.input.value;
+    postAnswer = () => json({ error: "the discussion is busy", reason: "busy" }, 409);
+    submitBox(card);
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ mode: "edit", question: draft });
+    expect(box.input.value).toBe(draft);
+    expect(card.querySelector("form.wiki-sel-follow")!.hasAttribute("data-sel-edit-next")).toBe(true);
+    expect(box.send.textContent).toBe("Send as edit");
+    postAnswer = null;
+    submitBox(card);
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ mode: "edit", question: draft });
+    expect(box.input.value).toBe(draft);
+    push!("turn", { turnId: "g2-rw-2", seq: 2, discussionId: "thread-1" });
+    await settle();
+    expect(box.input.value).toBe("");
+    expect(card.querySelector("form.wiki-sel-follow")!.hasAttribute("data-sel-edit-next")).toBe(false);
+    expect(box.send.textContent).toBe("Send");
+    await endTurn();
+  } finally {
+    postAnswer = null;
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 G3: a question typed into the page card while its own first turn still streams gets the reason under the box, not a silent disabled Send; the reason goes when the turn ends", async () => {
+  discussWiki = "w-g3-page";
+  threadRead = whoNoThread;
+  try {
+    renderPageWithHead();
+    await settle();
+    const card = openPageCard({ focus: true })!;
+    await settle();
+    const box = cardBox(card);
+    box.input.value = "First question?";
+    submitBox(card);
+    await settle();
+    push!("turn", { turnId: "g3-t1", seq: 1, discussionId: "th-g3" });
+    push!("delta", { text: "The answer so far, Read: a file" });
+    await settle();
+    // Its own turn streams: Send waits; an empty box says nothing (the card shows the stream).
+    expect(box.send.disabled).toBe(true);
+    expect(box.msg.textContent).toBe("");
+    typeInBox(box.input, "And where is that date read?");
+    await settle();
+    expect(box.send.disabled).toBe(true);
+    expect(box.msg.textContent).toContain("turn still running");
+    push!("done", { answer: "The answer.", proposedEdit: null });
+    close!();
+    await settle();
+    expect(box.send.disabled).toBe(false);
+    expect(box.msg.textContent).toBe("");
+    expect(box.input.value).toBe("And where is that date read?");
   } finally {
     discussWiki = "w";
     threadRead = null;

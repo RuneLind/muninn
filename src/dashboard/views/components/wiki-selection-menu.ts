@@ -1399,11 +1399,16 @@ function paintCardFoot(card: Element, turns: (DiscussTurnView | null)[], closed:
     if (put && put.hidden === putShown) put.hidden = !putShown;
     // Send waits while any turn of the discussion (this card's or the tab's)
     // or an Apply runs; the input stays enabled so its focus and a drafted
-    // question survive, as in the tab's box. The reason shows only when what
-    // holds it is not this card's own running turn. A hidden box shows none.
+    // question survive, as in the tab's box. The reason shows unless what
+    // holds it is this card's own running turn and the box is empty: a
+    // question typed meanwhile is told why it waits, never silently held
+    // (PR 920 fix round 1 G3). A hidden box shows none.
     const held = open ? discussHeldOffHere() : null;
-    const why = held && !turns.some((t) => t && turnLive(t)) ? held : null;
     const input = form.querySelector<HTMLInputElement>("[data-sel-followup-input]");
+    settleSentBox(card, input);
+    // The question the box just sent, kept until its `turn` frame (G2), is no draft.
+    const draft = !!input?.value.trim() && input.value !== sentBox.get(card)?.text;
+    const why = held && (!turns.some((t) => t && turnLive(t)) || draft) ? held : null;
     // Send and «✎ Put this in the page» wait alike (one turn at a time).
     for (const btn of Array.from(form.querySelectorAll<HTMLButtonElement>("[data-sel-followup-send], [data-sel-put]"))) {
       if (btn.disabled === !!held) continue;
@@ -1482,13 +1487,32 @@ function sendFollowUp(card: HTMLElement, how: "box" | "put" | { again: string } 
   }
   if (msg) msg.textContent = "";
   msg?.removeAttribute(FOLLOW_MSG_HELD_ATTR);
-  if (typeof how !== "object") {
-    input.value = "";
-    markEditNext(card, false);
-  }
+  // The box keeps its text (and its Edit mark) until the server takes the
+  // turn: cleared on its `turn` frame, left on a refusal or a failure
+  // ({@link settleSentBox}).
+  if (typeof how !== "object") sentBox.set(card, { key: r.key, text: input.value });
   if (page) card.setAttribute(SENT_ATTR, [...(card.getAttribute(SENT_ATTR) ?? "").split(" ").filter(Boolean), r.key].join(" "));
   else card.setAttribute("data-sel-turns", [...keys, r.key].join(" "));
   paintTurnCard(card);
+}
+
+/** A box send not yet taken by the server: its turn's key and the text it
+ *  sent (PR 920 fix round 1 G2, as the tab's `clearSentBox` did). */
+const sentBox = new WeakMap<Element, { key: string; text: string }>();
+
+/** On each paint: once the box's sent turn has its id (the `turn` frame),
+ *  the box is cleared and its Edit mark taken off, unless the reader has
+ *  typed something else since; a turn refused, failed before its `turn`
+ *  frame, or gone leaves the box as it is. */
+function settleSentBox(card: Element, input: HTMLInputElement | null): void {
+  const sent = sentBox.get(card);
+  if (!sent) return;
+  const t = discussTurnForCard(sent.key)?.turn ?? null;
+  if (t && !t.turnId && turnLive(t)) return;
+  sentBox.delete(card);
+  if (!t?.turnId || !input || input.value !== sent.text) return;
+  input.value = "";
+  markEditNext(card, false);
 }
 
 /** On the card's box form: its next Send is an Edit turn («Change the wording»
@@ -1509,7 +1533,10 @@ function markEditNext(card: Element, on: boolean): void {
  *  wording»'s prompt (emptied, or the prompt replaced) sends Explore again. */
 function followInputEdited(input: HTMLInputElement): void {
   const card = input.closest(`.${SEL_CARD_CLASS}`);
-  if (card && !startsWithRewordPrompt(input.value)) markEditNext(card, false);
+  if (!card) return;
+  if (!startsWithRewordPrompt(input.value)) markEditNext(card, false);
+  // A question typed while Send waits is told why (G3).
+  paintTurnCard(card);
 }
 
 /** «Change the wording» from a card (the tab's handler, through
@@ -1520,6 +1547,7 @@ function rewordInCard(card: HTMLElement): void {
   if (!input) return;
   input.value = rewordDraft(input.value);
   markEditNext(card, true);
+  paintTurnCard(card);
   card.removeAttribute("data-sel-collapsed");
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);

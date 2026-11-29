@@ -451,7 +451,14 @@ test.describe("Wiki reader: the page card, «Ask here» in a card, the Explained
     await expect(card.locator(".wiki-sel-turn-q").first()).toHaveText(Q1);
 
     // A follow-up in the page card: turn 2 of the same thread, still no passage.
+    // The first turn's answer text is drawn before its stream ends: a
+    // question typed meanwhile is told why Send waits (PR 920 fix round 1
+    // G3; read in one evaluate, so the two cannot disagree), and is sent once
+    // Send is back.
     await card.locator("[data-sel-followup-input]").fill("And where is that date read?");
+    const box = await card.evaluate((c) => ({ held: c.querySelector<HTMLButtonElement>("[data-sel-followup-send]")!.disabled, why: c.querySelector(".wiki-sel-follow-msg")?.textContent ?? "" }));
+    if (box.held) expect(box.why).toContain("turn still running");
+    await expect(card.locator("[data-sel-followup-send]")).toBeEnabled({ timeout: 30_000 });
     await card.locator("[data-sel-followup-input]").press("Enter");
     await expect(card.locator(".wiki-sel-turn")).toHaveCount(2);
     await expect(card.locator(".wiki-sel-turn").nth(1).locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
