@@ -191,12 +191,14 @@ function syncMarks(groups: ExplainedGroup[]): void {
   for (const m of Array.from(a.querySelectorAll<HTMLElement>("[data-explained-mark]"))) {
     const g = groups.find((x) => x.id === m.dataset.explainedMark);
     if (!g || m.dataset.turns === String(g.turns.length)) continue;
+    tplOnce ??= document.createElement("template");
     tplOnce.innerHTML = explainedMarkHtml(g.id, g.turns.length);
     const want = tplOnce.content.firstElementChild as HTMLElement;
     for (const name of ["data-turns", "aria-label", "title"]) m.setAttribute(name, want.getAttribute(name) ?? "");
   }
 }
-const tplOnce = typeof document !== "undefined" ? document.createElement("template") : (null as unknown as HTMLTemplateElement);
+// Made on first use: a test's stub `document` may lack createElement at import.
+let tplOnce: HTMLTemplateElement | null = null;
 
 /** «On other pages» for the page shown: null until read. */
 let others: { page: string; links: OtherPageLink[] } | null = null;
