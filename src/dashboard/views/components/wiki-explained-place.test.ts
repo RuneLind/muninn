@@ -344,10 +344,9 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
     const html = `<p>Lead paragraph.</p><details class="fold" open><summary>More</summary><div class="fold-body"><p>${NEW} of the brief today.</p></div></details><p>More text follows after this paragraph for context.</p>`;
     expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: " of the brief today.\n\n", beforeCut: true, afterCut: true })).toBeNull();
   });
-  test("last in a Callout's body (after side cut at its closing tag): placed", () => {
-    // First on the page, so its stored before side (shorter than the window, not cut) reached the page's start.
+  test("a line alone in a Callout's body (the server cuts both sides at its tags): no place, the decided loss", () => {
     const html = `<div class="callout callout-info"><div class="callout-body"><p>Intro words for the page here. To check it, run this command:</p></div></div><p>Closing words.</p>`;
-    expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "Intro words for the page here. To check it, ", afterCtx: "\n\n", afterCut: true })?.range.toString()).toBe("run this command:");
+    expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "\nIntro words for the page here. To check it, ", afterCtx: "\n", beforeCut: true, afterCut: true })).toBeNull();
   });
   test("right before a fence (after side cut): placed", () => {
     const html = `<p>Intro words for the page here. To check it, run this command:</p><pre><code>bun run check</code></pre><p>Closing words.</p>`;
