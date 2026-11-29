@@ -41,7 +41,7 @@
  */
 
 import { revealRange } from "./wiki-hash-target.ts";
-import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
+import { discussionHere, discussPageOn, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
 import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
 import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
@@ -133,9 +133,10 @@ function article(): HTMLElement | null {
   return document.querySelector<HTMLElement>("#articleWrap .wiki-article");
 }
 
-/** The tab is offered here: the wiki agent's gate, and an article to mark. */
+/** The tab is offered here: the wiki agent's gate, and an article to mark
+ *  (the page card's own gate, so its turns always have a row here). */
 export function explainedOn(): boolean {
-  return discussAgentOn() && !!article();
+  return discussPageOn();
 }
 
 function groupsHere(): ExplainedGroup[] {

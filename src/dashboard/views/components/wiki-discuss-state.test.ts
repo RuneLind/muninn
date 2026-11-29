@@ -25,6 +25,7 @@ import {
   type DiscussionView,
 } from "./wiki-discuss-state.ts";
 import * as discussState from "./wiki-discuss-state.ts";
+import { discussCardStyles } from "./wiki-discuss-tab-view.ts";
 import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { plainSnippet } from "../../../wiki/find-everywhere.ts";
@@ -1873,4 +1874,23 @@ describe("Discuss v3 P3 class check (round 3): every line rule in markdownWords 
       expect(discussState.appliedEditTarget(a, plan)?.range.toString().replace(/\s+/g, "")).toBe("Theferryleavesatten.x");
     });
   }
+});
+
+// PR 920 fix round 1 H3: the tab's styles were cut down to `discussCardStyles`
+// and dropped `.wiki-discuss-model`'s rule while the turn body still drew it.
+// Every `wiki-discuss-*` class the card's draw code writes has a rule there,
+// except the hooks a parent rule styles (`.wiki-discuss-diff > div`, `ins`/`del`;
+// `.wiki-discuss-tool`'s italic dim text), unstyled on main as well.
+test("every wiki-discuss-* class the card draw code emits has a rule in discussCardStyles", async () => {
+  const parentStyled = new Set(["wiki-discuss-diff-old", "wiki-discuss-diff-new", "wiki-discuss-tool-label"]);
+  const files = ["wiki-discuss-state.ts", "wiki-selection-menu.ts", "wiki-selection-menu-model.ts"];
+  const emitted = new Set<string>();
+  for (const f of files) {
+    const src = await Bun.file(`${import.meta.dir}/${f}`).text();
+    for (const m of src.matchAll(/class="([^"]*)"/g)) for (const c of m[1]!.match(/wiki-discuss-[a-z0-9-]+/g) ?? []) emitted.add(c);
+  }
+  expect(emitted.has("wiki-discuss-model")).toBe(true);
+  const css = discussCardStyles();
+  const missing = [...emitted].filter((c) => !parentStyled.has(c) && !new RegExp(`\\.${c}(?![\\w-])`).test(css));
+  expect(missing).toEqual([]);
 });

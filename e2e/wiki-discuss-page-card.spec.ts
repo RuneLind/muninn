@@ -59,6 +59,8 @@ const WIKI = "e2e-discuss";
 const RO_WIKI = "e2e-discuss-ro";
 const REL = "plans/first-screen.mdx";
 const OTHER_REL = "notes/other.md";
+/** An HTML explainer in the agent's wiki: no page card there (fix round 1 H2). */
+const EXPLAINER_REL = "notes/board.html";
 const CHIP_REL = "plans/chip-targets.mdx";
 const DUP = "The ferry leaves at nine on every weekday morning from the north pier.";
 const DEEP = "Line 50 of the long run says something different about berth number 50.";
@@ -185,6 +187,7 @@ test.beforeAll(async () => {
     await mkdir(path.join(r, "plans", "chip-data"), { recursive: true });
     await writeFile(path.join(r, "plans", "chip-data", "q1.csv"), CHIP_CSV, "utf8");
     await writeFile(path.join(r, OTHER_REL), "---\ntitle: Other\n---\n\n# Other\n\nNothing here.\n", "utf8");
+    await writeFile(path.join(r, EXPLAINER_REL), "<!doctype html><html><head><title>Board</title></head><body><h1>Board</h1><p>Departures.</p></body></html>", "utf8");
     await writeFile(path.join(r, ".wiki-agent.md"), "# Rules\n\nAnswer the marked passage first, and name the files you read.\n", "utf8");
     gitInit(r);
   }
@@ -695,6 +698,20 @@ test.describe("Wiki reader: the page card, «Ask here» in a card, the Explained
     await expect(page.locator('[data-conntab="explained"]')).toBeVisible();
     await page.waitForTimeout(1500);
     await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+  });
+
+  test("PR 920 fix round 1 H2: an HTML explainer in the agent's wiki has no page card and no Explained tab; 💬 Discuss opens the chat dialog", async ({ page }) => {
+    const sent: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/api/wiki/discuss") && r.method() === "POST") sent.push(r.url());
+    });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(EXPLAINER_REL)}`);
+    await expect(page.locator("iframe.wiki-explainer-frame")).toBeVisible();
+    await expect(page.locator('[data-conntab="explained"]')).toBeHidden();
+    await page.locator("#wikiDiscussBtn").click();
+    await expect(page.locator("#wikiChatOpt")).toBeVisible();
+    await expect(page.locator("#articleWrap .wiki-sel-card[data-sel-page]")).toHaveCount(0);
+    expect(sent).toEqual([]);
   });
 
   test("a read-only wiki: no Explained tab, no page card, and 💬 Discuss sends nothing", async ({ page }) => {

@@ -3896,3 +3896,72 @@ test("PR 920 fix round 1 G3: a question typed into the page card while its own f
     localStorage.clear();
   }
 });
+
+test("PR 920 fix round 1 H1: while turn 2 of the page card streams, turn 1 keeps its nodes: a selection in its answer and its «⧉ Copy answer» survive the repaints; the streaming turn's question stays the same node", async () => {
+  discussWiki = "w-h1-page";
+  const old = { id: "h1-old", discussionId: "thread-h1", seq: 1, selection: null, question: "First question?", answer: "The first answer.", endState: "done", error: null, toolCalls: [], proposedEdit: null, editAppliedAt: null, createdAt: 1 };
+  const messages = [{ id: "m-h1", role: "user", content: old.question, createdAt: 1, turn: old }, { id: "a-h1", role: "assistant", content: old.answer, createdAt: 1, turn: null }];
+  threadRead = () => json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: false, users: [], bot: "b", thread: { id: "thread-h1", name: "wiki: f", createdAt: 1 }, messages, closed: [], closedTotal: 0, oneShot: [] });
+  try {
+    renderPageWithHead();
+    await settle();
+    const card = openPageCard({ focus: true })!;
+    await settle();
+    const turns = () => Array.from(card.querySelectorAll(".wiki-sel-turn"));
+    expect(turns().length).toBe(1);
+    const box = cardBox(card);
+    box.input.value = "Second question?";
+    submitBox(card);
+    await settle();
+    push!("turn", { turnId: "h1-new", seq: 2, discussionId: "thread-h1" });
+    push!("delta", { text: "Part one" });
+    await settle();
+    expect(turns().length).toBe(2);
+    const first = turns()[0]!;
+    const copy = first.querySelector("[data-sel-copy-answer]")!;
+    const text = first.querySelector(".wiki-discuss-answer")!.firstChild!;
+    const q2 = turns()[1]!.querySelector(".wiki-sel-turn-q")!;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 9);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    push!("delta", { text: " and part two" });
+    await settle();
+    expect(turns()[1]!.querySelector(".wiki-discuss-answer")?.textContent).toContain("part two");
+    expect(turns()[0] === first).toBe(true);
+    expect(copy.isConnected).toBe(true);
+    expect(text.isConnected).toBe(true);
+    expect(sel.toString()).toBe("The first");
+    expect(turns()[1]!.querySelector(".wiki-sel-turn-q") === q2).toBe(true);
+    await endTurn();
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    window.getSelection()?.removeAllRanges();
+  }
+});
+
+test("PR 920 fix round 1 H2: an explainer page has no page card (the plan's edge case): 💬 Discuss there opens none, and «Ask here» on the whole page is not offered", async () => {
+  discussWiki = "w-h2-explainer";
+  threadRead = whoNoThread;
+  try {
+    document.getElementById("articleWrap")!.innerHTML = `<div class="wiki-article-head"><h1>Explainer</h1></div><iframe class="wiki-explainer-frame"></iframe>`;
+    setDiscussAgentEnabled(true);
+    await settle();
+    expect(openDiscussPageCard(true)).toBe(false);
+    // Compare by identity flag: a failing toBeNull on a happy-dom node hangs its diff printer.
+    expect(openPageCard({ focus: true }) === null).toBe(true);
+    expect(pageCard() === null).toBe(true);
+    // The whole-page question is refused before any turn starts.
+    const n = posts.length;
+    expect(askInDiscuss("What is this explainer for?", null)).toContain("no whole-page discussion");
+    expect(posts.length).toBe(n);
+    expect(pageCard() === null).toBe(true);
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    renderPage();
+  }
+});

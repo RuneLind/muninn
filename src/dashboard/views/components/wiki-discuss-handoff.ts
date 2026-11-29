@@ -46,7 +46,7 @@ import { copyText } from "./copy-path.ts";
 import { readerSelectionText } from "./wiki-lens.ts";
 import { DISCUSS_TEXT_HIDDEN, discussContext, touchesPeek, type DiscussContext } from "./wiki-discuss-text.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX, HANDOFF_SELECTION_MIN } from "../../../wiki/discuss-bounds.ts";
-import { askInDiscuss, discussAgentOn, discussSendBlocked, setDiscussAgentEnabled } from "./wiki-discuss-tab.ts";
+import { askInDiscuss, discussAgentOn, discussPageOn, discussSendBlocked, setDiscussAgentEnabled } from "./wiki-discuss-tab.ts";
 import { holdPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 
 export const DISCUSS_HANDOFF_PAGE_BTN_ID = "wikiDiscussHandoffPageBtn";
@@ -243,7 +243,8 @@ export function openDiscussHandoff(passage: boolean, opener: HTMLElement | null 
   const quote = asking.passage
     ? `<blockquote class="wiki-handoff-quote">${esc(sel.length > PANEL_QUOTE_MAX ? sel.slice(0, PANEL_QUOTE_MAX - 1) + "…" : sel)}</blockquote>`
     : `<p class="wiki-handoff-quote wiki-handoff-whole">About the whole page</p>`;
-  const agent = discussAgentOn();
+  // «Ask here» on the whole page answers in the page card: none on an explainer.
+  const agent = discussAgentOn() && (!!asking.passage || discussPageOn());
   el.setAttribute("aria-label", handoffOn ? "Ask Claude Code" : "Ask the wiki agent");
   el.innerHTML =
     `<div class="wiki-handoff-head"><span>${handoffOn ? "Ask Claude Code" : "Ask the wiki agent"}</span><button type="button" class="wiki-handoff-close" data-handoff="close" aria-label="Close">×</button></div>` +

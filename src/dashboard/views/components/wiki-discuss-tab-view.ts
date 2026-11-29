@@ -37,6 +37,8 @@ export function discussCardStyles(): string {
     .wiki-discuss-answer pre { white-space: pre; overflow-x: auto; background: var(--bg-inset); padding: 8px; border-radius: 6px; }
     .wiki-discuss-answer pre code { background: none; padding: 0; }
     .wiki-discuss-answer a { color: var(--accent-light); }
+    /* The turn's model line (model · connector · 12.3 s), under its answer. */
+    .wiki-discuss-model { font-size: 11px; color: var(--text-dim); }
     .wiki-discuss-error { font-size: 12px; color: var(--status-error); }
     .wiki-discuss-edit-note { font-size: 12px; color: var(--text-secondary); font-style: italic; }
     .wiki-discuss-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

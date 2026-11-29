@@ -996,6 +996,62 @@ export function discussTurnBodyParts(t: DiscussTurnView, current: boolean, inCar
   return parts;
 }
 
+/** The markup each keyed element was drawn from ({@link patchKeyedChildren}). */
+const drawnKeyed = new WeakMap<Element, string>();
+
+/** Bring a drawn element to `fresh`'s markup in place: its attributes, and
+ *  only the children whose markup changed (a streaming turn's question stays
+ *  the same node; its answer and status line are redrawn). */
+function patchInPlace(el: Element, fresh: Element): void {
+  for (const { name } of Array.from(el.attributes)) if (!fresh.hasAttribute(name)) el.removeAttribute(name);
+  for (const { name, value } of Array.from(fresh.attributes)) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  const old = Array.from(el.children);
+  let k = 0;
+  for (const part of Array.from(fresh.children)) {
+    // The next old part with the same markup is kept; the old parts it skips are gone.
+    const html = part.outerHTML;
+    let j = k;
+    while (j < old.length && old[j]!.outerHTML !== html) j++;
+    if (j < old.length) {
+      for (; k < j; k++) old[k]!.remove();
+      k = j + 1;
+      continue;
+    }
+    el.insertBefore(part, old[k] ?? null);
+  }
+  for (; k < old.length; k++) old[k]!.remove();
+}
+
+/**
+ * Bring `list`'s children to `items`, one element per key (its `keyAttr`),
+ * redrawing only an element whose markup changed: a finished turn's element
+ * stays the same node while another turn streams, so a selection, focus or a
+ * press in it survives the repaints (the old Discuss tab's `patchDiscussTurns`
+ * contract, kept for the turn cards in PR 920 fix round 1 H1). Any child this
+ * did not draw (a hint, a note) is removed.
+ */
+export function patchKeyedChildren(list: Element, items: { key: string; html: string }[], keyAttr: string): void {
+  const keys = new Set(items.map((i) => i.key));
+  const have = new Map<string, Element>();
+  for (const el of Array.from(list.children)) {
+    const k = el.getAttribute(keyAttr);
+    if (k !== null && keys.has(k) && drawnKeyed.has(el) && !have.has(k)) have.set(k, el);
+    else el.remove();
+  }
+  const tpl = list.ownerDocument.createElement("template");
+  items.forEach(({ key, html }, i) => {
+    let el = have.get(key);
+    if (!el || drawnKeyed.get(el) !== html) {
+      tpl.innerHTML = html;
+      const fresh = tpl.content.firstElementChild!;
+      if (el) patchInPlace(el, fresh);
+      else el = fresh;
+      drawnKeyed.set(el, html);
+    }
+    if (list.children[i] !== el) list.insertBefore(el, list.children[i] ?? null);
+  });
+}
+
 // ── Where a passage sits in the rendered article ─────────────────────────
 
 /** Elements whose text is the reader's, not the page's: never matched. The

@@ -102,6 +102,7 @@ import { nearestHeading } from "./wiki-nearest-heading.ts";
 import { discussHandoffMode, mayBePassage, openDiscussHandoff, readSelectionPassage } from "./wiki-discuss-handoff.ts";
 import {
   discussAgentOn,
+  discussPageOn,
   discussionHere,
   loadDiscussThread,
   type AskPlace,
@@ -121,7 +122,7 @@ import {
 } from "./wiki-discuss-tab.ts";
 import { revealRange } from "./wiki-hash-target.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX } from "../../../wiki/discuss-bounds.ts";
-import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, rewordDraft, startsWithRewordPrompt, turnLive, type DiscussPassage, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
+import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, patchKeyedChildren, rewordDraft, startsWithRewordPrompt, turnLive, type DiscussPassage, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 import {
   CARD_CLOSED_ELSEWHERE,
   cardContinueHtml,
@@ -971,16 +972,14 @@ function insertCard(card: HTMLElement, range: Range | null): boolean {
 }
 
 /** The page card's place (Discuss v3 P6, D13): under the article head (the
- *  title and its meta row), else before an explainer's frame, else at the
- *  article's top. It belongs to no passage, so it is always shown. */
+ *  title and its meta row), else at the article's top. Never on an explainer
+ *  (`discussPageOn`). It belongs to no passage, so it is always shown. */
 function insertPageCard(card: HTMLElement): boolean {
   const wrap = document.getElementById("articleWrap");
   if (!wrap) return false;
   const head = wrap.querySelector(".wiki-article-head");
-  const frame = document.querySelector(".wiki-explainer-frame");
   const a = article();
   if (head?.parentNode) head.parentNode.insertBefore(card, head.nextSibling);
-  else if (frame?.parentNode) frame.parentNode.insertBefore(card, frame);
   else if (a) a.insertBefore(card, a.firstChild);
   else wrap.insertBefore(card, wrap.firstChild);
   cardAnchor.delete(card);
@@ -1092,11 +1091,11 @@ function openPageCardHere(): HTMLElement | null {
  * read of the thread runs first either way. `scrollTo` a turn's key brings
  * that turn into view (an Explained row, a `&turn=` link); `focus` puts the
  * caret in its box; `collapsed` opens a new card folded (a reload's memo).
- * Null off a page or without the wiki agent.
+ * Null off a page, without the wiki agent or on an explainer ({@link discussPageOn}).
  */
 export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: string; quiet?: boolean; collapsed?: boolean } = {}): HTMLElement | null {
   const rel = deps?.relPath();
-  if (!deps || !rel || !discussAgentOn()) return null;
+  if (!deps || !rel || !discussPageOn()) return null;
   loadDiscussThread(!!o.follow);
   // A page card closed because its thread was started over elsewhere is
   // replaced by a fresh one: 💬 Discuss is how its note says to ask again.
@@ -1367,12 +1366,21 @@ function paintTurnCard(card: Element): void {
       ? `<div class="wiki-discuss-hint">${escText(PAGE_CARD_EMPTY)}</div>`
       : !found[0]!.hit
         ? `<div class="wiki-discuss-hint">This turn is no longer in the page's discussion.</div>`
-        : found
-            .map(({ key, hit }, i) => (hit ? cardTurnHtml(key, i === 0 && !page ? null : hit.turn.question, discussTurnBodyParts(hit.turn, hit.current, true), hit.turn.state === "done" && !!hit.turn.text) : ""))
-            .join("");
-  if (drawnBody.get(body) !== html) {
-    body.innerHTML = html;
-    drawnBody.set(body, html);
+        : null;
+  if (html !== null) {
+    if (drawnBody.get(body) !== html) {
+      body.innerHTML = html;
+      drawnBody.set(body, html);
+    }
+  } else {
+    // Patched per turn, not rewritten whole: a finished turn keeps its nodes
+    // while another streams (a selection, focus or a press in it survives),
+    // on the page card and a passage card's follow-ups alike (fix round 1 H1).
+    drawnBody.delete(body);
+    const items = found.flatMap(({ key, hit }, i) =>
+      hit ? [{ key, html: cardTurnHtml(key, i === 0 && !page ? null : hit.turn.question, discussTurnBodyParts(hit.turn, hit.current, true), hit.turn.state === "done" && !!hit.turn.text) }] : [],
+    );
+    patchKeyedChildren(body, items, "data-sel-turn-key");
   }
   paintCardFoot(card, found.map((f) => f.hit?.turn ?? null), closed);
 }

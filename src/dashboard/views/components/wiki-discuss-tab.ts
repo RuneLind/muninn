@@ -171,10 +171,21 @@ export function discussionHere(): DiscussionView | null {
   return here();
 }
 
-/** Whether this page has the wiki agent (the cards' thread turns, the page
- *  card, the Explained tab). */
+/** Whether this page has the wiki agent (the cards' thread turns; the page
+ *  card and the Explained tab need an article too, {@link discussPageOn}). */
 export function discussAgentOn(): boolean {
   return enabled;
+}
+
+/** A whole-page turn refused where {@link discussPageOn} is false. */
+const NO_PAGE_CARD = "This page has no whole-page discussion: ask about it in chat.";
+
+/** Whether the page card and the Explained tab are offered here: the wiki
+ *  agent and an article. An explainer page has neither (the plan's «Edge
+ *  cases»: Explain is the classic card there); one predicate for both, so a
+ *  page card's turns are never stored where the tab cannot show them. */
+export function discussPageOn(): boolean {
+  return enabled && !!document.querySelector("#articleWrap .wiki-article");
 }
 
 /** Per page render: whether the page's wiki has an agent this viewer may use.
@@ -234,6 +245,7 @@ export interface AskPlace {
 export function askInDiscuss(question: string, passage: DiscussPassage | null, place: AskPlace = { range: null, held: null }): string | null {
   if (!enabled) return "This wiki has no wiki agent here.";
   if (discussSendBlocked()) return "This wiki is read-only: nothing on it is sent to a model.";
+  if (!passage && !discussPageOn()) return NO_PAGE_CARD;
   // A turn or an Apply running: refused before any card opens or is replaced.
   const d = ensureHere();
   const held = d ? heldOff(d) : null;
@@ -246,7 +258,7 @@ export function askInDiscuss(question: string, passage: DiscussPassage | null, p
  *  the title, the caret in its box. `follow` is R4 (the reader's own show).
  *  False when it did not open (off, off a page). */
 export function openDiscussPageCard(follow = true): boolean {
-  if (!enabled || !cardHooks?.openPage) return false;
+  if (!discussPageOn() || !cardHooks?.openPage) return false;
   return cardHooks.openPage({ follow, focus: true }) !== null;
 }
 

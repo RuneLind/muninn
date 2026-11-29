@@ -837,7 +837,7 @@ describe("a refused turn does not unlock the discussion while a later one runs (
     initDiscussHandoff({ wiki: () => "w", relPath: () => rel });
     document.body.innerHTML =
       `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
-      `<div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div>`;
+      `<div id="articleWrap"><div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div></div>`;
     const enc = new TextEncoder();
     let closed = false;
     let close: () => void = () => {};
@@ -916,7 +916,7 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
   const flush = () => new Promise((r) => setTimeout(r, 0));
   const pageHtml = () =>
     `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
-    `<div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div>`;
+    `<div id="articleWrap"><div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div></div>`;
 
   beforeAll(() => {
     initDiscussTab({ wiki: () => "w", relPath: () => "plans/harbour.mdx" });
@@ -952,6 +952,22 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     // Compare by attribute and identity flag: a failing toBe on a happy-dom node hangs its diff printer.
     expect(document.activeElement?.getAttribute("data-handoff")).toBe("copy");
     expect(document.activeElement === copy).toBe(true);
+    setDiscussHandoffEnabled(false);
+    document.body.innerHTML = "";
+  });
+
+  test("PR 920 fix round 1 H2: on an explainer page the whole-page panel offers Copy prompt only, never «Ask here» (no page card there)", () => {
+    initDiscussHandoff({ wiki: () => "w", relPath: () => "plans/harbour.mdx" });
+    document.body.innerHTML =
+      `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
+      `<div id="articleWrap"><div class="wiki-article-head"><h1>Explainer</h1></div><iframe class="wiki-explainer-frame"></iframe></div>`;
+    setDiscussHandoffEnabled(true, true);
+    expect(discussAgentOn()).toBe(true);
+    document.getElementById(DISCUSS_HANDOFF_PAGE_BTN_ID)!.click();
+    expect(panelEl().hidden).toBe(false);
+    expect(panelEl().querySelector('[data-handoff="copy"]') !== null).toBe(true);
+    // Compare by identity flag: a failing toBeNull on a happy-dom node hangs its diff printer.
+    expect(panelEl().querySelector('[data-handoff="ask-here"]') === null).toBe(true);
     setDiscussHandoffEnabled(false);
     document.body.innerHTML = "";
   });
