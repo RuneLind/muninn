@@ -396,6 +396,8 @@ describe("wiki-browser.ts — listener order", () => {
       // 2026-11-28 (Discuss v3 P2 fix round 1 batch 2): Continue passes its button, for a card's prompt box.
       "document click 2rf41", "document pointerdown capture 30n4x", "document pointerup capture 2yyyj",
       "document pointercancel capture 2yyyj", "document contextmenu capture 2yyyj", "window blur 2yyyj", "document keydown 11sdy",
+      // Discuss v3 P5 (`initExplained`): the Explained tab's rows, the ✨ marks, the breadcrumb button and the tab's own click.
+      "document click 2njrt",
       // Issue #623: the rail panel closes on Back/Forward and on leaving the narrow width.
       "window popstate 3fyct", "[object eventtarget] change 1g0ma", "document click 1wxv0",
       "document keydown 1wnp1", "#staleBody toggle capture 2a2m2", "document keydown 3nsjp",
@@ -434,10 +436,11 @@ describe("wiki-browser.ts — listener order", () => {
       // or key, before the selectionchange that shows the bar for a settled touch selection. Discuss v3 P2: the
       // cards' click also takes Collapse and Copy answer; a card's follow-up box submits, right after it.
       // Discuss v3 P3: the cards' click also takes «✎ Put this in the page» and «Ask again»; fix round 1
-      // batch 2: an edit of a card's box takes off the «Change the wording» mark, right after its submit.)
+      // batch 2: an edit of a card's box takes off the «Change the wording» mark, right after its submit.
+      // Discuss v3 P5: a thread card's close and collapse tell the Explained tab, which keeps the open card.)
       "#articleWrap mouseup 16zwr", "document contextmenu 1hvte", "document pointerdown capture 3hzi3", "document keydown capture 1p6id",
       "document selectionchange hwt4k", "document keydown 2h3k4",
-      "document mousedown lvaou", "document click 137yi", "document submit iepqg", "document input 2d308", "document scroll capture 32kwe", "window resize 2k8ec",
+      "document mousedown lvaou", "document click 2fx6g", "document submit iepqg", "document input 2d308", "document scroll capture 32kwe", "window resize 2k8ec",
       "document mouseover 1xprt", "document mouseout 2a7ug", "document focusin 2jm8i",
       "document mousedown 2qltq", "window message 3ipik",
       "window storage 3sulz", "#wikiList keydown agmpg", "document keydown 3m3iv", "document click 1asqt",

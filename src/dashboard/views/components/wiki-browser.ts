@@ -386,6 +386,7 @@ import {
 import { getCurrentName, getWorkMapRunAt, setCurrentName, setRevealOnRender, setWorkMapRunAt, type WorkFacts } from "./wiki-shell-state.ts";
 import { initDiscussHandoff, setDiscussHandoffEnabled } from "./wiki-discuss-handoff.ts";
 import { initDiscussTab } from "./wiki-discuss-tab.ts";
+import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
 import { beginPageEntry, enterView, setViewTeardown, viewIsLive, type PaneViewKind } from "./wiki-pane-view.ts";
@@ -2706,6 +2707,7 @@ export function boot(): { dispose(): void } {
   initPaneResize();
   initDiscussHandoff({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath });
   initDiscussTab({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath, switchTab: (tab) => switchConnTab(tab), reload: () => reloadPageInPlace(currentRelPath ?? undefined) });
+  initExplained({ wiki: () => FIND_SELF_WIKI || WIKI, relPath: () => currentRelPath, switchTab: (tab) => switchConnTab(tab), titleFor: (rel) => allPages.find((p) => p.relPath === rel)?.title ?? null });
   initPaneToggles();
   // The one-time cleanup that ships with the removal of `Recently opened`: the
   // `muninn.wiki.recents.v1:*` keys a reader already carries are dropped here,

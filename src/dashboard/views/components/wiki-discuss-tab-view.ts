@@ -147,3 +147,35 @@ export function discussTabStyles(): string {
     .wiki-discuss-ask:disabled { opacity: 0.5; cursor: default; }
   `;
 }
+
+/** Discuss v3 P5: the Explained tab's body (its rows are painted by `wiki-explained.ts`). */
+export function explainedTabBodyHtml(): string {
+  return `<div class="wiki-conn-body wiki-explained-body" id="explainedBody" style="display:none"></div>`;
+}
+
+export function explainedTabStyles(): string {
+  return `
+    .wiki-explained-body { flex-direction: column; gap: 10px; padding: 12px 12px 10px; }
+    .wiki-explained-list { display: flex; flex-direction: column; gap: 6px; }
+    .wiki-explained-row { display: flex; flex-direction: column; gap: 4px; border-radius: 8px; border: 1px solid var(--border-primary); background: var(--bg-surface); }
+    .wiki-explained-row[data-current] { border-color: var(--accent); }
+    .wiki-explained-open { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; width: 100%; text-align: left; padding: 7px 9px; border: none; background: none; color: var(--text-primary); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 8px; }
+    .wiki-explained-open:hover:not(:disabled) { background: var(--bg-inset); }
+    .wiki-explained-open:disabled { cursor: default; color: var(--text-secondary); }
+    .wiki-explained-words { font-weight: 600; overflow-wrap: anywhere; }
+    .wiki-explained-current { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent-light); }
+    .wiki-explained-meta { flex-basis: 100%; font-size: 11.5px; color: var(--text-dim); }
+    .wiki-explained-gone { padding: 0 9px 7px; font-size: 11.5px; color: var(--status-warning); line-height: 1.5; }
+    .wiki-explained-gone a, .wiki-explained-chat, .wiki-explained-other { color: var(--accent-light); text-decoration: none; }
+    .wiki-explained-gone a:hover, .wiki-explained-chat:hover, .wiki-explained-other:hover { text-decoration: underline; }
+    .wiki-explained-foot { display: flex; flex-direction: column; gap: 6px; font-size: 12px; padding-top: 6px; border-top: 1px solid var(--border-primary); }
+    .wiki-explained-others { display: flex; flex-direction: column; gap: 4px; }
+    .wiki-explained-others-head { font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+    /* The ✨ after an explained passage: small, out of the text's way. */
+    .wiki-explained-mark::before { content: "✨" attr(data-turns); }
+    .wiki-explained-mark { display: inline-block; user-select: none; margin: 0 1px 0 2px; padding: 0 3px; border: none; border-radius: 6px; background: var(--bg-inset); color: var(--text-secondary); font: inherit; font-size: 0.72em; line-height: 1.4; vertical-align: super; cursor: pointer; }
+    .wiki-explained-mark:hover { color: var(--text-primary); background: var(--bg-surface); outline: 1px solid var(--accent); }
+    .wiki-explained-crumb { padding: 2px 8px; border-radius: 8px; border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .wiki-explained-crumb:hover { color: var(--text-primary); border-color: var(--accent); }
+  `;
+}

@@ -302,13 +302,16 @@ export function registerWikiDiscussRoute(app: Hono, config: Config, deps: Discus
       const who = await engine.resolveUser(bot.name, postedUser || undefined);
       if ("refused" in who) return c.json(who.body, who.status);
       const wikiName = entry?.name ?? "";
-      // The light read (Discuss v3 P1): the user fields only (`userPostable`
+      // The light read (Discuss v3 P1): the user fields (`userPostable`
       // among them, as on the full read), for the reader's «Runs as» line
-      // before any turn, and the live thread's id alone (no messages, closed
-      // list or one-shot turns).
+      // before any turn, and the live thread's id. Since P5 also that thread's
+      // messages with their turns (the Explained tab and the ✨ marks need
+      // them on every page open), still without the closed list and the
+      // one-shot turns, which can be large.
       if (c.req.query("who") === "1") {
         const live = await (deps.threads?.live ?? getLiveWikiThread)(who.userId, bot.name, wikiName, meta.relPath);
-        return c.json({ userId: who.userId, ...whoFields(who), thread: live ? { id: live.id } : null, bot: bot.name });
+        const messages = live ? turnOnFirstMessage(await (deps.threads?.messages ?? listThreadMessagesWithTurns)(live.id)) : [];
+        return c.json({ userId: who.userId, ...whoFields(who), thread: live ? { id: live.id } : null, bot: bot.name, messages });
       }
       // The list-only read (Discuss v3 P4): the page's closed threads without
       // their messages, for /chat's «Earlier discussions», which opens each one

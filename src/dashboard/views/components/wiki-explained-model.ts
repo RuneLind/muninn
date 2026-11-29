@@ -1,0 +1,206 @@
+/**
+ * The Explained tab, the pure half (Discuss v3 P5, mimir plan
+ * muninn-wiki-discuss-v3): the page thread's turns grouped into cards, the
+ * rows in last-turn order, their markup, the ✨ mark's and the breadcrumb
+ * button's markup, and what the per-page `sessionStorage` entry holds. No DOM
+ * globals; the behaviour is `wiki-explained.ts`.
+ */
+
+import { escHtml as esc } from "./escape.ts";
+import { appliedEditPlace, turnLive, type DiscussEditPlace, type DiscussPassage, type DiscussTurnView, type DiscussionView, type HeldPassage } from "./wiki-discuss-state.ts";
+import { EXPLAIN_QUESTION, FOLLOW_QUESTION } from "./wiki-selection-menu-model.ts";
+
+/** The group of the turns about the whole page (no passage; every turn sent
+ *  from /chat too, whatever it was about: /chat is the view of the whole thread). */
+export const PAGE_GROUP = "page";
+
+export type ExplainedAction = "explain" | "follow" | "ask" | "page";
+
+export interface ExplainedGroup {
+  /** The card's first turn's id (what a follow-up names as its origin), a
+   *  first turn not yet numbered by its `key:` key, or {@link PAGE_GROUP}. */
+  id: string;
+  /** Oldest first. */
+  turns: DiscussTurnView[];
+  passage: DiscussPassage | null;
+  held: HeldPassage | null;
+  /** Where the group's newest applied edit put its new text, as stored. */
+  applied: DiscussEditPlace | null;
+  action: ExplainedAction;
+  /** When its newest turn ran, null when not known. */
+  lastAt: number | null;
+}
+
+/** A turn the list counts: one with an id, or one still being sent or run. */
+function counted(t: DiscussTurnView): boolean {
+  return !!t.turnId || turnLive(t);
+}
+
+const order = (t: DiscussTurnView) => t.seq ?? Number.MAX_SAFE_INTEGER;
+
+/**
+ * The thread's turns as cards, newest last turn first. A follow-up joins its
+ * origin's group; a turn with no origin and a passage is a group of its own;
+ * a turn with no passage is in {@link PAGE_GROUP}. A follow-up whose origin is
+ * not in the read starts a group of its own under the origin's id (its
+ * passage borrowed, no held passage).
+ */
+export function explainedGroups(d: DiscussionView | null): ExplainedGroup[] {
+  if (!d) return [];
+  const groups = new Map<string, DiscussTurnView[]>();
+  for (const t of [...d.turns].filter(counted).sort((a, b) => order(a) - order(b))) {
+    const id = t.originTurnId ? t.originTurnId : t.passage ? (t.turnId ?? `key:${t.key}`) : PAGE_GROUP;
+    const list = groups.get(id) ?? [];
+    list.push(t);
+    groups.set(id, list);
+  }
+  const out: ExplainedGroup[] = [];
+  for (const [id, turns] of groups) {
+    const first = turns[0]!;
+    const page = id === PAGE_GROUP;
+    const own = !page && (first.turnId === id || `key:${first.key}` === id);
+    const applied = page ? null : (turns.map((t) => appliedEditPlace(t.edit)).filter((p): p is DiscussEditPlace => !!p && !!p.after.trim()).at(-1) ?? null);
+    out.push({
+      id,
+      turns,
+      passage: page ? null : first.passage,
+      held: own ? (first.held ?? null) : null,
+      applied,
+      action: page ? "page" : first.question === FOLLOW_QUESTION ? "follow" : first.question === EXPLAIN_QUESTION ? "explain" : "ask",
+      lastAt: turns.map((t) => t.createdAt ?? null).filter((x): x is number => typeof x === "number").at(-1) ?? null,
+    });
+  }
+  // Newest last turn first: a turn still being sent (no seq) is the newest.
+  const last = (g: ExplainedGroup) => order(g.turns[g.turns.length - 1]!);
+  return out.sort((a, b) => last(b) - last(a));
+}
+
+/** The passage's first words, for a row and the breadcrumb button. */
+export function firstWords(s: string, n = 6): string {
+  const words = s.replace(/\s+/g, " ").trim().split(" ");
+  return words.length <= n ? words.join(" ") : `${words.slice(0, n).join(" ")} …`;
+}
+
+const ACTION_WORDS: Record<ExplainedAction, string> = { explain: "Explain", follow: "Add to follow-up", ask: "Ask", page: "About the whole page" };
+
+function when(ms: number | null, now: number): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return new Date(now).toDateString() === d.toDateString() ? time : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+}
+
+/** One page of «On other pages» (D7): its title and the link that opens it at its current card. */
+export interface OtherPageLink {
+  title: string;
+  href: string;
+}
+
+/** «On other pages» from /chat's thread list for the thread's user and bot:
+ *  this wiki's open page threads other than `relPath` (a Trace thread has a
+ *  key and no path; a closed one is the page's «Earlier»), one link per page,
+ *  each opening that page at its current card. */
+export function otherPageLinks(
+  threads: readonly { kind?: unknown; wiki?: unknown; relPath?: unknown; closedAt?: unknown }[],
+  wiki: string,
+  relPath: string | null,
+  titleFor: (relPath: string) => string | null,
+): OtherPageLink[] {
+  const seen = new Set<string>();
+  const out: OtherPageLink[] = [];
+  for (const t of threads) {
+    const rel = typeof t.relPath === "string" ? t.relPath : "";
+    if (t.kind !== "wiki" || t.wiki !== wiki || !rel || rel === relPath || t.closedAt != null || seen.has(rel)) continue;
+    seen.add(rel);
+    out.push({ title: titleFor(rel) ?? rel, href: `/wiki?${new URLSearchParams({ wiki, relPath: rel, turn: "current" }).toString()}` });
+  }
+  return out;
+}
+
+export interface ExplainedListOpts {
+  /** Groups with a place on the page now (the rest are D10 rows). */
+  placed: ReadonlySet<string>;
+  /** The whole thread in /chat, null until it is known. */
+  chatHref: string | null;
+  /** «On other pages»: null while not read (or not readable here). */
+  others: OtherPageLink[] | null;
+  now: number;
+}
+
+/** The line a D10 row shows (D10: a guessed place would put an answer under text it was not about). */
+export const EXPLAINED_UNPLACED = "Not found on the page as it is now, so it has no place here.";
+
+/**
+ * The tab's body: a row per card, the first marked «current»; a row whose
+ * passage has no place says so and opens the thread in /chat instead; then
+ * «The whole discussion in chat ↗» and «On other pages».
+ */
+export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts): string {
+  const rows = groups.map((g, i) => {
+    const n = g.turns.length;
+    const words = g.passage ? `“${esc(firstWords(g.passage.selection))}”` : "The whole page";
+    const meta = [ACTION_WORDS[g.action], `${n} turn${n === 1 ? "" : "s"}`, when(g.lastAt, o.now)].filter(Boolean).join(" · ");
+    const unplaced = g.id !== PAGE_GROUP && !o.placed.has(g.id);
+    const attrs = `data-explained-group="${esc(g.id)}"${i === 0 ? " data-current" : ""}${unplaced ? " data-unplaced" : ""}`;
+    const title = g.id === PAGE_GROUP ? "Open these turns in the Discuss tab" : unplaced ? "" : "Show this passage and open its card";
+    return (
+      `<div class="wiki-explained-row" ${attrs}>` +
+      `<button type="button" class="wiki-explained-open" data-explained-open="${esc(g.id)}"${title ? ` title="${title}"` : ""}${unplaced ? " disabled" : ""}>` +
+      `<span class="wiki-explained-words">${words}</span>${i === 0 ? `<span class="wiki-explained-current">current</span>` : ""}` +
+      `<span class="wiki-explained-meta">${esc(meta)}</span></button>` +
+      (unplaced
+        ? `<div class="wiki-explained-gone">${esc(EXPLAINED_UNPLACED)}${o.chatHref ? ` <a href="${esc(o.chatHref)}" target="_blank" rel="noopener">Open its turns in chat ↗</a>` : ""}</div>`
+        : "") +
+      `</div>`
+    );
+  });
+  const list = rows.length
+    ? `<div class="wiki-explained-list">${rows.join("")}</div>`
+    : `<div class="wiki-discuss-hint">Nothing is explained on this page yet. Select a passage and choose «✨ Explain with context».</div>`;
+  const chat = o.chatHref ? `<a class="wiki-explained-chat" href="${esc(o.chatHref)}" target="_blank" rel="noopener">The whole discussion in chat ↗</a>` : "";
+  const others = o.others?.length
+    ? `<div class="wiki-explained-others"><div class="wiki-explained-others-head">On other pages</div>` +
+      o.others.map((p) => `<a class="wiki-explained-other" href="${esc(p.href)}">${esc(p.title)}</a>`).join("") +
+      `</div>`
+    : "";
+  return list + (chat || others ? `<div class="wiki-explained-foot">${chat}${others}</div>` : "");
+}
+
+/** The ✨ mark after an explained passage (`data-reader-only`, as a card is:
+ *  the passage walk never reads it as page text). It holds no text node: its
+ *  «✨N» is CSS `content` from `data-turns`, so a selection or a copy over it
+ *  (a triple-click on its paragraph) and any `textContent` stay the page's. */
+export function explainedMarkHtml(groupId: string, turns: number): string {
+  const label = `Explained: ${turns} turn${turns === 1 ? "" : "s"}. Open its card`;
+  return `<button type="button" class="wiki-explained-mark" data-reader-only data-explained-mark="${esc(groupId)}" data-turns="${turns}" aria-label="${label}" title="${label}"></button>`;
+}
+
+/** The breadcrumb button: the current card's first words and how many passages are explained. */
+export function explainedCrumbHtml(id: string, words: string, passages: number): string {
+  return `<button type="button" class="wiki-explained-crumb" id="${id}" title="Go to the current explained passage">✨ «${esc(firstWords(words, 4))}» · ${passages} explained</button>`;
+}
+
+/** The per-page `sessionStorage` entry: the open card's first turn and its collapsed flag. */
+export interface OpenCardMemo {
+  turn: string;
+  collapsed: boolean;
+}
+
+export function readOpenCardMemo(raw: string | null): OpenCardMemo | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { turn?: unknown; collapsed?: unknown };
+    return typeof v.turn === "string" && v.turn ? { turn: v.turn, collapsed: v.collapsed === true } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The group a link's `&turn=` names: `current` is the newest group with a
+ *  passage, an id any turn of a group (P4's chip links a turn, which may be a
+ *  follow-up). */
+export function groupForLink(groups: ExplainedGroup[], turn: string): ExplainedGroup | null {
+  if (turn === "current") return groups.find((g) => g.id !== PAGE_GROUP) ?? null;
+  return groups.find((g) => g.id === turn || g.turns.some((t) => t.turnId === turn)) ?? null;
+}

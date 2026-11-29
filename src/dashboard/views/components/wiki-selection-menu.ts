@@ -897,6 +897,7 @@ function placeCard(s: Shown, html: string): HTMLElement | null {
   const card = tpl.content.firstElementChild as HTMLElement | null;
   if (!card || !insertCard(card, s.range)) return null;
   card.scrollIntoView?.({ block: "nearest" });
+  cardStateChanged();
   return card;
 }
 
@@ -977,6 +978,9 @@ function holdCard(card: HTMLElement, s: Shown, passage?: HeldPassage | null): vo
  *  `fallback` runs instead of an error card, with the reason, when the
  *  selection is no passage or a turn of the discussion is still running. */
 function threadCard(kind: CardKind, s: Shown, question: string, mode: "explore" | "edit", fallback?: (why: string) => void): void {
+  // D6 (Discuss v3 P5): Explain on a passage that has a card opens that card
+  // and runs no turn; the match is on the place, not the words.
+  if (kind === "explain" && s.range && explainedHooks?.reExplain(s.range)) return;
   const live = window.getSelection();
   const passage = live && s.range ? readSelectionPassage(live) : null;
   if (!passage) {
@@ -1008,6 +1012,61 @@ function threadCard(kind: CardKind, s: Shown, question: string, mode: "explore" 
   if (!name) card.setAttribute(WHO_PENDING_ATTR, "");
   holdCard(card, s, heldPassage);
   paintTurnCard(card);
+  cardStateChanged();
+}
+
+// ── Explained (Discuss v3 P5): a card opened again, and what it reports ──
+
+/** What the Explained module does for the menu; it registers at boot, since
+ *  it imports this module and not the other way round. */
+export interface ExplainedHooks {
+  /** Explain on `range`: true when it opened the card of a passage explained
+   *  at that very place (D6), so no turn is sent. */
+  reExplain(range: Range): boolean;
+  /** The open thread card was placed, closed, folded or unfolded. */
+  cardChanged(): void;
+  /** The card of turn `key`'s passage, opened again at its place, or null. */
+  reopen(key: string): HTMLElement | null;
+}
+let explainedHooks: ExplainedHooks | null = null;
+export function setExplainedHooks(h: ExplainedHooks): void {
+  explainedHooks = h;
+}
+
+function cardStateChanged(): void {
+  explainedHooks?.cardChanged();
+}
+
+/** The thread card open on the page shown (on the page, or out for a render
+ *  of it), or null. */
+export function openThreadCard(): HTMLElement | null {
+  if (held && cardHeld(held.el) && held.el.hasAttribute("data-sel-turn")) return held.el;
+  return document.querySelector<HTMLElement>(`#articleWrap .${SEL_CARD_CLASS}[data-sel-turn]`);
+}
+
+/** A thread card's turn keys, oldest first. */
+export function threadCardKeys(card: Element): string[] {
+  return cardKeys(card);
+}
+
+/**
+ * Open a card of turns already in the page's discussion (Discuss v3 P5: an
+ * Explained row, a ✨ mark, a link in, a browser reload, D6) under `range`,
+ * replacing any card open, as a new Explain does (D11). `held` is the
+ * passage a render puts it back by (read off `range` when not given); `sub`
+ * its head's line (the thread's user, set once, R6).
+ */
+export function openTurnCard(o: { keys: string[]; kind: CardKind; range: Range; held?: HeldPassage | null; collapsed?: boolean; sub: string }): HTMLElement | null {
+  if (!o.keys.length) return null;
+  const s: Shown = { text: "", heading: "", range: o.range, explainer: false, items: [] };
+  const card = placeCard(s, inlineCardHtml(o.kind, o.sub, "", o.keys[0]!));
+  if (!card) return null;
+  card.setAttribute("data-sel-turns", o.keys.join(" "));
+  holdCard(card, s, o.held ?? undefined);
+  paintTurnCard(card);
+  if (o.collapsed) setCollapsed(card, true);
+  cardStateChanged();
+  return card;
 }
 
 /** A turn card placed while no read had named the user: its head's sub
@@ -1249,8 +1308,8 @@ function rewordInCard(card: HTMLElement): void {
   input.setSelectionRange(input.value.length, input.value.length);
 }
 
-/** Unfold a card (an Apply's outcome on it) and bring it into view. */
-function revealCard(card: HTMLElement): void {
+/** Unfold a card (an Apply's outcome on it, an Explained row) and bring it into view. */
+export function revealCard(card: HTMLElement): void {
   if (card.hasAttribute("data-sel-collapsed")) setCollapsed(card, false);
   card.scrollIntoView?.({ block: "nearest" });
 }
@@ -1523,12 +1582,14 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
       if (card && held?.el === card) held = null;
       card?.remove();
       if (card) dropCard(card);
+      if (card?.hasAttribute("data-sel-turn")) cardStateChanged();
       return;
     }
     const collapse = t.closest?.<HTMLElement>(`.${SEL_CARD_CLASS} [data-sel-card-collapse]`);
     if (collapse) {
       const card = collapse.closest(`.${SEL_CARD_CLASS}`);
       if (card) setCollapsed(card, !card.hasAttribute("data-sel-collapsed"));
+      cardStateChanged();
       return;
     }
     // «✎ Put this in the page» and an overtaken edit's «Ask again» (Discuss v3 P3).
@@ -1578,6 +1639,7 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
     reveal: revealCard,
     applied: (card) => void (appliedHere = card),
     reword: rewordInCard,
+    reopen: (key) => explainedHooks?.reopen(key) ?? null,
   });
   // The «Runs as» line follows the reads and picks while the tooltip or box shows.
   onDiscussChange(() => {

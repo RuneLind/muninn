@@ -14,7 +14,7 @@ import { stepDoneStyles } from "./components/wiki-step-done.ts";
 import { discussHandoffStyles } from "./components/wiki-discuss-handoff.ts";
 import { selectionMenuStyles } from "./components/wiki-selection-menu-model.ts";
 import { keyTraceStyles } from "./components/wiki-key-trace-model.ts";
-import { discussTabBodyHtml, discussTabStyles } from "./components/wiki-discuss-tab-view.ts";
+import { discussTabBodyHtml, discussTabStyles, explainedTabBodyHtml, explainedTabStyles } from "./components/wiki-discuss-tab-view.ts";
 import { findPaletteStyles } from "./components/wiki-find-view.ts";
 import { fellesPublishStyles } from "./components/wiki-felles-publish.ts";
 import { mirrorStatusSlotHtml, mirrorStatusStyles } from "./components/wiki-mirror-status.ts";
@@ -342,6 +342,7 @@ export async function renderWikiPage(opts?: {
         <button class="wiki-conn-tab" data-conntab="stale" title="${STALE_TAB_TITLE}">Stale<span class="wiki-stale-count" id="wikiStaleCount"></span></button>
         <button class="wiki-conn-tab" data-conntab="ask">Ask</button>
         <button class="wiki-conn-tab" data-conntab="discuss" hidden title="Discuss this page with the wiki's agent">Discuss</button>
+        <button class="wiki-conn-tab" data-conntab="explained" hidden title="The passages explained on this page, newest first">Explained</button>
         <div class="wiki-conn-tools">
           <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="Focus (F)">${SVG_FOCUS}</button>
           <button class="wiki-pane-btn" type="button" data-pane-toggle="right" aria-pressed="false" title="Hide connections (])">${SVG_COLLAPSE}</button>
@@ -368,6 +369,7 @@ export async function renderWikiPage(opts?: {
         <div class="wiki-ask-history" id="wikiAskHistory"></div>
       </div>
       ${discussTabBodyHtml()}
+      ${explainedTabBodyHtml()}
     </div>
     <!-- Shown only at or under RAIL_DRAWER_MAX, where the rail has no column
          (issue #623): the one way to the page list there. LAST child, placed
@@ -3856,6 +3858,7 @@ ${FACTCHECK_CONF_CHIP_CSS}    /* Compact per-claim fact-check tool log — a scr
     ${stepDoneStyles()}
     ${discussHandoffStyles()}
     ${discussTabStyles()}
+    ${explainedTabStyles()}
     ${selectionMenuStyles()}
     ${keyTraceStyles()}
     ${findPaletteStyles()}

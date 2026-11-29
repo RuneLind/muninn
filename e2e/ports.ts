@@ -439,6 +439,8 @@ export const E2E_PORTS = {
   "wiki-pane-room": 3418,
   // Discuss v3 P2: an inline card's follow-ups (origin, stored passage), against a claude-sdk bot on the fake Messages API.
   "wiki-discuss-follow-up": 3419,
+  // Discuss v3 P5: the Explained tab, ✨ marks and an open card back after a browser reload.
+  "wiki-discuss-explained": 3420,
   // F26: a hostile <Question id> in the reader, with a glossary term after it.
   "wiki-reader-html-gate": 3255,
   // Architecture review B6: an Ask stream (a stubbed EventSource) while the reader opens a stored turn.

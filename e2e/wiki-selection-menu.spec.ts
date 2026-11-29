@@ -644,6 +644,8 @@ test("a page render drops the mentions answers: «Where else» after navigating 
 });
 
 test("Explain where the page's thread cannot take the turn streams the classic answer into its own card: a turn still running, the article head", async ({ page }) => {
+  // A fresh thread: an earlier test's explained NIGHT would make this Explain open that card and send nothing (D6, Discuss v3 P5).
+  await sql!`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND wiki = ${WIKI} AND closed_at IS NULL`;
   const discussPosts: string[] = [];
   // The first inline turn never answers: it stays live.
   await page.route("**/api/wiki/discuss", (route) => {
@@ -1499,7 +1501,7 @@ test("«Change the wording» on an inline card fills the card's own box, focused
   expect(await pageText()).toBe(PAGE);
 });
 
-test("fix round 2 R2-4: Apply on an inline card, the card closed while Apply runs, the page changed meanwhile: the Discuss tab shows the turn's refusal", async ({ page }) => {
+test("fix round 2 R2-4 (Discuss v3 P5): Apply on an inline card, the card closed while Apply runs, the page changed meanwhile: the card opens again with the turn's refusal, not the Discuss tab", async ({ page }) => {
   const card = await followCardWithEdit(page);
   const key = await card.getAttribute("data-sel-turn");
   // The real Apply request, held until the card is closed and the page has changed on disk.
@@ -1520,9 +1522,9 @@ test("fix round 2 R2-4: Apply on an inline card, the card closed while Apply run
     release();
     const answer = await applied;
     expect(answer.status()).toBe(409);
-    await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
-    const refused = page.locator(`#discussBody [data-turn-key="${key}"] .wiki-discuss-edit[data-edit-state="refused"]`);
+    const refused = page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"] .wiki-discuss-edit[data-edit-state="refused"]`);
     await expect(refused).toBeVisible();
+    await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
     await shot(page, "18-refused-after-card-closed");
   } finally {
     await page.unroute("**/api/wiki/discuss/apply");
@@ -1531,7 +1533,7 @@ test("fix round 2 R2-4: Apply on an inline card, the card closed while Apply run
   expect(await pageText()).toBe(PAGE);
 });
 
-test("class check S2: Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the Apply's 409 then shows on the Discuss tab", async ({ page }) => {
+test("class check S2 (Discuss v3 P5): Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the Apply's 409 then opens the Apply's card again, in its place, not the Discuss tab", async ({ page }) => {
   const card = await followCardWithEdit(page);
   const key = await card.getAttribute("data-sel-turn");
   const discussPosts: string[] = [];
@@ -1562,10 +1564,10 @@ test("class check S2: Explain from another selection while an inline Apply runs 
     const applied = page.waitForResponse((r) => r.url().includes("/api/wiki/discuss/apply") && r.request().postData()?.includes("previewHash") === true && !r.request().postData()?.includes('"preview":true'));
     release();
     expect((await applied).status()).toBe(409);
-    await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
-    const turn = page.locator(`#discussBody [data-turn-key="${key}"]`);
+    const turn = page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"]`);
     await expect(turn.locator('.wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
     await expect(turn).not.toContainText("A newer turn follows");
+    await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
     expect(discussPosts.length).toBe(0);
   } finally {
     await page.unroute("**/api/wiki/discuss/apply");

@@ -296,7 +296,9 @@ const UNKNOWN7 = "\u0000unknown-u7";
 const lazyText = (t: string): string => (t === `! ${NOUSER}` ? `! ${noUserText()}` : t === `! ${UNKNOWN7}` ? `! ${unknownText("u7")}` : t);
 const BOTH = ["u1", "u2"];
 
-/* Light read, the view holds no thread. Rows by outcome; auth off, then on. */
+/* Light read, the view holds no thread. Rows by outcome; auth off, then on.
+ * Since Discuss v3 P5 the light read carries the live thread's turns, so a
+ * thread it returns is held (T), as after the full read (okUnlistedHolds). */
 const LIGHT: Row[] = [
   { kind: "light", outcome: "okListed", holds: false, auth: "off", want: W("u1", null, 200, "u1 Kari", BOTH, true, null, false) },
   { kind: "light", outcome: "okListed", holds: false, auth: "on", want: W("u1", null, 200, "u1 Kari", [], false, null, false), pins: "C1" },
@@ -304,8 +306,8 @@ const LIGHT: Row[] = [
   { kind: "light", outcome: "okKept", holds: false, auth: "on", want: W("u2", null, 200, "u2 Ola", [], false, "u2", false) },
   { kind: "light", outcome: "okUnlisted", holds: false, auth: "off", want: W(null, null, 200, "u9 u9", BOTH, true, null, false) },
   { kind: "light", outcome: "okUnlisted", holds: false, auth: "on", want: W(null, null, 200, "u9 u9", [], false, null, false) },
-  { kind: "light", outcome: "okUnlistedHolds", holds: false, auth: "off", want: W(null, null, 200, "u9 u9", BOTH, true, null, false), pins: "1" },
-  { kind: "light", outcome: "okUnlistedHolds", holds: false, auth: "on", want: W(null, null, 200, "u9 u9", [], false, null, false), pins: "1" },
+  { kind: "light", outcome: "okUnlistedHolds", holds: false, auth: "off", want: W(null, "t9", 200, "u9 u9", BOTH, true, null, false), pins: "1" },
+  { kind: "light", outcome: "okUnlistedHolds", holds: false, auth: "on", want: W(null, "t9", 200, "u9 u9", [], false, null, false), pins: "1" },
   { kind: "light", outcome: "noUser", holds: false, auth: "off", want: W(null, null, 422, `! ${NOUSER}`, BOTH, true, null, false) },
   { kind: "light", outcome: "noUser", holds: false, auth: "on", want: W(null, null, 422, `! ${NOUSER}`, BOTH, true, null, false) },
   { kind: "light", outcome: "unknownUser", holds: false, auth: "off", want: W("u1", null, 200, "u1 Kari", BOTH, true, null, false) },

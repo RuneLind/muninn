@@ -108,6 +108,9 @@ export interface DiscussTurnView {
   /** A card's send was refused because the page's discussion was started over
    *  elsewhere (409 `closed`): the card closes and says so. */
   closedElsewhere?: boolean;
+  /** When the turn ran (the ledger row's, or when this tab sent it): the
+   *  Explained tab's «when the last one ran» (Discuss v3 P5). */
+  createdAt?: number | null;
 }
 
 /** How long a Discuss send may wait for response headers before the turn says so. */
@@ -415,6 +418,7 @@ export function turnFromStored(t: StoredDiscussTurn, answerModel?: string | null
   view.originTurnId = t.originTurnId ?? null;
   view.held = storedHeld(t);
   view.sentFrom = t.sentFrom ?? null;
+  view.createdAt = typeof t.createdAt === "number" ? t.createdAt : null;
   view.turnId = t.id;
   view.seq = t.seq;
   view.text = t.answer ?? "";
@@ -1201,8 +1205,10 @@ export function anchorRange(anchor: DiscussAnchor, article: Element): Range | nu
 interface PassageCopies {
   hits: { from: number; to: number }[];
   range(h: { from: number; to: number }): Range;
-  /** How long each copy's surroundings match `before` (its end) and `after` (its start). */
-  scores(before: string, after: string): { b: number; a: number }[];
+  /** How long each copy's surroundings match `before` (its end) and `after`
+   *  (its start), and how long those surroundings are (`nb`, `na`: shorter
+   *  than the context's bound only at the article's edge). */
+  scores(before: string, after: string): { b: number; a: number; nb: number; na: number }[];
 }
 
 function passageCopies(article: Element, selection: string): PassageCopies | null {
@@ -1272,11 +1278,9 @@ function passageCopies(article: Element, selection: string): PassageCopies | nul
         const b = at(h.to - 1);
         const s = reading.at(a.node, a.offset);
         const e = reading.at(b.node, b.offset + 1);
-        if (s === null || e === null) return { b: 0, a: 0 };
-        return {
-          b: commonSuffix(compact(reading.text.slice(Math.max(0, s - HANDOFF_CONTEXT_MAX), s)), before),
-          a: commonPrefix(compact(reading.text.slice(e, e + HANDOFF_CONTEXT_MAX)), after),
-        };
+        if (s === null || e === null) return { b: 0, a: 0, nb: 0, na: 0 };
+        const side = { b: compact(reading.text.slice(Math.max(0, s - HANDOFF_CONTEXT_MAX), s)), a: compact(reading.text.slice(e, e + HANDOFF_CONTEXT_MAX)) };
+        return { b: commonSuffix(side.b, before), a: commonPrefix(side.a, after), nb: side.b.length, na: side.a.length };
       });
     },
   };
@@ -1313,9 +1317,14 @@ interface PickedPassage {
   score: number;
   runnerUp: number;
   most: number;
+  /** The winner's score on each side (`b` its text before, `a` after) and
+   *  that text's length (`nb`, `na`); scored for a lone copy too when asked. */
+  sides: { b: number; a: number; nb: number; na: number };
+  /** The context's own length on each side (white space dropped). */
+  wants: { b: number; a: number };
 }
 
-function pickPassage(article: Element, selection: string, context?: PassageContext | null): PickedPassage | null {
+function pickPassage(article: Element, selection: string, context?: PassageContext | null, scoreLone = false): PickedPassage | null {
   const copies = passageCopies(article, selection);
   if (!copies) return null;
   let hit = copies.hits[0]!;
@@ -1323,14 +1332,82 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
   const after = compact(context?.after ?? "");
   let best = 0;
   let runnerUp = 0;
-  if (copies.hits.length > 1 && (before || after)) {
+  let sides = { b: 0, a: 0, nb: 0, na: 0 };
+  // A lone copy is scored only for the placing bar: the chip's search builds no context reading for it.
+  if ((before || after) && (copies.hits.length > 1 || scoreLone)) {
     copies.scores(before, after).forEach((sc, i) => {
       const s = sc.b + sc.a;
-      if (s > best) [runnerUp, best, hit] = [best, s, copies.hits[i]!];
+      if (s > best) [runnerUp, best, hit, sides] = [best, s, copies.hits[i]!, sc];
       else if (s > runnerUp) runnerUp = s;
     });
   }
-  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length };
+  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length, sides, wants: { b: before.length, a: after.length } };
+}
+
+/**
+ * The bar a {@link pickPassage} result must pass to be a placed passage
+ * (Discuss v3 P5). With no context (a turn from before P2): its words stand
+ * once on the page. With context: the picked copy scores best alone, and on
+ * EACH side matches at least {@link SAME_PASSAGE_CHARS} characters of the
+ * context, or all of a shorter side that reached the page's edge where the
+ * copy's own side reaches it too, as `findSamePassage` requires of the held
+ * passage; a lone copy too. One side
+ * is not enough: a word inside a longer repeated phrase (`repos/melosys-…`)
+ * shares 16 characters on one side with another copy, and with its own copy
+ * edited away it landed there in 116 of 1,200 real-page cases (the P5
+ * placement sweep). `findPassage` never declines (no context gives the first
+ * copy, one matching character picks a copy), so anything below the bar is
+ * no place (D10: never a guessed place).
+ */
+function placedPick(p: PickedPassage | null): FoundPassage | null {
+  if (!p) return null;
+  if (p.wants.b + p.wants.a === 0) return p.copies === 1 ? p.found : null;
+  if (p.score <= p.runnerUp) return null;
+  const side = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
+  return side(p.sides.b, p.wants.b, p.sides.nb) && side(p.sides.a, p.wants.a, p.sides.na) ? p.found : null;
+}
+
+/** {@link findPassage} under {@link placedPick}'s bar, or null. */
+export function findPassagePlaced(article: Element, selection: string, context?: PassageContext | null): FoundPassage | null {
+  return placedPick(pickPassage(article, selection, context, true));
+}
+
+/** Where an applied edit's new text stands ({@link appliedEditTarget}'s
+ *  reading), under {@link placedPick}'s bar: the place after a reload. */
+export function appliedEditPlaced(article: Element, p: DiscussEditPlace): FoundPassage | null {
+  const r = editWords(p.beforeCtx, p.after, p.afterCtx);
+  if (!r.text.trim()) return null;
+  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true));
+}
+
+/** What places an Explained group (Discuss v3 P5): its first turn's passage
+ *  and held passage, and the place its newest applied edit stored. */
+export interface ExplainedPlaceSource {
+  passage: DiscussPassage | null;
+  held: HeldPassage | null;
+  applied: DiscussEditPlace | null;
+}
+
+/**
+ * Where a group's passage stands in the page as rendered now, or null (the
+ * D10 row: no mark, no card). In order: the held passage where it was
+ * (`findSamePassage`, what puts a card back after a render; `root` is the
+ * pane it was held in); the stored selection with its `before`/`after`
+ * under {@link placedPick}'s bar (a turn from before P2 stored no context, so
+ * it is placed only where its words stand once); then the new text of the
+ * group's newest applied edit, under the same bar. Never `location`: it
+ * holds source line numbers, which the rendered page does not carry.
+ */
+export function placeExplained(root: Element, article: Element, g: ExplainedPlaceSource): FoundPassage | null {
+  if (g.held) {
+    const f = findSamePassage(root, g.held);
+    if (f) return f;
+  }
+  if (g.passage) {
+    const f = findPassagePlaced(article, g.passage.selection, g.passage);
+    if (f) return f;
+  }
+  return g.applied && g.applied.after.trim() ? appliedEditPlaced(article, g.applied) : null;
 }
 
 /** How many characters (white space dropped) of each side of a passage's

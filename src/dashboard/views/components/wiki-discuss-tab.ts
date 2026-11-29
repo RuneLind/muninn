@@ -228,6 +228,12 @@ function ensureHere(): DiscussionView | null {
   return d;
 }
 
+/** The open page's discussion, as the tab holds it (the Explained tab reads
+ *  its turns; Discuss v3 P5). Null off a page or before anything was read. */
+export function discussionHere(): DiscussionView | null {
+  return here();
+}
+
 /** Whether this page offers the tab. */
 export function discussAgentOn(): boolean {
   return enabled;
@@ -409,6 +415,9 @@ export interface InlineCardHooks {
   applied(card: HTMLElement): void;
   /** «Change the wording»: the card's own box takes the prompt and sends an Edit turn. */
   reword(card: HTMLElement): void;
+  /** Discuss v3 P5: open the card of turn `key`'s passage again (its card was
+   *  closed or replaced while an Apply ran); null when it has no place. */
+  reopen?(key: string): HTMLElement | null;
 }
 let cardHooks: InlineCardHooks | null = null;
 export function setInlineCardHooks(h: InlineCardHooks): void {
@@ -513,6 +522,7 @@ function schedulePaint(): void {
 async function runTurn(d: DiscussionView, key: string, question: string, passage: DiscussPassage | null, selected: Range | null, box: BoxSend | null, opts: TurnOpts): Promise<void> {
   const mode = opts.mode;
   const turn = newTurn(key, question, passage);
+  turn.createdAt = Date.now();
   turn.sentFrom = opts.sentFrom ?? null;
   turn.originTurnId = opts.originTurnId ?? null;
   // Only a first turn holds its passage (a follow-up's card's first turn does).
@@ -696,7 +706,9 @@ const lostPreview = new Map<string, DiscussEditPreview>();
 function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, offPane = false): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
-  const card = offPane && cardHooks ? inlineCardShowing(t.key) : null;
+  // A card closed or replaced while the Apply ran opens again at its passage
+  // (Discuss v3 P5), so the outcome lands on it, not in the tab.
+  const card = offPane && cardHooks ? (inlineCardShowing(t.key) ?? cardHooks.reopen?.(t.key) ?? null) : null;
   if (!reload) {
     if (card) cardHooks!.reveal(card);
     else if (offPane) showTurnInDiscuss(t.key);
@@ -1136,9 +1148,7 @@ async function loadThread(d: DiscussionView): Promise<void> {
       oneShot: Array.isArray(b.oneShot) ? (b.oneShot as EarlierDiscussions["oneShot"]) : [],
     };
     d.load = "done";
-    // A read-back current turn with an edit not yet applied: its card, as a streamed turn gets.
-    const cur = currentTurn(d);
-    if (cur && cur.state === "done" && cur.proposedEdit && !cur.edit && cur.turnId) void previewEdit(cur);
+    previewReadBack(d);
   } else {
     d.load = "failed";
     if (!d.whoKnown) {
@@ -1156,6 +1166,12 @@ async function loadThread(d: DiscussionView): Promise<void> {
     }
   }
   schedulePaint();
+}
+
+/** A read-back current turn with an edit not yet applied: its card, as a streamed turn gets. */
+function previewReadBack(d: DiscussionView): void {
+  const cur = currentTurn(d);
+  if (cur && cur.state === "done" && cur.proposedEdit && !cur.edit && cur.turnId) void previewEdit(cur);
 }
 
 /** A read's refusal in the «Runs as» user's place. */
@@ -1195,6 +1211,12 @@ async function loadWho(d: DiscussionView): Promise<void> {
       d.whoRefusal = null;
       // A refusal's picker from an earlier light read is answered now.
       d.userPick = null;
+      // Discuss v3 P5: the live thread's turns (the Explained tab, the ✨
+      // marks, a card reopened after a reload), joined as the full read joins them.
+      const thread = r.body.thread as { id?: unknown } | null;
+      const threadId = thread && typeof thread.id === "string" ? thread.id : null;
+      mergeThreadTurns(d, threadId, turnsFromThread(Array.isArray(r.body.messages) ? (r.body.messages as StoredThreadMessage[]) : []));
+      previewReadBack(d);
     } else {
       d.whoRefusal = whoRefusalText(r);
       // The full read's refusal path: the bot learned, R5, and the users to
