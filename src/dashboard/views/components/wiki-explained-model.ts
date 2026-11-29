@@ -131,13 +131,18 @@ export function currentGroup(groups: ExplainedGroup[]): ExplainedGroup | null {
   return groups.find((g) => g.id !== PAGE_GROUP && !!g.passage) ?? null;
 }
 
-/** Where the view's turns stand for the tab: known once the light read named
+/** Where the view's turns stand for the tab: loading while a read runs and
+ *  the view holds no read turn; known once the light read named
  *  the user or the full read is done; unread when the light read was refused
  *  or failed with no full read running, or the full read failed; else loading. */
 export type ExplainedRead = { state: "loading" } | { state: "known" } | { state: "unread"; text: string };
 
 export function explainedRead(d: DiscussionView | null): ExplainedRead {
   if (!d) return { state: "loading" };
+  // A read in flight while the view holds no read turn (a page's thread
+  // closed elsewhere drops them and reads again, fix round 2 batch 2) says
+  // loading, whatever an earlier read named: that read ends done or failed.
+  if (d.load === "loading" && !d.turns.some((t) => !!t.turnId)) return { state: "loading" };
   if (d.whoKnown || d.load === "done") return { state: "known" };
   if (d.load === "failed") return { state: "unread", text: d.loadError || unreadText(d.whoRefusal ?? null) };
   if (d.whoRefusal && d.load !== "loading") return { state: "unread", text: unreadText(d.whoRefusal) };
@@ -307,6 +312,10 @@ export interface ReopenAsk {
   openedSinceLoad: boolean;
   /** An Apply's end only: the Apply wrote, so the page renders again. */
   render?: boolean;
+  /** An Apply's end only: where the asking group's passage stands when a card
+   *  would be placed there (shown when not given): hidden by a lens, which a
+   *  render's reveal undoes, or by graph mode, which nothing undoes. */
+  passage?: "shown" | "lens" | "graph";
 }
 
 export interface ReopenDecision {
@@ -330,6 +339,8 @@ export interface ReopenDecision {
  * the outcome goes to the Discuss tab. Its own card hidden by a lens keeps
  * the outcome when the page renders (the render's reveal shows it) and sends
  * it to the tab when nothing renders; hidden by graph mode, always the tab.
+ * A card it would place under passage text hidden the same ways follows the
+ * same two rules (`passage`).
  */
 export function reopenDecision(a: ReopenAsk): ReopenDecision {
   if (a.source === "apply") {
@@ -337,6 +348,9 @@ export function reopenDecision(a: ReopenAsk): ReopenDecision {
       case "none":
       case "other-idle":
       case "other-classic":
+        // A card placed under hidden text shows nothing (fix round 2 batch 2):
+        // the same outcomes as its own card hidden there.
+        if (a.passage === "graph" || (a.passage === "lens" && !a.render)) return { place: false, outcome: "tab" };
         return { place: true, outcome: "card" };
       case "same-shown":
         return { place: false, outcome: "open-card" };

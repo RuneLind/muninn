@@ -715,14 +715,16 @@ const lostPreview = new Map<string, DiscussEditPreview>();
  *  (`reattachCard`). When no card shows the turn (the reader closed or
  *  replaced it while Apply ran, or its text is hidden) the card opens again
  *  as `reopenDecision` allows; the outcome goes to the tab, still there
- *  until P6, only where that would drop a typed follow-up or a running turn,
- *  or the card stays hidden (graph mode; a lens when nothing renders). */
+ *  until P6, where that would drop a typed follow-up or a running turn, or
+ *  where the card would not be seen: its passage under graph mode, or under
+ *  a lens when nothing renders (a render's switch to All reveals it). */
 function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, offPane = false): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
   // A card closed or replaced while the Apply ran opens again at its passage
   // (Discuss v3 P5), so the outcome lands on it, unless that would drop a
-  // typed follow-up or a running turn (`reopenDecision`): then the tab.
+  // typed follow-up or a running turn, or its passage is hidden
+  // (`reopenDecision`): then the tab.
   const card = offPane && cardHooks ? (inlineCardShowing(t.key) ?? cardHooks.reopen?.(t.key, reload) ?? null) : null;
   if (!reload) {
     if (card) cardHooks!.reveal(card);

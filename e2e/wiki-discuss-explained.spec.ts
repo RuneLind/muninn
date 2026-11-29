@@ -969,6 +969,76 @@ test("fix round 1 batch 2 correction: an Apply that writes while graph mode hide
   await expect(card(page)).toBeHidden();
 });
 
+// P5 fix round 2 batch 2 (F1): a card the reader CLOSED while the Apply ran is
+// opened again only where its passage shows; under hidden text the outcome
+// goes to the Discuss tab, as for its own open card hidden there.
+
+test("fix round 2 batch 2 (F1a): an Apply that writes after the reader closed its card and turned graph mode on puts its outcome in the Discuss tab; no card is placed under the hidden article", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "pier opens at six", "The north pier");
+  const [t1] = await ledger();
+  await editOn(t1!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  const { seen, release } = await holdApply(page);
+  await ready.locator("[data-discuss-apply]").click();
+  await seen;
+  await card(page).locator("[data-sel-card-close]").click();
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+  await page.locator("#wikiGraphToggle").click();
+  await expect(page.locator("#wikiGraphToggle")).toHaveClass(/\bon\b/);
+  release();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+});
+
+test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its card and turned Overview on (its passage hidden, nothing renders) shows the refusal in the Discuss tab; no card is placed under hidden text", async ({ page }) => {
+  test.setTimeout(300_000);
+  await writePage(PAGE_DEV);
+  await openPage(page);
+  await foldSummary(page, "Dev notes").click();
+  await explain(page, "Dev TWFA text here.", "Dev notes");
+  const [t1] = await ledger();
+  await editOn(t1!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (typeof body.previewHash !== "string") return route.continue();
+    await page.locator("#articleWrap .wiki-sel-card [data-sel-card-close]").click();
+    await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+    await page.locator('button[data-lens="overview"]').first().click();
+    await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-overview/);
+    await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "The page changed since the preview." }) });
+  });
+  await ready.locator("[data-discuss-apply]").click();
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+});
+
+test("fix round 2 batch 2 (F2): a page opened by a `?page=<stem>` address keeps its open card and its memo across a browser reload", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&page=felttap`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await explain(page, "TWFA", "The TWFA gamma");
+  const memoKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("muninn-explained-open\n")));
+  await expect.poll(memoKeys, { timeout: 30_000 }).toHaveLength(1);
+  await page.reload();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
+  await page.waitForTimeout(1500);
+  expect(await memoKeys()).toHaveLength(1);
+});
+
 test("fix round 1 batch 2 (R3): a card left on page A by a navigation in the reader does not come back on Back; a browser reload of A still opens it", async ({ page }) => {
   test.setTimeout(240_000);
   await openPage(page);

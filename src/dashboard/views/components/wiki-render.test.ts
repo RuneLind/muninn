@@ -310,7 +310,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-11-29, P5 fix round 1 batch 3 («current» is the newest passage group everywhere; the Explained tab's loading and unread lines; a link to a whole-page turn ends on the Discuss tab): +789 bytes from 6227d924 (1,038,905) to 1,039,694 (351,882 gzipped), so the pin moves to 1,039,900.
 // 2026-11-29, P5 fix round 1 batch 4 (an applied edit's side cut at a zone, the mark with the card right after an Apply, a mark that keeps the chips' anchors, the crumb compared by text): +795 bytes from c919b041 (1,039,694) to 1,040,489 (352,190 gzipped), so the pin moves to 1,040,600.
 // 2026-11-29, P5 fix round 1 batch 4 correction (the placing bar stays two-sided for an applied edit; the zone-cut relaxation removed): -147 bytes from b7f42e86 (1,040,489) to 1,040,342 (352,113 gzipped), so the pin moves to 1,040,500.
-const WIKI_CLIENT_MAX_BYTES = 1_040_500;
+// 2026-11-29, P5 fix round 2 batch 2 (an Apply's reopened card only where its passage shows; the load's page is the first page rendered; a re-read with no read turns says loading): +258 bytes from 365e0276 (1,040,321) to 1,040,579 (352,175 gzipped), so the pin moves to 1,040,700.
+const WIKI_CLIENT_MAX_BYTES = 1_040_700;
 
 test("wikiClientScript stays under its size pin", async () => {
   const js = await wikiClientScript();

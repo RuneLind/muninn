@@ -36,8 +36,8 @@
 import { revealRange } from "./wiki-hash-target.ts";
 import { discussAgentOn, discussAnchors, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab, showTurnInDiscuss } from "./wiki-discuss-tab.ts";
 import { findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
-import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
-import { hasBox, inlineTurnSub } from "./wiki-selection-menu-model.ts";
+import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource } from "./wiki-explained-model.ts";
+import { hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 
@@ -68,26 +68,23 @@ let pendingLink: { relPath: string | null; turn: string } | null = (() => {
   }
 })();
 
-/** The page the document loaded on, from its address, and whether that load
- *  was a browser reload: the navigation type tells a reload from another
- *  load in the same tab (which shares `sessionStorage`), and the page and the
- *  first restore tell the load's own render from a navigation inside the
- *  reader, which keeps the document's navigation type. */
-const loaded: { wiki: string | null; relPath: string | null; reload: boolean } = (() => {
-  let reload = false;
+/** Whether the document's load was a browser reload: the navigation type
+ *  tells a reload from another load in the same tab (which shares
+ *  `sessionStorage`); the load's page and the first restore tell the load's
+ *  own render from a navigation inside the reader, which keeps the
+ *  document's navigation type. */
+const loadedByReload: boolean = (() => {
   try {
     const nav = performance.getEntriesByType?.("navigation")?.[0] as { type?: string } | undefined;
-    reload = nav?.type === "reload";
+    return nav?.type === "reload";
   } catch {
-    reload = false;
-  }
-  try {
-    const q = new URLSearchParams(location.search);
-    return { wiki: q.get("wiki"), relPath: q.get("relPath"), reload };
-  } catch {
-    return { wiki: null, relPath: null, reload };
+    return false;
   }
 })();
+/** The page this document load was for: the first page the reader resolved
+ *  and rendered in it, whatever the address named it by (`?page=<stem>`, a
+ *  relPath the reader resolves to another; fix round 2 batch 2). */
+let loadPage: string | null = null;
 /** The document's first restore ran (the load's own render; later ones are in-app). */
 let firstRestoreDone = false;
 /** A card was placed on a page since the document loaded. */
@@ -300,9 +297,23 @@ function cardShown(card: HTMLElement): boolean {
   return !card.isConnected || !wrap || !hasBox(wrap) || hasBox(card);
 }
 
-/** Ask the one reopen policy for group `g`; `render` only for an Apply's end. */
-function askReopen(source: ReopenSource, g: ExplainedGroup, load: LoadKind, render = false) {
-  return reopenDecision({ source, open: openNow(g.turns[0]?.key ?? null), load, openedSinceLoad, render });
+/** Ask the one reopen policy for group `g`; `render` and `passage` only for an Apply's end. */
+function askReopen(source: ReopenSource, g: ExplainedGroup, load: LoadKind, render = false, passage?: ReopenAsk["passage"]) {
+  return reopenDecision({ source, open: openNow(g.turns[0]?.key ?? null), load, openedSinceLoad, render, passage });
+}
+
+/** Where a card placed at `f` would stand: the text `insertCard` anchors it
+ *  to (its passage's last character) decides, as `syncCardVisibility` shows
+ *  it; graph mode hides the whole article; where nothing is laid out there is
+ *  no telling, and it counts as shown. */
+function passageSeen(f: FoundPassage): NonNullable<ReopenAsk["passage"]> {
+  const wrap = document.getElementById("articleWrap");
+  const a = article();
+  if (wrap?.classList.contains(GRAPH_ON_CLASS)) return "graph";
+  if (!wrap || !a || !hasBox(wrap)) return "shown";
+  const end = selectionEndNode(f.range, a);
+  const el = end.nodeType === 1 ? (end as Element) : end.parentElement;
+  return !el || hasBox(el) ? "shown" : "lens";
 }
 
 /** After the page's turns are read: the card a link names, else the one
@@ -315,8 +326,7 @@ function maybeRestore(groups: ExplainedGroup[]): void {
   restoredFor.add(a);
   const first = !firstRestoreDone;
   firstRestoreDone = true;
-  const loadPage = first && deps.relPath() === loaded.relPath && (loaded.wiki === null || loaded.wiki === deps.wiki());
-  const load: LoadKind = !loadPage ? "in-app" : loaded.reload ? "reload" : "load";
+  const load: LoadKind = !(first && loadPage === pageKey()) ? "in-app" : loadedByReload ? "reload" : "load";
   const link = pendingLink;
   pendingLink = null;
   if (link) dropTurnParam();
@@ -375,6 +385,7 @@ function schedule(): void {
 
 function repaint(): void {
   if (!deps) return;
+  if (loadPage === null && deps.relPath()) loadPage = pageKey();
   syncTab();
   const groups = explainedOn() ? groupsHere() : [];
   syncMarks(groups);
@@ -452,14 +463,15 @@ function sameRange(x: Range, y: Range): boolean {
 }
 
 /** Where an Apply's outcome lands when no card shows its turn (Discuss v3
- *  P5): its card opened again (over no card or an idle one), its own card
- *  (shown, or hidden by a lens when `render`), or null for the tab, as
- *  `reopenDecision` says. A turn parked out of the thread
+ *  P5): its card opened again (over no card or an idle one) where its passage
+ *  shows, its own card (shown, or hidden by a lens when `render`), or null
+ *  for the tab, as `reopenDecision` says. A turn parked out of the thread
  *  (`closedCardTurns`) has no group here, so its outcome goes to the tab. */
 function reopenFor(key: string, render: boolean): HTMLElement | null {
   const g = groupsHere().find((x) => x.turns.some((t) => t.key === key));
   if (!g) return null;
-  const r = askReopen("apply", g, "in-app", render);
+  const f = placeGroup(g);
+  const r = askReopen("apply", g, "in-app", render, f ? passageSeen(f) : "shown");
   if (r.outcome === "open-card") return openThreadCard();
   return r.place ? openGroup(g.id, { quiet: true }) : null;
 }

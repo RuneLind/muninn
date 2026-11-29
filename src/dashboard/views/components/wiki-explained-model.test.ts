@@ -167,6 +167,20 @@ describe("explainedRead and the list while the turns are not known (P5 fix round
     expect(explainedRead({ ...base, load: "done" })).toEqual({ state: "known" });
     expect(explainedRead({ ...base, whoKnown: true, load: "failed", loadError: "x" })).toEqual({ state: "known" });
   });
+  // Fix round 2 batch 2 (F3): closed elsewhere drops the view's read turns
+  // and reads the thread again (`closedElsewhere`); the light read's
+  // `whoKnown` stays true meanwhile.
+  test("loading while a read runs after the view's read turns were dropped (closed elsewhere), whatever an earlier read named; known or unread once it ends", () => {
+    const sending = turn({ id: null, seq: null, state: "sending" });
+    expect(explainedRead({ ...base, whoKnown: true, load: "loading" })).toEqual({ state: "loading" });
+    expect(explainedRead({ ...base, whoKnown: true, load: "loading", turns: [sending] })).toEqual({ state: "loading" });
+    expect(explainedRead({ ...base, whoKnown: true, load: "done" })).toEqual({ state: "known" });
+    expect(explainedRead({ ...base, whoKnown: true, load: "failed", loadError: "x" })).toEqual({ state: "known" });
+  });
+  test("a read running while the view holds read turns: known (their rows show; only an empty list reads the state)", () => {
+    const d = view([turn({ id: "a1", seq: 1, sel: "TWFA" })]);
+    expect(explainedRead({ ...d, whoKnown: true, load: "loading" })).toEqual({ state: "known" });
+  });
   test("unread when the light read was refused or failed with no full read running, or the full read failed: the reason", () => {
     expect(explainedRead({ ...base, whoRefusal: "No chat user is set up" })).toEqual({ state: "unread", text: "The page's discussion could not be read: No chat user is set up." });
     expect(explainedRead({ ...base, load: "failed", loadError: "The page's discussion could not be read (500).", whoRefusal: "x" })).toEqual({ state: "unread", text: "The page's discussion could not be read (500)." });
@@ -370,6 +384,26 @@ describe("reopenDecision: every cell", () => {
   }
   test("a link's render flag changes nothing: only an Apply reads it", () => {
     expect(reopenDecision({ source: "link", open: "other-idle", load: "load", openedSinceLoad: false, render: true })).toEqual({ place: false, outcome: "none" });
+  });
+  // Fix round 2 batch 2 (F1): a card the Apply would place under hidden text.
+  test("an Apply placing a card where its passage is hidden: graph mode always the tab; a lens the tab with no render and the card with one; shown or not given, the card", () => {
+    for (const open of ["none", "other-idle", "other-classic"] as OpenNow[]) {
+      for (const render of [false, true]) {
+        const ask = { source: "apply" as const, open, load: "in-app" as const, openedSinceLoad: false, render };
+        expect(reopenDecision({ ...ask, passage: "graph" })).toEqual({ place: false, outcome: "tab" });
+        expect(reopenDecision({ ...ask, passage: "lens" })).toEqual(render ? { place: true, outcome: "card" } : { place: false, outcome: "tab" });
+        expect(reopenDecision({ ...ask, passage: "shown" })).toEqual({ place: true, outcome: "card" });
+        expect(reopenDecision(ask)).toEqual({ place: true, outcome: "card" });
+      }
+    }
+  });
+  test("an Apply's passage changes nothing where no card would be placed (its own card, a draft, a running turn)", () => {
+    for (const open of ["same-shown", "same-hidden", "same-graph", "other-draft", "other-streaming"] as OpenNow[]) {
+      for (const render of [false, true]) {
+        const ask = { source: "apply" as const, open, load: "in-app" as const, openedSinceLoad: false, render };
+        for (const passage of ["shown", "lens", "graph"] as const) expect(reopenDecision({ ...ask, passage })).toEqual(reopenDecision(ask));
+      }
+    }
   });
   test("a memo is a reload's only: the same memo with a card placed since load still reopens on a reload (the open state decides, not the history)", () => {
     expect(reopenDecision({ source: "memo", open: "none", load: "reload", openedSinceLoad: true })).toEqual({ place: true, outcome: "card" });
