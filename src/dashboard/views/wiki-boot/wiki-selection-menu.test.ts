@@ -67,7 +67,7 @@
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { askInDiscuss, discussionHere, discussRunsAsHere, discussTurnForCard, discussWhoUsersHere, initDiscussTab, openDiscussPageCard, pickDiscussUser, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
+import { askInDiscuss, discussionHere, discussRunsAsHere, discussTurnForCard, discussWhoUsersHere, initDiscussTab, loadDiscussThread, openDiscussPageCard, pickDiscussUser, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 import { holdPassage } from "../components/wiki-discuss-state.ts";
 import { DISCUSS_WAITING_MS, DISCUSS_WAITING_TEXT, LOST_APPLY_APPLIED, mergeThreadTurns, turnsFromThread } from "../components/wiki-discuss-state.ts";
 import { MENTIONS_FRESH_MS, MOVED_UNFINDABLE, TOUCH_SETTLE_MS, initSelectionMenu, inlineCardLive, openPageCard, openTurnCard, placeInlineCard, revealCard, setExplainedHooks, setSelectionMenuPage, showSelectionBarForExplainer } from "../components/wiki-selection-menu.ts";
@@ -3579,3 +3579,171 @@ test("P6: «Change the wording» on a turn no card shows asks the Explained modu
   d.remove();
 });
 
+
+// ── PR 920 fix round 1 batch 1: the page card's preview (F1) and head (F3) ──
+
+/** A read whose live thread's current turn is a whole-page edit not yet applied. */
+function editThreadBody(id: string, threadId: string, who: { userId: string; userName: string }, users: { id: string; name: string }[] = []) {
+  const turn = { id, discussionId: threadId, seq: 1, selection: null, question: "Fix the page?", answer: "Here.", endState: "done", error: null, toolCalls: [], proposedEdit: { before: EDIT_OLD, after: EDIT_NEW }, editAppliedAt: null, createdAt: 1 };
+  return { ...who, userPostable: true, userChoosable: users.length > 0, users, bot: "b-f1", thread: { id: threadId, name: "x", createdAt: 1 }, messages: [{ id: `m-${id}`, role: "user", content: turn.question, createdAt: 1, turn }, { id: `a-${id}`, role: "assistant", content: turn.answer, createdAt: 2, turn: null }], closed: [], closedTotal: 0, oneShot: [] };
+}
+/** Every edit preview POSTed, by turn id, while `fn` runs. */
+async function withPreviews(fn: (previews: string[]) => Promise<void>): Promise<void> {
+  const inner = globalThis.fetch;
+  const previews: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/wiki/discuss/apply") {
+      const b = JSON.parse(String(init?.body)) as { preview?: boolean; turnId?: string };
+      if (b.preview === true) previews.push(String(b.turnId));
+    }
+    return inner(input, init);
+  }) as typeof fetch;
+  try {
+    await fn(previews);
+  } finally {
+    globalThis.fetch = inner;
+  }
+}
+
+test("PR 920 fix round 1 F1 (pick): with the page card open, a pick reads a thread whose current turn is a whole-page edit: the card previews it, not «Previewing…» forever", async () => {
+  discussWiki = "w-f1-pick";
+  const users = [{ id: "u1", name: "Kari" }, { id: "u2", name: "Ola" }];
+  threadRead = (url: string) =>
+    url.includes("userId=u2")
+      ? json(editThreadBody("f1-pick-edit", "th-u2", { userId: "u2", userName: "Ola" }, users))
+      : json({ userId: "u1", userName: "Kari", userPostable: true, userChoosable: true, users, bot: "b-f1", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  try {
+    await withPreviews(async (previews) => {
+      renderPageWithHead();
+      await settle();
+      const card = openPageCard({ focus: true })!;
+      await settle();
+      expect(card.querySelectorAll(".wiki-sel-turn").length).toBe(0);
+      expect(pickDiscussUser("u2")).toEqual({ ok: true });
+      await settle();
+      await settle();
+      expect(previews).toEqual(["f1-pick-edit"]);
+      expect(pageCard()!.textContent).not.toContain("Previewing the proposed edit");
+      expect(pageCard()!.querySelector("[data-discuss-apply]")).toBeTruthy();
+    });
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 F1 (race): 💬 Discuss before the light read answers, the thread's current turn a whole-page edit: the card previews it", async () => {
+  discussWiki = "w-f1-race";
+  threadRead = () => json(editThreadBody("f1-race-edit", "th-race", { userId: "u1", userName: "Kari" }));
+  try {
+    await withPreviews(async (previews) => {
+      renderPageWithHead();
+      // Pressed in the same task as the render: the light read is still in flight.
+      expect(openDiscussPageCard(true)).toBe(true);
+      await settle();
+      await settle();
+      expect(previews).toEqual(["f1-race-edit"]);
+      expect(pageCard()!.textContent).not.toContain("Previewing the proposed edit");
+      expect(pageCard()!.querySelector("[data-discuss-apply]")).toBeTruthy();
+    });
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 F1 (guard kept): a read whose current turn is a whole-page edit previews nothing while no card shows it (the page card closed)", async () => {
+  discussWiki = "w-f1-closed";
+  threadRead = () => json(editThreadBody("f1-closed-edit", "th-closed", { userId: "u1", userName: "Kari" }));
+  try {
+    await withPreviews(async (previews) => {
+      // An earlier test's card is closed first: no card shows the page's turns.
+      for (const x of Array.from(document.querySelectorAll<HTMLElement>("#articleWrap .wiki-sel-card [data-sel-card-close]"))) x.click();
+      await settle();
+      renderPageWithHead();
+      await settle();
+      expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(0);
+      loadDiscussThread(false);
+      await settle();
+      await settle();
+      expect(document.querySelectorAll("#articleWrap .wiki-sel-card").length).toBe(0);
+      expect(previews).toEqual([]);
+    });
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 F3: with the page card open, a pick (R3) and an R4 reset move its head to the user the next send runs as («…» while the read runs); a send posts that user", async () => {
+  discussWiki = "w-f3-who";
+  const users = [{ id: "u1", name: "Kari" }, { id: "u2", name: "Ola" }, { id: "u3", name: "Per" }];
+  threadRead = (url: string) => {
+    const u = users.find((x) => url.includes(`userId=${x.id}`)) ?? users[0]!;
+    return json({ userId: u.id, userName: u.name, userPostable: true, userChoosable: true, users, bot: "b-f3", thread: null, messages: [], closed: [], closedTotal: 0, oneShot: [] });
+  };
+  const subOf = (name: string) => `· a turn in ${name}'s discussion of this page`;
+  try {
+    renderPageWithHead();
+    await settle();
+    const card = openPageCard({ focus: true })!;
+    await settle();
+    const sub = () => pageCard()?.querySelector(".wiki-sel-card-sub")?.textContent;
+    expect(sub()).toBe(subOf("Kari"));
+    // R3: the pick resets the view; the head waits for the read, then names Ola.
+    expect(pickDiscussUser("u2")).toEqual({ ok: true });
+    expect(sub()).toBe(`· a turn in …'s discussion of this page`);
+    await settle();
+    await settle();
+    expect(pageCard() === card).toBe(true);
+    expect(sub()).toBe(subOf("Ola"));
+    const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]")!;
+    input.value = "Whose is this?";
+    card.querySelector("form.wiki-sel-follow")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(posts.at(-1)).toMatchObject({ question: "Whose is this?", userId: "u2" });
+    push!("turn", { turnId: "f3-t1", seq: 1, discussionId: "th-f3", userId: "u2", userName: "Ola", userPostable: true });
+    await endTurn();
+    expect(sub()).toBe(subOf("Ola"));
+    // R4: another tab kept Per for the bot; 💬 Discuss again resets the view and reads as Per.
+    localStorage.setItem("muninn-discuss-user-b-f3", "u3");
+    expect(openDiscussPageCard(true)).toBe(true);
+    await settle();
+    await settle();
+    expect(sub()).toBe(subOf("Per"));
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});
+
+test("PR 920 fix round 1 F2: the page card reopened folded (a reload's memo) previews its current edit only once unfolded", async () => {
+  discussWiki = "w-f2-fold";
+  threadRead = () => json(editThreadBody("f2-fold-edit", "th-fold", { userId: "u1", userName: "Kari" }));
+  try {
+    await withPreviews(async (previews) => {
+      for (const x of Array.from(document.querySelectorAll<HTMLElement>("#articleWrap .wiki-sel-card [data-sel-card-close]"))) x.click();
+      await settle();
+      renderPageWithHead();
+      await settle();
+      loadDiscussThread(false);
+      await settle();
+      const card = openPageCard({ collapsed: true })!;
+      await settle();
+      expect(card.hasAttribute("data-sel-collapsed")).toBe(true);
+      expect(card.getAttribute("data-sel-turns")).toBe("s:f2-fold-edit");
+      expect(previews).toEqual([]);
+      card.querySelector<HTMLElement>("[data-sel-card-collapse]")!.click();
+      await settle();
+      expect(previews).toEqual(["f2-fold-edit"]);
+    });
+  } finally {
+    discussWiki = "w";
+    threadRead = null;
+    localStorage.clear();
+  }
+});

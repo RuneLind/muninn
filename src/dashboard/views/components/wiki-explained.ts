@@ -44,7 +44,7 @@ import { revealRange } from "./wiki-hash-target.ts";
 import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
 import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
-import { hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
+import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 
@@ -378,7 +378,9 @@ function maybeRestore(groups: ExplainedGroup[]): void {
   }
   const memo = readOpenCardMemo(ssGet(memoKey(deps.wiki(), deps.relPath() ?? "")));
   const g = memo ? groupForLink(groups, memo.turn) : null;
-  if (g && g.id !== PAGE_GROUP && askReopen("memo", g, load).place) {
+  // The page card is a card like the others since P6: its memo reopens it
+  // (PR 920 fix round 1 F2).
+  if (g && askReopen("memo", g, load).place) {
     openGroup(g.id, { collapsed: memo!.collapsed, quiet: true });
     return;
   }
@@ -400,7 +402,12 @@ function rememberCard(forget: boolean): void {
   const first = threadCardKeys(card)[0];
   const turn = discussionHere()?.turns.find((t) => t.key === first);
   // Not numbered yet: written once its `turn` event lands (a discuss change).
-  if (!turn?.turnId) return;
+  // A page card with no numbered turn (empty) has nothing to reopen: the
+  // memo of the card it replaced goes (PR 920 fix round 1 F2).
+  if (!turn?.turnId) {
+    if (card.hasAttribute(PAGE_CARD_ATTR)) ssSet(key, null);
+    return;
+  }
   ssSet(key, JSON.stringify({ turn: turn.turnId, collapsed: card.hasAttribute("data-sel-collapsed") }));
 }
 
@@ -451,7 +458,7 @@ function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean; turnKe
   const g = groupsHere().find((x) => x.id === id);
   if (!g) return null;
   if (g.id === PAGE_GROUP) {
-    const card = openPageCard({ scrollTo: o.turnKey ?? g.turns[g.turns.length - 1]?.key, quiet: o.quiet });
+    const card = openPageCard({ scrollTo: o.turnKey ?? g.turns[g.turns.length - 1]?.key, quiet: o.quiet, collapsed: o.collapsed });
     if (card) for (const t of g.turns) rowOutcomes.delete(t.key);
     return card;
   }

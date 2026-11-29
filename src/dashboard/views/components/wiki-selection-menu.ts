@@ -1091,9 +1091,10 @@ function openPageCardHere(): HTMLElement | null {
  * passage. `follow` (R4) only for the reader's own show (💬 Discuss); a full
  * read of the thread runs first either way. `scrollTo` a turn's key brings
  * that turn into view (an Explained row, a `&turn=` link); `focus` puts the
- * caret in its box. Null off a page or without the wiki agent.
+ * caret in its box; `collapsed` opens a new card folded (a reload's memo).
+ * Null off a page or without the wiki agent.
  */
-export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: string; quiet?: boolean } = {}): HTMLElement | null {
+export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: string; quiet?: boolean; collapsed?: boolean } = {}): HTMLElement | null {
   const rel = deps?.relPath();
   if (!deps || !rel || !discussAgentOn()) return null;
   loadDiscussThread(!!o.follow);
@@ -1103,16 +1104,14 @@ export function openPageCard(o: { follow?: boolean; focus?: boolean; scrollTo?: 
   if (card?.hasAttribute("data-sel-closed")) card = null;
   if (card) revealCard(card);
   else {
-    const d = discussionHere();
-    const name = d?.userId ? discussUserNameHere(d.userId) : null;
-    const runsAs = discussRunsAsHere();
     const s: Shown = { text: "", heading: "", range: null, explainer: false, items: [] };
-    card = placeCard(s, inlineCardHtml("page", name ? inlineTurnSub(name) : runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"), "", ""), insertPageCard);
+    card = placeCard(s, inlineCardHtml("page", pageCardSub().sub, "", ""), insertPageCard);
     if (!card) return null;
-    if (!name) card.setAttribute(WHO_PENDING_ATTR, "");
     held = { el: card, wiki: deps.wiki(), relPath: rel, passage: null, page: true };
+    // Reopened folded (a reload's memo): folded before its first paint, so its
+    // edit is previewed when unfolded; else that paint previews it.
+    if (o.collapsed) setCollapsed(card, true);
     paintTurnCard(card);
-    previewDiscussCard(cardKeys(card));
     cardStateChanged();
   }
   if (o.scrollTo) card.querySelector<HTMLElement>(`[data-sel-turn-key="${CSS.escape(o.scrollTo)}"]`)?.scrollIntoView?.({ block: "nearest" });
@@ -1344,17 +1343,23 @@ function paintTurnCard(card: Element): void {
   if ((!keys.length && !page) || !body) return;
   // The page card's turns are read from the discussion on each paint: kept
   // on the card so the edit controls find it by any of them (`inlineCardFor`).
+  // A read's turns land on the card only here, after the read's own preview
+  // check found no card holding them (PR 920 fix round 1 F1): the paint that
+  // brings in new keys previews the current turn's edit, unless folded.
   if (page) {
     const v = keys.join(" ");
-    if (card.getAttribute("data-sel-turns") !== v) card.setAttribute("data-sel-turns", v);
+    const added = card.getAttribute("data-sel-turns") !== v;
+    if (added) card.setAttribute("data-sel-turns", v);
     if (card.getAttribute("data-sel-turn") !== (keys[0] ?? "")) card.setAttribute("data-sel-turn", keys[0] ?? "");
+    if (added && !card.hasAttribute("data-sel-collapsed")) previewDiscussCard(keys);
   }
   fillPendingWho(card);
   const found = keys.map((key) => ({ key, hit: discussTurnForCard(key) }));
   const closed = found.some((f) => f.hit?.turn.closedElsewhere);
   // The sub line is set once, when `threadCard` places the card (or filled
   // once by `fillPendingWho`): a repaint after a thread read named the user
-  // moved the text below under the reader's drag (#913 CI). Every turn of the
+  // moved the text below under the reader's drag (#913 CI). The page card's
+  // line follows «Runs as», in its one `nowrap` line. Every turn of the
   // page card shows its question (none is Explain's fixed one).
   const html = closed
     ? `<div class="wiki-discuss-hint" role="status">${escText(page ? PAGE_CARD_CLOSED_ELSEWHERE : CARD_CLOSED_ELSEWHERE)}</div>`
@@ -1548,21 +1553,17 @@ function setCollapsed(card: Element, fold: boolean): void {
  *  user was named: the nameless line. While the turn is live with no user
  *  named, a read's refusal shows its text and the card stays pending. */
 function fillPendingWho(card: Element): void {
-  if (!card.hasAttribute(WHO_PENDING_ATTR)) return;
-  // The page card (P6) names the thread's user once a read names it, as an
-  // Explained row's card does; until then «…», or a read's refusal.
+  // The page card (P6) holds no one turn's POST: it names the user its next
+  // send runs as, on every paint, so a pick (R3) or an R4 reset moves it
+  // (PR 920 fix round 1 F3). The head is one `nowrap` line: a late fill
+  // moves nothing below it (R6).
   if (card.hasAttribute(PAGE_CARD_ATTR)) {
-    const d = discussionHere();
-    const name = d?.userId ? discussUserNameHere(d.userId) : null;
-    if (name) {
-      card.removeAttribute(WHO_PENDING_ATTR);
-      setCardSub(card, inlineTurnSub(name));
-      return;
-    }
-    const runsAs = discussRunsAsHere();
-    setCardSub(card, runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"));
+    const { sub, pending } = pageCardSub();
+    card.toggleAttribute(WHO_PENDING_ATTR, pending);
+    setCardSub(card, sub);
     return;
   }
+  if (!card.hasAttribute(WHO_PENDING_ATTR)) return;
   const key = card.getAttribute("data-sel-turn");
   const turn = key ? (discussTurnForCard(key)?.turn ?? null) : null;
   const id = typeof turn?.sentUser === "string" ? turn.sentUser : (turn?.userId ?? null);
@@ -1583,6 +1584,14 @@ function fillPendingWho(card: Element): void {
   }
   card.removeAttribute(WHO_PENDING_ATTR);
   setCardSub(card, text);
+}
+
+/** The page card's head line: «Runs as» (the user its next send runs as),
+ *  «…» while no read has named that user, or a read's refusal. */
+function pageCardSub(): { sub: string; pending: boolean } {
+  const runsAs = discussRunsAsHere();
+  if (runsAs.state === "user") return { sub: inlineTurnSub(runsAs.name), pending: false };
+  return { sub: runsAs.state === "refused" ? runsAs.text : inlineTurnSub("…"), pending: true };
 }
 
 /** A refused turn card's sub line: the turn never ran as anyone. */

@@ -645,6 +645,51 @@ test.describe("Wiki reader: the page card, «Ask here» in a card, the Explained
     expect.soft(far.wrap.v, "the cell inside #articleWrap").toBe(true);
   });
 
+  test("PR 920 fix round 1 F2a: the page card comes back after a browser reload, folded as it was, with its turn", async ({ page }) => {
+    test.setTimeout(180_000);
+    const memoKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("muninn-explained-open\n")));
+    await openPage(page, WIKI);
+    await page.locator("#wikiDiscussBtn").click();
+    const card = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+    await expect(card).toBeVisible();
+    const Q = "Which date does R2 compare with the Status line?";
+    await card.locator("[data-sel-followup-input]").fill(Q);
+    await card.locator("[data-sel-followup-input]").press("Enter");
+    await expect(card.locator(".wiki-sel-turn").first().locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
+    await card.locator("[data-sel-card-collapse]").click();
+    await expect(card).toHaveAttribute("data-sel-collapsed", "");
+    await page.reload();
+    await expect(page.locator("#articleWrap .wiki-article")).toContainText("The night route is unchanged.");
+    // Back under the head, folded, with its turn.
+    await expect(card).toHaveCount(1);
+    await expect(card).toHaveAttribute("data-sel-collapsed", "");
+    expect(await card.evaluate((c) => c.previousElementSibling?.classList.contains("wiki-article-head") ?? false)).toBe(true);
+    await expect(card.locator(".wiki-sel-turn-q").first()).toHaveText(Q);
+    expect(await memoKeys()).toHaveLength(1);
+  });
+
+  test("PR 920 fix round 1 F2b: an empty page card that replaced a passage card leaves nothing to reopen after a browser reload", async ({ page }) => {
+    test.setTimeout(180_000);
+    const memoKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("muninn-explained-open\n")));
+    const card = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+    // A passage card, then 💬 Discuss on a page with no whole-page turn: the empty page card replaces it.
+    await openPage(page, WIKI);
+    await selectBullet(page);
+    await askHere(page, "What does R2 compare?");
+    expect(await memoKeys()).toHaveLength(1);
+    await page.locator("#wikiDiscussBtn").click();
+    await expect(card).toBeVisible();
+    await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+    await expect(card.locator(".wiki-sel-turn")).toHaveCount(0);
+    // The passage card's memo is gone with it: a reload opens no card.
+    await expect.poll(memoKeys).toHaveLength(0);
+    await page.reload();
+    await expect(page.locator("#articleWrap .wiki-article")).toContainText("The night route is unchanged.");
+    await expect(page.locator('[data-conntab="explained"]')).toBeVisible();
+    await page.waitForTimeout(1500);
+    await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+  });
+
   test("a read-only wiki: no Explained tab, no page card, and 💬 Discuss sends nothing", async ({ page }) => {
     const payload = (await (await fetch(`${BASE}/api/wiki/page?wiki=${RO_WIKI}&relPath=${encodeURIComponent(REL)}`)).json()) as { reader: { discussAgent: boolean } };
     // The payload says the wiki has an agent (an admin, the rules file): the reader keeps it off.
