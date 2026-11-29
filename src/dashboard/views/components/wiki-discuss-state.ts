@@ -15,6 +15,7 @@ import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
 import { EARLIER_EDIT_NOTE, HANDOFF_CONTEXT_MAX, HANDOFF_SELECTION_MAX, replaceStoredEditMarkers } from "../../../wiki/discuss-bounds.ts";
 import { replaceProposedEdit } from "../../../wiki/discuss-edit-block.ts";
 import { DISCUSS_TEXT_HIDDEN, DISCUSS_TEXT_SKIP, discussReading } from "./wiki-discuss-text.ts";
+import { INTEGRATE_PREVIEW_CONTEXT } from "../../../wiki/core/wiki-integrate.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { discussToolLine } from "../../../wiki/discuss-tool-line.ts";
 
@@ -1431,7 +1432,7 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
  * gets the D10 row after a reload (right after the session's own Apply,
  * {@link placeExplained} places it by {@link appliedEditTarget} instead).
  */
-function placedPick(p: PickedPassage | null, cut?: { b?: boolean; a?: boolean }): FoundPassage | null {
+function placedPick(p: PickedPassage | null, cut?: { b?: boolean; a?: boolean }, atEdge?: { b?: boolean; a?: boolean }): FoundPassage | null {
   if (!p) return null;
   // A cut side short of 16: all of it, then a zone's edge (or the article's).
   const side = (s: "b" | "a", got: number, want: number, have: number) => want < SAME_PASSAGE_CHARS && got === want && (have === want || (!!cut?.[s] && p.zoneEdge(s, want)));
@@ -1450,9 +1451,11 @@ function placedPick(p: PickedPassage | null, cut?: { b?: boolean; a?: boolean })
   const b = plain(p.sides.b, p.wants.b, p.sides.nb);
   const a = plain(p.sides.a, p.wants.a, p.sides.na);
   if (b && a) return p.found;
-  const strong = (s: "b" | "a", got: number) => !cut?.[s] && got >= SAME_PASSAGE_CHARS && p.wholeSide(s);
-  if (!b && a && side("b", p.sides.b, p.wants.b, p.sides.nb) && strong("a", p.sides.a)) return p.found;
-  if (b && !a && side("a", p.sides.a, p.wants.a, p.sides.na) && strong("b", p.sides.b)) return p.found;
+  // A stored side that stopped at the page's edge (`atEdge`) holds only its few characters
+  // too, unless the copy's own side ends at the article's edge with it (fix round 2).
+  const strong = (s: "b" | "a", got: number, have: number) => !cut?.[s] && got >= SAME_PASSAGE_CHARS && p.wholeSide(s) && (!atEdge?.[s] || have === got);
+  if (!b && a && side("b", p.sides.b, p.wants.b, p.sides.nb) && strong("a", p.sides.a, p.sides.na)) return p.found;
+  if (b && !a && side("a", p.sides.a, p.wants.a, p.sides.na) && strong("b", p.sides.b, p.sides.nb)) return p.found;
   return null;
 }
 
@@ -1466,7 +1469,9 @@ export function findPassagePlaced(article: Element, selection: string, context?:
 export function appliedEditPlaced(article: Element, p: DiscussEditPlace): FoundPassage | null {
   const r = editWords(p.beforeCtx, p.after, p.afterCtx);
   if (!r.text.trim()) return null;
-  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true), { b: p.beforeCut, a: p.afterCut });
+  // A side the write did not cut that is shorter than its window reached the page's edge.
+  const atEdge = { b: !p.beforeCut && p.beforeCtx.length < INTEGRATE_PREVIEW_CONTEXT, a: !p.afterCut && p.afterCtx.length < INTEGRATE_PREVIEW_CONTEXT };
+  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true), { b: p.beforeCut, a: p.afterCut }, atEdge);
 }
 
 /** What places an Explained group (Discuss v3 P5): its first turn's passage

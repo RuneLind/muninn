@@ -345,7 +345,8 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
     expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: " of the brief today.\n\n", beforeCut: true, afterCut: true })).toBeNull();
   });
   test("last in a Callout's body (after side cut at its closing tag): placed", () => {
-    const html = `<p>Lead paragraph.</p><div class="callout callout-info"><div class="callout-body"><p>Intro words for the page here. To check it, run this command:</p></div></div><p>Closing words.</p>`;
+    // First on the page, so its stored before side (shorter than the window, not cut) reached the page's start.
+    const html = `<div class="callout callout-info"><div class="callout-body"><p>Intro words for the page here. To check it, run this command:</p></div></div><p>Closing words.</p>`;
     expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "Intro words for the page here. To check it, ", afterCtx: "\n\n", afterCut: true })?.range.toString()).toBe("run this command:");
   });
   test("right before a fence (after side cut): placed", () => {
@@ -353,8 +354,12 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
     expect(appliedEditPlaced(build(html), { after: "run this command:", beforeCtx: "Intro words for the page here. To check it, ", afterCtx: "\n\n", afterCut: true })?.range.toString()).toBe("run this command:");
   });
   test("the long side's far end opens a code span its 120 characters cut off: the stray mark does not cost the match", () => {
-    const html = `<pre><code>x</code></pre><p>${NEW} of the brief today.</p><p>More text follows after <code>this paragraph</code> for context.</p>`;
-    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx: " of the brief today.\n\nMore text follows after `this", beforeCut: true })?.range.toString()).toBe(NEW);
+    const span = "this paragraph and its long code span, which runs on past the stored window's end";
+    const html = `<pre><code>x</code></pre><p>${NEW} of the brief today.</p><p>More text follows after <code>${span}</code> for context.</p>`;
+    const afterCtx = (" of the brief today.\n\nMore text follows after `" + span + "` for context.\n").slice(0, 120);
+    expect(afterCtx.endsWith("`")).toBe(false);
+    expect(afterCtx).toContain("`this");
+    expect(appliedEditPlaced(build(html), { after: NEW, beforeCtx: "\n\n", afterCtx, beforeCut: true })?.range.toString()).toBe(NEW);
   });
   test("guard: the copy no longer stands at the zone's edge (words put in before it, same paragraph), the other side whole: no place", () => {
     const html = `<pre><code>const x = 1;</code></pre><p>Lead words come first. ${NEW} of the brief today.</p><p>More text follows after this paragraph for context.</p>`;
@@ -400,6 +405,17 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
     const html = `<p>Intro.</p><pre>a</pre><p>Check the output first. The end.</p>`;
     expect(appliedEditPlaced(build(html), { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: " The end.\n", beforeCut: true })).toBeNull();
   });
+  test("guard (fix round 2): one side cut, the other 16+ characters that reached the page's end: a twin mid-page whose text goes on: no place; its own copy at the end: placed", () => {
+    const stored = { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: " Then run the build:\n", beforeCut: true };
+    const twin = `<pre>a</pre><p>Check the output first. Then run the build: and then deploy.</p><p>More.</p><pre>b</pre><p>Watch the dashboard. Then run the build:</p>`;
+    expect(appliedEditPlaced(build(twin), stored)).toBeNull();
+    const own = `<p>Intro.</p><pre>a</pre><p>Check the output first. Then run the build:</p>`;
+    expect(appliedEditPlaced(build(own), stored)?.range.toString()).toBe("Check the output first.");
+  });
+  test("decided loss (fix round 2): its own copy between two zones, both sides cut, one side long and whole: no place (a cut side is no evidence, however long)", () => {
+    const html = `<p>Intro.</p><pre>x</pre><p>The rule compares the frontmatter date of the brief today, and this sentence runs on.</p><pre>y</pre>`;
+    expect(appliedEditPlaced(build(html), { after: "The rule compares the frontmatter date", beforeCtx: "\n\n", afterCtx: " of the brief today, and this sentence runs on.\n\n", beforeCut: true, afterCut: true })).toBeNull();
+  });
   test("guard (F3): both sides cut and empty (a line alone between two zones): a lone copy between two other zones: no place", () => {
     const html = `<pre>x</pre><p>Something rewritten.</p><pre>y</pre><h2>B</h2><pre>x2</pre><p>Check the output first.</p><pre>y2</pre>`;
     expect(appliedEditPlaced(build(html), { after: "Check the output first.", beforeCtx: "\n\n", afterCtx: "\n\n", beforeCut: true, afterCut: true })).toBeNull();
@@ -414,7 +430,8 @@ describe("appliedEditPlaced: a side the write cut at a zone, with the cut flags 
     const html = `<details><summary>S</summary><p>t</p></details><ul><li>Gone words. Then run the build, and read its log before the deploy starts.</li></ul><p>Middle.</p><ul><li>Lead. Check the output first. Then run the build, and read its log before the deploy starts.</li></ul>`;
     expect(appliedEditPlaced(build(html), stored)).toBeNull();
     // Its own copy, first in the list right after the component (the twin gone): placed.
-    const own = `<details><summary>S</summary><p>t</p></details><ul><li>Check the output first. Then run the build, and read its log before the deploy starts.</li></ul><p>Middle.</p>`;
+    // Last on the page, as its stored after side (shorter than the window, not cut) says.
+    const own = `<details><summary>S</summary><p>t</p></details><ul><li>Check the output first. Then run the build, and read its log before the deploy starts.</li></ul>`;
     expect(blockOf(appliedEditPlaced(build(own), stored))).toContain("Check the output first. Then");
   });
 });

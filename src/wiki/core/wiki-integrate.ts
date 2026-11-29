@@ -784,6 +784,11 @@ export function carriesFactWrapper(edits: { new?: unknown }[]): boolean {
  */
 export const INTEGRATE_BODY_MAX = 24_000;
 
+/** Characters of page text stored on each side of an applied edit (`beforeCtx`/`afterCtx`),
+ *  unless a zone or the page's edge comes first. Declared here, import-safe, because the reader
+ *  tells a side that reached the page's edge (shorter, not cut) by it (Discuss v3 D15). */
+export const INTEGRATE_PREVIEW_CONTEXT = 120;
+
 // ── Client-side wire shapes ──────────────────────────────────────────────────
 // Deliberately loose mirrors of the propose route's 200 payload: the client is
 // the untrusted side of nothing here (the server re-resolves and re-bounds every

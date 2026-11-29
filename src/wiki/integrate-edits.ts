@@ -87,6 +87,7 @@ import {
 } from "./factcheck-context.ts";
 import {
   editListShape,
+  INTEGRATE_PREVIEW_CONTEXT,
   factWrapperForms,
   fenceLineStates,
   fencedLineMask,
@@ -141,7 +142,7 @@ export function annotatedMaxEdits(annotatable: boolean): number {
 export const ZONE_SENTINEL = "\uE000";
 
 /** Chars of surrounding body returned with each resolved edit for the client preview. */
-const PREVIEW_CONTEXT = 120;
+const PREVIEW_CONTEXT = INTEGRATE_PREVIEW_CONTEXT;
 
 /**
  * The preview context slices must stop at an exclusion-zone boundary. A naive
