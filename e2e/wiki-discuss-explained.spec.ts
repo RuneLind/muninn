@@ -16,6 +16,8 @@
  * Apply outcome whose card cannot be shown lands on its group's row in the
  * Explained tab (ruling 1), a link to a whole-page turn opens the page card
  * at it (ruling 2), and a row reveals its passage (the tab's chip's job).
+ * Since D15: an edit applied next to a fence or a Fold is placed after a
+ * reload by the side its Apply stored as cut, never at a twin.
  *
  * Its own muninn with `e2eEnv()`, a git wiki with no remote in a temp dir
  * (`WIKI_EXTRA`), a throwaway `claude-sdk` bot under `MUNINN_BOTS_DIR`, a chat
@@ -547,31 +549,90 @@ test("an applied edit's card comes back after a reload at the new text, which st
   await shot(page, "3-applied-after-reload");
 });
 
-test("fix round 1 batch 4 (4a): an edit applied right after a Fold's closing tag (its context cut there) gets its mark at the new text right after the Apply; after a reload it is the D10 row (the placing bar stays two-sided)", async ({ page }) => {
-  test.setTimeout(300_000);
-  await openPage(page);
-  await explain(page, "ramp shuts early", "The fold note");
+/** Apply `old` → `neu` from the card of a passage explained on `text` (after
+ *  `after`), the edit put on its turn by hand; waits for the write. */
+async function applyFromCard(page: Page, text: string, after: string, old: string, neu: string, expected: string): Promise<string> {
+  await explain(page, text, after);
   const [t1] = await ledger();
-  await sql!`UPDATE wiki_discuss_turns SET proposed_edit = ${sql!.json({ edits: [{ claimIndex: 0, verdict: "", old: FOLD_OLD, new: FOLD_NEW, reason: "The ramp shuts at noon." }], dropped: [], overLimit: false } as never)} WHERE id = ${t1!.id}`;
+  await sql!`UPDATE wiki_discuss_turns SET proposed_edit = ${sql!.json({ edits: [{ claimIndex: 0, verdict: "", old, new: neu, reason: "Corrected." }], dropped: [], overLimit: false } as never)} WHERE id = ${t1!.id}`;
   await page.reload();
   await expect(card(page)).toBeVisible({ timeout: 30_000 });
   const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
   await expect(ready).toBeVisible({ timeout: 30_000 });
   await ready.locator("[data-discuss-apply]").click();
-  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(FOLD_OLD, FOLD_NEW));
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(expected);
   await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
-  // Right after the Apply: the mark at the new text, where the card is.
-  await expect(marks(page)).toHaveCount(1);
-  expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(FOLD_NEW);
+  return t1!.id;
+}
 
-  // After a reload: the before side, cut to blank lines at the tag, is under
-  // the bar, so no place (D10), no mark and no card.
+/** After a reload: the one Explained group placed at `text` (its mark and its card there), or the D10 row. */
+async function expectPlacedAfterReload(page: Page, text: string | null): Promise<void> {
   await page.reload();
   await page.locator('[data-conntab="explained"]').click();
   await expect(rowsEl(page)).toHaveCount(1, { timeout: 30_000 });
-  await expect(rowsEl(page).first()).toHaveAttribute("data-unplaced", "");
-  await expect(marks(page)).toHaveCount(0);
-  await expect(card(page)).toHaveCount(0);
+  if (text === null) {
+    await expect(rowsEl(page).first()).toHaveAttribute("data-unplaced", "");
+    await expect(marks(page)).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+    return;
+  }
+  await expect(rowsEl(page).first()).not.toHaveAttribute("data-unplaced", "");
+  await expect(marks(page)).toHaveCount(1);
+  expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(text);
+  await expect(card(page)).toBeVisible();
+  await expect(card(page).locator(".wiki-sel-card-moved")).toHaveCount(0);
+}
+
+test("D15: an edit applied right after a Fold's closing tag (its context cut there) is placed after a reload; a turn stored before D15 keeps the D10 row; an edited-away copy with a twin gets the D10 row", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  const id = await applyFromCard(page, "ramp shuts early", "The fold note", FOLD_OLD, FOLD_NEW, PAGE.replace(FOLD_OLD, FOLD_NEW));
+  // Right after the Apply: the mark at the new text, where the card is.
+  await expect(marks(page)).toHaveCount(1);
+  expect(await marks(page).first().evaluate((m) => m.parentElement?.textContent ?? "")).toContain(FOLD_NEW);
+  // The Apply stored which side it cut: the before side, at the tag.
+  const [row] = await sql!`SELECT proposed_edit FROM wiki_discuss_turns WHERE id = ${id}`;
+  expect([row!.proposed_edit.beforeCut, row!.proposed_edit.afterCut]).toEqual([true, false]);
+
+  // After a reload: placed by the stored place, the cut side checked on the page.
+  await expectPlacedAfterReload(page, FOLD_NEW);
+  await shot(page, "d15-fold-after-reload");
+
+  // A turn applied before D15 stored no flags: the two-sided bar, so the D10 row, as before.
+  await sql!`UPDATE wiki_discuss_turns SET proposed_edit = proposed_edit - 'beforeCut' - 'afterCut' WHERE id = ${id}`;
+  await expectPlacedAfterReload(page, null);
+  await sql!`UPDATE wiki_discuss_turns SET proposed_edit = proposed_edit || '{"beforeCut": true, "afterCut": false}'::jsonb WHERE id = ${id}`;
+
+  // Its own copy edited away; a twin of the new text with ALL its stored next
+  // text, but not at a zone's edge (words before it in its paragraph): the
+  // page-side check refuses it (P5's client-only version put it there).
+  const applied = PAGE.replace(FOLD_OLD, FOLD_NEW);
+  await writePage(applied.replace(`</Fold>\n\n${FOLD_NEW}`, `</Fold>\n\nThe fold note was rewritten by hand.\n\nA lead sentence stands first. ${FOLD_NEW}`));
+  await expectPlacedAfterReload(page, null);
+
+  // A twin after another Fold (at a zone's edge), whose next words match the
+  // stored side for more than 16 characters but not all of it: refused too.
+  await writePage(
+    applied
+      .replace(`</Fold>\n\n${FOLD_NEW}`, "</Fold>\n\nThe fold note was rewritten by hand.")
+      .replace("## After", `<Fold title="Twin">\n\nTwin body.\n\n</Fold>\n\n${FOLD_NEW}\n\n## Rules\n\n- **R2, behind.** The check reads another line.\n\n## After`),
+  );
+  await expectPlacedAfterReload(page, null);
+});
+
+test("D15: an edit applied right before a fence (its after side cut there) is placed after a reload", async ({ page }) => {
+  test.setTimeout(300_000);
+  const FENCED = PAGE.replace("## After", "The north quay keeps a log, so read it with:\n\n```sh\ntail -f quay.log\n```\n\n## After");
+  await writePage(FENCED);
+  await openPage(page);
+  // The explained words go with the edit, so only the applied edit's place can put the group back.
+  const old = "so read it with:";
+  const neu = "so tail the log first with:";
+  const id = await applyFromCard(page, "so read it", "The north quay", old, neu, FENCED.replace(old, neu));
+  const [row] = await sql!`SELECT proposed_edit FROM wiki_discuss_turns WHERE id = ${id}`;
+  expect([row!.proposed_edit.beforeCut, row!.proposed_edit.afterCut]).toEqual([false, true]);
+  await expectPlacedAfterReload(page, neu);
+  await shot(page, "d15-fence-after-reload");
 });
 
 /** Which copy of `word` (0-based, page order) the Discuss chip flashed: the

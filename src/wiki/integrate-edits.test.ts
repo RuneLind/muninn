@@ -823,6 +823,8 @@ test("preview context slices stop at exclusion-zone boundaries", () => {
   expect(o.afterCtx).toBe(".\n\n");
   expect(o.afterCtx).not.toContain("const shipped");
   expect(o.afterCtx).not.toContain("```");
+  // Both sides stopped at a zone, and say so (Discuss v3 D15: the apply route stores it).
+  expect([o.beforeCut, o.afterCut]).toEqual([true, true]);
 });
 
 test("preview context is unclamped when no zone is within reach", () => {
@@ -830,6 +832,15 @@ test("preview context is unclamped when no zone is within reach", () => {
   const o = applyEdits(body, [edit({ old: "ships 4M units", new: "ships 2.1M units" })]).outcomes[0]!;
   expect(o.beforeCtx).toBe("Plain intro prose. The device ");
   expect(o.afterCtx).toBe(". Plain trailing prose.\n");
+  expect([o.beforeCut, o.afterCut]).toEqual([undefined, undefined]);
+});
+
+test("preview context: a side bounded by its 120 characters, not a zone, is not cut (D15)", () => {
+  const long = "Plain words fill the line. ".repeat(8);
+  const body = `${long}The device ships 4M units.\n\n\`\`\`js\nconst a = 1;\n\`\`\`\n`;
+  const o = applyEdits(body, [edit({ old: "ships 4M units", new: "ships 2.1M units" })]).outcomes[0]!;
+  expect(o.beforeCtx!.length).toBe(120);
+  expect([o.beforeCut, o.afterCut]).toEqual([undefined, true]);
 });
 
 test("buildIntegratePrompt: the wiki prompt is byte-identical to the pre-voice builder (golden)", async () => {

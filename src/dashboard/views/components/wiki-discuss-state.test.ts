@@ -1607,6 +1607,9 @@ describe("Discuss v3 P3: an applied edit's place, and an overtaken edit in a car
     expect(placed.edit).toMatchObject({ state: "applied", placed: { after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" } });
     expect(discussState.appliedEditPlace(placed.edit)).toEqual({ after: "at ten", beforeCtx: "leaves ", afterCtx: " daily" });
     expect(placed.proposedNew).toBe("at ten");
+    // The sides the write cut at a zone (D15) come with the place; `false` and absent read alike.
+    const cut = discussState.turnFromStored({ ...stored({ id: "a3", seq: 1 }), endState: "done", proposedEdit: { ...proposed, appliedAt: at, after: "at ten", beforeCtx: "\n\n", afterCtx: " daily", beforeCut: true, afterCut: false }, editAppliedAt: Date.parse(at) });
+    expect(discussState.appliedEditPlace(cut.edit)).toEqual({ after: "at ten", beforeCtx: "\n\n", afterCtx: " daily", beforeCut: true });
     const old = discussState.turnFromStored({ ...stored({ id: "a2", seq: 1 }), endState: "done", proposedEdit: { ...proposed, appliedAt: at }, editAppliedAt: Date.parse(at) });
     expect(old.edit?.placed).toBeNull();
     expect(discussState.appliedEditPlace(old.edit)).toBeNull();

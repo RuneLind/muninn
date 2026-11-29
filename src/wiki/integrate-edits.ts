@@ -87,6 +87,7 @@ import {
 } from "./factcheck-context.ts";
 import {
   editListShape,
+  INTEGRATE_PREVIEW_CONTEXT,
   factWrapperForms,
   fenceLineStates,
   fencedLineMask,
@@ -141,7 +142,7 @@ export function annotatedMaxEdits(annotatable: boolean): number {
 export const ZONE_SENTINEL = "\uE000";
 
 /** Chars of surrounding body returned with each resolved edit for the client preview. */
-const PREVIEW_CONTEXT = 120;
+const PREVIEW_CONTEXT = INTEGRATE_PREVIEW_CONTEXT;
 
 /**
  * The preview context slices must stop at an exclusion-zone boundary. A naive
@@ -151,16 +152,25 @@ const PREVIEW_CONTEXT = 120;
  * were its neighbourhood. The masked body already marks every zone code unit with
  * {@link ZONE_SENTINEL}, so the clamp is a scan of the same window.
  */
-function contextBefore(body: string, masked: string, start: number): string {
+function contextBefore(body: string, masked: string, start: number): { text: string; cut: boolean } {
   const from = Math.max(0, start - PREVIEW_CONTEXT);
   const lastZone = masked.slice(from, start).lastIndexOf(ZONE_SENTINEL);
-  return body.slice(lastZone === -1 ? from : from + lastZone + 1, start);
+  return { text: body.slice(lastZone === -1 ? from : from + lastZone + 1, start), cut: lastZone !== -1 };
 }
 
-function contextAfter(body: string, masked: string, end: number): string {
+function contextAfter(body: string, masked: string, end: number): { text: string; cut: boolean } {
   const to = Math.min(body.length, end + PREVIEW_CONTEXT);
   const firstZone = masked.slice(end, to).indexOf(ZONE_SENTINEL);
-  return body.slice(end, firstZone === -1 ? to : end + firstZone);
+  return { text: body.slice(end, firstZone === -1 ? to : end + firstZone), cut: firstZone !== -1 };
+}
+
+/** Both preview sides, with which of them stopped at a zone (Discuss v3 D15:
+ *  the apply route stores the flags, so the reader can tell a side cut short
+ *  there from text that changed). */
+function contextAround(body: string, masked: string, start: number, end: number): Pick<EditOutcome, "beforeCtx" | "afterCtx" | "beforeCut" | "afterCut"> {
+  const b = contextBefore(body, masked, start);
+  const a = contextAfter(body, masked, end);
+  return { beforeCtx: b.text, afterCtx: a.text, ...(b.cut ? { beforeCut: true } : {}), ...(a.cut ? { afterCut: true } : {}) };
 }
 
 // ── Exclusion zones ──────────────────────────────────────────────────────────
@@ -580,6 +590,8 @@ export function enforceChangeBudget(
       delete o.resolvedText;
       delete o.beforeCtx;
       delete o.afterCtx;
+      delete o.beforeCut;
+      delete o.afterCut;
       dropped.push({ edit: o.edit, reason: o.reason });
       continue;
     }
@@ -616,6 +628,11 @@ export interface EditOutcome {
   resolvedText?: string;
   beforeCtx?: string;
   afterCtx?: string;
+  /** `beforeCtx` / `afterCtx` stopped at an exclusion zone (frontmatter, a
+   *  fence, a block component tag, a fact-check block), not at the
+   *  {@link PREVIEW_CONTEXT} bound or the page's edge. */
+  beforeCut?: true;
+  afterCut?: true;
   /** The `"mark"`-mode rescue grew this range over an emphasis delimiter run it
    *  cut ({@link growOverEmphasisRuns}) — carried so `markReason` can NAME the
    *  adjustment, the way it names a link expansion or a one-line trim. */
@@ -1001,8 +1018,7 @@ export function applyEdits(
       tier: r.tier,
       resolvedText,
       ...(grownOverEmphasis ? { grownOverEmphasis: true } : {}),
-      beforeCtx: contextBefore(body, masked, start),
-      afterCtx: contextAfter(body, masked, end),
+      ...contextAround(body, masked, start, end),
     };
   });
 
@@ -1022,6 +1038,8 @@ export function applyEdits(
       delete o.resolvedText;
       delete o.beforeCtx;
       delete o.afterCtx;
+      delete o.beforeCut;
+      delete o.afterCut;
       continue;
     }
     claimedTo = o.end!;

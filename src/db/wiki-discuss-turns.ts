@@ -431,10 +431,14 @@ export interface DiscussEditPlace {
   after: string;
   beforeCtx: string;
   afterCtx: string;
+  /** That side stopped at a fence, a component tag, frontmatter or a
+   *  fact-check block (D15). Absent on a claim from before D15. */
+  beforeCut?: boolean;
+  afterCut?: boolean;
 }
 
 /** The keys a claim adds to `proposed_edit`, all removed when it is given back. */
-const CLAIM_KEYS = ["appliedAt", "after", "beforeCtx", "afterCtx"];
+const CLAIM_KEYS = ["appliedAt", "after", "beforeCtx", "afterCtx", "beforeCut", "afterCut"];
 
 /** The turn's proposed edit is claimed for the page (P4's Apply, inside the
  *  wiki's write section, before the write: the conditional update is what
@@ -444,7 +448,7 @@ const CLAIM_KEYS = ["appliedAt", "after", "beforeCtx", "afterCtx"];
  *  edit's `place` beside it when given. Returns the turn, or null when there
  *  is no such turn or it carries no edit. */
 export async function markDiscussEditApplied(id: string, place?: DiscussEditPlace): Promise<DiscussTurn | null> {
-  const where = place ? { after: place.after, beforeCtx: place.beforeCtx, afterCtx: place.afterCtx } : {};
+  const where = place ? { after: place.after, beforeCtx: place.beforeCtx, afterCtx: place.afterCtx, beforeCut: place.beforeCut === true, afterCut: place.afterCut === true } : {};
   const [row] = await getDb()`
     UPDATE wiki_discuss_turns
     SET proposed_edit = proposed_edit || ${getDb().json(where)}::jsonb || jsonb_build_object('appliedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))

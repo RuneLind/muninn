@@ -15,6 +15,7 @@ import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
 import { EARLIER_EDIT_NOTE, HANDOFF_CONTEXT_MAX, HANDOFF_SELECTION_MAX, replaceStoredEditMarkers } from "../../../wiki/discuss-bounds.ts";
 import { replaceProposedEdit } from "../../../wiki/discuss-edit-block.ts";
 import { DISCUSS_TEXT_HIDDEN, DISCUSS_TEXT_SKIP, discussReading } from "./wiki-discuss-text.ts";
+import { INTEGRATE_PREVIEW_CONTEXT } from "../../../wiki/core/wiki-integrate.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { discussToolLine } from "../../../wiki/discuss-tool-line.ts";
 
@@ -169,6 +170,10 @@ export interface DiscussEditPlace {
   after: string;
   beforeCtx: string;
   afterCtx: string;
+  /** The server cut that side at a fence, a component tag, frontmatter or a
+   *  fact-check block (D15): stored by the Apply, absent before D15. */
+  beforeCut?: boolean;
+  afterCut?: boolean;
 }
 
 /** Whether an applied edit's place is this session's own Apply: its preview,
@@ -195,8 +200,9 @@ function proposedNewOf(proposed: unknown): string | null {
 /** The place a claim stored beside `appliedAt` (P3), or null when it has none. */
 function storedPlaceOf(proposed: unknown): DiscussEditPlace | null {
   if (!proposed || typeof proposed !== "object") return null;
-  const p = proposed as { after?: unknown; beforeCtx?: unknown; afterCtx?: unknown };
-  return typeof p.after === "string" && typeof p.beforeCtx === "string" && typeof p.afterCtx === "string" ? { after: p.after, beforeCtx: p.beforeCtx, afterCtx: p.afterCtx } : null;
+  const p = proposed as { after?: unknown; beforeCtx?: unknown; afterCtx?: unknown; beforeCut?: unknown; afterCut?: unknown };
+  if (typeof p.after !== "string" || typeof p.beforeCtx !== "string" || typeof p.afterCtx !== "string") return null;
+  return { after: p.after, beforeCtx: p.beforeCtx, afterCtx: p.afterCtx, ...(p.beforeCut === true ? { beforeCut: true } : {}), ...(p.afterCut === true ? { afterCut: true } : {}) };
 }
 
 /** A refusal that may pass on its own: no answer, a server error the route
@@ -1173,6 +1179,39 @@ interface PassageCopies {
    *  (its start), and how long those surroundings are (`nb`, `na`: shorter
    *  than the context's bound only at the article's edge). */
   scores(before: string, after: string): { b: number; a: number; nb: number; na: number }[];
+  /** Whether a copy, past `want` characters (white space dropped) on one
+   *  side, stands at a zone's edge: see {@link ZONE_EDGE}. */
+  zoneEdge(h: { from: number; to: number }, side: "b" | "a", want: number): boolean;
+  /** A copy's surroundings on one side, as `scores` reads them. */
+  side(h: { from: number; to: number }, side: "b" | "a"): string;
+}
+
+/**
+ * What a zone the server cuts an applied edit's context at (D15) renders as:
+ * a fence is a `pre` (inside the reader's code-block wrapper), a block
+ * component tag opens or closes a component's own box (`details.fold`,
+ * `div.callout`, …), a fact-check block is a box too, and frontmatter renders
+ * nothing, so the article's edge stands there. Markdown's own blocks (`p`,
+ * lists, headings, quotes, tables) are not zone edges: two paragraphs side by
+ * side differ only in those.
+ */
+const ZONE_EDGE = "pre, div, details, section, aside, figure, nav, header, footer";
+
+/** Whether the text nodes `inner` (a copy's side) and `beyond` (the next text
+ *  past it) are in different children of their closest shared ancestor, one
+ *  of which renders a zone ({@link ZONE_EDGE}). */
+function acrossZone(article: Element, inner: Node, beyond: Node): boolean {
+  const path = (n: Node): Node[] => {
+    const up: Node[] = [];
+    for (let x: Node | null = n; x && x !== article; x = x.parentNode) up.unshift(x);
+    return up;
+  };
+  const p0 = path(inner);
+  const p1 = path(beyond);
+  let k = 0;
+  while (k < p0.length && k < p1.length && p0[k] === p1[k]) k++;
+  const zone = (n: Node | undefined) => n?.nodeType === 1 && (n as Element).matches(ZONE_EDGE);
+  return zone(p0[k]) || zone(p1[k]);
 }
 
 function passageCopies(article: Element, selection: string): PassageCopies | null {
@@ -1219,6 +1258,17 @@ function passageCopies(article: Element, selection: string): PassageCopies | nul
     }
     return { node, offset: node.data.length };
   };
+  let reading: ReturnType<typeof discussReading> | null = null;
+  const read = () => (reading ??= discussReading(article));
+  const sidesOf = (h: { from: number; to: number }): { b: string; a: string } | null => {
+    const r = read();
+    const a = at(h.from);
+    const b = at(h.to - 1);
+    const s = r.at(a.node, a.offset);
+    const e = r.at(b.node, b.offset + 1);
+    if (s === null || e === null) return null;
+    return { b: compact(r.text.slice(Math.max(0, s - HANDOFF_CONTEXT_MAX), s)), a: compact(r.text.slice(e, e + HANDOFF_CONTEXT_MAX)) };
+  };
   return {
     hits,
     range(h) {
@@ -1236,16 +1286,40 @@ function passageCopies(article: Element, selection: string): PassageCopies | nul
       // next to the selected copy must not cost it the match. The article is
       // read once, and each copy's surroundings are slices of that reading, at
       // most `HANDOFF_CONTEXT_MAX` characters a side, as `before`/`after` are.
-      const reading = discussReading(article);
       return hits.map((h) => {
-        const a = at(h.from);
-        const b = at(h.to - 1);
-        const s = reading.at(a.node, a.offset);
-        const e = reading.at(b.node, b.offset + 1);
-        if (s === null || e === null) return { b: 0, a: 0, nb: 0, na: 0 };
-        const side = { b: compact(reading.text.slice(Math.max(0, s - HANDOFF_CONTEXT_MAX), s)), a: compact(reading.text.slice(e, e + HANDOFF_CONTEXT_MAX)) };
+        const side = sidesOf(h);
+        if (!side) return { b: 0, a: 0, nb: 0, na: 0 };
         return { b: commonSuffix(side.b, before), a: commonPrefix(side.a, after), nb: side.b.length, na: side.a.length };
       });
+    },
+    side(h, side) {
+      return sidesOf(h)?.[side] ?? "";
+    },
+    zoneEdge(h, side, want) {
+      const reading = read();
+      const t = reading.text;
+      const s = side === "b" ? reading.at(at(h.from).node, at(h.from).offset) : null;
+      const e = side === "a" ? reading.at(at(h.to - 1).node, at(h.to - 1).offset + 1) : null;
+      const dir = side === "b" ? -1 : 1;
+      let inner: number;
+      let i: number;
+      if (side === "b") {
+        if (s === null) return false;
+        [inner, i] = [s, s - 1];
+      } else {
+        if (e === null) return false;
+        [inner, i] = [e - 1, e];
+      }
+      // Past the side's `want` characters, as `scores` counted them (white space dropped).
+      for (let n = 0; n < want; i += dir) {
+        if (i < 0 || i >= t.length) return false;
+        if (!/\s/.test(t[i]!)) [n, inner] = [n + 1, i];
+      }
+      while (i >= 0 && i < t.length && /\s/.test(t[i]!)) i += dir;
+      if (i < 0 || i >= t.length) return true;
+      const a = reading.nodeAt(inner);
+      const b = reading.nodeAt(i);
+      return !!a && !!b && a !== b && acrossZone(article, a, b);
     },
   };
 }
@@ -1286,7 +1360,16 @@ interface PickedPassage {
   sides: { b: number; a: number; nb: number; na: number };
   /** The context's own length on each side (white space dropped). */
   wants: { b: number; a: number };
+  /** {@link PassageCopies.zoneEdge} for the winner. */
+  zoneEdge(side: "b" | "a", want: number): boolean;
+  /** The winner's text on that side holds all of the context's, emphasis
+   *  and code marks left out of both: the stored side's far end can open a
+   *  `` ` `` or `*` whose partner is outside its 120 characters. */
+  wholeSide(side: "b" | "a"): boolean;
 }
+
+/** Marks a side cut mid-span keeps and the page does not show. */
+const SPAN_MARKS = /[`*_~]/g;
 
 function pickPassage(article: Element, selection: string, context?: PassageContext | null, scoreLone = false): PickedPassage | null {
   const copies = passageCopies(article, selection);
@@ -1305,7 +1388,22 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
       else if (s > runnerUp) runnerUp = s;
     });
   }
-  return { found: foundAt(article, copies.range(hit)), copies: copies.hits.length, score: best, runnerUp, most: before.length + after.length, sides, wants: { b: before.length, a: after.length } };
+  const won = hit;
+  return {
+    found: foundAt(article, copies.range(hit)),
+    copies: copies.hits.length,
+    score: best,
+    runnerUp,
+    most: before.length + after.length,
+    sides,
+    wants: { b: before.length, a: after.length },
+    zoneEdge: (side, want) => copies.zoneEdge(won, side, want),
+    wholeSide: (side) => {
+      const want = (side === "b" ? before : after).replace(SPAN_MARKS, "");
+      const page = copies.side(won, side).replace(SPAN_MARKS, "");
+      return (side === "b" ? commonSuffix(page, want) : commonPrefix(page, want)) === want.length;
+    },
+  };
 }
 
 /**
@@ -1323,17 +1421,42 @@ function pickPassage(article: Element, selection: string, context?: PassageConte
  * copy, one matching character picks a copy), so anything below the bar is
  * no place (D10: never a guessed place).
  *
- * An applied edit's stored context stops at a fence, a component tag or
- * frontmatter, so a side cut short there is held to the same bar: such an
- * edit gets the D10 row after a reload (right after the session's own Apply,
+ * An applied edit's stored context stops at a fence, a component tag,
+ * frontmatter or a fact-check block. A side the Apply recorded as cut there
+ * (`cut`, D15) may be short where the copy's own side also stands at a zone
+ * edge past all of it ({@link PassageCopies.zoneEdge}); the other side must
+ * then be uncut and match all its stored text, at least 16 characters. Only the page side tells a copy next to a zone from a twin
+ * whose own copy was edited away: P5's client-only version, which took any
+ * whole short side, put that edit on the twin. A side not recorded as cut
+ * (every turn from before D15) is held to the plain bar, so such an edit
+ * gets the D10 row after a reload (right after the session's own Apply,
  * {@link placeExplained} places it by {@link appliedEditTarget} instead).
  */
-function placedPick(p: PickedPassage | null): FoundPassage | null {
+function placedPick(p: PickedPassage | null, cut?: { b?: boolean; a?: boolean }, atEdge?: { b?: boolean; a?: boolean }): FoundPassage | null {
   if (!p) return null;
-  if (p.wants.b + p.wants.a === 0) return p.copies === 1 ? p.found : null;
+  // A cut side short of 16: all of it, then a zone's edge (or the article's).
+  const side = (s: "b" | "a", got: number, want: number, have: number) => want < SAME_PASSAGE_CHARS && got === want && (have === want || (!!cut?.[s] && p.zoneEdge(s, want)));
+  if (p.wants.b + p.wants.a === 0) {
+    // No context to score: a lone copy. With a cut side (a line alone between zones) no place:
+    // any lone copy between two zones elsewhere reads the same.
+    if (cut?.b || cut?.a) return null;
+    return p.copies === 1 ? p.found : null;
+  }
   if (p.score <= p.runnerUp) return null;
-  const side = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
-  return side(p.sides.b, p.wants.b, p.sides.nb) && side(p.sides.a, p.wants.a, p.sides.na) ? p.found : null;
+  const plain = (got: number, want: number, have: number) => got >= SAME_PASSAGE_CHARS || (want < SAME_PASSAGE_CHARS && got === want && have === want);
+  // One side passes by a zone's edge alone: the other must be a side the write did not cut, at
+  // least 16 characters, matched in ALL its stored text (the D15 sweep with 16, 32 or 64: a near
+  // twin of the edited-away copy took the place). A cut side's whole is only its few characters,
+  // and a side empty at the article's edge is none: neither tells a twin apart (review of #921).
+  const b = plain(p.sides.b, p.wants.b, p.sides.nb);
+  const a = plain(p.sides.a, p.wants.a, p.sides.na);
+  if (b && a) return p.found;
+  // A stored side that stopped at the page's edge (`atEdge`) holds only its few characters
+  // too, unless the copy's own side ends at the article's edge with it (fix round 2).
+  const strong = (s: "b" | "a", got: number, have: number) => !cut?.[s] && got >= SAME_PASSAGE_CHARS && p.wholeSide(s) && (!atEdge?.[s] || have === got);
+  if (!b && a && side("b", p.sides.b, p.wants.b, p.sides.nb) && strong("a", p.sides.a, p.sides.na)) return p.found;
+  if (b && !a && side("a", p.sides.a, p.wants.a, p.sides.na) && strong("b", p.sides.b, p.sides.nb)) return p.found;
+  return null;
 }
 
 /** {@link findPassage} under {@link placedPick}'s bar, or null. */
@@ -1346,7 +1469,9 @@ export function findPassagePlaced(article: Element, selection: string, context?:
 export function appliedEditPlaced(article: Element, p: DiscussEditPlace): FoundPassage | null {
   const r = editWords(p.beforeCtx, p.after, p.afterCtx);
   if (!r.text.trim()) return null;
-  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true));
+  // A side the write did not cut that is shorter than its window reached the page's edge.
+  const atEdge = { b: !p.beforeCut && p.beforeCtx.length < INTEGRATE_PREVIEW_CONTEXT, a: !p.afterCut && p.afterCtx.length < INTEGRATE_PREVIEW_CONTEXT };
+  return placedPick(pickPassage(article, r.text, { before: r.before, after: r.after }, true), { b: p.beforeCut, a: p.afterCut }, atEdge);
 }
 
 /** What places an Explained group (Discuss v3 P5): its first turn's passage
