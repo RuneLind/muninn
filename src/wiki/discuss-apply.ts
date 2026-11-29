@@ -71,6 +71,9 @@ export interface DiscussEditPlan {
   /** Up to 120 characters of the page around the range, as the reader reads it (fact wrappers left out). */
   beforeCtx: string;
   afterCtx: string;
+  /** That side stopped at a fence, a component tag, frontmatter or a fact-check block (D15). */
+  beforeCut: boolean;
+  afterCut: boolean;
   /** 1-based lines of the range in the file. */
   fromLine: number;
   toLine: number;
@@ -421,6 +424,8 @@ export function resolveDiscussEdit(raw: string, relPath: string, proposed: unkno
     after,
     beforeCtx: outcome.beforeCtx ?? "",
     afterCtx: outcome.afterCtx ?? "",
+    beforeCut: outcome.beforeCut === true,
+    afterCut: outcome.afterCut === true,
     fromLine: lineAt(raw, start),
     toLine: lineAt(raw, Math.max(start, end - 1)),
     tier: outcome.tier ?? "exact",

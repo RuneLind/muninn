@@ -212,16 +212,21 @@ export interface DiscussReading {
    *  are what {@link discussContext} reads around a range starting or ending
    *  there. Null for a node outside the article. */
   at(node: Text, offset: number): number | null;
+  /** The text node `text[i]` was read from; null past either end or for a
+   *  DecisionLog separator (an attribute, no node). */
+  nodeAt(i: number): Text | null;
 }
 
 export function discussReading(article: Element): DiscussReading {
   const place = new Map<Node, { from: number; usable: boolean; length: number }>();
   const parts: string[] = [];
+  const starts: { from: number; node: Text | null }[] = [];
   let length = 0;
   for (const u of readingUnits(article)) {
     const usable = !u.skipped && !u.hidden;
     if (u.node) place.set(u.node, { from: length, usable, length: u.text.length });
-    if (usable) {
+    if (usable && u.text) {
+      starts.push({ from: length, node: u.node });
       parts.push(u.text);
       length += u.text.length;
     }
@@ -233,6 +238,17 @@ export function discussReading(article: Element): DiscussReading {
       const p = place.get(node);
       if (!p) return null;
       return p.usable ? p.from + Math.max(0, Math.min(offset, p.length)) : p.from;
+    },
+    nodeAt(i) {
+      if (i < 0 || i >= length) return null;
+      let lo = 0;
+      let hi = starts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid]!.from <= i) lo = mid;
+        else hi = mid - 1;
+      }
+      return starts[lo]!.node;
     },
   };
 }

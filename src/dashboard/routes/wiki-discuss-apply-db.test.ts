@@ -359,8 +359,23 @@ describe("apply", () => {
     expect(typeof stored.appliedAt).toBe("string");
     expect([stored.after, stored.beforeCtx, stored.afterCtx]).toEqual([NEW, shown.beforeCtx, shown.afterCtx]);
     expect(shown.beforeCtx).toContain("status_date");
+    // Neither side stopped at a zone here (D15).
+    expect([stored.beforeCut, stored.afterCut]).toEqual([false, false]);
     // A second Apply of the same turn is refused.
     expect((await preview(id)).body).toMatchObject({ reason: "applied" });
+  });
+
+  test("an edit inside a Fold stores both sides as cut at its tags (Discuss v3 D15)", async () => {
+    const old = "The north pier takes the morning ferry.";
+    const neu = "The north pier takes the noon ferry.";
+    const { id } = await turnWith(edit(old, neu));
+    const shown = (await preview(id)).body;
+    expect((await post(await previewed(id))).status).toBe(200);
+    expect(await pageText()).toBe(PAGE.replace(old, neu));
+    const stored = (await getDiscussTurn(id))!.proposedEdit as Record<string, unknown>;
+    expect([stored.beforeCtx, stored.afterCtx]).toEqual([shown.beforeCtx, shown.afterCtx]);
+    expect([stored.beforeCtx, stored.afterCtx]).toEqual(["\n\n", "\n\n"]);
+    expect([stored.beforeCut, stored.afterCut]).toEqual([true, true]);
   });
 
   test("a concurrent edit between preview and apply: 409 stale, nothing written", async () => {
@@ -491,7 +506,7 @@ describe("apply", () => {
     expect((await getDiscussTurn(id))!.editAppliedAt).toBeNull();
     // The claim given back takes the place stored with it too (Discuss v3 P3).
     const raw = (await getDiscussTurn(id))!.proposedEdit as Record<string, unknown>;
-    for (const k of ["appliedAt", "after", "beforeCtx", "afterCtx"]) expect(k in raw).toBe(false);
+    for (const k of ["appliedAt", "after", "beforeCtx", "afterCtx", "beforeCut", "afterCut"]) expect(k in raw).toBe(false);
     expect(raw).toEqual(edit(OLD, NEW));
     expect((await post(await previewed(id))).status).toBe(200);
     expect(await pageText()).toBe(PAGE.replace(OLD, NEW));

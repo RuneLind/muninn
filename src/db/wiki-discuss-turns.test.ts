@@ -243,17 +243,18 @@ describe("wiki_discuss_turns", () => {
     expect(await markDiscussTurnHandedOver(crypto.randomUUID())).toBeNull();
   });
 
-  test("an Apply's claim stores the edit's place beside appliedAt; giving the claim back removes all four and keeps the edit (Discuss v3 P3)", async () => {
+  test("an Apply's claim stores the edit's place beside appliedAt; giving the claim back removes all six and keeps the edit (Discuss v3 P3, D15)", async () => {
     const d = crypto.randomUUID();
     const t = await startDiscussTurn(start(d));
     const proposed = { edits: [{ old: "at nine", new: "at ten" }], dropped: [], overLimit: false };
     await finishDiscussTurn(t.id, { endState: "done", answer: "An answer.", proposedEdit: proposed });
-    const place = { after: "at ten", beforeCtx: "The ferry leaves ", afterCtx: " every day." };
+    const place = { after: "at ten", beforeCtx: "The ferry leaves ", afterCtx: "", afterCut: true };
     const claimed = await markDiscussEditApplied(t.id, place);
     const stored = structuredClone(claimed!.proposedEdit) as Record<string, unknown>;
     const appliedAt = stored.appliedAt;
     expect(typeof appliedAt).toBe("string");
-    expect(stored).toEqual({ ...proposed, ...place, appliedAt });
+    // Which side the write cut at a zone (D15): both flags written, false where not given.
+    expect(stored).toEqual({ ...proposed, ...place, beforeCut: false, appliedAt });
     // A second claim takes nothing, and leaves the first claim's place as it was.
     expect(await markDiscussEditApplied(t.id, { after: "x", beforeCtx: "y", afterCtx: "z" })).toBeNull();
     expect((await getDiscussTurn(t.id))!.proposedEdit).toEqual(stored);
