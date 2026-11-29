@@ -1045,6 +1045,13 @@ export function openThreadCard(): HTMLElement | null {
   return document.querySelector<HTMLElement>(`#articleWrap .${SEL_CARD_CLASS}[data-sel-turn]`);
 }
 
+/** Any card open on the page shown (a thread card, the classic Explain
+ *  stream, a Trace card, an error), on the page or out for a render of it. */
+export function openCardHere(): HTMLElement | null {
+  if (held && cardHeld(held.el)) return held.el;
+  return document.querySelector<HTMLElement>(`#articleWrap .${SEL_CARD_CLASS}`);
+}
+
 /** A thread card's turn keys, oldest first. */
 export function threadCardKeys(card: Element): string[] {
   return cardKeys(card);

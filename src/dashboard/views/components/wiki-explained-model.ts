@@ -204,3 +204,56 @@ export function groupForLink(groups: ExplainedGroup[], turn: string): ExplainedG
   if (turn === "current") return groups.find((g) => g.id !== PAGE_GROUP) ?? null;
   return groups.find((g) => g.id === turn || g.turns.some((t) => t.turnId === turn)) ?? null;
 }
+
+// ── One reopen policy (P5 fix round 1 batch 2) ──
+
+/** What asks to open a card again without the reader asking for that card:
+ *  a link in (`&turn=`), the `sessionStorage` memo, an Apply's end. */
+export type ReopenSource = "link" | "memo" | "apply";
+
+/** What the page shows when a reopen asks, as `wiki-explained.ts` reads it:
+ *  no card; the asking group's own card, where the reader sees it or hidden
+ *  with its text (a lens, a closed Fold, graph mode); another passage's
+ *  thread card, idle, with a typed follow-up or running a turn; a card that
+ *  is no thread card (the classic Explain stream, a Trace card, an error). */
+export type OpenNow = "none" | "same-shown" | "same-hidden" | "other-idle" | "other-draft" | "other-streaming" | "other-classic";
+
+/** The page render a reopen runs in: the document's first render after a
+ *  browser reload, its first render after any other load, or a render after
+ *  a navigation inside the reader. */
+export type LoadKind = "reload" | "load" | "in-app";
+
+export interface ReopenAsk {
+  source: ReopenSource;
+  open: OpenNow;
+  load: LoadKind;
+  /** A card was placed since the page loaded (a link counts only before one). */
+  openedSinceLoad: boolean;
+}
+
+export interface ReopenDecision {
+  /** A card is placed. */
+  place: boolean;
+  /** Where what asked shows: the placed card, the card already open (an
+   *  Apply's own card, shown), the Discuss tab (an Apply's outcome with no
+   *  card for it), or nowhere (a link or memo the reader's card overrides). */
+  outcome: "card" | "open-card" | "tab" | "none";
+}
+
+/**
+ * The one rule for a card opened again (D11: one card at a time): a reopen
+ * never replaces a card the reader has open, idle or not, and its own group's
+ * card hidden with its text counts as open, not as showing. A link counts only
+ * on the page load's first render with no card placed since; the memo only on
+ * the first render after a browser reload. An Apply's end with no card open
+ * opens its card again, whatever the load.
+ */
+export function reopenDecision(a: ReopenAsk): ReopenDecision {
+  if (a.open !== "none") {
+    if (a.source !== "apply") return { place: false, outcome: "none" };
+    return a.open === "same-shown" ? { place: false, outcome: "open-card" } : { place: false, outcome: "tab" };
+  }
+  if (a.source === "apply") return { place: true, outcome: "card" };
+  if (a.source === "link") return a.load !== "in-app" && !a.openedSinceLoad ? { place: true, outcome: "card" } : { place: false, outcome: "none" };
+  return a.load === "reload" ? { place: true, outcome: "card" } : { place: false, outcome: "none" };
+}

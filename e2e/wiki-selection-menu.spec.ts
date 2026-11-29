@@ -1533,7 +1533,7 @@ test("fix round 2 R2-4 (Discuss v3 P5): Apply on an inline card, the card closed
   expect(await pageText()).toBe(PAGE);
 });
 
-test("class check S2 (Discuss v3 P5): Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the Apply's 409 then opens the Apply's card again, in its place, not the Discuss tab", async ({ page }) => {
+test("class check S2 (Discuss v3 P5): Explain from another selection while an inline Apply runs is the classic card, naming the Apply; the Apply's 409 then leaves that card open and shows in the Discuss tab (fix round 1 batch 2: a reopen never replaces an open card)", async ({ page }) => {
   const card = await followCardWithEdit(page);
   const key = await card.getAttribute("data-sel-turn");
   const discussPosts: string[] = [];
@@ -1564,10 +1564,12 @@ test("class check S2 (Discuss v3 P5): Explain from another selection while an in
     const applied = page.waitForResponse((r) => r.url().includes("/api/wiki/discuss/apply") && r.request().postData()?.includes("previewHash") === true && !r.request().postData()?.includes('"preview":true'));
     release();
     expect((await applied).status()).toBe(409);
-    const turn = page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"]`);
-    await expect(turn.locator('.wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
-    await expect(turn).not.toContainText("A newer turn follows");
-    await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+    // The classic card the reader opened stays; the Apply's outcome is in the tab.
+    await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/);
+    await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
+    await expect(page.locator("#discussBody")).not.toContainText("A newer turn follows");
+    await expect(classic.locator(".wiki-sel-card-body")).toContainText("CLASSIC-ANSWER while Apply runs");
+    await expect(page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"]`)).toHaveCount(0);
     expect(discussPosts.length).toBe(0);
   } finally {
     await page.unroute("**/api/wiki/discuss/apply");

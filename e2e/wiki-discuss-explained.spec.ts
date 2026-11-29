@@ -583,6 +583,176 @@ test("moved from P3: an Apply whose card was closed while it ran opens that card
   await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
 });
 
+/** Hold every GET read of the page's discussion (the light `?who=1` read and the full one) for `ms`. */
+async function slowReads(page: Page, ms: number): Promise<void> {
+  await page.route(/\/api\/wiki\/discuss\/thread\?/, async (route) => {
+    if (route.request().method() === "GET") await new Promise((r) => setTimeout(r, ms));
+    await route.continue();
+  });
+}
+
+/** Put an edit (OLD → NEW, on the Rules line) on ledger row `id`. */
+async function editOn(id: string): Promise<void> {
+  await sql!`UPDATE wiki_discuss_turns SET proposed_edit = ${sql!.json({ edits: [{ claimIndex: 0, verdict: "", old: OLD, new: NEW, reason: "R2." }], dropped: [], overLimit: false } as never)} WHERE id = ${id}`;
+}
+
+// P5 fix round 1 batch 2: a link, the memo and an Apply's end never replace a
+// card the reader has open (`reopenDecision`); the memo is a reload's only.
+
+test("fix round 1 batch 2 (R1): a link in whose read is slow leaves the card the reader opened meanwhile, mid-stream, where it is", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  const [g1] = await ledger();
+  await slowReads(page, 8000);
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&turn=${g1!.id}`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  // Before the read lands: Explain on another passage.
+  await dragSelect(page, "TWFA", "TWFA delta");
+  await page.locator("#wikiSelBar #wikiExplainBtn").click();
+  await expect(card(page)).toBeVisible();
+  expect(await cardAfter(page, "TWFA delta", "Felttap.")).toBe(true);
+  // The read lands (the light read, then the link's turn named) while that card stays.
+  await expect(card(page).locator(".wiki-discuss-answer").first()).toContainText("EXPLAINED-ANSWER", { timeout: 90_000 });
+  await page.waitForTimeout(9_000);
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  expect(await cardAfter(page, "TWFA delta", "Felttap.")).toBe(true);
+  // The link was used up: the address has no `turn` left.
+  expect(new URL(page.url()).searchParams.has("turn")).toBe(false);
+});
+
+test("fix round 1 batch 2: a link in whose read is slow opens nothing once the reader opened and closed a card before it landed", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  await expect.poll(async () => (await ledger()).length, { timeout: 30_000 }).toBe(1);
+  const [g1] = await ledger();
+  await slowReads(page, 8000);
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&turn=${g1!.id}`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await dragSelect(page, "TWFA", "TWFA delta");
+  await page.locator("#wikiSelBar #wikiExplainBtn").click();
+  await expect(card(page)).toBeVisible();
+  await card(page).locator("[data-sel-card-close]").click();
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+  await turnsSettled();
+  // The read has landed once gamma's mark is drawn (the closed card's own
+  // turn draws a mark at its copy before then).
+  const gamma = copyIndex("The TWFA gamma");
+  await expect.poll(async () => (await markedCopies(page, "TWFA")).some((m) => m.copy === gamma), { timeout: 30_000 }).toBe(true);
+  await page.waitForTimeout(2000);
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+});
+
+test("fix round 1 batch 2 (R2): an Apply that ends after the reader opened another card and typed in its box leaves that card and its draft; the outcome is in the Discuss tab", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  await explain(page, "the date", "compares the frontmatter");
+  const rows = await ledger();
+  await editOn(rows[rows.length - 1]!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await expect(marks(page)).toHaveCount(2, { timeout: 30_000 });
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let arrived!: () => void;
+  const seen = new Promise<void>((r) => (arrived = r));
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (typeof body.previewHash === "string") {
+      arrived();
+      await held;
+    }
+    await route.continue();
+  });
+  await ready.locator("[data-discuss-apply]").click();
+  await seen;
+  // While the Apply runs: open gamma's card from its mark and type a follow-up.
+  await marks(page).first().click();
+  await expect.poll(() => cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
+  const input = page.locator("#articleWrap .wiki-sel-card [data-sel-followup-input]");
+  await input.fill("my unsent draft about gamma");
+  release();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
+  await expect(input).toHaveValue("my unsent draft about gamma");
+});
+
+test("fix round 1 batch 2: an Apply whose own card is hidden with its text when it ends puts its outcome in the Discuss tab, not on the hidden card", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "pier opens at six", "The north pier");
+  const [t1] = await ledger();
+  await editOn(t1!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  // The Apply is refused (no render follows). While it is held, the card's
+  // text is hidden as a lens or graph mode hides it (no lens switch on this
+  // wiki, so by hand), and the card with it (`syncCardVisibility`).
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (typeof body.previewHash !== "string") return route.continue();
+    await page.evaluate(() => {
+      // The element holding the passage's text (the card's anchor, or its block).
+      const w = document.createTreeWalker(document.querySelector("#articleWrap .wiki-article")!, NodeFilter.SHOW_TEXT);
+      let t = w.nextNode();
+      while (t && !t.textContent?.includes("The north pier")) t = w.nextNode();
+      t!.parentElement!.style.display = "none";
+    });
+    await expect(card(page)).toBeHidden();
+    await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "The page changed since the preview." }) });
+  });
+  await ready.locator("[data-discuss-apply]").click();
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
+  // The hidden card stays where it is, and stays the only card.
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  await expect(card(page)).toBeHidden();
+});
+
+test("fix round 1 batch 2 (R3): a card left on page A by a navigation in the reader does not come back on Back; a browser reload of A still opens it", async ({ page }) => {
+  test.setTimeout(240_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  // A browser reload first: the document's navigation type is now «reload»,
+  // which a navigation in the reader keeps; the memo opens the card here.
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  await page.evaluate((rel) => {
+    const a = document.createElement("a");
+    a.setAttribute("data-relpath", rel);
+    a.id = "e2eNavOther";
+    a.textContent = "go";
+    a.href = "#";
+    document.body.appendChild(a);
+  }, OTHER);
+  await page.locator("#e2eNavOther").click();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The ramp TWFA closes at nine.");
+  await expect(card(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await expect(marks(page)).toHaveCount(1, { timeout: 30_000 });
+  await page.waitForTimeout(2000);
+  await expect(card(page)).toHaveCount(0);
+  // With no card open, the memo is forgotten: a reload now opens none.
+  await page.reload();
+  await expect(marks(page)).toHaveCount(1, { timeout: 30_000 });
+  await page.waitForTimeout(2000);
+  await expect(card(page)).toHaveCount(0);
+  // The control: a browser reload with the card open opens it again.
+  await marks(page).first().click();
+  await expect(card(page)).toBeVisible();
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 30_000 });
+  expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
+});
+
 test("Start over: from the Discuss tab the marks and the list empty; from elsewhere, the card's next send is refused as closed, the card says so, and the marks and the list empty", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);

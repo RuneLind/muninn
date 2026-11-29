@@ -15,9 +15,15 @@
  * - The open card's first turn and its collapsed flag are kept per page in
  *   `sessionStorage` (inside try/catch): a browser reload opens it again from
  *   the thread read; a render of the page already puts it back (`reattachCard`).
+ *   Only a browser reload's first render reads it (`reopenDecision`): never
+ *   a navigation inside the reader back to the page.
  * - `&turn=<id>` or `&turn=current` (P4's /chat chip, «On other pages») is
  *   read when this module loads, before any history write, opens that card,
  *   and is taken off the URL, so a later reload follows `sessionStorage`.
+ * - A link, the memo and an Apply's end never replace a card the reader has
+ *   open (`reopenDecision` in the model, P5 fix round 1 batch 2): D11 holds
+ *   by not opening. The reader's own presses (rows, marks, the crumb, D6)
+ *   replace the open card, as a new Explain does.
  * - D6: Explain on a selection at an explained group's place opens its card
  *   and sends nothing (`reExplain`, the selection menu's hook).
  * - Shown exactly where the Discuss tab is (a wiki agent, not read-only) and
@@ -26,11 +32,11 @@
  */
 
 import { revealRange } from "./wiki-hash-target.ts";
-import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussUserNameHere, onDiscussChange, openDiscussTab } from "./wiki-discuss-tab.ts";
-import { findSamePassage, holdPassage, placeExplained, type FoundPassage } from "./wiki-discuss-state.ts";
-import { explainedCrumbHtml, explainedGroups, explainedListHtml, explainedMarkHtml, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, type ExplainedGroup, type OtherPageLink } from "./wiki-explained-model.ts";
-import { inlineTurnSub } from "./wiki-selection-menu-model.ts";
-import { openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
+import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, onDiscussChange, openDiscussTab } from "./wiki-discuss-tab.ts";
+import { findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
+import { explainedCrumbHtml, explainedGroups, explainedListHtml, explainedMarkHtml, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
+import { hasBox, inlineTurnSub } from "./wiki-selection-menu-model.ts";
+import { openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 
 export const EXPLAINED_TAB = "explained";
 export const EXPLAINED_BODY_ID = "explainedBody";
@@ -58,6 +64,31 @@ let pendingLink: { relPath: string | null; turn: string } | null = (() => {
     return null;
   }
 })();
+
+/** The page the document loaded on, from its address, and whether that load
+ *  was a browser reload: the navigation type tells a reload from another
+ *  load in the same tab (which shares `sessionStorage`), and the page and the
+ *  first restore tell the load's own render from a navigation inside the
+ *  reader, which keeps the document's navigation type. */
+const loaded: { wiki: string | null; relPath: string | null; reload: boolean } = (() => {
+  let reload = false;
+  try {
+    const nav = performance.getEntriesByType?.("navigation")?.[0] as { type?: string } | undefined;
+    reload = nav?.type === "reload";
+  } catch {
+    reload = false;
+  }
+  try {
+    const q = new URLSearchParams(location.search);
+    return { wiki: q.get("wiki"), relPath: q.get("relPath"), reload };
+  } catch {
+    return { wiki: null, relPath: null, reload };
+  }
+})();
+/** The document's first restore ran (the load's own render; later ones are in-app). */
+let firstRestoreDone = false;
+/** A card was placed on a page since the document loaded. */
+let openedSinceLoad = false;
 
 /** Take `turn` off the address once used, so a reload follows `sessionStorage`. */
 function dropTurnParam(): void {
@@ -250,26 +281,67 @@ function syncTab(): void {
  *  `sessionStorage`, or a link in): once per page render. */
 const restoredFor = new WeakSet<Element>();
 
+/** What is open now, for a reopen of the group whose first turn is `firstKey`. */
+function openNow(firstKey: string | null): OpenNow {
+  const card = openCardHere();
+  if (!card) return "none";
+  const keys = card.hasAttribute("data-sel-turn") ? threadCardKeys(card) : [];
+  if (!keys.length) return "other-classic";
+  if (firstKey && keys[0] === firstKey) return cardShown(card) ? "same-shown" : "same-hidden";
+  if (keys.some((k) => {
+    const t = discussTurnForCard(k)?.turn;
+    return !!t && turnLive(t);
+  })) return "other-streaming";
+  return card.querySelector<HTMLInputElement>("[data-sel-followup-input]")?.value.trim() ? "other-draft" : "other-idle";
+}
+
+/** On the page where the reader can see it: hidden with its text (a lens, a
+ *  closed Fold, graph mode) is not. Out for a render of its page it comes
+ *  back, and where nothing is laid out there is no telling: both count as shown. */
+function cardShown(card: HTMLElement): boolean {
+  const wrap = document.getElementById("articleWrap");
+  return !card.isConnected || !wrap || !hasBox(wrap) || hasBox(card);
+}
+
+/** Ask the one reopen policy for group `g`. */
+function askReopen(source: ReopenSource, g: ExplainedGroup, load: LoadKind) {
+  return reopenDecision({ source, open: openNow(g.turns[0]?.key ?? null), load, openedSinceLoad });
+}
+
 /** After the page's turns are read: the card a link names, else the one
- *  `sessionStorage` says was open, unless a card is open already (a render
- *  of the page puts its own card back). */
+ *  `sessionStorage` says was open, each only as `reopenDecision` allows (a
+ *  render of the page puts its own card back). */
 function maybeRestore(groups: ExplainedGroup[]): void {
   const a = article();
   const d = discussionHere();
   if (!deps || !a || restoredFor.has(a) || !d || !(d.whoKnown || d.load === "done") || !explainedOn()) return;
   restoredFor.add(a);
+  const first = !firstRestoreDone;
+  firstRestoreDone = true;
+  const loadPage = first && deps.relPath() === loaded.relPath && (loaded.wiki === null || loaded.wiki === deps.wiki());
+  const load: LoadKind = !loadPage ? "in-app" : loaded.reload ? "reload" : "load";
   const link = pendingLink;
   pendingLink = null;
   if (link) dropTurnParam();
   if (link && link.relPath === deps.relPath()) {
     const g = groupForLink(groups, link.turn);
-    if (g && !openGroup(g.id)) openTab();
+    if (!g) return;
+    // The whole-page group opens a tab, not a card: nothing to replace.
+    if (g.id === PAGE_GROUP) {
+      if (!openGroup(g.id)) openTab();
+      return;
+    }
+    if (askReopen("link", g, load).place && !openGroup(g.id)) openTab();
     return;
   }
-  if (openThreadCard()) return;
   const memo = readOpenCardMemo(ssGet(memoKey(deps.wiki(), deps.relPath() ?? "")));
   const g = memo ? groupForLink(groups, memo.turn) : null;
-  if (g && g.id !== PAGE_GROUP) openGroup(g.id, { collapsed: memo!.collapsed, quiet: true });
+  if (g && g.id !== PAGE_GROUP && askReopen("memo", g, load).place) {
+    openGroup(g.id, { collapsed: memo!.collapsed, quiet: true });
+    return;
+  }
+  // Not reopened: the memo says what is open now (a thread card), else nothing.
+  rememberCard(true);
 }
 
 /** Keep the open thread card's first turn and collapsed flag for this page;
@@ -378,11 +450,16 @@ function sameRange(x: Range, y: Range): boolean {
   }
 }
 
-/** The card of turn `key`'s group, opened again (an Apply whose card was
- *  closed or replaced while it ran, Discuss v3 P5). */
+/** Where an Apply's outcome lands when no card shows its turn (Discuss v3
+ *  P5): its card opened again, its own card when shown, or null for the
+ *  tab, as `reopenDecision` says. A turn parked out of the thread
+ *  (`closedCardTurns`) has no group here, so its outcome goes to the tab. */
 function reopenFor(key: string): HTMLElement | null {
   const g = groupsHere().find((x) => x.turns.some((t) => t.key === key));
-  return g ? openGroup(g.id, { quiet: true }) : null;
+  if (!g) return null;
+  const r = askReopen("apply", g, "in-app");
+  if (r.outcome === "open-card") return openThreadCard();
+  return r.place ? openGroup(g.id, { quiet: true }) : null;
 }
 
 /** Wire the tab once, at boot. */
@@ -392,6 +469,7 @@ export function initExplained(d: ExplainedDeps): void {
   setExplainedHooks({
     reExplain,
     cardChanged: () => {
+      if (openCardHere()) openedSinceLoad = true;
       rememberCard(true);
       schedule();
     },
