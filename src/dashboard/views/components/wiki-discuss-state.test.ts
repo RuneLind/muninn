@@ -1,8 +1,9 @@
 /**
- * Discuss's tab, the pure half (P3, `wiki-discuss-state.ts`): a turn moved by
- * the route's stream frames, the current turn by `seq` and not by finish, the
- * words for every refusal the route answers, the tab's markup and where a
- * passage sits in a rendered article (in a happy-dom Window of its own).
+ * The page discussion's pure half (P3, `wiki-discuss-state.ts`): a turn moved
+ * by the route's stream frames, the current turn by `seq` and not by finish,
+ * the words for every refusal the route answers, a turn's body markup as the
+ * cards draw it, «Before threads», and where a passage sits in a rendered
+ * article (in a happy-dom Window of its own).
  */
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
@@ -14,29 +15,30 @@ import {
   discussPhaseWords,
   discussRefusalMessage,
   discussTurnBodyParts,
-  discussTurnHtml,
-  discussTurnsHtml,
   findPassage,
   SAME_PASSAGE_CHARS,
   findSamePassage,
   holdPassage,
   newTurn,
-  patchDiscussTurns,
   renderedPassageText,
   streamClosed,
   type DiscussionView,
 } from "./wiki-discuss-state.ts";
 import * as discussState from "./wiki-discuss-state.ts";
+import { discussCardStyles } from "./wiki-discuss-tab-view.ts";
 import { breakablePaths, renderStreamingBody } from "./wiki-ask-render.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { plainSnippet } from "../../../wiki/find-everywhere.ts";
 import { DISCUSS_TEXT_SKIP, discussContext } from "./wiki-discuss-text.ts";
 import { STORED_EDIT_MARKER, extractProposedEdit, stripProposedEdit } from "../../../wiki/discuss-agent.ts";
+import { STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 import { resolveDiscussEdit } from "../../../wiki/discuss-apply.ts";
 import { renderWikiHtml } from "../../../wiki/render.ts";
 import type { WikiPageMeta } from "../../../wiki/store.ts";
 
 const passage = { selection: "The summer route adds a stop.", before: "", after: "", atStart: true, atEnd: true, heading: "Design" };
+/** A turn's body as a card draws it (the retired tab's turn markup is gone, Discuss v3 P6). */
+const discussTurnHtml = (t: ReturnType<typeof newTurn>, current = true): string => discussTurnBodyParts(t, current, true).join("");
 
 describe("the status line for a phase", () => {
   test("a page turn that names a key says it reads the key's mentions, not «Working…»", () => {
@@ -106,9 +108,7 @@ describe("a dropped stream's words", () => {
     const noId = newTurn("t2", "q", null);
     streamClosed(noId);
     for (const t of [withId, noId]) expect(t.message).toMatch(/reload the page/i);
-    expect(discussTurnHtml(withId)).toContain('data-discuss-continue="t1"');
     expect(noId.message).not.toContain("Continue in Claude Code");
-    expect(discussTurnHtml(noId)).not.toContain("data-discuss-continue");
   });
 });
 
@@ -195,99 +195,25 @@ describe("refusal words", () => {
   });
 });
 
-describe("the tab's markup", () => {
-  test("a streamed answer goes through the Ask tab's markdown function, its paths breakable; user text is escaped", () => {
+describe("a turn's body markup (the cards')", () => {
+  test("a streamed answer goes through the Ask tab's markdown function, its paths breakable", () => {
     const t = newTurn("t1", "Is <b>this</b> right?", { ...passage, selection: "a <script> passage" });
     applyDiscussFrame(t, "turn", { turnId: "id", seq: 1 });
     applyDiscussFrame(t, "delta", { text: "**Yes**, see `src/route.ts`." });
     const html = discussTurnHtml(t);
     expect(html).toContain(breakablePaths(renderStreamingBody("**Yes**, see `src/route.ts`.")));
     expect(html).toContain("<code>src/<wbr>route.ts</code>");
-    expect(html).toContain("Is &lt;b&gt;this&lt;/b&gt; right?");
-    expect(html).toContain("a &lt;script&gt; passage");
-    expect(html).toContain('data-discuss-chip="t1"');
-    // Running: no Continue yet.
-    expect(html).not.toContain("data-discuss-continue");
-    applyDiscussFrame(t, "done", { answer: "Yes." });
-    expect(discussTurnHtml(t)).toContain('data-discuss-continue="t1"');
+    // The question and passage are the card's (its head, its follow-up line), not the body's.
+    expect(html).not.toContain("this</b>");
+    expect(html).not.toContain("<script>");
   });
-  test("a gone passage says so; a refused turn offers no Continue; an empty discussion a hint", () => {
+  test("a refused turn shows its refusal and no edit card", () => {
     const t = newTurn("t1", "q", passage);
-    t.passageGone = true;
     t.state = "refused";
-    t.message = "x";
+    t.message = "x <y>";
     const html = discussTurnHtml(t);
-    expect(html).toContain("That passage is no longer in the page.");
-    expect(html).not.toContain("data-discuss-continue");
-    expect(discussTurnsHtml(null)).toContain("Ask here");
-  });
-});
-
-describe("patching the turns list", () => {
-  const listIn = () => {
-    const win = new Window();
-    const list = win.document.createElement("div");
-    win.document.body.appendChild(list);
-    return list as unknown as HTMLElement;
-  };
-  const done = (key: string, seq: number) => {
-    const t = newTurn(key, `q${seq}`, passage);
-    applyDiscussFrame(t, "turn", { turnId: `id-${seq}`, seq });
-    applyDiscussFrame(t, "done", { answer: `answer ${seq}` });
-    return t;
-  };
-  test("a finished turn's element is left alone while another turn streams; a changed turn is redrawn", () => {
-    const list = listIn();
-    const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: "d", turns: [] };
-    patchDiscussTurns(list, d);
-    expect(list.textContent).toContain("Ask here");
-    const t1 = done("t1", 1);
-    const t2 = newTurn("t2", "q2", null);
-    d.turns.push(t1, t2);
-    patchDiscussTurns(list, d);
-    expect(list.querySelector(".wiki-discuss-hint")).toBeNull();
-    const first = list.querySelector('[data-turn-key="t1"]');
-    expect(first).not.toBeNull();
-    applyDiscussFrame(t2, "turn", { turnId: "id-2", seq: 2 });
-    for (const piece of ["The ", "answer ", "streams."]) {
-      applyDiscussFrame(t2, "delta", { text: piece });
-      patchDiscussTurns(list, d);
-      // The same node: a selection, focus or a pressed button in it survives.
-      expect(list.querySelector('[data-turn-key="t1"]')).toBe(first);
-    }
-    expect(list.querySelector('[data-turn-key="t2"] .wiki-discuss-answer')?.textContent).toContain("The answer streams.");
-    // Order by seq, one element per turn.
-    expect(Array.from(list.children).map((c) => c.getAttribute("data-turn-key"))).toEqual(["t1", "t2"]);
-    // The finished turn's own state changed: the part that changed is drawn
-    // in, in the same turn element (compared by identity flag: a failing toBe
-    // on a happy-dom node hangs its diff printer).
-    t1.passageGone = true;
-    patchDiscussTurns(list, d);
-    expect(list.querySelector('[data-turn-key="t1"]') === first).toBe(true);
-    expect(list.querySelector('[data-turn-key="t1"]')!.outerHTML).toBe(discussTurnHtml(t1));
-    expect(list.querySelector('[data-turn-key="t1"] .wiki-discuss-gone')).not.toBeNull();
-    expect(list.children.length).toBe(2);
-    // Another page's discussion (or none): the list holds only what it has.
-    patchDiscussTurns(list, null);
-    expect(list.querySelectorAll(".wiki-discuss-turn").length).toBe(0);
-    expect(list.textContent).toContain("Ask here");
-  });
-  test("a turn that gains a seq moves into place; nodes left by another page are dropped", () => {
-    const list = listIn();
-    const a = done("a", 1);
-    const refused = newTurn("r", "q", null);
-    refused.state = "refused";
-    const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: "d", turns: [a, refused] };
-    patchDiscussTurns(list, d);
-    const b = newTurn("b", "q2", null);
-    d.turns.push(b);
-    patchDiscussTurns(list, d);
-    applyDiscussFrame(b, "turn", { turnId: "id-2", seq: 2 });
-    patchDiscussTurns(list, d);
-    expect(Array.from(list.children).map((c) => c.getAttribute("data-turn-key"))).toEqual(["a", "b", "r"]);
-    const other: DiscussionView = { wiki: "w", relPath: "q.md", discussionId: "e", turns: [done("z", 1)] };
-    patchDiscussTurns(list, other);
-    expect(Array.from(list.children).map((c) => c.getAttribute("data-turn-key"))).toEqual(["z"]);
+    expect(html).toContain("x &lt;y&gt;");
+    expect(html).not.toContain("wiki-discuss-edit");
   });
 });
 
@@ -726,40 +652,6 @@ describe("a kept selection after the article is rendered anew (fix round 2 batch
   });
 });
 
-describe("the streaming turn's chip across repaints (fix round 2 batch 2)", () => {
-  test("its chip and question are the same nodes frame after frame; the answer and status are redrawn", () => {
-    const win = new Window();
-    const list = win.document.createElement("div") as unknown as HTMLElement;
-    win.document.body.appendChild(list as unknown as Parameters<typeof win.document.body.appendChild>[0]);
-    const t = newTurn("t1", "Which stop?", passage);
-    const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: null, turns: [t] };
-    patchDiscussTurns(list, d);
-    const chip = list.querySelector('[data-discuss-chip="t1"]');
-    const q = list.querySelector(".wiki-discuss-q");
-    expect(chip).not.toBeNull();
-    applyDiscussFrame(t, "turn", { turnId: "id-1", seq: 1, discussionId: "d" });
-    patchDiscussTurns(list, d);
-    applyDiscussFrame(t, "status", { phase: "model" });
-    for (const piece of ["The ", "summer ", "route."]) {
-      applyDiscussFrame(t, "delta", { text: piece });
-      patchDiscussTurns(list, d);
-      expect(list.querySelector('[data-discuss-chip="t1"]') === chip).toBe(true);
-      expect(list.querySelector(".wiki-discuss-q") === q).toBe(true);
-    }
-    const turnEl = list.querySelector('[data-turn-key="t1"]')!;
-    expect(turnEl.getAttribute("data-turn-state")).toBe("running");
-    expect(turnEl.getAttribute("data-turn-seq")).toBe("1");
-    expect(turnEl.querySelector(".wiki-discuss-answer")?.textContent).toContain("The summer route.");
-    expect(turnEl.querySelector(".wiki-discuss-status")?.textContent).toContain("The agent is reading");
-    applyDiscussFrame(t, "done", { answer: "It stops at Example Island." });
-    patchDiscussTurns(list, d);
-    // The whole turn now reads as its markup says, the chip kept.
-    expect(list.querySelector('[data-turn-key="t1"]')!.outerHTML).toBe(discussTurnHtml(t));
-    expect(list.querySelector('[data-discuss-chip="t1"]') === chip).toBe(true);
-    expect(list.querySelector(".wiki-discuss-status")).toBeNull();
-  });
-});
-
 describe("which copy of a repeated passage the chip finds (class check, fix round 3)", () => {
   // Every case: the turn's before/after are what `discussContext` read around
   // the copy the reader selected, and `findPassage` must find that copy.
@@ -927,13 +819,14 @@ describe("the proposed edit's card (P4)", () => {
     for (const attr of ["data-discuss-apply", "data-discuss-reword", "data-discuss-discard"]) expect(html).toContain(`${attr}="t1"`);
   });
 
-  test("an older turn's edit is not offered once a newer turn follows; the list passes current by seq", () => {
+  test("an older turn's edit is not offered once a newer turn follows; current is by seq", () => {
     const older = doneWithEdit("t1", 1);
     older.edit = { state: "ready", preview: discussState.readEditPreview(previewBody), message: null };
     const newer = doneWithEdit("t2", 2);
     const d: DiscussionView = { wiki: "w", relPath: "p.md", discussionId: "d", turns: [older, newer] };
-    const html = discussTurnsHtml(d);
-    expect(html).toContain("A newer turn follows, so it is no longer offered.");
+    const html = d.turns.map((t) => discussTurnHtml(t, currentTurn(d) === t)).join("");
+    expect(html).toContain('data-edit-state="overtaken"');
+    expect(html).toContain('data-sel-ask-again="t1"');
     expect(html).not.toContain('data-discuss-apply="t1"');
     expect(html).toContain("Previewing the proposed edit…");
   });
@@ -1114,7 +1007,7 @@ describe("retrying the card after a refusal or a lost answer (fix round 1 batch 
     expect(gw.reload).toBe(false);
   });
 
-  test("the applied note can take focus, so the tab can move the reader to it", () => {
+  test("the applied note can take focus, so the card can move the reader to it", () => {
     expect(turnWith({ state: "applied", preview, message: "Applied." })).toMatch(/<div class="wiki-discuss-edit-done" role="status" tabindex="-1">Applied\.<\/div>/);
   });
 });
@@ -1541,90 +1434,62 @@ describe("the page's thread read back (Discuss v2 PR 4)", () => {
     expect(discussState.discussPopOutHref({ ...d, discussionId: null })).toBeNull();
   });
 
-  test("Earlier discussions: collapsed, a closed thread's exchanges with Delete, one-shot turns grouped by discussion, all escaped, no live-turn markup", () => {
-    expect(discussState.discussEarlierHtml(null)).toBe("");
-    expect(discussState.discussEarlierHtml({ closed: [], oneShot: [] })).toBe("");
-    const html = discussState.discussEarlierHtml({
-      closed: [{ id: "c1", name: "wiki: <harbour>", createdAt: 1, closedAt: 2, messages: pair(stored({ id: "r1", seq: 1, question: "Why <b>?" })) }],
-      oneShot: [stored({ id: "o2", seq: 2, discussionId: "d-old" }), stored({ id: "o1", seq: 1, discussionId: "d-old", question: "First old?" })],
-    });
-    expect(html.startsWith("<details class=\"wiki-discuss-earlier\">")).toBe(true);
-    expect(html).not.toContain("<details class=\"wiki-discuss-earlier\" open");
-    expect(html).toContain("Earlier discussions (2)");
-    expect(html).toContain('data-discuss-delete-thread="c1"');
-    expect(html).toContain("wiki: &lt;harbour&gt;");
-    expect(html).toContain("Why &lt;b&gt;?");
-    expect(html).toContain('data-earlier-oneshot="d-old"');
-    expect(html.indexOf("First old?")).toBeLessThan(html.indexOf(">q2<"));
-    expect(html).not.toContain("wiki-discuss-turn\"");
-    expect(html).not.toContain("data-discuss-continue");
+  test("Before threads (Discuss v3 P6): collapsed, one-shot turns grouped by discussion in seq order, all escaped, no live-turn markup", () => {
+    expect(discussState.beforeThreadsHtml(null)).toBe("");
+    expect(discussState.beforeThreadsHtml([])).toBe("");
+    const html = discussState.beforeThreadsHtml([
+      stored({ id: "o2", seq: 2, discussionId: "d-old" }),
+      stored({ id: "o1", seq: 1, discussionId: "d-old", question: "First <old>?" }),
+      stored({ id: "o3", seq: 1, discussionId: "d-two", selection: "the <harbour>" }),
+    ]);
+    expect(html.startsWith('<details class="wiki-explained-before" data-explained-before>')).toBe(true);
+    expect(html).not.toContain("<details class=\"wiki-explained-before\" data-explained-before open");
+    expect(html).toContain("Before threads (3)");
+    expect(html).toContain('data-before-thread="d-old"');
+    expect(html).toContain('data-before-thread="d-two"');
+    expect(html).toContain("First &lt;old&gt;?");
+    expect(html).toContain("&gt; the &lt;harbour&gt;");
+    expect(html.indexOf("First &lt;old&gt;?")).toBeLessThan(html.indexOf(">q2<"));
+    expect(html).not.toContain("data-discuss-");
+    expect(html).not.toContain("data-sel-");
   });
 
-  test("Earlier discussions says what the read left out: closed threads past its bound, and a thread's later messages", () => {
-    const msgs = pair(stored({ id: "r1", seq: 1 }));
-    const html = discussState.discussEarlierHtml({
-      closed: [
-        { id: "c1", name: "one", createdAt: 1, closedAt: 2, messages: msgs, messageTotal: 5 },
-        { id: "c2", name: "two", createdAt: 1, closedAt: 2, messages: msgs, messageTotal: 2 },
-      ],
-      closedTotal: 14,
-      oneShot: [],
-    });
-    expect(html).toContain("Earlier discussions (14)");
-    expect(html).toContain("Showing the 2 most recently closed of 14 discussions");
-    expect(html).toContain("3 later messages not shown.");
-    expect(html.match(/not shown/g)).toHaveLength(1);
-    // Nothing left out: no hint.
-    const all = discussState.discussEarlierHtml({ closed: [{ id: "c1", name: "one", createdAt: 1, closedAt: 2, messages: msgs, messageTotal: 2 }], closedTotal: 1, oneShot: [] });
-    expect(all).toContain("Earlier discussions (1)");
-    expect(all).not.toContain("Showing the");
-    expect(all).not.toContain("not shown");
-  });
-
-  test("Earlier discussions: a turn that proposed an edit says so without sending the reader to an Apply it has not got", () => {
-    // As each is stored: a closed thread's message carries the marker
-    // (`stripProposedEdit`), an old one-shot turn the ledger's raw answer with
-    // its fenced edit block.
+  test("Before threads: a turn that proposed an edit says so without sending the reader to an Apply it has not got", () => {
+    // An old one-shot turn is the ledger's raw answer with its fenced edit block.
     const edit = '{"edits": [{"old": "The harbour opens at six.", "new": "The harbour opens at seven.", "reason": "timetable"}]}';
     const raw = `The page says six.\n\n\`\`\`json\n${edit}\n\`\`\`\n\nRead: notes/a.md`;
-    expect(stripProposedEdit(raw)).toContain(STORED_EDIT_MARKER);
-    const html = discussState.discussEarlierHtml({
-      closed: [{ id: "c1", name: "one", createdAt: 1, closedAt: 2, messages: pair(stored({ id: "r1", seq: 1, answer: stripProposedEdit(raw) })) }],
-      oneShot: [stored({ id: "o1", seq: 1, discussionId: "d-old", answer: raw })],
-    });
-    expect(html).not.toContain("preview and apply");
-    expect(html).not.toContain("Discuss tab");
+    const html = discussState.beforeThreadsHtml([stored({ id: "o1", seq: 1, discussionId: "d-old", answer: raw })]);
     expect(html).not.toContain("edits");
     expect(html).not.toContain("opens at seven");
-    expect(html.match(/This answer proposed an edit; an earlier discussion cannot apply it\./g)).toHaveLength(2);
-    const oneShot = html.slice(html.indexOf('data-earlier-oneshot="d-old"'));
-    expect(oneShot).toContain("This answer proposed an edit; an earlier discussion cannot apply it.");
-    expect(oneShot).toContain("The page says six.");
-    expect(oneShot).toContain("Read: notes/a.md");
+    expect(html).toContain("This answer proposed an edit; an earlier discussion cannot apply it.");
     // The rest of the answer stays.
     expect(html).toContain("The page says six.");
     expect(html).toContain("Read: notes/a.md");
     // The server's own detection: a json block that is no edit list stays as it is.
     const notEdit = 'Here is the shape:\n\n```json\n{"edits": []}\n```';
     expect(extractProposedEdit(notEdit)).toBeNull();
-    const kept = discussState.discussEarlierHtml({ closed: [], oneShot: [stored({ id: "o2", seq: 1, discussionId: "d-two", answer: notEdit })] });
+    const kept = discussState.beforeThreadsHtml([stored({ id: "o2", seq: 1, discussionId: "d-two", answer: notEdit })]);
     expect(kept).toContain("edits");
     expect(kept).not.toContain("earlier discussion cannot apply");
-    // Matched exactly: a sentence that only resembles the marker is left alone.
-    const near = discussState.discussEarlierHtml({
-      closed: [{ id: "c2", name: "two", createdAt: 1, closedAt: 2, messages: pair(stored({ id: "r2", seq: 1, answer: "Proposed edit: preview and apply it in the page's Discuss tab." })) }],
-      oneShot: [],
-    });
-    expect(near).toContain("Proposed edit: preview and apply it in the page");
-    expect(near).not.toContain("earlier discussion cannot apply");
   });
 
-  test("the user picker lists the users the route named, escaped; with none it says what to do", () => {
-    const html = discussState.discussUserPickHtml({ users: [{ id: "kari", name: "Kari <K>" }], message: "Pick one." });
-    expect(html).toContain('<option value="kari">Kari &lt;K&gt; (kari)</option>');
-    expect(html).toContain("data-discuss-pick-user");
-    expect(discussState.discussUserPickHtml({ users: [], message: "None." })).not.toContain("<select");
-    expect(discussState.discussUserPickHtml(null)).toBe("");
+  test("the reader's matcher (Discuss v3 P6): a stored answer with the current marker or the retired one that named the Discuss tab shows the note; a sentence that only resembles it is left alone", () => {
+    const edit = '{"edits": [{"old": "six", "new": "seven", "reason": "r"}]}';
+    expect(stripProposedEdit(`A.\n\n\`\`\`json\n${edit}\n\`\`\``)).toContain(STORED_EDIT_MARKER);
+    expect(STORED_EDIT_MARKERS[0]).toBe(STORED_EDIT_MARKER);
+    expect(STORED_EDIT_MARKER).not.toContain("Discuss tab");
+    const old = "_(Proposed edit: preview and apply it in the page's Discuss tab.)_";
+    expect(STORED_EDIT_MARKERS).toContain(old);
+    for (const marker of [STORED_EDIT_MARKER, old]) {
+      const shown = discussState.beforeThreadsAnswer(`The page says six.\n\n${marker}\n\nRead: notes/a.md`);
+      expect(shown).not.toContain("preview and apply");
+      expect(shown).toContain("This answer proposed an edit; an earlier discussion cannot apply it.");
+      expect(shown).toContain("Read: notes/a.md");
+    }
+    // Matched exactly: a sentence that only resembles the marker is left alone.
+    const near = discussState.beforeThreadsAnswer("Proposed edit: preview and apply it in the page's Discuss tab.");
+    expect(near).toContain("Proposed edit: preview and apply it in the page");
+    expect(near).not.toContain("earlier discussion cannot apply");
   });
 
   test("a closed, another user's or another bot's thread, and a missing user, each name what to do", () => {
@@ -1710,33 +1575,6 @@ describe("the tool group", () => {
     expect(html).not.toContain("plans/p2.mdx");
     expect(html).toContain(`plans/p${discussState.DISCUSS_TOOLS_SHOWN + 2}.mdx`);
     expect(html.match(/class="wiki-discuss-tool"/g)!.length).toBe(discussState.DISCUSS_TOOLS_SHOWN);
-  });
-});
-
-describe("the thread's user («as <name> ▾»)", () => {
-  const view = (o: Partial<DiscussionView> = {}): DiscussionView => ({ wiki: "w", relPath: "p.md", discussionId: "th-1", turns: [], ...o });
-  test("the read's name and users; a picker button only when choosable", () => {
-    const d = view({ userId: "u1" });
-    discussState.applyThreadWho(d, { userName: "Popp", userChoosable: true, users: [{ id: "u1", name: "Popp" }, { id: "u2", name: "Rune" }] });
-    expect(d.users).toEqual([{ id: "u1", name: "Popp" }, { id: "u2", name: "Rune" }]);
-    expect(discussState.discussUserButtonHtml(d)).toContain("data-discuss-as");
-    expect(discussState.discussUserButtonHtml(d)).toContain("as Popp ▾");
-    d.userMenu = true;
-    const pick = discussState.discussUserMenuPick(d)!;
-    expect(discussState.discussUserPickHtml(pick)).toContain('<option value="u1" selected>Popp (u1) · current</option>');
-    expect(discussState.discussUserPickHtml(pick)).toContain('<option value="u2">Rune (u2)</option>');
-  });
-  test("not choosable (an authenticating instance): the name alone, no list kept, no picker", () => {
-    const d = view({ userId: "u1", userMenu: true });
-    discussState.applyThreadWho(d, { userName: "Popp", userChoosable: false, users: [{ id: "u2", name: "Rune" }] });
-    expect(d.users).toEqual([]);
-    expect(discussState.discussUserButtonHtml(d)).toBe('<span class="wiki-discuss-as" title="Whose discussion this is">as Popp</span>');
-    expect(discussState.discussUserMenuPick(d)).toBeNull();
-  });
-  test("no name known: nothing", () => {
-    const d = view();
-    discussState.applyThreadWho(d, { userChoosable: true, users: [] });
-    expect(discussState.discussUserButtonHtml(d)).toBe("");
   });
 });
 
@@ -2036,4 +1874,23 @@ describe("Discuss v3 P3 class check (round 3): every line rule in markdownWords 
       expect(discussState.appliedEditTarget(a, plan)?.range.toString().replace(/\s+/g, "")).toBe("Theferryleavesatten.x");
     });
   }
+});
+
+// PR 920 fix round 1 H3: the tab's styles were cut down to `discussCardStyles`
+// and dropped `.wiki-discuss-model`'s rule while the turn body still drew it.
+// Every `wiki-discuss-*` class the card's draw code writes has a rule there,
+// except the hooks a parent rule styles (`.wiki-discuss-diff > div`, `ins`/`del`;
+// `.wiki-discuss-tool`'s italic dim text), unstyled on main as well.
+test("every wiki-discuss-* class the card draw code emits has a rule in discussCardStyles", async () => {
+  const parentStyled = new Set(["wiki-discuss-diff-old", "wiki-discuss-diff-new", "wiki-discuss-tool-label"]);
+  const files = ["wiki-discuss-state.ts", "wiki-selection-menu.ts", "wiki-selection-menu-model.ts"];
+  const emitted = new Set<string>();
+  for (const f of files) {
+    const src = await Bun.file(`${import.meta.dir}/${f}`).text();
+    for (const m of src.matchAll(/class="([^"]*)"/g)) for (const c of m[1]!.match(/wiki-discuss-[a-z0-9-]+/g) ?? []) emitted.add(c);
+  }
+  expect(emitted.has("wiki-discuss-model")).toBe(true);
+  const css = discussCardStyles();
+  const missing = [...emitted].filter((c) => !parentStyled.has(c) && !new RegExp(`\\.${c}(?![\\w-])`).test(css));
+  expect(missing).toEqual([]);
 });

@@ -12,7 +12,10 @@
  * (`location` on the ledger row), Explain on an explained passage opening its
  * card with no POST (D6), an applied edit's card back at the new text where
  * that text stands twice, and the D10 row where a passage is gone or its
- * surroundings changed.
+ * surroundings changed. Since Discuss v3 P6 (the pane's Discuss tab gone): an
+ * Apply outcome whose card cannot be shown lands on its group's row in the
+ * Explained tab (ruling 1), a link to a whole-page turn opens the page card
+ * at it (ruling 2), and a row reveals its passage (the tab's chip's job).
  *
  * Its own muninn with `e2eEnv()`, a git wiki with no remote in a temp dir
  * (`WIKI_EXTRA`), a throwaway `claude-sdk` bot under `MUNINN_BOTS_DIR`, a chat
@@ -602,12 +605,13 @@ function flashedCopy(page: Page, word: string): Promise<number> {
   }, word);
 }
 
-// Fix round 1 batch 4 (4b), the production wiring: a mark drawn mid text node
-// moves the Discuss chips' kept selections along (`discussAnchors()` at the
-// insert). The middle «QZW» copies stand in identical text for more than the
-// 1,000 characters of context the chip's fallback search reads, so that
-// search gives the first of them (copy 9): only the kept selection reaches copy 14.
-test("fix round 1 batch 4 (4b): a mark drawn earlier in the same text node keeps a later chip's selection, which still reaches its own copy", async ({ page }) => {
+// Fix round 1 batch 4 (4b): a mark drawn mid text node must not lose a later
+// passage's place. The middle «QZW» copies stand in identical text for more
+// than the 1,000 characters of context a search by text reads, so that search
+// gives the first of them (copy 9); the card's held passage reaches copy 14.
+// Since Discuss v3 P6 the passage is revealed from its Explained row (the
+// Discuss tab's chip did it until then).
+test("fix round 1 batch 4 (4b): a mark drawn earlier in the same text node keeps a later passage's place: its Explained row still reaches its own copy", async ({ page }) => {
   test.setTimeout(300_000);
   const para = "Twin lead words open this paragraph. " + Array.from({ length: 24 }, () => "The ferry log keeps each crossing with the ramp time, the cars aboard and the deckhand who signed QZW off.").join(" ");
   await writePage(PAGE.replace("## After", `${para}\n\n## After`));
@@ -620,10 +624,12 @@ test("fix round 1 batch 4 (4b): a mark drawn earlier in the same text node keeps
     return m ? (m.nextSibling?.textContent ?? "").startsWith(" words open this paragraph.") : false;
   });
   expect(split).toBe(true);
-  await page.locator('[data-conntab="discuss"]').click();
-  const chip = page.locator('.wiki-discuss-turn[data-turn-seq="1"] [data-discuss-chip]');
-  await expect(chip).toBeVisible({ timeout: 30_000 });
-  await chip.click();
+  await card(page).locator("[data-sel-card-close]").click();
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+  await page.locator('[data-conntab="explained"]').click();
+  // Rows newest first: «Twin lead», then the QZW passage.
+  await expect(rowsEl(page)).toHaveCount(2);
+  await rowsEl(page).nth(1).locator("[data-explained-open]").click();
   expect(await flashedCopy(page, "QZW")).toBe(14);
 });
 
@@ -699,7 +705,7 @@ test("moved from P3: an edit offered in one card, an Explain on another passage,
   await expect(card(page).locator("[data-discuss-apply]")).toHaveCount(0);
 });
 
-test("moved from P3: an Apply whose card was closed while it ran opens that card at the outcome, not the Discuss tab", async ({ page }) => {
+test("moved from P3: an Apply whose card was closed while it ran opens that card at the outcome, not the Explained row", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "the date", "compares the frontmatter");
@@ -718,7 +724,7 @@ test("moved from P3: an Apply whose card was closed while it ran opens that card
   await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
   await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => card(page).evaluate((el) => el.closest("li")?.textContent ?? "")).toContain("R2, behind.");
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
 
 /** Hold every GET read of the page's discussion (the light `?who=1` read and the full one) for `ms`. */
@@ -732,6 +738,16 @@ async function slowReads(page: Page, ms: number): Promise<void> {
 /** Put an edit (OLD → NEW, on the Rules line) on ledger row `id`. */
 async function editOn(id: string): Promise<void> {
   await sql!`UPDATE wiki_discuss_turns SET proposed_edit = ${sql!.json({ edits: [{ claimIndex: 0, verdict: "", old: OLD, new: NEW, reason: "R2." }], dropped: [], overLimit: false } as never)} WHERE id = ${id}`;
+}
+
+/** Ruling 1 (Discuss v3 P6): the Explained tab shown, and group `id`'s row
+ *  carrying the Apply's outcome on one line; `text` a part of that line. */
+async function expectRowOutcome(page: Page, id: string, kind: "applied" | "refused" | "check", text?: string): Promise<void> {
+  await expect(page.locator('[data-conntab="explained"]')).toHaveClass(/\bactive\b/, { timeout: 30_000 });
+  const line = page.locator(`#explainedBody .wiki-explained-row[data-explained-group="${id}"] .wiki-explained-outcome`);
+  await expect(line).toHaveAttribute("data-outcome", kind, { timeout: 30_000 });
+  if (text) await expect(line).toContainText(text);
+  await expect(page.locator("#discussBody")).toHaveCount(0);
 }
 
 // P5 fix round 1 batch 2: a link and the memo never replace a card the reader
@@ -783,7 +799,7 @@ test("fix round 1 batch 2: a link in whose read is slow opens nothing once the r
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
 });
 
-test("fix round 1 batch 2 (R2): an Apply that ends after the reader opened another card and typed in its box leaves that card and its draft; the outcome is in the Discuss tab", async ({ page }) => {
+test("fix round 1 batch 2 (R2): an Apply that ends after the reader opened another card and typed in its box leaves that card and its draft; the outcome is on its Explained row", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "TWFA", "The TWFA gamma");
@@ -815,14 +831,13 @@ test("fix round 1 batch 2 (R2): an Apply that ends after the reader opened anoth
   await input.fill("my unsent draft about gamma");
   release();
   await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
-  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expectRowOutcome(page, rows[rows.length - 1]!.id, "applied");
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
   await expect(input).toHaveValue("my unsent draft about gamma");
 });
 
-test("fix round 1 batch 2: an Apply whose own card is hidden with its text when it ends puts its outcome in the Discuss tab, not on the hidden card", async ({ page }) => {
+test("fix round 1 batch 2: an Apply whose own card is hidden with its text when it ends puts its outcome on its Explained row, not on the hidden card", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "pier opens at six", "The north pier");
@@ -848,8 +863,7 @@ test("fix round 1 batch 2: an Apply whose own card is hidden with its text when 
     await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "The page changed since the preview." }) });
   });
   await ready.locator("[data-discuss-apply]").click();
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
-  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
+  await expectRowOutcome(page, t1!.id, "refused", "The page changed since the preview.");
   // The hidden card stays where it is, and stays the only card.
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   await expect(card(page)).toBeHidden();
@@ -876,7 +890,7 @@ async function holdApply(page: Page): Promise<{ seen: Promise<void>; release: ()
   return { seen, release };
 }
 
-test("fix round 1 batch 2 correction: an Apply that ends after the reader opened another card and left it idle opens the Apply's card over it (D11), at the outcome; the Discuss tab stays closed", async ({ page }) => {
+test("fix round 1 batch 2 correction: an Apply that ends after the reader opened another card and left it idle opens the Apply's card over it (D11), at the outcome; the Explained tab is not opened", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "TWFA", "The TWFA gamma");
@@ -902,7 +916,7 @@ test("fix round 1 batch 2 correction: an Apply that ends after the reader opened
   await expect(back.locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(false);
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
 
 /** An Apply that writes while the reader hides its own card's passage by `how`. */
@@ -947,7 +961,7 @@ test("fix round 1 batch 2 correction: a closed Fold does not hide a card (it sit
   await applyHidden(page, "fold");
   await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
 
 test("fix round 1 batch 2 correction: an Apply that writes while Overview hides its card ends on that card: the render's reveal switches to All and the card shows its outcome", async ({ page }) => {
@@ -956,14 +970,13 @@ test("fix round 1 batch 2 correction: an Apply that writes while Overview hides 
   await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-all/);
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
-  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
 
-test("fix round 1 batch 2 correction: an Apply that writes while graph mode hides its card puts its outcome in the Discuss tab (the render leaves graph mode on and the card hidden)", async ({ page }) => {
+test("fix round 1 batch 2 correction: an Apply that writes while graph mode hides its card puts its outcome on its Explained row (the render leaves graph mode on and the card hidden)", async ({ page }) => {
   test.setTimeout(300_000);
   await applyHidden(page, "graph");
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
-  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expectRowOutcome(page, (await ledger())[0]!.id, "applied");
   await expect(page.locator("#wikiGraphToggle")).toHaveClass(/\bon\b/);
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   await expect(card(page)).toBeHidden();
@@ -971,9 +984,10 @@ test("fix round 1 batch 2 correction: an Apply that writes while graph mode hide
 
 // P5 fix round 2 batch 2 (F1): a card the reader CLOSED while the Apply ran is
 // opened again only where its passage shows; under hidden text the outcome
-// goes to the Discuss tab, as for its own open card hidden there.
+// goes to its Explained row (the Discuss tab until P6), as for its own open
+// card hidden there.
 
-test("fix round 2 batch 2 (F1a): an Apply that writes after the reader closed its card and turned graph mode on puts its outcome in the Discuss tab; no card is placed under the hidden article", async ({ page }) => {
+test("fix round 2 batch 2 (F1a): an Apply that writes after the reader closed its card and turned graph mode on puts its outcome on its Explained row; no card is placed under the hidden article", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "pier opens at six", "The north pier");
@@ -991,13 +1005,12 @@ test("fix round 2 batch 2 (F1a): an Apply that writes after the reader closed it
   await expect(page.locator("#wikiGraphToggle")).toHaveClass(/\bon\b/);
   release();
   await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
-  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expectRowOutcome(page, t1!.id, "applied");
   await page.waitForTimeout(1500);
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
 });
 
-test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its card and turned Overview on (its passage hidden, nothing renders) shows the refusal in the Discuss tab; no card is placed under hidden text", async ({ page }) => {
+test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its card and turned Overview on (its passage hidden, nothing renders) shows the refusal on its Explained row; no card is placed under hidden text", async ({ page }) => {
   test.setTimeout(300_000);
   await writePage(PAGE_DEV);
   await openPage(page);
@@ -1018,8 +1031,7 @@ test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its ca
     await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "The page changed since the preview." }) });
   });
   await ready.locator("[data-discuss-apply]").click();
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
-  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
+  await expectRowOutcome(page, t1!.id, "refused", "The page changed since the preview.");
   await page.waitForTimeout(1500);
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
 });
@@ -1076,24 +1088,29 @@ test("fix round 1 batch 2 (R3): a card left on page A by a navigation in the rea
   expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
 });
 
-test("fix round 1 batch 3 (R4): a link in to a whole-page turn ends on the Discuss tab at that turn; the whole-page row, first, is not «current»", async ({ page }) => {
+test("fix round 1 batch 3 (R4), ruling 2: a link in to a whole-page turn opens the page card at that turn; the whole-page row, first, is not «current» and opens the same card", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "TWFA", "The TWFA gamma");
-  await page.locator('[data-conntab="discuss"]').click();
-  await page.locator("#wikiDiscussInput").fill("What is this page about?");
-  await page.locator("#wikiDiscussAskBtn").click();
+  await card(page).locator("[data-sel-card-close]").click();
+  await page.locator("#wikiDiscussBtn").click();
+  const pageCard = page.locator("#articleWrap .wiki-sel-card[data-sel-page]");
+  await expect(pageCard).toBeVisible();
+  await pageCard.locator("[data-sel-followup-input]").fill("What is this page about?");
+  await pageCard.locator("[data-sel-followup-input]").press("Enter");
   await expect.poll(async () => (await ledger()).length, { timeout: 60_000 }).toBe(2);
   await turnsSettled();
   const t = (await ledger())[1]!;
   expect(t.selection).toBeNull();
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&turn=${t.id}`);
   await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
-  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/\bactive\b/, { timeout: 30_000 });
-  await expect(page.locator("#discussBody")).toContainText("What is this page about?", { timeout: 30_000 });
-  // Nothing switches away once the read has landed.
+  await expect(pageCard).toBeVisible({ timeout: 30_000 });
+  await expect(pageCard.locator(".wiki-sel-turn-q")).toHaveText(["What is this page about?"], { timeout: 30_000 });
+  await expect(pageCard.locator(".wiki-sel-turn").first()).toBeInViewport();
+  // Nothing switches away once the read has landed, and no passage card opens.
   await page.waitForTimeout(2000);
-  await expect(page.locator(".wiki-conn-tab.active")).toHaveAttribute("data-conntab", "discuss");
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   expect(new URL(page.url()).searchParams.has("turn")).toBe(false);
   // The whole-page turn is the newest: its row is first, the passage's row is «current», as the crumb says.
   await page.locator('[data-conntab="explained"]').click();
@@ -1103,6 +1120,11 @@ test("fix round 1 batch 3 (R4): a link in to a whole-page turn ends on the Discu
   await expect(rowsEl(page).nth(1)).toHaveAttribute("data-current", "");
   await expect(rowsEl(page).nth(1)).toHaveAttribute("data-explained-group", (await ledger())[0]!.id);
   await expect(page.locator("#wikiExplainedCrumb")).toContainText("«TWFA» · 1 explained");
+  // The whole-page row opens the page card, closed first.
+  await pageCard.locator("[data-sel-card-close]").click();
+  await expect(pageCard).toHaveCount(0);
+  await rowsEl(page).nth(0).locator("[data-explained-open]").click();
+  await expect(pageCard.locator(".wiki-sel-turn-q")).toHaveText(["What is this page about?"]);
 });
 
 test("fix round 1 batch 3 (R5): the Explained tab says it is reading while the read is on its way, then lists the rows; a read that fails says so, not «loading»", async ({ page }) => {
@@ -1132,17 +1154,23 @@ test("fix round 1 batch 3 (R5): the Explained tab says it is reading while the r
   await expect(page.locator("#explainedBody")).not.toContainText("Nothing is explained on this page yet");
 });
 
-test("Start over: from the Discuss tab the marks and the list empty; from elsewhere, the card's next send is refused as closed, the card says so, and the marks and the list empty", async ({ page }) => {
+test("Start over from elsewhere: with no card open, the next read of the page empties the marks and the list; with a card open, its next send is refused as closed, the card says so, and the marks and the list empty", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
   await explain(page, "pier opens at six", "The north pier");
   await expect(marks(page)).toHaveCount(1);
-  await page.locator('[data-conntab="discuss"]').click();
-  await page.locator("#wikiDiscussStartOver").click();
-  await expect(marks(page)).toHaveCount(0);
+  // /chat's Start over (the reader has none since Discuss v3 P6), with the card closed.
+  {
+    const [thread] = await sql!`SELECT id FROM threads WHERE kind = 'wiki' AND wiki = ${WIKI} AND rel_path = ${REL} AND closed_at IS NULL`;
+    expect((await page.request.post(`${BASE}/api/wiki/discuss/thread/close`, { data: { threadId: thread!.id } })).ok()).toBe(true);
+  }
+  await card(page).locator("[data-sel-card-close]").click();
+  await page.reload();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
   await page.locator('[data-conntab="explained"]').click();
+  await expect(page.locator("#explainedBody")).toContainText("Nothing is explained on this page yet", { timeout: 30_000 });
   await expect(rowsEl(page)).toHaveCount(0);
-  await expect(page.locator("#explainedBody")).toContainText("Nothing is explained on this page yet");
+  await expect(marks(page)).toHaveCount(0);
 
   // Started over elsewhere (another tab, /chat): the thread is closed under the open page.
   await explain(page, "pier opens at six", "The south pier");
@@ -1155,4 +1183,50 @@ test("Start over: from the Discuss tab the marks and the list empty; from elsewh
   await expect(card(page)).toContainText("started over elsewhere");
   await expect(marks(page)).toHaveCount(0);
   await expect(rowsEl(page)).toHaveCount(0);
+});
+
+// PR 920 fix round 1 batch 2 (G1): the Explained tab, opened to show the
+// reader something, unfolds the right pane and leaves focus first, as the
+// Discuss tab's `openDiscussTab` did; else the outcome sits in a hidden pane.
+
+test("PR 920 fix round 1 G1: in focus mode, an Apply whose card graph mode hides puts its outcome on its Explained row with the right pane shown", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "pier opens at six", "The north pier");
+  const [t1] = await ledger();
+  await editOn(t1!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await page.locator('.wiki-conn-pane button.wiki-pane-btn[data-pane-toggle="focus"]:visible').first().click();
+  await expect(page.locator(".wiki-layout")).toHaveClass(/\bfocus-mode\b/);
+  const { seen, release } = await holdApply(page);
+  await ready.locator("[data-discuss-apply]").click();
+  await seen;
+  await page.locator("#wikiGraphToggle").click();
+  await expect(card(page)).toBeHidden();
+  release();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
+  await expectRowOutcome(page, t1!.id, "applied");
+  await expect(page.locator(".wiki-layout")).not.toHaveClass(/\bfocus-mode\b/);
+  await expect(page.locator(`#explainedBody .wiki-explained-row[data-explained-group="${t1!.id}"] .wiki-explained-outcome`)).toBeVisible();
+});
+
+test("PR 920 fix round 1 G1: a link in to a turn whose passage is gone (D10) shows its Explained row with the folded right pane unfolded, the stored fold kept", async ({ page }) => {
+  test.setTimeout(240_000);
+  await openPage(page);
+  await explain(page, "pier opens at six", "The south pier");
+  const [t1] = await ledger();
+  await writePage(PAGE.replace("The south pier opens at six.\n", "The south ramp is closed.\n"));
+  await page.locator('.wiki-conn-pane button.wiki-pane-btn[data-pane-toggle="right"]:visible').first().click();
+  await expect(page.locator(".wiki-layout")).toHaveClass(/\bright-collapsed\b/);
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&turn=${t1!.id}`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("TWFA alpha starts the gate.");
+  await expect(page.locator('[data-conntab="explained"]')).toHaveClass(/\bactive\b/, { timeout: 30_000 });
+  await expect(rowsEl(page).first()).toHaveAttribute("data-unplaced", "", { timeout: 30_000 });
+  await expect(rowsEl(page).first()).toBeVisible();
+  await expect(page.locator(".wiki-layout")).not.toHaveClass(/\bright-collapsed\b/);
+  // For this sitting only: the reader's stored fold is left as it was.
+  expect(await page.evaluate(() => localStorage.getItem("muninn.wiki.panes.v1"))).toBe("collapsed");
+  await expect(card(page)).toHaveCount(0);
 });

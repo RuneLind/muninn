@@ -32,8 +32,12 @@
  *
  * On a wiki with a wiki agent (P3, the payload's `reader.discussAgent`) the
  * same controls and panel show whether or not the wiki sets `discuss.handoff`,
- * and the panel has «Ask here», which sends the passage and the question to
- * Discuss's tab (`wiki-discuss-tab.ts`). Copy prompt shows only with the
+ * and the panel has «Ask here», which sends the passage and the question as a
+ * turn of the page's discussion, answered in a card at the passage, or in
+ * the page card for the whole page (Discuss v3 P6; `askInDiscuss`, the
+ * Discuss tab until then). The panel holds the passage's place when it opens
+ * (`holdPassage`), so the card is placed even when the live range is gone by
+ * the time «Ask here» sends. Copy prompt shows only with the
  * handoff; ⌘/Ctrl+Enter copies where it shows and asks here otherwise. «Ask
  * here» calls the agent, so it is in the read-only egress selector.
  */
@@ -42,7 +46,8 @@ import { copyText } from "./copy-path.ts";
 import { readerSelectionText } from "./wiki-lens.ts";
 import { DISCUSS_TEXT_HIDDEN, discussContext, touchesPeek, type DiscussContext } from "./wiki-discuss-text.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX, HANDOFF_SELECTION_MIN } from "../../../wiki/discuss-bounds.ts";
-import { askInDiscuss, discussAgentOn, discussSendBlocked, setDiscussAgentEnabled } from "./wiki-discuss-tab.ts";
+import { askInDiscuss, discussAgentOn, discussPageOn, discussSendBlocked, setDiscussAgentEnabled } from "./wiki-discuss-tab.ts";
+import { holdPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 
 export const DISCUSS_HANDOFF_PAGE_BTN_ID = "wikiDiscussHandoffPageBtn";
 export const DISCUSS_HANDOFF_PANEL_ID = "wikiDiscussHandoffPanel";
@@ -73,7 +78,7 @@ let handoffOn = false;
 /** What the open panel asks about: a passage, or the whole page (null);
  *  `onRestore` runs after a close that puts the passage back (the bar's item
  *  opened it: the bar shows again with focus on the item). */
-let asking: { relPath: string; passage: Captured | null; opener: HTMLElement | null; onRestore: (() => void) | null } | null = null;
+let asking: { relPath: string; passage: Captured | null; held: HeldPassage | null; opener: HTMLElement | null; onRestore: (() => void) | null } | null = null;
 let inFlight = false;
 
 function esc(s: string): string {
@@ -87,7 +92,7 @@ export function discussHandoffMode(): "code" | "agent" | null {
 }
 
 /** The whole-page control: only with the handoff (the agent's whole-page
- *  question is the Discuss tab's own box). */
+ *  question is the page card's box, Discuss v3 P6). */
 export function discussHandoffPageBtnHtml(): string {
   return `<button class="wiki-bc-handoff wiki-bc-handoff-page" id="${DISCUSS_HANDOFF_PAGE_BTN_ID}" type="button" title="Copy a prompt for Claude Code about this page">⌘ Ask Claude Code</button>`;
 }
@@ -106,8 +111,8 @@ function mountControls(): void {
 }
 
 /** Per page render: whether the page's wiki offers the handoff (`on`) and
- *  the wiki agent (`agent`, P3: passed on to the Discuss tab, which keeps it
- *  off on a read-only wiki). Closes a panel left open on the previous page. */
+ *  the wiki agent (`agent`, P3: passed on to `wiki-discuss-tab.ts`, which
+ *  keeps it off on a read-only wiki). Closes a panel left open on the previous page. */
 export function setDiscussHandoffEnabled(on: boolean, agent = false): void {
   setDiscussAgentEnabled(agent);
   handoffOn = on;
@@ -228,20 +233,25 @@ export function openDiscussHandoff(passage: boolean, opener: HTMLElement | null 
   if (!enabled || !relPath) return;
   const read = passage ? readDiscussSelection(window.getSelection()) : null;
   if (passage && !read) return;
-  asking = { relPath, passage: read, opener, onRestore };
+  // The passage's place, read now: «Ask here» places its card by it when the
+  // live range is gone by the time it sends (P6).
+  const wrap = document.getElementById("articleWrap");
+  const held = read && wrap ? holdPassage(wrap, read.range) : null;
+  asking = { relPath, passage: read, held, opener, onRestore };
   const el = panel();
   const sel = asking.passage?.selection ?? "";
   const quote = asking.passage
     ? `<blockquote class="wiki-handoff-quote">${esc(sel.length > PANEL_QUOTE_MAX ? sel.slice(0, PANEL_QUOTE_MAX - 1) + "…" : sel)}</blockquote>`
     : `<p class="wiki-handoff-quote wiki-handoff-whole">About the whole page</p>`;
-  const agent = discussAgentOn();
+  // «Ask here» on the whole page answers in the page card: none on an explainer.
+  const agent = discussAgentOn() && (!!asking.passage || discussPageOn());
   el.setAttribute("aria-label", handoffOn ? "Ask Claude Code" : "Ask the wiki agent");
   el.innerHTML =
     `<div class="wiki-handoff-head"><span>${handoffOn ? "Ask Claude Code" : "Ask the wiki agent"}</span><button type="button" class="wiki-handoff-close" data-handoff="close" aria-label="Close">×</button></div>` +
     quote +
     `<textarea class="wiki-handoff-q" rows="3" maxlength="${HANDOFF_QUESTION_MAX}" placeholder="Your question" aria-label="Your question"></textarea>` +
     `<div class="wiki-handoff-row">` +
-    (agent ? `<button type="button" class="wiki-handoff-copy wiki-handoff-askhere" data-handoff="ask-here" title="Ask the wiki agent here, in the Discuss tab">Ask here</button>` : "") +
+    (agent ? `<button type="button" class="wiki-handoff-copy wiki-handoff-askhere" data-handoff="ask-here" title="Ask the wiki agent here: it answers in a card at the passage, or in the page card">Ask here</button>` : "") +
     (handoffOn ? `<button type="button" class="wiki-handoff-copy${agent ? " wiki-handoff-second" : ""}" data-handoff="copy">Copy prompt</button>` : "") +
     `<span class="wiki-handoff-status" role="status" aria-live="polite"></span></div>` +
     `<textarea class="wiki-handoff-out" readonly hidden aria-label="The prompt"></textarea>`;
@@ -258,9 +268,10 @@ function onPanelClick(e: Event): void {
   else if (t.dataset.handoff === "ask-here") askHere();
 }
 
-/** «Ask here» (P3): the panel's passage and question go to the Discuss tab,
- *  and the panel closes. A turn of this page's discussion still running
- *  keeps the panel open with a note. */
+/** «Ask here» (P3; a card since Discuss v3 P6): the panel's passage and
+ *  question are a turn of the page's discussion, answered in a card at the
+ *  passage or in the page card, and the panel closes. A refusal (a turn or an
+ *  Apply of this page's discussion still running) keeps the panel open with it. */
 function askHere(): void {
   const el = document.getElementById(DISCUSS_HANDOFF_PANEL_ID);
   const now = asking;
@@ -279,8 +290,9 @@ function askHere(): void {
   }
   const p = now.passage;
   const passage = p ? { selection: p.selection, before: p.before, after: p.after, atStart: p.atStart, atEnd: p.atEnd, heading: p.heading, ...(p.edge ? { edge: p.edge } : {}) } : null;
-  if (!askInDiscuss(question, passage, p?.range ?? null)) {
-    status.textContent = "This page's discussion has a turn still running: ask when it has ended.";
+  const refused = askInDiscuss(question.slice(0, HANDOFF_QUESTION_MAX), passage, { range: p?.range ?? null, held: now.held });
+  if (refused) {
+    status.textContent = refused;
     return;
   }
   closePanel(false);

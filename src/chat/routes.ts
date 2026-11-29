@@ -95,7 +95,7 @@ async function wikiThreadRead(
   if (!thread || thread.kind !== "wiki" || thread.userId !== userId || thread.botName !== botName) return null;
   const turns = await listWikiTurnsByUserMessage(thread.id, msgs.filter((m) => m.role === "user").map((m) => m.id));
   const { entry, unknownWiki } = resolveWikiRequest(getWikiRegistry(), thread.wiki, undefined, process.env.WIKI_DIR);
-  // The reader's own rule for its Discuss tab (`/wiki`'s `readonlyWiki`, the
+  // The reader's own rule for its wiki agent (`/wiki`'s `readonlyWiki`, the
   // engine's egress prologue): the root the wiki is served from is listed
   // read-only. /chat then offers no Start over and no Continue.
   const servedRoot = readonlyCandidateRoot(entry, unknownWiki);

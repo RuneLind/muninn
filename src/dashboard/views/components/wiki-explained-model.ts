@@ -123,8 +123,8 @@ export function otherPageLinks(
 }
 
 /** «current» (P5 fix round 1 batch 3, D5: «the newest [passage] marked
- *  current»): the newest group with a passage. The whole-page group is no
- *  card until P6, so it is never «current», even when its turn is the newest;
+ *  current»): the newest group with a passage. The whole-page group (the
+ *  page card since P6) is never «current», even when its turn is the newest;
  *  the row marker, the breadcrumb button, `&turn=current` and «On other
  *  pages» all name this group. */
 export function currentGroup(groups: ExplainedGroup[]): ExplainedGroup | null {
@@ -157,6 +157,29 @@ function unreadText(reason: string | null): string {
 /** The tab's line while the turns are not known yet. */
 export const EXPLAINED_LOADING = "Reading the page's discussion…";
 
+/** An Apply's outcome no card could show (Discuss v3 P6, ruling 1), on its
+ *  group's row: applied, refused with its reason, still settling, or a lost
+ *  answer to settle with «Check again» (`key`: its turn). */
+export interface RowOutcome {
+  kind: "applied" | "refused" | "busy" | "check";
+  text: string;
+  key: string;
+}
+
+/** A turn's Apply outcome as a row line, or null when its edit has none to
+ *  report (offered, loading, discarded, or no edit). */
+export function rowOutcomeOf(t: DiscussTurnView): RowOutcome | null {
+  const e = t.edit;
+  if (!e) return null;
+  if (e.state === "applied") return { kind: "applied", text: e.message || "Applied to the page.", key: t.key };
+  if (e.state === "applying") return { kind: "busy", text: e.message || "Applying the edit…", key: t.key };
+  if (e.state === "refused" || e.state === "failed") {
+    if (e.retry === "lost") return { kind: "check", text: e.message || "Apply's answer was lost.", key: t.key };
+    return { kind: "refused", text: e.message || "The edit was not applied.", key: t.key };
+  }
+  return null;
+}
+
 export interface ExplainedListOpts {
   /** Groups with a place on the page now (the rest are D10 rows). */
   placed: ReadonlySet<string>;
@@ -167,15 +190,19 @@ export interface ExplainedListOpts {
   now: number;
   /** Where the turns stand; the empty text shows only when they are known (default). */
   read?: ExplainedRead;
+  /** Apply outcomes routed to a row (P6), by group id. */
+  outcomes?: ReadonlyMap<string, RowOutcome>;
 }
 
 /** The line a D10 row shows (D10: a guessed place would put an answer under text it was not about). */
 export const EXPLAINED_UNPLACED = "Not found on the page as it is now, so it has no place here.";
 
 /**
- * The tab's body: a row per card, {@link currentGroup}'s marked «current»; a row whose
- * passage has no place says so and opens the thread in /chat instead; then
- * «The whole discussion in chat ↗» and «On other pages».
+ * The tab's body: a row per card, {@link currentGroup}'s marked «current»
+ * (the whole-page row, the page card's, never); a row whose passage has no
+ * place says so and opens the thread in /chat instead; a row an Apply's
+ * outcome was routed to says it on one line (P6); then «The whole discussion
+ * in chat ↗» and «On other pages». «Before threads» is appended by the caller.
  */
 export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts): string {
   const cur = currentGroup(groups)?.id ?? null;
@@ -186,7 +213,8 @@ export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts
     const meta = [ACTION_WORDS[g.action], `${n} turn${n === 1 ? "" : "s"}`, when(g.lastAt, o.now)].filter(Boolean).join(" · ");
     const unplaced = g.id !== PAGE_GROUP && !o.placed.has(g.id);
     const attrs = `data-explained-group="${esc(g.id)}"${isCur ? " data-current" : ""}${unplaced ? " data-unplaced" : ""}`;
-    const title = g.id === PAGE_GROUP ? "Open these turns in the Discuss tab" : unplaced ? "" : "Show this passage and open its card";
+    const title = g.id === PAGE_GROUP ? "Open the page card under the title" : unplaced ? "" : "Show this passage and open its card";
+    const out = o.outcomes?.get(g.id);
     return (
       `<div class="wiki-explained-row" ${attrs}>` +
       `<button type="button" class="wiki-explained-open" data-explained-open="${esc(g.id)}"${title ? ` title="${title}"` : ""}${unplaced ? " disabled" : ""}>` +
@@ -194,6 +222,11 @@ export function explainedListHtml(groups: ExplainedGroup[], o: ExplainedListOpts
       `<span class="wiki-explained-meta">${esc(meta)}</span></button>` +
       (unplaced
         ? `<div class="wiki-explained-gone">${esc(EXPLAINED_UNPLACED)}${o.chatHref ? ` <a href="${esc(o.chatHref)}" target="_blank" rel="noopener">Open its turns in chat ↗</a>` : ""}</div>`
+        : "") +
+      (out
+        ? `<div class="wiki-explained-outcome" data-outcome="${out.kind}" role="status"><span>${esc(out.text)}</span>` +
+          (out.kind === "check" ? `<button type="button" class="wiki-sel-card-btn" data-discuss-repreview="${esc(out.key)}">Check again</button>` : "") +
+          `</div>`
         : "") +
       `</div>`
     );
@@ -322,10 +355,10 @@ export interface ReopenDecision {
   /** A card is placed. */
   place: boolean;
   /** Where what asked shows: the placed card, the card already open (an
-   *  Apply's own card), the Discuss tab (an Apply's outcome with no card the
-   *  reader would see it on), or nowhere (a link or memo the reader's card
-   *  overrides). */
-  outcome: "card" | "open-card" | "tab" | "none";
+   *  Apply's own card), its group's row in the Explained tab (an Apply's
+   *  outcome with no card the reader would see it on; the Discuss tab until
+   *  P6), or nowhere (a link or memo the reader's card overrides). */
+  outcome: "card" | "open-card" | "row" | "none";
 }
 
 /**
@@ -336,9 +369,10 @@ export interface ReopenDecision {
  * Apply whose card was closed or replaced while it ran opens that card at the
  * outcome") opens its card again over no card or an idle one, as any open
  * does under D11, but never over a typed follow-up or a running turn: then
- * the outcome goes to the Discuss tab. Its own card hidden by a lens keeps
- * the outcome when the page renders (the render's reveal shows it) and sends
- * it to the tab when nothing renders; hidden by graph mode, always the tab.
+ * the outcome goes to its group's row in the Explained tab (P6). Its own card
+ * hidden by a lens keeps the outcome when the page renders (the render's
+ * reveal shows it) and sends it to the row when nothing renders; hidden by
+ * graph mode, always the row.
  * A card it would place under passage text hidden the same ways follows the
  * same two rules (`passage`).
  */
@@ -350,14 +384,14 @@ export function reopenDecision(a: ReopenAsk): ReopenDecision {
       case "other-classic":
         // A card placed under hidden text shows nothing (fix round 2 batch 2):
         // the same outcomes as its own card hidden there.
-        if (a.passage === "graph" || (a.passage === "lens" && !a.render)) return { place: false, outcome: "tab" };
+        if (a.passage === "graph" || (a.passage === "lens" && !a.render)) return { place: false, outcome: "row" };
         return { place: true, outcome: "card" };
       case "same-shown":
         return { place: false, outcome: "open-card" };
       case "same-hidden":
-        return a.render ? { place: false, outcome: "open-card" } : { place: false, outcome: "tab" };
+        return a.render ? { place: false, outcome: "open-card" } : { place: false, outcome: "row" };
       default:
-        return { place: false, outcome: "tab" };
+        return { place: false, outcome: "row" };
     }
   }
   if (a.open !== "none") return { place: false, outcome: "none" };

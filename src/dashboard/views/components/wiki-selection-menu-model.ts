@@ -381,7 +381,7 @@ export function inlineCardAnchor(range: Range, article: Element): { parent: Node
 
 // ── The inline cards' markup ─────────────────────────────────────────────
 
-export type CardKind = "explain" | "where" | "history" | "follow" | "trace";
+export type CardKind = "explain" | "where" | "history" | "follow" | "trace" | "ask" | "page";
 
 const CARD_TITLES: Record<CardKind, string> = {
   explain: "✨ Explain with context",
@@ -389,6 +389,8 @@ const CARD_TITLES: Record<CardKind, string> = {
   history: "🕘 History",
   follow: "＋ Add to Oppfølging",
   trace: "🧭 Trace",
+  ask: "💬 Ask about this",
+  page: "💬 The whole page",
 };
 
 /** A thread turn card's sub line: whose discussion the turn is in, once the
@@ -400,8 +402,15 @@ export function inlineTurnSub(userName: string | null | undefined): string {
 
 /** The card's follow-up box placeholder (Discuss v3 P2). */
 export const CARD_FOLLOW_PLACEHOLDER = "Ask a follow-up about this passage";
+/** The page card's box placeholder (Discuss v3 P6, D13). */
+export const PAGE_CARD_PLACEHOLDER = "Ask the wiki agent about this page";
 /** «✎ Put this in the page» with an empty box (Discuss v3 P3): the Edit turn's question. */
 export const PUT_QUESTION = "Work your last answer into the page at this passage, in the page's own words and form. Propose it as an edit.";
+/** The same on the page card (Discuss v3 P6): no passage, so the answer goes where it belongs. */
+export const PAGE_PUT_QUESTION = "Work your last answer into the page where it belongs, in the page's own words and form. Propose it as an edit.";
+/** The page card's attribute (Discuss v3 P6, D13): its turns are the
+ *  thread's turns with no passage, read from the discussion on each paint. */
+export const PAGE_CARD_ATTR = "data-sel-page";
 /** The box's Send while «Change the wording» marked it to send an Edit turn. */
 export const SEND_AS_EDIT = "Send as edit";
 
@@ -410,25 +419,29 @@ export const SEND_AS_EDIT = "Send as edit";
  *  and a foot under the turns: «⌘ Continue in Claude Code» (painted once the
  *  card has a follow-up, D4) and the follow-up box with «✎ Put this in the
  *  page» (Discuss v3 P3: an Edit turn). `data-sel-turn` is the
- *  card's first turn's key, `data-sel-turns` every turn's in order. The foot is
+ *  card's first turn's key, `data-sel-turns` every turn's in order. The page
+ *  card (`kind` `page`, Discuss v3 P6) is a thread card with no turn yet: an
+ *  empty `turnKey`, {@link PAGE_CARD_ATTR}, and its own placeholder. The foot is
  *  outside the body the turns repaint, so a typed follow-up survives a repaint.
  *  `data-reader-only` keeps it out of every read of the page's own text (a
  *  later selection's context, Explain, fact check). */
 export function inlineCardHtml(kind: CardKind, sub: string, body: string, turnKey: string | null): string {
   const key = turnKey ? esc(turnKey) : "";
+  const page = kind === "page";
+  const thread = turnKey !== null;
   return (
-    `<div class="${SEL_CARD_CLASS}" data-sel-card="${kind}" data-reader-only role="region" aria-label="${esc(CARD_TITLES[kind].replace(/^\S+\s/, ""))}"${turnKey ? ` data-sel-turn="${key}" data-sel-turns="${key}"` : ""}>` +
+    `<div class="${SEL_CARD_CLASS}" data-sel-card="${kind}" data-reader-only role="region" aria-label="${esc(CARD_TITLES[kind].replace(/^\S+\s/, ""))}"${thread ? ` data-sel-turn="${key}" data-sel-turns="${key}"` : ""}${page ? ` ${PAGE_CARD_ATTR}` : ""}>` +
     `<div class="wiki-sel-card-head"><span class="wiki-sel-card-title">${esc(CARD_TITLES[kind])}${sub ? ` <span class="wiki-sel-card-sub">· ${esc(sub)}</span>` : ""}</span>` +
     `<span class="wiki-sel-card-tools">` +
-    (turnKey
+    (thread
       ? `<a class="wiki-sel-card-btn" data-sel-card-chat target="_blank" rel="noopener" hidden title="This page's discussion in /chat">Open in chat ↗</a>` +
         `<button type="button" class="wiki-sel-card-btn" data-sel-card-collapse aria-expanded="true" title="Collapse this card">▾</button>`
       : "") +
     `<button type="button" class="wiki-sel-card-btn" data-sel-card-close aria-label="Close">✕</button></span></div>` +
     `<div class="wiki-sel-card-body">${body}</div>` +
-    (turnKey
+    (thread
       ? `<div class="wiki-sel-card-foot"><div class="wiki-sel-card-cont"></div>` +
-        `<form class="wiki-sel-follow" hidden><input type="text" class="wiki-sel-follow-input" data-sel-followup-input maxlength="${HANDOFF_QUESTION_MAX}" placeholder="${esc(CARD_FOLLOW_PLACEHOLDER)}" aria-label="Follow-up question">` +
+        `<form class="wiki-sel-follow" hidden><input type="text" class="wiki-sel-follow-input" data-sel-followup-input maxlength="${HANDOFF_QUESTION_MAX}" placeholder="${esc(page ? PAGE_CARD_PLACEHOLDER : CARD_FOLLOW_PLACEHOLDER)}" aria-label="${page ? "Question about this page" : "Follow-up question"}">` +
         `<button type="submit" class="wiki-sel-card-btn" data-sel-followup-send>Send</button>` +
         `<button type="button" class="wiki-sel-card-btn" data-sel-put title="Ask the wiki agent to propose an edit of the page from this answer (the box's text, if any, says how)">✎ Put this in the page</button></form>` +
         `<div class="wiki-sel-follow-msg" role="status"></div></div>`
@@ -461,6 +474,10 @@ export function cardContinueHtml(key: string, h: { state: string; note: string; 
 
 /** The note a card shows once its page's discussion was started over elsewhere. */
 export const CARD_CLOSED_ELSEWHERE = "This page's discussion was started over elsewhere, so this card is closed. Select the passage again to ask in the new discussion.";
+/** The same on the page card (Discuss v3 P6). */
+export const PAGE_CARD_CLOSED_ELSEWHERE = "This page's discussion was started over elsewhere, so this card is closed. Open 💬 Discuss again to ask in the new discussion.";
+/** The page card with no turn yet. */
+export const PAGE_CARD_EMPTY = "Ask the wiki agent about the whole page. The questions you ask here, and the ones asked from /chat, stay in this card.";
 
 const LINE_MAX = 160;
 const cut = (s: string, n = LINE_MAX) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

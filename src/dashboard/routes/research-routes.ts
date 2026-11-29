@@ -48,7 +48,7 @@ function wikiThreadTaken(name: string) {
   return {
     nameTaken: true,
     existingThreadName: name,
-    error: `Thread "${name}" is a wiki page's discussion and cannot be opened in chat — open it from the page's Discuss tab.`,
+    error: `Thread "${name}" is a wiki page's discussion and cannot be opened in chat — ask on its page in the wiki reader.`,
   };
 }
 

@@ -3654,7 +3654,7 @@ describe("POST /api/wiki/ask/chat", () => {
         expect(res.status).toBe(409);
         const data = (await res.json()) as { nameTaken?: boolean; error: string; threadId?: string; chatUrl?: string };
         expect(data.nameTaken).toBe(true);
-        expect(data.error).toContain("Discuss tab");
+        expect(data.error).toContain("ask on its page in the wiki reader");
         expect(data.threadId).toBeUndefined();
         expect(data.chatUrl).toBeUndefined();
       }

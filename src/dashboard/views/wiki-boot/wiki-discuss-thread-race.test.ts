@@ -1,17 +1,18 @@
 /**
- * Discuss v2 PR 4, fix round 1: a thread read that started before «Start over»
- * (or before a newer read) never applies its result. The first read is held
- * open while the reader asks, the turn ends and «Start over» closes the
- * thread; the held read then lands with the thread as it was. The next ask
- * must start a new thread, and «Earlier discussions» must list the closed one.
+ * Discuss v2 PR 4, fix round 1: a thread read that started before a newer
+ * read never applies its result. Since Discuss v3 P6 the reader's own way to
+ * a newer read is a send refused 409 `closed` (Start over moved to /chat):
+ * the first read is held open while the reader asks and the turn ends; the
+ * next send finds the thread closed elsewhere, which reads the thread again;
+ * the held read then lands with the thread as it was. The next ask must
+ * start a new thread.
  *
- * Own process: it installs happy-dom's globals and wires the tab's document
- * listeners once, so it is alone in its `bun test` link.
+ * Own process: it installs happy-dom's globals and wires the module's
+ * document listeners once, so it is alone in its `bun test` link.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
-import { DISCUSS_ASK_BTN_ID, DISCUSS_INPUT_ID, initDiscussTab, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
-import { DISCUSS_START_OVER_ID, discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
+import { discussionHere, initDiscussTab, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -46,13 +47,12 @@ const settle = async () => {
   await new Promise((r) => setTimeout(r, 20));
 };
 
-test("a thread read that lands after «Start over» does not bring the closed thread back: the next ask starts a new thread, and «Earlier discussions» lists the closed one", async () => {
+test("a thread read that lands after a newer one (a send refused as closed elsewhere) does not bring the closed thread back: the next ask starts a new thread", async () => {
   const T1 = crypto.randomUUID();
   const TURN1 = crypto.randomUUID();
   const enc = new TextEncoder();
   const posts: Record<string, unknown>[] = [];
   let reads = 0;
-  let closes = 0;
   let releaseFirst: () => void = () => {};
   const firstHeld = new Promise<void>((r) => (releaseFirst = r));
   const q1 = { id: crypto.randomUUID(), role: "user", content: "First?", createdAt: 1, turn: null };
@@ -72,14 +72,12 @@ test("a thread read that lands after «Start over» does not bring the closed th
       }
       return json({ userId: "kari", bot: "ivar", thread: null, messages: [], closed: [{ id: T1, name: "wiki: race", createdAt: 1, closedAt: 3, messages: [q1, a1], messageTotal: 2 }], closedTotal: 1, oneShot: [] });
     }
-    if (url === "/api/wiki/discuss/thread/close") {
-      closes++;
-      return json({ closed: true });
-    }
     if (url === "/api/wiki/discuss") {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       posts.push(body);
-      if (posts.length > 1) return json({ error: "stop here" }, 429);
+      // The second send finds the thread closed elsewhere (Start over in /chat).
+      if (posts.length === 2) return json({ error: "that discussion was closed", reason: "closed" }, 409);
+      if (posts.length > 2) return json({ error: "stop here" }, 429);
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(enc.encode(`event: turn\ndata: ${JSON.stringify({ turnId: TURN1, seq: 1, discussionId: T1, userId: "kari" })}\n\n`));
@@ -93,40 +91,34 @@ test("a thread read that lands after «Start over» does not bring the closed th
     return json({}, 404);
   }) as typeof fetch;
 
-  initDiscussTab({ wiki: () => "w", relPath: () => "plans/race.mdx", switchTab: () => {} });
-  document.body.innerHTML = `<button data-conntab="discuss" hidden>Discuss</button>${discussTabBodyHtml()}`;
+  initDiscussTab({ wiki: () => "w", relPath: () => "plans/race.mdx" });
   setDiscussAgentEnabled(true);
-  const input = document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement;
-  const ask = document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement;
 
-  // q1: the first read starts (held) and the turn runs to its end.
-  input.value = "First?";
-  ask.click();
+  // q1 (the page card's form, no passage): the first read starts (held) and the turn runs to its end.
+  expect("key" in startInlineTurn("First?", null, "explore")).toBe(true);
   await settle();
   expect(reads).toBe(1);
   expect(posts).toHaveLength(1);
   expect(posts[0]!.discussionId).toBeUndefined();
+  expect(discussionHere()!.discussionId).toBe(T1);
 
-  // «Start over»: the thread is closed and read again (the second read answers at once).
-  document.getElementById(DISCUSS_START_OVER_ID)!.click();
+  // q2 posts T1 and is refused as closed elsewhere: the thread is read again (the second read answers at once).
+  expect("key" in startInlineTurn("Second?", null, "explore")).toBe(true);
   await settle();
-  expect(closes).toBe(1);
+  expect(posts[1]!.discussionId).toBe(T1);
   expect(reads).toBe(2);
+  expect(discussionHere()!.discussionId).toBeNull();
 
-  // The first read lands now, with the thread as it was before Start over.
+  // The first read lands now, with the thread as it was before it closed.
   releaseFirst();
   await settle();
-
-  const earlier = document.querySelector(".wiki-discuss-earlier-wrap")!;
-  expect(earlier.querySelector(`[data-earlier-thread="${T1}"]`) !== null).toBe(true);
-  expect(document.querySelectorAll(".wiki-discuss-turns [data-turn-key]").length).toBe(0);
-  expect((document.getElementById(DISCUSS_START_OVER_ID) as HTMLButtonElement).hidden).toBe(true);
+  expect(discussionHere()!.discussionId).toBeNull();
+  expect(discussionHere()!.turns.some((t) => t.turnId === TURN1)).toBe(false);
 
   // The next ask starts a new thread: no discussion id.
-  input.value = "Second?";
-  ask.click();
+  startInlineTurn("Third?", null, "explore");
   await settle();
-  expect(posts).toHaveLength(2);
-  expect(posts[1]!.discussionId).toBeUndefined();
+  expect(posts).toHaveLength(3);
+  expect(posts[2]!.discussionId).toBeUndefined();
   document.body.innerHTML = "";
 });

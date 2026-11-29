@@ -399,10 +399,11 @@ function flashedCopy(page: Page): Promise<number> {
   });
 }
 
-// Fix round 1 (finding B): after a reload the tab reads the turns back from the
-// thread; a follow-up takes its card's first turn's stored context, so its chip
-// reaches the copy the card was asked on, as the first turn's chip does.
-test("after a browser reload, the Discuss tab's chip on a follow-up reaches its card's copy, not the page's first «TWFA»", async ({ page }) => {
+// Fix round 1 (finding B): after a reload the reader reads the turns back from
+// the thread; a follow-up takes its card's first turn's stored context, so the
+// card's group reaches the copy the card was asked on. Since Discuss v3 P6 the
+// group's Explained row reveals it (the Discuss tab's chip per turn until then).
+test("after a browser reload, the Explained row of a card with a follow-up reaches its card's copy, not the page's first «TWFA»", async ({ page }) => {
   test.setTimeout(240_000);
   await openPage(page);
   await explainGamma(page);
@@ -410,14 +411,18 @@ test("after a browser reload, the Discuss tab's chip on a follow-up reaches its 
   await expect.poll(async () => (await rows()).length, { timeout: 30_000 }).toBe(2);
   await page.reload();
   await expect(page.locator("#articleWrap .wiki-article")).toContainText("The morning route adds a stop");
-  await page.locator('[data-conntab="discuss"]').click();
-  for (const seq of [1, 2]) {
-    const chip = page.locator(`.wiki-discuss-turn[data-turn-seq="${seq}"] [data-discuss-chip]`);
-    await expect(chip).toBeVisible({ timeout: 30_000 });
-    await chip.click();
-    expect(await flashedCopy(page)).toBe(2);
-    await shot(page, `4-reload-chip-${seq}`);
-  }
+  // The card the reload brought back is closed, so the row places it anew.
+  const close = page.locator("#articleWrap .wiki-sel-card [data-sel-card-close]");
+  if (await close.count()) await close.first().click();
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
+  await page.locator('[data-conntab="explained"]').click();
+  const row = page.locator("#explainedBody .wiki-explained-row");
+  await expect(row).toHaveCount(1, { timeout: 30_000 });
+  await row.locator("[data-explained-open]").click();
+  expect(await flashedCopy(page)).toBe(2);
+  // Both turns in the card it opened.
+  await expect(card(page).locator(".wiki-sel-turn")).toHaveCount(2);
+  await shot(page, "4-reload-row");
 });
 
 test("«✎ Put this in the page» runs an Edit turn on the engine: the box's text is its question, stored with mode edit and the card's first turn as its origin (Discuss v3 P3)", async ({ page }) => {

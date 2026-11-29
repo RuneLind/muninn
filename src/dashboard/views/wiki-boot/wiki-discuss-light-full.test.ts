@@ -1,19 +1,19 @@
 /**
  * Discuss v3 P5: the light read (`?who=1`, at page open) holds the live
  * thread's turns and id as display data (the Explained tab, the marks, a card
- * reopened after a reload); the full read (the tab shown) outranks it. Since
+ * reopened after a reload); the full read (since Discuss v3 P6 the page
+ * card opened, `loadDiscussThread`; the tab shown before) outranks it. Since
  * fix round 2 (the class check) the light read never writes the id a send
  * posts, and the `cell:` table at the end walks every ordering of the reads,
  * the sends and the resets (`settleLightTurns`' doc comment).
  *
- * Own process: it installs happy-dom's globals and wires the tab's document
- * listeners once, so it is alone in its `bun test` link.
+ * Own process: it installs happy-dom's globals and wires the module's
+ * document listeners once, so it is alone in its `bun test` link.
  */
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { currentTurn } from "../components/wiki-discuss-state.ts";
-import { DISCUSS_ASK_BTN_ID, DISCUSS_INPUT_ID, discussionHere, discussPopOutHrefHere, discussTurnForCard, initDiscussTab, pickDiscussUser, previewDiscussCard, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
-import { DISCUSS_START_OVER_ID, discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
+import { discussionHere, discussPopOutHrefHere, discussTurnForCard, initDiscussTab, loadDiscussThread, pickDiscussUser, previewDiscussCard, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 import { explainedGroups } from "../components/wiki-explained-model.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -32,7 +32,7 @@ beforeAll(() => {
     const next = "value" in desc && desc.value === win ? { ...desc, value: globalThis } : desc;
     Object.defineProperty(globalThis, key, { ...next, configurable: true });
   }
-  initDiscussTab({ wiki: () => "w", relPath: () => rel, switchTab: () => {} });
+  initDiscussTab({ wiki: () => "w", relPath: () => rel });
 });
 
 afterAll(() => {
@@ -47,7 +47,7 @@ afterAll(() => {
 let page = 0;
 beforeEach(() => {
   rel = `plans/p${++page}.mdx`; // a fresh discussion view per test
-  document.body.innerHTML = `<button data-conntab="discuss" hidden>Discuss</button>${discussTabBodyHtml()}`;
+  document.body.innerHTML = "";
 });
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -56,14 +56,12 @@ const settle = async () => {
   for (let i = 0; i < 10; i++) await flush();
   await new Promise((r) => setTimeout(r, 20));
 };
-const showTab = () => document.querySelector('[data-conntab="discuss"]')!.classList.add("active");
 const renderPage = () => setDiscussAgentEnabled(true);
-const liveTurnKeys = () => Array.from(document.querySelectorAll<HTMLElement>(".wiki-discuss-turns [data-turn-key]")).map((e) => e.dataset.turnKey);
-const turnsText = () => document.querySelector(".wiki-discuss-turns")?.textContent ?? "";
-const ask = (q: string) => {
-  (document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement).value = q;
-  (document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement).click();
-};
+/** The full read the reader asks for: 💬 Discuss opening the page card (R4). */
+const fullRead = () => loadDiscussThread(true);
+const liveTurnKeys = () => discussionHere()!.turns.map((t) => t.key);
+/** A whole-page question from the page card's box. */
+const ask = (q: string) => startInlineTurn(q, null, "explore");
 
 /** A stored thread: a question message carrying its ledger row, and its answer. */
 function storedPair(thread: string, turnId: string, seq: number, question: string, o: { answer?: string; endState?: string; edit?: boolean } = {}) {
@@ -134,7 +132,7 @@ test("light only: the page's turns and thread are held at page open as display d
   expect(d.turns[0]!.edit).toBeNull();
 });
 
-test("light then full, same thread: one copy of each turn, the thread kept, the edit previewed once the tab shows it", async () => {
+test("light then full, same thread: one copy of each turn, the thread kept, the edit previewed once a card shows it (not by the read)", async () => {
   const T1 = crypto.randomUUID();
   const turn = crypto.randomUUID();
   const seen = serve(
@@ -144,8 +142,7 @@ test("light then full, same thread: one copy of each turn, the thread kept, the 
   renderPage();
   await settle();
   const held = discussionHere()!.turns[0]!;
-  showTab();
-  renderPage();
+  fullRead();
   await settle();
   const d = discussionHere()!;
   expect(seen.full).toBe(1);
@@ -154,24 +151,28 @@ test("light then full, same thread: one copy of each turn, the thread kept, the 
   // Refreshed in place: the object the cards and a preview in flight hold.
   expect(d.turns[0]).toBe(held);
   expect(d.turns[0]!.fromLight).toBeUndefined();
+  // Since P6 a full read runs for the Explained tab too, which shows no edit: no card, no preview.
+  expect(seen.applies).toHaveLength(0);
+  previewDiscussCard([`s:${turn}`]);
+  await settle();
   expect(seen.applies).toHaveLength(1);
   expect(JSON.parse(seen.applies[0]!)).toEqual({ turnId: turn, preview: true });
 });
 
-test("full then light: the tab shown at the first render reads in full; the light read never runs", async () => {
+test("full right after the first render (💬 Discuss pressed in the same task): the full read outranks the light read, and a later render sends no light read", async () => {
   const T1 = crypto.randomUUID();
   const turn = crypto.randomUUID();
   const seen = serve(
     () => json({ ...who("b-first"), thread: { id: T1 }, messages: storedPair(T1, turn, 1, "First?") }),
     () => full("b-first", T1, storedPair(T1, turn, 1, "First?")),
   );
-  showTab();
   renderPage();
+  fullRead();
   await settle();
   renderPage();
   await settle();
   expect(seen.full).toBe(1);
-  expect(seen.light).toBe(0);
+  expect(seen.light).toBe(1);
   expect(liveTurnKeys()).toEqual([`s:${turn}`]);
   expect(discussionHere()!.turns[0]!.fromLight).toBeUndefined();
 });
@@ -204,7 +205,6 @@ test("light, then a turn this tab runs, then the full read: the send posts no id
   );
   renderPage();
   await settle();
-  showTab();
   ask("Second?"); // starts the full read (held) and the turn
   await settle();
   const live = discussionHere()!.turns.find((t) => t.turnId === turn2)!;
@@ -231,13 +231,11 @@ test("light holds T1, T1 is closed elsewhere, then the full read: T1 leaves the 
   await settle();
   expect(discussionHere()!.discussionId).toBeNull();
   expect(discussionHere()!.lightThreadId).toBe(T1);
-  showTab();
-  renderPage();
+  fullRead();
   await settle();
   const d = discussionHere()!;
   expect(d.discussionId).toBeNull();
   expect(liveTurnKeys()).toEqual([]);
-  expect(document.querySelector(`[data-earlier-thread="${T1}"]`)).not.toBeNull();
   ask("Second?");
   await settle();
   ask("Third?");
@@ -245,7 +243,7 @@ test("light holds T1, T1 is closed elsewhere, then the full read: T1 leaves the 
   expect(seen.posts.map((p) => p.discussionId ?? null)).toEqual([null, null]);
 });
 
-test("a turn running at page open, done when the tab is shown: the tab and the turn say its answer, not «reload» (1b)", async () => {
+test("a turn running at page open, done when the full read lands: the turn says its answer, not «reload» (1b)", async () => {
   const T1 = crypto.randomUUID();
   const turn = crypto.randomUUID();
   serve(
@@ -255,16 +253,13 @@ test("a turn running at page open, done when the tab is shown: the tab and the t
   renderPage();
   await settle();
   expect(discussionHere()!.turns[0]!.state).toBe("dropped");
-  showTab();
-  renderPage();
+  fullRead();
   await settle();
   const t = discussionHere()!.turns;
   expect(t).toHaveLength(1);
   expect(t[0]!.state).toBe("done");
   expect(t[0]!.text).toBe("Six.");
   expect(t[0]!.message).toBeNull();
-  expect(turnsText()).toContain("Six.");
-  expect(turnsText()).not.toMatch(/reload/i);
 });
 
 test("light, then a pick, then the full read: only the picked user's thread and turns", async () => {
@@ -302,8 +297,7 @@ test("auth on (no users listed): the default user moved between the reads, so th
   renderPage();
   await settle();
   expect(discussionHere()!.discussionId).toBeNull();
-  showTab();
-  renderPage();
+  fullRead();
   await settle();
   const d = discussionHere()!;
   expect(d.userId).toBe("u8");
@@ -352,8 +346,7 @@ test("a light-read turn the reader acted on here (Discard) goes with its sibling
   btn.click();
   await settle();
   expect(discussionHere()!.turns[1]!.edit?.state).toBe("discarded");
-  showTab();
-  renderPage();
+  fullRead();
   await settle();
   const d = discussionHere()!;
   expect(d.discussionId).toBeNull();
@@ -363,8 +356,8 @@ test("a light-read turn the reader acted on here (Discard) goes with its sibling
 // ── Fix round 2, the class check: the light read writes display data only ──
 //
 // The invariant: the identity a send posts (`discussionId`) is written by a
-// full read, this tab's own `turn` event, a pick/reset or this tab's Start
-// over, never by a light read; and once the thread the view posts to is
+// full read, this view's own `turn` event, a pick/reset or a send refused as
+// closed elsewhere, never by a light read; and once the thread the view posts to is
 // known (a full read, or a `turn` event), no turn of another thread is left
 // in `turns`. One row per cell: what each POST carried, the thread the view
 // posts to afterwards, `currentTurn`, and what the Explained tab lists.
@@ -551,14 +544,12 @@ function gate(): { wait: Promise<void>; open: () => void } {
 }
 
 const cellPassage = { selection: "x", before: "", after: "", atStart: true, atEnd: true, heading: null } as never;
-type Send = "inline" | "card" | "tab";
+/** `page`: the page card's box (no passage, no origin), which took the retired tab's box's place (P6). */
+type Send = "inline" | "card" | "page";
 function send(w: World, kind: Send): void {
-  if (kind === "inline") startInlineTurn("Explain?", cellPassage, null, "explore", {});
-  else if (kind === "card") startInlineTurn("More?", cellPassage, null, "explore", { originTurnId: w.id("a1") });
-  else {
-    showTab();
-    ask("Tab?");
-  }
+  if (kind === "inline") startInlineTurn("Explain?", cellPassage, "explore", {});
+  else if (kind === "card") startInlineTurn("More?", cellPassage, "explore", { originTurnId: w.id("a1") });
+  else ask("Page?");
 }
 const pressOn = (attr: string, key: string) => {
   const btn = document.createElement("button");
@@ -608,7 +599,7 @@ interface Cell {
   want: Outcome;
 }
 
-const sendCells: Cell[] = (["inline", "card", "tab"] as Send[]).flatMap((kind): Cell[] => [
+const sendCells: Cell[] = (["inline", "card", "page"] as Send[]).flatMap((kind): Cell[] => [
   {
     // T1 closed elsewhere after page open, no live thread; the full read is held until the send has answered.
     name: `${kind} send before any full read lands (light T1 closed elsewhere)`,
@@ -635,8 +626,7 @@ const sendCells: Cell[] = (["inline", "card", "tab"] as Send[]).flatMap((kind): 
       const T1 = await openOnT1(w);
       w.closeElsewhere(T1);
       w.fullMode = 500;
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       send(w, kind);
       await settle();
@@ -653,8 +643,7 @@ const sendCells: Cell[] = (["inline", "card", "tab"] as Send[]).flatMap((kind): 
       const T1 = await openOnT1(w);
       w.closeElsewhere(T1);
       w.thread("T2", [{ label: "b1", question: "B?" }]);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       send(w, kind);
       await settle();
@@ -678,8 +667,7 @@ const eventCells: Cell[] = [
     name: "light, then the full read of the same thread",
     async run(w) {
       await openOnT1(w);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
     },
     want: { posts: [], postsTo: "T1", current: "a2", explained: ["a2", "a1"] },
@@ -690,8 +678,7 @@ const eventCells: Cell[] = [
       const T1 = await openOnT1(w);
       w.closeElsewhere(T1);
       w.thread("T2", [{ label: "b1", question: "B?" }]);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       expect(discussionHere()!.lightThreadId ?? null).toBeNull();
     },
@@ -702,8 +689,7 @@ const eventCells: Cell[] = [
     async run(w) {
       const T1 = await openOnT1(w);
       w.closeElsewhere(T1);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       expect(discussPopOutHrefHere()).toBeNull();
     },
@@ -711,15 +697,14 @@ const eventCells: Cell[] = [
   },
   ...([500, 0, 403, 409] as const).map(
     (mode): Cell => ({
-      name: `light, then the full read ${mode === 500 || mode === 0 ? "fails" : "is refused"} (${mode}); a tab send on the still-live T1`,
+      name: `light, then the full read ${mode === 500 || mode === 0 ? "fails" : "is refused"} (${mode}); a page-card send on the still-live T1`,
       async run(w) {
         await openOnT1(w);
         w.fullMode = mode;
-        showTab();
-        renderPage();
+        fullRead();
         await settle();
         expect(discussionHere()!.load).toBe("failed");
-        ask("Tab?");
+        ask("Page?");
         await settle();
       },
       // The send posts no id; the engine runs it on the live T1, so the snapshot stays beside it.
@@ -732,8 +717,7 @@ const eventCells: Cell[] = [
       w.lightMode = 403;
       await openOnT1(w);
       expect(discussionHere()!.turns).toEqual([]);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
     },
     want: { posts: [], postsTo: "T1", current: "a2", explained: ["a2", "a1"] },
@@ -749,12 +733,14 @@ const eventCells: Cell[] = [
       w.closeElsewhere(T1);
       w.thread("T2", [{ label: "b1", question: "B?", edit: true }]);
       w.applies.length = 0;
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
-      // T2's edit is the current one: previewed, Apply offered.
+      // T2's edit is the current one, previewed once a card shows it (P6: never by the read alone).
+      expect(w.applies).toEqual([]);
+      previewDiscussCard([`s:${w.id("b1")}`]);
+      await settle();
       expect(w.applies.map((a) => w.label(a.turnId))).toEqual(["b1"]);
-      ask("Tab?");
+      ask("Page?");
       await settle();
     },
     want: { posts: [["T2", 200]], postsTo: "T2", current: "T2#2", explained: ["b1", "T2#2"] },
@@ -768,8 +754,7 @@ const eventCells: Cell[] = [
       pressOn("data-discuss-discard", `s:${w.id("a2")}`);
       await settle();
       const held = discussionHere()!.turns[1]!;
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       expect(discussionHere()!.turns[1]).toBe(held);
       expect(held.edit?.state).toBe("discarded");
@@ -777,20 +762,18 @@ const eventCells: Cell[] = [
     want: { posts: [], postsTo: "T1", current: "a2", explained: ["a2", "a1"] },
   },
   {
-    name: "light, a1's tools opened, its passage looked for (gone) and its handover tried, then the full read of the same thread: all kept",
+    name: "light, a1's tools opened and its handover tried, then the full read of the same thread: all kept",
     async run(w) {
       await openOnT1(w);
       pressOn("data-discuss-tools", `s:${w.id("a1")}`);
-      pressOn("data-discuss-chip", `s:${w.id("a1")}`);
       pressOn("data-discuss-continue", `s:${w.id("a1")}`); // the fake answers 404: a failed handover
       await settle();
       const a1 = discussionHere()!.turns[0]!;
-      expect([a1.toolsOpen, a1.passageGone, a1.handover?.state]).toEqual([true, true, "failed"]);
-      showTab();
-      renderPage();
+      expect([a1.toolsOpen, a1.handover?.state]).toEqual([true, "failed"]);
+      fullRead();
       await settle();
       expect(discussionHere()!.turns[0]).toBe(a1);
-      expect([a1.toolsOpen, a1.passageGone, a1.handover?.state]).toEqual([true, true, "failed"]);
+      expect([a1.toolsOpen, a1.handover?.state]).toEqual([true, "failed"]);
     },
     want: { posts: [], postsTo: "T1", current: "a2", explained: ["a2", "a1"] },
   },
@@ -807,8 +790,7 @@ const eventCells: Cell[] = [
       await settle();
       w.closeElsewhere(T1);
       w.thread("T2", [{ label: "b1", question: "B?" }]);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       expect(discussionHere()!.turns.some((t) => t.key === key)).toBe(false);
       expect(discussTurnForCard(key)).toMatchObject({ current: false, turn: { edit: { state: "applying" } } });
@@ -829,8 +811,11 @@ const eventCells: Cell[] = [
       w.previewAnswer = "lost";
       w.closeElsewhere(T1);
       w.thread("T2", [{ label: "b1", question: "B?" }]);
-      // The outcome, not written to a card here, opens the tab: its full read finds T2.
+      // The outcome has no card here (it goes to the Explained row); the page card opened then reads in full and finds T2.
       pressOn("data-discuss-apply", key);
+      await settle();
+      expect(w.full).toBe(0);
+      fullRead();
       await settle();
       expect(w.full).toBe(1);
       expect(discussTurnForCard(key)?.turn.edit).toMatchObject({ state: "failed", retry: "lost" });
@@ -865,8 +850,7 @@ const eventCells: Cell[] = [
     name: "full read holds T1, Start over elsewhere, then a card's first turn: 409 closed, the card closes, the thread read again",
     async run(w) {
       const T1 = await openOnT1(w);
-      showTab();
-      renderPage();
+      fullRead();
       await settle();
       w.closeElsewhere(T1);
       send(w, "inline");
@@ -875,21 +859,6 @@ const eventCells: Cell[] = [
       await settle();
     },
     want: { posts: [["T1", 409], [null, 200]], postsTo: "N1", current: "N1#1", explained: ["N1#1"] },
-  },
-  {
-    name: "full read holds T1, Start over in this tab, then a send",
-    async run(w) {
-      await openOnT1(w);
-      showTab();
-      renderPage();
-      await settle();
-      (document.getElementById(DISCUSS_START_OVER_ID) as HTMLButtonElement).click();
-      await settle();
-      expect(w.closes).toBe(1);
-      ask("Tab?");
-      await settle();
-    },
-    want: { posts: [[null, 200]], postsTo: "N1", current: "N1#1", explained: ["N1#1"] },
   },
 ];
 

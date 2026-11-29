@@ -25,10 +25,9 @@ import {
   openDiscussHandoff,
   setDiscussHandoffEnabled,
 } from "../components/wiki-discuss-handoff.ts";
-import { DISCUSS_ASK_BTN_ID, DISCUSS_INPUT_ID, discussAgentOn, initDiscussTab, setDiscussAgentEnabled } from "../components/wiki-discuss-tab.ts";
-import { discussTabBodyHtml } from "../components/wiki-discuss-tab-view.ts";
+import { discussAgentOn, discussHeldOffHere, initDiscussTab, startInlineTurn } from "../components/wiki-discuss-tab.ts";
 import { SEL_HANDOFF_BTN_ID } from "../components/wiki-selection-menu-model.ts";
-import { applyWikiReadonlyInputLocks, installWikiReadonlyGuard, WIKI_READONLY_INPUT_PLACEHOLDER } from "../components/wiki-readonly-client.ts";
+import { installWikiReadonlyGuard } from "../components/wiki-readonly-client.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -822,7 +821,8 @@ describe("«Ask Claude Code»: the selection is read when the control is activat
 
 describe("a refused turn does not unlock the discussion while a later one runs (fix round 2 batch 3)", () => {
   // Turn 1 is refused (no seq), turn 2 streams (seq 1): `discussionLive` is
-  // what keeps a third ask from the box or from «Ask here» from being sent.
+  // what keeps a third ask from a card's box (here the page card's form) or
+  // from «Ask here» from being sent.
   // Placed before the read-only tests: the guard they install stays on
   // `document` for the rest of the file and cancels the Ask button's click.
   const realFetch = globalThis.fetch;
@@ -831,14 +831,13 @@ describe("a refused turn does not unlock the discussion while a later one runs (
     globalThis.fetch = realFetch;
   });
 
-  test("a third ask from the box or «Ask here» is not sent, and Follow up is disabled while turn 2 runs", async () => {
+  test("a third ask from a card's box or «Ask here» is not sent, and the cards' Send is held with the reason while turn 2 runs", async () => {
     const rel = "plans/live-gate.mdx";
-    initDiscussTab({ wiki: () => "w", relPath: () => rel, switchTab: () => {} });
+    initDiscussTab({ wiki: () => "w", relPath: () => rel });
     initDiscussHandoff({ wiki: () => "w", relPath: () => rel });
     document.body.innerHTML =
       `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
-      `<div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div>` +
-      `<button data-conntab="discuss" hidden>Discuss</button>${discussTabBodyHtml()}`;
+      `<div id="articleWrap"><div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div></div>`;
     const enc = new TextEncoder();
     let closed = false;
     let close: () => void = () => {};
@@ -863,26 +862,19 @@ describe("a refused turn does not unlock the discussion while a later one runs (
     try {
       setDiscussHandoffEnabled(true, true);
       expect(discussAgentOn()).toBe(true);
-      const input = document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement;
-      const btn = document.getElementById(DISCUSS_ASK_BTN_ID) as HTMLButtonElement;
       const settle = async () => {
         for (let i = 0; i < 10; i++) await flush();
       };
-      input.value = "First?";
-      btn.click();
+      expect("key" in startInlineTurn("First?", null, "explore")).toBe(true);
       await settle();
       expect(sent.length).toBe(1);
-      expect(btn.disabled).toBe(false);
-      input.value = "Second?";
-      btn.click();
+      expect(discussHeldOffHere()).toBe(null);
+      expect("key" in startInlineTurn("Second?", null, "explore")).toBe(true);
       await settle();
       expect(sent.length).toBe(2);
-      // Turn 2 runs: the box's third ask is not sent, and Follow up is disabled.
-      expect(btn.textContent).toBe("Follow up");
-      expect(btn.disabled).toBe(true);
-      input.value = "Third?";
-      btn.click();
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      // Turn 2 runs: a third ask is refused before any request, and a card's Send is held with why.
+      expect(discussHeldOffHere()).toContain("still running");
+      expect(startInlineTurn("Third?", null, "explore")).toMatchObject({ busy: true });
       await settle();
       expect(sent.length).toBe(2);
       // «Ask here» from the panel: not sent either; the panel says why.
@@ -893,11 +885,11 @@ describe("a refused turn does not unlock the discussion while a later one runs (
       await settle();
       expect(sent.length).toBe(2);
       expect(panel.querySelector(".wiki-handoff-status")!.textContent).toContain("still running");
-      // Turn 2 ends: the button is enabled again.
+      // Turn 2 ends: the cards' Send is free again.
       close();
       await settle();
       await new Promise((r) => setTimeout(r, 20));
-      expect(btn.disabled).toBe(false);
+      expect(discussHeldOffHere()).toBe(null);
     } finally {
       close();
       setDiscussHandoffEnabled(false);
@@ -924,10 +916,10 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
   const flush = () => new Promise((r) => setTimeout(r, 0));
   const pageHtml = () =>
     `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
-    `<div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div>`;
+    `<div id="articleWrap"><div class="wiki-article"><h2>Brief</h2><p>The pier opens at six.</p></div></div>`;
 
   beforeAll(() => {
-    initDiscussTab({ wiki: () => "w", relPath: () => "plans/harbour.mdx", switchTab: () => {} });
+    initDiscussTab({ wiki: () => "w", relPath: () => "plans/harbour.mdx" });
   });
   afterAll(() => {
     globalThis.fetch = realFetch;
@@ -964,6 +956,22 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     document.body.innerHTML = "";
   });
 
+  test("PR 920 fix round 1 H2: on an explainer page the whole-page panel offers Copy prompt only, never «Ask here» (no page card there)", () => {
+    initDiscussHandoff({ wiki: () => "w", relPath: () => "plans/harbour.mdx" });
+    document.body.innerHTML =
+      `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
+      `<div id="articleWrap"><div class="wiki-article-head"><h1>Explainer</h1></div><iframe class="wiki-explainer-frame"></iframe></div>`;
+    setDiscussHandoffEnabled(true, true);
+    expect(discussAgentOn()).toBe(true);
+    document.getElementById(DISCUSS_HANDOFF_PAGE_BTN_ID)!.click();
+    expect(panelEl().hidden).toBe(false);
+    expect(panelEl().querySelector('[data-handoff="copy"]') !== null).toBe(true);
+    // Compare by identity flag: a failing toBeNull on a happy-dom node hangs its diff printer.
+    expect(panelEl().querySelector('[data-handoff="ask-here"]') === null).toBe(true);
+    setDiscussHandoffEnabled(false);
+    document.body.innerHTML = "";
+  });
+
   test("⌘/Ctrl+Enter in the panel sends nothing to the agent on a read-only wiki, even with the agent flag on", async () => {
     document.body.innerHTML = pageHtml();
     stubFetch(() => new Response(JSON.stringify({ error: "x" }), { status: 403, headers: { "Content-Type": "application/json" } }));
@@ -982,32 +990,11 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     q.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
     for (let i = 0; i < 5; i++) await flush();
     expect(calls.filter((c) => c.url.startsWith("/api/wiki/discuss"))).toEqual([]);
-    // The panel's own check answered, not a busy note from the tab.
+    // The panel's own check answered, not a busy note.
     expect(panelEl().querySelector(".wiki-handoff-status")!.textContent).toContain("read-only");
     delete g.__WIKI_READONLY_WIKI__;
     document.body.classList.remove("wiki-readonly", "wiki-readonly-wiki");
     setDiscussHandoffEnabled(false);
     document.body.innerHTML = "";
-  });
-});
-
-describe("the Discuss box on a read-only wiki (fix round 1 batch 4)", () => {
-  // The boot-time locks set the read-only placeholder once; a paint after them
-  // (every page render calls `setDiscussAgentEnabled`) must not undo it.
-  test("a paint keeps the read-only placeholder and the box disabled", () => {
-    initDiscussTab({ wiki: () => "w", relPath: () => "plans/harbour.mdx", switchTab: () => {} });
-    document.body.innerHTML = `<button data-conntab="discuss" hidden>Discuss</button>${discussTabBodyHtml()}`;
-    g.__WIKI_READONLY_WIKI__ = true;
-    try {
-      applyWikiReadonlyInputLocks();
-      const input = document.getElementById(DISCUSS_INPUT_ID) as HTMLTextAreaElement;
-      expect(input.placeholder).toBe(WIKI_READONLY_INPUT_PLACEHOLDER);
-      setDiscussAgentEnabled(true);
-      expect(input.placeholder).toBe(WIKI_READONLY_INPUT_PLACEHOLDER);
-      expect(input.disabled).toBe(true);
-    } finally {
-      delete g.__WIKI_READONLY_WIKI__;
-      document.body.innerHTML = "";
-    }
   });
 });

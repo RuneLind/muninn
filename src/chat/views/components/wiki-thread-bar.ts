@@ -1,9 +1,9 @@
 // A wiki thread's page bar in /chat (Discuss v3 P4) — a browser JS string for
 // injection INSIDE the CHAT_SCRIPT IIFE, after threadManagerScript().
 //
-// What the reader pane's Discuss tab had, so /chat can read the whole thread
-// once the tab is gone (P6): the page named (title · wiki · «↩ Back to the
-// page»), «Start over» (closes through the tab's route; /chat cannot open the
+// What the reader pane's Discuss tab had, so /chat reads the whole thread now
+// that the tab is gone (P6): the page named (title · wiki · «↩ Back to the
+// page»), «Start over» (closes through the reader's route; /chat cannot open the
 // next thread, D14), «Earlier discussions» (the page's closed threads, from the
 // thread read's list-only form), an Explain question drawn as a chip from its
 // ledger row, and «⌘ Continue in Claude Code» under the last answer.

@@ -63,5 +63,5 @@ t=$(mktemp); sed -n '<N>p' src/dashboard/reference/notes.md | fold -s -w 2000 > 
 - Section bar (`wiki-section-bar.ts`) [trap]
 - What's new — batch mode (`digest.ts`, `digest-changed-pages.ts`, `.wiki-reader.json` `whatsNew`) [trap]
 - Ask Claude Code (`wiki-discuss-handoff.ts`, `wiki-discuss-text.ts`) [trap]
-- Discuss tab (`wiki-discuss-tab.ts`, `wiki-discuss-state.ts`, `wiki-discuss-tab-view.ts`) [trap]
+- Discuss turns and the page card (`wiki-discuss-tab.ts`, `wiki-discuss-state.ts`, `wiki-discuss-tab-view.ts`) [trap]
 - Selection menu (`wiki-selection-menu.ts`, `wiki-selection-menu-model.ts`) [trap]

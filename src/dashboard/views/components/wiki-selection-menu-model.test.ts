@@ -308,6 +308,19 @@ describe("the mentions cards", () => {
     expect(el.textContent).toContain("First <mention>");
     expect(historyHtml(body({ commits: [], log: [] }))).toContain("No commit or log.md entry");
   });
+  test("Discuss v3 P6: the page card is a thread card with no turn yet: its own mark, title and placeholder, the same head and foot", () => {
+    const el = new Window().document.createElement("div");
+    el.innerHTML = inlineCardHtml("page", "a turn in Kari's discussion of this page", "", "");
+    const card = el.firstElementChild!;
+    expect(card.hasAttribute("data-sel-page")).toBe(true);
+    expect([card.getAttribute("data-sel-turn"), card.getAttribute("data-sel-turns")]).toEqual(["", ""]);
+    expect(card.querySelector(".wiki-sel-card-title")!.textContent).toContain("💬 The whole page");
+    expect(card.querySelector("[data-sel-followup-input]")!.getAttribute("placeholder")).toBe("Ask the wiki agent about this page");
+    for (const sel of ["[data-sel-card-chat]", "[data-sel-card-collapse]", "[data-sel-card-close]", "[data-sel-put]", ".wiki-sel-card-cont"]) expect(card.querySelector(sel)).not.toBeNull();
+    // Any other card has no page mark; an «Ask here» card is a passage's thread card.
+    expect(inlineCardHtml("ask", "", "", "t1")).not.toContain("data-sel-page");
+    expect(inlineCardHtml("ask", "", "", "t1")).toContain("💬 Ask about this");
+  });
   test("a card is reader-only, and always has ✕; a thread card has «Open in chat ↗», Collapse and a follow-up box outside its body", () => {
     const html = inlineCardHtml("explain", "", "<p>body</p>", "t3");
     expect(html).toContain("data-reader-only");

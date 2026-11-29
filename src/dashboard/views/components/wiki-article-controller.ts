@@ -44,7 +44,7 @@ import type { ReaderPayload } from "../../../wiki/render.ts";
 import { adoptLiveFactIssues, type LiveFactsPayload } from "./wiki-live-facts.ts";
 import type { RelatedOrder } from "./wiki-recents.ts";
 import type { WorkedGate } from "./wiki-activity-rank.ts";
-import { discussAgentOn } from "./wiki-discuss-tab.ts";
+import { discussPageOn } from "./wiki-discuss-tab.ts";
 
 /** What the article controller reads and calls on the shell, read live through
  *  a function so a value the shell reassigns is never a stale copy. Every
@@ -1045,13 +1045,13 @@ export function switchConnTab(tab: string, focus?: boolean): void {
   // The STALE tab is absent where its routes are (the read slice) and hidden
   // on a read-only instance (D25): the rail stays on Connections there. Decided
   // before the active mark, so only the tab actually shown is marked (A12).
-  // Discuss's tab (P3) only on a page whose wiki has an agent for this viewer; Explained (v3 P5, `explainedOn`) also needs an article.
-  if ((tab === "stale" && !staleTabAvailable()) || (tab === "discuss" && !discussAgentOn()) || (tab === "explained" && !(discussAgentOn() && document.querySelector("#articleWrap .wiki-article")))) tab = "conn";
+  // Explained (Discuss v3 P5) only where `discussPageOn`: the wiki agent for this viewer, and an article (the page card's gate too).
+  if ((tab === "stale" && !staleTabAvailable()) || (tab === "explained" && !discussPageOn())) tab = "conn";
   document.querySelectorAll(".wiki-conn-tab").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-conntab") === tab);
   });
   // Each tab's body and how it shows; Connections' when no other tab is on.
-  const bodies: [string, string, string][] = [["connBody", "conn", ""], ["askBody", "ask", "flex"], ["staleBody", "stale", ""], ["discussBody", "discuss", "flex"], ["explainedBody", "explained", "flex"]];
+  const bodies: [string, string, string][] = [["connBody", "conn", ""], ["askBody", "ask", "flex"], ["staleBody", "stale", ""], ["explainedBody", "explained", "flex"]];
   for (const [id, name, display] of bodies) {
     const el = document.getElementById(id);
     if (el) el.style.display = tab === name || (name === "conn" && !bodies.some((b) => b[1] === tab)) ? display : "none";
