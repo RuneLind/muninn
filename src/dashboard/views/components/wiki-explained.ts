@@ -435,8 +435,10 @@ function openGroup(id: string, o: { collapsed?: boolean; quiet?: boolean } = {})
 }
 
 /** D6: the selection's copy, compared with each explained group's place. A
- *  follow-up («Oppfølging») group counts too: one card and one ✨ mark per
- *  copy, or a second Explain there stacked two marks (fix round 1 batch 5). */
+ *  follow-up («Oppfølging») group counts too, so an Explain pressed second
+ *  opens that card instead of stacking a second mark (fix round 1 batch 5).
+ *  «Add to Oppfølging» pressed second does not come here (the menu calls this
+ *  hook for Explain only), so it can still put a second group on one copy. */
 function reExplain(range: Range): boolean {
   const wrap = document.getElementById("articleWrap");
   if (!wrap || !explainedOn()) return false;
