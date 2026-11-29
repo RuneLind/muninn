@@ -172,6 +172,8 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, REL), PAGE, "utf8");
   await writeFile(path.join(root, OTHER), OTHER_PAGE, "utf8");
   await writeFile(path.join(root, ".wiki-agent.md"), RULES, "utf8");
+  // A tracker, so graph mode answers (the hidden-card rows of fix round 1 batch 2).
+  await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ trackers: [{ id: "jira", projects: ["DEMO"], hosts: ["example.invalid"] }] }), "utf8");
   const init = spawnSync("git", ["init", "-q", "-b", "main", root], { encoding: "utf8" });
   if (init.status !== 0) throw new Error(`git init: ${init.stderr}`);
   git("config", "user.name", "e2e");
@@ -596,8 +598,9 @@ async function editOn(id: string): Promise<void> {
   await sql!`UPDATE wiki_discuss_turns SET proposed_edit = ${sql!.json({ edits: [{ claimIndex: 0, verdict: "", old: OLD, new: NEW, reason: "R2." }], dropped: [], overLimit: false } as never)} WHERE id = ${id}`;
 }
 
-// P5 fix round 1 batch 2: a link, the memo and an Apply's end never replace a
-// card the reader has open (`reopenDecision`); the memo is a reload's only.
+// P5 fix round 1 batch 2: a link and the memo never replace a card the reader
+// has open, and an Apply's end never replaces a typed follow-up or a running
+// turn (`reopenDecision`); the memo is a reload's only.
 
 test("fix round 1 batch 2 (R1): a link in whose read is slow leaves the card the reader opened meanwhile, mid-stream, where it is", async ({ page }) => {
   test.setTimeout(300_000);
@@ -712,6 +715,120 @@ test("fix round 1 batch 2: an Apply whose own card is hidden with its text when 
   await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
   await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="refused"]')).toBeVisible();
   // The hidden card stays where it is, and stays the only card.
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  await expect(card(page)).toBeHidden();
+});
+
+/** The fixture with a Fold Overview hides (`for="dev"`) before the plain one. */
+const PAGE_DEV = PAGE.replace('<Fold title="More">', '<Fold title="Dev notes" for="dev">\n\nDev TWFA text here.\n\n</Fold>\n\n<Fold title="More">');
+const foldSummary = (page: Page, title: string) => page.locator(`#articleWrap .wiki-article details.fold:has(summary:has-text("${title}")) > summary`);
+
+/** Hold the Apply's write until `release()`; `seen` resolves when it is sent. */
+async function holdApply(page: Page): Promise<{ seen: Promise<void>; release: () => void }> {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let arrived!: () => void;
+  const seen = new Promise<void>((r) => (arrived = r));
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (typeof body.previewHash === "string") {
+      arrived();
+      await held;
+    }
+    await route.continue();
+  });
+  return { seen, release };
+}
+
+test("fix round 1 batch 2 correction: an Apply that ends after the reader opened another card and left it idle opens the Apply's card over it (D11), at the outcome; the Discuss tab stays closed", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "TWFA", "The TWFA gamma");
+  await explain(page, "the date", "compares the frontmatter");
+  const rows = await ledger();
+  const applyRow = rows[rows.length - 1]!;
+  await editOn(applyRow.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await expect(marks(page)).toHaveCount(2, { timeout: 30_000 });
+  const key = await card(page).getAttribute("data-sel-turn");
+  const { seen, release } = await holdApply(page);
+  await ready.locator("[data-discuss-apply]").click();
+  await seen;
+  // While the Apply runs: open gamma's card from its mark and leave its box empty.
+  await marks(page).first().click();
+  await expect.poll(() => cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(true);
+  await expect(card(page)).not.toHaveAttribute("data-sel-turn", key!);
+  release();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE.replace(OLD, NEW));
+  const back = page.locator(`#articleWrap .wiki-sel-card[data-sel-turns~="${key}"]`);
+  await expect(back.locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  expect(await cardAfter(page, "gamma copy is the one.", "TWFA delta")).toBe(false);
+  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+});
+
+/** An Apply that writes while the reader hides its own card's passage by `how`. */
+async function applyHidden(page: Page, how: "fold" | "lens" | "graph"): Promise<void> {
+  await writePage(PAGE_DEV);
+  await openPage(page);
+  if (how === "fold") {
+    await foldSummary(page, "More").click();
+    await explain(page, "Folded TWFA text here.", "More");
+  } else if (how === "lens") {
+    await foldSummary(page, "Dev notes").click();
+    await explain(page, "Dev TWFA text here.", "Dev notes");
+  } else {
+    await explain(page, "pier opens at six", "The north pier");
+  }
+  const [t1] = await ledger();
+  await editOn(t1!.id);
+  await page.reload();
+  const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  const { seen, release } = await holdApply(page);
+  await ready.locator("[data-discuss-apply]").click();
+  await seen;
+  if (how === "fold") {
+    // Closed after the reload; opened, then closed by the reader.
+    await foldSummary(page, "More").click();
+    await foldSummary(page, "More").click();
+    await expect(page.locator('#articleWrap .wiki-article details.fold:has(summary:has-text("More"))')).not.toHaveAttribute("open", "");
+  } else if (how === "lens") {
+    await page.locator('button[data-lens="overview"]').first().click();
+    await expect(card(page)).toBeHidden();
+  } else {
+    await page.locator("#wikiGraphToggle").click();
+    await expect(card(page)).toBeHidden();
+  }
+  release();
+  await expect.poll(() => readFile(path.join(root, REL), "utf8")).toBe(PAGE_DEV.replace(OLD, NEW));
+}
+
+test("fix round 1 batch 2 correction: a closed Fold does not hide a card (it sits after the Fold), so an Apply that writes after the reader closed its card's Fold ends on that card", async ({ page }) => {
+  test.setTimeout(300_000);
+  await applyHidden(page, "fold");
+  await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+});
+
+test("fix round 1 batch 2 correction: an Apply that writes while Overview hides its card ends on that card: the render's reveal switches to All and the card shows its outcome", async ({ page }) => {
+  test.setTimeout(300_000);
+  await applyHidden(page, "lens");
+  await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-all/);
+  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
+  await expect(page.locator('[data-conntab="discuss"]')).not.toHaveClass(/active/);
+});
+
+test("fix round 1 batch 2 correction: an Apply that writes while graph mode hides its card puts its outcome in the Discuss tab (the render leaves graph mode on and the card hidden)", async ({ page }) => {
+  test.setTimeout(300_000);
+  await applyHidden(page, "graph");
+  await expect(page.locator('[data-conntab="discuss"]')).toHaveClass(/active/, { timeout: 30_000 });
+  await expect(page.locator('#discussBody .wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#wikiGraphToggle")).toHaveClass(/\bon\b/);
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   await expect(card(page)).toBeHidden();
 });

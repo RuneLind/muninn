@@ -212,11 +212,13 @@ export function groupForLink(groups: ExplainedGroup[], turn: string): ExplainedG
 export type ReopenSource = "link" | "memo" | "apply";
 
 /** What the page shows when a reopen asks, as `wiki-explained.ts` reads it:
- *  no card; the asking group's own card, where the reader sees it or hidden
- *  with its text (a lens, a closed Fold, graph mode); another passage's
- *  thread card, idle, with a typed follow-up or running a turn; a card that
- *  is no thread card (the classic Explain stream, a Trace card, an error). */
-export type OpenNow = "none" | "same-shown" | "same-hidden" | "other-idle" | "other-draft" | "other-streaming" | "other-classic";
+ *  no card; the asking group's own card, where the reader sees it, hidden
+ *  with its text by a lens (which a render's reveal undoes), or hidden by
+ *  graph mode (which nothing undoes); another passage's thread card, idle,
+ *  with a typed follow-up or running a turn (a classic Explain card still
+ *  streaming counts as running); a card that is no thread card and is done
+ *  (a finished classic Explain answer, a Trace card, an error). */
+export type OpenNow = "none" | "same-shown" | "same-hidden" | "same-graph" | "other-idle" | "other-draft" | "other-streaming" | "other-classic";
 
 /** The page render a reopen runs in: the document's first render after a
  *  browser reload, its first render after any other load, or a render after
@@ -229,31 +231,48 @@ export interface ReopenAsk {
   load: LoadKind;
   /** A card was placed since the page loaded (a link counts only before one). */
   openedSinceLoad: boolean;
+  /** An Apply's end only: the Apply wrote, so the page renders again. */
+  render?: boolean;
 }
 
 export interface ReopenDecision {
   /** A card is placed. */
   place: boolean;
   /** Where what asked shows: the placed card, the card already open (an
-   *  Apply's own card, shown), the Discuss tab (an Apply's outcome with no
-   *  card for it), or nowhere (a link or memo the reader's card overrides). */
+   *  Apply's own card), the Discuss tab (an Apply's outcome with no card the
+   *  reader would see it on), or nowhere (a link or memo the reader's card
+   *  overrides). */
   outcome: "card" | "open-card" | "tab" | "none";
 }
 
 /**
- * The one rule for a card opened again (D11: one card at a time): a reopen
- * never replaces a card the reader has open, idle or not, and its own group's
- * card hidden with its text counts as open, not as showing. A link counts only
- * on the page load's first render with no card placed since; the memo only on
- * the first render after a browser reload. An Apply's end with no card open
- * opens its card again, whatever the load.
+ * The one rule for a card opened again (D11: one card at a time). A link and
+ * the memo never replace a card the reader has open: a link counts only on
+ * the page load's first render with no card placed since, the memo only on
+ * the first render after a browser reload. An Apply's end (P5 slice: "an
+ * Apply whose card was closed or replaced while it ran opens that card at the
+ * outcome") opens its card again over no card or an idle one, as any open
+ * does under D11, but never over a typed follow-up or a running turn: then
+ * the outcome goes to the Discuss tab. Its own card hidden by a lens keeps
+ * the outcome when the page renders (the render's reveal shows it) and sends
+ * it to the tab when nothing renders; hidden by graph mode, always the tab.
  */
 export function reopenDecision(a: ReopenAsk): ReopenDecision {
-  if (a.open !== "none") {
-    if (a.source !== "apply") return { place: false, outcome: "none" };
-    return a.open === "same-shown" ? { place: false, outcome: "open-card" } : { place: false, outcome: "tab" };
+  if (a.source === "apply") {
+    switch (a.open) {
+      case "none":
+      case "other-idle":
+      case "other-classic":
+        return { place: true, outcome: "card" };
+      case "same-shown":
+        return { place: false, outcome: "open-card" };
+      case "same-hidden":
+        return a.render ? { place: false, outcome: "open-card" } : { place: false, outcome: "tab" };
+      default:
+        return { place: false, outcome: "tab" };
+    }
   }
-  if (a.source === "apply") return { place: true, outcome: "card" };
+  if (a.open !== "none") return { place: false, outcome: "none" };
   if (a.source === "link") return a.load !== "in-app" && !a.openedSinceLoad ? { place: true, outcome: "card" } : { place: false, outcome: "none" };
   return a.load === "reload" ? { place: true, outcome: "card" } : { place: false, outcome: "none" };
 }

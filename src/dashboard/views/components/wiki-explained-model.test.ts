@@ -143,34 +143,12 @@ test("otherPageLinks: this wiki's open page threads other than the page, once ea
 });
 
 /**
- * P5 fix round 1 batch 2: every cell of the one reopen policy, written out
- * (source × what is open × the render's load kind, and for a link whether a
- * card was placed since load). `1 card` places a card; `0 open-card` keeps the
- * Apply's own shown card; `0 tab` sends an Apply's outcome to the Discuss
- * tab; `0 none` places nothing and moves nothing.
+ * P5 fix round 1 batch 2: every cell of the one reopen policy for a link and
+ * the memo, written out (source × what is open × the render's load kind, and
+ * for a link whether a card was placed since load). `1 card` places a card;
+ * `0 none` places nothing and moves nothing.
  */
 const REOPEN_TABLE = `
-apply none reload 0 -> 1 card
-apply none load 0 -> 1 card
-apply none in-app 0 -> 1 card
-apply same-shown reload 0 -> 0 open-card
-apply same-shown load 0 -> 0 open-card
-apply same-shown in-app 0 -> 0 open-card
-apply same-hidden reload 0 -> 0 tab
-apply same-hidden load 0 -> 0 tab
-apply same-hidden in-app 0 -> 0 tab
-apply other-idle reload 0 -> 0 tab
-apply other-idle load 0 -> 0 tab
-apply other-idle in-app 0 -> 0 tab
-apply other-draft reload 0 -> 0 tab
-apply other-draft load 0 -> 0 tab
-apply other-draft in-app 0 -> 0 tab
-apply other-streaming reload 0 -> 0 tab
-apply other-streaming load 0 -> 0 tab
-apply other-streaming in-app 0 -> 0 tab
-apply other-classic reload 0 -> 0 tab
-apply other-classic load 0 -> 0 tab
-apply other-classic in-app 0 -> 0 tab
 link none reload 0 -> 1 card
 link none load 0 -> 1 card
 link none in-app 0 -> 0 none
@@ -181,8 +159,11 @@ link same-shown reload 0 -> 0 none
 link same-shown load 0 -> 0 none
 link same-shown in-app 0 -> 0 none
 link same-hidden reload 0 -> 0 none
+link same-graph reload 0 -> 0 none
 link same-hidden load 0 -> 0 none
+link same-graph load 0 -> 0 none
 link same-hidden in-app 0 -> 0 none
+link same-graph in-app 0 -> 0 none
 link other-idle reload 0 -> 0 none
 link other-idle load 0 -> 0 none
 link other-idle in-app 0 -> 0 none
@@ -202,8 +183,11 @@ memo same-shown reload 0 -> 0 none
 memo same-shown load 0 -> 0 none
 memo same-shown in-app 0 -> 0 none
 memo same-hidden reload 0 -> 0 none
+memo same-graph reload 0 -> 0 none
 memo same-hidden load 0 -> 0 none
+memo same-graph load 0 -> 0 none
 memo same-hidden in-app 0 -> 0 none
+memo same-graph in-app 0 -> 0 none
 memo other-idle reload 0 -> 0 none
 memo other-idle load 0 -> 0 none
 memo other-idle in-app 0 -> 0 none
@@ -218,9 +202,67 @@ memo other-classic load 0 -> 0 none
 memo other-classic in-app 0 -> 0 none
 `.trim().split("\n");
 
+/**
+ * The batch 2 correction: every cell for an Apply's end (what is open × the
+ * load kind, which an Apply ignores × whether the Apply wrote, so the page
+ * renders). `1 card` opens the Apply's card, replacing an idle card (D11);
+ * `0 open-card` keeps the Apply's own card; `0 tab` sends the outcome to the
+ * Discuss tab and leaves the open card as it is.
+ */
+const APPLY_TABLE = `
+apply none reload 0 -> 1 card
+apply none reload 1 -> 1 card
+apply none load 0 -> 1 card
+apply none load 1 -> 1 card
+apply none in-app 0 -> 1 card
+apply none in-app 1 -> 1 card
+apply same-shown reload 0 -> 0 open-card
+apply same-shown reload 1 -> 0 open-card
+apply same-shown load 0 -> 0 open-card
+apply same-shown load 1 -> 0 open-card
+apply same-shown in-app 0 -> 0 open-card
+apply same-shown in-app 1 -> 0 open-card
+apply same-hidden reload 0 -> 0 tab
+apply same-hidden reload 1 -> 0 open-card
+apply same-hidden load 0 -> 0 tab
+apply same-hidden load 1 -> 0 open-card
+apply same-hidden in-app 0 -> 0 tab
+apply same-hidden in-app 1 -> 0 open-card
+apply same-graph reload 0 -> 0 tab
+apply same-graph reload 1 -> 0 tab
+apply same-graph load 0 -> 0 tab
+apply same-graph load 1 -> 0 tab
+apply same-graph in-app 0 -> 0 tab
+apply same-graph in-app 1 -> 0 tab
+apply other-idle reload 0 -> 1 card
+apply other-idle reload 1 -> 1 card
+apply other-idle load 0 -> 1 card
+apply other-idle load 1 -> 1 card
+apply other-idle in-app 0 -> 1 card
+apply other-idle in-app 1 -> 1 card
+apply other-draft reload 0 -> 0 tab
+apply other-draft reload 1 -> 0 tab
+apply other-draft load 0 -> 0 tab
+apply other-draft load 1 -> 0 tab
+apply other-draft in-app 0 -> 0 tab
+apply other-draft in-app 1 -> 0 tab
+apply other-streaming reload 0 -> 0 tab
+apply other-streaming reload 1 -> 0 tab
+apply other-streaming load 0 -> 0 tab
+apply other-streaming load 1 -> 0 tab
+apply other-streaming in-app 0 -> 0 tab
+apply other-streaming in-app 1 -> 0 tab
+apply other-classic reload 0 -> 1 card
+apply other-classic reload 1 -> 1 card
+apply other-classic load 0 -> 1 card
+apply other-classic load 1 -> 1 card
+apply other-classic in-app 0 -> 1 card
+apply other-classic in-app 1 -> 1 card
+`.trim().split("\n");
+
 describe("reopenDecision: every cell", () => {
-  test("the table covers 3 sources × 7 open states × 3 load kinds, plus a link's card-since-load rows", () => {
-    expect(REOPEN_TABLE.length).toBe(3 * 7 * 3 + 3);
+  test("the link/memo table covers 2 sources × 8 open states × 3 load kinds, plus a link's card-since-load rows", () => {
+    expect(REOPEN_TABLE.length).toBe(2 * 8 * 3 + 3);
   });
   for (const row of REOPEN_TABLE) {
     test(row, () => {
@@ -228,6 +270,18 @@ describe("reopenDecision: every cell", () => {
       expect(reopenDecision({ source, open, load, openedSinceLoad: since === "1" })).toEqual({ place: place === "1", outcome: outcome as never });
     });
   }
+  test("the Apply table covers 8 open states × 3 load kinds × render or not", () => {
+    expect(APPLY_TABLE.length).toBe(8 * 3 * 2);
+  });
+  for (const row of APPLY_TABLE) {
+    test(row, () => {
+      const [, open, load, render, , place, outcome] = row.split(" ") as [string, OpenNow, LoadKind, string, string, string, string];
+      expect(reopenDecision({ source: "apply", open, load, openedSinceLoad: false, render: render === "1" })).toEqual({ place: place === "1", outcome: outcome as never });
+    });
+  }
+  test("a link's render flag changes nothing: only an Apply reads it", () => {
+    expect(reopenDecision({ source: "link", open: "other-idle", load: "load", openedSinceLoad: false, render: true })).toEqual({ place: false, outcome: "none" });
+  });
   test("a memo is a reload's only: the same memo with a card placed since load still reopens on a reload (the open state decides, not the history)", () => {
     expect(reopenDecision({ source: "memo", open: "none", load: "reload", openedSinceLoad: true })).toEqual({ place: true, outcome: "card" });
   });

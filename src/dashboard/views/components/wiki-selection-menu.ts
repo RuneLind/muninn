@@ -1026,8 +1026,9 @@ export interface ExplainedHooks {
   reExplain(range: Range): boolean;
   /** The open thread card was placed, closed, folded or unfolded. */
   cardChanged(): void;
-  /** The card of turn `key`'s passage, opened again at its place, or null. */
-  reopen(key: string): HTMLElement | null;
+  /** The card of turn `key`'s passage, opened again at its place (`render`:
+   *  the Apply that asks wrote), or null for the tab. */
+  reopen(key: string, render: boolean): HTMLElement | null;
 }
 let explainedHooks: ExplainedHooks | null = null;
 export function setExplainedHooks(h: ExplainedHooks): void {
@@ -1043,6 +1044,13 @@ function cardStateChanged(): void {
 export function openThreadCard(): HTMLElement | null {
   if (held && cardHeld(held.el) && held.el.hasAttribute("data-sel-turn")) return held.el;
   return document.querySelector<HTMLElement>(`#articleWrap .${SEL_CARD_CLASS}[data-sel-turn]`);
+}
+
+/** A classic Explain card whose stream has not ended (an Apply's end does
+ *  not replace it, `reopenDecision`). */
+const STREAMING_ATTR = "data-sel-streaming";
+export function cardStreaming(card: Element): boolean {
+  return card.hasAttribute(STREAMING_ATTR);
 }
 
 /** Any card open on the page shown (a thread card, the classic Explain
@@ -1096,6 +1104,7 @@ function classicExplainCard(s: Shown, why: string): void {
   const body = card?.querySelector(".wiki-sel-card-body");
   if (!card || !body) return;
   holdCard(card, s);
+  card.setAttribute(STREAMING_ATTR, "");
   const live = () => card.isConnected || cardHeld(card);
   const ctl = new AbortController();
   let text = "";
@@ -1139,6 +1148,8 @@ function classicExplainCard(s: Shown, why: string): void {
       if (!ended && live()) fail("The explanation ended before its answer.");
     } catch {
       if (!ctl.signal.aborted && live()) fail("The explanation failed: the server did not answer.");
+    } finally {
+      card.removeAttribute(STREAMING_ATTR);
     }
   })();
 }
@@ -1651,7 +1662,7 @@ export function initSelectionMenu(d: SelectionMenuDeps): void {
     reveal: revealCard,
     applied: (card) => void (appliedHere = card),
     reword: rewordInCard,
-    reopen: (key) => explainedHooks?.reopen(key) ?? null,
+    reopen: (key, render) => explainedHooks?.reopen(key, render) ?? null,
   });
   // The «Runs as» line follows the reads and picks while the tooltip or box shows.
   onDiscussChange(() => {

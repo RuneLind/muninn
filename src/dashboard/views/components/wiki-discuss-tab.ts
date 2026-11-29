@@ -417,8 +417,9 @@ export interface InlineCardHooks {
   /** «Change the wording»: the card's own box takes the prompt and sends an Edit turn. */
   reword(card: HTMLElement): void;
   /** Discuss v3 P5: open the card of turn `key`'s passage again (its card was
-   *  closed or replaced while an Apply ran); null when it has no place. */
-  reopen?(key: string): HTMLElement | null;
+   *  closed or replaced while an Apply ran, `render` when the Apply wrote);
+   *  null when the outcome goes to the tab. */
+  reopen?(key: string, render: boolean): HTMLElement | null;
 }
 let cardHooks: InlineCardHooks | null = null;
 export function setInlineCardHooks(h: InlineCardHooks): void {
@@ -705,15 +706,18 @@ const lostPreview = new Map<string, DiscussEditPreview>();
  *  card (`offPane`) ends on that card (Discuss v3 P3), found by any of its
  *  turns: with no render the card is unfolded and brought into view; before
  *  a render it is marked, and the render puts it back at the new text
- *  (`reattachCard`). Only when no card shows the turn (the reader closed or
- *  replaced it while Apply ran, or its text is hidden by graph mode or a
- *  lens) does the outcome go to the tab, which is still there until P6. */
+ *  (`reattachCard`). When no card shows the turn (the reader closed or
+ *  replaced it while Apply ran, or its text is hidden) the card opens again
+ *  as `reopenDecision` allows; the outcome goes to the tab, still there
+ *  until P6, only where that would drop a typed follow-up or a running turn,
+ *  or the card stays hidden (graph mode; a lens when nothing renders). */
 function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, offPane = false): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
   // A card closed or replaced while the Apply ran opens again at its passage
-  // (Discuss v3 P5), so the outcome lands on it, not in the tab.
-  const card = offPane && cardHooks ? (inlineCardShowing(t.key) ?? cardHooks.reopen?.(t.key) ?? null) : null;
+  // (Discuss v3 P5), so the outcome lands on it, unless that would drop a
+  // typed follow-up or a running turn (`reopenDecision`): then the tab.
+  const card = offPane && cardHooks ? (inlineCardShowing(t.key) ?? cardHooks.reopen?.(t.key, reload) ?? null) : null;
   if (!reload) {
     if (card) cardHooks!.reveal(card);
     else if (offPane) showTurnInDiscuss(t.key);

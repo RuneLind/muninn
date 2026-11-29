@@ -20,10 +20,11 @@
  * - `&turn=<id>` or `&turn=current` (P4's /chat chip, «On other pages») is
  *   read when this module loads, before any history write, opens that card,
  *   and is taken off the URL, so a later reload follows `sessionStorage`.
- * - A link, the memo and an Apply's end never replace a card the reader has
- *   open (`reopenDecision` in the model, P5 fix round 1 batch 2): D11 holds
- *   by not opening. The reader's own presses (rows, marks, the crumb, D6)
- *   replace the open card, as a new Explain does.
+ * - A link and the memo never replace a card the reader has open; an
+ *   Apply's end replaces an idle one (D11) but never a typed follow-up or a
+ *   running turn, whose outcome goes to the Discuss tab (`reopenDecision`
+ *   in the model, P5 fix round 1 batch 2). The reader's own presses (rows,
+ *   marks, the crumb, D6) replace the open card, as a new Explain does.
  * - D6: Explain on a selection at an explained group's place opens its card
  *   and sends nothing (`reExplain`, the selection menu's hook).
  * - Shown exactly where the Discuss tab is (a wiki agent, not read-only) and
@@ -36,7 +37,8 @@ import { discussAgentOn, discussionHere, discussPopOutHrefHere, discussTurnForCa
 import { findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
 import { explainedCrumbHtml, explainedGroups, explainedListHtml, explainedMarkHtml, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenSource } from "./wiki-explained-model.ts";
 import { hasBox, inlineTurnSub } from "./wiki-selection-menu-model.ts";
-import { openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
+import { cardStreaming, openCardHere, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
+import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 
 export const EXPLAINED_TAB = "explained";
 export const EXPLAINED_BODY_ID = "explainedBody";
@@ -286,26 +288,32 @@ function openNow(firstKey: string | null): OpenNow {
   const card = openCardHere();
   if (!card) return "none";
   const keys = card.hasAttribute("data-sel-turn") ? threadCardKeys(card) : [];
-  if (!keys.length) return "other-classic";
-  if (firstKey && keys[0] === firstKey) return cardShown(card) ? "same-shown" : "same-hidden";
-  if (keys.some((k) => {
+  if (firstKey && keys[0] === firstKey) {
+    if (cardShown(card)) return "same-shown";
+    return document.getElementById("articleWrap")?.classList.contains(GRAPH_ON_CLASS) ? "same-graph" : "same-hidden";
+  }
+  if (cardStreaming(card) || keys.some((k) => {
     const t = discussTurnForCard(k)?.turn;
     return !!t && turnLive(t);
   })) return "other-streaming";
-  return card.querySelector<HTMLInputElement>("[data-sel-followup-input]")?.value.trim() ? "other-draft" : "other-idle";
+  // A draft: any text but whitespace in the card's follow-up box.
+  if (card.querySelector<HTMLInputElement>("[data-sel-followup-input]")?.value.trim()) return "other-draft";
+  return keys.length ? "other-idle" : "other-classic";
 }
 
-/** On the page where the reader can see it: hidden with its text (a lens, a
- *  closed Fold, graph mode) is not. Out for a render of its page it comes
- *  back, and where nothing is laid out there is no telling: both count as shown. */
+/** On the page where the reader can see it: hidden with its text (a lens,
+ *  graph mode) is not. Out for a render of its page it comes back, and where
+ *  nothing is laid out there is no telling: both count as shown. A closed
+ *  Fold does not hide a card (it sits after the Fold, and measured in
+ *  Chromium its anchor keeps a box). */
 function cardShown(card: HTMLElement): boolean {
   const wrap = document.getElementById("articleWrap");
   return !card.isConnected || !wrap || !hasBox(wrap) || hasBox(card);
 }
 
-/** Ask the one reopen policy for group `g`. */
-function askReopen(source: ReopenSource, g: ExplainedGroup, load: LoadKind) {
-  return reopenDecision({ source, open: openNow(g.turns[0]?.key ?? null), load, openedSinceLoad });
+/** Ask the one reopen policy for group `g`; `render` only for an Apply's end. */
+function askReopen(source: ReopenSource, g: ExplainedGroup, load: LoadKind, render = false) {
+  return reopenDecision({ source, open: openNow(g.turns[0]?.key ?? null), load, openedSinceLoad, render });
 }
 
 /** After the page's turns are read: the card a link names, else the one
@@ -451,13 +459,14 @@ function sameRange(x: Range, y: Range): boolean {
 }
 
 /** Where an Apply's outcome lands when no card shows its turn (Discuss v3
- *  P5): its card opened again, its own card when shown, or null for the
- *  tab, as `reopenDecision` says. A turn parked out of the thread
+ *  P5): its card opened again (over no card or an idle one), its own card
+ *  (shown, or hidden by a lens when `render`), or null for the tab, as
+ *  `reopenDecision` says. A turn parked out of the thread
  *  (`closedCardTurns`) has no group here, so its outcome goes to the tab. */
-function reopenFor(key: string): HTMLElement | null {
+function reopenFor(key: string, render: boolean): HTMLElement | null {
   const g = groupsHere().find((x) => x.turns.some((t) => t.key === key));
   if (!g) return null;
-  const r = askReopen("apply", g, "in-app");
+  const r = askReopen("apply", g, "in-app", render);
   if (r.outcome === "open-card") return openThreadCard();
   return r.place ? openGroup(g.id, { quiet: true }) : null;
 }
