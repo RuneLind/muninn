@@ -297,6 +297,9 @@ function syncTab(): void {
   const tab = document.querySelector<HTMLElement>(`[data-conntab="${EXPLAINED_TAB}"]`);
   const on = explainedOn();
   if (tab && tab.hidden === on) tab.hidden = !on;
+  // Its collapsed-strip opener shows with it.
+  const opener = document.querySelector<HTMLElement>(`[data-pane-open="${EXPLAINED_TAB}"]`);
+  if (opener && opener.hidden === on) opener.hidden = !on;
   if (!on && tab?.classList.contains("active")) deps?.switchTab("conn");
 }
 

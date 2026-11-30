@@ -70,6 +70,7 @@ export const WIKI_READ_SLICE_HIDDEN_SELECTOR = [
   "#wikiDiscussHandoffPanel",
   // Discuss v3 P5's Explained tab: its turns are the same thread's.
   '[data-conntab="explained"]',
+  '[data-pane-open="explained"]',
   "#explainedBody",
   "#wikiExplainedCrumb",
   // P4's Apply and «Change the wording»: `POST /api/wiki/discuss/apply` is in the same group.
