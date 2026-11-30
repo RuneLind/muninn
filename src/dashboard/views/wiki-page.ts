@@ -78,6 +78,9 @@ const SVG_COLLAPSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y=
 const SVG_EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
 const SVG_CONN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 11l7.4-4M8.3 13l7.4 4"/></svg>';
 const SVG_ASK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>';
+// Rail tab icons (the tabs are icon-only; the name is in the title and an sr-only label).
+const SVG_STALE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
+const SVG_EXPLAINED = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/><path d="M19 16v4M17 18h4"/></svg>';
 const SVG_FOCUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
 const SVG_FILTER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4-2v-3.5z"/></svg>';
 const SVG_OPTIONS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h10M18 7h3M3 17h3M11 17h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>';
@@ -335,13 +338,14 @@ export async function renderWikiPage(opts?: {
         <button class="wiki-pane-btn" type="button" data-pane-toggle="right" title="Show connections (])">${SVG_EXPAND}</button>
         <button class="wiki-pane-btn" type="button" data-pane-open="conn" title="Connections">${SVG_CONN}</button>
         <button class="wiki-pane-btn" type="button" data-pane-open="ask" title="Ask">${SVG_ASK}</button>
+        <button class="wiki-pane-btn" type="button" data-pane-open="explained" hidden title="Explained">${SVG_EXPLAINED}</button>
         <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="Focus (F)">${SVG_FOCUS}</button>
       </div>
       <div class="wiki-conn-tabs">
-        <button class="wiki-conn-tab active" data-conntab="conn">Connections</button>
-        <button class="wiki-conn-tab" data-conntab="stale" title="${STALE_TAB_TITLE}">Stale<span class="wiki-stale-count" id="wikiStaleCount"></span></button>
-        <button class="wiki-conn-tab" data-conntab="ask">Ask</button>
-        <button class="wiki-conn-tab" data-conntab="explained" hidden title="The passages explained on this page, newest first">Explained</button>
+        <button class="wiki-conn-tab active" data-conntab="conn" title="Connections">${SVG_CONN}<span class="wiki-sr-only">Connections</span></button>
+        <button class="wiki-conn-tab" data-conntab="stale" title="${STALE_TAB_TITLE}">${SVG_STALE}<span class="wiki-sr-only">Stale</span><span class="wiki-stale-count" id="wikiStaleCount"></span></button>
+        <button class="wiki-conn-tab" data-conntab="ask" title="Ask this wiki">${SVG_ASK}<span class="wiki-sr-only">Ask</span></button>
+        <button class="wiki-conn-tab" data-conntab="explained" hidden title="Explained: the passages explained on this page, newest first">${SVG_EXPLAINED}<span class="wiki-sr-only">Explained</span></button>
         <div class="wiki-conn-tools">
           <button class="wiki-pane-btn" type="button" data-pane-toggle="focus" aria-pressed="false" title="Focus (F)">${SVG_FOCUS}</button>
           <button class="wiki-pane-btn" type="button" data-pane-toggle="right" aria-pressed="false" title="Hide connections (])">${SVG_COLLAPSE}</button>
@@ -459,6 +463,7 @@ function buildWikiPageCss(): string {
       width: 28px; height: 26px; border-radius: 6px; border: none; background: none;
       color: var(--text-muted); cursor: pointer; display: grid; place-items: center; flex-shrink: 0;
     }
+    .wiki-pane-btn[hidden] { display: none; }
     .wiki-pane-btn:hover { background: var(--bg-surface); color: var(--text-primary); }
     .wiki-pane-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
     .wiki-pane-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -3295,22 +3300,28 @@ function buildWikiPageCss(): string {
     /* ── Right: Connections | Ask tabbed pane ──────────── */
     .wiki-conn-head { padding: 12px 14px; border-bottom: 1px solid var(--border-primary); font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-muted); }
     .wiki-conn-tabs { display: flex; border-bottom: 1px solid var(--border-primary); flex-shrink: 0; }
+    /* Icon tabs: four words no longer fit a narrow pane. The active one keeps
+       the accent underline and gets an accent wash so it reads at a glance. */
     .wiki-conn-tab {
-      flex: 1;
-      padding: 10px 8px;
-      font-size: 12px;
+      flex: 0 0 auto;
+      display: inline-flex; align-items: center; gap: 4px;
+      margin: 4px 0 0 4px;
+      padding: 6px 10px;
+      font-size: 11px;
       font-weight: 600;
-      letter-spacing: 0.4px;
-      text-transform: uppercase;
       color: var(--text-muted);
       background: none;
       border: none;
+      border-radius: 6px 6px 0 0;
       border-bottom: 2px solid transparent;
       cursor: pointer;
       font-family: inherit;
     }
-    .wiki-conn-tab:hover { color: var(--text-primary); }
-    .wiki-conn-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .wiki-conn-tab[hidden] { display: none; }
+    .wiki-conn-tab svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .wiki-conn-tab:hover { color: var(--text-primary); background: var(--bg-surface); }
+    .wiki-conn-tab.active { color: var(--accent); border-bottom-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+    .wiki-conn-tabs .wiki-conn-tools { margin-left: auto; }
     .wiki-conn-body { flex: 1; overflow-y: auto; padding: 10px; }
 
     /* Ask tab — owns the full rail when active (no 48% clamp; the tab owns the

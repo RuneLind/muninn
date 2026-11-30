@@ -327,7 +327,7 @@ test("the tab counts the confirmed line and the page to check, and hides the unc
   await expect(body).not.toContainText("draft of the lock design");
   await expect(body.locator('[data-bucket="toCheck"]')).toContainText("Old");
   // The badge adds its counts to the tab's tooltip; the tab's name stays (A12).
-  await expect(tab).toHaveAttribute("title", "What a change to this page may have made untrue elsewhere\n1 stale status line · 1 linking page to check");
+  await expect(tab).toHaveAttribute("title", "Stale: what a change to this page may have made untrue elsewhere\n1 stale status line · 1 linking page to check");
 });
 
 test("Check streams one model verdict into the tab and writes its row", async ({ page: p }) => {

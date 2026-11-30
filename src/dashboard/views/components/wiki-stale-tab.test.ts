@@ -178,6 +178,9 @@ describe("the STALE tab", () => {
   test("A12: the badge keeps the tab's own tooltip and adds the counts", () => {
     expect(staleTabBadge(report).tabTitle).toBe(`${STALE_TAB_TITLE}\n1 stale status line · 2 linking pages to check`);
     expect(staleTabBadge(null).tabTitle).toBe(STALE_TAB_TITLE);
+    // The tab is an icon: its tooltip, with or without counts, opens with its name.
+    expect(staleTabBadge(null).tabTitle).toStartWith("Stale: ");
+    expect(staleTabBadge(report).tabTitle).toStartWith("Stale: ");
   });
 
   test("A12: a failed Check call shows on its row and does not count as checked", () => {

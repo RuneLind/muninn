@@ -450,8 +450,12 @@ test("explain two passages, reload: both marks and the open card are back; a fol
   await expect.poll(() => card(page).evaluate((el) => el.closest("li")?.firstChild?.textContent ?? "")).toContain("Inner bullet keeps");
   await shot(page, "1-reload-marks-card");
 
-  // The Explained tab: the inner bullet's row first, «current».
-  await page.locator('[data-conntab="explained"]').click();
+  // The Explained tab, reached from the collapsed pane's strip: the inner bullet's row first, «current».
+  await page.locator('.wiki-conn-pane button.wiki-pane-btn[data-pane-toggle="right"]:visible').first().click();
+  await expect(page.locator(".wiki-layout")).toHaveClass(/\bright-collapsed\b/);
+  await page.locator('#wikiConnStrip [data-pane-open="explained"]').click();
+  await expect(page.locator(".wiki-layout")).not.toHaveClass(/\bright-collapsed\b/);
+  await expect(page.locator('[data-conntab="explained"]')).toHaveClass(/\bactive\b/);
   await expect(rowsEl(page)).toHaveCount(2);
   await expect(rowsEl(page).nth(0)).toHaveAttribute("data-current", "");
   await expect(rowsEl(page).nth(0)).toContainText("TWFA");
