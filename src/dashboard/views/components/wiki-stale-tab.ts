@@ -130,8 +130,8 @@ export function confirmedHits(r: StaleReportView): StaleHitView[] {
   return (r.hits ?? []).filter((h) => h.confirmation !== undefined && h.confirmation !== "unconfirmed" && h.confirmation.verdict === "stale");
 }
 
-/** The STALE tab's own tooltip; the badge's counts are added to it, never put in its place (A12). */
-export const STALE_TAB_TITLE = "What a change to this page may have made untrue elsewhere";
+/** The STALE tab's own tooltip, opening with its name (the tab is an icon); the badge's counts are added to it, never put in its place (A12). */
+export const STALE_TAB_TITLE = "Stale: what a change to this page may have made untrue elsewhere";
 
 /** The tab's count badge: «N · M», or "" when both are 0. `tabTitle` is the
  *  tab's tooltip: {@link STALE_TAB_TITLE}, then the counts when there are any. */
