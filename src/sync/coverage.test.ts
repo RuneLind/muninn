@@ -157,6 +157,45 @@ describe("listUnsyncedWikis", () => {
     expect(await listUnsyncedWikis([entry(local), entry(bare)], [])).toEqual([]);
   });
 
+  test("a branch with an origin but no upstream is reported against origin/main: its pushes all fail", async () => {
+    const bare = path.join(base, "remote.git");
+    await git(base, ["init", "--bare", "-b", "main", bare]);
+    const repo = path.join(base, "no-u");
+    await mkdir(repo, { recursive: true });
+    await git(repo, ["init", "-b", "main"]);
+    await git(repo, ["config", "user.email", "a@b.c"]);
+    await git(repo, ["config", "user.name", "A"]);
+    await writeFile(path.join(repo, "a.md"), "a\n");
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "init"]);
+    await git(repo, ["remote", "add", "origin", bare]);
+    await git(repo, ["push", "-q", "origin", "main"]); // no -u
+    await writeFile(path.join(repo, "b.md"), "b\n");
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "local"]);
+    const list = await listUnsyncedWikis([entry(repo)], [], { isReadonlyRoot: () => false });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ upstream: "origin/main", upstreamFallback: true, ahead: 1, behind: 0 });
+    expect(list[0]!.message).toContain("no upstream");
+  });
+
+  test("a git that hangs in a wiki root is killed at the per-call timeout and the wiki skipped", async () => {
+    const hang = path.join(base, "hang");
+    await mkdir(hang, { recursive: true });
+    const bin = path.join(base, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\nexec sleep 30\n`, { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      const started = Date.now();
+      expect(await listUnsyncedWikis([entry(hang)], [], { gitTimeoutMs: 200 })).toEqual([]);
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  }, 20_000);
+
   test("two registered wikis in one repo are reported once", async () => {
     const d = await diverge(base);
     const list = await listUnsyncedWikis([entry(d.A), { ...entry(path.join(d.A, "plans")), name: "plans" }], [], {

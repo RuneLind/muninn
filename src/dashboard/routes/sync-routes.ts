@@ -93,22 +93,42 @@ function errorRow(repo: { name: string; mode: RepoSyncResult["mode"]; path: stri
 export interface SyncRouteOptions {
   /** The wiki registry the coverage check reads. Defaults to the process memo. */
   wikis?: () => WikiRegistryEntry[];
+  /** How long an answer waits for the coverage check before reporting none. */
+  coverageDeadlineMs?: number;
 }
+
+/** Above `COVERAGE_GIT_TIMEOUT_MS`, so one slow call can finish; below the
+ *  launchd curl's 120 s. */
+const COVERAGE_DEADLINE_MS = 8_000;
 
 export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOptions = {}): void {
   const deps = defaultSyncDeps(config.knowledgeApiUrl);
   const wikis = opts.wikis ?? getWikiRegistry;
+  const deadlineMs = opts.coverageDeadlineMs ?? COVERAGE_DEADLINE_MS;
 
   /** Registered wikis with an upstream that no entry covers (`coverage.ts`).
-   *  A failure here is logged and reads as none: never a 5xx. */
+   *  A failure, or no answer by the deadline, is logged and reads as none: the
+   *  answer never 5xxes and never waits on a hung root. */
   async function unsyncedWikis(repos: SyncRepo[]): Promise<UnsyncedWiki[]> {
-    try {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<UnsyncedWiki[]>((resolve) => {
+      timer = setTimeout(() => {
+        log.warn("Sync coverage check gave no answer in {ms} ms; reporting none", { ms: deadlineMs });
+        resolve([]);
+      }, deadlineMs);
+    });
+    const check = (async () => {
       const list = await listUnsyncedWikis(wikis(), repos);
       warnUnsyncedOnce(list);
       return list;
-    } catch (err) {
+    })().catch((err: unknown) => {
       log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return [];
+      return [] as UnsyncedWiki[];
+    });
+    try {
+      return await Promise.race([check, late]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -163,8 +183,8 @@ export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOpt
       }
       selected = [one];
     }
-    const unsynced = wanted ? [] : await unsyncedWikis(repos);
     if (selected.length === 0) {
+      const unsynced = await unsyncedWikis(repos);
       // The launchd tick's log is the only place this answer lands, so it names
       // the wikis that are diverging because of it.
       const named = unsynced.map((u) => `${u.name} (ahead ${u.ahead ?? "?"}, behind ${u.behind ?? "?"})`);
@@ -209,6 +229,8 @@ export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOpt
         409,
       );
     }
+    // After the tick's own work, so the coverage check can never delay it.
+    const unsynced = wanted ? [] : await unsyncedWikis(repos);
     return c.json({ ...report, configured: true, unsynced });
   });
 }

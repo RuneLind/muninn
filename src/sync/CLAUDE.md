@@ -89,8 +89,9 @@ worktree that never touches the checkout. A checkout with local commits and a
 moved origin stays diverged until a tick rebases it, and the reader serves its
 stale files meanwhile (2026-12-01: mimir ahead 2, behind 21, after the
 2026-08-28 `.env` restore dropped `SYNC_REPOS` on the laptop). So
-`coverage.ts` lists every registered wiki with an upstream whose toplevel no
-entry covers, in any mode, and the routes put it on the card, in the POST answer
+`coverage.ts` lists every registered wiki with an upstream (else an
+`origin/main`, the loop's own fallback) whose toplevel no entry covers, in any
+mode, each git call bounded at 5 s, and the routes put it on the card, in the POST answer
 the launchd log keeps, and in one warn per wiki per process. Pinned against the
 rebuilt divergence, conflict included, in `coverage.test.ts`.
 

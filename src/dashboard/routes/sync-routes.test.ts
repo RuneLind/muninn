@@ -29,9 +29,9 @@ async function git(cwd: string, args: string[]): Promise<void> {
 }
 
 /** The coverage check reads an injected registry, never this machine's bots. */
-function app(wikis: WikiRegistryEntry[] = []): Hono {
+function app(wikis: WikiRegistryEntry[] = [], coverageDeadlineMs?: number): Hono {
   const a = new Hono();
-  registerSyncRoutes(a, CONFIG, { wikis: () => wikis });
+  registerSyncRoutes(a, CONFIG, { wikis: () => wikis, ...(coverageDeadlineMs ? { coverageDeadlineMs } : {}) });
   return a;
 }
 
@@ -117,6 +117,44 @@ describe("sync routes", () => {
     __resetSyncReposForTest();
     expect((await (await app(wikis).request("/api/sync/status")).json()).unsynced).toEqual([]);
   });
+
+  test("a git that hangs in an uncovered wiki never parks the card poll or the tick", async () => {
+    const repo = await fixture();
+    // A `git` first on PATH that hangs for one wiki and runs the real one for
+    // everything else: the shape of a root on a stalled volume.
+    const hang = path.join(base, "hang");
+    await mkdir(hang, { recursive: true });
+    const bin = path.join(base, "bin");
+    await mkdir(bin, { recursive: true });
+    const realGit = Bun.which("git")!;
+    await writeFile(
+      path.join(bin, "git"),
+      `#!/bin/sh\ncase "$*" in *"${hang}"*) exec sleep 30 ;; esac\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    process.env.SYNC_REPOS = `code=${repo}:status-only`;
+    try {
+      const wikis = [{ name: "stalled", root: hang, source: "extra" } as WikiRegistryEntry];
+      // Each answer comes back near the 300 ms deadline, well before the 5 s
+      // per-call git timeout would end the hang on its own.
+      let started = Date.now();
+      const status = await app(wikis, 300).request("/api/sync/status");
+      expect(Date.now() - started).toBeLessThan(3_000);
+      expect(status.status).toBe(200);
+      expect((await status.json()).unsynced).toEqual([]);
+      started = Date.now();
+      const run = await app(wikis, 300).request("/api/sync/run", { method: "POST" });
+      expect(Date.now() - started).toBeLessThan(3_000);
+      expect(run.status).toBe(200);
+      const ran = await run.json();
+      expect(ran.repos.map((r: { name: string }) => r.name)).toEqual(["code"]);
+      expect(ran.unsynced).toEqual([]);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  }, 20_000);
 
   test("GET /api/sync/status reports each repo without fetching or writing", async () => {
     const repo = await fixture();
