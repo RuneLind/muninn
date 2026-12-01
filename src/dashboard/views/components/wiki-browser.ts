@@ -1829,12 +1829,10 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // it. Not on an in-place reload (`reloadPageInPlace`): the URL keeps the
       // hash, and the reader may have closed that fold since.
       if (revealHash) revealHashTarget(articleRoot, hash);
-      renderConnections(data);
       // Back/Forward: the folds the reader had open and the scroll, after the
-      // hash reveal, so the place the reader left wins over the link's anchor,
-      // and after the connections, which lengthen the pane a kept scroll near
-      // its foot needs.
+      // hash reveal, so the place the reader left wins over the link's anchor.
       if (place) applyReadingPlace(place);
+      renderConnections(data);
       // Lazy: fetch semantic cousins after the page + connections are on screen,
       // so it never blocks the article render.
       loadSimilar(data.meta);

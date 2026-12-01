@@ -592,7 +592,10 @@ test.describe("section bar", () => {
       w.scrollTop = w.scrollHeight;
     });
     await expect(n(page)).not.toHaveText("1/5");
-    await page.locator(".wiki-article a", { hasText: /Short page|short/ }).first().click();
+    const left = await n(page).innerText();
+    // A click that does not scroll the link into view first: Playwright's would
+    // move the pane, and the place kept is the one on screen at the click.
+    await page.locator(".wiki-article a", { hasText: /Short page|short/ }).first().evaluate((a) => (a as HTMLAnchorElement).click());
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Short page");
     await expect(page.locator("#wikiSectionBar")).toBeHidden();
     // The breadcrumb is as before.
@@ -601,8 +604,8 @@ test.describe("section bar", () => {
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Long plan");
     await expect(page.locator("#wikiSectionBar")).toBeVisible();
     // Back restores the scroll the reader left (wiki-reading-place.ts), so the
-    // counter does not start over at the top.
-    await expect(n(page)).not.toHaveText("1/5");
+    // counter names the same section.
+    await expect(n(page)).toHaveText(left);
     await expect(page.locator("#wikiSectionMenu")).toBeHidden();
   });
 
