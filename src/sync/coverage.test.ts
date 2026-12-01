@@ -184,7 +184,7 @@ describe("listUnsyncedWikis", () => {
 
   // The upstream state space (class check, PR #923 round 3). Row A is the
   // diverge() case above, B the no-upstream case, D the detached HEAD below, G
-  // the local repo with no remote further down.
+  // the local repo with no remote above.
   test("row C: a configured upstream whose ref is gone is reported against origin/main, nothing is pushed", async () => {
     const d = await diverge(base);
     await git(d.B, ["push", "-q", "origin", "HEAD:refs/heads/feature"]);

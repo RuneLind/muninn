@@ -14,10 +14,11 @@
  *
  * A wiki counts as covered when any entry's git toplevel is the wiki's, whatever
  * its mode (`plain` and `status-only` are deliberate choices with their own card
- * row). A branch with no upstream configured is counted against `origin/main`,
- * the loop's own fallback: nothing ever pushes it (`commitWikiChange` skips the
- * push without `@{u}`), so it never converges either. A wiki with
- * neither has nothing to converge with and is skipped.
+ * row). A branch whose `@{u}` does not resolve (no upstream configured, or a
+ * configured one that is gone) is counted against `origin/main`, the loop's own
+ * fallback: nothing ever pushes it (`commitWikiChange` skips the push without
+ * `@{u}`), so it never converges either. A wiki with neither has nothing to
+ * converge with and is skipped. The full state table is in `probe` below.
  *
  * Every git call is bounded (`COVERAGE_GIT_TIMEOUT_MS`): these are wikis no
  * entry covers, so a root on a stalled volume must not park the tick that runs
@@ -41,7 +42,7 @@ export interface UnsyncedWiki {
   root: string;
   /** The upstream the counts are against, e.g. `origin/main`. */
   upstream: string;
-  /** No upstream set: the counts are against `origin/main`. */
+  /** `@{u}` does not resolve (rows B and C in `probe`): the counts are against `origin/main`. */
   upstreamFallback: boolean;
   /** Against the last-fetched upstream: nothing fetches an uncovered repo. */
   ahead: number | null;
@@ -85,8 +86,12 @@ export function scanUnsyncedWikis(
     //   B  branch, no upstream configured         → report vs origin/main: nothing is pushed
     //   C  branch, configured upstream ref gone   → report vs origin/main: nothing is pushed
     //   D  detached HEAD                          → skip: an entry would only pause on it
-    //   F  any read failed or timed out (code -1) → skip: unknown, never labelled
+    //   F  an upstream read failed or timed out   → skip: unknown, never labelled
+    //      (a failed count read is still reported, as "ahead ?, behind ?")
     //   G  B or C with no origin/main             → skip: nothing to converge with
+    // Known gaps, deferred to issue #924: no default-branch row, so A and
+    // C off the default branch are reported though an entry would only pause;
+    // C also catches `merge` set with `remote` unset, which is not "gone".
     // B and C are the loop's own fallback (`resolveUpstream`), and
     // `commitWikiChange` skips its push in both, since `@{u}` does not resolve.
     const u = await git(top, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);

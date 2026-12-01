@@ -4840,7 +4840,9 @@ non-obvious git rules — lives in `src/sync/CLAUDE.md`, stated once.** Config s
 - **Git timeouts are network-verb only**, at `GIT_NETWORK_TIMEOUT_MS` (60s), and a
   timed call runs in its own process group so the kill reaches the transport. Local
   verbs stay untimed deliberately — a killed `add`/`commit` leaves `.git/index.lock`
-  behind, which the sync's own pre-flight escalates to a human.
+  behind, which the sync's own pre-flight escalates to a human. One exception:
+  `src/sync/coverage.ts` times its read-only local reads (5 s) on roots no
+  `SYNC_REPOS` entry covers; they take no `index.lock`, so a kill wedges nothing.
 - **Every `git status` in `commit.ts` runs `--no-optional-locks`** — a plain status
   opportunistically rewrites `.git/index` (measured), i.e. takes `index.lock`, from
   unlocked read paths that race the loop's own locked `git add`.

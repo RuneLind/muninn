@@ -185,7 +185,8 @@ export async function runGit(
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      // Only the timed (network) verbs, and only because they are the ones we
+      // Only the timed verbs (the network ones, plus `coverage.ts`'s read-only
+      // local reads; see `timeoutMs`), and only because they are the ones we
       // ever kill: `setsid()` makes git the leader of a fresh process group, so
       // `kill(-pid)` reaches the transport it spawned. Detaching an untimed
       // local verb would buy nothing and let it outlive the process.
