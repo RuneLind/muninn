@@ -478,20 +478,26 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("reopening the page on screen pushes an entry as authored; Back returns to the folds before it", async ({ page }) => {
+  test("every pushed entry keeps the scroll of the page it leaves: the wiki crumb within the debounce, then Back", async ({ page }) => {
     await setStored(page, null);
     const seen = await open_(page, WIKI, REPORT_REL);
-    const art = page.locator(".wiki-article");
-    const openFolds = () => art.locator("details.fold").evaluateAll((fs) => fs.map((f) => (f as HTMLDetailsElement).open));
-    const authored = await openFolds();
-    await art.locator("details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary").click();
-    const opened = await openFolds();
-    expect(opened).not.toEqual(authored);
-    // The rail row of the page already on screen: a new entry, the page as authored.
-    await page.locator(`#wikiList .wiki-list-item[data-relpath="${REPORT_REL}"]`).first().click();
-    await expect.poll(openFolds).toEqual(authored);
+    const h1 = page.locator(".wiki-article-head h1");
+    const wrap = page.locator("#articleWrap");
+    await page.locator(".wiki-article details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary").click();
+    await page.waitForTimeout(400);
+    const top = await wrap.evaluate((el) => {
+      el.scrollTop = Math.min(150, el.scrollHeight - el.clientHeight);
+      return el.scrollTop;
+    });
+    expect(top).toBeGreaterThan(0);
+    await page.waitForTimeout(50);
+    // The start view pushes its entry before it replaces the page view.
+    await page.locator("#wikiBreadcrumb .wiki-bc-wiki").first().evaluate((a) => (a as HTMLElement).click());
+    await expect.poll(() => new URL(page.url()).searchParams.has("relPath")).toBe(false);
+    await expect(page.locator("#articleWrap > .wiki-article")).toHaveCount(0);
     await page.goBack();
-    await expect.poll(openFolds).toEqual(opened);
+    await expect(h1).toHaveText("Lens report");
+    await expect.poll(async () => Math.abs((await wrap.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(8);
     expectClean(seen);
   });
 

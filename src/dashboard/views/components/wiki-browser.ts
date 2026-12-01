@@ -3148,10 +3148,6 @@ export function boot(): { dispose(): void } {
     const shown = document.querySelector("#articleWrap > .wiki-article, #articleWrap > .wiki-explainer-frame");
     if (relPath && relPath === currentRelPath && getCurrentName() && !navInFlight && shown) {
       applyDisplay();
-      // Back to an earlier entry of the page on screen (a reopen pushed one as
-      // authored): that entry's folds and scroll.
-      const samePage = readingPlaceIn(history.state);
-      if (samePage) applyReadingPlace(samePage);
       return;
     }
     if (relPath) {
@@ -3180,6 +3176,15 @@ export function boot(): { dispose(): void } {
   }, { passive: true });
   // Leaving the document (another dashboard page, a reload, a closed tab).
   window.addEventListener("pagehide", flushReadingPlace);
+  // Every entry the reader pushes (a page, the start view, an effort page,
+  // graph mode, a ref-link jump, in this file or a controller) first records
+  // the place on screen into the entry it leaves, so no push drops a scroll
+  // still in the debounce. One seam, not one flush per push site.
+  const nativePushState = history.pushState;
+  history.pushState = function (this: History, data: unknown, unused: string, url?: string | URL | null): void {
+    flushReadingPlace();
+    nativePushState.call(this, data, unused, url);
+  };
   document.getElementById("wikiAskBtn")?.addEventListener("click", askQuestion);
   document.getElementById("wikiAskInput")?.addEventListener("keydown", (e) => {
     const ke = e as KeyboardEvent;
@@ -3375,6 +3380,7 @@ export function boot(): { dispose(): void } {
 
   return {
     dispose() {
+      history.pushState = nativePushState;
       clearInterval(refetchTimer);
       if (mirrorTimer !== undefined) clearInterval(mirrorTimer);
     },
