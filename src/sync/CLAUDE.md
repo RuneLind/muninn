@@ -157,6 +157,11 @@ Two things the deferral REPORT must not conflate, both fixed after they shipped:
   `runGit`'s `timeoutMs` implies `detached: true` so the timeout kills the GROUP:
   measured on a fixture push through a hung `GIT_SSH_COMMAND`, `proc.kill(9)` alone
   left the ssh child alive holding the connection and the inherited pipes.
+  One exception, `coverage.ts`: it times its local reads (`rev-parse`,
+  `rev-list`, `symbolic-ref`, `config --get`) because it reads wikis no entry
+  vouches for, where a root on a stalled volume must not park the tick. Those
+  verbs take no `index.lock`, so a kill leaves nothing to wedge; never time a
+  local write verb.
 - **`index.lock` contention is transient at BOTH ends of a tick** — the pre-flight
   already says so, and `isTransientGitLockFailure` keeps a mid-section add/commit
   failure consistent with it instead of raising a red card for a self-healing race.

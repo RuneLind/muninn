@@ -123,6 +123,10 @@ export interface GitRunOptions {
    * mode, and a killed `add`/`commit` leaves `.git/index.lock` behind — which
    * the repo-sync pre-flight escalates to a human, i.e. a timeout on a local
    * verb would WEDGE the repo it was meant to protect.
+   *
+   * The one exception is `src/sync/coverage.ts`, which times read-only local
+   * verbs on roots no `SYNC_REPOS` entry covers: they take no `index.lock`, so
+   * a kill wedges nothing, and a stalled root must not park the sync tick.
    */
   timeoutMs?: number;
 }

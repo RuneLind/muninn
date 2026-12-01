@@ -16,7 +16,7 @@ import path from "node:path";
 import { __resetForTest, commitWikiChange } from "../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../wiki/queue.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
-import { listUnsyncedWikis } from "./coverage.ts";
+import { COVERAGE_GIT_TIMEOUT_MS, listUnsyncedWikis } from "./coverage.ts";
 import { syncRepo, __resetSyncStateForTest, type SyncDeps } from "./run.ts";
 import type { SyncRepo } from "./config.ts";
 import { testTempDir } from "../test/temp-dir.ts";
@@ -204,6 +204,23 @@ describe("listUnsyncedWikis", () => {
       process.env.PATH = savedPath;
     }
   }, 20_000);
+
+  test("without an injected timeout the production default still ends a hung git", async () => {
+    const hang = path.join(base, "hang-default");
+    await mkdir(hang, { recursive: true });
+    const bin = path.join(base, "bin-default");
+    await mkdir(bin, { recursive: true });
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\nexec sleep 20\n`, { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      const started = Date.now();
+      expect(await listUnsyncedWikis([entry(hang)], [])).toEqual([]);
+      expect(Date.now() - started).toBeLessThan(COVERAGE_GIT_TIMEOUT_MS + 3_000);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  }, 30_000);
 
   test("two registered wikis in one repo are reported once", async () => {
     const d = await diverge(base);
