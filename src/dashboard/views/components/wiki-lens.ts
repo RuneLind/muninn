@@ -5,13 +5,13 @@
  * class, so the served HTML is the same in every lens and Ask, Explain,
  * fact-check, find and the peek cards see the whole page.
  *
- * - **Overview hides** line-ref groups, `<Historic>`, prose-level fenced code,
- *   each `<Query>` card's body, result table and SQL (the card shows its id,
- *   question and answer), CaseBoard rows with status `none` (the board states
- *   how many), and every fold marked `for="dev"`/`for="agent"` or titled with
- *   an agent-context name (D22). In the article head it hides the series strip
- *   and timeline and the provenance cost line with its chain, and keeps the
- *   strip's Jira row ({@link OVERVIEW_HIDDEN_HEAD}).
+ * - **Overview hides technical clutter only** (2026-12-01, amends D5, D41,
+ *   D47): line-ref groups in the article, and in the article head the series
+ *   strip and timeline and the provenance cost line with its chain, keeping
+ *   the strip's Jira row ({@link OVERVIEW_HIDDEN_HEAD}). Every section, fold,
+ *   number, query and case shows as in All: a closed fold is already short.
+ * - **Folds.** No lens opens or closes a fold: a page opens with the folds the
+ *   author left open, and a switch leaves them as the reader set them.
  * - **Choice.** A click on Overview or All is stored per viewer
  *   (`muninn.wiki.lens.v1`); Agent never is. `?lens=` applies to the view it
  *   opens and is then removed from the URL by the caller.
@@ -29,10 +29,8 @@
  *   «mer» and the `ok` group behind «+ N til». The lenses differ only in what
  *   they hide. A reveal of anything the compact view folds away (a `#d7` hash,
  *   an id link, a pill) opens it in the lens on screen, or in All from Agent.
- * - **`none` cases (D47).** Overview hides the group and says how many; every
- *   other lens folds the group's rows behind «+ N ikke kandidat», except a row
- *   holding a fact-check mark. A switch into or out of Overview closes that
- *   fold again.
+ * - **`none` cases (D47).** Every lens folds the group's rows behind «+ N
+ *   ikke kandidat», except a row holding a fact-check mark.
  *
  * Also here, because both read the rendered folds: each fold summary's size and
  * reading time; and the selection text Explain and fact-check send, without
@@ -84,24 +82,10 @@ export const LENS_SWITCH_CLASS = "wiki-lens-switch";
 export const LENS_CHIP_CLASS = "wiki-bc-lens";
 export { LENS_CLASS_PREFIX };
 export const FOLD_SIZE_CLASS = "fold-size";
-export const CASEBOARD_LENS_NOTE_CLASS = "cb-lens-note";
 
 /** What Overview hides, as selectors an element or one of its ancestors
  *  matches. One list for the CSS and for {@link isHiddenByOverview}. */
-export const OVERVIEW_HIDDEN: readonly string[] = [
-  `.${CODE_REF_GROUP_CLASS}`,
-  "section.historic",
-  // A fence written in the prose, not one inside another block. A mermaid
-  // fence the diagram renderer has not replaced stays.
-  ":is(.wiki-article, .fold-body) > :is(pre:not(:has(> code.language-mermaid)), .fence)",
-  "section.query > :not(.query-head)",
-  "section.query .query-meta",
-  '.cb-group[data-status="none"]',
-  '.cb-dots-group[data-status="none"]',
-  "details.fold.fold-for-dev",
-  "details.fold.fold-for-agent",
-  "details.fold.fold-agent-context",
-];
+export const OVERVIEW_HIDDEN: readonly string[] = [`.${CODE_REF_GROUP_CLASS}`];
 
 const HIDDEN_SELECTOR = OVERVIEW_HIDDEN.join(", ");
 
@@ -133,15 +117,10 @@ export function isHiddenByOverview(el: Element): boolean {
 }
 
 /** Whether the lenses differ on a page, so the switch is shown: Overview hides
- *  something in the article or its head, a closed fold Overview opens, or the
- *  Agent lens is offered. The compact lists alone do not count (D45). */
-export function lensSwitchWanted(p: {
-  articleHides: boolean;
-  headHides: boolean;
-  opensFold: boolean;
-  agentAvailable: boolean;
-}): boolean {
-  return p.articleHides || p.headHides || p.opensFold || p.agentAvailable;
+ *  something in the article or its head, or the Agent lens is offered. The
+ *  compact lists alone do not count (D45). */
+export function lensSwitchWanted(p: { articleHides: boolean; headHides: boolean; agentAvailable: boolean }): boolean {
+  return p.articleHides || p.headHides || p.agentAvailable;
 }
 
 type Lang = QuestionLanguage;
@@ -152,8 +131,8 @@ const NOTE_WORDS: Record<Lang, { chars: string; min: string }> = {
 };
 
 export const SWITCH_TITLE: Record<Lang, string> = {
-  en: "Overview hides the working detail: the series and its timeline, the sessions' cost, line refs, history, queries' SQL and tables, cases with status none (not a candidate), and developer and handoff folds",
-  no: "Oversikt skjuler arbeidsdetaljene: serien og tidslinjen, sesjonenes kostnad, linjereferanser, historikk, spørringenes SQL og tabeller, saker med status none («ikke kandidat»), og utvikler- og overleveringsfold",
+  en: "Overview hides the technical clutter: the series and its timeline, the sessions' cost and line refs. Everything else shows as in All",
+  no: "Oversikt skjuler det tekniske: serien og tidslinjen, sesjonenes kostnad og linjereferanser. Alt annet vises som i Alt",
 };
 
 /** A nominal reading rate for the fold size line, not a measured one. */
@@ -254,22 +233,6 @@ export function decorateDecisionRests(article: Element, lang: Lang): void {
     else text.append(b);
     if (rests.some((el) => el.querySelector(FC_MARK))) item.classList.add(DL_EXPANDED_CLASS);
     setExpanded(item, item.classList.contains(DL_EXPANDED_CLASS), lang);
-  });
-}
-
-/** Under each CaseBoard with `none` rows, the line Overview shows in their
- *  place, naming the status by the board's own label (the group's
- *  `data-label`). Idempotent. */
-function noteHiddenCases(article: Element, lang: Lang): void {
-  article.querySelectorAll(`.${CASEBOARD_LENS_NOTE_CLASS}`).forEach((el) => el.remove());
-  article.querySelectorAll("section.caseboard").forEach((board) => {
-    const group = board.querySelector('.cb-group[data-status="none"]');
-    const n = group?.querySelectorAll(".cb-row").length ?? 0;
-    if (n === 0) return;
-    const p = document.createElement("p");
-    p.className = CASEBOARD_LENS_NOTE_CLASS;
-    p.textContent = COMPACT_WORDS[lang].hidden(n, group!.getAttribute("data-label") || "none");
-    board.append(p);
   });
 }
 
@@ -429,19 +392,6 @@ function setGroupShown(group: Element, open: boolean, lang: Lang): void {
   b.setAttribute("aria-expanded", open ? "true" : "false");
 }
 
-/** D47: a switch into or out of Overview closes the `none` folds, so All never
- *  comes back to a group the reader opened before Overview hid it. A switch
- *  between two other lenses leaves them as they are. */
-export function lensSwitchClosesNoneFolds(from: Lens | null, to: Lens): boolean {
-  return from !== to && (from === "overview" || to === "overview");
-}
-
-function closeNoneGroups(article: Element, lang: Lang): void {
-  article
-    .querySelectorAll(`.cb-group[data-status="none"].${SHOW_ALL_CLASS}`)
-    .forEach((group) => setGroupShown(group, false, lang));
-}
-
 /**
  * D42/D45: each CaseBoard row's compact line gets a «mer» that shows the full
  * note and the refs, and an `ok` group of more than one row a «+ N til»
@@ -484,37 +434,10 @@ export function decorateCaseRows(article: Element, lang: Lang): void {
   });
 }
 
-/** Whether Overview shows a DecisionLog or CaseBoard: it is not inside a
- *  block Overview hides, and a board has a group other than `none`. */
-function shownInOverview(block: Element): boolean {
-  if (isHiddenByOverview(block)) return false;
-  return !block.matches("section.caseboard") || !!block.querySelector('.cb-group:not([data-status="none"])');
-}
-
-/** The `<Fold>`s entering Overview opens (D41): each one holding a
- *  DecisionLog or a CaseBoard that Overview shows. */
-function compactFolds(article: Element): HTMLDetailsElement[] {
-  return Array.from(article.querySelectorAll<HTMLDetailsElement>("details.fold")).filter((f) => {
-    if (isHiddenByOverview(f)) return false;
-    const blocks = Array.from(f.querySelectorAll(":scope > .fold-body :is(section.decision-log, section.caseboard)"));
-    return blocks.some(shownInOverview);
-  });
-}
-
-/** Entering Overview opens the {@link compactFolds}. Nothing is stored, and
- *  leaving Overview leaves the folds as they are: a reader who picks All from
- *  an open fold is reading it. */
-function openCompactFolds(article: Element): void {
-  for (const f of compactFolds(article)) f.open = true;
-}
-
 export interface LensOptions {
   language: Lang;
   /** The lens D2's precedence picked for this view. */
   initial: Lens;
-  /** The view replaces the same page in place (a fact-check append): its
-   *  lens is kept, and it is not an entry into Overview, so no fold opens. */
-  inPlace?: boolean;
   /** The server's flag: the Agent button renders only when true. */
   agentAvailable: boolean;
   /** The page the Agent pane asks plan-card about; absent ⇒ no pane. */
@@ -546,16 +469,12 @@ function markSwitch(ctx: LensContext, lens: Lens): void {
   chip.title = lensChipTitle(lang, lens);
 }
 
-/** Show `lens`. `enter` says whether a switch INTO Overview opens the
- *  compact folds (D41): not for a view replaced in place. */
-function applyLens(article: HTMLElement, ctx: LensContext, lens: Lens, enter = true): void {
+/** Show `lens`. No fold opens or closes: the reader's folds are theirs. */
+function applyLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   const row = ctx.row;
-  const before = lensOf(article);
   for (const l of LENSES) {
     article.classList.toggle(`${LENS_CLASS_PREFIX}${l}`, l === lens);
   }
-  if (lens === "overview" && before !== "overview" && enter) openCompactFolds(article);
-  if (lens === "overview") settleCaseDots(article);
   // D4: the Agent lens hides the article (CSS) and shows plan-card's card.
   setAgentPane(article, lens === "agent", agentOptions.get(article) ?? null);
   markSwitch(ctx, lens);
@@ -566,23 +485,6 @@ function applyLens(article: HTMLElement, ctx: LensContext, lens: Lens, enter = t
   });
   row?.querySelectorAll<HTMLElement>(`.${ROLE_VIEW_CLASS}`).forEach((t) => {
     t.hidden = lens === "agent";
-  });
-}
-
-/** Overview hides a CaseBoard's `none` squares: a board's pressed square
- *  that is hidden is released and its line emptied, and a hidden tab stop
- *  moves to the board's first shown square, so Tab still reaches the board. */
-function settleCaseDots(article: HTMLElement): void {
-  article.querySelectorAll<HTMLElement>(".cb-dots").forEach((board) => {
-    const squares = Array.from(board.querySelectorAll<HTMLElement>("button.cb-dot"));
-    const shown = squares.filter((b) => !isHiddenByOverview(b));
-    if (squares.some((b) => b.getAttribute("aria-pressed") === "true" && !shown.includes(b))) {
-      squares.forEach((b) => b.setAttribute("aria-pressed", "false"));
-      const say = board.querySelector(".cb-dots-say");
-      if (say) say.textContent = "";
-    }
-    const stop = squares.find((b) => b.getAttribute("tabindex") === "0");
-    if (shown.length && (!stop || !shown.includes(stop))) squares.forEach((b) => b.setAttribute("tabindex", b === shown[0] ? "0" : "-1"));
   });
 }
 
@@ -623,7 +525,6 @@ function mountSwitch(article: HTMLElement, row: HTMLElement, ctx: LensContext): 
  *  choice, and shown. */
 function chooseLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   writeStoredLens(localStore(), lens);
-  if (lensSwitchClosesNoneFolds(lensOf(article), lens)) closeNoneGroups(article, ctx.opts.language);
   applyLens(article, ctx, lens);
 }
 
@@ -653,8 +554,8 @@ function headOf(article: HTMLElement): Element | null {
 /**
  * Put the switch in the article head and apply `opts.initial`. The switch is
  * shown when the lenses differ on this page ({@link lensSwitchWanted}): it has
- * something Overview hides in the article or its head (a `none` case row among
- * them), a closed fold Overview opens, or the Agent lens is offered. A head
+ * something Overview hides in the article or its head, or the Agent lens is
+ * offered. A head
  * block that lands later (the provenance strip, a repainted series strip)
  * brings the switch through {@link refreshLensSwitch}. The class is applied
  * either way. Idempotent per render: the article element is new on every page,
@@ -667,7 +568,6 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
   if (opts.agentAvailable && opts.agent) agentOptions.set(article, opts.agent);
   row?.querySelectorAll(`.${LENS_SWITCH_CLASS}`).forEach((el) => el.remove());
   opts.chipHost?.querySelectorAll(`.${LENS_CHIP_CLASS}`).forEach((el) => el.remove());
-  noteHiddenCases(article, opts.language);
   decorateFoldSizes(article, opts.language);
   decorateDecisionRests(article, opts.language);
   decorateDecisionOrder(article, opts.language);
@@ -676,19 +576,15 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
 
   const ctx: LensContext = { opts, row, sw: null, chip: null };
   contexts.set(article, ctx);
-  // Read before `applyLens` opens any fold: a fold the author left open is
-  // the same in both lenses.
-  const opensFold = compactFolds(article).some((f) => !f.open);
   const wanted = lensSwitchWanted({
     articleHides: article.querySelector(HIDDEN_SELECTOR) !== null,
     headHides: headOf(article)?.querySelector(HEAD_HIDDEN_SELECTOR) != null,
-    opensFold,
     agentAvailable: opts.agentAvailable,
   });
   if (row && wanted) mountSwitch(article, row, ctx);
   // `opts.initial` comes from `resolveLens`, which already turns an Agent the
   // server does not offer into All.
-  applyLens(article, ctx, opts.initial, !opts.inPlace);
+  applyLens(article, ctx, opts.initial);
 
   // D3: a reveal opens what the compact view folds away, in whichever lens is
   // on screen (D45), and a reveal of something Overview hides, or of anything
@@ -705,7 +601,7 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
     if (section) setAllShown(section, true, opts.language);
     const caseRow = target.closest(".cb-row");
     if (caseRow?.querySelector(`:scope > .${CB_LINE_CLASS} > .${CB_MORE_CLASS}`)) setCaseExpanded(caseRow, true, opts.language);
-    // D47: so does a folded `none` row (from Overview, with the switch to All).
+    // D47: so does a folded `none` row.
     const group = caseRow?.closest(".cb-group");
     if (group && caseRow?.classList.contains(CB_FOLDED_CLASS)) setGroupShown(group, true, opts.language);
     if (lensOf(article) === "agent" || isHiddenByOverview(target)) applyLens(article, ctx, "all");
@@ -933,9 +829,7 @@ ${agentPaneCss()}
       font-size: 0.8em; margin-left: 0.4em; padding: 0 0.45em; border-radius: 999px; white-space: nowrap;
       border: 1px solid var(--border-secondary); background: var(--tint-neutral); color: var(--text-soft); user-select: none;
     }
-    .wiki-article:not(.${LENS_CLASS_PREFIX}overview) .${CASEBOARD_LENS_NOTE_CLASS} { display: none; }
 ${compactCss()}
-    .wiki-article .${CASEBOARD_LENS_NOTE_CLASS} { margin: 6px 0 0; font-size: 12px; color: var(--text-soft); }
     .${LENS_SWITCH_CLASS} {
       display: inline-flex; margin-left: auto; border: 1px solid var(--border-secondary);
       border-radius: 999px; overflow: hidden; font-size: 11px;

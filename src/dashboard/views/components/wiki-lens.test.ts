@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  OVERVIEW_HIDDEN,
   OVERVIEW_HIDDEN_HEAD,
   SWITCH_TITLE,
   lensCss,
   lensKeyToggles,
-  lensSwitchClosesNoneFolds,
   lensSwitchWanted,
   newestFirstOrder,
 } from "./wiki-lens.ts";
@@ -63,11 +63,9 @@ describe("lensCss: the compact lists are the same in every lens (D45)", () => {
     expect(art.filter((r) => r.startsWith(".wiki-article ") && /display: (block|inline)/.test(r))).toEqual([]);
   });
 
-  test("Overview alone hides the none group whole and shows its count line", () => {
-    expect(rulesWith('.cb-group[data-status="none"]').some((r) => r.startsWith(".wiki-article.lens-overview :is("))).toBe(true);
-    // The squares' none group goes with its rows, so squares and rows agree.
-    expect(rulesWith('.cb-dots-group[data-status="none"]').some((r) => r.startsWith(".wiki-article.lens-overview :is("))).toBe(true);
-    expect(rulesWith(".cb-lens-note { display: none; }")).toEqual([".wiki-article:not(.lens-overview) .cb-lens-note { display: none; }"]);
+  test("Overview hides no case group: the none rows fold as in All (2026-12-01)", () => {
+    expect(rulesWith('data-status="none"').filter((r) => r.startsWith(".wiki-article.lens-overview"))).toEqual([]);
+    expect(lensCss()).not.toContain("cb-lens-note");
   });
 
   test("D47: one rule folds the ok and none rows the reader marked, in every lens", () => {
@@ -78,19 +76,16 @@ describe("lensCss: the compact lists are the same in every lens (D45)", () => {
   });
 });
 
-describe("lensSwitchClosesNoneFolds (D47)", () => {
-  test("a switch into or out of Overview closes the none folds", () => {
-    expect(lensSwitchClosesNoneFolds("all", "overview")).toBe(true);
-    expect(lensSwitchClosesNoneFolds("overview", "all")).toBe(true);
-    expect(lensSwitchClosesNoneFolds("agent", "overview")).toBe(true);
-    expect(lensSwitchClosesNoneFolds("overview", "agent")).toBe(true);
+describe("Overview in the article: technical clutter only (2026-12-01)", () => {
+  test("the article list is the line-ref groups alone", () => {
+    expect(OVERVIEW_HIDDEN).toEqual([".code-ref-group"]);
   });
 
-  test("a switch between two other lenses, or to the lens on screen, leaves them open", () => {
-    expect(lensSwitchClosesNoneFolds("all", "agent")).toBe(false);
-    expect(lensSwitchClosesNoneFolds("agent", "all")).toBe(false);
-    expect(lensSwitchClosesNoneFolds("all", "all")).toBe(false);
-    expect(lensSwitchClosesNoneFolds("overview", "overview")).toBe(false);
+  test("no section, fold, query part, fence or case group is hidden", () => {
+    const css = rulesWith(".wiki-article.lens-overview :is(").join("\n");
+    for (const kept of ["historic", "fold-for-dev", "fold-for-agent", "fold-agent-context", "section.query", "pre", ".fence", "cb-group", "cb-dots-group"]) {
+      expect(css).not.toContain(kept);
+    }
   });
 });
 
@@ -130,7 +125,7 @@ describe("Overview in the article head: the series strip and the session cost", 
 });
 
 describe("lensSwitchWanted", () => {
-  const none = { articleHides: false, headHides: false, opensFold: false, agentAvailable: false };
+  const none = { articleHides: false, headHides: false, agentAvailable: false };
 
   test("a head block Overview hides is enough on its own", () => {
     expect(lensSwitchWanted({ ...none, headHides: true })).toBe(true);
@@ -138,7 +133,6 @@ describe("lensSwitchWanted", () => {
 
   test("each other reason still shows it, and a page with none shows no switch", () => {
     expect(lensSwitchWanted({ ...none, articleHides: true })).toBe(true);
-    expect(lensSwitchWanted({ ...none, opensFold: true })).toBe(true);
     expect(lensSwitchWanted({ ...none, agentAvailable: true })).toBe(true);
     expect(lensSwitchWanted(none)).toBe(false);
   });

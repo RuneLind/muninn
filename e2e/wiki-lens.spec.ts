@@ -2,11 +2,13 @@
  * The reader lenses: the Overview / All switch, its precedence and storage,
  * the reveal rule, the counted header pills and the id nouns.
  *
- * What only a real page can answer: that Overview's CSS really takes each
- * hidden block off the screen and leaves a Query card's question and answer
- * on it, that a `?lens=` link applies once and leaves the address bar, that
- * a reveal of a hidden target (a bare id link, a card's decision chip, a
- * header pill, a `#q-n` load) shows All for that view only, and that the
+ * What only a real page can answer: that Overview's CSS really takes the
+ * line refs off the screen and leaves every section, fold and Query card on
+ * it, that no lens opens a fold and Back returns to the folds the reader had
+ * open (a reload does not), that a `?lens=` link applies once and leaves the address bar, that
+ * a reveal (a bare id link, a card's decision chip, a header pill, a `#q-n`
+ * load) opens the folds around its target and keeps Overview, while a reveal
+ * from inside a line-ref group shows All for that view only, and that the
  * pills count the rendered page.
  *
  * Four wikis in one process: `e2e-lens` (Norwegian, `idLabels`, file
@@ -32,6 +34,7 @@ import { e2ePort } from "./ports.ts";
 import { LENS_KEY } from "../src/format/reader-lens.ts";
 import { AGENT_CONTEXT_FOLD_NAMES } from "../src/format/agent-context.ts";
 import { LAST_VISIT_KEY as VISIT_KEY } from "../src/dashboard/views/components/wiki-new-since.ts";
+import { REVEAL_EVENT } from "../src/dashboard/views/components/wiki-hash-target.ts";
 
 const PORT = e2ePort("wiki-lens");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -346,7 +349,7 @@ test.afterAll(async () => {
 });
 
 test.describe("Wiki reader: lenses", () => {
-  test("acceptance 1: Overview hides the working detail and keeps each Query's question and answer", async ({ page }) => {
+  test("acceptance 1: Overview hides only line refs; every section, fold, query and case shows as in All", async ({ page }) => {
     await setStored(page, null);
     const seen = await open_(page, WIKI, REPORT_REL);
     // The instance default (overview) beats the file's (all) with nothing stored.
@@ -360,41 +363,82 @@ test.describe("Wiki reader: lenses", () => {
     const art = page.locator(".wiki-article");
     await expect(art.locator(".code-ref-group")).toHaveCount(2);
     await expect(art.locator(".code-ref-group").first()).toBeHidden();
-    await expect(art.locator("section.historic")).toBeHidden();
+    // 2026-12-01: no section or fold goes, since a closed fold is already short.
+    await expect(art.locator("section.historic")).toBeVisible();
     await expect(art.locator(":scope > .fence, :scope > pre")).toHaveCount(1);
-    await expect(art.locator(":scope > .fence, :scope > pre")).toBeHidden();
+    await expect(art.locator(":scope > .fence, :scope > pre")).toBeVisible();
     for (const name of AGENT_CONTEXT_FOLD_NAMES) {
-      await expect(art.locator("details.fold", { hasText: `${name} — 08.10` }).first()).toBeHidden();
+      await expect(art.locator("details.fold", { hasText: `${name} — 08.10` }).first()).toBeVisible();
     }
-    await expect(art.locator("details.fold.fold-agent-context")).toHaveCount(AGENT_CONTEXT_FOLD_NAMES.length);
-    await expect(art.locator("details.fold.fold-for-dev")).toBeHidden();
+    await expect(art.locator("details.fold.fold-for-dev")).toBeVisible();
 
-    // The fold of Query cards stays; each card is its question and answer.
+    // A Query card keeps its numbers and SQL for the reader who drills down.
     const qFold = art.locator("details.fold", { hasText: "Spørringer" }).first();
-    await expect(qFold).toBeVisible();
     await qFold.locator(":scope > summary").click();
     const q1 = art.locator("section.query#q-1");
     await expect(q1.locator(".query-question")).toBeVisible();
     await expect(q1.locator(".query-answer")).toHaveText("Førtito.");
-    for (const part of [".query-body", ".query-result", ".query-sql", ".query-meta"]) {
-      await expect(q1.locator(part)).toBeHidden();
-    }
-    await expect(art.locator("section.query#q-2 .query-result")).toBeHidden();
-
-    // CaseBoard: the `none` rows go, the board says how many.
-    await expect(art.locator(".cb-row")).toHaveCount(5);
-    await expect(art.locator('.cb-group[data-status="none"]')).toBeHidden();
-    await expect(art.locator('.cb-group[data-status="hold"] .cb-row')).toBeVisible();
-    await expect(art.locator(".cb-lens-note")).toHaveText("2 saker med status «none» er skjult");
-
-    // One click shows everything again.
-    await sw.locator('button[data-lens="all"]').click();
-    expect(await lensOf(page)).toBe("all");
-    await expect(art.locator("section.historic")).toBeVisible();
-    await expect(art.locator("details.fold.fold-for-dev")).toBeVisible();
     await expect(q1.locator(".query-result")).toBeVisible();
-    await expect(art.locator('.cb-group[data-status="none"]')).toBeVisible();
-    await expect(art.locator(".cb-lens-note")).toBeHidden();
+    await expect(art.locator("section.query#q-2 .query-result")).toBeVisible();
+
+    // CaseBoard: the `none` rows fold behind «+ N», as in All; no count line.
+    await expect(art.locator(".cb-row")).toHaveCount(5);
+    await expect(art.locator('.cb-group[data-status="none"] .cb-nonemore')).toBeVisible();
+    await expect(art.locator(".cb-lens-note")).toHaveCount(0);
+    expectClean(seen);
+  });
+
+  test("no lens opens a fold; Back returns to the folds the reader had open, a reload does not", async ({ page }) => {
+    await setStored(page, null);
+    const seen = await open_(page, WIKI, REPORT_REL);
+    expect(await lensOf(page)).toBe("overview");
+    const art = page.locator(".wiki-article");
+    const h1 = page.locator(".wiki-article-head h1");
+    const wrap = page.locator("#articleWrap");
+    const openFolds = () => art.locator("details.fold").evaluateAll((fs) => fs.map((f) => (f as HTMLDetailsElement).open));
+    const authored = await openFolds();
+    expect(authored.length).toBeGreaterThan(3);
+    expect(authored.some(Boolean)).toBe(false);
+
+    // Oversikt → Alt → Oversikt leaves every fold as it was.
+    const sw = page.locator(".wiki-article-head .wiki-lens-switch");
+    await sw.locator('button[data-lens="all"]').click();
+    expect(await openFolds()).toEqual(authored);
+    await sw.locator('button[data-lens="overview"]').click();
+    expect(await openFolds()).toEqual(authored);
+
+    // The reader opens two folds and scrolls, then follows a link and comes back.
+    await art.locator("details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary").click();
+    await art.locator("details.fold.fold-for-dev > summary").click();
+    const opened = await openFolds();
+    expect(opened.filter(Boolean)).toHaveLength(2);
+    const top = await wrap.evaluate((el) => {
+      el.scrollTop = Math.min(120, el.scrollHeight - el.clientHeight);
+      return el.scrollTop;
+    });
+    expect(top).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => (history.state?.readingPlace?.scrollTop as number | undefined) ?? -1)).toBe(top);
+    // Where the reader's content sits in the pane, within half a line: the
+    // restore sets the kept scrollTop, and the browser's scroll anchoring then
+    // moves it 2 px for a layout change that lands after (measured 2026-12-01:
+    // set 120, scroll event 122, no script write).
+    const qSummary = art.locator("details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary");
+    const offset = () =>
+      qSummary.evaluate((el) => el.getBoundingClientRect().top - document.getElementById("articleWrap")!.getBoundingClientRect().top);
+    const before = await offset();
+    // A click that does not scroll the pane first, so the kept scroll is the reader's.
+    await art.locator("a.wiki-link", { hasText: "counts" }).evaluate((a) => (a as HTMLAnchorElement).click());
+    await expect(h1).toHaveText("Counts page");
+    await page.goBack();
+    await expect(h1).toHaveText("Lens report");
+    await expect.poll(openFolds).toEqual(opened);
+    await expect.poll(async () => Math.abs((await offset()) - before)).toBeLessThanOrEqual(8);
+    expect(await wrap.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+    // A reload opens the page as authored.
+    await page.reload();
+    await expect(h1).toHaveText("Lens report");
+    expect(await openFolds()).toEqual(authored);
     expectClean(seen);
   });
 
@@ -527,15 +571,25 @@ test.describe("Wiki reader: lenses", () => {
     expect(await lensOf(page)).toBe("all");
   });
 
-  test("acceptance 3: a bare id link to a hidden block shows All for this view; the next page is Overview", async ({ page }) => {
+  test("acceptance 3: a bare id link into a closed fold opens it in Overview; a reveal of a line ref shows All for this view only", async ({ page }) => {
     await setStored(page, "overview");
     const seen = await open_(page, WIKI, REPORT_REL);
     expect(await lensOf(page)).toBe("overview");
+    // 2026-12-01: D12 sits in a closed `for="dev"` fold Overview no longer
+    // hides, so the link opens the fold and the view stays in Overview.
     const target = page.locator(".wiki-article li.dl-item#d12");
     await expect(target).toBeHidden();
     await page.locator(".wiki-article a.wiki-ref", { hasText: "D12" }).first().click();
-    expect(await lensOf(page)).toBe("all");
     await expect(target).toBeVisible();
+    expect(await lensOf(page)).toBe("overview");
+    // A line-ref group is all Overview hides in the article: a reveal from
+    // inside one (the event an Explained mark or a hash fires) shows All for
+    // this view, and stores nothing.
+    const group = page.locator(".wiki-article .code-ref-group").first();
+    await expect(group).toBeHidden();
+    await group.evaluate((el, name) => el.dispatchEvent(new CustomEvent(name, { bubbles: true })), REVEAL_EVENT);
+    expect(await lensOf(page)).toBe("all");
+    await expect(group).toBeVisible();
     expect(await stored(page)).toBe("overview");
     // The next page opens in the stored lens.
     await page.locator(".wiki-article a.wiki-link", { hasText: "counts" }).click();
@@ -544,7 +598,7 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("acceptance 3: a card's decision chip and a header pill reveal through the lens", async ({ page }) => {
+  test("acceptance 3: a card's decision chip and a header pill reveal in Overview, opening the folds around the target", async ({ page }) => {
     await setStored(page, "overview");
     let seen = await open_(page, WIKI, REPORT_REL);
     // A decided card sits closed in «Avklart», which the Overview lens shows.
@@ -552,27 +606,31 @@ test.describe("Wiki reader: lenses", () => {
     await page.locator(".wiki-article .q-compact > summary").click();
     const chip = page.locator(".wiki-article section.question a.q-decision");
     await expect(chip).toHaveText("D12");
+    await expect(page.locator(".wiki-article li.dl-item#d12")).toBeHidden();
     await chip.click();
-    expect(await lensOf(page)).toBe("all");
     await expect(page.locator(".wiki-article li.dl-item#d12")).toBeVisible();
+    expect(await lensOf(page)).toBe("overview");
     expectClean(seen);
 
+    // 2026-12-01: Overview shows <Historic>; its pill scrolls to it there.
     seen = await open_(page, WIKI, REPORT_REL);
     expect(await lensOf(page)).toBe("overview");
-    await expect(page.locator(".wiki-article section.historic")).toBeHidden();
-    await page.locator(".wiki-article-head .wiki-historic-pill").click();
-    expect(await lensOf(page)).toBe("all");
     await expect(page.locator(".wiki-article section.historic")).toBeVisible();
+    await page.locator(".wiki-article").evaluate((el) => el.closest("#articleWrap")!.scrollTo(0, 99999));
+    await page.locator(".wiki-article-head .wiki-historic-pill").click();
+    await expect(page.locator(".wiki-article section.historic")).toBeInViewport();
+    expect(await lensOf(page)).toBe("overview");
     expect(await stored(page)).toBe("overview");
     expectClean(seen);
   });
 
-  test("acceptance 3: a #q-n hash load to a hidden card opens it in All", async ({ page }) => {
+  test("acceptance 3: a #q-n hash load to a card in a closed fold opens it in Overview", async ({ page }) => {
     await setStored(page, "overview");
     const seen = await open_(page, WIKI, REPORT_REL, "#q-9");
-    await expect.poll(() => lensOf(page)).toBe("all");
     const card = page.locator(".wiki-article section.query#q-9");
     await expect(card).toBeVisible();
+    await expect(card).toBeInViewport();
+    expect(await lensOf(page)).toBe("overview");
     await expect(card.locator(".query-answer")).toHaveText("Skjult svar.");
     expect(await stored(page)).toBe("overview");
     expectClean(seen);
@@ -748,11 +806,11 @@ test.describe("Wiki reader: lenses", () => {
       appends.push(route.request().postDataJSON());
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ written: true }) });
     });
-    const seen = await open_(page, WIKI, REPORT_REL);
-    expect(await lensOf(page)).toBe("overview");
-    // A reveal shows All for this view only.
-    await page.locator(".wiki-article a.wiki-ref", { hasText: "D12" }).first().click();
+    // `?lens=all` shows All for this view only (a reveal of a hidden block
+    // did that before 2026-12-01, when Overview stopped hiding D12's fold).
+    const seen = await open_(page, WIKI, REPORT_REL, "&lens=all");
     expect(await lensOf(page)).toBe("all");
+    expect(await stored(page)).toBe("overview");
     await page.locator("#wikiFactcheckArticleBtn").dispatchEvent("mousedown");
     const add = page.locator("#wikiFactcheckAppendBtn");
     await expect(add).toBeEnabled();
@@ -795,9 +853,8 @@ test.describe("Wiki reader: lenses", () => {
     await page.route("**/api/wiki/factcheck/append", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ written: true }) }),
     );
-    await open_(page, WIKI, REPORT_REL);
-    expect(await lensOf(page)).toBe("overview");
-    await page.locator(".wiki-article a.wiki-ref", { hasText: "D12" }).first().click();
+    // A view in All that is not stored (`?lens=all`, applied once).
+    await open_(page, WIKI, REPORT_REL, "&lens=all");
     expect(await lensOf(page)).toBe("all");
     // The reload after the append fails.
     let failed = 0;

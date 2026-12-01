@@ -144,6 +144,7 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
+import { readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -403,6 +404,23 @@ let pendingUrlLens!: string | null;
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
  *  possibly stale instead of starting a plan-card child. */
 let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot } | null = null;
+/** The reader's place (open folds, scroll) on the history entry Back/Forward
+ *  returns to, for the page fetch that entry starts. Only popstate sets it: a
+ *  click or a reload opens a page as authored. */
+let pendingReadingPlace: ReadingPlace | null = null;
+/** The debounce on recording the place while the pane scrolls. */
+let readingPlaceTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Keep the reader's place on the page on screen in that page's own history
+ *  entry, for Back. Skipped while a navigation is in flight or the address
+ *  bar names another page: the entry is then not this page's. */
+function recordReadingPlace(): void {
+  const wrap = document.getElementById("articleWrap");
+  if (!wrap || navInFlight || !currentRelPath) return;
+  if (new URLSearchParams(location.search).get("relPath") !== currentRelPath) return;
+  const place = snapshotReadingPlace(wrap, currentRelPath, currentPageHash);
+  if (place) history.replaceState(withReadingPlace(history.state, place), "");
+}
 /** The article this view last rendered, and its page. An Ask or fact-check
  *  answer replaces it on screen, so an in-place reload reads the lens off this
  *  element rather than off `#articleWrap`. */
@@ -1465,6 +1483,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   // the previous page's hash goes (a series write compares it). A later view
   // drops this page's response (R2B4).
   const view = enterView("explainer", m.relPath);
+  pendingReadingPlace = null; // an explainer has no folds to restore
   setCurrentName(m.name); // `currentName` now carries the "article" signal on its own
   if (push) {
     graphIssue = ""; // a click opens a page: graph mode re-roots on it
@@ -1609,6 +1628,8 @@ function loadPageByRelPath(relPath: string, push = true, revealHash = true, anch
 function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, hash?: string): void {
   // Taken now, so a load that fails cannot leave it for the next one.
   const inPlace = inPlaceLens;
+  const place = pendingReadingPlace;
+  pendingReadingPlace = null;
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry();
@@ -1736,7 +1757,6 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
           language: readerLang,
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
-        inPlace: keptLens !== null,
         chipHost: document.getElementById("wikiBreadcrumb"),
         initial: resolveLens({
           url: pendingUrlLens,
@@ -1790,6 +1810,9 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // it. Not on an in-place reload (`reloadPageInPlace`): the URL keeps the
       // hash, and the reader may have closed that fold since.
       if (revealHash) revealHashTarget(articleRoot, hash);
+      // Back/Forward: the folds the reader had open and the scroll, after the
+      // hash reveal, so the place the reader left wins over the link's anchor.
+      if (place && currentRelPath) restoreReadingPlace(articleRoot, place, currentRelPath, currentPageHash);
       renderConnections(data);
       // Lazy: fetch semantic cousins after the page + connections are on screen,
       // so it never blocks the article render.
@@ -3107,6 +3130,7 @@ export function boot(): { dispose(): void } {
       return;
     }
     if (relPath) {
+      pendingReadingPlace = readingPlaceIn(history.state);
       loadPageByRelPath(relPath, false);
       return;
     }
@@ -3121,6 +3145,14 @@ export function boot(): { dispose(): void } {
       loadStaleSummary();
     }
   });
+  // The reader's place on a page, kept in its history entry for Back: a fold
+  // opened or closed (`toggle` does not bubble), and the pane's scroll.
+  const articleWrapEl = document.getElementById("articleWrap");
+  articleWrapEl?.addEventListener("toggle", recordReadingPlace, true);
+  articleWrapEl?.addEventListener("scroll", () => {
+    clearTimeout(readingPlaceTimer);
+    readingPlaceTimer = setTimeout(recordReadingPlace, 200);
+  }, { passive: true });
   document.getElementById("wikiAskBtn")?.addEventListener("click", askQuestion);
   document.getElementById("wikiAskInput")?.addEventListener("keydown", (e) => {
     const ke = e as KeyboardEvent;
