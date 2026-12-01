@@ -1005,11 +1005,20 @@ export async function renderModelsPage(): Promise<string> {
       var section = document.getElementById('syncSection');
       var body = document.getElementById('syncBody');
       if (!section || !body) return;
-      // No SYNC_REPOS on this instance ⇒ the card is not a feature this machine
-      // has; hide it rather than render an empty promise.
-      if (!data || !data.configured) { section.hidden = true; return; }
+      // Hidden only when nothing needs the loop: no SYNC_REPOS AND no registered
+      // wiki with an upstream left uncovered. Hiding an uncovered one is how the
+      // laptop's mimir sat 21 commits behind unseen (2026-12-01).
+      var unsynced = (data && data.unsynced) || [];
+      if (!data || (!data.configured && !unsynced.length)) { section.hidden = true; return; }
       section.hidden = false;
       var h = (data.repos || []).map(syncRow).join('');
+      h += unsynced.map(function (u) {
+        return '<div class="lc-row">' +
+          '<span class="lc-wiki">' + esc(u.name) + '</span>' +
+          '<div class="lc-main"><div class="sync-warn">⚠ ' + esc(u.message) + '</div></div>' +
+          '<div class="lc-right"><div class="sync-state warn">not synced</div></div>' +
+        '</div>';
+      }).join('');
       var notes = (data.warnings || []).concat(data.errors || []);
       if (notes.length) {
         h += '<div class="lc-row"><div class="lc-main"><div class="lc-note bad">' +

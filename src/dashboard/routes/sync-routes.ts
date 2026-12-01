@@ -24,6 +24,10 @@ import {
   runSync,
   type RepoSyncResult,
 } from "../../sync/run.ts";
+import { scanUnsyncedWikis, warnUnsyncedOnce, type UnsyncedWiki } from "../../sync/coverage.ts";
+import type { SyncRepo } from "../../sync/config.ts";
+import { getWikiRegistry } from "../../wiki/registry-memo.ts";
+import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { activityLog } from "../../observability/activity-log.ts";
 import { getLog } from "../../logging.ts";
 
@@ -86,8 +90,58 @@ function errorRow(repo: { name: string; mode: RepoSyncResult["mode"]; path: stri
   };
 }
 
-export function registerSyncRoutes(app: Hono, config: Config): void {
+export interface SyncRouteOptions {
+  /** The wiki registry the coverage check reads. Defaults to the process memo. */
+  wikis?: () => WikiRegistryEntry[];
+  /** How long an answer waits for the coverage check before reporting none. */
+  coverageDeadlineMs?: number;
+}
+
+/** Above `COVERAGE_GIT_TIMEOUT_MS`, so one slow call can finish; below the
+ *  launchd curl's 120 s. */
+const COVERAGE_DEADLINE_MS = 8_000;
+
+export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOptions = {}): void {
   const deps = defaultSyncDeps(config.knowledgeApiUrl);
+  const wikis = opts.wikis ?? getWikiRegistry;
+  const deadlineMs = opts.coverageDeadlineMs ?? COVERAGE_DEADLINE_MS;
+
+  /** Registered wikis with an upstream that no entry covers (`coverage.ts`).
+   *  Waits at most the deadline, then answers what the check found so far; a
+   *  failure is logged. Never a 5xx, never a wait on a hung root. */
+  async function unsyncedWikis(repos: SyncRepo[]): Promise<UnsyncedWiki[]> {
+    let scan: ReturnType<typeof scanUnsyncedWikis>;
+    try {
+      scan = scanUnsyncedWikis(wikis(), repos);
+    } catch (err) {
+      log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), deadlineMs);
+    });
+    const finished = scan.done.then(
+      () => "done" as const,
+      (err: unknown) => {
+        log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+        return "failed" as const;
+      },
+    );
+    try {
+      const how = await Promise.race([finished, late]);
+      if (how === "late") {
+        log.warn("Sync coverage check still running after {ms} ms; reporting what it found so far", { ms: deadlineMs });
+      }
+      // What is found so far, on every outcome: a hung root must not hide a
+      // diverged wiki the check already knows about.
+      const list = scan.found();
+      warnUnsyncedOnce(list);
+      return list;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   /**
    * The card feed. Fetch-FREE by design (see `readRepoStatus`): ahead/behind and
@@ -114,7 +168,8 @@ export function registerSyncRoutes(app: Hono, config: Config): void {
         out.push(errorRow(repo, message));
       }
     }
-    return c.json({ repos: out, warnings, errors, configured: repos.length > 0 });
+    const unsynced = await unsyncedWikis(repos);
+    return c.json({ repos: out, warnings, errors, configured: repos.length > 0, unsynced });
   });
 
   /**
@@ -140,11 +195,18 @@ export function registerSyncRoutes(app: Hono, config: Config): void {
       selected = [one];
     }
     if (selected.length === 0) {
+      const unsynced = await unsyncedWikis(repos);
+      // The launchd tick's log is the only place this answer lands, so it names
+      // the wikis that are diverging because of it.
+      const named = unsynced.map((u) => `${u.name} (ahead ${u.ahead ?? "?"}, behind ${u.behind ?? "?"})`);
       return c.json({
         repos: [],
         warnings,
         configured: false,
-        error: "SYNC_REPOS is not configured on this instance",
+        unsynced,
+        error:
+          "SYNC_REPOS is not configured on this instance" +
+          (named.length ? `; not synced: ${named.join(", ")}` : ""),
       });
     }
 
@@ -178,6 +240,8 @@ export function registerSyncRoutes(app: Hono, config: Config): void {
         409,
       );
     }
-    return c.json({ ...report, configured: true });
+    // After the tick's own work, so the coverage check can never delay it.
+    const unsynced = wanted ? [] : await unsyncedWikis(repos);
+    return c.json({ ...report, configured: true, unsynced });
   });
 }

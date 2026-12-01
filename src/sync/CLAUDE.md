@@ -5,12 +5,13 @@ the mimir wiki, huginn-jarvis (a wiki NESTED inside a bigger repo), the skills
 repo, muninn itself — and they converge ONLY through GitHub. Nothing synced them
 automatically before this; the laptop once sat a commit behind for a week.
 
-Three files, one job:
+Four files, one job:
 
 | File | Role |
 |---|---|
 | `config.ts` | `SYNC_REPOS` parsing (pure — no git spawn, no env reads). Modes, path resolution, the same-repo dedup, the plain-over-a-wiki warning. |
 | `decide.ts` | The PURE decision layer: what to stage, what to hold, what the card says. No git, no fs, no clock read (`now` is a parameter). |
+| `coverage.ts` | Which registered wikis no entry covers (git reads only): the `unsynced` list on the card and the POST answer. |
 | `run.ts` | The per-repo state machine: fetch → pre-flight → (locked) status → commit → rebase → (unlocked) push → refresh the reader cache. Plus the in-memory ledger the card reads. |
 
 Surface: `POST /api/sync/run` (the ONE code path both triggers use — a 15-minute
@@ -79,6 +80,21 @@ Rules, in order of importance:
   all local — tens of ms on a clean repo, seconds on a big rebase. The push, the
   fetch and the huginn reindex kick are all outside it.
 
+## Only this loop converges a wiki checkout
+
+Every other writer commits without integrating: `commitWikiChange`'s plain
+`git push` is refused non-fast-forward once origin has moved, and the plan stamp
+(`squash-pr-message/scripts/stamp-plan.ts`) and the plan updates push from a temp
+worktree that never touches the checkout. A checkout with local commits and a
+moved origin stays diverged until a tick rebases it, and the reader serves its
+stale files meanwhile (2026-12-01: mimir ahead 2, behind 21, after the
+2026-08-28 `.env` restore dropped `SYNC_REPOS` on the laptop). So
+`coverage.ts` lists every registered wiki with an upstream (else an
+`origin/main`, the loop's own fallback) whose toplevel no entry covers, in any
+mode, each git call bounded at 5 s, and the routes put it on the card, in the POST answer
+the launchd log keeps, and in one warn per wiki per process. Pinned against the
+rebuilt divergence, conflict included, in `coverage.test.ts`.
+
 ## Why deferral is not failure
 
 On most ticks during a live editing session a wiki carries fresh modifications:
@@ -141,6 +157,11 @@ Two things the deferral REPORT must not conflate, both fixed after they shipped:
   `runGit`'s `timeoutMs` implies `detached: true` so the timeout kills the GROUP:
   measured on a fixture push through a hung `GIT_SSH_COMMAND`, `proc.kill(9)` alone
   left the ssh child alive holding the connection and the inherited pipes.
+  One exception, `coverage.ts`: it times its local reads (`rev-parse`,
+  `rev-list`, `symbolic-ref`, `config --get`) because it reads wikis no entry
+  vouches for, where a root on a stalled volume must not park the tick. Those
+  verbs take no `index.lock`, so a kill leaves nothing to wedge; never time a
+  local write verb.
 - **`index.lock` contention is transient at BOTH ends of a tick** — the pre-flight
   already says so, and `isTransientGitLockFailure` keeps a mid-section add/commit
   failure consistent with it instead of raising a red card for a self-healing race.
@@ -311,4 +332,4 @@ row 5 and names a sweep that will be refused.
 
 ## `SYNC_REPOS` — the full entry from the root `CLAUDE.md` env table
 
-Comma-separated `name=path:mode` entries driving the **repo-sync loop** (`src/sync/`, `POST /api/sync/run`) — e.g. `mimir=../mimir:wiki,claude-skills=~/.claude/skills:plain,muninn=.:status-only`. Paths take the same resolution as `WIKI_EXTRA` (`~`, relative-to-repo-root). Modes: `wiki` (auto-commit behind a 5-min quiet period + rebase + push; **must** name a REGISTERED wiki root or the entry is warned about and dropped), `plain` (pull/rebase only, never commits or pushes), `status-only` (fetch + report only). Unset ⇒ no loop and the `/models` Repo sync card is hidden. A `wiki` entry stands the daily `wiki-committer` sweeper down for that repo **only on EVIDENCE the loop got THROUGH its commit path** — neither configuration, nor "a tick ran", nor "a tick reached the commit path and failed there" counts, so `syncSubsumesSweeper` requires a tick that reached the LOCAL (commit) section AND did not fail inside it, inside ~26h (`SYNC_SUBSUME_MAX_AGE_MS`). One exception: a `blocked` tick subsumes regardless of freshness, because a sweep there would commit a human's half-finished merge; the sweeper also runs the loop's tree check itself every tick (`treeOperationBlock`), since a restart empties the ledger. The rule exactly as implemented: an `error`, `transient` or `blocked` outcome from BEFORE or INSIDE the local section stamps no evidence — but one from AFTER it (a failed push, the no-upstream `blocked`) DOES stamp, because the local commit path genuinely worked and the sweeper could add nothing the loop did not already commit — except a failure INSIDE the push retry's second local section, which stamps nothing either. No state subsumes on its own — `error`, `transient`, `paused`, no-upstream, a cold ledger all fall through once the evidence is stale — but a state reached after the local section carries a fresh stamp with it. Two residuals, accepted: (a) a loop whose PUSH has failed for days keeps subsuming and the daily warn stays silent (the `/models` card is red with a FRESH "last commit pass" — the diagnosis is the push, not the commit); (b) a repeating hard `deferred` with nothing in-subtree dirty stamps evidence without ever invoking `git commit`, so a broken signing key is undetected in that state until in-subtree dirt appears. The WARN is decoupled from the stand-down: no commit pass in ~26h always logs one, including while `blocked` subsumes.
+Comma-separated `name=path:mode` entries driving the **repo-sync loop** (`src/sync/`, `POST /api/sync/run`) — e.g. `mimir=../mimir:wiki,claude-skills=~/.claude/skills:plain,muninn=.:status-only`. Paths take the same resolution as `WIKI_EXTRA` (`~`, relative-to-repo-root). Modes: `wiki` (auto-commit behind a 5-min quiet period + rebase + push; **must** name a REGISTERED wiki root or the entry is warned about and dropped), `plain` (pull/rebase only, never commits or pushes), `status-only` (fetch + report only). Unset ⇒ no loop; the `/models` Repo sync card still shows any registered wiki with an upstream that no entry covers (see «Only this loop converges a wiki checkout»), and hides only when there is none. A `wiki` entry stands the daily `wiki-committer` sweeper down for that repo **only on EVIDENCE the loop got THROUGH its commit path** — neither configuration, nor "a tick ran", nor "a tick reached the commit path and failed there" counts, so `syncSubsumesSweeper` requires a tick that reached the LOCAL (commit) section AND did not fail inside it, inside ~26h (`SYNC_SUBSUME_MAX_AGE_MS`). One exception: a `blocked` tick subsumes regardless of freshness, because a sweep there would commit a human's half-finished merge; the sweeper also runs the loop's tree check itself every tick (`treeOperationBlock`), since a restart empties the ledger. The rule exactly as implemented: an `error`, `transient` or `blocked` outcome from BEFORE or INSIDE the local section stamps no evidence — but one from AFTER it (a failed push, the no-upstream `blocked`) DOES stamp, because the local commit path genuinely worked and the sweeper could add nothing the loop did not already commit — except a failure INSIDE the push retry's second local section, which stamps nothing either. No state subsumes on its own — `error`, `transient`, `paused`, no-upstream, a cold ledger all fall through once the evidence is stale — but a state reached after the local section carries a fresh stamp with it. Two residuals, accepted: (a) a loop whose PUSH has failed for days keeps subsuming and the daily warn stays silent (the `/models` card is red with a FRESH "last commit pass" — the diagnosis is the push, not the commit); (b) a repeating hard `deferred` with nothing in-subtree dirty stamps evidence without ever invoking `git commit`, so a broken signing key is undetected in that state until in-subtree dirt appears. The WARN is decoupled from the stand-down: no commit pass in ~26h always logs one, including while `blocked` subsumes.

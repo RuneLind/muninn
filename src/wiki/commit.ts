@@ -123,6 +123,10 @@ export interface GitRunOptions {
    * mode, and a killed `add`/`commit` leaves `.git/index.lock` behind — which
    * the repo-sync pre-flight escalates to a human, i.e. a timeout on a local
    * verb would WEDGE the repo it was meant to protect.
+   *
+   * The one exception is `src/sync/coverage.ts`, which times read-only local
+   * verbs on roots no `SYNC_REPOS` entry covers: they take no `index.lock`, so
+   * a kill wedges nothing, and a stalled root must not park the sync tick.
    */
   timeoutMs?: number;
 }
@@ -181,7 +185,8 @@ export async function runGit(
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      // Only the timed (network) verbs, and only because they are the ones we
+      // Only the timed verbs (the network ones, plus `coverage.ts`'s read-only
+      // local reads; see `timeoutMs`), and only because they are the ones we
       // ever kill: `setsid()` makes git the leader of a fresh process group, so
       // `kill(-pid)` reaches the transport it spawned. Detaching an untimed
       // local verb would buy nothing and let it outlive the process.
