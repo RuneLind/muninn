@@ -1,7 +1,7 @@
 /**
  * The fold titles that hold context for the next agent session rather than
- * for a reader (D22): the Overview lens hides a `<Fold>` whose title starts
- * with one of them. The list is pinned to `fixtures/reader-shared.json`, the
+ * for a reader (D22): a `<Fold>` whose title starts with one of them is
+ * marked `fold-agent-context` (the Overview lens hid it until D50, 2026-12-01). The list is pinned to `fixtures/reader-shared.json`, the
  * file plan-card keeps a copy of, by `agent-context.test.ts`.
  */
 

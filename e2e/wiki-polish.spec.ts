@@ -110,6 +110,9 @@ const NONE_PAGE = [
   "",
   '<CaseBoard src="cases.yaml" view="dots" />',
   "",
+  // A line ref, which Overview hides, so the page has the lens switch.
+  "Checked (`src/main/Desk.kt:12-20`).",
+  "",
 ].join("\n");
 const NONE_CASES = ["- {id: LIB-301, status: none}", "- {id: LIB-302, status: none}", "- {id: LIB-303, status: ok}", "- {id: LIB-304, status: ok}"].join("\n");
 
@@ -333,61 +336,56 @@ test.describe("Wiki reader: polish", () => {
     await expect(fourth).toBeFocused();
   });
 
-  test("Overview hides the none squares with the none rows; the arrows skip them", async ({ page }) => {
+  // 2026-12-01: Overview no longer hides the `none` group, so its squares
+  // show and take part in the arrows as in All, and a lens switch neither
+  // releases a pressed square nor moves the tab stop.
+  test("Overview shows the none squares as All does; the arrows walk them", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&lens=overview`);
     await expect(page.locator(".wiki-article.lens-overview")).toHaveCount(1);
     const d = dots(page);
-    await expect(d.locator('.cb-dots-group[data-status="none"]')).toBeHidden();
-    await expect(page.locator('.wiki-article .cb-group[data-status="none"]')).toBeHidden();
+    await expect(d.locator('.cb-dots-group[data-status="none"]')).toBeVisible();
     await expect(d.locator('.cb-dots-group[data-status="ok"]')).toBeVisible();
     const wrong = d.getByRole("button", { name: "LIB-104: wrong" });
     await wrong.focus();
     await page.keyboard.press("ArrowRight");
-    await expect(d.getByRole("button", { name: /^LIB-106: / })).toBeFocused();
-    await expect(d.locator('button.cb-dot[tabindex="0"]')).toHaveCount(1);
-    await page.locator(".wiki-lens-switch button[data-lens='all']").click();
-    await expect(d.locator('.cb-dots-group[data-status="none"]')).toBeVisible();
-    // A none square pressed in All holds the tab stop; back in Overview an arrow takes it away.
-    await d.getByRole("button", { name: /^LIB-105: / }).click();
-    await page.locator(".wiki-lens-switch button[data-lens='overview']").click();
-    await wrong.focus();
-    await page.keyboard.press("ArrowRight");
+    await expect(d.getByRole("button", { name: /^LIB-105: / })).toBeFocused();
     await expect(d.locator('button.cb-dot[tabindex="0"]')).toHaveCount(1);
   });
 
-  test("Overview from load: a board opening on its none group keeps its tab stop on a shown square", async ({ page }) => {
+  test("Overview from load: a board opening on its none group keeps its tab stop on its first square", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(NONE_REL)}&lens=overview`);
     await expect(page.locator(".wiki-article.lens-overview")).toHaveCount(1);
     const [first, second] = [dots(page).nth(0), dots(page).nth(1)];
-    await expect(first.locator('.cb-dots-group[data-status="none"]')).toBeHidden();
+    await expect(first.locator('.cb-dots-group[data-status="none"]')).toBeVisible();
     await expect(first.locator('button.cb-dot[tabindex="0"]')).toHaveCount(1);
-    await expect(first.getByRole("button", { name: "LIB-303: ok" })).toHaveAttribute("tabindex", "0");
+    await expect(first.getByRole("button", { name: "LIB-301: none" })).toHaveAttribute("tabindex", "0");
     await expect(second.getByRole("button", { name: "LIB-101: hold" })).toHaveAttribute("tabindex", "0");
     await page.locator(".wiki-article a", { hasText: "Before the boards" }).focus();
     // The «Returns» heading's 🧭 walkthrough button is its own tab stop.
     await page.keyboard.press("Tab");
     await expect(page.locator('[data-walkthrough-btn][data-wt-heading="Returns"]')).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(first.getByRole("button", { name: "LIB-303: ok" })).toBeFocused();
+    await expect(first.getByRole("button", { name: "LIB-301: none" })).toBeFocused();
   });
 
-  test("All then Overview: a pressed none square is released, its line emptied, the tab stop moved", async ({ page }) => {
+  test("All then Overview: a pressed none square stays pressed, its line and tab stop kept", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(NONE_REL)}&lens=all`);
     await expect(page.locator(".wiki-article.lens-all")).toHaveCount(1);
     const [first, second] = [dots(page).nth(0), dots(page).nth(1)];
-    await first.getByRole("button", { name: "LIB-302: none" }).click();
+    const none = first.getByRole("button", { name: "LIB-302: none" });
+    await none.click();
     await expect(first.locator(".cb-dots-say")).toHaveText("LIB-302 — none");
     await second.getByRole("button", { name: "LIB-102: hold" }).click();
     await page.locator(".wiki-lens-switch button[data-lens='overview']").click();
     await expect(page.locator(".wiki-article.lens-overview")).toHaveCount(1);
-    await expect(first.locator(".cb-dots-say")).toHaveText("");
-    await expect(first.locator('button.cb-dot[aria-pressed="true"]')).toHaveCount(0);
+    await expect(none).toBeVisible();
+    await expect(none).toHaveAttribute("aria-pressed", "true");
+    await expect(first.locator(".cb-dots-say")).toHaveText("LIB-302 — none");
     await expect(first.locator('button.cb-dot[tabindex="0"]')).toHaveCount(1);
-    await expect(first.getByRole("button", { name: "LIB-303: ok" })).toHaveAttribute("tabindex", "0");
-    // A pressed square the lens keeps stays pressed.
+    await expect(none).toHaveAttribute("tabindex", "0");
     await expect(second.getByRole("button", { name: "LIB-102: hold" })).toHaveAttribute("aria-pressed", "true");
     await expect(second.locator(".cb-dots-say")).toHaveText("LIB-102 — hold");
   });

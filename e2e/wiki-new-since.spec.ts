@@ -92,7 +92,8 @@ const AUTUMN = [
   "",
   '<Fold title="Detaljer" for="dev">',
   "",
-  "Tekst for utviklere.",
+  // The line ref is what Overview hides on this page, so it has the switch.
+  "Tekst for utviklere (`src/main/Gate.kt:12`).",
   "",
   "</Fold>",
   "",

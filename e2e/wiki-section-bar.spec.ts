@@ -13,8 +13,8 @@
  * scroll moves `n/N`, the menu opens on the keyboard with focus on the current
  * entry and closes on Esc (focus back on the button) and on an outside click,
  * a jump into a closed fold opens it, navigation rebuilds the bar (or hides it
- * on a page with fewer than three sections), and a lens switch recomputes the
- * list. All of it is scroll position, focus and computed visibility.
+ * on a page with fewer than three sections), and a lens switch leaves the
+ * list whole (Overview hides no section since 2026-12-01). All of it is scroll position, focus and computed visibility.
  *
  * One muninn on its own port (the shared 3011 server's wikis are the
  * developer's). No model calls, no DB writes. ENV / SPAWN ENV: the spawn
@@ -65,6 +65,9 @@ const LONG = [
   '<Fold title="Dev notes" for="dev">',
   "",
   filler(6, "Dev"),
+  "",
+  // A line ref, which Overview hides, so the page has the lens switch.
+  "Checked (`src/main/Gate.kt:12-20`).",
   "",
   "</Fold>",
   "",
@@ -564,19 +567,22 @@ test.describe("section bar", () => {
     await expect(title(page)).toHaveText("Lead");
   });
 
-  test("a lens switch recomputes the sections from what is visible", async ({ page }) => {
+  // 2026-12-01: Overview hides only line refs, never a section, so a lens
+  // switch leaves the list as it was (the `for="dev"` fold included).
+  test("a lens switch keeps every section: Overview hides none", async ({ page }) => {
     await openLong(page);
     await expect(n(page)).toHaveText("1/5");
     await page.locator('.wiki-lens-switch button[data-lens="overview"]').click();
-    await expect(n(page)).toHaveText("1/4");
+    await expect(page.locator(".wiki-article.lens-overview")).toHaveCount(1);
+    await expect(n(page)).toHaveText("1/5");
     await page.locator("#wikiSectionBar .wiki-sec-btn").click();
-    await expect(page.locator("#wikiSectionMenu .wiki-sec-item")).toHaveText(["1Brief", "2Decisions", "3Hidden slice", "4Sources"]);
+    await expect(page.locator("#wikiSectionMenu .wiki-sec-item")).toHaveText(["1Brief", "2Decisions", "3Dev notes", "4Hidden slice", "5Sources"]);
     await page.keyboard.press("Escape");
     await page.locator('.wiki-lens-switch button[data-lens="all"]').click();
     await expect(n(page)).toHaveText("1/5");
   });
 
-  test("navigation rebuilds the bar: a page under 3 sections has none, Back brings it again", async ({ page }) => {
+  test("navigation rebuilds the bar: a page under 3 sections has none, Back brings it again at the reader's place", async ({ page }) => {
     await openLong(page);
     await page.locator("#wikiSectionBar .wiki-sec-btn").click();
     await expect(page.locator("#wikiSectionMenu")).toBeVisible();
@@ -585,7 +591,11 @@ test.describe("section bar", () => {
       const w = document.getElementById("articleWrap")!;
       w.scrollTop = w.scrollHeight;
     });
-    await page.locator(".wiki-article a", { hasText: /Short page|short/ }).first().click();
+    await expect(n(page)).not.toHaveText("1/5");
+    const left = await n(page).innerText();
+    // A click that does not scroll the link into view first: Playwright's would
+    // move the pane, and the place kept is the one on screen at the click.
+    await page.locator(".wiki-article a", { hasText: /Short page|short/ }).first().evaluate((a) => (a as HTMLAnchorElement).click());
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Short page");
     await expect(page.locator("#wikiSectionBar")).toBeHidden();
     // The breadcrumb is as before.
@@ -593,7 +603,9 @@ test.describe("section bar", () => {
     await page.goBack();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Long plan");
     await expect(page.locator("#wikiSectionBar")).toBeVisible();
-    await expect(n(page)).toHaveText("1/5");
+    // Back restores the scroll the reader left (wiki-reading-place.ts), so the
+    // counter names the same section.
+    await expect(n(page)).toHaveText(left);
     await expect(page.locator("#wikiSectionMenu")).toBeHidden();
   });
 

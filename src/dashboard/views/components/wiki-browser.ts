@@ -144,6 +144,7 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
+import { documentCameBack, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -403,6 +404,37 @@ let pendingUrlLens!: string | null;
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
  *  possibly stale instead of starting a plan-card child. */
 let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot } | null = null;
+/** The reader's place (open folds, scroll) on the history entry Back/Forward
+ *  returns to, for the page fetch that entry starts. Only popstate sets it: a
+ *  click or a reload opens a page as authored. */
+let pendingReadingPlace: ReadingPlace | null = null;
+/** The debounce on recording the place while the pane scrolls. */
+let readingPlaceTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Keep the reader's place on the page on screen in that page's own history
+ *  entry, for Back. Skipped while a navigation is in flight or the address
+ *  bar names another page: the entry is then not this page's. */
+function recordReadingPlace(): void {
+  const wrap = document.getElementById("articleWrap");
+  if (!wrap || navInFlight || !currentRelPath) return;
+  if (new URLSearchParams(location.search).get("relPath") !== currentRelPath) return;
+  const place = snapshotReadingPlace(wrap, currentRelPath, currentPageHash);
+  if (place) history.replaceState(withReadingPlace(history.state, place), "");
+}
+
+/** Put `place` back on the page in the pane. False when it is not this
+ *  page's place. */
+function applyReadingPlace(place: ReadingPlace): boolean {
+  const wrap = document.getElementById("articleWrap");
+  return !!wrap && !!currentRelPath && restoreReadingPlace(wrap, place, currentRelPath, currentPageHash);
+}
+
+/** Record now what a pending scroll debounce would record later: a
+ *  navigation starting within it would otherwise lose the last scroll. */
+function flushReadingPlace(): void {
+  clearTimeout(readingPlaceTimer);
+  recordReadingPlace();
+}
 /** The article this view last rendered, and its page. An Ask or fact-check
  *  answer replaces it on screen, so an in-place reload reads the lens off this
  *  element rather than off `#articleWrap`. */
@@ -1465,6 +1497,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   // the previous page's hash goes (a series write compares it). A later view
   // drops this page's response (R2B4).
   const view = enterView("explainer", m.relPath);
+  pendingReadingPlace = null; // an explainer has no folds to restore
   setCurrentName(m.name); // `currentName` now carries the "article" signal on its own
   if (push) {
     graphIssue = ""; // a click opens a page: graph mode re-roots on it
@@ -1556,6 +1589,7 @@ function openNavTarget(target: NavTarget, push: boolean): void {
 }
 
 function loadPage(name: string, push: boolean, revealHash = true): void {
+  flushReadingPlace(); // before the in-flight flag, which stops a record
   // Raised BEFORE anything else: `currentName` is only set from the response, so
   // without this signal the whole round-trip reads as the "start" view and a
   // refetch resolving mid-click would re-sort the list under the row just clicked.
@@ -1584,6 +1618,7 @@ function loadPage(name: string, push: boolean, revealHash = true): void {
  *  pushed history entry so Back/reload/share re-resolve the SAME page;
  *  `push=false` on popstate/boot replays without re-pushing; `anchor` becomes its `#fragment`. */
 function loadPageByRelPath(relPath: string, push = true, revealHash = true, anchor?: string): void {
+  flushReadingPlace(); // before the in-flight flag, as in loadPage
   closeRailPanel();
   navInFlight = true; // same in-flight window as loadPage
   applyPendingPages(); // same "navigating anyway" moment as loadPage
@@ -1609,6 +1644,8 @@ function loadPageByRelPath(relPath: string, push = true, revealHash = true, anch
 function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, hash?: string): void {
   // Taken now, so a load that fails cannot leave it for the next one.
   const inPlace = inPlaceLens;
+  const place = pendingReadingPlace;
+  pendingReadingPlace = null;
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
   const entry = beginPageEntry();
@@ -1736,7 +1773,6 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
           language: readerLang,
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
-        inPlace: keptLens !== null,
         chipHost: document.getElementById("wikiBreadcrumb"),
         initial: resolveLens({
           url: pendingUrlLens,
@@ -1790,6 +1826,9 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // it. Not on an in-place reload (`reloadPageInPlace`): the URL keeps the
       // hash, and the reader may have closed that fold since.
       if (revealHash) revealHashTarget(articleRoot, hash);
+      // Back/Forward: the folds the reader had open and the scroll, after the
+      // hash reveal, so the place the reader left wins over the link's anchor.
+      if (place) applyReadingPlace(place);
       renderConnections(data);
       // Lazy: fetch semantic cousins after the page + connections are on screen,
       // so it never blocks the article render.
@@ -2340,6 +2379,8 @@ function bootRender(applied: PendingPages): void {
   // (`?page=` remains for links written before relPath URLs were pushed).
   const relPath = params.get("relPath");
   if (relPath) {
+    // Back from another dashboard page boots the reader again: the entry's place applies.
+    if (documentCameBack()) pendingReadingPlace = readingPlaceIn(history.state);
     loadPageByRelPath(relPath, false);
   } else {
     const page = params.get("page");
@@ -2575,6 +2616,7 @@ function staleDeps(): StaleDeps {
  *  rest set it now, the shown page's hash cleared with its relPath (#829). An
  *  explainer renders its own breadcrumb; the other kinds show no page. */
 function leaveView(kind: PaneViewKind, relPath: string | null): void {
+  flushReadingPlace(); // the page's place, before its identity is cleared
   hideSelectionMenu();
   abortAgentRuns(); // the Agent pane's plan-card run belongs to the page left
   currentNear = null; // the page left stops boosting a find
@@ -3107,6 +3149,7 @@ export function boot(): { dispose(): void } {
       return;
     }
     if (relPath) {
+      pendingReadingPlace = readingPlaceIn(history.state);
       loadPageByRelPath(relPath, false);
       return;
     }
@@ -3121,6 +3164,25 @@ export function boot(): { dispose(): void } {
       loadStaleSummary();
     }
   });
+  // The reader's place on a page, kept in its history entry for Back: a fold
+  // opened or closed (`toggle` does not bubble), and the pane's scroll.
+  const articleWrapEl = document.getElementById("articleWrap");
+  articleWrapEl?.addEventListener("toggle", recordReadingPlace, true);
+  articleWrapEl?.addEventListener("scroll", () => {
+    clearTimeout(readingPlaceTimer);
+    readingPlaceTimer = setTimeout(recordReadingPlace, 200);
+  }, { passive: true });
+  // Leaving the document (another dashboard page, a reload, a closed tab).
+  window.addEventListener("pagehide", flushReadingPlace);
+  // Every entry the reader pushes (a page, the start view, an effort page,
+  // graph mode, a ref-link jump, in this file or a controller) first records
+  // the place on screen into the entry it leaves, so no push drops a scroll
+  // still in the debounce. One seam, not one flush per push site.
+  const nativePushState = history.pushState;
+  history.pushState = function (this: History, data: unknown, unused: string, url?: string | URL | null): void {
+    flushReadingPlace();
+    nativePushState.call(this, data, unused, url);
+  };
   document.getElementById("wikiAskBtn")?.addEventListener("click", askQuestion);
   document.getElementById("wikiAskInput")?.addEventListener("keydown", (e) => {
     const ke = e as KeyboardEvent;
@@ -3316,6 +3378,7 @@ export function boot(): { dispose(): void } {
 
   return {
     dispose() {
+      history.pushState = nativePushState;
       clearInterval(refetchTimer);
       if (mirrorTimer !== undefined) clearInterval(mirrorTimer);
     },
