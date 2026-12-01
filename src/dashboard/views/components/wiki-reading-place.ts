@@ -10,6 +10,12 @@
  * card's copies left out (a peek sits inside the article and comes and goes),
  * so the place is only good for the same page text: it carries the page hash,
  * and a page edited since is opened as authored.
+ *
+ * Identity comes from the article on screen, never from the shell's current
+ * page: the render stamps the article with its relPath and page hash
+ * ({@link markReadingIdentity}), and a snapshot or restore reads them there.
+ * During a navigation the shell's identity moves ahead of the DOM, and a place
+ * read from it described one text under another's hash.
  */
 
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
@@ -18,6 +24,10 @@ import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 function articleFolds(article: Element): HTMLDetailsElement[] {
   return Array.from(article.querySelectorAll<HTMLDetailsElement>("details.fold")).filter((f) => !f.closest(`.${PEEK_CLASS}`));
 }
+
+/** The attributes the render stamps on the article: its relPath and page hash. */
+export const READING_REL_ATTR = "data-reading-rel";
+export const READING_HASH_ATTR = "data-reading-hash";
 
 /** The `history.state` key the place is kept under. */
 export const READING_PLACE_KEY = "readingPlace";
@@ -35,11 +45,27 @@ function articleIn(wrap: Element): Element | null {
   return wrap.querySelector(":scope > .wiki-article");
 }
 
-/** The place on the page shown in `wrap`; null when it shows no article
- *  (an explainer, an Ask answer, the start page). */
-export function snapshotReadingPlace(wrap: Element, relPath: string, hash: string | null): ReadingPlace | null {
+/** Stamp a freshly rendered article with the page it shows. */
+export function markReadingIdentity(article: Element, relPath: string, hash: string | null): void {
+  article.setAttribute(READING_REL_ATTR, relPath);
+  if (hash === null) article.removeAttribute(READING_HASH_ATTR);
+  else article.setAttribute(READING_HASH_ATTR, hash);
+}
+
+/** The page the article shows, as its render stamped it; null when unstamped. */
+function identityOf(article: Element): { relPath: string; hash: string | null } | null {
+  const relPath = article.getAttribute(READING_REL_ATTR);
+  return relPath ? { relPath, hash: article.getAttribute(READING_HASH_ATTR) } : null;
+}
+
+/** The place on the page shown in `wrap`, under the article's own identity;
+ *  null when it shows no stamped article (an explainer, an Ask answer, the
+ *  start page). */
+export function snapshotReadingPlace(wrap: Element): ReadingPlace | null {
   const article = articleIn(wrap);
-  if (!article) return null;
+  const id = article ? identityOf(article) : null;
+  if (!article || !id) return null;
+  const { relPath, hash } = id;
   const folds: number[] = [];
   articleFolds(article).forEach((f, i) => {
     if (f.open) folds.push(i);
@@ -73,13 +99,13 @@ export function withReadingPlace(state: unknown, place: ReadingPlace): Record<st
   return { ...base, [READING_PLACE_KEY]: place };
 }
 
-/** Put `place` back on the page in `wrap` when it was taken on this page and
- *  this text: each fold open or closed as it was, and the scroll. False, and
- *  nothing changes, otherwise. */
-export function restoreReadingPlace(wrap: HTMLElement, place: ReadingPlace, relPath: string, hash: string | null): boolean {
-  if (place.relPath !== relPath || place.hash !== hash) return false;
+/** Put `place` back on the page in `wrap` when it was taken on the page and
+ *  text the article shows: each fold open or closed as it was, and the
+ *  scroll. False, and nothing changes, otherwise. */
+export function restoreReadingPlace(wrap: HTMLElement, place: ReadingPlace): boolean {
   const article = articleIn(wrap);
-  if (!article) return false;
+  const id = article ? identityOf(article) : null;
+  if (!article || !id || place.relPath !== id.relPath || place.hash !== id.hash) return false;
   const open = new Set(place.folds);
   articleFolds(article).forEach((f, i) => {
     f.open = open.has(i);

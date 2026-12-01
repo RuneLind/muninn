@@ -144,7 +144,7 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
-import { documentCameBack, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
+import { documentCameBack, markReadingIdentity, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -411,22 +411,22 @@ let pendingReadingPlace: ReadingPlace | null = null;
 /** The debounce on recording the place while the pane scrolls. */
 let readingPlaceTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Keep the reader's place on the page on screen in that page's own history
- *  entry, for Back. Skipped while a navigation is in flight or the address
- *  bar names another page: the entry is then not this page's. */
+/** Keep the reader's place on the article on screen in that page's own
+ *  history entry, for Back. The place names the article's own page and hash
+ *  (stamped at render), and is written only while the address bar names that
+ *  page: otherwise the current entry is another page's (a Back in flight). */
 function recordReadingPlace(): void {
   const wrap = document.getElementById("articleWrap");
-  if (!wrap || navInFlight || !currentRelPath) return;
-  if (new URLSearchParams(location.search).get("relPath") !== currentRelPath) return;
-  const place = snapshotReadingPlace(wrap, currentRelPath, currentPageHash);
-  if (place) history.replaceState(withReadingPlace(history.state, place), "");
+  const place = wrap ? snapshotReadingPlace(wrap) : null;
+  if (!place || new URLSearchParams(location.search).get("relPath") !== place.relPath) return;
+  history.replaceState(withReadingPlace(history.state, place), "");
 }
 
-/** Put `place` back on the page in the pane. False when it is not this
- *  page's place. */
+/** Put `place` back on the article in the pane. False when it is not that
+ *  article's page and text. */
 function applyReadingPlace(place: ReadingPlace): boolean {
   const wrap = document.getElementById("articleWrap");
-  return !!wrap && !!currentRelPath && restoreReadingPlace(wrap, place, currentRelPath, currentPageHash);
+  return !!wrap && restoreReadingPlace(wrap, place);
 }
 
 /** Record now what a pending scroll debounce would record later: a
@@ -1707,6 +1707,9 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         accentBlock +
         articleHeadHtml(data.meta, data.provenancePending) +
         `<div class="${articleClass}">${data.html}</div>`;
+      // The page this article shows, for the reading place (wiki-reading-place.ts).
+      const shownArticle = document.querySelector("#articleWrap > .wiki-article");
+      if (shownArticle && currentRelPath) markReadingIdentity(shownArticle, currentRelPath, currentPageHash);
       document.getElementById("articleWrap")!.scrollTop = 0;
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.
