@@ -157,7 +157,7 @@ describe("listUnsyncedWikis", () => {
     expect(await listUnsyncedWikis([entry(local), entry(bare)], [])).toEqual([]);
   });
 
-  test("a branch with an origin but no upstream is reported against origin/main: its pushes all fail", async () => {
+  test("a branch with an origin but no upstream is reported against origin/main: nothing is ever pushed", async () => {
     const bare = path.join(base, "remote.git");
     await git(base, ["init", "--bare", "-b", "main", bare]);
     const repo = path.join(base, "no-u");
@@ -177,6 +177,15 @@ describe("listUnsyncedWikis", () => {
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ upstream: "origin/main", upstreamFallback: true, ahead: 1, behind: 0 });
     expect(list[0]!.message).toContain("no upstream");
+    // Nothing tries the push: `commitWikiChange` skips it when `@{u}` is missing.
+    expect(list[0]!.message).toContain("nothing is ever pushed");
+    expect(list[0]!.message).toContain("git push -u origin main");
+  });
+
+  test("a detached HEAD is not told it lacks an upstream: there is no branch to push", async () => {
+    const d = await diverge(base);
+    await git(d.A, ["checkout", "-q", "--detach"]);
+    expect(await listUnsyncedWikis([entry(d.A)], [], { isReadonlyRoot: () => false })).toEqual([]);
   });
 
   test("a git that hangs in a wiki root is killed at the per-call timeout and the wiki skipped", async () => {

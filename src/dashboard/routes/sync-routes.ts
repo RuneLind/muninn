@@ -24,7 +24,7 @@ import {
   runSync,
   type RepoSyncResult,
 } from "../../sync/run.ts";
-import { listUnsyncedWikis, warnUnsyncedOnce, type UnsyncedWiki } from "../../sync/coverage.ts";
+import { scanUnsyncedWikis, warnUnsyncedOnce, type UnsyncedWiki } from "../../sync/coverage.ts";
 import type { SyncRepo } from "../../sync/config.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
@@ -107,26 +107,37 @@ export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOpt
   const deadlineMs = opts.coverageDeadlineMs ?? COVERAGE_DEADLINE_MS;
 
   /** Registered wikis with an upstream that no entry covers (`coverage.ts`).
-   *  A failure, or no answer by the deadline, is logged and reads as none: the
-   *  answer never 5xxes and never waits on a hung root. */
+   *  Waits at most the deadline, then answers what the check found so far; a
+   *  failure is logged. Never a 5xx, never a wait on a hung root. */
   async function unsyncedWikis(repos: SyncRepo[]): Promise<UnsyncedWiki[]> {
+    let scan: ReturnType<typeof scanUnsyncedWikis>;
+    try {
+      scan = scanUnsyncedWikis(wikis(), repos);
+    } catch (err) {
+      log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<UnsyncedWiki[]>((resolve) => {
-      timer = setTimeout(() => {
-        log.warn("Sync coverage check gave no answer in {ms} ms; reporting none", { ms: deadlineMs });
-        resolve([]);
-      }, deadlineMs);
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), deadlineMs);
     });
-    const check = (async () => {
-      const list = await listUnsyncedWikis(wikis(), repos);
+    const finished = scan.done.then(
+      () => "done" as const,
+      (err: unknown) => {
+        log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+        return "failed" as const;
+      },
+    );
+    try {
+      const how = await Promise.race([finished, late]);
+      if (how === "late") {
+        log.warn("Sync coverage check still running after {ms} ms; reporting what it found so far", { ms: deadlineMs });
+      }
+      // What is found so far, on every outcome: a hung root must not hide a
+      // diverged wiki the check already knows about.
+      const list = scan.found();
       warnUnsyncedOnce(list);
       return list;
-    })().catch((err: unknown) => {
-      log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
-      return [] as UnsyncedWiki[];
-    });
-    try {
-      return await Promise.race([check, late]);
     } finally {
       clearTimeout(timer);
     }

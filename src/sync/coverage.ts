@@ -14,8 +14,9 @@
  *
  * A wiki counts as covered when any entry's git toplevel is the wiki's, whatever
  * its mode (`plain` and `status-only` are deliberate choices with their own card
- * row). A branch with no upstream is counted against `origin/main`, the loop's
- * own fallback: its pushes all fail, so it never converges either. A wiki with
+ * row). A branch with no upstream configured is counted against `origin/main`,
+ * the loop's own fallback: nothing ever pushes it (`commitWikiChange` skips the
+ * push without `@{u}`), so it never converges either. A wiki with
  * neither has nothing to converge with and is skipped.
  *
  * Every git call is bounded (`COVERAGE_GIT_TIMEOUT_MS`): these are wikis no
@@ -56,11 +57,17 @@ export interface UnsyncedOptions {
   gitTimeoutMs?: number;
 }
 
-export async function listUnsyncedWikis(
+/**
+ * Start the check. Every wiki is probed in parallel, so one hung root delays
+ * only itself, and `found()` answers what has been found SO FAR: a caller that
+ * stops waiting at a deadline still reports every wiki already known to be
+ * diverged. Registry order; the first wiki per toplevel names it.
+ */
+export function scanUnsyncedWikis(
   wikis: WikiRegistryEntry[],
   repos: SyncRepo[],
   opts: UnsyncedOptions = {},
-): Promise<UnsyncedWiki[]> {
+): { found: () => UnsyncedWiki[]; done: Promise<void> } {
   const isReadonlyRoot = opts.isReadonlyRoot ?? isReadonlyWikiRoot;
   const timeoutMs = opts.gitTimeoutMs ?? COVERAGE_GIT_TIMEOUT_MS;
   const git = (cwd: string, args: string[]) => runGit(cwd, args, { timeoutMs });
@@ -68,46 +75,80 @@ export async function listUnsyncedWikis(
     const r = await git(dir, ["rev-parse", "--show-toplevel"]);
     return r.code === 0 && r.stdout ? r.stdout : null;
   };
-  const covered = new Set<string>();
-  for (const r of repos) {
-    const top = await gitToplevel(r.path);
-    if (top) covered.add(top);
-  }
-  const out: UnsyncedWiki[] = [];
-  const seen = new Set<string>();
-  for (const w of wikis) {
-    const top = await gitToplevel(w.root);
-    if (!top || covered.has(top) || seen.has(top)) continue;
-    seen.add(top);
+  const coveredTops = Promise.all(repos.map((r) => gitToplevel(r.path))).then(
+    (tops) => new Set(tops.filter((t): t is string => !!t)),
+  );
+
+  async function probe(w: WikiRegistryEntry, top: string): Promise<UnsyncedWiki | null> {
     const u = await git(top, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     let upstream = u.code === 0 ? u.stdout : "";
-    const upstreamFallback = !upstream;
-    if (upstreamFallback) {
+    // The fallback is for a branch with NO upstream configured, the one state
+    // where nothing is ever pushed. A detached HEAD, a configured upstream whose
+    // ref is gone, or a timed-out read is skipped: none is that state.
+    let noUpstreamBranch: string | null = null;
+    if (!upstream) {
+      const branch = await git(top, ["symbolic-ref", "--short", "-q", "HEAD"]);
+      if (branch.code !== 0 || !branch.stdout) return null;
+      const merge = await git(top, ["config", "--get", `branch.${branch.stdout}.merge`]);
+      if (merge.code !== 1) return null; // 1 = unset; 0 = set, anything else = failed
       const fb = await git(top, ["rev-parse", "--verify", "--quiet", "origin/main"]);
-      if (fb.code !== 0 || !fb.stdout) continue;
+      if (fb.code !== 0 || !fb.stdout) return null;
       upstream = "origin/main";
+      noUpstreamBranch = branch.stdout;
     }
     const counts = await git(top, ["rev-list", "--left-right", "--count", `${upstream}...HEAD`]);
     const [left, right] = counts.code === 0 ? counts.stdout.split(/\s+/).map(Number) : [];
     const behind = Number.isFinite(left) ? left! : null;
     const ahead = Number.isFinite(right) ? right! : null;
     const suggestedEntry = `${w.name}=${w.root}:${isReadonlyRoot(w.root) ? "plain" : "wiki"}`;
-    out.push({
+    return {
       name: w.name,
       root: w.root,
       upstream,
-      upstreamFallback,
+      upstreamFallback: noUpstreamBranch !== null,
       ahead,
       behind,
       suggestedEntry,
       message:
         `${w.name}: not in SYNC_REPOS — ahead ${ahead ?? "?"}, behind ${behind ?? "?"} of ${upstream} as of the last fetch; ` +
-        (upstreamFallback ? "its branch has no upstream, so every push fails (run `git push -u origin <branch>` once); " : "") +
+        (noUpstreamBranch !== null
+          ? `${noUpstreamBranch} has no upstream, so nothing is ever pushed (run \`git push -u origin ${noUpstreamBranch}\` once); `
+          : "") +
         `nothing rebases its local commits or pulls what was pushed elsewhere, so the reader goes stale. ` +
         `Add ${suggestedEntry} to SYNC_REPOS and restart.`,
-    });
+    };
   }
-  return out;
+
+  const slots: Array<{ top: string; wiki: UnsyncedWiki } | undefined> = new Array(wikis.length);
+  const done = Promise.all(
+    wikis.map(async (w, i) => {
+      const top = await gitToplevel(w.root);
+      if (!top || (await coveredTops).has(top)) return;
+      const wiki = await probe(w, top);
+      if (wiki) slots[i] = { top, wiki };
+    }),
+  ).then(() => undefined);
+  const found = (): UnsyncedWiki[] => {
+    const seen = new Set<string>();
+    const out: UnsyncedWiki[] = [];
+    for (const s of slots) {
+      if (!s || seen.has(s.top)) continue;
+      seen.add(s.top);
+      out.push(s.wiki);
+    }
+    return out;
+  };
+  return { found, done };
+}
+
+export async function listUnsyncedWikis(
+  wikis: WikiRegistryEntry[],
+  repos: SyncRepo[],
+  opts: UnsyncedOptions = {},
+): Promise<UnsyncedWiki[]> {
+  const scan = scanUnsyncedWikis(wikis, repos, opts);
+  await scan.done;
+  return scan.found();
 }
 
 const warned = new Set<string>();

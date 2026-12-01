@@ -156,6 +156,42 @@ describe("sync routes", () => {
     }
   }, 20_000);
 
+  test("hung roots past the deadline do not hide a diverged wiki the check already found", async () => {
+    delete process.env.SYNC_REPOS;
+    const repo = await fixture();
+    await writeFile(path.join(repo, "local.md"), "local\n");
+    await git(repo, ["add", "-A"]);
+    await git(repo, ["commit", "-q", "-m", "local"]);
+    const hang1 = path.join(base, "hang1");
+    const hang2 = path.join(base, "hang2");
+    await mkdir(hang1, { recursive: true });
+    await mkdir(hang2, { recursive: true });
+    const bin = path.join(base, "bin");
+    await mkdir(bin, { recursive: true });
+    const realGit = Bun.which("git")!;
+    await writeFile(
+      path.join(bin, "git"),
+      `#!/bin/sh\ncase "$*" in *"${base}/hang"*) exec sleep 30 ;; esac\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      // The hung roots come first in the registry, so a sequential check never
+      // reaches the diverged one before the deadline.
+      const wikis = [
+        { name: "h1", root: hang1, source: "extra" },
+        { name: "h2", root: hang2, source: "extra" },
+        { name: "mimir", root: repo, source: "extra" },
+      ] as WikiRegistryEntry[];
+      const body = await (await app(wikis, 1_000).request("/api/sync/status")).json();
+      expect(body.unsynced.map((u: { name: string }) => u.name)).toEqual(["mimir"]);
+      expect(body.unsynced[0]).toMatchObject({ ahead: 1, behind: 0 });
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  }, 20_000);
+
   test("GET /api/sync/status reports each repo without fetching or writing", async () => {
     const repo = await fixture();
     process.env.SYNC_REPOS = `code=${repo}:status-only`;
