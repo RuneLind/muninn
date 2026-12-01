@@ -327,11 +327,11 @@ test.describe("Wiki reader: the Agent lens", () => {
     await page.locator('.wiki-lens-switch button[data-lens="overview"]').click();
     await expect(article).toBeVisible();
     await expect(pane).toBeHidden();
-    // Overview hides line refs (and its toggle) and the `none` group, and opens
-    // the fold holding a DecisionLog (D41).
+    // Overview hides line refs (and its toggle) only: the `none` group's fold
+    // shows as in All, and no fold opens on the switch (2026-12-01).
     await expect(lineRefs).toBeHidden();
-    await expect(noneFold).toBeHidden();
-    await expect(olderLog).toHaveAttribute("open", "");
+    await expect(noneFold).toBeVisible();
+    await expect(olderLog).not.toHaveAttribute("open", "");
   });
 
   test("a reveal while in Agent switches to All for this view: a hash and a header pill", async ({ page }) => {
@@ -340,15 +340,19 @@ test.describe("Wiki reader: the Agent lens", () => {
     const agent = page.locator('.wiki-lens-switch button[data-lens="agent"]');
     await agent.click();
     await expect(page.locator(".wiki-agent-text")).toContainText("# Stub card");
+    await page.locator('.wiki-agent-pane input[name="id"]').fill("S2");
     await page.evaluate(() => {
       location.hash = "#d1";
     });
     await expect(article).toHaveClass(/lens-all/);
     await expect(article.locator("li.dl-item#d1")).toBeVisible();
     await expect(page.locator(".wiki-agent-pane")).toBeHidden();
-    // A header pill, from Agent again.
+    // A header pill, from Agent again. The pill waits for this run's card:
+    // a child still running when the test ends appends to the next test's
+    // run log (the `id` input, filled above, marks this run apart).
     await agent.click();
     await expect(article).toBeHidden();
+    await expect(page.locator(".wiki-agent-text")).toContainText('"--id","S2"');
     await page.locator(".wiki-article-head .wiki-count-pill").first().click();
     await expect(article).toHaveClass(/lens-all/);
     await expect(article).toBeVisible();

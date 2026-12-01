@@ -9,19 +9,20 @@
  * under it at 650 px, that the tail leaves the text, that
  * a `#d1` load or an id link into a hidden older decision shows the list, that
  * a case row reads as its compact line with the board's labels and «mer»
- * opens the note, that the `ok` group shows one row and «+ N til», that both
- * folds open in Overview and a closed one opens again on reload (not stored),
- * while a fold whose block Overview hides and a click on the lens already
- * shown open none, that a #case hash opens its row, that a fold's size leaves
+ * opens the note, that the `ok` group shows one row and «+ N til», that no
+ * lens opens or closes a fold (2026-12-01: a page opens as authored, a reload
+ * does not keep a fold the reader opened, and a lens switch leaves the folds
+ * as they are), that a #case hash opens its row, that a fold's size leaves
  * out the reader's own text, and (D45) that All renders both blocks compact
- * too — newest first, five-cap, case lines — folding the `none` group Overview
- * hides behind «+ N ikke kandidat» (D47; a switch into or out of Overview folds
- * it again, a marked case never folds, a hash
- * to a `none` case opens it), keeps the order across lens switches, and
+ * too — newest first, five-cap, case lines — folding the `none` group behind
+ * «+ N ikke kandidat» in every lens, Overview included (D47 as amended
+ * 2026-12-01: no count line, a lens switch leaves the fold as it is, a marked
+ * case never folds, a hash to a `none` case opens it), keeps the order across
+ * lens switches, and
  * reveals a capped decision or a folded case from an id link or a hash load. Also that a case holding a
  * fact-check mark is never folded, that Explain gets a DecisionLog selection
  * in authored order with its folded text, that no switch shows where both
- * lenses render the same page, and that the decisions pill lands on the
+ * lenses render the same page (only a line ref differs on these fixtures), and that the decisions pill lands on the
  * page's newest decision across logs.
  *
  * One Norwegian wiki with `idLabels`, instance default Overview, two pages.
@@ -66,6 +67,9 @@ const PAGE = [
   "Se D1 for den eldste beslutningen.",
   "",
   "Se MEL-1 og MEL-5 for to av sakene.",
+  "",
+  // A line ref: the one thing on this page Overview hides, so the switch shows.
+  "Kode sjekket (`src/main/Gate.kt:120-128`).",
   "",
   '<Fold title="Beslutninger">',
   "",
@@ -117,7 +121,7 @@ const CASES = [
 ].join("\n");
 
 // Fix round 1: a fact-check mark in an older decision (item 7), a fold whose
-// log Overview hides (item 9), a board with only `none` cases (item 9), and a
+// log sits in a `for="dev"` fold (item 9; Overview hid it until 2026-12-01), a board with only `none` cases (item 9), and a
 // fold whose size must leave out the reader's own text (item 19).
 const MARKS_REL = "plans/marks.mdx";
 const MARKS_PAGE = [
@@ -186,6 +190,8 @@ const MULTI_PAGE = [
   "# Multi page",
   "",
   "Se «Gamle beslutninger» for de tre første.",
+  "",
+  "Kode sjekket (`src/main/Gate.kt:120-128`).",
   "",
   "<DecisionLog>",
   "",
@@ -494,11 +500,13 @@ test.afterAll(async () => {
 });
 
 test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () => {
-  test("acceptance 11: five decisions newest first with their dates, «Vis alle» for the rest; both folds open", async ({ page }) => {
+  test("acceptance 11: five decisions newest first with their dates, «Vis alle» for the rest; folds as authored", async ({ page }) => {
     const seen = await open_(page);
     expect(await lensOf(page)).toBe("overview");
-    await expect(fold(page, "Beslutninger")).toHaveAttribute("open", "");
-    await expect(fold(page, "Saker")).toHaveAttribute("open", "");
+    // 2026-12-01: Overview opens no fold; the page opens as authored.
+    await expect(fold(page, "Beslutninger")).not.toHaveAttribute("open", /.*/);
+    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
+    await fold(page, "Beslutninger").locator(":scope > summary").click();
 
     expect(await visibleDecisionOrder(page)).toEqual(["d7", "d6", "d5", "d4", "d3"]);
     const d7 = page.locator("li.dl-item#d7");
@@ -549,6 +557,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
 
   test("a case row is its compact line with the board's labels; «mer» opens the note and the refs", async ({ page }) => {
     const seen = await open_(page);
+    await fold(page, "Saker").locator(":scope > summary").click();
     const strip = page.locator(".wiki-article .cb-strip");
     await expect(strip).toHaveText("1 holdt ute · 1 venter · 1 feil årsavregning · 2 ikke kandidat · 3 ok");
 
@@ -575,9 +584,12 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     await expect(page.locator(".cb-row#case-mel-3 .cb-note")).toBeVisible();
     await expect(page.locator(".cb-row#case-mel-3 button.cb-more")).toHaveCount(0);
 
-    // `none` stays hidden with its count line, in the board's own word.
-    await expect(page.locator('.cb-group[data-status="none"]')).toBeHidden();
-    await expect(page.locator(".cb-lens-note")).toHaveText("2 saker med status «ikke kandidat» er skjult");
+    // 2026-12-01: Overview shows the `none` group as All does, its rows
+    // folded behind «+ 2 ikke kandidat»; no count line.
+    await expect(page.locator('.cb-group[data-status="none"]')).toBeVisible();
+    await expect(page.locator(".wiki-article button.cb-nonemore")).toHaveText("+ 2 ikke kandidat");
+    await expect(page.locator(".cb-row#case-mel-7")).toBeHidden();
+    await expect(page.locator(".cb-lens-note")).toHaveCount(0);
 
     // `ok`: the first row, then «+ 2 til».
     await expect(page.locator(".cb-row#case-mel-4")).toBeVisible();
@@ -591,20 +603,21 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("closing a fold Overview opened is not stored: a reload opens it again", async ({ page }) => {
+  test("a fold opened in Overview is not stored: a reload opens the page as authored", async ({ page }) => {
     const seen = await open_(page);
     await fold(page, "Saker").locator(":scope > summary").click();
-    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
+    await expect(fold(page, "Saker")).toHaveAttribute("open", "");
     await page.reload();
     await expect(page.locator(".wiki-article")).toBeVisible();
-    await expect(fold(page, "Saker")).toHaveAttribute("open", "");
+    expect(await lensOf(page)).toBe("overview");
+    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
     expectClean(seen);
   });
 
   test("D45: All renders the DecisionLog compact — newest first, five shown, dates, «mer»; folds as authored", async ({ page }) => {
     const seen = await open_(page, "&lens=all");
     expect(await lensOf(page)).toBe("all");
-    // Folds stay as authored in All: Overview alone opens them.
+    // Folds stay as authored, in All as in Overview.
     await expect(fold(page, "Beslutninger")).not.toHaveAttribute("open", /.*/);
     await fold(page, "Beslutninger").locator(":scope > summary").click();
     expect(await visibleDecisionOrder(page)).toEqual(["d7", "d6", "d5", "d4", "d3"]);
@@ -622,7 +635,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("D45: All renders the CaseBoard compact and shows the none rows Overview hides", async ({ page }) => {
+  test("D45: All renders the CaseBoard compact and folds the none rows, as Overview does", async ({ page }) => {
     const seen = await open_(page, "&lens=all");
     await fold(page, "Saker").locator(":scope > summary").click();
     const hold = page.locator(".cb-row#case-mel-1");
@@ -653,17 +666,17 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     // The ok group's «+ N til» is its own toggle.
     await expect(page.locator(".wiki-article button.cb-okmore")).toHaveText("+ 2 til");
     await expect(page.locator(".cb-row#case-mel-5")).toBeHidden();
-    // Overview: the group is gone, button and all, and the count line shows.
+    // 2026-12-01: Overview shows the group too, and a switch leaves the
+    // reader's open fold open; there is no count line.
     await page.locator(".wiki-lens-switch button[data-lens='overview']").click();
-    await expect(none).toBeHidden();
-    await expect(noneMore).toBeHidden();
-    await expect(page.locator(".cb-lens-note")).toHaveText("2 saker med status «ikke kandidat» er skjult");
-    // Back to All: folded again, one button.
+    await expect(none).toBeVisible();
+    await expect(noneMore).toHaveText("skjul ikke kandidat");
+    await expect(page.locator(".cb-row#case-mel-7")).toBeVisible();
+    await expect(page.locator(".cb-lens-note")).toHaveCount(0);
+    // Back to All: still open, one button.
     await page.locator(".wiki-lens-switch button[data-lens='all']").click();
     await expect(page.locator(".wiki-article button.cb-nonemore")).toHaveCount(1);
-    await expect(noneMore).toHaveText("+ 2 ikke kandidat");
-    await expect(page.locator(".cb-row#case-mel-7")).toBeHidden();
-    await noneMore.click();
+    await expect(noneMore).toHaveText("skjul ikke kandidat");
     await expect(page.locator(".cb-row#case-mel-7")).toBeVisible();
     await noneMore.click();
     await expect(page.locator(".cb-row#case-mel-7")).toBeHidden();
@@ -671,7 +684,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("D47: a #case hash to a none case opens the fold in All, and in Overview switches to All", async ({ page }) => {
+  test("D47: a #case hash to a none case opens the fold, in All and in Overview alike", async ({ page }) => {
     let seen = await open_(page, "&lens=all", "#case-mel-7");
     await expect(page.locator(".cb-row#case-mel-7")).toBeVisible();
     await expect(page.locator(".cb-row#case-mel-7")).toBeInViewport();
@@ -680,9 +693,11 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expect(await lensOf(page)).toBe("all");
     expectClean(seen);
 
-    seen = await open_(page, "", "#case-mel-8");
+    // `&lens=overview` makes this a new load, not a same-document hash change.
+    // 2026-12-01: Overview shows the none group, so the reveal keeps Overview.
+    seen = await open_(page, "&lens=overview", "#case-mel-8");
     await expect(page.locator(".cb-row#case-mel-8")).toBeVisible();
-    expect(await lensOf(page)).toBe("all");
+    expect(await lensOf(page)).toBe("overview");
     await expect(page.locator(".cb-row#case-mel-8")).toBeInViewport();
     await expect(page.locator(".wiki-article button.cb-nonemore")).toHaveText("skjul ikke kandidat");
     await expect(page.locator(".cb-lens-note")).toBeHidden();
@@ -734,10 +749,11 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("switching Overview → All keeps the open folds; back to Overview reopens a closed one", async ({ page }) => {
+  test("switching lenses leaves the folds as the reader set them, either way", async ({ page }) => {
     const seen = await open_(page);
+    await fold(page, "Beslutninger").locator(":scope > summary").click();
     await expect(fold(page, "Beslutninger")).toHaveAttribute("open", "");
-    await fold(page, "Saker").locator(":scope > summary").click();
+    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
     await page.locator(".wiki-lens-switch button[data-lens='all']").click();
     await expect(fold(page, "Beslutninger")).toHaveAttribute("open", "");
     // D45: All shows the same compact log, its five-cap included.
@@ -745,12 +761,14 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     await expect(page.locator("li.dl-item#d7 .dl-when")).toBeVisible();
     await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
     await page.locator(".wiki-lens-switch button[data-lens='overview']").click();
-    await expect(fold(page, "Saker")).toHaveAttribute("open", "");
+    await expect(fold(page, "Beslutninger")).toHaveAttribute("open", "");
+    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
     expectClean(seen);
   });
 
   test("fix round 1, item 1: the DOM follows the screen — selection, Tab, a question kept in place", async ({ page }) => {
     const seen = await open_(page);
+    await fold(page, "Beslutninger").locator(":scope > summary").click();
     // The question between D3 and D4 keeps its slot; the decisions around it reverse.
     const listOrder = await page
       .locator(".wiki-article section.decision-log > .dl-list > li")
@@ -799,6 +817,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
 
   test("fix round 1, item 3: a compact decision row keeps its «Beslutning» noun", async ({ page }) => {
     const seen = await open_(page);
+    await fold(page, "Beslutninger").locator(":scope > summary").click();
     const noun = page.locator("li.dl-item#d7 > .id-noun");
     await expect(noun).toBeVisible();
     await expect(noun).toHaveText("Beslutning");
@@ -845,20 +864,22 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("fix round 1, item 9: Overview opens no fold for a block it hides", async ({ page }) => {
+  test("fix round 1, item 9 (2026-12-01): Overview opens no fold, not even one holding a DecisionLog", async ({ page }) => {
     const seen = await open_(page, "", "", MARKS_REL);
-    await expect(fold(page, "Liten")).toHaveAttribute("open", "");
+    expect(await lensOf(page)).toBe("overview");
+    await expect(fold(page, "Liten")).not.toHaveAttribute("open", /.*/);
     await expect(fold(page, "Ytre")).not.toHaveAttribute("open", /.*/);
     await expect(fold(page, "Ikke kandidater")).not.toHaveAttribute("open", /.*/);
     expectClean(seen);
   });
 
-  test("fix round 1, item 9: a click on Overview while in Overview opens no fold", async ({ page }) => {
+  test("fix round 1, item 9: a click on Overview while in Overview opens and closes no fold", async ({ page }) => {
     const seen = await open_(page);
     await fold(page, "Saker").locator(":scope > summary").click();
-    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
+    await expect(fold(page, "Saker")).toHaveAttribute("open", "");
     await page.locator(".wiki-lens-switch button[data-lens='overview']").click();
-    await expect(fold(page, "Saker")).not.toHaveAttribute("open", /.*/);
+    await expect(fold(page, "Saker")).toHaveAttribute("open", "");
+    await expect(fold(page, "Beslutninger")).not.toHaveAttribute("open", /.*/);
     expectClean(seen);
   });
 
@@ -956,6 +977,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
 
   test("fix round 2, item 8: a one-sentence decision with a date tail gets no «mer»", async ({ page }) => {
     const seen = await open_(page, "", "", MARKS_REL);
+    await fold(page, "Liten").locator(":scope > summary").click();
     const d21 = page.locator("li.dl-item#d21");
     await expect(d21).toBeVisible();
     await expect(d21.locator(".dl-when")).toBeVisible();
@@ -1050,6 +1072,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     // One item, from inside its first sentence to its end: the folded rest and
     // the date tail come with it, the date cell and «mer» do not.
     let seen = await open_(page);
+    await fold(page, "Beslutninger").locator(":scope > summary").click();
     const one = await explainSel(page, () => {
       const li = document.querySelector("li.dl-item#d7")!;
       const text = li.querySelector(".dl-first")!.firstChild!;
@@ -1068,6 +1091,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     // Two reordered rows, D7 above D6 on screen: D6 comes first, both whole,
     // each with its list marker and separator as the source spells them.
     seen = await open_(page);
+    await fold(page, "Beslutninger").locator(":scope > summary").click();
     const two = await explainSel(page, () => {
       const r = document.createRange();
       r.setStart(document.querySelector("li.dl-item#d7 .dl-first")!.firstChild!, 0);
@@ -1190,7 +1214,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("PR 675 fix round 1, items 1–2: All's none fold never folds away a case holding a fact-check mark", async ({ page }) => {
+  test("PR 675 fix round 1, items 1–2: the none fold never folds away a case holding a fact-check mark", async ({ page }) => {
     const seen = await open_(page, "&lens=all", "", NONE_FACT_REL);
     const groups = page.locator('.wiki-article .cb-group[data-status="none"]');
     const [none, marked] = [groups.nth(0), groups.nth(1)];
@@ -1206,10 +1230,15 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     // A group whose every row is marked folds nothing, so it gets no button.
     await expect(page.locator(".cb-row#case-mel-25 .fc-mark")).toBeVisible();
     await expect(marked.locator("button.cb-nonemore")).toHaveCount(0);
-    // Overview still hides the whole group, the marked row included (unchanged).
-    await page.locator(".wiki-lens-switch button[data-lens='overview']").click();
-    await expect(page.locator(".cb-row#case-mel-22")).toBeHidden();
     expectClean(seen);
+    // 2026-12-01: Overview shows the group as All does — the marked row out,
+    // the others folded.
+    const seenOverview = await open_(page, "&lens=overview", "", NONE_FACT_REL);
+    expect(await lensOf(page)).toBe("overview");
+    await expect(page.locator(".cb-row#case-mel-22 .fc-mark")).toBeVisible();
+    for (const id of ["case-mel-23", "case-mel-24"]) await expect(page.locator(`.cb-row#${id}`)).toBeHidden();
+    await expect(more).toHaveText("+ 2 ikke kandidat");
+    expectClean(seenOverview);
   });
 
   test("PR 675 fix round 2: each group toggle's accessible name is its visible text (WCAG 2.5.3)", async ({ page }) => {
@@ -1233,7 +1262,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("PR 675 fix round 1, item 7: nothing hides the none toggle outside Overview", async ({ page }) => {
+  test("PR 675 fix round 1, item 7: nothing hides the none toggle, in Overview either (2026-12-01)", async ({ page }) => {
     const seen = await open_(page, "&lens=all", "", NONE_FACT_REL);
     const more = page.locator('.wiki-article .cb-group[data-status="none"]').first().locator("button.cb-nonemore");
     // The two lenses that show the article, set on it directly. The Agent lens
@@ -1244,8 +1273,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
         el.classList.remove("lens-overview", "lens-all", "lens-agent");
         el.classList.add(`lens-${l}`);
       }, lens);
-      if (lens === "overview") await expect(more).toBeHidden();
-      else await expect(more).toBeVisible();
+      await expect(more).toBeVisible();
     }
     expectClean(seen);
   });
@@ -1266,7 +1294,13 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     await expect(page.locator("li.dl-item#d7 .dl-when")).toBeVisible();
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
     expectClean(seen);
-    // A compact block in a fold Overview opens, or none rows, still show it.
+    // 2026-12-01: compact blocks in closed folds, none rows and a for="dev"
+    // fold no longer make the lenses differ…
+    seen = await open_(page, "", "", MARKS_REL);
+    await expect(page.locator(".cb-group[data-status=\"none\"]")).toHaveCount(1);
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    expectClean(seen);
+    // …a line ref, which Overview hides, does.
     seen = await open_(page);
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
     expectClean(seen);

@@ -166,7 +166,6 @@ export const COMPACT_WORDS: Record<
     showNewest: (n: number) => string;
     okMore: (n: number) => string;
     okFewer: string;
-    hidden: (n: number, label: string) => string;
     /** D47: the `none` group's toggle, closed and open, and its label when
      *  the board names none (`data-label` is then the bare status). Both
      *  states name the group, since the visible text is the accessible name. */
@@ -180,7 +179,6 @@ export const COMPACT_WORDS: Record<
     showNewest: (n) => `Show only the ${n} newest`,
     okMore: (n) => `+ ${n} more`,
     okFewer: "show fewer",
-    hidden: (n, label) => `${n} ${n === 1 ? "case" : "cases"} with status “${label}” hidden`,
     noneMore: (n, label) => `+ ${n} ${label}`,
     noneFewer: (label) => `hide ${label}`,
     noneLabel: "not a candidate",
@@ -190,7 +188,6 @@ export const COMPACT_WORDS: Record<
     showNewest: (n) => `Vis bare de ${n} nyeste`,
     okMore: (n) => `+ ${n} til`,
     okFewer: "vis færre",
-    hidden: (n, label) => `${n} ${n === 1 ? "sak" : "saker"} med status «${label}» er skjult`,
     noneMore: (n, label) => `+ ${n} ${label}`,
     noneFewer: (label) => `skjul ${label}`,
     noneLabel: "ikke kandidat",

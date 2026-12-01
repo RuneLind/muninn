@@ -65,6 +65,9 @@ const PAGE = [
   "",
   "Se D2 for regelen, og [listen](#beslutningsliste).",
   "",
+  // A line ref, which Overview hides, so the lens switch shows.
+  "Kode sjekket (`src/main/Gate.kt:120-128`).",
+  "",
   '<Fold title="Beslutninger">',
   "",
   "## Beslutningsliste",
@@ -202,8 +205,9 @@ test.describe("Wiki reader: the top of a report page", () => {
   test("Overview shows a decision's first sentence with «mer»; so does All (D45)", async ({ page }) => {
     const seen = await open_(page, WIKI);
     expect(await lensOf(page)).toBe("overview");
-    // D41: Overview opens the fold that holds the DecisionLog.
-    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).toHaveAttribute("open", "");
+    // The fold opens as authored, closed, in Overview too (2026-12-01).
+    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).not.toHaveAttribute("open", /.*/);
+    await page.locator("details.fold > summary", { hasText: "Beslutninger" }).click();
     const d2 = page.locator("li.dl-item#d2");
     await expect(d2.locator(".dl-first")).toHaveText("Regelen gjelder alle saker.");
     await expect(d2.locator(".dl-rest")).toBeHidden();
@@ -265,8 +269,9 @@ test.describe("Wiki reader: the top of a report page", () => {
 
   test("Overview badges a closed question «lukket» after its first sentence; so does All (J, D45)", async ({ page }) => {
     const seen = await open_(page, WIKI);
-    // D41: Overview opens the fold that holds the DecisionLog.
-    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).toHaveAttribute("open", "");
+    // The fold opens as authored, closed, in Overview too (2026-12-01).
+    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).not.toHaveAttribute("open", /.*/);
+    await page.locator("details.fold > summary", { hasText: "Beslutninger" }).click();
     const s1 = page.locator("li.dl-item#s1");
     await expect(s1.locator(".dl-first")).toHaveText("Skal vi bytte kø for alle saker?");
     await expect(s1.locator(".dl-rest")).toBeHidden();
@@ -292,8 +297,9 @@ test.describe("Wiki reader: the top of a report page", () => {
 
   test("an item whose rest holds a fact-check mark opens by default in Overview (K)", async ({ page }) => {
     const seen = await open_(page, WIKI);
-    // D41: Overview opens the fold that holds the DecisionLog.
-    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).toHaveAttribute("open", "");
+    // The fold opens as authored, closed, in Overview too (2026-12-01).
+    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).not.toHaveAttribute("open", /.*/);
+    await page.locator("details.fold > summary", { hasText: "Beslutninger" }).click();
     const d4 = page.locator("li.dl-item#d4");
     await expect(d4.locator(".dl-rest")).toBeVisible();
     await expect(d4.locator(".fc-chip")).toBeVisible();
@@ -305,8 +311,9 @@ test.describe("Wiki reader: the top of a report page", () => {
 
   test("«mer» names its item, points at its rest and stays out of a copy", async ({ page }) => {
     const seen = await open_(page, WIKI);
-    // D41: Overview opens the fold that holds the DecisionLog.
-    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).toHaveAttribute("open", "");
+    // The fold opens as authored, closed, in Overview too (2026-12-01).
+    await expect(page.locator("details.fold", { hasText: "Beslutninger" })).not.toHaveAttribute("open", /.*/);
+    await page.locator("details.fold > summary", { hasText: "Beslutninger" }).click();
     const more = page.locator("li.dl-item#d2 button.dl-more");
     await expect(more).toHaveAttribute("aria-label", "mer om D2");
     // It names the rest of the text and the nested list, and nothing else.

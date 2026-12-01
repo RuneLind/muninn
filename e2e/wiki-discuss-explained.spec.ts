@@ -934,8 +934,10 @@ test("fix round 1 batch 2: an Apply whose own card is hidden with its text when 
   await expect(card(page)).toBeHidden();
 });
 
-/** The fixture with a Fold Overview hides (`for="dev"`) before the plain one. */
-const PAGE_DEV = PAGE.replace('<Fold title="More">', '<Fold title="Dev notes" for="dev">\n\nDev TWFA text here.\n\n</Fold>\n\n<Fold title="More">');
+/** The fixture with a `for="dev"` Fold before the plain one (which Overview
+ *  hid until 2026-12-01; it now shows it as All does). */
+// The line ref is what Overview hides on the page, so it has the lens switch.
+const PAGE_DEV = PAGE.replace('<Fold title="More">', '<Fold title="Dev notes" for="dev">\n\nDev TWFA text here.\n\nChecked (`src/main/Gate.kt:12`).\n\n</Fold>\n\n<Fold title="More">');
 const foldSummary = (page: Page, title: string) => page.locator(`#articleWrap .wiki-article details.fold:has(summary:has-text("${title}")) > summary`);
 
 /** Hold the Apply's write until `release()`; `seen` resolves when it is sent. */
@@ -984,7 +986,9 @@ test("fix round 1 batch 2 correction: an Apply that ends after the reader opened
   await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
 
-/** An Apply that writes while the reader hides its own card's passage by `how`. */
+/** An Apply that writes while the reader hides its own card's passage by `how`
+ *  (`lens`: switches to Overview, which since 2026-12-01 hides only line refs,
+ *  so the passage and its card stay shown). */
 async function applyHidden(page: Page, how: "fold" | "lens" | "graph"): Promise<void> {
   await writePage(PAGE_DEV);
   await openPage(page);
@@ -1012,7 +1016,8 @@ async function applyHidden(page: Page, how: "fold" | "lens" | "graph"): Promise<
     await expect(page.locator('#articleWrap .wiki-article details.fold:has(summary:has-text("More"))')).not.toHaveAttribute("open", "");
   } else if (how === "lens") {
     await page.locator('button[data-lens="overview"]').first().click();
-    await expect(card(page)).toBeHidden();
+    await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-overview/);
+    await expect(card(page)).toBeVisible();
   } else {
     await page.locator("#wikiGraphToggle").click();
     await expect(card(page)).toBeHidden();
@@ -1029,11 +1034,11 @@ test("fix round 1 batch 2 correction: a closed Fold does not hide a card (it sit
   await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
 
-test("fix round 1 batch 2 correction: an Apply that writes while Overview hides its card ends on that card: the render's reveal switches to All and the card shows its outcome", async ({ page }) => {
+test("fix round 1 batch 2 correction: an Apply that writes after a switch to Overview ends on its card, still in Overview (which no longer hides a `for=\"dev\"` Fold)", async ({ page }) => {
   test.setTimeout(300_000);
   await applyHidden(page, "lens");
   await expect(card(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-all/);
+  await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-overview/);
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
 });
@@ -1075,12 +1080,13 @@ test("fix round 2 batch 2 (F1a): an Apply that writes after the reader closed it
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
 });
 
-test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its card and turned Overview on (its passage hidden, nothing renders) shows the refusal on its Explained row; no card is placed under hidden text", async ({ page }) => {
+// 2026-12-01: Overview no longer hides the `for="dev"` Fold, and a closed Fold
+// does not hide a card (it sits after the Fold), so graph mode is what hides
+// the passage here, as in F1a, on the refused path where nothing renders.
+test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its card and turned graph mode on (its passage hidden, nothing renders) shows the refusal on its Explained row; no card is placed under hidden text", async ({ page }) => {
   test.setTimeout(300_000);
-  await writePage(PAGE_DEV);
   await openPage(page);
-  await foldSummary(page, "Dev notes").click();
-  await explain(page, "Dev TWFA text here.", "Dev notes");
+  await explain(page, "pier opens at six", "The north pier");
   const [t1] = await ledger();
   await editOn(t1!.id);
   await page.reload();
@@ -1091,8 +1097,8 @@ test("fix round 2 batch 2 (F1b): an Apply refused after the reader closed its ca
     if (typeof body.previewHash !== "string") return route.continue();
     await page.locator("#articleWrap .wiki-sel-card [data-sel-card-close]").click();
     await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
-    await page.locator('button[data-lens="overview"]').first().click();
-    await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/lens-overview/);
+    await page.locator("#wikiGraphToggle").click();
+    await expect(page.locator("#wikiGraphToggle")).toHaveClass(/\bon\b/);
     await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "The page changed since the preview." }) });
   });
   await ready.locator("[data-discuss-apply]").click();
