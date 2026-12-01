@@ -1,8 +1,9 @@
 /**
  * Route-shape tests for the repo-sync endpoints. The state machine itself is
  * covered against real git in `src/sync/run.test.ts`; this file pins the HTTP
- * contract — the never-5xx rule, the `?repo=` selector, and the "not configured
- * on this instance" answer that keeps the card hidden rather than empty.
+ * contract — the never-5xx rule, the `?repo=` selector, the "not configured
+ * on this instance" answer, and the `unsynced` list that keeps an uncovered
+ * wiki on the card when that answer would otherwise hide it.
  */
 
 import { test, expect, describe, beforeEach, afterEach } from "bun:test";
@@ -17,6 +18,7 @@ import { SYNC_QUIET_MS } from "../../sync/decide.ts";
 import { __resetForTest } from "../../wiki/commit.ts";
 import { __resetWikiWriteQueueForTest } from "../../wiki/queue.ts";
 import type { Config } from "../../config.ts";
+import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
 const CONFIG = { knowledgeApiUrl: "http://127.0.0.1:1" } as Config;
@@ -26,9 +28,10 @@ async function git(cwd: string, args: string[]): Promise<void> {
   await p.exited;
 }
 
-function app(): Hono {
+/** The coverage check reads an injected registry, never this machine's bots. */
+function app(wikis: WikiRegistryEntry[] = []): Hono {
   const a = new Hono();
-  registerSyncRoutes(a, CONFIG);
+  registerSyncRoutes(a, CONFIG, { wikis: () => wikis });
   return a;
 }
 
@@ -74,11 +77,45 @@ describe("sync routes", () => {
     const status = await app().request("/api/sync/status");
     expect(status.status).toBe(200);
     const body = await status.json();
-    expect(body).toEqual({ repos: [], warnings: [], errors: [], configured: false });
+    expect(body).toEqual({ repos: [], warnings: [], errors: [], configured: false, unsynced: [] });
 
     const run = await app().request("/api/sync/run", { method: "POST" });
     expect(run.status).toBe(200);
     expect((await run.json()).configured).toBe(false);
+  });
+
+  test("unconfigured, a registered wiki falling behind its upstream is named in both answers", async () => {
+    delete process.env.SYNC_REPOS;
+    const repo = await fixture();
+    // Origin moves from another clone; the checkout fetches but never integrates.
+    const other = path.join(base, "other");
+    await git(base, ["clone", "-q", path.join(base, "remote.git"), other]);
+    await git(other, ["config", "user.email", "b@b.c"]);
+    await git(other, ["config", "user.name", "B"]);
+    await writeFile(path.join(other, "page.md"), "# Page\n");
+    await git(other, ["add", "-A"]);
+    await git(other, ["commit", "-q", "-m", "elsewhere"]);
+    await git(other, ["push", "-q"]);
+    await git(repo, ["fetch", "-q"]);
+    const wikis = [{ name: "mimir", root: repo, source: "extra" } as WikiRegistryEntry];
+
+    const status = await app(wikis).request("/api/sync/status");
+    expect(status.status).toBe(200);
+    const body = await status.json();
+    expect(body.configured).toBe(false);
+    expect(body.unsynced).toHaveLength(1);
+    expect(body.unsynced[0]).toMatchObject({ name: "mimir", upstream: "origin/main", ahead: 0, behind: 1 });
+
+    const run = await app(wikis).request("/api/sync/run", { method: "POST" });
+    expect(run.status).toBe(200);
+    const ran = await run.json();
+    expect(ran.configured).toBe(false);
+    expect(ran.error).toContain("not synced: mimir (ahead 0, behind 1)");
+
+    // Covered by an entry, it drops out.
+    process.env.SYNC_REPOS = `mimir=${repo}:status-only`;
+    __resetSyncReposForTest();
+    expect((await (await app(wikis).request("/api/sync/status")).json()).unsynced).toEqual([]);
   });
 
   test("GET /api/sync/status reports each repo without fetching or writing", async () => {

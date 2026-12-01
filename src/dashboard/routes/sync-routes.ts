@@ -24,6 +24,10 @@ import {
   runSync,
   type RepoSyncResult,
 } from "../../sync/run.ts";
+import { listUnsyncedWikis, warnUnsyncedOnce, type UnsyncedWiki } from "../../sync/coverage.ts";
+import type { SyncRepo } from "../../sync/config.ts";
+import { getWikiRegistry } from "../../wiki/registry-memo.ts";
+import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { activityLog } from "../../observability/activity-log.ts";
 import { getLog } from "../../logging.ts";
 
@@ -86,8 +90,27 @@ function errorRow(repo: { name: string; mode: RepoSyncResult["mode"]; path: stri
   };
 }
 
-export function registerSyncRoutes(app: Hono, config: Config): void {
+export interface SyncRouteOptions {
+  /** The wiki registry the coverage check reads. Defaults to the process memo. */
+  wikis?: () => WikiRegistryEntry[];
+}
+
+export function registerSyncRoutes(app: Hono, config: Config, opts: SyncRouteOptions = {}): void {
   const deps = defaultSyncDeps(config.knowledgeApiUrl);
+  const wikis = opts.wikis ?? getWikiRegistry;
+
+  /** Registered wikis with an upstream that no entry covers (`coverage.ts`).
+   *  A failure here is logged and reads as none: never a 5xx. */
+  async function unsyncedWikis(repos: SyncRepo[]): Promise<UnsyncedWiki[]> {
+    try {
+      const list = await listUnsyncedWikis(wikis(), repos);
+      warnUnsyncedOnce(list);
+      return list;
+    } catch (err) {
+      log.warn("Sync coverage check failed: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
+  }
 
   /**
    * The card feed. Fetch-FREE by design (see `readRepoStatus`): ahead/behind and
@@ -114,7 +137,8 @@ export function registerSyncRoutes(app: Hono, config: Config): void {
         out.push(errorRow(repo, message));
       }
     }
-    return c.json({ repos: out, warnings, errors, configured: repos.length > 0 });
+    const unsynced = await unsyncedWikis(repos);
+    return c.json({ repos: out, warnings, errors, configured: repos.length > 0, unsynced });
   });
 
   /**
@@ -139,12 +163,19 @@ export function registerSyncRoutes(app: Hono, config: Config): void {
       }
       selected = [one];
     }
+    const unsynced = wanted ? [] : await unsyncedWikis(repos);
     if (selected.length === 0) {
+      // The launchd tick's log is the only place this answer lands, so it names
+      // the wikis that are diverging because of it.
+      const named = unsynced.map((u) => `${u.name} (ahead ${u.ahead ?? "?"}, behind ${u.behind ?? "?"})`);
       return c.json({
         repos: [],
         warnings,
         configured: false,
-        error: "SYNC_REPOS is not configured on this instance",
+        unsynced,
+        error:
+          "SYNC_REPOS is not configured on this instance" +
+          (named.length ? `; not synced: ${named.join(", ")}` : ""),
       });
     }
 
@@ -178,6 +209,6 @@ export function registerSyncRoutes(app: Hono, config: Config): void {
         409,
       );
     }
-    return c.json({ ...report, configured: true });
+    return c.json({ ...report, configured: true, unsynced });
   });
 }
