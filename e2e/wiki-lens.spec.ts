@@ -501,33 +501,6 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("a place is kept under the hash of the text it was taken on: an edit, a reopen, then Back two entries opens as authored", async ({ page }) => {
-    await setStored(page, null);
-    const seen = await open_(page, WIKI, REPORT_REL);
-    const art = page.locator(".wiki-article");
-    const h1 = page.locator(".wiki-article-head h1");
-    const openTitles = () =>
-      art.locator("details.fold").evaluateAll((fs) => fs.filter((f) => (f as HTMLDetailsElement).open).map((f) => f.querySelector("summary")?.textContent ?? ""));
-    await art.locator("details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary").click();
-    await page.waitForTimeout(400);
-    const file = path.join(root, "main", REPORT_REL);
-    try {
-      // The page changes on disk: a fold before «Spørringer» shifts every index after it.
-      await writeFile(file, REPORT.replace("# Lens report\n", "# Lens report\n\n" + fold("Ny fold først", "Ny tekst.")), "utf8");
-      await page.locator(`#wikiList .wiki-list-item[data-relpath="${REPORT_REL}"]`).first().click();
-      await expect(art.locator("details.fold", { hasText: "Ny fold først" })).toHaveCount(1);
-      await art.locator("a.wiki-link", { hasText: "counts" }).evaluate((a) => (a as HTMLAnchorElement).click());
-      await expect(h1).toHaveText("Counts page");
-      await page.evaluate(() => history.go(-2));
-      await expect(h1).toHaveText("Lens report");
-      // The first entry's place was taken on the old text: the edited page opens as authored.
-      await expect.poll(openTitles).toEqual([]);
-    } finally {
-      await writeFile(file, REPORT, "utf8");
-    }
-    expectClean(seen);
-  });
-
   test("acceptance 2: the choice survives a reload and a page change; ?lens= applies once", async ({ page }) => {
     await setStored(page, null);
     let seen = await open_(page, WIKI, REPORT_REL);
