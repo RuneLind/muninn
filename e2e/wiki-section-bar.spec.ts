@@ -582,7 +582,7 @@ test.describe("section bar", () => {
     await expect(n(page)).toHaveText("1/5");
   });
 
-  test("navigation rebuilds the bar: a page under 3 sections has none, Back brings it again", async ({ page }) => {
+  test("navigation rebuilds the bar: a page under 3 sections has none, Back brings it again at the reader's place", async ({ page }) => {
     await openLong(page);
     await page.locator("#wikiSectionBar .wiki-sec-btn").click();
     await expect(page.locator("#wikiSectionMenu")).toBeVisible();
@@ -591,6 +591,7 @@ test.describe("section bar", () => {
       const w = document.getElementById("articleWrap")!;
       w.scrollTop = w.scrollHeight;
     });
+    await expect(n(page)).not.toHaveText("1/5");
     await page.locator(".wiki-article a", { hasText: /Short page|short/ }).first().click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Short page");
     await expect(page.locator("#wikiSectionBar")).toBeHidden();
@@ -599,7 +600,9 @@ test.describe("section bar", () => {
     await page.goBack();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Long plan");
     await expect(page.locator("#wikiSectionBar")).toBeVisible();
-    await expect(n(page)).toHaveText("1/5");
+    // Back restores the scroll the reader left (wiki-reading-place.ts), so the
+    // counter does not start over at the top.
+    await expect(n(page)).not.toHaveText("1/5");
     await expect(page.locator("#wikiSectionMenu")).toBeHidden();
   });
 

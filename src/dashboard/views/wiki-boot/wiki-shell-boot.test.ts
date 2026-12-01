@@ -414,8 +414,8 @@ describe("wiki-browser.ts — listener order", () => {
       "#wikiFilters toggle 1cx2k", "#wikiOptionsBtn click 80q4g", "document pointerdown 3edk0",
       "document focusin 3l9rj", "document keydown capture 1c2w7", "#wikiActiveOptions click 19s7n",
       "#wikiSelect change 3le4p", "window hashchange kobbe", "window popstate 11v98",
-      // 2026-12-01: the reader's place (open folds, scroll) kept in the page's history entry for Back.
-      "#articleWrap toggle capture ayvbb", "#articleWrap scroll passive=true 1jm9y", "#wikiAskBtn click 7m320",
+      // 2026-12-01: the reader's place (open folds, scroll) kept in the page's history entry for Back, flushed when the document is left.
+      "#articleWrap toggle capture ayvbb", "#articleWrap scroll passive=true 1jm9y", "window pagehide 2wy9m", "#wikiAskBtn click 7m320",
       "#wikiAskInput keydown 36h0q", "#wikiAskHistory click 13b99", "document click 1vfg7", "document keydown 2zmrp",
       // Discuss v3 P6: 💬 Discuss opens the page card where the wiki has an agent (the tab until then).
       "document click 14a29", "document change 1typa", "document input smycp", "document keydown 2bnv5",

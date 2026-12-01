@@ -32,6 +32,17 @@ describe("snapshotReadingPlace", () => {
     expect(snapshotReadingPlace(wrap, "plans/a.mdx", "h1")).toEqual({ relPath: "plans/a.mdx", hash: "h1", folds: [1, 3], scrollTop: 0 });
   });
 
+  test("a fold inside a peek card is not counted, so the article's indexes do not shift", () => {
+    const wrap = pane([false, true]);
+    const peek = wrap.ownerDocument.createElement("div");
+    peek.className = "wiki-ref-peek";
+    peek.innerHTML = `<details class="fold" open><summary>copy</summary><div class="fold-body">c</div></details>`;
+    wrap.querySelector(".wiki-article")!.prepend(peek);
+    expect(snapshotReadingPlace(wrap, "plans/a.mdx", "h1")!.folds).toEqual([1]);
+    expect(restoreReadingPlace(wrap, { ...PLACE, folds: [0] }, "plans/a.mdx", "h1")).toBe(true);
+    expect(openOf(wrap)).toEqual([true, true, false]); // the peek's copy (first) untouched, fold 0 opened, fold 1 closed
+  });
+
   test("no article on screen (an Ask answer, an explainer) is no place", () => {
     const wrap = pane([true]);
     wrap.querySelector(".wiki-article")!.remove();

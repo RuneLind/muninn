@@ -6,10 +6,18 @@
  * or a reload starts from the page as authored (the folds the author left
  * open, scrolled to the top): only a return through history restores.
  *
- * A fold is named by its index among the article's `details.fold`, so the
- * place is only good for the same page text: it carries the page hash, and a
- * page edited since is opened as authored.
+ * A fold is named by its index among the article's `details.fold`, a peek
+ * card's copies left out (a peek sits inside the article and comes and goes),
+ * so the place is only good for the same page text: it carries the page hash,
+ * and a page edited since is opened as authored.
  */
+
+import { PEEK_CLASS } from "./wiki-ref-dom.ts";
+
+/** The article's own folds, in document order. */
+function articleFolds(article: Element): HTMLDetailsElement[] {
+  return Array.from(article.querySelectorAll<HTMLDetailsElement>("details.fold")).filter((f) => !f.closest(`.${PEEK_CLASS}`));
+}
 
 /** The `history.state` key the place is kept under. */
 export const READING_PLACE_KEY = "readingPlace";
@@ -33,7 +41,7 @@ export function snapshotReadingPlace(wrap: Element, relPath: string, hash: strin
   const article = articleIn(wrap);
   if (!article) return null;
   const folds: number[] = [];
-  article.querySelectorAll<HTMLDetailsElement>("details.fold").forEach((f, i) => {
+  articleFolds(article).forEach((f, i) => {
     if (f.open) folds.push(i);
   });
   return { relPath, hash, folds, scrollTop: Math.max(0, Math.round(wrap.scrollTop)) };
@@ -52,6 +60,13 @@ export function readingPlaceIn(state: unknown): ReadingPlace | null {
   return { relPath, hash, folds: folds as number[], scrollTop };
 }
 
+/** Whether this document was loaded by Back/Forward (a return from another
+ *  dashboard page), so boot restores the entry's place as popstate does. */
+export function documentCameBack(): boolean {
+  const nav = globalThis.performance?.getEntriesByType?.("navigation")?.[0] as PerformanceNavigationTiming | undefined;
+  return nav?.type === "back_forward";
+}
+
 /** `state` with `place` kept in it, everything else as it was. */
 export function withReadingPlace(state: unknown, place: ReadingPlace): Record<string, unknown> {
   const base = state && typeof state === "object" ? (state as Record<string, unknown>) : {};
@@ -66,7 +81,7 @@ export function restoreReadingPlace(wrap: HTMLElement, place: ReadingPlace, relP
   const article = articleIn(wrap);
   if (!article) return false;
   const open = new Set(place.folds);
-  article.querySelectorAll<HTMLDetailsElement>("details.fold").forEach((f, i) => {
+  articleFolds(article).forEach((f, i) => {
     f.open = open.has(i);
   });
   wrap.scrollTop = place.scrollTop;

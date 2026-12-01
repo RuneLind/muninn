@@ -442,6 +442,42 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
+  test("Back keeps the scroll of a link clicked at once after scrolling, and comes back from another dashboard page", async ({ page }) => {
+    await setStored(page, null);
+    const seen = await open_(page, WIKI, REPORT_REL);
+    const art = page.locator(".wiki-article");
+    const h1 = page.locator(".wiki-article-head h1");
+    const wrap = page.locator("#articleWrap");
+    const openFolds = () => art.locator("details.fold").evaluateAll((fs) => fs.map((f) => (f as HTMLDetailsElement).open));
+    await art.locator("details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary").click();
+    await art.locator("details.fold.fold-for-dev > summary").click();
+    const opened = await openFolds();
+    await page.waitForTimeout(400); // the scrolls the two clicks made are kept
+
+    // A scroll and a click within the scroll debounce: the click's place is the scroll's.
+    const top = await wrap.evaluate((el) => {
+      el.scrollTop = Math.min(150, el.scrollHeight - el.clientHeight);
+      return el.scrollTop;
+    });
+    expect(top).toBeGreaterThan(0);
+    await page.waitForTimeout(50);
+    await art.locator("a.wiki-link", { hasText: "counts" }).evaluate((a) => (a as HTMLAnchorElement).click());
+    await expect(h1).toHaveText("Counts page");
+    await page.goBack();
+    await expect(h1).toHaveText("Lens report");
+    await expect.poll(openFolds).toEqual(opened);
+    await expect.poll(async () => Math.abs((await wrap.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(8);
+
+    // Leave the reader for another dashboard page and come Back: the document
+    // boots again, and the entry's place still applies.
+    await page.goto(`${BASE}/chat`);
+    await page.goBack();
+    await expect(h1).toHaveText("Lens report");
+    await expect.poll(openFolds).toEqual(opened);
+    await expect.poll(async () => Math.abs((await wrap.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(8);
+    expectClean(seen);
+  });
+
   test("acceptance 2: the choice survives a reload and a page change; ?lens= applies once", async ({ page }) => {
     await setStored(page, null);
     let seen = await open_(page, WIKI, REPORT_REL);
