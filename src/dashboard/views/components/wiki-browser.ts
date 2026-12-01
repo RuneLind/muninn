@@ -422,6 +422,13 @@ function recordReadingPlace(): void {
   if (place) history.replaceState(withReadingPlace(history.state, place), "");
 }
 
+/** Put `place` back on the page in the pane. False when it is not this
+ *  page's place. */
+function applyReadingPlace(place: ReadingPlace): boolean {
+  const wrap = document.getElementById("articleWrap");
+  return !!wrap && !!currentRelPath && restoreReadingPlace(wrap, place, currentRelPath, currentPageHash);
+}
+
 /** Record now what a pending scroll debounce would record later: a
  *  navigation starting within it would otherwise lose the last scroll. */
 function flushReadingPlace(): void {
@@ -1824,7 +1831,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // hash reveal, so the place the reader left wins over the link's anchor,
       // and after the connections, which lengthen the pane a kept scroll near
       // its foot needs.
-      if (place && currentRelPath) restoreReadingPlace(articleRoot, place, currentRelPath, currentPageHash);
+      if (place) applyReadingPlace(place);
       // Lazy: fetch semantic cousins after the page + connections are on screen,
       // so it never blocks the article render.
       loadSimilar(data.meta);
@@ -3141,6 +3148,10 @@ export function boot(): { dispose(): void } {
     const shown = document.querySelector("#articleWrap > .wiki-article, #articleWrap > .wiki-explainer-frame");
     if (relPath && relPath === currentRelPath && getCurrentName() && !navInFlight && shown) {
       applyDisplay();
+      // Back to an earlier entry of the page on screen (a reopen pushed one as
+      // authored): that entry's folds and scroll.
+      const samePage = readingPlaceIn(history.state);
+      if (samePage) applyReadingPlace(samePage);
       return;
     }
     if (relPath) {

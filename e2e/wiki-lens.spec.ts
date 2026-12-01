@@ -478,6 +478,23 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
+  test("reopening the page on screen pushes an entry as authored; Back returns to the folds before it", async ({ page }) => {
+    await setStored(page, null);
+    const seen = await open_(page, WIKI, REPORT_REL);
+    const art = page.locator(".wiki-article");
+    const openFolds = () => art.locator("details.fold").evaluateAll((fs) => fs.map((f) => (f as HTMLDetailsElement).open));
+    const authored = await openFolds();
+    await art.locator("details.fold", { hasText: "Spørringer" }).first().locator(":scope > summary").click();
+    const opened = await openFolds();
+    expect(opened).not.toEqual(authored);
+    // The rail row of the page already on screen: a new entry, the page as authored.
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${REPORT_REL}"]`).first().click();
+    await expect.poll(openFolds).toEqual(authored);
+    await page.goBack();
+    await expect.poll(openFolds).toEqual(opened);
+    expectClean(seen);
+  });
+
   test("acceptance 2: the choice survives a reload and a page change; ?lens= applies once", async ({ page }) => {
     await setStored(page, null);
     let seen = await open_(page, WIKI, REPORT_REL);

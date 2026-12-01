@@ -370,7 +370,7 @@ export const COMPONENT_SPEC = {
   // this grammar parses) renders it expanded; a bare `open` is not a component
   // tag at all and the section degrades to visible escaped text. `summary` is a
   // one-line teaser beside the title. `for` names who the fold is for (`dev`,
-  // `agent`): the reader's Overview lens hides those two. The text renderers
+  // `agent`), marked by a class; no lens hides it since D50. The text renderers
   // print every fold in full. `id` is the fold's anchor (`#alpha`).
   Fold: { attrs: { title: text, open: text, summary: text, for: text, id: text } },
   // Sections the page keeps as history: `since` names what superseded them

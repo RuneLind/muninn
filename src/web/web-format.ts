@@ -1324,13 +1324,14 @@ function codeFenceHtml(lang: string, code: string): string {
   return `<pre><code${langClass}>${highlightCode(code, lang)}</code></pre>`;
 }
 
-/** The `for=` values a fold class is made for: the ones the Overview lens hides. */
+/** The `for=` values a fold class is made for (`dev`, `agent`). The Overview
+ *  lens hid those folds until D50 (2026-12-01); the classes stay as markup. */
 export const FOLD_FOR_CLASSES: ReadonlySet<string> = new Set(["dev", "agent"]);
 
 /** A `<Fold>`'s classes. On the reader path only: `fold-for-dev` and
  *  `fold-for-agent` for those `for=` values, and `fold-agent-context` for a
- *  title the agent-context list names (D22). The reader's Overview lens hides
- *  all three; chat gets plain `fold`, the one class its sanitizer allows. */
+ *  title the agent-context list names (D22). No lens hides them since D50
+ *  (2026-12-01); chat gets plain `fold`, the one class its sanitizer allows. */
 function foldClass(title: string, forAttr: string | undefined): string {
   if (!currentReader) return "fold";
   const who = (forAttr ?? "").trim().toLowerCase();
