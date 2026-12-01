@@ -129,7 +129,7 @@ describe("sync routes", () => {
     const realGit = Bun.which("git")!;
     await writeFile(
       path.join(bin, "git"),
-      `#!/bin/sh\ncase "$*" in *"${hang}"*) exec sleep 30 ;; esac\nexec "${realGit}" "$@"\n`,
+      `#!/bin/sh\ncase "$*" in *"${hang}"*) exec sleep 6 ;; esac\nexec "${realGit}" "$@"\n`,
       { mode: 0o755 },
     );
     const savedPath = process.env.PATH;
@@ -171,7 +171,7 @@ describe("sync routes", () => {
     const realGit = Bun.which("git")!;
     await writeFile(
       path.join(bin, "git"),
-      `#!/bin/sh\ncase "$*" in *"${base}/hang"*) exec sleep 30 ;; esac\nexec "${realGit}" "$@"\n`,
+      `#!/bin/sh\ncase "$*" in *"${base}/hang"*) exec sleep 6 ;; esac\nexec "${realGit}" "$@"\n`,
       { mode: 0o755 },
     );
     const savedPath = process.env.PATH;
@@ -184,7 +184,7 @@ describe("sync routes", () => {
         { name: "h2", root: hang2, source: "extra" },
         { name: "mimir", root: repo, source: "extra" },
       ] as WikiRegistryEntry[];
-      const body = await (await app(wikis, 1_000).request("/api/sync/status")).json();
+      const body = await (await app(wikis, 2_000).request("/api/sync/status")).json();
       expect(body.unsynced.map((u: { name: string }) => u.name)).toEqual(["mimir"]);
       expect(body.unsynced[0]).toMatchObject({ ahead: 1, behind: 0 });
     } finally {

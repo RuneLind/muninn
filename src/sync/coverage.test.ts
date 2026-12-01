@@ -182,6 +182,61 @@ describe("listUnsyncedWikis", () => {
     expect(list[0]!.message).toContain("git push -u origin main");
   });
 
+  // The upstream state space (class check, PR #923 round 3). Row A is the
+  // diverge() case above, B the no-upstream case, D the detached HEAD below, G
+  // the local repo with no remote further down.
+  test("row C: a configured upstream whose ref is gone is reported against origin/main, nothing is pushed", async () => {
+    const d = await diverge(base);
+    await git(d.B, ["push", "-q", "origin", "HEAD:refs/heads/feature"]);
+    await git(d.A, ["fetch", "-q", "origin"]);
+    await git(d.A, ["branch", "-q", "--set-upstream-to=origin/feature"]);
+    await git(d.B, ["push", "-q", "origin", "--delete", "feature"]);
+    await git(d.A, ["fetch", "-q", "--prune", "origin"]);
+    expect((await git(d.A, ["rev-parse", "@{u}"])).code).not.toBe(0);
+    const list = await listUnsyncedWikis([entry(d.A)], [], { isReadonlyRoot: () => false });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ upstream: "origin/main", upstreamFallback: true, ahead: 1, behind: 2 });
+    expect(list[0]!.message).toContain("upstream refs/heads/feature is gone, so nothing is ever pushed");
+    expect(list[0]!.message).not.toContain("push -u");
+  });
+
+  test("row F: a timed-out upstream read is unknown and skipped, never labelled as missing", async () => {
+    const d = await diverge(base);
+    const bin = path.join(base, "bin-u");
+    await mkdir(bin, { recursive: true });
+    const realGit = Bun.which("git")!;
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\ncase "$*" in *"@{u}"*) exec sleep 5 ;; esac\nexec "${realGit}" "$@"\n`, {
+      mode: 0o755,
+    });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      expect(await listUnsyncedWikis([entry(d.A)], [], { gitTimeoutMs: 300, isReadonlyRoot: () => false })).toEqual([]);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  }, 20_000);
+
+  test("row F: a timed-out read of the upstream config is unknown too, never row B", async () => {
+    const d = await diverge(base);
+    await git(d.A, ["branch", "-q", "--unset-upstream"]);
+    const bin = path.join(base, "bin-cfg");
+    await mkdir(bin, { recursive: true });
+    const realGit = Bun.which("git")!;
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\ncase "$*" in *"config --get"*) exec sleep 5 ;; esac\nexec "${realGit}" "$@"\n`, {
+      mode: 0o755,
+    });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      expect(await listUnsyncedWikis([entry(d.A)], [], { gitTimeoutMs: 300, isReadonlyRoot: () => false })).toEqual([]);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+    // Unhung, the same checkout is row B.
+    expect(await listUnsyncedWikis([entry(d.A)], [], { isReadonlyRoot: () => false })).toMatchObject([{ upstreamFallback: true }]);
+  }, 20_000);
+
   test("a detached HEAD is not told it lacks an upstream: there is no branch to push", async () => {
     const d = await diverge(base);
     await git(d.A, ["checkout", "-q", "--detach"]);
@@ -193,7 +248,7 @@ describe("listUnsyncedWikis", () => {
     await mkdir(hang, { recursive: true });
     const bin = path.join(base, "bin");
     await mkdir(bin, { recursive: true });
-    await writeFile(path.join(bin, "git"), `#!/bin/sh\nexec sleep 30\n`, { mode: 0o755 });
+    await writeFile(path.join(bin, "git"), `#!/bin/sh\nexec sleep 3\n`, { mode: 0o755 });
     const savedPath = process.env.PATH;
     process.env.PATH = `${bin}:${savedPath}`;
     try {

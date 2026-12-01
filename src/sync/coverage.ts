@@ -80,21 +80,33 @@ export function scanUnsyncedWikis(
   );
 
   async function probe(w: WikiRegistryEntry, top: string): Promise<UnsyncedWiki | null> {
+    // The upstream state space, every row decided (class check, PR #923):
+    //   A  @{u} resolves                          → report vs @{u}
+    //   B  branch, no upstream configured         → report vs origin/main: nothing is pushed
+    //   C  branch, configured upstream ref gone   → report vs origin/main: nothing is pushed
+    //   D  detached HEAD                          → skip: an entry would only pause on it
+    //   F  any read failed or timed out (code -1) → skip: unknown, never labelled
+    //   G  B or C with no origin/main             → skip: nothing to converge with
+    // B and C are the loop's own fallback (`resolveUpstream`), and
+    // `commitWikiChange` skips its push in both, since `@{u}` does not resolve.
     const u = await git(top, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+    if (u.code === -1) return null; // F
     let upstream = u.code === 0 ? u.stdout : "";
-    // The fallback is for a branch with NO upstream configured, the one state
-    // where nothing is ever pushed. A detached HEAD, a configured upstream whose
-    // ref is gone, or a timed-out read is skipped: none is that state.
-    let noUpstreamBranch: string | null = null;
+    let fallbackClause: string | null = null;
     if (!upstream) {
       const branch = await git(top, ["symbolic-ref", "--short", "-q", "HEAD"]);
-      if (branch.code !== 0 || !branch.stdout) return null;
+      if (branch.code !== 0 || !branch.stdout) return null; // D (exit 1), or F
       const merge = await git(top, ["config", "--get", `branch.${branch.stdout}.merge`]);
-      if (merge.code !== 1) return null; // 1 = unset; 0 = set, anything else = failed
+      if (merge.code === 1) {
+        fallbackClause = `${branch.stdout} has no upstream, so nothing is ever pushed (run \`git push -u origin ${branch.stdout}\` once)`; // B
+      } else if (merge.code === 0 && merge.stdout) {
+        fallbackClause = `${branch.stdout}'s upstream ${merge.stdout} is gone, so nothing is ever pushed (point it at a live branch with \`git branch --set-upstream-to\`)`; // C
+      } else {
+        return null; // F
+      }
       const fb = await git(top, ["rev-parse", "--verify", "--quiet", "origin/main"]);
-      if (fb.code !== 0 || !fb.stdout) return null;
+      if (fb.code !== 0 || !fb.stdout) return null; // G, or F
       upstream = "origin/main";
-      noUpstreamBranch = branch.stdout;
     }
     const counts = await git(top, ["rev-list", "--left-right", "--count", `${upstream}...HEAD`]);
     const [left, right] = counts.code === 0 ? counts.stdout.split(/\s+/).map(Number) : [];
@@ -105,15 +117,13 @@ export function scanUnsyncedWikis(
       name: w.name,
       root: w.root,
       upstream,
-      upstreamFallback: noUpstreamBranch !== null,
+      upstreamFallback: fallbackClause !== null,
       ahead,
       behind,
       suggestedEntry,
       message:
         `${w.name}: not in SYNC_REPOS — ahead ${ahead ?? "?"}, behind ${behind ?? "?"} of ${upstream} as of the last fetch; ` +
-        (noUpstreamBranch !== null
-          ? `${noUpstreamBranch} has no upstream, so nothing is ever pushed (run \`git push -u origin ${noUpstreamBranch}\` once); `
-          : "") +
+        (fallbackClause ? `${fallbackClause}; ` : "") +
         `nothing rebases its local commits or pulls what was pushed elsewhere, so the reader goes stale. ` +
         `Add ${suggestedEntry} to SYNC_REPOS and restart.`,
     };
