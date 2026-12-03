@@ -912,8 +912,8 @@ test("fix round 1 batch 2: an Apply whose own card is hidden with its text when 
   const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
   await expect(ready).toBeVisible({ timeout: 30_000 });
   // The Apply is refused (no render follows). While it is held, the card's
-  // text is hidden as a lens or graph mode hides it (no lens switch on this
-  // wiki, so by hand), and the card with it (`syncCardVisibility`).
+  // text is hidden as a lens or graph mode hides it (by hand, the shortest
+  // way to hide it), and the card with it (`syncCardVisibility`).
   await page.route("**/api/wiki/discuss/apply", async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     if (typeof body.previewHash !== "string") return route.continue();

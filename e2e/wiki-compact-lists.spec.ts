@@ -21,8 +21,8 @@
  * lens switches, and
  * reveals a capped decision or a folded case from an id link or a hash load. Also that a case holding a
  * fact-check mark is never folded, that Explain gets a DecisionLog selection
- * in authored order with its folded text, that no switch shows where both
- * lenses render the same page (only a line ref differs on these fixtures), and that the decisions pill lands on the
+ * in authored order with its folded text, that the article reads the same in
+ * both lenses where only a line ref could differ and it has none, and that the decisions pill lands on the
  * page's newest decision across logs.
  *
  * One Norwegian wiki with `idLabels`, instance default Overview, two pages.
@@ -420,6 +420,20 @@ const open_ = async (page: Page, query = "", hash = "", rel = REL) => {
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}${query}${hash}`);
   await expect(page.locator(".wiki-article")).toBeVisible();
   return seen;
+};
+
+/** The article's rendered text in Overview and in All, from the switch (back
+ *  in Overview after). Every article page has the switch since the quiet
+ *  header, so "the lenses show the same page" is this text, not its absence. */
+const articleTextByLens = async (page: Page) => {
+  const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
+  await expect(sw).toHaveCount(1);
+  await sw.locator('button[data-lens="overview"]').click();
+  const overview = await page.locator(".wiki-article").innerText();
+  await sw.locator('button[data-lens="all"]').click();
+  const all = await page.locator(".wiki-article").innerText();
+  await sw.locator('button[data-lens="overview"]').click();
+  return { overview, all };
 };
 
 const lensOf = (page: Page) =>
@@ -1203,10 +1217,11 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("PR 673 fix round 2, item 3: a fold the author left open holding the only compact block shows no switch", async ({ page }) => {
+  test("PR 673 fix round 2, item 3: a fold the author left open holding the only compact block reads the same in both lenses", async ({ page }) => {
     const seen = await open_(page, "", "", OPEN_REL);
     await expect(page.locator("li.dl-item#d3")).toBeVisible();
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    const t = await articleTextByLens(page);
+    expect(t.overview).toBe(t.all);
     expectClean(seen);
   });
 
@@ -1293,20 +1308,23 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     expectClean(seen);
   });
 
-  test("PR 673 fix round 1, item 3: no lens switch where both lenses show the same page", async ({ page }) => {
+  test("PR 673 fix round 1, item 3: the article reads the same in both lenses where Overview hides nothing in it", async ({ page }) => {
     let seen = await open_(page, "", "", PLAIN_REL);
     await expect(page.locator("li.dl-item#d7 .dl-when")).toBeVisible();
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    let t = await articleTextByLens(page);
+    expect(t.overview).toBe(t.all);
     expectClean(seen);
     // 2026-12-01: compact blocks in closed folds, none rows and a for="dev"
     // fold no longer make the lenses differ…
     seen = await open_(page, "", "", MARKS_REL);
     await expect(page.locator(".cb-group[data-status=\"none\"]")).toHaveCount(1);
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    t = await articleTextByLens(page);
+    expect(t.overview).toBe(t.all);
     expectClean(seen);
     // …a line ref, which Overview hides, does.
     seen = await open_(page);
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
+    t = await articleTextByLens(page);
+    expect(t.overview).not.toBe(t.all);
     expectClean(seen);
   });
 

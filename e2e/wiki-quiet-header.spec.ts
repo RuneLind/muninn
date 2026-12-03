@@ -107,6 +107,56 @@ const PAGE = (lang: "no" | "en") =>
     "",
   ].join("\n");
 
+const WIDTH_REL = "plans/bredde.mdx";
+const LONG = (what: string) => `${what} ` + "går langt nok til å fylle hele bredden av en bred skjerm og litt til. ".repeat(5);
+const WIDTH_PAGE = [
+  "---",
+  "title: Bredden på lyktestiene",
+  "type: plan",
+  "plan_status: in-flight",
+  `updated: ${YEAR}-03-14`,
+  "---",
+  "",
+  '<Tldr label="Kort fortalt">',
+  "",
+  `- ${LONG("Et punkt i sammendraget")}`,
+  "",
+  "</Tldr>",
+  "",
+  "<StatusRows>",
+  "",
+  `- **Status:** ${LONG("Statusraden")}`,
+  "",
+  "</StatusRows>",
+  "",
+  "<NextMoves>",
+  "",
+  '<Lane kind="you" role="utvikler">',
+  "",
+  `- ${LONG("Et steg i banen")}`,
+  "",
+  "</Lane>",
+  "",
+  "</NextMoves>",
+  "",
+  `- ${LONG("Et punkt øverst på siden")}`,
+  "",
+  `> ${LONG("Et sitat øverst på siden")}`,
+  "",
+  '<Fold title="Detaljer om stien" open="true">',
+  "",
+  `- ${LONG("Et punkt i folden")}`,
+  "",
+  "</Fold>",
+  "",
+  "<DecisionLog>",
+  "",
+  "- **D1** — Stien får lys hele veien. Fag, 01.10 (runde 1).",
+  "",
+  "</DecisionLog>",
+  "",
+].join("\n");
+
 const ID_LABELS = {
   S: { one: "Spørsmål", other: "spørsmål" },
   D: { one: "Beslutning", other: "beslutninger" },
@@ -136,6 +186,9 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, "no", ANSWERS_REL), ["---", "title: Svar om lyktene", "type: plan", "---", "", '<Question id="q-1">', "", "**Hvilken farge?**", "", "</Question>", ""].join("\n"), "utf8");
   // A page created and never updated: no date in the status line.
   await writeFile(path.join(root, "no", CREATED_REL), ["---", "title: Ny lykt ved dammen", "type: plan", `created: ${YEAR}-05-04`, "---", "", "Lykten ved dammen er bestilt.", ""].join("\n"), "utf8");
+  // The reading-width page: prose at the top and in a fold, and long lines in
+  // the components that keep their own width.
+  await writeFile(path.join(root, "no", WIDTH_REL), WIDTH_PAGE, "utf8");
   // An explainer: no lens, so the tools stay displayed whatever «Mer» does.
   await writeFile(path.join(root, "no", "plans", "forklaring.html"), "<!doctype html><html><head><title>Forklaring om lyktene</title></head><body><p>Lyktene forklart.</p></body></html>", "utf8");
   // ⇪ Felles on the English wiki only; nothing here runs the script but its status.
@@ -389,7 +442,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(again).toBeVisible();
     await more(page).click();
     await expect(again).toBeHidden();
-    // This page shows no lens switch, so `v` does nothing: All by the URL.
+    // All by the URL: the tools stay displayed with «Mer» closed.
     await open(page, { rel: ANSWERS_REL, lens: "all" });
     expect(await lensOf(page)).toBe("all");
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
@@ -737,9 +790,13 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(pop(page).locator(".wiki-legend-pair")).toHaveText(["D7Decision", "S4Question"]);
   });
 
-  test("reading width: a paragraph, a list item and a quote at 78ch, the summary box at 92ch", async ({ page }) => {
-    await open(page, { lens: "all" });
+  test("reading width: top-level prose and a fold's prose at 78ch; components keep their own width", async ({ page }) => {
+    await open(page, { rel: WIDTH_REL, lens: "all" });
+    await page.locator("li.dl-item#d1 .dl-when").waitFor();
+    // Focus mode hides the side panes, so the column is wider than 92ch at 1500 px.
+    await page.locator('[data-pane-toggle="focus"]:visible').first().click();
     const w = await page.evaluate(() => {
+      /** `ch` ch in `el`'s own font, in px. */
       const probe = (ch: number, el: Element) => {
         const s = document.createElement("span");
         s.style.cssText = `position:absolute;visibility:hidden;width:${ch}ch`;
@@ -748,27 +805,77 @@ test.describe("Wiki reader: the quiet header", () => {
         s.remove();
         return px;
       };
-      const p = document.querySelector(".wiki-article li > p")!;
-      const li = document.querySelector(".wiki-article li")!;
-      const quote = document.querySelector(".wiki-article blockquote")!;
-      const tldr = document.querySelector(".wiki-article .tldr")!;
+      const q = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) throw new Error(`missing ${sel}`);
+        return el;
+      };
+      const box = (sel: string, ch: number) => {
+        const el = q(sel);
+        return { w: el.getBoundingClientRect().width, max: parseFloat(getComputedStyle(el).maxWidth), ch: probe(ch, el) };
+      };
+      const row = q("li.dl-item#d1");
+      const list = q("ul.dl-list");
       return {
-        p: getComputedStyle(p).maxWidth,
-        p78: probe(78, p),
-        li: getComputedStyle(li).maxWidth,
-        li78: probe(78, li),
-        quote: getComputedStyle(quote).maxWidth,
-        quote78: probe(78, quote),
-        tldr: getComputedStyle(tldr).maxWidth,
-        tldr92: probe(92, tldr),
-        line: getComputedStyle(document.querySelector(".wiki-status-line")!).maxWidth,
+        article: box("#articleWrap > .wiki-article", 92),
+        topList: box("#articleWrap > .wiki-article > ul", 78),
+        topLi: box("#articleWrap > .wiki-article > ul > li", 78),
+        quote: box("#articleWrap > .wiki-article > blockquote", 78),
+        foldList: box("#articleWrap > .wiki-article details.fold > .fold-body > ul", 78),
+        tldrLi: box(".wiki-article .tldr li", 78),
+        tldr: box(".wiki-article .tldr", 92),
+        laneLi: box(".wiki-article .next-moves li", 78),
+        lanes: box(".wiki-article .next-moves", 92),
+        statusRows: box(".wiki-article .status-rows", 92),
+        line: box(".wiki-status-line", 92),
+        title: box(".wiki-article-head > h1", 92),
+        about: box("#wikiAboutPage", 92),
+        dl: {
+          when: q("li.dl-item#d1 .dl-when").getBoundingClientRect().right,
+          row: row.getBoundingClientRect().right,
+          list: list.getBoundingClientRect().right,
+          listW: list.getBoundingClientRect().width,
+          // On the list: the row's compact CSS hides any child after its date cell.
+          ch78: probe(78, list),
+          rowMax: getComputedStyle(row).maxWidth,
+        },
       };
     });
-    expect(parseFloat(w.p)).toBeCloseTo(w.p78, 0);
-    expect(parseFloat(w.li)).toBeCloseTo(w.li78, 0);
-    expect(parseFloat(w.quote)).toBeCloseTo(w.quote78, 0);
-    expect(parseFloat(w.tldr)).toBeCloseTo(w.tldr92, 0);
-    expect(w.line).not.toBe("none");
+    console.log(`reading width: ${JSON.stringify(w)}`);
+    // The column is wider than the wide measure, or nothing below is tested.
+    expect(w.article.w).toBeGreaterThan(w.article.ch + 1);
+    // Top-level prose and a fold's prose: at most 78ch, capped by the rule.
+    for (const k of ["topList", "quote", "foldList"] as const) {
+      expect(w[k].max, k).toBeCloseTo(w[k].ch, 0);
+      expect(w[k].w, k).toBeLessThanOrEqual(w[k].ch + 0.5);
+    }
+    expect(w.topLi.w).toBeLessThanOrEqual(w.topLi.ch + 0.5);
+    // The summary box and the lanes keep 92ch for their own lists.
+    expect(w.tldrLi.w).toBeGreaterThan(w.tldrLi.ch + 1);
+    expect(w.laneLi.w).toBeGreaterThan(w.laneLi.ch + 1);
+    // A DecisionLog row spans its list: the date cell at the row's edge, not at 78ch.
+    expect(w.dl.rowMax).toBe("none");
+    expect(w.dl.listW).toBeGreaterThan(w.dl.ch78 + 1);
+    expect(Math.abs(w.dl.when - w.dl.row)).toBeLessThanOrEqual(1);
+    expect(Math.abs(w.dl.row - w.dl.list)).toBeLessThanOrEqual(1);
+    // The wide blocks and the head: at most 92ch, capped by the rule.
+    for (const k of ["tldr", "lanes", "statusRows", "line", "title", "about"] as const) {
+      expect(w[k].max, k).toBeCloseTo(w[k].ch, 0);
+      expect(w[k].w, k).toBeLessThanOrEqual(w[k].ch + 0.5);
+    }
+    // An Ask answer is no page article: nothing in it is capped. (Opening a
+    // real one needs a model; the stylesheet is what decides, so a copy of its
+    // markup in the pane answers for it.)
+    const ask = await page.evaluate(() => {
+      const d = document.createElement("div");
+      d.className = "wiki-article wiki-ask-article";
+      d.innerHTML = "<ul><li>Et svar.</li></ul><blockquote>Et sitat.</blockquote>";
+      document.getElementById("articleWrap")!.append(d);
+      const got = ["ul", "li", "blockquote"].map((t) => getComputedStyle(d.querySelector(t)!).maxWidth);
+      d.remove();
+      return got;
+    });
+    expect(ask).toEqual(["none", "none", "none"]);
   });
 
   for (const width of [390, 768, 1100, 1500]) {

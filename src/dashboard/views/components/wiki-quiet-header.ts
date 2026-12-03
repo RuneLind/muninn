@@ -286,7 +286,14 @@ export function quietHeaderCss(): string {
     /* Reading width, both lenses: one property per measure. */
     .wiki-article-wrap { --wiki-measure-text: 78ch; --wiki-measure-wide: 92ch; }
     .wiki-article-head > h1 { max-width: var(--wiki-measure-wide); }
-    .wiki-article :is(p, li, blockquote):not(:is(table, .caseboard, .query, figure, [role="figure"], pre) *) { max-width: var(--wiki-measure-text); }
+    /* Prose blocks of the page article and of its folds only: a component's
+       lists (DecisionLog rows, lanes, the summary box) keep its width, and
+       the Ask answer is no page article. */
+    #articleWrap > .wiki-article:not(.wiki-ask-article) > :is(p, ul, ol, blockquote),
+    #articleWrap > .wiki-article:not(.wiki-ask-article) > details.fold > .fold-body > :is(p, ul, ol, blockquote),
+    #articleWrap > .wiki-article:not(.wiki-ask-article) .fold-body > details.fold > .fold-body > :is(p, ul, ol, blockquote) {
+      max-width: var(--wiki-measure-text);
+    }
     .wiki-article :is(.tldr, .status-rows, .next-moves.nm-compact) { max-width: var(--wiki-measure-wide); }
   `;
 }

@@ -611,7 +611,7 @@ test("a «Where else» card on a collapsed DecisionLog item is shown, in All and
   // The item's rest is still folded: only the card is let through.
   await expect(item.locator(".dl-rest")).toBeHidden();
   await shot(page, "8-decisionlog-card");
-  // Overview: this wiki offers no lens switch, so its class is set by hand; the
+  // Overview: its class is set by hand, leaving the stored lens alone; the
   // compact rule is the same, and the card stays shown.
   await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/\blens-all\b/);
   await page.evaluate(() => document.querySelector("#articleWrap .wiki-article")!.classList.replace("lens-all", "lens-overview"));

@@ -12,8 +12,9 @@
  *   number, query and case shows as in All: a closed fold is already short.
  * - **Folds.** No lens opens or closes a fold: a page opens with the folds the
  *   author left open, and a switch leaves them as the reader set them.
- * - **Switch.** One, in the top bar after the trail (the quiet header); `v`
- *   swaps Overview and All where it shows.
+ * - **Switch.** One, in the top bar after the trail (the quiet header), on
+ *   every article page: Overview there also closes «Om siden» and puts the
+ *   tools behind «Mer». `v` swaps Overview and All where it shows.
  * - **Choice.** A click on Overview or All is stored per viewer
  *   (`muninn.wiki.lens.v1`); Agent never is. `?lens=` applies to the view it
  *   opens and is then removed from the URL by the caller.
@@ -76,6 +77,8 @@ import { LINE_REFS_TOGGLE_CLASS, ROLE_VIEW_CLASS } from "./wiki-report-blocks.ts
 import { PEEK_CLASS } from "./wiki-ref-links.ts";
 import { SEL_CARD_CLASS } from "./wiki-selection-menu-model.ts";
 import { agentPaneCss, setAgentPane, type AgentPaneOptions } from "./wiki-agent-pane.ts";
+import { ABOUT_ID, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
+import { HEAD_WORDS } from "../../../format/quiet-header.ts";
 
 export const LENS_SWITCH_CLASS = "wiki-lens-switch";
 export { LENS_CLASS_PREFIX };
@@ -114,11 +117,12 @@ export function isHiddenByOverview(el: Element): boolean {
   return el.closest(HIDDEN_SELECTOR) !== null;
 }
 
-/** Whether the lenses differ on a page, so the switch is shown: Overview hides
+/** Whether the lenses differ on a page, so the switch is shown: the head is
+ *  the quiet header (Overview closes «Om siden» and the tools), Overview hides
  *  something in the article or its head, or the Agent lens is offered. The
  *  compact lists alone do not count (D45). */
-export function lensSwitchWanted(p: { articleHides: boolean; headHides: boolean; agentAvailable: boolean }): boolean {
-  return p.articleHides || p.headHides || p.agentAvailable;
+export function lensSwitchWanted(p: { articleHides: boolean; headHides: boolean; agentAvailable: boolean; quietHead: boolean }): boolean {
+  return p.quietHead || p.articleHides || p.headHides || p.agentAvailable;
 }
 
 type Lang = QuestionLanguage;
@@ -128,9 +132,11 @@ const NOTE_WORDS: Record<Lang, { chars: string; min: string }> = {
   no: { chars: "tegn", min: "min" },
 };
 
+/** The switch's tooltip: what Overview hides and folds, and the key. The
+ *  labels are the header's own words. */
 export const SWITCH_TITLE: Record<Lang, string> = {
-  en: "Overview hides the technical clutter: the series and its timeline, the sessions' cost and line refs. Everything else shows as in All",
-  no: "Oversikt skjuler det tekniske: serien og tidslinjen, sesjonenes kostnad og linjereferanser. Alt annet vises som i Alt",
+  en: `Overview hides the technical clutter (the series and its timeline, the sessions' cost, line refs) and folds the page details under “${HEAD_WORDS.en.about}” and the tools under “${HEAD_WORDS.en.more}”. Click, or press v, to switch`,
+  no: `Oversikt skjuler det tekniske (serien og tidslinjen, sesjonenes kostnad, linjereferanser) og legger detaljene om siden under «${HEAD_WORDS.no.about}» og verktøyene under «${HEAD_WORDS.no.more}». Klikk, eller trykk v, for å bytte`,
 };
 
 /** A nominal reading rate for the fold size line, not a measured one. */
@@ -507,6 +513,8 @@ function mountSwitch(article: HTMLElement, host: HTMLElement, ctx: LensContext):
     b.type = "button";
     b.dataset.lens = lens;
     b.textContent = labels[lens];
+    // On the buttons, which take focus, so a screen reader reads it; `v` swaps these two.
+    if (lens !== "agent") b.setAttribute("aria-keyshortcuts", "v");
     b.addEventListener("click", () => chooseLens(article, ctx, lens));
     sw.append(b);
   }
@@ -531,9 +539,10 @@ function headOf(article: HTMLElement): Element | null {
 
 /**
  * Put the switch in the top bar (`opts.barHost`) and apply `opts.initial`. The switch is
- * shown when the lenses differ on this page ({@link lensSwitchWanted}): it has
- * something Overview hides in the article or its head, or the Agent lens is
- * offered. A head
+ * shown when the lenses differ on this page ({@link lensSwitchWanted}): on
+ * every article drawn with the quiet header's status line and «Om siden», and
+ * otherwise when Overview hides something in the article or its head, or the
+ * Agent lens is offered. A head
  * block that lands later (the provenance strip, a repainted series strip)
  * brings the switch through {@link refreshLensSwitch}. The class is applied
  * either way. Idempotent per render: the article element is new on every page,
@@ -553,9 +562,11 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
 
   const ctx: LensContext = { opts, row, sw: null };
   contexts.set(article, ctx);
+  const head = headOf(article);
   const wanted = lensSwitchWanted({
+    quietHead: head?.querySelector(`:scope > .${STATUS_LINE_CLASS}`) != null && head.querySelector(`#${ABOUT_ID}`) != null,
     articleHides: article.querySelector(HIDDEN_SELECTOR) !== null,
-    headHides: headOf(article)?.querySelector(HEAD_HIDDEN_SELECTOR) != null,
+    headHides: head?.querySelector(HEAD_HIDDEN_SELECTOR) != null,
     agentAvailable: opts.agentAvailable,
   });
   if (opts.barHost && wanted) mountSwitch(article, opts.barHost, ctx);
@@ -622,8 +633,8 @@ export function lensKeyToggles(e: ReaderKeyEvent & { shiftKey?: boolean }): bool
   return e.key === "v" || e.key === "V";
 }
 
-/** `v`: Overview and All swap on the page in `wrap`. False, and nothing happens, where the switch is not on screen: the
- *  lenses do not differ there, or no article is. */
+/** `v`: Overview and All swap on the page in `wrap`. False, and nothing happens, where the switch is not on screen: no
+ *  article is (an explainer, the start view, an answer), or the lenses do not differ there. */
 export function toggleLens(wrap: ParentNode): boolean {
   const article = wrap.querySelector<HTMLElement>(".wiki-article");
   const ctx = article ? contexts.get(article) : undefined;

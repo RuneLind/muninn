@@ -17,7 +17,8 @@
  * `e2e-lens-none` (no reader config) and `e2e-lens-head` (instance default
  * overview: a series and a provenance strip in the article head, which only a
  * real page can show Overview reaching from the article's sibling, and whose
- * strip lands after the switch is decided). Synthetic fixtures only.
+ * strip lands after the switch is decided; its explainer has no lens and no
+ * switch, while every article page has both). Synthetic fixtures only.
  *
  * No model calls, no DB rows. ENV / SPAWN ENV: no `.env` is required — the
  * spawn inherits `DATABASE_URL` and `e2eEnv()` blanks the platform tokens and
@@ -214,8 +215,10 @@ const SERIES_ONLY_REL = "plans/head-2.mdx";
 const PROV_ONLY_REL = "prov-only.md";
 const BARE_REL = "bare.md";
 /** Joins the `lh` series from the rail during its test: nothing Overview
- *  hides until then. */
+ *  hides in it until then (the quiet header still brings the switch). */
 const JOIN_REL = "plans/join.mdx";
+/** An explainer: no `.wiki-article`, so no lens and no switch. */
+const EXPLAINER_REL = "plans/explainer.html";
 const headPage = (title: string, fm: string[]) =>
   ["---", `title: ${title}`, ...fm, "---", "", `# ${title}`, "", "Readable prose and nothing Overview hides.", ""].join("\n");
 const HEAD_PAGES: Array<[string, string]> = [
@@ -314,6 +317,7 @@ test.beforeAll(async () => {
   const head = path.join(root, "head");
   await mkdir(path.join(head, "plans"), { recursive: true });
   for (const [rel, body] of HEAD_PAGES) await writeFile(path.join(head, rel), body, "utf8");
+  await writeFile(path.join(head, EXPLAINER_REL), "<!doctype html><html><head><title>Explainer page</title></head><body><p>Explained.</p></body></html>", "utf8");
 
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -595,15 +599,32 @@ test.describe("Wiki reader: lenses", () => {
     });
   }
 
-  test("a page where the lenses do not differ gets no switch, and v does nothing", async ({ page }) => {
-    await setStored(page, null);
+  test("a page with nothing Overview hides in its body still gets the switch, and v reaches All's header", async ({ page }) => {
+    // The quiet header makes Overview differ on every article page («Om
+    // siden» closed, the tools behind «Mer»), so a stored Overview must stay
+    // reachable from here.
+    await setStored(page, "overview");
     const seen = await open_(page, WIKI_HEAD, BARE_REL);
-    await expect(page.locator("#wikiBreadcrumb")).toBeVisible();
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    expect(await lensOf(page)).toBe("overview");
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
+    await expect(page.locator("#wikiBreadcrumb > .wiki-lens-switch")).toHaveCount(1);
+    await expect(page.locator("#wikiAboutPage")).toBeHidden();
     await page.locator(".wiki-article-head h1").click();
     await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("all");
+    expect(await stored(page)).toBe("all");
+    await expect(page.locator("#wikiAboutPage")).toBeVisible();
+    await expect(page.locator("#wikiBcTools")).toBeVisible();
+    await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("overview");
-    expect(await stored(page)).toBe(null);
+    await expect(page.locator("#wikiAboutPage")).toBeHidden();
+    // An explainer has no lens: the switch goes with the article.
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${EXPLAINER_REL}"]`).click();
+    await expect(page.locator(".wiki-explainer-frame")).toHaveCount(1);
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    await page.goto(url(WIKI_HEAD, EXPLAINER_REL));
+    await expect(page.locator(".wiki-explainer-frame")).toHaveCount(1);
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
     expectClean(seen);
   });
 
@@ -967,10 +988,14 @@ test.describe("Wiki reader: lenses", () => {
     await expect(line).toBeHidden();
     await expect(series).toBeHidden();
 
-    // The switch's tooltip names what it hides.
+    // The switch's tooltip names what Overview hides and folds, and the key.
     const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(sw).toHaveCount(1);
     await expect(sw).toHaveAttribute("title", /the series and its timeline, the sessions' cost/);
+    await expect(sw).toHaveAttribute("title", /“About this page”.*“More”.*\bpress v\b/);
+    await expect(sw).not.toHaveAttribute("title", /Everything else/);
+    await expect(sw.locator('button[data-lens="overview"]')).toHaveAttribute("aria-keyshortcuts", "v");
+    await expect(sw.locator('button[data-lens="all"]')).toHaveAttribute("aria-keyshortcuts", "v");
 
     // All shows both again, with no refetch: the same nodes come back.
     await series.evaluate((el) => {
@@ -1013,7 +1038,10 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("a cost line that lands after the article brings the switch, once", async ({ page }) => {
+  // The quiet header now mounts the switch at render on this page too, so this
+  // pins that the late cost line adds no second switch (`refreshLensSwitch`
+  // is a no-op while one is on screen) and that Overview hides the line.
+  test("a cost line that lands after the article leaves exactly one switch", async ({ page }) => {
     await setStored(page, null);
     const seen = await open_(page, WIKI_HEAD, PROV_ONLY_REL);
     const headEl = page.locator(".wiki-article-head");
@@ -1032,20 +1060,23 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("a page where the lenses do not differ gets no switch", async ({ page }) => {
+  test("the switch's tooltip and key in Norwegian: «Om siden», «Mer» and v, no 'Alt annet' claim", async ({ page }) => {
     await setStored(page, null);
-    const seen = await open_(page, WIKI_HEAD, BARE_REL);
-    expect(await lensOf(page)).toBe("overview");
-    // The meta row is under «Om siden», closed in Overview.
-    await page.locator(".wiki-article-head .wiki-about-btn").click();
-    await expect(page.locator(".wiki-article-head .wiki-meta-row")).toBeVisible();
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    const seen = await open_(page, WIKI, REPORT_REL);
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
+    await expect(sw).toHaveCount(1);
+    await expect(sw).toHaveAttribute("title", /serien og tidslinjen, sesjonenes kostnad/);
+    await expect(sw).toHaveAttribute("title", /«Om siden».*«Mer».*\btrykk v\b/);
+    await expect(sw).not.toHaveAttribute("title", /Alt annet/);
+    await expect(sw.locator('button[data-lens="overview"]')).toHaveAttribute("aria-keyshortcuts", "v");
+    await expect(sw.locator('button[data-lens="all"]')).toHaveAttribute("aria-keyshortcuts", "v");
     expectClean(seen);
   });
 
-  test("a late switch lands where a render-time one does: in the top bar, right after the trail", async ({ page }) => {
-    // SERIES_ONLY_REL mounts the switch at render; PROV_ONLY_REL when its
-    // strip lands. The quiet header moved it out of the meta row.
+  test("the switch sits in the top bar right after the trail, also after a late strip", async ({ page }) => {
+    // Both mount the switch at render (the quiet header); PROV_ONLY_REL's strip
+    // lands later and must not move or double it. The quiet header moved it
+    // out of the meta row.
     for (const rel of [SERIES_ONLY_REL, PROV_ONLY_REL]) {
       await setStored(page, null);
       const seen = await open_(page, WIKI_HEAD, rel);
@@ -1066,7 +1097,8 @@ test.describe("Wiki reader: lenses", () => {
     expect(await lensOf(page)).toBe("overview");
     const headEl = page.locator(".wiki-article-head");
     await expect(headEl.locator(".wiki-series-head")).toHaveCount(0);
-    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
+    // The quiet header alone brings the switch at render; the join must not add a second.
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
 
     const railRow = page.locator(`.wiki-list-item[data-relpath="${JOIN_REL}"]`);
     await railRow.hover();
