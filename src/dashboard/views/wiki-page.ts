@@ -57,6 +57,7 @@ import { crossRefsCss } from "./components/wiki-cross-refs.ts";
 import { liveFactsCss } from "./components/wiki-live-facts.ts";
 import { GRAPH_ON_CLASS } from "./components/wiki-graph-view.ts";
 import { lensCss } from "./components/wiki-lens.ts";
+import { quietHeaderCss } from "./components/wiki-quiet-header.ts";
 import { NEW_TAG_LOOK, newSinceCss } from "./components/wiki-new-since.ts";
 import { SECTION_BAR_ID, sectionBarCss } from "./components/wiki-section-bar.ts";
 import {
@@ -2030,8 +2031,8 @@ function buildWikiPageCss(): string {
     }
 
     /* ── Middle: article pane ──────────────────────────── */
-    /* Breadcrumb bar above the article (wiki / folder / page · updated), also the
-       stable home for the Explain affordance — shown only while a selection exists. */
+    /* Breadcrumb bar above the article: the trail, the lens switch, «Mer», the
+       tools (\`#wikiBcTools\`, the dates too), 💬 Discuss (wiki-quiet-header.ts). */
     .wiki-breadcrumb {
       flex-shrink: 0; display: flex; align-items: center; gap: 8px;
       padding: 9px 24px; border-bottom: 1px solid var(--border-primary);
@@ -2087,7 +2088,7 @@ function buildWikiPageCss(): string {
     .wiki-bc-fallback { text-decoration: underline dotted var(--text-muted); text-underline-offset: 2px; }
     .wiki-bc-nosession { font-style: italic; color: var(--text-muted); }
     .wiki-bc-touched { color: var(--text-muted); text-decoration: underline dotted; text-underline-offset: 2px; }
-    /* The whole-page Fact check — a quieter outline treatment, always visible
+    /* The whole-page Fact check — a quieter outline treatment, one of the tools
        (a selection's Fact check is the selection menu's, Discuss v2 PR 5). */
     /* …and "💬 Discuss" (chat) and "📤 Share" (a pasteable post) share that
        treatment: all three are article-level actions on the same breadcrumb row. */
@@ -2711,6 +2712,7 @@ function buildWikiPageCss(): string {
     ${liveFactsCss()}
     /* The lens switch, what Overview hides, and the fold sizes (wiki-lens.ts). */
     ${lensCss()}
+    ${quietHeaderCss()}
     /* "New since last read" (D20): item marks and the head line (wiki-new-since.ts). */
     ${newSinceCss()}
     ${sectionBarCss()}

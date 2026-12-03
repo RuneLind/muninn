@@ -712,6 +712,40 @@ test("fix round 1 batch 4 (4c): the crumb for a passage with an apostrophe is th
   expect(await page.locator("#wikiExplainedCrumb").evaluate((el) => (el as HTMLElement & { probe?: number }).probe ?? null)).toBe(1);
 });
 
+test("PR 930 fix round 1 batch 7: the crumb sits in the bar's rows above «Mer»'s legend row, before it in tab order", async ({ page }) => {
+  test.setTimeout(300_000);
+  await openPage(page);
+  await explain(page, "Brief's Status", "compares the frontmatter");
+  const crumb = page.locator("#wikiExplainedCrumb");
+  await expect(crumb).toBeVisible();
+  const where = () =>
+    page.evaluate(() => {
+      const c = document.getElementById("wikiExplainedCrumb")!;
+      const pop = document.getElementById("wikiMorePop")!;
+      const bar = document.getElementById("wikiBreadcrumb")!;
+      return {
+        crumbTop: c.getBoundingClientRect().top,
+        crumbBottom: c.getBoundingClientRect().bottom,
+        legendTop: pop.getBoundingClientRect().top,
+        barBottom: bar.getBoundingClientRect().bottom,
+        beforeLegend: !!(c.compareDocumentPosition(pop) & Node.DOCUMENT_POSITION_FOLLOWING),
+        inBar: c.parentElement === bar,
+      };
+    });
+  await page.locator("#wikiMoreBtn").click();
+  await expect(page.locator("#wikiMorePop")).toBeVisible();
+  const open = await where();
+  expect(open.inBar).toBe(true);
+  expect(open.beforeLegend).toBe(true);
+  expect(open.crumbTop).toBeLessThan(open.legendTop);
+  expect(open.crumbBottom).toBeLessThanOrEqual(open.legendTop);
+  await page.locator("#wikiMoreBtn").click();
+  await expect(page.locator("#wikiMorePop")).toBeHidden();
+  const closed = await where();
+  await expect(crumb).toBeVisible();
+  expect(closed.crumbBottom).toBeLessThanOrEqual(closed.barBottom);
+});
+
 test("a phrase that stands twice: the mark is at the selected copy, and Explain on the other copy runs a turn", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
@@ -912,8 +946,8 @@ test("fix round 1 batch 2: an Apply whose own card is hidden with its text when 
   const ready = card(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
   await expect(ready).toBeVisible({ timeout: 30_000 });
   // The Apply is refused (no render follows). While it is held, the card's
-  // text is hidden as a lens or graph mode hides it (no lens switch on this
-  // wiki, so by hand), and the card with it (`syncCardVisibility`).
+  // text is hidden as a lens or graph mode hides it (by hand, the shortest
+  // way to hide it), and the card with it (`syncCardVisibility`).
   await page.route("**/api/wiki/discuss/apply", async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     if (typeof body.previewHash !== "string") return route.continue();

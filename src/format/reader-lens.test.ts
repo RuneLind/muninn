@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   LENS_KEY,
   idNoun,
-  lensChipTitle,
   idPrefix,
   pageDefaultLens,
   parseDefaultLens,
@@ -194,10 +193,3 @@ describe("toggledLens", () => {
   });
 });
 
-describe("lensChipTitle", () => {
-  test("names the lens on screen and the one v switches to, in the wiki's language", () => {
-    expect(lensChipTitle("no", "overview")).toBe("Visning: Oversikt. Klikk eller trykk v for Alt.");
-    expect(lensChipTitle("en", "all")).toBe("Lens: All. Click or press v for Overview.");
-    expect(lensChipTitle("en", "agent")).toBe("Lens: Agent. Click or press v for All.");
-  });
-});

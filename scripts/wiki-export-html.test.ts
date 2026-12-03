@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
-import { COMPACT_WORDS, DL_COMPACT_SHOWN, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.ts";
+import type { WikiListing } from "../src/wiki/core/wiki-filter.ts";
 import {
   THEME_MODES,
   assembleCss,
@@ -9,6 +11,7 @@ import {
   cleanExport,
   exportLabels,
   exportScript,
+  headVariants,
   normalizeSelector,
   parseCliArgs,
   parseCss,
@@ -29,12 +32,24 @@ const mermaid = (id: string, fill = "red") =>
   `<marker id="${id}_flowchart-v2-pointEnd"><path d="M0,0"/></marker>` +
   `<path marker-end="url(#${id}_flowchart-v2-pointEnd)"/></svg>`;
 
-const head =
-  `<div class="wiki-article-head"><h1>T</h1><div class="wiki-meta-row">` +
-  `<button type="button" class="wiki-count-pill wiki-count-pill-decisions">2 decisions</button>` +
-  `<span id="wikiStalePill" class="wiki-stale-pill-slot"><button class="wiki-stale-pill">0 stale</button></span>` +
-  `<div class="wiki-lens-switch"><button data-lens="overview">Overview</button><button data-lens="all" class="on">All</button><button data-lens="agent">Agent</button></div>` +
-  `</div><div class="wiki-prov-strip">the 1 session that wrote this page cost $6.53</div></div>`;
+/**
+ * The head as the reader draws it (its real builder, `articleHeadHtml`), then
+ * what the reader adds at runtime: the lane control in the status line, the
+ * decisions count pill, a stale pill and the cost strip. `aboutHidden` is a
+ * capture in Overview. The reader's lens switch is in its top bar, not here.
+ */
+function quietHead(o: { title?: string; aboutHidden?: boolean; lang?: "no" | "en" } = {}): string {
+  const listing = { name: "lykt", title: o.title ?? "Nye lykter", type: "plan", plan_status: "in-flight", tags: ["lykt"], aliases: [], relPath: "plans/lykt.mdx", linkCount: 0, backlinkCount: 0, created: "2026-02-01", updated: "2026-03-14" } as unknown as WikiListing;
+  let h = articleHeadHtml(listing, false, o.lang ?? "no")
+    .replace('<span class="wiki-sl-lane"></span>', '<span class="wiki-sl-lane"><button type="button" class="wiki-moves-pill wiki-moves-pill-you wiki-sl-waiting" title="Jump to the next steps">✋ 2 venter på deg</button></span>')
+    .replace('<span class="wiki-flag-home">', '<button type="button" class="wiki-count-pill wiki-count-pill-decisions">2 decisions</button><span class="wiki-flag-home">')
+    .replace('<span id="wikiStalePill" class="wiki-stale-pill-slot"></span>', '<span id="wikiStalePill" class="wiki-stale-pill-slot"><button class="wiki-stale-pill">0 stale</button></span>')
+    .replace("</div></div></div>", '</div><div class="wiki-prov-strip">the 1 session that wrote this page cost $6.53</div></div></div>');
+  if (o.aboutHidden) h = h.replace('aria-expanded="true"', 'aria-expanded="false"').replace('id="wikiAboutPage"', 'id="wikiAboutPage" hidden=""');
+  return h;
+}
+
+const head = quietHead({ title: "T" });
 
 const article =
   `<div class="wiki-article lens-all">` +
@@ -432,6 +447,9 @@ describe("fix round 1 batch 4: dead links, CLI arguments", () => {
     expect(parseCliArgs(["mimir", "plans/a.mdx", "/tmp/a.html", "--base"])).toBeNull();
     expect(parseCliArgs(["mimir", "plans/a.mdx"])).toBeNull();
     expect(parseCliArgs(["mimir", "plans/a.mdx", "/tmp/a.html", "extra"])).toBeNull();
+    expect(parseCliArgs(["mimir", "--lens", "overview", "plans/a.mdx", "/tmp/a.html"])?.lens).toBe("overview");
+    expect(parseCliArgs(["mimir", "plans/a.mdx", "/tmp/a.html", "--lens", "agent"])).toBeNull();
+    expect(parseCliArgs(["mimir", "plans/a.mdx", "/tmp/a.html", "--lens"])).toBeNull();
   });
 });
 
@@ -603,5 +621,101 @@ describe("fix round 2 batch 3: self-check by DOM query, embeds of reader pages",
     expect(articleHtml).not.toContain("/api/wiki/html");
     expect(articleHtml).toContain('<p class="export-embed-note">Embedded page “Feed explainer”: open it in the muninn reader.</p>');
     expect(articleHtml).toContain('<iframe title="Talk" src="https://www.youtube-nocookie.com/embed/abc"></iframe>');
+  });
+});
+
+describe("fix round 1 batch 5: the quiet header in the export", () => {
+  const art = (lens: string) => `<div class="wiki-article ${lens}"><p>Lyktene.</p></div>`;
+  const clean = (lens: string, aboutHidden: boolean) => cleanExport({ headHtml: quietHead({ aboutHidden }), articleHtml: art(lens), darkSvgs: [], lang: "no" });
+  const docOf = (html: string) => {
+    const win = new Window();
+    const doc = win.document;
+    doc.body.innerHTML = html;
+    return { win, doc };
+  };
+  const state = (doc: { querySelector: (s: string) => Element | null }) => ({
+    lens: doc.querySelector(".wiki-article")?.className,
+    on: doc.querySelector(".wiki-lens-switch .on")?.getAttribute("data-lens"),
+    pressed: doc.querySelector('.wiki-lens-switch [aria-pressed="true"]')?.getAttribute("data-lens"),
+    aboutHidden: doc.querySelector("#wikiAboutPage")?.hasAttribute("hidden"),
+    expanded: doc.querySelector(".wiki-about-btn")?.getAttribute("aria-expanded"),
+  });
+
+  test("the fixture is the reader's quiet head: status line, «Om siden» button and #wikiAboutPage", () => {
+    const h = quietHead({ aboutHidden: true });
+    expect(h).toContain('class="wiki-status-line"');
+    expect(h).toContain('class="wiki-about-btn"');
+    expect(h).toContain('id="wikiAboutPage" hidden=""');
+    expect(h).not.toContain("wiki-lens-switch");
+  });
+
+  test("the file carries a lens switch with Overview and All only, in the wiki's words, above the title", () => {
+    const { headHtml } = clean("lens-overview", true);
+    const { doc } = docOf(headHtml);
+    const buttons = Array.from(doc.querySelectorAll(".wiki-lens-switch button"));
+    expect(buttons.map((b) => [b.getAttribute("data-lens"), b.textContent])).toEqual([
+      ["overview", LENS_LABELS.no.overview],
+      ["all", LENS_LABELS.no.all],
+    ]);
+    // Before the title, inside the head.
+    const head = doc.querySelector(".wiki-article-head")!;
+    expect(head.firstElementChild?.querySelector(".wiki-lens-switch")).not.toBeNull();
+    for (const b of buttons) expect(b.hasAttribute("disabled")).toBe(false);
+    const en = cleanExport({ headHtml: quietHead({ lang: "en" }), articleHtml: art("lens-all"), darkSvgs: [], lang: "en" }).headHtml;
+    expect(en).toContain(`>${LENS_LABELS.en.overview}</button>`);
+  });
+
+  test("the initial state agrees whatever lens the capture ran in", () => {
+    expect(state(docOf(Object.values(clean("lens-overview", true)).join("")).doc)).toEqual({ lens: "wiki-article lens-overview", on: "overview", pressed: "overview", aboutHidden: true, expanded: "false" });
+    expect(state(docOf(Object.values(clean("lens-all", false)).join("")).doc)).toEqual({ lens: "wiki-article lens-all", on: "all", pressed: "all", aboutHidden: false, expanded: "true" });
+    // A head captured closed under an All article, and an Agent article: All, «Om siden» open.
+    expect(state(docOf(Object.values(clean("lens-all", true)).join("")).doc)).toEqual({ lens: "wiki-article lens-all", on: "all", pressed: "all", aboutHidden: false, expanded: "true" });
+    expect(state(docOf(Object.values(clean("lens-agent", true)).join("")).doc)).toEqual({ lens: "wiki-article lens-all", on: "all", pressed: "all", aboutHidden: false, expanded: "true" });
+  });
+
+  test("in the file, All opens «Om siden», Overview closes it, and its button works in both", () => {
+    const c = clean("lens-overview", true);
+    const { win, doc } = docOf(c.headHtml + c.articleHtml);
+    new Function("document", "window", exportScript(exportLabels("no")))(doc, win);
+    const click = (sel: string) => (doc.querySelector(sel) as unknown as HTMLElement).click();
+    click('.wiki-lens-switch [data-lens="all"]');
+    expect(state(doc)).toEqual({ lens: "wiki-article lens-all", on: "all", pressed: "all", aboutHidden: false, expanded: "true" });
+    click(".wiki-about-btn");
+    expect([state(doc).aboutHidden, state(doc).expanded]).toEqual([true, "false"]);
+    click('.wiki-lens-switch [data-lens="overview"]');
+    expect(state(doc)).toEqual({ lens: "wiki-article lens-overview", on: "overview", pressed: "overview", aboutHidden: true, expanded: "false" });
+    click(".wiki-about-btn");
+    expect([state(doc).aboutHidden, state(doc).expanded]).toEqual([false, "true"]);
+    click(".wiki-about-btn");
+    expect([state(doc).aboutHidden, state(doc).expanded]).toEqual([true, "false"]);
+  });
+
+  test("«Om siden» works; the lane control is disabled and keeps the reader's title; the flags and cost strip go", () => {
+    const { headHtml } = clean("lens-overview", true);
+    const { doc } = docOf(headHtml);
+    expect(doc.querySelector(".wiki-about-btn")?.hasAttribute("disabled")).toBe(false);
+    // The title the reader gave it, read from the fixture head.
+    const readerTitle = docOf(quietHead({ aboutHidden: true })).doc.querySelector(".wiki-status-line .wiki-sl-waiting")!.getAttribute("title");
+    expect(readerTitle).toBeTruthy();
+    const lane = doc.querySelector(".wiki-status-line .wiki-sl-waiting")!;
+    expect([lane.hasAttribute("disabled"), lane.getAttribute("title")]).toEqual([true, readerTitle]);
+    expect(headHtml).not.toContain("wikiStalePill");
+    expect(headHtml).not.toContain("wikiStatusDate");
+    expect(headHtml).not.toContain("wiki-prov-strip");
+  });
+
+  test("a disabled head control with no title of its own gets the export's title", () => {
+    const headHtml = quietHead({ aboutHidden: true }).replace('<span class="wiki-flag-home">', '<button type="button" class="wiki-untitled-x">x</button><span class="wiki-flag-home">');
+    const { doc } = docOf(cleanExport({ headHtml, articleHtml: art("lens-overview"), darkSvgs: [], lang: "no" }).headHtml);
+    const x = doc.querySelector(".wiki-untitled-x")!;
+    expect([x.hasAttribute("disabled"), x.getAttribute("title")]).toEqual([true, "Works in the muninn reader"]);
+  });
+
+  test("the CSS probe holds the head in both «Om siden» states and both switch states", () => {
+    const { headHtml } = clean("lens-overview", true);
+    const variants = headVariants(headHtml).join("");
+    expect(variants).toContain('id="wikiAboutPage">');
+    expect(variants).toContain('aria-expanded="true"');
+    expect(variants).toMatch(/class="on"[^>]*data-lens="all"|data-lens="all"[^>]*class="on"/);
   });
 });

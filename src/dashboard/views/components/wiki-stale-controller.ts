@@ -13,6 +13,7 @@
 import { confirmedHits, STALE_SHELL_HTML, staleBodyHtml, staleCounts, staleFixKey, staleFixResultNotice, staleTabBadge, type StaleNotice, type StalePageCounts, type StaleReportView, type StaleVerdictView } from "./wiki-stale-tab.ts";
 import { placeStaleMarks } from "./wiki-stale-marks.ts";
 import { makeStatusDateLoader, statusDatePillHtml } from "./wiki-status-date.ts";
+import { paintSlot, placeHeadFlags } from "./wiki-quiet-header.ts";
 import { staleCountMap, staleHomeBodyHtml, staleHomeLineHtml, stalePillHtml, staleRailBadgeHtml, type StaleSummaryView } from "./wiki-stale-summary.ts";
 import { wikiReadonlyFlag } from "./wiki-readonly-client.ts";
 import { wikiToolsFlag } from "./wiki-read-slice.ts";
@@ -369,8 +370,7 @@ export function paintStaleSurfaces(): void {
   const shown = onScreen ? staleReport : null;
   const pill = document.getElementById("wikiStalePill");
   if (pill) {
-    const html = stalePillHtml(shown);
-    if (pill.innerHTML !== html) pill.innerHTML = html;
+    paintSlot(pill, stalePillHtml(shown));
   }
   // The status date line has the slot after the pill's, so painting it never rebuilds the pill's button. It waits for the report, read or failed.
   const line = document.getElementById("wikiStatusDate");
@@ -378,6 +378,8 @@ export function paintStaleSurfaces(): void {
     const html = shown ? statusDatePillHtml(statusDates.answerFor(staleFor)) : "";
     if (line.innerHTML !== html) line.innerHTML = html;
   }
+  // A pill or line that flags something shows in the status line (quiet header).
+  placeHeadFlags();
   const art = deps.renderedArticle();
   if (art && art.el.isConnected) {
     const hits = shown && !shown.error && art.relPath === staleFor ? confirmedHits(shown) : [];

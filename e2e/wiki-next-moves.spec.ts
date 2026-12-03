@@ -397,7 +397,9 @@ test.describe("NextMoves in the reader", () => {
     await open(page, "plans/report.mdx");
     const pills = page.locator(`.wiki-article-head .wiki-meta-row .${MOVES_PILL_CLASS}`);
     // Labelled with each lane's own who: the author's words, not "for you".
-    await expect(pills).toHaveText(["✋ Du · 2", "⏳ Venter på fag · 1", "✉ Utkast, ikke sendt · 2 · 2 d"]);
+    // The `you` pill sits in the status line (the quiet header), the rest in the chip row.
+    await expect(page.locator(`.wiki-article-head .wiki-status-line .${MOVES_PILL_CLASS}`)).toHaveText(["✋ Du · 2"]);
+    await expect(pills).toHaveText(["⏳ Venter på fag · 1", "✉ Utkast, ikke sendt · 2 · 2 d"]);
     // Beside the status chip.
     expect(await pills.first().evaluate((el) => el.previousElementSibling?.className)).toContain("wiki-status");
     const waiting = page.locator('.nm-lane[data-kind="waiting"] .nm-since');

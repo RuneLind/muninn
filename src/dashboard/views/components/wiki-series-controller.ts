@@ -420,8 +420,8 @@ export async function refreshAfterSeriesWrite(): Promise<ReceiveOutcome | "error
 
 /** Repaint the open article's series header from the fresh listing — the rail's
  *  own `renderList` does not reach inside `#articleWrap`. Adds, replaces or
- *  removes the block, in the slot `articleHeadHtml` puts it (right after the
- *  meta row). */
+ *  removes the block, in the slot `articleHeadHtml` puts it (right after
+ *  «Om siden»). */
 function repaintSeriesHead(): void {
   if (!deps.currentRelPath()) return;
   const host = document.querySelector<HTMLElement>(".wiki-article-head");
@@ -434,7 +434,8 @@ function repaintSeriesHead(): void {
     if (html) existing.outerHTML = html;
     else existing.remove();
   } else if (html) {
-    host.querySelector(".wiki-meta-row")?.insertAdjacentHTML("afterend", html);
+    // After «Om siden» (the quiet header), which holds the meta row.
+    (host.querySelector(":scope > .wiki-about") ?? host.querySelector(".wiki-meta-row"))?.insertAdjacentHTML("afterend", html);
   }
   // A series strip that appears brings the lens switch, as a cost line does.
   if (html) refreshLensSwitch(document.getElementById("articleWrap")!);

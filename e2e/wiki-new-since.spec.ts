@@ -331,6 +331,8 @@ test.describe("Wiki reader: new since last read (D20)", () => {
         );
       });
     });
+    // The line sits in the meta row, under «Om siden» (closed in Overview).
+    if (!(await head.isVisible())) await page.locator(".wiki-article-head .wiki-about-btn").click();
     await head.locator(".wiki-new-since").click();
     await expect(page.locator('.nm-lane[data-who="fag"]')).toHaveAttribute("open", "");
     await expect(page.locator('.nm-lane[data-who="fag"] li.item-new').first()).toBeVisible();

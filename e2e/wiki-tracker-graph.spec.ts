@@ -294,6 +294,41 @@ test.describe("Wiki reader: graph mode", () => {
     await drawn(page);
   });
 
+  test("Overview in graph mode holds «Om siden» open so the toggle is on screen; leaving puts it back to the lens", async ({ page }) => {
+    const toggle = page.locator("#wikiGraphToggle");
+    const about = page.locator("#wikiAboutPage");
+    const aboutBtn = page.locator(".wiki-status-line .wiki-about-btn");
+    await openPage(page, WIKI, ANCHOR, "&display=graph&lens=overview");
+    await drawn(page);
+    await expect(page.locator(".wiki-article.lens-overview")).toHaveCount(1);
+    await expect(toggle).toBeVisible();
+    await expect(about).toBeVisible();
+    await expect(aboutBtn).toHaveAttribute("aria-expanded", "true");
+    // Off by the toggle: «Om siden» closes over it, so focus goes to its button.
+    await toggle.click();
+    await expect(graph(page)).toHaveCount(0);
+    await expect(about).toBeHidden();
+    await expect(aboutBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(aboutBtn).toBeFocused();
+    // g where the toggle is rendered but folded away: graph mode, and the toggle shows.
+    await expect(toggle).toBeHidden();
+    await page.keyboard.press("g");
+    await drawn(page);
+    await expect(toggle).toBeVisible();
+    await page.keyboard.press("g");
+    await expect(graph(page)).toHaveCount(0);
+    await expect(about).toBeHidden();
+  });
+
+  test("All: leaving graph mode leaves «Om siden» open", async ({ page }) => {
+    await openPage(page, WIKI, ANCHOR, "&display=graph&lens=all");
+    await drawn(page);
+    await page.locator("#wikiGraphToggle").click();
+    await expect(graph(page)).toHaveCount(0);
+    await expect(page.locator("#wikiAboutPage")).toBeVisible();
+    await expect(page.locator("#wikiGraphToggle")).toBeFocused();
+  });
+
   test("?display=graph&issue=jira:DEMO-102 opens rooted at the issue, with or without a page", async ({ page }) => {
     await page.goto(`${BASE}/wiki?wiki=${WIKI}&display=graph&issue=jira:DEMO-102`);
     await expect(page.locator(".wiki-article-head h1")).toHaveText("DEMO-102");

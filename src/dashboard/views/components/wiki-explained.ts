@@ -48,6 +48,7 @@ import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-
 import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { revealRightPane } from "./wiki-pane-toggle.ts";
+import { appendToBar } from "./wiki-quiet-header.ts";
 
 export const EXPLAINED_TAB = "explained";
 export const EXPLAINED_BODY_ID = "explainedBody";
@@ -290,7 +291,7 @@ function syncCrumb(groups: ExplainedGroup[]): void {
   // Compared by its text: its markup reads back with other escaping (' " &).
   if (btn?.textContent === explainedCrumbText(cur.passage.selection, withPassage.length)) return;
   btn?.remove();
-  bc.insertAdjacentHTML("beforeend", explainedCrumbHtml(CRUMB_ID, cur.passage.selection, withPassage.length));
+  appendToBar(bc, explainedCrumbHtml(CRUMB_ID, cur.passage.selection, withPassage.length));
 }
 
 function syncTab(): void {

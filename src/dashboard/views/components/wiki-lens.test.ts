@@ -122,10 +122,25 @@ describe("Overview in the article head: the series strip and the session cost", 
     expect(SWITCH_TITLE.en).toContain("the series and its timeline, the sessions' cost");
     expect(SWITCH_TITLE.no).toContain("serien og tidslinjen, sesjonenes kostnad");
   });
+
+  test("the switch's tooltip names «Om siden», «Mer» and the v key, and makes no 'everything else' claim", () => {
+    expect(SWITCH_TITLE.no).toContain("«Om siden»");
+    expect(SWITCH_TITLE.no).toContain("«Mer»");
+    expect(SWITCH_TITLE.no).toMatch(/\btrykk v\b/);
+    expect(SWITCH_TITLE.no).not.toContain("Alt annet");
+    expect(SWITCH_TITLE.en).toContain("“About this page”");
+    expect(SWITCH_TITLE.en).toContain("“More”");
+    expect(SWITCH_TITLE.en).toMatch(/\bpress v\b/);
+    expect(SWITCH_TITLE.en).not.toContain("Everything else");
+  });
 });
 
 describe("lensSwitchWanted", () => {
-  const none = { articleHides: false, headHides: false, agentAvailable: false };
+  const none = { articleHides: false, headHides: false, agentAvailable: false, quietHead: false };
+
+  test("the quiet header alone is enough: Overview closes «Om siden» and the tools on every article page", () => {
+    expect(lensSwitchWanted({ ...none, quietHead: true })).toBe(true);
+  });
 
   test("a head block Overview hides is enough on its own", () => {
     expect(lensSwitchWanted({ ...none, headHides: true })).toBe(true);

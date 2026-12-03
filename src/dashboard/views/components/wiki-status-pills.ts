@@ -9,7 +9,7 @@ import { escHtml as esc } from "./escape.ts";
 import { pageFollowups, type WikiListing } from "./wiki-filter.ts";
 
 /** A colored `plan_status` pill — the ONE spelling shared by the page list and the
- *  article header, so the two never drift. Empty string for a page without one. */
+ *  article header's meta row (under «Om siden»). Empty string for a page without one. */
 export function statusPillHtml(p: WikiListing): string {
   if (!p.plan_status) return "";
   // `status_note` arrives UNESCAPED from the server (free prose, no validator) —

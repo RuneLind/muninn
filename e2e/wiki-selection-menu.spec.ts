@@ -334,7 +334,17 @@ async function textBox(page: Page, text: string, after = ""): Promise<{ x0: numb
 async function dragSelect(page: Page, text: string, selected = text, after = ""): Promise<{ x0: number; y0: number; x1: number; y1: number }> {
   // A press inside a live selection drags it instead of starting a new one.
   await page.evaluate(() => getSelection()!.removeAllRanges());
-  const at = await textBox(page, text, after);
+  let at = await textBox(page, text, after);
+  // Off screen (the quiet header's status line made the head taller): bring
+  // the text into the pane first, or the drag lands on the top bar.
+  const pane = await page.locator("#articleWrap").evaluate((w) => {
+    const r = w.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom };
+  });
+  if (at.y0 < pane.top || at.y1 > pane.bottom) {
+    await page.locator("#articleWrap").evaluate((w, dy) => w.scrollBy(0, dy), at.y0 - (pane.top + pane.bottom) / 2);
+    at = await textBox(page, text, after);
+  }
   await page.mouse.move(at.x0, at.y0);
   await page.mouse.down();
   await page.mouse.move(at.x1, at.y1, { steps: 8 });
@@ -601,7 +611,7 @@ test("a «Where else» card on a collapsed DecisionLog item is shown, in All and
   // The item's rest is still folded: only the card is let through.
   await expect(item.locator(".dl-rest")).toBeHidden();
   await shot(page, "8-decisionlog-card");
-  // Overview: this wiki offers no lens switch, so its class is set by hand; the
+  // Overview: its class is set by hand, leaving the stored lens alone; the
   // compact rule is the same, and the card stays shown.
   await expect(page.locator("#articleWrap .wiki-article")).toHaveClass(/\blens-all\b/);
   await page.evaluate(() => document.querySelector("#articleWrap .wiki-article")!.classList.replace("lens-all", "lens-overview"));

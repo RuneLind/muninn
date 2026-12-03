@@ -31,9 +31,14 @@
  *
  * Fix round 2 adds: a pane built while graph mode is on stays hidden; an issue
  * graph spends `?lens=agent`; the live region is the status line, not the body.
+ *
+ * The quiet header (PR 930) adds: where focus goes when a lens change hides
+ * the focused control, for the controls only this fixture has (the Agent
+ * pane, «Se som rolle», graph mode); a third page, `e2e-agent-no`'s
+ * `plans/agent-refs.mdx`, has a line ref so graph mode has a «line refs» toggle.
  */
 
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -104,6 +109,8 @@ const PLAN_PAGE = [
   "</Fold>",
   "",
 ].join("\n");
+// A plan in the graph wiki with a line ref, so its «line refs» toggle shows.
+const REFS_PLAN = "plans/agent-refs.mdx";
 const NOTE_PAGE = ["---", "title: Plain note", "---", "", "# Plain note", "", "No plan here.", ""].join("\n");
 
 const servers: ChildProcess[] = [];
@@ -161,6 +168,7 @@ test.beforeAll(async ({}, info) => {
   // The shared Oppfølging page with role lanes, made a plan page: «Se som rolle».
   await writeFile(path.join(rootNo, ROLE_REL), ROLE_PAGE.replace("---\n", "---\nplan_status: in-flight\n"), "utf8");
   await writeFile(path.join(rootNo, PLAN), PLAN_PAGE.replace("(`src/main/Gate.kt:120-128`)", "").replace('<CaseBoard src="data/cases.yaml" />', ""), "utf8");
+  await writeFile(path.join(rootNo, REFS_PLAN), PLAN_PAGE.replace('<CaseBoard src="data/cases.yaml" />', ""), "utf8");
   await writeFile(
     path.join(rootNo, ".wiki-reader.json"),
     JSON.stringify({ language: "no", roleKeys: ["fag", "utvikler"], trackers: [{ id: "jira", projects: ["DEMO"], hosts: ["example.invalid"] }] }),
@@ -557,6 +565,59 @@ test.describe("Wiki reader: the Agent lens", () => {
     await expect(page.locator(".wiki-agent-pane")).toHaveCount(0);
     expect(existsSync(runs)).toBe(false);
   });
+
+  // PR 930 fix round 2 batch 2, finding 1: focus on a control `applyLens`
+  // itself hides. A control set `hidden` loses focus before the quiet header's
+  // hook runs, so the hook gets the element read before the hides: in «Om
+  // siden» → its button, elsewhere → «Mer»; never <body>. `dispatch` clicks
+  // the switch button without moving focus.
+  const focusNow = (page: Page, sel: string) =>
+    page.evaluate((s) => {
+      const a = document.activeElement!;
+      return { body: a === document.body, matches: a.matches(s), displayed: a.getClientRects().length > 0 };
+    }, sel);
+  const dispatch = (page: Page, lens: string) =>
+    page.locator(`.wiki-lens-switch button[data-lens="${lens}"]`).evaluate((b: HTMLElement) => b.click());
+  const ABOUT_BTN = ".wiki-status-line .wiki-about-btn";
+  const FOCUS_ROWS = [
+    { name: "«line refs», All → Agent", wiki: WIKI, rel: PLAN, start: "#wikiAboutPage .wiki-lineref-toggle", to: "agent", want: ABOUT_BTN },
+    { name: "«Se som rolle», All → Agent", wiki: WIKI_NO, rel: ROLE_REL, start: "#wikiAboutPage .wiki-role-view select", to: "agent", want: ABOUT_BTN },
+    { name: "an article link, All → Agent", wiki: WIKI, rel: PLAN, start: "#probeLink", to: "agent", want: "#wikiMoreBtn" },
+    { name: "the pane's Run button, Agent → All", wiki: WIKI, rel: PLAN, start: '.wiki-agent-pane button[type="submit"]', to: "all", want: "#wikiMoreBtn" },
+  ] as const;
+  for (const row of FOCUS_ROWS) {
+    test(`focus on a control the lens hides: ${row.name}`, async ({ page }) => {
+      await page.goto(pageUrl(BASE, row.rel).replace(`wiki=${WIKI}`, `wiki=${row.wiki}`) + "&lens=all");
+      await expect(page.locator(".wiki-article")).toHaveClass(/lens-all/);
+      if (row.start === "#probeLink") await page.locator(".wiki-article").evaluate((a) => a.insertAdjacentHTML("beforeend", '<a href="#x" id="probeLink">probe</a>'));
+      if (row.to === "all") {
+        await page.locator('.wiki-lens-switch button[data-lens="agent"]').click();
+        await expect(page.locator(".wiki-agent-text")).toContainText("# Stub card");
+      }
+      await page.locator(row.start).focus();
+      await expect(page.locator(row.start)).toBeFocused();
+      await dispatch(page, row.to);
+      await expect(page.locator(".wiki-article")).toHaveClass(new RegExp(`lens-${row.to}`));
+      expect(await focusNow(page, row.want)).toEqual({ body: false, matches: true, displayed: true });
+    });
+  }
+
+  for (const how of ["v", "dispatch"] as const) {
+    test(`focus on «line refs» in graph mode, All → Overview by ${how}: «Om siden»'s button, held open`, async ({ page }) => {
+      await page.goto(pageUrl(BASE, REFS_PLAN).replace(`wiki=${WIKI}`, `wiki=${WIKI_NO}`) + "&lens=all");
+      await page.locator("#wikiGraphToggle").click();
+      await expect(page.locator("#wikiGraph")).toBeVisible();
+      const toggle = page.locator("#wikiAboutPage .wiki-lineref-toggle");
+      await toggle.focus();
+      await expect(toggle).toBeFocused();
+      if (how === "v") await page.keyboard.press("v");
+      else await dispatch(page, "overview");
+      await expect(page.locator(".wiki-article")).toHaveClass(/lens-overview/);
+      await expect(toggle).toBeHidden();
+      await expect(page.locator("#wikiAboutPage")).toBeVisible();
+      expect(await focusNow(page, ABOUT_BTN)).toEqual({ body: false, matches: true, displayed: true });
+    });
+  }
 
   test("the pane equals a direct run of the real plan-card with the same environment", async ({ page }) => {
     test.skip(!HAS_REAL, `no plan-card at ${REAL_BIN} (the claude-skills repo is not checked out here, as on CI)`);

@@ -311,7 +311,18 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-11-29, P5 fix round 1 batch 4 (an applied edit's side cut at a zone, the mark with the card right after an Apply, a mark that keeps the chips' anchors, the crumb compared by text): +795 bytes from c919b041 (1,039,694) to 1,040,489 (352,190 gzipped), so the pin moves to 1,040,600.
 // 2026-11-29, P5 fix round 1 batch 4 correction (the placing bar stays two-sided for an applied edit; the zone-cut relaxation removed): -147 bytes from b7f42e86 (1,040,489) to 1,040,342 (352,113 gzipped), so the pin moves to 1,040,500.
 // 2026-11-29, P5 fix round 2 batch 2 (an Apply's reopened card only where its passage shows; the load's page is the first page rendered; a re-read with no read turns says loading): +258 bytes from 365e0276 (1,040,321) to 1,040,579 (352,175 gzipped), so the pin moves to 1,040,700.
-const WIKI_CLIENT_MAX_BYTES = 1_040_700;
+// 2026-12-03, the quiet header (status line, «Om siden», «Mer» and its popover, `wiki-quiet-header.ts`): 1,044,212 bytes at dd584088, and its fix round 1 batch 1 (focus leaving «Mer» closes it, Escape only its own) 1,044,498 (353,245 gzipped), and «Mer» rebuilt as a disclosure (its popover's focus machinery gone) 1,043,351 (352,942 gzipped), and fix round 1 batch 3 (the date from `updated` only, the stale pill's moves keep focus and a press, graph mode holds «Om siden» open) 1,044,321 (353,302 gzipped), and fix round 1 batch 4 (the lens switch on every article page with its key named, the 78ch measure on top-level and fold prose only) 1,044,668 (353,564 gzipped), and fix round 1 batch 7 («Mer» before the tools, a same-lens re-apply leaves it open, late bar items before the legend row) 1,044,843 (353,641 gzipped), and fix round 1 batch 8 (focus placed once on a lens change, «Mer»'s title per lens) 1,045,211 (353,749 gzipped), and fix round 2 batch 1 (the stale pill's press deferral and the body's reading-width rules removed) 1,045,094 (353,681 gzipped), so the pin moves to 1,045,200.
+const WIKI_CLIENT_MAX_BYTES = 1_045_200;
+
+// The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
+// the popover it replaced guessed through document listeners and timers when a
+// tool's surface closed, and every fix round of that machinery shipped a defect.
+test("wiki-quiet-header.ts adds no document or window listener and starts no timer («Mer»'s popover machinery, PR 930)", async () => {
+  const src = await Bun.file(new URL("./wiki-quiet-header.ts", import.meta.url)).text();
+  expect(src).not.toMatch(/document\s*\.\s*addEventListener/);
+  expect(src).not.toMatch(/window\s*\.\s*addEventListener/);
+  expect(src).not.toMatch(/\bset(Timeout|Interval)\s*\(/);
+});
 
 test("wikiClientScript stays under its size pin", async () => {
   const js = await wikiClientScript();
@@ -351,7 +362,11 @@ test("wikiClientScript stays under its size pin", async () => {
 // 2026-11-22, architecture review B6 (F22: the six view entries' teardown in one
 // `leaveView` behind `enterView`, `pageViewSeq`/`pageFetchSeq` gone): 3,409; 49 lets.
 // Its fix round 2: 3,411, the two comment lines saying which view stays live.
-const WIKI_BROWSER_MAX_LINES = 3_411;
+// 2026-12-03, the quiet header: the bar's tools container and «Mer», the status
+// line and «Om siden» in the head, their imports (the parts live in
+// `wiki-quiet-header.ts`, the lens rule in its `applyHeaderLens`), and its fix
+// round 1 batch 3 (graph mode holds «Om siden» open, `g`'s comment): 3,415.
+const WIKI_BROWSER_MAX_LINES = 3_415;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {
@@ -425,17 +440,21 @@ test("wiki-browser.ts does not grow: line count and module-level lets", async ()
 // batch 2: the Ask controller 2,498 → 2,516, Remember's outcome held on its turn
 // and painted only while that turn is shown. Fix round 2: Ask 2,516 → 2,520
 // (Remember persisted and repainted at `done`), effort 229 → 230 (a comment).
+// 2026-12-03, the quiet header: the stale controller 522 → 525 (`placeHeadFlags`,
+// its import and a comment: a flagging pill rises to the status line), the series
+// controller 548 → 549 (its strip goes after «Om siden», which holds the meta row).
+// Its fix round 1 batch 3: the stale controller 525 → 524 (the pill painted in place, `paintSlot`).
 const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][] = [
   ["wiki-rail-controller.ts", 2_298, 16],
   ["wiki-shell-state.ts", 50, 3],
   ["wiki-status-pills.ts", 29, 0],
-  ["wiki-stale-controller.ts", 522, 18],
+  ["wiki-stale-controller.ts", 524, 18],
   ["wiki-effort-controller.ts", 230, 3],
   ["wiki-work-map-cache.ts", 124, 5],
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
   ["wiki-article-controller.ts", 1_185, 10],
-  ["wiki-series-controller.ts", 548, 3],
+  ["wiki-series-controller.ts", 549, 3],
 ];
 
 for (const [file, maxLines, maxLets] of SPLIT_MODULE_CEILINGS) {
