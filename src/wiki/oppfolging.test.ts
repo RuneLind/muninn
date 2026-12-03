@@ -124,7 +124,7 @@ describe("the viewer's roles per auth mode (D30)", () => {
 /** Each waiting lane's peek chips (D38), in lane order. */
 const chipsOf = (html: string) =>
   [...html.matchAll(/<span class="nm-peek nm-peek-q" data-reader-only>(.*?)<span class="nm-prog"/g)].map((m) =>
-    [...m[1]!.matchAll(/<span class="nm-qid">([^<]*)<\/span>/g)].map((c) => c[1]),
+    [...m[1]!.matchAll(/<span class="nm-qid"(?: title="[^"]*")?>([^<]*)<\/span>/g)].map((c) => c[1]),
   );
 
 describe("the compact «Oppfølging» block on the reader (D13, D14)", () => {
@@ -151,7 +151,7 @@ describe("the compact «Oppfølging» block on the reader (D13, D14)", () => {
     expect(html).toContain('<span class="nm-count" data-reader-only>2 oppgaver</span>');
     // D38: a waiting lane naming cards peeks with their ids and a progress slot.
     expect(html).toContain(
-      '<span class="nm-peek nm-peek-q" data-reader-only><span class="nm-qids" title="S1, S6"><span class="nm-qid">S1</span> <span class="nm-qid">S6</span></span>' +
+      '<span class="nm-peek nm-peek-q" data-reader-only><span class="nm-qids" title="S1, S6"><span class="nm-qid" title="S1: åpent.">S1</span> <span class="nm-qid" title="S6: åpent.">S6</span></span>' +
         '<span class="nm-prog"></span></span>',
     );
     expect(html).toContain('<span class="nm-peek" data-reader-only>Send melding 3 til fag.</span>');

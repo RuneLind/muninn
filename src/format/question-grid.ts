@@ -117,6 +117,12 @@ function firstOf(markdown: string): string {
   return splitFirstSentence(head)?.first ?? head;
 }
 
+/** A question's log item as its grid row reads it: the first sentence, plain
+ *  text, clipped. The lane's id chips show it on hover once the grid is gone. */
+export function questionRowLabel(itemText: string): string {
+  return clip(plainText(firstOf(itemText)));
+}
+
 /** What a closed item says after its first sentence, bookkeeping and a date
  *  tail left out; null when nothing is left. */
 function ownAnswer(itemText: string, first: string): string | null {
@@ -249,6 +255,16 @@ function rowHtml(r: QuestionGridRow, language: QuestionLanguage, anchorOf: (id: 
 export function questionGridSlot(blocks: Block[], viewSlotAt: number): number {
   const i = blocks.findIndex((b) => b.type === "component" && b.name === "StatusRows");
   return i >= 0 ? i + 1 : viewSlotAt;
+}
+
+/** The grid repeats the «Oppfølging» block when every row's card is already
+ *  there in the row's own state: an open row's card in a waiting lane, a
+ *  decided or closed row's card in «Avklart». `open` and `settled` are the ids
+ *  of the cards those lanes took (`LaneCards.byLane`, `LaneCards.settled`). A
+ *  row with no card, a card left where it was written, or a row the chain
+ *  decided («Lukker Sn») whose card still waits in a lane keeps the grid. */
+export function questionGridInLanes(rows: readonly QuestionGridRow[], open: ReadonlySet<string>, settled: ReadonlySet<string>): boolean {
+  return rows.length > 0 && rows.every((r) => (r.state === "open" ? open : settled).has(r.id));
 }
 
 /** The grid, or "" under {@link QUESTION_GRID_MIN} rows. It folds when no row is
