@@ -6,10 +6,13 @@
  * - **Top bar.** The trail, the lens switch, 💬 Discuss and «Mer ▾» always
  *   show. The secondary tools (dates, copy path, locate, Fact check, Ask Claude
  *   Code, Share, Felles, the answer export) live in one container,
- *   `#wikiBcTools`, which {@link placeBarTools} moves: inline in the bar in All,
- *   into the «Mer» popover in Overview. The nodes, their ids and handlers are
- *   the same in both places, and a late mount appends into the container, so it
- *   lands where the lens put it. The popover always holds the legend.
+ *   `#wikiBcTools`, inline in the bar before 💬 Discuss; no node moves. «Mer»
+ *   is a disclosure toggled only by its button ({@link setBarMore}): open, it
+ *   displays the legend as an in-flow row of the bar and, in Overview, the
+ *   tools; closed at each bar render and lens change. A tool is displayed
+ *   while it is used, so its result shows and a surface it opened hands focus
+ *   back to it. Known gap: «Mer» closed by its button while the non-modal Ask
+ *   Claude Code panel is open, then the panel closed, leaves focus on <body>.
  * - **Status line** (`.wiki-status-line`, first row under the title): the
  *   state dot and word, the updated date, the viewer's lane control
  *   (`wiki-report-blocks.ts` places it), the stale pill and the status-date
@@ -19,8 +22,8 @@
  *   Closed in Overview, open in All, set at each render and lens change
  *   ({@link setAboutOpen}); the button flips it for this view only.
  *
- * Nothing runs at import; document listeners exist only while the popover is
- * open, or while a surface opened from it may still need focus handed back.
+ * Nothing runs at import. No document or window listener, no timer, no
+ * module state: the open state is the button's `aria-expanded`.
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -33,8 +36,6 @@ import {
 } from "../../../format/quiet-header.ts";
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
-import { modalOpen } from "./wiki-panes.ts";
-import { COPIED_MS, flashCopyResult, type CopyFlashLabels } from "./copy-path.ts";
 
 type Lang = QuestionLanguage;
 
@@ -53,11 +54,6 @@ export const ABOUT_BTN_CLASS = "wiki-about-btn";
 export const BAR_TOOLS_ID = "wikiBcTools";
 export const MORE_BTN_ID = "wikiMoreBtn";
 export const MORE_POP_ID = "wikiMorePop";
-const POP_TOOLS_CLASS = "wiki-bc-pop-tools";
-/** Set on a tool that shows its result in itself (⧉ Copy path, the answer
- *  export): used from «Mer», it keeps the popover open while that result
- *  shows ({@link reportInPlace}) instead of closing it at once. */
-export const REPORTS_IN_PLACE_ATTR = "data-reports-in-place";
 
 /** The status line, without the lane control and the flags (placed later). */
 export function statusLineHtml(
@@ -118,209 +114,52 @@ function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
   );
 }
 
-/** «Mer ▾» and its closed popover (the tools slot and the legend). */
+/** «Mer ▾» and its closed legend row. The row is the bar's own last child, so
+ *  it wraps in flow under the bar's first row. */
 export function barMoreHtml(lang: Lang, idLabels?: IdLabels): string {
   const w = HEAD_WORDS[lang];
   return (
     `<div class="wiki-bc-more">` +
     `<button type="button" class="wiki-bc-more-btn" id="${MORE_BTN_ID}" aria-expanded="false" aria-controls="${MORE_POP_ID}" title="${esc(w.moreTitle)}">${esc(w.more)} <span aria-hidden="true">▾</span></button>` +
-    `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden><div class="${POP_TOOLS_CLASS}"></div>${legendHtml(lang, idLabels)}</div>` +
-    `</div>`
+    `</div>` +
+    `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>${legendHtml(lang, idLabels)}</div>`
   );
 }
 
-let openPop: { btn: HTMLButtonElement; pop: HTMLElement; off: () => void } | null = null;
-let holdTimer: ReturnType<typeof setTimeout> | undefined;
-/** An in-place tool in the open popover was used and has not reported yet. */
-let inPlaceBusy = false;
+const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
 
-const shown = (el: Element) => el.isConnected && el.getClientRects().length > 0;
-
-/** Close `pop` after a tool in it was used, focus to «Mer» where it would be lost. */
-function closeAfterUse(pop: HTMLElement): void {
-  if (openPop?.pop !== pop) return;
-  const a = document.activeElement;
-  closeBarMore(!a || a === document.body || pop.contains(a));
-}
-
-/** A {@link REPORTS_IN_PLACE_ATTR} tool's writer calls this as its result
- *  shows: an open popover holding `el` closes `ms` from now, not before. */
-export function reportInPlace(el: Element, ms: number): void {
-  const o = openPop;
-  if (!o || !o.pop.contains(el)) return;
-  inPlaceBusy = false;
-  clearTimeout(holdTimer);
-  holdTimer = setTimeout(() => closeAfterUse(o.pop), ms);
-}
-
-/** `flashCopyResult` for a {@link REPORTS_IN_PLACE_ATTR} copy button: the flash
- *  is its result, so an open popover holding it stays open while it shows. */
-export function flashCopyInPlace(btn: HTMLButtonElement, ok: boolean, idle: CopyFlashLabels): void {
-  flashCopyResult(btn, ok, idle);
-  reportInPlace(btn, COPIED_MS);
-}
-
-/** Close the open popover; `focus` puts focus back on «Mer» only where it
- *  would otherwise be lost (on `<body>` or inside the hidden popover). */
-export function closeBarMore(focus: boolean): void {
-  const o = openPop;
-  if (!o) return;
-  openPop = null;
-  inPlaceBusy = false;
-  clearTimeout(holdTimer);
-  o.off();
-  o.pop.hidden = true;
-  o.pop.style.removeProperty("transform");
-  o.btn.setAttribute("aria-expanded", "false");
-  const a = document.activeElement;
-  if (focus && o.btn.isConnected && (!a || a === document.body || o.pop.contains(a))) o.btn.focus({ preventScroll: true });
-}
-
-function openBarMore(btn: HTMLButtonElement, pop: HTMLElement): void {
-  closeBarMore(false);
-  pop.hidden = false;
-  btn.setAttribute("aria-expanded", "true");
-  // Kept inside the viewport where «Mer» has wrapped to the bar's left.
-  const r = pop.getBoundingClientRect();
-  if (r.left < 8) pop.style.transform = `translateX(${Math.ceil(8 - r.left)}px)`;
-  const ours = (t: EventTarget | null) => t instanceof Node && (pop.contains(t) || btn.contains(t));
-  // Escape is the popover's only with focus in it, on «Mer» or on body;
-  // any other control keeps its own Escape.
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
-    const a = document.activeElement;
-    if (a && a !== document.body && !ours(a)) return;
-    e.stopPropagation();
-    closeBarMore(true);
-  };
-  const onClick = (e: MouseEvent) => {
-    if (!ours(e.target)) closeBarMore(true);
-  };
-  // Focus that leaves (a click on a control, Tab, a script's focus) closes it.
-  // While an in-place tool works, only focus that stays out: copyText's
-  // staging textarea holds focus within one task.
-  const onFocus = (e: FocusEvent) => {
-    if (ours(e.target)) return;
-    if (!inPlaceBusy) return closeBarMore(false);
-    setTimeout(() => {
-      const a = document.activeElement;
-      if (openPop?.pop === pop && a && a !== document.body && !ours(a)) closeBarMore(false);
-    }, 0);
-  };
-  document.addEventListener("keydown", onKey, true);
-  document.addEventListener("click", onClick, true);
-  document.addEventListener("focusin", onFocus, true);
-  openPop = {
-    btn,
-    pop,
-    off: () => {
-      document.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("click", onClick, true);
-      document.removeEventListener("focusin", onFocus, true);
-    },
-  };
-}
-
-/** Wire «Mer» in a freshly drawn bar: the toggle, and what a tool used in the
- *  popover does to it. Capture phase, so it runs before the tool's own
- *  handlers; the close waits a tick, until after them. */
-export function wireBarMore(bar: HTMLElement): void {
-  closeBarMore(false);
+/** Set «Mer» open or closed in `bar` for its lens (`data-lens`; none, as on an
+ *  explainer, counts as All): the legend row, and in Overview the tools, are
+ *  displayed only while open. Focus on something this hides goes to «Mer». */
+function setBarMore(bar: HTMLElement, open: boolean, lens = bar.dataset.lens): void {
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
   const pop = bar.querySelector<HTMLElement>(`#${MORE_POP_ID}`);
+  const tools = bar.querySelector<HTMLElement>(`#${BAR_TOOLS_ID}`);
   if (!btn || !pop) return;
-  btn.addEventListener("click", () => (pop.hidden ? openBarMore(btn, pop) : closeBarMore(true)));
-  pop.addEventListener("click", (e) => {
-    const t = e.target;
-    const tool = t instanceof Element ? t.closest(`.${POP_TOOLS_CLASS} :is(button, a[href])`) : null;
-    if (!tool) return;
-    if (tool.closest(`[${REPORTS_IN_PLACE_ATTR}]`)) {
-      inPlaceBusy = true;
-      return;
-    }
-    armFocusReturn(tool, btn);
-    setTimeout(() => closeAfterUse(pop), 0);
-  }, true);
+  const had = document.activeElement;
+  const overview = lens === "overview";
+  pop.hidden = !open;
+  if (tools) tools.hidden = overview && !open;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  btn.setAttribute("aria-controls", overview && tools ? `${BAR_TOOLS_ID} ${MORE_POP_ID}` : MORE_POP_ID);
+  if (had && had !== document.body && !displayed(had)) btn.focus({ preventScroll: true });
 }
 
-// ── Focus after a surface a popover tool opened ───────────────────────────
-// Share, Ask Claude Code and Felles hand focus back to their opener when they
-// close; in Overview that opener sits in the closed popover and cannot take
-// it, so focus would drop to <body>. While armed, the overlay (a child of
-// <body> other than the page's) that focus entered is watched: once it is gone
-// and focus is on <body> with no modal open and the opener still not shown,
-// «Mer» takes focus. Focus on any other page control disarms it.
-
-let returning: { off: () => void } | null = null;
-
-const topOf = (n: Node): Node => {
-  let x = n;
-  while (x.parentNode && x.parentNode !== document.body) x = x.parentNode;
-  return x;
-};
-
-function armFocusReturn(tool: Element, btn: HTMLButtonElement): void {
-  returning?.off();
-  const page = topOf(btn);
-  const active = document.activeElement;
-  let overlay: Node | null = active && active !== document.body && topOf(active) !== page ? topOf(active) : null;
-  const onIn = (e: FocusEvent) => {
-    if (!(e.target instanceof Node)) return;
-    const top = topOf(e.target);
-    if (top !== page) overlay = top;
-    else if (e.target !== btn) disarm();
-  };
-  const onOut = (e: FocusEvent) => {
-    const watched = overlay;
-    if (e.relatedTarget || !watched) return;
-    setTimeout(() => {
-      if (returning !== me || (watched instanceof Element && shown(watched))) return;
-      disarm();
-      const a = document.activeElement;
-      if ((a && a !== document.body) || modalOpen(document) || shown(tool)) return;
-      const more = document.getElementById(MORE_BTN_ID);
-      if (more && shown(more)) more.focus({ preventScroll: true });
-    }, 0);
-  };
-  const disarm = () => {
-    if (returning !== me) return;
-    returning = null;
-    document.removeEventListener("focusin", onIn, true);
-    document.removeEventListener("focusout", onOut, true);
-  };
-  const me = { off: disarm };
-  returning = me;
-  document.addEventListener("focusin", onIn, true);
-  document.addEventListener("focusout", onOut, true);
+/** Wire «Mer» in a freshly drawn bar: its button is the only thing that
+ *  opens or closes it. The bar has no lens until one is applied. */
+export function wireBarMore(bar: HTMLElement): void {
+  delete bar.dataset.lens;
+  const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
+  btn?.addEventListener("click", () => setBarMore(bar, btn.getAttribute("aria-expanded") !== "true"));
 }
 
-/** Where the secondary tools show for `lens`: the popover in Overview,
- *  inline before 💬 Discuss (else «Mer») otherwise. */
-export function placeBarTools(bar: HTMLElement | null, lens: Lens): void {
-  const tools = bar?.querySelector<HTMLElement>(`#${BAR_TOOLS_ID}`);
-  if (!bar || !tools) return;
-  if (lens === "overview") {
-    const slot = bar.querySelector(`.${POP_TOOLS_CLASS}`);
-    if (slot && tools.parentElement !== slot) slot.append(tools);
-    return;
-  }
-  const anchor = bar.querySelector(":scope > .wiki-bc-discuss") ?? bar.querySelector(":scope > .wiki-bc-more");
-  if (anchor && tools.nextElementSibling !== anchor) anchor.before(tools);
-}
-
-/** The header follows the lens: «Om siden» closed and the tools in «Mer» in
- *  Overview, open and inline otherwise. */
+/** The header follows the lens: «Om siden» closed in Overview and open
+ *  otherwise, «Mer» closed. */
 export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
-  // An open popover closes before the tools move. Focus it held (or lost to
-  // <body>) goes to the moved tool where that is shown, else to «Mer».
-  const o = openPop;
-  const a = document.activeElement;
-  const held = !!o && (!a || a === document.body || o.pop.contains(a));
-  closeBarMore(false);
   setAboutOpen(articleRoot, lens !== "overview");
-  placeBarTools(bar, lens);
-  if (!o || !held || !o.btn.isConnected) return;
-  (a instanceof HTMLElement && a !== document.body && shown(a) ? a : o.btn).focus({ preventScroll: true });
+  if (!bar) return;
+  bar.dataset.lens = lens;
+  setBarMore(bar, false, lens);
 }
 
 // ── Flags in the status line ──────────────────────────────────────────────
@@ -358,7 +197,8 @@ export function placeHeadFlags(): void {
 export function quietHeaderCss(): string {
   return `
     .wiki-bc-tools { display: contents; }
-    .wiki-bc-more { position: relative; flex-shrink: 0; }
+    .wiki-bc-tools[hidden] { display: none; }
+    .wiki-bc-more { flex-shrink: 0; }
     .wiki-bc-more-btn {
       padding: 4px 11px; border-radius: 999px; white-space: nowrap; cursor: pointer;
       background: transparent; color: var(--text-secondary); border: 1px solid var(--border-primary);
@@ -367,19 +207,10 @@ export function quietHeaderCss(): string {
     .wiki-bc-more-btn:hover, .wiki-bc-more-btn:focus-visible, .wiki-bc-more-btn[aria-expanded="true"] {
       background: var(--tint-neutral); color: var(--text-primary);
     }
-    .wiki-bc-pop {
-      position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
-      display: flex; flex-direction: column; gap: 10px;
-      width: max-content; min-width: 220px; max-width: min(420px, calc(100vw - 32px));
-      padding: 10px 12px; border-radius: 8px;
-      background: var(--bg-panel); border: 1px solid var(--border-secondary); color: var(--text-primary);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); font-size: 12px; white-space: normal;
-    }
+    /* The legend: a row of the bar in flow, under its first row. */
+    .wiki-bc-pop { flex: 1 0 100%; min-width: 0; padding-top: 7px; border-top: 1px solid var(--border-secondary); font-size: 12px; }
     .wiki-bc-pop[hidden] { display: none; }
-    .wiki-bc-pop .wiki-bc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .wiki-bc-pop-tools:empty { display: none; }
-    .wiki-legend { display: flex; flex-direction: column; gap: 5px; color: var(--text-secondary); }
-    .wiki-bc-pop-tools:not(:empty) + .wiki-legend { border-top: 1px solid var(--border-secondary); padding-top: 8px; }
+    .wiki-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--text-secondary); }
     .wiki-legend-title { font-weight: 600; color: var(--text-primary); }
     .wiki-legend-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
     .wiki-legend-state, .wiki-legend-pair { display: inline-flex; align-items: center; gap: 5px; }

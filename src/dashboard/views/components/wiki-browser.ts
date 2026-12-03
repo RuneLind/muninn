@@ -159,7 +159,6 @@ import {
   applyHeaderLens,
   BAR_TOOLS_ID,
   barMoreHtml,
-  closeBarMore,
   FLAG_HOME_CLASS,
   statusLineHtml,
   wireAbout,
@@ -998,9 +997,9 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     slots.push(`<span class="wiki-bc-touched" title="${esc(touchedLine(dates.touched))}">touched ${esc(dates.touched.label)}</span>`);
   }
   const dateHtml = slots.length ? '<span class="wiki-bc-date">' + slots.join(" · ") + "</span>" : "";
-  // The quiet header: the secondary tools sit in one container that the lens
-  // places (`placeBarTools`): inline here in All, in «Mer»'s popover in
-  // Overview. The lens switch goes after the trail (`enhanceLens`).
+  // The quiet header: the secondary tools sit in one container, displayed in
+  // All and, in Overview, while «Mer» is open (`wiki-quiet-header.ts`). The
+  // lens switch goes after the trail (`enhanceLens`).
   el.innerHTML =
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
@@ -1037,7 +1036,6 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
 }
 function hideBreadcrumb(): void {
   abortProvLoad(); // no page open: its provenance load is not wanted either
-  closeBarMore(false);
   const el = document.getElementById("wikiBreadcrumb");
   if (el) el.style.display = "none";
   unmountAnswerExport(); // an Ask answer, the start view or an issue graph: no page

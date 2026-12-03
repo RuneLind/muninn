@@ -4,11 +4,13 @@
  *
  * What only a real page can answer: how many chips and controls sit above the
  * first sentence (`countFirstScreen`, the rule `scripts/first-screen-measure.ts`
- * measures real pages with), where the lens puts the same tool nodes (inline in
- * All, in «Mer»'s popover in Overview) and that they still work from there,
- * that «Om siden» and the popover open, close and hand focus back, that the
- * viewer's lane control opens that lane, that a flagging stale pill rises to
- * the status line, and the computed widths, overflow and theme tokens.
+ * measures real pages with), that «Mer» is a disclosure toggled only by its
+ * button (the tools displayed inline while it is open in Overview, always in
+ * All; the legend an in-flow row of the bar), that a tool used from it shows
+ * its result and gets focus back from the surface it opened because it stays
+ * displayed, that «Om siden» opens and closes, that the viewer's lane control
+ * opens that lane, that a flagging stale pill rises to the status line, and
+ * the computed widths, overflow and theme tokens.
  *
  * Two wikis in one process: `e2e-quiet` (`language: no`, `idLabels`,
  * `roleKeys`; the owner's ident is in `utvikler`, so the utvikler lane is the
@@ -32,6 +34,7 @@ import { e2ePort } from "./ports.ts";
 import { token } from "./contrast.ts";
 import { countFirstScreen } from "../scripts/first-screen-measure.ts";
 import { LENS_KEY } from "../src/format/reader-lens.ts";
+import { COPIED_MS } from "../src/dashboard/views/components/copy-path.ts";
 
 const PORT = e2ePort("wiki-quiet-header");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -130,6 +133,8 @@ test.beforeAll(async () => {
   }
   // A page with a `<Question>`: the answer export mounts in the tools.
   await writeFile(path.join(root, "no", ANSWERS_REL), ["---", "title: Svar om lyktene", "type: plan", "---", "", '<Question id="q-1">', "", "**Hvilken farge?**", "", "</Question>", ""].join("\n"), "utf8");
+  // An explainer: no lens, so the tools stay displayed whatever «Mer» does.
+  await writeFile(path.join(root, "no", "plans", "forklaring.html"), "<!doctype html><html><head><title>Forklaring om lyktene</title></head><body><p>Lyktene forklart.</p></body></html>", "utf8");
   // ⇪ Felles on the English wiki only; nothing here runs the script but its status.
   await writeFile(path.join(root, "felles-stub.ts"), "process.exit(0);\n", "utf8");
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -202,17 +207,17 @@ const aboutBtn = (page: Page) => page.locator(".wiki-status-line .wiki-about-btn
 const more = (page: Page) => page.locator("#wikiMoreBtn");
 const pop = (page: Page) => page.locator("#wikiMorePop");
 const tools = (page: Page) => page.locator("#wikiBcTools");
-/** Tab forward until `sel` has focus (at most 20 presses). */
-async function tabTo(page: Page, sel: string): Promise<void> {
+/** Tab (Shift+Tab when `back`) until `sel` has focus (at most 20 presses). */
+async function tabTo(page: Page, sel: string, back = false): Promise<void> {
   for (let i = 0; i < 20; i++) {
     if (await page.evaluate((s) => document.activeElement?.matches(s) ?? false, sel)) return;
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(back ? "Shift+Tab" : "Tab");
   }
   throw new Error(`Tab never reached ${sel}`);
 }
 
 test.describe("Wiki reader: the quiet header", () => {
-  test("Overview: at most 10 items above the first sentence, the tools in «Mer», «Om siden» closed", async ({ page }) => {
+  test("Overview: at most 10 items above the first sentence, the tools hidden behind «Mer», «Om siden» closed", async ({ page }) => {
     await open(page);
     expect(await lensOf(page)).toBe("overview");
     const r = await page.evaluate(countFirstScreen, 950);
@@ -226,29 +231,30 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(aboutBtn(page)).toHaveAttribute("aria-expanded", "false");
     await expect(aboutBtn(page)).toHaveAttribute("aria-controls", "wikiAboutPage");
     await expect(about(page)).toBeHidden();
-    // The secondary tools are the popover's, and hidden with it.
-    await expect(pop(page).locator("#wikiBcTools")).toHaveCount(1);
-    await expect(tools(page)).toBeHidden();
+    // The secondary tools stay in the bar, not displayed while «Mer» is closed.
+    await expect(page.locator("#wikiBreadcrumb > #wikiBcTools")).toHaveCount(1);
+    await expect(page.locator("#wikiFactcheckArticleBtn")).toBeHidden();
+    await expect(pop(page)).toBeHidden();
     // Exactly one lens switch, in the top bar; no chip.
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
     await expect(page.locator("#wikiBreadcrumb > .wiki-lens-switch")).toHaveCount(1);
     await expect(page.locator(".wiki-bc-lens")).toHaveCount(0);
   });
 
-  test("All: «Om siden» open with the chip row and the Jira row; the tools inline in the bar", async ({ page }) => {
+  test("All: «Om siden» open with the chip row and the Jira row; the tools displayed in the bar with «Mer» closed", async ({ page }) => {
     await open(page, { lens: "all" });
     expect(await lensOf(page)).toBe("all");
     await expect(aboutBtn(page)).toHaveAttribute("aria-expanded", "true");
     await expect(about(page)).toBeVisible();
     await expect(about(page).locator(".wiki-meta-row .wiki-tag").first()).toBeVisible();
     await expect(about(page).locator(".wiki-prov-jira-row")).toBeVisible();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator("#wikiBreadcrumb > #wikiBcTools")).toHaveCount(1);
     await expect(page.locator("#wikiBreadcrumb #wikiFactcheckArticleBtn")).toBeVisible();
     await expect(page.locator("#wikiBreadcrumb .wiki-bc-copy").first()).toBeVisible();
-    await expect(pop(page).locator("#wikiBcTools")).toHaveCount(0);
-    // Order in the bar: trail, switch, tools, Discuss, «Mer».
+    // Order in the bar: trail, switch, tools, Discuss, «Mer», the legend row.
     const order = await page.locator("#wikiBreadcrumb").evaluate((bc) => Array.from(bc.children).map((c) => c.className.split(" ")[0]));
-    expect(order.slice(0, 5)).toEqual(["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-more"]);
+    expect(order.slice(0, 6)).toEqual(["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-more", "wiki-bc-pop"]);
   });
 
   test("«Om siden» opens and closes for this view; v swaps the lens and the header follows", async ({ page }) => {
@@ -256,7 +262,6 @@ test.describe("Wiki reader: the quiet header", () => {
     await aboutBtn(page).click();
     await expect(about(page)).toBeVisible();
     await expect(aboutBtn(page)).toHaveAttribute("aria-expanded", "true");
-    // Overview's head rule still hides the cost line inside it.
     await aboutBtn(page).click();
     await expect(about(page)).toBeHidden();
     // Closed means nothing in it takes focus.
@@ -271,14 +276,14 @@ test.describe("Wiki reader: the quiet header", () => {
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("all");
     await expect(about(page)).toBeVisible();
-    await expect(page.locator("#wikiBreadcrumb > #wikiBcTools")).toHaveCount(1);
+    await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("overview");
     await expect(about(page)).toBeHidden();
-    await expect(pop(page).locator("#wikiBcTools")).toHaveCount(1);
+    await expect(page.locator("#wikiFactcheckArticleBtn")).toBeHidden();
   });
 
-  test("«Mer»: opens on click, closes on Escape and outside click with focus back, holds the legend", async ({ page }) => {
+  test("«Mer» toggles only on its own button: click, Enter and Space; outside click, Escape, Tab away and Locate leave it open", async ({ page }) => {
     await open(page);
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
     await more(page).click();
@@ -287,95 +292,91 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(pop(page).locator(".wiki-legend")).toContainText("venter på deg");
     await expect(pop(page).locator(".wiki-legend-pair")).toHaveText(["D7Beslutning", "S4Spørsmål"]);
     await expect(pop(page).locator(".wiki-legend-state")).toContainText(["Pågår"]);
-    await expect(pop(page).locator(".wiki-legend-state .wiki-sl-dot").first()).toHaveText("");
-    // Every tool is reachable by keyboard from «Mer».
-    await page.keyboard.press("Tab");
-    const first = await page.evaluate(() => document.activeElement?.closest("#wikiMorePop") !== null);
-    expect(first).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(pop(page)).toBeHidden();
-    await expect(more(page)).toBeFocused();
-    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
-
     await more(page).click();
-    await expect(pop(page)).toBeVisible();
-    // Outside: the title's left edge, clear of the right-aligned popover.
-    await page.locator(".wiki-article-head h1").click({ position: { x: 4, y: 4 } });
     await expect(pop(page)).toBeHidden();
-    await expect(more(page)).toBeFocused();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    for (const key of ["Enter", " "]) {
+      await more(page).focus();
+      await page.keyboard.press(key);
+      await expect(pop(page)).toBeVisible();
+      await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press(key);
+      await expect(pop(page)).toBeHidden();
+      await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    }
+    await more(page).click();
+    // A click outside: the title.
+    await page.locator(".wiki-article-head h1").click({ position: { x: 4, y: 4 } });
+    // Escape with focus on body, on «Mer» and on a tool.
+    await page.keyboard.press("Escape");
+    await more(page).focus();
+    await page.keyboard.press("Escape");
+    await page.locator("#wikiFactcheckArticleBtn").focus();
+    await page.keyboard.press("Escape");
+    // Tab away, past the bar into the page.
+    await more(page).focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.id)).not.toBe("wikiMoreBtn");
+    // A click on a control elsewhere, and a tool used.
+    await page.locator("#wikiSearch").click();
+    await page.locator("#wikiLocateBtn").click();
+    await expect(pop(page)).toBeVisible();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#wikiLocateBtn")).toBeVisible();
+  });
 
-    // In All the popover holds the legend only.
+  test("Overview shows the tools inline while «Mer» is open; the container stays the bar's, the same node across a lens change", async ({ page }) => {
+    await open(page);
+    const fc = page.locator("#wikiFactcheckArticleBtn");
+    await expect(fc).toBeHidden();
+    await expect(more(page)).toHaveAttribute("aria-controls", "wikiBcTools wikiMorePop");
+    await more(page).click();
+    await expect(fc).toBeVisible();
+    await expect(page.locator("#wikiLocateBtn")).toBeVisible();
+    await expect(page.locator("#wikiShareBtn")).toBeVisible();
+    // Inline: in the bar's first row, above the legend row.
+    const rows = await page.evaluate(() => ({
+      tool: document.getElementById("wikiFactcheckArticleBtn")!.getBoundingClientRect().bottom,
+      legend: document.getElementById("wikiMorePop")!.getBoundingClientRect().top,
+      inPop: !!document.getElementById("wikiBcTools")!.closest("#wikiMorePop"),
+    }));
+    expect(rows.inPop).toBe(false);
+    expect(rows.tool).toBeLessThanOrEqual(rows.legend);
+    const handle = await tools(page).elementHandle();
+    expect(await page.evaluate((h) => h!.parentElement?.id, handle)).toBe("wikiBreadcrumb");
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("all");
-    await more(page).click();
-    await expect(pop(page).locator(".wiki-legend")).toBeVisible();
-    await expect(pop(page).locator("#wikiBcTools")).toHaveCount(0);
+    expect(await page.evaluate((h) => h === document.getElementById("wikiBcTools") && h!.parentElement?.id === "wikiBreadcrumb", handle)).toBe(true);
+    await expect(fc).toBeVisible();
+    await expect(more(page)).toHaveAttribute("aria-controls", "wikiMorePop");
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("overview");
+    expect(await page.evaluate((h) => h === document.getElementById("wikiBcTools") && h!.parentElement?.id === "wikiBreadcrumb", handle)).toBe(true);
+    await expect(fc).toBeHidden();
   });
 
-  test("«Mer»: a click on a control outside closes it and that control keeps focus", async ({ page }) => {
-    await open(page);
+  test("a late mount (the answer export) is displayed in Overview with «Mer» open and in All, hidden with it closed", async ({ page }) => {
+    await page.route(
+      (u) => u.pathname === "/api/wiki/answers/export",
+      (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ block: "", rows: [], count: 0, orphanCount: 0, again: { block: "SVAR-BLOKK", rows: [["a-1", 1]], count: 1 } }) }),
+    );
+    await open(page, { rel: ANSWERS_REL });
+    const exp = page.locator("#wikiBcTools > #wikiAnswerExport");
+    await expect(exp).toHaveCount(1);
+    const again = exp.locator('[data-answer-export="again"]');
+    await expect(again).toBeHidden();
     await more(page).click();
-    await expect(pop(page)).toBeVisible();
-    await page.locator("#wikiSearch").click();
-    await page.keyboard.type("abc");
-    await expect(pop(page)).toBeHidden();
-    await expect(page.locator("#wikiSearch")).toBeFocused();
-    await expect(page.locator("#wikiSearch")).toHaveValue("abc");
+    await expect(again).toBeVisible();
+    await more(page).click();
+    await expect(again).toBeHidden();
+    // This page shows no lens switch, so `v` does nothing: All by the URL.
+    await open(page, { rel: ANSWERS_REL, lens: "all" });
+    expect(await lensOf(page)).toBe("all");
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(again).toBeVisible();
   });
 
-  test("«Mer»: a click on the lens switch closes it and focus does not jump to «Mer»", async ({ page }) => {
-    await open(page);
-    await more(page).click();
-    await expect(pop(page)).toBeVisible();
-    await page.locator('#wikiBreadcrumb > .wiki-lens-switch button[data-lens="all"]').click();
-    await expect(pop(page)).toBeHidden();
-    await expect(more(page)).not.toBeFocused();
-  });
-
-  test("«Mer»: Tab or Shift+Tab out of it closes it and focus stays where it went", async ({ page }) => {
-    await open(page);
-    await more(page).click();
-    await expect(pop(page)).toBeVisible();
-    // Backwards from «Mer»: to 💬 Discuss, outside the popover.
-    await page.keyboard.press("Shift+Tab");
-    await expect(pop(page)).toBeHidden();
-    const at = await page.evaluate(() => {
-      const a = document.activeElement;
-      return { body: a === document.body, outside: !!a && !a.closest("#wikiMorePop") && a.id !== "wikiMoreBtn" };
-    });
-    expect(at).toEqual({ body: false, outside: true });
-  });
-
-  test("«Mer»: an Escape that closes it reaches no other handler", async ({ page }) => {
-    await open(page);
-    await page.evaluate(() => {
-      (window as unknown as { escSeen: number }).escSeen = 0;
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") (window as unknown as { escSeen: number }).escSeen++;
-      });
-    });
-    await more(page).click();
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Escape");
-    await expect(pop(page)).toBeHidden();
-    expect(await page.evaluate(() => (window as unknown as { escSeen: number }).escSeen)).toBe(0);
-  });
-
-  test("«Mer»: Escape in a control another feature focuses reaches that control", async ({ page }) => {
-    await open(page);
-    await more(page).click();
-    await expect(pop(page)).toBeVisible();
-    // `/` opens the find palette and focuses its input by script.
-    await page.keyboard.press("/");
-    await expect(page.locator("#wikiFindInput")).toBeFocused();
-    // The palette's own Escape closes it.
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#wikiFindScrim")).toHaveCount(0);
-    await expect(pop(page)).toBeHidden();
-  });
-
-  test("the tools work from the popover: copy path and Fact check do what the inline buttons do", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  test("the tools work from «Mer»: Fact check does what the inline button does and «Mer» stays open", async ({ page }) => {
     let factchecks = 0;
     await page.route("**/api/wiki/factcheck?**", (route) => {
       factchecks++;
@@ -386,163 +387,230 @@ test.describe("Wiki reader: the quiet header", () => {
       });
     });
     await open(page);
-    const copy = page.locator("#wikiBcTools .wiki-bc-copy[data-copy-path]");
-    const wanted = await copy.getAttribute("data-copy-path");
-    expect(wanted).toContain(REL);
     await more(page).click();
-    // The very node, inside the open popover.
-    await expect(pop(page).locator("#wikiBcTools .wiki-bc-copy[data-copy-path]")).toBeVisible();
-    await copy.click();
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(wanted);
-    // Used: the popover closes.
-    await expect(pop(page)).toBeHidden();
-
-    await more(page).click();
-    await expect(pop(page).locator("#wikiFactcheckArticleBtn")).toBeVisible();
     await page.locator("#wikiFactcheckArticleBtn").click();
     await expect.poll(() => factchecks).toBe(1);
     await expect(page.locator("#wikiFactcheckAppendBtn")).toBeVisible();
-    await expect(pop(page)).toBeHidden();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
   });
 
-  // A dialog or panel opened from a tool hands focus back to its opener; in
-  // Overview the opener is in the closed popover, so focus goes to «Mer».
+  // A dialog or panel opened from a tool hands focus back to its opener, which
+  // is displayed while «Mer» is open.
   const surfaces = [
     { name: "📤 Share", tool: "#wikiShareBtn", open: "#wikiShare", wiki: WIKI },
     { name: "⌘ Ask Claude Code", tool: "#wikiDiscussHandoffPageBtn", open: "#wikiDiscussHandoffPanel", wiki: WIKI },
     { name: "⇪ Felles", tool: "#wikiFellesBtn", open: "dialog[open]", wiki: WIKI_EN },
   ];
   for (const s of surfaces) {
-    test(`${s.name} opened from «Mer» by keyboard: Escape puts focus on «Mer»; in All on the tool`, async ({ page }) => {
+    test(`${s.name} opened by keyboard from open «Mer» in Overview: Escape puts focus back on the tool`, async ({ page }) => {
       await open(page, { wiki: s.wiki });
       await more(page).focus();
       await page.keyboard.press("Enter");
-      await expect(pop(page)).toBeVisible();
-      await tabTo(page, `#wikiMorePop ${s.tool}`);
-      await page.keyboard.press("Enter");
-      await expect(page.locator(s.open)).toBeVisible();
-      // Focus is in the surface before it closes.
-      await expect.poll(() => page.evaluate((sel) => !!document.activeElement?.closest(sel), s.open)).toBe(true);
-      await page.keyboard.press("Escape");
-      await expect(page.locator(s.open)).toBeHidden();
-      await expect(more(page)).toBeFocused();
-
-      await open(page, { wiki: s.wiki, lens: "all" });
-      await page.locator("#wikiBreadcrumb > .wiki-lens-switch button").first().focus();
-      await tabTo(page, `#wikiBreadcrumb > #wikiBcTools ${s.tool}`);
+      await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+      // The tools come before 💬 Discuss and «Mer» in the bar.
+      await tabTo(page, `#wikiBcTools ${s.tool}`, true);
       await page.keyboard.press("Enter");
       await expect(page.locator(s.open)).toBeVisible();
       await expect.poll(() => page.evaluate((sel) => !!document.activeElement?.closest(sel), s.open)).toBe(true);
       await page.keyboard.press("Escape");
       await expect(page.locator(s.open)).toBeHidden();
       await expect(page.locator(s.tool)).toBeFocused();
+      await expect(page.locator(s.tool)).toBeVisible();
     });
   }
 
-  test("a surface from «Mer» that closes: «Mer» takes no focus while a modal is open or focus went to another overlay", async ({ page }) => {
-    // Another modal (one that took no focus) is still open when Share closes.
+  /** Open Ask Claude Code from open «Mer» in Overview with a click. */
+  async function askFromMore(page: Page): Promise<void> {
+    await page.route(
+      (u) => u.pathname === "/api/wiki/discuss/handoff",
+      (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ prompt: "EN LEDETEKST" }) }),
+    );
     await open(page);
     await more(page).click();
-    await pop(page).locator("#wikiShareBtn").click();
-    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#wikiShare"))).toBe(true);
-    await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div id="qhModal" role="dialog" aria-modal="true">Annen dialog</div>'));
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#wikiShare")).toHaveCount(0);
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
-    await expect(more(page)).not.toBeFocused();
+    await page.locator("#wikiDiscussHandoffPageBtn").click();
+    await expect(page.locator("#wikiDiscussHandoffPanel")).toBeVisible();
+  }
 
-    // Ask Claude Code's panel goes and focus lands in another overlay in the same task.
-    await open(page);
-    await more(page).click();
-    await pop(page).locator("#wikiDiscussHandoffPageBtn").click();
-    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#wikiDiscussHandoffPanel"))).toBe(true);
-    await page.evaluate(() => {
-      document.body.insertAdjacentHTML("beforeend", '<div id="qhOther"><button id="qhOtherBtn">Annen</button></div>');
-      document.getElementById("wikiDiscussHandoffPanel")!.remove();
-      document.getElementById("qhOtherBtn")!.focus();
+  test("⌘ Ask Claude Code from «Mer» without navigator.clipboard (execCommand): copy the prompt, Escape → focus on the tool", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+      document.execCommand = () => true;
     });
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
-    await expect(page.locator("#qhOtherBtn")).toBeFocused();
+    await askFromMore(page);
+    await page.locator("#wikiDiscussHandoffPanel .wiki-handoff-q").fill("Hvorfor LED?");
+    await page.locator('#wikiDiscussHandoffPanel [data-handoff="copy"]').click();
+    await expect(page.locator("#wikiDiscussHandoffPanel .wiki-handoff-status")).toHaveText(/^Copied/);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#wikiDiscussHandoffPanel")).toBeHidden();
+    await expect(page.locator("#wikiDiscussHandoffPageBtn")).toBeFocused();
+    await expect(page.locator("#wikiDiscussHandoffPageBtn")).toBeVisible();
   });
 
-  test("⧉ Copy path in «Mer»: the result shows in the open popover, then it closes", async ({ page, context }) => {
+  test("⌘ Ask Claude Code from «Mer», then a click on article text, then Escape → focus on the tool", async ({ page }) => {
+    await askFromMore(page);
+    await page.locator(".wiki-article .tldr").click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#wikiDiscussHandoffPanel")).toBeHidden();
+    await expect(page.locator("#wikiDiscussHandoffPageBtn")).toBeFocused();
+    await expect(page.locator("#wikiDiscussHandoffPageBtn")).toBeVisible();
+  });
+
+  test("⧉ Copy path in open «Mer»: the displayed ✓, and «Mer» still open", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await open(page);
     await more(page).click();
-    const copy = pop(page).locator(".wiki-bc-copy[data-copy-path]");
+    const copy = page.locator("#wikiBcTools .wiki-bc-copy[data-copy-path]");
+    const wanted = await copy.getAttribute("data-copy-path");
     await copy.click();
-    await expect(pop(page).locator(".wiki-bc-copy[data-copy-path]", { hasText: "✓" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(wanted);
+    await expect(copy).toHaveText("✓");
+    await expect(copy).toBeVisible();
     await expect(copy).toHaveAttribute("aria-label", /^Copied — /);
-    await expect(pop(page)).toBeHidden();
-    await expect(more(page)).toBeFocused();
+    await page.waitForTimeout(COPIED_MS + 300);
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(copy).toBeVisible();
   });
 
-  test("⧉ Copy path in «Mer» with the clipboard failing: the failure shows in the open popover", async ({ page }) => {
+  test("⧉ Copy path in open «Mer» with the clipboard failing: the displayed ✕, and «Mer» still open", async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) } });
       document.execCommand = () => false;
     });
     await open(page);
     await more(page).click();
-    await pop(page).locator(".wiki-bc-copy[data-copy-path]").click();
-    await expect(pop(page).locator(".wiki-bc-copy[data-copy-path]", { hasText: "✕" })).toBeVisible();
-    await expect(pop(page).locator(".wiki-bc-copy[data-copy-path]")).toHaveAttribute("aria-label", /^Copy failed — /);
-    await expect(pop(page)).toBeHidden();
+    const copy = page.locator("#wikiBcTools .wiki-bc-copy[data-copy-path]");
+    await copy.click();
+    await expect(copy).toHaveText("✕");
+    await expect(copy).toBeVisible();
+    await expect(copy).toHaveAttribute("aria-label", /^Copy failed — /);
+    await page.waitForTimeout(COPIED_MS + 300);
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
   });
 
-  for (const clip of ["clipboard API", "no clipboard API (execCommand)"] as const) {
-    test(`the answer export in «Mer», ${clip}: its message shows in the open popover, then it closes`, async ({ page, context }) => {
-      if (clip === "clipboard API") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-      // The tailnet's plain-HTTP path: copyText stages a textarea, which takes focus.
-      else
-        await page.addInitScript(() => {
-          Object.defineProperty(navigator, "clipboard", { value: undefined });
-          document.execCommand = () => true;
-        });
-      await page.route(
-        (u) => u.pathname === "/api/wiki/answers/export",
-        (route) =>
-          route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            body: JSON.stringify({ block: "", rows: [], count: 0, orphanCount: 0, again: { block: "SVAR-BLOKK", rows: [["a-1", 1]], count: 1 } }),
-          }),
-      );
-      await open(page, { rel: ANSWERS_REL });
-      await more(page).click();
-      const again = pop(page).locator('#wikiAnswerExport [data-answer-export="again"]');
+  test("the answer export used twice from open «Mer»: its message is displayed both times and «Mer» stays open", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.route(
+      (u) => u.pathname === "/api/wiki/answers/export",
+      (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ block: "", rows: [], count: 0, orphanCount: 0, again: { block: "SVAR-BLOKK", rows: [["a-1", 1]], count: 1 } }) }),
+    );
+    await open(page, { rel: ANSWERS_REL });
+    await more(page).click();
+    const again = page.locator('#wikiAnswerExport [data-answer-export="again"]');
+    const msg = page.locator("#wikiAnswerExport .wiki-answer-export-msg[role=status]");
+    for (let i = 0; i < 2; i++) {
       await expect(again).toBeEnabled();
       await again.click();
-      const msg = pop(page).locator("#wikiAnswerExport .wiki-answer-export-msg[role=status]");
       await expect(msg).toBeVisible();
-      await expect(msg).toHaveText(/1 (svar|answer)/);
-      await expect(pop(page)).toBeHidden();
-    });
-  }
+      await expect(msg).toHaveText(/1 svar/);
+      await page.waitForTimeout(COPIED_MS + 300);
+      await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+      await expect(msg).toBeVisible();
+    }
+  });
 
-  test("v with «Mer» open closes it before the tools move; focus stays on a shown control", async ({ page }) => {
+  test("an export message nobody asked for (a failed load landing late) changes nothing about «Mer»", async ({ page }) => {
+    await page.route(
+      (u) => u.pathname === "/api/wiki/answers/export",
+      async (route) => {
+        await new Promise((r) => setTimeout(r, 1500));
+        await route.fulfill({ status: 500, contentType: "application/json", body: "{}" }).catch(() => {});
+      },
+    );
+    await open(page, { rel: ANSWERS_REL });
+    await more(page).click();
+    const msg = page.locator("#wikiAnswerExport .wiki-answer-export-msg[role=status]");
+    await expect(msg).not.toHaveText("", { timeout: 5000 });
+    await page.waitForTimeout(COPIED_MS + 300);
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(msg).toBeVisible();
+  });
+
+  test("v: Overview with «Mer» open → All closes it and a focused tool keeps focus", async ({ page }) => {
     await open(page);
     await more(page).click();
-    const copy = pop(page).locator(".wiki-bc-copy[data-copy-path]");
+    const copy = page.locator("#wikiBcTools .wiki-bc-copy[data-copy-path]");
     await copy.focus();
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("all");
     await expect(pop(page)).toBeHidden();
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
-    // The very tool, now inline and displayed.
-    await expect(page.locator("#wikiBreadcrumb > #wikiBcTools .wiki-bc-copy[data-copy-path]")).toBeFocused();
+    await expect(copy).toBeVisible();
+    await expect(copy).toBeFocused();
+  });
 
-    // All → Overview with the (legend-only) popover open, focus on <body>
-    // after a click on the legend.
-    await more(page).click();
-    await expect(pop(page)).toBeVisible();
-    await pop(page).locator(".wiki-legend-title").click();
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  test("v: All with focus on an inline tool → Overview puts focus on «Mer»", async ({ page }) => {
+    await open(page, { lens: "all" });
+    const copy = page.locator("#wikiBcTools .wiki-bc-copy[data-copy-path]");
+    await copy.focus();
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("overview");
-    await expect(pop(page)).toBeHidden();
+    await expect(copy).toBeHidden();
     await expect(more(page)).toBeFocused();
   });
+
+  test("v with «Mer» closed and focus on a page control leaves focus there", async ({ page }) => {
+    await open(page);
+    await aboutBtn(page).focus();
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("all");
+    await expect(aboutBtn(page)).toBeFocused();
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("overview");
+    await expect(aboutBtn(page)).toBeFocused();
+  });
+
+  test("another page and a re-render set «Mer» closed", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(pop(page)).toBeHidden();
+    await more(page).click();
+    await page.goBack();
+    await expect(page.locator(".wiki-article .tldr")).toBeVisible();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(pop(page)).toBeHidden();
+    // Back on a page with tools that follow the lens: hidden in Overview only.
+    const fc = page.locator("#wikiFactcheckArticleBtn");
+    if ((await lensOf(page)) === "overview") await expect(fc).toBeHidden();
+    else await expect(fc).toBeVisible();
+  });
+
+  test("an explainer after an Overview page: no lens, so closing «Mer» leaves the tools displayed", async ({ page }) => {
+    await open(page);
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="plans/forklaring.html"]`).click();
+    await expect(page.locator(".wiki-explainer-frame")).toHaveCount(1);
+    // A fresh bar is closed: no lens re-closes it on an explainer.
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(pop(page)).toBeHidden();
+    const fc = page.locator("#wikiFactcheckArticleBtn");
+    await expect(fc).toBeVisible();
+    await more(page).click();
+    await expect(pop(page)).toBeVisible();
+    await more(page).click();
+    await expect(pop(page)).toBeHidden();
+    await expect(fc).toBeVisible();
+    await expect(more(page)).toHaveAttribute("aria-controls", "wikiMorePop");
+  });
+
+  test("with «Mer» open the scroller under the bar still lands an in-page jump in view", async ({ page }) => {
+    await open(page, { width: 390 });
+    await more(page).click();
+    await aboutBtn(page).click();
+    await about(page).locator(".wiki-count-pill-open").click();
+    const r = await page.evaluate(() => {
+      const t = document.getElementById("s1")!.getBoundingClientRect();
+      const wrap = document.getElementById("articleWrap")!.getBoundingClientRect();
+      const bar = document.getElementById("wikiBreadcrumb")!.getBoundingClientRect();
+      return { t: t.top, wrap: wrap.top, bar: bar.bottom, vh: window.innerHeight };
+    });
+    expect(r.wrap).toBeGreaterThanOrEqual(r.bar - 1);
+    expect(r.t).toBeGreaterThanOrEqual(r.wrap);
+    expect(r.t).toBeLessThan(r.vh);
+  });
+
 
   test("the viewer's lane control reads «venter på deg» and opens that lane", async ({ page }) => {
     await open(page);
@@ -626,59 +694,62 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(w.line).not.toBe("none");
   });
 
-  for (const width of [390, 1500]) {
+  for (const width of [390, 768, 1100, 1500]) {
     for (const lens of ["overview", "all"] as const) {
-      test(`no horizontal overflow at ${width}px in ${lens}`, async ({ page }) => {
+      test(`no horizontal overflow at ${width}px in ${lens}, «Mer» closed and open`, async ({ page }) => {
         await open(page, { width, lens });
-        if (lens === "overview") await more(page).click();
-        const m = await page.evaluate(() => {
-          const over = (sel: string) => {
-            const el = document.querySelector(sel);
-            return el ? el.scrollWidth - el.clientWidth : -1;
-          };
-          const wrap = document.querySelector("#articleWrap")!.getBoundingClientRect();
-          const popR = document.querySelector("#wikiMorePop:not([hidden])")?.getBoundingClientRect();
-          return {
-            doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            bar: over("#wikiBreadcrumb"),
-            head: over(".wiki-article-head"),
-            line: over(".wiki-status-line"),
-            wrap: over("#articleWrap"),
-            pop: popR ? { left: popR.left, right: popR.right, vw: window.innerWidth } : null,
-            wrapRight: wrap.right,
-          };
-        });
-        console.log(`overflow ${width} ${lens}: ${JSON.stringify(m)}`);
-        expect(m.doc).toBe(0);
-        expect(m.bar).toBe(0);
-        expect(m.head).toBe(0);
-        expect(m.line).toBe(0);
-        expect(m.wrap).toBe(0);
-        if (m.pop) {
-          expect(m.pop.left).toBeGreaterThanOrEqual(0);
-          expect(m.pop.right).toBeLessThanOrEqual(m.pop.vw);
+        for (const state of ["closed", "open"] as const) {
+          if (state === "open") await more(page).click();
+          await expect(more(page)).toHaveAttribute("aria-expanded", state === "open" ? "true" : "false");
+          const m = await page.evaluate(() => {
+            const over = (sel: string) => {
+              const el = document.querySelector(sel);
+              return el ? el.scrollWidth - el.clientWidth : -1;
+            };
+            const bar = document.getElementById("wikiBreadcrumb")!.getBoundingClientRect();
+            const pop = document.getElementById("wikiMorePop")!.getBoundingClientRect();
+            return {
+              doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              bar: over("#wikiBreadcrumb"),
+              head: over(".wiki-article-head"),
+              line: over(".wiki-status-line"),
+              wrap: over("#articleWrap"),
+              popOut: pop.width > 0 ? Math.max(bar.left - pop.left, pop.right - bar.right) : 0,
+            };
+          });
+          console.log(`overflow ${width} ${lens} ${state}: ${JSON.stringify(m)}`);
+          expect(m.doc).toBe(0);
+          expect(m.bar).toBe(0);
+          expect(m.head).toBe(0);
+          expect(m.line).toBe(0);
+          expect(m.wrap).toBe(0);
+          expect(m.popOut).toBeLessThanOrEqual(0);
         }
       });
     }
   }
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`theme tokens in ${scheme}: the popover and the status line`, async ({ page }) => {
+    test(`theme tokens in ${scheme}: the legend row and the status line`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await open(page);
       await more(page).click();
       const got = await page.evaluate(() => {
         const cs = (sel: string) => getComputedStyle(document.querySelector(sel)!);
         return {
-          popBg: cs("#wikiMorePop").backgroundColor,
-          popInk: cs("#wikiMorePop").color,
+          legend: cs("#wikiMorePop .wiki-legend").color,
+          title: cs("#wikiMorePop .wiki-legend-title").color,
+          idBg: cs("#wikiMorePop .wiki-legend-id").backgroundColor,
+          idInk: cs("#wikiMorePop .wiki-legend-id").color,
           state: cs(".wiki-sl-state").color,
           updated: cs(".wiki-sl-updated").color,
           dot: cs(".wiki-status-line .wiki-sl-dot").backgroundColor,
         };
       });
-      expect(got.popBg).toBe(await token(page, "--bg-panel", "backgroundColor"));
-      expect(got.popInk).toBe(await token(page, "--text-primary"));
+      expect(got.legend).toBe(await token(page, "--text-secondary"));
+      expect(got.title).toBe(await token(page, "--text-primary"));
+      expect(got.idBg).toBe(await token(page, "--tint-neutral", "backgroundColor"));
+      expect(got.idInk).toBe(await token(page, "--text-primary"));
       expect(got.state).toBe(await token(page, "--text-primary"));
       expect(got.updated).toBe(await token(page, "--text-muted"));
       expect(got.dot).toBe(await token(page, "--accent", "backgroundColor"));
