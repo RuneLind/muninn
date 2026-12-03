@@ -106,7 +106,7 @@ function mountControls(): void {
   if (handoffOn && !document.getElementById(DISCUSS_HANDOFF_PAGE_BTN_ID)) {
     const at = document.getElementById("wikiFactcheckArticleBtn");
     if (at) at.insertAdjacentHTML("afterend", discussHandoffPageBtnHtml());
-    else bc.insertAdjacentHTML("beforeend", discussHandoffPageBtnHtml());
+    else (document.getElementById("wikiBcTools") ?? bc).insertAdjacentHTML("beforeend", discussHandoffPageBtnHtml());
   }
 }
 

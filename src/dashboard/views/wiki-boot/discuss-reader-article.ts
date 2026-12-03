@@ -115,7 +115,7 @@ export async function readerArticle(md: string, opts: ReaderArticleOptions = {})
     enhanceRefLinks(wrap, RELPATH, undefined, { trackerProjects: [], withWiki, language: "en" });
     enhanceWalkthroughButtons(wrap, { relPath: RELPATH, hash: () => "h", withWiki, reload: () => {} });
     enhanceStepDone(wrap, { wiki: WIKI, relPath: RELPATH, hash: () => "h", reload: () => {}, current: () => true });
-    enhanceLens(wrap, { language: "en", agentAvailable: false, chipHost: null, initial: "all" });
+    enhanceLens(wrap, { language: "en", agentAvailable: false, barHost: null, initial: "all" });
     enhanceNewSince(wrap, { wiki: WIKI, relPath: RELPATH, language: "en", changedMs: null, storage: memoryStore(), session: memoryStore() });
     mountSectionBar(wrap);
     const cards = enhanceAnswerCards(wrap, opts.answerable ? { answerable: true } : undefined, { wiki: WIKI, relPath: RELPATH, fetchFn: stubFetch as typeof fetch });

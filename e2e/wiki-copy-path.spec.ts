@@ -225,7 +225,11 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
     return page.evaluate(() => {
       const trail = document.querySelector(".wiki-bc-trail");
       const bc = document.querySelector(".wiki-breadcrumb") as HTMLElement | null;
-      const share = document.querySelector("#wikiShareBtn");
+      // The row's LAST item: «Mer» since the quiet header (Share sat last
+      // before it, and is now one of the tools before 💬 Discuss and «Mer»).
+      const share = Array.from(bc!.children)
+        .filter((c) => c.getBoundingClientRect().width > 0)
+        .pop();
       const pane = bc?.parentElement;
       const t = trail!.getBoundingClientRect();
       const sh = share!.getBoundingClientRect();

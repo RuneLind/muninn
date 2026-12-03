@@ -33,7 +33,6 @@ import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { LENS_KEY } from "../src/format/reader-lens.ts";
 import { AGENT_CONTEXT_FOLD_NAMES } from "../src/format/agent-context.ts";
-import { LAST_VISIT_KEY as VISIT_KEY } from "../src/dashboard/views/components/wiki-new-since.ts";
 import { REVEAL_EVENT } from "../src/dashboard/views/components/wiki-hash-target.ts";
 
 const PORT = e2ePort("wiki-lens");
@@ -354,7 +353,7 @@ test.describe("Wiki reader: lenses", () => {
     const seen = await open_(page, WIKI, REPORT_REL);
     // The instance default (overview) beats the file's (all) with nothing stored.
     expect(await lensOf(page)).toBe("overview");
-    const sw = page.locator(".wiki-article-head .wiki-lens-switch");
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(sw.locator("button")).toHaveText(["Oversikt", "Alt"]);
     await expect(sw.locator('button[aria-pressed="true"]')).toHaveText("Oversikt");
     // No Agent lens on any instance yet.
@@ -401,7 +400,7 @@ test.describe("Wiki reader: lenses", () => {
     expect(authored.some(Boolean)).toBe(false);
 
     // Oversikt → Alt → Oversikt leaves every fold as it was.
-    const sw = page.locator(".wiki-article-head .wiki-lens-switch");
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await sw.locator('button[data-lens="all"]').click();
     expect(await openFolds()).toEqual(authored);
     await sw.locator('button[data-lens="overview"]').click();
@@ -537,26 +536,23 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("the breadcrumb chip names the lens, and a click or v swaps Overview and All", async ({ page }) => {
+  test("the switch sits in the top bar after the trail, stays in view, and a click or v swaps Overview and All", async ({ page }) => {
+    // The quiet header moved the switch from the head's meta row to the top
+    // bar and dropped the breadcrumb chip, which did the same thing.
     await setStored(page, null);
     const seen = await open_(page, WIKI, REPORT_REL);
     expect(await lensOf(page)).toBe("overview");
-    const chip = page.locator("#wikiBreadcrumb .wiki-bc-lens");
-    await expect(chip).toHaveCount(1);
-    await expect(chip).toHaveText("◐ Oversikt");
-    await expect(chip).toHaveAttribute("title", "Visning: Oversikt. Klikk eller trykk v for Alt.");
-    // First in the action cluster, before ⧉ Copy path.
-    const next = await chip.evaluate((el) => el.nextElementSibling?.id ?? "");
-    expect(next).toBe("wikiCopyPathBtn");
-    const sw = page.locator(".wiki-article-head .wiki-lens-switch");
+    await expect(page.locator(".wiki-bc-lens")).toHaveCount(0);
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
+    expect(await sw.evaluate((el) => el.previousElementSibling?.className ?? "")).toBe("wiki-bc-trail");
 
-    // The chip stays in view while the article scrolls; the head switch does not.
+    // It stays in view while the article scrolls.
     await page.locator(".wiki-article-wrap").evaluate((el) => el.scrollTo(0, el.scrollHeight));
-    await expect(chip).toBeInViewport();
+    await expect(sw).toBeInViewport();
 
-    await chip.click();
+    await sw.locator('button[data-lens="all"]').click();
     expect(await lensOf(page)).toBe("all");
-    await expect(chip).toHaveText("● Alt");
     await expect(sw.locator('button[aria-pressed="true"]')).toHaveText("Alt");
     expect(await stored(page)).toBe("all");
 
@@ -564,7 +560,7 @@ test.describe("Wiki reader: lenses", () => {
     await page.locator(".wiki-article-head h1").click();
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("overview");
-    await expect(chip).toHaveText("◐ Oversikt");
+    await expect(sw.locator('button[aria-pressed="true"]')).toHaveText("Oversikt");
     expect(await stored(page)).toBe("overview");
 
     // Never while typing: the find palette's input takes the letter.
@@ -575,10 +571,6 @@ test.describe("Wiki reader: lenses", () => {
     expect(await lensOf(page)).toBe("overview");
     await expect(input).toHaveValue("v");
     await page.keyboard.press("Escape");
-
-    // The switch in the head and the chip agree after a head-switch click.
-    await sw.locator('button[data-lens="all"]').click();
-    await expect(chip).toHaveText("● Alt");
     expectClean(seen);
   });
 
@@ -588,11 +580,11 @@ test.describe("Wiki reader: lenses", () => {
     ["an error payload", { json: { error: "page file unreadable" } }, "page file unreadable"],
     ["a rejected fetch", { status: 502, contentType: "text/html", body: "<html>bad gateway</html>" }, /^Failed to load page/],
   ] as const) {
-    test(`a failed page load (${kind}) takes the previous page's chip away`, async ({ page }) => {
+    test(`a failed page load (${kind}) takes the previous page's switch away`, async ({ page }) => {
       await setStored(page, null);
       const seen = await open_(page, WIKI, REPORT_REL);
-      const chip = page.locator("#wikiBreadcrumb .wiki-bc-lens");
-      await expect(chip).toHaveText("◐ Oversikt");
+      const chip = page.locator("#wikiBreadcrumb .wiki-lens-switch");
+      await expect(chip.locator('button[aria-pressed="true"]')).toHaveText("Oversikt");
       await page.route("**/api/wiki/page?**", (r) => r.fulfill(reply));
       await page.locator(".wiki-article a.wiki-link", { hasText: "counts" }).click();
       await expect(page.locator(".wiki-empty-state")).toHaveText(shown);
@@ -603,11 +595,11 @@ test.describe("Wiki reader: lenses", () => {
     });
   }
 
-  test("a page where the lenses do not differ gets no chip, and v does nothing", async ({ page }) => {
+  test("a page where the lenses do not differ gets no switch, and v does nothing", async ({ page }) => {
     await setStored(page, null);
     const seen = await open_(page, WIKI_HEAD, BARE_REL);
     await expect(page.locator("#wikiBreadcrumb")).toBeVisible();
-    await expect(page.locator(".wiki-bc-lens")).toHaveCount(0);
+    await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
     await page.locator(".wiki-article-head h1").click();
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("overview");
@@ -676,6 +668,8 @@ test.describe("Wiki reader: lenses", () => {
     expect(await lensOf(page)).toBe("overview");
     await expect(page.locator(".wiki-article section.historic")).toBeVisible();
     await page.locator(".wiki-article").evaluate((el) => el.closest("#articleWrap")!.scrollTo(0, 99999));
+    // The pill is under «Om siden», closed in Overview (the quiet header).
+    await page.locator(".wiki-article-head .wiki-about-btn").click();
     await page.locator(".wiki-article-head .wiki-historic-pill").click();
     await expect(page.locator(".wiki-article section.historic")).toBeInViewport();
     expect(await lensOf(page)).toBe("overview");
@@ -726,7 +720,8 @@ test.describe("Wiki reader: lenses", () => {
     // A range gets the noun once, plural; a list of one prefix too.
     const nouns = await page.locator(".wiki-article > .id-noun, .wiki-article p .id-noun").allTextContents();
     expect(nouns).toEqual(["beslutninger", "spørsmål"]);
-    // The open pill jumps to the first open item.
+    // The open pill jumps to the first open item (from «Om siden», closed in Overview).
+    await page.locator(".wiki-article-head .wiki-about-btn").click();
     await row.locator(".wiki-count-pill-open").click();
     await expect(page.locator(".wiki-article li.dl-item#s1")).toHaveClass(/wiki-hash-flash/);
     expectClean(seen);
@@ -962,11 +957,18 @@ test.describe("Wiki reader: lenses", () => {
     expect(overview[".wiki-prov-jira-row"]).not.toBe("none");
     await expect(series).toBeHidden();
     await expect(line).toBeHidden();
+    // The Jira row is under «Om siden», closed in Overview (the quiet header,
+    // amending the rule that kept it on screen); opened, the row shows and the
+    // cost line stays hidden.
+    await expect(jiraRow).toBeHidden();
+    await headEl.locator(".wiki-about-btn").click();
     await expect(jiraRow).toBeVisible();
     await expect(jiraRow.locator(".wiki-prov-jira-key").first()).toBeVisible();
+    await expect(line).toBeHidden();
+    await expect(series).toBeHidden();
 
     // The switch's tooltip names what it hides.
-    const sw = headEl.locator(".wiki-lens-switch");
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(sw).toHaveCount(1);
     await expect(sw).toHaveAttribute("title", /the series and its timeline, the sessions' cost/);
 
@@ -1004,7 +1006,7 @@ test.describe("Wiki reader: lenses", () => {
     const headEl = page.locator(".wiki-article-head");
     await expect(headEl.locator(".wiki-series-head")).toHaveCount(1);
     await expect(headEl.locator(".wiki-series-head")).toBeHidden();
-    const sw = headEl.locator(".wiki-lens-switch");
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(sw).toHaveCount(1);
     await sw.locator('button[data-lens="all"]').click();
     await expect(headEl.locator(".wiki-series-head")).toBeVisible();
@@ -1020,13 +1022,13 @@ test.describe("Wiki reader: lenses", () => {
     expect(await lensOf(page)).toBe("overview");
     // No Jira row, so the strip goes whole, border and all.
     await expect(headEl.locator(".wiki-prov-strip")).toBeHidden();
-    const sw = headEl.locator(".wiki-lens-switch");
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(sw).toHaveCount(1);
     await expect(sw.locator('button[aria-pressed="true"]')).toHaveText("Overview");
     await sw.locator('button[data-lens="all"]').click();
     await expect(line).toBeVisible();
     await expect(sw.locator('button[aria-pressed="true"]')).toHaveText("All");
-    await expect(headEl.locator(".wiki-lens-switch")).toHaveCount(1);
+    await expect(page.locator("#wikiBreadcrumb .wiki-lens-switch")).toHaveCount(1);
     expectClean(seen);
   });
 
@@ -1034,28 +1036,24 @@ test.describe("Wiki reader: lenses", () => {
     await setStored(page, null);
     const seen = await open_(page, WIKI_HEAD, BARE_REL);
     expect(await lensOf(page)).toBe("overview");
+    // The meta row is under «Om siden», closed in Overview.
+    await page.locator(".wiki-article-head .wiki-about-btn").click();
     await expect(page.locator(".wiki-article-head .wiki-meta-row")).toBeVisible();
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(0);
     expectClean(seen);
   });
 
-  test("a late switch lands where a render-time one does: last in the meta row, after the new-since chip", async ({ page }) => {
+  test("a late switch lands where a render-time one does: in the top bar, right after the trail", async ({ page }) => {
     // SERIES_ONLY_REL mounts the switch at render; PROV_ONLY_REL when its
-    // strip lands. An old stored visit gives both a «changed since» chip.
+    // strip lands. The quiet header moved it out of the meta row.
     for (const rel of [SERIES_ONLY_REL, PROV_ONLY_REL]) {
       await setStored(page, null);
-      await page.evaluate(
-        ([k, entry, at]) => localStorage.setItem(k, JSON.stringify({ [entry]: at })),
-        [VISIT_KEY, `${WIKI_HEAD}\n${rel}`, Date.parse("2020-01-01T10:00:00Z")] as const,
-      );
       const seen = await open_(page, WIKI_HEAD, rel);
-      const row = page.locator(".wiki-article-head .wiki-meta-row");
-      await expect(row.locator(".wiki-lens-switch")).toHaveCount(1);
-      await expect(row.locator(".wiki-changed-since")).toHaveCount(1);
-      const order = await row.evaluate((r) => Array.from(r.children).map((c) => c.className));
-      const chip = order.indexOf("wiki-changed-since");
-      expect(chip, `${rel}: ${order.join(" | ")}`).toBeGreaterThanOrEqual(0);
-      expect(order.indexOf("wiki-lens-switch"), `${rel}: ${order.join(" | ")}`).toBe(order.length - 1);
+      const bar = page.locator("#wikiBreadcrumb");
+      await expect(bar.locator(":scope > .wiki-lens-switch")).toHaveCount(1);
+      await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
+      const order = await bar.evaluate((r) => Array.from(r.children).map((c) => c.className));
+      expect(order.indexOf("wiki-lens-switch"), `${rel}: ${order.join(" | ")}`).toBe(order.indexOf("wiki-bc-trail") + 1);
       expectClean(seen);
     }
   });
@@ -1082,7 +1080,7 @@ test.describe("Wiki reader: lenses", () => {
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
     expect(await lensOf(page)).toBe("overview");
     await expect(series).toBeHidden();
-    const sw = headEl.locator(".wiki-lens-switch");
+    const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(sw.locator('button[aria-pressed="true"]')).toHaveText("Overview");
     await sw.locator('button[data-lens="all"]').click();
     await expect(series).toBeVisible();

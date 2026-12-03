@@ -29,6 +29,7 @@ import { DL_DECISION_CLASS, DL_ORDER_ATTR, READER_ONLY_ATTR, type IdLabels } fro
 import { DECISION_ID_RE } from "../../../format/question.ts";
 import { DEFAULT_QUESTION_LANGUAGE, type QuestionLanguage } from "../../../format/question-labels.ts";
 import { laneWords } from "../../../format/lane-roles.ts";
+import { statusLinePill } from "../../../format/quiet-header.ts";
 import { isCalendarDay } from "../../../format/calendar-day.ts";
 import type { AnswerCardsHandle } from "./wiki-answer-cards.ts";
 import type { AnswerWire } from "./wiki-answer-card-model.ts";
@@ -408,15 +409,22 @@ export interface ReportBlockOptions {
   roles?: LaneRoles;
 }
 
+/** The status line's slot for the viewer's lane control (`wiki-quiet-header.ts`). */
+const STATUS_LANE_SLOT = ".wiki-article-head .wiki-status-line > .wiki-sl-lane";
+export const STATUS_LANE_CLASS = "wiki-sl-waiting";
+
 export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions = {}): void {
   const article = wrap.querySelector<HTMLElement>(".wiki-article");
   const row = wrap.querySelector<HTMLElement>(".wiki-article-head .wiki-meta-row");
   if (!article || !row) return;
+  const slot = wrap.querySelector<HTMLElement>(STATUS_LANE_SLOT);
+  slot?.replaceChildren();
   row
     .querySelectorAll(
       `.${HISTORIC_PILL_CLASS}, .${MOVES_PILL_CLASS}, .${COUNT_PILL_CLASS}, .${LINE_REFS_TOGGLE_CLASS}, .${ROLE_VIEW_CLASS}`,
     )
     .forEach((el) => el.remove());
+  const lang = opts.language ?? DEFAULT_QUESTION_LANGUAGE;
 
   const pills: HTMLButtonElement[] = [];
   /** A header pill that reveals `target` (D3): the lens and any closed
@@ -455,13 +463,34 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
         m.first,
       );
     }
-    return pills.splice(start);
+    return liftToStatusLine(pills.splice(start), moves.you.first);
+  };
+  /** The quiet header's lane control: the first `you` pill goes to the status
+   *  line, reading «✋ N venter på deg» when its lane is the viewer's; the
+   *  rest stay in the chip row. Without the slot every pill stays. */
+  const liftToStatusLine = (fresh: HTMLButtonElement[], first: HTMLElement | null): HTMLButtonElement[] => {
+    if (!slot) return fresh;
+    const mine = first?.classList.contains(LANE_MINE_CLASS)
+      ? countedLanes(article)
+          .filter((l) => l.dataset.kind === "you" && l.classList.contains(LANE_MINE_CLASS))
+          .reduce((n, l) => n + (Number(l.dataset.count) || 0), 0)
+      : null;
+    const pick = statusLinePill(
+      fresh.map((el) => ({ el, kind: el.classList.contains(`${MOVES_PILL_CLASS}-you`) ? "you" : "other", label: el.textContent ?? "" })),
+      mine,
+      lang,
+    );
+    slot.replaceChildren();
+    if (!pick) return fresh;
+    pick.pill.el.textContent = pick.label;
+    pick.pill.el.classList.add(STATUS_LANE_CLASS);
+    slot.append(pick.pill.el);
+    return fresh.filter((el) => el !== pick.pill.el);
   };
   pills.push(...movesPills(opts.roles?.viewer ?? []));
   decorateLaneAges(article, now);
 
   const counts = readCounts(article);
-  const lang = opts.language ?? DEFAULT_QUESTION_LANGUAGE;
   for (const kind of ["decisions", "open", "queries", "cases"] as const) {
     const c = counts[kind];
     if (c.count === 0 || !c.first) continue;

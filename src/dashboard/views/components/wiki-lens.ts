@@ -12,6 +12,8 @@
  *   number, query and case shows as in All: a closed fold is already short.
  * - **Folds.** No lens opens or closes a fold: a page opens with the folds the
  *   author left open, and a switch leaves them as the reader set them.
+ * - **Switch.** One, in the top bar after the trail (the quiet header); `v`
+ *   swaps Overview and All where it shows.
  * - **Choice.** A click on Overview or All is stored per viewer
  *   (`muninn.wiki.lens.v1`); Agent never is. `?lens=` applies to the view it
  *   opens and is then removed from the URL by the caller.
@@ -57,10 +59,8 @@ import {
   DL_TAIL_CLASS,
   DL_WHEN_CLASS,
   LENS_CLASS_PREFIX,
-  LENS_ICONS,
   LENSES,
   LENS_LABELS,
-  lensChipTitle,
   MORE_WORDS,
   READER_ONLY_ATTR,
   readStoredLens,
@@ -78,8 +78,6 @@ import { SEL_CARD_CLASS } from "./wiki-selection-menu-model.ts";
 import { agentPaneCss, setAgentPane, type AgentPaneOptions } from "./wiki-agent-pane.ts";
 
 export const LENS_SWITCH_CLASS = "wiki-lens-switch";
-/** The breadcrumb chip: the lens on screen, and a click to the other one. */
-export const LENS_CHIP_CLASS = "wiki-bc-lens";
 export { LENS_CLASS_PREFIX };
 export const FOLD_SIZE_CLASS = "fold-size";
 
@@ -442,8 +440,11 @@ export interface LensOptions {
   agentAvailable: boolean;
   /** The page the Agent pane asks plan-card about; absent ⇒ no pane. */
   agent?: AgentPaneOptions;
-  /** The breadcrumb bar the lens chip goes in; absent ⇒ no chip. */
-  chipHost?: HTMLElement | null;
+  /** The top bar the switch goes in, after the trail; absent ⇒ no switch. */
+  barHost?: HTMLElement | null;
+  /** Called with the lens each time one is applied: the quiet header follows
+   *  it (`wiki-quiet-header.ts`). */
+  onApply?: (lens: Lens) => void;
 }
 
 /** Each article's Agent pane options, read by {@link applyLens}. */
@@ -454,19 +455,13 @@ export function lensOf(article: Element | null): Lens | null {
   return LENSES.find((l) => article?.classList.contains(`${LENS_CLASS_PREFIX}${l}`)) ?? null;
 }
 
-/** The switch's buttons pressed for `lens`, and the chip naming it. */
+/** The switch's buttons pressed for `lens`. */
 function markSwitch(ctx: LensContext, lens: Lens): void {
   ctx.sw?.querySelectorAll<HTMLButtonElement>("button[data-lens]").forEach((b) => {
     const on = b.dataset.lens === lens;
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
   });
-  const chip = ctx.chip;
-  if (!chip) return;
-  const lang = ctx.opts.language;
-  chip.dataset.lens = lens;
-  chip.textContent = `${LENS_ICONS[lens]} ${LENS_LABELS[lang][lens]}`;
-  chip.title = lensChipTitle(lang, lens);
 }
 
 /** Show `lens`. No fold opens or closes: the reader's folds are theirs. */
@@ -486,6 +481,7 @@ function applyLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   row?.querySelectorAll<HTMLElement>(`.${ROLE_VIEW_CLASS}`).forEach((t) => {
     t.hidden = lens === "agent";
   });
+  ctx.opts.onApply?.(lens);
 }
 
 /** What `enhanceLens` set up for an article, for {@link refreshLensSwitch}. */
@@ -493,12 +489,11 @@ interface LensContext {
   opts: LensOptions;
   row: HTMLElement | null;
   sw: HTMLElement | null;
-  chip: HTMLButtonElement | null;
 }
 const contexts = new WeakMap<HTMLElement, LensContext>();
 
-/** Build the switch into `row`. */
-function mountSwitch(article: HTMLElement, row: HTMLElement, ctx: LensContext): HTMLElement {
+/** Build the switch into the top bar `host`, right after the trail. */
+function mountSwitch(article: HTMLElement, host: HTMLElement, ctx: LensContext): HTMLElement {
   const { opts } = ctx;
   const sw = document.createElement("div");
   sw.className = LENS_SWITCH_CLASS;
@@ -515,35 +510,18 @@ function mountSwitch(article: HTMLElement, row: HTMLElement, ctx: LensContext): 
     b.addEventListener("click", () => chooseLens(article, ctx, lens));
     sw.append(b);
   }
-  row.append(sw);
+  const trail = host.querySelector(":scope > .wiki-bc-trail");
+  if (trail) trail.after(sw);
+  else host.prepend(sw);
   ctx.sw = sw;
-  mountChip(article, ctx);
   return sw;
 }
 
-/** The reader picks `lens` (a switch button, the chip, `v`): stored, as D2's
- *  choice, and shown. */
+/** The reader picks `lens` (a switch button, `v`): stored, as D2's choice,
+ *  and shown. */
 function chooseLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   writeStoredLens(localStore(), lens);
   applyLens(article, ctx, lens);
-}
-
-/** The chip in the breadcrumb bar, which stays on screen while the article
- *  scrolls: first in its action cluster, before ⧉ Copy path. It comes and goes
- *  with the switch, so a page where the lenses do not differ has neither. */
-function mountChip(article: HTMLElement, ctx: LensContext): void {
-  const host = ctx.opts.chipHost;
-  if (!host) return;
-  host.querySelectorAll(`.${LENS_CHIP_CLASS}`).forEach((el) => el.remove());
-  const chip = document.createElement("button");
-  chip.type = "button";
-  chip.className = LENS_CHIP_CLASS;
-  chip.setAttribute("aria-keyshortcuts", "v");
-  chip.addEventListener("click", () => chooseLens(article, ctx, toggledLens(lensOf(article))));
-  const before = host.querySelector(":scope > .wiki-bc-copy");
-  if (before) before.before(chip);
-  else host.append(chip);
-  ctx.chip = chip;
 }
 
 /** The article head beside `article`, whose blocks Overview hides too. */
@@ -552,7 +530,7 @@ function headOf(article: HTMLElement): Element | null {
 }
 
 /**
- * Put the switch in the article head and apply `opts.initial`. The switch is
+ * Put the switch in the top bar (`opts.barHost`) and apply `opts.initial`. The switch is
  * shown when the lenses differ on this page ({@link lensSwitchWanted}): it has
  * something Overview hides in the article or its head, or the Agent lens is
  * offered. A head
@@ -566,22 +544,21 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
   const row = wrap.querySelector<HTMLElement>(".wiki-article-head .wiki-meta-row");
   if (!article) return;
   if (opts.agentAvailable && opts.agent) agentOptions.set(article, opts.agent);
-  row?.querySelectorAll(`.${LENS_SWITCH_CLASS}`).forEach((el) => el.remove());
-  opts.chipHost?.querySelectorAll(`.${LENS_CHIP_CLASS}`).forEach((el) => el.remove());
+  opts.barHost?.querySelectorAll(`.${LENS_SWITCH_CLASS}`).forEach((el) => el.remove());
   decorateFoldSizes(article, opts.language);
   decorateDecisionRests(article, opts.language);
   decorateDecisionOrder(article, opts.language);
   decorateCaseRows(article, opts.language);
   orderDecisions(article);
 
-  const ctx: LensContext = { opts, row, sw: null, chip: null };
+  const ctx: LensContext = { opts, row, sw: null };
   contexts.set(article, ctx);
   const wanted = lensSwitchWanted({
     articleHides: article.querySelector(HIDDEN_SELECTOR) !== null,
     headHides: headOf(article)?.querySelector(HEAD_HIDDEN_SELECTOR) != null,
     agentAvailable: opts.agentAvailable,
   });
-  if (row && wanted) mountSwitch(article, row, ctx);
+  if (opts.barHost && wanted) mountSwitch(article, opts.barHost, ctx);
   // `opts.initial` comes from `resolveLens`, which already turns an Agent the
   // server does not offer into All.
   applyLens(article, ctx, opts.initial);
@@ -623,20 +600,19 @@ export function refreshLensSwitch(wrap: ParentNode): void {
   const ctx = article ? contexts.get(article) : undefined;
   if (!article || !ctx || ctx.sw?.isConnected) return;
   if (headOf(article)?.querySelector(HEAD_HIDDEN_SELECTOR) == null) return;
-  const row = wrap.querySelector<HTMLElement>(".wiki-article-head .wiki-meta-row");
-  if (!row) return;
-  ctx.row = row;
-  row.querySelectorAll(`.${LENS_SWITCH_CLASS}`).forEach((el) => el.remove());
-  mountSwitch(article, row, ctx);
+  const host = ctx.opts.barHost;
+  if (!host?.isConnected) return;
+  host.querySelectorAll(`.${LENS_SWITCH_CLASS}`).forEach((el) => el.remove());
+  mountSwitch(article, host, ctx);
   const lens = lensOf(article);
   if (lens) markSwitch(ctx, lens);
 }
 
-/** Take the chip out of `host`. A failed page load, an error payload or a
- *  rejected fetch, leaves the breadcrumb of the page before it, and the chip
- *  must not outlive its article. */
-export function removeLensChip(host: ParentNode | null): void {
-  host?.querySelectorAll(`.${LENS_CHIP_CLASS}`).forEach((el) => el.remove());
+/** Take the switch out of the top bar `host`. A failed page load, an error
+ *  payload or a rejected fetch, leaves the bar of the page before it, and the
+ *  switch must not outlive its article. */
+export function removeLensSwitch(host: ParentNode | null): void {
+  host?.querySelectorAll(`.${LENS_SWITCH_CLASS}`).forEach((el) => el.remove());
 }
 
 /** Whether a keydown is the lens key, `v`: refused where every reader key is
@@ -646,8 +622,7 @@ export function lensKeyToggles(e: ReaderKeyEvent & { shiftKey?: boolean }): bool
   return e.key === "v" || e.key === "V";
 }
 
-/** `v`: Overview and All swap on the page in `wrap`, as a click on the chip
- *  does. False, and nothing happens, where the switch is not on screen: the
+/** `v`: Overview and All swap on the page in `wrap`. False, and nothing happens, where the switch is not on screen: the
  *  lenses do not differ there, or no article is. */
 export function toggleLens(wrap: ParentNode): boolean {
   const article = wrap.querySelector<HTMLElement>(".wiki-article");
@@ -831,8 +806,8 @@ ${agentPaneCss()}
     }
 ${compactCss()}
     .${LENS_SWITCH_CLASS} {
-      display: inline-flex; margin-left: auto; border: 1px solid var(--border-secondary);
-      border-radius: 999px; overflow: hidden; font-size: 11px;
+      display: inline-flex; flex-shrink: 0; border: 1px solid var(--border-secondary);
+      border-radius: 999px; overflow: hidden; font-size: 12px;
     }
     .${LENS_SWITCH_CLASS} button {
       font: inherit; padding: 1px 10px; border: none; cursor: pointer;
@@ -841,18 +816,6 @@ ${compactCss()}
     .${LENS_SWITCH_CLASS} button + button { border-left: 1px solid var(--border-secondary); }
     .${LENS_SWITCH_CLASS} button:hover, .${LENS_SWITCH_CLASS} button:focus-visible { color: var(--text-primary); }
     .${LENS_SWITCH_CLASS} button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-    /* The breadcrumb chip: the pill the row's action buttons share (the
-       .wiki-bc-factcheck rule in wiki-page.ts), tinted while Overview hides something. */
-    .${LENS_CHIP_CLASS} {
-      flex-shrink: 0; padding: 4px 11px; border-radius: 999px; white-space: nowrap; cursor: pointer;
-      background: transparent; color: var(--text-secondary); border: 1px solid var(--border-primary);
-      font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1;
-    }
-    .${LENS_CHIP_CLASS}:hover, .${LENS_CHIP_CLASS}:focus-visible {
-      background: var(--tint-neutral); color: var(--text-primary);
-      border-color: color-mix(in srgb, var(--accent) 45%, var(--border-primary));
-    }
-    .${LENS_CHIP_CLASS}[data-lens="overview"] { border-color: var(--accent); color: var(--accent-light); }
     .wiki-article details.fold > summary .${FOLD_SIZE_CLASS} {
       margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--text-soft); white-space: nowrap;
     }

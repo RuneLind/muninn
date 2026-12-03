@@ -839,6 +839,8 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
   test("fix round 1, item 6: «7 beslutninger» lands on the newest decision and keeps the five-cap", async ({ page }) => {
     const seen = await open_(page);
     await page.locator(".wiki-article").evaluate((el) => el.closest("#articleWrap")!.scrollTo(0, 99999));
+    // The pill is under «Om siden», closed in Overview (the quiet header).
+    await page.locator(".wiki-article-head .wiki-about-btn").click();
     await page.locator(".wiki-count-pill-decisions").click();
     await expect(page.locator("li.dl-item#d7")).toBeInViewport();
     await expect(page.locator("li.dl-item#d1")).toBeHidden();
@@ -915,6 +917,8 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
   test("fix round 2, item 3: «N beslutninger» lands on the page's newest decision and keeps the five-cap", async ({ page }) => {
     const seen = await open_(page, "", "", MULTI_REL);
     await page.locator(".wiki-article").evaluate((el) => el.closest("#articleWrap")!.scrollTo(0, 99999));
+    // The pill is under «Om siden», closed in Overview (the quiet header).
+    await page.locator(".wiki-article-head .wiki-about-btn").click();
     await page.locator(".wiki-count-pill-decisions").click();
     // PR 673 fix round 1, item 4: the last list holding a decision is the
     // fold's log below the two-list one, so its newest item is the target.

@@ -519,7 +519,9 @@ test("a long line wraps as one box at phone width, and the page does not scroll 
   await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub.md`);
   await expect(dateLine(p)).toHaveText(LATE_TEXT.replace("muninn#802", "faktureringskomponenten#355"));
   const box = await dateLine(p).evaluate((el) => {
-    const row = el.parentElement!.parentElement!.getBoundingClientRect();
+    // The row it shows in: the status line while it flags something (the
+    // quiet header), else the meta row; the slots between are display: contents.
+    const row = el.closest(".wiki-status-line, .wiki-meta-row")!.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const pillBox = document.querySelector("#wikiStalePill [data-stale-pill]")!.getBoundingClientRect();
     return {

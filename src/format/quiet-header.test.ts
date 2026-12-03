@@ -1,0 +1,88 @@
+import { describe, expect, test } from "bun:test";
+import { PLAN_STATUS_VALUES } from "../wiki/store.ts";
+import { PLAN_STATUSES } from "../plans/constants.ts";
+import { PLAN_STATE_WORDS, legendIds, planStateWord, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
+
+const now = new Date(2026, 11, 3, 12);
+
+describe("planStateWord", () => {
+  test("the brief's words, both languages", () => {
+    expect(["proposed", "ready", "in-flight", "shipped", "superseded"].map((s) => planStateWord(s, "no"))).toEqual([
+      "Foreslått",
+      "Klar",
+      "Pågår",
+      "Levert",
+      "Erstattet",
+    ]);
+    expect(["proposed", "ready", "in-flight", "shipped", "superseded"].map((s) => planStateWord(s, "en"))).toEqual([
+      "Proposed",
+      "Ready",
+      "In flight",
+      "Shipped",
+      "Superseded",
+    ]);
+  });
+
+  test("every plan_status value the repo knows has a word in both languages", () => {
+    for (const s of new Set([...PLAN_STATUS_VALUES, ...PLAN_STATUSES])) {
+      expect(PLAN_STATE_WORDS.no[s]).toBeTruthy();
+      expect(PLAN_STATE_WORDS.en[s]).toBeTruthy();
+    }
+  });
+
+  test("an unknown value prints as written; none gives no item", () => {
+    expect(planStateWord("parked", "no")).toBe("parked");
+    expect(planStateWord("toString", "en")).toBe("toString");
+    expect(planStateWord(undefined, "no")).toBeNull();
+    expect(planStateWord("  ", "en")).toBeNull();
+  });
+});
+
+describe("updatedWords", () => {
+  test("Norwegian: day.month in the current year, the year otherwise", () => {
+    expect(updatedWords("2026-11-16", "no", now)).toBe("oppdatert 16.11");
+    expect(updatedWords("2025-11-16", "no", now)).toBe("oppdatert 16.11.2025");
+  });
+  test("English: the ISO day", () => {
+    expect(updatedWords("2026-11-16", "en", now)).toBe("updated 2026-11-16");
+    expect(updatedWords("2026-11-16T08:00:00Z", "en", now)).toBe("updated 2026-11-16");
+  });
+  test("not a day prints as written; none gives no item", () => {
+    expect(updatedWords("last week", "no", now)).toBe("oppdatert last week");
+    expect(updatedWords(undefined, "en", now)).toBeNull();
+  });
+});
+
+describe("statusLinePill", () => {
+  const pills = [
+    { kind: "waiting", label: "⏳ Venter på fag · 2" },
+    { kind: "you", label: "✋ Utvikler · 3" },
+    { kind: "draft", label: "✉ 1 not sent" },
+  ];
+  test("the first you pill, its own label when the lane is not the viewer's", () => {
+    expect(statusLinePill(pills, null, "no")).toEqual({ pill: pills[1]!, label: "✋ Utvikler · 3" });
+  });
+  test("the viewer's lane reads waiting for you, with the viewer's count", () => {
+    expect(statusLinePill(pills, 2, "no")!.label).toBe("✋ 2 venter på deg");
+    expect(statusLinePill(pills, 2, "en")!.label).toBe("✋ 2 waiting for you");
+    expect(waitingForYouLabel(1, "en")).toBe("✋ 1 waiting for you");
+  });
+  test("no you pill, nothing in the status line", () => {
+    expect(statusLinePill([pills[0]!, pills[2]!], 3, "no")).toBeNull();
+  });
+});
+
+describe("legendIds", () => {
+  test("the wiki's own nouns, the question prefix it names", () => {
+    expect(legendIds({ D: { one: "Vedtak", other: "vedtak" }, O: { one: "Åpent punkt", other: "åpne punkter" } }, "no")).toEqual([
+      { id: "D7", noun: "Vedtak" },
+      { id: "O4", noun: "Åpent punkt" },
+    ]);
+  });
+  test("the language's nouns without labels", () => {
+    expect(legendIds(undefined, "en")).toEqual([
+      { id: "D7", noun: "Decision" },
+      { id: "S4", noun: "Question" },
+    ]);
+  });
+});

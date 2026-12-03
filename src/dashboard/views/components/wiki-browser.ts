@@ -140,7 +140,7 @@ import {
   enhanceLens,
   lensKeyToggles,
   lensOf,
-  removeLensChip,
+  removeLensSwitch,
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
@@ -154,7 +154,20 @@ import { EXPLAINER_SANDBOX } from "../../../wiki/explainer-sandbox.ts";
 import { enhanceFactCheck } from "./wiki-factcheck-reader.ts";
 import { enhanceAnswerCards } from "./wiki-answer-cards.ts";
 import { mountAnswerExport, unmountAnswerExport } from "./wiki-answer-export.ts";
-import { DEFAULT_QUESTION_LANGUAGE, parseQuestionLanguage } from "../../../format/question-labels.ts";
+import {
+  aboutOpenTag,
+  BAR_TOOLS_ID,
+  barMoreHtml,
+  closeBarMore,
+  FLAG_HOME_CLASS,
+  placeBarTools,
+  setAboutOpen,
+  statusLineHtml,
+  wireAbout,
+  wireBarMore,
+} from "./wiki-quiet-header.ts";
+import { DEFAULT_QUESTION_LANGUAGE, parseQuestionLanguage, type QuestionLanguage } from "../../../format/question-labels.ts";
+import type { IdLabels } from "../../../format/reader-lens.ts";
 import {
   createRefreshModel,
   markApplied,
@@ -889,7 +902,7 @@ const ledgerReadTitle = (day: string) =>
   `The session ledger was last read ${day}; this page changed after that, so whether a session wrote it is not known yet.`;
 const NO_SESSION_TITLE =
   "No agent session write is recorded for this page (bulk passes are not counted). The date is the file's own.";
-function renderBreadcrumb(m: WikiListing): void {
+function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage; idLabels?: IdLabels }): void {
   // A page render starts over: the previous page's provenance load is not wanted.
   abortProvLoad();
   // Off until this page's payload says its wiki offers it (Discuss P1).
@@ -986,10 +999,14 @@ function renderBreadcrumb(m: WikiListing): void {
     slots.push(`<span class="wiki-bc-touched" title="${esc(touchedLine(dates.touched))}">touched ${esc(dates.touched.label)}</span>`);
   }
   const dateHtml = slots.length ? '<span class="wiki-bc-date">' + slots.join(" · ") + "</span>" : "";
+  // The quiet header: the secondary tools sit in one container that the lens
+  // places (`placeBarTools`): inline here in All, in «Mer»'s popover in
+  // Overview. The lens switch goes after the trail (`enhanceLens`).
   el.innerHTML =
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
     "</div>" +
+    `<div class="wiki-bc-tools" id="${BAR_TOOLS_ID}">` +
     dateHtml +
     // ⧉ Copy path — first in the action cluster because it is about the trail to
     // its left, not about the page's content. Deliberately NOT in either
@@ -1007,17 +1024,21 @@ function renderBreadcrumb(m: WikiListing): void {
     // Always-visible whole-article fact check (markdown pages + explainers).
     '<button class="wiki-bc-factcheck wiki-bc-factcheck-article" id="wikiFactcheckArticleBtn" ' +
     'title="Fact-check this whole page against the web">🔎 Fact check</button>' +
-    // …and its sibling article-level action: take this page into a real chat
-    // thread. Same row deliberately — see `discussArticleBtnHtml`.
-    discussArticleBtnHtml() +
-    // Third article-level action, same row: turn the page into a pasteable post.
+    // Another article-level action: turn the page into a pasteable post.
     shareArticleBtnHtml() +
     // ⇪ Felles — publish to the melosys-felles bucket, on an allowlisted wiki only.
-    (fellesPublishBin ? fellesBtnHtml(m.relPath, fellesSync?.markFor(m.relPath) ?? null) : "");
+    (fellesPublishBin ? fellesBtnHtml(m.relPath, fellesSync?.markFor(m.relPath) ?? null) : "") +
+    "</div>" +
+    // Take this page into a real chat thread: a primary action, in the bar in
+    // every lens — see `discussArticleBtnHtml`.
+    discussArticleBtnHtml() +
+    barMoreHtml(reader?.language ?? DEFAULT_QUESTION_LANGUAGE, reader?.idLabels);
+  wireBarMore(el);
   el.style.display = "flex";
 }
 function hideBreadcrumb(): void {
   abortProvLoad(); // no page open: its provenance load is not wanted either
+  closeBarMore(false);
   const el = document.getElementById("wikiBreadcrumb");
   if (el) el.style.display = "none";
   unmountAnswerExport(); // an Ask answer, the start view or an issue graph: no page
@@ -1442,7 +1463,7 @@ function placeRetiredBanner(m: WikiListing): void {
  * strip rendered here is the PLACEHOLDER; `loadProvStrip` fills it once the
  * page is on screen.
  */
-export function articleHeadHtml(m: WikiListing, provenancePending?: boolean): string {
+export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lang: QuestionLanguage = DEFAULT_QUESTION_LANGUAGE): string {
   // Explainer-style subtitle under the H1 for blog pages that declared a
   // `description` (user text → escaped into innerHTML). Non-blog pages are unchanged.
   const subtitle =
@@ -1454,7 +1475,12 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean): st
     // one of 30 same-stem pages must say WHICH one it landed on, and the
     // breadcrumb above shows the FIRST path segment, which on the memory wiki is
     // the folder label and on mimir is `projects` — neither is the discriminator.
-    `<div class="wiki-article-head">${retiredBannerHtml(m)}<h1>${esc(displayTitleOf(m))}</h1>${subtitle}<div class="wiki-meta-row">` +
+    `<div class="wiki-article-head">${retiredBannerHtml(m)}<h1>${esc(displayTitleOf(m))}</h1>${subtitle}` +
+    // The quiet header's status line, then «Om siden»: the meta row and the
+    // provenance strip, which the lens opens or closes (`setAboutOpen`).
+    statusLineHtml(m, lang) +
+    aboutOpenTag() +
+    `<div class="wiki-meta-row">` +
     badgeHtml(m);
   m.tags.forEach((t) => {
     head += `<span class="wiki-tag">${esc(t)}</span>`;
@@ -1468,23 +1494,23 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean): st
   }
   head += projectHubChipHtml(m);
   // The Stale check's pill (PR 2b), painted from the open page's report.
-  if (staleTabAvailable()) head += `<span id="wikiStalePill" class="wiki-stale-pill-slot"></span><span id="wikiStatusDate" class="wiki-stale-pill-slot"></span>`;
+  // Their home while quiet; a flagging one moves to the status line (`placeHeadFlags`).
+  if (staleTabAvailable()) head += `<span class="${FLAG_HOME_CLASS}"><span id="wikiStalePill" class="wiki-stale-pill-slot"></span><span id="wikiStatusDate" class="wiki-stale-pill-slot"></span></span>`;
   // Graph mode's toggle, on a wiki with a tracker only.
   if (hasTracker()) head += graphToggleHtml(displayState().graph);
   // The meta row closes first: the strip is a BLOCK under it (the Jira row plus
   // one line of cost), not another chip competing with the tags and dates.
   head += "</div>";
-  // The SERIES strip sits above the provenance one, in the same slot and for the
-  // same reason: it is a block about the page's place in the work, not a chip.
-  // Above, because "which piece of work is this" is the question a reader lands
-  // on the page with, and provenance is the one they ask afterwards.
-  head += seriesStripHtml(m);
   // `jiraKeys` is the facet's membership set, and the strip's key is a SECOND
   // way into that facet — so the strip renders a control only for a key the
   // facet can actually serve (see `provStripHtml`).
   // The placeholder only where a strip is certain — see `provPendingHtml`.
   // A `prs:`-only page still fetches; its strip, if any, is inserted on arrival.
   if (provenancePending && provenanceStripCertain(m)) head += provPendingHtml();
+  head += "</div>"; // «Om siden»
+  // The SERIES strip is a block about the page's place in the work, not a
+  // chip, and not part of «Om siden»: its lens rule is its own.
+  head += seriesStripHtml(m);
   head += "</div>";
   return head;
 }
@@ -1510,6 +1536,8 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   document.getElementById("articleWrap")!.innerHTML =
     articleHeadHtml(m) +
     `<iframe class="wiki-explainer-frame" src="${esc(src)}" sandbox="${EXPLAINER_SANDBOX}" title="${esc(m.title)}"></iframe>`;
+  // No lens on an explainer: «Om siden» stays open and the tools inline.
+  wireAbout(document.getElementById("articleWrap")!);
   document.getElementById("articleWrap")!.scrollTop = 0;
   applyDisplay();
   document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Loading…</div>';
@@ -1666,7 +1694,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         document.getElementById("articleWrap")!.innerHTML =
           `<div class="wiki-empty-state">${esc(data.error)}</div>`;
         // The breadcrumb is the previous page's; its lens chip goes with that article.
-        removeLensChip(document.getElementById("wikiBreadcrumb"));
+        removeLensSwitch(document.getElementById("wikiBreadcrumb"));
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
         staleForFailedPage();
@@ -1685,7 +1713,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       setCurrentRelPath(data.meta.relPath || null);
       currentPageHash = typeof data.hash === "string" ? data.hash : null;
       currentNear = currentRelPath ? { relPath: currentRelPath, near: data.near ?? {} } : null;
-      renderBreadcrumb(data.meta);
+      renderBreadcrumb(data.meta, data.reader);
       if (push) {
         graphIssue = ""; // a click opens a page: graph mode re-roots on it
         // Push the resolved relPath whenever we have one, even for a by-name
@@ -1705,7 +1733,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       const accentBlock = isBlog ? blogAccentStyleBlock(data.meta) : "";
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
-        articleHeadHtml(data.meta, data.provenancePending) +
+        articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE) +
         `<div class="${articleClass}">${data.html}</div>`;
       document.getElementById("articleWrap")!.scrollTop = 0;
       // The provenance join runs behind the placeholder, never in front of the
@@ -1718,6 +1746,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // with its own markup, so rendered diagrams disappear with it — not hooked.)
       enhanceMermaid(document.getElementById("articleWrap")!);
       const articleRoot = document.getElementById("articleWrap")!;
+      wireAbout(articleRoot);
       enhanceCodeTabs(articleRoot);
       enhanceCodeBlocks(articleRoot);
       // `<Embed src>` → sandboxed iframe, resolved against THIS page's relPath.
@@ -1773,7 +1802,13 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
           language: readerLang,
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
-        chipHost: document.getElementById("wikiBreadcrumb"),
+        barHost: document.getElementById("wikiBreadcrumb"),
+        // The quiet header follows the lens: «Om siden» closed and the tools in
+        // «Mer» in Overview, open and inline otherwise.
+        onApply: (lens) => {
+          setAboutOpen(articleRoot, lens !== "overview");
+          placeBarTools(document.getElementById("wikiBreadcrumb"), lens);
+        },
         initial: resolveLens({
           url: pendingUrlLens,
           inPlace: keptLens,
@@ -1814,7 +1849,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // The admin's "Copy new answers (N)" / "Copy again", in the breadcrumb
       // row beside the other page-level actions; removed when the viewer may
       // not export or the page has no answerable card.
-      mountAnswerExport(document.getElementById("wikiBreadcrumb"), answerCards, data.answers, {
+      mountAnswerExport(document.getElementById(BAR_TOOLS_ID), answerCards, data.answers, {
         wiki: FIND_SELF_WIKI || WIKI,
         relPath: data.meta.relPath,
         lang: parseQuestionLanguage(
@@ -1846,7 +1881,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       consumeUrlLens();
       document.getElementById("articleWrap")!.innerHTML =
         `<div class="wiki-empty-state">Failed to load page: ${esc(err.message)}</div>`;
-      removeLensChip(document.getElementById("wikiBreadcrumb"));
+      removeLensSwitch(document.getElementById("wikiBreadcrumb"));
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
       renderList();
