@@ -9,8 +9,10 @@
  * All; the legend an in-flow row of the bar), that a tool used from it shows
  * its result and gets focus back from the surface it opened because it stays
  * displayed, that «Om siden» opens and closes, that the viewer's lane control
- * opens that lane, that a flagging stale pill rises to the status line, and
- * the computed widths, overflow and theme tokens.
+ * opens that lane, that a flagging stale pill rises to the status line, the
+ * computed widths, overflow and theme tokens, and that the standalone export
+ * (`scripts/wiki-export-html.ts`, run against this spec's server into the
+ * test's output dir) opens from disk with a working lens switch and «Om siden».
  *
  * Two wikis in one process: `e2e-quiet` (`language: no`, `idLabels`,
  * `roleKeys`; the owner's ident is in `utvikler`, so the utvikler lane is the
@@ -273,6 +275,18 @@ async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "ove
   await expect(page.locator(".wiki-prov-pending")).toHaveCount(0);
 }
 
+/** What `countFirstScreen` finds above the first sentence of `REL` in Overview at 1500×950, in order. */
+const FIRST_SCREEN_OVERVIEW = [
+  "⌂ e2e-quiet/plans/Nye lyktestolper i par", // the trail, one item, cut at 40 chars by the measure
+  "OversiktAlt", // the lens switch, one group
+  "💬 Discuss", // Discuss in the bar
+  "Mer ▾", // «Mer»; the tools behind it are hidden in Overview
+  "Pågår", // the state word (plan_status: in-flight)
+  "oppdatert 14.03", // `updated`, this year, so no year printed
+  "✋ 2 venter på deg", // the lane control: the viewer's utvikler lane, two steps
+  "Om siden ▾", // «Om siden», closed
+];
+
 const lensOf = (page: Page) =>
   page.locator(".wiki-article").evaluate((el) => (el.classList.contains("lens-overview") ? "overview" : "all"));
 const about = (page: Page) => page.locator("#wikiAboutPage");
@@ -294,7 +308,9 @@ test.describe("Wiki reader: the quiet header", () => {
     await open(page);
     expect(await lensOf(page)).toBe("overview");
     const r = await page.evaluate(countFirstScreen, 950);
-    console.log(`first screen, Overview: ${r.above} above — ${r.items.join(" | ")}`);
+    expect(r.items).toEqual(FIRST_SCREEN_OVERVIEW);
+    expect(typeof r.firstSentenceY).toBe("number");
+    expect(r.above).toBe(FIRST_SCREEN_OVERVIEW.length);
     expect(r.above).toBeLessThanOrEqual(10);
     // The status line holds state, date, lane control and «Om siden»; no type word.
     const line = page.locator(".wiki-status-line");
@@ -709,6 +725,11 @@ test.describe("Wiki reader: the quiet header", () => {
     const inLine = page.locator(".wiki-status-line #wikiStalePill .wiki-stale-pill");
     await expect(inLine).toBeVisible();
     const r = await page.evaluate(countFirstScreen, 950);
+    // The Overview list with the flagged pill in the status line, before «Om siden».
+    const withPill = [...FIRST_SCREEN_OVERVIEW.slice(0, -1), "⚠ 0 stale status lines · 2 linking pages", "Om siden ▾"];
+    expect(r.items).toEqual(withPill);
+    expect(typeof r.firstSentenceY).toBe("number");
+    expect(r.above).toBe(withPill.length);
     expect(r.above).toBeLessThanOrEqual(10);
 
     await page.unrouteAll();
@@ -937,6 +958,55 @@ test.describe("Wiki reader: the quiet header", () => {
       expect(got.state).toBe(await token(page, "--text-primary"));
       expect(got.updated).toBe(await token(page, "--text-muted"));
       expect(got.dot).toBe(await token(page, "--accent", "backgroundColor"));
+    });
+  }
+
+  /** Run the standalone export against this spec's server; resolves to its exit code. */
+  const runExport = (out: string, lens: "overview" | "all") =>
+    new Promise<number>((resolve) => {
+      const p = spawn("bun", ["scripts/wiki-export-html.ts", WIKI, REL, out, "--base", BASE, "--lens", lens], { cwd: REPO_ROOT, stdio: "ignore", detached: true });
+      p.on("exit", (code) => resolve(code ?? 1));
+    });
+
+  for (const lens of ["overview", "all"] as const) {
+    test(`the standalone export captured in ${lens}: its own lens switch, «Om siden» follows the lens and its button`, async ({ page }) => {
+      test.setTimeout(120_000);
+      const out = test.info().outputPath(`lykt-${lens}.html`);
+      expect(await runExport(out, lens)).toBe(0);
+      const errors: string[] = [];
+      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.setViewportSize({ width: 1500, height: 950 });
+      await page.goto(`file://${out}`);
+      // Nothing from the reader's top bar reaches the file.
+      await expect(page.locator("#wikiMoreBtn, #wikiBcTools, #wikiMorePop, .wiki-legend, #wikiBreadcrumb")).toHaveCount(0);
+      const sw = page.locator(".wiki-article-head .wiki-lens-switch");
+      await expect(sw.locator("button")).toHaveText(["Oversikt", "Alt"]);
+      await expect(sw.locator("button.on")).toHaveAttribute("data-lens", lens);
+      const chips = page.locator("#wikiAboutPage .wiki-meta-row .wiki-tag").first();
+      const btn = page.locator(".wiki-status-line > .wiki-about-btn");
+      await expect(btn).toBeEnabled();
+      // The initial state is the capture's lens, consistent across article, switch and «Om siden».
+      await expect(page.locator(".wiki-article")).toHaveClass(new RegExp(`\\blens-${lens}\\b`));
+      if (lens === "overview") await expect(chips).toBeHidden();
+      else await expect(chips).toBeVisible();
+      await expect(btn).toHaveAttribute("aria-expanded", String(lens === "all"));
+      await sw.locator('[data-lens="all"]').click();
+      await expect(chips).toBeVisible();
+      await expect(btn).toHaveAttribute("aria-expanded", "true");
+      await sw.locator('[data-lens="overview"]').click();
+      await expect(chips).toBeHidden();
+      await expect(btn).toHaveAttribute("aria-expanded", "false");
+      await btn.click();
+      await expect(chips).toBeVisible();
+      await expect(btn).toHaveAttribute("aria-expanded", "true");
+      await btn.click();
+      await expect(chips).toBeHidden();
+      // The lane control jumps in the reader only: here it is disabled and says so.
+      const lane = page.locator(".wiki-status-line .wiki-sl-waiting");
+      await expect(lane).toBeDisabled();
+      await expect(lane).toHaveAttribute("title", "Works in the muninn reader");
+      expect(errors).toEqual([]);
     });
   }
 });

@@ -9,7 +9,7 @@
  */
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
-import { COMPACT_WORDS, DL_COMPACT_SHOWN, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
 
 /** A stylesheet rule as the browser half serializes it. */
 export type RuleNode =
@@ -36,6 +36,7 @@ export const CHROME_SELECTORS = [
 /** Controls the exported page wires up itself; every other button or field is disabled. */
 export const WIRED_CONTROLS = [
   ".wiki-lens-switch [data-lens]",
+  ".wiki-status-line > .wiki-about-btn",
   ".wiki-count-pill-decisions",
   "section.vc button[data-vc-mode]",
   "button.dl-more",
@@ -205,6 +206,39 @@ export interface Captured {
   articleHtml: string;
   /** The mermaid SVGs rendered in the dark theme, in document order. */
   darkSvgs: string[];
+  /** The wiki's reader language, for the lens switch's labels. Default `en`. */
+  lang?: ExportLang;
+}
+
+/** The file's lens switch, Overview and All in the reader's words (the reader
+ *  mounts its own in the top bar, which the export does not capture). */
+export function lensSwitchHtml(lang: ExportLang): string {
+  const l = LENS_LABELS[lang];
+  return (
+    `<div class="export-bar"><div class="wiki-lens-switch" role="group" aria-label="${lang === "no" ? "Visning" : "Lens"}">` +
+    `<button type="button" data-lens="overview">${escapeHtml(l.overview)}</button>` +
+    `<button type="button" data-lens="all">${escapeHtml(l.all)}</button></div></div>`
+  );
+}
+
+type El = ReturnType<typeof parse>;
+
+/** Put the head and article in `lens`'s state, the reader's rule: the
+ *  article's lens class, the pressed switch button, «Om siden» closed in
+ *  Overview and open in All. */
+function setExportLens(box: El, lens: "overview" | "all"): void {
+  const art = box.querySelector(".wiki-article");
+  // An article with no lens class (none the reader draws) is left as it is.
+  if (art && /\blens-[a-z]+\b/.test(art.className)) art.className = `${art.className.replace(/\blens-[a-z]+\b/g, "").replace(/\s+/g, " ").trim()} lens-${lens}`;
+  box.querySelectorAll(".wiki-lens-switch [data-lens]").forEach((b) => {
+    const on = b.getAttribute("data-lens") === lens;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
+  const about = box.querySelector("#wikiAboutPage");
+  if (lens === "overview") about?.setAttribute("hidden", "");
+  else about?.removeAttribute("hidden");
+  box.querySelector(".wiki-status-line > .wiki-about-btn")?.setAttribute("aria-expanded", String(lens !== "overview"));
 }
 
 function parse(html: string) {
@@ -295,6 +329,12 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   const box = parse(stashed.html);
   for (const sel of CHROME_SELECTORS) box.querySelectorAll(sel).forEach((e) => e.remove());
 
+  // The file's own lens switch, above the title. It starts in the lens the
+  // capture ran in (Overview stays Overview; All, Agent or none give All).
+  box.querySelectorAll(".wiki-lens-switch").forEach((e) => e.remove());
+  box.querySelector(".wiki-article-head")?.insertAdjacentHTML("afterbegin", lensSwitchHtml(c.lang ?? "en"));
+  setExportLens(box, box.querySelector(".wiki-article")?.classList.contains("lens-overview") ? "overview" : "all");
+
   box.querySelectorAll("a[href]").forEach((a) => {
     const fate = linkFate(a.getAttribute("href") ?? "");
     if (fate === "keep") return;
@@ -350,6 +390,8 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
     el.setAttribute("disabled", "");
     if (!el.getAttribute("title")) el.setAttribute("title", DISABLED_TITLE);
   });
+  // The status line's lane control jumps to a lane in the reader; its own title would promise that here.
+  box.querySelector(".wiki-status-line .wiki-sl-waiting")?.setAttribute("title", DISABLED_TITLE);
 
   // Each mermaid diagram beside its dark render (the k-th `wm-` SVG of each pass). The
   // dark copy is renamed by its OWN id: the passes number diagrams from a per-draw
@@ -394,6 +436,16 @@ export function stateVariants(articleHtml: string): string[] {
     return b.innerHTML;
   };
   return [states.innerHTML, lens("overview")].map((h) => restoreMermaid(h, stashed.svgs));
+}
+
+/** Copies of the head in the other lens's state, so the CSS for «Om siden»
+ *  open or closed and the other pressed switch button survives pruning. */
+export function headVariants(headHtml: string): string[] {
+  const box = parse(headHtml);
+  const lens = box.querySelector('.wiki-lens-switch [data-lens="overview"].on') ? "all" : "overview";
+  box.insertAdjacentHTML("beforeend", `<div class="wiki-article lens-${lens}"></div>`);
+  setExportLens(box, lens);
+  return [box.querySelector(".wiki-article-head")?.outerHTML ?? ""];
 }
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -473,6 +525,7 @@ html[data-theme="dark"] .export-mm-dark { display: block; }
   html:not([data-theme="light"]) .export-mm-light { display: none; }
   html:not([data-theme="light"]) .export-mm-dark { display: block; }
 }
+.export-bar { margin: 0 0 14px; }
 .export-theme { position: fixed; bottom: 16px; right: 16px; z-index: 10; font: inherit; font-size: 13px;
   padding: 4px 10px; border-radius: 999px; cursor: pointer; color: inherit;
   background: var(--bg-panel); border: 1px solid var(--border, rgba(127,127,127,.35)); }
@@ -496,7 +549,7 @@ ${script}
 
 
 
-/** The exported page's script: theme cycle, lens switch, chart mode, decision expand and show-all, in-page links, diagram full-window. */
+/** The exported page's script: theme cycle, lens switch and «Om siden», chart mode, decision expand and show-all, in-page links, diagram full-window. */
 export function exportScript(labels: ExportLabels): string {
   return `(() => {
   const root = document.documentElement;
@@ -512,11 +565,20 @@ export function exportScript(labels: ExportLabels): string {
   });
   const openTo = (el) => { for (let e = el; e; e = e.parentElement) if (e.tagName === "DETAILS") e.open = true; };
   const art = document.querySelector(".wiki-article");
+  // «Om siden»: its button flips it; the lens sets it, closed in Overview, open in All (the reader's setAboutForLens).
+  const about = document.getElementById("wikiAboutPage");
+  const aboutBtn = document.querySelector(".wiki-status-line > .wiki-about-btn");
+  const setAbout = (open) => {
+    if (about) about.hidden = !open;
+    aboutBtn?.setAttribute("aria-expanded", String(open));
+  };
+  aboutBtn?.addEventListener("click", () => setAbout(aboutBtn.getAttribute("aria-expanded") !== "true"));
   document.querySelectorAll(".wiki-lens-switch [data-lens]").forEach((b) => b.addEventListener("click", () => {
     art.className = art.className.replace(/\\blens-[a-z]+\\b/g, "").trim() + " lens-" + b.dataset.lens;
     document.querySelectorAll(".wiki-lens-switch [data-lens]").forEach((o) => {
       const on = o === b; o.classList.toggle("on", on); o.setAttribute("aria-pressed", String(on));
     });
+    setAbout(b.dataset.lens !== "overview");
   }));
   document.querySelectorAll("section.vc button[data-vc-mode]").forEach((b) => b.addEventListener("click", () => {
     b.closest("section.vc").classList.toggle("vc-mode-table", b.dataset.vcMode === "table");
@@ -595,9 +657,11 @@ export interface CliArgs {
   relPath: string;
   out: string;
   base: string;
+  /** The lens the reader opens the page in for the capture; none leaves the reader's default. */
+  lens?: "overview" | "all";
 }
 
-/** `<wiki> <relPath> <out.html>` with `--base <url>` anywhere; null on a missing or extra argument. */
+/** `<wiki> <relPath> <out.html>` with `--base <url>` and `--lens overview|all` anywhere; null on a missing, bad or extra argument. */
 export function parseCliArgs(argv: readonly string[]): CliArgs | null {
   const args = [...argv];
   let base = "http://localhost:3010";
@@ -608,7 +672,15 @@ export function parseCliArgs(argv: readonly string[]): CliArgs | null {
     base = value.replace(/\/+$/, "");
     args.splice(at, 2);
   }
+  let lens: CliArgs["lens"];
+  const li = args.indexOf("--lens");
+  if (li >= 0) {
+    const value = args[li + 1];
+    if (value !== "overview" && value !== "all") return null;
+    lens = value;
+    args.splice(li, 2);
+  }
   const [wiki, relPath, out] = args;
   if (args.length !== 3 || !wiki || !relPath || !out) return null;
-  return { wiki, relPath, out, base };
+  return lens ? { wiki, relPath, out, base, lens } : { wiki, relPath, out, base };
 }

@@ -6,7 +6,10 @@
  * to what the page uses, light/dark that follows the OS with a toggle, and the
  * lens, chart-mode, decision-expand and diagram-expand controls wired up.
  *
- *   bun scripts/wiki-export-html.ts <wiki> <relPath> <out.html> [--base http://localhost:3010]
+ *   bun scripts/wiki-export-html.ts <wiki> <relPath> <out.html> [--base http://localhost:3010] [--lens overview|all]
+ *
+ * The file starts in the lens the reader opened the page in: `--lens`, else
+ * the wiki's default lens, else All (a fresh browser has no stored choice).
  *
  * Needs the dashboard running: it drives the real reader in headless Chromium
  * (Playwright's bundled build, else installed Chrome). The cleanup, CSS pruning
@@ -19,6 +22,7 @@ import {
   assembleCss,
   buildStandaloneHtml,
   cleanExport,
+  headVariants,
   parseCliArgs,
   selectorCandidates,
   selfCheck,
@@ -28,13 +32,13 @@ import {
 } from "./wiki-export-html-lib.ts";
 
 function usage(): never {
-  console.error("usage: bun scripts/wiki-export-html.ts <wiki> <relPath> <out.html> [--base http://localhost:3010]");
+  console.error("usage: bun scripts/wiki-export-html.ts <wiki> <relPath> <out.html> [--base http://localhost:3010] [--lens overview|all]");
   process.exit(2);
 }
 
 const parsed = parseCliArgs(process.argv.slice(2));
 if (!parsed) usage();
-const { wiki, relPath, out, base } = parsed;
+const { wiki, relPath, out, base, lens } = parsed;
 const apiUrl = `${base}/api/wiki/page?wiki=${encodeURIComponent(wiki)}&relPath=${encodeURIComponent(relPath)}`;
 
 // The page's metadata, fetched first: a wrong wiki or relPath stops here with a
@@ -49,7 +53,7 @@ if (!pageRes.ok || !pageJson || pageJson.error) {
   console.error(`page not found: ${wiki}/${relPath} (${pageRes.status}${pageJson?.error ? `: ${pageJson.error}` : ""})`);
   process.exit(1);
 }
-const url = `${base}/wiki?wiki=${encodeURIComponent(wiki)}&relPath=${encodeURIComponent(relPath)}`;
+const url = `${base}/wiki?wiki=${encodeURIComponent(wiki)}&relPath=${encodeURIComponent(relPath)}${lens ? `&lens=${lens}` : ""}`;
 
 async function launch(): Promise<Browser> {
   try {
@@ -104,7 +108,8 @@ try {
     `(${sheetSources.toString()})(document.styleSheets, (href) => fetch(href).then((r) => (r.ok ? r.text() : "")))`,
   );
 
-  const cleaned = cleanExport({ headHtml: captured.headHtml, articleHtml: captured.articleHtml, darkSvgs });
+  const lang = pageJson.reader?.language === "no" ? "no" : "en";
+  const cleaned = cleanExport({ headHtml: captured.headHtml, articleHtml: captured.articleHtml, darkSvgs, lang });
   const tree = sources.flatMap(parseCss);
   const candidates = selectorCandidates(tree);
   // Test each selector against the cleaned article and its state copies, placed
@@ -127,12 +132,11 @@ try {
       probe.remove();
       return hits;
     },
-    { probeHtml: [cleaned.headHtml, cleaned.articleHtml, ...stateVariants(cleaned.articleHtml)].join("\n"), candidates },
+    { probeHtml: [cleaned.headHtml, cleaned.articleHtml, ...stateVariants(cleaned.articleHtml), ...headVariants(cleaned.headHtml)].join("\n"), candidates },
   );
   const css = assembleCss(tree, new Set(matched));
   // Title and description from the page's frontmatter, as the reader's API reports them.
   const meta = pageJson.meta ?? {};
-  const lang = pageJson.reader?.language === "no" ? "no" : "en";
   const description = meta.description ?? meta.desc ?? "";
 
   const html = buildStandaloneHtml({

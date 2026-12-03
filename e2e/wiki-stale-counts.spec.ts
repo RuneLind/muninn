@@ -519,9 +519,10 @@ test("a long line wraps as one box at phone width, and the page does not scroll 
   await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub.md`);
   await expect(dateLine(p)).toHaveText(LATE_TEXT.replace("muninn#802", "faktureringskomponenten#355"));
   const box = await dateLine(p).evaluate((el) => {
-    // The row it shows in: the status line while it flags something (the
-    // quiet header), else the meta row; the slots between are display: contents.
-    const row = el.closest(".wiki-status-line, .wiki-meta-row")!.getBoundingClientRect();
+    // A late line flags, so its row is the status line: slot, then the flags slot (both display: contents), then the line.
+    const line = el.parentElement!.parentElement!.parentElement!;
+    if (!line.matches(".wiki-status-line")) throw new Error(`the late line is in ${line.className}, not the status line`);
+    const row = line.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const pillBox = document.querySelector("#wikiStalePill [data-stale-pill]")!.getBoundingClientRect();
     return {
@@ -535,6 +536,59 @@ test("a long line wraps as one box at phone width, and the page does not scroll 
     };
   });
   expect(box).toEqual({ rects: 1, inside: true, sideways: false, under: true, indent: 0, gap: 6 });
+});
+
+/** Where the status date line is: `status` (the status line), `about` (the chip row under «Om siden»), or `none`. */
+const linePlace = (p: Page) =>
+  p.evaluate(() => {
+    const el = document.querySelector("#wikiStatusDate [data-status-date]");
+    if (!el) return "none";
+    const inLine = el.closest(".wiki-status-line") !== null;
+    const inAbout = el.closest("#wikiAboutPage") !== null;
+    return inLine && !inAbout ? "status" : inAbout && !inLine ? "about" : "both?";
+  });
+/** Answer the next status date check for hub.md with `json`, and ask again on the same page: Check fails at once, which reloads the report and the answer. */
+async function reanswer(p: Page, json: unknown): Promise<void> {
+  await p.unrouteAll({ behavior: "wait" });
+  await answerClaimCheck(p, "hub.md", { json });
+  await p.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await p.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
+}
+
+for (const lens of ["overview", "all"] as const) {
+  test(`${lens}: a late status date line shows in the status line, outside «Om siden»`, async ({ page: p }) => {
+    await answerClaimCheck(p, "hub.md", { json: LATE });
+    await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub.md&lens=${lens}`);
+    await expect(dateLine(p)).toHaveText(LATE_TEXT);
+    await expect(dateLine(p)).toBeVisible();
+    expect(await linePlace(p)).toBe("status");
+    await expect(p.locator("#wikiAboutPage")).toBeVisible({ visible: lens === "all" });
+  });
+}
+
+test("a status date line that is not late stays in the chip row under «Om siden», hidden with it in Overview", async ({ page: p }) => {
+  await answerClaimCheck(p, "hub.md", { json: CLEAR });
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub.md&lens=overview`);
+  await expect(dateLine(p)).toHaveText(CLEAR_TEXT);
+  expect(await linePlace(p)).toBe("about");
+  await expect(p.locator(".wiki-status-line #wikiStatusDate")).toHaveCount(0);
+  await expect(dateLine(p)).toBeHidden();
+});
+
+test("a re-answer moves the line: late to clear goes under «Om siden», clear to late rises to the status line", async ({ page: p }) => {
+  await answerClaimCheck(p, "hub.md", { json: LATE });
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub.md&lens=all`);
+  await expect(dateLine(p)).toHaveText(LATE_TEXT);
+  expect(await linePlace(p)).toBe("status");
+  const head = await p.locator(".wiki-article-head").elementHandle();
+  await reanswer(p, CLEAR);
+  await expect(dateLine(p)).toHaveText(CLEAR_TEXT);
+  expect(await linePlace(p)).toBe("about");
+  await reanswer(p, LATE);
+  await expect(dateLine(p)).toHaveText(LATE_TEXT);
+  expect(await linePlace(p)).toBe("status");
+  // The same head throughout: the line moved, the page was not drawn again.
+  expect(await head!.evaluate((h) => h.isConnected)).toBe(true);
 });
 
 test("the real route's answer for a page that is no live plan gives no line", async ({ page: p }) => {
