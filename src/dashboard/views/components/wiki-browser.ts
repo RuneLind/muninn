@@ -156,12 +156,11 @@ import { enhanceAnswerCards } from "./wiki-answer-cards.ts";
 import { mountAnswerExport, unmountAnswerExport } from "./wiki-answer-export.ts";
 import {
   aboutOpenTag,
+  applyHeaderLens,
   BAR_TOOLS_ID,
   barMoreHtml,
   closeBarMore,
   FLAG_HOME_CLASS,
-  placeBarTools,
-  setAboutOpen,
   statusLineHtml,
   wireAbout,
   wireBarMore,
@@ -1803,12 +1802,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
         barHost: document.getElementById("wikiBreadcrumb"),
-        // The quiet header follows the lens: «Om siden» closed and the tools in
-        // «Mer» in Overview, open and inline otherwise.
-        onApply: (lens) => {
-          setAboutOpen(articleRoot, lens !== "overview");
-          placeBarTools(document.getElementById("wikiBreadcrumb"), lens);
-        },
+        onApply: (lens) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens),
         initial: resolveLens({
           url: pendingUrlLens,
           inPlace: keptLens,

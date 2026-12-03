@@ -289,6 +289,68 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(pop(page).locator("#wikiBcTools")).toHaveCount(0);
   });
 
+  test("«Mer»: a click on a control outside closes it and that control keeps focus", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await expect(pop(page)).toBeVisible();
+    await page.locator("#wikiSearch").click();
+    await page.keyboard.type("abc");
+    await expect(pop(page)).toBeHidden();
+    await expect(page.locator("#wikiSearch")).toBeFocused();
+    await expect(page.locator("#wikiSearch")).toHaveValue("abc");
+  });
+
+  test("«Mer»: a click on the lens switch closes it and focus does not jump to «Mer»", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await expect(pop(page)).toBeVisible();
+    await page.locator('#wikiBreadcrumb > .wiki-lens-switch button[data-lens="all"]').click();
+    await expect(pop(page)).toBeHidden();
+    await expect(more(page)).not.toBeFocused();
+  });
+
+  test("«Mer»: Tab or Shift+Tab out of it closes it and focus stays where it went", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await expect(pop(page)).toBeVisible();
+    // Backwards from «Mer»: to 💬 Discuss, outside the popover.
+    await page.keyboard.press("Shift+Tab");
+    await expect(pop(page)).toBeHidden();
+    const at = await page.evaluate(() => {
+      const a = document.activeElement;
+      return { body: a === document.body, outside: !!a && !a.closest("#wikiMorePop") && a.id !== "wikiMoreBtn" };
+    });
+    expect(at).toEqual({ body: false, outside: true });
+  });
+
+  test("«Mer»: an Escape that closes it reaches no other handler", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      (window as unknown as { escSeen: number }).escSeen = 0;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") (window as unknown as { escSeen: number }).escSeen++;
+      });
+    });
+    await more(page).click();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(pop(page)).toBeHidden();
+    expect(await page.evaluate(() => (window as unknown as { escSeen: number }).escSeen)).toBe(0);
+  });
+
+  test("«Mer»: Escape in a control another feature focuses reaches that control", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await expect(pop(page)).toBeVisible();
+    // `/` opens the find palette and focuses its input by script.
+    await page.keyboard.press("/");
+    await expect(page.locator("#wikiFindInput")).toBeFocused();
+    // The palette's own Escape closes it.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#wikiFindScrim")).toHaveCount(0);
+    await expect(pop(page)).toBeHidden();
+  });
+
   test("the tools work from the popover: copy path and Fact check do what the inline buttons do", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     let factchecks = 0;

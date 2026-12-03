@@ -124,7 +124,8 @@ export function barMoreHtml(lang: Lang, idLabels?: IdLabels): string {
 
 let openPop: { btn: HTMLButtonElement; pop: HTMLElement; off: () => void } | null = null;
 
-/** Close the open popover; `focus` puts focus back on «Mer». */
+/** Close the open popover; `focus` puts focus back on «Mer» only where it
+ *  would otherwise be lost (on `<body>` or inside the hidden popover). */
 export function closeBarMore(focus: boolean): void {
   const o = openPop;
   if (!o) return;
@@ -133,7 +134,8 @@ export function closeBarMore(focus: boolean): void {
   o.pop.hidden = true;
   o.pop.style.removeProperty("transform");
   o.btn.setAttribute("aria-expanded", "false");
-  if (focus && o.btn.isConnected) o.btn.focus({ preventScroll: true });
+  const a = document.activeElement;
+  if (focus && o.btn.isConnected && (!a || a === document.body || o.pop.contains(a))) o.btn.focus({ preventScroll: true });
 }
 
 function openBarMore(btn: HTMLButtonElement, pop: HTMLElement): void {
@@ -143,24 +145,33 @@ function openBarMore(btn: HTMLButtonElement, pop: HTMLElement): void {
   // Kept inside the viewport where «Mer» has wrapped to the bar's left.
   const r = pop.getBoundingClientRect();
   if (r.left < 8) pop.style.transform = `translateX(${Math.ceil(8 - r.left)}px)`;
+  const ours = (t: EventTarget | null) => t instanceof Node && (pop.contains(t) || btn.contains(t));
+  // Escape is the popover's only with focus in it, on «Mer» or on body;
+  // any other control keeps its own Escape.
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
+    const a = document.activeElement;
+    if (a && a !== document.body && !ours(a)) return;
     e.stopPropagation();
     closeBarMore(true);
   };
   const onClick = (e: MouseEvent) => {
-    const t = e.target;
-    if (t instanceof Node && (pop.contains(t) || btn.contains(t))) return;
-    closeBarMore(true);
+    if (!ours(e.target)) closeBarMore(true);
+  };
+  // Focus that leaves (a click on a control, Tab, a script's focus) closes it.
+  const onFocus = (e: FocusEvent) => {
+    if (!ours(e.target)) closeBarMore(false);
   };
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("click", onClick, true);
+  document.addEventListener("focusin", onFocus, true);
   openPop = {
     btn,
     pop,
     off: () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("click", onClick, true);
+      document.removeEventListener("focusin", onFocus, true);
     },
   };
 }
@@ -197,6 +208,13 @@ export function placeBarTools(bar: HTMLElement | null, lens: Lens): void {
   }
   const anchor = bar.querySelector(":scope > .wiki-bc-discuss") ?? bar.querySelector(":scope > .wiki-bc-more");
   if (anchor && tools.nextElementSibling !== anchor) anchor.before(tools);
+}
+
+/** The header follows the lens: «Om siden» closed and the tools in «Mer» in
+ *  Overview, open and inline otherwise. */
+export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
+  setAboutOpen(articleRoot, lens !== "overview");
+  placeBarTools(bar, lens);
 }
 
 // ── Flags in the status line ──────────────────────────────────────────────
