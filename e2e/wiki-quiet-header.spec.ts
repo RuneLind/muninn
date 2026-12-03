@@ -178,6 +178,20 @@ const DONE_LANES_PAGE = lanesPage("Ferdige baner i parken", [
   ['<Lane kind="you" role="fag">', "", "- Velg farge.", "", "</Lane>"],
 ]);
 
+// A title long enough that the trail alone is wider than the bar at 390–1100.
+const LONG_TITLE_REL = "plans/lang-tittel.mdx";
+const LONG_TITLE_PAGE = [
+  "---",
+  "title: En svært lang tittel om lyktestolpene langs den gamle stien gjennom parken og videre ned mot dammen ved bekken",
+  "type: plan",
+  "plan_status: in-flight",
+  `updated: ${YEAR}-03-14`,
+  "---",
+  "",
+  "Stien får lys.",
+  "",
+].join("\n");
+
 const ID_LABELS = {
   S: { one: "Spørsmål", other: "spørsmål" },
   D: { one: "Beslutning", other: "beslutninger" },
@@ -212,6 +226,7 @@ test.beforeAll(async () => {
   // The reading-width page: prose at the top and in a fold, and long lines in
   // the components that keep their own width.
   await writeFile(path.join(root, "no", WIDTH_REL), WIDTH_PAGE, "utf8");
+  await writeFile(path.join(root, "no", LONG_TITLE_REL), LONG_TITLE_PAGE, "utf8");
   // An explainer: no lens, so the tools stay displayed whatever «Mer» does.
   await writeFile(path.join(root, "no", "plans", "forklaring.html"), "<!doctype html><html><head><title>Forklaring om lyktene</title></head><body><p>Lyktene forklart.</p></body></html>", "utf8");
   // ⇪ Felles on the English wiki only; nothing here runs the script but its status.
@@ -300,8 +315,8 @@ async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "ove
 const FIRST_SCREEN_OVERVIEW = [
   "⌂ e2e-quiet/plans/Nye lyktestolper i par", // the trail, one item, cut at 40 chars by the measure
   "OversiktAlt", // the lens switch, one group
-  "💬 Discuss", // Discuss in the bar
-  "Mer ▾", // «Mer»; the tools behind it are hidden in Overview
+  "Mer ▾", // «Mer», before the tools it reveals (hidden in Overview) and Discuss
+  "💬 Discuss", // Discuss, at the bar's right edge
   "Pågår", // the state word (plan_status: in-flight)
   "oppdatert 14.03", // `updated`, this year, so no year printed
   "✋ 2 venter på deg", // the lane control: the viewer's utvikler lane, two steps
@@ -362,9 +377,9 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator("#wikiBreadcrumb > #wikiBcTools")).toHaveCount(1);
     await expect(page.locator("#wikiBreadcrumb #wikiFactcheckArticleBtn")).toBeVisible();
     await expect(page.locator("#wikiBreadcrumb .wiki-bc-copy").first()).toBeVisible();
-    // Order in the bar: trail, switch, tools, Discuss, «Mer», the legend row.
+    // Order in the bar: trail, switch, «Mer», tools, Discuss, the legend row.
     const order = await page.locator("#wikiBreadcrumb").evaluate((bc) => Array.from(bc.children).map((c) => c.className.split(" ")[0]));
-    expect(order.slice(0, 6)).toEqual(["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-more", "wiki-bc-pop"]);
+    expect(order.slice(0, 6)).toEqual(["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-pop"]);
   });
 
   test("«Om siden» opens and closes for this view; v swaps the lens and the header follows", async ({ page }) => {
@@ -517,8 +532,8 @@ test.describe("Wiki reader: the quiet header", () => {
       await more(page).focus();
       await page.keyboard.press("Enter");
       await expect(more(page)).toHaveAttribute("aria-expanded", "true");
-      // The tools come before 💬 Discuss and «Mer» in the bar.
-      await tabTo(page, `#wikiBcTools ${s.tool}`, true);
+      // The tools come after «Mer» in the bar.
+      await tabTo(page, `#wikiBcTools ${s.tool}`);
       await page.keyboard.press("Enter");
       await expect(page.locator(s.open)).toBeVisible();
       await expect.poll(() => page.evaluate((sel) => !!document.activeElement?.closest(sel), s.open)).toBe(true);
@@ -719,6 +734,154 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(r.wrap).toBeGreaterThanOrEqual(r.bar - 1);
     expect(r.t).toBeGreaterThanOrEqual(r.wrap);
     expect(r.t).toBeLessThan(r.vh);
+  });
+
+  // Fix round 1 batch 7 (finding 1): «Mer» sits before the tools it reveals,
+  // so pressing it moves nothing a second click could land on.
+  const BAR_ORDER = ["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-pop"];
+  const barOrder = (page: Page) => page.locator("#wikiBreadcrumb").evaluate((bc) => Array.from(bc.children).map((c) => c.className.split(" ")[0]));
+  const moreBox = (page: Page) => page.evaluate(() => {
+    const r = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+  const sameBox = (a: { x: number; y: number; w: number; h: number }, b: typeof a, what: string) => {
+    for (const k of ["x", "y", "w", "h"] as const) expect(Math.abs(a[k] - b[k]), `${what}: ${k} ${a[k]} → ${b[k]}`).toBeLessThanOrEqual(0.5);
+  };
+  /** How far 💬 Discuss's right edge sits from the bar's content edge. */
+  const discussGap = (page: Page) => page.evaluate(() => {
+    const bar = document.getElementById("wikiBreadcrumb")!;
+    const edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
+    return Math.abs(edge - document.getElementById("wikiDiscussBtn")!.getBoundingClientRect().right);
+  });
+  for (const width of [390, 768, 1100, 1500]) {
+    test(`«Mer» holds still when pressed at ${width}px, short and long trail, both lenses; the bar's order; Discuss at the right edge`, async ({ page }) => {
+      for (const rel of [REL, LONG_TITLE_REL]) {
+        for (const lens of ["overview", "all"] as const) {
+          await open(page, { rel, lens, width });
+          const what = `${rel} ${lens} ${width}px`;
+          expect(await barOrder(page), what).toEqual(BAR_ORDER);
+          const before = await moreBox(page);
+          expect(await discussGap(page), `${what} Discuss edge`).toBeLessThanOrEqual(1);
+          await more(page).click();
+          await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+          if (lens === "overview") await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
+          sameBox(before, await moreBox(page), `${what} open`);
+          expect(await discussGap(page), `${what} open: Discuss edge`).toBeLessThanOrEqual(1);
+          await more(page).click();
+          await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+          sameBox(before, await moreBox(page), `${what} closed again`);
+          if (width === 390) {
+            await more(page).click();
+            expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} page scroll`).toBeLessThanOrEqual(0);
+          }
+        }
+      }
+    });
+  }
+
+  /** Count tool effects: non-GET requests, fact-check requests and clipboard writes. */
+  async function watchTools(page: Page): Promise<{ hits: string[] }> {
+    const seen = { hits: [] as string[] };
+    page.on("request", (r) => {
+      const p = new URL(r.url()).pathname;
+      if (r.method() !== "GET" || p.startsWith("/api/wiki/factcheck")) seen.hits.push(`${r.method()} ${p}`);
+    });
+    await page.route("**/api/wiki/factcheck?**", (route) => route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: "event: done\ndata: {}\n\n" }));
+    await page.addInitScript(() => {
+      const w = window as unknown as { __writes: number };
+      w.__writes = 0;
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => void w.__writes++, readText: async () => "" } });
+      document.execCommand = () => (w.__writes++, true);
+    });
+    return seen;
+  }
+  const writes = (page: Page) => page.evaluate(() => (window as unknown as { __writes: number }).__writes);
+
+  for (const width of [768, 1100, 1500]) {
+    test(`a double-click on «Mer» in Overview at ${width}px ends closed and fires no tool; so do two clicks at its first place`, async ({ page }) => {
+      const seen = await watchTools(page);
+      for (const rel of [REL, LONG_TITLE_REL]) {
+        await open(page, { rel, width });
+        await more(page).dblclick();
+        await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+        await expect(tools(page)).toBeHidden();
+        const at = await moreBox(page);
+        await page.mouse.click(at.x + at.w / 2, at.y + at.h / 2);
+        await page.waitForTimeout(400);
+        await page.mouse.click(at.x + at.w / 2, at.y + at.h / 2);
+        await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+        await expect(tools(page)).toBeHidden();
+      }
+      await page.waitForTimeout(300);
+      expect(seen.hits).toEqual([]);
+      expect(await writes(page)).toBe(0);
+    });
+  }
+
+  test("Tab from open «Mer» in Overview reaches the first tool, and Discuss after the last", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await more(page).focus();
+    await page.keyboard.press("Tab");
+    const first = await page.evaluate(() => {
+      const a = document.activeElement!;
+      const tools = document.getElementById("wikiBcTools")!;
+      const focusables = Array.from(tools.querySelectorAll<HTMLElement>("button, a[href], input, select, [tabindex]")).filter((e) => e.getClientRects().length > 0 && !(e as HTMLButtonElement).disabled);
+      return { inTools: tools.contains(a), isFirst: a === focusables[0], last: focusables[focusables.length - 1]?.id ?? "" };
+    });
+    expect(first.inTools).toBe(true);
+    expect(first.isFirst).toBe(true);
+    await tabTo(page, `#${first.last}`);
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#wikiDiscussBtn")).toBeFocused();
+  });
+
+  // Finding 2: «Mer» closes on a lens CHANGE and a new page, not on a re-apply of the same lens.
+  test("«Mer» stays open on a same-lens re-apply; a lens change and another page close it", async ({ page }) => {
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { lens });
+      await more(page).click();
+      await page.locator(`.wiki-lens-switch [data-lens="${lens}"]`).click();
+      await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+      await expect(pop(page)).toBeVisible();
+      await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
+    }
+    // The reveal re-apply: a reveal of something Overview hides applies All, here again in All.
+    const hidden = page.locator(".wiki-article .code-ref-group").first();
+    await expect(hidden).toHaveCount(1);
+    await hidden.evaluate((el) => el.dispatchEvent(new CustomEvent("wiki:reveal", { bubbles: true })));
+    expect(await lensOf(page)).toBe("all");
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(pop(page)).toBeVisible();
+    // A change closes it.
+    await page.locator('.wiki-lens-switch [data-lens="overview"]').click();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(tools(page)).toBeHidden();
+    await more(page).click();
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("«Om siden» on a same-lens re-apply goes back to the lens's state (All: open), as before", async ({ page }) => {
+    await open(page, { lens: "all" });
+    await aboutBtn(page).click();
+    await expect(about(page)).toBeHidden();
+    await page.locator('.wiki-lens-switch [data-lens="all"]').click();
+    await expect(about(page)).toBeVisible();
+    await expect(aboutBtn(page)).toHaveAttribute("aria-expanded", "true");
+  });
+
+  // Finding 3: a late append to the bar lands above the legend row.
+  test("something appended to the bar's end later sits above the legend row", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    await page.locator("#wikiBreadcrumb").evaluate((bc) => bc.insertAdjacentHTML("beforeend", '<button type="button" id="lateItem">Sen</button>'));
+    const r = await page.evaluate(() => ({
+      late: document.getElementById("lateItem")!.getBoundingClientRect().top,
+      legend: document.getElementById("wikiMorePop")!.getBoundingClientRect().top,
+    }));
+    expect(r.late).toBeLessThan(r.legend);
   });
 
 

@@ -3,13 +3,16 @@
  * The quiet header ("A — quiet header"): the reader's top bar and article
  * head, one markup for both lenses, with the lens deciding what shows.
  *
- * - **Top bar.** The trail, the lens switch, 💬 Discuss and «Mer ▾» always
- *   show. The secondary tools (dates, copy path, locate, Fact check, Ask Claude
- *   Code, Share, Felles, the answer export) live in one container,
- *   `#wikiBcTools`, inline in the bar before 💬 Discuss; no node moves. «Mer»
+ * - **Top bar.** In order: the trail, the lens switch, «Mer ▾», the
+ *   secondary tools (dates, copy path, locate, Fact check, Ask Claude Code,
+ *   Share, Felles, the answer export) in one container, `#wikiBcTools`, then
+ *   💬 Discuss at the row's right edge and the legend row; no node moves. «Mer»
  *   is a disclosure toggled only by its button ({@link setBarMore}): open, it
  *   displays the legend as an in-flow row of the bar and, in Overview, the
- *   tools; closed at each bar render and lens change. A tool is displayed
+ *   tools, which appear after it, so it holds still (the Overview trail does
+ *   not grow). Closed at each bar render and lens change, left as it is when
+ *   the same lens is applied again. A late item goes before the legend row
+ *   ({@link appendToBar}). A tool is displayed
  *   while it is used, so its result shows and a surface it opened hands focus
  *   back to it. Known gap: «Mer» closed by its button while the non-modal Ask
  *   Claude Code panel is open, then the panel closed, leaves focus on <body>.
@@ -126,16 +129,29 @@ function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
   );
 }
 
-/** «Mer ▾» and its closed legend row. The row is the bar's own last child, so
- *  it wraps in flow under the bar's first row. */
-export function barMoreHtml(lang: Lang, idLabels?: IdLabels): string {
+/** «Mer ▾»: in the bar after the trail and the lens switch, before the tools
+ *  it reveals, so they appear after it and it does not move. */
+export function barMoreHtml(lang: Lang): string {
   const w = HEAD_WORDS[lang];
   return (
     `<div class="wiki-bc-more">` +
     `<button type="button" class="wiki-bc-more-btn" id="${MORE_BTN_ID}" aria-expanded="false" aria-controls="${MORE_POP_ID}" title="${esc(w.moreTitle)}">${esc(w.more)} <span aria-hidden="true">▾</span></button>` +
-    `</div>` +
-    `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>${legendHtml(lang, idLabels)}</div>`
+    `</div>`
   );
+}
+
+/** The closed legend row: the bar's last child, a full-width row in flow
+ *  under the others. */
+export function barLegendHtml(lang: Lang, idLabels?: IdLabels): string {
+  return `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>${legendHtml(lang, idLabels)}</div>`;
+}
+
+/** Add `html` to the bar after everything but the legend row, so a late item
+ *  comes before the legend in tab order too (CSS keeps the row last on screen). */
+export function appendToBar(bar: HTMLElement, html: string): void {
+  const pop = bar.querySelector(`:scope > #${MORE_POP_ID}`);
+  if (pop) pop.insertAdjacentHTML("beforebegin", html);
+  else bar.insertAdjacentHTML("beforeend", html);
 }
 
 const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
@@ -166,10 +182,11 @@ export function wireBarMore(bar: HTMLElement): void {
 }
 
 /** The header follows the lens: «Om siden» closed in Overview and open
- *  otherwise (open in graph mode), «Mer» closed. */
+ *  otherwise (open in graph mode), on every apply; «Mer» closed when the lens
+ *  changes (`data-lens`, gone on a new bar), left as it is on a re-apply. */
 export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
   setAboutForLens(articleRoot, lens);
-  if (!bar) return;
+  if (!bar || bar.dataset.lens === lens) return;
   bar.dataset.lens = lens;
   setBarMore(bar, false, lens);
 }
@@ -249,8 +266,18 @@ export function quietHeaderCss(): string {
     .wiki-bc-more-btn:hover, .wiki-bc-more-btn:focus-visible, .wiki-bc-more-btn[aria-expanded="true"] {
       background: var(--tint-neutral); color: var(--text-primary);
     }
-    /* The legend: a row of the bar in flow, under its first row. */
-    .wiki-bc-pop { flex: 1 0 100%; min-width: 0; padding-top: 7px; border-top: 1px solid var(--border-secondary); font-size: 12px; }
+    /* 💬 Discuss at the row's right edge, after the tools. */
+    .wiki-breadcrumb > .wiki-bc-discuss { margin-left: auto; }
+    /* Overview: the trail neither grows nor yields to the tools «Mer» reveals
+       after it, so «Mer» holds still; it is capped to leave the switch, «Mer»
+       and Discuss room on its row (with the gaps 288px in English, 276px in
+       Norwegian, measured 2026-12-03; a switch with the Agent button is wider
+       and sends Discuss to the next row). All keeps the trail's grow, so the
+       tools share its row (e2e/wiki-copy-path.spec.ts). */
+    .wiki-breadcrumb[data-lens="overview"] > .wiki-bc-trail { flex: 0 1 auto; max-width: max(160px, 100% - 300px); }
+    /* The legend: a row of the bar in flow, under the rest, whatever is
+       appended to the bar after it. */
+    .wiki-bc-pop { order: 1; flex: 1 0 100%; min-width: 0; padding-top: 7px; border-top: 1px solid var(--border-secondary); font-size: 12px; }
     .wiki-bc-pop[hidden] { display: none; }
     .wiki-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--text-secondary); }
     .wiki-legend-title { font-weight: 600; color: var(--text-primary); }

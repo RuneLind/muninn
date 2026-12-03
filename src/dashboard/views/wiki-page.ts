@@ -2031,8 +2031,8 @@ function buildWikiPageCss(): string {
     }
 
     /* ── Middle: article pane ──────────────────────────── */
-    /* Breadcrumb bar above the article: the trail, the lens switch, 💬 Discuss,
-       «Mer» and the tools (\`#wikiBcTools\`, the dates too; wiki-quiet-header.ts). */
+    /* Breadcrumb bar above the article: the trail, the lens switch, «Mer», the
+       tools (\`#wikiBcTools\`, the dates too), 💬 Discuss (wiki-quiet-header.ts). */
     .wiki-breadcrumb {
       flex-shrink: 0; display: flex; align-items: center; gap: 8px;
       padding: 9px 24px; border-bottom: 1px solid var(--border-primary);

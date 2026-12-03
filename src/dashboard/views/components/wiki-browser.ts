@@ -159,7 +159,7 @@ import {
   applyHeaderLens,
   setAboutForLens,
   BAR_TOOLS_ID,
-  barMoreHtml,
+  barMoreHtml, barLegendHtml,
   FLAG_HOME_CLASS,
   statusLineHtml,
   wireAbout,
@@ -998,13 +998,13 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     slots.push(`<span class="wiki-bc-touched" title="${esc(touchedLine(dates.touched))}">touched ${esc(dates.touched.label)}</span>`);
   }
   const dateHtml = slots.length ? '<span class="wiki-bc-date">' + slots.join(" · ") + "</span>" : "";
-  // The quiet header: the secondary tools sit in one container, displayed in
-  // All and, in Overview, while «Mer» is open (`wiki-quiet-header.ts`). The
-  // lens switch goes after the trail (`enhanceLens`).
+  // The quiet header: trail, lens switch (`enhanceLens` puts it after the
+  // trail), «Mer», the tools it reveals in Overview, 💬 Discuss, the legend row.
+  const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
   el.innerHTML =
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
-    "</div>" +
+    "</div>" + barMoreHtml(lang) +
     `<div class="wiki-bc-tools" id="${BAR_TOOLS_ID}">` +
     dateHtml +
     // ⧉ Copy path — first in the action cluster because it is about the trail to
@@ -1031,7 +1031,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     // Take this page into a real chat thread: a primary action, in the bar in
     // every lens — see `discussArticleBtnHtml`.
     discussArticleBtnHtml() +
-    barMoreHtml(reader?.language ?? DEFAULT_QUESTION_LANGUAGE, reader?.idLabels);
+    barLegendHtml(lang, reader?.idLabels);
   wireBarMore(el);
   el.style.display = "flex";
 }
