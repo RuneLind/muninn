@@ -6,11 +6,11 @@
  *    counting the page's `<Historic>` sections (`section.historic`); a click
  *    opens any closed `<details>` around the first one and scrolls to it.
  *  - `✋ Du · 3` / `⏳ Venter på fag · 2` / `✉ Utkast, ikke sendt · 2 · 1 d` —
- *    the same kind of pill per `<NextMoves>` lane kind, labelled with the
- *    lane's own `who` (the English `✋ N for you` default only when it has
- *    none), summing the counted lanes' `data-count` (the renderer's count, the
- *    one the index uses too; a lane in a settled section counts nowhere), plus
- *    the lane ages (`decorateLaneAges`), computed here from `data-since`.
+ *    the same kind of pill per `<NextMoves>` lane kind (the first `you` one in
+ *    the status line, where there is one), labelled with the lane's own `who`
+ *    (the English `✋ N for you` default only when it has none), summing the
+ *    counted lanes' `data-count` (the renderer's count, the index's too; a lane
+ *    in a settled section counts nowhere), plus the lane ages from `data-since`.
  *  - `11 decisions` / `5 open` / `17 queries` / `11 cases` — counted pills
  *    (D8), from the stamped DecisionLog items, the Query cards and the
  *    CaseBoard rows not in status `none`; each jumps to its first target.

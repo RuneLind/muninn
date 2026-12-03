@@ -78,6 +78,24 @@ describe("statusLinePill", () => {
   test("no you pill, nothing in the status line", () => {
     expect(statusLinePill([pills[0]!, pills[2]!], 3, "no")).toBeNull();
   });
+  // The caller passes `mineCount` (the viewer's own `you` lanes' open steps)
+  // or null; only a positive count turns the pill into «waiting for you».
+  const table: [mineCount: number | null, lang: "no" | "en", label: string][] = [
+    [2, "no", "✋ 2 venter på deg"],
+    [2, "en", "✋ 2 waiting for you"],
+    [1, "no", "✋ 1 venter på deg"],
+    [0, "no", "✋ Utvikler · 3"],
+    [0, "en", "✋ Utvikler · 3"],
+    [null, "no", "✋ Utvikler · 3"],
+    [null, "en", "✋ Utvikler · 3"],
+  ];
+  for (const [mineCount, lang, label] of table) {
+    test(`mineCount ${mineCount} in ${lang}: «${label}», the same you pill`, () => {
+      const pick = statusLinePill(pills, mineCount, lang)!;
+      expect(pick.label).toBe(label);
+      expect(pick.pill).toBe(pills[1]!);
+    });
+  }
 });
 
 describe("legendIds", () => {

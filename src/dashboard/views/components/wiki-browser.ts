@@ -1020,7 +1020,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     `title="Show in list" aria-label="Show this page in the list">⌖</button>` +
     // A selection's actions (Explain, Fact check, …) are the selection menu's
     // bar and right-click menu (`wiki-selection-menu.ts`, Discuss v2 PR 5).
-    // Always-visible whole-article fact check (markdown pages + explainers).
+    // Whole-article fact check (markdown pages + explainers), one of the tools.
     '<button class="wiki-bc-factcheck wiki-bc-factcheck-article" id="wikiFactcheckArticleBtn" ' +
     'title="Fact-check this whole page against the web">🔎 Fact check</button>' +
     // Another article-level action: turn the page into a pasteable post.
@@ -1691,7 +1691,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         consumeUrlLens();
         document.getElementById("articleWrap")!.innerHTML =
           `<div class="wiki-empty-state">${esc(data.error)}</div>`;
-        // The breadcrumb is the previous page's; its lens chip goes with that article.
+        // The bar's lens switch is the previous page's; it goes with that article.
         removeLensSwitch(document.getElementById("wikiBreadcrumb"));
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
@@ -2205,8 +2205,8 @@ function activateFactcheckSel(sel: string, heading: string): void {
   runAskStream(url, turn);
 }
 
-/** Fact-check the whole current page (`article` mode) — the always-visible
- *  breadcrumb button. Works on markdown pages AND explainers (server reduces the
+/** Fact-check the whole current page (`article` mode) — the top bar's tool
+ *  (in `#wikiBcTools`). Works on markdown pages AND explainers (server reduces the
  *  explainer HTML to prose). No selection needed. */
 function activateFactcheckArticle(): void {
   hideSelectionMenu();
@@ -2844,7 +2844,7 @@ export function boot(): { dispose(): void } {
     e.preventDefault();
     toggleGraph();
   });
-  // `v` swaps Overview and All, as the breadcrumb's lens chip does; a no-op
+  // `v` swaps Overview and All, as the top bar's lens switch does; a no-op
   // where the page shows no lens switch.
   document.addEventListener("keydown", (e) => {
     if (!lensKeyToggles(readerKeyEventOf(e))) return;
@@ -3346,7 +3346,7 @@ export function boot(): { dispose(): void } {
     factcheck: activateFactcheckSel,
     hrefFor: pageUrlByRelPath,
   });
-  // Whole-article Fact check — always visible, needs no selection.
+  // Whole-article Fact check — a bar tool, needs no selection.
   document.addEventListener("mousedown", (e) => {
     const t = e.target as HTMLElement;
     if (t.closest && t.closest("#wikiFactcheckArticleBtn")) activateFactcheckArticle();

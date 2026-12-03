@@ -21,6 +21,8 @@
  * (English words; ⇪ Felles allowlisted, its script a stub that exits 0).
  * Synthetic fixtures only. The stale report, the fact check and the answer
  * export's GET are stubbed per test with `page.route`; no model call, no DB rows.
+ * The lane-control table rewrites the page payload's `reader.roles.viewer` the
+ * same way, to view `plans/baner*.mdx` as each role and as no role.
  *
  * SPAWN ENV: `e2eEnv()` blanks the platform tokens and the instance-profile
  * flags; the spawn sets back the answer groups it needs.
@@ -159,6 +161,23 @@ const WIDTH_PAGE = [
   "",
 ].join("\n");
 
+// Whose lanes the lane control counts: two roles' `you` lanes (fag first as
+// written), a `waiting` lane of utvikler's own, and a done step that is no
+// open step. DONE_LANES_REL: utvikler's `you` lane has every step done.
+const LANES_REL = "plans/baner.mdx";
+const DONE_LANES_REL = "plans/baner-ferdig.mdx";
+const lanesPage = (title: string, lanes: string[][]) =>
+  ["---", `title: ${title}`, "type: plan", "---", "", "<NextMoves>", "", ...lanes.flatMap((l) => [...l, ""]), "</NextMoves>", "", "Banene i parken.", ""].join("\n");
+const LANES_PAGE = lanesPage("Banene i parken", [
+  ['<Lane kind="you" role="fag">', "", "- Velg farge.", "- Velg høyde.", "- Velg pære.", "", "</Lane>"],
+  ['<Lane kind="you" role="utvikler">', "", "- [ ] Monter stolpen.", "- [ ] Koble strømmen.", "- [x] Grav grøften.", "", "</Lane>"],
+  ['<Lane kind="waiting" role="utvikler">', "", "- Svar 1.", "- Svar 2.", "- Svar 3.", "- Svar 4.", "", "</Lane>"],
+]);
+const DONE_LANES_PAGE = lanesPage("Ferdige baner i parken", [
+  ['<Lane kind="you" role="utvikler">', "", "- [x] Monter stolpen.", "- [x] Koble strømmen.", "", "</Lane>"],
+  ['<Lane kind="you" role="fag">', "", "- Velg farge.", "", "</Lane>"],
+]);
+
 const ID_LABELS = {
   S: { one: "Spørsmål", other: "spørsmål" },
   D: { one: "Beslutning", other: "beslutninger" },
@@ -172,6 +191,8 @@ test.beforeAll(async () => {
   for (const [dir, lang] of [["no", "no"], ["en", "en"]] as const) {
     await mkdir(path.join(root, dir, "plans"), { recursive: true });
     await writeFile(path.join(root, dir, REL), PAGE(lang), "utf8");
+    await writeFile(path.join(root, dir, LANES_REL), LANES_PAGE, "utf8");
+    await writeFile(path.join(root, dir, DONE_LANES_REL), DONE_LANES_PAGE, "utf8");
     await writeFile(
       path.join(root, dir, ".wiki-reader.json"),
       JSON.stringify({
@@ -700,6 +721,34 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(r.t).toBeLessThan(r.vh);
   });
 
+
+  // Whose lanes count: the page payload's `reader.roles.viewer` is replaced per
+  // case, so the real view (not «Se som rolle») runs as that viewer.
+  const laneCases: { wiki: string; rel: string; viewer: string[]; label: string; why: string }[] = [
+    { wiki: WIKI, rel: LANES_REL, viewer: ["utvikler"], label: "✋ 2 venter på deg", why: "own you lane only: not fag's, not the own waiting lane, not the done step" },
+    { wiki: WIKI_EN, rel: LANES_REL, viewer: ["utvikler"], label: "✋ 2 waiting for you", why: "the same in English" },
+    { wiki: WIKI, rel: LANES_REL, viewer: ["fag"], label: "✋ 3 venter på deg", why: "the other role's own lane, not utvikler's" },
+    { wiki: WIKI, rel: LANES_REL, viewer: ["drift"], label: "✋ Fag · 5", why: "only other roles' you lanes: the lane pill's own label" },
+    { wiki: WIKI, rel: LANES_REL, viewer: [], label: "✋ Fag · 5", why: "no role: the lane pill's own label" },
+    { wiki: WIKI, rel: DONE_LANES_REL, viewer: ["utvikler"], label: "✋ Fag · 1", why: "own you lane with every step done: the lane pill's own label" },
+  ];
+  for (const c of laneCases) {
+    test(`the lane control as viewer [${c.viewer.join(",")}] on ${c.wiki} ${c.rel}: «${c.label}» (${c.why})`, async ({ page }) => {
+      await page.route(
+        (u) => u.pathname === "/api/wiki/page",
+        async (route) => {
+          const res = await route.fetch();
+          const body = await res.json();
+          body.reader.roles.viewer = c.viewer;
+          await route.fulfill({ response: res, json: body });
+        },
+      );
+      await open(page, { wiki: c.wiki, rel: c.rel });
+      const line = page.locator(".wiki-status-line");
+      await expect(line.locator(".wiki-sl-waiting")).toHaveText(c.label);
+      if (c.label.startsWith("✋ Fag")) await expect(line).not.toContainText(/venter på deg|waiting for you/);
+    });
+  }
 
   test("the viewer's lane control reads «venter på deg» and opens that lane", async ({ page }) => {
     await open(page);

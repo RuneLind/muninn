@@ -2031,8 +2031,8 @@ function buildWikiPageCss(): string {
     }
 
     /* ── Middle: article pane ──────────────────────────── */
-    /* Breadcrumb bar above the article (wiki / folder / page · updated), also the
-       stable home for the Explain affordance — shown only while a selection exists. */
+    /* Breadcrumb bar above the article: the trail, the lens switch, 💬 Discuss,
+       «Mer» and the tools (\`#wikiBcTools\`, the dates too; wiki-quiet-header.ts). */
     .wiki-breadcrumb {
       flex-shrink: 0; display: flex; align-items: center; gap: 8px;
       padding: 9px 24px; border-bottom: 1px solid var(--border-primary);
@@ -2088,7 +2088,7 @@ function buildWikiPageCss(): string {
     .wiki-bc-fallback { text-decoration: underline dotted var(--text-muted); text-underline-offset: 2px; }
     .wiki-bc-nosession { font-style: italic; color: var(--text-muted); }
     .wiki-bc-touched { color: var(--text-muted); text-decoration: underline dotted; text-underline-offset: 2px; }
-    /* The whole-page Fact check — a quieter outline treatment, always visible
+    /* The whole-page Fact check — a quieter outline treatment, one of the tools
        (a selection's Fact check is the selection menu's, Discuss v2 PR 5). */
     /* …and "💬 Discuss" (chat) and "📤 Share" (a pasteable post) share that
        treatment: all three are article-level actions on the same breadcrumb row. */
