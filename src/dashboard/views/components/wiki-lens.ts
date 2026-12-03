@@ -636,8 +636,9 @@ export function lensKeyToggles(e: ReaderKeyEvent & { shiftKey?: boolean }): bool
   return e.key === "v" || e.key === "V";
 }
 
-/** `v`: Overview and All swap on the page in `wrap`. False, and nothing happens, where the switch is not on screen: no
- *  article is (an explainer, the start view, an answer), or the lenses do not differ there. */
+/** `v`: Overview and All swap on the page in `wrap`. False, and nothing happens, where the switch is not on screen: the
+ *  view has no article `enhanceLens` ran on (an explainer, the start view; an Ask answer's own `.wiki-ask-article`), or the
+ *  lenses do not differ there. */
 export function toggleLens(wrap: ParentNode): boolean {
   const article = wrap.querySelector<HTMLElement>(".wiki-article");
   const ctx = article ? contexts.get(article) : undefined;
