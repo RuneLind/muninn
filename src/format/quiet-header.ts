@@ -6,6 +6,7 @@
 
 import type { QuestionLanguage } from "./question-labels.ts";
 import type { IdLabels } from "./reader-lens.ts";
+import { isCalendarDay } from "./calendar-day.ts";
 
 type Lang = QuestionLanguage;
 
@@ -44,11 +45,12 @@ const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/;
 
 /** The status line's date: «oppdatert 16.11» in `now`'s year, «oppdatert
  *  16.11.2025» otherwise; "updated 2026-11-16" in English. A value that is not
- *  an ISO day prints as written; none gives null. */
+ *  a calendar day (`2026-13-45` included) prints as written; none gives null. */
 export function updatedWords(date: string | null | undefined, lang: Lang, now: Date): string | null {
   const d = date?.trim();
   if (!d) return null;
-  const m = ISO_DAY_RE.exec(d);
+  const hit = ISO_DAY_RE.exec(d);
+  const m = hit && isCalendarDay(`${hit[1]}-${hit[2]}-${hit[3]}`) ? hit : null;
   if (lang === "en") return `updated ${m ? `${m[1]}-${m[2]}-${m[3]}` : d}`;
   if (!m) return `oppdatert ${d}`;
   return `oppdatert ${m[3]}.${m[2]}${Number(m[1]) === now.getFullYear() ? "" : `.${m[1]}`}`;

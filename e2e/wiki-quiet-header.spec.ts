@@ -43,6 +43,7 @@ const WIKI = "e2e-quiet";
 const WIKI_EN = "e2e-quiet-en";
 const REL = "plans/lykt.mdx";
 const ANSWERS_REL = "plans/svar.mdx";
+const CREATED_REL = "plans/ny-lykt.mdx";
 const YEAR = new Date().getFullYear();
 
 const PAGE = (lang: "no" | "en") =>
@@ -133,6 +134,8 @@ test.beforeAll(async () => {
   }
   // A page with a `<Question>`: the answer export mounts in the tools.
   await writeFile(path.join(root, "no", ANSWERS_REL), ["---", "title: Svar om lyktene", "type: plan", "---", "", '<Question id="q-1">', "", "**Hvilken farge?**", "", "</Question>", ""].join("\n"), "utf8");
+  // A page created and never updated: no date in the status line.
+  await writeFile(path.join(root, "no", CREATED_REL), ["---", "title: Ny lykt ved dammen", "type: plan", `created: ${YEAR}-05-04`, "---", "", "Lykten ved dammen er bestilt.", ""].join("\n"), "utf8");
   // An explainer: no lens, so the tools stay displayed whatever «Mer» does.
   await writeFile(path.join(root, "no", "plans", "forklaring.html"), "<!doctype html><html><head><title>Forklaring om lyktene</title></head><body><p>Lyktene forklart.</p></body></html>", "utf8");
   // ⇪ Felles on the English wiki only; nothing here runs the script but its status.
@@ -171,8 +174,10 @@ test.afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-/** The page's own stale report: quiet (nothing to check) unless `flag`. */
-async function stubStale(page: Page, flag: "none" | "stale" | "review"): Promise<void> {
+type StaleFlag = "none" | "stale" | "review" | "row";
+/** The page's own stale report: quiet (nothing to check) unless `flag`; `row`
+ *  is quiet with one linking row offering a verdict. */
+async function stubStale(page: Page, flag: StaleFlag): Promise<void> {
   await page.route(
     (u) => u.pathname === "/api/wiki/stale" && u.searchParams.has("page"),
     (route) =>
@@ -182,14 +187,29 @@ async function stubStale(page: Page, flag: "none" | "stale" | "review"): Promise
         body: JSON.stringify({
           page: { relPath: REL, title: "x" },
           hits: [],
-          buckets: { counts: { toCheck: flag === "stale" ? 2 : 0 }, linking: [] },
+          buckets: {
+            counts: { toCheck: flag === "stale" ? 2 : 0 },
+            linking: flag === "row" ? [{ relPath: ANSWERS_REL, title: "Svar om lyktene", bucket: "toCheck", passages: [{ line: 1, text: "Lyktene står.", claim: "Lyktene står." }] }] : [],
+          },
           ...(flag === "review" ? { inReview: { fixes: 1 } } : {}),
         }),
       }),
   );
 }
 
-async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "overview" | "all"; width?: number; stale?: "none" | "stale" | "review" } = {}) {
+/** Answer the page's next stale reports with `flag`; Check fails at once,
+ *  which reloads the report. */
+async function restub(page: Page, flag: StaleFlag): Promise<void> {
+  await page.unrouteAll();
+  await stubStale(page, flag);
+  await page.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+}
+/** Check from the STALE tab, without moving focus or the pointer. */
+async function clickCheck(page: Page): Promise<void> {
+  await page.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
+}
+
+async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "overview" | "all"; width?: number; stale?: StaleFlag } = {}) {
   await page.setViewportSize({ width: opts.width ?? 1500, height: 950 });
   await stubStale(page, opts.stale ?? "none");
   await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}`);
@@ -646,6 +666,63 @@ test.describe("Wiki reader: the quiet header", () => {
     await page.unrouteAll();
     await open(page, { stale: "review" });
     await expect(page.locator(".wiki-status-line #wikiStalePill .wiki-stale-pill-review")).toBeVisible();
+  });
+
+  test("a page with only `created` shows no date in the status line", async ({ page }) => {
+    await open(page, { rel: CREATED_REL });
+    await expect(page.locator(".wiki-status-line")).toBeVisible();
+    await expect(page.locator(".wiki-status-line .wiki-sl-updated")).toHaveCount(0);
+    await expect(page.locator(".wiki-status-line")).not.toContainText("oppdatert");
+  });
+
+  test("Overview: a flagged pill with keyboard focus repainted quiet goes into the closed «Om siden», focus to its button", async ({ page }) => {
+    await open(page, { stale: "stale" });
+    const pill = page.locator(".wiki-status-line #wikiStalePill .wiki-stale-pill");
+    await expect(pill).toBeVisible();
+    await aboutBtn(page).focus();
+    await tabTo(page, ".wiki-status-line #wikiStalePill .wiki-stale-pill", true);
+    await restub(page, "none");
+    await clickCheck(page);
+    await expect(page.locator(".wiki-meta-row #wikiStalePill .wiki-stale-pill.none")).toHaveCount(1);
+    await expect(about(page)).toBeHidden();
+    await expect(aboutBtn(page)).toBeFocused();
+  });
+
+  test("All: a flagged pill with keyboard focus repainted quiet keeps focus in the open «Om siden»", async ({ page }) => {
+    await open(page, { lens: "all", stale: "stale" });
+    await aboutBtn(page).focus();
+    await tabTo(page, ".wiki-status-line #wikiStalePill .wiki-stale-pill", true);
+    await restub(page, "none");
+    await clickCheck(page);
+    const quiet = page.locator(".wiki-meta-row #wikiStalePill .wiki-stale-pill.none");
+    await expect(quiet).toBeVisible();
+    await expect(quiet).toBeFocused();
+  });
+
+  test("a quiet pill with keyboard focus in the open «Om siden» repainted flagged rises with focus", async ({ page }) => {
+    await open(page, { lens: "all", stale: "row" });
+    await aboutBtn(page).focus();
+    await tabTo(page, ".wiki-meta-row #wikiStalePill .wiki-stale-pill.none");
+    await restub(page, "stale");
+    await page.route("**/api/wiki/stale/verdict", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+    await page.evaluate(() => document.querySelector<HTMLElement>('#staleBody [data-stale-verdict="true"]')!.click());
+    const flagged = page.locator(".wiki-status-line #wikiStalePill .wiki-stale-pill:not(.none)");
+    await expect(flagged).toBeVisible();
+    await expect(flagged).toBeFocused();
+  });
+
+  test("a press under way on the flagged pill survives a repaint to quiet: the click opens STALE, then the pill goes home", async ({ page }) => {
+    await open(page, { lens: "all", stale: "stale" });
+    const pill = page.locator("#wikiStalePill .wiki-stale-pill");
+    const box = (await pill.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await restub(page, "none");
+    await clickCheck(page);
+    await expect(page.locator("#wikiStalePill .wiki-stale-pill.none")).toHaveCount(1);
+    await page.mouse.up();
+    await expect(page.locator('.wiki-conn-tab[data-conntab="stale"]')).toHaveClass(/\bactive\b/);
+    await expect(page.locator(".wiki-meta-row #wikiStalePill .wiki-stale-pill.none")).toHaveCount(1);
   });
 
   test("English words", async ({ page }) => {

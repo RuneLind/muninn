@@ -157,6 +157,7 @@ import { mountAnswerExport, unmountAnswerExport } from "./wiki-answer-export.ts"
 import {
   aboutOpenTag,
   applyHeaderLens,
+  setAboutForLens,
   BAR_TOOLS_ID,
   barMoreHtml,
   FLAG_HOME_CLASS,
@@ -1907,6 +1908,7 @@ function applyDisplay(): void {
   // One class on the pane, not one per child: a child built while graph mode
   // is on (an Agent pane from the lens switch) is hidden by the same CSS rule.
   wrap.classList.toggle(GRAPH_ON_CLASS, on);
+  if (on !== wasOn) setAboutForLens(wrap, lensOf(wrap.querySelector(".wiki-article"))); // graph mode holds «Om siden» open
   if (!on) {
     removeGraph();
     if (wasOn) wrap.scrollTop = readingScrollTop;
@@ -2836,8 +2838,8 @@ export function boot(): { dispose(): void } {
     // Any open modal or menu, not only one around the focused element
     // (`modalOpen` says why).
     const toggles = graphKeyToggles(readerKeyEventOf(e));
-    // Only where the toggle is on screen: an article or an issue graph, on a
-    // wiki with a tracker — never the overview or an Ask answer.
+    // Only where the toggle is rendered (in Overview perhaps in a closed «Om siden», which graph
+    // mode opens): an article or issue graph on a tracker wiki, never the overview or an Ask answer.
     if (!toggles || !document.getElementById(GRAPH_TOGGLE_ID)) return;
     e.preventDefault();
     toggleGraph();

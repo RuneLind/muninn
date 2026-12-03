@@ -51,6 +51,14 @@ describe("updatedWords", () => {
     expect(updatedWords("last week", "no", now)).toBe("oppdatert last week");
     expect(updatedWords(undefined, "en", now)).toBeNull();
   });
+  test("an impossible day prints as written, in both languages", () => {
+    expect(updatedWords("2026-13-45", "no", now)).toBe("oppdatert 2026-13-45");
+    expect(updatedWords("2026-02-30", "en", now)).toBe("updated 2026-02-30");
+  });
+  test("a real day with a time suffix still formats", () => {
+    expect(updatedWords("2026-11-16T08:00:00Z", "no", now)).toBe("oppdatert 16.11");
+    expect(updatedWords("2026-11-16 08:00", "no", now)).toBe("oppdatert 16.11");
+  });
 });
 
 describe("statusLinePill", () => {

@@ -19,8 +19,9 @@
  *   line only while they flag something ({@link placeHeadFlags}), and «Om
  *   siden ▾».
  * - **«Om siden»** (`#wikiAboutPage`): the meta row and the provenance strip.
- *   Closed in Overview, open in All, set at each render and lens change
- *   ({@link setAboutOpen}); the button flips it for this view only.
+ *   Closed in Overview, open in All and while the pane shows the graph, set at
+ *   each render, lens change and graph mode change ({@link setAboutForLens});
+ *   the button flips it for this view only.
  *
  * Nothing runs at import. No document or window listener, no timer, no
  * module state: the open state is the button's `aria-expanded`.
@@ -35,6 +36,7 @@ import {
   updatedWords,
 } from "../../../format/quiet-header.ts";
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
+import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 type Lang = QuestionLanguage;
@@ -57,19 +59,20 @@ export const MORE_POP_ID = "wikiMorePop";
 
 /** The status line, without the lane control and the flags (placed later). */
 export function statusLineHtml(
-  m: { plan_status?: string; updated?: string; created?: string },
+  m: { plan_status?: string; updated?: string },
   lang: Lang,
   now: Date = new Date(),
 ): string {
   const word = planStateWord(m.plan_status, lang);
-  const updated = updatedWords(m.updated || m.created, lang, now);
+  // `updated` only: a creation date is no update.
+  const updated = updatedWords(m.updated, lang, now);
   const w = HEAD_WORDS[lang];
   return (
     `<div class="${STATUS_LINE_CLASS}">` +
     (word
       ? `<span class="${SL_STATE_CLASS}" data-plan-status="${esc(m.plan_status!)}"><span class="wiki-sl-dot plan-${esc(m.plan_status!)}" aria-hidden="true"></span>${esc(word)}</span>`
       : "") +
-    (updated ? `<span class="${SL_UPDATED_CLASS}" title="${esc(m.updated || m.created || "")}">${esc(updated)}</span>` : "") +
+    (updated ? `<span class="${SL_UPDATED_CLASS}" title="${esc(m.updated!)}">${esc(updated)}</span>` : "") +
     `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span>` +
     `<button type="button" class="${ABOUT_BTN_CLASS}" aria-expanded="true" aria-controls="${ABOUT_ID}" title="${esc(w.aboutTitle)}">${esc(w.about)} <span class="wiki-about-caret" aria-hidden="true">▾</span></button>` +
     `</div>`
@@ -82,12 +85,21 @@ export function aboutOpenTag(): string {
 }
 
 /** Open or close «Om siden» in `root`. Closed is `hidden`: not displayed and
- *  nothing in it focusable. */
+ *  nothing in it focusable, so focus inside it goes to its button. */
 export function setAboutOpen(root: ParentNode, open: boolean): void {
   const about = root.querySelector<HTMLElement>(`.${ABOUT_CLASS}`);
   const btn = root.querySelector<HTMLButtonElement>(`.${ABOUT_BTN_CLASS}`);
+  const had = document.activeElement;
   if (about) about.hidden = !open;
   if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!open && btn && had && about?.contains(had)) btn.focus({ preventScroll: true });
+}
+
+/** «Om siden» as `lens` has it (closed in Overview, open otherwise), held open
+ *  while `articleRoot` shows the graph: graph mode's toggle is in its meta row. */
+export function setAboutForLens(articleRoot: ParentNode, lens: Lens | null): void {
+  const graph = articleRoot instanceof Element && articleRoot.classList.contains(GRAPH_ON_CLASS);
+  setAboutOpen(articleRoot, graph || lens !== "overview");
 }
 
 /** The «Om siden» button's click, once per rendered head. */
@@ -154,9 +166,9 @@ export function wireBarMore(bar: HTMLElement): void {
 }
 
 /** The header follows the lens: «Om siden» closed in Overview and open
- *  otherwise, «Mer» closed. */
+ *  otherwise (open in graph mode), «Mer» closed. */
 export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
-  setAboutOpen(articleRoot, lens !== "overview");
+  setAboutForLens(articleRoot, lens);
   if (!bar) return;
   bar.dataset.lens = lens;
   setBarMore(bar, false, lens);
@@ -173,24 +185,54 @@ function flagged(slot: Element): boolean {
 }
 
 /** Move the stale pill and the status-date line to the status line while they
- *  flag something, and back to the meta row when quiet. The same nodes, so
- *  their painter and its locators keep working. */
+ *  flag something, and back to the meta row when quiet, the pill before the
+ *  line in both. The same nodes, so their painter and its locators keep
+ *  working; a slot already in place is not touched. A slot under a press
+ *  (`:active`) stays until the press ends there or leaves it, so the press
+ *  lands. Focus in a moved slot is put back, or on «Om siden» when the slot
+ *  went into it closed. */
 export function placeHeadFlags(): void {
   const flags = document.querySelector(`.${STATUS_LINE_CLASS} > .${SL_FLAGS_CLASS}`);
   const home = document.querySelector(`.wiki-meta-row .${FLAG_HOME_CLASS}`);
   if (!flags || !home) return;
+  const had = document.activeElement as HTMLElement | null;
+  let refocus = false;
   for (const id of ["wikiStalePill", "wikiStatusDate"]) {
     const slot = document.getElementById(id);
     if (!slot) continue;
     const to = flagged(slot) ? flags : home;
-    if (slot.parentElement !== to) to.append(slot);
+    // The hosts hold only these two slots: the pill goes before a line there.
+    const before = id === "wikiStalePill" ? to.querySelector(":scope > #wikiStatusDate") : null;
+    if (slot.parentElement === to && (!before || slot.nextElementSibling === before)) continue;
+    if (slot.matches(":active")) {
+      // One listener per type: the same function is never added twice.
+      for (const type of ["click", "pointerleave", "focusout"]) slot.addEventListener(type, placeHeadFlags, { once: true });
+      continue;
+    }
+    if (had && slot.contains(had)) refocus = true;
+    to.insertBefore(slot, before);
   }
-  // Slot order: the pill before the line, in both homes.
-  for (const host of [flags, home]) {
-    const pill = host.querySelector(":scope > #wikiStalePill");
-    const line = host.querySelector(":scope > #wikiStatusDate");
-    if (pill && line && pill.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_PRECEDING) line.before(pill);
+  if (!refocus || !had || document.activeElement === had) return;
+  if (displayed(had)) had.focus({ preventScroll: true });
+  else document.querySelector<HTMLElement>(`.${STATUS_LINE_CLASS} > .${ABOUT_BTN_CLASS}`)?.focus({ preventScroll: true });
+}
+
+/** Paint `html` into a stale slot, keeping its one element when the new html
+ *  is one element of the same tag: a rebuilt button loses focus and a press
+ *  under way (#840). */
+export function paintSlot(slot: Element, html: string): void {
+  if (slot.innerHTML === html) return;
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  const old = slot.firstElementChild;
+  const next = t.content.firstElementChild;
+  if (!old || !next || slot.childNodes.length !== 1 || t.content.childNodes.length !== 1 || old.tagName !== next.tagName) {
+    slot.innerHTML = html;
+    return;
   }
+  for (const a of Array.from(old.attributes)) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name);
+  for (const a of Array.from(next.attributes)) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  if (old.innerHTML !== next.innerHTML) old.innerHTML = next.innerHTML;
 }
 
 /** The reader's CSS for the bar, the status line, «Om siden» and the measures. */
