@@ -684,6 +684,88 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(aboutBtn(page)).toBeFocused();
   });
 
+  // PR 930 fix round 1 batch 8, finding 1: a lens change that hides the
+  // focused control. Focus inside «Om siden» and on a tool is reached with Tab;
+  // «Mer», the «Om siden» button and the article link with `.focus()`; body by
+  // blurring; `hidden-ref` is a link put into a line-ref group, which Overview
+  // hides in the article (the fixture's refs name no repo, so are no links).
+  // `dispatch` runs the switch button's click with no focus move, so
+  // the switch path meets every starting focus; a real click focuses the button.
+  const ARTICLE_LINK = ".wiki-article a[href]:not(.code-ref-group *)";
+  type Spot = "in-about" | "tool" | "more" | "about-btn" | "article-link" | "body" | "hidden-ref";
+  for (const how of ["v", "click", "dispatch"] as const) {
+    for (const change of ["all→overview", "overview+mer→all"] as const) {
+      for (const spot of ["in-about", "tool", "more", "about-btn", "article-link", "body", "hidden-ref"] as Spot[]) {
+        if (spot === "hidden-ref" && change !== "all→overview") continue;
+        test(`focus after a lens change: ${how}, ${change}, from ${spot}`, async ({ page }) => {
+          const toAll = change === "overview+mer→all";
+          await open(page, { lens: toAll ? "overview" : "all" });
+          if (toAll) await more(page).click();
+          if (spot === "in-about") {
+            if (toAll) await aboutBtn(page).click();
+            await aboutBtn(page).focus();
+            await tabTo(page, "#wikiAboutPage :is(a[href], button)");
+          } else if (spot === "tool") {
+            await more(page).focus();
+            await tabTo(page, "#wikiBcTools .wiki-bc-copy[data-copy-path]");
+          } else if (spot === "more") await more(page).focus();
+          else if (spot === "about-btn") await aboutBtn(page).focus();
+          else if (spot === "article-link") await page.locator(ARTICLE_LINK).first().focus();
+          else if (spot === "hidden-ref") {
+            await page.locator(".wiki-article .code-ref-group").first().evaluate((g) => g.insertAdjacentHTML("beforeend", '<a href="#lykt" id="probeRef">ref</a>'));
+            await page.locator("#probeRef").focus();
+          }
+          else await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          const before = await page.evaluate(() => {
+            const a = document.activeElement!;
+            a.setAttribute("data-focus-was", "");
+            return a === document.body ? "body" : `${a.tagName}.${a.className}`;
+          });
+          expect(before === "body").toBe(spot === "body");
+          const target = toAll ? "all" : "overview";
+          const sw = `.wiki-lens-switch [data-lens="${target}"]`;
+          if (how === "v") await page.keyboard.press("v");
+          else if (how === "click") await page.locator(sw).click();
+          else await page.locator(sw).evaluate((b: HTMLElement) => b.click());
+          expect(await lensOf(page)).toBe(target);
+          const want =
+            how === "click" ? sw
+            : spot === "in-about" && !toAll ? ".wiki-status-line .wiki-about-btn"
+            : (spot === "tool" || spot === "hidden-ref") && !toAll ? "#wikiMoreBtn"
+            : "[data-focus-was]";
+          const now = await page.evaluate((sel) => {
+            const a = document.activeElement!;
+            return { body: a === document.body, matches: a.matches(sel), displayed: a.getClientRects().length > 0, what: `${a.tagName}.${a.className}` };
+          }, want);
+          // Body only when it was body (and no click focused the switch).
+          expect(now, `from ${before}`).toEqual({ body: spot === "body" && how !== "click", matches: true, displayed: true, what: now.what });
+        });
+      }
+    }
+  }
+
+  // PR 930 fix round 1 batch 8, finding 3: «Mer»'s title names the tools only where it shows them.
+  test("«Mer»'s title follows the lens: Overview, v, v, a page opened in All, another page", async ({ page }) => {
+    const TOOLS = "Flere verktøy og forklaring av merkene";
+    const LEGEND = "Forklaring av merkene";
+    const titleFor = async () => ((await lensOf(page)) === "overview" ? TOOLS : LEGEND);
+    await open(page);
+    await expect(more(page)).toHaveAttribute("title", TOOLS);
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("all");
+    await expect(more(page)).toHaveAttribute("title", LEGEND);
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("overview");
+    await expect(more(page)).toHaveAttribute("title", TOOLS);
+    await open(page, { lens: "all" });
+    await expect(more(page)).toHaveAttribute("title", LEGEND);
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
+    await expect(more(page)).toHaveAttribute("title", await titleFor());
+    await page.keyboard.press("v");
+    await expect(more(page)).toHaveAttribute("title", await titleFor());
+  });
+
   test("another page and a re-render set «Mer» closed", async ({ page }) => {
     await open(page);
     await more(page).click();
@@ -710,6 +792,8 @@ test.describe("Wiki reader: the quiet header", () => {
     // A fresh bar is closed: no lens re-closes it on an explainer.
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
     await expect(pop(page)).toBeHidden();
+    // No lens, so the legend only, as drawn and after «Mer» is used (an explainer's bar is in English).
+    await expect(more(page)).toHaveAttribute("title", "What the marks mean");
     const fc = page.locator("#wikiFactcheckArticleBtn");
     await expect(fc).toBeVisible();
     await more(page).click();
@@ -718,6 +802,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(pop(page)).toBeHidden();
     await expect(fc).toBeVisible();
     await expect(more(page)).toHaveAttribute("aria-controls", "wikiMorePop");
+    await expect(more(page)).toHaveAttribute("title", "What the marks mean");
   });
 
   test("with «Mer» open the scroller under the bar still lands an in-page jump in view", async ({ page }) => {
@@ -1019,6 +1104,10 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(line.locator(".wiki-sl-waiting")).toHaveText("✋ 2 waiting for you");
     await expect(aboutBtn(page)).toHaveText(/^About this page/);
     await expect(more(page)).toHaveText(/^More/);
+    await expect(more(page)).toHaveAttribute("title", "More tools, and what the marks mean");
+    await page.keyboard.press("v");
+    await expect(more(page)).toHaveAttribute("title", "What the marks mean");
+    await page.keyboard.press("v");
     await more(page).click();
     await expect(pop(page).locator(".wiki-legend-pair")).toHaveText(["D7Decision", "S4Question"]);
   });

@@ -76,11 +76,13 @@ export function statusLinePill<P extends { kind: string; label: string }>(
 
 export const HEAD_WORDS: Record<
   Lang,
-  { more: string; moreTitle: string; about: string; aboutTitle: string; legend: string; waiting: string; states: string }
+  // «Mer»'s title: `moreTitle` in Overview (it shows the tools), `moreTitleLegend` otherwise.
+  { more: string; moreTitle: string; moreTitleLegend: string; about: string; aboutTitle: string; legend: string; waiting: string; states: string }
 > = {
   no: {
     more: "Mer",
     moreTitle: "Flere verktøy og forklaring av merkene",
+    moreTitleLegend: "Forklaring av merkene",
     about: "Om siden",
     aboutTitle: "Vis eller skjul fakta om siden: type, merkelapper, tellinger og Jira",
     legend: "Merkene",
@@ -90,6 +92,7 @@ export const HEAD_WORDS: Record<
   en: {
     more: "More",
     moreTitle: "More tools, and what the marks mean",
+    moreTitleLegend: "What the marks mean",
     about: "About this page",
     aboutTitle: "Show or hide the facts about this page: type, tags, counts and Jira",
     legend: "Marks",

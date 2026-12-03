@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PLAN_STATUS_VALUES } from "../wiki/store.ts";
 import { PLAN_STATUSES } from "../plans/constants.ts";
-import { PLAN_STATE_WORDS, legendIds, planStateWord, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
+import { HEAD_WORDS, PLAN_STATE_WORDS, legendIds, planStateWord, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
@@ -110,5 +110,19 @@ describe("legendIds", () => {
       { id: "D7", noun: "Decision" },
       { id: "S4", noun: "Question" },
     ]);
+  });
+});
+
+describe("«Mer»'s titles", () => {
+  // Overview: «Mer» shows the tools and the legend; All: only the legend.
+  test("Norwegian: the tools and the legend in Overview, the legend only otherwise", () => {
+    expect(HEAD_WORDS.no.moreTitle).toBe("Flere verktøy og forklaring av merkene");
+    expect(HEAD_WORDS.no.moreTitleLegend).toBe("Forklaring av merkene");
+    expect(HEAD_WORDS.no.moreTitleLegend).not.toMatch(/verktøy/i);
+  });
+  test("English: the tools and the legend in Overview, the legend only otherwise", () => {
+    expect(HEAD_WORDS.en.moreTitle).toBe("More tools, and what the marks mean");
+    expect(HEAD_WORDS.en.moreTitleLegend).toBe("What the marks mean");
+    expect(HEAD_WORDS.en.moreTitleLegend).not.toMatch(/tool/i);
   });
 });

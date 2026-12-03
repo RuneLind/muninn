@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SL_UPDATED_CLASS, statusLineHtml } from "./wiki-quiet-header.ts";
+import { SL_UPDATED_CLASS, barMoreHtml, statusLineHtml } from "./wiki-quiet-header.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
@@ -14,5 +14,18 @@ describe("statusLineHtml's date", () => {
   test("`updated` is the date item, its hover text the value as written", () => {
     const html = statusLineHtml(both, "no", now);
     expect(html).toContain(`<span class="${SL_UPDATED_CLASS}" title="2026-03-14">oppdatert 14.03</span>`);
+  });
+});
+
+describe("barMoreHtml's titles", () => {
+  // Titled for no lens (All's, the legend); the lens picks from the two data attributes.
+  test.each([
+    ["no", "Forklaring av merkene", "Flere verktøy og forklaring av merkene"],
+    ["en", "What the marks mean", "More tools, and what the marks mean"],
+  ] as const)("%s", (lang, legend, tools) => {
+    const html = barMoreHtml(lang);
+    expect(html).toContain(`title="${legend}"`);
+    expect(html).toContain(`data-title-legend="${legend}"`);
+    expect(html).toContain(`data-title-tools="${tools}"`);
   });
 });

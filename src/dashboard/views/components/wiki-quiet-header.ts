@@ -10,12 +10,14 @@
  *   is a disclosure toggled only by its button ({@link setBarMore}): open, it
  *   displays the legend as an in-flow row of the bar and, in Overview, the
  *   tools, which appear after it, so it holds still (the Overview trail does
- *   not grow). Closed at each bar render and lens change, left as it is when
- *   the same lens is applied again. A late item goes before the legend row
- *   ({@link appendToBar}). A tool is displayed
- *   while it is used, so its result shows and a surface it opened hands focus
- *   back to it. Known gap: «Mer» closed by its button while the non-modal Ask
- *   Claude Code panel is open, then the panel closed, leaves focus on <body>.
+ *   not grow). Closed at each lens change and bar render (a new page, and an
+ *   in-place reload of the same page, as after a fact check is appended), left
+ *   as it is when the same lens is applied again. A late item goes before the
+ *   legend row ({@link appendToBar}). A tool is displayed while it is used, so
+ *   its result shows and a surface it opened hands focus back to it; a message
+ *   a tool writes while the tools are hidden is neither shown nor announced.
+ *   Known gap: the non-modal Ask Claude Code panel closed after a lens change
+ *   hid its opener (`v` from its Copy button) leaves focus on its hidden control.
  * - **Status line** (`.wiki-status-line`, first row under the title): the
  *   state dot and word, the updated date, the viewer's lane control
  *   (`wiki-report-blocks.ts` places it), the stale pill and the status-date
@@ -87,22 +89,35 @@ export function aboutOpenTag(): string {
   return `<div class="${ABOUT_CLASS}" id="${ABOUT_ID}">`;
 }
 
+const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
+
+/** Where focus goes when what had it (`had`, read before the hide) is no
+ *  longer displayed: «Om siden»'s button when it was in «Om siden» (in
+ *  `root`), else «Mer» (in `bar`). A displayed element (body included) is left alone. */
+function refocus(had: Element | null, root: ParentNode | null, bar: HTMLElement | null): void {
+  if (!had || displayed(had)) return;
+  const inAbout = root?.querySelector(`.${ABOUT_CLASS}`)?.contains(had);
+  const to = inAbout ? root!.querySelector<HTMLElement>(`.${ABOUT_BTN_CLASS}`) : bar?.querySelector<HTMLElement>(`#${MORE_BTN_ID}`);
+  to?.focus({ preventScroll: true });
+}
+
 /** Open or close «Om siden» in `root`. Closed is `hidden`: not displayed and
- *  nothing in it focusable, so focus inside it goes to its button. */
-export function setAboutOpen(root: ParentNode, open: boolean): void {
+ *  nothing in it focusable, so focus inside it goes to its button, unless the
+ *  caller places focus itself (`focus` false). */
+export function setAboutOpen(root: ParentNode, open: boolean, focus = true): void {
   const about = root.querySelector<HTMLElement>(`.${ABOUT_CLASS}`);
   const btn = root.querySelector<HTMLButtonElement>(`.${ABOUT_BTN_CLASS}`);
   const had = document.activeElement;
   if (about) about.hidden = !open;
   if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
-  if (!open && btn && had && about?.contains(had)) btn.focus({ preventScroll: true });
+  if (focus) refocus(had, root, null);
 }
 
 /** «Om siden» as `lens` has it (closed in Overview, open otherwise), held open
  *  while `articleRoot` shows the graph: graph mode's toggle is in its meta row. */
-export function setAboutForLens(articleRoot: ParentNode, lens: Lens | null): void {
+export function setAboutForLens(articleRoot: ParentNode, lens: Lens | null, focus = true): void {
   const graph = articleRoot instanceof Element && articleRoot.classList.contains(GRAPH_ON_CLASS);
-  setAboutOpen(articleRoot, graph || lens !== "overview");
+  setAboutOpen(articleRoot, graph || lens !== "overview", focus);
 }
 
 /** The «Om siden» button's click, once per rendered head. */
@@ -135,7 +150,8 @@ export function barMoreHtml(lang: Lang): string {
   const w = HEAD_WORDS[lang];
   return (
     `<div class="wiki-bc-more">` +
-    `<button type="button" class="wiki-bc-more-btn" id="${MORE_BTN_ID}" aria-expanded="false" aria-controls="${MORE_POP_ID}" title="${esc(w.moreTitle)}">${esc(w.more)} <span aria-hidden="true">▾</span></button>` +
+    // Titled for no lens (All's); `setBarMore` picks one per lens.
+    `<button type="button" class="wiki-bc-more-btn" id="${MORE_BTN_ID}" aria-expanded="false" aria-controls="${MORE_POP_ID}" title="${esc(w.moreTitleLegend)}" data-title-tools="${esc(w.moreTitle)}" data-title-legend="${esc(w.moreTitleLegend)}">${esc(w.more)} <span aria-hidden="true">▾</span></button>` +
     `</div>`
   );
 }
@@ -154,23 +170,24 @@ export function appendToBar(bar: HTMLElement, html: string): void {
   else bar.insertAdjacentHTML("beforeend", html);
 }
 
-const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
-
 /** Set «Mer» open or closed in `bar` for its lens (`data-lens`; none, as on an
  *  explainer, counts as All): the legend row, and in Overview the tools, are
- *  displayed only while open. Focus on something this hides goes to «Mer». */
-function setBarMore(bar: HTMLElement, open: boolean, lens = bar.dataset.lens): void {
+ *  displayed only while open; its title and `aria-controls` name what it
+ *  shows in that lens. Focus on something this hides goes to «Mer», unless
+ *  the caller places focus itself (`focus` false). */
+function setBarMore(bar: HTMLElement, open: boolean, lens = bar.dataset.lens, focus = true): void {
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
   const pop = bar.querySelector<HTMLElement>(`#${MORE_POP_ID}`);
   const tools = bar.querySelector<HTMLElement>(`#${BAR_TOOLS_ID}`);
   if (!btn || !pop) return;
   const had = document.activeElement;
-  const overview = lens === "overview";
+  const overview = lens === "overview" && !!tools;
   pop.hidden = !open;
   if (tools) tools.hidden = overview && !open;
   btn.setAttribute("aria-expanded", open ? "true" : "false");
-  btn.setAttribute("aria-controls", overview && tools ? `${BAR_TOOLS_ID} ${MORE_POP_ID}` : MORE_POP_ID);
-  if (had && had !== document.body && !displayed(had)) btn.focus({ preventScroll: true });
+  btn.setAttribute("aria-controls", overview ? `${BAR_TOOLS_ID} ${MORE_POP_ID}` : MORE_POP_ID);
+  btn.title = (overview ? btn.dataset.titleTools : btn.dataset.titleLegend) ?? btn.title;
+  if (focus) refocus(had, null, bar);
 }
 
 /** Wire «Mer» in a freshly drawn bar: its button is the only thing that
@@ -185,10 +202,14 @@ export function wireBarMore(bar: HTMLElement): void {
  *  otherwise (open in graph mode), on every apply; «Mer» closed when the lens
  *  changes (`data-lens`, gone on a new bar), left as it is on a re-apply. */
 export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
-  setAboutForLens(articleRoot, lens);
-  if (!bar || bar.dataset.lens === lens) return;
-  bar.dataset.lens = lens;
-  setBarMore(bar, false, lens);
+  // Focus is read once, before either half hides anything, and placed once.
+  const had = document.activeElement;
+  setAboutForLens(articleRoot, lens, false);
+  if (bar && bar.dataset.lens !== lens) {
+    bar.dataset.lens = lens;
+    setBarMore(bar, false, lens, false);
+  }
+  refocus(had, articleRoot, bar);
 }
 
 // ── Flags in the status line ──────────────────────────────────────────────
