@@ -1,5 +1,5 @@
 {
-  "source": "merged CI report, 2026-11-29",
+  "source": "merged CI report, 2026-11-29; wiki-quiet-header.spec.ts added by hand from CI run 47217335757",
   "seconds": {
     "agents-recent-durable.spec.ts": 3.3,
     "agents-refresh.spec.ts": 17.6,
@@ -86,6 +86,7 @@
     "wiki-provenance.spec.ts": 20.8,
     "wiki-query.spec.ts": 7.2,
     "wiki-question-card.spec.ts": 3.7,
+    "wiki-quiet-header.spec.ts": 69,
     "wiki-rail-activity.spec.ts": 4.2,
     "wiki-rail-attachments.spec.ts": 6.7,
     "wiki-rail-efforts.spec.ts": 14.3,

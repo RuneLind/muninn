@@ -424,16 +424,34 @@ const open_ = async (page: Page, query = "", hash = "", rel = REL) => {
 
 /** The article's rendered text in Overview and in All, from the switch (back
  *  in Overview after). Every article page has the switch since the quiet
- *  header, so "the lenses show the same page" is this text, not its absence. */
+ *  header, so "the lenses show the same page" is this text, not its absence.
+ *  `innerText` skips a closed `<details>`, so each lens also lists the
+ *  elements whose computed `display` is `none`, by index: an element in a
+ *  closed fold keeps its own computed `display`, so a lens rule hiding it shows. */
 const articleTextByLens = async (page: Page) => {
   const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
   await expect(sw).toHaveCount(1);
+  const read = async () => {
+    const article = page.locator(".wiki-article");
+    const hidden = await article.evaluate((root) => {
+      const els = Array.from(root.querySelectorAll("*"));
+      return {
+        count: els.length,
+        none: els.flatMap((el, i) =>
+          getComputedStyle(el).display === "none" ? [`${i} ${el.tagName.toLowerCase()}.${el.getAttribute("class") ?? ""}`] : [],
+        ),
+      };
+    });
+    return { text: await article.innerText(), ...hidden };
+  };
   await sw.locator('button[data-lens="overview"]').click();
-  const overview = await page.locator(".wiki-article").innerText();
+  const o = await read();
   await sw.locator('button[data-lens="all"]').click();
-  const all = await page.locator(".wiki-article").innerText();
+  const a = await read();
   await sw.locator('button[data-lens="overview"]').click();
-  return { overview, all };
+  // Same elements in both lenses, or an index names a different element in each.
+  expect(o.count).toBe(a.count);
+  return { overview: o.text, all: a.text, overviewHidden: o.none, allHidden: a.none };
 };
 
 const lensOf = (page: Page) =>
@@ -1222,6 +1240,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     await expect(page.locator("li.dl-item#d3")).toBeVisible();
     const t = await articleTextByLens(page);
     expect(t.overview).toBe(t.all);
+    expect(t.overviewHidden).toEqual(t.allHidden);
     expectClean(seen);
   });
 
@@ -1313,6 +1332,7 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     await expect(page.locator("li.dl-item#d7 .dl-when")).toBeVisible();
     let t = await articleTextByLens(page);
     expect(t.overview).toBe(t.all);
+    expect(t.overviewHidden).toEqual(t.allHidden);
     expectClean(seen);
     // 2026-12-01: compact blocks in closed folds, none rows and a for="dev"
     // fold no longer make the lenses differ…
@@ -1320,11 +1340,13 @@ test.describe("Wiki reader: Overview's compact DecisionLog and CaseBoard", () =>
     await expect(page.locator(".cb-group[data-status=\"none\"]")).toHaveCount(1);
     t = await articleTextByLens(page);
     expect(t.overview).toBe(t.all);
+    expect(t.overviewHidden).toEqual(t.allHidden);
     expectClean(seen);
     // …a line ref, which Overview hides, does.
     seen = await open_(page);
     t = await articleTextByLens(page);
     expect(t.overview).not.toBe(t.all);
+    expect(t.overviewHidden).not.toEqual(t.allHidden);
     expectClean(seen);
   });
 

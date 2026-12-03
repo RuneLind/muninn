@@ -225,8 +225,8 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
     return page.evaluate(() => {
       const trail = document.querySelector(".wiki-bc-trail");
       const bc = document.querySelector(".wiki-breadcrumb") as HTMLElement | null;
-      // The row's LAST item: «Mer» since the quiet header (Share sat last
-      // before it, and is now one of the tools before 💬 Discuss and «Mer»).
+      // The row's LAST item, measured: 💬 Discuss (#wikiDiscussBtn) in both lenses on this page;
+      // #wikiBcTools (display: contents) and the closed popover after Discuss measure 0 wide.
       const share = Array.from(bc!.children)
         .filter((c) => c.getBoundingClientRect().width > 0)
         .pop();
@@ -260,6 +260,8 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
         // Comparing against the trail's BOTTOM is what "on the next line"
         // actually means, at any font size.
         wrapped: sh.top >= t.bottom - 2,
+        // The boxes `wrapped` compared, so a red on CI reads from the log alone.
+        boxes: `trail ${t.top}–${t.bottom}, last item ${share!.id || share!.className} ${sh.top}–${sh.bottom}`,
       };
     });
   }
@@ -390,18 +392,25 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
    * trail 89–124, share 95.5–117.5), purely from baseline alignment. Comparing
    * against the trail's BOTTOM is what "begins on the next line" means, and this
    * pins it: a big font must not, by itself, read as a wrap.
+   *
+   * The row is held on one line by an inline `flex-wrap: nowrap`, not by the
+   * viewport: unforced, it wraps at 60px on macOS and at 48px on CI's Linux.
    */
   test("the wrap detector is not fooled by a large font on a single-line row", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1920, height: 900 });
     await openPage(page, WIKI, PAGE_REL);
-    for (const fontSize of [12, 30, 48]) {
+    for (const fontSize of [12, 30, 48, 60, 72]) {
       await page.evaluate((fs) => {
-        (document.querySelector(".wiki-breadcrumb") as HTMLElement).style.fontSize = `${fs}px`;
+        const bc = document.querySelector(".wiki-breadcrumb") as HTMLElement;
+        bc.style.fontSize = `${fs}px`;
+        bc.style.flexWrap = "nowrap";
       }, fontSize);
       const m = await breadcrumbGeometry(page);
-      expect(m.wrapped, `font-size ${fontSize}px at 1920 is one line`).toBe(false);
+      // `oneLineTrail` restores the inline value it found, so the row is still forced.
+      expect(await page.locator(".wiki-breadcrumb").evaluate((el) => (el as HTMLElement).style.flexWrap)).toBe("nowrap");
+      expect(m.wrapped, `font-size ${fontSize}px at 1920 on one line: ${m.boxes}`).toBe(false);
     }
   });
 
