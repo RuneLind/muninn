@@ -390,8 +390,6 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
     el.setAttribute("disabled", "");
     if (!el.getAttribute("title")) el.setAttribute("title", DISABLED_TITLE);
   });
-  // The status line's lane control jumps to a lane in the reader; its own title would promise that here.
-  box.querySelector(".wiki-status-line .wiki-sl-waiting")?.setAttribute("title", DISABLED_TITLE);
 
   // Each mermaid diagram beside its dark render (the k-th `wm-` SVG of each pass). The
   // dark copy is renamed by its OWN id: the passes number diagrams from a per-draw

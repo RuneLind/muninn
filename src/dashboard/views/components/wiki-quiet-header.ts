@@ -225,10 +225,11 @@ function flagged(slot: Element): boolean {
 /** Move the stale pill and the status-date line to the status line while they
  *  flag something, and back to the meta row when quiet, the pill before the
  *  line in both. The same nodes, so their painter and its locators keep
- *  working; a slot already in place is not touched. A slot under a press
- *  (`:active`) stays until the press ends there or leaves it, so the press
- *  lands. Focus in a moved slot is put back, or on «Om siden» when the slot
- *  went into it closed. */
+ *  working; a slot already in place is not touched. A press held on the pill
+ *  when a repaint flips whether it flags (which moves it) is lost, mouse or
+ *  keyboard; a repaint that does not move it keeps the press, since
+ *  {@link paintSlot} keeps the button. Focus in a moved slot is put back, or
+ *  on «Om siden» when the slot went into it closed. */
 export function placeHeadFlags(): void {
   const flags = document.querySelector(`.${STATUS_LINE_CLASS} > .${SL_FLAGS_CLASS}`);
   const home = document.querySelector(`.wiki-meta-row .${FLAG_HOME_CLASS}`);
@@ -242,11 +243,6 @@ export function placeHeadFlags(): void {
     // The hosts hold only these two slots: the pill goes before a line there.
     const before = id === "wikiStalePill" ? to.querySelector(":scope > #wikiStatusDate") : null;
     if (slot.parentElement === to && (!before || slot.nextElementSibling === before)) continue;
-    if (slot.matches(":active")) {
-      // One listener per type: the same function is never added twice.
-      for (const type of ["click", "pointerleave", "focusout"]) slot.addEventListener(type, placeHeadFlags, { once: true });
-      continue;
-    }
     if (had && slot.contains(had)) refocus = true;
     to.insertBefore(slot, before);
   }
@@ -273,7 +269,7 @@ export function paintSlot(slot: Element, html: string): void {
   if (old.innerHTML !== next.innerHTML) old.innerHTML = next.innerHTML;
 }
 
-/** The reader's CSS for the bar, the status line, «Om siden» and the measures. */
+/** The reader's CSS for the bar, the status line, «Om siden» and the head's width. */
 export function quietHeaderCss(): string {
   return `
     .wiki-bc-tools { display: contents; }
@@ -331,17 +327,9 @@ export function quietHeaderCss(): string {
     .${ABOUT_BTN_CLASS}[aria-expanded="true"] .wiki-about-caret { display: inline-block; transform: rotate(180deg); }
     .${ABOUT_CLASS} { margin-top: 10px; max-width: var(--wiki-measure-wide); }
     .${ABOUT_CLASS}[hidden] { display: none; }
-    /* Reading width, both lenses: one property per measure. */
-    .wiki-article-wrap { --wiki-measure-text: 78ch; --wiki-measure-wide: 92ch; }
+    /* The head's width: the title, the status line and «Om siden». Nothing in
+       the article body is sized here; its reading width is the next PR's. */
+    .wiki-article-wrap { --wiki-measure-wide: 92ch; }
     .wiki-article-head > h1 { max-width: var(--wiki-measure-wide); }
-    /* Prose blocks of the page article and of its folds only: a component's
-       lists (DecisionLog rows, lanes, the summary box) keep its width, and
-       the Ask answer is no page article. */
-    #articleWrap > .wiki-article:not(.wiki-ask-article) > :is(p, ul, ol, blockquote),
-    #articleWrap > .wiki-article:not(.wiki-ask-article) > details.fold > .fold-body > :is(p, ul, ol, blockquote),
-    #articleWrap > .wiki-article:not(.wiki-ask-article) .fold-body > details.fold > .fold-body > :is(p, ul, ol, blockquote) {
-      max-width: var(--wiki-measure-text);
-    }
-    .wiki-article :is(.tldr, .status-rows, .next-moves.nm-compact) { max-width: var(--wiki-measure-wide); }
   `;
 }

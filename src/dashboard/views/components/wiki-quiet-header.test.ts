@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SL_UPDATED_CLASS, barMoreHtml, statusLineHtml } from "./wiki-quiet-header.ts";
+import { SL_UPDATED_CLASS, barMoreHtml, quietHeaderCss, statusLineHtml } from "./wiki-quiet-header.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
@@ -27,5 +27,26 @@ describe("barMoreHtml's titles", () => {
     expect(html).toContain(`title="${legend}"`);
     expect(html).toContain(`data-title-legend="${legend}"`);
     expect(html).toContain(`data-title-tools="${tools}"`);
+  });
+});
+
+describe("quietHeaderCss sizes the head, never the article body", () => {
+  // The selectors allowed a width; reading width for the body comes with the
+  // next PR, designed in one piece. On the stylesheet text, because the text is
+  // what decides for every element, not only the ones an e2e samples.
+  test("only these rules set a width, min-width or max-width", () => {
+    const css = quietHeaderCss().replace(/\/\*[\s\S]*?\*\//g, "");
+    const sized = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((m) => /(?:^|[\s;])(?:min-|max-)?width\s*:/.test(m[2]!))
+      .map((m) => m[1]!.trim().replace(/\s+/g, " "));
+    expect(sized).toEqual([
+      '.wiki-breadcrumb[data-lens="overview"] > .wiki-bc-trail',
+      ".wiki-bc-pop",
+      ".wiki-sl-dot",
+      ".wiki-status-line",
+      ".wiki-about",
+      ".wiki-article-head > h1",
+    ]);
+    expect(css).not.toContain("--wiki-measure-text");
   });
 });

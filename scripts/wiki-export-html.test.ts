@@ -690,15 +690,25 @@ describe("fix round 1 batch 5: the quiet header in the export", () => {
     expect([state(doc).aboutHidden, state(doc).expanded]).toEqual([true, "false"]);
   });
 
-  test("«Om siden» works; the lane control is disabled and says where it works; the flags and cost strip go", () => {
+  test("«Om siden» works; the lane control is disabled and keeps the reader's title; the flags and cost strip go", () => {
     const { headHtml } = clean("lens-overview", true);
     const { doc } = docOf(headHtml);
     expect(doc.querySelector(".wiki-about-btn")?.hasAttribute("disabled")).toBe(false);
+    // The title the reader gave it, read from the fixture head.
+    const readerTitle = docOf(quietHead({ aboutHidden: true })).doc.querySelector(".wiki-status-line .wiki-sl-waiting")!.getAttribute("title");
+    expect(readerTitle).toBeTruthy();
     const lane = doc.querySelector(".wiki-status-line .wiki-sl-waiting")!;
-    expect([lane.hasAttribute("disabled"), lane.getAttribute("title")]).toEqual([true, "Works in the muninn reader"]);
+    expect([lane.hasAttribute("disabled"), lane.getAttribute("title")]).toEqual([true, readerTitle]);
     expect(headHtml).not.toContain("wikiStalePill");
     expect(headHtml).not.toContain("wikiStatusDate");
     expect(headHtml).not.toContain("wiki-prov-strip");
+  });
+
+  test("a disabled head control with no title of its own gets the export's title", () => {
+    const headHtml = quietHead({ aboutHidden: true }).replace('<span class="wiki-flag-home">', '<button type="button" class="wiki-untitled-x">x</button><span class="wiki-flag-home">');
+    const { doc } = docOf(cleanExport({ headHtml, articleHtml: art("lens-overview"), darkSvgs: [], lang: "no" }).headHtml);
+    const x = doc.querySelector(".wiki-untitled-x")!;
+    expect([x.hasAttribute("disabled"), x.getAttribute("title")]).toEqual([true, "Works in the muninn reader"]);
   });
 
   test("the CSS probe holds the head in both «Om siden» states and both switch states", () => {
