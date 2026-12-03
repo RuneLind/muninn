@@ -18,6 +18,7 @@
  */
 import { CONN_ISSUES_ID, DRAFT_PLAN_ATTR, ISSUE_LINK_ALL_ATTR, ISSUE_LINK_ATTR, type IssueRowState, issueSectionHtml, linkAllKeys } from "./wiki-issue-rows.ts";
 import { COPY_PATH_BTN_ID, COPY_PATH_FAIL, COPY_PATH_IDLE, COPY_PATH_OK, copyPathAriaLabel, copyText, flashCopyResult, wikiPagePath } from "./copy-path.ts";
+import { REPORTS_IN_PLACE_ATTR, flashCopyInPlace } from "./wiki-quiet-header.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { RELATED_HOP_ATTR, RELATED_HOP_BODY_ATTR, RELATED_ORDER_ATTR, relatedHopHtml, type RelatedHopResponse, type RelatedListing, relatedSectionHtml, type RelatedViewOptions } from "./wiki-related-view.ts";
 import { RELATED_HOP_LIMIT_DEFAULT } from "../../../wiki/related-constants.ts";
@@ -191,7 +192,7 @@ export function copyPathBtnHtml(m: WikiListing): string {
   // Icon-only: the `title` is the whole discoverability story AND names the exact
   // string, which the dropped "Copy path" label never did.
   return (
-    `<button class="wiki-bc-copy" id="${COPY_PATH_BTN_ID}" type="button" ` +
+    `<button class="wiki-bc-copy" id="${COPY_PATH_BTN_ID}" type="button" ${REPORTS_IN_PLACE_ATTR} ` +
     `data-copy-path="${esc(full)}" title="${esc(full ? "Copy " + full : "Nothing to copy")}" ` +
     `aria-label="${esc(aria)}">${COPY_PATH_IDLE}</button>`
   );
@@ -211,8 +212,8 @@ export function copyArticlePath(btn: HTMLButtonElement): void {
     okText: COPY_PATH_OK,
     failText: COPY_PATH_FAIL,
   };
-  if (!full) return flashCopyResult(btn, false, idle);
-  void copyText(full).then((ok) => flashCopyResult(btn, ok, idle));
+  if (!full) return flashCopyInPlace(btn, false, idle);
+  void copyText(full).then((ok) => flashCopyInPlace(btn, ok, idle));
 }
 
 /**

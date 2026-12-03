@@ -12,9 +12,11 @@
  *
  * Two wikis in one process: `e2e-quiet` (`language: no`, `idLabels`,
  * `roleKeys`; the owner's ident is in `utvikler`, so the utvikler lane is the
- * viewer's) and `e2e-quiet-en` (English words). Synthetic fixtures only. The
- * stale report and the fact check are stubbed per test with `page.route`; no
- * model call, no DB rows.
+ * viewer's; `discuss.handoff`, so ⌘ Ask Claude Code is a tool; a second page
+ * with a `<Question>`, so the answer export mounts) and `e2e-quiet-en`
+ * (English words; ⇪ Felles allowlisted, its script a stub that exits 0).
+ * Synthetic fixtures only. The stale report, the fact check and the answer
+ * export's GET are stubbed per test with `page.route`; no model call, no DB rows.
  *
  * SPAWN ENV: `e2eEnv()` blanks the platform tokens and the instance-profile
  * flags; the spawn sets back the answer groups it needs.
@@ -37,6 +39,7 @@ const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2e-quiet";
 const WIKI_EN = "e2e-quiet-en";
 const REL = "plans/lykt.mdx";
+const ANSWERS_REL = "plans/svar.mdx";
 const YEAR = new Date().getFullYear();
 
 const PAGE = (lang: "no" | "en") =>
@@ -115,10 +118,20 @@ test.beforeAll(async () => {
     await writeFile(path.join(root, dir, REL), PAGE(lang), "utf8");
     await writeFile(
       path.join(root, dir, ".wiki-reader.json"),
-      JSON.stringify({ language: lang, idLabels: lang === "no" ? ID_LABELS : undefined, roleKeys: ["fag", "utvikler"] }),
+      JSON.stringify({
+        language: lang,
+        idLabels: lang === "no" ? ID_LABELS : undefined,
+        roleKeys: ["fag", "utvikler"],
+        // ⌘ Ask Claude Code in the tools.
+        discuss: lang === "no" ? { handoff: true } : undefined,
+      }),
       "utf8",
     );
   }
+  // A page with a `<Question>`: the answer export mounts in the tools.
+  await writeFile(path.join(root, "no", ANSWERS_REL), ["---", "title: Svar om lyktene", "type: plan", "---", "", '<Question id="q-1">', "", "**Hvilken farge?**", "", "</Question>", ""].join("\n"), "utf8");
+  // ⇪ Felles on the English wiki only; nothing here runs the script but its status.
+  await writeFile(path.join(root, "felles-stub.ts"), "process.exit(0);\n", "utf8");
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
     env: {
@@ -131,6 +144,8 @@ test.beforeAll(async () => {
       WIKI_ANSWER_WIKIS: `${WIKI},${WIKI_EN}`,
       WIKI_ANSWER_GROUPS: "fag=X100031;utvikler=X100032",
       WIKI_ANSWER_OWNER: "Test Eier (X100032)",
+      FELLES_WIKI_PUBLISH_BIN: path.join(root, "felles-stub.ts"),
+      FELLES_WIKI_PUBLISH_WIKIS: WIKI_EN,
     },
     stdio: "ignore",
   });
@@ -169,13 +184,13 @@ async function stubStale(page: Page, flag: "none" | "stale" | "review"): Promise
   );
 }
 
-async function open(page: Page, opts: { wiki?: string; lens?: "overview" | "all"; width?: number; stale?: "none" | "stale" | "review" } = {}) {
+async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "overview" | "all"; width?: number; stale?: "none" | "stale" | "review" } = {}) {
   await page.setViewportSize({ width: opts.width ?? 1500, height: 950 });
   await stubStale(page, opts.stale ?? "none");
   await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}`);
   await page.evaluate((k) => localStorage.removeItem(k), LENS_KEY);
-  await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}&relPath=${encodeURIComponent(REL)}&lens=${opts.lens ?? "overview"}`);
-  await expect(page.locator(".wiki-article .tldr")).toBeVisible();
+  await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}&relPath=${encodeURIComponent(opts.rel ?? REL)}&lens=${opts.lens ?? "overview"}`);
+  await expect(page.locator(opts.rel ? ".wiki-article" : ".wiki-article .tldr")).toBeVisible();
   // The provenance strip lands after the article.
   await expect(page.locator(".wiki-prov-pending")).toHaveCount(0);
 }
@@ -187,6 +202,14 @@ const aboutBtn = (page: Page) => page.locator(".wiki-status-line .wiki-about-btn
 const more = (page: Page) => page.locator("#wikiMoreBtn");
 const pop = (page: Page) => page.locator("#wikiMorePop");
 const tools = (page: Page) => page.locator("#wikiBcTools");
+/** Tab forward until `sel` has focus (at most 20 presses). */
+async function tabTo(page: Page, sel: string): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    if (await page.evaluate((s) => document.activeElement?.matches(s) ?? false, sel)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`Tab never reached ${sel}`);
+}
 
 test.describe("Wiki reader: the quiet header", () => {
   test("Overview: at most 10 items above the first sentence, the tools in «Mer», «Om siden» closed", async ({ page }) => {
@@ -380,6 +403,145 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect.poll(() => factchecks).toBe(1);
     await expect(page.locator("#wikiFactcheckAppendBtn")).toBeVisible();
     await expect(pop(page)).toBeHidden();
+  });
+
+  // A dialog or panel opened from a tool hands focus back to its opener; in
+  // Overview the opener is in the closed popover, so focus goes to «Mer».
+  const surfaces = [
+    { name: "📤 Share", tool: "#wikiShareBtn", open: "#wikiShare", wiki: WIKI },
+    { name: "⌘ Ask Claude Code", tool: "#wikiDiscussHandoffPageBtn", open: "#wikiDiscussHandoffPanel", wiki: WIKI },
+    { name: "⇪ Felles", tool: "#wikiFellesBtn", open: "dialog[open]", wiki: WIKI_EN },
+  ];
+  for (const s of surfaces) {
+    test(`${s.name} opened from «Mer» by keyboard: Escape puts focus on «Mer»; in All on the tool`, async ({ page }) => {
+      await open(page, { wiki: s.wiki });
+      await more(page).focus();
+      await page.keyboard.press("Enter");
+      await expect(pop(page)).toBeVisible();
+      await tabTo(page, `#wikiMorePop ${s.tool}`);
+      await page.keyboard.press("Enter");
+      await expect(page.locator(s.open)).toBeVisible();
+      // Focus is in the surface before it closes.
+      await expect.poll(() => page.evaluate((sel) => !!document.activeElement?.closest(sel), s.open)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(s.open)).toBeHidden();
+      await expect(more(page)).toBeFocused();
+
+      await open(page, { wiki: s.wiki, lens: "all" });
+      await page.locator("#wikiBreadcrumb > .wiki-lens-switch button").first().focus();
+      await tabTo(page, `#wikiBreadcrumb > #wikiBcTools ${s.tool}`);
+      await page.keyboard.press("Enter");
+      await expect(page.locator(s.open)).toBeVisible();
+      await expect.poll(() => page.evaluate((sel) => !!document.activeElement?.closest(sel), s.open)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(s.open)).toBeHidden();
+      await expect(page.locator(s.tool)).toBeFocused();
+    });
+  }
+
+  test("a surface from «Mer» that closes: «Mer» takes no focus while a modal is open or focus went to another overlay", async ({ page }) => {
+    // Another modal (one that took no focus) is still open when Share closes.
+    await open(page);
+    await more(page).click();
+    await pop(page).locator("#wikiShareBtn").click();
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#wikiShare"))).toBe(true);
+    await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div id="qhModal" role="dialog" aria-modal="true">Annen dialog</div>'));
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#wikiShare")).toHaveCount(0);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+    await expect(more(page)).not.toBeFocused();
+
+    // Ask Claude Code's panel goes and focus lands in another overlay in the same task.
+    await open(page);
+    await more(page).click();
+    await pop(page).locator("#wikiDiscussHandoffPageBtn").click();
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#wikiDiscussHandoffPanel"))).toBe(true);
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", '<div id="qhOther"><button id="qhOtherBtn">Annen</button></div>');
+      document.getElementById("wikiDiscussHandoffPanel")!.remove();
+      document.getElementById("qhOtherBtn")!.focus();
+    });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+    await expect(page.locator("#qhOtherBtn")).toBeFocused();
+  });
+
+  test("⧉ Copy path in «Mer»: the result shows in the open popover, then it closes", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(page);
+    await more(page).click();
+    const copy = pop(page).locator(".wiki-bc-copy[data-copy-path]");
+    await copy.click();
+    await expect(pop(page).locator(".wiki-bc-copy[data-copy-path]", { hasText: "✓" })).toBeVisible();
+    await expect(copy).toHaveAttribute("aria-label", /^Copied — /);
+    await expect(pop(page)).toBeHidden();
+    await expect(more(page)).toBeFocused();
+  });
+
+  test("⧉ Copy path in «Mer» with the clipboard failing: the failure shows in the open popover", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) } });
+      document.execCommand = () => false;
+    });
+    await open(page);
+    await more(page).click();
+    await pop(page).locator(".wiki-bc-copy[data-copy-path]").click();
+    await expect(pop(page).locator(".wiki-bc-copy[data-copy-path]", { hasText: "✕" })).toBeVisible();
+    await expect(pop(page).locator(".wiki-bc-copy[data-copy-path]")).toHaveAttribute("aria-label", /^Copy failed — /);
+    await expect(pop(page)).toBeHidden();
+  });
+
+  for (const clip of ["clipboard API", "no clipboard API (execCommand)"] as const) {
+    test(`the answer export in «Mer», ${clip}: its message shows in the open popover, then it closes`, async ({ page, context }) => {
+      if (clip === "clipboard API") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      // The tailnet's plain-HTTP path: copyText stages a textarea, which takes focus.
+      else
+        await page.addInitScript(() => {
+          Object.defineProperty(navigator, "clipboard", { value: undefined });
+          document.execCommand = () => true;
+        });
+      await page.route(
+        (u) => u.pathname === "/api/wiki/answers/export",
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ block: "", rows: [], count: 0, orphanCount: 0, again: { block: "SVAR-BLOKK", rows: [["a-1", 1]], count: 1 } }),
+          }),
+      );
+      await open(page, { rel: ANSWERS_REL });
+      await more(page).click();
+      const again = pop(page).locator('#wikiAnswerExport [data-answer-export="again"]');
+      await expect(again).toBeEnabled();
+      await again.click();
+      const msg = pop(page).locator("#wikiAnswerExport .wiki-answer-export-msg[role=status]");
+      await expect(msg).toBeVisible();
+      await expect(msg).toHaveText(/1 (svar|answer)/);
+      await expect(pop(page)).toBeHidden();
+    });
+  }
+
+  test("v with «Mer» open closes it before the tools move; focus stays on a shown control", async ({ page }) => {
+    await open(page);
+    await more(page).click();
+    const copy = pop(page).locator(".wiki-bc-copy[data-copy-path]");
+    await copy.focus();
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("all");
+    await expect(pop(page)).toBeHidden();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    // The very tool, now inline and displayed.
+    await expect(page.locator("#wikiBreadcrumb > #wikiBcTools .wiki-bc-copy[data-copy-path]")).toBeFocused();
+
+    // All → Overview with the (legend-only) popover open, focus on <body>
+    // after a click on the legend.
+    await more(page).click();
+    await expect(pop(page)).toBeVisible();
+    await pop(page).locator(".wiki-legend-title").click();
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("overview");
+    await expect(pop(page)).toBeHidden();
+    await expect(more(page)).toBeFocused();
   });
 
   test("the viewer's lane control reads «venter på deg» and opens that lane", async ({ page }) => {

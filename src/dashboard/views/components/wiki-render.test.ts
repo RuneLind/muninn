@@ -311,8 +311,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-11-29, P5 fix round 1 batch 4 (an applied edit's side cut at a zone, the mark with the card right after an Apply, a mark that keeps the chips' anchors, the crumb compared by text): +795 bytes from c919b041 (1,039,694) to 1,040,489 (352,190 gzipped), so the pin moves to 1,040,600.
 // 2026-11-29, P5 fix round 1 batch 4 correction (the placing bar stays two-sided for an applied edit; the zone-cut relaxation removed): -147 bytes from b7f42e86 (1,040,489) to 1,040,342 (352,113 gzipped), so the pin moves to 1,040,500.
 // 2026-11-29, P5 fix round 2 batch 2 (an Apply's reopened card only where its passage shows; the load's page is the first page rendered; a re-read with no read turns says loading): +258 bytes from 365e0276 (1,040,321) to 1,040,579 (352,175 gzipped), so the pin moves to 1,040,700.
-// 2026-12-03, the quiet header (status line, «Om siden», «Mer» and its popover, `wiki-quiet-header.ts`): 1,044,212 bytes at dd584088, and its fix round 1 batch 1 (focus leaving «Mer» closes it, Escape only its own) 1,044,498 (353,245 gzipped), so the pin moves to 1,044,600.
-const WIKI_CLIENT_MAX_BYTES = 1_044_600;
+// 2026-12-03, the quiet header (status line, «Om siden», «Mer» and its popover, `wiki-quiet-header.ts`): 1,044,212 bytes at dd584088, and its fix round 1 batch 1 (focus leaving «Mer» closes it, Escape only its own) 1,044,498 (353,245 gzipped), and batch 2 (focus back to «Mer» after a surface from it, in-place results hold it open, a lens change closes it) 1,046,085 (353,760 gzipped), so the pin moves to 1,046,200.
+const WIKI_CLIENT_MAX_BYTES = 1_046_200;
 
 test("wikiClientScript stays under its size pin", async () => {
   const js = await wikiClientScript();
@@ -431,7 +431,9 @@ test("wiki-browser.ts does not grow: line count and module-level lets", async ()
 // (Remember persisted and repainted at `done`), effort 229 → 230 (a comment).
 // 2026-12-03, the quiet header: the stale controller 522 → 525 (`placeHeadFlags`,
 // its import and a comment: a flagging pill rises to the status line), the series
-// controller 548 → 549 (its strip goes after «Om siden», which holds the meta row).
+// controller 548 → 549 (its strip goes after «Om siden», which holds the meta row);
+// its fix round 1 batch 2: the article controller 1,185 → 1,186 (⧉ Copy path
+// reports through `flashCopyInPlace`, one import).
 const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][] = [
   ["wiki-rail-controller.ts", 2_298, 16],
   ["wiki-shell-state.ts", 50, 3],
@@ -441,7 +443,7 @@ const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][]
   ["wiki-work-map-cache.ts", 124, 5],
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
-  ["wiki-article-controller.ts", 1_185, 10],
+  ["wiki-article-controller.ts", 1_186, 10],
   ["wiki-series-controller.ts", 549, 3],
 ];
 

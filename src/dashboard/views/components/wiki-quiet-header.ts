@@ -19,7 +19,8 @@
  *   Closed in Overview, open in All, set at each render and lens change
  *   ({@link setAboutOpen}); the button flips it for this view only.
  *
- * Nothing runs at import; document listeners exist only while the popover is open.
+ * Nothing runs at import; document listeners exist only while the popover is
+ * open, or while a surface opened from it may still need focus handed back.
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -32,6 +33,8 @@ import {
 } from "../../../format/quiet-header.ts";
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import { modalOpen } from "./wiki-panes.ts";
+import { COPIED_MS, flashCopyResult, type CopyFlashLabels } from "./copy-path.ts";
 
 type Lang = QuestionLanguage;
 
@@ -51,6 +54,10 @@ export const BAR_TOOLS_ID = "wikiBcTools";
 export const MORE_BTN_ID = "wikiMoreBtn";
 export const MORE_POP_ID = "wikiMorePop";
 const POP_TOOLS_CLASS = "wiki-bc-pop-tools";
+/** Set on a tool that shows its result in itself (⧉ Copy path, the answer
+ *  export): used from «Mer», it keeps the popover open while that result
+ *  shows ({@link reportInPlace}) instead of closing it at once. */
+export const REPORTS_IN_PLACE_ATTR = "data-reports-in-place";
 
 /** The status line, without the lane control and the flags (placed later). */
 export function statusLineHtml(
@@ -123,6 +130,35 @@ export function barMoreHtml(lang: Lang, idLabels?: IdLabels): string {
 }
 
 let openPop: { btn: HTMLButtonElement; pop: HTMLElement; off: () => void } | null = null;
+let holdTimer: ReturnType<typeof setTimeout> | undefined;
+/** An in-place tool in the open popover was used and has not reported yet. */
+let inPlaceBusy = false;
+
+const shown = (el: Element) => el.isConnected && el.getClientRects().length > 0;
+
+/** Close `pop` after a tool in it was used, focus to «Mer» where it would be lost. */
+function closeAfterUse(pop: HTMLElement): void {
+  if (openPop?.pop !== pop) return;
+  const a = document.activeElement;
+  closeBarMore(!a || a === document.body || pop.contains(a));
+}
+
+/** A {@link REPORTS_IN_PLACE_ATTR} tool's writer calls this as its result
+ *  shows: an open popover holding `el` closes `ms` from now, not before. */
+export function reportInPlace(el: Element, ms: number): void {
+  const o = openPop;
+  if (!o || !o.pop.contains(el)) return;
+  inPlaceBusy = false;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => closeAfterUse(o.pop), ms);
+}
+
+/** `flashCopyResult` for a {@link REPORTS_IN_PLACE_ATTR} copy button: the flash
+ *  is its result, so an open popover holding it stays open while it shows. */
+export function flashCopyInPlace(btn: HTMLButtonElement, ok: boolean, idle: CopyFlashLabels): void {
+  flashCopyResult(btn, ok, idle);
+  reportInPlace(btn, COPIED_MS);
+}
 
 /** Close the open popover; `focus` puts focus back on «Mer» only where it
  *  would otherwise be lost (on `<body>` or inside the hidden popover). */
@@ -130,6 +166,8 @@ export function closeBarMore(focus: boolean): void {
   const o = openPop;
   if (!o) return;
   openPop = null;
+  inPlaceBusy = false;
+  clearTimeout(holdTimer);
   o.off();
   o.pop.hidden = true;
   o.pop.style.removeProperty("transform");
@@ -159,8 +197,15 @@ function openBarMore(btn: HTMLButtonElement, pop: HTMLElement): void {
     if (!ours(e.target)) closeBarMore(true);
   };
   // Focus that leaves (a click on a control, Tab, a script's focus) closes it.
+  // While an in-place tool works, only focus that stays out: copyText's
+  // staging textarea holds focus within one task.
   const onFocus = (e: FocusEvent) => {
-    if (!ours(e.target)) closeBarMore(false);
+    if (ours(e.target)) return;
+    if (!inPlaceBusy) return closeBarMore(false);
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (openPop?.pop === pop && a && a !== document.body && !ours(a)) closeBarMore(false);
+    }, 0);
   };
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("click", onClick, true);
@@ -176,9 +221,9 @@ function openBarMore(btn: HTMLButtonElement, pop: HTMLElement): void {
   };
 }
 
-/** Wire «Mer» in a freshly drawn bar: the toggle, and closing after a tool in
- *  the popover is used (after its own handlers, which delegate from the
- *  document). */
+/** Wire «Mer» in a freshly drawn bar: the toggle, and what a tool used in the
+ *  popover does to it. Capture phase, so it runs before the tool's own
+ *  handlers; the close waits a tick, until after them. */
 export function wireBarMore(bar: HTMLElement): void {
   closeBarMore(false);
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
@@ -187,13 +232,66 @@ export function wireBarMore(bar: HTMLElement): void {
   btn.addEventListener("click", () => (pop.hidden ? openBarMore(btn, pop) : closeBarMore(true)));
   pop.addEventListener("click", (e) => {
     const t = e.target;
-    if (!(t instanceof Element) || !t.closest(`.${POP_TOOLS_CLASS} :is(button, a[href])`)) return;
+    const tool = t instanceof Element ? t.closest(`.${POP_TOOLS_CLASS} :is(button, a[href])`) : null;
+    if (!tool) return;
+    if (tool.closest(`[${REPORTS_IN_PLACE_ATTR}]`)) {
+      inPlaceBusy = true;
+      return;
+    }
+    armFocusReturn(tool, btn);
+    setTimeout(() => closeAfterUse(pop), 0);
+  }, true);
+}
+
+// ── Focus after a surface a popover tool opened ───────────────────────────
+// Share, Ask Claude Code and Felles hand focus back to their opener when they
+// close; in Overview that opener sits in the closed popover and cannot take
+// it, so focus would drop to <body>. While armed, the overlay (a child of
+// <body> other than the page's) that focus entered is watched: once it is gone
+// and focus is on <body> with no modal open and the opener still not shown,
+// «Mer» takes focus. Focus on any other page control disarms it.
+
+let returning: { off: () => void } | null = null;
+
+const topOf = (n: Node): Node => {
+  let x = n;
+  while (x.parentNode && x.parentNode !== document.body) x = x.parentNode;
+  return x;
+};
+
+function armFocusReturn(tool: Element, btn: HTMLButtonElement): void {
+  returning?.off();
+  const page = topOf(btn);
+  const active = document.activeElement;
+  let overlay: Node | null = active && active !== document.body && topOf(active) !== page ? topOf(active) : null;
+  const onIn = (e: FocusEvent) => {
+    if (!(e.target instanceof Node)) return;
+    const top = topOf(e.target);
+    if (top !== page) overlay = top;
+    else if (e.target !== btn) disarm();
+  };
+  const onOut = (e: FocusEvent) => {
+    const watched = overlay;
+    if (e.relatedTarget || !watched) return;
     setTimeout(() => {
-      if (openPop?.pop !== pop) return;
+      if (returning !== me || (watched instanceof Element && shown(watched))) return;
+      disarm();
       const a = document.activeElement;
-      closeBarMore(!a || a === document.body || pop.contains(a));
+      if ((a && a !== document.body) || modalOpen(document) || shown(tool)) return;
+      const more = document.getElementById(MORE_BTN_ID);
+      if (more && shown(more)) more.focus({ preventScroll: true });
     }, 0);
-  });
+  };
+  const disarm = () => {
+    if (returning !== me) return;
+    returning = null;
+    document.removeEventListener("focusin", onIn, true);
+    document.removeEventListener("focusout", onOut, true);
+  };
+  const me = { off: disarm };
+  returning = me;
+  document.addEventListener("focusin", onIn, true);
+  document.addEventListener("focusout", onOut, true);
 }
 
 /** Where the secondary tools show for `lens`: the popover in Overview,
@@ -213,8 +311,16 @@ export function placeBarTools(bar: HTMLElement | null, lens: Lens): void {
 /** The header follows the lens: «Om siden» closed and the tools in «Mer» in
  *  Overview, open and inline otherwise. */
 export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
+  // An open popover closes before the tools move. Focus it held (or lost to
+  // <body>) goes to the moved tool where that is shown, else to «Mer».
+  const o = openPop;
+  const a = document.activeElement;
+  const held = !!o && (!a || a === document.body || o.pop.contains(a));
+  closeBarMore(false);
   setAboutOpen(articleRoot, lens !== "overview");
   placeBarTools(bar, lens);
+  if (!o || !held || !o.btn.isConnected) return;
+  (a instanceof HTMLElement && a !== document.body && shown(a) ? a : o.btn).focus({ preventScroll: true });
 }
 
 // ── Flags in the status line ──────────────────────────────────────────────

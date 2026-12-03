@@ -17,7 +17,8 @@
 import { questionLabels, type QuestionLabels, type QuestionLanguage } from "../../../format/question-labels.ts";
 import type { AnswerCardsHandle, PageAnswersInfo } from "./wiki-answer-cards.ts";
 import type { AnswerWire } from "./wiki-answer-card-model.ts";
-import { copyText } from "./copy-path.ts";
+import { COPIED_MS, copyText } from "./copy-path.ts";
+import { REPORTS_IN_PLACE_ATTR, reportInPlace } from "./wiki-quiet-header.ts";
 import { restampAnswerExport } from "../../../wiki/answer-export.ts";
 
 export const ANSWER_EXPORT_ID = "wikiAnswerExport";
@@ -133,7 +134,11 @@ export function mountAnswerExport(
     ui.orphanBtn.hidden = orphanCount === 0;
     ui.orphanBtn.textContent = L.copyOrphans(orphanCount);
     ui.orphanBtn.disabled = busy || orphanCount === 0;
-    ui.msg.textContent = message?.text ?? "";
+    const text = message?.text ?? "";
+    if (text === ui.msg.textContent) return;
+    ui.msg.textContent = text;
+    // From «Mer», the popover stays open while a new message shows.
+    if (text) reportInPlace(ui.msg, COPIED_MS);
   };
 
   const prefetch = async (): Promise<void> => {
@@ -288,6 +293,7 @@ function build(L: QuestionLabels): ExportUi {
   const root = document.createElement("span");
   root.id = ANSWER_EXPORT_ID;
   root.className = "wiki-answer-export";
+  root.setAttribute(REPORTS_IN_PLACE_ATTR, "");
   const newBtn = document.createElement("button");
   newBtn.type = "button";
   newBtn.className = "wiki-bc-answers";
