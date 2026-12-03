@@ -281,6 +281,33 @@ describe("on the page render", () => {
   test("a card named twice takes no anchor", () => {
     expect(reader(STATUS, CARD, CARD, LOG)).not.toContain(`id="${questionCardAnchor("O1")}"`);
   });
+  describe("when «Oppfølging» already holds every card", () => {
+    const card = (id: string) => `<Question id="${id}" choices="A|B">\n\n**Question ${id}?**\n\n</Question>\n`;
+    const lane = (...ids: string[]) => `<NextMoves>\n\n<Lane kind="waiting">\n\n${ids.map((id) => `- **${id}**`).join("\n")}\n\n</Lane>\n\n</NextMoves>\n`;
+    const LOG3 = '<Fold title="Decisions">\n\n' + log(
+      "- **O1** — Which shape do the rows take? Asked Rune, 30.10.2026.",
+      "- **O2** — Which key groups the rows? Asked Rune, 30.10.2026.",
+      "- **O3** — Who reads the groups at all? Closed 2026-10-04 (D1).",
+      "- **D1** — The reader reads the groups by key. Rune Lind, 04.10.",
+    ) + "\n</Fold>\n";
+
+    test("open cards in a waiting lane and a settled one in «Avklart»: no grid", () => {
+      const html = reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), card("O3"), LOG3);
+      expect(html).toContain('data-kind="settled"');
+      expect(html).not.toContain("qg-rows");
+    });
+    test("an open card no lane names keeps the grid", () => {
+      expect(reader(STATUS, lane("O1"), card("O1"), card("O2"), card("O3"), LOG3)).toContain("qg-rows");
+    });
+    test("a question with no card keeps the grid", () => {
+      expect(reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), LOG3)).toContain("qg-rows");
+    });
+    test("each lane chip names its question on hover", () => {
+      const html = reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), card("O3"), LOG3);
+      expect(html).toContain('<span class="nm-qid" title="O1: Which shape do the rows take?">O1</span>');
+      expect(html).toContain('<span class="nm-qid" title="O2: Which key groups the rows?">O2</span>');
+    });
+  });
   test("every other surface has neither the grid nor the anchor", () => {
     const html = formatWebHtml([STATUS, CARD, LOG].join("\n"), { question });
     expect(html).not.toContain("qg-rows");

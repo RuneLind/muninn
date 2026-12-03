@@ -33,7 +33,7 @@ import { beforeAfterChipsHtml, htmlText, labelGridItems, numberCellHtml, numberC
 import { highlightCode } from "../format/highlight.ts";
 import { renderedCodeRegions } from "../format/rendered-code.ts";
 import { chainViewHtml, DC_GO_RE, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
-import { questionCardAnchors, questionGridHtml, questionGridRows, questionGridSlot } from "../format/question-grid.ts";
+import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
 import { parseEmbedAttrs } from "../format/embed.ts";
@@ -449,11 +449,12 @@ export function formatWebHtml(
         const label = id.replace(/\x00WIKIPAGELINK(\d+)\x00/g, (_m, i: string) => linkTexts?.[Number(i)] ?? "");
         if (!byLabel.has(label)) byLabel.set(label, a);
       }
-      const grid = questionGridHtml(
-        questionGridRows(analysedBlocks, data.analysis, currentItemDates?.today),
-        currentLanguage,
-        cardAnchors ? (id) => byLabel.get(id) ?? "" : undefined,
-      );
+      const gridRows = questionGridRows(analysedBlocks, data.analysis, currentItemDates?.today);
+      // Every card already in «Oppfølging»: the grid would only repeat it.
+      const moved = new Set([...(currentLaneCards?.moved.keys() ?? [])].map(peekText));
+      const grid = questionGridInLanes(gridRows, moved)
+        ? ""
+        : questionGridHtml(gridRows, currentLanguage, cardAnchors ? (id) => byLabel.get(id) ?? "" : undefined);
       // Grid first when both land in one slot; the sort is stable.
       const inserts = [
         { at: grid ? questionGridSlot(blocks, slot) : -1, html: grid },
@@ -1761,6 +1762,14 @@ function peekText(item: string): string {
     .replace(/\x00/g, "");
 }
 
+/** A lane chip's hover: the question its log item asks, as the grid's row
+ *  reads it; nothing when the page logs no such item. */
+function qidTitle(id: string): string {
+  const item = currentQuestionPage?.logText.get(id);
+  const label = item ? questionRowLabel(peekText(item)) : "";
+  return label ? ` title="${escapeHtml(`${id}: ${label}`)}"` : "";
+}
+
 /** A lane's lead-sentence peek (D13): its first open step's lead sentence,
  *  plain text. A waiting lane naming cards peeks with chips instead (D38). */
 function lanePeek(lane: NextMovesLane): string {
@@ -2005,7 +2014,7 @@ function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): str
     // The row shows whole chips only and hides the rest, so its title names
     // every id.
     const peekHtml = qids.length
-      ? `<span class="nm-peek nm-peek-q" ${READER_ONLY_ATTR}><span class="nm-qids" title="${escapeHtml(qids.join(", "))}">${qids.map((q) => `<span class="nm-qid">${escapeHtml(q)}</span>`).join(" ")}</span>` +
+      ? `<span class="nm-peek nm-peek-q" ${READER_ONLY_ATTR}><span class="nm-qids" title="${escapeHtml(qids.join(", "))}">${qids.map((q) => `<span class="nm-qid"${qidTitle(q)}>${escapeHtml(q)}</span>`).join(" ")}</span>` +
         `<span class="nm-prog"></span></span>`
       : (() => {
           const peek = lanePeek(lane);
