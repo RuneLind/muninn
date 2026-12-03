@@ -448,9 +448,10 @@ export interface LensOptions {
   agent?: AgentPaneOptions;
   /** The top bar the switch goes in, after the trail; absent ⇒ no switch. */
   barHost?: HTMLElement | null;
-  /** Called with the lens each time one is applied: the quiet header follows
-   *  it (`wiki-quiet-header.ts`). */
-  onApply?: (lens: Lens) => void;
+  /** Called with the lens each time one is applied, and the element that had
+   *  focus before the lens hid anything: the quiet header follows it
+   *  (`wiki-quiet-header.ts`). */
+  onApply?: (lens: Lens, had: Element | null) => void;
 }
 
 /** Each article's Agent pane options, read by {@link applyLens}. */
@@ -472,6 +473,8 @@ function markSwitch(ctx: LensContext, lens: Lens): void {
 
 /** Show `lens`. No fold opens or closes: the reader's folds are theirs. */
 function applyLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
+  // Read first: Chromium blurs a focused element the moment it is set `hidden`.
+  const had = document.activeElement;
   const row = ctx.row;
   for (const l of LENSES) {
     article.classList.toggle(`${LENS_CLASS_PREFIX}${l}`, l === lens);
@@ -487,7 +490,7 @@ function applyLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   row?.querySelectorAll<HTMLElement>(`.${ROLE_VIEW_CLASS}`).forEach((t) => {
     t.hidden = lens === "agent";
   });
-  ctx.opts.onApply?.(lens);
+  ctx.opts.onApply?.(lens, had);
 }
 
 /** What `enhanceLens` set up for an article, for {@link refreshLensSwitch}. */

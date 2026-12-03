@@ -1801,7 +1801,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
           carry: keptLens === "agent" ? (inPlace?.agent ?? { since: "", id: "", card: null }) : undefined,
         },
         barHost: document.getElementById("wikiBreadcrumb"),
-        onApply: (lens) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens),
+        onApply: (lens, had) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens, had),
         initial: resolveLens({
           url: pendingUrlLens,
           inPlace: keptLens,

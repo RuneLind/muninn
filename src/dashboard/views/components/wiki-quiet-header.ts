@@ -16,8 +16,9 @@
  *   legend row ({@link appendToBar}). A tool is displayed while it is used, so
  *   its result shows and a surface it opened hands focus back to it; a message
  *   a tool writes while the tools are hidden is neither shown nor announced.
- *   Known gap: the non-modal Ask Claude Code panel closed after a lens change
- *   hid its opener (`v` from its Copy button) leaves focus on its hidden control.
+ *   Known gap: while the Ask Claude Code panel is open, hiding its opener
+ *   («Mer» closed in Overview, or a lens change to Overview) and then closing
+ *   the panel can leave focus on `<body>`: it returns focus to a hidden opener.
  * - **Status line** (`.wiki-status-line`, first row under the title): the
  *   state dot and word, the updated date, the viewer's lane control
  *   (`wiki-report-blocks.ts` places it), the stale pill and the status-date
@@ -201,9 +202,14 @@ export function wireBarMore(bar: HTMLElement): void {
 /** The header follows the lens: «Om siden» closed in Overview and open
  *  otherwise (open in graph mode), on every apply; «Mer» closed when the lens
  *  changes (`data-lens`, gone on a new bar), left as it is on a re-apply. */
-export function applyHeaderLens(articleRoot: ParentNode, bar: HTMLElement | null, lens: Lens): void {
-  // Focus is read once, before either half hides anything, and placed once.
-  const had = document.activeElement;
+export function applyHeaderLens(
+  articleRoot: ParentNode,
+  bar: HTMLElement | null,
+  lens: Lens,
+  had: Element | null,
+): void {
+  // `had`: what had focus before the lens hid anything (`applyLens` reads it).
+  // Placed once, after both halves.
   setAboutForLens(articleRoot, lens, false);
   if (bar && bar.dataset.lens !== lens) {
     bar.dataset.lens = lens;

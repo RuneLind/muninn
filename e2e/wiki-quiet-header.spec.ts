@@ -527,6 +527,51 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator("#wikiDiscussHandoffPageBtn")).toBeVisible();
   });
 
+  // PR 930 fix round 2 batch 2, finding 3: the declared gap as it is today
+  // (`closePanel` gives focus back to an opener that is hidden). When the gap
+  // is fixed, this test and the notes' «Declared gap» change together.
+  for (const path of ["v from Copy, Escape", "«Mer» closed by click, × clicked", "«Mer» closed by click, × by Enter", "«Mer» closed by click, Escape"] as const) {
+    test(`declared gap, Ask Claude Code with its opener hidden: ${path}`, async ({ page }) => {
+      await page.route(
+        (u) => u.pathname === "/api/wiki/discuss/handoff",
+        (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ prompt: "EN LEDETEKST" }) }),
+      );
+      const panel = page.locator("#wikiDiscussHandoffPanel");
+      const opener = page.locator("#wikiDiscussHandoffPageBtn");
+      if (path === "v from Copy, Escape") {
+        await open(page, { lens: "all" });
+        await opener.click();
+        await expect(panel).toBeVisible();
+        await panel.locator('[data-handoff="copy"]').focus();
+        await page.keyboard.press("v");
+        expect(await lensOf(page)).toBe("overview");
+        await expect(opener).toBeHidden();
+        await page.keyboard.press("Escape");
+      } else {
+        await open(page);
+        await more(page).click();
+        await opener.click();
+        await expect(panel).toBeVisible();
+        await more(page).click();
+        await expect(opener).toBeHidden();
+        if (path.endsWith("× clicked")) await panel.locator('[data-handoff="close"]').click();
+        else if (path.endsWith("× by Enter")) {
+          await panel.locator('[data-handoff="close"]').focus();
+          await page.keyboard.press("Enter");
+        } else await page.keyboard.press("Escape");
+      }
+      await expect(panel).toBeHidden();
+      // After a frame: a focused element that is no longer displayed is blurred then.
+      const now = await page.evaluate(
+        () => new Promise<string>((r) => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const a = document.activeElement!;
+          r(a === document.body ? "body" : a.id || a.className);
+        }))),
+      );
+      expect(now).toBe(path.endsWith("Escape") && path.startsWith("«Mer»") ? "wikiMoreBtn" : "body");
+    });
+  }
+
   test("⧉ Copy path in open «Mer»: the displayed ✓, and «Mer» still open", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await open(page);
@@ -636,14 +681,18 @@ test.describe("Wiki reader: the quiet header", () => {
   // «Mer», the «Om siden» button and the article link with `.focus()`; body by
   // blurring; `hidden-ref` is a link put into a line-ref group, which Overview
   // hides in the article (the fixture's refs name no repo, so are no links).
+  // Fix round 2 batch 2, finding 1: `lineref` is the «line refs» toggle in
+  // «Om siden», which `applyLens` itself sets `hidden` (blurred before the
+  // header's hook runs); `series` a link put into a series strip, outside
+  // «Om siden», which Overview hides in the head.
   // `dispatch` runs the switch button's click with no focus move, so
   // the switch path meets every starting focus; a real click focuses the button.
   const ARTICLE_LINK = ".wiki-article a[href]:not(.code-ref-group *)";
-  type Spot = "in-about" | "tool" | "more" | "about-btn" | "article-link" | "body" | "hidden-ref";
+  type Spot = "in-about" | "tool" | "more" | "about-btn" | "article-link" | "body" | "hidden-ref" | "lineref" | "series";
   for (const how of ["v", "click", "dispatch"] as const) {
     for (const change of ["all→overview", "overview+mer→all"] as const) {
-      for (const spot of ["in-about", "tool", "more", "about-btn", "article-link", "body", "hidden-ref"] as Spot[]) {
-        if (spot === "hidden-ref" && change !== "all→overview") continue;
+      for (const spot of ["in-about", "tool", "more", "about-btn", "article-link", "body", "hidden-ref", "lineref", "series"] as Spot[]) {
+        if ((spot === "hidden-ref" || spot === "lineref" || spot === "series") && change !== "all→overview") continue;
         test(`focus after a lens change: ${how}, ${change}, from ${spot}`, async ({ page }) => {
           const toAll = change === "overview+mer→all";
           await open(page, { lens: toAll ? "overview" : "all" });
@@ -661,6 +710,13 @@ test.describe("Wiki reader: the quiet header", () => {
           else if (spot === "hidden-ref") {
             await page.locator(".wiki-article .code-ref-group").first().evaluate((g) => g.insertAdjacentHTML("beforeend", '<a href="#lykt" id="probeRef">ref</a>'));
             await page.locator("#probeRef").focus();
+          } else if (spot === "lineref") {
+            await aboutBtn(page).focus();
+            await tabTo(page, "#wikiAboutPage .wiki-lineref-toggle");
+            await expect(page.locator("#wikiAboutPage .wiki-lineref-toggle")).toBeFocused();
+          } else if (spot === "series") {
+            await about(page).evaluate((a) => a.insertAdjacentHTML("afterend", '<div class="wiki-series-head"><a href="#lykt" id="probeSeries">serie</a></div>'));
+            await page.locator("#probeSeries").focus();
           }
           else await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
           const before = await page.evaluate(() => {
@@ -677,8 +733,8 @@ test.describe("Wiki reader: the quiet header", () => {
           expect(await lensOf(page)).toBe(target);
           const want =
             how === "click" ? sw
-            : spot === "in-about" && !toAll ? ".wiki-status-line .wiki-about-btn"
-            : (spot === "tool" || spot === "hidden-ref") && !toAll ? "#wikiMoreBtn"
+            : (spot === "in-about" || spot === "lineref") && !toAll ? ".wiki-status-line .wiki-about-btn"
+            : (spot === "tool" || spot === "hidden-ref" || spot === "series") && !toAll ? "#wikiMoreBtn"
             : "[data-focus-was]";
           const now = await page.evaluate((sel) => {
             const a = document.activeElement!;
