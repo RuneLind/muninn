@@ -451,8 +451,9 @@ export function formatWebHtml(
       }
       const gridRows = questionGridRows(analysedBlocks, data.analysis, currentItemDates?.today);
       // Every card already in «Oppfølging»: the grid would only repeat it.
-      const moved = new Set([...(currentLaneCards?.moved.keys() ?? [])].map(peekText));
-      const grid = questionGridInLanes(gridRows, moved)
+      const idsOf = (m: Map<Block[], ComponentBlock[]> | undefined) =>
+        new Set([...(m?.values() ?? [])].flat().map((q) => parseQuestionAttrs(q.attrs).id!));
+      const grid = questionGridInLanes(gridRows, idsOf(currentLaneCards?.byLane), idsOf(currentLaneCards?.settled))
         ? ""
         : questionGridHtml(gridRows, currentLanguage, cardAnchors ? (id) => byLabel.get(id) ?? "" : undefined);
       // Grid first when both land in one slot; the sort is stable.

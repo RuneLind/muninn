@@ -258,12 +258,13 @@ export function questionGridSlot(blocks: Block[], viewSlotAt: number): number {
 }
 
 /** The grid repeats the «Oppfølging» block when every row's card is already
- *  there: an open card in a waiting lane, a settled one in «Avklart». `moved`
- *  is the ids of the cards the block took (`LaneCards.moved`), as the rows
- *  read them. A row with no card, or a card left where it was written, keeps
- *  the grid. */
-export function questionGridInLanes(rows: readonly QuestionGridRow[], moved: ReadonlySet<string>): boolean {
-  return rows.length > 0 && rows.every((r) => moved.has(r.id));
+ *  there in the row's own state: an open row's card in a waiting lane, a
+ *  decided or closed row's card in «Avklart». `open` and `settled` are the ids
+ *  of the cards those lanes took (`LaneCards.byLane`, `LaneCards.settled`). A
+ *  row with no card, a card left where it was written, or a row the chain
+ *  decided («Lukker Sn») whose card still waits in a lane keeps the grid. */
+export function questionGridInLanes(rows: readonly QuestionGridRow[], open: ReadonlySet<string>, settled: ReadonlySet<string>): boolean {
+  return rows.length > 0 && rows.every((r) => (r.state === "open" ? open : settled).has(r.id));
 }
 
 /** The grid, or "" under {@link QUESTION_GRID_MIN} rows. It folds when no row is

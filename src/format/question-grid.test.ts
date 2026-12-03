@@ -302,6 +302,15 @@ describe("on the page render", () => {
     test("a question with no card keeps the grid", () => {
       expect(reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), LOG3)).toContain("qg-rows");
     });
+    test("a question a decision closes («Lukker O2») while its card waits in a lane keeps the grid", () => {
+      const chained = '<Fold title="Decisions">\n\n' + log(
+        "- **O1** — Which shape do the rows take? Asked Rune, 30.10.2026.",
+        "- **O2** — Which key groups the rows? Asked Rune, 30.10.2026.",
+        "- **O3** — Who reads the groups at all? Closed 2026-10-04 (D1).",
+        "- **D1** — The reader reads the groups by key. Lukker O2. Rune Lind, 04.10.",
+      ) + "\n</Fold>\n";
+      expect(reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), card("O3"), chained)).toContain("qg-rows");
+    });
     test("each lane chip names its question on hover", () => {
       const html = reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), card("O3"), LOG3);
       expect(html).toContain('<span class="nm-qid" title="O1: Which shape do the rows take?">O1</span>');
