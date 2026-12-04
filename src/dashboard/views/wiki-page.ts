@@ -854,8 +854,9 @@ function buildWikiPageCss(): string {
       font-size: 10px; letter-spacing: 0; color: var(--text-secondary);
       background: var(--bg-surface); border-radius: 999px; padding: 0 6px;
     }
-    /* The caret is the ONE shape both fold controls share, so the chip and the
-       section header cannot come to point different ways for one state. */
+    /* The caret is the shape the group chip and the section header share, so
+       they cannot come to point different ways for one state. An effort
+       heading has its own 20 px round chevron (.wiki-effort-chev). */
     .wiki-fold-caret {
       display: inline-block; font-size: 9px; line-height: 1;
       transform: rotate(90deg); transition: transform .12s;
@@ -1048,58 +1049,127 @@ function buildWikiPageCss(): string {
     .wiki-rollup-part.s-in-flight { color: var(--accent-light); }
     .wiki-rollup-sep { color: var(--text-muted); }
     .wiki-group-fold:hover .wiki-group-rollup { color: var(--text-secondary); }
-    /* An EFFORT fold row (work map P4): two controls side by side, never one
-       button — the caret folds the effort, the name opens its page (D2) — so
-       each is its own tab stop with its own focus ring. Line one is caret ·
-       name · age; the meta line (state · ✋ N · plan-status roll-up) wraps
-       between its parts and never clips one. The name ellipsizes on one line,
-       so a long name never widens the rail. */
-    .wiki-list-group.effort {
-      display: flex; align-items: flex-start; gap: 6px; padding: 5px 10px 5px 6px;
+    /* An EFFORT fold heading (plan muninn-wiki-rail-effort-headings, D2):
+       the toggle button holds the chevron and the name, and its ::after is
+       stretched over the whole heading, so a click anywhere on it folds. The
+       info button and «Open →» sit above that layer as their own controls;
+       the hand count and the age sit under it (the toggle's title says what
+       they mean). Line one is toggle · info · hand · age; line two the state
+       word (D8) · N pages · the plan-status roll-up, which wraps between its
+       parts and never clips one. The name wraps to two lines before it clips. */
+    .wiki-list-group.effort { position: relative; display: block; padding: 6px 10px 5px 6px; }
+    .wiki-list-group.effort:hover { background: var(--bg-surface); }
+    .wiki-effort-line { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+    .wiki-effort-toggle {
+      flex: 0 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 6px;
+      padding: 0; border: 0; border-radius: 4px; background: none; color: inherit;
+      font: inherit; text-align: left; cursor: pointer;
     }
-    .wiki-effort-fold {
-      flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
-      width: 18px; height: 18px; margin-top: 0; padding: 0; border: 0; border-radius: 4px;
-      background: none; color: var(--text-muted); cursor: pointer; font-family: inherit;
+    .wiki-effort-toggle::after { content: ""; position: absolute; inset: 0; }
+    .wiki-effort-toggle[disabled] { cursor: default; }
+    .wiki-effort-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    /* The 20 px round chevron (F1): it turns when the fold opens. Only this
+       control uses it; the other rail folds keep the 9 px caret. */
+    .wiki-effort-chev {
+      flex: 0 0 20px; width: 20px; height: 20px; border-radius: 50%;
+      display: grid; place-items: center; background: var(--bg-surface); color: var(--text-secondary);
+      transition: transform .12s, background .12s;
     }
-    .wiki-effort-fold:hover { color: var(--text-secondary); background: var(--bg-surface); }
-    .wiki-effort-fold[disabled] { cursor: default; }
-    .wiki-effort-fold:focus-visible, .wiki-effort-name:focus-visible {
-      outline: 2px solid var(--accent); outline-offset: 1px;
+    .wiki-list-group.effort:hover .wiki-effort-chev {
+      background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-light);
     }
-    .wiki-effort-body { flex: 1 1 0; min-width: 0; }
-    .wiki-effort-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .wiki-effort-toggle[aria-expanded="true"] .wiki-effort-chev { transform: rotate(90deg); }
     .wiki-effort-name {
-      flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--accent-light);
-      text-decoration: none; border-radius: 2px;
+      min-width: 0; padding-top: 1px; font-size: 13.5px; line-height: 18px; font-weight: 600;
+      color: var(--text-primary); overflow-wrap: anywhere;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
-    .wiki-effort-name:hover { text-decoration: underline; }
-    .wiki-effort-age {
-      flex: 0 0 auto; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+    .wiki-effort-info {
+      position: relative; z-index: 1; flex: 0 0 auto; width: 20px; height: 20px; margin: 0;
+      display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+      background: none; color: var(--text-muted); cursor: pointer;
     }
-    .wiki-effort-meta { margin-top: 0; }
-    .wiki-effort-state { color: var(--text-secondary); }
-    /* An OPEN effort fold's head (D14): the map's one-line summary, then
-       «Open effort →». Indented to the member rows' depth. The summary is
-       plain text clamped to three lines (full text in its title), and
-       «Open effort →» sits outside the clamp on its own line. */
-    .wiki-effort-intro {
-      padding: 0 10px 4px 20px; font-size: 11.5px; line-height: 1.45;
-      color: var(--text-secondary); overflow-wrap: anywhere;
+    .wiki-effort-info:hover, .wiki-effort-info[aria-expanded="true"] { color: var(--accent-light); background: var(--bg-panel); }
+    .wiki-effort-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wiki-effort-right {
+      flex: 0 0 auto; margin-left: auto; display: flex; align-items: center; gap: 6px;
+      line-height: 20px; font-size: 11px; font-variant-numeric: tabular-nums;
     }
-    .wiki-effort-oneline {
-      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    .wiki-effort-moves { color: var(--text-secondary); white-space: nowrap; }
+    .wiki-effort-age { color: var(--text-muted); white-space: nowrap; }
+    .wiki-effort-meta { margin-top: 1px; padding-left: 26px; }
+    /* «Open →»: shown on the heading's hover and focus-within, over the bottom
+       right of the heading. Hidden it stays in the layout, transparent and
+       with no pointer, so Tab still reaches it and an unseen link never
+       catches a click; under (hover: none) it always shows, and line two
+       reserves its width. */
+    .wiki-effort-open {
+      position: absolute; z-index: 1; right: 8px; bottom: 4px; font-size: 11px; line-height: 16px;
+      color: var(--accent-light); text-decoration: none; white-space: nowrap;
+      padding: 0 6px; border-radius: 4px; background: var(--bg-panel); box-shadow: 0 0 0 1px var(--border-secondary);
+      opacity: 0; pointer-events: none;
     }
-    .wiki-effort-open { color: var(--accent-light); text-decoration: none; white-space: nowrap; border-radius: 2px; }
+    .wiki-list-group.effort:hover .wiki-effort-open,
+    .wiki-list-group.effort:focus-within .wiki-effort-open { opacity: 1; pointer-events: auto; }
     .wiki-effort-open:hover { text-decoration: underline; }
     .wiki-effort-open:focus-visible, .wiki-effort-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    @media (hover: none) {
+      .wiki-effort-open { opacity: 1; pointer-events: auto; }
+      .wiki-effort-meta { padding-right: 64px; }
+    }
+    /* The state as a coloured word (D8), in the heading, the info popover and
+       the help text. Tokens every theme sets; each pair measured at 4.5:1 or
+       more on the rail's ground (e2e/wiki-rail-efforts.spec.ts). */
+    .wiki-effort-state { color: var(--text-secondary); }
+    .wiki-effort-state.st-active, .wiki-effort-state.st-rising { color: var(--accent-light); }
+    .wiki-effort-state.st-cooling, .wiki-effort-state.st-new { color: var(--tone-info); }
+    .wiki-effort-state.st-quiet, .wiki-effort-state.st-fading { color: var(--text-muted); }
+    .wiki-effort-state.st-proposed, .wiki-effort-state.st-steady { color: var(--text-secondary); }
+    .wiki-effort-state.st-blocked { color: var(--tone-err); }
+    .wiki-effort-state.st-shipped { color: var(--tone-good); }
+    /* An open fold's derived-from tree (D4). Level i's guide line sits at
+       16 px + i × 14 px, the first under the chevron's centre; a row's text
+       starts 10 px right of its own level. Guide lines are absolute, so they
+       cost no width. */
+    .wiki-list-group.effort:not(.folded):has(+ .wiki-list-item.tree)::after {
+      content: ""; position: absolute; left: 16px; top: 26px; bottom: 0;
+      border-left: 1px solid var(--border-secondary); pointer-events: none;
+    }
+    .wiki-list-item.member.tree { padding-left: calc(26px + var(--tree-level, 0) * 14px); }
+    .wiki-list-item.member.tree::before { display: none; }
+    .wiki-tree-v, .wiki-tree-e {
+      position: absolute; left: calc(16px + var(--tl, 0) * 14px); pointer-events: none;
+      border-left: 1px solid var(--border-secondary);
+    }
+    .wiki-tree-v { top: 0; bottom: 0; }
+    .wiki-tree-e { top: 0; height: 15px; width: 7px; border-bottom: 1px solid var(--border-secondary); border-bottom-left-radius: 4px; }
     /* A row's role in its effort, on the meta line of a row in an open fold. */
     .wiki-effort-role {
       flex-shrink: 0; font-size: 10.5px; line-height: 14px; padding: 0 4px;
       border: 1px solid var(--border-secondary); border-radius: 4px; color: var(--text-muted);
     }
-    .wiki-list-more.wiki-effort-more { padding-left: 20px; }
+    /* The trunk runs on to «+N more» (D4). */
+    .wiki-list-more.wiki-effort-more { padding-left: 26px; }
+    .wiki-list-more.wiki-effort-more::before {
+      content: ""; position: absolute; left: 16px; top: 0; height: 50%; width: 7px; pointer-events: none;
+      border-left: 1px solid var(--border-secondary); border-bottom: 1px solid var(--border-secondary); border-bottom-left-radius: 4px;
+    }
+    /* The info popover (D3): one element on <body>, placed under its button. */
+    .wiki-effort-pop {
+      position: fixed; z-index: 60; box-sizing: border-box; overflow: auto; padding: 10px 12px;
+      background: var(--bg-panel); border: 1px solid var(--border-secondary); border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .25); font-size: 12px; line-height: 1.45;
+      color: var(--text-secondary); overflow-wrap: anywhere;
+    }
+    .wiki-effort-pop[hidden] { display: none; }
+    .wiki-effort-pop:focus { outline: none; }
+    .wiki-effort-pop-head { margin-bottom: 4px; }
+    .wiki-effort-pop-name { font-weight: 600; color: var(--text-primary); }
+    .wiki-effort-pop p { margin: 4px 0; }
+    .wiki-effort-pop b { font-weight: 600; color: var(--text-primary); }
+    .wiki-effort-pop-open { display: inline-block; margin-top: 6px; color: var(--accent-light); text-decoration: none; border-radius: 2px; }
+    .wiki-effort-pop-open:hover { text-decoration: underline; }
+    .wiki-effort-pop-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     /* \`N of M shown\` — a facet is hiding part of the series. Its OWN line under
        the name, because the census is the one thing on a group row a reader has
        to READ and the name is allowed to take the rest. */

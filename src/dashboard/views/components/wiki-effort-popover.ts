@@ -1,0 +1,238 @@
+/**
+ * The ⓘ popover of an effort heading in the rail (D3 in plan
+ * `muninn-wiki-rail-effort-headings`): the effort's summary, Next and «why
+ * together» (a theme's takeaway and disagreement, D10), with «Open effort →»
+ * at its foot. One element outside `#wikiList`, keyed by effort id, so a
+ * repaint of the rail re-anchors it to that effort's ⓘ or closes it.
+ *
+ * It opens on a click or Enter on ⓘ only, never on hover, and closes by the
+ * rail's view-options pane's rules: Escape, a pointer or focus outside it (not
+ * the focus a repaint puts back), a shortcut key pressed outside it; and also
+ * when its link is followed or the reader scrolls the rail list by wheel,
+ * touch or keyboard. A scroll the rail makes itself (`renderList` clamping or
+ * restoring `scrollTop`) fires no wheel, touch or key event, so it never
+ * closes it. While it is open it is a visible `role="dialog"`, so the reader's
+ * single-key shortcuts pause (`modalOpen`).
+ */
+
+import { escHtml as esc } from "./escape.ts";
+import type { RailEffort } from "./wiki-effort-rail.ts";
+
+export interface EffortPopoverDeps {
+  /** The rail effort with this id, as the rail last drew it. */
+  effortOf(id: string): RailEffort | null;
+  /** The effort page's address. */
+  hrefFor(id: string): string;
+  /** Raw map prose (`⟦relPath⟧` markers and all) as plain text. */
+  prose(raw: string): string;
+  /** True while the rail puts focus back after a repaint. */
+  restoringFocus(): boolean;
+}
+
+const POP_ID = "wikiEffortPop";
+/** Keys that scroll a focused list: a press on one inside the rail list is
+ *  the reader scrolling it. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+let deps: EffortPopoverDeps | null = null;
+let openId: string | null = null;
+
+/** The effort whose popover is open, or null. The painter reads it for ⓘ's
+ *  `aria-expanded`. */
+export function effortPopoverOpenId(): string | null {
+  return openId;
+}
+
+const infoSelector = (id: string) => `#wikiList [data-effort-info="${CSS.escape(id)}"]`;
+const openLinkSelector = (id: string) => `#wikiList .wiki-effort-open[data-effort-link="${CSS.escape(id)}"]`;
+
+/** The popover's inside, plain text throughout. */
+export function effortPopoverHtml(effort: RailEffort, href: string, prose: (raw: string) => string): string {
+  const theme = effort.kind === "themes";
+  const para = (cls: string, label: string, raw: string | undefined) => {
+    const text = raw ? prose(raw) : "";
+    return text ? `<p class="${cls}">${label ? `<b>${esc(label)}</b> ` : ""}${esc(text)}</p>` : "";
+  };
+  return (
+    `<div class="wiki-effort-pop-head"><span class="wiki-effort-pop-name">${esc(effort.name)}</span>` +
+    ` <span class="wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span></div>` +
+    (theme
+      ? para("wiki-effort-pop-line", "", effort.takeaway || effort.oneLine) + para("wiki-effort-pop-more", "Disagreement", effort.disagreement)
+      : para("wiki-effort-pop-line", "", effort.oneLine) + para("wiki-effort-pop-more", "Next", effort.next) + para("wiki-effort-pop-more", "Why together", effort.why)) +
+    `<a class="wiki-effort-pop-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}">Open ${theme ? "theme" : "effort"} →</a>`
+  );
+}
+
+function popEl(): HTMLElement {
+  let el = document.getElementById(POP_ID);
+  if (!el) {
+    el = document.createElement("div");
+    el.id = POP_ID;
+    el.className = "wiki-effort-pop";
+    el.setAttribute("role", "dialog");
+    el.tabIndex = -1;
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+/** Put the popover under (or, short of room, over) the ⓘ it belongs to,
+ *  across the rail's width. */
+function place(pop: HTMLElement, anchor: Element): void {
+  const r = anchor.getBoundingClientRect();
+  const list = document.getElementById("wikiList")?.getBoundingClientRect() ?? r;
+  const width = Math.max(200, Math.min(320, list.width - 16));
+  const left = Math.max(4, Math.min(list.left + 8, window.innerWidth - width - 4));
+  pop.style.width = `${width}px`;
+  pop.style.left = `${left}px`;
+  const below = window.innerHeight - r.bottom - 8;
+  if (below >= Math.min(220, pop.scrollHeight + 8) || below >= r.top) {
+    pop.style.top = `${r.bottom + 4}px`;
+    pop.style.bottom = "";
+    pop.style.maxHeight = `${Math.max(80, below)}px`;
+  } else {
+    pop.style.top = "";
+    pop.style.bottom = `${window.innerHeight - r.top + 4}px`;
+    pop.style.maxHeight = `${Math.max(80, r.top - 8)}px`;
+  }
+}
+
+function setInfoExpanded(id: string, on: boolean): void {
+  document.querySelector(infoSelector(id))?.setAttribute("aria-expanded", on ? "true" : "false");
+}
+
+/** Open the popover for effort `id` and move focus into it. */
+export function openEffortPopover(id: string): void {
+  if (!deps) return;
+  const effort = deps.effortOf(id);
+  const anchor = document.querySelector(infoSelector(id));
+  if (!effort || !anchor) return;
+  if (openId !== null && openId !== id) setInfoExpanded(openId, false);
+  const pop = popEl();
+  pop.innerHTML = effortPopoverHtml(effort, deps.hrefFor(id), deps.prose);
+  pop.setAttribute("aria-label", `Summary: ${effort.name}`);
+  pop.dataset.effort = id;
+  pop.hidden = false;
+  openId = id;
+  setInfoExpanded(id, true);
+  place(pop, anchor);
+  pop.focus({ preventScroll: true });
+}
+
+/**
+ * Close the popover. `focus` says where focus goes: that effort's ⓘ, its
+ * heading's «Open →», or nowhere (the reader put it somewhere already). Both
+ * are looked up by effort id as the rail is NOW, since a repaint may have
+ * replaced the elements that were there when it opened.
+ */
+export function closeEffortPopover(focus: "info" | "open" | null = null): void {
+  if (openId === null) return;
+  const id = openId;
+  openId = null;
+  const pop = document.getElementById(POP_ID);
+  if (pop) pop.hidden = true;
+  setInfoExpanded(id, false);
+  const target = focus === "info" ? document.querySelector(infoSelector(id)) : focus === "open" ? document.querySelector(openLinkSelector(id)) : null;
+  if (target instanceof HTMLElement) target.focus();
+}
+
+/** A click on ⓘ: open its popover, or close it when it is the one open. */
+export function toggleEffortPopover(id: string): void {
+  if (openId === id) closeEffortPopover(null);
+  else openEffortPopover(id);
+}
+
+/** After a rail repaint: follow the effort's ⓘ to where it is now, or close
+ *  when its heading is gone (or not on screen). */
+export function syncEffortPopover(): void {
+  if (openId === null) return;
+  const pop = document.getElementById(POP_ID);
+  const anchor = document.querySelector(infoSelector(openId));
+  const effort = deps?.effortOf(openId) ?? null;
+  if (!pop || !anchor || !effort || anchor.getClientRects().length === 0) {
+    closeEffortPopover(null);
+    return;
+  }
+  place(pop, anchor);
+}
+
+/** The popover's Tab stops, in order. */
+function stops(pop: HTMLElement): HTMLElement[] {
+  return [...pop.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+}
+
+/** Wire the popover once: ⓘ clicks in the rail and the close rules. */
+export function initEffortPopover(d: EffortPopoverDeps): void {
+  const first = deps === null;
+  deps = d;
+  if (!first) return;
+  const inPop = (n: EventTarget | null) => n instanceof Node && !!document.getElementById(POP_ID)?.contains(n);
+  /** The ⓘ that opened the open popover: a press on it counts as inside. */
+  const onOpener = (n: EventTarget | null) =>
+    openId !== null && n instanceof Element && !!n.closest(infoSelector(openId));
+  const inList = (n: EventTarget | null) => n instanceof Element && !!n.closest("#wikiList");
+
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    const info = t.closest("#wikiList [data-effort-info]");
+    if (info) {
+      e.preventDefault();
+      toggleEffortPopover(info.getAttribute("data-effort-info") || "");
+      return;
+    }
+    // Following the popover's own link: the body's effort-link handler opens
+    // the page; the popover closes and leaves focus to the navigation.
+    if (inPop(t) && t.closest("[data-effort-link]")) closeEffortPopover(null);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (openId !== null && !inPop(e.target) && !onOpener(e.target)) closeEffortPopover(null);
+  });
+  document.addEventListener("focusin", (e) => {
+    if (openId !== null && !inPop(e.target) && !onOpener(e.target) && !deps!.restoringFocus()) closeEffortPopover(null);
+  });
+  // The reader scrolling the rail list. Passive: these never cancel a scroll.
+  document.addEventListener("wheel", (e) => {
+    if (openId !== null && inList(e.target)) closeEffortPopover(null);
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (openId !== null && inList(e.target)) closeEffortPopover(null);
+  }, { passive: true });
+  // Capture phase, as the view-options pane's: Escape closes and stops, so it
+  // neither leaves focus mode nor closes a graph card.
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (openId === null) return;
+      const pop = document.getElementById(POP_ID)!;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeEffortPopover("info");
+        return;
+      }
+      if (e.key === "Tab" && inPop(e.target)) {
+        const s = stops(pop);
+        const at = s.indexOf(e.target as HTMLElement);
+        if (!e.shiftKey && at === s.length - 1) {
+          e.preventDefault();
+          closeEffortPopover("open");
+        } else if (e.shiftKey && (at <= 0 || e.target === pop)) {
+          e.preventDefault();
+          closeEffortPopover("info");
+        }
+        return;
+      }
+      if (inPop(e.target)) return;
+      if (inList(e.target) && SCROLL_KEYS.has(e.key)) {
+        closeEffortPopover(null);
+        return;
+      }
+      // A shortcut key pressed outside: close and let the shortcut run, so
+      // `modalOpen()` is false by the time its own listener reads it.
+      if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) closeEffortPopover(null);
+    },
+    true,
+  );
+}

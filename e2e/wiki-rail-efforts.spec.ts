@@ -8,17 +8,23 @@
  *     blocked, proposed) start open, the most recent first; pages in no effort
  *     stay rows.
  *  2. D14: in the mode no Work threads section or label draws (Pick up stays);
- *     each fold lists every page of its effort in the listing, newest first,
- *     four shown and «+N more», with role chips, and an open fold starts with
- *     the effort's one-line summary and «Open effort →». Each page is ONE row.
- *  3. The name opens `?effort=<id>` (and clears the active row); the caret
- *     folds without navigating; both are keyboard stops with a focus ring,
- *     and Enter on the name keeps focus on it through the rail's repaint.
- *     The open page inside a closed fold forces it open (caret disabled) until
- *     the reader leaves the page.
- *     Caret, name, «Open effort →» and «+N more» are Tab stops, and focus stays
- *     on «+N more» (then «Show fewer») and «Open effort →» through the repaint.
- *     The open page behind «+N more» forces its fold open and is shown.
+ *     each fold lists every page of its effort in the listing, the newest
+ *     eight shown and «+N more», with role chips; a derived page sits one
+ *     level deeper than its source (plan `muninn-wiki-rail-effort-headings`,
+ *     D4). Each page is ONE row. The summary is in the heading's ⓘ popover (D3).
+ *  3. A click anywhere on the heading folds it without navigating (D2);
+ *     «Open →» opens `?effort=<id>` (and clears the active row) without
+ *     folding. Toggle, ⓘ and «Open →» are Tab stops in that order, Enter and
+ *     Space on the toggle fold, and Enter on «Open →» keeps focus on it
+ *     through the rail's repaint. The open page inside a closed fold forces
+ *     it open (toggle disabled) until the reader leaves the page.
+ *     «+N more» is a Tab stop, and focus stays on it (then «Show fewer»)
+ *     through the repaint. The open page behind «+N more» forces its fold
+ *     open and is shown. The ⓘ popover opens on click or Enter, closes on
+ *     Escape with focus back on ⓘ (after a repaint too), and Tab and
+ *     Shift+Tab leave it to the heading's «Open →» and to ⓘ.
+ *     The state words (D8) measure 4.5:1 or more on the rail's ground in the
+ *     four themes.
  *  4. Unchecking `group by effort` draws the pre-P4 rail — Work threads back,
  *     plain Activity — and stores `toggle:no-efforts`, through a reload;
  *     re-checking removes it.
@@ -47,6 +53,7 @@ import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { stubBootLine } from "./wiki-work-card-fixture.ts";
+import { paintedContrast, token } from "./contrast.ts";
 
 // The Your work card asks for its boot line; answered with a fixed payload so no spec runs git here or reaches GitHub.
 test.beforeEach(async ({ page }) => {
@@ -68,14 +75,11 @@ const FOLDS = (wiki: string) => `muninn.wiki.folds.v1:${wiki}`;
 
 /** relPath, title, hours since its last change, effort, plan_status. */
 const PAGES: [string, string, number, string | null, string?][] = [
-  // Epsilon: one page in Activity, five older ones (20 days, out of
-  // Activity) that only its fold lists — six in all, so «+2 more».
+  // Epsilon: one page in Activity, nine older ones (20 days, out of
+  // Activity) that only its fold lists — ten in all, so «+2 more» past the
+  // cut of eight. eps-5 is derived from eps-2 (EPS_DERIVED).
   ["plans/eps-1.md", "Epsilon one", 0.5, "epsilon", "in-flight"],
-  ["plans/eps-2.md", "Epsilon two", 20 * 24 + 1, "epsilon"],
-  ["plans/eps-3.md", "Epsilon three", 20 * 24 + 2, "epsilon"],
-  ["plans/eps-4.md", "Epsilon four", 20 * 24 + 3, "epsilon"],
-  ["plans/eps-5.md", "Epsilon five", 20 * 24 + 4, "epsilon"],
-  ["plans/eps-6.md", "Epsilon six", 20 * 24 + 5, "epsilon"],
+  ...Array.from({ length: 9 }, (_, i): [string, string, number, string] => [`plans/eps-${i + 2}.md`, `Epsilon ${i + 2}`, 20 * 24 + i + 1, "epsilon"]),
   ["plans/alpha-one.md", "Alpha one", 1, "alpha", "in-flight"],
   ["notes/plain-one.md", "Plain one", 1.5, null],
   ["plans/beta-one.md", "Beta one", 2, "beta"],
@@ -95,10 +99,15 @@ const THREAD_PAGE = "plans/beta-thread.md";
 const EFFORT_ORDER = ["epsilon", "alpha", "beta", "gamma", "delta", "alpha-ui"];
 const OPEN_DEFAULT = ["epsilon", "alpha", "gamma"];
 const EPS_ONELINE = "Ship ⟦plans/eps-1.md⟧ and then the long tail of every follow-up the effort has collected over a very long time";
+/** Page → the page it was derived from, on the map (D4). */
+const EPS_DERIVED: Record<string, string> = { "plans/eps-5.md": "plans/eps-2.md" };
+/** Epsilon's shown rows in lineage order: eps-5 under eps-2. */
+const EPS_SHOWN = ["plans/eps-1.md", "plans/eps-2.md", "plans/eps-5.md", "plans/eps-3.md", "plans/eps-4.md", "plans/eps-6.md", "plans/eps-7.md", "plans/eps-8.md"];
 
 function mapJson(runAtMs: number, rename: Record<string, string> = {}): string {
   const e = (id: string, name: string, pages: string[], extra: Record<string, unknown> = {}) => ({
-    id, name: rename[id] ?? name, aliases: [], oneLine: "", state: "active", pages: pages.map((p, i) => ({ id: p, role: i === 0 ? "plan" : "report" })),
+    id, name: rename[id] ?? name, aliases: [], oneLine: "", state: "active",
+    pages: pages.map((p, i) => ({ id: p, role: i === 0 ? "plan" : "report", ...(EPS_DERIVED[p] ? { derivedFrom: EPS_DERIVED[p] } : {}) })),
     why: "", confidence: 0.9, next: "", related: [], daily: [], ...extra,
   });
   const of = (id: string) => PAGES.filter((p) => p[3] === id).map((p) => p[0]);
@@ -202,8 +211,24 @@ test.afterAll(async () => {
 
 const effortRows = (page: Page) => page.locator("#wikiList .wiki-list-group.effort");
 const effortRow = (page: Page, id: string) => page.locator(`#wikiList .wiki-list-group.effort[data-effort="${id}"]`);
-const caret = (page: Page, id: string) => effortRow(page, id).locator(".wiki-effort-fold");
-const nameLink = (page: Page, id: string) => effortRow(page, id).locator("a.wiki-effort-name");
+/** The heading's toggle: the chevron and the name, one button (D2). */
+const toggle = (page: Page, id: string) => effortRow(page, id).locator("button.wiki-effort-toggle");
+const headName = (page: Page, id: string) => toggle(page, id).locator(".wiki-effort-name");
+const info = (page: Page, id: string) => effortRow(page, id).locator("button.wiki-effort-info");
+const openLink = (page: Page, id: string) => effortRow(page, id).locator("a.wiki-effort-open");
+const pop = (page: Page) => page.locator("#wikiEffortPop");
+/** Click «Open →». It shows on the heading's hover, and hidden it takes no
+ *  pointer (the click would land on the toggle's layer), so hover first. */
+async function clickOpen(page: Page, id: string): Promise<void> {
+  await effortRow(page, id).hover();
+  await openLink(page, id).click();
+}
+/** Which element holds focus, as `tag:class:data-effort-link`. */
+const focusedEffortLink = (page: Page) =>
+  page.evaluate(() => {
+    const a = document.activeElement;
+    return a ? `${a.tagName}:${a.className}:${a.getAttribute("data-effort-link")}` : null;
+  });
 const pageRow = (page: Page, rel: string) => page.locator(`#wikiList .wiki-list-item[data-relpath="${rel}"]`);
 
 /** Open the wiki; `threads` says whether the Work threads section draws
@@ -236,14 +261,19 @@ test.describe("Wiki rail: group by effort", () => {
     await expect(effortRows(page)).toHaveCount(EFFORT_ORDER.length);
     expect(await effortRows(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-effort")))).toEqual(EFFORT_ORDER);
     for (const id of EFFORT_ORDER) {
-      await expect(caret(page, id)).toHaveAttribute("aria-expanded", OPEN_DEFAULT.includes(id) ? "true" : "false");
+      await expect(toggle(page, id)).toHaveAttribute("aria-expanded", OPEN_DEFAULT.includes(id) ? "true" : "false");
     }
-    // Row furniture: the name, the state, the roll-up and the age.
-    await expect(nameLink(page, "alpha")).toHaveText("Alpha work");
+    // The heading: the name in the toggle, ✋ and the age on line one, the
+    // state word, the page count and the roll-up on line two.
+    await expect(headName(page, "alpha")).toHaveText("Alpha work");
+    await expect(page.getByRole("button", { name: "Alpha work", exact: true })).toHaveCount(1);
     // ✋ counts the map's Needs-you items for the effort.
-    await expect(effortRow(page, "alpha").locator(".wiki-effort-meta")).toHaveText(/active\s·\s✋ 1\s·\s1 in-flight\s·\s1 shipped/);
+    await expect(effortRow(page, "alpha").locator(".wiki-effort-moves")).toHaveText("✋ 1");
+    await expect(effortRow(page, "alpha").locator(".wiki-effort-meta")).toHaveText(/^active\s·\s2 pages\s·\s1 in-flight\s·\s1 shipped$/);
     await expect(effortRow(page, "beta").locator(".wiki-effort-meta")).toContainText("cooling");
     await expect(effortRow(page, "alpha").locator(".wiki-effort-age")).toHaveText("1h");
+    // The toggle's title says what ✋ and the age, under its layer, mean.
+    await expect(toggle(page, "alpha")).toHaveAttribute("title", "Open or close: Alpha work · ✋ 1 in Needs you · newest page drawn here 1h ago");
     // Open folds draw their pages as members; closed ones draw none.
     await expect(pageRow(page, "plans/alpha-one.md")).toHaveClass(/member/);
     await expect(pageRow(page, "plans/alpha-two.md")).toHaveClass(/member/);
@@ -257,7 +287,7 @@ test.describe("Wiki rail: group by effort", () => {
     await expect(page.locator("#wikiList .wiki-thread-card")).toHaveCount(0);
     await expect(page.locator("#wikiList [data-work-group-menu]")).toHaveCount(0);
     await expect(pageRow(page, THREAD_PAGE)).toHaveCount(0);
-    await caret(page, "beta").click();
+    await toggle(page, "beta").click();
     await expect(pageRow(page, THREAD_PAGE)).toHaveAttribute("data-section", "activity");
     await expect(pageRow(page, THREAD_PAGE)).toHaveClass(/member/);
     await expect(page.locator(`#wikiList .wiki-pickup-row[data-pickup="${THREAD_PAGE}"]`)).toHaveCount(1);
@@ -267,7 +297,7 @@ test.describe("Wiki rail: group by effort", () => {
     expect(rels.filter((r) => r === "plans/beta-one.md")).toHaveLength(1);
   });
 
-  test("D14: an open fold lists all its pages newest first, four shown and «+N more» that expands, with summary and role chips", async ({ page }) => {
+  test("D14 + D4: an open fold lists its newest eight in lineage order, a derived page one level deeper, «+N more» that expands, role chips", async ({ page }) => {
     await open(page);
     const body = (id: string) =>
       page.locator(`#wikiList .wiki-list-item.member`).evaluateAll(
@@ -275,52 +305,134 @@ test.describe("Wiki rail: group by effort", () => {
         id,
       );
     const EPS_NAME = "Epsilon work with a rather long name that has to ellipsize";
-    // Every listed page of the effort is in the fold: 6 = the joined pages present.
-    expect(await body(EPS_NAME)).toEqual(["plans/eps-1.md", "plans/eps-2.md", "plans/eps-3.md", "plans/eps-4.md"]);
+    expect(await body(EPS_NAME)).toEqual(EPS_SHOWN);
+    // The derived page hangs one level deeper than its source.
+    await expect(pageRow(page, "plans/eps-2.md")).toHaveAttribute("data-tree-level", "0");
+    await expect(pageRow(page, "plans/eps-5.md")).toHaveAttribute("data-tree-level", "1");
+    const lvl = (rel: string) => pageRow(page, rel).evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+    expect(await lvl("plans/eps-5.md")).toBeGreaterThan(await lvl("plans/eps-2.md"));
     const more = page.locator('#wikiList .wiki-effort-more[data-fold-key="effort-all:epsilon"]');
     await expect(more).toHaveText("+2 more");
     // The roll-up counts every page of the fold, hidden ones too.
+    await expect(effortRow(page, "epsilon").locator(".wiki-effort-meta")).toContainText("10 pages");
     await expect(effortRow(page, "epsilon").locator(".wiki-effort-meta")).toContainText("1 in-flight");
-    // Summary as plain text, its page marker read as the page title, never raw, then «Open effort →».
-    const intro = page.locator('#wikiList .wiki-effort-intro[data-effort="epsilon"]');
-    await expect(intro).toContainText("Ship Epsilon one and then the long tail");
-    await expect(intro).not.toContainText("⟦");
-    await expect(intro.locator(".wiki-effort-oneline")).toContainText("Epsilon one");
-    await expect(intro.locator(".wiki-effort-oneline a")).toHaveCount(0);
-    await expect(intro.locator("a.wiki-effort-open")).toHaveText("Open effort →");
+    // No intro block in the rail (D3).
+    await expect(page.locator("#wikiList .wiki-effort-intro")).toHaveCount(0);
     // Role chips on the fold's rows.
     await expect(pageRow(page, "plans/eps-1.md").locator(".wiki-effort-role")).toHaveText("plan");
     await expect(pageRow(page, "plans/eps-2.md").locator(".wiki-effort-role")).toHaveText("report");
     await expect(pageRow(page, "notes/plain-one.md").locator(".wiki-effort-role")).toHaveCount(0);
     // «+N more» expands in place and stays as «Show fewer».
     await more.click();
-    expect(await body(EPS_NAME)).toEqual(["plans/eps-1.md", "plans/eps-2.md", "plans/eps-3.md", "plans/eps-4.md", "plans/eps-5.md", "plans/eps-6.md"]);
+    expect(await body(EPS_NAME)).toEqual([...EPS_SHOWN, "plans/eps-9.md", "plans/eps-10.md"]);
     await expect(more).toHaveText("Show fewer");
     await more.click();
     await expect(more).toHaveText("+2 more");
     // Every page once across the rail.
     const rels = await relPathsOnRail(page);
     expect(rels.length).toBe(new Set(rels).size);
-    // «Open effort →» opens the effort page.
-    await intro.locator("a.wiki-effort-open").click();
+  });
+
+  test("D3: ⓘ opens the summary on click, plain text, with «Open effort →»; Escape closes it with focus back on ⓘ", async ({ page }) => {
+    await open(page);
+    await expect(pop(page)).toHaveCount(0);
+    await info(page, "epsilon").click();
+    await expect(pop(page)).toBeVisible();
+    await expect(pop(page)).toHaveAttribute("role", "dialog");
+    await expect(info(page, "epsilon")).toHaveAttribute("aria-expanded", "true");
+    // Summary as plain text, its page marker read as the page title, never raw.
+    await expect(pop(page)).toContainText("Ship Epsilon one and then the long tail");
+    await expect(pop(page)).not.toContainText("⟦");
+    await expect(pop(page).locator("a")).toHaveCount(1);
+    await expect(pop(page).locator("a.wiki-effort-pop-open")).toHaveText("Open effort →");
+    // Focus moved into it; the reader's shortcuts pause while it is open.
+    expect(await pop(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "epsilon")).toBeFocused();
+    await expect(info(page, "epsilon")).toHaveAttribute("aria-expanded", "false");
+    // A second click on the same ⓘ closes it; a click elsewhere closes it.
+    await info(page, "epsilon").click();
+    await expect(pop(page)).toBeVisible();
+    await info(page, "epsilon").click();
+    await expect(pop(page)).toBeHidden();
+    await info(page, "alpha").click();
+    await expect(pop(page)).toBeVisible();
+    await page.locator("#articleWrap").click({ position: { x: 5, y: 5 } });
+    await expect(pop(page)).toBeHidden();
+    // A wheel over the rail list closes it.
+    await info(page, "alpha").click();
+    await expect(pop(page)).toBeVisible();
+    await page.locator("#wikiList").hover();
+    await page.mouse.wheel(0, 40);
+    await expect(pop(page)).toBeHidden();
+    // The popover's «Open effort →» opens the effort page and closes it.
+    await info(page, "epsilon").click();
+    await pop(page).locator("a.wiki-effort-pop-open").click();
     await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "epsilon");
+    await expect(pop(page)).toBeHidden();
+  });
+
+  test("D3: Escape after a repaint puts focus on the ⓘ the repaint drew", async ({ page }) => {
+    await open(page);
+    await info(page, "alpha").click();
+    await expect(pop(page)).toBeVisible();
+    await info(page, "alpha").evaluate((el) => el.setAttribute("data-old", "1"));
+    // Another tab pins a thread: this tab repaints the rail (cause storage).
+    await page.evaluate((wiki) => {
+      const key = `muninn.wiki.threadPin.v1:${wiki}`;
+      localStorage.setItem(key, "plans/beta-thread.md");
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    }, MAP);
+    await expect(info(page, "alpha")).not.toHaveAttribute("data-old", "1");
+    await expect(pop(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "alpha")).toBeFocused();
+  });
+
+  test("D3 keyboard: Enter on ⓘ, Tab to «Open effort →», Tab again leaves for the heading's «Open →»; Shift+Tab returns to ⓘ", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/alpha-one.md")}`);
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Alpha one");
+    await info(page, "epsilon").focus();
+    await page.keyboard.press("Enter");
+    await expect(pop(page)).toBeVisible();
+    // A dialog is open: the reader's single keys pause (`modalOpen`).
+    expect(await page.evaluate(() => [...document.querySelectorAll('[role="dialog"]')].some((d) => d.getClientRects().length > 0))).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(pop(page).locator("a.wiki-effort-pop-open")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(pop(page)).toBeHidden();
+    await expect(openLink(page, "epsilon")).toBeFocused();
+    expect(await page.evaluate(() => [...document.querySelectorAll('[role="dialog"]')].some((d) => d.getClientRects().length > 0))).toBe(false);
+    // Shift+Tab from the popover's first stop returns focus to ⓘ.
+    await info(page, "epsilon").focus();
+    await page.keyboard.press("Enter");
+    await expect(pop(page)).toBeVisible();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "epsilon")).toBeFocused();
   });
 
   test("D14: the open page behind «+N more» forces its fold open and is shown", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
-    await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/eps-6.md")}`);
-    await expect(caret(page, "epsilon")).toBeDisabled();
-    await expect(pageRow(page, "plans/eps-6.md")).toHaveClass(/active/);
+    await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/eps-10.md")}`);
+    await expect(toggle(page, "epsilon")).toBeDisabled();
+    await expect(pageRow(page, "plans/eps-10.md")).toHaveClass(/active/);
     await expect(page.locator('#wikiList .wiki-effort-more[data-fold-key="effort-all:epsilon"]')).toHaveText("+1 more");
   });
 
-  test("keyboard: caret, name, «Open effort →» and «+N more» are Tab stops; focus stays through the repaint", async ({ page }) => {
+  test("keyboard: toggle, ⓘ, «Open →» and «+N more» are Tab stops; focus stays through the repaint", async ({ page }) => {
     await open(page);
-    await caret(page, "epsilon").focus();
+    await toggle(page, "epsilon").focus();
     await page.keyboard.press("Tab");
-    await expect(nameLink(page, "epsilon")).toBeFocused();
-    const openLink = page.locator('#wikiList .wiki-effort-intro[data-effort="epsilon"] a.wiki-effort-open');
-    await tabTo(page, openLink);
+    await expect(info(page, "epsilon")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(openLink(page, "epsilon")).toBeFocused();
+    // Focused, «Open →» shows (heading :focus-within).
+    await expect(openLink(page, "epsilon")).toHaveCSS("opacity", "1");
     const more = page.locator('#wikiList .wiki-effort-more[data-fold-key="effort-all:epsilon"]');
     await tabTo(page, more);
     await page.keyboard.press("Enter");
@@ -329,83 +441,105 @@ test.describe("Wiki rail: group by effort", () => {
     await page.keyboard.press("Enter");
     await expect(more).toHaveText("+2 more");
     await expect(more).toBeFocused();
-    // Enter on «Open effort →» opens the effort and keeps focus on that link.
-    await openLink.focus();
+    // Enter on «Open →» opens the effort and keeps focus on that link.
+    await openLink(page, "epsilon").focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "epsilon");
-    expect(await page.evaluate(() => {
-      const a = document.activeElement;
-      return a ? `${a.tagName}:${a.className}:${a.getAttribute("data-effort-link")}` : null;
-    })).toBe("A:wiki-effort-open:epsilon");
+    expect(await focusedEffortLink(page)).toBe("A:wiki-effort-open:epsilon");
   });
 
-  test("the name opens the effort page and clears the active row; the caret folds without navigating", async ({ page }) => {
+  test("a click anywhere on the heading folds without navigating; «Open →» opens the effort page without folding and clears the active row", async ({ page }) => {
     await open(page);
     const before = page.url();
-    await caret(page, "delta").click();
-    await expect(caret(page, "delta")).toHaveAttribute("aria-expanded", "true");
+    await toggle(page, "delta").click();
+    await expect(toggle(page, "delta")).toHaveAttribute("aria-expanded", "true");
     await expect(pageRow(page, "plans/delta-one.md")).toBeVisible();
     expect(page.url()).toBe(before);
-    await caret(page, "delta").click();
-    await expect(caret(page, "delta")).toHaveAttribute("aria-expanded", "false");
+    // A click on the age, under the toggle's stretched layer, folds too.
+    const age = await effortRow(page, "delta").locator(".wiki-effort-age").boundingBox();
+    await page.mouse.click(age!.x + age!.width / 2, age!.y + age!.height / 2);
+    await expect(toggle(page, "delta")).toHaveAttribute("aria-expanded", "false");
     await expect(pageRow(page, "plans/delta-one.md")).toHaveCount(0);
-    // Open a page, then the effort: the page's highlight goes.
+    // So does a click on line two.
+    await effortRow(page, "delta").locator(".wiki-effort-meta").click({ force: true });
+    await expect(toggle(page, "delta")).toHaveAttribute("aria-expanded", "true");
+    expect(page.url()).toBe(before);
+    // Open a page, then the effort: the page's highlight goes, the fold stays.
     await pageRow(page, "plans/gamma-one.md").click();
     await expect(pageRow(page, "plans/gamma-one.md")).toHaveClass(/active/);
-    await nameLink(page, "alpha").click();
+    await clickOpen(page, "alpha");
     await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "alpha");
     expect(new URL(page.url()).searchParams.get("effort")).toBe("alpha");
     await expect(page.locator("#wikiList .wiki-list-item.active")).toHaveCount(0);
+    await expect(toggle(page, "alpha")).toHaveAttribute("aria-expanded", "true");
   });
 
-  test("the open page inside a CLOSED fold forces it open, caret disabled; leaving the page lets it close again", async ({ page }) => {
+  test("the open page inside a CLOSED fold forces it open, toggle disabled; leaving the page lets it close again", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     // delta is the 4th newest effort, so it starts closed.
     await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/delta-one.md")}`);
-    await expect(caret(page, "delta")).toHaveAttribute("aria-expanded", "true");
-    await expect(caret(page, "delta")).toBeDisabled();
+    await expect(toggle(page, "delta")).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle(page, "delta")).toBeDisabled();
+    await expect(toggle(page, "delta")).toHaveAttribute("title", /^the open page is in this group: Delta work · /);
     await expect(pageRow(page, "plans/delta-one.md")).toBeVisible();
     await expect(pageRow(page, "plans/delta-one.md")).toHaveClass(/active/);
     await expect(pageRow(page, "plans/delta-one.md")).toHaveClass(/member/);
-    // A fold the open page does not force keeps its own caret.
-    await expect(caret(page, "alpha")).toBeEnabled();
+    // ⓘ and «Open →» stay reachable while the toggle is disabled.
+    await info(page, "delta").focus();
+    await page.keyboard.press("Tab");
+    await expect(openLink(page, "delta")).toBeFocused();
+    // A fold the open page does not force keeps its own toggle.
+    await expect(toggle(page, "alpha")).toBeEnabled();
     await pageRow(page, "plans/gamma-one.md").click();
     await expect(pageRow(page, "plans/gamma-one.md")).toHaveClass(/active/);
-    await expect(caret(page, "delta")).toHaveAttribute("aria-expanded", "false");
-    await expect(caret(page, "delta")).toBeEnabled();
+    await expect(toggle(page, "delta")).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle(page, "delta")).toBeEnabled();
     await expect(pageRow(page, "plans/delta-one.md")).toHaveCount(0);
   });
 
-  test("keyboard: the caret and the name are separate stops with a visible ring; Enter and Space toggle the caret", async ({ page }) => {
+  test("keyboard: the toggle has a visible ring; Enter and Space fold it and keep focus on it", async ({ page }) => {
     await open(page);
-    await caret(page, "gamma").focus();
-    await page.keyboard.press("Tab");
-    await expect(nameLink(page, "gamma")).toBeFocused();
-    const ring = await nameLink(page, "gamma").evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth }));
-    expect(ring).toEqual({ style: "solid", width: "2px" });
-    await page.keyboard.press("Shift+Tab");
-    await expect(caret(page, "gamma")).toBeFocused();
-    expect(await caret(page, "gamma").evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+    await toggle(page, "gamma").focus();
+    expect(await toggle(page, "gamma").evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth }))).toEqual({ style: "solid", width: "2px" });
     await page.keyboard.press("Enter");
-    await expect(caret(page, "gamma")).toHaveAttribute("aria-expanded", "false");
-    await expect(caret(page, "gamma")).toBeFocused();
+    await expect(toggle(page, "gamma")).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle(page, "gamma")).toBeFocused();
     await page.keyboard.press("Space");
-    await expect(caret(page, "gamma")).toHaveAttribute("aria-expanded", "true");
-    await expect(caret(page, "gamma")).toBeFocused();
+    await expect(toggle(page, "gamma")).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle(page, "gamma")).toBeFocused();
     expect(new URL(page.url()).searchParams.get("effort")).toBeNull();
   });
 
-  test("keyboard: Enter on an effort name opens the effort page and keeps focus on that name", async ({ page }) => {
-    await open(page);
-    await caret(page, "gamma").focus();
-    await page.keyboard.press("Tab");
-    await expect(nameLink(page, "gamma")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "gamma");
-    expect(await page.evaluate(() => {
-      const a = document.activeElement;
-      return a ? `${a.tagName}:${a.className}:${a.getAttribute("data-effort-link")}` : null;
-    })).toBe("A:wiki-effort-name:gamma");
+  test("D8: every state word measures 4.5:1 or more on the rail's ground in the four themes, in its token's colour", async ({ page }) => {
+    const STATES: [string, string][] = [
+      ["active", "--accent-light"], ["cooling", "--tone-info"], ["quiet", "--text-muted"], ["proposed", "--text-secondary"],
+      ["blocked", "--tone-err"], ["shipped", "--tone-good"],
+      ["new", "--tone-info"], ["rising", "--accent-light"], ["steady", "--text-secondary"], ["fading", "--text-muted"],
+    ];
+    const THEMES: [string, string, "light" | "dark"][] = [
+      ["base dark", "dark", "dark"], ["base light", "light", "light"], ["Reading", "reading", "light"], ["Paper light", "paper-light", "dark"],
+    ];
+    const low: string[] = [];
+    for (const [label, stored, scheme] of THEMES) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.addInitScript((v) => localStorage.setItem("muninn-theme", v), stored);
+      await open(page);
+      for (const [state, tok] of STATES) {
+        const probe = await page.evaluate((st) => {
+          const el = document.createElement("small");
+          el.className = `wiki-group-rollup wiki-effort-meta wiki-effort-state st-${st}`;
+          el.id = "d8probe";
+          el.textContent = st;
+          document.getElementById("wikiList")!.appendChild(el);
+          return getComputedStyle(el).color;
+        }, state);
+        expect(probe, `${label} ${state}`).toBe(await token(page, tok));
+        const ratio = await paintedContrast(page.locator("#d8probe"));
+        if (ratio < 4.5) low.push(`${label}: ${state} ${ratio.toFixed(2)}`);
+        await page.evaluate(() => document.getElementById("d8probe")!.remove());
+      }
+    }
+    expect(low).toEqual([]);
   });
 
   test("unchecking group by effort draws plain Activity and stores toggle:no-efforts through a reload; re-checking removes it", async ({ page }) => {
@@ -422,7 +556,7 @@ test.describe("Wiki rail: group by effort", () => {
     // The pre-P4 rail: Work threads back (its card claims its page), no fold furniture.
     await expect(page.locator('.wiki-list-sec[data-section="threads"]')).toHaveCount(1);
     await expect(pageRow(page, THREAD_PAGE)).toHaveAttribute("data-section", "threads");
-    await expect(page.locator("#wikiList .wiki-effort-intro, #wikiList .wiki-effort-more, #wikiList .wiki-effort-role")).toHaveCount(0);
+    await expect(page.locator("#wikiList .wiki-effort-more, #wikiList .wiki-effort-role, #wikiList .wiki-list-item.tree")).toHaveCount(0);
     await expect(pageRow(page, "plans/delta-one.md")).toHaveAttribute("data-section", "activity");
     await expect(pageRow(page, "plans/alpha-one.md")).not.toHaveClass(/member/);
     const stored = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "[]") as string[], FOLDS(MAP));
@@ -485,19 +619,19 @@ test.describe("Wiki rail: group by effort", () => {
     await open(page);
     await expect(effortRows(page)).toHaveCount(EFFORT_ORDER.length);
     await expect(page.locator("#wikiWorkCard")).toBeVisible();
-    await nameLink(page, "alpha").click();
+    await clickOpen(page, "alpha");
     await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "alpha");
     await expect(page.locator("#wikiEffortPage")).toContainText("Alpha one");
     expect(gets).toHaveLength(1);
   });
 
-  test("opening an effort from its own forced-open fold releases the fold's caret", async ({ page }) => {
+  test("opening an effort from its own forced-open fold releases the fold's toggle", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/delta-one.md")}`);
-    await expect(caret(page, "delta")).toBeDisabled();
-    await nameLink(page, "delta").click();
+    await expect(toggle(page, "delta")).toBeDisabled();
+    await clickOpen(page, "delta");
     await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "delta");
-    await expect(caret(page, "delta")).toBeEnabled();
+    await expect(toggle(page, "delta")).toBeEnabled();
   });
 
   test("a new map the card's ↻ poll receives reaches the rail", async ({ page }) => {
@@ -513,10 +647,10 @@ test.describe("Wiki rail: group by effort", () => {
       return route.fulfill({ status: 202, json: { state: "started", startedAt: Date.now() } });
     });
     await open(page);
-    await expect(nameLink(page, "alpha")).toHaveText("Alpha work");
+    await expect(headName(page, "alpha")).toHaveText("Alpha work");
     await page.locator("#wikiWorkMapRefresh").click();
     // The poll runs every 5 s.
     await expect(page.locator("#wikiWorkCard")).toContainText("Alpha renamed", { timeout: 15_000 });
-    await expect(nameLink(page, "alpha")).toHaveText("Alpha renamed");
+    await expect(headName(page, "alpha")).toHaveText("Alpha renamed");
   });
 });

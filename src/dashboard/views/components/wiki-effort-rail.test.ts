@@ -18,7 +18,10 @@ import {
   effortNeedsOpen,
   effortsOn,
   effortsToggleWords,
+  attachDraw,
   railEffortIndex,
+  railLineageOrder,
+  treeDraw,
   type RailEffort,
 } from "./wiki-effort-rail.ts";
 import {
@@ -443,8 +446,9 @@ describe("buildRail — effort folds (P4)", () => {
     type Place = "drawnX" | "ghostX" | "pinnedNoFold" | "plainRow" | "underParent" | "rankedChild" | "offRail" | "listedX" | "hiddenX" | "noFoldX";
     type Par = "none" | "drawnY" | "ghostY" | "plainRow" | "sameX" | "listedY" | "hiddenY";
     // D14 placements: listedX — in fold x, which lists it though Activity did
-    // not rank it; hiddenX — listed past the first four, behind «+N more»;
+    // not rank it; hiddenX — listed past the cut, behind «+N more»;
     // noFoldX — in an effort with no Activity page, so no fold at all.
+    // (The cut is EFFORT_ROWS_SHOWN.all since plan muninn-wiki-rail-effort-headings.)
     // listedY / hiddenY — the parent placed the same way in fold y.
     // Dropped: underParent/rankedChild × none (a child has a parent);
     // plainRow × any parent (a ranked page with a parent IS rankedChild);
@@ -493,8 +497,8 @@ describe("buildRail — effort folds (P4)", () => {
       const pins: string[] = [];
       // D14: the pages a fold lists without Activity ranking them, dated by
       // `pageAgeMs`. Each listed fold gets one ranked anchor (10.5h, older than
-      // a–d, so the fold does not start open); a hidden page also gets four
-      // newer unranked siblings, which push it past the first four.
+      // a–d, so the fold does not start open); a hidden page also gets as many
+      // newer unranked siblings as the cut, which push it past the cut.
       const extra: WikiListing[] = [];
       const ages = new Map<string, number>();
       const listIn = (id: "x" | "y", target: WikiListing, hidden: boolean) => {
@@ -505,7 +509,7 @@ describe("buildRail — effort folds (P4)", () => {
         effMap.set(target.relPath, eff(id));
         ages.set(target.relPath, 100 * HOUR);
         if (!hidden) return;
-        for (let i = 1; i <= 4; i++) {
+        for (let i = 1; i <= EFFORT_ROWS_SHOWN.all; i++) {
           const sib = page({ relPath: `plans/${id}-sib${i}.mdx` });
           extra.push(sib);
           effMap.set(sib.relPath, eff(id));
@@ -549,7 +553,7 @@ describe("buildRail — effort folds (P4)", () => {
         // The fold's own rows: an attachment child drawn under one of them is not one.
         const shownHere = rows(m.entries).filter((r) => r.member?.label === `Effort ${want}` && !(r.child && !r.lifted));
         expect(more.hidden).toBe(fold.members.length - shownHere.length);
-        expect(shownHere.length).toBe(5);
+        expect(shownHere.length).toBe(EFFORT_ROWS_SHOWN.all + 1);
       }
       expectOneRowPerPage(m.entries);
     });
@@ -561,10 +565,13 @@ describe("buildRail — effort folds (P4)", () => {
 });
 
 describe("buildRail — the fold body (D14)", () => {
-  // Effort e lists eight pages; Activity ranked only e1 (1h) and e5 (3h).
-  // The rest are dated by `pageAgeMs`.
-  const E = Array.from({ length: 8 }, (_, i) => page({ relPath: `plans/e${i + 1}.mdx`, plan_status: i % 2 ? "shipped" : "in-flight" }));
-  const AGE: Record<string, number> = { "plans/e2.mdx": 2, "plans/e3.mdx": 2.5, "plans/e4.mdx": 4, "plans/e6.mdx": 6, "plans/e7.mdx": 7, "plans/e8.mdx": 8 };
+  // Effort e lists twelve pages, four past the cut of eight; Activity ranked
+  // only e1 (1h) and e5 (3h). The rest are dated by `pageAgeMs`.
+  const E = Array.from({ length: 12 }, (_, i) => page({ relPath: `plans/e${i + 1}.mdx`, plan_status: i % 2 ? "shipped" : "in-flight" }));
+  const AGE: Record<string, number> = {
+    "plans/e2.mdx": 2, "plans/e3.mdx": 2.5, "plans/e4.mdx": 4, "plans/e6.mdx": 6, "plans/e7.mdx": 7, "plans/e8.mdx": 8,
+    "plans/e9.mdx": 9, "plans/e10.mdx": 10, "plans/e11.mdx": 11, "plans/e12.mdx": 12,
+  };
   const roles = new Map(E.map((p, i) => [p.relPath, i === 0 ? "plan" : "report"] as const));
   const e = eff("e", { oneLine: "Ship ⟦plans/e1.mdx⟧ first", roles, needs: ["decision|Pick one", "review|Read it"] });
   const OUTSIDE = page({ relPath: "notes/outside.md" });
@@ -580,42 +587,50 @@ describe("buildRail — the fold body (D14)", () => {
       .filter((x) => x.section === "activity" && x.kind !== "header")
       .map((x) => (x.kind === "row" ? x.page.relPath : x.kind === "more" ? `more ${x.hidden}${x.expanded ? " expanded" : ""}` : x.kind));
 
-  test("an open fold lists every page of the effort, newest first, four shown and «+N more»; ranked or not, each with its role", () => {
+  test("an open fold lists every page of the effort, newest eight shown and «+N more», no intro entry; ranked or not, each with its role", () => {
     const m = buildRail(base);
+    // No derived-from links: every row is a root, newest first (D4).
     expect(body(m)).toEqual([
-      "effort", "effort-intro",
-      "plans/e1.mdx", "plans/e2.mdx", "plans/e3.mdx", "plans/e5.mdx",
+      "effort",
+      "plans/e1.mdx", "plans/e2.mdx", "plans/e3.mdx", "plans/e5.mdx", "plans/e4.mdx", "plans/e6.mdx", "plans/e7.mdx", "plans/e8.mdx",
       "more 4",
       "notes/outside.md",
     ]);
     const fold = efforts(m.entries)[0]!;
-    // The fold holds all eight: the hidden four count in its roll-up.
-    expect(fold.members.map((p) => p.relPath)).toEqual(["plans/e1.mdx", "plans/e2.mdx", "plans/e3.mdx", "plans/e5.mdx", "plans/e4.mdx", "plans/e6.mdx", "plans/e7.mdx", "plans/e8.mdx"]);
-    expect(rows(m.entries).filter((r) => r.member?.kind === "effort").map((r) => r.role)).toEqual(["plan", "report", "report", "report"]);
+    // The fold holds all twelve: the hidden four count in its roll-up.
+    expect(fold.members.map((p) => p.relPath)).toEqual([
+      "plans/e1.mdx", "plans/e2.mdx", "plans/e3.mdx", "plans/e5.mdx", "plans/e4.mdx", "plans/e6.mdx",
+      "plans/e7.mdx", "plans/e8.mdx", "plans/e9.mdx", "plans/e10.mdx", "plans/e11.mdx", "plans/e12.mdx",
+    ]);
+    expect(rows(m.entries).filter((r) => r.member?.kind === "effort").map((r) => r.role)).toEqual(["plan", ...Array(7).fill("report")]);
+    // Every shown row hangs on the trunk; the trunk runs on to «+N more».
+    expect(rows(m.entries).filter((r) => r.member?.kind === "effort").map((r) => r.tree?.elbow)).toEqual(Array(8).fill("mid"));
     // A ranked row keeps its Activity signal; an unranked one has none.
     expect(rows(m.entries).find((r) => r.page.relPath === "plans/e1.mdx")!.activity).toBeDefined();
     expect(rows(m.entries).find((r) => r.page.relPath === "plans/e2.mdx")!.activity).toBeUndefined();
     // The hidden pages are held, never Other pages.
     expect(rows(m.entries).some((r) => r.section === "all")).toBe(false);
-    expect(m.shown).toBe(5);
+    expect(m.shown).toBe(9);
     const more = m.entries.find((x) => x.kind === "more") as Extract<RailEntry, { kind: "more" }>;
     expect([more.toggleKey, more.effort?.id]).toEqual([effortAllKey("e"), "e"]);
-    expect(EFFORT_ROWS_SHOWN).toBe(4);
+    expect(EFFORT_ROWS_SHOWN).toEqual({ all: 8, overview: 3 });
   });
 
   test("«+N more» pressed shows every row and stays as «Show fewer»; a toggle round-trips; a Jira filter shows all with no button", () => {
     const all = buildRail({ ...base, openFolds: toggleFold([], effortAllKey("e")) });
-    expect(body(all).filter((x) => x.startsWith("plans/")).length).toBe(8);
+    expect(body(all).filter((x) => x.startsWith("plans/")).length).toBe(12);
     expect(body(all)).toContain("more 0 expanded");
     const back = buildRail({ ...base, openFolds: toggleFold(toggleFold([], effortAllKey("e")), effortAllKey("e")) });
     expect(body(back)).toContain("more 4");
     const jira = buildRail({ ...base, expandAll: true });
-    expect(body(jira).filter((x) => x.startsWith("plans/")).length).toBe(8);
+    expect(body(jira).filter((x) => x.startsWith("plans/")).length).toBe(12);
+    // No «+N more» under a Jira filter: the last root ends the trunk.
+    expect(rows(jira.entries).filter((r) => r.member?.kind === "effort").at(-1)!.tree?.elbow).toBe("end");
     expect(jira.entries.some((x) => x.kind === "more")).toBe(false);
   });
 
-  test("a fold of four or fewer drawn rows has no «+N more»; a closed fold has no intro and no rows", () => {
-    const few = buildRail({ ...base, filtered: [...E.slice(0, 4), OUTSIDE], facetOnly: [...E.slice(0, 4), OUTSIDE], activity: [act(E[0]!, 9, 1)] });
+  test("a fold of eight or fewer drawn rows has no «+N more»; a closed fold has no rows", () => {
+    const few = buildRail({ ...base, filtered: [...E.slice(0, 8), OUTSIDE], facetOnly: [...E.slice(0, 8), OUTSIDE], activity: [act(E[0]!, 9, 1)] });
     expect(few.entries.some((x) => x.kind === "more")).toBe(false);
     const closed = buildRail({ ...base, openFolds: [`closed:${effortFoldKey("e")}`] });
     expect(body(closed)).toEqual(["effort", "notes/outside.md"]);
@@ -625,7 +640,7 @@ describe("buildRail — the fold body (D14)", () => {
     const narrowed = pages.filter((p) => p.relPath !== "plans/e2.mdx");
     const m = buildRail({ ...base, filtered: narrowed, facetOnly: narrowed });
     expect(efforts(m.entries)[0]!.members.map((p) => p.relPath)).not.toContain("plans/e2.mdx");
-    expect(efforts(m.entries)[0]!.members.length).toBe(7);
+    expect(efforts(m.entries)[0]!.members.length).toBe(11);
   });
 
   test("the fold's age is its newest page, ranked or not", () => {
@@ -797,3 +812,124 @@ function fixtureWorkMapLike() {
   };
 }
 const efforts_ = (es: RailEntry[]) => es.filter((e) => e.kind === "effort") as Extract<RailEntry, { kind: "effort" }>[];
+
+describe("D4 — choose the rows, then order them by lineage (plan muninn-wiki-rail-effort-headings)", () => {
+  const lin = (keys: string[], from: Record<string, string>, trunkContinues = false, order?: string[]) =>
+    railLineageOrder(keys, (k) => k, {
+      derivedFrom: new Map(Object.entries(from)),
+      mapOrder: new Map((order ?? keys).map((k, i) => [k, i] as const)),
+    }, trunkContinues).map(({ row, spot }) => ({ row, depth: spot.depth, lasts: spot.lasts, kids: spot.kids }));
+
+  test("the newest page deep in a tree pulls its root first; a source's derived rows keep map order", () => {
+    // Newest first: b (under a, under s), then x, then s, then a.
+    const out = lin(["b", "x", "s", "a", "c"], { a: "s", b: "a", c: "s" }, false, ["s", "c", "a", "b", "x"]);
+    expect(out.map((r) => `${r.row}@${r.depth}`)).toEqual(["s@0", "c@1", "a@1", "b@2", "x@0"]);
+    expect(out.find((r) => r.row === "s")!.kids).toBe(true);
+    expect(out.find((r) => r.row === "x")!.lasts).toEqual([true]);
+  });
+
+  test("a row whose source is not in the shown set is a root", () => {
+    expect(lin(["a", "b"], { a: "gone", b: "a" }).map((r) => `${r.row}@${r.depth}`)).toEqual(["a@0", "b@1"]);
+  });
+
+  test("a self-reference is a root; a two-row cycle draws as lineageOrder draws it — the newest a root, the other under it", () => {
+    expect(lin(["a", "b"], { a: "a" }).map((r) => `${r.row}@${r.depth}`)).toEqual(["a@0", "b@0"]);
+    expect(lin(["a", "b"], { a: "b", b: "a" }).map((r) => `${r.row}@${r.depth}`)).toEqual(["a@0", "b@1"]);
+    // A cycle hanging off nothing still leaves every row drawn once.
+    expect(lin(["x", "a", "b"], { a: "b", b: "a" }).map((r) => r.row).sort()).toEqual(["a", "b", "x"]);
+  });
+
+  test("a depth-1 row whose later sibling exists keeps the level-1 line through its child", () => {
+    const out = lin(["r1", "c", "r2"], { c: "r1" });
+    const c = out.find((r) => r.row === "c")!;
+    expect(treeDraw({ depth: c.depth, lasts: c.lasts, kids: c.kids })).toEqual({ level: 1, lines: [true], elbow: "end" });
+    const r2 = out.find((r) => r.row === "r2")!;
+    expect(treeDraw({ depth: r2.depth, lasts: r2.lasts, kids: false }).elbow).toBe("end");
+  });
+
+  test("the trunk runs on to «+N more»: the last root is ├, not └", () => {
+    expect(lin(["a", "b"], {}, true).map((r) => r.lasts[0])).toEqual([false, false]);
+    expect(lin(["a", "b"], {}, false).map((r) => r.lasts[0])).toEqual([false, true]);
+  });
+
+  test("a chain deeper than three levels is drawn at the third with the elbow of its own level", () => {
+    const out = lin(["s", "a", "b", "c", "d"], { a: "s", b: "a", c: "b" });
+    const c = out.find((r) => r.row === "c")!;
+    expect(c.depth).toBe(3);
+    expect(treeDraw({ depth: c.depth, lasts: c.lasts, kids: false })).toEqual({ level: 2, lines: [true, false], elbow: "end" });
+  });
+
+  test("an attachment child keeps its row's continuing lines: the row's own level while it has a later sibling, and the level below while derived rows follow", () => {
+    // Under a depth-1 (root) row with a later sibling: the level-1 line continues.
+    expect(attachDraw(treeDraw({ depth: 0, lasts: [false], kids: false }), false)).toEqual({ level: 1, lines: [true], elbow: null });
+    // Under a last root that has derived rows below it.
+    expect(attachDraw(treeDraw({ depth: 0, lasts: [true], kids: true }), true)).toEqual({ level: 1, lines: [false, true], elbow: null });
+  });
+
+  const S = page({ relPath: "plans/s.mdx" });
+  const A = page({ relPath: "plans/a.mdx" });
+  const B = page({ relPath: "plans/b.mdx" });
+  const pg = (i: number) => page({ relPath: `plans/n${i}.mdx` });
+  const effortOf = (pages: WikiListing[], from: Record<string, string>) => {
+    const e = eff("t", {
+      derivedFrom: new Map(Object.entries(from)),
+      mapOrder: new Map(pages.map((p, i) => [p.relPath, i] as const)),
+    });
+    return new Map(pages.map((p) => [p.relPath, e] as const));
+  };
+  const ageOf = (ages: Record<string, number>) => (p: WikiListing) => (ages[p.relPath] ?? 50) * HOUR;
+  const foldRows = (m: ReturnType<typeof buildRail>) =>
+    rows(m.entries).filter((r) => r.member?.kind === "effort").map((r) => `${r.page.relPath.slice(6).replace(/\.\w+$/, "")}@${r.tree?.level}${r.tree?.elbow ? "" : "+"}`);
+
+  test("a pinned source is a ghost, so its derived row is a root", () => {
+    const pages = [S, A];
+    const m = buildRail({
+      filtered: pages, facetOnly: pages, filters: INERT, pins: [S.relPath], activity: [act(A, 9, 1), act(S, 8, 2)],
+      efforts: effortOf(pages, { [A.relPath]: S.relPath }), pageAgeMs: ageOf({}),
+    });
+    expect(foldRows(m)).toEqual(["a@0"]);
+    expect(m.entries.some((e) => e.kind === "ghost" && e.page.relPath === S.relPath)).toBe(true);
+  });
+
+  test("a source a facet filtered out is not shown, so its derived row is a root", () => {
+    const pages = [A, B];
+    const m = buildRail({
+      filtered: pages, facetOnly: pages, filters: INERT, pins: [], activity: [act(A, 9, 1)],
+      efforts: effortOf([S, A, B], { [A.relPath]: S.relPath, [B.relPath]: A.relPath }), pageAgeMs: ageOf({ [B.relPath]: 2 }),
+    });
+    expect(foldRows(m)).toEqual(["a@0", "b@1"]);
+  });
+
+  test("the forced row past the cut is chosen, then ordered under its shown source", () => {
+    // s is the oldest of ten; the open page o (derived from s) is older still,
+    // past the cut, and forced into the shown set.
+    const news = Array.from({ length: 9 }, (_, i) => pg(i));
+    const O = page({ relPath: "plans/o.mdx" });
+    const pages = [...news, S, O];
+    const ages: Record<string, number> = Object.fromEntries(news.map((p, i) => [p.relPath, i + 1]));
+    ages[S.relPath] = 1.5;
+    ages[O.relPath] = 40;
+    const m = buildRail({
+      filtered: pages, facetOnly: pages, filters: INERT, pins: [], activity: [act(news[0]!, 9, 1)],
+      efforts: effortOf(pages, { [O.relPath]: S.relPath }), pageAgeMs: ageOf(ages), openRelPath: O.relPath,
+    });
+    const seq = foldRows(m);
+    expect(seq.length).toBe(EFFORT_ROWS_SHOWN.all + 1);
+    expect(seq.slice(0, 3)).toEqual(["n0@0", "s@0", "o@1"]);
+    expect(seq).not.toContain("n8@0");
+  });
+
+  test("an attachment child under a lineage row is drawn under it, one level deeper, with the row's continuing lines", () => {
+    const C = page({ relPath: "plans/c.html", parent: A.relPath });
+    const pages = [S, A, B, C];
+    const m = buildRail({
+      filtered: pages, facetOnly: pages, filters: INERT, pins: [], activity: [act(A, 9, 1)],
+      efforts: effortOf([S, A, B], { [A.relPath]: S.relPath }), pageAgeMs: ageOf({ [S.relPath]: 2, [B.relPath]: 3 }),
+      openFolds: [A.relPath],
+    });
+    expect(foldRows(m)).toEqual(["s@0", "a@1", "c@2+", "b@0"]);
+    const c = rows(m.entries).find((r) => r.page.relPath === C.relPath)!;
+    // s has a later sibling (b): the level-0 line runs through a's child.
+    expect(c.tree).toEqual({ level: 2, lines: [true, false], elbow: null });
+  });
+});
