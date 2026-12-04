@@ -4,7 +4,7 @@ import path from "node:path";
 import { formatWebHtml } from "../web/web-format.ts";
 import { renderWikiHtml } from "../wiki/render.ts";
 import { parseBlocks } from "./markdown-ast.ts";
-import { CHAIN_VIEW_MIN, STATE_LOOKS, STRIP_VIEW_MIN, pageDecisionData, viewSlot } from "./decision-views.ts";
+import { CHAIN_VIEW_MIN, STATE_LOOKS, STRIP_VIEW_MIN, answerFirstOrder, pageDecisionData, viewSlot } from "./decision-views.ts";
 import { decisionViewsCss } from "./component-styles.ts";
 import { DC_VIEW_CLASS, READER_ONLY_ATTR } from "./reader-lens.ts";
 import { PEEK_SKIP, PEEK_STRIP_SELECTOR } from "../dashboard/views/components/wiki-ref-links.ts";
@@ -379,5 +379,47 @@ describe("the strip prefers the row's cited decision over an older chain naming 
     expect(d1?.outputs.map((o) => o.number)).toContain(5);
     const html = formatWebHtml(page, { reader: true, views: true });
     expect(stripGroups(html)).toEqual(["→D4: 5=merged", "→D1: 7=open 8=planned 6=dropped", "No decision: 9=planned"]);
+  });
+});
+
+describe("D23: answerFirstOrder's candidate and the views' mapped slot", () => {
+  const TLDR = ["<Tldr>", "", "Short version.", "", "</Tldr>"].join("\n");
+  const block = (word: string) => ["<NextMoves>", "", '<Lane kind="you">', "", `1. ${word} step.`, "", "</Lane>", "", "</NextMoves>"].join("\n");
+  const order = (md: string, ...marks: string[]) => {
+    const html = formatWebHtml(md, { reader: true, views: true });
+    return marks.map((m) => html.indexOf(m));
+  };
+
+  test("a block on the line right after the box is the candidate: nothing moves, and a later block stays below it", () => {
+    const md = [TLDR, block("FIRST"), "", block("SECOND"), "", "Prose after."].join("\n");
+    expect(answerFirstOrder(parseBlocks(md))).toBeNull();
+    const at = order(md, "FIRST step.", "SECOND step.");
+    expect(at[0]).toBeGreaterThan(-1);
+    expect(at[1]).toBeGreaterThan(at[0]!);
+  });
+
+  test("a block that is already the first content after the box, past blank lines or comments, does not move", () => {
+    expect(answerFirstOrder(parseBlocks([TLDR, "", block("FIRST"), "", block("SECOND")].join("\n")))).toBeNull();
+    expect(answerFirstOrder(parseBlocks([TLDR, "", "<!-- a note -->", "", block("FIRST"), "", "Prose."].join("\n")))).toBeNull();
+    // Content between the box and the block: it moves.
+    const moved = answerFirstOrder(parseBlocks([TLDR, "", "Prose first.", "", block("FIRST")].join("\n")));
+    expect(moved).not.toBeNull();
+  });
+
+  // The views read their slot on the authored order: after the blocks written
+  // above the moved block (here the status rows), not after the moved block.
+  test("the decision chain and the PR strip land where the block was written, not under the moved block", () => {
+    const md = [TLDR, "", "Intro prose.", "", STATUS, NEXT, "After prose.", "", "## Decisions", "", LOG, LEDGER].join("\n");
+    const at = order(md, 'class="tldr', "Run it.", "Intro prose.", "in flight.", "dc-chain", "dc-strip", "After prose.");
+    expect(at.every((x) => x >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
+  });
+
+  test("with a lane-less block above the moved one, the views still follow the page's first block as written", () => {
+    const empty = ["<NextMoves>", "", "Only an intro line.", "", "</NextMoves>", ""].join("\n");
+    const md = [TLDR, "", empty, STATUS, NEXT, "After prose.", "", "## Decisions", "", LOG, LEDGER].join("\n");
+    const at = order(md, "Run it.", "Only an intro line.", "dc-chain", "in flight.", "After prose.");
+    expect(at.every((x) => x >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
   });
 });

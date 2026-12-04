@@ -32,7 +32,7 @@ import { Placeholders, escapeHtml } from "../format/markdown-core.ts";
 import { beforeAfterChipsHtml, htmlText, labelGridItems, numberCellHtml, numberColumns, verdictCell, type LabelItem } from "../format/reader-shapes.ts";
 import { highlightCode } from "../format/highlight.ts";
 import { renderedCodeRegions } from "../format/rendered-code.ts";
-import { answerFirstOrder, chainViewHtml, DC_GO_RE, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
+import { answerFirstOrder, chainViewHtml, DC_GO_RE, isBlankOrCommentBlock, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
@@ -344,6 +344,7 @@ export function formatWebHtml(
   const prevShapes = currentShapes;
   const prevLanguage = currentLanguage;
   const prevLaneCards = currentLaneCards;
+  const prevNmSource = currentNmSource;
   const prevLinkTexts = currentLinkTexts;
   const prevLinkSources = currentLinkSources;
   const prevItemDates = currentItemDates;
@@ -395,6 +396,17 @@ export function formatWebHtml(
     // views' slots agree with what is drawn. Chat keeps the authored order.
     const answerFirst = opts?.views ? answerFirstOrder(authored) : null;
     const blocks = answerFirst?.blocks ?? authored;
+    // Each block's place in the SOURCE, stamped on the reader's «Oppfølging»
+    // block: the reader pairs the server's step list with the rows by it,
+    // since the drawn order is not the source order once a block moved.
+    currentNmSource = undefined;
+    if (currentReader && text.includes("<NextMoves")) {
+      const nmSource = new Map<Block[], number>();
+      eachComponent(authored, (b) => {
+        if (b.name === "NextMoves") nmSource.set(b.children, nmSource.size);
+      });
+      currentNmSource = nmSource;
+    }
     // The DecisionLog usually sits below the `<Question>`, and the renderer
     // sees one block at a time, so every card's state is read off the whole
     // page first. A substring test keeps the walk off every chat delta.
@@ -503,6 +515,7 @@ export function formatWebHtml(
     currentShapes = prevShapes;
     currentLanguage = prevLanguage;
     currentLaneCards = prevLaneCards;
+    currentNmSource = prevNmSource;
     currentLinkTexts = prevLinkTexts;
     currentLinkSources = prevLinkSources;
     currentItemDates = prevItemDates;
@@ -1539,6 +1552,9 @@ interface MovedStub {
   arrow: "↑" | "↓";
 }
 let currentLaneCards: LaneCards | undefined;
+/** Per `<NextMoves>` body, the block's index among the page's blocks in source
+ *  order (`data-nm-src`); reader path only. */
+let currentNmSource: Map<Block[], number> | undefined;
 
 /** `opts.wikiLinkTexts` for the call in progress. */
 let currentLinkTexts: readonly string[] | undefined;
@@ -1752,12 +1768,6 @@ function planMovedStubs(
     }
     flush();
   }
-}
-
-/** A text block holding only blank lines and HTML comments: the D39 walk reads
- *  it as a blank line. An unclosed `<!--` is content. */
-function isBlankOrCommentBlock(block: Block): boolean {
-  return block.type === "text" && block.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim() === "";
 }
 
 /** An item's text for a peek: plain, one line. A `renderWikiHtml` wikilink
@@ -1993,6 +2003,12 @@ function settledLaneHtml(cards: readonly ComponentBlock[], lang: QuestionLanguag
  * knows which lanes are the viewer's, so cached HTML is the same for everyone.
  * A blocked lane sits last, as the grid's strip did.
  */
+/** `data-nm-src` for a block the source holds; none for one the render added. */
+function nmSourceAttr(rawChildren: Block[]): string {
+  const at = currentNmSource?.get(rawChildren);
+  return at === undefined ? "" : ` data-nm-src="${at}"`;
+}
+
 function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): string {
   const lang = currentLanguage;
   const words = laneWords(lang);
@@ -2068,7 +2084,7 @@ function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): str
   }
   const sumHtml = sum.length ? `<span class="nm-sum">${escapeHtml(sum.join(" · "))}</span>` : "";
   return (
-    `<section class="next-moves nm-compact" data-lang="${lang}">` +
+    `<section class="next-moves nm-compact" data-lang="${lang}"${nmSourceAttr(rawChildren)}>` +
     `<div class="nm-title-row" ${READER_ONLY_ATTR}><span class="nm-title" role="heading" aria-level="3">${escapeHtml(words.title)}</span>${sumHtml}</div>` +
     `${intro}<div class="nm-lanes">${rows.join("")}</div></section>`
   );

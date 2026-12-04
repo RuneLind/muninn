@@ -131,7 +131,7 @@ describe("the compact «Oppfølging» block on the reader (D13, D14)", () => {
   const html = reader(PAGE);
 
   test("title, count line and one <details> per lane, blocked last", () => {
-    expect(html).toContain('<section class="next-moves nm-compact" data-lang="no">');
+    expect(html).toContain('<section class="next-moves nm-compact" data-lang="no" data-nm-src="0">');
     expect(html).toContain('<div class="nm-title-row" data-reader-only><span class="nm-title" role="heading" aria-level="3">Oppfølging</span>');
     expect(html).toContain(
       '<span class="nm-sum">2 oppgaver for utvikler · 2 spørsmål til fag · Venter på jus: 1 oppgave · 1 blokkert</span>',
