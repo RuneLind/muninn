@@ -12,6 +12,12 @@
  * fold inside a fold). A callout in either stays in the measure and reaches
  * past it by its own right padding, so its prose ends on the same edge.
  *
+ * A fold-body's padding is handed down the fold chain (`--rw-fold`, set on the
+ * fold), never recomputed from `100cqi`: only a fold in the article or in such
+ * a fold's body takes it, so a fold inside a Historic, a Callout, a list or a
+ * Query card, whose box is already in the measure or is its own figure, pads
+ * its plain 1rem and nothing more.
+ *
  * `--rw-extra` (the padding taken) is a registered length: it is computed once
  * where it is declared, against the article column (`.wiki-article-wrap`, the
  * inline-size container `100cqi` reads) and the article's own `ch`, and
@@ -25,8 +31,10 @@ export const WIKI_MEASURE = "78ch";
 
 /** The blocks that keep the column's full width where they sit directly in the
  *  article or a fold's body: the summary box, «Oppfølging», the status rows,
- *  tables, charts, mermaid, code, case boards, Query cards, rule trees,
- *  diagrams, the decision views, figures and folds. */
+ *  tables, charts, mermaid, code (fences, tabs, AnnotatedCode, Diff, FileTree),
+ *  case boards, Query cards, rule trees, diagrams, the decision views, figures
+ *  and folds. `wiki-reading-width.test.ts` renders every block component and
+ *  fails on one that is in neither this list nor its IN_MEASURE list. */
 export const FULL_COLUMN = [
   ".tldr",
   ".next-moves",
@@ -36,6 +44,13 @@ export const FULL_COLUMN = [
   "pre",
   ".fence",
   ".code-tabs",
+  ".code-tabs-fallback",
+  ".code-tab-standalone",
+  ".annotated-code",
+  ".diff",
+  ".filetree",
+  // A block-form <Fact>, which can wrap a table.
+  ".fc-mark-block",
   ".diagram",
   ".vc",
   ".caseboard",
@@ -57,13 +72,21 @@ export function readingWidthCss(): string {
   const full = FULL_COLUMN.join(", ");
   return `
     @property --rw-extra { syntax: "<length>"; inherits: true; initial-value: 0px; }
+    @property --rw-fold { syntax: "<length>"; inherits: true; initial-value: 0px; }
     .wiki-article-wrap { container-type: inline-size; }
     .wiki-article-wrap .wiki-article {
       --rw-extra: max(0px, 100cqi - ${WIKI_MEASURE});
       padding-right: var(--rw-extra);
     }
+    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) { --rw-fold: 0px; }
+    .wiki-article-wrap .wiki-article > details.fold:not(${PEEK} *) {
+      --rw-fold: max(0px, var(--rw-extra) - 1px - 1rem);
+    }
+    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body > details.fold {
+      --rw-fold: var(--rw-extra);
+    }
     .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body {
-      --rw-extra: max(0px, 100cqi - ${WIKI_MEASURE} - 1px - 1rem);
+      --rw-extra: var(--rw-fold);
       padding-right: calc(1rem + var(--rw-extra));
     }
     .wiki-article-wrap .wiki-article > :is(${full}),

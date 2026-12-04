@@ -506,7 +506,9 @@ html, body { margin: 0; }
 body { background: var(--bg-page); }
 .export-shell { max-width: 1000px; margin: 24px auto 64px; background: var(--bg-panel);
   border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; }
-.export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; }
+/* The reading measure's container (wiki-reading-width.ts): the reader's bare rule
+   matches no probe element and is pruned, and without it 100cqi reads the window. */
+.export-shell > .wiki-article-wrap { overflow-x: clip; height: auto; padding: 24px 32px; container-type: inline-size; }
 /* The table's own 12px margin (reader rule .wiki-article table) moves to its scroll box. */
 .export-scroll { overflow-x: auto; margin: 12px 0; }
 .export-scroll > table { margin: 0 !important; }

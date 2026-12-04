@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium, type Browser } from "@playwright/test";
 import { buildStandaloneHtml, cleanExport, selfCheck } from "./wiki-export-html-lib.ts";
+import { readingWidthCss } from "../src/dashboard/views/components/wiki-reading-width.ts";
 
 let browser: Browser;
 beforeAll(async () => {
@@ -69,6 +70,35 @@ describe("export layout in Chromium", () => {
       ),
     );
     expect(await page.evaluate<string[]>(`(${selfCheck.toString()})(document)`)).toEqual([]);
+    await page.close();
+  });
+
+  test("at 1500 px the reading measure is 78ch of the card, not of the window", async () => {
+    // The export prunes the bare container rule (no probe element is the wrap
+    // itself); the shell has to declare the container.
+    const reader = readingWidthCss();
+    const pruned = reader.replace(/\.wiki-article-wrap \{ container-type: inline-size; \}/, "");
+    expect(pruned).not.toBe(reader);
+    const cleaned = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${"Prose that wraps. ".repeat(80)}<pre>code</pre></div>`, darkSvgs: [] });
+    const html = buildStandaloneHtml({ title: "t", description: "", css: pruned, ...cleaned, source: "w/p", date: "d" });
+    const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    await page.setContent(html);
+    const r = await page.evaluate(() => {
+      const wrap = document.querySelector(".wiki-article-wrap") as HTMLElement;
+      const a = document.querySelector(".wiki-article") as HTMLElement;
+      const ws = getComputedStyle(wrap);
+      const column = wrap.clientWidth - parseFloat(ws.paddingLeft) - parseFloat(ws.paddingRight);
+      const probe = document.createElement("div");
+      probe.style.width = "78ch";
+      a.append(probe);
+      const ch78 = probe.getBoundingClientRect().width;
+      probe.remove();
+      return { column, ch78, pad: parseFloat(getComputedStyle(a).paddingRight), pre: (a.querySelector("pre") as HTMLElement).getBoundingClientRect().width };
+    });
+    expect(r.column).toBeGreaterThan(r.ch78);
+    expect(r.pad).toBeCloseTo(r.column - r.ch78, 0);
+    // A figure takes the padding back and keeps the card's full width.
+    expect(r.pre).toBeCloseTo(r.column, 0);
     await page.close();
   });
 

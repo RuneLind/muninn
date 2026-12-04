@@ -8,7 +8,8 @@
  * reader closed, that a status block shows three rows and a real toggle, that
  * a fold holding a DecisionLog shows its count, that a paragraph and a list
  * share one right edge at the 78ch reading measure while the figures keep the
- * column, and that nothing scrolls sideways at 390 px in either lens or theme.
+ * column, that a fold inside a Historic, a Callout or a Query card takes no
+ * measure padding of its own, and that nothing scrolls sideways at 390 px in either lens or theme.
  * The first-screen numbers come from `countFirstScreen`, the rule
  * `scripts/first-screen-measure.ts` measures real pages with.
  *
@@ -41,6 +42,7 @@ const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2e-answer-first";
 const REL = "plans/sykkelbane.mdx";
 const DONE_REL = "plans/sykkelbane-done.mdx";
+const NESTED_REL = "plans/sykkelbane-folder.mdx";
 const YEAR = new Date().getFullYear();
 
 const LONG = "Etappen går langs elvebredden fra brua ved sentrum og videre ut mot sagbruket, der den møter turveien. ";
@@ -130,6 +132,72 @@ const page = (title: string) =>
     "",
   ].join("\n");
 
+/** Folds at every depth the measure must handle: top level, in a fold, and in
+ *  blocks that sit in the measure or span the column themselves. */
+const nestedPage = [
+  "---",
+  "title: Folder i blokker",
+  "type: plan",
+  "plan_status: in-flight",
+  `updated: ${YEAR}-03-14`,
+  "---",
+  "",
+  '<Tldr label="Kort fortalt">',
+  "",
+  "Folder på alle nivåer.",
+  "",
+  "</Tldr>",
+  "",
+  '<Fold title="Ytre">',
+  "",
+  "Ytre fold. " + LONG.repeat(3),
+  "",
+  '<Fold title="Indre">',
+  "",
+  "Indre fold. " + LONG.repeat(3),
+  "",
+  "</Fold>",
+  "",
+  "</Fold>",
+  "",
+  '<Historic since="etappe 1">',
+  "",
+  "Gammel tekst.",
+  "",
+  '<Fold title="I historikken">',
+  "",
+  "Fold i historikken. " + LONG.repeat(3),
+  "",
+  "</Fold>",
+  "",
+  "</Historic>",
+  "",
+  '<Query id="Q-1" question="Hvor lang er etappe 1?" answer="800 meter.">',
+  "",
+  "Lesningen av svaret.",
+  "",
+  '<Fold title="Om spørringen">',
+  "",
+  "Fold i spørringen. " + LONG.repeat(3),
+  "",
+  "</Fold>",
+  "",
+  "</Query>",
+  "",
+  '<Callout tone="info">',
+  "",
+  "Et varsel.",
+  "",
+  '<Fold title="I varselet">',
+  "",
+  "Fold i varselet. " + LONG.repeat(3),
+  "",
+  "</Fold>",
+  "",
+  "</Callout>",
+  "",
+].join("\n");
+
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "e2e", GIT_AUTHOR_EMAIL: "e2e@example.invalid", GIT_COMMITTER_NAME: "e2e", GIT_COMMITTER_EMAIL: "e2e@example.invalid" };
 const git = (root: string, ...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "ignore", env: GIT_ENV });
 
@@ -141,6 +209,7 @@ test.beforeAll(async () => {
   await mkdir(path.join(root, "plans"), { recursive: true });
   await writeFile(path.join(root, REL), page("Ny sykkelbane langs elva"), "utf8");
   await writeFile(path.join(root, DONE_REL), page("Sykkelbanen, med Done"), "utf8");
+  await writeFile(path.join(root, NESTED_REL), nestedPage, "utf8");
   await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ language: "no", roleKeys: ["fag", "utvikler"] }), "utf8");
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "user.name", "e2e");
@@ -303,6 +372,42 @@ test.describe("the first screen at 1500 × 950 in Overview", () => {
     expect(g.columnRight - g.measureRight).toBeGreaterThan(20);
     for (const fig of [g.status, g.chart, g.tldr, g.lanes, g.fold]) expect(Math.abs(fig - g.columnRight)).toBeLessThan(1);
   });
+});
+
+test("a fold's prose ends on the 78ch edge wherever the fold sits, and a fold in a fold keeps its 1rem inset", async ({ page: p }) => {
+  await open(p, { rel: NESTED_REL, lens: "all" });
+  const g = await p.evaluate(() => {
+    const a = document.querySelector<HTMLElement>(".wiki-article")!;
+    a.querySelectorAll<HTMLDetailsElement>("details.fold").forEach((d) => (d.open = true));
+    const measureRight = a.getBoundingClientRect().right - parseFloat(getComputedStyle(a).paddingRight);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    // A fold's body by its title, and the widest line of its own first paragraph.
+    const body = (title: string) => {
+      const fold = [...a.querySelectorAll("details.fold")].find((d) => d.querySelector(":scope > summary")?.textContent?.includes(title))!;
+      return fold.querySelector<HTMLElement>(":scope > .fold-body")!;
+    };
+    const fold = (title: string) => {
+      const b = body(title);
+      const text = [b, ...b.querySelectorAll("*")].flatMap((e) => [...e.childNodes]).find((n) => n.nodeType === 3 && (n.textContent ?? "").includes("Etappen går"))!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return { pad: parseFloat(getComputedStyle(b).paddingRight), right: Math.max(...[...range.getClientRects()].map((r) => r.right)) };
+    };
+    return { measureRight, rem, outer: fold("Ytre"), inner: fold("Indre"), historic: fold("I historikken"), query: fold("Om spørringen"), callout: fold("I varselet") };
+  });
+  // The top-level fold's prose fills the measure to within a word.
+  expect(g.outer.right).toBeLessThanOrEqual(g.measureRight + 0.5);
+  expect(g.outer.right).toBeGreaterThan(g.measureRight - 80);
+  // A fold in a fold pads as its parent does: the declared 1rem inset.
+  expect(g.inner.pad).toBeCloseTo(g.outer.pad, 1);
+  // A fold inside any other block takes no measure padding of its own: in a
+  // Historic or a Callout its prose ends on the measure, in a Query card (full
+  // column) with the card's own prose.
+  for (const f of [g.historic, g.query, g.callout]) expect(f.pad).toBeCloseTo(g.rem, 1);
+  for (const f of [g.historic, g.callout]) {
+    expect(f.right).toBeLessThanOrEqual(g.measureRight + 0.5);
+    expect(f.right).toBeGreaterThan(g.measureRight - 120);
+  }
 });
 
 test("a Done write's reload reopens no lane the reader closed, and keeps one the reader opened", async ({ page: p }) => {

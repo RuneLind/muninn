@@ -287,6 +287,9 @@ describe("fix round 1 batch 1: CSS from source, :target, wide tables", () => {
     const html = buildStandaloneHtml({ title: "t", description: "", css: "", headHtml: "", articleHtml: "", source: "w/p", date: "d" });
     const rule = /\.export-shell > \.wiki-article-wrap \{([^}]*)\}/.exec(html)?.[1] ?? "";
     expect(rule).toContain("overflow-x: clip");
+    // The reader's container rule is pruned (it matches no probe element), so
+    // the shell declares the container `100cqi` reads (layout: browser test).
+    expect(rule).toContain("container-type: inline-size");
     const { articleHtml } = cleanExport({
       headHtml: "",
       articleHtml: '<div class="wiki-article"><table><tr><td><table><tr><td>in</td></tr></table></td></tr></table><div class="tablewrap"><table></table></div></div>',
