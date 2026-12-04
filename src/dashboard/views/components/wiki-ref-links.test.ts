@@ -316,11 +316,11 @@ describe("linkRefs: a quoted section title holding a before → after chip", () 
   /** The reader's article for `md` in a happy-dom Window of its own, linked
    *  with that window's `document` lent to `linkRefs`: the links' and the
    *  chips' text. */
-  function linked(md: string): { refs: string[]; chips: string[] } {
+  function linked(md: string, views = false): { refs: string[]; chips: string[] } {
     const win = new Window();
     const article = win.document.createElement("div");
     article.className = "wiki-article";
-    article.innerHTML = renderWikiHtml(md, () => undefined, { readerShapes: true });
+    article.innerHTML = renderWikiHtml(md, () => undefined, { readerShapes: true, views });
     win.document.body.appendChild(article);
     const g = globalThis as Record<string, unknown>;
     const saved = { document: g.document, NodeFilter: g.NodeFilter };
@@ -351,6 +351,16 @@ describe("linkRefs: a quoted section title holding a before → after chip", () 
   test("a quote inside the section it names keeps its chip (a section never links to itself)", () => {
     const own = '<Fold title="Cut 12 → 9 ms">\n\nSee «Cut 12 → 9 ms» here.\n\n</Fold>\n\n## A\n\nx\n\n## B\n\ny\n';
     expect(linked(own)).toEqual({ refs: [], chips: ["12 → 9 ms"] });
+  });
+  test("fix round 2: the moved «Oppfølging»'s `nm-home` comment before the quote counts no characters", () => {
+    const page = [
+      ...["<Tldr>", "", "Short.", "", "</Tldr>", "", "Some prose.", ""],
+      ...["<NextMoves>", "", '<Lane kind="you" role="utvikler">', "", "- Do it.", "", "</Lane>", "", "</NextMoves>", ""],
+      ...["See «Cut 12 → 9 ms» for the numbers.", "", "## Cut 12 → 9 ms", "", "text", ""],
+    ].join("\n");
+    // The comment sits in the quote's parent, ahead of the chip.
+    expect(renderWikiHtml(page, () => undefined, { readerShapes: true, views: true })).toContain("<!--nm-home-->See «Cut <span");
+    expect(linked(page, true)).toEqual({ refs: ["«Cut 12 → 9 ms»"], chips: [] });
   });
 });
 

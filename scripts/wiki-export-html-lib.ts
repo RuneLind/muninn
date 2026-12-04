@@ -613,11 +613,16 @@ export function exportScript(labels: ExportLabels): string {
   document.querySelectorAll("section.decision-log > button.dl-all").forEach((b) => b.addEventListener("click", () => {
     setAllShown(b.parentElement, !b.parentElement.classList.contains("lens-show-all"));
   }));
-  // The status rows' «Vis alle N radene» (wiki-lens.ts): both labels ride the button.
-  document.querySelectorAll("section.status-rows > button.sr-all").forEach((b) => b.addEventListener("click", () => {
-    const on = b.parentElement.classList.toggle("lens-show-all");
+  // The status rows' «Vis alle N radene» (wiki-lens.ts's setRowsShown): both labels ride the button.
+  const setRowsShown = (section, on) => {
+    section.classList.toggle("lens-show-all", on);
+    const b = section.querySelector(":scope > button.sr-all");
+    if (!b) return;
     b.textContent = on ? b.dataset.less : b.dataset.more;
     b.setAttribute("aria-expanded", String(on));
+  };
+  document.querySelectorAll("section.status-rows > button.sr-all").forEach((b) => b.addEventListener("click", () => {
+    setRowsShown(b.parentElement, !b.parentElement.classList.contains("lens-show-all"));
   }));
   document.querySelectorAll("button.diagram-expand").forEach((b) => b.addEventListener("click", () => {
     if (document.fullscreenElement) document.exitFullscreen(); else b.closest(".diagram")?.requestFullscreen?.();
@@ -635,6 +640,9 @@ export function exportScript(labels: ExportLabels): string {
     if (item?.querySelector(":scope > .dl-text > .dl-more")) setExpanded(item, true);
     const section = t.closest(".dl-older")?.closest("section.decision-log");
     if (section) setAllShown(section, true);
+    // And anything past a status block's cut shows the block.
+    const rows = t.closest(".sr-folded")?.closest("section.status-rows");
+    if (rows) setRowsShown(rows, true);
   }));
 })();`;
 }

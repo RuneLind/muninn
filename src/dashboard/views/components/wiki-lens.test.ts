@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderWikiHtml } from "../../../wiki/render.ts";
 import { SR_FOLDED_CLASS } from "../../../format/reader-lens.ts";
-import { revealElement } from "./wiki-hash-target.ts";
+import { revealElement, revealRange } from "./wiki-hash-target.ts";
 import * as lensModule from "./wiki-lens.ts";
 import {
   decorateStatusRows,
@@ -349,6 +349,59 @@ describe("status rows: a block of more than one list (fix round 1 batch 4)", () 
       const section = a.querySelector("section.status-rows")!;
       expect(section.querySelectorAll(`.${SR_FOLDED_CLASS}`)).toHaveLength(0);
       expect(section.querySelector("button.sr-all")).toBeNull();
+    });
+  });
+});
+
+describe("status rows: a range reveal across the cut (fix round 2)", () => {
+  // An applied Discuss edit is revealed as a range; its card sits at the range's END.
+  const across = (doc: Document, a: Element, from: Node, to: Node): void => {
+    const r = doc.createRange();
+    r.setStart(from, 0);
+    r.setEnd(to, (to.textContent ?? "").length);
+    // The scroll step reads computed styles: lend it this window's.
+    const g = globalThis as unknown as Record<string, unknown>;
+    const had = "getComputedStyle" in g;
+    const prev = g.getComputedStyle;
+    const view = doc.defaultView!;
+    g.getComputedStyle = view.getComputedStyle.bind(view);
+    try {
+      revealRange(a, r);
+    } finally {
+      if (had) g.getComputedStyle = prev;
+      else delete g.getComputedStyle;
+    }
+  };
+
+  test("a range from shown row 3 into folded row 4 shows the block", () => {
+    withDom((doc) => {
+      const a = lensed(doc, sixRows);
+      const section = a.querySelector("section.status-rows")!;
+      const values = section.querySelectorAll(".sr-row .sr-value");
+      expect(values[3]!.closest(`.${SR_FOLDED_CLASS}`)).not.toBeNull();
+      across(doc, a, values[2]!.firstChild!, values[3]!.firstChild!);
+      expect(shownState(section)).toEqual({ all: true, expanded: "true", text: "Vis bare de 3 første" });
+    });
+  });
+
+  test("a range from shown row 3 into the folded loose prose after the cut shows the block", () => {
+    withDom((doc) => {
+      const a = lensed(doc, "<StatusRows>\n\n- **A:** a\n- **B:** b\n- **C:** c\n\nMellomtekst.\n\n- **D:** d\n\n</StatusRows>");
+      const section = a.querySelector("section.status-rows")!;
+      const box = section.querySelector(".sr-text")!;
+      expect(box.classList.contains(SR_FOLDED_CLASS)).toBe(true);
+      across(doc, a, section.querySelectorAll(".sr-row .sr-value")[2]!.firstChild!, box.lastChild!);
+      expect(shownState(section).all).toBe(true);
+    });
+  });
+
+  test("a range inside the shown rows folds nothing open", () => {
+    withDom((doc) => {
+      const a = lensed(doc, sixRows);
+      const section = a.querySelector("section.status-rows")!;
+      const values = section.querySelectorAll(".sr-row .sr-value");
+      across(doc, a, values[0]!.firstChild!, values[2]!.firstChild!);
+      expect(shownState(section).all).toBe(false);
     });
   });
 });

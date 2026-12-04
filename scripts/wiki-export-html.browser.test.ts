@@ -7,6 +7,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium, type Browser } from "@playwright/test";
 import { buildStandaloneHtml, cleanExport, selfCheck } from "./wiki-export-html-lib.ts";
 import { readingWidthCss } from "../src/dashboard/views/components/wiki-reading-width.ts";
+import { decorateStatusRows, lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
+import { renderWikiHtml } from "../src/wiki/render.ts";
+import { Window } from "happy-dom";
 
 let browser: Browser;
 beforeAll(async () => {
@@ -144,6 +147,43 @@ describe("export layout in Chromium", () => {
     await page.setContent(exported('<p><a class="wiki-link" href="/wiki?wiki=mimir&amp;relPath=x.md">x</a></p>'));
     const border = await page.evaluate(() => getComputedStyle(document.querySelector("a.wiki-link") as Element).borderBottomWidth);
     expect(border).toBe("0px");
+    await page.close();
+  });
+
+  test("fix round 2: an in-page link to a folded status row shows the block, the toggle saying so", async () => {
+    // The reader's decorated block (six rows, three past the cut), then a link to row 5.
+    const win = new Window();
+    const g = globalThis as unknown as Record<string, unknown>;
+    const had = "document" in g;
+    const prev = g.document;
+    g.document = win.document;
+    let inner: string;
+    try {
+      const a = win.document.createElement("div");
+      const md = "<StatusRows>\n" + ["A", "B", "C", "D", "E", "F"].map((k) => `- **${k}:** v${k}`).join("\n") + "\n</StatusRows>";
+      a.innerHTML = renderWikiHtml(md, () => undefined, { views: true, readerShapes: true });
+      decorateStatusRows(a as unknown as Element, "no");
+      const row5 = a.querySelectorAll(".sr-row")[4]!;
+      expect(row5.id).not.toBe("");
+      inner = `<p><a id="go" href="#${row5.id}">to row 5</a></p>${a.innerHTML}`;
+    } finally {
+      if (had) g.document = prev;
+      else delete g.document;
+    }
+    const cleaned = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${inner}</div>`, darkSvgs: [] });
+    const html = buildStandaloneHtml({ title: "t", description: "", css: `${readerCss}\n${lensCss()}`, ...cleaned, source: "w/p", date: "d" });
+    const page = await browser.newPage();
+    await page.setContent(html);
+    const state = () =>
+      page.evaluate(() => {
+        const s = document.querySelector("section.status-rows")!;
+        const b = s.querySelector(":scope > button.sr-all")!;
+        const row5 = s.querySelectorAll(".sr-row")[4] as HTMLElement;
+        return { all: s.classList.contains("lens-show-all"), expanded: b.getAttribute("aria-expanded"), text: b.textContent, shown: row5.getClientRects().length > 0 };
+      });
+    expect(await state()).toEqual({ all: false, expanded: "false", text: "Vis alle 6 radene", shown: false });
+    await page.click("#go");
+    expect(await state()).toEqual({ all: true, expanded: "true", text: "Vis bare de 3 første", shown: true });
     await page.close();
   });
 });
