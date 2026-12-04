@@ -6,12 +6,11 @@
  * the page's own prose, heading, status rows and chart), that the viewer's own
  * lanes are open at render and a Done write's in-place reload reopens none the
  * reader closed, that a status block shows three rows and a real toggle, that
- * a fold holding a DecisionLog shows its count, that a paragraph and a list
- * share one right edge at the 78ch reading measure while the figures keep the
- * column, that a fold inside a Historic, a Callout or a Query card takes no
- * measure padding of its own, that a line-owning Fact around prose stays in the
- * measure while a table it wraps keeps the column, and that nothing scrolls
- * sideways at 390 px in either lens or theme.
+ * a fold holding a DecisionLog shows its count, that body prose, a list and a
+ * Fact's prose reach the same right edge as the figures and a fold's prose
+ * fills a fold body that spans the column (the
+ * body has no reading width: 78ch prose beside full-column figures was removed,
+ * D25), and that nothing scrolls sideways at 390 px in either lens or theme.
  * The first-screen numbers come from `countFirstScreen`, the rule
  * `scripts/first-screen-measure.ts` measures real pages with.
  *
@@ -367,13 +366,11 @@ test.describe("the first screen at 1500 × 950 in Overview", () => {
     expect(count!.y - box!.y).toBeLessThan(20);
   });
 
-  test("a paragraph and a list share one right edge at 78ch; the figures keep the column", async ({ page: p }) => {
+  test("body prose and a list reach the column's right edge, as the figures do (D25)", async ({ page: p }) => {
     await open(p);
     const g = await p.evaluate(() => {
       const a = document.querySelector<HTMLElement>(".wiki-article")!;
       const wrap = document.querySelector<HTMLElement>(".wiki-article-wrap")!;
-      const ar = a.getBoundingClientRect();
-      const measureRight = ar.right - parseFloat(getComputedStyle(a).paddingRight);
       const ws = getComputedStyle(wrap);
       const columnRight = wrap.getBoundingClientRect().right - parseFloat(ws.paddingRight) - (wrap.offsetWidth - wrap.clientWidth);
       const probe = document.createElement("div");
@@ -385,16 +382,14 @@ test.describe("the first screen at 1500 × 950 in Overview", () => {
       const text = [...a.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? "").includes("Avsnittet etter banene"))!;
       const range = document.createRange();
       range.selectNodeContents(text);
-      const proseRight = Math.max(...[...range.getClientRects()].map((r) => r.right));
       const right = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().right;
       return {
-        measure: measureRight - ar.left,
+        columnLeft: a.getBoundingClientRect().left,
         ch78,
-        measureRight,
         columnRight,
-        proseRight,
+        pad: parseFloat(getComputedStyle(a).paddingRight),
+        proseRight: Math.max(...[...range.getClientRects()].map((r) => r.right)),
         listRight: right(".wiki-article > ul"),
-        listItemRight: right(".wiki-article > ul > li"),
         status: right(".wiki-article > section.status-rows"),
         chart: right(".wiki-article > section.vc"),
         tldr: right(".wiki-article > .tldr"),
@@ -402,84 +397,52 @@ test.describe("the first screen at 1500 × 950 in Overview", () => {
         fold: right(".wiki-article > details.fold"),
       };
     });
-    expect(Math.abs(g.measure - g.ch78)).toBeLessThan(2);
-    expect(Math.abs(g.listRight - g.measureRight)).toBeLessThan(1);
-    expect(Math.abs(g.listItemRight - g.measureRight)).toBeLessThan(1);
-    // The paragraph wraps inside the measure and fills it to within a word.
-    expect(g.proseRight).toBeLessThanOrEqual(g.measureRight + 0.5);
-    expect(g.proseRight).toBeGreaterThan(g.measureRight - 80);
-    expect(g.columnRight - g.measureRight).toBeGreaterThan(20);
-    for (const fig of [g.status, g.chart, g.tldr, g.lanes, g.fold]) expect(Math.abs(fig - g.columnRight)).toBeLessThan(1);
+    // The column is wider than 78ch here, so a cap at 78ch would show.
+    expect(g.columnRight - g.columnLeft).toBeGreaterThan(g.ch78 + 20);
+    expect(g.pad).toBe(0);
+    // The paragraph wraps at the column, filling it to within a word.
+    expect(g.proseRight).toBeLessThanOrEqual(g.columnRight + 0.5);
+    expect(g.proseRight).toBeGreaterThan(g.columnRight - 80);
+    for (const edge of [g.listRight, g.status, g.chart, g.tldr, g.lanes, g.fold]) expect(Math.abs(edge - g.columnRight)).toBeLessThan(1);
   });
 });
 
-test("a fold's prose ends on the 78ch edge wherever the fold sits, and a fold in a fold keeps its 1rem inset", async ({ page: p }) => {
+test("a fold's prose and a line-owning Fact's prose fill their box: no measure padding anywhere (D25)", async ({ page: p }) => {
   await open(p, { rel: NESTED_REL, lens: "all" });
   const g = await p.evaluate(() => {
     const a = document.querySelector<HTMLElement>(".wiki-article")!;
     a.querySelectorAll<HTMLDetailsElement>("details.fold").forEach((d) => (d.open = true));
-    const measureRight = a.getBoundingClientRect().right - parseFloat(getComputedStyle(a).paddingRight);
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    // A fold's body by its title, and the widest line of its own first paragraph.
-    const body = (title: string) => {
-      const fold = [...a.querySelectorAll("details.fold")].find((d) => d.querySelector(":scope > summary")?.textContent?.includes(title))!;
-      return fold.querySelector<HTMLElement>(":scope > .fold-body")!;
-    };
-    const fold = (title: string) => {
-      const b = body(title);
-      const text = [b, ...b.querySelectorAll("*")].flatMap((e) => [...e.childNodes]).find((n) => n.nodeType === 3 && (n.textContent ?? "").includes("Etappen går"))!;
-      const range = document.createRange();
-      range.selectNodeContents(text);
-      return { pad: parseFloat(getComputedStyle(b).paddingRight), right: Math.max(...[...range.getClientRects()].map((r) => r.right)) };
-    };
-    return { measureRight, rem, outer: fold("Ytre"), inner: fold("Indre"), historic: fold("I historikken"), query: fold("Om spørringen"), callout: fold("I varselet") };
-  });
-  // The top-level fold's prose fills the measure to within a word.
-  expect(g.outer.right).toBeLessThanOrEqual(g.measureRight + 0.5);
-  expect(g.outer.right).toBeGreaterThan(g.measureRight - 80);
-  // A fold in a fold pads as its parent does: the declared 1rem inset.
-  expect(g.inner.pad).toBeCloseTo(g.outer.pad, 1);
-  // A fold inside any other block takes no measure padding of its own: in a
-  // Historic or a Callout its prose ends on the measure, in a Query card (full
-  // column) with the card's own prose.
-  for (const f of [g.historic, g.query, g.callout]) expect(f.pad).toBeCloseTo(g.rem, 1);
-  for (const f of [g.historic, g.callout]) {
-    expect(f.right).toBeLessThanOrEqual(g.measureRight + 0.5);
-    expect(f.right).toBeGreaterThan(g.measureRight - 120);
-  }
-});
-
-test("a line-owning Fact around prose ends on the 78ch edge; one around a table gives the table the column (fix round 2)", async ({ page: p }) => {
-  await open(p, { rel: NESTED_REL, lens: "all" });
-  const g = await p.evaluate(() => {
-    const a = document.querySelector<HTMLElement>(".wiki-article")!;
     const wrap = document.querySelector<HTMLElement>(".wiki-article-wrap")!;
-    const measureRight = a.getBoundingClientRect().right - parseFloat(getComputedStyle(a).paddingRight);
     const ws = getComputedStyle(wrap);
     const columnRight = wrap.getBoundingClientRect().right - parseFloat(ws.paddingRight) - (wrap.offsetWidth - wrap.clientWidth);
-    const facts = [...a.querySelectorAll<HTMLElement>(":scope > .fc-mark-block")];
-    const prose = facts.find((f) => f.textContent?.includes("Faktaavsnitt"))!;
-    const text = [...prose.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? "").includes("Faktaavsnitt"))!;
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    const table = facts.map((f) => f.querySelector<HTMLElement>(":scope > table")).find(Boolean)!;
-    return {
-      measureRight,
-      columnRight,
-      facts: facts.length,
-      proseBox: prose.getBoundingClientRect().right,
-      proseText: Math.max(...[...range.getClientRects()].map((r) => r.right)),
-      table: table.getBoundingClientRect().right,
+    const widest = (root: Element, words: string) => {
+      const text = [root, ...root.querySelectorAll("*")].flatMap((e) => [...e.childNodes]).find((n) => n.nodeType === 3 && (n.textContent ?? "").includes(words))!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return Math.max(...[...range.getClientRects()].map((r) => r.right));
     };
+    // A fold's body by its title: its padding, its content edge and its prose's widest line.
+    const fold = (title: string) => {
+      const f = [...a.querySelectorAll("details.fold")].find((d) => d.querySelector(":scope > summary")?.textContent?.includes(title))!;
+      const b = f.querySelector<HTMLElement>(":scope > .fold-body")!;
+      const pad = parseFloat(getComputedStyle(b).paddingRight);
+      return { pad, box: b.getBoundingClientRect().right, edge: b.getBoundingClientRect().right - pad, right: widest(b, "Etappen går") };
+    };
+    const fact = [...a.querySelectorAll<HTMLElement>(":scope > .fc-mark-block")].find((f) => f.textContent?.includes("Faktaavsnitt"))!;
+    return { rem, columnRight, outer: fold("Ytre"), inner: fold("Indre"), factBox: fact.getBoundingClientRect().right, factText: widest(fact, "Faktaavsnitt") };
   });
-  expect(g.facts).toBe(2);
-  expect(g.columnRight - g.measureRight).toBeGreaterThan(20);
-  // The prose Fact's box and its text end on the measure, the text filling it to within a word.
-  expect(Math.abs(g.proseBox - g.measureRight)).toBeLessThan(1);
-  expect(g.proseText).toBeLessThanOrEqual(g.measureRight + 0.5);
-  expect(g.proseText).toBeGreaterThan(g.measureRight - 80);
-  // The table the other Fact wraps reaches the column, as a bare table does.
-  expect(Math.abs(g.table - g.columnRight)).toBeLessThan(1);
+  // The boxes themselves span the column: the outer body ends within its
+  // fold's border of the column, the inner body at the outer body's content edge.
+  expect(g.outer.box).toBeGreaterThan(g.columnRight - 3);
+  expect(Math.abs(g.inner.box - g.outer.edge)).toBeLessThan(3);
+  for (const f of [g.outer, g.inner]) {
+    expect(f.pad).toBeCloseTo(g.rem, 1);
+    expect(f.right).toBeLessThanOrEqual(f.edge + 0.5);
+    expect(f.right).toBeGreaterThan(f.edge - 80);
+  }
+  expect(Math.abs(g.factBox - g.columnRight)).toBeLessThan(1);
+  expect(g.factText).toBeGreaterThan(g.columnRight - 80);
 });
 
 test("a Done write's reload reopens no lane the reader closed, keeps one the reader opened, and keeps the status rows expanded", async ({ page: p }) => {
