@@ -10,8 +10,16 @@
  * card's copies left out (a peek sits inside the article and comes and goes),
  * so the place is only good for the same page text: it carries the page hash,
  * and a page edited since is opened as authored.
+ *
+ * A fresh render opens the viewer's own «Oppfølging» lanes and folds a status
+ * block's rows after the third (reader calm PR 2), both above most of the page,
+ * so the place also keeps each lane's open state and each status block's
+ * «Vis alle» state; the shell hands them to the render as an in-place reload
+ * does ({@link keptByPlace}), before the scroll is restored.
  */
 
+import { laneOpenState, type LaneOpenState } from "./wiki-report-blocks.ts";
+import { statusRowsShown } from "./wiki-lens.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 
 /** The article's own folds, in document order. */
@@ -29,6 +37,12 @@ export interface ReadingPlace {
   /** Indexes of the open folds, in document order. */
   folds: number[];
   scrollTop: number;
+  /** Each «Oppfølging» lane's open state, by lane key ({@link laneOpenState});
+   *  absent when the page has no lane. */
+  lanes?: [string, boolean][];
+  /** Each status block's expanded state, by block index ({@link statusRowsShown});
+   *  absent when the page has none. */
+  statusRows?: boolean[];
 }
 
 function articleIn(wrap: Element): Element | null {
@@ -44,7 +58,16 @@ export function snapshotReadingPlace(wrap: Element, relPath: string, hash: strin
   articleFolds(article).forEach((f, i) => {
     if (f.open) folds.push(i);
   });
-  return { relPath, hash, folds, scrollTop: Math.max(0, Math.round(wrap.scrollTop)) };
+  const lanes = [...laneOpenState(article)];
+  const statusRows = statusRowsShown(article);
+  return {
+    relPath,
+    hash,
+    folds,
+    scrollTop: Math.max(0, Math.round(wrap.scrollTop)),
+    ...(lanes.length ? { lanes } : {}),
+    ...(statusRows.length ? { statusRows } : {}),
+  };
 }
 
 /** The place kept in a history state, or null when it holds none or a
@@ -57,7 +80,26 @@ export function readingPlaceIn(state: unknown): ReadingPlace | null {
   if (typeof relPath !== "string" || !(hash === null || typeof hash === "string")) return null;
   if (!Array.isArray(folds) || !folds.every((n) => Number.isInteger(n) && n >= 0)) return null;
   if (typeof scrollTop !== "number" || !Number.isFinite(scrollTop)) return null;
-  return { relPath, hash, folds: folds as number[], scrollTop };
+  const { lanes, statusRows } = p as Record<string, unknown>;
+  const laneOk = (e: unknown) => Array.isArray(e) && e.length === 2 && typeof e[0] === "string" && typeof e[1] === "boolean";
+  if (lanes !== undefined && !(Array.isArray(lanes) && lanes.every(laneOk))) return null;
+  if (statusRows !== undefined && !(Array.isArray(statusRows) && statusRows.every((b) => typeof b === "boolean"))) return null;
+  return {
+    relPath,
+    hash,
+    folds: folds as number[],
+    scrollTop,
+    ...(lanes ? { lanes: lanes as [string, boolean][] } : {}),
+    ...(statusRows ? { statusRows: statusRows as boolean[] } : {}),
+  };
+}
+
+/** The lane and status-row state `place` hands the render of `relPath` at
+ *  `hash`, as an in-place reload hands its own; null when the place is another
+ *  page's or another text's (that page opens as authored). */
+export function keptByPlace(place: ReadingPlace | null, relPath: string | null, hash: string | null): { lanes?: LaneOpenState; statusRows?: readonly boolean[] } | null {
+  if (!place || place.relPath !== relPath || place.hash !== hash) return null;
+  return { lanes: new Map(place.lanes ?? []), statusRows: place.statusRows ?? [] };
 }
 
 /** Whether this document was loaded by Back/Forward (a return from another

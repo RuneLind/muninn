@@ -31,6 +31,12 @@ export { LENSES, parseDefaultLens, parseLens, parseWikiDefaultLens, type Lens, t
  *  to Explain or fact-check leaves it out. */
 export const READER_ONLY_ATTR = "data-reader-only";
 
+/** D23: the attribute on the «Oppfølging» block the page render drew above
+ *  its place, and the comment's text at the place the source holds it. Discuss
+ *  reads the block's text there, so a selection's context is the source's. */
+export const NM_MOVED_ATTR = "data-nm-moved";
+export const NM_HOME_MARK = "nm-home";
+
 /** The «mer» toggle the reader adds to a `<DecisionLog>` item whose text
  *  holds more than its first sentence (D6), and the class on an item whose
  *  rest the reader shows. */

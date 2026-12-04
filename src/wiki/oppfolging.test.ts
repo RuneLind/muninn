@@ -1273,6 +1273,22 @@ describe("D23: «Oppfølging» under the summary box on the page render", () => 
     }
   });
 
+  test("the moved block is marked, and a comment holds its place in the source, glued to what follows", () => {
+    const html = page(md);
+    expect(html.match(/data-nm-moved/g)).toHaveLength(1);
+    expect(html.match(/<!--nm-home-->/g)).toHaveLength(1);
+    // After the card written above the block, before the fold written after it.
+    const order = at(html, 'class="next-moves', "Skal brevet sendes?", "<!--nm-home-->", "Inni folden.");
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // No newline of its own: the spacing passes read the same bytes as without it.
+    expect(html).not.toMatch(/\n<!--nm-home-->|<!--nm-home-->\n/);
+    // Nothing moved, nothing marked.
+    for (const other of [renderWikiHtml(md, () => undefined, opts(md)), page([...tldr, ...block, "Prosa etter."].join("\n"))]) {
+      expect(other).not.toContain("nm-home");
+      expect(other).not.toContain("data-nm-moved");
+    }
+  });
+
   test("a block after the first top-level Fold, one with no lane, or one above the box stays", () => {
     const afterFold = [...tldr, "Prosa mellom.", "", ...fold, ...block].join("\n");
     expect(page(afterFold).indexOf("next-moves")).toBeGreaterThan(page(afterFold).indexOf("Inni folden."));

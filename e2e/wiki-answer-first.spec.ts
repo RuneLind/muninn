@@ -43,6 +43,7 @@ const WIKI = "e2e-answer-first";
 const REL = "plans/sykkelbane.mdx";
 const DONE_REL = "plans/sykkelbane-done.mdx";
 const NESTED_REL = "plans/sykkelbane-folder.mdx";
+const BACK_REL = "plans/sykkelbane-lang.mdx";
 const YEAR = new Date().getFullYear();
 
 const LONG = "Etappen går langs elvebredden fra brua ved sentrum og videre ut mot sagbruket, der den møter turveien. ";
@@ -132,6 +133,17 @@ const page = (title: string) =>
     "",
   ].join("\n");
 
+/** A page long enough to scroll 2000 px, with a wikilink far down. */
+const longPage = [
+  page("Sykkelbanen, lang side"),
+  ...Array.from({ length: 30 }, (_, i) => `Avsnitt ${i + 1}. ${LONG.repeat(3)}\n`),
+  "## Merket",
+  "",
+  "Les også [[sykkelbane]] før du går videre.",
+  "",
+  ...Array.from({ length: 20 }, (_, i) => `Etter merket ${i + 1}. ${LONG.repeat(3)}\n`),
+].join("\n");
+
 /** Folds at every depth the measure must handle: top level, in a fold, and in
  *  blocks that sit in the measure or span the column themselves. */
 const nestedPage = [
@@ -210,6 +222,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, REL), page("Ny sykkelbane langs elva"), "utf8");
   await writeFile(path.join(root, DONE_REL), page("Sykkelbanen, med Done"), "utf8");
   await writeFile(path.join(root, NESTED_REL), nestedPage, "utf8");
+  await writeFile(path.join(root, BACK_REL), longPage, "utf8");
   await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ language: "no", roleKeys: ["fag", "utvikler"] }), "utf8");
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "user.name", "e2e");
@@ -438,6 +451,41 @@ test("a Done write's reload reopens no lane the reader closed, keeps one the rea
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(toggle).toHaveText("Vis bare de 3 første");
   await expect(p.locator(".wiki-article section.status-rows a[href='https://example.test/godkjenning']")).toBeVisible();
+});
+
+test("Back returns to the same place: the lane the reader closed stays closed, the status rows stay expanded (fix round 1 batch 5)", async ({ page: p }) => {
+  await open(p, { rel: BACK_REL });
+  // The reader's own lens choice: `?lens=` is for the first render only, and
+  // Back renders the entry in the stored lens.
+  await p.evaluate((k) => localStorage.setItem(k, "overview"), LENS_KEY);
+  expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
+  // The viewer's own lanes closed, the status rows expanded: both differ from
+  // what a fresh render of the page draws.
+  await p.locator(".wiki-article .nm-lane[data-kind='you'][data-role='utvikler'] > summary").click();
+  await p.locator(".wiki-article .nm-lane[data-kind='waiting'] > summary").click();
+  const toggle = p.locator(".wiki-article section.status-rows > button.sr-all");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const link = p.locator(".wiki-article a", { hasText: "sykkelbane" }).last();
+  await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
+  // The heading above the link, against the pane's top.
+  const where = () =>
+    p.evaluate(() => {
+      const wrap = document.getElementById("articleWrap")!;
+      const h = [...document.querySelectorAll(".wiki-article h2, .wiki-article h3")].find((e) => e.textContent?.includes("Merket"))!;
+      return { scrollTop: wrap.scrollTop, y: Math.round(h.getBoundingClientRect().top - wrap.getBoundingClientRect().top) };
+    });
+  const before = await where();
+  expect(before.scrollTop).toBeGreaterThan(2000);
+  await link.click();
+  await expect(p).toHaveURL(/relPath=plans%2Fsykkelbane\.mdx/);
+  await expect(p.locator(".wiki-article h1, .wiki-article-head")).toContainText("Ny sykkelbane langs elva");
+  await p.goBack();
+  await expect(p).toHaveURL(/relPath=plans%2Fsykkelbane-lang\.mdx/);
+  await expect(p.locator(".wiki-article-head")).toContainText("Sykkelbanen, lang side");
+  await expect.poll(async () => (await where()).y).toBe(before.y);
+  expect(await laneState(p)).toEqual(["you/utvikler:closed", "waiting/utvikler:closed", "you/fag:closed"]);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
 test.describe("at 390 px nothing scrolls sideways", () => {

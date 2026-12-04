@@ -315,7 +315,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-04, reader calm PR 2 (answer first: the viewer's lanes opened once and carried over an in-place reload, the status rows' «Vis alle N radene», the folds' counts): 1,047,812 bytes (354,547 gzipped), so the pin moves to 1,048,000.
 // 2026-12-04, reader calm PR 2 fix round 1 batch 3 (Done and the check chips pair blocks by their source index, `data-nm-src`): +506 bytes from 36d5f866 (1,047,891) to 1,048,397 (354,768 gzipped), so the pin moves to 1,048,500.
 // 2026-12-04, reader calm PR 2 fix round 1 batch 4 (a reveal into a folded status row shows its block, an in-place reload keeps the expanded blocks, the cut folds the prose and lists after it): +1,143 bytes from 24cd6469 (1,048,397) to 1,049,540 (355,245 gzipped), so the pin moves to 1,049,700.
-const WIKI_CLIENT_MAX_BYTES = 1_049_700;
+// 2026-12-04, reader calm PR 2 fix round 1 batch 5 (Discuss reads the moved «Oppfølging» block at its source place; Back/Forward's place keeps the lanes' and status rows' state): +1,609 bytes from a2be55a5 (1,049,540) to 1,051,149 (355,823 gzipped), so the pin moves to 1,051,300.
+const WIKI_CLIENT_MAX_BYTES = 1_051_300;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

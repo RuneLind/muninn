@@ -145,7 +145,7 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
-import { documentCameBack, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
+import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -1760,8 +1760,8 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       setDiscussHandoffEnabled(reader?.discussHandoff === true, reader?.discussAgent === true);
       setSelectionMenuPage(reader);
       const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
-      // An in-place reload keeps the lanes the reader opened or closed (reader calm PR 2).
-      const keptLanes = inPlace?.relPath === data.meta.relPath ? inPlace.lanes : undefined;
+      // An in-place reload, or Back/Forward's place, keeps the lanes the reader opened or closed (reader calm PR 2).
+      const keptLanes = inPlace?.relPath === data.meta.relPath ? inPlace.lanes : keptByPlace(place, currentRelPath, currentPageHash)?.lanes;
       enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles, keptLanes });
       // `<Query>` result tables: header-click sorting. No-op without one.
       enhanceQueryTables(articleRoot);
@@ -1805,7 +1805,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         },
         barHost: document.getElementById("wikiBreadcrumb"),
         onApply: (lens, had) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens, had),
-        keptStatusRows: keptLens ? inPlace?.statusRows : undefined,
+        keptStatusRows: keptLens ? inPlace?.statusRows : keptByPlace(place, currentRelPath, currentPageHash)?.statusRows,
         initial: resolveLens({
           url: pendingUrlLens,
           inPlace: keptLens,

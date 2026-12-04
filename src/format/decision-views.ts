@@ -216,6 +216,11 @@ export function prStripHtml(ledgers: Ledger[], language: QuestionLanguage, analy
 export interface AnswerFirstOrder {
   blocks: Block[];
   slot: (authoredAt: number) => number;
+  /** The block that moved. */
+  moved: Block;
+  /** Its place in the source, as an index into `blocks`: the reader marks it,
+   *  so Discuss reads the context in the source's order. */
+  home: number;
 }
 
 /** A text block holding only blank lines and HTML comments: the page's order
@@ -247,7 +252,7 @@ export function answerFirstOrder(blocks: Block[]): AnswerFirstOrder | null {
   if (nm < 0 || blocks.slice(tldr + 1, nm).every(isBlankOrCommentBlock)) return null;
   const moved = [...blocks.slice(0, tldr + 1), blocks[nm]!, ...blocks.slice(tldr + 1, nm), ...blocks.slice(nm + 1)];
   // A slot after the box and up to the block's old place now sits one later.
-  return { blocks: moved, slot: (at) => (at > tldr && at <= nm ? at + 1 : at) };
+  return { blocks: moved, slot: (at) => (at > tldr && at <= nm ? at + 1 : at), moved: blocks[nm]!, home: nm + 1 };
 }
 
 /** Where the views go: after the first top-level `<NextMoves>`, else after

@@ -114,6 +114,8 @@ import {
   DL_TAIL_CLASS,
   DL_WHEN_CLASS,
   idNoun,
+  NM_HOME_MARK,
+  NM_MOVED_ATTR,
   READER_ONLY_ATTR,
   type IdLabels,
 } from "../format/reader-lens.ts";
@@ -345,6 +347,7 @@ export function formatWebHtml(
   const prevLanguage = currentLanguage;
   const prevLaneCards = currentLaneCards;
   const prevNmSource = currentNmSource;
+  const prevNmMoved = currentNmMoved;
   const prevLinkTexts = currentLinkTexts;
   const prevLinkSources = currentLinkSources;
   const prevItemDates = currentItemDates;
@@ -400,6 +403,10 @@ export function formatWebHtml(
     // block: the reader pairs the server's step list with the rows by it,
     // since the drawn order is not the source order once a block moved.
     currentNmSource = undefined;
+    currentNmMoved = answerFirst?.moved.type === "component" ? answerFirst.moved.children : undefined;
+    // Where the source holds the moved block: a comment, so no layout or
+    // sibling selector sees it (`renderWithInserts` glues it to what follows).
+    const homeMark = answerFirst ? { at: answerFirst.home, html: "", home: true } : null;
     if (currentReader && text.includes("<NextMoves")) {
       const nmSource = new Map<Block[], number>();
       eachComponent(authored, (b) => {
@@ -450,7 +457,7 @@ export function formatWebHtml(
     }
     let rendered: string;
     if (slot < 0) {
-      rendered = renderBlocks(blocks, webRenderer);
+      rendered = homeMark ? renderWithInserts(blocks, [homeMark]) : renderBlocks(blocks, webRenderer);
     } else {
       // The analysis reads link labels, not sentinels, so an edge written
       // inside a label (`[[plans/x|PR 7]]`) counts as the route counts it.
@@ -475,24 +482,16 @@ export function formatWebHtml(
         ? ""
         : questionGridHtml(gridRows, currentLanguage, cardAnchors ? (id) => byLabel.get(id) ?? "" : undefined);
       // Grid first when both land in one slot; the sort is stable.
+      // The source's mark last when it shares a slot with the views: it goes
+      // into the page's own block, not the reader's.
       const inserts = [
         { at: grid ? (answerFirst ? answerFirst.slot(questionGridSlot(authored, viewSlot(authored))) : questionGridSlot(blocks, slot)) : -1, html: grid },
         { at: view ? slot : -1, html: view },
       ]
         .filter((x) => x.html !== "")
+        .concat(homeMark ? [homeMark] : [])
         .sort((a, b) => a.at - b.at);
-      if (inserts.length) {
-        const parts: string[] = [];
-        let from = 0;
-        for (const x of inserts) {
-          parts.push(renderBlocks(blocks.slice(from, x.at), webRenderer), x.html);
-          from = x.at;
-        }
-        parts.push(renderBlocks(blocks.slice(from), webRenderer));
-        rendered = parts.filter((part) => part !== "").join("\n");
-      } else {
-        rendered = renderBlocks(blocks, webRenderer);
-      }
+      rendered = inserts.length ? renderWithInserts(blocks, inserts) : renderBlocks(blocks, webRenderer);
     }
     rendered = fillCaseDots(rendered, currentCaseDotsPending);
     // Cases first; then Fold and RunChecklist-step anchors, yielding to every
@@ -516,6 +515,7 @@ export function formatWebHtml(
     currentLanguage = prevLanguage;
     currentLaneCards = prevLaneCards;
     currentNmSource = prevNmSource;
+    currentNmMoved = prevNmMoved;
     currentLinkTexts = prevLinkTexts;
     currentLinkSources = prevLinkSources;
     currentItemDates = prevItemDates;
@@ -534,6 +534,47 @@ export function formatWebHtml(
     currentCaseDotsView = prevCaseDotsView;
     currentCaseDotsPending = prevCaseDotsPending;
   }
+}
+
+/** `blocks` rendered with each insert's HTML before block `at` (sorted by
+ *  `at`). A `home` insert is D23's mark ({@link NM_HOME_MARK}): a comment glued
+ *  to the first text or opening tag after it, not a part of its own, so the
+ *  newlines the spacing passes and `paragraphGaps` read are the same bytes as
+ *  without it. */
+function renderWithInserts(blocks: Block[], inserts: readonly { at: number; html: string; home?: boolean }[]): string {
+  const parts: string[] = [];
+  let from = 0;
+  let mark = false;
+  const push = (part: string) => {
+    if (part === "") return;
+    if (mark) {
+      part = glueHomeMark(part);
+      mark = false;
+    }
+    parts.push(part);
+  };
+  for (const x of inserts) {
+    push(renderBlocks(blocks.slice(from, x.at), webRenderer));
+    if (x.home) mark = true;
+    else push(x.html);
+    from = x.at;
+  }
+  push(renderBlocks(blocks.slice(from), webRenderer));
+  // Nothing after the block's old place: the mark closes the page.
+  if (mark) parts.push(HOME_COMMENT);
+  return parts.join("\n");
+}
+
+const HOME_COMMENT = `<!--${NM_HOME_MARK}-->`;
+
+/** `part` with the home comment before its first text, or just inside its
+ *  first opening tag when it starts with one (before a block tag the comment
+ *  would keep the newlines the spacing passes drop). */
+function glueHomeMark(part: string): string {
+  const lead = part.length - part.trimStart().length;
+  const tag = /^<[a-zA-Z][^>]*>/.exec(part.slice(lead));
+  const at = tag ? lead + tag[0].length : lead;
+  return part.slice(0, at) + HOME_COMMENT + part.slice(at);
 }
 
 /** A view node's go-to link pointed at its DecisionLog item's final anchor
@@ -1555,6 +1596,8 @@ let currentLaneCards: LaneCards | undefined;
 /** Per `<NextMoves>` body, the block's index among the page's blocks in source
  *  order (`data-nm-src`); reader path only. */
 let currentNmSource: Map<Block[], number> | undefined;
+/** The body of the `<NextMoves>` the page render moved (D23); page render only. */
+let currentNmMoved: Block[] | undefined;
 
 /** `opts.wikiLinkTexts` for the call in progress. */
 let currentLinkTexts: readonly string[] | undefined;
@@ -2006,7 +2049,8 @@ function settledLaneHtml(cards: readonly ComponentBlock[], lang: QuestionLanguag
 /** `data-nm-src` for a block the source holds; none for one the render added. */
 function nmSourceAttr(rawChildren: Block[]): string {
   const at = currentNmSource?.get(rawChildren);
-  return at === undefined ? "" : ` data-nm-src="${at}"`;
+  const moved = currentNmMoved !== undefined && rawChildren === currentNmMoved ? ` ${NM_MOVED_ATTR}` : "";
+  return (at === undefined ? "" : ` data-nm-src="${at}"`) + moved;
 }
 
 function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): string {
