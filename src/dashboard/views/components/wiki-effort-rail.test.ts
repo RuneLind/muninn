@@ -832,7 +832,7 @@ describe("D4 — choose the rows, then order them by lineage (plan muninn-wiki-r
     expect(lin(["a", "b"], { a: "gone", b: "a" }).map((r) => `${r.row}@${r.depth}`)).toEqual(["a@0", "b@1"]);
   });
 
-  test("a self-reference is a root; a two-row cycle draws as lineageOrder draws it — the newest a root, the other under it", () => {
+  test("a self-reference is a root; a two-row cycle draws as lineageOrder draws it — the first in map order a root, the other under it", () => {
     expect(lin(["a", "b"], { a: "a" }).map((r) => `${r.row}@${r.depth}`)).toEqual(["a@0", "b@0"]);
     expect(lin(["a", "b"], { a: "b", b: "a" }).map((r) => `${r.row}@${r.depth}`)).toEqual(["a@0", "b@1"]);
     // A cycle hanging off nothing still leaves every row drawn once.

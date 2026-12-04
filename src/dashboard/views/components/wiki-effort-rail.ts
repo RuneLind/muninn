@@ -49,7 +49,7 @@ export function effortMayStartOpen(e: Pick<RailEffort, "state" | "kind">): boole
 export const EFFORT_ROWS_SHOWN = { all: 8, overview: 3 } as const;
 
 /** An open fold's «+N more» key: `effort-all:<id>`. Stored means every row
- *  shows, in either lens; absent means the lens's cut, {@link EFFORT_ROWS_SHOWN}. */
+ *  shows; absent means the cut, `EFFORT_ROWS_SHOWN.all`. */
 export const EFFORT_ALL_PREFIX = "effort-all:";
 
 export function effortAllKey(id: string): string {
@@ -102,8 +102,9 @@ export interface RailTreeSpot {
   kids: boolean;
 }
 
-/** The rail indents a fold's tree at most this many levels (D4); a deeper
- *  row is drawn at the last level with the elbow of its own level. */
+/** The rail indents a fold's tree at most this many levels (D4). A deeper
+ *  row is drawn at the last level, where every row at or past the cap shares
+ *  one column: its elbow is ├ while anything drawn in that column follows. */
 export const EFFORT_TREE_LEVELS = 3;
 
 /** What the painter draws left of one row in an open fold's tree. */
