@@ -102,6 +102,20 @@ function setInfoExpanded(id: string, on: boolean): void {
   document.querySelector(infoSelector(id))?.setAttribute("aria-expanded", on ? "true" : "false");
 }
 
+/** Fill the popover from `effort` as the rail draws it now. Rewritten only
+ *  when the words or the link changed, so an unchanged repaint leaves focus
+ *  where it is; a rewrite puts focus back on the link when it was there. */
+function fill(pop: HTMLElement, effort: RailEffort): void {
+  const html = effortPopoverHtml(effort, deps!.hrefFor(effort.id), deps!.prose);
+  if (pop.dataset.html === html) return;
+  const onLink = !!document.activeElement?.closest?.(`#${POP_ID} .wiki-effort-pop-open`);
+  pop.innerHTML = html;
+  pop.dataset.html = html;
+  pop.setAttribute("aria-label", `Summary: ${effort.name}`);
+  if (onLink) pop.querySelector<HTMLElement>(".wiki-effort-pop-open")?.focus({ preventScroll: true });
+  else if (pop.contains(document.activeElement) || document.activeElement === document.body) pop.focus({ preventScroll: true });
+}
+
 /** Open the popover for effort `id` and move focus into it. */
 export function openEffortPopover(id: string): void {
   if (!deps) return;
@@ -110,8 +124,7 @@ export function openEffortPopover(id: string): void {
   if (!effort || !anchor) return;
   if (openId !== null && openId !== id) setInfoExpanded(openId, false);
   const pop = popEl();
-  pop.innerHTML = effortPopoverHtml(effort, deps.hrefFor(id), deps.prose);
-  pop.setAttribute("aria-label", `Summary: ${effort.name}`);
+  fill(pop, effort);
   pop.dataset.effort = id;
   pop.hidden = false;
   openId = id;
@@ -143,8 +156,9 @@ export function toggleEffortPopover(id: string): void {
   else openEffortPopover(id);
 }
 
-/** After a rail repaint: follow the effort's ⓘ to where it is now, or close
- *  when its heading is gone (or not on screen). */
+/** After a rail repaint or a window resize: show the effort as the rail draws
+ *  it now and follow its ⓘ to where it is, or close when its heading is gone
+ *  or hidden (the rail pane hidden at phone width). */
 export function syncEffortPopover(): void {
   if (openId === null) return;
   const pop = document.getElementById(POP_ID);
@@ -154,6 +168,7 @@ export function syncEffortPopover(): void {
     closeEffortPopover(null);
     return;
   }
+  fill(pop, effort);
   place(pop, anchor);
 }
 
@@ -199,8 +214,12 @@ export function initEffortPopover(d: EffortPopoverDeps): void {
   document.addEventListener("touchmove", (e) => {
     if (openId !== null && inList(e.target)) closeEffortPopover(null);
   }, { passive: true });
-  // Capture phase, as the view-options pane's: Escape closes and stops, so it
-  // neither leaves focus mode nor closes a graph card.
+  // The layout moved (a resize, a rotation, the phone breakpoint): follow ⓘ or close.
+  window.addEventListener("resize", () => syncEffortPopover());
+  // Capture phase, as the view-options pane's: Escape closes and stops. Other
+  // Escape owners listen on `document` in the capture phase too (the graph
+  // card, the glossary tip), registered after this one, so only
+  // `stopImmediatePropagation` keeps one Escape from closing them as well.
   document.addEventListener(
     "keydown",
     (e) => {
@@ -208,7 +227,7 @@ export function initEffortPopover(d: EffortPopoverDeps): void {
       const pop = document.getElementById(POP_ID)!;
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         closeEffortPopover("info");
         return;
       }

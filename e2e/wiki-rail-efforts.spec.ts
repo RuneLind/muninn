@@ -391,6 +391,65 @@ test.describe("Wiki rail: group by effort", () => {
     await expect(info(page, "alpha")).toBeFocused();
   });
 
+  test("D3 fix round 1 batch 2: an open popover follows a repaint that brings a new map — its words come from what the rail now draws", async ({ page }) => {
+    let next = false;
+    await page.route("**/api/wiki/work-map?*", async (route) => {
+      if (next) return route.fulfill({ json: { map: JSON.parse(mapJson(Date.now(), { alpha: "Alpha renamed" })), organizable: true } });
+      const res = await route.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await route.fulfill({ json: { ...body, organizable: true, lastSuccessAt: Date.now() - HOUR } });
+    });
+    await page.route("**/api/wiki/work-map/refresh*", (route) => {
+      next = true;
+      return route.fulfill({ status: 202, json: { state: "started", startedAt: Date.now() } });
+    });
+    await open(page);
+    await info(page, "alpha").click();
+    await expect(pop(page).locator(".wiki-effort-pop-name")).toHaveText("Alpha work");
+    // A scripted click: no pointer or focus leaves the popover, so it stays open.
+    await page.evaluate(() => document.getElementById("wikiWorkMapRefresh")!.click());
+    await expect(headName(page, "alpha")).toHaveText("Alpha renamed", { timeout: 15_000 });
+    await expect(pop(page)).toBeVisible();
+    await expect(pop(page).locator(".wiki-effort-pop-name")).toHaveText("Alpha renamed");
+  });
+
+  test("D3 fix round 1 batch 2: Escape closes the popover and no later Escape owner (a graph card, a tip) sees the key", async ({ page }) => {
+    await open(page);
+    // Registered after the rail's, as the graph card's capture listener is.
+    await page.evaluate(() => {
+      (window as unknown as { laterEscape: number }).laterEscape = 0;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") (window as unknown as { laterEscape: number }).laterEscape++;
+      }, true);
+    });
+    await info(page, "alpha").click();
+    await expect(pop(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "alpha")).toBeFocused();
+    expect(await page.evaluate(() => (window as unknown as { laterEscape: number }).laterEscape)).toBe(0);
+    // With no popover open, Escape reaches them as before.
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => (window as unknown as { laterEscape: number }).laterEscape)).toBe(1);
+  });
+
+  test("D3 fix round 1 batch 2: a window resize closes the popover when its ⓘ is hidden, and keeps it under its ⓘ otherwise", async ({ page }) => {
+    await open(page);
+    await info(page, "alpha").click();
+    await expect(pop(page)).toBeVisible();
+    await page.setViewportSize({ width: 1000, height: 700 });
+    // 4 px under ⓘ, or 4 px over it when the window has no room below.
+    await expect.poll(async () => {
+      const i = await info(page, "alpha").boundingBox();
+      const p = await pop(page).boundingBox();
+      if (!i || !p) return null;
+      return Math.round(p.y - (i.y + i.height)) === 4 || Math.round(i.y - (p.y + p.height)) === 4;
+    }).toBe(true);
+    // Below 768 px the rail pane is hidden behind «Pages»: the popover goes with it.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pop(page)).toBeHidden();
+  });
+
   test("D3 keyboard: Enter on ⓘ, Tab to «Open effort →», Tab again leaves for the heading's «Open →»; Shift+Tab returns to ⓘ", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/alpha-one.md")}`);
