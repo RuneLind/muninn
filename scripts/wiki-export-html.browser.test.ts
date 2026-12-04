@@ -6,7 +6,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium, type Browser } from "@playwright/test";
 import { buildStandaloneHtml, cleanExport, selfCheck } from "./wiki-export-html-lib.ts";
-import { readingWidthCss } from "../src/dashboard/views/components/wiki-reading-width.ts";
 import { decorateStatusRows, lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
 import { renderWikiHtml } from "../src/wiki/render.ts";
 import { Window } from "happy-dom";
@@ -76,39 +75,9 @@ describe("export layout in Chromium", () => {
     await page.close();
   });
 
-  test("at 1500 px the reading measure is 78ch of the card, not of the window", async () => {
-    // The export prunes the bare container rule (no probe element is the wrap
-    // itself); the shell has to declare the container.
-    const reader = readingWidthCss();
-    const pruned = reader.replace(/\.wiki-article-wrap \{ container-type: inline-size; \}/, "");
-    expect(pruned).not.toBe(reader);
-    const cleaned = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${"Prose that wraps. ".repeat(80)}<pre>code</pre></div>`, darkSvgs: [] });
-    const html = buildStandaloneHtml({ title: "t", description: "", css: pruned, ...cleaned, source: "w/p", date: "d" });
-    const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
-    await page.setContent(html);
-    const r = await page.evaluate(() => {
-      const wrap = document.querySelector(".wiki-article-wrap") as HTMLElement;
-      const a = document.querySelector(".wiki-article") as HTMLElement;
-      const ws = getComputedStyle(wrap);
-      const column = wrap.clientWidth - parseFloat(ws.paddingLeft) - parseFloat(ws.paddingRight);
-      const probe = document.createElement("div");
-      probe.style.width = "78ch";
-      a.append(probe);
-      const ch78 = probe.getBoundingClientRect().width;
-      probe.remove();
-      return { column, ch78, pad: parseFloat(getComputedStyle(a).paddingRight), pre: (a.querySelector("pre") as HTMLElement).getBoundingClientRect().width };
-    });
-    expect(r.column).toBeGreaterThan(r.ch78);
-    expect(r.pad).toBeCloseTo(r.column - r.ch78, 0);
-    // A figure takes the padding back and keeps the card's full width.
-    expect(r.pre).toBeCloseTo(r.column, 0);
-    await page.close();
-  });
-
   test("at 1500 px a bare table spans the full column, at the top level and in a top-level fold", async () => {
     // The export wraps each bare table in .export-scroll; the wrapper, not the
     // table, is what sits directly in the article or the fold body.
-    const reader = readingWidthCss().replace(/\.wiki-article-wrap \{ container-type: inline-size; \}/, "");
     const table = "<table><tr><td>a</td><td>b</td></tr></table>";
     const prose = "Prose that wraps. ".repeat(80);
     const fold = `<details class="fold" open><summary>F</summary><div class="fold-body">${prose}${table}<pre>code</pre></div></details>`;
@@ -117,7 +86,7 @@ describe("export layout in Chromium", () => {
       articleHtml: `<div class="wiki-article lens-all">${prose}${table}<pre>code</pre>${fold}</div>`,
       darkSvgs: [],
     });
-    const html = buildStandaloneHtml({ title: "t", description: "", css: `${readerCss}\n${reader}`, ...cleaned, source: "w/p", date: "d" });
+    const html = buildStandaloneHtml({ title: "t", description: "", css: readerCss, ...cleaned, source: "w/p", date: "d" });
     const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     await page.setContent(html);
     const r = await page.evaluate(() => {
@@ -128,14 +97,12 @@ describe("export layout in Chromium", () => {
       const as = getComputedStyle(a);
       return {
         column: Math.round(a.getBoundingClientRect().right - parseFloat(as.borderRightWidth)),
-        pad: parseFloat(as.paddingRight),
         top: [own(a, ".export-scroll"), own(a, ".export-scroll").querySelector("table") as HTMLElement].map(right),
         topPre: right(own(a, "pre")),
         fold: [own(body, ".export-scroll"), own(body, ".export-scroll").querySelector("table") as HTMLElement].map(right),
         foldPre: right(own(body, "pre")),
       };
     });
-    expect(r.pad).toBeGreaterThan(100);
     expect(r.topPre).toBe(r.column);
     expect(r.top).toEqual([r.column, r.column]);
     expect(r.fold).toEqual([r.foldPre, r.foldPre]);

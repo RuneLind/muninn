@@ -333,8 +333,8 @@ export function quietHeaderCss(): string {
     .${ABOUT_BTN_CLASS}[aria-expanded="true"] .wiki-about-caret { display: inline-block; transform: rotate(180deg); }
     .${ABOUT_CLASS} { margin-top: 10px; max-width: var(--wiki-measure-wide); }
     .${ABOUT_CLASS}[hidden] { display: none; }
-    /* The head's width: the title, the status line and «Om siden». Nothing in
-       the article body is sized here; its reading width is wiki-reading-width.ts. */
+    /* The head's width: the title, the status line and «Om siden». The article
+       body has no reading width: it fills the column like its figures. */
     .wiki-article-wrap { --wiki-measure-wide: 92ch; }
     .wiki-article-head > h1 { max-width: var(--wiki-measure-wide); }
   `;

@@ -31,8 +31,9 @@ describe("barMoreHtml's titles", () => {
 });
 
 describe("quietHeaderCss sizes the head, never the article body", () => {
-  // The selectors allowed a width; reading width for the body comes with the
-  // next PR, designed in one piece. On the stylesheet text, because the text is
+  // The selectors allowed a width; the body has no reading width (removed
+  // after reader calm PR 2: 78ch prose beside full-column figures gave a
+  // ragged right edge on a wide column). On the stylesheet text, because the text is
   // what decides for every element, not only the ones an e2e samples.
   test("only these rules set a width, min-width or max-width", () => {
     const css = quietHeaderCss().replace(/\/\*[\s\S]*?\*\//g, "");

@@ -58,7 +58,6 @@ import { crossRefsCss } from "./components/wiki-cross-refs.ts";
 import { liveFactsCss } from "./components/wiki-live-facts.ts";
 import { GRAPH_ON_CLASS } from "./components/wiki-graph-view.ts";
 import { lensCss } from "./components/wiki-lens.ts";
-import { readingWidthCss } from "./components/wiki-reading-width.ts";
 import { quietHeaderCss } from "./components/wiki-quiet-header.ts";
 import { NEW_TAG_LOOK, newSinceCss } from "./components/wiki-new-since.ts";
 import { SECTION_BAR_ID, sectionBarCss } from "./components/wiki-section-bar.ts";
@@ -2719,8 +2718,6 @@ function buildWikiPageCss(): string {
     /* The lens switch, what Overview hides, and the fold sizes (wiki-lens.ts). */
     ${lensCss()}
     ${quietHeaderCss()}
-    /* The body's reading width: 78ch prose, figures the full column (wiki-reading-width.ts). */
-    ${readingWidthCss()}
     /* "New since last read" (D20): item marks and the head line (wiki-new-since.ts). */
     ${newSinceCss()}
     ${sectionBarCss()}
