@@ -46,6 +46,7 @@ import {
   CODE_REF_LINK_CLASS,
   CODE_REFS_OFF_CLASS,
   COUNT_PILL_CLASS,
+  FOLD_COUNT_CLASS,
   HISTORIC_PILL_CLASS,
   LINE_REFS_TOGGLE_CLASS,
   MOVES_AGE_CLASS,
@@ -57,6 +58,7 @@ import { crossRefsCss } from "./components/wiki-cross-refs.ts";
 import { liveFactsCss } from "./components/wiki-live-facts.ts";
 import { GRAPH_ON_CLASS } from "./components/wiki-graph-view.ts";
 import { lensCss } from "./components/wiki-lens.ts";
+import { readingWidthCss } from "./components/wiki-reading-width.ts";
 import { quietHeaderCss } from "./components/wiki-quiet-header.ts";
 import { NEW_TAG_LOOK, newSinceCss } from "./components/wiki-new-since.ts";
 import { SECTION_BAR_ID, sectionBarCss } from "./components/wiki-section-bar.ts";
@@ -2699,6 +2701,10 @@ function buildWikiPageCss(): string {
       font-size: 11px; border: 1px solid var(--status-warning); color: var(--text-soft);
     }
     .${LINE_REFS_TOGGLE_CLASS}:not(.on) { text-decoration: line-through; }
+    /* A top-level fold's count of what it holds, at the right of its bar (reader calm PR 2). */
+    .wiki-article details.fold > summary > .${FOLD_COUNT_CLASS} {
+      float: right; margin-left: 12px; font-size: 12px; font-weight: 500; color: var(--text-soft); white-space: nowrap;
+    }
     /* «Se som rolle» (D18): the admin's display-only role switch. */
     .${ROLE_VIEW_CLASS} { font-size: 11px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 4px; }
     .${ROLE_VIEW_CLASS} select {
@@ -2713,6 +2719,8 @@ function buildWikiPageCss(): string {
     /* The lens switch, what Overview hides, and the fold sizes (wiki-lens.ts). */
     ${lensCss()}
     ${quietHeaderCss()}
+    /* The body's reading width: 78ch prose, figures the full column (wiki-reading-width.ts). */
+    ${readingWidthCss()}
     /* "New since last read" (D20): item marks and the head line (wiki-new-since.ts). */
     ${newSinceCss()}
     ${sectionBarCss()}

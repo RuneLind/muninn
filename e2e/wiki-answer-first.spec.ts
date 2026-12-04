@@ -1,0 +1,335 @@
+/**
+ * Answer first (reader calm PR 2): the reader's first screen on a plan page.
+ *
+ * What only a real page can answer: where the «Oppfølging» block lands against
+ * the summary box in pixels (moved by the server to directly after it, before
+ * the page's own prose, heading, status rows and chart), that the viewer's own
+ * lanes are open at render and a Done write's in-place reload reopens none the
+ * reader closed, that a status block shows three rows and a real toggle, that
+ * a fold holding a DecisionLog shows its count, that a paragraph and a list
+ * share one right edge at the 78ch reading measure while the figures keep the
+ * column, and that nothing scrolls sideways at 390 px in either lens or theme.
+ * The first-screen numbers come from `countFirstScreen`, the rule
+ * `scripts/first-screen-measure.ts` measures real pages with.
+ *
+ * One muninn on its own port, a temp git wiki with invented pages (`language:
+ * no`, `roleKeys`), the owner's ident in `utvikler`, so that role's lanes are
+ * the viewer's. The Done write needs the test database (the Gardener-held check
+ * reads it) and `WORK_MAP_WIKIS`, as in `wiki-step-done.spec.ts`.
+ * `SCHEDULER_ENABLED=false`: no model call.
+ * ENV PREREQUISITE: `bun run db:setup:test`.
+ *
+ * SPAWN ENV: `e2eEnv()` blanks the platform tokens and the instance-profile
+ * flags; the spawn sets back the answer groups it needs.
+ */
+
+import { test, expect, type Page } from "@playwright/test";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { e2eEnv } from "./e2e-env.ts";
+import { e2ePort } from "./ports.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { countFirstScreen } from "../scripts/first-screen-measure.ts";
+import { LENS_KEY } from "../src/format/reader-lens.ts";
+
+const PORT = e2ePort("wiki-answer-first");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const WIKI = "e2e-answer-first";
+const REL = "plans/sykkelbane.mdx";
+const DONE_REL = "plans/sykkelbane-done.mdx";
+const YEAR = new Date().getFullYear();
+
+const LONG = "Etappen går langs elvebredden fra brua ved sentrum og videre ut mot sagbruket, der den møter turveien. ";
+
+const lanes = [
+  "<NextMoves>",
+  "",
+  '<Lane kind="you" role="fag">',
+  "",
+  "- Godkjenn fargen på rekkverket.",
+  "",
+  "</Lane>",
+  "",
+  '<Lane kind="you" role="utvikler">',
+  "",
+  "1. Bestill skiltene til etappe 2.",
+  "2. Mål opp bredden ved brua.",
+  "",
+  "</Lane>",
+  "",
+  '<Lane kind="waiting" role="utvikler">',
+  "",
+  "- Svar fra entreprenøren om asfalten.",
+  "",
+  "</Lane>",
+  "",
+  "</NextMoves>",
+  "",
+];
+
+const page = (title: string) =>
+  [
+    "---",
+    `title: ${title}`,
+    "type: plan",
+    "plan_status: in-flight",
+    `updated: ${YEAR}-03-14`,
+    "---",
+    "",
+    '<Tldr label="Kort fortalt">',
+    "",
+    "Kommunen bygger en sykkelbane langs elva i tre etapper. " + LONG.repeat(3),
+    "",
+    "</Tldr>",
+    "",
+    "Siden samler etappene, valgene og det som gjenstår. " + LONG.repeat(2),
+    "",
+    "## Oppsummering",
+    "",
+    "<StatusRows>",
+    "",
+    "- **Status:** pågår, etappe 1 ferdig",
+    "- **Etappe 1:** ferdig i mars",
+    "- **Etappe 2:** under bygging",
+    "- **Etappe 3:** venter på [godkjenning](https://example.test/godkjenning)",
+    "- **Budsjett:** innenfor rammen",
+    "",
+    "</StatusRows>",
+    "",
+    '<Chart kind="bars" value="Meter">',
+    "",
+    "| Etappe | Meter |",
+    "|---|---:|",
+    "| Etappe 1 | 800 |",
+    "| Etappe 2 | 1200 |",
+    "| Etappe 3 | 600 |",
+    "",
+    "</Chart>",
+    "",
+    ...lanes,
+    "Avsnittet etter banene. " + LONG.repeat(4),
+    "",
+    "- Et punkt om skiltene. " + LONG.repeat(3),
+    "- Et kort punkt.",
+    "",
+    '<Fold title="Beslutninger">',
+    "",
+    "<DecisionLog>",
+    "",
+    "- **D1** — Banen får asfalt hele veien. Kari Nordmann, 01.03.",
+    "- **D2** — Rekkverket males grønt. Kari Nordmann, 05.03.",
+    "- **D3** — Etappe 3 venter til våren. Ola Nordmann, 10.03.",
+    "",
+    "</DecisionLog>",
+    "",
+    "</Fold>",
+    "",
+  ].join("\n");
+
+const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "e2e", GIT_AUTHOR_EMAIL: "e2e@example.invalid", GIT_COMMITTER_NAME: "e2e", GIT_COMMITTER_EMAIL: "e2e@example.invalid" };
+const git = (root: string, ...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "ignore", env: GIT_ENV });
+
+let server: ChildProcess | undefined;
+let root = "";
+
+test.beforeAll(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-answer-first-"));
+  await mkdir(path.join(root, "plans"), { recursive: true });
+  await writeFile(path.join(root, REL), page("Ny sykkelbane langs elva"), "utf8");
+  await writeFile(path.join(root, DONE_REL), page("Sykkelbanen, med Done"), "utf8");
+  await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ language: "no", roleKeys: ["fag", "utvikler"] }), "utf8");
+  git(root, "init", "-q", "-b", "main");
+  git(root, "config", "user.name", "e2e");
+  git(root, "config", "user.email", "e2e@example.invalid");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "fixture");
+  await assertPortFree(PORT);
+  server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      WIKI_DIR: "",
+      WIKI_EXTRA: `${WIKI}=${root}`,
+      WORK_MAP_WIKIS: WIKI,
+      WIKI_ANSWER_WIKIS: WIKI,
+      WIKI_ANSWER_OWNER: "Test Eier (T000001)",
+      // The owner is in `utvikler`: that role's lanes are the viewer's.
+      WIKI_ANSWER_GROUPS: "fag=A111111;utvikler=T000001",
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${WIKI}`);
+});
+
+test.afterAll(async () => {
+  server?.kill("SIGTERM");
+  if (root) await rm(root, { recursive: true, force: true });
+});
+
+async function open(p: Page, opts: { rel?: string; lens?: "overview" | "all"; width?: number } = {}): Promise<void> {
+  await p.setViewportSize({ width: opts.width ?? 1500, height: 950 });
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}`);
+  await p.evaluate((k) => localStorage.removeItem(k), LENS_KEY);
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(opts.rel ?? REL)}&lens=${opts.lens ?? "overview"}`);
+  await expect(p.locator(".wiki-article .tldr")).toBeVisible();
+  await expect(p.locator(".wiki-prov-pending")).toHaveCount(0);
+}
+
+/** The article's top-level blocks, by their first class (or tag). */
+const topLevel = (p: Page) =>
+  p.locator(".wiki-article").evaluate((a) => [...a.children].map((e) => (e.classList[0] ?? e.tagName.toLowerCase())));
+
+const laneState = (p: Page) =>
+  p.locator(".wiki-article .nm-lane").evaluateAll((ls) =>
+    ls.map((l) => `${(l as HTMLElement).dataset.kind}/${(l as HTMLElement).dataset.role ?? ""}:${(l as HTMLDetailsElement).open ? "open" : "closed"}`),
+  );
+
+test.describe("the first screen at 1500 × 950 in Overview", () => {
+  test("«Oppfølging» sits directly under the summary box: the lane within 60 px of it and 500 px of the top", async ({ page: p }) => {
+    await open(p);
+    const order = await topLevel(p);
+    expect(order.slice(0, 2)).toEqual(["tldr", "next-moves"]);
+    expect(order.indexOf("status-rows")).toBeGreaterThan(order.indexOf("h2"));
+    const r = await p.evaluate(countFirstScreen, 950);
+    expect(r.summaryBottomY).not.toBeNull();
+    expect(r.lanesY).not.toBeNull();
+    expect(r.summaryToLane!).toBeGreaterThanOrEqual(0);
+    expect(r.summaryToLane!).toBeLessThanOrEqual(60);
+    expect(r.lanesY!).toBeLessThanOrEqual(500);
+    expect(r.above, r.items.join(" | ")).toBeLessThanOrEqual(10);
+  });
+
+  test("All draws the same order: a lens change never moves the block", async ({ page: p }) => {
+    await open(p, { lens: "all" });
+    const all = await topLevel(p);
+    await p.locator(".wiki-lens-switch [data-lens='overview']").click();
+    await expect(p.locator(".wiki-article")).toHaveClass(/lens-overview/);
+    expect(await topLevel(p)).toEqual(all);
+    expect(all.slice(0, 2)).toEqual(["tldr", "next-moves"]);
+  });
+
+  test("the viewer's own lanes are open, the others closed", async ({ page: p }) => {
+    await open(p);
+    expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
+    // A lens change re-runs nothing that opens a lane.
+    await p.locator(".wiki-article .nm-lane[data-kind='waiting'] > summary").click();
+    await p.locator(".wiki-lens-switch [data-lens='all']").click();
+    expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:closed", "you/fag:closed"]);
+  });
+
+  test("three status rows show, and a real toggle shows the rest", async ({ page: p }) => {
+    await open(p);
+    const rows = p.locator(".wiki-article section.status-rows .sr-row");
+    await expect(rows).toHaveCount(5);
+    const shown = () => rows.evaluateAll((rs) => rs.filter((r) => getComputedStyle(r).display !== "none").length);
+    expect(await shown()).toBe(3);
+    const toggle = p.locator(".wiki-article section.status-rows > button.sr-all");
+    await expect(toggle).toHaveText("Vis alle 5 radene");
+    await expect(p.getByRole("button", { name: "Vis alle 5 radene" })).toHaveAttribute("aria-expanded", "false");
+    // A folded row's link takes no focus: it is not rendered.
+    await expect(p.locator(".wiki-article section.status-rows a[href='https://example.test/godkjenning']")).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toHaveText("Vis bare de 3 første");
+    expect(await shown()).toBe(5);
+    await expect(p.locator(".wiki-article section.status-rows a[href='https://example.test/godkjenning']")).toBeVisible();
+    // The lens does not change it.
+    await p.locator(".wiki-lens-switch [data-lens='all']").click();
+    expect(await shown()).toBe(5);
+  });
+
+  test("the fold holding the decision log shows its count; its title stays", async ({ page: p }) => {
+    await open(p);
+    const summary = p.locator(".wiki-article > details.fold > summary");
+    await expect(summary.locator(".fold-count")).toHaveText("3 beslutninger");
+    await expect(summary.locator(".fold-count")).toHaveAttribute("data-reader-only", "");
+    // At the right of the bar, on its first line.
+    const box = await summary.boundingBox();
+    const count = await summary.locator(".fold-count").boundingBox();
+    expect(box!.x + box!.width - (count!.x + count!.width)).toBeLessThan(24);
+    expect(count!.y - box!.y).toBeLessThan(20);
+  });
+
+  test("a paragraph and a list share one right edge at 78ch; the figures keep the column", async ({ page: p }) => {
+    await open(p);
+    const g = await p.evaluate(() => {
+      const a = document.querySelector<HTMLElement>(".wiki-article")!;
+      const wrap = document.querySelector<HTMLElement>(".wiki-article-wrap")!;
+      const ar = a.getBoundingClientRect();
+      const measureRight = ar.right - parseFloat(getComputedStyle(a).paddingRight);
+      const ws = getComputedStyle(wrap);
+      const columnRight = wrap.getBoundingClientRect().right - parseFloat(ws.paddingRight) - (wrap.offsetWidth - wrap.clientWidth);
+      const probe = document.createElement("div");
+      probe.style.width = "78ch";
+      a.append(probe);
+      const ch78 = probe.getBoundingClientRect().width;
+      probe.remove();
+      // The bare paragraph after the lanes: its widest line.
+      const text = [...a.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? "").includes("Avsnittet etter banene"))!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const proseRight = Math.max(...[...range.getClientRects()].map((r) => r.right));
+      const right = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().right;
+      return {
+        measure: measureRight - ar.left,
+        ch78,
+        measureRight,
+        columnRight,
+        proseRight,
+        listRight: right(".wiki-article > ul"),
+        listItemRight: right(".wiki-article > ul > li"),
+        status: right(".wiki-article > section.status-rows"),
+        chart: right(".wiki-article > section.vc"),
+        tldr: right(".wiki-article > .tldr"),
+        lanes: right(".wiki-article > .next-moves"),
+        fold: right(".wiki-article > details.fold"),
+      };
+    });
+    expect(Math.abs(g.measure - g.ch78)).toBeLessThan(2);
+    expect(Math.abs(g.listRight - g.measureRight)).toBeLessThan(1);
+    expect(Math.abs(g.listItemRight - g.measureRight)).toBeLessThan(1);
+    // The paragraph wraps inside the measure and fills it to within a word.
+    expect(g.proseRight).toBeLessThanOrEqual(g.measureRight + 0.5);
+    expect(g.proseRight).toBeGreaterThan(g.measureRight - 80);
+    expect(g.columnRight - g.measureRight).toBeGreaterThan(20);
+    for (const fig of [g.status, g.chart, g.tldr, g.lanes, g.fold]) expect(Math.abs(fig - g.columnRight)).toBeLessThan(1);
+  });
+});
+
+test("a Done write's reload reopens no lane the reader closed, and keeps one the reader opened", async ({ page: p }) => {
+  await open(p, { rel: DONE_REL });
+  expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
+  await p.locator(".wiki-article .nm-lane[data-kind='waiting'] > summary").click();
+  await p.locator(".wiki-article .nm-lane[data-role='fag'] > summary").click();
+  const li = p.locator(".wiki-article .nm-lane[data-role='utvikler'][data-kind='you'] .nm-body li", { hasText: "Bestill skiltene" });
+  await li.locator("[data-step-done]").click();
+  await li.locator("[data-step-done-confirm]").click();
+  await expect(p.locator(".wiki-article .nm-lane[data-role='utvikler'][data-kind='you'] .nm-body li", { hasText: "Bestill skiltene" })).toHaveCount(0);
+  expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:closed", "you/fag:open"]);
+});
+
+test.describe("at 390 px nothing scrolls sideways", () => {
+  for (const lens of ["overview", "all"] as const) {
+    for (const scheme of ["light", "dark"] as const) {
+      test(`${lens}, ${scheme}`, async ({ page: p }) => {
+        await p.emulateMedia({ colorScheme: scheme });
+        await open(p, { lens, width: 390 });
+        const o = await p.evaluate(() => {
+          const wrap = document.querySelector<HTMLElement>(".wiki-article-wrap")!;
+          return { wrap: wrap.scrollWidth - wrap.clientWidth, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+        });
+        expect(o).toEqual({ wrap: 0, doc: 0 });
+        expect((await topLevel(p)).slice(0, 2)).toEqual(["tldr", "next-moves"]);
+      });
+    }
+  }
+});

@@ -261,6 +261,24 @@ describe("on the page render", () => {
     expect(at('class="dc-view qg"')).toBeGreaterThan(at('class="next-moves'));
     expect(at('class="dc-view qg"')).toBeLessThan(at('class="dc-view dc-chain"') < 0 ? Infinity : at('class="dc-view dc-chain"'));
   });
+  describe("D23: «Oppfølging» moved under a summary box", () => {
+    const TLDR = "<Tldr>\n\nIn short.\n\n</Tldr>\n";
+    const PROSE = "Prose between.\n";
+    test("the grid keeps its place right after StatusRows, not after the moved block", () => {
+      const html = reader(TLDR, PROSE, STATUS, NEXT, CARD, LOG);
+      const at = (s: string) => html.indexOf(s);
+      expect(at('class="next-moves')).toBeGreaterThan(at('class="tldr'));
+      expect(at('class="next-moves')).toBeLessThan(at("Prose between."));
+      expect(at('class="dc-view qg"')).toBeGreaterThan(at('class="status-rows'));
+      expect(html.slice(at('class="status-rows'), at('class="dc-view qg"'))).not.toContain("Prose between.");
+    });
+    test("with no StatusRows the grid stays where the block was written", () => {
+      const html = reader(TLDR, PROSE, NEXT, CARD, LOG);
+      const at = (s: string) => html.indexOf(s);
+      expect(at('class="next-moves')).toBeLessThan(at("Prose between."));
+      expect(at('class="dc-view qg"')).toBeGreaterThan(at("Prose between."));
+    });
+  });
   test("under the minimum the page renders with no grid", () => {
     expect(reader(STATUS, log("- **O1** — Which shape do the rows take?"))).not.toContain("qg-rows");
   });

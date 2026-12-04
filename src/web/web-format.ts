@@ -32,7 +32,7 @@ import { Placeholders, escapeHtml } from "../format/markdown-core.ts";
 import { beforeAfterChipsHtml, htmlText, labelGridItems, numberCellHtml, numberColumns, verdictCell, type LabelItem } from "../format/reader-shapes.ts";
 import { highlightCode } from "../format/highlight.ts";
 import { renderedCodeRegions } from "../format/rendered-code.ts";
-import { chainViewHtml, DC_GO_RE, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
+import { answerFirstOrder, chainViewHtml, DC_GO_RE, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
@@ -389,7 +389,12 @@ export function formatWebHtml(
   currentItemDates = currentReader ? opts?.itemDates : undefined;
   currentLanguage = opts?.language ?? opts?.question?.language ?? "en";
   try {
-    const blocks = parseBlocks(text);
+    const authored = parseBlocks(text);
+    // D23: on the page render «Oppfølging» moves under the summary box, before
+    // anything reads the order, so the card stubs' arrows, the anchors and the
+    // views' slots agree with what is drawn. Chat keeps the authored order.
+    const answerFirst = opts?.views ? answerFirstOrder(authored) : null;
+    const blocks = answerFirst?.blocks ?? authored;
     // The DecisionLog usually sits below the `<Question>`, and the renderer
     // sees one block at a time, so every card's state is read off the whole
     // page first. A substring test keeps the walk off every chat delta.
@@ -415,7 +420,8 @@ export function formatWebHtml(
         : undefined;
     // The views' whole-page pre-pass runs only on the reader's page render;
     // without it the walk is the one `renderBlocks` call, byte for byte.
-    const slot = opts?.views && hasViewSlot ? viewSlot(blocks) : -1;
+    // The views keep their authored place among the page's own blocks.
+    const slot = opts?.views && hasViewSlot ? (answerFirst ? answerFirst.slot(viewSlot(authored)) : viewSlot(blocks)) : -1;
     // A tree's case ids join the page's CaseBoard rows, whichever comes first.
     if (currentRuleTreeView && text.includes("<CaseBoard")) currentCaseKorts = pageCaseKorts(blocks);
     if (charted) {
@@ -458,7 +464,7 @@ export function formatWebHtml(
         : questionGridHtml(gridRows, currentLanguage, cardAnchors ? (id) => byLabel.get(id) ?? "" : undefined);
       // Grid first when both land in one slot; the sort is stable.
       const inserts = [
-        { at: grid ? questionGridSlot(blocks, slot) : -1, html: grid },
+        { at: grid ? (answerFirst ? answerFirst.slot(questionGridSlot(authored, viewSlot(authored))) : questionGridSlot(blocks, slot)) : -1, html: grid },
         { at: view ? slot : -1, html: view },
       ]
         .filter((x) => x.html !== "")

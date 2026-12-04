@@ -242,15 +242,53 @@ function liveLaneLists(article: ParentNode): HTMLElement[] {
   );
 }
 
+/** A live lane list whose lanes were opened once: no later run opens one. */
+const LANES_OPENED_ATTR = "data-nm-opened";
+
+/** Each live lane's open state, keyed by its list, kind, role, label and
+ *  repeat, in authored order: what an in-place reload (a Done write, a
+ *  fact-check append) carries to the fresh render. Nothing is stored. */
+export type LaneOpenState = ReadonlyMap<string, boolean>;
+
+function laneKeys(listAt: number, lanes: readonly HTMLElement[]): string[] {
+  const seen = new Map<string, number>();
+  return lanes.map((l) => {
+    const base = `${listAt}|${l.dataset.kind ?? ""}|${l.dataset.role ?? ""}|${l.dataset.who ?? ""}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return `${base}|${n}`;
+  });
+}
+
+const authoredLanes = (list: HTMLElement): HTMLElement[] =>
+  Array.from(list.children)
+    .filter((el): el is HTMLElement => el.classList.contains("nm-lane"))
+    .sort((a, b) => Number(a.dataset.nmOrder ?? 0) - Number(b.dataset.nmOrder ?? 0));
+
+/** The open state {@link applyLaneRoles} takes back after an in-place reload. */
+export function laneOpenState(article: ParentNode): LaneOpenState {
+  const out = new Map<string, boolean>();
+  liveLaneLists(article).forEach((list, at) => {
+    const lanes = authoredLanes(list);
+    laneKeys(at, lanes).forEach((key, i) => out.set(key, (lanes[i] as HTMLDetailsElement).open === true));
+  });
+  return out;
+}
+
 /**
  * Put the lanes of `roles` first in every live «Oppfølging» block and mark
  * them «deg» («til deg» on a waiting lane); the rest keep their authored
  * order. A blocked lane is nobody's next move: it stays last and is never
  * marked. The real view and «Se som rolle» both call this, so the two cannot
  * differ. Idempotent: the authored order is kept on each lane (`data-nm-order`).
+ *
+ * `open` (the article's render only, reader calm PR 2): the lanes it marks
+ * open, once per lane list, so a re-run (the «Se som rolle» switch, a repaint)
+ * never reopens a lane the reader closed. `open.kept` is the state an in-place
+ * reload carries: a lane it names takes that state instead.
  */
-export function applyLaneRoles(article: ParentNode, roles: readonly string[]): void {
-  liveLaneLists(article).forEach((list) => {
+export function applyLaneRoles(article: ParentNode, roles: readonly string[], open?: { kept?: LaneOpenState }): void {
+  liveLaneLists(article).forEach((list, listAt) => {
     const lanes = Array.from(list.children).filter((el): el is HTMLElement => el.classList.contains("nm-lane"));
     lanes.forEach((l, i) => {
       if (l.dataset.nmOrder === undefined) l.dataset.nmOrder = String(i);
@@ -279,6 +317,14 @@ export function applyLaneRoles(article: ParentNode, roles: readonly string[]): v
       // After the count, at the end of the label cell.
       l.querySelector(":scope > .nm-head > .nm-lh")?.append(mark);
     }
+    if (!open || list.hasAttribute(LANES_OPENED_ATTR)) return;
+    list.setAttribute(LANES_OPENED_ATTR, "");
+    laneKeys(listAt, lanes).forEach((key, i) => {
+      const lane = lanes[i] as HTMLDetailsElement;
+      const kept = open.kept?.get(key);
+      if (kept !== undefined) lane.open = kept;
+      else if (mine(lane)) lane.open = true;
+    });
   });
 }
 
@@ -334,6 +380,36 @@ const COUNT_TITLE: Record<CountKind, string> = {
   queries: "Jump to the first query",
   cases: "Jump to the cases",
 };
+
+export const FOLD_COUNT_CLASS = "fold-count";
+
+/**
+ * Reader calm PR 2: a top-level `<Fold>` holding a DecisionLog, Query cards or
+ * a CaseBoard shows what it holds at the right of its summary bar
+ * («15 beslutninger · 4 spørringer»), counted by the header pills' rule
+ * ({@link readCounts}, so a `none` case counts nowhere). Reader-only; the
+ * fold's own `summary=` text is not touched. Idempotent.
+ */
+function decorateFoldCounts(article: HTMLElement, lang: QuestionLanguage, labels?: IdLabels): void {
+  article.querySelectorAll(`.${FOLD_COUNT_CLASS}`).forEach((el) => el.remove());
+  article.querySelectorAll<HTMLDetailsElement>(":scope > details.fold").forEach((fold) => {
+    const summary = fold.querySelector(":scope > summary");
+    const body = fold.querySelector(":scope > .fold-body");
+    if (!summary || !body?.querySelector("section.decision-log, section.query, section.caseboard")) return;
+    const c = readCounts(body);
+    const parts = (["decisions", "queries", "cases"] as const)
+      .filter((k) => c[k].count > 0)
+      .map((k) => countPillLabel(k, c[k].count, lang, labels));
+    if (parts.length === 0) return;
+    const span = document.createElement("span");
+    span.className = FOLD_COUNT_CLASS;
+    span.setAttribute(READER_ONLY_ATTR, "");
+    span.textContent = parts.join(" · ");
+    // Last, so the summary's text still starts with its title; it floats right
+    // on the bar's last line.
+    summary.append(span);
+  });
+}
 
 interface CountTally {
   count: number;
@@ -407,6 +483,8 @@ export interface ReportBlockOptions {
   idLabels?: IdLabels;
   /** The page payload's `reader.roles`: whose lanes go first, and «Se som rolle». */
   roles?: LaneRoles;
+  /** An in-place reload's lane open state ({@link laneOpenState}). */
+  keptLanes?: LaneOpenState;
 }
 
 /** The status line's slot for the viewer's lane control (`wiki-quiet-header.ts`). */
@@ -449,8 +527,8 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
   // lane. «Se som rolle» runs this same pair, so the preview's pills are the
   // ones that role sees.
   const now = new Date();
-  const movesPills = (roles: readonly string[]): HTMLButtonElement[] => {
-    applyLaneRoles(article, roles);
+  const movesPills = (roles: readonly string[], open?: { kept?: LaneOpenState }): HTMLButtonElement[] => {
+    applyLaneRoles(article, roles, open);
     const start = pills.length;
     const moves = readMoves(article, now);
     for (const kind of ["you", "waiting", "draft"] as const) {
@@ -487,8 +565,10 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
     slot.append(pick.pill.el);
     return fresh.filter((el) => el !== pick.pill.el);
   };
-  pills.push(...movesPills(opts.roles?.viewer ?? []));
+  pills.push(...movesPills(opts.roles?.viewer ?? [], { kept: opts.keptLanes }));
   decorateLaneAges(article, now);
+
+  decorateFoldCounts(article, lang, opts.idLabels);
 
   const counts = readCounts(article);
   for (const kind of ["decisions", "open", "queries", "cases"] as const) {

@@ -334,7 +334,7 @@ export function quietHeaderCss(): string {
     .${ABOUT_CLASS} { margin-top: 10px; max-width: var(--wiki-measure-wide); }
     .${ABOUT_CLASS}[hidden] { display: none; }
     /* The head's width: the title, the status line and «Om siden». Nothing in
-       the article body is sized here; its reading width is the next PR's. */
+       the article body is sized here; its reading width is wiki-reading-width.ts. */
     .wiki-article-wrap { --wiki-measure-wide: 92ch; }
     .wiki-article-head > h1 { max-width: var(--wiki-measure-wide); }
   `;

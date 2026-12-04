@@ -48,6 +48,7 @@ import {
   DL_WHEN_CLASS,
   idPrefix,
   READER_ONLY_ATTR,
+  SR_ALL_CLASS,
   type IdLabels,
 } from "../../../format/reader-lens.ts";
 
@@ -440,6 +441,7 @@ export const PEEK_STRIP_SELECTOR = [
   CB_MORE_CLASS,
   CB_OKMORE_CLASS,
   CB_NONEMORE_CLASS,
+  SR_ALL_CLASS,
   DL_WHEN_CLASS,
   CB_LINE_CLASS,
   DC_VIEW_CLASS,

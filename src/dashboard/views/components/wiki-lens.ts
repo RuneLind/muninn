@@ -52,6 +52,9 @@ import {
   DL_ALL_CLASS,
   DL_COMPACT_SHOWN,
   DL_DECISION_CLASS,
+  SR_ALL_CLASS,
+  SR_FOLDED_CLASS,
+  SR_SHOWN,
   DL_EXPANDED_CLASS,
   DL_ORDER_ATTR,
   DL_MORE_CLASS,
@@ -282,6 +285,39 @@ function authoredItems(list: Element): Element[] {
   return Array.from(list.children).sort(
     (x, y) => Number(x.getAttribute(DL_ORDER_ATTR)) - Number(y.getAttribute(DL_ORDER_ATTR)),
   );
+}
+
+/**
+ * Reader calm PR 2: a `<StatusRows>` block shows its first {@link SR_SHOWN}
+ * rows; the rest wait behind «Vis alle N radene», a button with
+ * `aria-expanded`, after the block's last grid. A folded row is `display:
+ * none`, so nothing in it takes focus. A row holding a fact-check mark is never
+ * folded (K). The tiles view, a peek copy and a block in no article are left
+ * alone. Every lens shows the same; nothing is stored. Idempotent.
+ */
+export function decorateStatusRows(article: Element, lang: Lang): void {
+  article.querySelectorAll(`.${SR_ALL_CLASS}`).forEach((el) => el.remove());
+  article.querySelectorAll<HTMLElement>(`section.status-rows:not(.sr-tiles):not(.${PEEK_CLASS} *)`).forEach((section) => {
+    const rows = Array.from(section.querySelectorAll<HTMLElement>(":scope > .sr-grid > .sr-row"));
+    const folded = rows.filter((row, k) => {
+      const fold = k >= SR_SHOWN && !row.querySelector(FC_MARK);
+      row.classList.toggle(SR_FOLDED_CLASS, fold);
+      return fold;
+    });
+    if (folded.length === 0) return;
+    const words = COMPACT_WORDS[lang];
+    const b = readerButton(SR_ALL_CLASS);
+    b.dataset.more = words.rowsAll(rows.length);
+    b.dataset.less = words.rowsFirst(SR_SHOWN);
+    const set = (open: boolean) => {
+      section.classList.toggle(SHOW_ALL_CLASS, open);
+      b.textContent = open ? b.dataset.less! : b.dataset.more!;
+      b.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    b.addEventListener("click", () => set(!section.classList.contains(SHOW_ALL_CLASS)));
+    section.append(b);
+    set(section.classList.contains(SHOW_ALL_CLASS));
+  });
 }
 
 /**
@@ -561,6 +597,7 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
   decorateDecisionRests(article, opts.language);
   decorateDecisionOrder(article, opts.language);
   decorateCaseRows(article, opts.language);
+  decorateStatusRows(article, opts.language);
   orderDecisions(article);
 
   const ctx: LensContext = { opts, row, sw: null };
@@ -838,7 +875,7 @@ ${compactCss()}
 }
 
 /** The reader's toggles, one selector for their shared style. */
-const TOGGLES = `.${DL_MORE_CLASS}, .${DL_ALL_CLASS}, .${CB_MORE_CLASS}, .${CB_OKMORE_CLASS}, .${CB_NONEMORE_CLASS}`;
+const TOGGLES = `.${DL_MORE_CLASS}, .${DL_ALL_CLASS}, .${CB_MORE_CLASS}, .${CB_OKMORE_CLASS}, .${CB_NONEMORE_CLASS}, .${SR_ALL_CLASS}`;
 
 /** An article the lens has set up, in any lens: the compact view (D45) is
  *  scoped to it, so an article the lens never touched renders as written. */
@@ -880,6 +917,8 @@ function compactCss(): string {
       ${dec} > .dl-text { flex-basis: 100%; }
     }
     .wiki-article .${DL_ALL_CLASS} { display: block; margin: 0.3rem 0 0.8rem; }
+    .wiki-article section.status-rows:not(.${SHOW_ALL_CLASS}) > .sr-grid > .sr-row.${SR_FOLDED_CLASS}${notPeek} { display: none; }
+    .wiki-article .${SR_ALL_CLASS} { display: block; margin: 0.3rem 0 0; }
     ${art} .caseboard .cb-row:has(> .${CB_LINE_CLASS}):not(.${CB_EXPANDED_CLASS}) > :is(.cb-owner, .cb-note, .cb-refs)${notPeek} { display: none; }
     ${art} .caseboard .cb-row > .${CB_LINE_CLASS}${notPeek} { display: inline; flex: 1 1 16rem; min-width: 0; }
     ${art} .caseboard .cb-row:has(> .${CB_LINE_CLASS}) > :is(.cb-owner, .cb-note)${notPeek} { flex-basis: 100%; }

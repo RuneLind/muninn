@@ -147,6 +147,10 @@ export const CB_EXPANDED_CLASS = "cb-expanded";
 export const LENS_CLASS_PREFIX = "lens-";
 /** Decisions every lens shows before «Vis alle». */
 export const DL_COMPACT_SHOWN = 5;
+/** Reader calm PR 2: the `<StatusRows>` toggle, and the rows shown before it. */
+export const SR_ALL_CLASS = "sr-all";
+export const SR_FOLDED_CLASS = "sr-folded";
+export const SR_SHOWN = 3;
 export const COMPACT_WORDS: Record<
   QuestionLanguage,
   {
@@ -160,6 +164,9 @@ export const COMPACT_WORDS: Record<
     noneMore: (n: number, label: string) => string;
     noneFewer: (label: string) => string;
     noneLabel: string;
+    /** A status block's rows after the third: closed, then open. */
+    rowsAll: (n: number) => string;
+    rowsFirst: (n: number) => string;
   }
 > = {
   en: {
@@ -170,6 +177,8 @@ export const COMPACT_WORDS: Record<
     noneMore: (n, label) => `+ ${n} ${label}`,
     noneFewer: (label) => `hide ${label}`,
     noneLabel: "not a candidate",
+    rowsAll: (n) => `Show all ${n} rows`,
+    rowsFirst: (n) => `Show only the first ${n}`,
   },
   no: {
     showAll: (n) => `Vis alle ${n} beslutninger`,
@@ -179,6 +188,8 @@ export const COMPACT_WORDS: Record<
     noneMore: (n, label) => `+ ${n} ${label}`,
     noneFewer: (label) => `skjul ${label}`,
     noneLabel: "ikke kandidat",
+    rowsAll: (n) => `Vis alle ${n} radene`,
+    rowsFirst: (n) => `Vis bare de ${n} første`,
   },
 };
 

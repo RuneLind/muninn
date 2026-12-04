@@ -130,7 +130,7 @@ import { readSliceStartTab, wikiToolsFlag } from "./wiki-read-slice.ts";
 import { enhanceCodeTabs } from "./code-tabs.ts";
 import { enhanceCodeBlocks } from "./code-block-chrome.ts";
 import { enhanceEmbeds } from "./wiki-embed.ts";
-import { bindLaneProgress, enhanceReportBlocks } from "./wiki-report-blocks.ts";
+import { bindLaneProgress, enhanceReportBlocks, laneOpenState, type LaneOpenState } from "./wiki-report-blocks.ts";
 import { enhanceQueryTables } from "./wiki-query-table.ts";
 import { enhanceQueryExplorer } from "./wiki-query-explorer.ts";
 import { enhanceRefLinks, hideRefPeek } from "./wiki-ref-links.ts";
@@ -415,7 +415,7 @@ let pendingUrlLens!: string | null;
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
  *  possibly stale instead of starting a plan-card child. */
-let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot } | null = null;
+let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot; lanes?: LaneOpenState } | null = null;
 /** The reader's place (open folds, scroll) on the history entry Back/Forward
  *  returns to, for the page fetch that entry starts. Only popstate sets it: a
  *  click or a reload opens a page as authored. */
@@ -1759,7 +1759,9 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       setDiscussHandoffEnabled(reader?.discussHandoff === true, reader?.discussAgent === true);
       setSelectionMenuPage(reader);
       const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
-      enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles });
+      // An in-place reload keeps the lanes the reader opened or closed (reader calm PR 2).
+      const keptLanes = inPlace?.relPath === data.meta.relPath ? inPlace.lanes : undefined;
+      enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles, keptLanes });
       // `<Query>` result tables: header-click sorting. No-op without one.
       enhanceQueryTables(articleRoot);
       // Two or more adjacent `<Query>` cards: a search box and `uses` chips.
@@ -2145,7 +2147,7 @@ function consumeUrlLens(): void {
 function reloadPageInPlace(relPath: string | undefined, name?: string): void {
   const lens = renderedArticle && renderedArticle.relPath === relPath ? lensOf(renderedArticle.el) : null;
   inPlaceLens = lens
-    ? { relPath: renderedArticle!.relPath, lens, ...(lens === "agent" ? { agent: snapshotAgentPane(renderedArticle!.el) } : {}) }
+    ? { relPath: renderedArticle!.relPath, lens, lanes: laneOpenState(renderedArticle!.el), ...(lens === "agent" ? { agent: snapshotAgentPane(renderedArticle!.el) } : {}) }
     : null;
   try {
     if (relPath) loadPageByRelPath(relPath, false, false);

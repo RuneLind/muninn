@@ -1,5 +1,5 @@
 {
-  "source": "merged CI report, 2026-11-29; wiki-quiet-header.spec.ts added by hand from CI run 47217335757",
+  "source": "merged CI report, 2026-11-29; wiki-quiet-header.spec.ts added by hand from CI run 47217335757; wiki-answer-first.spec.ts estimated by hand from a local run",
   "seconds": {
     "agents-recent-durable.spec.ts": 3.3,
     "agents-refresh.spec.ts": 17.6,
@@ -37,6 +37,7 @@
     "wiki-agent-lens.spec.ts": 14.4,
     "wiki-answer-card.spec.ts": 55.3,
     "wiki-answer-export.spec.ts": 5.9,
+    "wiki-answer-first.spec.ts": 25,
     "wiki-answers-nais.spec.ts": 4.2,
     "wiki-answers.spec.ts": 1.7,
     "wiki-ask-pane-view.spec.ts": 3.8,

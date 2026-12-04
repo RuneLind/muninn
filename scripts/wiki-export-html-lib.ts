@@ -41,6 +41,7 @@ export const WIRED_CONTROLS = [
   "section.vc button[data-vc-mode]",
   "button.dl-more",
   "section.decision-log > button.dl-all",
+  "section.status-rows > button.sr-all",
   "button.diagram-expand",
 ];
 
@@ -605,6 +606,12 @@ export function exportScript(labels: ExportLabels): string {
   }));
   document.querySelectorAll("section.decision-log > button.dl-all").forEach((b) => b.addEventListener("click", () => {
     setAllShown(b.parentElement, !b.parentElement.classList.contains("lens-show-all"));
+  }));
+  // The status rows' «Vis alle N radene» (wiki-lens.ts): both labels ride the button.
+  document.querySelectorAll("section.status-rows > button.sr-all").forEach((b) => b.addEventListener("click", () => {
+    const on = b.parentElement.classList.toggle("lens-show-all");
+    b.textContent = on ? b.dataset.less : b.dataset.more;
+    b.setAttribute("aria-expanded", String(on));
   }));
   document.querySelectorAll("button.diagram-expand").forEach((b) => b.addEventListener("click", () => {
     if (document.fullscreenElement) document.exitFullscreen(); else b.closest(".diagram")?.requestFullscreen?.();
