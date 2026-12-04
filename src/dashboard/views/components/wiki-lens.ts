@@ -297,7 +297,7 @@ function authoredItems(list: Element): Element[] {
  */
 export function decorateStatusRows(article: Element, lang: Lang): void {
   article.querySelectorAll(`.${SR_ALL_CLASS}`).forEach((el) => el.remove());
-  article.querySelectorAll<HTMLElement>(`section.status-rows:not(.sr-tiles):not(.${PEEK_CLASS} *)`).forEach((section) => {
+  article.querySelectorAll<HTMLElement>(`section.status-rows:not(.sr-tiles):not(.${PEEK_CLASS} *)`).forEach((section, i) => {
     const rows = Array.from(section.querySelectorAll<HTMLElement>(":scope > .sr-grid > .sr-row"));
     const folded = rows.filter((row, k) => {
       const fold = k >= SR_SHOWN && !row.querySelector(FC_MARK);
@@ -309,6 +309,7 @@ export function decorateStatusRows(article: Element, lang: Lang): void {
     const b = readerButton(SR_ALL_CLASS);
     b.dataset.more = words.rowsAll(rows.length);
     b.dataset.less = words.rowsFirst(SR_SHOWN);
+    b.setAttribute("aria-controls", controlIds(folded, section.id ? `${section.id}-row` : `sr-rows-${i + 1}`));
     const set = (open: boolean) => {
       section.classList.toggle(SHOW_ALL_CLASS, open);
       b.textContent = open ? b.dataset.less! : b.dataset.more!;

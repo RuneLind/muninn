@@ -10,6 +10,7 @@
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { fullColumnCss } from "../src/dashboard/views/components/wiki-reading-width.ts";
 
 /** A stylesheet rule as the browser half serializes it. */
 export type RuleNode =
@@ -512,6 +513,9 @@ body { background: var(--bg-page); }
 /* The table's own 12px margin (reader rule .wiki-article table) moves to its scroll box. */
 .export-scroll { overflow-x: auto; margin: 12px 0; }
 .export-scroll > table { margin: 0 !important; }
+/* The wrapper is what sits in the article or a fold body, so it takes the
+   reading measure's padding back as a bare table does in the reader. */
+${fullColumnCss(".export-scroll")}
 .diagram:fullscreen { background: var(--bg-panel); overflow: auto; padding: 24px; }
 @media (max-width: 720px) {
   .export-shell { margin: 0; border-radius: 0; border: 0; }

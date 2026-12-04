@@ -67,6 +67,21 @@ export const FULL_COLUMN = [
 ] as const;
 
 const PEEK = ".wiki-ref-peek";
+/** The page article. The Ask answer renders into the same column as
+ *  `.wiki-article.wiki-ask-article` with its sources and follow-up bar beside
+ *  it, outside the article, so the measure skips it. */
+const ART = ".wiki-article-wrap .wiki-article:not(.wiki-ask-article)";
+
+/** The rule that gives `blocks` (a selector list) the column's full width where
+ *  they sit directly in the article or a fold's body. The export shell calls it
+ *  for its `.export-scroll` table wrapper. */
+export function fullColumnCss(blocks: string): string {
+  return `${ART} > :is(${blocks}),
+    ${ART} details.fold:not(${PEEK} *) > .fold-body > :is(${blocks}) {
+      margin-right: calc(-1 * var(--rw-extra));
+      max-width: none;
+    }`;
+}
 
 export function readingWidthCss(): string {
   const full = FULL_COLUMN.join(", ");
@@ -74,38 +89,34 @@ export function readingWidthCss(): string {
     @property --rw-extra { syntax: "<length>"; inherits: true; initial-value: 0px; }
     @property --rw-fold { syntax: "<length>"; inherits: true; initial-value: 0px; }
     .wiki-article-wrap { container-type: inline-size; }
-    .wiki-article-wrap .wiki-article {
+    ${ART} {
       --rw-extra: max(0px, 100cqi - ${WIKI_MEASURE});
       padding-right: var(--rw-extra);
     }
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) { --rw-fold: 0px; }
-    .wiki-article-wrap .wiki-article > details.fold:not(${PEEK} *) {
+    ${ART} details.fold:not(${PEEK} *) { --rw-fold: 0px; }
+    ${ART} > details.fold:not(${PEEK} *) {
       --rw-fold: max(0px, var(--rw-extra) - 1px - 1rem);
     }
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body > details.fold {
+    ${ART} details.fold:not(${PEEK} *) > .fold-body > details.fold {
       --rw-fold: var(--rw-extra);
     }
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body {
+    ${ART} details.fold:not(${PEEK} *) > .fold-body {
       --rw-extra: var(--rw-fold);
       padding-right: calc(1rem + var(--rw-extra));
     }
-    .wiki-article-wrap .wiki-article > :is(${full}),
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body > :is(${full}) {
-      margin-right: calc(-1 * var(--rw-extra));
-      max-width: none;
-    }
-    .wiki-article-wrap .wiki-article > table,
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body > table {
+    ${fullColumnCss(full)}
+    ${ART} > table,
+    ${ART} details.fold:not(${PEEK} *) > .fold-body > table {
       width: calc(100% + var(--rw-extra));
     }
-    .wiki-article-wrap .wiki-article > .callout,
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body > .callout {
+    ${ART} > .callout,
+    ${ART} details.fold:not(${PEEK} *) > .fold-body > .callout {
       margin-right: calc(-1 * min(1.2rem, var(--rw-extra)));
     }
-    .wiki-article-wrap .wiki-article > .callout-resolved,
-    .wiki-article-wrap .wiki-article details.fold:not(${PEEK} *) > .fold-body > .callout-resolved {
+    ${ART} > .callout-resolved,
+    ${ART} details.fold:not(${PEEK} *) > .fold-body > .callout-resolved {
       margin-right: calc(-1 * min(0.9rem, var(--rw-extra)));
     }
-    .wiki-article-wrap .wiki-article ${PEEK} { --rw-extra: 0px; }
+    ${ART} ${PEEK} { --rw-extra: 0px; }
   `;
 }

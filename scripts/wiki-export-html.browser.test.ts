@@ -102,6 +102,43 @@ describe("export layout in Chromium", () => {
     await page.close();
   });
 
+  test("at 1500 px a bare table spans the full column, at the top level and in a top-level fold", async () => {
+    // The export wraps each bare table in .export-scroll; the wrapper, not the
+    // table, is what sits directly in the article or the fold body.
+    const reader = readingWidthCss().replace(/\.wiki-article-wrap \{ container-type: inline-size; \}/, "");
+    const table = "<table><tr><td>a</td><td>b</td></tr></table>";
+    const prose = "Prose that wraps. ".repeat(80);
+    const fold = `<details class="fold" open><summary>F</summary><div class="fold-body">${prose}${table}<pre>code</pre></div></details>`;
+    const cleaned = cleanExport({
+      headHtml: head,
+      articleHtml: `<div class="wiki-article lens-all">${prose}${table}<pre>code</pre>${fold}</div>`,
+      darkSvgs: [],
+    });
+    const html = buildStandaloneHtml({ title: "t", description: "", css: `${readerCss}\n${reader}`, ...cleaned, source: "w/p", date: "d" });
+    const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    await page.setContent(html);
+    const r = await page.evaluate(() => {
+      const right = (el: Element) => Math.round(el.getBoundingClientRect().right);
+      const a = document.querySelector(".wiki-article") as HTMLElement;
+      const body = a.querySelector(".fold-body") as HTMLElement;
+      const own = (root: Element, sel: string) => [...root.children].find((c) => c.matches(sel)) as HTMLElement;
+      const as = getComputedStyle(a);
+      return {
+        column: Math.round(a.getBoundingClientRect().right - parseFloat(as.borderRightWidth)),
+        pad: parseFloat(as.paddingRight),
+        top: [own(a, ".export-scroll"), own(a, ".export-scroll").querySelector("table") as HTMLElement].map(right),
+        topPre: right(own(a, "pre")),
+        fold: [own(body, ".export-scroll"), own(body, ".export-scroll").querySelector("table") as HTMLElement].map(right),
+        foldPre: right(own(body, "pre")),
+      };
+    });
+    expect(r.pad).toBeGreaterThan(100);
+    expect(r.topPre).toBe(r.column);
+    expect(r.top).toEqual([r.column, r.column]);
+    expect(r.fold).toEqual([r.foldPre, r.foldPre]);
+    await page.close();
+  });
+
   test("a dead link loses the reader's link underline, border included", async () => {
     const page = await browser.newPage();
     await page.setContent(exported('<p><a class="wiki-link" href="/wiki?wiki=mimir&amp;relPath=x.md">x</a></p>'));

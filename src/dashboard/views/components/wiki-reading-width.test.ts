@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { COMPONENT_NAMES, INLINE_COMPONENT_NAMES, type ComponentName } from "../../../format/component-spec.ts";
 import { renderWikiHtml } from "../../../wiki/render.ts";
 import { sanitizeSvg } from "../../../wiki/diagram-svg.ts";
-import { FULL_COLUMN } from "./wiki-reading-width.ts";
+import { FULL_COLUMN, readingWidthCss } from "./wiki-reading-width.ts";
 
 /**
  * Every block the reader renders sits either in the 78ch measure or in the
@@ -118,5 +118,37 @@ describe("the reading width's block list", () => {
     }
     expect(unplaced).toEqual([]);
     expect(wrongly).toEqual([]);
+  });
+});
+
+/** Every selector of the rules `readingWidthCss` emits (the `@property` lines have none). */
+function widthSelectors(): string[] {
+  const css = readingWidthCss().replace(/@property[^{]*\{[^}]*\}/g, "");
+  return [...css.matchAll(/([^{}]+)\{[^}]*\}/g)].flatMap((m) => m[1]!.split(/,(?![^(]*\))/).map((s) => s.trim())).filter(Boolean);
+}
+
+describe("the reading width's reach", () => {
+  // The Ask answer renders into the same `#articleWrap` as `.wiki-article
+  // wiki-ask-article`; its sources and follow-up bar are siblings outside it,
+  // so a measure on the answer alone would end its body short of them.
+  const tree = (cls: string) =>
+    `<div class="wiki-article-wrap"><div class="${cls}"><p>x</p><table></table><pre></pre>` +
+    '<details class="fold"><summary>s</summary><div class="fold-body"><table></table><details class="fold"><div class="fold-body"><pre></pre></div></details></div></details></div></div>';
+
+  function matched(cls: string): string[] {
+    const doc = new Window().document;
+    doc.body.innerHTML = tree(cls);
+    const article = doc.querySelector(".wiki-article") as unknown as Element;
+    const els = [article, ...Array.from(article.querySelectorAll("*"))];
+    return widthSelectors().filter((sel) => els.some((el) => el.matches(sel)));
+  }
+
+  test("the rules reach a page article (control for the selector parse)", () => {
+    const hits = matched("wiki-article lens-all");
+    expect(hits.length).toBeGreaterThanOrEqual(6);
+  });
+
+  test("no rule reaches an Ask answer or anything inside it", () => {
+    expect(matched("wiki-article wiki-ask-article")).toEqual([]);
   });
 });

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { renderWikiHtml } from "../../../wiki/render.ts";
+import { SR_FOLDED_CLASS } from "../../../format/reader-lens.ts";
 import {
+  decorateStatusRows,
   OVERVIEW_HIDDEN,
   OVERVIEW_HIDDEN_HEAD,
   SWITCH_TITLE,
@@ -169,5 +173,46 @@ describe("lensKeyToggles", () => {
     expect(lensKeyToggles({ key: "V", shiftKey: true })).toBe(false);
     expect(lensKeyToggles({ key: "v", repeat: true })).toBe(false);
     expect(lensKeyToggles({ key: "v", targetInDialog: true })).toBe(false);
+  });
+});
+
+describe("decorateStatusRows", () => {
+  test("«Vis alle N radene» names the rows it folds in aria-controls, as the sibling toggles do", () => {
+    const doc = new Window().document;
+    const g = globalThis as unknown as { document?: unknown };
+    const had = "document" in g;
+    const prev = g.document;
+    g.document = doc;
+    try {
+      const md = "<StatusRows>\n" + ["A", "B", "C", "D", "E", "F"].map((k) => `- **${k}:** v`).join("\n") + "\n</StatusRows>";
+      const page = (n: number) => {
+        const a = doc.createElement("div");
+        a.className = "wiki-article";
+        a.innerHTML = renderWikiHtml(md, () => undefined, { views: true, readerShapes: true }).repeat(n);
+        doc.body.append(a);
+        return a as unknown as Element;
+      };
+      const a = page(2);
+      decorateStatusRows(a, "no");
+      decorateStatusRows(a, "no");
+      const toggles = Array.from(a.querySelectorAll("section.status-rows > button.sr-all"));
+      expect(toggles).toHaveLength(2);
+      const named: string[] = [];
+      for (const b of toggles) {
+        const section = b.parentElement!;
+        const folded = Array.from(section.querySelectorAll(`.${SR_FOLDED_CLASS}`));
+        expect(folded).toHaveLength(3);
+        const ids = (b.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean);
+        expect(ids).toHaveLength(3);
+        expect(ids).toEqual(folded.map((r) => r.id));
+        named.push(...ids);
+      }
+      // Two blocks on one page name distinct rows, each id once in the document.
+      expect(new Set(named).size).toBe(6);
+      for (const id of named) expect(doc.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);
+    } finally {
+      if (had) g.document = prev;
+      else delete g.document;
+    }
   });
 });
