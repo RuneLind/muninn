@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderWikiHtml } from "../../../wiki/render.ts";
 import { SR_FOLDED_CLASS } from "../../../format/reader-lens.ts";
+import { revealElement } from "./wiki-hash-target.ts";
+import * as lensModule from "./wiki-lens.ts";
 import {
   decorateStatusRows,
+  enhanceLens,
   OVERVIEW_HIDDEN,
   OVERVIEW_HIDDEN_HEAD,
   SWITCH_TITLE,
@@ -214,5 +217,138 @@ describe("decorateStatusRows", () => {
       if (had) g.document = prev;
       else delete g.document;
     }
+  });
+});
+
+/** `fn` with happy-dom's document and the DOM classes `enhanceLens` and
+ *  `revealElement` read installed as globals, put back afterwards. */
+function withDom(fn: (doc: Document) => void): void {
+  const win = new Window();
+  const g = globalThis as unknown as Record<string, unknown>;
+  const names = ["document", "window", "Element", "HTMLElement", "HTMLDetailsElement", "CustomEvent"] as const;
+  const saved = names.map((n) => [n, n in g, g[n]] as const);
+  const w = win as unknown as Record<string, unknown>;
+  g.document = win.document;
+  g.window = win;
+  for (const n of names.slice(2)) g[n] = w[n];
+  try {
+    fn(win.document as unknown as Document);
+  } finally {
+    for (const [n, had, v] of saved) {
+      if (had) g[n] = v;
+      else delete g[n];
+    }
+  }
+}
+
+/** A lensed article holding `md`, as the reader renders it. */
+function lensed(doc: Document, md: string, extra: Record<string, unknown> = {}): HTMLElement {
+  const wrap = doc.createElement("div");
+  wrap.innerHTML = `<div class="wiki-article">${renderWikiHtml(md, () => undefined, { views: true, readerShapes: true })}</div>`;
+  doc.body.append(wrap);
+  enhanceLens(wrap, { language: "no", initial: "overview", agentAvailable: false, ...extra } as Parameters<typeof enhanceLens>[1]);
+  return wrap.querySelector<HTMLElement>(".wiki-article")!;
+}
+
+const sixRows = "<StatusRows>\n" + ["A", "B", "C", "D", "E", "F"].map((k) => `- **${k}:** v${k}`).join("\n") + "\n</StatusRows>";
+
+/** What the reader sees of a status block: expanded, the toggle's state and words. */
+const shownState = (section: Element) => {
+  const b = section.querySelector(":scope > button.sr-all")!;
+  return { all: section.classList.contains("lens-show-all"), expanded: b.getAttribute("aria-expanded"), text: b.textContent };
+};
+
+describe("status rows: a reveal into a folded row (fix round 1 batch 4)", () => {
+  test("a hash or applied-edit reveal of something in row 5 shows every row, the toggle saying so", () => {
+    withDom((doc) => {
+      const a = lensed(doc, sixRows);
+      const section = a.querySelector("section.status-rows")!;
+      expect(shownState(section)).toEqual({ all: false, expanded: "false", text: "Vis alle 6 radene" });
+      const value = section.querySelectorAll(".sr-row")[4]!.querySelector(".sr-value")!;
+      revealElement(a, value);
+      expect(shownState(section)).toEqual({ all: true, expanded: "true", text: "Vis bare de 3 første" });
+    });
+  });
+
+  test("a reveal of a shown row folds nothing open", () => {
+    withDom((doc) => {
+      const a = lensed(doc, sixRows);
+      const section = a.querySelector("section.status-rows")!;
+      revealElement(a, section.querySelectorAll(".sr-row")[1]!.querySelector(".sr-value")!);
+      expect(shownState(section).all).toBe(false);
+    });
+  });
+});
+
+describe("status rows: an in-place reload keeps what the reader expanded (fix round 1 batch 4)", () => {
+  const twoBlocks = `${sixRows}\n\nMellom.\n\n${sixRows}`;
+
+  test("the kept state opens the block it names and only that one", () => {
+    withDom((doc) => {
+      const a = lensed(doc, twoBlocks, { keptStatusRows: [false, true] });
+      const [first, second] = Array.from(a.querySelectorAll("section.status-rows"));
+      expect(shownState(first!).all).toBe(false);
+      expect(shownState(second!)).toEqual({ all: true, expanded: "true", text: "Vis bare de 3 første" });
+    });
+  });
+
+  test("statusRowsShown reads back what the reader clicked, and a fresh render starts folded", () => {
+    withDom((doc) => {
+      const a = lensed(doc, twoBlocks);
+      a.querySelectorAll<HTMLButtonElement>("section.status-rows > button.sr-all")[0]!.click();
+      const kept = lensModule.statusRowsShown(a);
+      expect(kept).toEqual([true, false]);
+      const again = lensed(doc, twoBlocks, { keptStatusRows: kept });
+      expect(Array.from(again.querySelectorAll("section.status-rows")).map((s) => shownState(s).all)).toEqual([true, false]);
+      const fresh = lensed(doc, twoBlocks);
+      expect(Array.from(fresh.querySelectorAll("section.status-rows")).map((s) => shownState(s).all)).toEqual([false, false]);
+    });
+  });
+});
+
+describe("status rows: a block of more than one list (fix round 1 batch 4)", () => {
+  // 3 rows, a paragraph, 2 rows: the cut falls after row 3.
+  const split = "<StatusRows>\n\n- **A:** a\n- **B:** b\n- **C:** c\n\nMellomtekst.\n\n- **D:** d\n- **E:** e\n\n</StatusRows>";
+
+  test("a later list whose rows all fold is folded itself: no empty frame stays", () => {
+    withDom((doc) => {
+      const a = lensed(doc, split);
+      const section = a.querySelector("section.status-rows")!;
+      const grids = Array.from(section.querySelectorAll(":scope > .sr-grid"));
+      expect(grids).toHaveLength(2);
+      expect(grids[0]!.classList.contains(SR_FOLDED_CLASS)).toBe(false);
+      expect(grids[1]!.classList.contains(SR_FOLDED_CLASS)).toBe(true);
+      expect(shownState(section).text).toBe("Vis alle 5 radene");
+    });
+  });
+
+  test("the paragraph after the third row folds with the rows, and a reveal into it shows the block", () => {
+    withDom((doc) => {
+      const a = lensed(doc, split);
+      const section = a.querySelector("section.status-rows")!;
+      // The renderer draws the paragraph as loose text, no `<p>`: the lens boxes it.
+      const para = Array.from(section.children).find((k) => !k.classList.contains("sr-grid") && k.textContent?.includes("Mellomtekst"));
+      expect(para?.textContent?.trim()).toBe("Mellomtekst.");
+      expect(para!.classList.contains(SR_FOLDED_CLASS)).toBe(true);
+      // The toggle names what it hides.
+      const ids = (section.querySelector("button.sr-all")!.getAttribute("aria-controls") ?? "").split(/\s+/);
+      expect(ids).toContain(para!.id);
+      revealElement(a, para!);
+      expect(shownState(section).all).toBe(true);
+    });
+  });
+
+  test("the CSS hides a folded block or grid, not only a folded row", () => {
+    const rule = rulesWith("section.status-rows:not(.lens-show-all) > .sr-folded");
+    expect(rule.some((r) => r.endsWith("{ display: none; }"))).toBe(true);
+  });
+
+  test("a block with three rows and a heading after them folds nothing: no part hides with no toggle to show it", () => {
+    withDom((doc) => {
+      const a = lensed(doc, "<StatusRows>\n\n- **A:** a\n- **B:** b\n- **C:** c\n\n### Etterpå\n\n</StatusRows>");
+      const section = a.querySelector("section.status-rows")!;
+      expect(section.querySelectorAll(`.${SR_FOLDED_CLASS}`)).toHaveLength(0);
+      expect(section.querySelector("button.sr-all")).toBeNull();
+    });
   });
 });

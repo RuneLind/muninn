@@ -244,11 +244,11 @@ test.afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-async function open(p: Page, opts: { rel?: string; lens?: "overview" | "all"; width?: number } = {}): Promise<void> {
+async function open(p: Page, opts: { rel?: string; lens?: "overview" | "all"; width?: number; hash?: string } = {}): Promise<void> {
   await p.setViewportSize({ width: opts.width ?? 1500, height: 950 });
   await p.goto(`${BASE}/wiki?wiki=${WIKI}`);
   await p.evaluate((k) => localStorage.removeItem(k), LENS_KEY);
-  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(opts.rel ?? REL)}&lens=${opts.lens ?? "overview"}`);
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(opts.rel ?? REL)}&lens=${opts.lens ?? "overview"}${opts.hash ?? ""}`);
   await expect(p.locator(".wiki-article .tldr")).toBeVisible();
   await expect(p.locator(".wiki-prov-pending")).toHaveCount(0);
 }
@@ -314,6 +314,17 @@ test.describe("the first screen at 1500 × 950 in Overview", () => {
     // The lens does not change it.
     await p.locator(".wiki-lens-switch [data-lens='all']").click();
     expect(await shown()).toBe(5);
+  });
+
+  test("a link to a folded row shows the whole block, the toggle saying so (fix round 1 batch 4)", async ({ page: p }) => {
+    // The lens names the folded rows for the toggle's aria-controls: row 5 is the second.
+    await open(p, { hash: "#sr-rows-1-2" });
+    const toggle = p.locator(".wiki-article section.status-rows > button.sr-all");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toHaveText("Vis bare de 3 første");
+    await expect(p.locator("#sr-rows-1-2")).toHaveClass(/sr-folded/);
+    await expect(p.locator(".wiki-article section.status-rows .sr-row").nth(4)).toBeVisible();
+    await expect(p.locator(".wiki-article section.status-rows a[href='https://example.test/godkjenning']")).toBeVisible();
   });
 
   test("the fold holding the decision log shows its count; its title stays", async ({ page: p }) => {
@@ -410,16 +421,23 @@ test("a fold's prose ends on the 78ch edge wherever the fold sits, and a fold in
   }
 });
 
-test("a Done write's reload reopens no lane the reader closed, and keeps one the reader opened", async ({ page: p }) => {
+test("a Done write's reload reopens no lane the reader closed, keeps one the reader opened, and keeps the status rows expanded", async ({ page: p }) => {
   await open(p, { rel: DONE_REL });
   expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
   await p.locator(".wiki-article .nm-lane[data-kind='waiting'] > summary").click();
   await p.locator(".wiki-article .nm-lane[data-role='fag'] > summary").click();
+  // The status block the reader expanded stays expanded too (fix round 1 batch 4).
+  const toggle = p.locator(".wiki-article section.status-rows > button.sr-all");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   const li = p.locator(".wiki-article .nm-lane[data-role='utvikler'][data-kind='you'] .nm-body li", { hasText: "Bestill skiltene" });
   await li.locator("[data-step-done]").click();
   await li.locator("[data-step-done-confirm]").click();
   await expect(p.locator(".wiki-article .nm-lane[data-role='utvikler'][data-kind='you'] .nm-body li", { hasText: "Bestill skiltene" })).toHaveCount(0);
   expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:closed", "you/fag:open"]);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveText("Vis bare de 3 første");
+  await expect(p.locator(".wiki-article section.status-rows a[href='https://example.test/godkjenning']")).toBeVisible();
 });
 
 test.describe("at 390 px nothing scrolls sideways", () => {

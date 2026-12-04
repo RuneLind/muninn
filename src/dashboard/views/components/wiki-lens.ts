@@ -287,38 +287,104 @@ function authoredItems(list: Element): Element[] {
   );
 }
 
+/** The status blocks {@link decorateStatusRows} folds, in document order: the
+ *  index into an in-place reload's kept state ({@link statusRowsShown}). */
+const SR_SECTIONS = `section.status-rows:not(.sr-tiles):not(.${PEEK_CLASS} *)`;
+
+/** Inline content the renderer leaves loose in a block (a paragraph between two
+ *  lists is drawn without a `<p>`). */
+const INLINE_TAGS = new Set(["A", "ABBR", "B", "BR", "CODE", "DEL", "EM", "I", "IMG", "INS", "KBD", "MARK", "S", "SMALL", "SPAN", "STRONG", "SUB", "SUP", "U"]);
+/** On the box {@link wrapLooseText} puts a run of loose content in. */
+const SR_TEXT_CLASS = "sr-text";
+
+/** Put each run of loose text and inline elements directly in `section` in one
+ *  block box, as the browser lays it out anyway, so the run can carry the fold
+ *  class. Whitespace alone is left; the nodes move, their text is unchanged. */
+function wrapLooseText(section: Element): void {
+  let run: ChildNode[] = [];
+  const flush = (before: ChildNode | null) => {
+    if (run.some((n) => n.nodeType === 1 || (n.textContent ?? "").trim() !== "")) {
+      const box = document.createElement("div");
+      box.className = SR_TEXT_CLASS;
+      section.insertBefore(box, before);
+      box.append(...run);
+    }
+    run = [];
+  };
+  for (const n of Array.from(section.childNodes)) {
+    const loose = n.nodeType === 3 || (n.nodeType === 1 && INLINE_TAGS.has((n as Element).tagName));
+    if (loose) run.push(n);
+    else flush(n);
+  }
+  flush(null);
+}
+
+/** Show or fold a status block's rows past the cut, and say so on its toggle. */
+function setRowsShown(section: Element, open: boolean): void {
+  section.classList.toggle(SHOW_ALL_CLASS, open);
+  const b = section.querySelector<HTMLButtonElement>(`:scope > .${SR_ALL_CLASS}`);
+  if (!b) return;
+  b.textContent = open ? b.dataset.less! : b.dataset.more!;
+  b.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
 /**
  * Reader calm PR 2: a `<StatusRows>` block shows its first {@link SR_SHOWN}
  * rows; the rest wait behind «Vis alle N radene», a button with
- * `aria-expanded`, after the block's last grid. A folded row is `display:
- * none`, so nothing in it takes focus. A row holding a fact-check mark is never
+ * `aria-expanded`, at the block's end. The cut runs across the block's lists:
+ * every row after it folds, and so does every other block after it (prose
+ * between two lists) and a list whose rows all fold, so no empty frame and no
+ * stray paragraph stays between hidden rows. A folded part is `display: none`,
+ * so nothing in it takes focus. A part holding a fact-check mark is never
  * folded (K). The tiles view, a peek copy and a block in no article are left
- * alone. Every lens shows the same; nothing is stored. Idempotent.
+ * alone. Every lens shows the same; `kept` ({@link statusRowsShown}) is an
+ * in-place reload's state, by block index; nothing is stored. Idempotent.
  */
-export function decorateStatusRows(article: Element, lang: Lang): void {
+export function decorateStatusRows(article: Element, lang: Lang, kept?: readonly boolean[]): void {
   article.querySelectorAll(`.${SR_ALL_CLASS}`).forEach((el) => el.remove());
-  article.querySelectorAll<HTMLElement>(`section.status-rows:not(.sr-tiles):not(.${PEEK_CLASS} *)`).forEach((section, i) => {
-    const rows = Array.from(section.querySelectorAll<HTMLElement>(":scope > .sr-grid > .sr-row"));
-    const folded = rows.filter((row, k) => {
-      const fold = k >= SR_SHOWN && !row.querySelector(FC_MARK);
-      row.classList.toggle(SR_FOLDED_CLASS, fold);
-      return fold;
-    });
-    if (folded.length === 0) return;
+  article.querySelectorAll<HTMLElement>(SR_SECTIONS).forEach((section, i) => {
+    if (section.querySelectorAll(":scope > .sr-grid > .sr-row").length > SR_SHOWN) wrapLooseText(section);
+    let seen = 0;
+    const folded: Element[] = [];
+    const parts = Array.from(section.children);
+    for (const part of parts) {
+      if (!part.classList.contains("sr-grid")) {
+        const fold = seen >= SR_SHOWN && !part.querySelector(FC_MARK);
+        part.classList.toggle(SR_FOLDED_CLASS, fold);
+        if (fold) folded.push(part);
+        continue;
+      }
+      const rows = Array.from(part.querySelectorAll(":scope > .sr-row"));
+      let all = rows.length > 0;
+      for (const row of rows) {
+        const fold = seen++ >= SR_SHOWN && !row.querySelector(FC_MARK);
+        row.classList.toggle(SR_FOLDED_CLASS, fold);
+        if (fold) folded.push(row);
+        else all = false;
+      }
+      part.classList.toggle(SR_FOLDED_CLASS, all);
+    }
+    const rowCount = seen;
+    if (!folded.some((el) => el.classList.contains("sr-row"))) {
+      // No row past the cut: a paragraph after the third row stays as written.
+      parts.forEach((part) => part.classList.remove(SR_FOLDED_CLASS));
+      return;
+    }
     const words = COMPACT_WORDS[lang];
     const b = readerButton(SR_ALL_CLASS);
-    b.dataset.more = words.rowsAll(rows.length);
+    b.dataset.more = words.rowsAll(rowCount);
     b.dataset.less = words.rowsFirst(SR_SHOWN);
     b.setAttribute("aria-controls", controlIds(folded, section.id ? `${section.id}-row` : `sr-rows-${i + 1}`));
-    const set = (open: boolean) => {
-      section.classList.toggle(SHOW_ALL_CLASS, open);
-      b.textContent = open ? b.dataset.less! : b.dataset.more!;
-      b.setAttribute("aria-expanded", open ? "true" : "false");
-    };
-    b.addEventListener("click", () => set(!section.classList.contains(SHOW_ALL_CLASS)));
+    b.addEventListener("click", () => setRowsShown(section, !section.classList.contains(SHOW_ALL_CLASS)));
     section.append(b);
-    set(section.classList.contains(SHOW_ALL_CLASS));
+    setRowsShown(section, kept?.[i] ?? section.classList.contains(SHOW_ALL_CLASS));
   });
+}
+
+/** Which status blocks the reader has expanded, by block index: what an
+ *  in-place reload hands {@link decorateStatusRows} back, as lanes are kept. */
+export function statusRowsShown(root: ParentNode): boolean[] {
+  return Array.from(root.querySelectorAll(SR_SECTIONS)).map((s) => s.classList.contains(SHOW_ALL_CLASS));
 }
 
 /**
@@ -489,6 +555,8 @@ export interface LensOptions {
    *  focus before the lens hid anything: the quiet header follows it
    *  (`wiki-quiet-header.ts`). */
   onApply?: (lens: Lens, had: Element | null) => void;
+  /** An in-place reload's expanded status blocks ({@link statusRowsShown}). */
+  keptStatusRows?: readonly boolean[];
 }
 
 /** Each article's Agent pane options, read by {@link applyLens}. */
@@ -598,7 +666,7 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
   decorateDecisionRests(article, opts.language);
   decorateDecisionOrder(article, opts.language);
   decorateCaseRows(article, opts.language);
-  decorateStatusRows(article, opts.language);
+  decorateStatusRows(article, opts.language, opts.keptStatusRows);
   orderDecisions(article);
 
   const ctx: LensContext = { opts, row, sw: null };
@@ -633,6 +701,9 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
     // D47: so does a folded `none` row.
     const group = caseRow?.closest(".cb-group");
     if (group && caseRow?.classList.contains(CB_FOLDED_CLASS)) setGroupShown(group, true, opts.language);
+    // Reader calm PR 2: anything past a status block's cut shows the block.
+    const rows = target.closest(`.${SR_FOLDED_CLASS}`)?.closest("section.status-rows");
+    if (rows) setRowsShown(rows, true);
     if (lensOf(article) === "agent" || isHiddenByOverview(target)) applyLens(article, ctx, "all");
   });
 }
@@ -918,7 +989,7 @@ function compactCss(): string {
       ${dec} > .dl-text { flex-basis: 100%; }
     }
     .wiki-article .${DL_ALL_CLASS} { display: block; margin: 0.3rem 0 0.8rem; }
-    .wiki-article section.status-rows:not(.${SHOW_ALL_CLASS}) > .sr-grid > .sr-row.${SR_FOLDED_CLASS}${notPeek} { display: none; }
+    .wiki-article section.status-rows:not(.${SHOW_ALL_CLASS}) > .${SR_FOLDED_CLASS}${notPeek}, .wiki-article section.status-rows:not(.${SHOW_ALL_CLASS}) > .sr-grid > .sr-row.${SR_FOLDED_CLASS}${notPeek} { display: none; }
     .wiki-article .${SR_ALL_CLASS} { display: block; margin: 0.3rem 0 0; }
     ${art} .caseboard .cb-row:has(> .${CB_LINE_CLASS}):not(.${CB_EXPANDED_CLASS}) > :is(.cb-owner, .cb-note, .cb-refs)${notPeek} { display: none; }
     ${art} .caseboard .cb-row > .${CB_LINE_CLASS}${notPeek} { display: inline; flex: 1 1 16rem; min-width: 0; }

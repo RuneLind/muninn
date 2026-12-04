@@ -141,6 +141,7 @@ import {
   lensKeyToggles,
   lensOf,
   removeLensSwitch,
+  statusRowsShown,
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
@@ -415,7 +416,7 @@ let pendingUrlLens!: string | null;
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
  *  possibly stale instead of starting a plan-card child. */
-let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot; lanes?: LaneOpenState } | null = null;
+let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot; lanes?: LaneOpenState; statusRows?: boolean[] } | null = null;
 /** The reader's place (open folds, scroll) on the history entry Back/Forward
  *  returns to, for the page fetch that entry starts. Only popstate sets it: a
  *  click or a reload opens a page as authored. */
@@ -1804,6 +1805,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         },
         barHost: document.getElementById("wikiBreadcrumb"),
         onApply: (lens, had) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens, had),
+        keptStatusRows: keptLens ? inPlace?.statusRows : undefined,
         initial: resolveLens({
           url: pendingUrlLens,
           inPlace: keptLens,
@@ -2147,7 +2149,7 @@ function consumeUrlLens(): void {
 function reloadPageInPlace(relPath: string | undefined, name?: string): void {
   const lens = renderedArticle && renderedArticle.relPath === relPath ? lensOf(renderedArticle.el) : null;
   inPlaceLens = lens
-    ? { relPath: renderedArticle!.relPath, lens, lanes: laneOpenState(renderedArticle!.el), ...(lens === "agent" ? { agent: snapshotAgentPane(renderedArticle!.el) } : {}) }
+    ? { relPath: renderedArticle!.relPath, lens, lanes: laneOpenState(renderedArticle!.el), statusRows: statusRowsShown(renderedArticle!.el), ...(lens === "agent" ? { agent: snapshotAgentPane(renderedArticle!.el) } : {}) }
     : null;
   try {
     if (relPath) loadPageByRelPath(relPath, false, false);
