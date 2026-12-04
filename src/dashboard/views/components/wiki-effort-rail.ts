@@ -49,9 +49,8 @@ export function effortMayStartOpen(e: Pick<RailEffort, "state" | "kind">): boole
 export const EFFORT_ROWS_SHOWN = { all: 8, overview: 3 } as const;
 
 /** An open fold's «+N more» key: `effort-all:<id>`. Stored means every row
- *  shows; absent means the first {@link EFFORT_ROWS_SHOWN}. */
+ *  shows, in either lens; absent means the lens's cut, {@link EFFORT_ROWS_SHOWN}. */
 export const EFFORT_ALL_PREFIX = "effort-all:";
-
 
 export function effortAllKey(id: string): string {
   return EFFORT_ALL_PREFIX + id;
@@ -120,21 +119,28 @@ export interface RailTreeDraw {
 }
 
 /** A lineage row's drawing: the levels above it continue where their row is
- *  not the last of its siblings. */
+ *  not the last of its siblings. Every row at or past the cap is drawn in the
+ *  cap's column, so that column's line runs on past this row while the row or
+ *  any ancestor from the cap down has a later sibling, or while a row at the
+ *  cap has derived rows to come (they are drawn in the same column). */
 export function treeDraw(spot: RailTreeSpot): RailTreeDraw {
-  const level = Math.min(spot.depth, EFFORT_TREE_LEVELS - 1);
+  const cap = EFFORT_TREE_LEVELS - 1;
+  const level = Math.min(spot.depth, cap);
   const lines = spot.lasts.slice(0, level).map((last) => !last);
-  return { level, lines, elbow: spot.lasts[spot.depth] ? "end" : "mid" };
+  const continues = spot.lasts.slice(level).some((last) => !last) || (spot.depth >= cap && spot.kids);
+  return { level, lines, elbow: continues ? "mid" : "end" };
 }
 
 /** An attachment child under a row drawn as `parent`: one level deeper, no
  *  elbow, keeping every line that continues past its row — the row's own
  *  level when the row has a later sibling, and the level below when the row
- *  has derived rows still to come (`kids`). */
+ *  has derived rows still to come (`kids`). A row at the cap draws its
+ *  derived rows in its own column, which its `mid` elbow already carries, so
+ *  no line goes past the cap. */
 export function attachDraw(parent: RailTreeDraw, kids: boolean): RailTreeDraw {
   const lines = [...parent.lines];
   if (parent.elbow !== null) lines.push(parent.elbow === "mid");
-  if (kids && parent.elbow !== null) lines.push(true);
+  if (kids && parent.elbow !== null && parent.level < EFFORT_TREE_LEVELS - 1) lines.push(true);
   return { level: parent.level + 1, lines, elbow: null };
 }
 
@@ -144,7 +150,7 @@ export function attachDraw(parent: RailTreeDraw, kids: boolean): RailTreeDraw {
  * only: a row whose source is not shown is a root. `rows` come newest first;
  * roots are ordered by the newest row in their subtree, a source's derived
  * rows by map order. A self-reference is a root; a row no root reaches (a
- * `derivedFrom` cycle) follows as a root. `trunkContinues` says something is
+ * `derivedFrom` cycle) follows as a root, first in map order, as there. `trunkContinues` says something is
  * drawn after the last root on the trunk (the fold's «+N more»), so the last
  * root is not the trunk's last.
  */
@@ -180,8 +186,10 @@ export function railLineageOrder<T>(
     .map((r) => ({ r, newest: newestUnder(r) }))
     .sort((a, b) => a.newest - b.newest)
     .map((x) => x.r);
-  // A cycle: no root reaches it. Each such row, newest first, becomes a root.
-  for (const r of rows) {
+  // A cycle: no root reaches it. Each such row becomes a root in map order,
+  // as `lineageOrder` walks the effort page's leftovers.
+  const byMap = [...rows].sort((a, b) => order(keyOf(a)) - order(keyOf(b)) || rank.get(keyOf(a))! - rank.get(keyOf(b))!);
+  for (const r of byMap) {
     if (reached.has(keyOf(r))) continue;
     newestUnder(r);
     roots.push(r);

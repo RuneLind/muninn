@@ -42,7 +42,7 @@ import type { ActivityRow } from "./wiki-activity-rank.ts";
 import type { PickUpRow } from "./wiki-pick-up.ts";
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
 import { WORK_MAP_LANES, effortNeedItems, openNeeds } from "./wiki-work-card.ts";
-import { effortView } from "./wiki-effort-page.ts";
+import { effortView, lineageOrder } from "./wiki-effort-page.ts";
 import { fixtureThemeMap, fixtureThemePages, THEME_RUN_AT } from "../../../test/theme-map-fixture.ts";
 
 function page(over: Partial<WikiListing> & { relPath: string }): WikiListing {
@@ -931,5 +931,49 @@ describe("D4 — choose the rows, then order them by lineage (plan muninn-wiki-r
     const c = rows(m.entries).find((r) => r.page.relPath === C.relPath)!;
     // s has a later sibling (b): the level-0 line runs through a's child.
     expect(c.tree).toEqual({ level: 2, lines: [true, false], elbow: null });
+  });
+});
+
+describe("D4 fix round 1 batch 1: the indent cap keeps the lines whole; a cycle roots as lineageOrder roots it", () => {
+  const lin = (keys: string[], from: Record<string, string>, order?: string[]) =>
+    railLineageOrder(keys, (k) => k, {
+      derivedFrom: new Map(Object.entries(from)),
+      mapOrder: new Map((order ?? keys).map((k, i) => [k, i] as const)),
+    });
+  const draws = (keys: string[], from: Record<string, string>) =>
+    Object.fromEntries(lin(keys, from).map(({ row, spot }) => [row, treeDraw(spot)]));
+
+  test("a row past the cap whose capped ancestor has a later sibling keeps the line at the cap column", () => {
+    // s → a → {b → c, b2}: b, c and b2 are all drawn at level 2; c sits between b and b2.
+    const d = draws(["s", "a", "b", "c", "b2"], { a: "s", b: "a", c: "b", b2: "a" });
+    expect(d.b).toMatchObject({ level: 2, elbow: "mid" });
+    expect(d.c).toMatchObject({ level: 2, elbow: "mid" });
+    expect(d.b2).toMatchObject({ level: 2, elbow: "end" });
+  });
+
+  test("a last row at the cap with derived rows below it continues its line to them", () => {
+    // s → a → b → c: b is the last at level 2 but c (drawn at level 2 too) follows.
+    const d = draws(["s", "a", "b", "c"], { a: "s", b: "a", c: "b" });
+    expect(d.b).toMatchObject({ level: 2, elbow: "mid" });
+    expect(d.c).toMatchObject({ level: 2, elbow: "end" });
+  });
+
+  test("an attachment child under a capped row with derived rows draws no line past the cap", () => {
+    const capped = treeDraw({ depth: 2, lasts: [true, true, true], kids: true });
+    const child = attachDraw(capped, true);
+    expect(child.lines.length).toBeLessThanOrEqual(3);
+    // The derived rows below draw at level 2: the child keeps that line.
+    expect(child.lines[2]).toBe(true);
+  });
+
+  test("a two-row cycle roots where lineageOrder roots it: the first in map order, not the newest", () => {
+    // p is newer (handed in first), q comes first in the map.
+    const rail = lin(["p", "q"], { p: "q", q: "p" }, ["q", "p"]).map(({ row, spot }) => `${row}@${spot.depth}`);
+    const page = lineageOrder([
+      { id: "q", role: "plan", derivedFrom: "p", page: null },
+      { id: "p", role: "plan", derivedFrom: "q", page: null },
+    ]).map((r) => `${r.page.id}@${r.depth}`);
+    expect(page).toEqual(["q@0", "p@1"]);
+    expect(rail).toEqual(page);
   });
 });
