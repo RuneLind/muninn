@@ -9,7 +9,9 @@
  * a fold holding a DecisionLog shows its count, that a paragraph and a list
  * share one right edge at the 78ch reading measure while the figures keep the
  * column, that a fold inside a Historic, a Callout or a Query card takes no
- * measure padding of its own, and that nothing scrolls sideways at 390 px in either lens or theme.
+ * measure padding of its own, that a line-owning Fact around prose stays in the
+ * measure while a table it wraps keeps the column, and that nothing scrolls
+ * sideways at 390 px in either lens or theme.
  * The first-screen numbers come from `countFirstScreen`, the rule
  * `scripts/first-screen-measure.ts` measures real pages with.
  *
@@ -195,6 +197,19 @@ const nestedPage = [
   "</Fold>",
   "",
   "</Query>",
+  "",
+  // Line-owning Facts: one around prose, one around a table (fix round 2).
+  '<Fact n="1" v="ok">',
+  "Faktaavsnitt. " + LONG.repeat(3),
+  "</Fact>",
+  "",
+  '<Fact n="2" v="ok">',
+  "",
+  "| Etappe | Meter |",
+  "|---|---:|",
+  "| Etappe 1 | 800 |",
+  "",
+  "</Fact>",
   "",
   '<Callout tone="info">',
   "",
@@ -434,6 +449,39 @@ test("a fold's prose ends on the 78ch edge wherever the fold sits, and a fold in
   }
 });
 
+test("a line-owning Fact around prose ends on the 78ch edge; one around a table gives the table the column (fix round 2)", async ({ page: p }) => {
+  await open(p, { rel: NESTED_REL, lens: "all" });
+  const g = await p.evaluate(() => {
+    const a = document.querySelector<HTMLElement>(".wiki-article")!;
+    const wrap = document.querySelector<HTMLElement>(".wiki-article-wrap")!;
+    const measureRight = a.getBoundingClientRect().right - parseFloat(getComputedStyle(a).paddingRight);
+    const ws = getComputedStyle(wrap);
+    const columnRight = wrap.getBoundingClientRect().right - parseFloat(ws.paddingRight) - (wrap.offsetWidth - wrap.clientWidth);
+    const facts = [...a.querySelectorAll<HTMLElement>(":scope > .fc-mark-block")];
+    const prose = facts.find((f) => f.textContent?.includes("Faktaavsnitt"))!;
+    const text = [...prose.childNodes].find((n) => n.nodeType === 3 && (n.textContent ?? "").includes("Faktaavsnitt"))!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const table = facts.map((f) => f.querySelector<HTMLElement>(":scope > table")).find(Boolean)!;
+    return {
+      measureRight,
+      columnRight,
+      facts: facts.length,
+      proseBox: prose.getBoundingClientRect().right,
+      proseText: Math.max(...[...range.getClientRects()].map((r) => r.right)),
+      table: table.getBoundingClientRect().right,
+    };
+  });
+  expect(g.facts).toBe(2);
+  expect(g.columnRight - g.measureRight).toBeGreaterThan(20);
+  // The prose Fact's box and its text end on the measure, the text filling it to within a word.
+  expect(Math.abs(g.proseBox - g.measureRight)).toBeLessThan(1);
+  expect(g.proseText).toBeLessThanOrEqual(g.measureRight + 0.5);
+  expect(g.proseText).toBeGreaterThan(g.measureRight - 80);
+  // The table the other Fact wraps reaches the column, as a bare table does.
+  expect(Math.abs(g.table - g.columnRight)).toBeLessThan(1);
+});
+
 test("a Done write's reload reopens no lane the reader closed, keeps one the reader opened, and keeps the status rows expanded", async ({ page: p }) => {
   await open(p, { rel: DONE_REL });
   expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
@@ -453,40 +501,59 @@ test("a Done write's reload reopens no lane the reader closed, keeps one the rea
   await expect(p.locator(".wiki-article section.status-rows a[href='https://example.test/godkjenning']")).toBeVisible();
 });
 
-test("Back returns to the same place: the lane the reader closed stays closed, the status rows stay expanded (fix round 1 batch 5)", async ({ page: p }) => {
-  await open(p, { rel: BACK_REL });
-  // The reader's own lens choice: `?lens=` is for the first render only, and
-  // Back renders the entry in the stored lens.
-  await p.evaluate((k) => localStorage.setItem(k, "overview"), LENS_KEY);
-  expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
-  // The viewer's own lanes closed, the status rows expanded: both differ from
-  // what a fresh render of the page draws.
-  await p.locator(".wiki-article .nm-lane[data-kind='you'][data-role='utvikler'] > summary").click();
-  await p.locator(".wiki-article .nm-lane[data-kind='waiting'] > summary").click();
-  const toggle = p.locator(".wiki-article section.status-rows > button.sr-all");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  const link = p.locator(".wiki-article a", { hasText: "sykkelbane" }).last();
-  await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
-  // The heading above the link, against the pane's top.
-  const where = () =>
-    p.evaluate(() => {
-      const wrap = document.getElementById("articleWrap")!;
-      const h = [...document.querySelectorAll(".wiki-article h2, .wiki-article h3")].find((e) => e.textContent?.includes("Merket"))!;
-      return { scrollTop: wrap.scrollTop, y: Math.round(h.getBoundingClientRect().top - wrap.getBoundingClientRect().top) };
-    });
-  const before = await where();
-  expect(before.scrollTop).toBeGreaterThan(2000);
-  await link.click();
-  await expect(p).toHaveURL(/relPath=plans%2Fsykkelbane\.mdx/);
-  await expect(p.locator(".wiki-article h1, .wiki-article-head")).toContainText("Ny sykkelbane langs elva");
-  await p.goBack();
-  await expect(p).toHaveURL(/relPath=plans%2Fsykkelbane-lang\.mdx/);
-  await expect(p.locator(".wiki-article-head")).toContainText("Sykkelbanen, lang side");
-  await expect.poll(async () => (await where()).y).toBe(before.y);
-  expect(await laneState(p)).toEqual(["you/utvikler:closed", "waiting/utvikler:closed", "you/fag:closed"]);
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-});
+/** Back's variants: the stored lens the reader chose, or none, and the
+ *  `?lens=` the page was opened with (fix round 2). */
+const BACK_VARIANTS = [
+  { stored: "overview", lens: "overview" },
+  { stored: null, lens: "overview" },
+  { stored: null, lens: "all" },
+] as const;
+
+for (const v of BACK_VARIANTS) {
+  test(`Back returns to the same place: the lane the reader closed stays closed, the status rows stay expanded (stored lens ${v.stored ?? "none"}, ?lens=${v.lens})`, async ({ page: p }) => {
+    await open(p, { rel: BACK_REL, lens: v.lens });
+    // `?lens=` is for the first render only, and Back renders the entry in the
+    // stored lens (All when none is stored), as on main.
+    if (v.stored) await p.evaluate(([k, l]) => localStorage.setItem(k, l), [LENS_KEY, v.stored] as const);
+    expect(await laneState(p)).toEqual(["you/utvikler:open", "waiting/utvikler:open", "you/fag:closed"]);
+    // The viewer's own lanes closed, the status rows expanded: both differ from
+    // what a fresh render of the page draws.
+    await p.locator(".wiki-article .nm-lane[data-kind='you'][data-role='utvikler'] > summary").click();
+    await p.locator(".wiki-article .nm-lane[data-kind='waiting'] > summary").click();
+    const toggle = p.locator(".wiki-article section.status-rows > button.sr-all");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const link = p.locator(".wiki-article a", { hasText: "sykkelbane" }).last();
+    await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
+    // The heading above the link, against the pane's top.
+    const where = () =>
+      p.evaluate(() => {
+        const wrap = document.getElementById("articleWrap")!;
+        const h = [...document.querySelectorAll(".wiki-article h2, .wiki-article h3")].find((e) => e.textContent?.includes("Merket"))!;
+        return { scrollTop: wrap.scrollTop, y: Math.round(h.getBoundingClientRect().top - wrap.getBoundingClientRect().top) };
+      });
+    const before = await where();
+    expect(before.scrollTop).toBeGreaterThan(2000);
+    await link.click();
+    await expect(p).toHaveURL(/relPath=plans%2Fsykkelbane\.mdx/);
+    await expect(p.locator(".wiki-article h1, .wiki-article-head")).toContainText("Ny sykkelbane langs elva");
+    await p.goBack();
+    await expect(p).toHaveURL(/relPath=plans%2Fsykkelbane-lang\.mdx/);
+    await expect(p.locator(".wiki-article-head")).toContainText("Sykkelbanen, lang side");
+    expect(await laneState(p)).toEqual(["you/utvikler:closed", "waiting/utvikler:closed", "you/fag:closed"]);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    if (v.stored === "overview") {
+      await expect.poll(async () => (await where()).y).toBe(before.y);
+    } else {
+      // Pre-existing, not this PR's: Back in All lands 23 px off, and a page
+      // opened with `?lens=overview` and no stored lens comes back in All 32 px
+      // off, the same on main e9cf1538 (fix round 2). The bound keeps the
+      // lanes and rows from adding to it.
+      await p.waitForTimeout(500);
+      expect(Math.abs((await where()).y - before.y)).toBeLessThanOrEqual(40);
+    }
+  });
+}
 
 test.describe("at 390 px nothing scrolls sideways", () => {
   for (const lens of ["overview", "all"] as const) {

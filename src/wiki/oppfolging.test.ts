@@ -1289,6 +1289,17 @@ describe("D23: «Oppfølging» under the summary box on the page render", () => 
     }
   });
 
+  test("the comment lands after a line written directly above the block, not before it (fix round 2)", () => {
+    // No blank line between the prose and the block: the block before the
+    // block's old place is that prose, so a mark one block early sits above it.
+    const tight = [...tldr, "Prosa mellom.", "", "Rett over blokken.", ...block, "Prosa etter.", ""].join("\n");
+    const html = page(tight);
+    expect(html.match(/<!--nm-home-->/g)).toHaveLength(1);
+    const order = at(html, 'class="next-moves', "Prosa mellom.", "Rett over blokken.", "<!--nm-home-->", "Prosa etter.");
+    expect(order.every((x) => x >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
   test("a block after the first top-level Fold, one with no lane, or one above the box stays", () => {
     const afterFold = [...tldr, "Prosa mellom.", "", ...fold, ...block].join("\n");
     expect(page(afterFold).indexOf("next-moves")).toBeGreaterThan(page(afterFold).indexOf("Inni folden."));

@@ -34,7 +34,9 @@ export const WIKI_MEASURE = "78ch";
  *  tables, charts, mermaid, code (fences, tabs, AnnotatedCode, Diff, FileTree),
  *  case boards, Query cards, rule trees, diagrams, the decision views, figures
  *  and folds. `wiki-reading-width.test.ts` renders every block component and
- *  fails on one that is in neither this list nor its IN_MEASURE list. */
+ *  fails on one that is in neither this list nor its IN_MEASURE list.
+ *  A line-owning `<Fact>` ({@link FACT_BLOCK}) is not here: it holds prose and
+ *  stays in the measure, and a block of this list inside it reaches the column. */
 export const FULL_COLUMN = [
   ".tldr",
   ".next-moves",
@@ -49,8 +51,6 @@ export const FULL_COLUMN = [
   ".annotated-code",
   ".diff",
   ".filetree",
-  // A block-form <Fact>, which can wrap a table.
-  ".fc-mark-block",
   ".diagram",
   ".vc",
   ".caseboard",
@@ -66,6 +66,11 @@ export const FULL_COLUMN = [
   "details.fold",
 ] as const;
 
+/** The block form of `<Fact>`: a Fact tag owning its whole line, nearly always
+ *  around prose, so it stays in the measure; a table or code it wraps reaches
+ *  the column through it. */
+export const FACT_BLOCK = ".fc-mark-block";
+
 const PEEK = ".wiki-ref-peek";
 /** The page article. The Ask answer renders into the same column as
  *  `.wiki-article.wiki-ask-article` with its sources and follow-up bar beside
@@ -76,11 +81,17 @@ const ART = ".wiki-article-wrap .wiki-article:not(.wiki-ask-article)";
  *  they sit directly in the article or a fold's body. The export shell calls it
  *  for its `.export-scroll` table wrapper. */
 export function fullColumnCss(blocks: string): string {
-  return `${ART} > :is(${blocks}),
-    ${ART} details.fold:not(${PEEK} *) > .fold-body > :is(${blocks}) {
+  return `${placed(`:is(${blocks})`)} {
       margin-right: calc(-1 * var(--rw-extra));
       max-width: none;
     }`;
+}
+
+/** `el` directly in the article or a fold's body, bare or as the direct child
+ *  of a line-owning Fact there ({@link FACT_BLOCK}). */
+function placed(el: string): string {
+  const fold = `${ART} details.fold:not(${PEEK} *) > .fold-body`;
+  return [ART, fold].flatMap((at) => [`${at} > ${el}`, `${at} > ${FACT_BLOCK} > ${el}`]).join(",\n    ");
 }
 
 export function readingWidthCss(): string {
@@ -105,8 +116,7 @@ export function readingWidthCss(): string {
       padding-right: calc(1rem + var(--rw-extra));
     }
     ${fullColumnCss(full)}
-    ${ART} > table,
-    ${ART} details.fold:not(${PEEK} *) > .fold-body > table {
+    ${placed("table")} {
       width: calc(100% + var(--rw-extra));
     }
     ${ART} > .callout,

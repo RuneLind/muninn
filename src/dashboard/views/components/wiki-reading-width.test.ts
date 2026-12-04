@@ -31,6 +31,9 @@ const IN_MEASURE = [
   "ul:not([class])",
   "p.dgm-unavailable", // a Diagram or Steps whose file is missing: one line
   "p.stp-unavailable",
+  // A line-owning Fact: prose in a rail. A wide block it wraps reaches the
+  // column through it ("the reading width's reach" below).
+  "div.fc-mark-block",
 ] as const;
 
 /** Components with no top-level block of their own: each renders inside its
@@ -52,8 +55,9 @@ const SAMPLES: Readonly<Record<string, string>> = {
   CodeTabsFallback: "<CodeTabs>\ntext only\n</CodeTabs>",
   Tab: '<Tab label="a">\n```ts\nx\n```\n</Tab>',
   FactCheck: '<FactCheck date="2026-01-01" ok="1" warn="0" bad="0">\n1. claim\n</FactCheck>',
-  // The block form of the inline `Fact`: it can wrap a table.
-  FactBlock: '<Fact n="1" v="ok">\n| A | B |\n|---|---|\n| 1 | 2 |\n</Fact>',
+  // The block form of the inline `Fact`, around prose (the usual case) and around a table.
+  FactProse: '<Fact n="1" v="ok">\nA claim that owns its line.\n</Fact>',
+  FactTable: '<Fact n="1" v="ok">\n| A | B |\n|---|---|\n| 1 | 2 |\n</Fact>',
   Embed: '<Embed src="x.html" />',
   Fold: '<Fold title="t">\nbody\n</Fold>',
   Historic: '<Historic since="x">\nold\n</Historic>',
@@ -146,6 +150,31 @@ describe("the reading width's reach", () => {
   test("the rules reach a page article (control for the selector parse)", () => {
     const hits = matched("wiki-article lens-all");
     expect(hits.length).toBeGreaterThanOrEqual(6);
+  });
+
+  test("a line-owning Fact stays in the measure; a table or code it wraps takes the column (fix round 2)", () => {
+    // The Fact form `renderWikiHtml` draws, at the top level and in a fold's body.
+    const fact = (body: string) => `<div class="fc-mark fc-mark-block fc-mark-ok" data-fact="1">${body}<button class="fc-chip"></button></div>`;
+    const doc = new Window().document;
+    doc.body.innerHTML =
+      '<div class="wiki-article-wrap"><div class="wiki-article lens-all">' +
+      fact("A claim.") +
+      fact("<table></table>") +
+      fact("<pre></pre>") +
+      `<details class="fold"><summary>s</summary><div class="fold-body">${fact("<table></table>")}</div></details></div></div>`;
+    const css = readingWidthCss().replace(/@property[^{]*\{[^}]*\}/g, "");
+    const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sels: m[1]!.split(/,(?![^(]*\))/).map((x) => x.trim()), body: m[2]! }));
+    const by = (el: { matches(sel: string): boolean }, decl: string) => rules.some((r) => r.body.includes(decl) && r.sels.some((sel) => el.matches(sel)));
+    const back = "margin-right: calc(-1 * var(--rw-extra))";
+    const wide = "width: calc(100% + var(--rw-extra))";
+    const FACT_BLOCK = ".fc-mark-block";
+    const facts = Array.from(doc.querySelectorAll(FACT_BLOCK));
+    expect(facts.length).toBe(4);
+    for (const f of facts) expect(by(f, back)).toBe(false);
+    const tables = Array.from(doc.querySelectorAll(`${FACT_BLOCK} > table`));
+    expect(tables.length).toBe(2);
+    for (const t of tables) expect([by(t, back), by(t, wide)]).toEqual([true, true]);
+    expect(by(doc.querySelector(`${FACT_BLOCK} > pre`)!, back)).toBe(true);
   });
 
   test("no rule reaches an Ask answer or anything inside it", () => {
