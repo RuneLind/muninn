@@ -6,8 +6,9 @@
  * the page's own prose, heading, status rows and chart), that the viewer's own
  * lanes are open at render and a Done write's in-place reload reopens none the
  * reader closed, that a status block shows three rows and a real toggle, that
- * a fold holding a DecisionLog shows its count, that body prose, a list, a
- * fold's prose and a Fact's prose reach the same right edge as the figures (the
+ * a fold holding a DecisionLog shows its count, that body prose, a list and a
+ * Fact's prose reach the same right edge as the figures and a fold's prose
+ * fills a fold body that spans the column (the
  * body has no reading width: 78ch prose beside full-column figures was removed,
  * D25), and that nothing scrolls sideways at 390 px in either lens or theme.
  * The first-screen numbers come from `countFirstScreen`, the rule
@@ -426,11 +427,15 @@ test("a fold's prose and a line-owning Fact's prose fill their box: no measure p
       const f = [...a.querySelectorAll("details.fold")].find((d) => d.querySelector(":scope > summary")?.textContent?.includes(title))!;
       const b = f.querySelector<HTMLElement>(":scope > .fold-body")!;
       const pad = parseFloat(getComputedStyle(b).paddingRight);
-      return { pad, edge: b.getBoundingClientRect().right - pad, right: widest(b, "Etappen går") };
+      return { pad, box: b.getBoundingClientRect().right, edge: b.getBoundingClientRect().right - pad, right: widest(b, "Etappen går") };
     };
     const fact = [...a.querySelectorAll<HTMLElement>(":scope > .fc-mark-block")].find((f) => f.textContent?.includes("Faktaavsnitt"))!;
     return { rem, columnRight, outer: fold("Ytre"), inner: fold("Indre"), factBox: fact.getBoundingClientRect().right, factText: widest(fact, "Faktaavsnitt") };
   });
+  // The boxes themselves span the column: the outer body ends within its
+  // fold's border of the column, the inner body at the outer body's content edge.
+  expect(g.outer.box).toBeGreaterThan(g.columnRight - 3);
+  expect(Math.abs(g.inner.box - g.outer.edge)).toBeLessThan(3);
   for (const f of [g.outer, g.inner]) {
     expect(f.pad).toBeCloseTo(g.rem, 1);
     expect(f.right).toBeLessThanOrEqual(f.edge + 0.5);

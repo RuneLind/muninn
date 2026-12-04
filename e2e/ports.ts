@@ -406,7 +406,7 @@ export const E2E_PORTS = {
   "wiki-decision-run-now": 3199,
   // The quiet header (A): the top bar's «Mer», the status line and «Om siden».
   "wiki-quiet-header": 3261,
-  // Answer first (reader calm PR 2): «Oppfølging» under the summary box, reading width.
+  // Answer first (reader calm PR 2): «Oppfølging» under the summary box; no body reading width (D25).
   "wiki-answer-first": 3262,
   // Mermaid in the reader's palette, readable size and the ⤢ full-window view.
   "wiki-mermaid-readable": 3417,
