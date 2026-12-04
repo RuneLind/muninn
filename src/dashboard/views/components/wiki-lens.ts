@@ -633,11 +633,36 @@ function mountSwitch(article: HTMLElement, host: HTMLElement, ctx: LensContext):
   return sw;
 }
 
+/** Fired on `document` when the reader CHOOSES a lens (a switch button, `v`,
+ *  the rail's switch), with `{ lens }` as its detail; never on a reveal or an
+ *  in-place reload. The rail listens (plan `muninn-wiki-rail-effort-headings`,
+ *  D11). */
+export const LENS_CHOSEN_EVENT = "wiki:lens-chosen";
+
+function fireLensChosen(lens: Lens): void {
+  document.dispatchEvent(new CustomEvent(LENS_CHOSEN_EVENT, { detail: { lens } }));
+}
+
 /** The reader picks `lens` (a switch button, `v`): stored, as D2's choice,
  *  and shown. */
 function chooseLens(article: HTMLElement, ctx: LensContext, lens: Lens): void {
   writeStoredLens(localStore(), lens);
   applyLens(article, ctx, lens);
+  fireLensChosen(lens);
+}
+
+/** The reader picks `lens` somewhere other than the article's own switch (the
+ *  rail's switch, D11): stored, applied to the article on screen when the lens
+ *  set one up, and announced like any choice. */
+export function chooseReaderLens(lens: Lens): void {
+  const article = document.querySelector<HTMLElement>("#articleWrap .wiki-article");
+  const ctx = article ? contexts.get(article) : undefined;
+  if (article && ctx) {
+    chooseLens(article, ctx, lens);
+    return;
+  }
+  writeStoredLens(localStore(), lens);
+  fireLensChosen(lens);
 }
 
 /** The article head beside `article`, whose blocks Overview hides too. */

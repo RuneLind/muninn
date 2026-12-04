@@ -109,6 +109,8 @@ export interface RailViewer {
   /** `group by effort` (P4): on unless the reader stored `toggle:no-efforts`.
    *  Reads nothing on a wiki with no map. */
   effortsOn?: boolean;
+  /** The rail's lens (plan `muninn-wiki-rail-effort-headings`, D5); absent ⇒ All. */
+  lens?: "overview" | "all";
   pins: string[];
   openFolds: string[];
   /** The page the reader has open, if any. */
@@ -862,5 +864,6 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
     // A Jira filter opens every fold, so its chip's count is the rows on screen
     // and `#wikiCount` (the facet's promise; a tag filter makes none).
     expandAll: !!filters.jira,
+    ...(viewer.lens ? { lens: viewer.lens } : {}),
   };
 }

@@ -52,6 +52,13 @@ export function parseStoredLens(raw: unknown): StoredLens | null {
   return l === "agent" ? null : l;
 }
 
+/** The rail's lens (plan `muninn-wiki-rail-effort-headings`, D5): as the
+ *  article's, but without `?lens=`, which stays the article's alone, and
+ *  never Agent — the stored choice, then the wiki's default, then All. */
+export function resolveRailLens(stored: unknown, listingDefault: unknown): StoredLens {
+  return parseStoredLens(stored) ?? parseStoredLens(listingDefault) ?? "all";
+}
+
 export interface LensInputs {
   /** `?lens=` from the URL, raw; consumed once by the caller. */
   url?: string | null;

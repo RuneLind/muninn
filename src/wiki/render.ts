@@ -512,6 +512,20 @@ export interface ViewerRoles {
   preview: boolean;
 }
 
+/** The listing's lens fields (`GET /api/wiki/pages`, plan
+ *  `muninn-wiki-rail-effort-headings` D5, D7): the rail resolves its lens and
+ *  picks its words from them on the start view too, where no page payload is. */
+export function listingLensFields(
+  wiki: string | undefined,
+  readerConfig: WikiReaderConfig | null | undefined,
+  instanceDefault: WikiDefaultLens | undefined,
+): { defaultLens: StoredLens | null; language: QuestionLanguage } {
+  return {
+    defaultLens: pageDefaultLens(wiki, instanceDefault, readerConfig?.defaultLens),
+    language: readerConfig?.language ?? DEFAULT_QUESTION_LANGUAGE,
+  };
+}
+
 export function readerPayload(
   wiki: string | undefined,
   readerConfig: WikiReaderConfig | null | undefined,
