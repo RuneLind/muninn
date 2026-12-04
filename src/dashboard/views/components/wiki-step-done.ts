@@ -21,9 +21,10 @@
  * block above where it is written (D23), and the reader may have moved the
  * viewer's role lanes up (`applyLaneRoles`), so the lanes are put back in
  * source order: blocks by the render's `data-nm-src`, lanes by `data-nm-order`.
- * A `you` lane whose block has no source index, or shares one with another
- * block, pairs nothing; nor does a lane that renders another number of rows
- * than the server counted. Row text is not compared:
+ * When any `you` lane's block has no source index, or shares one with another
+ * block, nothing on the page pairs (Done and the check chips are off for the
+ * whole page); a lane that renders another number of rows than the server
+ * counted pairs nothing either. Row text is not compared:
  * a row shows a wikilink's label and a tag in code as text, which its source
  * does not read as.
  *

@@ -399,8 +399,8 @@ export function formatWebHtml(
     // views' slots agree with what is drawn. Chat keeps the authored order.
     const answerFirst = opts?.views ? answerFirstOrder(authored) : null;
     const blocks = answerFirst?.blocks ?? authored;
-    // Each block's place in the SOURCE, stamped on the reader's «Oppfølging»
-    // block: the reader pairs the server's step list with the rows by it,
+    // Each `<NextMoves>`'s place in the SOURCE (its index among the page's
+    // `<NextMoves>` components at any depth), stamped on the reader's block: the reader pairs the server's step list with the rows by it,
     // since the drawn order is not the source order once a block moved.
     currentNmSource = undefined;
     currentNmMoved = answerFirst?.moved.type === "component" ? answerFirst.moved.children : undefined;
@@ -1593,8 +1593,8 @@ interface MovedStub {
   arrow: "↑" | "↓";
 }
 let currentLaneCards: LaneCards | undefined;
-/** Per `<NextMoves>` body, the block's index among the page's blocks in source
- *  order (`data-nm-src`); reader path only. */
+/** Per `<NextMoves>` body, its index among the page's `<NextMoves>` components
+ *  at any depth, in source order (`data-nm-src`); reader path only. */
 let currentNmSource: Map<Block[], number> | undefined;
 /** The body of the `<NextMoves>` the page render moved (D23); page render only. */
 let currentNmMoved: Block[] | undefined;

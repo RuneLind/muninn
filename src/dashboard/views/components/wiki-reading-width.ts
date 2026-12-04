@@ -36,7 +36,9 @@ export const WIKI_MEASURE = "78ch";
  *  and folds. `wiki-reading-width.test.ts` renders every block component and
  *  fails on one that is in neither this list nor its IN_MEASURE list.
  *  A line-owning `<Fact>` ({@link FACT_BLOCK}) is not here: it holds prose and
- *  stays in the measure, and a block of this list inside it reaches the column. */
+ *  stays in the measure, and a block of this list directly inside it reaches the
+ *  column. Known gap: a fold inside a Fact gets no `--rw-fold` handoff, so its
+ *  prose ends 1rem past the measure (no page has that shape). */
 export const FULL_COLUMN = [
   ".tldr",
   ".next-moves",

@@ -12,7 +12,8 @@ import { FULL_COLUMN, readingWidthCss } from "./wiki-reading-width.ts";
  */
 
 /** The top-level blocks that stay in the measure on purpose: prose and lists
- *  with a frame, none of which wraps code or a table. */
+ *  with a frame. A callout and a Historic can wrap any markdown, a table
+ *  included: those stay in the measure as declared in the PR. */
 const IN_MEASURE = [
   ".callout", // prose in a box; reaches past the edge by its own padding
   ".callout-resolved",
@@ -37,7 +38,8 @@ const IN_MEASURE = [
 ] as const;
 
 /** Components with no top-level block of their own: each renders inside its
- *  parent (`More` in `Tldr`) or as a plain list outside it (`Lane`). */
+ *  parent (`More` in `Tldr`). A `Lane` outside `<NextMoves>` is sampled: it
+ *  renders a plain heading line and its list (IN_MEASURE). */
 const NESTED_ONLY: readonly ComponentName[] = ["More"];
 
 const SAMPLES: Readonly<Record<string, string>> = {

@@ -19,8 +19,10 @@
 
 import { REVEAL_EVENT } from "./wiki-hash-target.ts";
 
-/** A whitespace-only text node. A comment never reaches the reader as a node:
- *  the renderer escapes `<!-- … -->` into visible text. */
+/** A whitespace-only text node. An authored `<!-- … -->` never reaches the
+ *  reader as a node (the renderer escapes it into visible text); the one
+ *  comment the reader does hold, `<!--nm-home-->` (D23), is glued inside the
+ *  next element, so it never sits between two Query cards. */
 const isBlankText = (n: Node): boolean => n.nodeType === 3 /* text */ && !(n.textContent ?? "").trim();
 
 /** The card directly before `card`, past whitespace only. */
