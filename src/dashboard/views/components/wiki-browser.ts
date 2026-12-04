@@ -1760,8 +1760,9 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       setDiscussHandoffEnabled(reader?.discussHandoff === true, reader?.discussAgent === true);
       setSelectionMenuPage(reader);
       const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
-      // An in-place reload, or Back/Forward's place, keeps the lanes the reader opened or closed (reader calm PR 2).
-      const keptLanes = inPlace?.relPath === data.meta.relPath ? inPlace.lanes : keptByPlace(place, currentRelPath, currentPageHash)?.lanes;
+      // An in-place reload of this relPath (`inPlace &&`: a missing relPath never matches) or Back's place keeps the lanes (reader calm PR 2).
+      const keptLens = inPlace && inPlace.relPath === data.meta.relPath ? inPlace.lens : null;
+      const keptLanes = keptLens ? inPlace?.lanes : keptByPlace(place, currentRelPath, currentPageHash)?.lanes;
       enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles, keptLanes });
       // `<Query>` result tables: header-click sorting. No-op without one.
       enhanceQueryTables(articleRoot);
@@ -1791,7 +1792,6 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // The lens (D2's precedence): a `?lens=` the page was opened with, once,
       // then the viewer's stored choice, then the page's default. Before the
       // hash reveal, whose REVEAL_EVENT switches a hidden target's view to All.
-      const keptLens = inPlace && inPlace.relPath === data.meta.relPath ? inPlace.lens : null;
       enhanceLens(articleRoot, {
         language: readerLang,
         agentAvailable: reader?.agentLens === true,

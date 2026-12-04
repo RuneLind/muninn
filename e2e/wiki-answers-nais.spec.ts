@@ -475,7 +475,8 @@ test.describe("the «Oppfølging» block with two groups (acceptance 6)", () => 
     // authored places, below a line of prose, keep one merged line (D39).
     await expect(page.locator(".wiki-article section.question")).toHaveCount(2);
     await expect(page.locator(".wiki-article .q-moved-link")).toHaveText(["Spørsmål S1 og S2 står under Oppfølging ↑"]);
-    await fag.locator(":scope > .nm-head").click();
+    // The viewer's own lane is open at render (reader calm PR 2): no click.
+    await expect(fag).toHaveAttribute("open", "");
     for (const id of ["S1", "S2"]) {
       const c = fag.locator(`section.question[data-question-id="${id}"]`);
       await expect(c.locator("form.q-composer")).toHaveCount(1);
