@@ -191,7 +191,7 @@ function scrollRangeIntoView(root: Element, range: Range): void {
 
 /**
  * Reveal a stretch of text, not an element: the reveal event (from the element
- * at the passage, {@link revealTarget}) and the fold opening of
+ * at each end of the passage, {@link revealTarget}) and the fold opening of
  * {@link revealElement}, then the range's own box is scrolled into every
  * scroller around it on both axes ({@link scrollRangeIntoView}) and the range
  * alone is highlighted for a moment through the CSS Custom Highlight API,
@@ -199,7 +199,14 @@ function scrollRangeIntoView(root: Element, range: Range): void {
  * block holding the range, when there is one) gets the element flash instead.
  */
 export function revealRange(root: Element, range: Range, fallback: Element | null = null): void {
-  revealTarget(root, range.startContainer)?.dispatchEvent(new CustomEvent(REVEAL_EVENT, { bubbles: true }));
+  // From both ends: a range can run past a fold that only its end is inside
+  // (a status block's cut), and an inline card sits at the end. The start goes
+  // last, so a listener that keeps the latest target keeps the start.
+  const c = range.endContainer;
+  const end = (c.nodeType === 1 && range.endOffset > 0 ? c.childNodes[range.endOffset - 1] : undefined) ?? c;
+  for (const n of end === range.startContainer ? [end] : [end, range.startContainer]) {
+    revealTarget(root, n)?.dispatchEvent(new CustomEvent(REVEAL_EVENT, { bubbles: true }));
+  }
   for (const n of [range.startContainer, range.endContainer]) {
     for (let p: Element | null = n.nodeType === 1 ? (n as Element) : n.parentElement; p && p !== root; p = p.parentElement) {
       if (p instanceof HTMLDetailsElement) p.open = true;

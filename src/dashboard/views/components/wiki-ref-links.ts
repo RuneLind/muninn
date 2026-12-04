@@ -48,6 +48,7 @@ import {
   DL_WHEN_CLASS,
   idPrefix,
   READER_ONLY_ATTR,
+  SR_ALL_CLASS,
   type IdLabels,
 } from "../../../format/reader-lens.ts";
 
@@ -272,7 +273,11 @@ function unchipTitleQuotes(root: Element, titles: ReadonlyMap<string, Element>):
     const parent = chip.parentElement;
     if (!parent || parent.closest(SKIP)) continue;
     let start = 0;
-    for (let n = parent.firstChild; n && n !== chip; n = n.nextSibling) start += (n.textContent ?? "").length;
+    // `parent.textContent` holds text and elements only: a comment child (the
+    // moved «Oppfølging»'s `nm-home` mark) counts nothing here either.
+    for (let n = parent.firstChild; n && n !== chip; n = n.nextSibling) {
+      if (n.nodeType === 3 || n.nodeType === 1) start += (n.textContent ?? "").length;
+    }
     const end = start + (chip.textContent ?? "").length;
     const quoted = findRefs(parent.textContent ?? "", new Set(), keys).some(
       (m) => m.start < start && m.end > end && !titles.get(m.key)!.contains(parent),
@@ -440,6 +445,7 @@ export const PEEK_STRIP_SELECTOR = [
   CB_MORE_CLASS,
   CB_OKMORE_CLASS,
   CB_NONEMORE_CLASS,
+  SR_ALL_CLASS,
   DL_WHEN_CLASS,
   CB_LINE_CLASS,
   DC_VIEW_CLASS,

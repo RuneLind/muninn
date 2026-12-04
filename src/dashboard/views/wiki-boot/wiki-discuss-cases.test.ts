@@ -998,3 +998,66 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     document.body.innerHTML = "";
   });
 });
+
+describe("D23: a selection near the moved «Oppfølging» block's boundaries", () => {
+  // The page render draws the block under the summary box; the source holds it
+  // after the prose and the status rows. The context is read in the source's order.
+  const md = page(
+    "<Tldr>",
+    "",
+    "The winter timetable moves to the new harbour file before the first snow.",
+    "",
+    "</Tldr>",
+    "",
+    "The prose the block jumps over opens here and explains why the pier closes early.",
+    "",
+    "<StatusRows>",
+    "",
+    "- **Status:** the ramp work is in progress until the end of the month",
+    "",
+    "</StatusRows>",
+    "",
+    "<NextMoves>",
+    "",
+    '<Lane kind="you" who="harbourmaster">',
+    "",
+    "- Print the boards for the morning boats before the crew arrives.",
+    "",
+    "</Lane>",
+    "",
+    "</NextMoves>",
+    "",
+    "The paragraph after the block's old place tells the crew where the ropes are.",
+  );
+  /** Exact, with the reason in the diff when not. */
+  const exactAt = (r: LocateResult, line: number) =>
+    expect({ found: r.found, reason: r.reason, from: r.fromLine, to: r.toLine }).toEqual({ found: "exact", reason: null, from: line, to: line });
+  test("the render draws the block before the prose it jumps over", async () => {
+    const a = await readerArticle(md);
+    const text = a.textContent ?? "";
+    expect(text.indexOf("Print the boards")).toBeLessThan(text.indexOf("The prose the block jumps over"));
+  });
+  test("the end of the summary box", async () => {
+    const a = await readerArticle(md);
+    exactAt(locate(md, rangeOf(a, "before the first snow.")), lineOf(md, "winter timetable"));
+  });
+  test("the start of the prose the block jumped over", async () => {
+    const a = await readerArticle(md);
+    exactAt(locate(md, rangeOf(a, "The prose the block")), lineOf(md, "The prose the block"));
+  });
+  test("the end of the block that preceded the block's old place, and the start of the one after it", async () => {
+    const a = await readerArticle(md);
+    exactAt(locate(md, rangeOf(a, "until the end of the month")), lineOf(md, "the ramp work"));
+    exactAt(locate(md, rangeOf(a, "The paragraph after")), lineOf(md, "The paragraph after"));
+  });
+  test("the moved block's own first and last words", async () => {
+    const a = await readerArticle(md);
+    exactAt(locate(md, rangeOf(a, "Print the boards")), lineOf(md, "Print the boards"));
+    exactAt(locate(md, rangeOf(a, "before the crew arrives.")), lineOf(md, "Print the boards"));
+  });
+  test("a selection from the moved block into the prose after it, as drawn, is never another place", async () => {
+    const a = await readerArticle(md);
+    const r = locate(md, rangeOf(a, "the crew arrives.", { to: "The prose the block" }));
+    expect(r.found).not.toBe("exact");
+  });
+});

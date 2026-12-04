@@ -1009,6 +1009,10 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(about(page).locator(".wiki-moves-pill-waiting")).toHaveCount(1);
     await expect(about(page).locator(".wiki-moves-pill-you")).toHaveCount(0);
     const lane = page.locator('.wiki-article .nm-lane[data-role="utvikler"]');
+    // The viewer's lane opens at render (reader calm PR 2); closed by the
+    // reader, the control opens it again.
+    await expect(lane).toHaveAttribute("open", "");
+    await lane.locator(":scope > summary").click();
     await expect(lane).not.toHaveAttribute("open", "");
     await ctl.click();
     await expect(lane).toHaveAttribute("open", "");

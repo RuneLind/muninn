@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
+  keptByPlace,
   READING_PLACE_KEY,
   readingPlaceIn,
   restoreReadingPlace,
@@ -85,6 +86,45 @@ describe("the history state", () => {
       { ...PLACE, folds: "1,3" },
       { ...PLACE, scrollTop: Number.NaN },
     ]) {
+      expect(readingPlaceIn({ [READING_PLACE_KEY]: bad })).toBeNull();
+    }
+  });
+});
+
+describe("lanes and status rows (reader calm PR 2 fix round 1 batch 5)", () => {
+  /** A pane with one «Oppfølging» block of two lanes and two status blocks. */
+  function reportPane(lanesOpen: [boolean, boolean], shown: [boolean, boolean]): HTMLElement {
+    const doc = new Window().document;
+    const wrap = doc.createElement("div");
+    const lane = (o: boolean, i: number) =>
+      `<details class="nm-lane" data-kind="you" data-role="r${i}" data-nm-order="${i}"${o ? " open" : ""}><summary class="nm-head">L${i}</summary></details>`;
+    const sr = (o: boolean) => `<section class="status-rows${o ? " lens-show-all" : ""}"><div class="sr-grid"></div></section>`;
+    wrap.innerHTML =
+      `<div class="wiki-article"><section class="next-moves nm-compact"><div class="nm-lanes">${lanesOpen.map(lane).join("")}</div></section>` +
+      `${shown.map(sr).join("")}</div>`;
+    return wrap as unknown as HTMLElement;
+  }
+
+  test("the place keeps each lane's open state and each status block's state; a page with neither keeps no field", () => {
+    const place = snapshotReadingPlace(reportPane([false, true], [true, false]), "plans/a.mdx", "h1")!;
+    expect(place.lanes?.map(([, open]) => open)).toEqual([false, true]);
+    expect(place.statusRows).toEqual([true, false]);
+    expect(readingPlaceIn(withReadingPlace(null, place))).toEqual(place);
+    expect(Object.keys(snapshotReadingPlace(pane([true]), "plans/a.mdx", "h1")!).sort()).toEqual(["folds", "hash", "relPath", "scrollTop"]);
+  });
+
+  test("the render takes them back only on the same page and text", () => {
+    const place = snapshotReadingPlace(reportPane([false, true], [true, false]), "plans/a.mdx", "h1")!;
+    const kept = keptByPlace(place, "plans/a.mdx", "h1")!;
+    expect([...kept.lanes!.values()]).toEqual([false, true]);
+    expect(kept.statusRows).toEqual([true, false]);
+    expect(keptByPlace(place, "plans/b.mdx", "h1")).toBeNull();
+    expect(keptByPlace(place, "plans/a.mdx", "h2")).toBeNull();
+    expect(keptByPlace(null, "plans/a.mdx", "h1")).toBeNull();
+  });
+
+  test("a malformed lane or status field reads as no place", () => {
+    for (const bad of [{ ...PLACE, lanes: [["k", "yes"]] }, { ...PLACE, lanes: "k" }, { ...PLACE, statusRows: [1] }]) {
       expect(readingPlaceIn({ [READING_PLACE_KEY]: bad })).toBeNull();
     }
   });

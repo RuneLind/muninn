@@ -17,10 +17,14 @@
  *
  * Which rendered row is which step comes from `GET /api/wiki/step-done`: per
  * counted `you` lane in source order, how many rows its lists hold, and which
- * row each open step is (`pairStepRows`). The reader may have moved the
+ * row each open step is (`pairStepRows`). The page render may have drawn a
+ * block above where it is written (D23), and the reader may have moved the
  * viewer's role lanes up (`applyLaneRoles`), so the lanes are put back in
- * source order by `data-nm-order` first. A lane that renders another number
- * of rows than the server counted gets no buttons. Row text is not compared:
+ * source order: blocks by the render's `data-nm-src`, lanes by `data-nm-order`.
+ * When any `you` lane's block has no source index, or shares one with another
+ * block, nothing on the page pairs (Done and the check chips are off for the
+ * whole page); a lane that renders another number of rows than the server
+ * counted pairs nothing either. Row text is not compared:
  * a row shows a wikilink's label and a tag in code as text, which its source
  * does not read as.
  *
@@ -102,8 +106,9 @@ function laneRows(lane: HTMLElement): HTMLElement[] {
 /** A rendered lane as the pairing reads it, in DOM order. */
 export interface RenderedLane {
   kind: string;
-  /** Which counted `.next-moves` block the lane sits in, in DOM order: blocks are never reordered. */
-  group: number;
+  /** The source-order index of the `.next-moves` block the lane sits in
+   *  (`data-nm-src`), or null when the block has none or shares it with another. */
+  group: number | null;
   /** Its authored position in that block (`data-nm-order`), or null when the reader never reordered it. */
   order: number | null;
   /** How many rows its own lists render. */
@@ -113,7 +118,8 @@ export interface RenderedLane {
 /**
  * Which rendered row gets which step's key. Lanes are put in source order
  * (block, then `order` where the reader set it, else DOM position); the `n`th
- * `you` lane of that order is the server's lane `n`. A lane pairs only when it
+ * `you` lane of that order is the server's lane `n`. A `you` lane with no
+ * block index pairs nothing on the whole page; a lane pairs only when it
  * renders the number of rows the server counted and holds every open step's
  * row: otherwise it pairs nothing (fail closed). `lane` in the result is the
  * index into `lanes` (DOM order).
@@ -122,8 +128,9 @@ export function pairStepRows(
   lanes: RenderedLane[],
   list: { laneRows: number[]; steps: Pick<ListedStep, "key" | "lane" | "row" | "refusal">[] },
 ): { lane: number; row: number; key: string }[] {
+  if (lanes.some((l) => l.kind === "you" && l.group === null)) return [];
   const pos = new Map<RenderedLane, number>();
-  const seen = new Map<number, number>();
+  const seen = new Map<number | null, number>();
   for (const l of lanes) {
     const n = seen.get(l.group) ?? 0;
     pos.set(l, n);
@@ -131,7 +138,7 @@ export function pairStepRows(
   }
   const source = lanes
     .map((l, dom) => ({ l, dom }))
-    .sort((a, b) => a.l.group - b.l.group || (a.l.order ?? pos.get(a.l)!) - (b.l.order ?? pos.get(b.l)!))
+    .sort((a, b) => (a.l.group ?? -1) - (b.l.group ?? -1) || (a.l.order ?? pos.get(a.l)!) - (b.l.order ?? pos.get(b.l)!))
     .filter((x) => x.l.kind === "you");
   if (source.length !== list.laneRows.length) return [];
   const out: { lane: number; row: number; key: string }[] = [];
@@ -156,14 +163,20 @@ function rowText(li: HTMLElement): string {
   return copy.textContent ?? "";
 }
 
-/** The counted lanes as the pairing reads them. */
-function renderedLanes(article: HTMLElement): { el: HTMLElement; lane: RenderedLane }[] {
-  const blocks: Element[] = [];
-  return countedLanes(article).map((el) => {
-    const block = el.closest(".next-moves")!;
-    if (!blocks.includes(block)) blocks.push(block);
+/** The counted lanes as the pairing reads them. Exported for the DOM test. */
+export function renderedLanes(article: HTMLElement): { el: HTMLElement; lane: RenderedLane }[] {
+  const counted = countedLanes(article).map((el) => ({ el, block: el.closest<HTMLElement>(".next-moves")! }));
+  // A block's source index; null when absent or claimed by two blocks.
+  const owners = new Map<string, Set<HTMLElement>>();
+  for (const { block } of counted) {
+    const src = block.dataset.nmSrc;
+    if (src !== undefined) owners.set(src, (owners.get(src) ?? new Set()).add(block));
+  }
+  return counted.map(({ el, block }) => {
+    const src = block.dataset.nmSrc;
+    const group = src !== undefined && /^\d+$/.test(src) && owners.get(src)!.size === 1 ? Number(src) : null;
     const order = el.dataset.nmOrder !== undefined && /^\d+$/.test(el.dataset.nmOrder) ? Number(el.dataset.nmOrder) : null;
-    return { el, lane: { kind: el.dataset.kind ?? "", group: blocks.indexOf(block), order, rows: laneRows(el).length } };
+    return { el, lane: { kind: el.dataset.kind ?? "", group, order, rows: laneRows(el).length } };
   });
 }
 

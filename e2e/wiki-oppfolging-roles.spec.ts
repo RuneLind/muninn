@@ -295,16 +295,21 @@ test("preview:role fag: the fag lane first and «til deg», --lens overview open
   expect(await mark.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--status-warning", "backgroundColor"));
   await expect(fag.locator(":scope > .nm-head > .nm-since")).toHaveText(/^stilt 07\.10(\.2026)? · \d+ d$/);
   await expect(fag.locator(".nm-cta-open")).toHaveText("Se og svar ▸");
-  await expect(fag.locator(".nm-cta-close")).toBeHidden();
+  // The viewer's lane opens at render (reader calm PR 2): «Skjul» shows.
+  await expect(fag).toHaveAttribute("open", "");
+  await expect(fag.locator(".nm-cta-open")).toBeHidden();
+  await expect(fag.locator(".nm-cta-close")).toBeVisible();
   await expect(fag.locator(".nm-peek .nm-qid")).toHaveText(["S1", "S2"]);
   // Once the answer client loads, the count follows the ids.
   await expect(fag.locator(".nm-prog")).toHaveText("· 0 av 2 besvart");
   // The other lanes keep their own actions.
   await expect(lanes(page).nth(1).locator(".nm-cta-open")).toHaveText("Se alle ▸");
   await expect(lanes(page).nth(3).locator(".nm-cta-open")).toHaveText("Se ▸");
-  await fag.locator(":scope > .nm-head").click();
   await expect(fag.locator(".nm-cta-close")).toHaveText("Skjul ▴");
-  await expect(fag.locator(".nm-cta-open")).toBeHidden();
+  // Closed by the reader, it shows its action again.
+  await fag.locator(":scope > .nm-head").click();
+  await expect(fag.locator(".nm-cta-close")).toBeHidden();
+  await expect(fag.locator(".nm-cta-open")).toHaveText("Se og svar ▸");
 
   const post = await fetch(`${PREVIEW_BASE}/api/wiki/answers`, {
     method: "POST",

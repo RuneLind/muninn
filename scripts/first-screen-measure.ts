@@ -2,7 +2,8 @@
 /// <reference lib="dom.iterable" />
 /**
  * Measure a /wiki reader page's first screen: how many chips and controls sit
- * above the first sentence of the summary, and where the lanes start.
+ * above the first sentence of the summary, where the summary box ends and
+ * where the lanes start (and the gap between those two).
  *
  *   bun scripts/first-screen-measure.ts <reader url> [<reader url> …] [--width 1500] [--height 950] [--json]
  *
@@ -26,6 +27,10 @@ export interface FirstScreen {
   firstSentenceY: number | null;
   /** Viewport y of the first lane's top, at scroll 0; null with no lane. */
   lanesY: number | null;
+  /** Viewport y of the summary box's bottom edge, at scroll 0; null with no box. */
+  summaryBottomY: number | null;
+  /** From the summary box's bottom to the first lane's top; null without both. */
+  summaryToLane: number | null;
   /** The counted items above the first sentence, as text, for a human to read. */
   items: string[];
 }
@@ -81,11 +86,16 @@ export function countFirstScreen(height: number): FirstScreen {
   const bottom = (e: Element) => e.getBoundingClientRect().bottom;
   const aboveEls = firstY === null ? [] : counted.filter((e) => bottom(e) <= firstY + 1);
   const lane = article?.querySelector(".nm-lane") ?? null;
+  const box = article?.querySelector(".tldr") ?? null;
+  const boxBottom = box ? Math.round(bottom(box)) : null;
+  const laneTop = lane ? Math.round(top(lane)) : null;
   return {
     above: aboveEls.length,
     inFirstScreen: counted.filter((e) => top(e) < height).length,
     firstSentenceY: firstY === null ? null : Math.round(firstY),
-    lanesY: lane ? Math.round(top(lane)) : null,
+    lanesY: laneTop,
+    summaryBottomY: boxBottom,
+    summaryToLane: boxBottom === null || laneTop === null ? null : laneTop - boxBottom,
     items: aboveEls.map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || `<${e.tagName.toLowerCase()}>`),
   };
 }
@@ -122,7 +132,7 @@ if (import.meta.main) {
       const r = await page.evaluate(countFirstScreen, height);
       if (json) process.stdout.write(JSON.stringify({ url, lens, ...r }) + "\n");
       else {
-        process.stdout.write(`${url}\n  ${lens} · above first sentence: ${r.above} · in first ${height}px: ${r.inFirstScreen} · first sentence y=${r.firstSentenceY} · lanes y=${r.lanesY}\n`);
+        process.stdout.write(`${url}\n  ${lens} · above first sentence: ${r.above} · in first ${height}px: ${r.inFirstScreen} · first sentence y=${r.firstSentenceY} · summary bottom y=${r.summaryBottomY} · lanes y=${r.lanesY} · summary→lane ${r.summaryToLane ?? "-"} px\n`);
         process.stdout.write(`  items: ${r.items.join(" | ")}\n`);
       }
       await page.close();

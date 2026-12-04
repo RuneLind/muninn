@@ -130,7 +130,7 @@ import { readSliceStartTab, wikiToolsFlag } from "./wiki-read-slice.ts";
 import { enhanceCodeTabs } from "./code-tabs.ts";
 import { enhanceCodeBlocks } from "./code-block-chrome.ts";
 import { enhanceEmbeds } from "./wiki-embed.ts";
-import { bindLaneProgress, enhanceReportBlocks } from "./wiki-report-blocks.ts";
+import { bindLaneProgress, enhanceReportBlocks, laneOpenState, type LaneOpenState } from "./wiki-report-blocks.ts";
 import { enhanceQueryTables } from "./wiki-query-table.ts";
 import { enhanceQueryExplorer } from "./wiki-query-explorer.ts";
 import { enhanceRefLinks, hideRefPeek } from "./wiki-ref-links.ts";
@@ -141,10 +141,11 @@ import {
   lensKeyToggles,
   lensOf,
   removeLensSwitch,
+  statusRowsShown,
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
-import { documentCameBack, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
+import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
@@ -415,7 +416,7 @@ let pendingUrlLens!: string | null;
  *  keyed by the page's relPath: the reloaded page keeps it, unstored. In the
  *  Agent lens, also the pane's inputs and card, which the new pane shows as
  *  possibly stale instead of starting a plan-card child. */
-let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot } | null = null;
+let inPlaceLens: { relPath: string; lens: Lens; agent?: AgentPaneSnapshot; lanes?: LaneOpenState; statusRows?: boolean[] } | null = null;
 /** The reader's place (open folds, scroll) on the history entry Back/Forward
  *  returns to, for the page fetch that entry starts. Only popstate sets it: a
  *  click or a reload opens a page as authored. */
@@ -1759,7 +1760,10 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       setDiscussHandoffEnabled(reader?.discussHandoff === true, reader?.discussAgent === true);
       setSelectionMenuPage(reader);
       const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
-      enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles });
+      // An in-place reload of this relPath (`inPlace &&`: a missing relPath never matches) or Back's place keeps the lanes (reader calm PR 2).
+      const keptLens = inPlace && inPlace.relPath === data.meta.relPath ? inPlace.lens : null;
+      const keptLanes = keptLens ? inPlace?.lanes : keptByPlace(place, currentRelPath, currentPageHash)?.lanes;
+      enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles, keptLanes });
       // `<Query>` result tables: header-click sorting. No-op without one.
       enhanceQueryTables(articleRoot);
       // Two or more adjacent `<Query>` cards: a search box and `uses` chips.
@@ -1788,7 +1792,6 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       // The lens (D2's precedence): a `?lens=` the page was opened with, once,
       // then the viewer's stored choice, then the page's default. Before the
       // hash reveal, whose REVEAL_EVENT switches a hidden target's view to All.
-      const keptLens = inPlace && inPlace.relPath === data.meta.relPath ? inPlace.lens : null;
       enhanceLens(articleRoot, {
         language: readerLang,
         agentAvailable: reader?.agentLens === true,
@@ -1802,6 +1805,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         },
         barHost: document.getElementById("wikiBreadcrumb"),
         onApply: (lens, had) => applyHeaderLens(articleRoot, document.getElementById("wikiBreadcrumb"), lens, had),
+        keptStatusRows: keptLens ? inPlace?.statusRows : keptByPlace(place, currentRelPath, currentPageHash)?.statusRows,
         initial: resolveLens({
           url: pendingUrlLens,
           inPlace: keptLens,
@@ -2145,7 +2149,7 @@ function consumeUrlLens(): void {
 function reloadPageInPlace(relPath: string | undefined, name?: string): void {
   const lens = renderedArticle && renderedArticle.relPath === relPath ? lensOf(renderedArticle.el) : null;
   inPlaceLens = lens
-    ? { relPath: renderedArticle!.relPath, lens, ...(lens === "agent" ? { agent: snapshotAgentPane(renderedArticle!.el) } : {}) }
+    ? { relPath: renderedArticle!.relPath, lens, lanes: laneOpenState(renderedArticle!.el), statusRows: statusRowsShown(renderedArticle!.el), ...(lens === "agent" ? { agent: snapshotAgentPane(renderedArticle!.el) } : {}) }
     : null;
   try {
     if (relPath) loadPageByRelPath(relPath, false, false);

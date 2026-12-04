@@ -131,7 +131,7 @@ describe("the compact «Oppfølging» block on the reader (D13, D14)", () => {
   const html = reader(PAGE);
 
   test("title, count line and one <details> per lane, blocked last", () => {
-    expect(html).toContain('<section class="next-moves nm-compact" data-lang="no">');
+    expect(html).toContain('<section class="next-moves nm-compact" data-lang="no" data-nm-src="0">');
     expect(html).toContain('<div class="nm-title-row" data-reader-only><span class="nm-title" role="heading" aria-level="3">Oppfølging</span>');
     expect(html).toContain(
       '<span class="nm-sum">2 oppgaver for utvikler · 2 spørsmål til fag · Venter på jus: 1 oppgave · 1 blokkert</span>',
@@ -1235,5 +1235,79 @@ describe("D2: a waiting-lane item that only names its card", () => {
     // S5 is a card in no lane's hold here: a duplicated id stays in place.
     const html = reader([...nm([lane('kind="waiting" role="fag"', ["- **S4**", "- **S5**"])]), "", ...question("S4"), "", ...question("S5"), "", ...question("S5")].join("\n"));
     expect(fagBody(html)).toBe('<div class="nm-body"><ul><li><strong>S5</strong></li></ul>');
+  });
+});
+
+describe("D23: «Oppfølging» under the summary box on the page render", () => {
+  const tldr = ["<Tldr>", "", "Kort fortalt.", "", "</Tldr>", ""];
+  const status = ["<StatusRows>", "", "- **Status:** pågår", "", "</StatusRows>", ""];
+  const block = [...nm([lane('kind="waiting" role="fag"', ["- **S1** — frist fredag"])]), ""];
+  const card = ["<Question id=\"S1\" to=\"fag\">", "", "Skal brevet sendes?", "", "</Question>", ""];
+  const fold = ['<Fold title="Logg">', "", "Inni folden.", "", "</Fold>", ""];
+  const md = [...tldr, "Prosa mellom.", "", "## Oppsummering", "", ...status, ...card, ...block, ...fold].join("\n");
+  const opts = (m: string) => ({ question: questionRenderOptionsFor(m, { language: "no" } as never, true, "Eier (X111111)"), language: "no" as const });
+  const page = (m: string) => renderWikiHtml(m, () => undefined, { ...opts(m), views: true });
+  const at = (html: string, ...marks: string[]) => marks.map((m) => html.indexOf(m));
+  const stubs = (html: string) => [...html.matchAll(/<a class="q-moved-link" href="#[^"]+">([^<]*)<\/a>/g)].map((m) => m[1]);
+
+  test("the block follows the box, before the page's own prose, heading and status rows", () => {
+    const html = page(md);
+    const order = at(html, 'class="tldr', 'class="next-moves', "Prosa mellom.", "Oppsummering", 'class="status-rows', "Inni folden.");
+    expect(order.every((x) => x >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Nothing of the page's own sits between the box and the block.
+    expect(html.slice(html.indexOf('class="tldr'), html.indexOf('class="next-moves'))).not.toMatch(/Prosa|Oppsummering|status-rows/);
+  });
+
+  test("a card written above the block's old place points up at it now, as drawn", () => {
+    expect(stubs(page(md))).toEqual(["Spørsmål S1 står under Oppfølging ↑"]);
+    // The reader's other renders keep the authored order, so there it points down.
+    expect(stubs(renderWikiHtml(md, () => undefined, opts(md)))).toEqual(["Spørsmål S1 står under Oppfølging ↓"]);
+  });
+
+  test("chat and every render without the page flag keep the authored order", () => {
+    for (const html of [formatWebHtml(md), renderWikiHtml(md, () => undefined, opts(md))]) {
+      const order = at(html, "Prosa mellom.", 'class="status-rows', "next-moves");
+      expect(order.every((x) => x >= 0)).toBe(true);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    }
+  });
+
+  test("the moved block is marked, and a comment holds its place in the source, glued to what follows", () => {
+    const html = page(md);
+    expect(html.match(/data-nm-moved/g)).toHaveLength(1);
+    expect(html.match(/<!--nm-home-->/g)).toHaveLength(1);
+    // After the card written above the block, before the fold written after it.
+    const order = at(html, 'class="next-moves', "Skal brevet sendes?", "<!--nm-home-->", "Inni folden.");
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // No newline of its own: the spacing passes read the same bytes as without it.
+    expect(html).not.toMatch(/\n<!--nm-home-->|<!--nm-home-->\n/);
+    // Nothing moved, nothing marked.
+    for (const other of [renderWikiHtml(md, () => undefined, opts(md)), page([...tldr, ...block, "Prosa etter."].join("\n"))]) {
+      expect(other).not.toContain("nm-home");
+      expect(other).not.toContain("data-nm-moved");
+    }
+  });
+
+  test("the comment lands after a line written directly above the block, not before it (fix round 2)", () => {
+    // No blank line between the prose and the block: the block before the
+    // block's old place is that prose, so a mark one block early sits above it.
+    const tight = [...tldr, "Prosa mellom.", "", "Rett over blokken.", ...block, "Prosa etter.", ""].join("\n");
+    const html = page(tight);
+    expect(html.match(/<!--nm-home-->/g)).toHaveLength(1);
+    const order = at(html, 'class="next-moves', "Prosa mellom.", "Rett over blokken.", "<!--nm-home-->", "Prosa etter.");
+    expect(order.every((x) => x >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  test("a block after the first top-level Fold, one with no lane, or one above the box stays", () => {
+    const afterFold = [...tldr, "Prosa mellom.", "", ...fold, ...block].join("\n");
+    expect(page(afterFold).indexOf("next-moves")).toBeGreaterThan(page(afterFold).indexOf("Inni folden."));
+    const noLane = [...tldr, "Prosa mellom.", "", "<NextMoves>", "", "- bare tekst", "", "</NextMoves>", ""].join("\n");
+    expect(page(noLane).indexOf("bare tekst")).toBeGreaterThan(page(noLane).indexOf("Prosa mellom."));
+    const above = [...block, "Prosa mellom.", "", ...tldr].join("\n");
+    expect(page(above).indexOf("next-moves")).toBeLessThan(page(above).indexOf('class="tldr'));
+    const noBox = ["Prosa mellom.", "", ...status, ...block].join("\n");
+    expect(page(noBox).indexOf("next-moves")).toBeGreaterThan(page(noBox).indexOf("status-rows"));
   });
 });

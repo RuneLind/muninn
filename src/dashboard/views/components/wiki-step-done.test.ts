@@ -187,3 +187,20 @@ test("the list preview names every step, every removed line and every renumberin
   expect(html).toContain("data-step-done-all-confirm>Remove all 2</button>");
   expect(renumberAllLine([])).toBe("");
 });
+
+test("a you lane whose block has no source index pairs nothing on the page (fail closed)", () => {
+  const unplaced: RenderedLane = { kind: "you", group: null, order: null, rows: 2 };
+  expect(pairStepRows([lane("you", 0, null, 2), unplaced], list)).toEqual([]);
+  // Another kind without one decides nothing.
+  expect(pairStepRows([{ kind: "settled", group: null, order: null, rows: 0 }, lane("you", 0, 0, 2), lane("you", 1, 0, 2)], list).map((p) => p.key)).toEqual(["a1", "a2", "b1", "b2"]);
+});
+
+test("blocks pair by their source index, not their DOM position", () => {
+  // DOM order: the block written second (source 3), then the first (source 1).
+  expect(pairStepRows([lane("you", 3, null, 2), lane("you", 1, null, 2)], list)).toEqual([
+    { lane: 1, row: 0, key: "a1" },
+    { lane: 1, row: 1, key: "a2" },
+    { lane: 0, row: 0, key: "b1" },
+    { lane: 0, row: 1, key: "b2" },
+  ]);
+});

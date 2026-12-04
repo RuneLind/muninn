@@ -10,12 +10,13 @@
  * out what the reader adds and the source does not hold ({@link DISCUSS_TEXT_SKIP},
  * {@link DISCUSS_TEXT_HIDDEN}), and reads a list the reader reorders (a
  * DecisionLog's items by `data-dl-order`, an «Oppfølging» block's lanes by
- * `data-nm-order`) in its authored order. Only the few dozen characters next
+ * `data-nm-order`, the «Oppfølging» block the page render drew under the
+ * summary box at its `nm-home` comment) in its authored order. Only the few dozen characters next
  * to the selection matter; an addition this reading does not know of makes the
  * context disagree, and the server falls back to the heading's section.
  */
 
-import { DL_ORDER_ATTR, DL_SEP_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
+import { DL_ORDER_ATTR, DL_SEP_ATTR, NM_HOME_MARK, NM_MOVED_ATTR, READER_ONLY_ATTR } from "../../../format/reader-lens.ts";
 import { DISCUSS_CONTEXT_KEY_CHARS, HANDOFF_CONTEXT_MAX } from "../../../wiki/discuss-bounds.ts";
 import { locateKey } from "../../../wiki/locate-key.ts";
 import { FACT_CHIP_SELECTOR, PEEK_CLASS } from "./wiki-ref-dom.ts";
@@ -124,6 +125,7 @@ export const DISCUSS_TEXT_HIDDEN = [
 
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
+const COMMENT_NODE = 8;
 const HEAD_RE = /^H[1-4]$/;
 /** The attribute `applyLaneRoles` keeps each lane's authored place in. */
 const NM_ORDER_ATTR = "data-nm-order";
@@ -165,16 +167,51 @@ function childrenInOrder(el: Element): Node[] {
   return kids;
 }
 
+/** D23: the «Oppfølging» block drawn above its place and the comment where
+ *  the source holds it, when the article has exactly one of each outside its
+ *  peek cards (a peek's copy is never moved back). */
+function movedBlock(article: Element): { block: Element; home: Comment } | null {
+  const blocks = Array.from(article.querySelectorAll(`[${NM_MOVED_ATTR}]`)).filter((b) => !b.closest(`.${PEEK_CLASS}`));
+  if (blocks.length !== 1) return null;
+  const homes: Comment[] = [];
+  const walk = (n: Node): void => {
+    for (let c = n.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === COMMENT_NODE && (c as Comment).data === NM_HOME_MARK) homes.push(c as Comment);
+      else if (c.nodeType === ELEMENT_NODE && !(c as Element).classList.contains(PEEK_CLASS)) walk(c);
+    }
+  };
+  walk(article);
+  const block = blocks[0]!;
+  return homes.length === 1 && !block.contains(homes[0]!) ? { block, home: homes[0]! } : null;
+}
+
 function readingUnits(article: Element): Unit[] {
   const units: Unit[] = [];
   let heading: Element | null = null;
+  const moved = movedBlock(article);
+  let atHome = false;
   const visit = (node: Node, skipped: boolean, hidden: boolean): void => {
     if (node.nodeType === TEXT_NODE) {
       units.push({ node: node as Text, text: (node as Text).data, skipped, hidden, heading });
       return;
     }
+    // The moved block is read where the source holds it, in its own place's
+    // states, not the comment's.
+    if (moved && node === moved.home) {
+      let s = false;
+      let h = false;
+      for (let p = moved.block.parentElement; p && p !== article; p = p.parentElement) {
+        s ||= p.matches(DISCUSS_TEXT_SKIP);
+        h ||= p.matches(DISCUSS_TEXT_HIDDEN);
+      }
+      atHome = true;
+      visit(moved.block, s, h);
+      atHome = false;
+      return;
+    }
     if (node.nodeType !== ELEMENT_NODE) return;
     const el = node as Element;
+    if (moved && el === moved.block && !atHome) return;
     const s = skipped || (el !== article && el.matches(DISCUSS_TEXT_SKIP));
     const h = hidden || (el !== article && el.matches(DISCUSS_TEXT_HIDDEN));
     if (!s && !h && HEAD_RE.test(el.tagName)) heading = el;

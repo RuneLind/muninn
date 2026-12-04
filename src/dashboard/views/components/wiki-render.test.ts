@@ -312,7 +312,12 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-11-29, P5 fix round 1 batch 4 correction (the placing bar stays two-sided for an applied edit; the zone-cut relaxation removed): -147 bytes from b7f42e86 (1,040,489) to 1,040,342 (352,113 gzipped), so the pin moves to 1,040,500.
 // 2026-11-29, P5 fix round 2 batch 2 (an Apply's reopened card only where its passage shows; the load's page is the first page rendered; a re-read with no read turns says loading): +258 bytes from 365e0276 (1,040,321) to 1,040,579 (352,175 gzipped), so the pin moves to 1,040,700.
 // 2026-12-03, the quiet header (status line, «Om siden», «Mer» and its popover, `wiki-quiet-header.ts`): 1,044,212 bytes at dd584088, and its fix round 1 batch 1 (focus leaving «Mer» closes it, Escape only its own) 1,044,498 (353,245 gzipped), and «Mer» rebuilt as a disclosure (its popover's focus machinery gone) 1,043,351 (352,942 gzipped), and fix round 1 batch 3 (the date from `updated` only, the stale pill's moves keep focus and a press, graph mode holds «Om siden» open) 1,044,321 (353,302 gzipped), and fix round 1 batch 4 (the lens switch on every article page with its key named, the 78ch measure on top-level and fold prose only) 1,044,668 (353,564 gzipped), and fix round 1 batch 7 («Mer» before the tools, a same-lens re-apply leaves it open, late bar items before the legend row) 1,044,843 (353,641 gzipped), and fix round 1 batch 8 (focus placed once on a lens change, «Mer»'s title per lens) 1,045,211 (353,749 gzipped), and fix round 2 batch 1 (the stale pill's press deferral and the body's reading-width rules removed) 1,045,094 (353,681 gzipped), so the pin moves to 1,045,200.
-const WIKI_CLIENT_MAX_BYTES = 1_045_200;
+// 2026-12-04, reader calm PR 2 (answer first: the viewer's lanes opened once and carried over an in-place reload, the status rows' «Vis alle N radene», the folds' counts): 1,047,812 bytes (354,547 gzipped), so the pin moves to 1,048,000.
+// 2026-12-04, reader calm PR 2 fix round 1 batch 3 (Done and the check chips pair blocks by their source index, `data-nm-src`): +506 bytes from 36d5f866 (1,047,891) to 1,048,397 (354,768 gzipped), so the pin moves to 1,048,500.
+// 2026-12-04, reader calm PR 2 fix round 1 batch 4 (a reveal into a folded status row shows its block, an in-place reload keeps the expanded blocks, the cut folds the prose and lists after it): +1,143 bytes from 24cd6469 (1,048,397) to 1,049,540 (355,245 gzipped), so the pin moves to 1,049,700.
+// 2026-12-04, reader calm PR 2 fix round 1 batch 5 (Discuss reads the moved «Oppfølging» block at its source place; Back/Forward's place keeps the lanes' and status rows' state): +1,609 bytes from a2be55a5 (1,049,540) to 1,051,149 (355,823 gzipped), so the pin moves to 1,051,300.
+// 2026-12-04, reader calm PR 2 fix round 2 batch 1 (a range reveal fires from both ends; a chip's offset skips comment siblings): +171 bytes from a2e7736a (1,051,149) to 1,051,320 (355,875 gzipped), so the pin moves to 1,051,500.
+const WIKI_CLIENT_MAX_BYTES = 1_051_500;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -366,7 +371,11 @@ test("wikiClientScript stays under its size pin", async () => {
 // line and «Om siden» in the head, their imports (the parts live in
 // `wiki-quiet-header.ts`, the lens rule in its `applyHeaderLens`), and its fix
 // round 1 batch 3 (graph mode holds «Om siden» open, `g`'s comment): 3,415.
-const WIKI_BROWSER_MAX_LINES = 3_415;
+// 2026-12-04, reader calm PR 2: an in-place reload carries the lanes' open
+// state to `enhanceReportBlocks` (the state lives in `wiki-report-blocks.ts`): 3,417.
+// Its fix round 1 batch 4: the status blocks' expanded state carried the same
+// way (its import and the option; the state lives in `wiki-lens.ts`): 3,419.
+const WIKI_BROWSER_MAX_LINES = 3_419;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {

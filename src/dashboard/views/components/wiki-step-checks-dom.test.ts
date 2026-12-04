@@ -14,7 +14,8 @@ import { renderWikiHtml } from "../../../wiki/render.ts";
 import { sha256 } from "../../../utils/date-hash.ts";
 import { answerStepChecks, ProbeCache, type StepChecksAnswer } from "../../../wiki/step-checks/answer.ts";
 import type { ProbeDeps } from "../../../wiki/step-checks/probes.ts";
-import { checkChip, enhanceStepChecks } from "./wiki-step-done.ts";
+import { checkChip, enhanceStepChecks, pairStepRows, renderedLanes } from "./wiki-step-done.ts";
+import { listYouSteps, youLaneRows } from "../../../format/step-done.ts";
 
 const PAGE = [
   "---",
@@ -520,5 +521,107 @@ describe("a task-list step takes no check (item 2: the render, the route and lin
     expect(a.querySelector(".nm-body li.check-item")).not.toBeNull();
     const got = await answerStepChecks(TASKS, { probes, machine: "laptop", cache: new ProbeCache() });
     expect(got.steps).toEqual([]);
+  });
+});
+
+// D23 moves a top-level «Oppfølging» under the summary box on the page render,
+// so `.next-moves` blocks no longer stand in source order. The server counts
+// `you` lanes in source order: here the callout's lane is lane 0 and the
+// top-level lane lane 1, while the page draws the top-level block first.
+describe("Done and the check chips pair by source order when the page render moves a block", () => {
+  const MOVED = [
+    "---",
+    "title: T",
+    "---",
+    "",
+    "<Tldr>",
+    "",
+    "Short version.",
+    "",
+    "</Tldr>",
+    "",
+    '<Callout kind="note">',
+    "",
+    "<NextMoves>",
+    "",
+    '<Lane kind="you">',
+    "",
+    '1. Callout step one <Check env="HAVE" />',
+    "2. Callout step two.",
+    "",
+    "</Lane>",
+    "",
+    "</NextMoves>",
+    "",
+    "</Callout>",
+    "",
+    "Prose between.",
+    "",
+    "<NextMoves>",
+    "",
+    '<Lane kind="you">',
+    "",
+    '1. Top step one <Check migration="087" />',
+    "2. Top step two.",
+    "",
+    "</Lane>",
+    "",
+    "</NextMoves>",
+    "",
+  ].join("\n");
+  const mountPage = () => {
+    const win = new Window();
+    const article = win.document.createElement("div");
+    article.className = "wiki-article";
+    article.innerHTML = renderWikiHtml(MOVED, () => undefined, { views: true });
+    win.document.body.appendChild(article);
+    return article as unknown as HTMLElement;
+  };
+  const rowsInDom = (a: HTMLElement) => Array.from(a.querySelectorAll<HTMLElement>(".nm-lane .nm-body > ol > li"));
+
+  test("the page draws the top-level block first (the case this pins)", () => {
+    const texts = rowsInDom(mountPage()).map((li) => li.textContent!.trim());
+    expect(texts[0]).toStartWith("Top step one");
+    expect(texts[2]).toStartWith("Callout step one");
+  });
+
+  test("each Done key names the step its row shows", () => {
+    const a = mountPage();
+    const lanes = renderedLanes(a);
+    const steps = listYouSteps(MOVED)!;
+    const byKey = new Map(steps.map((s) => [s.key, s]));
+    const pairs = pairStepRows(lanes.map((l) => l.lane), { laneRows: youLaneRows(MOVED)!, steps });
+    // Row text (DOM order) ⇒ the text of the step its Done would remove.
+    const shown = pairs
+      .map((p) => ({ dom: rowsInDom(a).indexOf(lanes[p.lane]!.el.querySelectorAll<HTMLElement>(":scope > .nm-body > ol > li")[p.row]!), step: byKey.get(p.key)!.text }))
+      .sort((x, y) => x.dom - y.dom)
+      .map((x) => `${rowsInDom(a)[x.dom]!.textContent!.trim().slice(0, 14)} ⇒ ${x.step.replace(/ <Check[^>]*\/>/, "")}`);
+    expect(shown).toEqual([
+      "Top step one ⇒ Top step one",
+      "Top step two. ⇒ Top step two.",
+      "Callout step o ⇒ Callout step one",
+      "Callout step t ⇒ Callout step two.",
+    ]);
+  });
+
+  test("a block with no source index, or one shared by two blocks, gets no chips anywhere (fail closed)", async () => {
+    const got = await answerStepChecks(MOVED, { probes, machine: "laptop", cache: new ProbeCache() });
+    for (const tamper of [
+      (a: HTMLElement) => a.querySelector(".next-moves")!.removeAttribute("data-nm-src"),
+      (a: HTMLElement) => a.querySelectorAll<HTMLElement>(".next-moves")[1]!.setAttribute("data-nm-src", a.querySelector<HTMLElement>(".next-moves")!.dataset.nmSrc ?? "x"),
+    ]) {
+      const a = mountPage();
+      tamper(a);
+      await enhanceStepChecks(a, ctx(sha256(MOVED)), respond(got));
+      expect(rowsInDom(a).map((li) => li.querySelector(".step-check > .step-chip")?.textContent ?? "")).toEqual(["", "", "", ""]);
+    }
+  });
+
+  test("each chip sits on the row whose step it checked", async () => {
+    const a = mountPage();
+    const got = await answerStepChecks(MOVED, { probes, machine: "laptop", cache: new ProbeCache() });
+    await enhanceStepChecks(a, ctx(sha256(MOVED)), respond(got));
+    // DOM order: top-level rows (migration 087 not applied: ○), then the callout's (HAVE set: ✓).
+    expect(rowsInDom(a).map((li) => li.querySelector(".step-check > .step-chip")?.textContent ?? "")).toEqual(["○", "", "✓", ""]);
   });
 });

@@ -32,7 +32,7 @@ import { Placeholders, escapeHtml } from "../format/markdown-core.ts";
 import { beforeAfterChipsHtml, htmlText, labelGridItems, numberCellHtml, numberColumns, verdictCell, type LabelItem } from "../format/reader-shapes.ts";
 import { highlightCode } from "../format/highlight.ts";
 import { renderedCodeRegions } from "../format/rendered-code.ts";
-import { chainViewHtml, DC_GO_RE, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
+import { answerFirstOrder, chainViewHtml, DC_GO_RE, isBlankOrCommentBlock, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
@@ -114,6 +114,8 @@ import {
   DL_TAIL_CLASS,
   DL_WHEN_CLASS,
   idNoun,
+  NM_HOME_MARK,
+  NM_MOVED_ATTR,
   READER_ONLY_ATTR,
   type IdLabels,
 } from "../format/reader-lens.ts";
@@ -344,6 +346,8 @@ export function formatWebHtml(
   const prevShapes = currentShapes;
   const prevLanguage = currentLanguage;
   const prevLaneCards = currentLaneCards;
+  const prevNmSource = currentNmSource;
+  const prevNmMoved = currentNmMoved;
   const prevLinkTexts = currentLinkTexts;
   const prevLinkSources = currentLinkSources;
   const prevItemDates = currentItemDates;
@@ -389,7 +393,27 @@ export function formatWebHtml(
   currentItemDates = currentReader ? opts?.itemDates : undefined;
   currentLanguage = opts?.language ?? opts?.question?.language ?? "en";
   try {
-    const blocks = parseBlocks(text);
+    const authored = parseBlocks(text);
+    // D23: on the page render «Oppfølging» moves under the summary box, before
+    // anything reads the order, so the card stubs' arrows, the anchors and the
+    // views' slots agree with what is drawn. Chat keeps the authored order.
+    const answerFirst = opts?.views ? answerFirstOrder(authored) : null;
+    const blocks = answerFirst?.blocks ?? authored;
+    // Each `<NextMoves>`'s place in the SOURCE (its index among the page's
+    // `<NextMoves>` components at any depth), stamped on the reader's block: the reader pairs the server's step list with the rows by it,
+    // since the drawn order is not the source order once a block moved.
+    currentNmSource = undefined;
+    currentNmMoved = answerFirst?.moved.type === "component" ? answerFirst.moved.children : undefined;
+    // Where the source holds the moved block: a comment, so no layout or
+    // sibling selector sees it (`renderWithInserts` glues it to what follows).
+    const homeMark = answerFirst ? { at: answerFirst.home, html: "", home: true } : null;
+    if (currentReader && text.includes("<NextMoves")) {
+      const nmSource = new Map<Block[], number>();
+      eachComponent(authored, (b) => {
+        if (b.name === "NextMoves") nmSource.set(b.children, nmSource.size);
+      });
+      currentNmSource = nmSource;
+    }
     // The DecisionLog usually sits below the `<Question>`, and the renderer
     // sees one block at a time, so every card's state is read off the whole
     // page first. A substring test keeps the walk off every chat delta.
@@ -415,7 +439,8 @@ export function formatWebHtml(
         : undefined;
     // The views' whole-page pre-pass runs only on the reader's page render;
     // without it the walk is the one `renderBlocks` call, byte for byte.
-    const slot = opts?.views && hasViewSlot ? viewSlot(blocks) : -1;
+    // The views keep their authored place among the page's own blocks.
+    const slot = opts?.views && hasViewSlot ? (answerFirst ? answerFirst.slot(viewSlot(authored)) : viewSlot(blocks)) : -1;
     // A tree's case ids join the page's CaseBoard rows, whichever comes first.
     if (currentRuleTreeView && text.includes("<CaseBoard")) currentCaseKorts = pageCaseKorts(blocks);
     if (charted) {
@@ -432,7 +457,7 @@ export function formatWebHtml(
     }
     let rendered: string;
     if (slot < 0) {
-      rendered = renderBlocks(blocks, webRenderer);
+      rendered = homeMark ? renderWithInserts(blocks, [homeMark]) : renderBlocks(blocks, webRenderer);
     } else {
       // The analysis reads link labels, not sentinels, so an edge written
       // inside a label (`[[plans/x|PR 7]]`) counts as the route counts it.
@@ -457,24 +482,16 @@ export function formatWebHtml(
         ? ""
         : questionGridHtml(gridRows, currentLanguage, cardAnchors ? (id) => byLabel.get(id) ?? "" : undefined);
       // Grid first when both land in one slot; the sort is stable.
+      // The source's mark last when it shares a slot with the views: it goes
+      // into the page's own block, not the reader's.
       const inserts = [
-        { at: grid ? questionGridSlot(blocks, slot) : -1, html: grid },
+        { at: grid ? (answerFirst ? answerFirst.slot(questionGridSlot(authored, viewSlot(authored))) : questionGridSlot(blocks, slot)) : -1, html: grid },
         { at: view ? slot : -1, html: view },
       ]
         .filter((x) => x.html !== "")
+        .concat(homeMark ? [homeMark] : [])
         .sort((a, b) => a.at - b.at);
-      if (inserts.length) {
-        const parts: string[] = [];
-        let from = 0;
-        for (const x of inserts) {
-          parts.push(renderBlocks(blocks.slice(from, x.at), webRenderer), x.html);
-          from = x.at;
-        }
-        parts.push(renderBlocks(blocks.slice(from), webRenderer));
-        rendered = parts.filter((part) => part !== "").join("\n");
-      } else {
-        rendered = renderBlocks(blocks, webRenderer);
-      }
+      rendered = inserts.length ? renderWithInserts(blocks, inserts) : renderBlocks(blocks, webRenderer);
     }
     rendered = fillCaseDots(rendered, currentCaseDotsPending);
     // Cases first; then Fold and RunChecklist-step anchors, yielding to every
@@ -497,6 +514,8 @@ export function formatWebHtml(
     currentShapes = prevShapes;
     currentLanguage = prevLanguage;
     currentLaneCards = prevLaneCards;
+    currentNmSource = prevNmSource;
+    currentNmMoved = prevNmMoved;
     currentLinkTexts = prevLinkTexts;
     currentLinkSources = prevLinkSources;
     currentItemDates = prevItemDates;
@@ -515,6 +534,47 @@ export function formatWebHtml(
     currentCaseDotsView = prevCaseDotsView;
     currentCaseDotsPending = prevCaseDotsPending;
   }
+}
+
+/** `blocks` rendered with each insert's HTML before block `at` (sorted by
+ *  `at`). A `home` insert is D23's mark ({@link NM_HOME_MARK}): a comment glued
+ *  to the first text or opening tag after it, not a part of its own, so the
+ *  newlines the spacing passes and `paragraphGaps` read are the same bytes as
+ *  without it. */
+function renderWithInserts(blocks: Block[], inserts: readonly { at: number; html: string; home?: boolean }[]): string {
+  const parts: string[] = [];
+  let from = 0;
+  let mark = false;
+  const push = (part: string) => {
+    if (part === "") return;
+    if (mark) {
+      part = glueHomeMark(part);
+      mark = false;
+    }
+    parts.push(part);
+  };
+  for (const x of inserts) {
+    push(renderBlocks(blocks.slice(from, x.at), webRenderer));
+    if (x.home) mark = true;
+    else push(x.html);
+    from = x.at;
+  }
+  push(renderBlocks(blocks.slice(from), webRenderer));
+  // Nothing after the block's old place: the mark closes the page.
+  if (mark) parts.push(HOME_COMMENT);
+  return parts.join("\n");
+}
+
+const HOME_COMMENT = `<!--${NM_HOME_MARK}-->`;
+
+/** `part` with the home comment before its first text, or just inside its
+ *  first opening tag when it starts with one (before a block tag the comment
+ *  would keep the newlines the spacing passes drop). */
+function glueHomeMark(part: string): string {
+  const lead = part.length - part.trimStart().length;
+  const tag = /^<[a-zA-Z][^>]*>/.exec(part.slice(lead));
+  const at = tag ? lead + tag[0].length : lead;
+  return part.slice(0, at) + HOME_COMMENT + part.slice(at);
 }
 
 /** A view node's go-to link pointed at its DecisionLog item's final anchor
@@ -1533,6 +1593,11 @@ interface MovedStub {
   arrow: "↑" | "↓";
 }
 let currentLaneCards: LaneCards | undefined;
+/** Per `<NextMoves>` body, its index among the page's `<NextMoves>` components
+ *  at any depth, in source order (`data-nm-src`); reader path only. */
+let currentNmSource: Map<Block[], number> | undefined;
+/** The body of the `<NextMoves>` the page render moved (D23); page render only. */
+let currentNmMoved: Block[] | undefined;
 
 /** `opts.wikiLinkTexts` for the call in progress. */
 let currentLinkTexts: readonly string[] | undefined;
@@ -1746,12 +1811,6 @@ function planMovedStubs(
     }
     flush();
   }
-}
-
-/** A text block holding only blank lines and HTML comments: the D39 walk reads
- *  it as a blank line. An unclosed `<!--` is content. */
-function isBlankOrCommentBlock(block: Block): boolean {
-  return block.type === "text" && block.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim() === "";
 }
 
 /** An item's text for a peek: plain, one line. A `renderWikiHtml` wikilink
@@ -1987,6 +2046,13 @@ function settledLaneHtml(cards: readonly ComponentBlock[], lang: QuestionLanguag
  * knows which lanes are the viewer's, so cached HTML is the same for everyone.
  * A blocked lane sits last, as the grid's strip did.
  */
+/** `data-nm-src` for a block the source holds; none for one the render added. */
+function nmSourceAttr(rawChildren: Block[]): string {
+  const at = currentNmSource?.get(rawChildren);
+  const moved = currentNmMoved !== undefined && rawChildren === currentNmMoved ? ` ${NM_MOVED_ATTR}` : "";
+  return (at === undefined ? "" : ` data-nm-src="${at}"`) + moved;
+}
+
 function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): string {
   const lang = currentLanguage;
   const words = laneWords(lang);
@@ -2062,7 +2128,7 @@ function compactNextMovesHtml(lanes: NextMovesLane[], rawChildren: Block[]): str
   }
   const sumHtml = sum.length ? `<span class="nm-sum">${escapeHtml(sum.join(" · "))}</span>` : "";
   return (
-    `<section class="next-moves nm-compact" data-lang="${lang}">` +
+    `<section class="next-moves nm-compact" data-lang="${lang}"${nmSourceAttr(rawChildren)}>` +
     `<div class="nm-title-row" ${READER_ONLY_ATTR}><span class="nm-title" role="heading" aria-level="3">${escapeHtml(words.title)}</span>${sumHtml}</div>` +
     `${intro}<div class="nm-lanes">${rows.join("")}</div></section>`
   );

@@ -10,7 +10,7 @@
  * item's final anchor by the caller (`DC_GO_RE`).
  */
 
-import type { Block } from "./markdown-ast.ts";
+import { nextMovesLanes, type Block } from "./markdown-ast.ts";
 import { escapeHtml } from "./markdown-core.ts";
 import { anchorSlug } from "./query-block.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
@@ -208,6 +208,51 @@ export function prStripHtml(ledgers: Ledger[], language: QuestionLanguage, analy
     `<div class="dc-title">${escapeHtml(title)}</div>` +
     `<div class="dc-track">${phases}</div><div class="dc-legend">${legend}</div></section>`
   );
+}
+
+/** The reader's page order with «Oppfølging» directly under the summary box
+ *  (reader calm, D23), and how a slot index read on the authored order maps to
+ *  it, so the views keep their place among the page's own blocks. */
+export interface AnswerFirstOrder {
+  blocks: Block[];
+  slot: (authoredAt: number) => number;
+  /** The block that moved. */
+  moved: Block;
+  /** Its place in the source, as an index into `blocks`: the reader marks it,
+   *  so Discuss reads the context in the source's order. */
+  home: number;
+}
+
+/** A text block holding only blank lines and HTML comments: the page's order
+ *  walks read it as a blank line. An unclosed `<!--` is content. */
+export function isBlankOrCommentBlock(block: Block): boolean {
+  return block.type === "text" && block.lines.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim() === "";
+}
+
+/**
+ * D23: a page whose top level holds a `<Tldr>` and, after it and before the
+ * first top-level `<Fold>`, a top-level `<NextMoves>` with a lane, draws the
+ * first such block directly after the `<Tldr>`. Null when nothing moves: no
+ * such block, or it is already the first block after the box that is not
+ * blank lines or comments. The page render (`views`) alone calls it.
+ */
+export function answerFirstOrder(blocks: Block[]): AnswerFirstOrder | null {
+  const tldr = blocks.findIndex((b) => b.type === "component" && b.name === "Tldr");
+  if (tldr < 0) return null;
+  const fold = blocks.findIndex((b) => b.type === "component" && b.name === "Fold");
+  const end = fold < 0 ? blocks.length : fold;
+  let nm = -1;
+  for (let i = tldr + 1; i < end; i++) {
+    const b = blocks[i]!;
+    if (b.type === "component" && b.name === "NextMoves" && nextMovesLanes(b.children).length > 0) {
+      nm = i;
+      break;
+    }
+  }
+  if (nm < 0 || blocks.slice(tldr + 1, nm).every(isBlankOrCommentBlock)) return null;
+  const moved = [...blocks.slice(0, tldr + 1), blocks[nm]!, ...blocks.slice(tldr + 1, nm), ...blocks.slice(nm + 1)];
+  // A slot after the box and up to the block's old place now sits one later.
+  return { blocks: moved, slot: (at) => (at > tldr && at <= nm ? at + 1 : at), moved: blocks[nm]!, home: nm + 1 };
 }
 
 /** Where the views go: after the first top-level `<NextMoves>`, else after

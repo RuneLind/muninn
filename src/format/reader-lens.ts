@@ -31,6 +31,12 @@ export { LENSES, parseDefaultLens, parseLens, parseWikiDefaultLens, type Lens, t
  *  to Explain or fact-check leaves it out. */
 export const READER_ONLY_ATTR = "data-reader-only";
 
+/** D23: the attribute on the «Oppfølging» block the page render drew above
+ *  its place, and the comment's text at the place the source holds it. Discuss
+ *  reads the block's text there, so a selection's context is the source's. */
+export const NM_MOVED_ATTR = "data-nm-moved";
+export const NM_HOME_MARK = "nm-home";
+
 /** The «mer» toggle the reader adds to a `<DecisionLog>` item whose text
  *  holds more than its first sentence (D6), and the class on an item whose
  *  rest the reader shows. */
@@ -147,6 +153,10 @@ export const CB_EXPANDED_CLASS = "cb-expanded";
 export const LENS_CLASS_PREFIX = "lens-";
 /** Decisions every lens shows before «Vis alle». */
 export const DL_COMPACT_SHOWN = 5;
+/** Reader calm PR 2: the `<StatusRows>` toggle, and the rows shown before it. */
+export const SR_ALL_CLASS = "sr-all";
+export const SR_FOLDED_CLASS = "sr-folded";
+export const SR_SHOWN = 3;
 export const COMPACT_WORDS: Record<
   QuestionLanguage,
   {
@@ -160,6 +170,9 @@ export const COMPACT_WORDS: Record<
     noneMore: (n: number, label: string) => string;
     noneFewer: (label: string) => string;
     noneLabel: string;
+    /** A status block's rows after the third: closed, then open. */
+    rowsAll: (n: number) => string;
+    rowsFirst: (n: number) => string;
   }
 > = {
   en: {
@@ -170,6 +183,8 @@ export const COMPACT_WORDS: Record<
     noneMore: (n, label) => `+ ${n} ${label}`,
     noneFewer: (label) => `hide ${label}`,
     noneLabel: "not a candidate",
+    rowsAll: (n) => `Show all ${n} rows`,
+    rowsFirst: (n) => `Show only the first ${n}`,
   },
   no: {
     showAll: (n) => `Vis alle ${n} beslutninger`,
@@ -179,6 +194,8 @@ export const COMPACT_WORDS: Record<
     noneMore: (n, label) => `+ ${n} ${label}`,
     noneFewer: (label) => `skjul ${label}`,
     noneLabel: "ikke kandidat",
+    rowsAll: (n) => `Vis alle ${n} radene`,
+    rowsFirst: (n) => `Vis bare de ${n} første`,
   },
 };
 
