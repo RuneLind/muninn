@@ -24,12 +24,13 @@
  * are not on screen.
  */
 
-import { displayTitleOf, isMetaPage, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
+import { displayTitleOf, isMetaPage, localDay, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
 import { WORK_PEEK_MAX, WORK_PEEK_MIN, type ActivityRow } from "./wiki-activity-rank.ts";
 import {
   CLOSED_FOLD_PREFIX,
   closedFoldKey,
   defaultOpenGroupKey,
+  isSeriesOpenEnd,
   type RailGroup,
   type RailGroupKind,
 } from "./wiki-groups.ts";
@@ -269,6 +270,11 @@ export const SECTION_META_FOLD_KEY = "section:meta";
 /** The Pick up strip's fold (plan `muninn-wiki-pick-up`): the one section
  *  that defaults OPEN, so its header offers the `closed:` spelling. */
 export const SECTION_PICKUP_FOLD_KEY = "section:pickup";
+
+/** The «Earlier work» shelf's fold (plan `muninn-wiki-rail-earlier-work`, D2):
+ *  closed by default in Overview, open in All, and ONE stored key holds the
+ *  reader's choice for both lenses once they toggle it. */
+export const SECTION_EARLIER_FOLD_KEY = "section:earlier-work";
 
 /**
  * A key in that namespace, normalized: a parent page's relPath, a `section:` or
@@ -1232,6 +1238,41 @@ export type RailEntry =
       /** Set when the group is open because the reader is ON a page inside it.
        *  The painter renders a control that does not pretend to toggle. */
       forcedOpen?: boolean;
+      /** SERIES in the «Earlier work» shelf only (plan
+       *  `muninn-wiki-rail-earlier-work`): an open end paints as a heading
+       *  (D4), a finished or parked series as one compact line (D5). `dateMs`
+       *  is the series' date (a stamp, not an age): the sort's own key under a
+       *  date sort, else the newest member's worked day; 0 when nothing dates it. */
+      shelf?: { paint: "heading" | "compact"; dateMs: number };
+    }
+  | {
+      /**
+       * The «Earlier work» SHELF row (plan `muninn-wiki-rail-earlier-work`,
+       * D2): one fold for the whole Series block, saying how many series it
+       * holds, how many are open ends and the newest age. Not a page: no
+       * relPath, `shown` does not count it.
+       */
+      kind: "shelf";
+      section: RailSection;
+      foldKey: string;
+      toggleKey: string;
+      folded: boolean;
+      forcedOpen?: boolean;
+      /** The series the block draws, and how many of them are open ends. */
+      series: number;
+      openEnds: number;
+      /** The newest series' date (`shelf.dateMs`'s rule); 0 when none dates. */
+      dateMs: number;
+    }
+  | {
+      /** A label inside the open shelf: the «Open ends» or «Finished»
+       *  sub-heading with its count (`sub`), or a month label between finished
+       *  series under a date sort (`month`, `YYYY-MM`; D5). Not a page. */
+      kind: "shelf-label";
+      section: RailSection;
+      level: "sub" | "month";
+      label: string;
+      count?: number;
     }
   | {
       /**
@@ -1304,6 +1345,13 @@ export interface RailInput {
    *  draws an effort fold's newest 3 rows flat with few chips (D6); absent or
    *  All, the newest 8 on the derived-from tree. */
   lens?: "overview" | "all";
+  /** Whether the rail shows ✋ (`movesPersonal`): a series with one is an open
+   *  end of the «Earlier work» shelf (plan `muninn-wiki-rail-earlier-work`, D4). */
+  movesPersonal?: boolean;
+  /** Each series' date under a date sort (`seriesOrderDates`), by normalized
+   *  fold key: the shelf's month labels and ages (D5). Absent under Title and
+   *  Most linked: no month labels, ages from the newest member. */
+  seriesDates?: ReadonlyMap<string, number>;
   /** The pages the current facets AND query select, already sorted — today's
    *  rail, unchanged. */
   filtered: WikiListing[];
@@ -2285,7 +2333,12 @@ export function buildRail(input: RailInput): RailModel {
    * newest work is on screen without opening anything, and the row above says
    * which piece of work it belongs to.
    */
-  const emitSeries = (g: RailGroup, section: RailSection, beforeRow?: () => void): boolean => {
+  const emitSeries = (
+    g: RailGroup,
+    section: RailSection,
+    beforeRow?: () => void,
+    shelf?: { paint: "heading" | "compact"; dateMs: number },
+  ): boolean => {
     const foldKey = normalizeFoldKey(g.key);
     const present = groupMembers.get(foldKey) ?? [];
     // In ACTIVITY a culled member is no row, no `+N more` count and no roll-up
@@ -2339,6 +2392,7 @@ export function buildRail(input: RailInput): RailModel {
       ...(shown < (g.total ?? shown) ? { census: { shown, total: g.total! } } : {}),
       folded: !expanded,
       ...(input.expandAll || forcedGroupKey === foldKey ? { forcedOpen: true } : {}),
+      ...(shelf ? { shelf } : {}),
     });
     const memberRow = (m: WikiListing): void => {
       const act = activityOf.get(normalizeRel(m.relPath));
@@ -2491,15 +2545,62 @@ export function buildRail(input: RailInput): RailModel {
   // first appearance in the caller's sorted list). The rail owns no ordering
   // rule of its own; see that function for what each sort mode means here.
   let seriesEmitted = activitySeries.size > 0;
-  let seriesHeader = false;
-  for (const g of seriesList) {
-    if (activitySeries.has(normalizeFoldKey(g.key))) continue;
-    const drawn = emitSeries(g, "series", () => {
-      if (seriesHeader) return;
-      entries.push({ kind: "header", section: "series", label: "Series" });
-      seriesHeader = true;
+  // ── «Earlier work» (plan `muninn-wiki-rail-earlier-work`, D2–D5) ──────
+  // The block is ONE shelf: a row saying how many series it holds, closed by
+  // default in Overview and open in All. Open, the open ends come first as
+  // headings, then the finished and parked series one line each, under month
+  // labels in a date sort. Each part keeps the handed-in order. A series is in
+  // the shelf when it draws (a member or a ghost present); a closed shelf
+  // claims no page, and the remainder skips series members either way.
+  const shelfSeries = seriesList.filter((g) => {
+    const foldKey = normalizeFoldKey(g.key);
+    if (activitySeries.has(foldKey)) return false;
+    return unlifted(g).length > 0 || (groupMembers.get(foldKey) ?? []).some((m) => sectionLifted.has(normalizeRel(m.relPath)));
+  });
+  if (shelfSeries.length) {
+    seriesEmitted = true;
+    const personal = !!input.movesPersonal;
+    const dateOf = (g: RailGroup): number => input.seriesDates?.get(normalizeFoldKey(g.key)) ?? g.state?.newestMs ?? 0;
+    const ends = shelfSeries.filter((g) => !!g.state && isSeriesOpenEnd(g.state, personal));
+    const finished = shelfSeries.filter((g) => !ends.includes(g));
+    const foldKey = SECTION_EARLIER_FOLD_KEY;
+    const defaultsOpen = input.lens !== "overview";
+    // Forced open by a Jira filter, or by the open page being in a series the
+    // shelf holds (that series is forced open too, `forcedGroupKey`).
+    const forcedHere = !!input.expandAll || (forcedGroupKey !== null && shelfSeries.some((g) => normalizeFoldKey(g.key) === forcedGroupKey));
+    const stored = groupFoldState(open, foldKey);
+    const expanded = forcedHere || (stored ? stored === "open" : defaultsOpen);
+    entries.push({ kind: "header", section: "series", label: "Earlier work" });
+    entries.push({
+      kind: "shelf",
+      section: "series",
+      foldKey,
+      toggleKey: defaultsOpen ? closedFoldKey(foldKey) : foldKey,
+      folded: !expanded,
+      ...(forcedHere ? { forcedOpen: true } : {}),
+      series: shelfSeries.length,
+      openEnds: ends.length,
+      dateMs: Math.max(0, ...shelfSeries.map(dateOf)),
     });
-    if (drawn) seriesEmitted = true;
+    if (expanded) {
+      if (ends.length) {
+        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Open ends", count: ends.length });
+        for (const g of ends) emitSeries(g, "series", undefined, { paint: "heading", dateMs: dateOf(g) });
+      }
+      if (finished.length) {
+        entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Finished", count: finished.length });
+        let month = "";
+        for (const g of finished) {
+          const ms = dateOf(g);
+          if (input.seriesDates && ms > 0) {
+            const m = localDay(new Date(ms)).slice(0, 7);
+            if (m !== month) entries.push({ kind: "shelf-label", section: "series", level: "month", label: m });
+            month = m;
+          }
+          emitSeries(g, "series", undefined, { paint: "compact", dateMs: ms });
+        }
+      }
+    }
   }
 
   const remainder = filtered.filter((p) => {

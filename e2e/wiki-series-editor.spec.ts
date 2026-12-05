@@ -392,11 +392,13 @@ test.describe("edit series, from the reader header", () => {
       .toBe(false);
     // The header goes with the membership, in place.
     await expect(page.locator(".wiki-series-head")).toHaveCount(0);
-    // And the rail's fold lost its blog: the roll-up counts the two plans left,
-    // and the removed page is an ordinary row again rather than a member.
-    await expect(
-      page.locator(`.wiki-list-group[data-group="${FOLD}"] .wiki-group-rollup`),
-    ).toHaveText("1 in-flight · 1 shipped");
+    // And the rail's fold lost its blog: opened, it holds the two plans left
+    // (an «Earlier work» heading shows a state, not a count), and the removed
+    // page is an ordinary row again rather than a member.
+    const fold = page.locator(`.wiki-list-group[data-group="${FOLD}"] .wiki-group-fold`);
+    await expect(fold).toHaveCount(1);
+    if ((await fold.getAttribute("aria-expanded")) === "false") await fold.click();
+    await expect(page.locator(`.wiki-list-item.member[data-section="series"]`)).toHaveCount(2);
     await expect(row(page, BLOG)).not.toHaveClass(/member/);
   });
 });

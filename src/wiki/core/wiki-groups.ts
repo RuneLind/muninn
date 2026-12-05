@@ -184,6 +184,86 @@ export interface RailGroup {
    * A culled plan is skipped too ({@link seriesContinuePlan}).
    */
   latestRel?: string;
+  /** SERIES only: the state the «Earlier work» shelf draws ({@link seriesState}),
+   *  over every member in the whole listing. */
+  state?: SeriesState;
+}
+
+/** A series' state (D3 in plan `muninn-wiki-rail-earlier-work`). `parked` is a
+ *  proposed series whose newest proposed plan nobody worked on for
+ *  {@link SERIES_PARKED_DAYS} days; the shelf says «parked?». */
+export type SeriesStateKind = "in-flight" | "blocked" | "proposed" | "parked" | "done";
+
+export interface SeriesState {
+  kind: SeriesStateKind;
+  /** How many plans are proposed (or ready); the «N proposed» word. */
+  proposed: number;
+  /** The ✋ count summed over the members (`movesYou`). */
+  moves: number;
+  /** The page line two reads (D4): the newest open plan, else the newest
+   *  plan, else the newest member. */
+  head?: WikiListing;
+  /** The newest member's {@link workedDateSignal} day, 0 when none dates. */
+  newestMs: number;
+}
+
+/** D3: a proposed series is «parked?» past this many days without work. */
+export const SERIES_PARKED_DAYS = 60;
+
+/** Plan statuses that leave a series open. `ready` sits with `proposed`: not
+ *  started, not done. Any other status (shipped, superseded, abandoned, a
+ *  word nobody defined) counts as done, as does no status. */
+const SERIES_OPEN_STATUSES: readonly string[] = ["in-flight", "blocked", "parked", "proposed", "ready"];
+
+/**
+ * A series' state from every member's `plan_status` (D3): in flight if any plan
+ * is; else blocked if any is blocked or parked; else proposed if any is
+ * proposed or ready, and parked when the newest of those was last worked on
+ * more than {@link SERIES_PARKED_DAYS} days before `now`; else done. Pure:
+ * order-independent, one clock passed in.
+ */
+export function seriesState(members: readonly WikiListing[], now: number): SeriesState {
+  const sorted = [...members].sort((a, b) => byWorkedDateDesc(a, b, now));
+  const has = (...s: string[]) => sorted.some((m) => !!m.plan_status && s.includes(m.plan_status));
+  const proposedPlans = sorted.filter((m) => m.plan_status === "proposed" || m.plan_status === "ready");
+  let kind: SeriesStateKind = "done";
+  if (has("in-flight")) kind = "in-flight";
+  else if (has("blocked", "parked")) kind = "blocked";
+  else if (proposedPlans.length) {
+    const newest = workedDateSignal(proposedPlans[0]!, now).ms;
+    kind = now - newest > SERIES_PARKED_DAYS * 86_400_000 ? "parked" : "proposed";
+  }
+  const head =
+    sorted.find((m) => !!m.plan_status && SERIES_OPEN_STATUSES.includes(m.plan_status)) ??
+    sorted.find((m) => !!m.plan_status) ??
+    sorted[0];
+  return {
+    kind,
+    proposed: proposedPlans.length,
+    moves: sorted.reduce((n, m) => n + (m.movesYou ?? 0), 0),
+    ...(head ? { head } : {}),
+    newestMs: sorted.length ? workedDateSignal(sorted[0]!, now).ms : 0,
+  };
+}
+
+/** D4: an open end is a series in flight, blocked or proposed, or one with a
+ *  ✋ where the rail shows ✋ (`personal`). A parked series is finished. */
+export function isSeriesOpenEnd(state: SeriesState, personal: boolean): boolean {
+  return state.kind === "in-flight" || state.kind === "blocked" || state.kind === "proposed" || (personal && state.moves > 0);
+}
+
+/** The state word the shelf draws (D4, D5). */
+export function seriesStateWord(state: SeriesState): string {
+  switch (state.kind) {
+    case "in-flight":
+      return "in flight";
+    case "proposed":
+      return `${state.proposed} proposed`;
+    case "parked":
+      return "parked?";
+    default:
+      return state.kind;
+  }
 }
 
 /** The fold key for a family in one folder. */
@@ -838,6 +918,7 @@ export function groupSeries(
       supersededChildren,
       total: described.members.length,
       ...(described.latest ? { latestRel: normalizeRel(described.latest.relPath) } : {}),
+      state: seriesState(described.members, now),
     });
   }
   return groups;
@@ -907,26 +988,42 @@ export function orderSeriesGroups(
   if (opts.sort === "backlinks") return [...groups];
   const byLabel = (a: RailGroup, b: RailGroup) => a.label.localeCompare(b.label);
   if (opts.sort === "title") return [...groups].sort(byLabel);
-  // In WORKED mode the section is keyed on THIS fold's own comparator, so a
-  // group is never placed by a date its fold does not print. The two other
-  // recency modes keep the mode's own row key: there the section follows the
-  // row chips and the fold follows the worked-first series chronology, so the
-  // two can differ for any member — a covered one's worked day places nothing
-  // in the section, an uncovered one's two chains part (see {@link workedDateSignal}).
+  const newest = seriesOrderDates(groups, opts)!;
+  return [...groups].sort((a, b) => newest.get(normalizeRel(b.key))! - newest.get(normalizeRel(a.key))! || byLabel(a, b));
+}
+
+/**
+ * Each group's date in a recency sort — its newest present member's key for
+ * the mode on screen — keyed on the normalized fold key; `null` under Title
+ * and Most linked, which order by no date. {@link orderSeriesGroups} sorts on
+ * it, and the «Earlier work» shelf's month labels and ages read it (D5), so a
+ * label can never disagree with the order it sits in.
+ *
+ * In WORKED mode the key is THIS fold's own comparator, so a group is never
+ * placed by a date its fold does not print. The two other recency modes keep
+ * the mode's own row key: there the section follows the row chips and the
+ * fold follows the worked-first series chronology, so the two can differ for
+ * any member (see {@link workedDateSignal}).
+ */
+export function seriesOrderDates(
+  groups: readonly RailGroup[],
+  opts: { sort: WikiSortMode; now?: number },
+): Map<string, number> | null {
+  if (opts.sort === "backlinks" || opts.sort === "title") return null;
   const key =
     opts.sort === "worked"
       ? (m: WikiListing, now?: number) => workedDateSignal(m, now).ms
       : recencyKeyFor(opts.sort);
-  const newest = new Map<RailGroup, number>();
+  const newest = new Map<string, number>();
   for (const g of groups) {
     let best = 0;
     for (const m of [...g.members, ...g.supersededChildren]) {
       const ms = key(m, opts.now);
       if (ms > best) best = ms;
     }
-    newest.set(g, best);
+    newest.set(normalizeRel(g.key), best);
   }
-  return [...groups].sort((a, b) => newest.get(b)! - newest.get(a)! || byLabel(a, b));
+  return newest;
 }
 
 /**

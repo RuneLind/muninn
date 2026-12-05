@@ -25,6 +25,7 @@ import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-ef
 import { effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
 import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
+import { shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
 import { LENS_CHOSEN_EVENT } from "./wiki-lens.ts";
 import { railIssuePillsHtml } from "./wiki-issue-pills.ts";
 import { leaveFocusMode } from "./wiki-pane-toggle.ts";
@@ -924,6 +925,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       familiesOn: familiesOn(),
       effortsOn: effortsGrouped(),
       lens: railLens(),
+      movesPersonal: movesPersonal(),
       pins,
       openFolds,
       openRelPath: deps.currentRelPath() || undefined,
@@ -1043,6 +1045,21 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     // `data-fold-key` is the entry's `toggleKey`, which is the group's own key
     // for every group but the one that defaults open — that one offers the
     // `closed:` spelling, so this one generic handler writes the right key.
+    // The «Earlier work» shelf (plan `muninn-wiki-rail-earlier-work`): its
+    // row, its labels, and a series inside it (`wiki-series-shelf.ts`). None is
+    // a page row, so `#wikiCount` counts none of them.
+    if (entry.kind === "shelf") {
+      html += shelfRowHtml(entry, now, forcedOpenWhy("group"));
+      return;
+    }
+    if (entry.kind === "shelf-label") {
+      html += shelfLabelHtml(entry);
+      return;
+    }
+    if (entry.kind === "group" && entry.shelf) {
+      html += shelfSeriesHtml(entry, now, forcedOpenWhy("group"), movesPersonal());
+      return;
+    }
     if (entry.kind === "group") {
       const isSeries = entry.group.kind === "series";
       // A SERIES roll-up counts its ghost rows too — the pinned members are on

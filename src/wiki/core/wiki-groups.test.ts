@@ -42,6 +42,11 @@ import {
   seriesMembersOf,
   seriesStripOrder,
   withoutSeriesMembers,
+  SERIES_PARKED_DAYS,
+  isSeriesOpenEnd,
+  seriesOrderDates,
+  seriesState,
+  seriesStateWord,
 } from "./wiki-groups.ts";
 import {
   localDay,
@@ -1905,5 +1910,109 @@ describe("T/T0 days on the worked rung, west of UTC", () => {
     const shown = workedShownDay(p, NOW);
     expect(shown.day).toBe("2026-10-10");
     expect(shown.touched?.label).toBe("2026-10-10");
+  });
+});
+
+// ── Series state (plan muninn-wiki-rail-earlier-work, D3/D4) ──────────────
+describe("seriesState — the «Earlier work» shelf's state word", () => {
+  const NOW = Date.UTC(2026, 11, 5, 12);
+  const day = (daysAgo: number) => localDay(new Date(NOW - daysAgo * 86_400_000));
+  const m = (rel: string, over: Partial<WikiListing> = {}) => page({ relPath: rel, series: "s", ...over });
+
+  test("in flight beats blocked beats proposed beats done", () => {
+    const ip = m("plans/a.mdx", { plan_status: "in-flight", status_date: day(200) });
+    const bl = m("plans/b.mdx", { plan_status: "blocked", status_date: day(1) });
+    const pr = m("plans/c.mdx", { plan_status: "proposed", status_date: day(1) });
+    const sh = m("plans/d.mdx", { plan_status: "shipped", status_date: day(1) });
+    expect(seriesState([sh, pr, bl, ip], NOW).kind).toBe("in-flight");
+    expect(seriesState([sh, pr, bl], NOW).kind).toBe("blocked");
+    expect(seriesState([sh, m("plans/p.mdx", { plan_status: "parked", status_date: day(400) }), pr], NOW).kind).toBe("blocked");
+    expect(seriesState([sh, pr], NOW).kind).toBe("proposed");
+    expect(seriesState([sh], NOW).kind).toBe("done");
+  });
+
+  test("shipped, superseded, abandoned, unknown and no status all count as done", () => {
+    const st = seriesState(
+      ["shipped", "superseded", "abandoned", "someday", undefined].map((s, i) => m(`plans/${i}.mdx`, { plan_status: s, status_date: day(i) })),
+      NOW,
+    );
+    expect(st.kind).toBe("done");
+    expect(seriesStateWord(st)).toBe("done");
+  });
+
+  test("proposed turns parked? past SERIES_PARKED_DAYS, read off the NEWEST proposed plan", () => {
+    expect(SERIES_PARKED_DAYS).toBe(60);
+    const fresh = seriesState([m("plans/a.mdx", { plan_status: "proposed", status_date: day(59) })], NOW);
+    expect(fresh.kind).toBe("proposed");
+    expect(seriesStateWord(fresh)).toBe("1 proposed");
+    const old = seriesState([m("plans/a.mdx", { plan_status: "proposed", status_date: day(61) })], NOW);
+    expect(old.kind).toBe("parked");
+    expect(seriesStateWord(old)).toBe("parked?");
+    // One fresh proposed plan keeps the series proposed, however old the rest.
+    const mixed = seriesState(
+      [m("plans/a.mdx", { plan_status: "proposed", status_date: day(300) }), m("plans/b.mdx", { plan_status: "ready", status_date: day(3) })],
+      NOW,
+    );
+    expect(mixed.kind).toBe("proposed");
+    expect(seriesStateWord(mixed)).toBe("2 proposed");
+    // A newer SHIPPED page does not wake a parked series: only proposed plans date it.
+    const shippedLater = seriesState(
+      [m("plans/a.mdx", { plan_status: "proposed", status_date: day(90) }), m("plans/b.mdx", { plan_status: "shipped", status_date: day(1) })],
+      NOW,
+    );
+    expect(shippedLater.kind).toBe("parked");
+  });
+
+  test("the head is the newest open plan, else the newest plan, else the newest page", () => {
+    const blog = m("blogs/new.mdx", { status_date: day(1) });
+    const shipped = m("plans/old.mdx", { plan_status: "shipped", status_date: day(10) });
+    const open = m("plans/open.mdx", { plan_status: "blocked", status_date: day(30) });
+    expect(seriesState([blog, shipped, open], NOW).head).toBe(open);
+    expect(seriesState([blog, shipped], NOW).head).toBe(shipped);
+    expect(seriesState([blog], NOW).head).toBe(blog);
+    expect(seriesState([], NOW).head).toBeUndefined();
+  });
+
+  test("order-independent: the same members in any order give one state", () => {
+    const xs = [
+      m("plans/a.mdx", { plan_status: "proposed", status_date: day(70) }),
+      m("plans/b.mdx", { plan_status: "proposed", status_date: day(20) }),
+      m("blogs/c.mdx", { status_date: day(2) }),
+    ];
+    const a = seriesState(xs, NOW);
+    const b = seriesState([...xs].reverse(), NOW);
+    expect(b).toEqual(a);
+    expect(a.head?.relPath).toBe("plans/b.mdx");
+    expect(a.newestMs).toBe(workedDateSignal(xs[2]!, NOW).ms);
+  });
+
+  test("✋ sums over the members, and makes an open end only where the rail shows ✋", () => {
+    const st = seriesState([m("plans/a.mdx", { plan_status: "shipped", movesYou: 2 }), m("plans/b.mdx", { movesYou: 1 })], NOW);
+    expect(st.moves).toBe(3);
+    expect(isSeriesOpenEnd(st, true)).toBe(true);
+    expect(isSeriesOpenEnd(st, false)).toBe(false);
+  });
+
+  test("open ends: in flight, blocked, proposed — never done or parked?", () => {
+    const st = (kind: ReturnType<typeof seriesState>["kind"]) => ({ kind, proposed: 0, moves: 0, newestMs: 0 });
+    expect(["in-flight", "blocked", "proposed", "parked", "done"].map((k) => isSeriesOpenEnd(st(k as never), true))).toEqual([true, true, true, false, false]);
+  });
+
+  test("groupSeries carries the state over the WHOLE listing, not the filtered set", () => {
+    const inFlight = m("plans/a.mdx", { plan_status: "in-flight", status_date: day(5) });
+    const blog = m("blogs/b.mdx", { status_date: day(1) });
+    const [g] = groupSeries([blog], [blog, inFlight], NOW);
+    expect(g!.state?.kind).toBe("in-flight");
+    expect(g!.state?.head).toBe(inFlight);
+  });
+
+  test("seriesOrderDates: the date orderSeriesGroups sorts on, null without a date sort", () => {
+    const x = groupSeries([m("plans/a.mdx", { status_date: day(3) }), page({ relPath: "plans/z.mdx", series: "t", status_date: day(40) })], undefined, NOW);
+    expect(seriesOrderDates(x, { sort: "title" })).toBeNull();
+    expect(seriesOrderDates(x, { sort: "backlinks" })).toBeNull();
+    const d = seriesOrderDates(x, { sort: "worked", now: NOW })!;
+    const ordered = orderSeriesGroups(x, { sort: "worked", now: NOW });
+    expect(ordered.map((g) => d.get(g.key)!)).toEqual([...ordered.map((g) => d.get(g.key)!)].sort((a, b) => b - a));
+    expect(ordered.map((g) => g.key)).toEqual(["series:s", "series:t"]);
   });
 });

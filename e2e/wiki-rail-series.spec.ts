@@ -114,10 +114,6 @@ const PAGES: Array<[string, string]> = [
 ];
 
 const ALL_PAGES = PAGES.length;
-/** The roll-up over all four members: the head is in-flight, two are shipped
- *  (the chain strip and the slate piece), and the blog counts under its FOLDER
- *  because it declares no `plan_status`. */
-const ROLLUP = "1 in-flight · 2 shipped · 1 blog";
 /** Newest first by `status_date`. */
 const MEMBERS = [PLAN, STRIP, FAM_MEMBER, BLOG];
 
@@ -203,10 +199,31 @@ const ACT_PAGES: Array<[string, string]> = [
   ["plans/act-loose.mdx", md("Act loose page")],
 ];
 
+/**
+ * A FOURTH wiki, for the «Earlier work» shelf (plan
+ * `muninn-wiki-rail-earlier-work`): one series per state the shelf draws — an
+ * open end (blocked, with a status note), a finished one and a parked one (a
+ * proposed plan 100 days old) — and a loose page. Dated relative to the run
+ * (`updated:` is the default sort's key, which the shelf's ages and months
+ * read), and old enough that Activity ranks none of them, so every series is
+ * on the shelf and the two finished ones fall in two months.
+ */
+const WIKI4 = "e2e-series-shelf";
+const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+const SH_DONE = "plans/sh-done-1.mdx";
+const SHELF_PAGES: Array<[string, string]> = [
+  ["plans/sh-open.mdx", md("Shelf open plan", ["series: shelfopen", "series_label: Shelf open work", "plan_status: blocked", `status_date: ${ago(45)}`, `updated: ${ago(45)}`, "status_note: Waits on review. Then more."])],
+  [SH_DONE, md("Shelf done plan", ["series: shelfdone", "series_label: Shelf done work", "plan_status: shipped", `status_date: ${ago(50)}`, `updated: ${ago(50)}`])],
+  ["blogs/sh-done-2.mdx", md("Shelf done blog", ["series: shelfdone", `status_date: ${ago(55)}`, `updated: ${ago(55)}`])],
+  ["plans/sh-park.mdx", md("Shelf parked plan", ["series: shelfpark", "series_label: Shelf parked work", "plan_status: proposed", `status_date: ${ago(100)}`, `updated: ${ago(100)}`])],
+  ["notes/sh-loose.mdx", md("Shelf loose page")],
+];
+
 let server: ChildProcess | undefined;
 let root = "";
 let root2 = "";
 let root3 = "";
+let root4 = "";
 
 async function writeWiki(dir: string, pages: Array<[string, string]>): Promise<void> {
   for (const [rel, body] of pages) {
@@ -226,6 +243,8 @@ test.beforeAll(async () => {
   // Un-settle the two fresh signals: `writeWiki` backdated every mtime.
   const now = new Date();
   for (const rel of [ACT_FRESH, ACT_DIAGRAM]) await utimes(path.join(root3, rel), now, now);
+  root4 = await mkdtemp(path.join(tmpdir(), "muninn-e2e-series-shelf-"));
+  await writeWiki(root4, SHELF_PAGES);
 
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -235,7 +254,7 @@ test.beforeAll(async () => {
       DASHBOARD_PORT: String(PORT),
       DASHBOARD_HOST: "127.0.0.1",
       SCHEDULER_ENABLED: "false",
-      WIKI_EXTRA: `${WIKI}=${root},${WIKI2}=${root2},${WIKI3}=${root3}`,
+      WIKI_EXTRA: `${WIKI}=${root},${WIKI2}=${root2},${WIKI3}=${root3},${WIKI4}=${root4}`,
     },
     stdio: "ignore",
   });
@@ -258,6 +277,7 @@ test.afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
   if (root2) await rm(root2, { recursive: true, force: true });
   if (root3) await rm(root3, { recursive: true, force: true });
+  if (root4) await rm(root4, { recursive: true, force: true });
 });
 
 type Page = import("@playwright/test").Page;
@@ -317,6 +337,90 @@ async function setRailWidth(page: Page, px: number): Promise<void> {
   );
 }
 
+test.describe("Wiki rail: the «Earlier work» shelf", () => {
+  const LENS_KEY = "muninn.wiki.lens.v1";
+  const shelf = (page: Page) => page.locator(".wiki-shelf-fold");
+  const line = (page: Page, key: string) => groupRow(page, `series:${key}`);
+  const withLens = async (page: Page, lens: "overview" | "all", params = "") => {
+    await openWiki(page, WIKI4, params);
+    await page.evaluate(([k, v]) => localStorage.setItem(k!, v!), [LENS_KEY, lens]);
+    await openWiki(page, WIKI4, params);
+  };
+
+  test("All: open ends first as headings, finished and parked one line each under month labels", async ({ page }) => {
+    await openWiki(page, WIKI4);
+    await expect(page.locator(".wiki-list-sec[data-section=series]")).toHaveText("Earlier work");
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".wiki-shelf-text")).toHaveText(/^3 series · 1 open end · newest 4[56]d$/); // a date-only stamp rounds either way by the hour
+    await expect(page.locator(".wiki-shelf-sub")).toHaveText(["Open ends 1", "Finished 2"]);
+    await expect(line(page, "shelfopen")).toHaveClass(/shelf-head/);
+    await expect(line(page, "shelfopen").locator(".wiki-group-rollup")).toHaveText("blocked · Waits on review.");
+    await expect(line(page, "shelfdone")).toHaveClass(/shelf-line/);
+    await expect(line(page, "shelfdone").locator(".wiki-shelf-count")).toHaveText("2");
+    await expect(line(page, "shelfpark").locator(".wiki-shelf-count")).toHaveText("parked?");
+    await expect(page.locator(".wiki-shelf-month")).toHaveCount(2);
+    // Order in #wikiList: the open end, then the finished lines.
+    const order = await page.locator("#wikiList .in-shelf").evaluateAll((els) => els.map((el) => el.getAttribute("data-group")));
+    expect(order).toEqual(["series:shelfopen", "series:shelfdone", "series:shelfpark"]);
+    // Every series closed: only the loose page is a row, and the shelf counts nothing.
+    expect(await countText(page)).toBe("1 / 5");
+    // A line opens into today's member rows.
+    await line(page, "shelfdone").locator(".wiki-group-fold").click();
+    await expect(row(page, SH_DONE)).toHaveAttribute("data-section", "series");
+    expect(await countText(page)).toBe("3 / 5");
+  });
+
+  test("Overview: one closed row; the choice holds after a reload and in All, under one key", async ({ page }) => {
+    await withLens(page, "overview");
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".wiki-list-group.series")).toHaveCount(0);
+    expect(await countText(page)).toBe("1 / 5");
+    await shelf(page).click();
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".wiki-list-group.series")).toHaveCount(3);
+    await page.reload();
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "true");
+    await withLens(page, "all");
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "true");
+    await shelf(page).click();
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(shelf(page)).toBeFocused();
+    await withLens(page, "overview");
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("the open page in a finished series forces the shelf and that series open, inertly", async ({ page }) => {
+    await withLens(page, "overview", `&relPath=${encodeURIComponent(SH_DONE)}`);
+    await expect(shelf(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(shelf(page)).toBeDisabled();
+    await expect(shelf(page)).toHaveAttribute("title", /open page/);
+    await expect(line(page, "shelfdone").locator(".wiki-group-fold")).toBeDisabled();
+    await expect(row(page, SH_DONE)).toHaveClass(/active/);
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`the shelf's words are legible at the 300px default, ${scheme}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openWiki(page, WIKI4);
+      for (const loc of [
+        page.locator(".wiki-shelf-text"),
+        page.locator(".wiki-shelf-sub").first(),
+        page.locator(".wiki-shelf-month").first(),
+        line(page, "shelfdone").locator(".wiki-group-name"),
+        line(page, "shelfdone").locator(".wiki-shelf-count"),
+        line(page, "shelfdone").locator(".wiki-effort-age"),
+        line(page, "shelfopen").locator(".wiki-group-name"),
+        line(page, "shelfopen").locator(".wiki-group-rollup"),
+      ]) {
+        expect(await contrastOf(loc), await loc.evaluate((el) => el.className)).toBeGreaterThanOrEqual(4.5);
+      }
+      // Nothing scrolls the rail sideways at 300px.
+      expect(await page.locator("#wikiList").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
+});
+
 test.describe("Wiki rail: a series Activity ranked", () => {
   const activityRow = (page: Page, rel: string) =>
     page.locator(`.wiki-list-item[data-section="activity"][data-relpath="${rel}"]`);
@@ -324,6 +428,12 @@ test.describe("Wiki rail: a series Activity ranked", () => {
   test("renders AT its Activity slot, peeking the ranked members, with `+N more`", async ({ page }) => {
     await openWiki(page, WIKI3);
     await expect(page.locator(`.wiki-list-group[data-section="activity"][data-group="${ACT_KEY}"]`)).toBeVisible();
+    // D9 of plan muninn-wiki-rail-earlier-work: a series Activity ranked is
+    // drawn as before — the caret row and its roll-up, not a shelf row.
+    const actSeries = page.locator(`.wiki-list-group[data-section="activity"][data-group="${ACT_KEY}"]`);
+    await expect(actSeries).not.toHaveClass(/in-shelf/);
+    await expect(actSeries.locator(".wiki-fold-caret")).toHaveCount(1);
+    await expect(actSeries.locator(".wiki-rollup-part").first()).toBeVisible();
     // Nothing else is a series, so there is no `Series` block at all.
     await expect(page.locator('.wiki-list-sec[data-section="series"]')).toHaveCount(0);
     await expect(activityRow(page, ACT_FRESH)).toBeVisible();
@@ -466,17 +576,15 @@ test.describe("Wiki rail: series", () => {
     await expect(page.locator("#wikiGroupFamilies")).not.toBeChecked();
     await expect(page.locator(".wiki-list-group")).toHaveCount(1);
     await expect(seriesRow(page).locator(".wiki-group-label")).toContainText(LABEL);
-    await expect(seriesRow(page).locator(".wiki-group-rollup")).toHaveText(ROLLUP);
-    // Only the two coloured statuses carry a class: the status word is free
-    // frontmatter, so it never becomes a class name of its own.
-    const tones = await seriesRow(page)
-      .locator(".wiki-rollup-part")
-      .evaluateAll((els) => els.map((el) => el.className));
-    expect(tones).toEqual([
-      "wiki-rollup-part s-in-flight",
-      "wiki-rollup-part s-shipped",
-      "wiki-rollup-part",
-    ]);
+    // It sits on the «Earlier work» shelf (plan muninn-wiki-rail-earlier-work),
+    // open in the default All lens, and with an in-flight plan it is an OPEN
+    // END: a heading whose line two is the state word (D3/D4), not the roll-up.
+    await expect(page.locator(".wiki-list-sec[data-section=series]")).toHaveText("Earlier work");
+    await expect(page.locator(".wiki-shelf-fold")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".wiki-shelf-text")).toContainText("1 series · 1 open end");
+    await expect(seriesRow(page)).toHaveClass(/shelf-head/);
+    await expect(seriesRow(page).locator(".wiki-group-rollup")).toHaveText("in flight");
+    await expect(seriesRow(page).locator(".wiki-effort-state")).toHaveClass(/st-active/);
     await expect(seriesFold(page)).toHaveAttribute("aria-expanded", "false");
     // Closed by default: the four members are off the list…
     const rel = await relPaths(page);
@@ -576,8 +684,8 @@ test.describe("Wiki rail: series", () => {
     // A pin's ghost carries no `data-ghost-reason`: its markup is the one from
     // before work threads (D11); only a thread's ghost names its reason.
     await expect(ghost).not.toHaveAttribute("data-ghost-reason");
-    // The roll-up still counts it: the census is a fact about the series.
-    await expect(seriesRow(page).locator(".wiki-group-rollup")).toHaveText(ROLLUP);
+    // The state still reads it: a state is a fact about the whole series.
+    await expect(seriesRow(page).locator(".wiki-group-rollup")).toHaveText("in flight");
     // And the page is counted ONCE.
     expect(await countText(page)).toBe(`${ALL_PAGES} / ${ALL_PAGES}`);
     await page.evaluate((key: string) => localStorage.removeItem(key), PINS_KEY_PREFIX + WIKI);
@@ -726,27 +834,23 @@ test.describe("Wiki rail: series", () => {
     await expect(row(page, FAM_MEMBER)).toHaveClass(/member/);
   });
 
-  test("the accent rail costs the series row no width — its mid matches a family's", async ({
+  test("the accent rail costs the series row no width — open or closed, line one is as wide", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await openRail(page);
-    await page.locator("#wikiOptionsBtn").click();
-    await page.locator("#wikiGroupFamilies").check();
-    await page.keyboard.press("Escape");
-    await expect(groupRow(page, "family:plans/other-slate")).toHaveCount(1);
-    // The rail is an absolute pseudo-element, not a border, so the series row's
-    // `.wiki-list-mid` is exactly a family row's — a border here cost 2px.
-    const mids = await page.evaluate(() => {
-      const mid = (el: Element) =>
-        (el.querySelector(".wiki-list-mid") as HTMLElement).getBoundingClientRect().width;
-      const groups = Array.from(document.querySelectorAll(".wiki-list-group"));
-      return {
-        series: mid(groups.find((g) => g.classList.contains("series"))!),
-        family: mid(groups.find((g) => !g.classList.contains("series"))!),
-      };
-    });
-    expect(mids.series).toBeCloseTo(mids.family, 1);
+    // The rail is an absolute pseudo-element, not a border: a shelf series
+    // draws it only while open, and line one keeps its width either way — a
+    // border here cost 2px.
+    const line = () => seriesRow(page).locator(".wiki-effort-line").evaluate((el) => el.getBoundingClientRect().width);
+    const pos = () => seriesRow(page).evaluate((el) => getComputedStyle(el, "::after").display);
+    expect(await pos()).toBe("none");
+    const closed = await line();
+    await seriesFold(page).click();
+    await expect(seriesFold(page)).toHaveAttribute("aria-expanded", "true");
+    expect(await seriesRow(page).evaluate((el) => getComputedStyle(el, "::after").position)).toBe("absolute");
+    expect(await line()).toBeCloseTo(closed, 1);
+    await seriesFold(page).click();
   });
 
   test("the reader header counts the SAME pages the fold does", async ({ page }) => {
