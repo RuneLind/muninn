@@ -686,6 +686,14 @@ describe("--send: drafted edits for other pages go to the Gardener, the run's ow
         checks.stop();
       }
     }
+    // A sentence that merely mentions "read-only" and "model" is not a read-only-wiki refusal.
+    const other = stub({ verdicts: {}, check: () => Response.json({ error: "this muninn instance is read-only — its model features are off", readonly: true }, { status: 403 }) });
+    try {
+      const out = await runWikiStale(["--wiki", "w", "--pages", "a.md", "--check", "--base-url", other.base], { env: {} });
+      expect(out.at(-1)).toBe("check unavailable: readonly instance");
+    } finally {
+      other.stop();
+    }
     // The instance refusal still reads as the instance.
     const inst = stub({ verdicts: {}, check: () => Response.json({ error: WIKI_READONLY_REASON, readonly: true }, { status: 403 }) });
     try {

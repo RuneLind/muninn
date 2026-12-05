@@ -19,7 +19,7 @@ import {
   WIKI_READONLY_ROOTS_ENV,
 } from "./readonly.ts";
 import { buildWikiRegistry } from "./registry.ts";
-import { unmatchedReadonlyWikiRoots } from "./registry-memo.ts";
+import { __resetWikiRegistryForTest, getWikiRegistry, unmatchedReadonlyWikiRoots } from "./registry-memo.ts";
 import { writeWikiPage } from "./page-write.ts";
 import { __resetWikiWriteQueueForTest } from "./queue.ts";
 import { buildWikiIndex, __resetWikiCacheForTest } from "./store.ts";
@@ -678,7 +678,7 @@ function toolServesRoot(root: string, env: Record<string, string | undefined>, c
   return liste(env.WIKI_MODEL_ROOTS).includes(r) && liste(env.WIKI_READONLY_ROOTS).includes(r);
 }
 
-describe("WIKI_MODEL_ROOTS — muninn's verdict equals the bot's tool's for every spelling", () => {
+describe("WIKI_MODEL_ROOTS — muninn's verdict against the bot's tool's", () => {
   const keys = ["WIKI_MODEL_ROOTS", "WIKI_READONLY_ROOTS"] as const;
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   afterEach(() => {
@@ -690,7 +690,17 @@ describe("WIKI_MODEL_ROOTS — muninn's verdict equals the bot's tool's for ever
     __setReadonlyWikiRootsForTest();
   });
 
-  test("absolute, trailing slash, ~/…, relative, symlink vs realpath in either list", async () => {
+  type Case = { name: string; ro: string; mo: string; served: string };
+  const verdicts = (cases: Case[], toolCwd: string) =>
+    cases.map((c) => {
+      process.env.WIKI_READONLY_ROOTS = c.ro;
+      process.env.WIKI_MODEL_ROOTS = c.mo;
+      __setReadonlyWikiRootsForTest();
+      __setModelWikiRootsForTest();
+      return { name: c.name, muninn: isModelWikiRoot(c.served), tool: toolServesRoot(c.served, process.env, toolCwd) };
+    });
+
+  test("absolute spellings: exact, trailing slash, //, .., symlink vs realpath in either list — the same verdict", async () => {
     const base = await testTempDir(path.join(tmpdir(), "wiki-model-contract-"));
     try {
       const real = path.join(base, "real");
@@ -699,20 +709,17 @@ describe("WIKI_MODEL_ROOTS — muninn's verdict equals the bot's tool's for ever
       await mkdir(real);
       await mkdir(toolCwd);
       await symlink(real, link);
-      // `~` cases use the home directory itself (Bun caches os.homedir(), so
-      // $HOME cannot be pointed at the temp dir); nothing is written there.
-      const home = homedir();
-      const rel = path.relative(process.cwd(), real);
-      const cases: { name: string; ro: string; mo: string; served: string }[] = [
+      // String-built so path.join does not normalize them away.
+      const doubled = `${base}//real`;
+      const dotdot = `${real}/../real`;
+      const cases: Case[] = [
         { name: "exact", ro: real, mo: real, served: real },
         { name: "trailing slash in readonly", ro: real + "/", mo: real, served: real },
         { name: "trailing slash in model", ro: real, mo: real + "/", served: real },
-        { name: "~/ in model", ro: home, mo: "~/", served: home },
-        { name: "~ in model", ro: home, mo: "~", served: home },
-        { name: "~/ in readonly", ro: "~/", mo: home, served: home },
-        { name: "relative model", ro: real, mo: rel, served: real },
-        { name: "./relative model", ro: real, mo: "./" + rel, served: real },
-        { name: "relative readonly", ro: rel, mo: real, served: real },
+        { name: "// in model", ro: real, mo: doubled, served: real },
+        { name: "// served", ro: real, mo: real, served: doubled },
+        { name: ".. in readonly", ro: dotdot, mo: real, served: real },
+        { name: ".. in model", ro: real, mo: dotdot, served: real },
         { name: "symlink in readonly, realpath in model", ro: link, mo: real, served: real },
         { name: "realpath in readonly, symlink in model", ro: real, mo: link, served: link },
         { name: "realpath in readonly, symlink in model, real served", ro: real, mo: link, served: real },
@@ -720,22 +727,82 @@ describe("WIKI_MODEL_ROOTS — muninn's verdict equals the bot's tool's for ever
         { name: "both symlink", ro: link, mo: link, served: link },
         { name: "model not read-only", ro: path.join(base, "other"), mo: real, served: real },
       ];
-      const got = cases.map((c) => {
-        process.env.WIKI_READONLY_ROOTS = c.ro;
-        process.env.WIKI_MODEL_ROOTS = c.mo;
-        __setReadonlyWikiRootsForTest();
-        __setModelWikiRootsForTest();
-        return { name: c.name, muninn: isModelWikiRoot(c.served), tool: toolServesRoot(c.served, process.env, toolCwd) };
-      });
+      const got = verdicts(cases, toolCwd);
       expect(got.filter((g) => g.muninn !== g.tool)).toEqual([]);
-      // Not vacuous: the exact spellings are allowed by both.
+      // Not vacuous: these spellings are allowed by both.
       expect(got.filter((g) => g.tool).map((g) => g.name)).toEqual([
         "exact",
         "trailing slash in readonly",
         "trailing slash in model",
+        "// in model",
+        "// served",
+        ".. in readonly",
+        ".. in model",
         "both symlink",
       ]);
     } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("relative and ~ entries in either list: muninn refuses whatever the tool would do", async () => {
+    // The tool resolves a relative entry against its own cwd, so whether it
+    // accepts one depends on where it runs; muninn never says "may send" there.
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-relative-"));
+    try {
+      const real = path.join(base, "real");
+      await mkdir(real);
+      // `~` cases use the home directory itself (Bun caches os.homedir(), so
+      // $HOME cannot be pointed at the temp dir); nothing is written there.
+      const home = homedir();
+      const rel = path.relative(process.cwd(), real);
+      const cases: Case[] = [
+        { name: "relative model", ro: real, mo: rel, served: real },
+        { name: "./relative model", ro: real, mo: "./" + rel, served: real },
+        { name: "relative readonly", ro: rel, mo: real, served: real },
+        { name: "~/ in model", ro: home, mo: "~/", served: home },
+        { name: "~ in model", ro: home, mo: "~", served: home },
+        { name: "~/ in readonly", ro: "~/", mo: home, served: home },
+      ];
+      // `/` as the tool's cwd is where a relative entry lands back on `real`.
+      expect(verdicts(cases, "/").filter((g) => g.muninn)).toEqual([]);
+      expect(refusedModelWikiRoots().length).toBe(1);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("building the registry warns for an accepted model root no wiki is model-allowed through, and only for it", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-warn-"));
+    const prevExtra = process.env.WIKI_EXTRA;
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+      reset: true,
+    });
+    try {
+      const real = path.join(base, "real");
+      const link = path.join(base, "link");
+      const matched = path.join(base, "matched");
+      await mkdir(real);
+      await mkdir(matched);
+      await symlink(real, link);
+      // `fag` is registered through the symlink, so the tool would not serve it.
+      process.env.WIKI_EXTRA = `fag=${link},ok=${matched}`;
+      __setReadonlyWikiRootsForTest([real, matched]);
+      __setModelWikiRootsForTest([real, matched]);
+      __resetWikiRegistryForTest();
+      getWikiRegistry();
+      const warned = records
+        .filter((r) => r.level === "warning" && r.message.join("").includes("WIKI_MODEL_ROOTS"))
+        .map((r) => r.properties.root);
+      expect(warned).toEqual([real]);
+    } finally {
+      await reset();
+      if (prevExtra === undefined) delete process.env.WIKI_EXTRA;
+      else process.env.WIKI_EXTRA = prevExtra;
+      __resetWikiRegistryForTest();
       await rm(base, { recursive: true, force: true });
     }
   });
