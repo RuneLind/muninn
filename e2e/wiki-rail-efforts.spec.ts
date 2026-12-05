@@ -437,7 +437,8 @@ test.describe("Wiki rail: group by effort", () => {
     await open(page);
     await info(page, "alpha").click();
     await expect(pop(page)).toBeVisible();
-    await page.setViewportSize({ width: 1000, height: 700 });
+    // Narrower but as tall: ⓘ moves and stays inside the list's visible box.
+    await page.setViewportSize({ width: 1000, height: 900 });
     // 4 px under ⓘ, or 4 px over it when the window has no room below.
     await expect.poll(async () => {
       const i = await info(page, "alpha").boundingBox();
@@ -447,6 +448,33 @@ test.describe("Wiki rail: group by effort", () => {
     }).toBe(true);
     // Below 768 px the rail pane is hidden behind «Pages»: the popover goes with it.
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pop(page)).toBeHidden();
+  });
+
+  test("D3 fix round 1 batch 3: a repaint that leaves the ⓘ outside the rail list's visible box closes the popover", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 500 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await expect(effortRows(page).first()).toBeVisible();
+    await info(page, "epsilon").click();
+    await expect(pop(page)).toBeVisible();
+    // The list scrolls without a wheel, touch or key (as a reveal scrolls it),
+    // just far enough that ⓘ sits above the list's box but still inside the
+    // window, under the rail's search header; then the rail repaints.
+    const list = page.locator("#wikiList");
+    await list.evaluate((el) => {
+      const info = el.querySelector('[data-effort-info="epsilon"]')!;
+      el.scrollTop += info.getBoundingClientRect().bottom - (el.getBoundingClientRect().top - 10);
+    });
+    expect(await info(page, "epsilon").evaluate((el) => {
+      const l = document.getElementById("wikiList")!.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return r.bottom <= l.top && r.top > 0;
+    })).toBe(true);
+    await page.evaluate((wiki) => {
+      const key = `muninn.wiki.threadPin.v1:${wiki}`;
+      localStorage.setItem(key, "plans/beta-thread.md");
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    }, MAP);
     await expect(pop(page)).toBeHidden();
   });
 

@@ -156,15 +156,27 @@ export function toggleEffortPopover(id: string): void {
   else openEffortPopover(id);
 }
 
+/** Is ⓘ on screen inside the rail list's visible box? A repaint's reveal
+ *  scrolls the list, and a resize moves it, without a wheel, touch or key. */
+function anchorShown(anchor: Element): boolean {
+  if (anchor.getClientRects().length === 0) return false;
+  const r = anchor.getBoundingClientRect();
+  const list = document.getElementById("wikiList")?.getBoundingClientRect();
+  if (!list) return false;
+  // The list's box lies inside the window (the rail pane is window-high).
+  return r.bottom > list.top && r.top < list.bottom;
+}
+
 /** After a rail repaint or a window resize: show the effort as the rail draws
- *  it now and follow its ⓘ to where it is, or close when its heading is gone
- *  or hidden (the rail pane hidden at phone width). */
+ *  it now and follow its ⓘ to where it is, or close when its heading is gone,
+ *  hidden (the rail pane hidden at phone width) or scrolled out of the list's
+ *  visible box. */
 export function syncEffortPopover(): void {
   if (openId === null) return;
   const pop = document.getElementById(POP_ID);
   const anchor = document.querySelector(infoSelector(openId));
   const effort = deps?.effortOf(openId) ?? null;
-  if (!pop || !anchor || !effort || anchor.getClientRects().length === 0) {
+  if (!pop || !anchor || !effort || !anchorShown(anchor)) {
     closeEffortPopover(null);
     return;
   }
