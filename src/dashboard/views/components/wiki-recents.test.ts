@@ -3892,6 +3892,35 @@ describe("buildRail — a series inside its effort (plan muninn-wiki-rail-earlie
     expect(seriesCensusText({ shown: 6, total: 10 })).toBe("6 of 10 shown");
   });
 
+  test("fix round 1 batch 2: the moved sub-fold's census names the folds too (its hover is no filter warning); a series in Activity keeps «N of M shown» (D9)", () => {
+    const moved = world(seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]));
+    const g = moved.entries.find((e): e is Group => e.kind === "group" && !!e.inEffort)!;
+    expect(g.census).toEqual({ shown: 3, total: 5, elsewhere: [{ name: "Effort prod", n: 2 }] });
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const ranked = buildRail({
+      filtered: spec.map((x) => x.page), facetOnly: spec.map((x) => x.page), filters: INERT, pins: [], lens: "all",
+      activity: [
+        { page: spec[0]!.page, kind: "changed", score: 9, why: "changed", ageMs: HOUR },
+        { page: spec[3]!.page, kind: "changed", score: 8, why: "changed", ageMs: 2 * HOUR },
+      ],
+      efforts: new Map([[spec[0]!.page.relPath, E.prod], [spec[1]!.page.relPath, E.prod]]),
+      seriesGroups: groupSeries(spec.slice(2).map((x) => x.page), spec.map((x) => x.page), NOW),
+    });
+    const act = ranked.entries.find((e): e is Group => e.kind === "group" && e.section === "activity")!;
+    expect(act.census).toEqual({ shown: 3, total: 5 });
+  });
+
+  test("fix round 1 batch 2: in Overview the moved series' rows are calm like the fold's own (D6); in All they are not", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const nestedRows = (lens: "overview" | "all") =>
+      world(spec, { lens, openFolds: ["series:fag"] }).entries.filter(
+        (e): e is Extract<RailEntry, { kind: "row" }> => e.kind === "row" && !!e.nested,
+      );
+    expect(nestedRows("overview").length).toBe(3);
+    expect(nestedRows("overview").every((r) => r.calm)).toBe(true);
+    expect(nestedRows("all").some((r) => r.calm)).toBe(false);
+  });
+
   test("effort mode off: no series moves and the census is today's", () => {
     const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
     const m = world(spec, { efforts: undefined, activity: [], seriesGroups: groupSeries(spec.map((x) => x.page), spec.map((x) => x.page), NOW) });

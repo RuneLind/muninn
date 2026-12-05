@@ -2496,9 +2496,10 @@ export function buildRail(input: RailInput): RailModel {
       // on `RailGroup` because a family and a month carry none; `?? shown` is
       // that absence read as "nothing is hidden", not a guard — a series always
       // sets it.
-      // On the shelf the line names the folds that hold the rest (D8).
+      // On the shelf, and at a fold's foot, the line names the folds that hold
+      // the rest (D8); a series in Activity keeps «N of M shown» (D9).
       ...(shown < (g.total ?? shown)
-        ? { census: { shown, total: g.total!, ...(shelf && seriesElsewhere.get(foldKey)?.length ? { elsewhere: seriesElsewhere.get(foldKey)! } : {}) } }
+        ? { census: { shown, total: g.total!, ...((shelf || inEffort) && seriesElsewhere.get(foldKey)?.length ? { elsewhere: seriesElsewhere.get(foldKey)! } : {}) } }
         : {}),
       folded: !expanded,
       ...(input.expandAll || forcedGroupKey === foldKey ? { forcedOpen: true } : {}),
@@ -2509,7 +2510,8 @@ export function buildRail(input: RailInput): RailModel {
       const act = activityOf.get(normalizeRel(m.relPath));
       emitRow(m, section, {
         inGroup: g,
-        ...(inEffort ? { nested: true } : {}),
+        // In Overview the fold's own rows are calm (D6), and so are these.
+        ...(inEffort ? { nested: true, ...(input.lens === "overview" ? { calm: true } : {}) } : {}),
         ...(act ? { activity: railActivityOf(act), newerChildren: act.newerChildren } : {}),
       });
     };

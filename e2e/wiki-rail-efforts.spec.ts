@@ -1256,6 +1256,7 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
         dotCentre: px(latest, "::before", "left") + px(latest, "::before", "width") / 2 + rel(latest),
         parentPad: px(latest, null, "paddingLeft"),
         childPad: px(row("plans/fag-3.html"), null, "paddingLeft"),
+        childRule: px(row("plans/fag-3.html"), "::before", "left"),
         ghostRail: px(ghost("plans/fag-5.md"), "::after", "left") + rel(ghost("plans/fag-5.md")),
         ghostPad: px(ghost("plans/fag-5.md"), null, "paddingLeft"),
         memberPad: px(row("plans/fag-4.md"), null, "paddingLeft"),
@@ -1267,6 +1268,8 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
     expect(geo.latestIsLatest).toBe(true);
     expect.soft(Math.abs(geo.dotCentre - (geo.rail + 1))).toBeLessThanOrEqual(1.5);
     expect.soft(geo.childPad).toBeGreaterThan(geo.parentPad);
+    // Batch 2: the child's grey rule keeps a member child's 10 px offset from its text (34/24).
+    expect.soft(geo.childPad - geo.childRule).toBe(10);
     expect.soft(geo.ghostRail).toBe(geo.rail);
     expect.soft(geo.ghostPad).toBe(geo.memberPad);
     expect.soft(geo.lastBottom).toBe(4);
