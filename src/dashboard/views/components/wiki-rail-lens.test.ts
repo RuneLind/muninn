@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { resolveRailLens } from "../../../format/reader-lens.ts";
 import { adoptRailListing, chooseRailLens, railLanguage, railLens, reresolveRailLens, resetRailLensForTest } from "./wiki-rail-lens.ts";
-import { firstSummarySentence, railHelpHtml } from "./wiki-rail-lens-view.ts";
+import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
 
 describe("resolveRailLens: the stored choice, then the wiki's default, then All — never ?lens=, never Agent", () => {
   test.each([
@@ -73,6 +73,13 @@ describe("railHelpHtml, the «?» popover's text (D7)", () => {
       expect(text(html)).toMatch(/^\s*\S+ Activity\s+Activity:/);
       expect(text(html)).not.toContain("Aktivitet");
     }
+  });
+
+  test("no: the «?» button's name and the switch group's label are Norwegian, and name Activity", () => {
+    const html = railLensControlsHtml("overview", "no", false);
+    expect(html).toContain('aria-label="Hva Activity viser"');
+    expect(html).toContain('title="Hva Activity viser"');
+    expect(html).toContain('aria-label="Visning i sidelisten"');
   });
 
   test("the map's run date is the day in Oslo, not in UTC", () => {
