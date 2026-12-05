@@ -48,12 +48,13 @@ export function effortMayStartOpen(e: Pick<RailEffort, "state" | "kind">): boole
  *  needs room for a source and its derived pages; Overview is the calm rail. */
 export const EFFORT_ROWS_SHOWN = { all: 8, overview: 3 } as const;
 
-/** An open fold's «+N more» key: `effort-all:<id>`. Stored means every row
- *  shows; absent means the cut, `EFFORT_ROWS_SHOWN.all`. */
+/** An open fold's «+N more» key, one per lens: `effort-all:<id>` in All,
+ *  `effort-all:overview:<id>` in Overview (no effort id holds `:`). Stored
+ *  means every row shows in that lens; absent means its cut. */
 export const EFFORT_ALL_PREFIX = "effort-all:";
 
-export function effortAllKey(id: string): string {
-  return EFFORT_ALL_PREFIX + id;
+export function effortAllKey(id: string, lens: "overview" | "all" = "all"): string {
+  return EFFORT_ALL_PREFIX + (lens === "overview" ? "overview:" : "") + id;
 }
 
 export function effortFoldKey(id: string): string {

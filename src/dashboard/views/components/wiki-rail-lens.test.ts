@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { resolveRailLens } from "../../../format/reader-lens.ts";
 import { adoptRailListing, chooseRailLens, railLanguage, railLens, reresolveRailLens, resetRailLensForTest } from "./wiki-rail-lens.ts";
+import { railHelpHtml } from "./wiki-rail-lens-view.ts";
 
 describe("resolveRailLens: the stored choice, then the wiki's default, then All — never ?lens=, never Agent", () => {
   test.each([
@@ -57,5 +58,26 @@ describe("the rail's lens changes at fixed points only", () => {
   test("a navigation before any listing changes nothing", () => {
     expect(reresolveRailLens("overview")).toBe(false);
     expect(railLens()).toBe("all");
+  });
+});
+
+describe("railHelpHtml, the «?» popover's text (D7)", () => {
+  const text = (html: string) => html.replace(/<[^>]+>/g, " ");
+
+  // The ACTIVITY heading reads "Activity" in every language (its label in
+  // `buildRail`), so the help names the section as it is on screen.
+  test.each(["en", "no"] as const)("%s: names the section Activity, as the heading reads it", (lang) => {
+    for (const themes of [false, true]) {
+      const { html, label } = railHelpHtml(lang, themes, null);
+      expect(label).toContain("Activity");
+      expect(text(html)).toMatch(/^\s*\S+ Activity\s+Activity:/);
+      expect(text(html)).not.toContain("Aktivitet");
+    }
+  });
+
+  test("the map's run date is the day in Oslo, not in UTC", () => {
+    const lateEvening = Date.UTC(2026, 11, 4, 23, 30); // 00:30 on 5 December in Oslo
+    expect(railHelpHtml("en", false, lateEvening).html).toContain("(map of 2026-12-05)");
+    expect(railHelpHtml("no", true, lateEvening).html).toContain("(kart fra 2026-12-05)");
   });
 });

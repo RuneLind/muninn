@@ -1031,7 +1031,7 @@ test.describe("Wiki rail: group by effort", () => {
     const help = page.locator("#wikiList [data-rail-help]");
     await help.click();
     await expect(pop(page)).toBeVisible();
-    await expect(pop(page)).toContainText("Aktivitet");
+    await expect(pop(page)).toContainText("Om Activity"); // the heading reads Activity in every language
     await expect(pop(page)).toContainText("Oversikt er den roligere sidelisten");
     await expect(help).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Escape");

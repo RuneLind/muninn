@@ -128,12 +128,12 @@ export const THREAD_FOLDS_MAX = 20;
  *  group's key follows its name, which moves as threads join and leave. */
 export const GROUP_FOLDS_MAX = 20;
 
-/** Effort fold keys (`effort:…`, `closed:effort:…` and the «+N more» key
+/** Effort fold keys (`effort:…`, `closed:effort:…` and the «+N more» keys
  *  `effort-all:…`), bounded apart from the reader's folds: a map run can
  *  rename or drop an effort, so its keys orphan the way a thread's do. An
- *  effort stores at most two keys (its fold key, `effort-all:`), so 40 covers
- *  20 efforts; mimir's map held 16 on 2026-10-30. */
-export const EFFORT_FOLDS_MAX = 40;
+ *  effort stores at most three keys (its fold key, All's and Overview's
+ *  «+N more»), so 60 covers 20 efforts; mimir's map held 16 on 2026-10-30. */
+export const EFFORT_FOLDS_MAX = 60;
 
 /** What a raw read may hold before `capFolds` sorts it out: every cap plus
  *  room for the mode keys. */
@@ -2154,7 +2154,8 @@ export function buildRail(input: RailInput): RailModel {
       ...(calm ? { calm: true as const } : {}),
     });
     if (!expanded) return;
-    const allKey = normalizeFoldKey(effortAllKey(b.effort.id));
+    // Each lens has its own «+N more»: one pressed in All never un-calms Overview.
+    const allKey = normalizeFoldKey(effortAllKey(b.effort.id, calm ? "overview" : "all"));
     // A Jira filter shows every row (its count promise); so does a pressed «+N more».
     const all = !!input.expandAll || isFoldOpen(open, allKey);
     const reveal = forcedEffortId === b.effort.id ? effortRevealKey : null;
