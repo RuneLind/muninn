@@ -42,11 +42,11 @@ export function shelfRowHtml(entry: Extract<RailEntry, { kind: "shelf" }>, now: 
   );
 }
 
-/** «Open ends N», «Finished N», or a month label (`YYYY-MM` → `Nov 2026`). */
+/** «Open ends N», «Finished N», or a month label (`YYYY-MM` → `Nov 2026`, `none` → «No date»). */
 export function shelfLabelHtml(entry: Extract<RailEntry, { kind: "shelf-label" }>): string {
   if (entry.level === "month") {
     const [y, m] = entry.label.split("-").map(Number);
-    const text = y && m ? new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : entry.label;
+    const text = entry.label === "none" ? "No date" : y && m ? new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : entry.label;
     return `<div class="wiki-shelf-month" data-section="${esc(entry.section)}">${esc(text)}</div>`;
   }
   return (

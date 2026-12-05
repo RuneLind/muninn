@@ -3613,6 +3613,22 @@ describe("buildRail — the «Earlier work» shelf", () => {
     expect(shelfOf(build({ lens: "overview", openFolds: again })).folded).toBe(true);
   });
 
+  test("a toggle BACK to the lens' own default is still stored, so the other lens follows it (review of #936)", () => {
+    const at = (lens: "overview" | "all", folds: string[]) => shelfOf(build({ lens, openFolds: folds }));
+    // Overview: open, then close again — All must read closed.
+    let folds = toggleFold([], at("overview", []).toggleKey);
+    expect(at("overview", folds).folded).toBe(false);
+    folds = toggleFold(folds, at("overview", folds).toggleKey);
+    expect(at("overview", folds).folded).toBe(true);
+    expect(at("all", folds).folded).toBe(true);
+    // All: close, then open again — Overview must read open.
+    folds = toggleFold([], at("all", []).toggleKey);
+    expect(at("all", folds).folded).toBe(true);
+    folds = toggleFold(folds, at("all", folds).toggleKey);
+    expect(at("all", folds).folded).toBe(false);
+    expect(at("overview", folds).folded).toBe(false);
+  });
+
   test("forced open, with a control that says so: the open page in a shelf series, or a Jira filter", () => {
     const onPage = build({ lens: "overview", openRelPath: "archive/old1.mdx" });
     expect(shelfOf(onPage)).toMatchObject({ folded: false, forcedOpen: true });
@@ -3663,6 +3679,22 @@ describe("buildRail — the «Earlier work» shelf", () => {
     const s = shape(buildRail({ filtered: all, facetOnly: all, filters: INERT, pins: [], seriesGroups: series, seriesDates }));
     expect(day(40).slice(0, 7)).toBe(day(41).slice(0, 7));
     expect(s.filter((x) => x === "month:" + day(40).slice(0, 7))).toHaveLength(1);
+  });
+
+  test("an UNDATED finished series gets its own «no date» label, not the previous month's (review of #936)", () => {
+    const UNDATED = page({ relPath: "archive/undated.mdx", series: "undated", seriesLabel: "Undated work", plan_status: "shipped" });
+    const all = [DONE1, UNDATED];
+    const series = orderSeriesGroups(groupSeries(all, all, NOW), { sort: "worked", now: NOW });
+    const seriesDates = seriesOrderDates(series, { sort: "worked", now: NOW })!;
+    expect(seriesDates.get("series:undated")).toBe(0);
+    const s = shape(buildRail({ filtered: all, facetOnly: all, filters: INERT, pins: [], seriesGroups: series, seriesDates }));
+    expect(s.slice(s.indexOf("sub:Finished 2"))).toEqual([
+      "sub:Finished 2",
+      "month:" + day(40).slice(0, 7),
+      "compact:Done work",
+      "month:none",
+      "compact:Undated work",
+    ]);
   });
 
   test("an open series draws its members under its line; the shelf counts no row", () => {

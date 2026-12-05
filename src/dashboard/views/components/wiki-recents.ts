@@ -381,7 +381,11 @@ export function toggleFold(open: string[], key: string): string[] {
     return v !== base && v !== closed;
   });
   const wantOpen = !openNow;
-  const next = wantOpen === defaultsOpen ? rest : [wantOpen ? base : closed, ...rest];
+  // The «Earlier work» shelf's default depends on the lens (closed in Overview,
+  // open in All), so "back to the default" is a different state in the other
+  // lens: its click always stores the spelling it means (D2, one key for both).
+  const explicit = base === SECTION_EARLIER_FOLD_KEY;
+  const next = wantOpen === defaultsOpen && !explicit ? rest : [wantOpen ? base : closed, ...rest];
   return capFolds(next);
 }
 
@@ -1267,7 +1271,8 @@ export type RailEntry =
   | {
       /** A label inside the open shelf: the «Open ends» or «Finished»
        *  sub-heading with its count (`sub`), or a month label between finished
-       *  series under a date sort (`month`, `YYYY-MM`; D5). Not a page. */
+       *  series under a date sort (`month`, `YYYY-MM`, or `none` for undated
+       *  series; D5). Not a page. */
       kind: "shelf-label";
       section: RailSection;
       level: "sub" | "month";
@@ -2592,8 +2597,10 @@ export function buildRail(input: RailInput): RailModel {
         let month = "";
         for (const g of finished) {
           const ms = dateOf(g);
-          if (input.seriesDates && ms > 0) {
-            const m = localDay(new Date(ms)).slice(0, 7);
+          if (input.seriesDates) {
+            // An undated series sorts last and gets its own label, never the
+            // month of the series above it.
+            const m = ms > 0 ? localDay(new Date(ms)).slice(0, 7) : "none";
             if (m !== month) entries.push({ kind: "shelf-label", section: "series", level: "month", label: m });
             month = m;
           }
