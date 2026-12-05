@@ -3780,9 +3780,9 @@ describe("buildRail — a series inside its effort (plan muninn-wiki-rail-earlie
     expect(new Set(rels).size).toBe(rels.length);
   };
 
-  test("the cut-off is one fold's share of g.total, and 40% exactly moves (integer test, not 0.4 × total)", () => {
+  test("the cut-off is one fold's share of g.total, and 40% exactly moves", () => {
     expect(SERIES_HOST_MIN_PCT).toBe(40);
-    // 6 of 15 is 40% exactly: 0.4 × 15 is 6.000000000000001 in floating point.
+    // 6 of 15 is 40% exactly.
     const at40 = world(seriesPages("fag", "Fag RAG", 15, Array(6).fill(E.prod)));
     expect(inEffort(at40)).toEqual(["prod:Fag RAG"]);
     expect(shelfLabels(at40)).toEqual([]);

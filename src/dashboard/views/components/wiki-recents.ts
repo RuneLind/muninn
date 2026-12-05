@@ -2408,7 +2408,6 @@ export function buildRail(input: RailInput): RailModel {
       seriesElsewhere.set(fk, folds.map((f) => ({ name: activityEfforts.get(f.id)!.effort.name, n: f.n })));
       const host = folds[0];
       if (!host || activitySeries.has(fk)) continue;
-      // Integer test: 0.4 × 15 is 6.000000000000001 in floating point.
       if (host.n * 100 < (g.total ?? 0) * SERIES_HOST_MIN_PCT) continue;
       const draws = unlifted(g).length > 0 || (groupMembers.get(fk) ?? []).some((m) => sectionLifted.has(normalizeRel(m.relPath)));
       if (!draws) continue;
