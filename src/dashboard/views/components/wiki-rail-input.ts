@@ -24,6 +24,7 @@ import {
   isMonthGrouping,
   orderPagesForGroups,
   orderSeriesGroups,
+  seriesOrderDates,
   railGroups,
   withoutSeriesMembers,
 } from "./wiki-groups.ts";
@@ -111,6 +112,9 @@ export interface RailViewer {
   effortsOn?: boolean;
   /** The rail's lens (plan `muninn-wiki-rail-effort-headings`, D5); absent ⇒ All. */
   lens?: "overview" | "all";
+  /** Whether the rail shows ✋ (`movesPersonal`): a series with one is an
+   *  open end of the «Earlier work» shelf (plan `muninn-wiki-rail-earlier-work`, D4). */
+  movesPersonal?: boolean;
   pins: string[];
   openFolds: string[];
   /** The page the reader has open, if any. */
@@ -789,9 +793,10 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
   // FILTERED set for the members, over `allPages` for the label, the member total
   // and the newest plan. The SECTION's row order is applied here rather than
   // inside `buildRail`, which arranges what it is handed (`orderSeriesGroups`).
-  const seriesGroups = railSectionsVisible(filters)
-    ? orderSeriesGroups(groupSeries(outsideEfforts(filtered), wiki.allPages, now), { sort: mode, now })
-    : [];
+  const seriesUnordered = railSectionsVisible(filters) ? groupSeries(outsideEfforts(filtered), wiki.allPages, now) : [];
+  const seriesGroups = orderSeriesGroups(seriesUnordered, { sort: mode, now });
+  // The shelf's month labels and ages read the key the order used (D5).
+  const seriesDates = seriesUnordered.length ? seriesOrderDates(seriesUnordered, { sort: mode, now }) : null;
   // ⚠️ A series CLAIMS its members before the family and month rules see the
   // list: a family that drops under FAMILY_MIN dissolves into plain rows, and a
   // prefix that was over FAMILY_MAX may drop to the cap and form.
@@ -865,5 +870,7 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
     // and `#wikiCount` (the facet's promise; a tag filter makes none).
     expandAll: !!filters.jira,
     ...(viewer.lens ? { lens: viewer.lens } : {}),
+    ...(viewer.movesPersonal ? { movesPersonal: true } : {}),
+    ...(seriesDates ? { seriesDates } : {}),
   };
 }

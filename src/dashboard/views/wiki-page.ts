@@ -1201,6 +1201,52 @@ function buildWikiPageCss(): string {
       display: block; color: var(--text-muted); font-size: 10.5px; font-weight: 400;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    /* The «Earlier work» shelf (plan muninn-wiki-rail-earlier-work): one row
+       for the whole Series block, «Open ends» and «Finished» labels, month
+       labels, an open end in the effort heading's box (D4) and a finished
+       series as one line (D5). Each series keeps .wiki-list-group.series, so
+       the rules here override the series row's accent name and wrap. */
+    .wiki-list-shelf { padding: 2px 6px 4px; }
+    .wiki-shelf-fold {
+      display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px 5px 4px;
+      border: 1px solid var(--border-secondary); border-radius: 8px; background: none;
+      color: var(--text-secondary); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+    }
+    .wiki-shelf-fold:hover { background: var(--bg-surface); }
+    .wiki-shelf-fold[disabled] { cursor: default; }
+    .wiki-shelf-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wiki-shelf-fold[aria-expanded="true"] .wiki-effort-chev { transform: rotate(90deg); }
+    .wiki-shelf-text { flex: 1; min-width: 0; }
+    .wiki-shelf-text b { color: var(--text-primary); font-weight: 600; }
+    .wiki-shelf-sub {
+      padding: 8px 10px 2px 12px; font-size: 10px; letter-spacing: .07em; text-transform: uppercase;
+      color: var(--text-muted); font-weight: 600;
+    }
+    .wiki-shelf-n { letter-spacing: 0; font-weight: 500; }
+    .wiki-shelf-month { padding: 6px 10px 1px 12px; font-size: 10.5px; color: var(--text-muted); }
+    .wiki-list-group.series.in-shelf.folded::after { display: none; }
+    .wiki-list-group.series.shelf-head { position: relative; display: block; padding: 6px 10px 5px 6px; }
+    .wiki-list-group.series.shelf-head:hover { background: var(--bg-surface); }
+    .wiki-list-group.series.shelf-head .wiki-group-fold { width: auto; padding: 0; gap: 6px; }
+    .wiki-list-group.series.shelf-head .wiki-group-label { flex: 0 1 auto; min-width: 0; color: inherit; }
+    .wiki-list-group.series.shelf-head:hover .wiki-effort-chev {
+      background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-light);
+    }
+    .wiki-list-group.series.shelf-line .wiki-group-fold { align-items: center; gap: 7px; padding: 3px 10px 3px 12px; }
+    .wiki-list-group.series.shelf-line .wiki-group-label { font-weight: 400; color: var(--text-secondary); }
+    .wiki-list-group.series.shelf-line:not(.folded) .wiki-group-label { font-weight: 600; color: var(--text-primary); }
+    .wiki-list-group.series.shelf-line .wiki-group-name {
+      display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset;
+    }
+    .wiki-shelf-dot {
+      --sc: var(--tone-good); flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%;
+      box-shadow: inset 0 0 0 1.5px var(--sc);
+    }
+    .wiki-shelf-dot.st-quiet { --sc: var(--text-muted); }
+    .wiki-shelf-count, .wiki-list-group.series.shelf-line .wiki-effort-age {
+      flex: 0 0 auto; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+    }
+    .wiki-shelf-count.parked { color: var(--text-secondary); }
     /* ✋ N = open NextMoves steps waiting on the reader, on the meta line beside
        the status pill and the ⚑. */
     .wiki-moves-flag { font-size: 10.5px; line-height: 16px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }

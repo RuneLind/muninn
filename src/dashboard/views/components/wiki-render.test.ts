@@ -320,7 +320,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-05, effort headings PR 1 with its fix rounds (the heading painter, the ⓘ popover with its close and refill rules, the derived-from tree): +7,869 bytes from 91fc0128 (1,051,320) to 1,059,189 at 1a3f3c43 (358,660 gzipped), so the pin moves to 1,059,300.
 // Its class check (one focus rule for every popover close, a document scroll follows): +323 bytes to 1,059,512 at f5389141, so the pin moves to 1,059,600.
 // 2026-12-05, effort headings PR 2 (the rail follows the lens: Overview rows, the heading's summary line, the Overview/All switch and «?» on Activity, the lens seam): +4,806 bytes from 6c74d93b (1,059,512) to 1,064,318 (360,492 gzipped), so the pin moves to 1,064,400.
-const WIKI_CLIENT_MAX_BYTES = 1_064_400;
+// 2026-12-05, «Earlier work» shelf PR 1 with fix rounds 1–2 (the shelf row, its labels, an open end as a heading, a finished series as one line; the shelf's key stored explicitly and uncapped): +5,931 bytes from a8f36776 (1,064,283 measured there; the pin line above recorded 1,064,318) to 1,070,214 (362,188 gzipped), so the pin moves to 1,070,300.
+const WIKI_CLIENT_MAX_BYTES = 1_070_300;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

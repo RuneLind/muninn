@@ -13,6 +13,7 @@ import {
   FOLDS_MAX,
   JUMP_MAX,
   PINS_MAX,
+  SECTION_EARLIER_FOLD_KEY,
   SECTION_META_FOLD_KEY,
   SERIES_PEEK_MAX,
   buildRail,
@@ -24,6 +25,7 @@ import {
   normalizeFoldKey,
   foldsKey,
   isFoldOpen,
+  isShelfFoldKey,
   toggleFold,
   jiraKeyJump,
   jumpHeaderLabel,
@@ -49,7 +51,8 @@ import {
   type ThreadPinStep,
   type ThreadPinTrigger,
 } from "./wiki-recents.ts";
-import { GROUP_FAMILIES_TOGGLE_KEY, groupRollup, groupSeries, railGroups } from "./wiki-groups.ts";
+import { GROUP_FAMILIES_TOGGLE_KEY, closedFoldKey, groupRollup, groupSeries, orderSeriesGroups, railGroups, seriesOrderDates } from "./wiki-groups.ts";
+import { localDay } from "./wiki-filter.ts";
 import { filterPages, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS, rankActivity, type ActivityRow } from "./wiki-activity-rank.ts";
 
@@ -2309,7 +2312,7 @@ describe("buildRail — series", () => {
 
   test("the block is its OWN section, above the remainder", () => {
     const m = build();
-    expect(headers(m.entries)).toEqual(["Series", "Other pages"]);
+    expect(headers(m.entries)).toEqual(["Earlier work", "Other pages"]);
     expect(groupsOf(m.entries)).toHaveLength(1);
     expect(groupsOf(m.entries)[0]!.group.label).toBe("Alpha work");
     // Closed by default, so the three members are not rows and the loner is.
@@ -2588,7 +2591,7 @@ describe("buildRail — series", () => {
 
   test("a series nothing ranked stays in its own block below Activity", () => {
     const m = build({ activity: [act(LOOSE, 9)] });
-    expect(headers(m.entries)).toEqual(["Activity", "Series"]);
+    expect(headers(m.entries)).toEqual(["Activity", "Earlier work"]);
     expect(groupsOf(m.entries)[0]!.section).toBe("series");
     expect(mores(m.entries)).toEqual([]);
   });
@@ -2603,7 +2606,7 @@ describe("buildRail — series", () => {
       seriesGroups: groupSeries(all),
       activity: [act(X1, 9), act(LOOSE, 8), act(A, 7)],
     });
-    expect(headers(m.entries)).toEqual(["Activity", "Series"]);
+    expect(headers(m.entries)).toEqual(["Activity", "Earlier work"]);
     expect(groupsOf(m.entries).map((g) => [g.section, g.group.key])).toEqual([
       ["activity", "series:beta"],
       ["activity", "series:alpha"],
@@ -2787,7 +2790,7 @@ describe("buildRail — series", () => {
   test("a closed series still puts the `Other pages` header over the remainder", () => {
     // It claims no page, so the count of claimed rows alone says nothing.
     const m = build();
-    expect(headers(m.entries)).toEqual(["Series", "Other pages"]);
+    expect(headers(m.entries)).toEqual(["Earlier work", "Other pages"]);
   });
 
   test("a series member's own attachment child renders inside the body", () => {
@@ -2945,7 +2948,7 @@ describe("buildRail — series, fix round 1", () => {
       openFolds: ["series:alpha"],
     });
     const body = m.entries
-      .filter((e) => e.kind !== "header" && (e as { section: string }).section === "series")
+      .filter((e) => e.kind !== "header" && e.kind !== "shelf" && e.kind !== "shelf-label" && (e as { section: string }).section === "series")
       .map((e) =>
         e.kind === "ghost" ? "ghost:" + e.page.relPath : e.kind === "row" ? "row:" + e.page.relPath : "group",
       );
@@ -3543,5 +3546,191 @@ describe("the thread pin's state table (D7)", () => {
     expect(delivered).toBe(4);
     // Every tab ends holding what storage holds: the last writer's choice.
     expect(tabs.map((t) => t.state.held)).toEqual([Z, Z, Z]);
+  });
+});
+
+// ── «Earlier work» (plan muninn-wiki-rail-earlier-work, D2–D5) ────────────
+describe("buildRail — the «Earlier work» shelf", () => {
+  const NOW = Date.UTC(2026, 11, 5, 12);
+  const day = (daysAgo: number) => localDay(new Date(NOW - daysAgo * 86_400_000));
+  const DONE1 = page({ relPath: "plans/done1.mdx", series: "done", seriesLabel: "Done work", plan_status: "shipped", status_date: day(40) });
+  const DONE2 = page({ relPath: "blogs/done2.mdx", series: "done", status_date: day(35) });
+  const OPEN1 = page({ relPath: "plans/open1.mdx", series: "open", seriesLabel: "Open work", plan_status: "blocked", status_date: day(50), status_note: "Waits on NAV. Then more." });
+  const PARK1 = page({ relPath: "plans/park1.mdx", series: "park", seriesLabel: "Parked work", plan_status: "proposed", status_date: day(90) });
+  const OLD1 = page({ relPath: "archive/old1.mdx", series: "old", seriesLabel: "Old work", status_date: day(120) });
+  const LOOSE = page({ relPath: "notes/loose.mdx" });
+  const ALL = [DONE1, DONE2, OPEN1, PARK1, OLD1, LOOSE];
+  const SERIES = groupSeries(ALL, ALL, NOW);
+
+  const build = (over: Partial<Parameters<typeof buildRail>[0]> = {}) =>
+    buildRail({ filtered: ALL, facetOnly: ALL, filters: INERT, pins: [], seriesGroups: SERIES, ...over });
+  const shelfOf = (m: ReturnType<typeof build>) => m.entries.find((e) => e.kind === "shelf") as Extract<RailEntry, { kind: "shelf" }>;
+  const shape = (m: ReturnType<typeof build>) =>
+    m.entries
+      .filter((e) => e.section === "series")
+      .map((e) =>
+        e.kind === "header" ? "H:" + e.label
+        : e.kind === "shelf" ? `shelf:${e.series}/${e.openEnds}${e.folded ? " closed" : ""}`
+        : e.kind === "shelf-label" ? `${e.level}:${e.label}${e.count !== undefined ? " " + e.count : ""}`
+        : e.kind === "group" ? `${e.shelf?.paint}:${e.group.label}`
+        : e.kind === "row" ? "row:" + e.page.relPath
+        : e.kind,
+      );
+
+  test("All (and no lens): one shelf, open ends first as headings, finished compact, each part in handed-in order", () => {
+    for (const lens of [undefined, "all"] as const) {
+      expect(shape(build(lens ? { lens } : {}))).toEqual([
+        "H:Earlier work",
+        "shelf:4/1",
+        "sub:Open ends 1",
+        "heading:Open work",
+        "sub:Finished 3",
+        "compact:Done work",
+        "compact:Parked work",
+        "compact:Old work",
+      ]);
+    }
+  });
+
+  test("Overview: the shelf is one closed row, and no series page falls through to Other pages", () => {
+    const m = build({ lens: "overview" });
+    expect(shape(m)).toEqual(["H:Earlier work", "shelf:4/1 closed"]);
+    expect(m.entries.filter((e) => e.kind === "row").map((e) => (e as { page: WikiListing }).page.relPath)).toEqual(["notes/loose.mdx"]);
+    expect(m.shown).toBe(1);
+  });
+
+  test("one stored key holds the choice for both lenses (the toggle offers the spelling that flips each lens' default)", () => {
+    expect(shelfOf(build({ lens: "all" })).toggleKey).toBe(closedFoldKey(SECTION_EARLIER_FOLD_KEY));
+    expect(shelfOf(build({ lens: "overview" })).toggleKey).toBe(SECTION_EARLIER_FOLD_KEY);
+    // Closed in All ⇒ closed in Overview too.
+    const closed = toggleFold([], closedFoldKey(SECTION_EARLIER_FOLD_KEY));
+    expect(shelfOf(build({ lens: "all", openFolds: closed })).folded).toBe(true);
+    expect(shelfOf(build({ lens: "overview", openFolds: closed })).folded).toBe(true);
+    // Opened in Overview ⇒ open in All, and a click there closes it everywhere.
+    const opened = toggleFold([], SECTION_EARLIER_FOLD_KEY);
+    expect(shelfOf(build({ lens: "overview", openFolds: opened })).folded).toBe(false);
+    expect(shelfOf(build({ lens: "all", openFolds: opened })).folded).toBe(false);
+    const again = toggleFold(opened, closedFoldKey(SECTION_EARLIER_FOLD_KEY));
+    expect(shelfOf(build({ lens: "overview", openFolds: again })).folded).toBe(true);
+  });
+
+  test("a toggle BACK to the lens' own default is still stored, so the other lens follows it (review of #936)", () => {
+    const at = (lens: "overview" | "all", folds: string[]) => shelfOf(build({ lens, openFolds: folds }));
+    // Overview: open, then close again — All must read closed.
+    let folds = toggleFold([], at("overview", []).toggleKey);
+    expect(at("overview", folds).folded).toBe(false);
+    folds = toggleFold(folds, at("overview", folds).toggleKey);
+    expect(at("overview", folds).folded).toBe(true);
+    expect(at("all", folds).folded).toBe(true);
+    // All: close, then open again — Overview must read open.
+    folds = toggleFold([], at("all", []).toggleKey);
+    expect(at("all", folds).folded).toBe(true);
+    folds = toggleFold(folds, at("all", folds).toggleKey);
+    expect(at("all", folds).folded).toBe(false);
+    expect(at("overview", folds).folded).toBe(false);
+  });
+
+  test("the shelf's stored choice outlives FOLDS_MAX later fold toggles (verify of #936 fix round 1)", () => {
+    let folds = toggleFold([], shelfOf(build({ lens: "all" })).toggleKey);
+    expect(shelfOf(build({ lens: "all", openFolds: folds })).folded).toBe(true);
+    for (let i = 0; i < FOLDS_MAX + 5; i++) folds = toggleFold(folds, `series:s${i}`);
+    expect(folds.filter((k) => isShelfFoldKey(k))).toEqual([closedFoldKey(SECTION_EARLIER_FOLD_KEY)]);
+    expect(shelfOf(build({ lens: "all", openFolds: folds })).folded).toBe(true);
+    expect(shelfOf(build({ lens: "overview", openFolds: folds })).folded).toBe(true);
+  });
+
+  test("…in its OPEN spelling too (an Overview click), not only the closed one", () => {
+    let folds = toggleFold([], shelfOf(build({ lens: "overview" })).toggleKey);
+    expect(folds.filter((k) => isShelfFoldKey(k))).toEqual([SECTION_EARLIER_FOLD_KEY]);
+    for (let i = 0; i < FOLDS_MAX + 5; i++) folds = toggleFold(folds, `series:s${i}`);
+    expect(folds.filter((k) => isShelfFoldKey(k))).toEqual([SECTION_EARLIER_FOLD_KEY]);
+    expect(shelfOf(build({ lens: "overview", openFolds: folds })).folded).toBe(false);
+  });
+
+  test("forced open, with a control that says so: the open page in a shelf series, or a Jira filter", () => {
+    const onPage = build({ lens: "overview", openRelPath: "archive/old1.mdx" });
+    expect(shelfOf(onPage)).toMatchObject({ folded: false, forcedOpen: true });
+    const old = onPage.entries.find((e) => e.kind === "group" && e.group.label === "Old work") as Extract<RailEntry, { kind: "group" }>;
+    expect(old).toMatchObject({ folded: false, forcedOpen: true });
+    expect(onPage.entries.some((e) => e.kind === "row" && e.page.relPath === "archive/old1.mdx")).toBe(true);
+    // Stored closed loses to the forced page.
+    expect(shelfOf(build({ lens: "all", openRelPath: "archive/old1.mdx", openFolds: [closedFoldKey(SECTION_EARLIER_FOLD_KEY)] })).forcedOpen).toBe(true);
+    expect(shelfOf(build({ lens: "overview", expandAll: true })).forcedOpen).toBe(true);
+    // A page outside the shelf forces nothing.
+    expect(shelfOf(build({ lens: "overview", openRelPath: "notes/loose.mdx" })).forcedOpen).toBeUndefined();
+  });
+
+  test("✋ makes an open end only where the rail shows ✋", () => {
+    const moved = ALL.map((p) => (p === DONE2 ? { ...p, movesYou: 2 } : p));
+    const series = groupSeries(moved, moved, NOW);
+    const at = (movesPersonal: boolean) => shape(buildRail({ filtered: moved, facetOnly: moved, filters: INERT, pins: [], seriesGroups: series, movesPersonal }));
+    expect(at(true)).toContain("heading:Done work");
+    expect(at(true)[1]).toBe("shelf:4/2");
+    expect(at(false)).toContain("compact:Done work");
+  });
+
+  test("month labels between finished series, from the order's own dates; none without them", () => {
+    const seriesDates = seriesOrderDates(SERIES, { sort: "worked", now: NOW })!;
+    const s = shape(build({ seriesDates }));
+    const month = (d: number) => "month:" + day(d).slice(0, 7);
+    expect(s.slice(s.indexOf("sub:Finished 3"))).toEqual(
+      [
+        "sub:Finished 3",
+        month(40),
+        "compact:Done work",
+        ...(month(90) !== month(40) ? [month(90)] : []),
+        "compact:Parked work",
+        ...(month(120) !== month(90) ? [month(120)] : []),
+        "compact:Old work",
+      ],
+    );
+    expect(shelfOf(build({ seriesDates })).dateMs).toBe(Math.max(...seriesDates.values()));
+    expect(shape(build()).some((x) => x.startsWith("month:"))).toBe(false);
+  });
+
+  test("two finished series in one month share ONE month label", () => {
+    const TWIN = page({ relPath: "archive/twin.mdx", series: "twin", seriesLabel: "Twin work", status_date: day(41) });
+    const all = [...ALL, TWIN];
+    // Ordered as `railInputFor` orders them: by the dates the labels read.
+    const series = orderSeriesGroups(groupSeries(all, all, NOW), { sort: "worked", now: NOW });
+    const seriesDates = seriesOrderDates(series, { sort: "worked", now: NOW })!;
+    const s = shape(buildRail({ filtered: all, facetOnly: all, filters: INERT, pins: [], seriesGroups: series, seriesDates }));
+    expect(day(40).slice(0, 7)).toBe(day(41).slice(0, 7));
+    expect(s.filter((x) => x === "month:" + day(40).slice(0, 7))).toHaveLength(1);
+  });
+
+  test("an UNDATED finished series gets its own «no date» label, not the previous month's (review of #936)", () => {
+    const UNDATED = page({ relPath: "archive/undated.mdx", series: "undated", seriesLabel: "Undated work", plan_status: "shipped" });
+    const all = [DONE1, UNDATED];
+    const series = orderSeriesGroups(groupSeries(all, all, NOW), { sort: "worked", now: NOW });
+    const seriesDates = seriesOrderDates(series, { sort: "worked", now: NOW })!;
+    expect(seriesDates.get("series:undated")).toBe(0);
+    const s = shape(buildRail({ filtered: all, facetOnly: all, filters: INERT, pins: [], seriesGroups: series, seriesDates }));
+    expect(s.slice(s.indexOf("sub:Finished 2"))).toEqual([
+      "sub:Finished 2",
+      "month:" + day(40).slice(0, 7),
+      "compact:Done work",
+      "month:none",
+      "compact:Undated work",
+    ]);
+  });
+
+  test("an open series draws its members under its line; the shelf counts no row", () => {
+    const m = build({ openFolds: ["series:old"] });
+    expect(shape(m)).toContain("row:archive/old1.mdx");
+    expect(m.shown).toBe(2);
+  });
+
+  test("a series Activity ranked stays in Activity (D9) and leaves the shelf", () => {
+    const act: ActivityRow = { page: OPEN1, kind: "changed", why: "changed today", ageMs: 1, score: 9 };
+    const m = build({ activity: [act] });
+    expect(shelfOf(m).series).toBe(3);
+    expect(shelfOf(m).openEnds).toBe(0);
+    expect(m.entries.find((e) => e.kind === "group" && e.group.label === "Open work")!.section).toBe("activity");
+  });
+
+  test("no series to draw: no header, no shelf", () => {
+    const m = build({ filtered: [LOOSE], facetOnly: [LOOSE] });
+    expect(m.entries.some((e) => e.kind === "shelf" || (e.kind === "header" && e.label === "Earlier work"))).toBe(false);
   });
 });

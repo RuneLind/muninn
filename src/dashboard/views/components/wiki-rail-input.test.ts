@@ -16,6 +16,7 @@ import {
   isMonthGrouping,
   orderPagesForGroups,
   orderSeriesGroups,
+  seriesOrderDates,
   railGroups,
   withoutSeriesMembers,
 } from "./wiki-groups.ts";
@@ -83,6 +84,9 @@ function legacyRailInput(w: RailWikiFacts, v: RailViewer): RailInput {
     openFolds,
     openRelPath: v.openRelPath || undefined,
     expandAll: !!filters.jira,
+    // Plan `muninn-wiki-rail-earlier-work`: the shelf's month labels read the
+    // order's own dates.
+    ...(seriesGroups.length && isRecencySort(mode) ? { seriesDates: seriesOrderDates(seriesGroups, { sort: mode, now })! } : {}),
   };
 }
 
