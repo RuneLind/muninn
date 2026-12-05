@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { Window } from "happy-dom";
 import { threadKindScript, threadManagerScript } from "./thread-manager.ts";
-import { CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
+import { CHAT_WIKI_CLOSED_MODEL_TEXT, CHAT_WIKI_CLOSED_READONLY_TEXT, wikiThreadBarScript } from "./wiki-thread-bar.ts";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { EXPLAIN_QUESTION, STORED_EDIT_MARKER, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bounds.ts";
 import { EARLIER_EDIT_NOTE } from "../../../dashboard/views/components/wiki-discuss-state.ts";
@@ -613,6 +613,28 @@ describe("a closed thread on a read-only wiki, selected in /chat (fix round 2, f
     expect(note(h)).not.toContain(D14);
     expect(h.chatInput.placeholder).toBe(CHAT_WIKI_CLOSED_READONLY_TEXT);
     expect(note(h)).toBe(CHAT_WIKI_CLOSED_READONLY_TEXT);
+  });
+
+  test("a read-only read that is also model-allowed (WIKI_MODEL_ROOTS) says so in both, and no old no-model string", async () => {
+    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
+    h.made.select(closedRO.id);
+    await settleAll();
+    const r = read(true);
+    h.answer(closedRO.id, { ...r, wikiPage: { ...r.wikiPage, modelAllowed: true } });
+    await settleAll();
+    expect(h.chatInput.placeholder).toBe(CHAT_WIKI_CLOSED_MODEL_TEXT);
+    expect(note(h)).toBe(CHAT_WIKI_CLOSED_MODEL_TEXT);
+    for (const phrase of ["sent to a model", "model call", "never sent"]) expect(note(h)).not.toContain(phrase);
+  });
+
+  test("modelAllowed without readOnly changes nothing: D14's note", async () => {
+    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
+    h.made.select(closedRO.id);
+    await settleAll();
+    const r = read(false);
+    h.answer(closedRO.id, { ...r, wikiPage: { ...r.wikiPage, modelAllowed: true } });
+    await settleAll();
+    expect(note(h)).toContain(D14);
   });
 
   test("a failed read leaves neither saying it", async () => {

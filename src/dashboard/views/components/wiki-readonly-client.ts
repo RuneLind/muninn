@@ -300,6 +300,15 @@ export const WIKI_READONLY_CLIENT_MESSAGE =
 export const WIKI_READONLY_WIKI_MESSAGE =
   "This wiki is registered read-only (WIKI_READONLY_ROOTS) — muninn only reads it: no writes, no model calls, nothing sent to the web.";
 
+/** The read-only texts on a wiki also listed in `WIKI_MODEL_ROOTS`, where a
+ *  bot's own search tool may send the pages to a model: the sentences above
+ *  would be false there. muninn's own Ask stays off. */
+export const WIKI_MODEL_INPUT_PLACEHOLDER = "Asking here is off";
+export const WIKI_MODEL_ASK_HINT =
+  "Asking here is off; the bot's search tool may send these pages to the model";
+export const WIKI_MODEL_WIKI_MESSAGE =
+  "muninn never writes this wiki; the bot's search tool may send its pages to the model";
+
 /** Is the page running against a wiki-readonly instance? The flag is injected by
  *  the server render as `window.__WIKI_READONLY__`. */
 export function wikiReadonlyFlag(win: unknown = globalThis): boolean {
@@ -311,6 +320,17 @@ export function wikiReadonlyFlag(win: unknown = globalThis): boolean {
  *  of the instance flag — either, both, or neither can be true. */
 export function wikiReadonlyWikiFlag(win: unknown = globalThis): boolean {
   return (win as { __WIKI_READONLY_WIKI__?: unknown })?.__WIKI_READONLY_WIKI__ === true;
+}
+
+/** Is the open read-only wiki also in `WIKI_MODEL_ROOTS`? Injected as
+ *  `window.__WIKI_MODEL_ALLOWED__`; only ever true beside the per-wiki flag. */
+export function wikiModelAllowedFlag(win: unknown = globalThis): boolean {
+  return (win as { __WIKI_MODEL_ALLOWED__?: unknown })?.__WIKI_MODEL_ALLOWED__ === true;
+}
+
+/** The locked Ask inputs' placeholder for this page. */
+export function wikiReadonlyInputPlaceholder(model: boolean = wikiModelAllowedFlag()): string {
+  return model ? WIKI_MODEL_INPUT_PLACEHOLDER : WIKI_READONLY_INPUT_PLACEHOLDER;
 }
 
 /**
@@ -343,8 +363,8 @@ export function wikiBlockedSelectorFor(instance: boolean, wiki: boolean): string
 
 /** Which sentence explains a blocked click. The per-wiki one wins where both
  *  apply: it is the more specific true statement about the page on screen. */
-export function wikiBlockedMessageFor(instance: boolean, wiki: boolean): string {
-  if (wiki) return WIKI_READONLY_WIKI_MESSAGE;
+export function wikiBlockedMessageFor(instance: boolean, wiki: boolean, model = false): string {
+  if (wiki) return model ? WIKI_MODEL_WIKI_MESSAGE : WIKI_READONLY_WIKI_MESSAGE;
   return instance ? WIKI_READONLY_CLIENT_MESSAGE : "";
 }
 
@@ -392,7 +412,7 @@ export function installWikiReadonlyGuard(): void {
   body.classList.add("wiki-readonly");
   if (perWiki) body.classList.add("wiki-readonly-wiki");
   if (instance) body.classList.add(WIKI_READONLY_INSTANCE_CLASS);
-  const message = wikiBlockedMessageFor(instance, perWiki);
+  const message = wikiBlockedMessageFor(instance, perWiki, wikiModelAllowedFlag());
 
   for (const { type, selector } of plan) {
     document.addEventListener(
@@ -429,7 +449,7 @@ export function applyWikiReadonlyInputLocks(): void {
     const el = document.querySelector(sel) as (HTMLInputElement | HTMLTextAreaElement) | null;
     if (!el) continue;
     el.disabled = true;
-    el.placeholder = WIKI_READONLY_INPUT_PLACEHOLDER;
+    el.placeholder = wikiReadonlyInputPlaceholder();
   }
 }
 

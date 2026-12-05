@@ -109,7 +109,7 @@ export function registerWikiWorkMapRoutes(
     // The per-wiki egress prologue, before anything else touches the wiki.
     if ((deps.isReadonlyRoot ?? isReadonlyWikiRoot)(entry.root)) {
       log.info("Read-only wiki {wiki} refused POST /api/wiki/work-map/refresh (no model calls)", { wiki: entry.name });
-      return c.json({ error: wikiNoEgressReason(entry.name), readonly: true }, 403);
+      return c.json({ error: wikiNoEgressReason(entry.name, entry.root), readonly: true }, 403);
     }
     const org = workMapOrganizable(entry.name, deps);
     if (!org.ok) return c.json({ error: org.reason, organizable: false }, 403);

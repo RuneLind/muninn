@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { Config } from "../../config.ts";
-import { __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
+import {
+  __setModelWikiRootsForTest,
+  __setReadonlyWikiRootsForTest,
+  __setWikiReadonlyForTest,
+  isReadonlyWikiRoot,
+  WIKI_MODEL_ROOT_REASON,
+} from "../../wiki/readonly.ts";
 import { __resetWorkMapRunsForTest, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import type { WorkMapAttempt, WorkMapState } from "../../wiki/work-map/state.ts";
 import { fileStateStore } from "../../wiki/work-map/state.ts";
@@ -75,6 +81,25 @@ describe("POST /api/wiki/work-map/refresh", () => {
       expect(s.modelCalls()).toBe(0);
       expect(s.recorded).toEqual([]);
       __setWikiReadonlyForTest();
+    }
+  });
+
+  test("a WIKI_MODEL_ROOTS root is still refused, with the model sentence; an unlisted read-only root keeps the old one", async () => {
+    __setReadonlyWikiRootsForTest(["/w/mimir"]);
+    __setModelWikiRootsForTest(["/w/mimir"]);
+    try {
+      const s = setup({ isReadonlyRoot: isReadonlyWikiRoot });
+      const res = await s.post("wiki=mimir");
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: WIKI_MODEL_ROOT_REASON, readonly: true });
+      expect(s.modelCalls()).toBe(0);
+      __setModelWikiRootsForTest([]);
+      const old = await setup({ isReadonlyRoot: isReadonlyWikiRoot }).post("wiki=mimir");
+      expect(old.status).toBe(403);
+      expect(((await old.json()) as { error: string }).error).toContain("never sent to a model");
+    } finally {
+      __setModelWikiRootsForTest();
+      __setReadonlyWikiRootsForTest();
     }
   });
 

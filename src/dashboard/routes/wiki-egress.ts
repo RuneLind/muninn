@@ -88,7 +88,7 @@ export function egressRefusal(
     method: c.req.method,
     path: new URL(c.req.url).pathname,
   });
-  const reason = wikiNoEgressReason(wiki);
+  const reason = wikiNoEgressReason(wiki, root);
   if (optionalResponder) return optionalResponder(wiki, reason);
   return c.json({ error: reason, readonly: true }, 403);
 }

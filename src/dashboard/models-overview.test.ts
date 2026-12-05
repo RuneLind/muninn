@@ -10,7 +10,7 @@ import {
   type ChatModelRow,
 } from "./models-overview.ts";
 import { _resetSnapshotForTests } from "../db/role-overrides.ts";
-import { __setWikiReadonlyForTest } from "../wiki/readonly.ts";
+import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
 
 /** Minimal BotConfig factory — only the fields the overview reads. */
 function bot(name: string, over: Partial<BotConfig> = {}): BotConfig {
@@ -464,6 +464,23 @@ test("machine: the readonly row reflects what the SEAMS enforce, not just the en
   const back = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")] }));
   expect(back.machine.wikiReadonly).toBe(false);
   expect(back.machine.wikiWriteOwner).toBe(true);
+});
+
+test("machine: modelRoots lists the accepted WIKI_MODEL_ROOTS entries, modelRootsRefused the ones not read-only", async () => {
+  __setReadonlyWikiRootsForTest(["/w/fag", "/w/memory"]);
+  __setModelWikiRootsForTest(["/w/fag", "/w/not-readonly"]);
+  try {
+    const out = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")] }));
+    expect(out.machine.readonlyRoots).toEqual(["/w/fag", "/w/memory"]);
+    expect(out.machine.modelRoots).toEqual(["/w/fag"]);
+    expect(out.machine.modelRootsRefused).toEqual(["/w/not-readonly"]);
+  } finally {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  }
+  const back = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")] }));
+  expect(back.machine.modelRoots).toEqual([]);
+  expect(back.machine.modelRootsRefused).toEqual([]);
 });
 
 test("machine: a failed wiki registry renders as UNKNOWN, never as `none`", async () => {

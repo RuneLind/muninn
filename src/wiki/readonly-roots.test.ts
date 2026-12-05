@@ -4,7 +4,12 @@ import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
+  __setModelWikiRootsForTest,
   __setReadonlyWikiRootsForTest,
+  isModelWikiRoot,
+  modelWikiRoots,
+  refusedModelWikiRoots,
+  WIKI_MODEL_ROOT_REASON,
   isReadonlyWikiRoot,
   parseReadonlyWikiRoots,
   readonlyWikiRoots,
@@ -112,9 +117,9 @@ describe("WIKI_READONLY_ROOTS — parse + predicate", () => {
     expect(wikiReadonlyRootReason("/ro")).not.toContain("MUNINN_WIKI_READONLY");
     // The egress sentence names the WIKI and says what it refuses, since
     // "read-only" reads as "you can still ask it questions".
-    expect(wikiNoEgressReason("memory")).toContain("memory");
-    expect(wikiNoEgressReason("memory")).toMatch(/model|web/);
-    expect(wikiNoEgressReason("memory")).not.toContain("MUNINN_WIKI_READONLY");
+    expect(wikiNoEgressReason("memory", "/ro")).toContain("memory");
+    expect(wikiNoEgressReason("memory", "/ro")).toMatch(/model|web/);
+    expect(wikiNoEgressReason("memory", "/ro")).not.toContain("MUNINN_WIKI_READONLY");
   });
 
   test("the seam refusal names NO filesystem path — it lands in an HTTP body", () => {
@@ -131,9 +136,9 @@ describe("WIKI_READONLY_ROOTS — parse + predicate", () => {
   test("the egress sentence drops the quoted name when there is none (WIKI_DIR override)", () => {
     // A bare `/wiki` served from `WIKI_DIR` resolves NO registry entry, so the
     // route has no name to pass — `the "" wiki is …` would be the alternative.
-    expect(wikiNoEgressReason("")).not.toContain('""');
-    expect(wikiNoEgressReason("")).toContain("this wiki is");
-    expect(wikiNoEgressReason("   ")).toContain("this wiki is");
+    expect(wikiNoEgressReason("", null)).not.toContain('""');
+    expect(wikiNoEgressReason("", null)).toContain("this wiki is");
+    expect(wikiNoEgressReason("   ", null)).toContain("this wiki is");
   });
 
   test("sameWikiRoot matches through a symlink, both directions", async () => {
@@ -589,5 +594,70 @@ describe(".wiki-reader.json `include` — scan scope", () => {
       await reset();
       __setReadonlyWikiRootsForTest();
     }
+  });
+});
+
+describe("WIKI_MODEL_ROOTS — accepted only beside WIKI_READONLY_ROOTS", () => {
+  const prevEnv = process.env.WIKI_MODEL_ROOTS;
+  afterEach(() => {
+    if (prevEnv === undefined) delete process.env.WIKI_MODEL_ROOTS;
+    else process.env.WIKI_MODEL_ROOTS = prevEnv;
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  });
+
+  test("an entry not in WIKI_READONLY_ROOTS is refused: listed for the boot warn, never model-allowed", () => {
+    __setReadonlyWikiRootsForTest(["/ro/fag"]);
+    __setModelWikiRootsForTest(["/ro/fag", "/rw/notes"]);
+    expect(modelWikiRoots()).toEqual(["/ro/fag"]);
+    expect(refusedModelWikiRoots()).toEqual(["/rw/notes"]);
+    expect(isModelWikiRoot("/ro/fag")).toBe(true);
+    expect(isModelWikiRoot("/rw/notes")).toBe(false);
+    // The refusal does not make the root read-only either.
+    expect(isReadonlyWikiRoot("/rw/notes")).toBe(false);
+  });
+
+  test("read from the env through the WIKI_READONLY_ROOTS path dialect, memo dropped by the setter", () => {
+    __setReadonlyWikiRootsForTest(["/ro/fag"]);
+    process.env.WIKI_MODEL_ROOTS = " /ro/fag/ , /rw/notes ,";
+    __setModelWikiRootsForTest();
+    expect(modelWikiRoots()).toEqual(["/ro/fag"]);
+    expect(refusedModelWikiRoots()).toEqual(["/rw/notes"]);
+  });
+
+  test("a root matches on its resolved, normalized form only — no realpath, as the bot's tool compares", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-match-"));
+    try {
+      const real = path.join(base, "real");
+      const link = path.join(base, "link");
+      await mkdir(real);
+      await symlink(real, link);
+      __setReadonlyWikiRootsForTest([real]);
+      __setModelWikiRootsForTest([real]);
+      expect(isModelWikiRoot(real)).toBe(true);
+      expect(isModelWikiRoot(real + "/")).toBe(true);
+      expect(isModelWikiRoot(path.join(real, "..", "real"))).toBe(true);
+      // The read-only guard follows the symlink; the model flag does not.
+      expect(isReadonlyWikiRoot(link)).toBe(true);
+      expect(isModelWikiRoot(link)).toBe(false);
+      expect(isModelWikiRoot(path.join(base, "other"))).toBe(false);
+      expect(isModelWikiRoot(null)).toBe(false);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("the egress refusal picks its sentence by root and never prints the path", () => {
+    __setReadonlyWikiRootsForTest(["/Users/someone/fag", "/Users/someone/memory"]);
+    __setModelWikiRootsForTest(["/Users/someone/fag"]);
+    const allowed = wikiNoEgressReason("fag", "/Users/someone/fag");
+    expect(allowed).toBe(WIKI_MODEL_ROOT_REASON);
+    expect(allowed).not.toContain("/Users");
+    expect(allowed).not.toContain("never sent");
+    const closed = wikiNoEgressReason("memory", "/Users/someone/memory");
+    expect(closed).toContain("never sent to a model");
+    expect(closed).not.toContain("/Users");
+    // No root (or one that is not listed read-only): the old sentence.
+    expect(wikiNoEgressReason("fag", null)).toContain("never sent to a model");
   });
 });

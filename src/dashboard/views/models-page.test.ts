@@ -53,3 +53,53 @@ test("/models renders the shared Vertex note sentences, not a copy", async () =>
     expect(html).toContain(sentence);
   }
 });
+
+/**
+ * The Machine card's read-only rows, run from the page's own inline script with a
+ * stub DOM: a `WIKI_MODEL_ROOTS` root gets its own row with the allowed form, and
+ * is never listed under "never sent to a model".
+ */
+async function renderMachineCard(machine: Record<string, unknown>): Promise<string> {
+  const html = await renderModelsPage();
+  const block = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+    .map((m) => m[1] as string)
+    .find((b) => b.includes("function renderMachine("))!;
+  const from = block.indexOf("function machineRow(");
+  const to = block.indexOf("function renderWiki(");
+  expect(from).toBeGreaterThan(-1);
+  expect(to).toBeGreaterThan(from);
+  const body = { innerHTML: "" };
+  const run = new Function(
+    "document",
+    "esc",
+    "data",
+    block.slice(from, to) + "\nrenderMachine(data);",
+  );
+  const esc = (v: unknown) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  run({ getElementById: () => body }, esc, { machine: { hostname: "h", schedulerEnabled: true, wikiWriteOwner: true, bots: [], wikis: [], wikisKnown: true, readonlyRootsUnmatched: [], ...machine } });
+  return body.innerHTML;
+}
+
+test("Machine card: a model root is listed with the allowed form, an unlisted read-only root keeps the old", async () => {
+  const both = await renderMachineCard({ readonlyRoots: ["/w/fag", "/w/memory"], modelRoots: ["/w/fag"], modelRootsRefused: [] });
+  const closedRow = both.slice(both.indexOf("Read-only wikis"), both.indexOf("model-allowed"));
+  expect(closedRow).toContain("never sent to a model");
+  expect(closedRow).toContain("/w/memory");
+  expect(closedRow).not.toContain("/w/fag");
+  const modelRow = both.slice(both.indexOf("Read-only, model-allowed wikis"));
+  expect(modelRow).toContain("the bot's search tool may send their pages to the model");
+  expect(modelRow).toContain("/w/fag");
+  expect(modelRow).not.toContain("never sent");
+
+  const onlyModel = await renderMachineCard({ readonlyRoots: ["/w/fag"], modelRoots: ["/w/fag"], modelRootsRefused: [] });
+  expect(onlyModel).not.toContain("never sent");
+  expect(onlyModel).not.toContain("none matched");
+
+  const old = await renderMachineCard({ readonlyRoots: ["/w/memory"], modelRoots: [], modelRootsRefused: [] });
+  expect(old).toContain("WIKI_READONLY_ROOTS — never written, never sent to a model or the web");
+  expect(old).not.toContain("model-allowed");
+
+  const refused = await renderMachineCard({ readonlyRoots: [], modelRoots: [], modelRootsRefused: ["/w/rw"] });
+  expect(refused).toContain("Model roots refused");
+  expect(refused).toContain("/w/rw");
+});

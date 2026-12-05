@@ -678,7 +678,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
     const servedRoot = entry ? entry.root : resolveWikiRoot(undefined);
     if (isReadonlyWikiRoot(servedRoot)) {
       log.info("Read-only wiki {wiki} refused Discuss (no model calls)", { wiki: entry?.name ?? "(default root)" });
-      return refuse(403, { error: wikiNoEgressReason(entry?.name ?? ""), readonly: true });
+      return refuse(403, { error: wikiNoEgressReason(entry?.name ?? "", servedRoot), readonly: true });
     }
     const wikiRoot = path.resolve(resolveWikiRoot(entry?.root));
 

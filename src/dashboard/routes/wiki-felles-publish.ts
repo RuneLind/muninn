@@ -186,7 +186,7 @@ export function registerWikiFellesPublishRoute(app: Hono, deps: FellesPublishRou
       };
     }
     if (isReadonlyWikiRoot(entry.root)) {
-      return { refusal: { status: 403, body: { error: wikiNoEgressReason(entry.name), readonly: true } } };
+      return { refusal: { status: 403, body: { error: wikiNoEgressReason(entry.name, entry.root), readonly: true } } };
     }
     return { entry, bin: config.bin };
   }

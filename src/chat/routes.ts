@@ -36,7 +36,7 @@ import { listWikiTurnsByUserMessage, type ChatWikiTurn } from "../db/wiki-discus
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../wiki/registry.ts";
 import { getWikiIndex } from "../wiki/store.ts";
-import { isReadonlyWikiRoot } from "../wiki/readonly.ts";
+import { isModelWikiRoot, isReadonlyWikiRoot } from "../wiki/readonly.ts";
 import { readonlyCandidateRoot } from "../dashboard/routes/wiki-egress.ts";
 
 const log = getLog("chat");
@@ -88,7 +88,7 @@ async function wikiThreadRead(
   engine: DiscussEngine,
 ): Promise<{
   turns: Map<string, ChatWikiTurn>;
-  page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null; closedAt: number | null; turnRunning: boolean; readOnly: boolean };
+  page: { wiki: string; relPath: string | null; traceKey: string | null; title: string | null; closedAt: number | null; turnRunning: boolean; readOnly: boolean; modelAllowed: boolean };
 } | null> {
   if (!isValidUuid(threadId)) return null;
   const thread = await getThreadById(threadId);
@@ -100,6 +100,8 @@ async function wikiThreadRead(
   // read-only. /chat then offers no Start over and no Continue.
   const servedRoot = readonlyCandidateRoot(entry, unknownWiki);
   const readOnly = servedRoot !== null && isReadonlyWikiRoot(servedRoot);
+  // Also in WIKI_MODEL_ROOTS: only what the closed note says changes.
+  const modelAllowed = readOnly && isModelWikiRoot(servedRoot);
   let title: string | null = null;
   if (thread.relPath) {
     try {
@@ -112,7 +114,7 @@ async function wikiThreadRead(
   const turnRunning = await engine.turnRunning(thread.id);
   return {
     turns,
-    page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title, closedAt: thread.closedAt ?? null, turnRunning, readOnly },
+    page: { wiki: thread.wiki ?? "", relPath: thread.relPath ?? null, traceKey: thread.traceKey ?? null, title, closedAt: thread.closedAt ?? null, turnRunning, readOnly, modelAllowed },
   };
 }
 

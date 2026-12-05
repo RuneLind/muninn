@@ -598,6 +598,17 @@ export function wikiReadonlyRootsFromEnv(): string | undefined {
   return process.env.WIKI_READONLY_ROOTS?.trim() || undefined;
 }
 
+/**
+ * `WIKI_MODEL_ROOTS` — the raw, comma-separated list of read-only roots whose
+ * pages a bot's own tools (an external MCP server, not muninn) may send to a
+ * model. It loosens nothing in muninn: a listed root stays read-only and muninn's
+ * own model features stay refused on it; only what users are told changes. An
+ * entry not also in `WIKI_READONLY_ROOTS` is refused (`src/wiki/readonly.ts`).
+ */
+export function wikiModelRootsFromEnv(): string | undefined {
+  return process.env.WIKI_MODEL_ROOTS?.trim() || undefined;
+}
+
 // ── Wiki bucket mirrors (`src/wiki/bucket-mirror.ts`) ─────────────
 
 export interface WikiBucketMirrorEntry {

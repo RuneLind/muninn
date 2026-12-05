@@ -33,7 +33,7 @@ import { resolveVertexConfig, schedulerEnabledFromEnv, type VertexConfig } from 
 export type VertexView = VertexConfig & {
   note: "adc" | "declared" | "partial" | "per-model-only";
 };
-import { isWikiReadonly, readonlyWikiRoots } from "../wiki/readonly.ts";
+import { isWikiReadonly, modelWikiRoots, readonlyWikiRoots, refusedModelWikiRoots } from "../wiki/readonly.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { discoverAllBots, resolveResearchBot, resolveSummarizerBot, resolveWikiSynthesisBot } from "../bots/config.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
@@ -244,6 +244,11 @@ export interface MachineInfo {
    * (`unmatchedReadonlyWikiRoots`), so the card and the log line agree.
    */
   readonlyRootsUnmatched: string[];
+  /** `WIKI_MODEL_ROOTS` entries accepted (each also in `readonlyRoots`): read-only
+   *  roots whose pages a bot's own search tool may send to a model. */
+  modelRoots: string[];
+  /** `WIKI_MODEL_ROOTS` entries refused for not being in `WIKI_READONLY_ROOTS`. */
+  modelRootsRefused: string[];
   /**
    * Did the registry actually load? `wikis: []` is ambiguous — an install with no
    * wikis and a registry that THREW look identical, and the second reading makes
@@ -863,6 +868,8 @@ export async function assembleModelsOverview(
     readonlyRootsUnmatched: wikiRegistryKnown
       ? unmatchedReadonlyWikiRoots(wikiRegistry, readonlyWikiRoots())
       : [],
+    modelRoots: modelWikiRoots(),
+    modelRootsRefused: refusedModelWikiRoots(),
     wikisKnown: wikiRegistryKnown,
     // Resolved above, through the SAME resolver the boot refusal uses — reading
     // a level below the enforcement point is what let the readonly card and the
