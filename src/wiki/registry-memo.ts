@@ -49,7 +49,8 @@ export function getWikiRegistry(): WikiRegistryEntry[] {
     );
   }
   // An accepted `WIKI_MODEL_ROOTS` entry no wiki is served at changes no text
-  // anywhere; most often `WIKI_EXTRA` spells the root differently (a symlink, `~`).
+  // anywhere; most often `WIKI_EXTRA` names the root through a symlink or another
+  // real path (`~` there is expanded, so it never causes this).
   for (const root of unmatchedModelWikiRoots(cachedRegistry)) {
     log.warn(
       "WIKI_MODEL_ROOTS: {root} matches no registered wiki root spelled the same way — no wiki shows the model-allowed texts for it (check WIKI_EXTRA / a bot's wikiDir)",

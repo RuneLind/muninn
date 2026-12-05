@@ -277,8 +277,9 @@ export const WIKI_MODEL_ROOT_REASON =
 // Matching: the bot's tool (muninn-nais `build/wiki-sok-kjerne.ts`, `rotGodkjent`)
 // serves a root only when `path.resolve(root)` equals an entry of BOTH lists
 // after plain `path.resolve`: no `~` expansion, relative entries against its own
-// cwd, no symlink resolution. muninn must never say "may send" where the tool
-// refuses, so an entry is accepted only when it is absolute and `path.resolve`s
+// cwd, no symlink resolution. Given the same root path and the same two lists
+// (the tool gets its root from `.mcp.json` and its env from its own process),
+// muninn must never say "may send" where the tool refuses, so an entry is accepted only when it is absolute and `path.resolve`s
 // to the same path as an absolute `WIKI_READONLY_ROOTS` entry, and a served root
 // is model-allowed only when it `path.resolve`s to an accepted entry. Any other
 // entry is refused with its reason (warned at boot, shown on `/models`).

@@ -605,7 +605,7 @@ test("/chat on a seeded Explain thread: the page bar and the chip, Continue, Sta
   expect((chatRead.messages as { text: string }[]).map((m) => m.text)).toEqual(["A chat line."]);
   expect((chatRead.messages as Record<string, unknown>[]).every((m) => !("turn" in m))).toBe(true);
   if (process.env.E2E_P4_JSON) await writeFile(process.env.E2E_P4_JSON, JSON.stringify({ wikiRead: readBody, chatRead }, null, 2));
-  expect(readBody.wikiPage).toEqual({ wiki: WIKI, relPath: REL2, traceKey: null, title: "Harbour plan", closedAt: null, turnRunning: false, readOnly: false });
+  expect(readBody.wikiPage).toEqual({ wiki: WIKI, relPath: REL2, traceKey: null, title: "Harbour plan", closedAt: null, turnRunning: false, readOnly: false, modelAllowed: false });
   expect(readBody.messages.find((m) => m.sender === "user")?.turn).toEqual({ id: turnId, question: EXPLAIN_QUESTION, passage: PASSAGE2 });
 
   const bar = page.locator("#chatWikiBar");
