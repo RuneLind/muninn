@@ -346,7 +346,7 @@ export function isEffortFoldKey(key: string): boolean {
  *  the reader's folds (≤ `FOLDS_MAX`), then thread folds (≤ `THREAD_FOLDS_MAX`),
  *  then group folds (≤ `GROUP_FOLDS_MAX`), then effort folds
  *  (≤ `EFFORT_FOLDS_MAX`). Order within a class is kept, so the newest entry of
- *  each stays first. With no group or effort key the list is today's. */
+ *  each stays first. With no group, effort or shelf key the list is today's. */
 export function capFolds(list: readonly string[]): string[] {
   const modes = list.filter((k) => isModeFoldKey(k) || isShelfFoldKey(k));
   const threads = list.filter((k) => isThreadFoldKey(k)).slice(0, THREAD_FOLDS_MAX);

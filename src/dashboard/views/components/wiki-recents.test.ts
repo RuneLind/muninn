@@ -3639,6 +3639,14 @@ describe("buildRail — the «Earlier work» shelf", () => {
     expect(shelfOf(build({ lens: "overview", openFolds: folds })).folded).toBe(true);
   });
 
+  test("…in its OPEN spelling too (an Overview click), not only the closed one", () => {
+    let folds = toggleFold([], shelfOf(build({ lens: "overview" })).toggleKey);
+    expect(folds.filter((k) => isShelfFoldKey(k))).toEqual([SECTION_EARLIER_FOLD_KEY]);
+    for (let i = 0; i < FOLDS_MAX + 5; i++) folds = toggleFold(folds, `series:s${i}`);
+    expect(folds.filter((k) => isShelfFoldKey(k))).toEqual([SECTION_EARLIER_FOLD_KEY]);
+    expect(shelfOf(build({ lens: "overview", openFolds: folds })).folded).toBe(false);
+  });
+
   test("forced open, with a control that says so: the open page in a shelf series, or a Jira filter", () => {
     const onPage = build({ lens: "overview", openRelPath: "archive/old1.mdx" });
     expect(shelfOf(onPage)).toMatchObject({ folded: false, forcedOpen: true });
