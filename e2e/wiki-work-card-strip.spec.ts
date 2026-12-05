@@ -832,7 +832,9 @@ test("a start view that comes back paints its card, though the last answer chang
   await openStart(page, GH);
   const card = page.locator("#wikiWorkCard");
   await expect(card.locator('[data-wm-cell="github"] b')).toHaveText("1");
-  await page.locator("#wikiList a").first().click();
+  // A page row: the first link in the rail is now an effort heading's «Open →»,
+  // which shows only on hover (plan muninn-wiki-rail-effort-headings, D2).
+  await page.locator("#wikiList .wiki-list-item[data-relpath]").first().click();
   await expect(page).toHaveURL(/effort=|relPath=/);
   await page.goBack();
   await expect(card.locator('[data-wm-cell="github"] b')).toHaveText("1");

@@ -652,8 +652,17 @@ test.describe("Wiki rail: group by effort", () => {
     await page.goto(`${BASE}/wiki?wiki=${MAP}`);
     await expect(effortRows(page).first()).toBeVisible();
     await kbOpen(page, "epsilon");
-    const box = (await page.locator("#wikiList").boundingBox())!;
-    await page.mouse.move(box.x + 40, box.y + box.height - 20);
+    // Over a point of the list the popover does not cover (CI's fonts put the
+    // popover over the list's lower edge, CI run 47498488943).
+    const at = await page.evaluate(() => {
+      const l = document.getElementById("wikiList")!.getBoundingClientRect();
+      const p = document.getElementById("wikiEffortPop")!.getBoundingClientRect();
+      for (let y = l.top + 4; y < l.bottom - 4; y += 8) if (y < p.top || y > p.bottom) return { x: l.left + 40, y };
+      return null;
+    });
+    expect(at).not.toBeNull();
+    await page.mouse.move(at!.x, at!.y);
+    expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("#wikiList"), at!)).toBe(true);
     await page.mouse.wheel(0, 30);
     await expect(pop(page)).toBeHidden();
     await expect(info(page, "epsilon")).toBeFocused();

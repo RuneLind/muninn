@@ -298,9 +298,12 @@ test.beforeAll(async () => {
   efRoot = await mkdtemp(path.join(tmpdir(), "muninn-e2e-rail-ef-"));
   await mkdir(path.join(efRoot, "plans"), { recursive: true });
   for (const [rel, title, status] of EF_PAGES) {
-    await writeFile(path.join(efRoot, rel), ["---", `title: ${title}`, `plan_status: ${status}`, "---", "", `# ${title}`, ""].join("\n"), "utf8");
+    const settled = EF_OLD.has(rel) ? [SETTLED_CREATED_LINE] : [];
+    await writeFile(path.join(efRoot, rel), ["---", `title: ${title}`, `plan_status: ${status}`, ...settled, "---", "", `# ${title}`, ""].join("\n"), "utf8");
     // The four pages that take the fold past its cut are old, so Activity
     // keeps room for the short effort's page; the fold lists them anyway.
+    // `created:` too: on Linux `utimes` leaves the birthtime at now, which
+    // reads as a new page (CI run 47498488943).
     if (EF_OLD.has(rel)) {
       const old = new Date(Date.now() - 20 * 24 * 3_600_000);
       await utimes(path.join(efRoot, rel), old, old);
