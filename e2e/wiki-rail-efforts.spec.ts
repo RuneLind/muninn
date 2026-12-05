@@ -413,6 +413,32 @@ test.describe("Wiki rail: group by effort", () => {
     await expect(pop(page).locator(".wiki-effort-pop-name")).toHaveText("Alpha renamed");
   });
 
+  test("D3 fix round 2: a refill keeps focus on the popover's «Open effort →», and Tab still leaves for the heading's «Open →»", async ({ page }) => {
+    let next = false;
+    await page.route("**/api/wiki/work-map?*", async (route) => {
+      if (next) return route.fulfill({ json: { map: JSON.parse(mapJson(Date.now(), { alpha: "Alpha renamed" })), organizable: true } });
+      const res = await route.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await route.fulfill({ json: { ...body, organizable: true, lastSuccessAt: Date.now() - HOUR } });
+    });
+    await page.route("**/api/wiki/work-map/refresh*", (route) => {
+      next = true;
+      return route.fulfill({ status: 202, json: { state: "started", startedAt: Date.now() } });
+    });
+    await open(page);
+    await info(page, "alpha").focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    const link = pop(page).locator("a.wiki-effort-pop-open");
+    await expect(link).toBeFocused();
+    await page.evaluate(() => document.getElementById("wikiWorkMapRefresh")!.click());
+    await expect(pop(page).locator(".wiki-effort-pop-name")).toHaveText("Alpha renamed", { timeout: 15_000 });
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(pop(page)).toBeHidden();
+    await expect(openLink(page, "alpha")).toBeFocused();
+  });
+
   test("D3 fix round 1 batch 2: Escape closes the popover and no later Escape owner (a graph card, a tip) sees the key", async ({ page }) => {
     await open(page);
     // Registered after the rail's, as the graph card's capture listener is.
