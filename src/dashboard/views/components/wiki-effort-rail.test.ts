@@ -740,14 +740,12 @@ describe("one source for the rail and the card or effort page (B2)", () => {
 
 describe("capFolds — effort keys in their own class", () => {
   test("effort fold and «+N more» keys are bounded apart from the reader's folds", () => {
-    expect([effortFoldKey("x"), `closed:${effortFoldKey("x")}`, effortAllKey("x"), effortAllKey("x", "overview")].every(isEffortFoldKey)).toBe(true);
-    // Three keys per effort (its fold, All's and Overview's «+N more»): 60 covers 20 efforts.
-    expect(EFFORT_FOLDS_MAX).toBe(60);
+    expect([effortFoldKey("x"), `closed:${effortFoldKey("x")}`, effortAllKey("x")].every(isEffortFoldKey)).toBe(true);
     expect(isEffortFoldKey("plans/effort.md")).toBe(false);
     const pagesKeys = Array.from({ length: FOLDS_MAX }, (_, i) => `plans/p${i}.md`);
     const effortKeys = Array.from({ length: EFFORT_FOLDS_MAX + 5 }, (_, i) => effortFoldKey(`e${i}`));
     const out = capFolds([...effortKeys, ...pagesKeys]);
-    // The reader's 200 folds all survive; the effort class keeps its newest EFFORT_FOLDS_MAX.
+    // The reader's 200 folds all survive; the effort class keeps its newest 40.
     expect(out.filter((k) => k.startsWith("plans/")).length).toBe(FOLDS_MAX);
     expect(out.filter(isEffortFoldKey)).toEqual(effortKeys.slice(0, EFFORT_FOLDS_MAX));
   });
@@ -1013,29 +1011,8 @@ describe("D5/D6 — the Overview lens draws the calm fold (plan muninn-wiki-rail
   test("Overview keeps the forced row past its cut; a pressed «+N more» shows every row, still flat", () => {
     const forced = buildRail({ ...base, lens: "overview", openRelPath: "plans/o4.mdx" });
     expect(fold(forced).map((r) => r.page.relPath)).toEqual(["plans/s.mdx", "plans/o0.mdx", "plans/o1.mdx", "plans/o4.mdx"]);
-    const all = buildRail({ ...base, lens: "overview", openFolds: toggleFold([], effortAllKey("ov", "overview")) });
+    const all = buildRail({ ...base, lens: "overview", openFolds: toggleFold([], effortAllKey("ov")) });
     expect(fold(all).length).toBe(6);
     expect(fold(all).every((r) => r.calm && !r.tree)).toBe(true);
-  });
-
-  test("each lens has its own «+N more»: one pressed in All leaves Overview at its newest three", () => {
-    const m = buildRail({ ...base, lens: "overview", openFolds: toggleFold([], effortAllKey("ov")) });
-    expect(fold(m).map((r) => r.page.relPath)).toEqual(["plans/s.mdx", "plans/o0.mdx", "plans/o1.mdx"]);
-    const more = m.entries.find((x) => x.kind === "more") as Extract<RailEntry, { kind: "more" }>;
-    expect([more.toggleKey, more.hidden, more.expanded]).toEqual([effortAllKey("ov", "overview"), 3, undefined]);
-  });
-
-  test("each lens has its own «+N more»: one pressed in Overview leaves All at its cut", () => {
-    const ten = [S, ...Array.from({ length: 9 }, (_, i) => page({ relPath: `plans/t${i}.mdx` }))];
-    const tenAges: Record<string, number> = { "plans/s.mdx": 0.5, ...Object.fromEntries(ten.slice(1).map((p, i) => [p.relPath, i + 1])) };
-    const e10 = eff("ov", { mapOrder: new Map(ten.map((p, i) => [p.relPath, i] as const)) });
-    const m = buildRail({
-      ...base, filtered: ten, facetOnly: ten, efforts: new Map(ten.map((p) => [p.relPath, e10] as const)),
-      pageAgeMs: (p: WikiListing) => (tenAges[p.relPath] ?? 50) * HOUR,
-      lens: "all", openFolds: toggleFold([], effortAllKey("ov", "overview")),
-    });
-    expect(fold(m).length).toBe(8);
-    const more = m.entries.find((x) => x.kind === "more") as Extract<RailEntry, { kind: "more" }>;
-    expect([more.toggleKey, more.hidden, more.expanded]).toEqual([effortAllKey("ov"), 2, undefined]);
   });
 });
