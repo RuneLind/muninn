@@ -396,8 +396,10 @@ export async function renderWikiPage(opts?: {
     // …and the PER-WIKI flag (WIKI_READONLY_ROOTS), which additionally dims the
     // egress affordances (Share, fact check, Explain, Discuss, Ask, Remember).
     // Independent of the one above — this laptop owns writes and still reads one
-    // wiki it must never write or send to a model. The picker navigates with a
-    // full page load, so the flag is always the open wiki's.
+    // wiki it must never write, and whose pages muninn itself never sends to a
+    // model (on a WIKI_MODEL_ROOTS root a bot's own search tool may; next flag).
+    // The picker navigates with a full page load, so the flag is always the
+    // open wiki's.
     window.__WIKI_READONLY_WIKI__ = ${readonlyWiki ? "true" : "false"};
     // …also in WIKI_MODEL_ROOTS: a bot's own search tool may send these pages to
     // a model, which picks the read-only texts that say so.
