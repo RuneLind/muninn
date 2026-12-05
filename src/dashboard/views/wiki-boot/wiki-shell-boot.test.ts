@@ -402,7 +402,15 @@ describe("wiki-browser.ts — listener order", () => {
       "document click 18l28",
       // Issue #623: the rail panel closes on Back/Forward and on leaving the narrow width.
       "window popstate 3fyct", "[object eventtarget] change 1g0ma", "document click 1wxv0",
-      "document keydown 1wnp1", "#staleBody toggle capture 2a2m2", "document keydown 3nsjp",
+      "document keydown 1wnp1",
+      // Effort headings PR 1 (`initEffortPopover`, from `initRail`): the ⓘ popover's
+      // clicks, the outside pointer and focus that close it, the reader's scroll of
+      // the list (wheel, touch), a resize, and its keys on window capture (Escape
+      // ahead of every document owner).
+      "document click 2ogdp", "document pointerdown 4unq6", "document focusin 2cu8o",
+      "document wheel passive=true 34240", "document touchmove passive=true 34240", "window resize 21056",
+      "window keydown capture 25df9",
+      "#staleBody toggle capture 2a2m2", "document keydown 3nsjp",
       "window scroll capture p45k6", "window resize 2km4o", "document click 1bnhl", "document submit 3msp4",
       "document mouseover 1czfm", "document mouseout 2u68x", "document focusin 3ui45", "document change 1cb94",
       "document keydown capture 2pgt9", "document keydown 2gxm7", "document keydown 1hysz", "body click 20r2i",
