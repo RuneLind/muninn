@@ -975,6 +975,8 @@ describe("D4 fix round 1 batch 1: the indent cap keeps the lines whole; a cycle 
     ]).map((r) => `${r.page.id}@${r.depth}`);
     expect(page).toEqual(["q@0", "p@1"]);
     expect(rail).toEqual(page);
+  });
+});
 
 describe("D5/D6 — the Overview lens draws the calm fold (plan muninn-wiki-rail-effort-headings)", () => {
   const S = page({ relPath: "plans/s.mdx" });
