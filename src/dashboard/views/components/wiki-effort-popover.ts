@@ -139,7 +139,7 @@ export function openEffortPopover(id: string): void {
  * are looked up by effort id as the rail is NOW, since a repaint may have
  * replaced the elements that were there when it opened.
  */
-export function closeEffortPopover(focus: "info" | "open" | null = null): void {
+export function closeEffortPopover(focus: "info" | "open" | null = null, preventScroll = false): void {
   if (openId === null) return;
   const id = openId;
   openId = null;
@@ -147,7 +147,7 @@ export function closeEffortPopover(focus: "info" | "open" | null = null): void {
   if (pop) pop.hidden = true;
   setInfoExpanded(id, false);
   const target = focus === "info" ? document.querySelector(infoSelector(id)) : focus === "open" ? document.querySelector(openLinkSelector(id)) : null;
-  if (target instanceof HTMLElement) target.focus();
+  if (target instanceof HTMLElement) target.focus({ preventScroll });
 }
 
 /** A click on ⓘ: open its popover, or close it when it is the one open. */
@@ -163,8 +163,9 @@ function anchorShown(anchor: Element): boolean {
   const r = anchor.getBoundingClientRect();
   const list = document.getElementById("wikiList")?.getBoundingClientRect();
   if (!list) return false;
-  // The list's box lies inside the window (the rail pane is window-high).
-  return r.bottom > list.top && r.top < list.bottom;
+  // Inside the list's box and inside the window: the list's box can run past
+  // the window (the phone panel, a short or scrolled window).
+  return r.bottom > list.top && r.top < list.bottom && r.bottom > 0 && r.top < window.innerHeight;
 }
 
 /** After a rail repaint or a window resize: show the effort as the rail draws
@@ -177,7 +178,9 @@ export function syncEffortPopover(): void {
   const anchor = document.querySelector(infoSelector(openId));
   const effort = deps?.effortOf(openId) ?? null;
   if (!pop || !anchor || !effort || !anchorShown(anchor)) {
-    closeEffortPopover(null);
+    // Focus inside it goes back to its ⓘ, unscrolled, so a keyboard reader
+    // keeps their place instead of landing on <body>.
+    closeEffortPopover(pop?.contains(document.activeElement) ? "info" : null, true);
     return;
   }
   fill(pop, effort);
@@ -228,11 +231,12 @@ export function initEffortPopover(d: EffortPopoverDeps): void {
   }, { passive: true });
   // The layout moved (a resize, a rotation, the phone breakpoint): follow ⓘ or close.
   window.addEventListener("resize", () => syncEffortPopover());
-  // Capture phase, as the view-options pane's: Escape closes and stops. Other
-  // Escape owners listen on `document` in the capture phase too (the graph
-  // card, the glossary tip), registered after this one, so only
-  // `stopImmediatePropagation` keeps one Escape from closing them as well.
-  document.addEventListener(
+  // Capture phase on `window`, as the ref peek's: Escape closes and stops.
+  // The other Escape owners listen on `document` in the capture phase (the
+  // glossary tip, registered before the rail; the graph card, after it), and
+  // `window` capture runs before every `document` listener, so one Escape
+  // closes this and nothing else whatever order they registered in.
+  window.addEventListener(
     "keydown",
     (e) => {
       if (openId === null) return;

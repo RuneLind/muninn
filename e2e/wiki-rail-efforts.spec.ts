@@ -446,6 +446,11 @@ test.describe("Wiki rail: group by effort", () => {
       if (!i || !p) return null;
       return Math.round(p.y - (i.y + i.height)) === 4 || Math.round(i.y - (p.y + p.height)) === 4;
     }).toBe(true);
+    // Shorter: alpha's ⓘ falls outside the rail list's visible box, so it closes.
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await expect(pop(page)).toBeHidden();
+    await info(page, "epsilon").click();
+    await expect(pop(page)).toBeVisible();
     // Below 768 px the rail pane is hidden behind «Pages»: the popover goes with it.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(pop(page)).toBeHidden();
@@ -476,6 +481,98 @@ test.describe("Wiki rail: group by effort", () => {
       window.dispatchEvent(new StorageEvent("storage", { key }));
     }, MAP);
     await expect(pop(page)).toBeHidden();
+  });
+
+  test("D3 fix round 2: an Escape owner registered before the rail (the glossary tip's place) does not see the popover's Escape either", async ({ page }) => {
+    // At document start, so it is registered before the app's own listeners.
+    await page.addInitScript(() => {
+      (window as unknown as { earlyEscape: number }).earlyEscape = 0;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") (window as unknown as { earlyEscape: number }).earlyEscape++;
+      }, true);
+    });
+    await open(page);
+    await info(page, "alpha").click();
+    await expect(pop(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "alpha")).toBeFocused();
+    expect(await page.evaluate(() => (window as unknown as { earlyEscape: number }).earlyEscape)).toBe(0);
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => (window as unknown as { earlyEscape: number }).earlyEscape)).toBe(1);
+  });
+
+  const pinRepaint = (page: Page) =>
+    page.evaluate((wiki) => {
+      const key = `muninn.wiki.threadPin.v1:${wiki}`;
+      localStorage.setItem(key, localStorage.getItem(key) === "plans/beta-thread.md" ? "" : "plans/beta-thread.md");
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    }, MAP);
+
+  test("D3 fix round 2: at 390 px the rail list runs past the window — an ⓘ below the window but inside the list closes the popover on a repaint", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await page.locator("#wikiRailToggle").click();
+    await expect(effortRows(page).first()).toBeVisible();
+    const last = await page.locator("#wikiList [data-effort-info]").last().getAttribute("data-effort-info");
+    await page.evaluate(() => window.scrollTo(0, 100000));
+    await page.evaluate((id) => {
+      const el = document.getElementById("wikiList")!;
+      const i = el.querySelector(`[data-effort-info="${id}"]`)!;
+      el.scrollTop += i.getBoundingClientRect().bottom - (el.getBoundingClientRect().bottom - 20);
+    }, last!);
+    await info(page, last!).click();
+    await expect(pop(page)).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    // ⓘ now sits below the window's bottom edge, still inside the list's box.
+    expect(await info(page, last!).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const l = document.getElementById("wikiList")!.getBoundingClientRect();
+      return r.top >= innerHeight && r.top < l.bottom;
+    })).toBe(true);
+    await pinRepaint(page);
+    await expect(pop(page)).toBeHidden();
+  });
+
+  test("D3 fix round 2: an ⓘ just below the list's bottom edge, still inside the window, closes the popover on a repaint", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 500 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await expect(effortRows(page).first()).toBeVisible();
+    const last = (await page.locator("#wikiList [data-effort-info]").last().getAttribute("data-effort-info"))!;
+    await page.locator("#wikiList").evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await info(page, last).click();
+    await expect(pop(page)).toBeVisible();
+    await page.locator("#wikiList").evaluate((el, id) => {
+      const info = el.querySelector(`[data-effort-info="${id}"]`)!;
+      el.scrollTop -= el.getBoundingClientRect().bottom + 2 - info.getBoundingClientRect().top;
+    }, last);
+    expect(await info(page, last).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const l = document.getElementById("wikiList")!.getBoundingClientRect();
+      return { below: r.top >= l.bottom, inWindow: r.top < innerHeight };
+    })).toEqual({ below: true, inWindow: true });
+    await pinRepaint(page);
+    await expect(pop(page)).toBeHidden();
+  });
+
+  test("D3 fix round 2: a sync close with focus inside the popover puts focus on that effort's ⓘ, never on <body>", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 500 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await expect(effortRows(page).first()).toBeVisible();
+    await info(page, "epsilon").focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(pop(page).locator("a.wiki-effort-pop-open")).toBeFocused();
+    const before = await page.locator("#wikiList").evaluate((el) => {
+      const info = el.querySelector('[data-effort-info="epsilon"]')!;
+      el.scrollTop += info.getBoundingClientRect().bottom - (el.getBoundingClientRect().top - 10);
+      return el.scrollTop;
+    });
+    await pinRepaint(page);
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "epsilon")).toBeFocused();
+    // The reader's place: the list did not scroll to bring ⓘ back.
+    expect(await page.locator("#wikiList").evaluate((el) => el.scrollTop)).toBe(before);
   });
 
   test("D3 keyboard: Enter on ⓘ, Tab to «Open effort →», Tab again leaves for the heading's «Open →»; Shift+Tab returns to ⓘ", async ({ page }) => {
