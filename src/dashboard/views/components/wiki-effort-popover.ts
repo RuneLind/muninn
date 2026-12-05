@@ -133,21 +133,48 @@ export function openEffortPopover(id: string): void {
   pop.focus({ preventScroll: true });
 }
 
+/** A control the reader can see, or null. */
+function seen(sel: string): HTMLElement | null {
+  const el = document.querySelector<HTMLElement>(sel);
+  return el && el.getClientRects().length > 0 ? el : null;
+}
+
+/** Where focus goes when popover `id` closes and `prefer` is hidden or gone:
+ *  its ⓘ, else «Pages» (the rail pane hidden at phone width), else the first
+ *  control the rail list shows (the heading left the map). */
+function focusTarget(id: string, prefer: "info" | "open"): HTMLElement | null {
+  return (
+    seen(prefer === "open" ? openLinkSelector(id) : infoSelector(id)) ??
+    seen(infoSelector(id)) ??
+    seen("#wikiRailToggle") ??
+    [...document.querySelectorAll<HTMLElement>("#wikiList button:not([disabled]), #wikiList a[href]")].find((el) => el.getClientRects().length > 0) ??
+    null
+  );
+}
+
 /**
- * Close the popover. `focus` says where focus goes: that effort's ⓘ, its
- * heading's «Open →», or nowhere (the reader put it somewhere already). Both
- * are looked up by effort id as the rail is NOW, since a repaint may have
- * replaced the elements that were there when it opened.
+ * Close the popover, and say where focus goes (the class check over its close
+ * paths, round 3):
+ * - `info` or `open` — the reader's own key moved it (Escape, Shift+Tab; Tab):
+ *   that effort's ⓘ or its heading's «Open →»;
+ * - `inside` — the popover closed under the reader (a repaint, a resize, a
+ *   scroll, a wheel or touch over the list): back to its ⓘ, unscrolled, only
+ *   when focus was inside it;
+ * - null — the reader put focus somewhere already (a pointer or focus
+ *   outside, a shortcut key, its link): left there.
+ * A hidden or missing target falls back (`focusTarget`), so focus never drops
+ * to <body>. Targets are looked up by effort id as the rail is NOW.
  */
-export function closeEffortPopover(focus: "info" | "open" | null = null, preventScroll = false): void {
+export function closeEffortPopover(focus: "info" | "open" | "inside" | null = null): void {
   if (openId === null) return;
   const id = openId;
-  openId = null;
   const pop = document.getElementById(POP_ID);
+  const inside = !!pop?.contains(document.activeElement);
+  openId = null;
   if (pop) pop.hidden = true;
   setInfoExpanded(id, false);
-  const target = focus === "info" ? document.querySelector(infoSelector(id)) : focus === "open" ? document.querySelector(openLinkSelector(id)) : null;
-  if (target instanceof HTMLElement) target.focus({ preventScroll });
+  if (focus === null || (focus === "inside" && !inside)) return;
+  focusTarget(id, focus === "open" ? "open" : "info")?.focus({ preventScroll: focus === "inside" });
 }
 
 /** A click on ⓘ: open its popover, or close it when it is the one open. */
@@ -180,7 +207,7 @@ export function syncEffortPopover(): void {
   if (!pop || !anchor || !effort || !anchorShown(anchor)) {
     // Focus inside it goes back to its ⓘ, unscrolled, so a keyboard reader
     // keeps their place instead of landing on <body>.
-    closeEffortPopover(pop?.contains(document.activeElement) ? "info" : null, true);
+    closeEffortPopover("inside");
     return;
   }
   fill(pop, effort);
@@ -224,13 +251,16 @@ export function initEffortPopover(d: EffortPopoverDeps): void {
   });
   // The reader scrolling the rail list. Passive: these never cancel a scroll.
   document.addEventListener("wheel", (e) => {
-    if (openId !== null && inList(e.target)) closeEffortPopover(null);
+    if (openId !== null && inList(e.target)) closeEffortPopover("inside");
   }, { passive: true });
   document.addEventListener("touchmove", (e) => {
-    if (openId !== null && inList(e.target)) closeEffortPopover(null);
+    if (openId !== null && inList(e.target)) closeEffortPopover("inside");
   }, { passive: true });
   // The layout moved (a resize, a rotation, the phone breakpoint): follow ⓘ or close.
   window.addEventListener("resize", () => syncEffortPopover());
+  // A document scroll (the phone panel, a short window) moves ⓘ with no
+  // repaint: follow it or close, as on a resize.
+  window.addEventListener("scroll", () => syncEffortPopover(), { passive: true });
   // Capture phase on `window`, as the ref peek's: Escape closes and stops.
   // The other Escape owners listen on `document` in the capture phase (the
   // glossary tip, registered before the rail; the graph card, after it), and

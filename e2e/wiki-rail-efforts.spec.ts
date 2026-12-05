@@ -601,6 +601,90 @@ test.describe("Wiki rail: group by effort", () => {
     expect(await page.locator("#wikiList").evaluate((el) => el.scrollTop)).toBe(before);
   });
 
+  // Class check (round 3 on the popover's close paths): every close that
+  // happens with focus inside the popover puts focus on a control the reader
+  // can see, never <body>; a close the reader caused elsewhere leaves focus
+  // where they put it; and the popover never floats loose from its ⓘ.
+  const kbOpen = async (page: Page, id: string) => {
+    await info(page, id).focus();
+    await page.keyboard.press("Enter");
+    await expect(pop(page)).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(pop(page).locator("a.wiki-effort-pop-open")).toBeFocused();
+  };
+  const onBody = (page: Page) => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
+
+  test("class check: a resize that hides the rail (390 px) closes the popover and puts focus on «Pages», not <body>", async ({ page }) => {
+    await open(page);
+    await kbOpen(page, "epsilon");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pop(page)).toBeHidden();
+    await expect(page.locator("#wikiRailToggle")).toBeFocused();
+  });
+
+  test("class check: a repaint that drops the open effort closes the popover and puts focus on a visible rail control, not <body>", async ({ page }) => {
+    let next = false;
+    await page.route("**/api/wiki/work-map?*", async (route) => {
+      if (next) {
+        const map = JSON.parse(mapJson(Date.now()));
+        map.efforts = map.efforts.filter((e: { id: string }) => e.id !== "alpha" && e.id !== "alpha-ui");
+        return route.fulfill({ json: { map, organizable: true } });
+      }
+      const res = await route.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await route.fulfill({ json: { ...body, organizable: true, lastSuccessAt: Date.now() - HOUR } });
+    });
+    await page.route("**/api/wiki/work-map/refresh*", (route) => {
+      next = true;
+      return route.fulfill({ status: 202, json: { state: "started", startedAt: Date.now() } });
+    });
+    await open(page);
+    await kbOpen(page, "alpha");
+    await page.evaluate(() => document.getElementById("wikiWorkMapRefresh")!.click());
+    await expect(effortRow(page, "alpha")).toHaveCount(0, { timeout: 15_000 });
+    await expect(pop(page)).toBeHidden();
+    expect(await onBody(page)).toBe(false);
+    expect(await page.evaluate(() => !!document.activeElement?.closest("#wikiList") && document.activeElement!.getClientRects().length > 0)).toBe(true);
+  });
+
+  test("class check: a wheel over the rail list closes the popover and puts focus back on its ⓘ, not <body>", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 500 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await expect(effortRows(page).first()).toBeVisible();
+    await kbOpen(page, "epsilon");
+    const box = (await page.locator("#wikiList").boundingBox())!;
+    await page.mouse.move(box.x + 40, box.y + box.height - 20);
+    await page.mouse.wheel(0, 30);
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "epsilon")).toBeFocused();
+  });
+
+  test("class check: a document scroll at 390 px keeps the popover on its ⓘ", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await page.locator("#wikiRailToggle").click();
+    await expect(effortRows(page).first()).toBeVisible();
+    await info(page, "epsilon").focus();
+    await page.keyboard.press("Enter");
+    await expect(pop(page)).toBeVisible();
+    await page.keyboard.press("PageDown");
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    await expect.poll(async () => {
+      if (await pop(page).isHidden()) return true;
+      const i = (await info(page, "epsilon").boundingBox())!;
+      const p = (await pop(page).boundingBox())!;
+      return Math.abs(p.y - (i.y + i.height) - 4) <= 1 || Math.abs(i.y - (p.y + p.height) - 4) <= 1;
+    }).toBe(true);
+  });
+
+  test("class check: a pointer outside the popover leaves focus where the reader put it — not pulled back to ⓘ", async ({ page }) => {
+    await open(page);
+    await kbOpen(page, "epsilon");
+    await page.locator("#articleWrap").click({ position: { x: 5, y: 5 } });
+    await expect(pop(page)).toBeHidden();
+    await expect(info(page, "epsilon")).not.toBeFocused();
+  });
+
   test("D3 keyboard: Enter on ⓘ, Tab to «Open effort →», Tab again leaves for the heading's «Open →»; Shift+Tab returns to ⓘ", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`${BASE}/wiki?wiki=${MAP}&relPath=${encodeURIComponent("plans/alpha-one.md")}`);

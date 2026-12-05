@@ -405,10 +405,11 @@ describe("wiki-browser.ts — listener order", () => {
       "document keydown 1wnp1",
       // Effort headings PR 1 (`initEffortPopover`, from `initRail`): the ⓘ popover's
       // clicks, the outside pointer and focus that close it, the reader's scroll of
-      // the list (wheel, touch), a resize, and its keys on window capture (Escape
-      // ahead of every document owner).
+      // the list (wheel, touch), a resize and a document scroll (follow ⓘ or close),
+      // and its keys on window capture (Escape ahead of every document owner).
       "document click 2ogdp", "document pointerdown 4unq6", "document focusin 2cu8o",
-      "document wheel passive=true 34240", "document touchmove passive=true 34240", "window resize 21056",
+      "document wheel passive=true 2jnko", "document touchmove passive=true 2jnko", "window resize 21056",
+      "window scroll passive=true 21056",
       "window keydown capture 25df9",
       "#staleBody toggle capture 2a2m2", "document keydown 3nsjp",
       "window scroll capture p45k6", "window resize 2km4o", "document click 1bnhl", "document submit 3msp4",
