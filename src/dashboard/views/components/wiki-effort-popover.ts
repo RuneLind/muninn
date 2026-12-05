@@ -133,7 +133,8 @@ export function openEffortPopover(id: string): void {
   pop.focus({ preventScroll: true });
 }
 
-/** A control the reader can see, or null. */
+/** A rendered control (it has client rects), or null. Rendered is not
+ *  always on screen: a known gap, kept for a follow-up. */
 function seen(sel: string): HTMLElement | null {
   const el = document.querySelector<HTMLElement>(sel);
   return el && el.getClientRects().length > 0 ? el : null;
@@ -160,8 +161,10 @@ function focusTarget(id: string, prefer: "info" | "open"): HTMLElement | null {
  * - `inside` — the popover closed under the reader (a repaint, a resize, a
  *   scroll, a wheel or touch over the list): back to its ⓘ, unscrolled, only
  *   when focus was inside it;
- * - null — the reader put focus somewhere already (a pointer or focus
- *   outside, a shortcut key, its link): left there.
+ * - null — a pointer or focus outside, a shortcut key, a scroll key in the
+ *   list, its link: focus is not moved. Known gaps, kept for a follow-up: a
+ *   touch drag over the list closes through `pointerdown` (null) before any
+ *   `touchmove`, and the link's own close, so both can leave focus on <body>.
  * A hidden or missing target falls back (`focusTarget`), so focus never drops
  * to <body>. Targets are looked up by effort id as the rail is NOW.
  */
@@ -195,7 +198,7 @@ function anchorShown(anchor: Element): boolean {
   return r.bottom > list.top && r.top < list.bottom && r.bottom > 0 && r.top < window.innerHeight;
 }
 
-/** After a rail repaint or a window resize: show the effort as the rail draws
+/** After a rail repaint, a window resize or a document scroll: show the effort as the rail draws
  *  it now and follow its ⓘ to where it is, or close when its heading is gone,
  *  hidden (the rail pane hidden at phone width) or scrolled out of the list's
  *  visible box. */
@@ -205,8 +208,8 @@ export function syncEffortPopover(): void {
   const anchor = document.querySelector(infoSelector(openId));
   const effort = deps?.effortOf(openId) ?? null;
   if (!pop || !anchor || !effort || !anchorShown(anchor)) {
-    // Focus inside it goes back to its ⓘ, unscrolled, so a keyboard reader
-    // keeps their place instead of landing on <body>.
+    // Focus inside it goes back to its ⓘ, unscrolled, or falls back
+    // (`focusTarget`) when ⓘ is hidden or gone.
     closeEffortPopover("inside");
     return;
   }
