@@ -1012,6 +1012,20 @@ test.describe("Wiki rail: group by effort", () => {
     await expect.poll(() => articleLens(page)).toBe("all");
   });
 
+  test("PR 2: on the start view (no article) the rail's switch stores the lens and repaints the rail; the next page opens in it", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await expect.poll(() => epsRows(page)).toBe(8);
+    await expect(page.locator("#articleWrap .wiki-article")).toHaveCount(0);
+    await lensBtn(page, "overview").click();
+    await expect.poll(() => epsRows(page)).toBe(3);
+    expect(await page.evaluate((k) => localStorage.getItem(k), LENS_KEY)).toBe("overview");
+    await expect(lensBtn(page, "overview")).toBeFocused();
+    await pageRow(page, "plans/gamma-one.md").click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Gamma one");
+    await expect.poll(() => articleLens(page)).toBe("overview");
+  });
+
   test("PR 2: ?lens=overview is the article's alone — the rail stays in the stored lens", async ({ page }) => {
     await page.addInitScript((k) => localStorage.setItem(k, "all"), LENS_KEY);
     await openPage(page, "plans/alpha-one.md", MAP, "&lens=overview");
@@ -1060,6 +1074,36 @@ test.describe("Wiki rail: group by effort", () => {
       localStorage.setItem(key, "plans/beta-thread.md");
       window.dispatchEvent(new StorageEvent("storage", { key }));
     }, MAP);
+    await page.waitForTimeout(300);
+    expect(await epsRows(page)).toBe(8);
+    await pageRow(page, "plans/gamma-one.md").click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Gamma one");
+    await expect.poll(() => epsRows(page)).toBe(3);
+  });
+
+  test("PR 2: an in-place reload (a fact-check append) leaves the rail's lens alone; the next navigation picks up another tab's choice", async ({ page }) => {
+    await page.route("**/api/wiki/factcheck?**", (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+        body: `event: done\ndata: ${JSON.stringify({ answer: "Alt stemmer.", baseHash: "h1" })}\n\n`,
+      }),
+    );
+    await page.route("**/api/wiki/factcheck/append", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ written: true }) }),
+    );
+    await openPage(page, "plans/alpha-one.md");
+    expect(await epsRows(page)).toBe(8);
+    // Another tab stores Overview, with no event here.
+    await page.evaluate(() => localStorage.setItem("muninn.wiki.lens.v1", "overview"));
+    let refetched = 0;
+    page.on("request", (r) => {
+      if (r.url().includes("/api/wiki/page?") && r.url().includes("alpha-one")) refetched++;
+    });
+    await page.locator("#wikiFactcheckArticleBtn").dispatchEvent("mousedown");
+    await page.locator("#wikiFactcheckAppendBtn").click();
+    await expect.poll(() => refetched).toBe(1);
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Alpha one");
     await page.waitForTimeout(300);
     expect(await epsRows(page)).toBe(8);
     await pageRow(page, "plans/gamma-one.md").click();

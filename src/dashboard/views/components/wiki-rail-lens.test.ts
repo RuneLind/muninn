@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { resolveRailLens } from "../../../format/reader-lens.ts";
 import { adoptRailListing, chooseRailLens, railLanguage, railLens, reresolveRailLens, resetRailLensForTest } from "./wiki-rail-lens.ts";
-import { railHelpHtml } from "./wiki-rail-lens-view.ts";
+import { firstSummarySentence, railHelpHtml } from "./wiki-rail-lens-view.ts";
 
 describe("resolveRailLens: the stored choice, then the wiki's default, then All — never ?lens=, never Agent", () => {
   test.each([
@@ -79,5 +79,17 @@ describe("railHelpHtml, the «?» popover's text (D7)", () => {
     const lateEvening = Date.UTC(2026, 11, 4, 23, 30); // 00:30 on 5 December in Oslo
     expect(railHelpHtml("en", false, lateEvening).html).toContain("(map of 2026-12-05)");
     expect(railHelpHtml("no", true, lateEvening).html).toContain("(kart fra 2026-12-05)");
+  });
+});
+
+describe("firstSummarySentence, the calm heading's second line (D3)", () => {
+  test.each([
+    ["Ship the rail. Then the follow-ups.", "Ship the rail."],
+    ["Is it done? Not yet.", "Is it done?"],
+    ["One sentence with no full stop", "One sentence with no full stop"],
+    ["  Padded.  Second.  ", "Padded."],
+    ["", ""],
+  ])("%p ⇒ %p", (text, want) => {
+    expect(firstSummarySentence(text)).toBe(want);
   });
 });
