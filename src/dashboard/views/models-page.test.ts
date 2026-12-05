@@ -81,7 +81,7 @@ async function renderMachineCard(machine: Record<string, unknown>): Promise<stri
 }
 
 test("Machine card: a model root is listed with the allowed form, an unlisted read-only root keeps the old", async () => {
-  const both = await renderMachineCard({ readonlyRoots: ["/w/fag", "/w/memory"], modelRoots: ["/w/fag"], modelRootsRefused: [] });
+  const both = await renderMachineCard({ readonlyRoots: ["/w/fag", "/w/memory"], modelRoots: ["/w/fag"], readonlyRootsClosed: ["/w/memory"], modelRootsRefused: [] });
   const closedRow = both.slice(both.indexOf("Read-only wikis"), both.indexOf("model-allowed"));
   expect(closedRow).toContain("never sent to a model");
   expect(closedRow).toContain("/w/memory");
@@ -91,15 +91,35 @@ test("Machine card: a model root is listed with the allowed form, an unlisted re
   expect(modelRow).toContain("/w/fag");
   expect(modelRow).not.toContain("never sent");
 
-  const onlyModel = await renderMachineCard({ readonlyRoots: ["/w/fag"], modelRoots: ["/w/fag"], modelRootsRefused: [] });
+  const onlyModel = await renderMachineCard({ readonlyRoots: ["/w/fag"], modelRoots: ["/w/fag"], readonlyRootsClosed: [], modelRootsRefused: [] });
   expect(onlyModel).not.toContain("never sent");
   expect(onlyModel).not.toContain("none matched");
 
-  const old = await renderMachineCard({ readonlyRoots: ["/w/memory"], modelRoots: [], modelRootsRefused: [] });
+  const old = await renderMachineCard({ readonlyRoots: ["/w/memory"], modelRoots: [], readonlyRootsClosed: ["/w/memory"], modelRootsRefused: [] });
   expect(old).toContain("WIKI_READONLY_ROOTS — never written, never sent to a model or the web");
   expect(old).not.toContain("model-allowed");
 
-  const refused = await renderMachineCard({ readonlyRoots: [], modelRoots: [], modelRootsRefused: ["/w/rw"] });
+  const refused = await renderMachineCard({ readonlyRoots: [], modelRoots: [], readonlyRootsClosed: [], modelRootsRefused: [{ root: "~/rw", reason: "starts with ~, which the bot's tool does not expand" }] });
   expect(refused).toContain("Model roots refused");
-  expect(refused).toContain("/w/rw");
+  expect(refused).toContain("~/rw");
+  expect(refused).toContain("<code>~/rw</code> (starts with ~, which the bot's tool does not expand)");
+});
+
+test("Machine card: the rows follow the server's served-root split, and an unmatched model entry gets a warn row", async () => {
+  // WIKI_EXTRA serves /w/fag through a symlink: the reader shows the closed
+  // texts, so the card must list it as closed, and the model entry as unmatched.
+  const drift = await renderMachineCard({ readonlyRoots: ["/w/fag"], modelRoots: [], readonlyRootsClosed: ["/w/fag"], modelRootsUnmatched: ["/w/fag"], modelRootsRefused: [] });
+  expect(drift).toContain("WIKI_READONLY_ROOTS — never written, never sent to a model or the web: <code>/w/fag</code>");
+  expect(drift).not.toContain("Read-only, model-allowed wikis");
+  const unmatchedRow = drift.slice(drift.indexOf("Model roots unmatched"));
+  expect(drift).toContain("Model roots unmatched");
+  expect(unmatchedRow).toContain("/w/fag");
+  expect(unmatchedRow).toContain('<div class="lc-note warn">WIKI_MODEL_ROOTS entry no registered wiki is served at');
+  expect(unmatchedRow).toContain('<span class="lc-val warn">1</span>');
+
+  // One root serving a model-allowed and a closed wiki is on both rows.
+  const mixed = await renderMachineCard({ readonlyRoots: ["/w/fag"], modelRoots: ["/w/fag"], readonlyRootsClosed: ["/w/fag"], modelRootsUnmatched: [], modelRootsRefused: [] });
+  expect(mixed).toContain("never sent to a model or the web: <code>/w/fag</code>");
+  expect(mixed).toContain("Read-only, model-allowed wikis");
+  expect(mixed).not.toContain("Model roots unmatched");
 });

@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test";
 import { parseStaleArgs, runWikiStale, type FetchJson } from "./wiki-stale.ts";
+import { WIKI_MODEL_ROOT_REASON, WIKI_READONLY_REASON, wikiNoEgressReason } from "../src/wiki/readonly.ts";
 
 const report = {
   wiki: "w",
@@ -515,7 +516,7 @@ describe("--send: drafted edits for other pages go to the Gardener, the run's ow
   const TRICKY = `it's "quoted", \`ticked\`, $HOME and $(rm -rf x) — ünïcødé ✓ 23.05`;
   type Verdict = { relPath: string; verdict: string; reason?: string; edit: { old: string; new: string } | null };
   /** A stub muninn on a real port: the page report, Check's SSE stream and the send route, recording each send. */
-  function stub(opts: { verdicts: Record<string, Verdict[]>; send?: (body: Record<string, any>) => Response; readonly?: string | false; resolve?: (ref: string) => string }) {
+  function stub(opts: { verdicts: Record<string, Verdict[]>; send?: (body: Record<string, any>) => Response; check?: () => Response; readonly?: string | false; resolve?: (ref: string) => string }) {
     const sends: { raw: string; body: Record<string, any>; contentType: string | null }[] = [];
     const server = Bun.serve({
       port: 0,
@@ -527,6 +528,7 @@ describe("--send: drafted edits for other pages go to the Gardener, the run's ow
           return Response.json({ ...report, readonly: opts.readonly ?? false, page: { relPath: rel, title: rel } });
         }
         if (req.method === "POST" && u.pathname === "/api/wiki/stale/check") {
+          if (opts.check) return opts.check();
           const { page } = (await req.json()) as { page: string };
           const vs = opts.verdicts[page] ?? [];
           const frames = [
@@ -656,6 +658,41 @@ describe("--send: drafted edits for other pages go to the Gardener, the run's ow
       expect(out.slice(-2)).toEqual(["check unavailable: readonly wiki", "send unavailable: readonly wiki — nothing was sent to the Gardener"]);
     } finally {
       refuses.stop();
+    }
+  });
+
+  test("both read-only-wiki refusal sentences (unlisted and WIKI_MODEL_ROOTS) read as «readonly wiki», on the send and the check route", async () => {
+    // The real 403 bodies, as `egressRefusal` builds them.
+    const bodies = [
+      { error: wikiNoEgressReason("w", null), readonly: true },
+      { error: WIKI_MODEL_ROOT_REASON, readonly: true },
+    ];
+    for (const body of bodies) {
+      const sends = stub({
+        verdicts: { "a.md": [{ relPath: "notes/b.md", verdict: "stale", edit: edit("b") }] },
+        send: () => Response.json(body, { status: 403 }),
+      });
+      try {
+        const out = await runWikiStale(["--wiki", "w", "--pages", "a.md", "--check", "--send", "--base-url", sends.base], { env: {} });
+        expect(out.slice(-2)).toEqual(["check unavailable: readonly wiki", "send unavailable: readonly wiki — nothing was sent to the Gardener"]);
+      } finally {
+        sends.stop();
+      }
+      const checks = stub({ verdicts: {}, check: () => Response.json(body, { status: 403 }) });
+      try {
+        const out = await runWikiStale(["--wiki", "w", "--pages", "a.md", "--check", "--base-url", checks.base], { env: {} });
+        expect(out.at(-1)).toBe("check unavailable: readonly wiki");
+      } finally {
+        checks.stop();
+      }
+    }
+    // The instance refusal still reads as the instance.
+    const inst = stub({ verdicts: {}, check: () => Response.json({ error: WIKI_READONLY_REASON, readonly: true }, { status: 403 }) });
+    try {
+      const out = await runWikiStale(["--wiki", "w", "--pages", "a.md", "--check", "--base-url", inst.base], { env: {} });
+      expect(out.at(-1)).toBe("check unavailable: readonly instance");
+    } finally {
+      inst.stop();
     }
   });
 

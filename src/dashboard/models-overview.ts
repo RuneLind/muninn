@@ -33,11 +33,11 @@ import { resolveVertexConfig, schedulerEnabledFromEnv, type VertexConfig } from 
 export type VertexView = VertexConfig & {
   note: "adc" | "declared" | "partial" | "per-model-only";
 };
-import { isWikiReadonly, modelWikiRoots, readonlyWikiRoots, refusedModelWikiRoots } from "../wiki/readonly.ts";
+import { isModelWikiRoot, isWikiReadonly, modelWikiRoots, readonlyWikiRoots, refusedModelWikiRoots, sameWikiRoot, type RefusedModelRoot } from "../wiki/readonly.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { discoverAllBots, resolveResearchBot, resolveSummarizerBot, resolveWikiSynthesisBot } from "../bots/config.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
-import { getWikiRegistry, unmatchedReadonlyWikiRoots } from "../wiki/registry-memo.ts";
+import { getWikiRegistry, unmatchedModelWikiRoots, unmatchedReadonlyWikiRoots } from "../wiki/registry-memo.ts";
 import { resolveBackendWithReason, resolveBackendChain } from "../ai/haiku-direct.ts";
 import type { BackendChainSource, HaikuBackend } from "../ai/haiku-direct.ts";
 import type { ConnectorType } from "../bots/config.ts";
@@ -244,11 +244,19 @@ export interface MachineInfo {
    * (`unmatchedReadonlyWikiRoots`), so the card and the log line agree.
    */
   readonlyRootsUnmatched: string[];
-  /** `WIKI_MODEL_ROOTS` entries accepted (each also in `readonlyRoots`): read-only
-   *  roots whose pages a bot's own search tool may send to a model. */
+  /** Matched `readonlyRoots` serving a wiki the reader marks model-allowed
+   *  (`isModelWikiRoot` on the served root): the bot's search tool may send
+   *  their pages to a model. */
   modelRoots: string[];
-  /** `WIKI_MODEL_ROOTS` entries refused for not being in `WIKI_READONLY_ROOTS`. */
-  modelRootsRefused: string[];
+  /** Matched `readonlyRoots` serving a wiki the reader does NOT mark
+   *  model-allowed: "never sent to a model" holds. A root serving both kinds is
+   *  in both lists. */
+  readonlyRootsClosed: string[];
+  /** Accepted `WIKI_MODEL_ROOTS` entries no registered wiki is model-allowed
+   *  through (`unmatchedModelWikiRoots`); empty when the registry is unknown. */
+  modelRootsUnmatched: string[];
+  /** `WIKI_MODEL_ROOTS` entries refused, with the reason. */
+  modelRootsRefused: RefusedModelRoot[];
   /**
    * Did the registry actually load? `wikis: []` is ambiguous — an install with no
    * wikis and a registry that THREW look identical, and the second reading makes
@@ -868,7 +876,8 @@ export async function assembleModelsOverview(
     readonlyRootsUnmatched: wikiRegistryKnown
       ? unmatchedReadonlyWikiRoots(wikiRegistry, readonlyWikiRoots())
       : [],
-    modelRoots: modelWikiRoots(),
+    ...readonlyRootsByModel(wikiRegistryKnown ? wikiRegistry : null),
+    modelRootsUnmatched: wikiRegistryKnown ? unmatchedModelWikiRoots(wikiRegistry) : [],
     modelRootsRefused: refusedModelWikiRoots(),
     wikisKnown: wikiRegistryKnown,
     // Resolved above, through the SAME resolver the boot refusal uses — reading
@@ -969,4 +978,26 @@ function vertexInfo(errors: string[]): VertexView | null {
 
 export function _internalsForTest() {
   return { haikuBackendOrigin, uniqSorted, computeModelMismatch, buildWhyChain, vertexInfo, vertexNoteKind, VERTEX_NOTE_TEXT, EMBEDDINGS_MODEL, GARDENER_DRAFT_THINKING_MAX_TOKENS };
+}
+
+/**
+ * Split the matched read-only roots by the reader's own predicate on each served
+ * root, so the card can never call a root model-allowed while its wiki shows the
+ * closed texts (or the reverse). An unknown registry (`null`) falls back to the
+ * accepted `WIKI_MODEL_ROOTS` entries by string, since no served root is known.
+ */
+function readonlyRootsByModel(registry: WikiRegistryEntry[] | null): { modelRoots: string[]; readonlyRootsClosed: string[] } {
+  const roots = readonlyWikiRoots();
+  if (!registry) {
+    const accepted = modelWikiRoots();
+    return {
+      modelRoots: roots.filter((r) => accepted.includes(r)),
+      readonlyRootsClosed: roots.filter((r) => !accepted.includes(r)),
+    };
+  }
+  const served = (r: string) => registry.filter((e) => sameWikiRoot(e.root, r));
+  return {
+    modelRoots: roots.filter((r) => served(r).some((e) => isModelWikiRoot(e.root))),
+    readonlyRootsClosed: roots.filter((r) => served(r).some((e) => !isModelWikiRoot(e.root))),
+  };
 }

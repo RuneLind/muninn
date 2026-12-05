@@ -30,7 +30,7 @@ import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confir
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
 import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
-import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV, WIKI_READONLY_ROOTS_ENV } from "./wiki/readonly.ts";
+import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
 import { getWikiRegistry } from "./wiki/registry-memo.ts";
 import { botWikis } from "./wiki/registry.ts";
 import { AuthConfigError, resolveAuthConfig, isAuthenticatingMode, type AuthConfig } from "./auth/mode.ts";
@@ -219,14 +219,10 @@ if (
   }
 }
 
-// A `WIKI_MODEL_ROOTS` entry that is not also read-only is refused (left out of
-// the model-allowed set); say so at boot, as the bucket mirror does for its roots.
-for (const root of refusedModelWikiRoots()) {
-  log.warn("{env} entry {root} refused: not listed in {readonly}", {
-    env: WIKI_MODEL_ROOTS_ENV,
-    root,
-    readonly: WIKI_READONLY_ROOTS_ENV,
-  });
+// A refused `WIKI_MODEL_ROOTS` entry is left out of the model-allowed set; say
+// so at boot with the reason, as the bucket mirror does for its roots.
+for (const { root, reason } of refusedModelWikiRoots()) {
+  log.warn("{env} entry {root} refused: {reason}", { env: WIKI_MODEL_ROOTS_ENV, root, reason });
 }
 
 // Pre-build browser bundles so the first /traces and /chat request doesn't

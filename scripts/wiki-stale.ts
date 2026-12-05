@@ -69,6 +69,13 @@
 import path from "node:path";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:3010";
+
+/** A 403 `{error, readonly: true}` from a read-only WIKI (not instance): either
+ *  `wikiNoEgressReason` sentence in src/wiki/readonly.ts — the unlisted one names
+ *  `WIKI_READONLY_ROOTS`, the `WIKI_MODEL_ROOTS` one is `WIKI_MODEL_ROOT_REASON`.
+ *  Copied, not imported, so this script loads no muninn config; wiki-stale.test.ts
+ *  feeds it the real sentences. */
+const READONLY_WIKI_REFUSAL = /WIKI_READONLY_ROOTS|muninn's own model features are off for this wiki/;
 export const USAGE =
   "usage: bun --no-env-file scripts/wiki-stale.ts --wiki <name> [--pages <relPath>…] [--session <id>] [--as-of YYYY-MM-DD] [--check [--send]] [--base-url <url>] [--json]\n" +
   "       bun --no-env-file scripts/wiki-stale.ts --handoff --pages <abs path>… [--session <id>] [--wiki <name>] [--main <abs dir>] [--as-of …] [--base-url <url>] [--check]";
@@ -603,7 +610,7 @@ export async function runWikiStale(
       if (b.readonly) {
         stopped = true;
         ledger.sendsStopped = "readonly";
-        readonly = b.readonly === "root" || /WIKI_READONLY_ROOTS/.test(error) ? "wiki" : "instance";
+        readonly = b.readonly === "root" || READONLY_WIKI_REFUSAL.test(error) ? "wiki" : "instance";
       }
     }
   }
@@ -627,7 +634,7 @@ export async function runWikiStale(
   async function checkStream(page: string, label: (rel: unknown) => string, signal: AbortSignal, rec: CheckRecord): Promise<void> {
     const got = await postSse(`${base}/api/wiki/stale/check`, { wiki: args.wiki, page, ...(args.asOf ? { asOf: args.asOf } : {}) }, signal);
     if (!got.events) {
-      if (got.body?.readonly) readonly = got.body.readonly === "root" || /WIKI_READONLY_ROOTS/.test(String(got.body.error)) ? "wiki" : "instance";
+      if (got.body?.readonly) readonly = got.body.readonly === "root" || READONLY_WIKI_REFUSAL.test(String(got.body.error)) ? "wiki" : "instance";
       if (args.json && got.body) out.push(JSON.stringify(got.body));
       rec.failure = readonly ? `readonly ${readonly}` : String(got.body?.error ?? `HTTP ${got.status}`);
       if (!readonly) out.push(notice(`wiki-stale: check ${page}: ${rec.failure}`));

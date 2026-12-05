@@ -610,19 +610,23 @@ describe("WIKI_MODEL_ROOTS — accepted only beside WIKI_READONLY_ROOTS", () => 
     __setReadonlyWikiRootsForTest(["/ro/fag"]);
     __setModelWikiRootsForTest(["/ro/fag", "/rw/notes"]);
     expect(modelWikiRoots()).toEqual(["/ro/fag"]);
-    expect(refusedModelWikiRoots()).toEqual(["/rw/notes"]);
+    expect(refusedModelWikiRoots().map((r) => r.root)).toEqual(["/rw/notes"]);
     expect(isModelWikiRoot("/ro/fag")).toBe(true);
     expect(isModelWikiRoot("/rw/notes")).toBe(false);
     // The refusal does not make the root read-only either.
     expect(isReadonlyWikiRoot("/rw/notes")).toBe(false);
   });
 
-  test("read from the env through the WIKI_READONLY_ROOTS path dialect, memo dropped by the setter", () => {
+  test("read from the env, memo dropped by the setter; each refusal names its reason", () => {
     __setReadonlyWikiRootsForTest(["/ro/fag"]);
-    process.env.WIKI_MODEL_ROOTS = " /ro/fag/ , /rw/notes ,";
+    process.env.WIKI_MODEL_ROOTS = " /ro/fag/ , /rw/notes , ~/fag, ro/fag,";
     __setModelWikiRootsForTest();
     expect(modelWikiRoots()).toEqual(["/ro/fag"]);
-    expect(refusedModelWikiRoots()).toEqual(["/rw/notes"]);
+    const refused = refusedModelWikiRoots();
+    expect(refused.map((r) => r.root)).toEqual(["/rw/notes", "~/fag", "ro/fag"]);
+    expect(refused[0]!.reason).toContain("not in WIKI_READONLY_ROOTS as the same absolute path");
+    expect(refused[1]!.reason).toContain("starts with ~");
+    expect(refused[2]!.reason).toContain("relative");
   });
 
   test("a root matches on its resolved, normalized form only — no realpath, as the bot's tool compares", async () => {
@@ -659,5 +663,80 @@ describe("WIKI_MODEL_ROOTS — accepted only beside WIKI_READONLY_ROOTS", () => 
     expect(closed).not.toContain("/Users");
     // No root (or one that is not listed read-only): the old sentence.
     expect(wikiNoEgressReason("fag", null)).toContain("never sent to a model");
+  });
+});
+
+// The bot's search tool decides on its own whether it serves a root. This is a
+// copy of `liste` + `rotGodkjent` in muninn-nais `build/wiki-sok-kjerne.ts`
+// (another repo, so it cannot be imported): plain `path.resolve` on both comma
+// lists and on the root, no `~` expansion, no symlink resolution. `cwd` is the
+// tool's own working directory, which is not muninn's repo root.
+function toolServesRoot(root: string, env: Record<string, string | undefined>, cwd: string): boolean {
+  const liste = (v: string | undefined) =>
+    (v ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0).map((s) => path.resolve(cwd, s));
+  const r = path.resolve(cwd, root);
+  return liste(env.WIKI_MODEL_ROOTS).includes(r) && liste(env.WIKI_READONLY_ROOTS).includes(r);
+}
+
+describe("WIKI_MODEL_ROOTS — muninn's verdict equals the bot's tool's for every spelling", () => {
+  const keys = ["WIKI_MODEL_ROOTS", "WIKI_READONLY_ROOTS"] as const;
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  afterEach(() => {
+    for (const k of keys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  });
+
+  test("absolute, trailing slash, ~/…, relative, symlink vs realpath in either list", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-contract-"));
+    try {
+      const real = path.join(base, "real");
+      const link = path.join(base, "link");
+      const toolCwd = path.join(base, "tool-cwd");
+      await mkdir(real);
+      await mkdir(toolCwd);
+      await symlink(real, link);
+      // `~` cases use the home directory itself (Bun caches os.homedir(), so
+      // $HOME cannot be pointed at the temp dir); nothing is written there.
+      const home = homedir();
+      const rel = path.relative(process.cwd(), real);
+      const cases: { name: string; ro: string; mo: string; served: string }[] = [
+        { name: "exact", ro: real, mo: real, served: real },
+        { name: "trailing slash in readonly", ro: real + "/", mo: real, served: real },
+        { name: "trailing slash in model", ro: real, mo: real + "/", served: real },
+        { name: "~/ in model", ro: home, mo: "~/", served: home },
+        { name: "~ in model", ro: home, mo: "~", served: home },
+        { name: "~/ in readonly", ro: "~/", mo: home, served: home },
+        { name: "relative model", ro: real, mo: rel, served: real },
+        { name: "./relative model", ro: real, mo: "./" + rel, served: real },
+        { name: "relative readonly", ro: rel, mo: real, served: real },
+        { name: "symlink in readonly, realpath in model", ro: link, mo: real, served: real },
+        { name: "realpath in readonly, symlink in model", ro: real, mo: link, served: link },
+        { name: "realpath in readonly, symlink in model, real served", ro: real, mo: link, served: real },
+        { name: "both realpath, served through the symlink", ro: real, mo: real, served: link },
+        { name: "both symlink", ro: link, mo: link, served: link },
+        { name: "model not read-only", ro: path.join(base, "other"), mo: real, served: real },
+      ];
+      const got = cases.map((c) => {
+        process.env.WIKI_READONLY_ROOTS = c.ro;
+        process.env.WIKI_MODEL_ROOTS = c.mo;
+        __setReadonlyWikiRootsForTest();
+        __setModelWikiRootsForTest();
+        return { name: c.name, muninn: isModelWikiRoot(c.served), tool: toolServesRoot(c.served, process.env, toolCwd) };
+      });
+      expect(got.filter((g) => g.muninn !== g.tool)).toEqual([]);
+      // Not vacuous: the exact spellings are allowed by both.
+      expect(got.filter((g) => g.tool).map((g) => g.name)).toEqual([
+        "exact",
+        "trailing slash in readonly",
+        "trailing slash in model",
+        "both symlink",
+      ]);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });

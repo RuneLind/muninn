@@ -729,10 +729,11 @@ export async function renderModelsPage(): Promise<string> {
         // the collapsed "Read-only wikis: 1" read as protection for a typo.
         var roUnmatched = m.readonlyRootsUnmatched || [];
         var roMatched = roRoots.filter(function (r) { return roUnmatched.indexOf(r) === -1; });
-        // A WIKI_MODEL_ROOTS root is listed on its own row: "never sent to a
-        // model" is false for it (the bot's own search tool may send its pages).
-        var modelRoots = (m.modelRoots || []).filter(function (r) { return roMatched.indexOf(r) !== -1; });
-        var roClosed = roMatched.filter(function (r) { return modelRoots.indexOf(r) === -1; });
+        // The server splits the matched roots with the reader's own predicate
+        // on each served root (a root serving both kinds is on both rows), so
+        // "never sent to a model" is never shown where the reader says "may send".
+        var modelRoots = m.modelRoots || [];
+        var roClosed = m.readonlyRootsClosed || roMatched;
         var codes = function (list) {
           return list.map(function (r) { return '<code>' + esc(r) + '</code>'; }).join(' · ');
         };
@@ -764,12 +765,20 @@ export async function renderModelsPage(): Promise<string> {
             'warn');
         }
       }
+      var modelUnmatched = m.modelRootsUnmatched || [];
+      if (modelUnmatched.length) {
+        h += machineRow('Model roots unmatched',
+          val(String(modelUnmatched.length), 'warn'),
+          'WIKI_MODEL_ROOTS entry no registered wiki is served at, spelled the same way — no wiki shows the model-allowed texts for it (check WIKI_EXTRA / a bot\\'s wikiDir): ' +
+            modelUnmatched.map(function (r) { return '<code>' + esc(r) + '</code>'; }).join(' · '),
+          'warn');
+      }
       var modelRefused = m.modelRootsRefused || [];
       if (modelRefused.length) {
         h += machineRow('Model roots refused',
           val(String(modelRefused.length), 'warn'),
-          'WIKI_MODEL_ROOTS entry not in WIKI_READONLY_ROOTS — ignored: ' +
-            modelRefused.map(function (r) { return '<code>' + esc(r) + '</code>'; }).join(' · '),
+          'WIKI_MODEL_ROOTS entry ignored: ' +
+            modelRefused.map(function (r) { return '<code>' + esc(r.root) + '</code> (' + esc(r.reason) + ')'; }).join(' · '),
           'warn');
       }
       // Discovered ≠ running: a bot folder with no platform token is skipped at
