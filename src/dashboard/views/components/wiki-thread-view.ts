@@ -361,13 +361,13 @@ export function railGhostNote(reason: "pinned" | "thread"): string {
  *  by a pin or an open work-thread card. `data-ghost-reason` rides only the
  *  thread case, so a pin's ghost is byte-identical to the markup before work
  *  threads (D11). */
-export function railGhostHtml(relPath: string, title: string, reason: "pinned" | "thread"): string {
+export function railGhostHtml(relPath: string, title: string, reason: "pinned" | "thread", nested = false): string {
   const where =
     reason === "thread"
       ? "in an open work thread — its row is under Work threads, above"
       : "pinned — its row is under Pinned, above";
   return (
-    `<div class="wiki-list-ghost wiki-series-cont" data-ghost-relpath="${esc(relPath)}"` +
+    `<div class="wiki-list-ghost wiki-series-cont${nested ? " nested" : ""}" data-ghost-relpath="${esc(relPath)}"` +
     (reason === "thread" ? ` data-ghost-reason="thread"` : "") +
     ` title="${esc(title + "\n" + where)}">` +
     `<div class="wiki-list-ghost-title">${esc(title)}</div>` +

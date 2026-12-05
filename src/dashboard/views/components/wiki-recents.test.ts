@@ -15,6 +15,7 @@ import {
   PINS_MAX,
   SECTION_EARLIER_FOLD_KEY,
   SECTION_META_FOLD_KEY,
+  SERIES_HOST_MIN_PCT,
   SERIES_PEEK_MAX,
   buildRail,
   foldChipCompactLabel,
@@ -55,6 +56,8 @@ import { GROUP_FAMILIES_TOGGLE_KEY, closedFoldKey, groupRollup, groupSeries, ord
 import { localDay } from "./wiki-filter.ts";
 import { filterPages, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
 import { DEFAULT_ACTIVITY_WEIGHTS, rankActivity, type ActivityRow } from "./wiki-activity-rank.ts";
+import type { RailEffort } from "./wiki-effort-rail.ts";
+import { seriesCensusText } from "./wiki-series-shelf.ts";
 
 function page(over: Partial<WikiListing> & { relPath: string }): WikiListing {
   return {
@@ -3732,5 +3735,207 @@ describe("buildRail — the «Earlier work» shelf", () => {
   test("no series to draw: no header, no shelf", () => {
     const m = build({ filtered: [LOOSE], facetOnly: [LOOSE] });
     expect(m.entries.some((e) => e.kind === "shelf" || (e.kind === "header" && e.label === "Earlier work"))).toBe(false);
+  });
+});
+
+describe("buildRail — a series inside its effort (plan muninn-wiki-rail-earlier-work, D8 as amended by D10)", () => {
+  const NOW = Date.UTC(2026, 11, 5, 12);
+  const day = (daysAgo: number) => localDay(new Date(NOW - daysAgo * 86_400_000));
+  const HOUR = 3_600_000;
+  const effort = (id: string): RailEffort => ({ id, name: `Effort ${id}`, state: "active", oneLine: "", needs: [], roles: new Map() });
+  const E = { prod: effort("prod"), rev: effort("rev"), meth: effort("meth"), x: effort("x"), y: effort("y") };
+  /** `n` pages of series `key`, the first `inEffort.length` of them in those efforts (in order). */
+  const seriesPages = (key: string, label: string, n: number, inEffort: RailEffort[] = []) =>
+    Array.from({ length: n }, (_, i) => ({
+      page: page({ relPath: `plans/${key}-${i + 1}.mdx`, series: key, seriesLabel: label, plan_status: "shipped", status_date: day(30 + i) }),
+      effort: inEffort[i],
+    }));
+  /**
+   * The real caller's order: the effort map, one Activity row per effort page
+   * (so every fold forms), and series grouped over the pages OUTSIDE the folds
+   * (`outsideEfforts` in wiki-rail-input.ts), with `allPages` for `g.total`.
+   */
+  const world = (spec: { page: WikiListing; effort?: RailEffort }[], over: Partial<Parameters<typeof buildRail>[0]> = {}, extra: WikiListing[] = []) => {
+    const all = [...spec.map((x) => x.page), ...extra];
+    const efforts = new Map<string, RailEffort>();
+    for (const x of spec) if (x.effort) efforts.set(x.page.relPath, x.effort);
+    const activity: ActivityRow[] = spec
+      .filter((x) => x.effort)
+      .map((x, i) => ({ page: x.page, kind: "changed" as const, score: 10 - i, why: "changed", ageMs: (i + 1) * HOUR }));
+    const filtered = (over.filtered as WikiListing[] | undefined) ?? all;
+    const outside = filtered.filter((p) => !efforts.has(p.relPath));
+    return buildRail({
+      filtered, facetOnly: filtered, filters: INERT, pins: [], lens: "all",
+      activity, efforts, seriesGroups: groupSeries(outside, all, NOW),
+      ...over,
+    });
+  };
+  type Group = Extract<RailEntry, { kind: "group" }>;
+  const shelfLabels = (m: ReturnType<typeof buildRail>) =>
+    m.entries.filter((e): e is Group => e.kind === "group" && e.section === "series").map((e) => e.group.label);
+  const inEffort = (m: ReturnType<typeof buildRail>) =>
+    m.entries.filter((e): e is Group => e.kind === "group" && !!e.inEffort).map((e) => `${e.inEffort!.id}:${e.group.label}`);
+  const expectOneRowPerPage = (m: ReturnType<typeof buildRail>) => {
+    const rels = m.entries.filter((e) => e.kind === "row").map((e) => (e as { page: WikiListing }).page.relPath);
+    expect(new Set(rels).size).toBe(rels.length);
+  };
+
+  test("the cut-off is one fold's share of g.total, and 40% exactly moves", () => {
+    expect(SERIES_HOST_MIN_PCT).toBe(40);
+    // 6 of 15 is 40% exactly.
+    const at40 = world(seriesPages("fag", "Fag RAG", 15, Array(6).fill(E.prod)));
+    expect(inEffort(at40)).toEqual(["prod:Fag RAG"]);
+    expect(shelfLabels(at40)).toEqual([]);
+    expect(at40.entries.some((e) => e.kind === "shelf")).toBe(false);
+    // 5 of 15 (33%) stays on the shelf, with the line naming the fold.
+    const below = world(seriesPages("fag", "Fag RAG", 15, Array(5).fill(E.prod)));
+    expect(inEffort(below)).toEqual([]);
+    expect(shelfLabels(below)).toEqual(["Fag RAG"]);
+    const g = below.entries.find((e): e is Group => e.kind === "group" && e.section === "series")!;
+    expect(g.census).toEqual({ shown: 10, total: 15, elsewhere: [{ name: "Effort prod", n: 5 }] });
+    expect(seriesCensusText(g.census)).toBe("5 pages in Effort prod");
+  });
+
+  test("D10: the sum over sibling folds does not count — 3 + 2 of 10 stays, and the line names both folds, most first", () => {
+    const m = world(seriesPages("ship", "Shipping pipeline", 10, [E.meth, E.rev, E.rev, E.meth, E.rev]));
+    expect(inEffort(m)).toEqual([]);
+    expect(shelfLabels(m)).toEqual(["Shipping pipeline"]);
+    const g = m.entries.find((e): e is Group => e.kind === "group" && e.section === "series")!;
+    expect(g.census!.elsewhere).toEqual([{ name: "Effort rev", n: 3 }, { name: "Effort meth", n: 2 }]);
+    expect(seriesCensusText(g.census)).toBe("3 pages in Effort rev, 2 in Effort meth");
+    expectOneRowPerPage(m);
+  });
+
+  test("a tie goes to the fold drawn first", () => {
+    // x's page ranks first (activity order follows the spec), so x draws first.
+    // 2 of 5: x and y each hold 2 (40%), and x's page ranks first.
+    const m = world(seriesPages("tie", "Tie", 5, [E.x, E.y, E.x, E.y]));
+    expect(inEffort(m)).toEqual(["x:Tie"]);
+    const order = m.entries.filter((e) => e.kind === "effort").map((e) => (e as { effort: RailEffort }).effort.id);
+    expect(order).toEqual(["x", "y"]);
+  });
+
+  test("at the fold's foot: after its rows and «+N more», before its ghosts; closed by default, nothing on the shelf", () => {
+    // 12 pages, 7 in prod, one pinned. In Overview the fold draws 3 rows and
+    // «+3 more», then the series, then the ghost; in All 6 rows.
+    const spec = seriesPages("fag", "Fag RAG", 12, Array(7).fill(E.prod));
+    const shape = (lens: "overview" | "all") =>
+      world(spec, { pins: ["plans/fag-7.mdx"], lens }).entries
+        .filter((e) => e.section === "activity" && e.kind !== "header")
+        .map((e) => (e.kind === "group" ? "series" : e.kind));
+    expect(shape("overview")).toEqual(["effort", "row", "row", "row", "more", "series", "ghost"]);
+    expect(shape("all")).toEqual(["effort", "row", "row", "row", "row", "row", "row", "series", "ghost"]);
+    const m = world(spec, { pins: ["plans/fag-7.mdx"] });
+    const g = m.entries.find((e): e is Group => e.kind === "group" && !!e.inEffort)!;
+    expect(g).toMatchObject({ folded: true, foldKey: "series:fag", toggleKey: "series:fag", section: "activity" });
+    expect(g.members.length).toBe(5);
+    expect(m.entries.some((e) => e.section === "series")).toBe(false);
+    // Closed, its members are held, never drawn in the remainder (the pin is under Pinned).
+    expect(m.entries.filter((e) => e.kind === "row" && e.section !== "activity").map((e) => e.section)).toEqual(["pinned"]);
+    expectOneRowPerPage(m);
+  });
+
+  test("open (the series' own stored key, so a series open on the shelf stays open), its members are nested rows, culled ones kept", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    spec[4]!.page = { ...spec[4]!.page, culled: true };
+    const m = world(spec, { openFolds: ["series:fag"] });
+    const g = m.entries.find((e): e is Group => e.kind === "group" && !!e.inEffort)!;
+    expect(g.folded).toBe(false);
+    const i = m.entries.indexOf(g);
+    const rows = m.entries.slice(i + 1).filter((e) => e.kind === "row") as Extract<RailEntry, { kind: "row" }>[];
+    expect(rows.map((r) => r.page.relPath)).toEqual(["plans/fag-3.mdx", "plans/fag-4.mdx", "plans/fag-5.mdx"]);
+    expect(rows.every((r) => r.nested && r.member?.kind === "series" && r.section === "activity")).toBe(true);
+    expectOneRowPerPage(m);
+  });
+
+  test("the host fold closed: the series goes with it, and stays off the shelf", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const m = world(spec, { openFolds: [closedFoldKey("effort:prod")] });
+    expect(m.entries.find((e) => e.kind === "effort")).toMatchObject({ folded: true });
+    expect(inEffort(m)).toEqual([]);
+    expect(m.entries.some((e) => e.section === "series")).toBe(false);
+    expect(m.entries.filter((e) => e.kind === "row").length).toBe(0);
+  });
+
+  test("the open page in a moved series forces its host fold and the series open", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const m = world(spec, { openRelPath: "plans/fag-5.mdx", openFolds: [closedFoldKey("effort:prod")] });
+    expect(m.entries.find((e) => e.kind === "effort")).toMatchObject({ folded: false, forcedOpen: true });
+    expect(m.entries.find((e): e is Group => e.kind === "group" && !!e.inEffort)).toMatchObject({ folded: false, forcedOpen: true });
+    expect(m.entries.some((e) => e.kind === "row" && e.page.relPath === "plans/fag-5.mdx")).toBe(true);
+  });
+
+  test("D9: a series Activity ranked stays in Activity; the line on the shelf counts only folds that form", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const ranked = buildRail({
+      filtered: spec.map((x) => x.page), facetOnly: spec.map((x) => x.page), filters: INERT, pins: [], lens: "all",
+      activity: [
+        { page: spec[0]!.page, kind: "changed", score: 9, why: "changed", ageMs: HOUR },
+        { page: spec[3]!.page, kind: "changed", score: 8, why: "changed", ageMs: 2 * HOUR },
+      ],
+      efforts: new Map([[spec[0]!.page.relPath, E.prod], [spec[1]!.page.relPath, E.prod]]),
+      seriesGroups: groupSeries(spec.slice(2).map((x) => x.page), spec.map((x) => x.page), NOW),
+    });
+    expect(inEffort(ranked)).toEqual([]);
+    expect(ranked.entries.some((e) => e.kind === "group" && e.section === "activity" && !e.inEffort && e.group.label === "Fag RAG")).toBe(true);
+  });
+
+  test("a facet hiding part of the series: the folds, then «N not shown»", () => {
+    const spec = seriesPages("ship", "Shipping pipeline", 10, [E.rev, E.rev, E.rev]);
+    const hidden = spec[9]!.page;
+    const filtered = spec.map((x) => x.page).filter((p) => p !== hidden);
+    const m = world(spec, { filtered });
+    const g = m.entries.find((e): e is Group => e.kind === "group" && e.section === "series")!;
+    expect(g.census).toEqual({ shown: 6, total: 10, elsewhere: [{ name: "Effort rev", n: 3 }] });
+    expect(seriesCensusText(g.census)).toBe("3 pages in Effort rev, 1 not shown");
+    // Without a fold holding any, the line is today's.
+    expect(seriesCensusText({ shown: 6, total: 10 })).toBe("6 of 10 shown");
+  });
+
+  test("fix round 1 batch 2: the moved sub-fold's census names the folds too (its hover is no filter warning); a series in Activity keeps «N of M shown» (D9)", () => {
+    const moved = world(seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]));
+    const g = moved.entries.find((e): e is Group => e.kind === "group" && !!e.inEffort)!;
+    expect(g.census).toEqual({ shown: 3, total: 5, elsewhere: [{ name: "Effort prod", n: 2 }] });
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const ranked = buildRail({
+      filtered: spec.map((x) => x.page), facetOnly: spec.map((x) => x.page), filters: INERT, pins: [], lens: "all",
+      activity: [
+        { page: spec[0]!.page, kind: "changed", score: 9, why: "changed", ageMs: HOUR },
+        { page: spec[3]!.page, kind: "changed", score: 8, why: "changed", ageMs: 2 * HOUR },
+      ],
+      efforts: new Map([[spec[0]!.page.relPath, E.prod], [spec[1]!.page.relPath, E.prod]]),
+      seriesGroups: groupSeries(spec.slice(2).map((x) => x.page), spec.map((x) => x.page), NOW),
+    });
+    const act = ranked.entries.find((e): e is Group => e.kind === "group" && e.section === "activity")!;
+    expect(act.census).toEqual({ shown: 3, total: 5 });
+  });
+
+  test("fix round 1 batch 2: in Overview the moved series' rows are calm like the fold's own (D6); in All they are not", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const nestedRows = (lens: "overview" | "all") =>
+      world(spec, { lens, openFolds: ["series:fag"] }).entries.filter(
+        (e): e is Extract<RailEntry, { kind: "row" }> => e.kind === "row" && !!e.nested,
+      );
+    expect(nestedRows("overview").length).toBe(3);
+    expect(nestedRows("overview").every((r) => r.calm)).toBe(true);
+    expect(nestedRows("all").some((r) => r.calm)).toBe(false);
+  });
+
+  test("fix round 1 batch 3: an attachment child carrying the series key is no member, so its fold does not count it", () => {
+    // 1 of 5 members in Prod (20%) stays. Counting fag-1's same-stem child
+    // too would make it 2 of 5 (40%) and move the series.
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod]);
+    const kid = page({ relPath: "plans/fag-1.html", series: "fag", parent: "plans/fag-1.mdx", pairedBy: "stem" });
+    const m = world([...spec, { page: kid, effort: E.prod }]);
+    expect(inEffort(m)).toEqual([]);
+    const g = m.entries.find((e): e is Group => e.kind === "group" && e.section === "series")!;
+    expect(g.census).toEqual({ shown: 4, total: 5, elsewhere: [{ name: "Effort prod", n: 1 }] });
+  });
+
+  test("effort mode off: no series moves and the census is today's", () => {
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
+    const m = world(spec, { efforts: undefined, activity: [], seriesGroups: groupSeries(spec.map((x) => x.page), spec.map((x) => x.page), NOW) });
+    expect(inEffort(m)).toEqual([]);
+    expect(shelfLabels(m)).toEqual(["Fag RAG"]);
   });
 });

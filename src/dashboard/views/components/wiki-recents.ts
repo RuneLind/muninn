@@ -31,6 +31,8 @@ import {
   closedFoldKey,
   defaultOpenGroupKey,
   isSeriesOpenEnd,
+  seriesFoldKey,
+  seriesKeyOf,
   type RailGroup,
   type RailGroupKind,
 } from "./wiki-groups.ts";
@@ -104,6 +106,12 @@ export const JUMP_MAX = 8;
 /** How many of a series' Activity-ranked pages a CLOSED series row shows under
  *  it in Activity. The rest sit behind the `+N more` row. */
 export const SERIES_PEEK_MAX = 3;
+/** A series moves to the foot of an effort fold when that ONE fold holds at
+ *  least this percentage of the series' pages (`g.total`): plan
+ *  `muninn-wiki-rail-earlier-work`, D8 as amended by D10. The line sits in the
+ *  gap between 37% and 41% that no overlapping series on mimir or
+ *  melosys-kode-wiki fell in on 2026-12-05 (the plan's «Why a 40% cut-off»). */
+export const SERIES_HOST_MIN_PCT = 40;
 
 export function pinsKey(wiki: string): string {
   return PINS_KEY_PREFIX + wiki;
@@ -1099,6 +1107,9 @@ export type RailEntry =
        *  the painter shows its title, ✋ and only an in-flight or blocked
        *  status pill (D6). */
       calm?: true;
+      /** Set on a member row of a series drawn at the foot of an effort fold
+       *  (D8): the painter indents it under that series' sub-fold. */
+      nested?: true;
       /**
        * Set on the NEWEST PLAN of a series, wherever that page renders. The
        * painter draws a dot on the series rail (or the row's left edge outside
@@ -1133,6 +1144,9 @@ export type RailEntry =
        *  work-thread card (D13). Activity is not one: it moves the whole
        *  series, never one member. */
       reason: "pinned" | "thread";
+      /** A ghost of a series drawn at an effort fold's foot (D8): on that
+       *  sub-fold's rail, like its member rows. */
+      nested?: true;
     }
   | {
       /**
@@ -1248,7 +1262,15 @@ export type RailEntry =
        * `folder=plans` is told the other pages exist rather than shown a fold
        * that quietly lost them.
        */
-      census?: { shown: number; total: number };
+      census?: {
+        shown: number;
+        total: number;
+        /** A series on the shelf or at an effort fold's foot (D8), never one in
+         *  Activity (D9): the effort folds holding its other pages in this
+         *  render, most first, so the line names them instead of reading as a
+         *  filter. Absent when no fold holds one. */
+        elsewhere?: { name: string; n: number }[];
+      };
       /** True when the group is CLOSED, so its members are not emitted. */
       folded: boolean;
       /** Set when the group is open because the reader is ON a page inside it.
@@ -1260,6 +1282,10 @@ export type RailEntry =
        *  is the series' date (a stamp, not an age): the sort's own key under a
        *  date sort, else the newest member's worked day; 0 when nothing dates it. */
       shelf?: { paint: "heading" | "compact"; dateMs: number };
+      /** A series drawn at the FOOT of this effort fold, as «Earlier in the
+       *  <label> series» (D8/D10): one fold holds at least
+       *  `SERIES_HOST_MIN_PCT` of its pages, so it left the shelf. */
+      inEffort?: RailEffort;
     }
   | {
       /**
@@ -1859,6 +1885,8 @@ export function buildRail(input: RailInput): RailModel {
       tree?: { draw: RailTreeDraw; kids: boolean };
       /** Set only by an open effort fold in the Overview lens (D6). */
       calm?: boolean;
+      /** Set only by a series drawn at the foot of an effort fold (D8). */
+      nested?: boolean;
       /** Set only by the work-thread block: the open card's name. */
       thread?: string;
       /** The open card is a Sessions-stop card (no Make own thread on its rows). */
@@ -1905,6 +1933,7 @@ export function buildRail(input: RailInput): RailModel {
       ...(extra.role ? { role: extra.role } : {}),
       ...(extra.tree ? { tree: extra.tree.draw } : {}),
       ...(extra.calm ? { calm: true as const } : {}),
+      ...(extra.nested ? { nested: true as const } : {}),
     });
     if (mine.length && !folded) {
       // A child of a group MEMBER stays inside its own parent's group and
@@ -1914,7 +1943,7 @@ export function buildRail(input: RailInput): RailModel {
       // In an effort fold's tree the child keeps the lines that continue past
       // its row (D4), so a later sibling's guide line is not broken by it.
       const tree = extra.tree ? { draw: attachDraw(extra.tree.draw, extra.tree.kids), kids: false } : undefined;
-      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}) });
+      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}), ...(extra.nested ? { nested: true } : {}) });
     }
   };
 
@@ -2253,6 +2282,10 @@ export function buildRail(input: RailInput): RailModel {
         ...(all ? { expanded: true as const } : {}),
       });
     }
+    // D8/D10: a series this fold holds the most of, and at least
+    // `SERIES_HOST_MIN_PCT` of, after the rows and «+N more», before the
+    // ghosts. `effortSeries` is filled below, before the first fold is emitted.
+    for (const g of effortSeries.get(b.effort.id) ?? []) emitSeries(g, "activity", { inEffort: b.effort });
     for (const p of ghosts) entries.push({ kind: "ghost", section: "activity", page: p, reason: "pinned" });
   };
   /** The ranked members a CLOSED series row in Activity shows under it — never
@@ -2338,6 +2371,59 @@ export function buildRail(input: RailInput): RailModel {
     return key === defaultOpenKey;
   };
 
+  // ── A series inside its effort (plan `muninn-wiki-rail-earlier-work`, D8/D10)
+  // An effort fold claims its pages before series do, so a series it overlaps
+  // drew only the rest, «N of M shown» (F2). Counted here, over the pages each
+  // fold drawn this render holds (`effortOf`, ghosts included), with the
+  // membership rule `g.total` counts by (a page, or a retired child): the host
+  // is the fold holding the most (a tie goes to the fold drawn first), and the
+  // series moves to its foot only when that ONE fold holds at least
+  // `SERIES_HOST_MIN_PCT` of `g.total` (D10: not the sum over folds, which
+  // filed a series under a sibling sub-effort holding a fifth of it). A series
+  // Activity ranked stays there (D9), and one with nothing to draw stays out.
+  /** effort id → the series drawn at that fold's foot, in the handed-in order. */
+  const effortSeries = new Map<string, RailGroup[]>();
+  /** series fold key → the effort id whose fold draws it. */
+  const seriesHost = new Map<string, string>();
+  /** series fold key → the folds holding its pages, most first (the census). */
+  const seriesElsewhere = new Map<string, { name: string; n: number }[]>();
+  if (effortMode && seriesList.length) {
+    const drawOrder = activityItems.flatMap((x) => ("effortId" in x ? [x.effortId] : []));
+    const held = new Map<string, Map<string, number>>();
+    for (const [key, e] of effortOf) {
+      if (!effortDraws.has(e.id)) continue;
+      const p = byRel.get(key)!;
+      const sk = seriesKeyOf(p);
+      if (!sk || (p.parent && p.pairedBy !== "superseded")) continue;
+      const fk = normalizeFoldKey(seriesFoldKey(sk));
+      const counts = held.get(fk) ?? new Map<string, number>();
+      counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
+      held.set(fk, counts);
+    }
+    for (const g of seriesList) {
+      const fk = normalizeFoldKey(g.key);
+      const counts = held.get(fk);
+      if (!counts) continue;
+      // `sort` is stable, so folds holding as many keep the order they draw in.
+      const folds = drawOrder
+        .filter((id) => counts.has(id))
+        .map((id) => ({ id, n: counts.get(id)! }))
+        .sort((a, b) => b.n - a.n);
+      seriesElsewhere.set(fk, folds.map((f) => ({ name: activityEfforts.get(f.id)!.effort.name, n: f.n })));
+      const host = folds[0];
+      if (!host || activitySeries.has(fk)) continue;
+      if (host.n * 100 < (g.total ?? 0) * SERIES_HOST_MIN_PCT) continue;
+      const draws = unlifted(g).length > 0 || (groupMembers.get(fk) ?? []).some((m) => sectionLifted.has(normalizeRel(m.relPath)));
+      if (!draws) continue;
+      seriesHost.set(fk, host.id);
+      effortSeries.set(host.id, [...(effortSeries.get(host.id) ?? []), g]);
+    }
+    // The open page in a moved series forces its host fold open, as the shelf
+    // was forced for it (`forcedGroupKey` opens the series itself).
+    const forcedHost = forcedGroupKey !== null ? seriesHost.get(forcedGroupKey) : undefined;
+    if (forcedHost && forcedEffortId === null) forcedEffortId = forcedHost;
+  }
+
   /**
    * Emit one SERIES: its row, then its body. Returns false when nothing of it is
    * on screen. Shared by the series Activity ranked (drawn at its Activity slot)
@@ -2353,16 +2439,22 @@ export function buildRail(input: RailInput): RailModel {
   const emitSeries = (
     g: RailGroup,
     section: RailSection,
-    beforeRow?: () => void,
-    shelf?: { paint: "heading" | "compact"; dateMs: number },
+    opts: {
+      shelf?: { paint: "heading" | "compact"; dateMs: number };
+      /** The effort fold this series is drawn at the foot of (D8). */
+      inEffort?: RailEffort;
+    } = {},
   ): boolean => {
+    const { shelf, inEffort } = opts;
     const foldKey = normalizeFoldKey(g.key);
     const present = groupMembers.get(foldKey) ?? [];
     // In ACTIVITY a culled member is no row, no `+N more` count and no roll-up
     // member: Activity is recent LIVE work, and the series only sits there
     // because a live member ranked. The Series block keeps it (the census is a
     // census of the work), and so does the `N of M shown` line below.
-    const shownHere = (m: WikiListing) => section !== "activity" || !m.culled;
+    // A series at an effort fold's foot is the Series block's series moved
+    // (D8), so it keeps its culled members as the shelf did.
+    const shownHere = (m: WikiListing) => section !== "activity" || !!inEffort || !m.culled;
     const allMembers = unlifted(g);
     const members = allMembers.filter(shownHere);
     // The members the reader PINNED: on screen under `Pinned`, and named here as
@@ -2386,7 +2478,6 @@ export function buildRail(input: RailInput): RailModel {
     // all — a facet took every page of it — and a header standing for nothing
     // is furniture.
     if (!members.length && !ghosts.length) return false;
-    beforeRow?.();
     const shown = allMembers.length + allGhosts.length + g.supersededChildren.length;
     const expanded = isGroupExpanded(foldKey);
     entries.push({
@@ -2406,15 +2497,22 @@ export function buildRail(input: RailInput): RailModel {
       // on `RailGroup` because a family and a month carry none; `?? shown` is
       // that absence read as "nothing is hidden", not a guard — a series always
       // sets it.
-      ...(shown < (g.total ?? shown) ? { census: { shown, total: g.total! } } : {}),
+      // On the shelf, and at a fold's foot, the line names the folds that hold
+      // the rest (D8); a series in Activity keeps «N of M shown» (D9).
+      ...(shown < (g.total ?? shown)
+        ? { census: { shown, total: g.total!, ...((shelf || inEffort) && seriesElsewhere.get(foldKey)?.length ? { elsewhere: seriesElsewhere.get(foldKey)! } : {}) } }
+        : {}),
       folded: !expanded,
       ...(input.expandAll || forcedGroupKey === foldKey ? { forcedOpen: true } : {}),
       ...(shelf ? { shelf } : {}),
+      ...(inEffort ? { inEffort } : {}),
     });
     const memberRow = (m: WikiListing): void => {
       const act = activityOf.get(normalizeRel(m.relPath));
       emitRow(m, section, {
         inGroup: g,
+        // In Overview the fold's own rows are calm (D6), and so are these.
+        ...(inEffort ? { nested: true, ...(input.lens === "overview" ? { calm: true } : {}) } : {}),
         ...(act ? { activity: railActivityOf(act), newerChildren: act.newerChildren } : {}),
       });
     };
@@ -2423,7 +2521,7 @@ export function buildRail(input: RailInput): RailModel {
       // Ghosts last: they are a footnote about pages that are already on screen,
       // not content, and interleaving them into the date order would cost the
       // member rows their own.
-      ghosts.forEach((p, i) => entries.push({ kind: "ghost", section, page: p, reason: ghostReasons[i]! }));
+      ghosts.forEach((p, i) => entries.push({ kind: "ghost", section, page: p, reason: ghostReasons[i]!, ...(inEffort ? { nested: true as const } : {}) }));
       return true;
     }
     const peek = peekOf(foldKey);
@@ -2571,7 +2669,7 @@ export function buildRail(input: RailInput): RailModel {
   // claims no page, and the remainder skips series members either way.
   const shelfSeries = seriesList.filter((g) => {
     const foldKey = normalizeFoldKey(g.key);
-    if (activitySeries.has(foldKey)) return false;
+    if (activitySeries.has(foldKey) || seriesHost.has(foldKey)) return false;
     return unlifted(g).length > 0 || (groupMembers.get(foldKey) ?? []).some((m) => sectionLifted.has(normalizeRel(m.relPath)));
   });
   if (shelfSeries.length) {
@@ -2602,7 +2700,7 @@ export function buildRail(input: RailInput): RailModel {
     if (expanded) {
       if (ends.length) {
         entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Open ends", count: ends.length });
-        for (const g of ends) emitSeries(g, "series", undefined, { paint: "heading", dateMs: dateOf(g) });
+        for (const g of ends) emitSeries(g, "series", { shelf: { paint: "heading", dateMs: dateOf(g) } });
       }
       if (finished.length) {
         entries.push({ kind: "shelf-label", section: "series", level: "sub", label: "Finished", count: finished.length });
@@ -2616,7 +2714,7 @@ export function buildRail(input: RailInput): RailModel {
             if (m !== month) entries.push({ kind: "shelf-label", section: "series", level: "month", label: m });
             month = m;
           }
-          emitSeries(g, "series", undefined, { paint: "compact", dateMs: ms });
+          emitSeries(g, "series", { shelf: { paint: "compact", dateMs: ms } });
         }
       }
     }
