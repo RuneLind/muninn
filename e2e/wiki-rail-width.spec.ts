@@ -22,7 +22,7 @@
 
 import { test, expect } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
@@ -35,6 +35,7 @@ import {
   RAIL_WIDTH_KEY,
   RAIL_WIDTH_KEY_STEP,
   RAIL_WIDTH_MAX,
+  RAIL_TITLE_MIN,
 } from "../src/dashboard/views/components/wiki-rail-width.ts";
 import { stubBootLine } from "./wiki-work-card-fixture.ts";
 
@@ -226,9 +227,11 @@ let root = "";
 /** A second wiki, with a work map (P4): one effort fold row at its widest — a
  *  name far past any rail, the longest state word, ✋ 12 (twelve Needs-you
  *  items) and a four-status roll-up — and a short-named one beside it. Its
- *  pages are new, so Activity holds them. D14: the long fold's body carries a
- *  one-line summary far past the rail with a page link in it, the longest
- *  role words, and «+1 more» (five pages). */
+ *  pages are new, so Activity holds them. D14: the long fold's ⓘ popover
+ *  carries a one-line summary far past the rail with a page link in it; its
+ *  body the longest role words and «+1 more» (nine pages, past the cut of
+ *  eight), and a derived-from chain three deep, so one row sits at the
+ *  tree's indent cap (plan `muninn-wiki-rail-effort-headings`, D4). */
 const EF_WIKI = "e2e-rail-efforts-width";
 let efRoot = "";
 const EF_LONG_NAME = "An effort whose name runs far past the widest rail the reader allows — the plan, its follow-up, the report and the explainer";
@@ -239,7 +242,16 @@ const EF_PAGES: Array<[string, string, string]> = [
   ["plans/ef-d.md", "Effort page D", "superseded"],
   ["plans/ef-short.md", "Short effort page", "in-flight"],
   ["plans/ef-e.md", "Effort page E with a title long enough to wrap inside the fold", "in-flight"],
+  ["plans/ef-f.md", "Effort page F", "in-flight"],
+  ["plans/ef-g.md", "Effort page G", "proposed"],
+  ["plans/ef-h.md", "Effort page H", "shipped"],
+  ["plans/ef-i.md", "Effort page I", "in-flight"],
 ];
+const EF_OLD = new Set(["plans/ef-f.md", "plans/ef-g.md", "plans/ef-h.md", "plans/ef-i.md"]);
+/** The long effort's pages: every one but the short effort's. */
+const EF_LONG_PAGES = EF_PAGES.filter(([id]) => id !== "plans/ef-short.md").map(([id]) => id);
+/** A chain a ← b ← c ← e: e, the long title, is derived three levels deep. */
+const EF_DERIVED: Record<string, string> = { "plans/ef-b.md": "plans/ef-a.md", "plans/ef-c.md": "plans/ef-b.md", "plans/ef-e.md": "plans/ef-c.md" };
 // ~300 chars: long enough that an unclamped summary runs to 8 lines at 260 px (measured).
 const EF_ONELINE =
   "Carry ⟦plans/ef-a.md⟧ through review, then fold the follow-up, the report and the explainer into one long-running piece of work that keeps going " +
@@ -254,7 +266,7 @@ const efMap = (runAtMs: number) =>
     efforts: [
       {
         id: "long", name: EF_LONG_NAME, aliases: [], oneLine: EF_ONELINE, state: "proposed",
-        pages: [...EF_PAGES.slice(0, 4), EF_PAGES[5]!].map(([id], i) => ({ id, role: EF_ROLES[i]! })),
+        pages: EF_LONG_PAGES.map((id, i) => ({ id, role: EF_ROLES[i % EF_ROLES.length]!, ...(EF_DERIVED[id] ? { derivedFrom: EF_DERIVED[id] } : {}) })),
         why: "", confidence: 1, next: "", related: [], daily: [],
       },
       { id: "short", name: "Short", aliases: [], oneLine: "", state: "active", pages: [{ id: "plans/ef-short.md", role: "plan" }], why: "", confidence: 1, next: "", related: [], daily: [] },
@@ -286,7 +298,16 @@ test.beforeAll(async () => {
   efRoot = await mkdtemp(path.join(tmpdir(), "muninn-e2e-rail-ef-"));
   await mkdir(path.join(efRoot, "plans"), { recursive: true });
   for (const [rel, title, status] of EF_PAGES) {
-    await writeFile(path.join(efRoot, rel), ["---", `title: ${title}`, `plan_status: ${status}`, "---", "", `# ${title}`, ""].join("\n"), "utf8");
+    const settled = EF_OLD.has(rel) ? [SETTLED_CREATED_LINE] : [];
+    await writeFile(path.join(efRoot, rel), ["---", `title: ${title}`, `plan_status: ${status}`, ...settled, "---", "", `# ${title}`, ""].join("\n"), "utf8");
+    // The four pages that take the fold past its cut are old, so Activity
+    // keeps room for the short effort's page; the fold lists them anyway.
+    // `created:` too: on Linux `utimes` leaves the birthtime at now, which
+    // reads as a new page (CI run 47498488943).
+    if (EF_OLD.has(rel)) {
+      const old = new Date(Date.now() - 20 * 24 * 3_600_000);
+      await utimes(path.join(efRoot, rel), old, old);
+    }
   }
   await writeFile(path.join(efRoot, ".work-map.json"), efMap(Date.now()), "utf8");
 
@@ -916,28 +937,43 @@ test.describe("Wiki rail: effort fold rows at the width budgets (work map P4)", 
     expect(await railWidth(page)).toBe(width);
   }
 
-  test("from 260 to 400px: a long name ellipsizes inside the row, the age stays on line one, and no meta part clips or leaves the row", async ({ page }) => {
+  test("from 260 to 400px: a long name wraps to two lines and clips there; ⓘ, ✋ and the age stay on line one; «Open →» on hover stays inside; no meta part clips", async ({ page }) => {
+    // Fifteen widths, a page load each.
+    test.setTimeout(120_000);
     const bad: string[] = [];
     for (let width = 260; width <= 400; width += 10) {
       await openEf(page, width);
       for (const id of ["long", "short"]) {
-        const g = await page.locator(`#wikiList .wiki-list-group.effort[data-effort="${id}"]`).evaluate((el) => {
+        const head = page.locator(`#wikiList .wiki-list-group.effort[data-effort="${id}"]`);
+        await head.hover();
+        const g = await head.evaluate((el) => {
           const r = (e: Element) => e.getBoundingClientRect();
           const cs = getComputedStyle(el);
           const right = r(el).right - parseFloat(cs.paddingRight) + 0.5;
           const name = el.querySelector(".wiki-effort-name") as HTMLElement;
+          const toggle = el.querySelector(".wiki-effort-toggle") as HTMLElement;
+          const chev = el.querySelector(".wiki-effort-chev") as HTMLElement;
+          const info = el.querySelector(".wiki-effort-info") as HTMLElement;
+          const moves = el.querySelector(".wiki-effort-moves") as HTMLElement | null;
           const age = el.querySelector(".wiki-effort-age") as HTMLElement;
-          const caret = el.querySelector(".wiki-effort-fold") as HTMLElement;
+          const open = el.querySelector(".wiki-effort-open") as HTMLElement;
           const parts = Array.from(el.querySelectorAll(".wiki-effort-meta .wiki-rollup-part")) as HTMLElement[];
           const list = document.getElementById("wikiList")!;
+          const lr = r(list);
+          const line = parseFloat(getComputedStyle(name).lineHeight);
+          const onLineOne = (e: HTMLElement) => Math.abs(r(e).top + r(e).height / 2 - (r(toggle).top + 10)) < 6 && r(e).right <= right;
           return {
             rowOverflow: el.scrollWidth - el.clientWidth,
             listOverflow: list.scrollWidth - list.clientWidth,
-            nameClipped: name.scrollWidth > name.clientWidth + 1,
-            nameIntoAge: r(name).right - r(age).left,
-            ageOnNameLine: Math.abs(r(age).top - r(name).top) < 6,
-            agePastRow: r(age).right > right,
-            caretVisible: r(caret).width >= 16 && r(caret).left >= r(el).left,
+            nameLines: Math.round(r(name).height / line),
+            nameClipped: name.scrollHeight > name.clientHeight + 1,
+            nameIntoInfo: r(name).right - r(info).left,
+            infoOnLineOne: onLineOne(info),
+            movesOnLineOne: moves ? onLineOne(moves) : null,
+            ageOnLineOne: onLineOne(age),
+            chev: r(chev).width >= 20 && r(chev).height >= 20 && r(chev).left >= r(el).left,
+            openShown: getComputedStyle(open).opacity === "1",
+            openInside: r(open).left >= lr.left - 0.5 && r(open).right <= lr.right + 0.5 && r(open).bottom <= r(el).bottom + 0.5,
             parts: parts.map((p) => p.textContent),
             partsClipped: parts.filter((p) => p.scrollWidth > p.clientWidth + 1 || r(p).right > right).map((p) => p.textContent),
             partsTwoLines: parts.filter((p) => r(p).height > 20).map((p) => p.textContent),
@@ -945,80 +981,103 @@ test.describe("Wiki rail: effort fold rows at the width budgets (work map P4)", 
         });
         const at = `${id} at ${width}: ${JSON.stringify(g)}`;
         if (g.rowOverflow > 0 || g.listOverflow > 0) bad.push(`overflow ${at}`);
-        if (id === "long" && !g.nameClipped) bad.push(`long name not ellipsized ${at}`);
-        if (id === "short" && g.nameClipped) bad.push(`short name clipped ${at}`);
-        if (g.nameIntoAge > 0.5 || !g.ageOnNameLine || g.agePastRow) bad.push(`age ${at}`);
-        if (!g.caretVisible) bad.push(`caret ${at}`);
+        if (id === "long" && (g.nameLines !== 2 || !g.nameClipped)) bad.push(`long name not two clipped lines ${at}`);
+        if (id === "short" && (g.nameClipped || g.nameLines !== 1)) bad.push(`short name clipped ${at}`);
+        if (g.nameIntoInfo > 0.5 || !g.infoOnLineOne || !g.ageOnLineOne || g.movesOnLineOne === false) bad.push(`line one ${at}`);
+        if (!g.chev) bad.push(`chevron ${at}`);
+        if (!g.openShown || !g.openInside) bad.push(`open ${at}`);
         if (g.partsClipped.length || g.partsTwoLines.length) bad.push(`meta ${at}`);
-        if (id === "long" && g.parts.join("|") !== "proposed ·|✋ 12 ·|1 proposed ·|2 in-flight ·|1 shipped ·|1 superseded") bad.push(`meta text ${at}`);
+        if (id === "long" && g.parts.join("|") !== "proposed ·|9 pages ·|2 proposed ·|4 in-flight ·|2 shipped ·|1 superseded") bad.push(`meta text ${at}`);
       }
     }
     expect(bad).toEqual([]);
   });
 
-  test("B1: at 260px a ~300-char summary is plain text clamped to three lines, its title holds the whole text, it holds no link or Tab stop, and «Open effort →» shows whole below it and stays put when Tab reaches it", async ({ page }) => {
+  test("D3 at 260px: the ⓘ popover holds the whole ~300-char summary as plain text inside the window, and its one stop is «Open effort →»", async ({ page }) => {
     expect(EF_ONELINE.length).toBeGreaterThanOrEqual(290);
     await openEf(page, 260);
-    const intro = page.locator('#wikiList .wiki-effort-intro[data-effort="long"]');
-    const line = intro.locator(".wiki-effort-oneline");
-    const open = intro.locator("a.wiki-effort-open");
-    const lines = () => line.evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
-    expect(await lines()).toBe(3);
-    expect(await line.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await page.locator('#wikiList .wiki-list-group.effort[data-effort="long"] .wiki-effort-info').click();
+    const pop = page.locator("#wikiEffortPop");
+    await expect(pop).toBeVisible();
     const full = EF_ONELINE.replace("⟦plans/ef-a.md⟧", "Effort page A");
-    await expect(line).toHaveAttribute("title", full);
-    await expect(line).toHaveText(full);
-    expect(await line.evaluate((el) => el.querySelectorAll("a, button, [tabindex], input, select, textarea").length)).toBe(0);
-    const g = await intro.evaluate((el) => {
-      const o = el.querySelector(".wiki-effort-open") as HTMLElement;
-      const one = el.querySelector(".wiki-effort-oneline") as HTMLElement;
-      const ir = el.getBoundingClientRect();
-      const or = o.getBoundingClientRect();
-      return { below: or.top >= one.getBoundingClientRect().bottom - 0.5, inside: or.left >= ir.left && or.right <= ir.right + 0.5 && or.bottom <= ir.bottom + 0.5, oneLine: or.height < 20 };
+    await expect(pop.locator(".wiki-effort-pop-line")).toHaveText(full);
+    expect(await pop.evaluate((el) => el.querySelectorAll("a, button, [tabindex]:not(#wikiEffortPop), input, select, textarea").length)).toBe(1);
+    const g = await pop.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, overflowX: el.scrollWidth - el.clientWidth };
     });
-    expect(g).toEqual({ below: true, inside: true, oneLine: true });
-    // Tab from the effort's name lands on «Open effort →» next, and nothing moves.
-    const top = () => open.evaluate((el) => el.getBoundingClientRect().top);
-    const before = await top();
-    await page.locator('#wikiList .wiki-list-group.effort[data-effort="long"] .wiki-effort-name').focus();
+    expect(g).toEqual({ inside: true, overflowX: 0 });
     await page.keyboard.press("Tab");
-    expect(await open.evaluate((el) => el === document.activeElement)).toBe(true);
-    expect(await lines()).toBe(3);
-    expect(await top()).toBe(before);
+    await expect(pop.locator("a.wiki-effort-pop-open")).toBeFocused();
   });
 
-  test("D14: from 260 to 400px the open fold's body — a long summary, role chips, «+1 more» — stays inside the rail", async ({ page }) => {
+  test("D14 + D4: from 260 to 400px the open fold's body — role chips, the tree at its indent cap, «+1 more» — stays inside the rail", async ({ page }) => {
     const bad: string[] = [];
     for (let width = 260; width <= 400; width += 10) {
       await openEf(page, width);
-      const g = await page.evaluate(() => {
+      const g = await page.evaluate((floor) => {
         const list = document.getElementById("wikiList")!;
         const lr = list.getBoundingClientRect();
-        const intro = list.querySelector('.wiki-effort-intro[data-effort="long"]') as HTMLElement | null;
-        const open = intro?.querySelector(".wiki-effort-open") as HTMLElement | null;
         const more = list.querySelector('.wiki-effort-more[data-fold-key="effort-all:long"]') as HTMLElement | null;
         const chips = Array.from(list.querySelectorAll(".wiki-effort-role")) as HTMLElement[];
+        const tree = Array.from(list.querySelectorAll(".wiki-list-item.tree")) as HTMLElement[];
+        const deep = tree.filter((t) => t.getAttribute("data-tree-level") === "2");
         const inside = (e: HTMLElement) => {
           const r = e.getBoundingClientRect();
           return r.left >= lr.left - 0.5 && r.right <= lr.right + 0.5;
         };
         return {
           listOverflow: list.scrollWidth - list.clientWidth,
-          intro: !!intro,
-          introOverflow: intro ? intro.scrollWidth - intro.clientWidth : -1,
-          introText: intro?.textContent ?? "",
-          openInside: open ? inside(open) : false,
+          intro: list.querySelectorAll(".wiki-effort-intro").length,
           moreText: more?.textContent ?? "",
           moreInside: more ? inside(more) : false,
-          chips: chips.map((c) => c.textContent),
+          chips: chips.length,
           chipsBad: chips.filter((c) => c.scrollWidth > c.clientWidth + 1 || !inside(c) || c.getBoundingClientRect().height > 20).map((c) => c.textContent),
+          treeOutside: tree.filter((t) => !inside(t)).map((t) => t.getAttribute("data-relpath")),
+          deep: deep.map((t) => t.getAttribute("data-relpath")),
+          deepTitles: deep.map((t) => (t.querySelector(".wiki-list-title") as HTMLElement).getBoundingClientRect().width),
+          floor,
         };
-      });
+      }, RAIL_TITLE_MIN);
       const at = `at ${width}: ${JSON.stringify(g)}`;
       if (g.listOverflow > 0) bad.push(`overflow ${at}`);
-      if (!g.intro || g.introOverflow > 0 || g.introText.includes("⟦") || !g.openInside) bad.push(`intro ${at}`);
+      if (g.intro !== 0) bad.push(`intro ${at}`);
       if (g.moreText !== "+1 more" || !g.moreInside) bad.push(`more ${at}`);
-      if (g.chips.length !== 5 || g.chipsBad.length) bad.push(`chips ${at}`);
+      // Eight in the long fold, one in the short.
+      if (g.chips !== 9 || g.chipsBad.length) bad.push(`chips ${at}`);
+      if (g.treeOutside.length) bad.push(`tree ${at}`);
+      // e is three levels under a: drawn at the cap, its title at or over the floor.
+      if (!g.deep.includes("plans/ef-e.md") || g.deepTitles.some((w) => w < g.floor)) bad.push(`deep ${at}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+});
+
+test.describe("Wiki rail: effort headings on a touch screen (hover: none)", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("from 260 to 400px «Open →» always shows, and line two's text never runs under it", async ({ page }) => {
+    // Fifteen widths, a page load each.
+    test.setTimeout(120_000);
+    const bad: string[] = [];
+    for (let width = 260; width <= 400; width += 10) {
+      await page.addInitScript(([key, w]) => localStorage.setItem(key as string, String(w)), [RAIL_WIDTH_KEY, width] as const);
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await page.goto(`${BASE}/wiki?wiki=${EF_WIKI}`);
+      await expect(page.locator('#wikiList .wiki-list-group.effort[data-effort="long"]')).toHaveCount(1);
+      expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+      for (const id of ["long", "short"]) {
+        const g = await page.locator(`#wikiList .wiki-list-group.effort[data-effort="${id}"]`).evaluate((el) => {
+          const open = el.querySelector(".wiki-effort-open") as HTMLElement;
+          const o = open.getBoundingClientRect();
+          const hit = Array.from(el.querySelectorAll(".wiki-effort-meta .wiki-rollup-part")).some((p) => {
+            const r = p.getBoundingClientRect();
+            return r.right > o.left && r.left < o.right && r.bottom > o.top && r.top < o.bottom;
+          });
+          return { opacity: getComputedStyle(open).opacity, pointer: getComputedStyle(open).pointerEvents, hit };
+        });
+        if (g.opacity !== "1" || g.pointer !== "auto" || g.hit) bad.push(`${id} at ${width}: ${JSON.stringify(g)}`);
+      }
     }
     expect(bad).toEqual([]);
   });

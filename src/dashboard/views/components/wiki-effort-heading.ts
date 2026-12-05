@@ -1,0 +1,127 @@
+/**
+ * The rail's effort heading and the guide lines of an open fold's tree (plan
+ * `muninn-wiki-rail-effort-headings`, D2, D4, D8), painted as HTML strings for
+ * `wiki-rail-controller.ts`, and the effort index the last paint folded
+ * Activity by, which the ⓘ popover reads its effort from.
+ */
+
+import { escHtml as esc } from "./escape.ts";
+import { proseText, type CardPage } from "./wiki-work-card.ts";
+import { normalizeRelPath } from "../../../wiki/rel-path.ts";
+import { effortNeedsOpen, type RailEffort, type RailTreeDraw } from "./wiki-effort-rail.ts";
+import { effortPopoverOpenId } from "./wiki-effort-popover.ts";
+import { groupRollup } from "./wiki-groups.ts";
+import { formatRailAge } from "./wiki-activity-rank.ts";
+import type { RailEntry } from "./wiki-recents.ts";
+import type { WikiListing } from "./wiki-filter.ts";
+
+/** The effort index the last paint folded Activity by. */
+let railEfforts: Map<string, RailEffort> | null = null;
+
+/** Record the index a paint folds by (null: no folds). Returns it. */
+export function setRailEfforts(index: Map<string, RailEffort> | null): Map<string, RailEffort> | null {
+  railEfforts = index;
+  return index;
+}
+
+/** The effort with this id as the last paint drew it, or null. */
+export function railEffortById(id: string): RailEffort | null {
+  for (const e of railEfforts?.values() ?? []) if (e.id === id) return e;
+  return null;
+}
+
+/** The heading's chevron: a 10 px arrow inside a 20 px round control that
+ *  turns 90° when the fold opens (F1). */
+const EFFORT_CHEVRON_SVG =
+  '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3.5 1.8 6.7 5 3.5 8.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const EFFORT_INFO_SVG =
+  '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M7 6.2v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor"/></svg>';
+
+/**
+ * One effort fold heading (D2 in plan `muninn-wiki-rail-effort-headings`):
+ * line one is the toggle (chevron and name, its `::after` stretched over the
+ * heading so a click anywhere on it folds) · ⓘ · ✋ N · age; line two the
+ * state as a coloured word (D8), the page count and the plan-status roll-up
+ * (one nowrap unit per count, so it wraps between counts and never clips one).
+ * ⓘ and «Open →» sit above the stretched layer as their own controls; ✋ and
+ * the age sit under it, so the toggle's title says what they mean.
+ */
+export function effortHeadingHtml(
+  entry: Extract<RailEntry, { kind: "effort" }>,
+  now: number,
+  done: ReadonlySet<string>,
+  ctx: { href: string; forcedWhy: string },
+): string {
+  const { effort } = entry;
+  // A pinned page is still the effort's: the roll-up counts its ghost too.
+  const members = [...entry.members, ...(entry.ghosts ?? [])];
+  const roll = groupRollup("series", members);
+  const moves = effortNeedsOpen(effort, done);
+  const age = formatRailAge(now - entry.ageMs, now);
+  const n = members.length;
+  // A themes map names its words as the card does: a theme, Worth a look.
+  const theme = effort.kind === "themes";
+  const what = theme ? "theme" : "effort";
+  const why = [
+    entry.forcedOpen ? ctx.forcedWhy : "Open or close",
+    effort.name,
+    ...(moves > 0 ? [`✋ ${moves} in ${theme ? "Worth a look" : "Needs you"}`] : []),
+    ...(age ? [`${entry.members.length ? "newest page" : "newest pinned page"} drawn here ${age === "now" ? "just now" : age + " ago"}`] : []),
+  ];
+  const toggleTitle = `${why[0]}: ${why.slice(1).join(" · ")}`;
+  const sep = '<span class="wiki-rollup-sep"> ·</span>';
+  const parts = [
+    `<span class="wiki-rollup-part wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`,
+    `<span class="wiki-rollup-part">${n} page${n === 1 ? "" : "s"}</span>`,
+    ...roll.parts.map(
+      (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}</span>`,
+    ),
+  ];
+  // The separator rides inside the part before it, so a wrapped line never
+  // starts with one (the series roll-up's rule).
+  const meta = parts.map((h, i) => (i < parts.length - 1 ? h.replace(/<\/span>$/, sep + "</span>") : h)).join(" ");
+  const { href } = ctx;
+  const infoOpen = effortPopoverOpenId() === effort.id;
+  return (
+    `<div class="wiki-list-group effort${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-effort="${esc(effort.id)}">` +
+    `<div class="wiki-effort-line">` +
+    `<button type="button" class="wiki-effort-toggle wiki-effort-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
+    ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""} title="${esc(toggleTitle)}">` +
+    `<span class="wiki-effort-chev">${EFFORT_CHEVRON_SVG}</span><span class="wiki-effort-name">${esc(effort.name)}</span></button>` +
+    `<button type="button" class="wiki-effort-info" data-effort-info="${esc(effort.id)}" aria-haspopup="dialog" aria-expanded="${infoOpen ? "true" : "false"}"` +
+    ` aria-label="${esc(`Summary of the ${what}: ${effort.name}`)}" title="${esc(`What this ${what} is about`)}">${EFFORT_INFO_SVG}</button>` +
+    `<span class="wiki-effort-right">` +
+    (moves > 0 ? `<span class="wiki-effort-moves">✋ ${moves}</span>` : "") +
+    (age ? `<span class="wiki-effort-age">${esc(age)}</span>` : "") +
+    `</span></div>` +
+    `<small class="wiki-group-rollup wiki-effort-meta">${meta}</small>` +
+    `<a class="wiki-effort-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the ${what} page: ${effort.name}`)}" title="${esc(`Open the ${what} page: ${effort.name}`)}">Open →</a>` +
+    `</div>`
+  );
+}
+
+/** The guide lines left of one row of an open fold's tree (D4): a vertical
+ *  line at each level that continues past the row, then the row's elbow (├
+ *  or └) at its own level. Positioned by CSS from `--tl`. */
+export function treeGuidesHtml(t: RailTreeDraw): string {
+  let h = "";
+  t.lines.forEach((on, i) => {
+    if (on) h += `<i class="wiki-tree-v" style="--tl:${i}" aria-hidden="true"></i>`;
+  });
+  if (t.elbow === "mid") h += `<i class="wiki-tree-v" style="--tl:${t.level}" aria-hidden="true"></i>`;
+  if (t.elbow) h += `<i class="wiki-tree-e" style="--tl:${t.level}" aria-hidden="true"></i>`;
+  return h;
+}
+
+/** The lookup the ⓘ popover reads an effort's `⟦relPath⟧` markers through
+ *  (the card's `proseText`), rebuilt when the listing changes. */
+let effortProseMemo: { pages: WikiListing[]; byKey: Map<string, CardPage> } | null = null;
+
+/** An effort's raw prose (`oneLine`, `next`, …) as plain text, markers
+ *  resolved against `pages` (the listing). */
+export function effortProse(raw: string, pages: WikiListing[]): string {
+  if (effortProseMemo?.pages !== pages) {
+    effortProseMemo = { pages, byKey: new Map(pages.map((p) => [normalizeRelPath(p.relPath), p as CardPage])) };
+  }
+  return raw.trim() ? proseText(raw, effortProseMemo.byKey) : "";
+}

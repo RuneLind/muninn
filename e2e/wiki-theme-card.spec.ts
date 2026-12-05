@@ -82,7 +82,7 @@ function mapJson(runAtMs: number): string {
     ],
     themes: [{ name: "AI & tech", efforts: ["rise", "fresh", "steady", "fade"] }, { name: "Life", efforts: ["life"] }],
     efforts: [
-      theme("rise", "Rising kites", "rising", ["sources/rise-one.mdx", "sources/rise-two.mdx"], { related: [{ id: "steady", why: "Both fly on Hub Kite." }] }),
+      theme("rise", "Rising kites", "rising", ["sources/rise-one.mdx", "sources/rise-two.mdx"], { related: [{ id: "steady", why: "Both fly on Hub Kite." }], takeaway: "Kites rise on ⟦sources/rise-one.mdx⟧.", disagreement: "Some say they fall." }),
       theme("fresh", "Fresh larks", "new", ["sources/new-one.mdx"], { hubs: ["concepts/Hub Lark.md"] }),
       theme("steady", "Steady winds", "steady", ["sources/steady-one.mdx"], { related: [{ id: "rise", why: "The other end." }] }),
       theme("fade", "Fading tides", "fading", ["sources/fade-one.mdx"]),
@@ -350,10 +350,18 @@ test("focus on a theme name a new run moves into a shut lane parks on the headin
 test("the rail speaks of themes on a themes map", async ({ page }) => {
   await openStart(page);
   const fold = page.locator('#wikiList .wiki-list-group.effort[data-effort="rise"]');
-  await expect(fold.locator(".wiki-effort-name")).toHaveAttribute("title", "Open the theme page: Rising kites");
-  await expect(fold.locator(".wiki-effort-moves")).toHaveAttribute("title", "1 item in Worth a look");
-  const intro = page.locator('#wikiList .wiki-effort-intro[data-effort="rise"]');
-  await expect(intro.locator(".wiki-effort-open")).toHaveText("Open theme →");
+  // The heading's «Open →» names the theme page; the toggle's title says
+  // what ✋, under its layer, counts (plan muninn-wiki-rail-effort-headings, D2).
+  await expect(fold.locator(".wiki-effort-open")).toHaveAttribute("title", "Open the theme page: Rising kites");
+  await expect(fold.locator(".wiki-effort-toggle")).toHaveAttribute("title", /^Open or close: Rising kites · ✋ 1 in Worth a look · /);
+  // D10: the ⓘ popover shows the takeaway and the disagreement, and «Open theme →».
+  await fold.locator(".wiki-effort-info").click();
+  const pop = page.locator("#wikiEffortPop");
+  await expect(pop.locator(".wiki-effort-pop-line")).toHaveText("Kites rise on Rise source one.");
+  await expect(pop).toContainText("Disagreement Some say they fall.");
+  await expect(pop).not.toContainText("Next");
+  await expect(pop.locator(".wiki-effort-pop-open")).toHaveText("Open theme →");
+  await page.keyboard.press("Escape");
   const member = page.locator('#wikiList .wiki-list-item[data-relpath="sources/rise-one.mdx"]');
   await expect(member).toHaveAttribute("title", /In the Rising kites theme/);
   await expect(member.locator(".wiki-effort-role")).toHaveAttribute("title", "Role in the theme: source");
@@ -376,14 +384,16 @@ test("the rail folds Activity by theme: rising and new start open, steady and fa
   await openStart(page);
   const fold = (id: string) => page.locator(`#wikiList .wiki-list-group.effort[data-effort="${id}"]`);
   await expect(fold("rise")).toBeVisible();
-  await expect(fold("rise").locator(".wiki-effort-fold")).toHaveAttribute("aria-expanded", "true");
-  await expect(fold("fresh").locator(".wiki-effort-fold")).toHaveAttribute("aria-expanded", "true");
-  await expect(fold("steady").locator(".wiki-effort-fold")).toHaveAttribute("aria-expanded", "false");
-  await expect(fold("fade").locator(".wiki-effort-fold")).toHaveAttribute("aria-expanded", "false");
+  await expect(fold("rise").locator(".wiki-effort-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(fold("fresh").locator(".wiki-effort-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(fold("steady").locator(".wiki-effort-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(fold("fade").locator(".wiki-effort-toggle")).toHaveAttribute("aria-expanded", "false");
   // An open fold draws its sources; a closed one draws none.
   await expect(page.locator('#wikiList .wiki-list-item[data-relpath="sources/rise-one.mdx"]')).toHaveClass(/member/);
   await expect(page.locator('#wikiList .wiki-list-item[data-relpath="sources/steady-one.mdx"]')).toHaveCount(0);
-  // The fold's ✋ counts the theme's Worth-a-look item.
+  // The fold's ✋ (line one) counts the theme's Worth-a-look item.
   await expect(fold("rise").locator(".wiki-effort-meta")).toContainText("rising");
-  await expect(fold("rise").locator(".wiki-effort-meta")).toContainText("✋ 1");
+  await expect(fold("rise").locator(".wiki-effort-moves")).toHaveText("✋ 1");
+  // A theme's rows are flat: a theme has no derived-from links (D10).
+  await expect(page.locator('#wikiList .wiki-list-item.tree[data-tree-level]:not([data-tree-level="0"])')).toHaveCount(0);
 });

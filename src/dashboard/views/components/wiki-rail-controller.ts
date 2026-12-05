@@ -20,9 +20,9 @@ import { seriesEditable } from "./wiki-readonly-client.ts";
 import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
 import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
-import { proseText, type CardPage } from "./wiki-work-card.ts";
-import { normalizeRelPath } from "../../../wiki/rel-path.ts";
-import { EFFORTS_OFF_TOGGLE_KEY, effortNeedsOpen, effortsOn, effortsToggleWords, type RailEffort } from "./wiki-effort-rail.ts";
+import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords } from "./wiki-effort-rail.ts";
+import { initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
+import { effortHeadingHtml, effortProse, railEffortById, setRailEfforts, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { railIssuePillsHtml } from "./wiki-issue-pills.ts";
 import { leaveFocusMode } from "./wiki-pane-toggle.ts";
 import { revealScrollTop, rowFullyVisible } from "./wiki-rail-reveal.ts";
@@ -835,71 +835,6 @@ function forcedOpenWhy(what: "group" | "section"): string {
   return deps.filters.jira ? "the Jira filter shows every matching page" : `the open page is in this ${what}`;
 }
 
-/**
- * One effort fold row: caret · name (link) · age on line one, then a meta
- * line — the effort's state, ✋ N (the map's Needs-you items for it, minus the
- * ones ✓ on the card, as the effort page counts them), and the plan-status
- * roll-up over every page of the fold (one nowrap unit per count, so it wraps
- * between counts and never clips one).
- */
-function effortRowHtml(entry: Extract<RailEntry, { kind: "effort" }>, now: number, done: ReadonlySet<string>): string {
-  const { effort } = entry;
-  // A pinned page is still the effort's: the roll-up counts its ghost too.
-  const members = [...entry.members, ...(entry.ghosts ?? [])];
-  const roll = groupRollup("series", members);
-  const moves = effortNeedsOpen(effort, done);
-  const age = formatRailAge(now - entry.ageMs, now);
-  const n = members.length;
-  const what = `${n} page${n === 1 ? "" : "s"} of ${effort.name}`;
-  const caretWhy = entry.forcedOpen ? forcedOpenWhy("group") : `${entry.folded ? "Show" : "Hide"} the ${what}`;
-  // A themes map names its words as the card does: a theme, Worth a look.
-  const theme = effort.kind === "themes";
-  const sep = '<span class="wiki-rollup-sep"> ·</span>';
-  const parts = [
-    `<span class="wiki-rollup-part wiki-effort-state">${esc(effort.state)}</span>`,
-    ...(moves > 0 ? [`<span class="wiki-rollup-part wiki-effort-moves" title="${moves} item${moves === 1 ? "" : "s"} in ${theme ? "Worth a look" : "Needs you"}">✋ ${moves}</span>`] : []),
-    ...roll.parts.map(
-      (p) => `<span class="wiki-rollup-part${p.word === "shipped" || p.word === "in-flight" ? " s-" + p.word : ""}">${p.n} ${esc(p.word)}</span>`,
-    ),
-  ];
-  // The separator rides inside the part before it, so a wrapped line never
-  // starts with one (the series roll-up's rule).
-  const meta = parts.map((h, i) => (i < parts.length - 1 ? h.replace(/<\/span>$/, sep + "</span>") : h)).join(" ");
-  return (
-    `<div class="wiki-list-group effort${entry.folded ? " folded" : ""}" data-section="${esc(entry.section)}" data-group="${esc(entry.foldKey)}" data-effort="${esc(effort.id)}">` +
-    `<button type="button" class="wiki-effort-fold${entry.folded ? " folded" : ""}" data-fold-key="${esc(entry.toggleKey)}"` +
-    ` aria-expanded="${entry.folded ? "false" : "true"}"${entry.forcedOpen ? " disabled" : ""}` +
-    ` aria-label="${esc(caretWhy)}" title="${esc(caretWhy)}"><span class="wiki-fold-caret" aria-hidden="true">▸</span></button>` +
-    `<div class="wiki-effort-body">` +
-    `<div class="wiki-effort-line">` +
-    `<a class="wiki-effort-name" href="${esc(effortHrefFor(deps.WIKI(), deps.filters, effort.id))}" data-effort-link="${esc(effort.id)}" title="${esc(`Open the ${theme ? "theme" : "effort"} page: ${effort.name}`)}">${esc(effort.name)}</a>` +
-    (age ? `<span class="wiki-effort-age" title="${esc(`${entry.members.length ? "newest page drawn here" : "newest pinned page"} ${age}`)}">${esc(age)}</span>` : "") +
-    `</div>` +
-    `<small class="wiki-group-rollup wiki-effort-meta">${meta}</small>` +
-    `</div></div>`
-  );
-}
-
-/** The lookup an effort fold's summary reads its `⟦relPath⟧` markers through
- *  (the card's `proseText`), rebuilt when the listing changes. */
-let effortProseMemo: { pages: WikiListing[]; byKey: Map<string, CardPage> } | null = null;
-
-/** An open effort fold's head (D14): its one-line summary, then «Open effort →». */
-function effortIntroHtml(effort: RailEffort): string {
-  if (effortProseMemo?.pages !== deps.allPages()) {
-    effortProseMemo = { pages: deps.allPages(), byKey: new Map(deps.allPages().map((p) => [normalizeRelPath(p.relPath), p as CardPage])) };
-  }
-  // Plain text, no links (they would be Tab stops on clipped lines): clamped
-  // to three lines (CSS), the title carries the whole summary. The effort
-  // page, one click away, links the pages.
-  const text = effort.oneLine.trim() ? esc(proseText(effort.oneLine, effortProseMemo.byKey)) : "";
-  const line = text ? `<span class="wiki-effort-oneline" title="${text}">${text}</span> ` : "";
-  return (
-    `<div class="wiki-effort-intro" data-section="activity" data-effort="${esc(effort.id)}">${line}` +
-    `<a class="wiki-effort-open" href="${esc(effortHrefFor(deps.WIKI(), deps.filters, effort.id))}" data-effort-link="${esc(effort.id)}">Open ${effort.kind === "themes" ? "theme" : "effort"} →</a></div>`
-  );
-}
-
 /** The `group by effort` checkbox: shown only on a wiki with a work map,
  *  checked from the store (absent `toggle:no-efforts` = on). */
 export function paintEffortsToggle(): void {
@@ -972,7 +907,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       work: deps.workFacts(),
       // Built only when it can be used: the mode on, and no query (a search
       // flattens every group).
-      efforts: effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null,
+      efforts: setRailEfforts(effortsGrouped() && !deps.filters.q.trim() ? railEffortsIndex(now, deps.allPages(), deps.withWiki, renderList) : null),
       // X1: a failed GET is not retried for this run time, so the rail draws
       // Work threads instead of waiting for it.
       effortMapFailed: getWorkMapRunAt() !== null && getRailMapFailedAt() === getWorkMapRunAt(),
@@ -1177,11 +1112,15 @@ export function renderList(cause: "storage" | "local" = "local"): void {
         `</button></div>`;
       return;
     }
-    // An EFFORT fold row (work map P4): two controls, never one button — the
-    // caret folds and the name opens the effort page (D2). Not a page row: no
-    // `data-relpath`, and `#wikiCount` does not count it.
+    // An EFFORT fold heading (work map P4): the toggle folds it, ⓘ opens its
+    // summary, «Open →» the effort page (D2 in plan
+    // `muninn-wiki-rail-effort-headings`). Not a page row: no `data-relpath`,
+    // and `#wikiCount` does not count it.
     if (entry.kind === "effort") {
-      html += effortRowHtml(entry, now, effortDone);
+      html += effortHeadingHtml(entry, now, effortDone, {
+        href: effortHrefFor(deps.WIKI(), deps.filters, entry.effort.id),
+        forcedWhy: forcedOpenWhy("group"),
+      });
       return;
     }
     // A GHOST row: a series member the reader pinned, so the real row is under
@@ -1193,11 +1132,6 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // Lifted by a pin, or by an open work-thread card (D13) — the note says
       // which section above holds the real row.
       html += railGhostHtml(entry.page.relPath, displayTitleOf(entry.page), entry.reason);
-      return;
-    }
-    // An open effort fold's head (D14): its summary and «Open effort →».
-    if (entry.kind === "effort-intro") {
-      html += effortIntroHtml(entry.effort);
       return;
     }
     // An open effort fold's «+N more» (D14), its own stored key; once pressed it
@@ -1400,11 +1334,15 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // family's own depth it would read as a sibling of the page it belongs to.
       // A SERIES member (and its attachment child) also carries
       // `wiki-series-cont`, which runs the series' accent rail through the row.
-      `<div class="wiki-list-item${active ? " active" : ""}${p.culled ? " culled" : ""}${entry.child && !entry.lifted ? " child" : ""}${entry.member ? " member" : ""}${entry.member?.kind === "series" ? " wiki-series-cont" : ""}${entry.thread ? " thread-row" : ""}${entry.thread?.session ? " session-row" : ""}${entry.latest ? " latest" : ""}" data-section="${esc(entry.section)}" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}"` +
+      `<div class="wiki-list-item${active ? " active" : ""}${p.culled ? " culled" : ""}${entry.child && !entry.lifted ? " child" : ""}${entry.member ? " member" : ""}${entry.member?.kind === "series" ? " wiki-series-cont" : ""}${entry.thread ? " thread-row" : ""}${entry.thread?.session ? " session-row" : ""}${entry.latest ? " latest" : ""}${entry.tree ? " tree" : ""}" data-section="${esc(entry.section)}" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}"` +
+      (entry.tree ? ` style="--tree-level:${entry.tree.level}" data-tree-level="${entry.tree.level}"` : "") +
       // The derivation on the ROW, and again on the title element below:
       // the child's own `title=` wins the hover over most of the row's width.
       (rowTitle ? ` title="${esc(rowTitle)}"` : "") +
       `>` +
+      // An effort fold's derived-from tree (D4): a guide line per continuing
+      // level, then the row's own elbow; decoration only, no pointer.
+      (entry.tree ? treeGuidesHtml(entry.tree) : "") +
       // The type ICON, a fixed 14px lead column on EVERY row — Activity rows grow
       // no extra column, so their titles line up with their neighbours'.
       railTypeIconHtml(p.type) +
@@ -1506,6 +1444,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     setRevealOnRender(false);
     revealActiveRow(false);
   }
+  // The ⓘ popover follows its effort's ⓘ to where this paint put it, or
+  // closes when the heading is gone.
+  syncEffortPopover();
 }
 
 /**
@@ -1710,9 +1651,9 @@ function setWorkMenu(open: boolean, focus: boolean): void {
 
 /** The rail control `el` is, as a selector by its own key that finds it again
  *  after a repaint; null for anything else (a page row, a link other than an
- *  effort fold's name). Covers the Group button and its menu items, `+ N more
+ *  effort heading's «Open →»). Covers the Group button and its menu items, `+ N more
  *  threads`, the shared context's `+N`, a 📌 (by its card's key, never by
- *  position), an effort fold's name (by effort id), and every
+ *  position), an effort heading's «Open →» and ⓘ (by effort id), and every
  *  `[data-fold-key]` fold in the rail: thread, group and child cards, series
  *  and folder groups, Bookkeeping, under either spelling. */
 export function railControlSelector(el: Element | null): string | null {
@@ -1731,8 +1672,10 @@ export function railControlSelector(el: Element | null): string | null {
     "data-work-reset",
     // A Pick up row, by its page: kept through the renders a jump runs.
     "data-pickup",
-    // An effort fold's name, by effort id: opening the effort repaints the rail.
+    // An effort heading's «Open →» and its ⓘ, by effort id: opening the
+    // effort repaints the rail.
     "data-effort-link",
+    "data-effort-info",
   ]) {
     const v = el.getAttribute(attr);
     if (v !== null) return at(attr, v);
@@ -1791,6 +1734,12 @@ export function getRestoringRailFocus(): boolean {
  *  the thread pin and the grouping record. */
 export function initRail(d: RailDeps): void {
   deps = d;
+  initEffortPopover({
+    effortOf: railEffortById,
+    hrefFor: (id) => effortHrefFor(deps.WIKI(), deps.filters, id),
+    prose: (raw) => effortProse(raw, deps.allPages()),
+    restoringFocus: () => restoringRailFocus,
+  });
   pins = readPins(deps.WIKI());
   openFolds = readFolds(deps.WIKI());
   threadPin = threadPinStep({ held: null, known: undefined }, { kind: "boot", stored: readThreadPin(deps.WIKI()) }).state;

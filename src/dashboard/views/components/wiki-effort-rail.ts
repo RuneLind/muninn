@@ -43,11 +43,13 @@ export function effortMayStartOpen(e: Pick<RailEffort, "state" | "kind">): boole
   return EFFORT_OPEN_STATES[e.kind ?? "work"].includes(e.state);
 }
 
-/** How many rows an open fold shows before «+N more» (D14). */
-export const EFFORT_ROWS_SHOWN = 4;
+/** How many rows an open fold shows before «+N more», per rail lens (D4 in
+ *  plan `muninn-wiki-rail-effort-headings`): All draws the lineage tree, so it
+ *  needs room for a source and its derived pages; Overview is the calm rail. */
+export const EFFORT_ROWS_SHOWN = { all: 8, overview: 3 } as const;
 
 /** An open fold's «+N more» key: `effort-all:<id>`. Stored means every row
- *  shows; absent means the first {@link EFFORT_ROWS_SHOWN}. */
+ *  shows; absent means the cut, `EFFORT_ROWS_SHOWN.all`. */
 export const EFFORT_ALL_PREFIX = "effort-all:";
 
 export function effortAllKey(id: string): string {
@@ -73,6 +75,138 @@ export interface RailEffort {
   needs: string[];
   /** Page key (normalized relPath) → the page's role in this effort. */
   roles: ReadonlyMap<string, string>;
+  /** The map's Next and «why together», raw like `oneLine` (a work map only):
+   *  the ⓘ popover reads them (D3). */
+  next?: string;
+  why?: string;
+  /** A theme's takeaway and disagreement, raw (a themes map only, D10). */
+  takeaway?: string;
+  disagreement?: string;
+  /** Page key → the key of the page it was derived from, when the map says so
+   *  and that page is in this effort. Absent: every row is a root. */
+  derivedFrom?: ReadonlyMap<string, string>;
+  /** Page key → its index in the map's page list: a source's derived pages
+   *  are drawn in this order (D4). Absent: the order they were handed in. */
+  mapOrder?: ReadonlyMap<string, number>;
+}
+
+/** Where one row of an open fold hangs on the derived-from tree (D4). */
+export interface RailTreeSpot {
+  /** 0 for a root (a row hanging off the heading), one more per source. */
+  depth: number;
+  /** `lasts[i]`: the row's ancestor at depth `i` (the row itself at `depth`)
+   *  is the last of its siblings, so no guide line continues below it at
+   *  that level. Length `depth + 1`. */
+  lasts: boolean[];
+  /** The row has a derived row below it in the shown set. */
+  kids: boolean;
+}
+
+/** The rail indents a fold's tree at most this many levels (D4). A deeper
+ *  row is drawn at the last level, where every row at or past the cap shares
+ *  one column: its elbow is ├ while anything drawn in that column follows. */
+export const EFFORT_TREE_LEVELS = 3;
+
+/** What the painter draws left of one row in an open fold's tree. */
+export interface RailTreeDraw {
+  /** The drawn indent level, 0 to `EFFORT_TREE_LEVELS - 1` for a lineage
+   *  row; one more than its row's for an attachment child. */
+  level: number;
+  /** `lines[i]`: a guide line runs the row's full height at level `i`. */
+  lines: boolean[];
+  /** The row's own elbow at `level`: ├ (`mid`), └ (`end`), or none (an
+   *  attachment child, which hangs under its row, not on the tree). */
+  elbow: "mid" | "end" | null;
+}
+
+/** A lineage row's drawing: the levels above it continue where their row is
+ *  not the last of its siblings. Every row at or past the cap is drawn in the
+ *  cap's column, so that column's line runs on past this row while the row or
+ *  any ancestor from the cap down has a later sibling, or while a row at the
+ *  cap has derived rows to come (they are drawn in the same column). */
+export function treeDraw(spot: RailTreeSpot): RailTreeDraw {
+  const cap = EFFORT_TREE_LEVELS - 1;
+  const level = Math.min(spot.depth, cap);
+  const lines = spot.lasts.slice(0, level).map((last) => !last);
+  const continues = spot.lasts.slice(level).some((last) => !last) || (spot.depth >= cap && spot.kids);
+  return { level, lines, elbow: continues ? "mid" : "end" };
+}
+
+/** An attachment child under a row drawn as `parent`: one level deeper, no
+ *  elbow, keeping every line that continues past its row — the row's own
+ *  level when the row has a later sibling, and the level below when the row
+ *  has derived rows still to come (`kids`). A row at the cap draws its
+ *  derived rows in its own column, which its `mid` elbow already carries, so
+ *  no line goes past the cap. */
+export function attachDraw(parent: RailTreeDraw, kids: boolean): RailTreeDraw {
+  const lines = [...parent.lines];
+  if (parent.elbow !== null) lines.push(parent.elbow === "mid");
+  if (kids && parent.elbow !== null && parent.level < EFFORT_TREE_LEVELS - 1) lines.push(true);
+  return { level: parent.level + 1, lines, elbow: null };
+}
+
+/**
+ * The shown rows of an open fold in lineage order (D4), as `lineageOrder` in
+ * `wiki-effort-page.ts` orders an effort page's pages, but over the SHOWN set
+ * only: a row whose source is not shown is a root. `rows` come newest first;
+ * roots are ordered by the newest row in their subtree, a source's derived
+ * rows by map order. A self-reference is a root; a row no root reaches (a
+ * `derivedFrom` cycle) follows as a root, first in map order, as there. `trunkContinues` says something is
+ * drawn after the last root on the trunk (the fold's «+N more»), so the last
+ * root is not the trunk's last.
+ */
+export function railLineageOrder<T>(
+  rows: readonly T[],
+  keyOf: (row: T) => string,
+  effort: Pick<RailEffort, "derivedFrom" | "mapOrder">,
+  trunkContinues = false,
+): { row: T; spot: RailTreeSpot }[] {
+  const rank = new Map(rows.map((r, i) => [keyOf(r), i] as const));
+  const sourceOf = (k: string): string | undefined => {
+    const src = effort.derivedFrom?.get(k);
+    return src !== undefined && src !== k && rank.has(src) ? src : undefined;
+  };
+  const order = (k: string) => effort.mapOrder?.get(k) ?? Number.MAX_SAFE_INTEGER;
+  const childrenOf = new Map<string, T[]>();
+  for (const r of rows) {
+    const src = sourceOf(keyOf(r));
+    if (src === undefined) continue;
+    childrenOf.set(src, [...(childrenOf.get(src) ?? []), r]);
+  }
+  for (const list of childrenOf.values()) list.sort((a, b) => order(keyOf(a)) - order(keyOf(b)) || rank.get(keyOf(a))! - rank.get(keyOf(b))!);
+  // The newest rank in each root's subtree, over the rows a walk reaches.
+  const reached = new Set<string>();
+  const newestUnder = (r: T): number => {
+    const k = keyOf(r);
+    if (reached.has(k)) return Number.MAX_SAFE_INTEGER;
+    reached.add(k);
+    return Math.min(rank.get(k)!, ...(childrenOf.get(k) ?? []).map(newestUnder));
+  };
+  const roots = rows
+    .filter((r) => sourceOf(keyOf(r)) === undefined)
+    .map((r) => ({ r, newest: newestUnder(r) }))
+    .sort((a, b) => a.newest - b.newest)
+    .map((x) => x.r);
+  // A cycle: no root reaches it. Each such row becomes a root in map order,
+  // as `lineageOrder` walks the effort page's leftovers.
+  const byMap = [...rows].sort((a, b) => order(keyOf(a)) - order(keyOf(b)) || rank.get(keyOf(a))! - rank.get(keyOf(b))!);
+  for (const r of byMap) {
+    if (reached.has(keyOf(r))) continue;
+    newestUnder(r);
+    roots.push(r);
+  }
+  const out: { row: T; spot: RailTreeSpot }[] = [];
+  const seen = new Set<string>();
+  const walk = (r: T, lasts: boolean[]): void => {
+    const k = keyOf(r);
+    if (seen.has(k)) return;
+    seen.add(k);
+    const kids = (childrenOf.get(k) ?? []).filter((c) => !seen.has(keyOf(c)) && !roots.includes(c));
+    out.push({ row: r, spot: { depth: lasts.length - 1, lasts, kids: kids.length > 0 } });
+    kids.forEach((c, i) => walk(c, [...lasts, i === kids.length - 1]));
+  };
+  roots.forEach((r, i) => walk(r, [i === roots.length - 1 && !trunkContinues]));
+  return out;
 }
 
 /** ✋ on a fold: the effort's Needs-you items not marked done on the card. */
@@ -126,13 +260,24 @@ export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], 
   for (const e of joinWorkMap(map, pages, now).efforts) {
     const roles = new Map<string, string>();
     const needs = effortNeedItems(map.needsYou, e.id).map((n) => n.key);
-    const effort: RailEffort = { id: e.id, name: e.name, state: e.state, oneLine: e.oneLine, needs, roles, ...(themes ? { kind: "themes" as const } : {}) };
-    for (const p of e.pages) {
+    const derivedFrom = new Map<string, string>();
+    const mapOrder = new Map<string, number>();
+    const prose =
+      "takeaway" in e
+        ? { takeaway: e.takeaway ?? "", disagreement: e.disagreement ?? "" }
+        : { next: (e as { next?: string }).next ?? "", why: (e as { why?: string }).why ?? "" };
+    const effort: RailEffort = {
+      id: e.id, name: e.name, state: e.state, oneLine: e.oneLine, needs, roles, ...prose, derivedFrom, mapOrder,
+      ...(themes ? { kind: "themes" as const } : {}),
+    };
+    e.pages.forEach((p, i) => {
       const key = normalizeRel(p.page.relPath);
-      if (out.has(key)) continue;
+      if (out.has(key)) return;
       out.set(key, effort);
       roles.set(key, p.role);
-    }
+      mapOrder.set(key, i);
+      if (p.derivedFrom !== undefined) derivedFrom.set(key, normalizeRel(p.derivedFrom));
+    });
   }
   return out;
 }

@@ -423,7 +423,11 @@ test.describe("Wiki reader at phone width", () => {
     await page.goto(`${BASE}/wiki?wiki=${WIKI_MAP}&relPath=${encodeURIComponent("plans/phone.md")}`);
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Phone plan");
     await page.locator(TOGGLE).click();
-    const link = page.locator(`${RAIL} [data-effort-link="phone"]`).first();
+    // «Open →» shows on the heading's hover; hidden it takes no pointer, so
+    // a click without the hover would land on the heading's toggle.
+    const head = page.locator(`${RAIL} .wiki-list-group.effort[data-effort="phone"]`);
+    await head.hover();
+    const link = head.locator('a.wiki-effort-open[data-effort-link="phone"]');
     await expect(link).toBeVisible();
     await link.click();
     await expect(page.locator("#wikiEffortPage")).toBeVisible();
@@ -562,3 +566,40 @@ const DESKTOP_BEFORE: Measure = {
   article: { x: 373, w: 694 },
   conn: { x: 1116, w: 300, shown: true },
 };
+
+// The effort heading on a touch screen (plan muninn-wiki-rail-effort-headings,
+// D2): with no hover, «Open →» always shows and takes a tap, and a tap on the
+// rest of the heading folds it.
+test.describe("Wiki reader at phone width: an effort heading under (hover: none)", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  async function openMapRail(page: Page): Promise<void> {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI_MAP}`);
+    await page.locator(TOGGLE).tap();
+    await expect(page.locator(`${RAIL} .wiki-list-group.effort[data-effort="phone"]`)).toBeVisible();
+    expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+  }
+
+  test("390px: «Open →» shows with no hover, takes the pointer, and a tap on it opens the effort page", async ({ page }) => {
+    await openMapRail(page);
+    const link = page.locator(`${RAIL} .wiki-list-group.effort[data-effort="phone"] a.wiki-effort-open`);
+    await expect(link).toHaveCSS("opacity", "1");
+    await expect(link).toHaveCSS("pointer-events", "auto");
+    await link.tap();
+    await expect(page.locator("#wikiEffortPage")).toBeVisible();
+    await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "phone");
+  });
+
+  test("390px: a tap on the heading row folds it and does not navigate", async ({ page }) => {
+    await openMapRail(page);
+    const head = page.locator(`${RAIL} .wiki-list-group.effort[data-effort="phone"]`);
+    const toggle = head.locator("button.wiki-effort-toggle");
+    const before = await toggle.getAttribute("aria-expanded");
+    const url = page.url();
+    const meta = await head.locator(".wiki-effort-meta").boundingBox();
+    await page.touchscreen.tap(meta!.x + 12, meta!.y + meta!.height / 2);
+    await expect(toggle).toHaveAttribute("aria-expanded", before === "true" ? "false" : "true");
+    expect(page.url()).toBe(url);
+    await expect(page.locator("#wikiEffortPage")).toBeHidden();
+  });
+});
