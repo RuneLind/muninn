@@ -25,6 +25,7 @@ import {
   normalizeFoldKey,
   foldsKey,
   isFoldOpen,
+  isShelfFoldKey,
   toggleFold,
   jiraKeyJump,
   jumpHeaderLabel,
@@ -3627,6 +3628,15 @@ describe("buildRail — the «Earlier work» shelf", () => {
     folds = toggleFold(folds, at("all", folds).toggleKey);
     expect(at("all", folds).folded).toBe(false);
     expect(at("overview", folds).folded).toBe(false);
+  });
+
+  test("the shelf's stored choice outlives FOLDS_MAX later fold toggles (verify of #936 fix round 1)", () => {
+    let folds = toggleFold([], shelfOf(build({ lens: "all" })).toggleKey);
+    expect(shelfOf(build({ lens: "all", openFolds: folds })).folded).toBe(true);
+    for (let i = 0; i < FOLDS_MAX + 5; i++) folds = toggleFold(folds, `series:s${i}`);
+    expect(folds.filter((k) => isShelfFoldKey(k))).toEqual([closedFoldKey(SECTION_EARLIER_FOLD_KEY)]);
+    expect(shelfOf(build({ lens: "all", openFolds: folds })).folded).toBe(true);
+    expect(shelfOf(build({ lens: "overview", openFolds: folds })).folded).toBe(true);
   });
 
   test("forced open, with a control that says so: the open page in a shelf series, or a Jira filter", () => {

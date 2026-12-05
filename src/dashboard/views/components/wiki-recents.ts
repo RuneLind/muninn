@@ -311,6 +311,14 @@ export function isModeFoldKey(key: string): boolean {
   return normalizeFoldKey(key).startsWith("toggle:");
 }
 
+/** Is this the «Earlier work» shelf's key, in either spelling? Kept with the
+ *  mode keys, uncapped: it is one key per wiki, and evicting it after
+ *  `FOLDS_MAX` other toggles would put each lens back on its own default (D2). */
+export function isShelfFoldKey(key: string): boolean {
+  const v = normalizeFoldKey(key);
+  return v === SECTION_EARLIER_FOLD_KEY || v === CLOSED_FOLD_PREFIX + SECTION_EARLIER_FOLD_KEY;
+}
+
 /** Is this a work-thread card's fold key, in either spelling? */
 export function isThreadFoldKey(key: string): boolean {
   const v = normalizeFoldKey(key);
@@ -333,18 +341,19 @@ export function isEffortFoldKey(key: string): boolean {
   return bare.startsWith(EFFORT_FOLD_PREFIX) || bare.startsWith(EFFORT_ALL_PREFIX);
 }
 
-/** The stored fold list, bounded per class: mode keys first and uncapped, then
+/** The stored fold list, bounded per class: mode keys and the shelf's key
+ *  first and uncapped, then
  *  the reader's folds (≤ `FOLDS_MAX`), then thread folds (≤ `THREAD_FOLDS_MAX`),
  *  then group folds (≤ `GROUP_FOLDS_MAX`), then effort folds
  *  (≤ `EFFORT_FOLDS_MAX`). Order within a class is kept, so the newest entry of
  *  each stays first. With no group or effort key the list is today's. */
 export function capFolds(list: readonly string[]): string[] {
-  const modes = list.filter((k) => isModeFoldKey(k));
+  const modes = list.filter((k) => isModeFoldKey(k) || isShelfFoldKey(k));
   const threads = list.filter((k) => isThreadFoldKey(k)).slice(0, THREAD_FOLDS_MAX);
   const groups = list.filter((k) => isGroupFoldKey(k)).slice(0, GROUP_FOLDS_MAX);
   const efforts = list.filter((k) => isEffortFoldKey(k)).slice(0, EFFORT_FOLDS_MAX);
   const folds = list
-    .filter((k) => !isModeFoldKey(k) && !isThreadFoldKey(k) && !isGroupFoldKey(k) && !isEffortFoldKey(k))
+    .filter((k) => !isModeFoldKey(k) && !isShelfFoldKey(k) && !isThreadFoldKey(k) && !isGroupFoldKey(k) && !isEffortFoldKey(k))
     .slice(0, FOLDS_MAX);
   return [...modes, ...folds, ...threads, ...groups, ...efforts];
 }
@@ -363,10 +372,13 @@ export function capFolds(list: readonly string[]): string[] {
  *  the work. Both spellings are therefore dropped first, and only the exception
  *  to the default is written back — which is also why a plain page or section
  *  key behaves exactly as it always did (its default is closed, so "open" writes
- *  the key and "closed" is its absence).
+ *  the key and "closed" is its absence). The one exception is the «Earlier work»
+ *  shelf (`SECTION_EARLIER_FOLD_KEY`), whose default differs by lens: its click
+ *  always writes the spelling it means, so the other lens reads the same choice.
  *
- *  The result goes through `capFolds`, as `readFolds` does: mode keys exempt
- *  and hoisted to the front, thread folds capped apart from the reader's own. */
+ *  The result goes through `capFolds`, as `readFolds` does: mode keys and the
+ *  shelf's key exempt and hoisted to the front, thread folds capped apart from
+ *  the reader's own. */
 export function toggleFold(open: string[], key: string): string[] {
   const raw = normalizeFoldKey(key);
   if (!raw) return open.slice();
