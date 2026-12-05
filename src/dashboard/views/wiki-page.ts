@@ -1247,6 +1247,21 @@ function buildWikiPageCss(): string {
       flex: 0 0 auto; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums;
     }
     .wiki-shelf-count.parked { color: var(--text-secondary); }
+    .wiki-group-sub.wraps { white-space: normal; overflow-wrap: anywhere; }
+    /* A series at the foot of an effort fold (D8): a sub-fold at the fold's
+       row depth, its series rail on the fold's trunk line (16 px), its
+       members one step further in. */
+    .wiki-list-group.series.in-effort .wiki-group-fold { align-items: center; gap: 6px; padding: 3px 10px 3px 26px; }
+    .wiki-list-group.series.in-effort .wiki-group-label { font-weight: 400; color: var(--text-secondary); }
+    .wiki-list-group.series.in-effort .wiki-group-label b { font-weight: 600; color: var(--text-primary); }
+    .wiki-list-group.series.in-effort .wiki-group-name {
+      display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset;
+    }
+    .wiki-list-group.series.in-effort .wiki-effort-chev { flex-basis: 16px; width: 16px; height: 16px; }
+    .wiki-effort-series[aria-expanded="true"] .wiki-effort-chev { transform: rotate(90deg); }
+    .wiki-list-group.series.in-effort.folded::after { display: none; }
+    .wiki-list-group.series.in-effort::after, .wiki-series-cont.nested::after { left: 16px; }
+    .wiki-list-item.member.nested { padding-left: 32px; }
     /* ✋ N = open NextMoves steps waiting on the reader, on the meta line beside
        the status pill and the ⚑. */
     .wiki-moves-flag { font-size: 10.5px; line-height: 16px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }

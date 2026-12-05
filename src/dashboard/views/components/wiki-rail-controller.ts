@@ -25,7 +25,7 @@ import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-ef
 import { effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
 import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
 import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
-import { shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
+import { effortSeriesHtml, seriesCensusText, shelfLabelHtml, shelfRowHtml, shelfSeriesHtml } from "./wiki-series-shelf.ts";
 import { LENS_CHOSEN_EVENT } from "./wiki-lens.ts";
 import { railIssuePillsHtml } from "./wiki-issue-pills.ts";
 import { leaveFocusMode } from "./wiki-pane-toggle.ts";
@@ -1056,6 +1056,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       html += shelfLabelHtml(entry);
       return;
     }
+    if (entry.kind === "group" && entry.inEffort) {
+      html += effortSeriesHtml(entry, forcedOpenWhy("group"));
+      return;
+    }
     if (entry.kind === "group" && entry.shelf) {
       html += shelfSeriesHtml(entry, now, forcedOpenWhy("group"), movesPersonal());
       return;
@@ -1084,7 +1088,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // under `folder=plans`, i.e. clipped to nothing on every rail anybody has
       // while `toHaveText("3 of 4 shown")` still passed. A line under the label
       // costs `.wiki-list-mid` no width, so no chip breakpoint moves.
-      const census = entry.census ? `${entry.census.shown} of ${entry.census.total} shown` : "";
+      const census = seriesCensusText(entry.census);
       const hover = `${roll.label} — ${why}` + (census ? ` (${census})` : "");
       // A family or month chip: the same two size classes as a page chip, from
       // the same functions, so the two painters can never classify one label two
@@ -1364,7 +1368,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       // family's own depth it would read as a sibling of the page it belongs to.
       // A SERIES member (and its attachment child) also carries
       // `wiki-series-cont`, which runs the series' accent rail through the row.
-      `<div class="wiki-list-item${active ? " active" : ""}${p.culled ? " culled" : ""}${entry.child && !entry.lifted ? " child" : ""}${entry.member ? " member" : ""}${entry.member?.kind === "series" ? " wiki-series-cont" : ""}${entry.thread ? " thread-row" : ""}${entry.thread?.session ? " session-row" : ""}${entry.latest ? " latest" : ""}${entry.tree ? " tree" : ""}" data-section="${esc(entry.section)}" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}"` +
+      `<div class="wiki-list-item${active ? " active" : ""}${p.culled ? " culled" : ""}${entry.child && !entry.lifted ? " child" : ""}${entry.member ? " member" : ""}${entry.member?.kind === "series" ? " wiki-series-cont" : ""}${entry.thread ? " thread-row" : ""}${entry.thread?.session ? " session-row" : ""}${entry.latest ? " latest" : ""}${entry.tree ? " tree" : ""}${entry.nested ? " nested" : ""}" data-section="${esc(entry.section)}" data-page="${esc(p.name)}" data-relpath="${esc(p.relPath)}"` +
       (entry.tree ? ` style="--tree-level:${entry.tree.level}" data-tree-level="${entry.tree.level}"` : "") +
       // The derivation on the ROW, and again on the title element below:
       // the child's own `title=` wins the hover over most of the row's width.

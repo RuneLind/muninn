@@ -34,6 +34,12 @@
  *  7. One map cache: the start view's card, the rail and the effort page send
  *     one GET per run time, and a map the card's ↻ poll receives reaches the
  *     rail. Opening an effort from its own forced-open fold releases it.
+ *  8. «Earlier work» PR 2 (plan `muninn-wiki-rail-earlier-work`, D8 as
+ *     amended by D10), on a fourth wiki: a series one fold holds 40% of is a
+ *     closed sub-fold at that fold's foot, off the shelf, keyed by the
+ *     series' own fold key; a series two folds hold 30% + 20% of stays on the
+ *     shelf with a line naming both; the open page in the moved series forces
+ *     the fold and the sub-fold open. Both themes at the 300 px rail.
  *
  * One muninn over two temp wikis (one with a seeded `.work-map.json`, one
  * without) and one fake `node:http` claude-usage with one session, so Work
@@ -54,6 +60,7 @@ import { e2ePort } from "./ports.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
 import { stubBootLine } from "./wiki-work-card-fixture.ts";
 import { paintedContrast, token } from "./contrast.ts";
+import { closedFoldKey } from "../src/dashboard/views/components/wiki-groups.ts";
 
 // The Your work card asks for its boot line; answered with a fixed payload so no spec runs git here or reaches GitHub.
 test.beforeEach(async ({ page }) => {
@@ -76,6 +83,35 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.now();
 const FOLDS = (wiki: string) => `muninn.wiki.folds.v1:${wiki}`;
+/** The fourth wiki (PR 2 of `muninn-wiki-rail-earlier-work`): series overlapping efforts. */
+const SER = "e2e-rail-efforts-series";
+/** relPath, hours since its last change, effort, series. Effort pages at 1–3 h
+ *  put each fold in Activity; the rest are 30 days old, out of Activity, so no
+ *  series is ranked there (D9). Fag RAG: 2 of 5 in Prod (40%, moves). Shipping
+ *  pipeline: 3 of 10 in Rev, 2 in Meth (30% + 20%, stays: D10). */
+const SER_PAGES: [string, number, string | null, string | null][] = [
+  ["plans/prod-1.md", 1, "prod", null],
+  ["plans/rev-1.md", 2, "rev", null],
+  ["plans/meth-1.md", 3, "meth", null],
+  ...Array.from({ length: 5 }, (_, i): [string, number, string | null, string] => [`plans/fag-${i + 1}.md`, 30 * 24 + i, i < 2 ? "prod" : null, "fag"]),
+  ...Array.from({ length: 10 }, (_, i): [string, number, string | null, string] => [`plans/ship-${i + 1}.md`, 30 * 24 + i, i < 3 ? "rev" : i < 5 ? "meth" : null, "ship"]),
+];
+const SER_LABEL: Record<string, string> = { fag: "Fag RAG", ship: "Shipping pipeline" };
+
+function serMapJson(runAtMs: number): string {
+  const e = (id: string, name: string) => ({
+    id, name, aliases: [], oneLine: "", state: "active",
+    pages: SER_PAGES.filter((p) => p[2] === id).map((p, i) => ({ id: p[0], role: i === 0 ? "plan" : "report" })),
+    why: "", confidence: 0.9, next: "", related: [], daily: [],
+  });
+  return JSON.stringify({
+    version: 1, wiki: SER, runAtMs, model: "test-model",
+    coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 3, threads: 0, logEntries: 0, digestChars: 1, warnings: [] },
+    summary: "", themes: [], needsYou: [],
+    efforts: [e("prod", "Prod work"), e("rev", "Rev work"), e("meth", "Meth work")],
+    loose: [],
+  });
+}
 
 /** relPath, title, hours since its last change, effort, plan_status. */
 const PAGES: [string, string, number, string | null, string?][] = [
@@ -182,6 +218,20 @@ test.beforeAll(async () => {
   }
   await writeFile(path.join(roots[MAP]!, ".work-map.json"), mapJson(NOW - HOUR / 2), "utf8");
   await writeFile(path.join(roots[NOWIKI]!, ".work-map.json"), mapJson(NOW - HOUR / 2, {}, NOWIKI), "utf8");
+  {
+    const root = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${SER}-`));
+    roots[SER] = root;
+    await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ activity: { agePenalty: 0, hubPenalty: 0, planBoost: 0, rows: 12 } }), "utf8");
+    for (const [rel, hours, , series] of SER_PAGES) {
+      const abs = path.join(root, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      const fm = series ? [`series: ${series}`, `series_label: ${SER_LABEL[series]}`, "plan_status: shipped"] : ["plan_status: in-flight"];
+      await writeFile(abs, ["---", `title: ${rel.slice(6, -3)}`, "created: 2025-01-01", ...fm, "---", "", "Body.", ""].join("\n"), "utf8");
+      const stamp = new Date(NOW - hours * HOUR);
+      await utimes(abs, stamp, stamp);
+    }
+    await writeFile(path.join(root, ".work-map.json"), serMapJson(NOW - HOUR / 2), "utf8");
+  }
   ledger = await startLedger();
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -194,7 +244,7 @@ test.beforeAll(async () => {
       SCHEDULER_ENABLED: "false",
       WORK_MAP_WIKIS: "",
       WIKI_DIR: "",
-      WIKI_EXTRA: `${MAP}=${roots[MAP]},${NOMAP}=${roots[NOMAP]},${NOWIKI}=${roots[NOWIKI]}`,
+      WIKI_EXTRA: `${MAP}=${roots[MAP]},${NOMAP}=${roots[NOMAP]},${NOWIKI}=${roots[NOWIKI]},${SER}=${roots[SER]}`,
       CLAUDE_USAGE_URL: LEDGER_BASE,
     },
     stdio: "ignore",
@@ -1109,5 +1159,93 @@ test.describe("Wiki rail: group by effort", () => {
     await pageRow(page, "plans/gamma-one.md").click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Gamma one");
     await expect.poll(() => epsRows(page)).toBe(3);
+  });
+});
+
+test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/D10)", () => {
+  const subFold = (page: Page, key: string) => page.locator(`#wikiList .wiki-list-group.series.in-effort[data-group="series:${key}"]`);
+  const shelfSeries = (page: Page, key: string) => page.locator(`#wikiList .wiki-list-group.series.in-shelf[data-group="series:${key}"]`);
+  /** The rail's entries in DOM order, as `effort:<id>`, `sub:<key>`, `shelf` or a row's relPath. */
+  const railOrder = (page: Page) =>
+    page.locator("#wikiList > *").evaluateAll((els) =>
+      els.map((e) =>
+        e.classList.contains("effort") ? `effort:${e.getAttribute("data-effort")}`
+        : e.classList.contains("in-effort") ? `sub:${e.getAttribute("data-group")}`
+        : e.classList.contains("wiki-list-shelf") ? "shelf"
+        : e.getAttribute("data-relpath") ?? "",
+      ).filter(Boolean),
+    );
+
+  async function openSer(page: Page, folds?: string[], rel?: string): Promise<void> {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    if (folds) await page.addInitScript(([k, v]) => localStorage.setItem(k as string, v as string), [FOLDS(SER), JSON.stringify(folds)] as const);
+    await page.goto(`${BASE}/wiki?wiki=${SER}${rel ? `&relPath=${encodeURIComponent(rel)}` : ""}`);
+    await expect(effortRow(page, "prod")).toBeVisible();
+  }
+
+  test("a series one fold holds 40% of is a closed sub-fold at that fold's foot, off the shelf; opened, its other pages nested, through a reload", async ({ page }) => {
+    await openSer(page);
+    const sub = subFold(page, "fag");
+    await expect(sub).toHaveCount(1);
+    await expect(sub.locator(".wiki-group-name")).toHaveText("Earlier in the Fag RAG series");
+    await expect(sub.locator(".wiki-shelf-count")).toHaveText("3 pages");
+    await expect(sub.locator("button.wiki-group-fold")).toHaveAttribute("aria-expanded", "false");
+    await expect(shelfSeries(page, "fag")).toHaveCount(0);
+    // At Prod's foot: after its rows, before the next fold.
+    const order = await railOrder(page);
+    expect(order.slice(order.indexOf("effort:prod"), order.indexOf("effort:prod") + 5)).toEqual([
+      "effort:prod", "plans/prod-1.md", "plans/fag-1.md", "plans/fag-2.md", "sub:series:fag",
+    ]);
+    await sub.locator("button.wiki-group-fold").click();
+    await expect(sub.locator("button.wiki-group-fold")).toHaveAttribute("aria-expanded", "true");
+    for (const rel of ["plans/fag-3.md", "plans/fag-4.md", "plans/fag-5.md"]) {
+      await expect(pageRow(page, rel)).toHaveClass(/nested/);
+      await expect(pageRow(page, rel)).toBeVisible();
+    }
+    expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "[]"), FOLDS(SER))).toContain("series:fag");
+    await page.reload();
+    await expect(subFold(page, "fag").locator("button.wiki-group-fold")).toHaveAttribute("aria-expanded", "true");
+    const rels = await relPathsOnRail(page);
+    expect(new Set(rels).size).toBe(rels.length);
+  });
+
+  test("D10: a series two folds hold 30% + 20% of stays on the shelf, its line naming both folds, most first", async ({ page }) => {
+    await openSer(page);
+    await expect(subFold(page, "ship")).toHaveCount(0);
+    await expect(shelfSeries(page, "ship")).toHaveCount(1);
+    const line = shelfSeries(page, "ship").locator(".wiki-group-sub");
+    await expect(line).toHaveText("3 pages in Rev work, 2 in Meth work");
+    // Wrapped, never clipped, at the 300 px rail.
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(page.locator("#wikiList .wiki-list-shelf")).toContainText("1 series");
+  });
+
+  test("the open page in the moved series forces the closed host fold and the sub-fold open", async ({ page }) => {
+    await openSer(page, [closedFoldKey("effort:prod")], "plans/fag-4.md");
+    await expect(toggle(page, "prod")).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle(page, "prod")).toBeDisabled();
+    await expect(subFold(page, "fag").locator("button.wiki-group-fold")).toBeDisabled();
+    await expect(pageRow(page, "plans/fag-4.md")).toHaveClass(/active/);
+    // Leaving for a page outside the series lets the fold close again.
+    await pageRow(page, "plans/rev-1.md").click();
+    await expect(toggle(page, "prod")).toHaveAttribute("aria-expanded", "false");
+    await expect(subFold(page, "fag")).toHaveCount(0);
+  });
+
+  test("both themes at the 300 px rail: the sub-fold's name and count fit, and its text measures 4.5:1 or more", async ({ page }) => {
+    const low: string[] = [];
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await openSer(page);
+      const sub = subFold(page, "fag");
+      const rail = await page.locator("#wikiList").boundingBox();
+      const count = await sub.locator(".wiki-shelf-count").boundingBox();
+      expect(count!.x + count!.width, scheme).toBeLessThanOrEqual(rail!.x + rail!.width);
+      for (const sel of [".wiki-group-name", ".wiki-group-name b", ".wiki-shelf-count"]) {
+        const ratio = await paintedContrast(sub.locator(sel));
+        if (ratio < 4.5) low.push(`${scheme} ${sel} ${ratio.toFixed(2)}`);
+      }
+    }
+    expect(low).toEqual([]);
   });
 });
