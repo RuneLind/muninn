@@ -1161,7 +1161,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     if (entry.kind === "ghost") {
       // Lifted by a pin, or by an open work-thread card (D13) — the note says
       // which section above holds the real row.
-      html += railGhostHtml(entry.page.relPath, displayTitleOf(entry.page), entry.reason);
+      html += railGhostHtml(entry.page.relPath, displayTitleOf(entry.page), entry.reason, !!entry.nested);
       return;
     }
     // An open effort fold's «+N more» (D14), its own stored key; once pressed it

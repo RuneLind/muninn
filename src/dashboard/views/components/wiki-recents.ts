@@ -1144,6 +1144,9 @@ export type RailEntry =
        *  work-thread card (D13). Activity is not one: it moves the whole
        *  series, never one member. */
       reason: "pinned" | "thread";
+      /** A ghost of a series drawn at an effort fold's foot (D8): on that
+       *  sub-fold's rail, like its member rows. */
+      nested?: true;
     }
   | {
       /**
@@ -2515,7 +2518,7 @@ export function buildRail(input: RailInput): RailModel {
       // Ghosts last: they are a footnote about pages that are already on screen,
       // not content, and interleaving them into the date order would cost the
       // member rows their own.
-      ghosts.forEach((p, i) => entries.push({ kind: "ghost", section, page: p, reason: ghostReasons[i]! }));
+      ghosts.forEach((p, i) => entries.push({ kind: "ghost", section, page: p, reason: ghostReasons[i]!, ...(inEffort ? { nested: true as const } : {}) }));
       return true;
     }
     const peek = peekOf(foldKey);

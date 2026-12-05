@@ -225,11 +225,17 @@ test.beforeAll(async () => {
     for (const [rel, hours, , series] of SER_PAGES) {
       const abs = path.join(root, rel);
       await mkdir(path.dirname(abs), { recursive: true });
-      const fm = series ? [`series: ${series}`, `series_label: ${SER_LABEL[series]}`, "plan_status: shipped"] : ["plan_status: in-flight"];
+      // fag-1 and fag-2 (in Prod) are no plans, so the series' newest plan is
+      // fag-3, a nested row with the latest dot.
+      const plan = rel === "plans/fag-1.md" || rel === "plans/fag-2.md" ? [] : ["plan_status: shipped"];
+      const fm = series ? [`series: ${series}`, `series_label: ${SER_LABEL[series]}`, ...plan] : ["plan_status: in-flight"];
       await writeFile(abs, ["---", `title: ${rel.slice(6, -3)}`, "created: 2025-01-01", ...fm, "---", "", "Body.", ""].join("\n"), "utf8");
       const stamp = new Date(NOW - hours * HOUR);
       await utimes(abs, stamp, stamp);
     }
+    // fag-3's same-stem attachment: a child row under a nested member.
+    await writeFile(path.join(root, "plans/fag-3.html"), "<!doctype html><title>fag-3 page</title><p>Body.</p>", "utf8");
+    await utimes(path.join(root, "plans/fag-3.html"), new Date(NOW - 30 * DAY), new Date(NOW - 30 * DAY));
     await writeFile(path.join(root, ".work-map.json"), serMapJson(NOW - HOUR / 2), "utf8");
   }
   ledger = await startLedger();
@@ -1230,6 +1236,40 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
     await pageRow(page, "plans/rev-1.md").click();
     await expect(toggle(page, "prod")).toHaveAttribute("aria-expanded", "false");
     await expect(subFold(page, "fag")).toHaveCount(0);
+  });
+
+  test("fix round 1 batch 1: the open sub-fold's rail is one line — the latest dot on it, a member's child one step in, a pinned member's ghost on it, and the rail capped before the fold's ghosts", async ({ page }) => {
+    await page.addInitScript(([k, v]) => localStorage.setItem(k as string, v as string), [`muninn.wiki.pins.v1:${SER}`, JSON.stringify(["plans/fag-5.md", "plans/fag-2.md"])] as const);
+    await openSer(page, ["series:fag", "plans/fag-3.md"]);
+    await expect(pageRow(page, "plans/fag-3.html")).toBeVisible();
+    const geo = await page.evaluate(() => {
+      const list = document.getElementById("wikiList")!;
+      const x0 = list.getBoundingClientRect().left;
+      const px = (el: Element, pseudo: string | null, prop: string) => parseFloat(getComputedStyle(el, pseudo)[prop as "left"]);
+      const row = (rel: string) => list.querySelector(`.wiki-list-item[data-relpath="${rel}"]`)!;
+      const ghost = (rel: string) => list.querySelector(`.wiki-list-ghost[data-ghost-relpath="${rel}"]`)!;
+      const latest = row("plans/fag-3.md");
+      const rel = (el: Element) => el.getBoundingClientRect().left - x0;
+      return {
+        latestIsLatest: latest.classList.contains("latest"),
+        rail: px(latest, "::after", "left") + rel(latest),
+        dotCentre: px(latest, "::before", "left") + px(latest, "::before", "width") / 2 + rel(latest),
+        parentPad: px(latest, null, "paddingLeft"),
+        childPad: px(row("plans/fag-3.html"), null, "paddingLeft"),
+        ghostRail: px(ghost("plans/fag-5.md"), "::after", "left") + rel(ghost("plans/fag-5.md")),
+        ghostPad: px(ghost("plans/fag-5.md"), null, "paddingLeft"),
+        memberPad: px(row("plans/fag-4.md"), null, "paddingLeft"),
+        // The fold's own ghost (fag-2, pinned) comes after the series: the
+        // series' last row must cap its rail rather than run into it.
+        lastBottom: px(ghost("plans/fag-5.md"), "::after", "bottom"),
+      };
+    });
+    expect(geo.latestIsLatest).toBe(true);
+    expect.soft(Math.abs(geo.dotCentre - (geo.rail + 1))).toBeLessThanOrEqual(1.5);
+    expect.soft(geo.childPad).toBeGreaterThan(geo.parentPad);
+    expect.soft(geo.ghostRail).toBe(geo.rail);
+    expect.soft(geo.ghostPad).toBe(geo.memberPad);
+    expect.soft(geo.lastBottom).toBe(4);
   });
 
   test("both themes at the 300 px rail: the sub-fold's name and count fit, and its text measures 4.5:1 or more", async ({ page }) => {
