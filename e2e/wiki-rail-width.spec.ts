@@ -310,6 +310,8 @@ test.beforeAll(async () => {
     }
   }
   await writeFile(path.join(efRoot, ".work-map.json"), efMap(Date.now()), "utf8");
+  // Norwegian, so the ACTIVITY heading carries the longer Oversikt/Alt (effort-headings D7).
+  await writeFile(path.join(efRoot, ".wiki-reader.json"), JSON.stringify({ language: "no" }), "utf8");
 
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -1052,6 +1054,35 @@ test.describe("Wiki rail: effort fold rows at the width budgets (work map P4)", 
     expect(bad).toEqual([]);
   });
 
+});
+
+test.describe("Wiki rail: the ACTIVITY heading's lens switch and «?» at the width budgets (effort-headings PR 2)", () => {
+  test("from 260 to 400px the heading with Oversikt/Alt and «?» stays on one line inside the rail", async ({ page }) => {
+    // Fifteen widths, a page load each.
+    test.setTimeout(120_000);
+    const bad: string[] = [];
+    for (let width = 260; width <= 400; width += 10) {
+      await page.addInitScript(([key, w]) => localStorage.setItem(key as string, String(w)), [RAIL_WIDTH_KEY, width] as const);
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await page.goto(`${BASE}/wiki?wiki=${EF_WIKI}`);
+      const head = page.locator('#wikiList .wiki-list-sec[data-section="activity"]');
+      await expect(head.locator('[data-rail-lens="overview"]')).toHaveText("Oversikt");
+      const g = await head.evaluate((el) => {
+        const r = (e: Element) => e.getBoundingClientRect();
+        const list = document.getElementById("wikiList")!.getBoundingClientRect();
+        const parts = [el.querySelector(".wiki-sec-label")!, el.querySelector(".wiki-rail-lens")!, el.querySelector(".wiki-rail-help")!];
+        const tops = parts.map((p) => Math.round(r(p).top + r(p).height / 2));
+        return {
+          overflow: el.scrollWidth - el.clientWidth,
+          inside: parts.every((p) => r(p).left >= list.left - 0.5 && r(p).right <= list.right + 0.5),
+          oneLine: Math.max(...tops) - Math.min(...tops) <= 3,
+          buttonsClipped: Array.from(el.querySelectorAll("button")).filter((b) => b.scrollWidth > b.clientWidth + 1).length,
+        };
+      });
+      if (g.overflow > 0 || !g.inside || !g.oneLine || g.buttonsClipped) bad.push(`at ${width}: ${JSON.stringify(g)}`);
+    }
+    expect(bad).toEqual([]);
+  });
 });
 
 test.describe("Wiki rail: effort headings on a touch screen (hover: none)", () => {

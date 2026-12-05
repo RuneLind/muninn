@@ -977,3 +977,42 @@ describe("D4 fix round 1 batch 1: the indent cap keeps the lines whole; a cycle 
     expect(rail).toEqual(page);
   });
 });
+
+describe("D5/D6 — the Overview lens draws the calm fold (plan muninn-wiki-rail-effort-headings)", () => {
+  const S = page({ relPath: "plans/s.mdx" });
+  const pages = [S, ...Array.from({ length: 5 }, (_, i) => page({ relPath: `plans/o${i}.mdx` }))];
+  const ages: Record<string, number> = { "plans/s.mdx": 0.5, ...Object.fromEntries(pages.slice(1).map((p, i) => [p.relPath, i + 1])) };
+  const e = eff("ov", { derivedFrom: new Map([["plans/o0.mdx", "plans/s.mdx"]]), mapOrder: new Map(pages.map((p, i) => [p.relPath, i] as const)) });
+  const base = {
+    filtered: pages, facetOnly: pages, filters: INERT, pins: [] as string[], activity: [act(S, 9, 0.5)],
+    efforts: new Map(pages.map((p) => [p.relPath, e] as const)), pageAgeMs: (p: WikiListing) => (ages[p.relPath] ?? 50) * HOUR,
+  };
+  const fold = (m: ReturnType<typeof buildRail>) => rows(m.entries).filter((r) => r.member?.kind === "effort");
+
+  test("Overview: the newest three, flat and newest first, each row calm; the heading calm; «+N more» for the rest", () => {
+    const m = buildRail({ ...base, lens: "overview" });
+    expect(fold(m).map((r) => r.page.relPath)).toEqual(["plans/s.mdx", "plans/o0.mdx", "plans/o1.mdx"]);
+    expect(fold(m).every((r) => r.calm === true && r.tree === undefined)).toBe(true);
+    expect(efforts(m.entries)[0]!.calm).toBe(true);
+    const more = m.entries.find((x) => x.kind === "more") as Extract<RailEntry, { kind: "more" }>;
+    expect(more.hidden).toBe(3);
+  });
+
+  test("All (or no lens): the tree, no calm rows", () => {
+    for (const m of [buildRail(base), buildRail({ ...base, lens: "all" })]) {
+      expect(fold(m).map((r) => `${r.page.relPath}@${r.tree?.level}`)).toEqual([
+        "plans/s.mdx@0", "plans/o0.mdx@1", "plans/o1.mdx@0", "plans/o2.mdx@0", "plans/o3.mdx@0", "plans/o4.mdx@0",
+      ]);
+      expect(fold(m).some((r) => r.calm)).toBe(false);
+      expect(efforts(m.entries)[0]!.calm).toBeUndefined();
+    }
+  });
+
+  test("Overview keeps the forced row past its cut; a pressed «+N more» shows every row, still flat", () => {
+    const forced = buildRail({ ...base, lens: "overview", openRelPath: "plans/o4.mdx" });
+    expect(fold(forced).map((r) => r.page.relPath)).toEqual(["plans/s.mdx", "plans/o0.mdx", "plans/o1.mdx", "plans/o4.mdx"]);
+    const all = buildRail({ ...base, lens: "overview", openFolds: toggleFold([], effortAllKey("ov")) });
+    expect(fold(all).length).toBe(6);
+    expect(fold(all).every((r) => r.calm && !r.tree)).toBe(true);
+  });
+});

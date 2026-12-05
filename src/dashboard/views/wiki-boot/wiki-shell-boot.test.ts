@@ -407,7 +407,8 @@ describe("wiki-browser.ts — listener order", () => {
       // clicks, the outside pointer and focus that close it, the reader's scroll of
       // the list (wheel, touch), a resize and a document scroll (follow ⓘ or close),
       // and its keys on window capture (Escape ahead of every document owner).
-      "document click 2ogdp", "document pointerdown 4unq6", "document focusin 2cu8o",
+      // 2026-12-05, PR 2: the click also opens the Activity heading's «?» popover.
+      "document click 3kort", "document pointerdown 4unq6", "document focusin 2cu8o",
       "document wheel passive=true 2jnko", "document touchmove passive=true 2jnko", "window resize 21056",
       "window scroll passive=true 21056",
       "window keydown capture 25df9",
@@ -416,7 +417,10 @@ describe("wiki-browser.ts — listener order", () => {
       "document mouseover 1czfm", "document mouseout 2u68x", "document focusin 3ui45", "document change 1cb94",
       "document keydown capture 2pgt9", "document keydown 2gxm7", "document keydown 1hysz", "body click 20r2i",
       "document click 33ul7", "document keydown 1mf3n", "document keydown 2p96v", "window scroll capture 17plc",
-      "window resize 24jk9", "#wikiList click jjzww", "#wikiSearch input 2darq", "#domainChips click 7wyxo",
+      "window resize 24jk9",
+      // 2026-12-05, effort headings PR 2 (`initRail`): the rail follows a lens chosen in the top bar, the rail or by `v` (D11, `LENS_CHOSEN_EVENT`); the list's click takes the rail's Overview/All switch.
+      "document wiki:lens-chosen kre58",
+      "#wikiList click 36nts", "#wikiSearch input 2darq", "#domainChips click 7wyxo",
       "#wikiFolder change 1ytiq", "#typeChips click 1oh5g", "#statusChips click 348ix", "#projectChips click 17olm",
       "#jiraChips click 2ea4q", "#tagChips click 2hy5a", "#wikiSort change 5y9t3", "#wikiGroupFamilies change 35ij3",
       "#wikiGroupEfforts change x5cu4", "#wikiShowRetired change vdddp", "#wikiFiltersBtn click 38n1w",

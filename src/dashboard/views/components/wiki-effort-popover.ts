@@ -27,7 +27,13 @@ export interface EffortPopoverDeps {
   prose(raw: string): string;
   /** True while the rail puts focus back after a repaint. */
   restoringFocus(): boolean;
+  /** The Activity heading's «?» text (effort-headings D7) and its dialog
+   *  label, or null while no effort fold draws. */
+  help(): { html: string; label: string } | null;
 }
+
+/** The «?» popover's key: no effort id can hold `@` (`EFFORT_ID_RE`). */
+export const HELP_POP_ID = "@help";
 
 const POP_ID = "wikiEffortPop";
 /** Keys that scroll a focused list: a press on one inside the rail list is
@@ -40,11 +46,29 @@ let openId: string | null = null;
 /** The effort whose popover is open, or null. The painter reads it for ⓘ's
  *  `aria-expanded`. */
 export function effortPopoverOpenId(): string | null {
-  return openId;
+  return openId === HELP_POP_ID ? null : openId;
 }
 
-const infoSelector = (id: string) => `#wikiList [data-effort-info="${CSS.escape(id)}"]`;
-const openLinkSelector = (id: string) => `#wikiList .wiki-effort-open[data-effort-link="${CSS.escape(id)}"]`;
+/** Is the Activity heading's «?» popover open? For its `aria-expanded`. */
+export function helpPopoverOpen(): boolean {
+  return openId === HELP_POP_ID;
+}
+
+/** The control that opens popover `id`: an effort's ⓘ, or the «?». */
+const infoSelector = (id: string) =>
+  id === HELP_POP_ID ? "#wikiList [data-rail-help]" : `#wikiList [data-effort-info="${CSS.escape(id)}"]`;
+/** Where Tab out of popover `id` goes: the heading's «Open →»; for the «?»,
+ *  the «?» again. */
+const openLinkSelector = (id: string) =>
+  id === HELP_POP_ID ? infoSelector(id) : `#wikiList .wiki-effort-open[data-effort-link="${CSS.escape(id)}"]`;
+
+/** What popover `id` shows now, or null when its source is gone. */
+function content(id: string): { html: string; label: string } | null {
+  if (!deps) return null;
+  if (id === HELP_POP_ID) return deps.help();
+  const effort = deps.effortOf(id);
+  return effort ? { html: effortPopoverHtml(effort, deps.hrefFor(effort.id), deps.prose), label: `Summary: ${effort.name}` } : null;
+}
 
 /** The popover's inside, plain text throughout. */
 export function effortPopoverHtml(effort: RailEffort, href: string, prose: (raw: string) => string): string {
@@ -102,29 +126,28 @@ function setInfoExpanded(id: string, on: boolean): void {
   document.querySelector(infoSelector(id))?.setAttribute("aria-expanded", on ? "true" : "false");
 }
 
-/** Fill the popover from `effort` as the rail draws it now. Rewritten only
- *  when the words or the link changed, so an unchanged repaint leaves focus
- *  where it is; a rewrite puts focus back on the link when it was there. */
-function fill(pop: HTMLElement, effort: RailEffort): void {
-  const html = effortPopoverHtml(effort, deps!.hrefFor(effort.id), deps!.prose);
+/** Fill the popover with `c`, what it shows now. Rewritten only when the
+ *  words or the link changed, so an unchanged repaint leaves focus where it
+ *  is; a rewrite puts focus back on the link when it was there. */
+function fill(pop: HTMLElement, c: { html: string; label: string }): void {
+  const { html } = c;
   if (pop.dataset.html === html) return;
   const onLink = !!document.activeElement?.closest?.(`#${POP_ID} .wiki-effort-pop-open`);
   pop.innerHTML = html;
   pop.dataset.html = html;
-  pop.setAttribute("aria-label", `Summary: ${effort.name}`);
+  pop.setAttribute("aria-label", c.label);
   if (onLink) pop.querySelector<HTMLElement>(".wiki-effort-pop-open")?.focus({ preventScroll: true });
   else if (pop.contains(document.activeElement) || document.activeElement === document.body) pop.focus({ preventScroll: true });
 }
 
 /** Open the popover for effort `id` and move focus into it. */
 export function openEffortPopover(id: string): void {
-  if (!deps) return;
-  const effort = deps.effortOf(id);
+  const c = content(id);
   const anchor = document.querySelector(infoSelector(id));
-  if (!effort || !anchor) return;
+  if (!c || !anchor) return;
   if (openId !== null && openId !== id) setInfoExpanded(openId, false);
   const pop = popEl();
-  fill(pop, effort);
+  fill(pop, c);
   pop.dataset.effort = id;
   pop.hidden = false;
   openId = id;
@@ -206,14 +229,14 @@ export function syncEffortPopover(): void {
   if (openId === null) return;
   const pop = document.getElementById(POP_ID);
   const anchor = document.querySelector(infoSelector(openId));
-  const effort = deps?.effortOf(openId) ?? null;
-  if (!pop || !anchor || !effort || !anchorShown(anchor)) {
-    // Focus inside it goes back to its ⓘ, unscrolled, or falls back
-    // (`focusTarget`) when ⓘ is hidden or gone.
+  const c = content(openId);
+  if (!pop || !anchor || !c || !anchorShown(anchor)) {
+    // Focus inside it goes back to its ⓘ (or «?»), unscrolled, or falls back
+    // (`focusTarget`) when that is hidden or gone.
     closeEffortPopover("inside");
     return;
   }
-  fill(pop, effort);
+  fill(pop, c);
   place(pop, anchor);
 }
 
@@ -240,6 +263,11 @@ export function initEffortPopover(d: EffortPopoverDeps): void {
     if (info) {
       e.preventDefault();
       toggleEffortPopover(info.getAttribute("data-effort-info") || "");
+      return;
+    }
+    if (t.closest("#wikiList [data-rail-help]")) {
+      e.preventDefault();
+      toggleEffortPopover(HELP_POP_ID);
       return;
     }
     // Following the popover's own link: the body's effort-link handler opens

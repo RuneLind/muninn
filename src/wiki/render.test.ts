@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { paragraphGaps, readerBodyLines, readerPayload, renderWikiHtml, stripFrontmatter } from "./render.ts";
+import { listingLensFields, paragraphGaps, readerBodyLines, readerPayload, renderWikiHtml, stripFrontmatter } from "./render.ts";
 import { stripSentinelLines } from "./decision-text.ts";
 import { withoutSentinelDelimiters } from "../format/markdown-core.ts";
 import { parseWikiDefaultLens } from "../format/reader-lens.ts";
@@ -602,6 +602,15 @@ describe("readerPayload (the lens switch's page inputs)", () => {
     expect(readerPayload("kode", cfg({ keys }), undefined, { roles: [], admin: false }, false, false, false, true).mentions).toBe(false);
     expect(readerPayload("kode", cfg({}), undefined, admin, false, false, false, false).mentions).toBe(false);
     expect("keyKinds" in readerPayload("kode", cfg({}), undefined, admin)).toBe(false);
+  });
+
+  test("the listing carries the same defaultLens and language as the page payload (the rail's lens, effort-headings D5)", () => {
+    const inst = parseWikiDefaultLens("felles=overview");
+    for (const [wiki, c] of [["felles", cfg({ defaultLens: "all", language: "no" })], ["kode", cfg({ defaultLens: "overview" })], ["kode", cfg({})]] as const) {
+      const page = readerPayload(wiki, c, inst);
+      expect(listingLensFields(wiki, c, inst)).toEqual({ defaultLens: page.defaultLens, language: page.language });
+    }
+    expect(listingLensFields("kode", cfg({}), inst)).toEqual({ defaultLens: null, language: "en" });
   });
 
   test("WIKI_DEFAULT_LENS beats the file's defaultLens; Agent is offered nowhere yet", () => {

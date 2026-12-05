@@ -1073,6 +1073,10 @@ export type RailEntry =
       /** Set on a row drawn inside an open effort fold in the All lens: where
        *  it hangs on the fold's derived-from tree (D4), for the guide lines. */
       tree?: RailTreeDraw;
+      /** Set on a row drawn inside an open effort fold in the Overview lens:
+       *  the painter shows its title, ✋ and only an in-flight or blocked
+       *  status pill (D6). */
+      calm?: true;
       /**
        * Set on the NEWEST PLAN of a series, wherever that page renders. The
        * painter draws a dot on the series rail (or the row's left edge outside
@@ -1257,6 +1261,8 @@ export type RailEntry =
       folded: boolean;
       /** Open because the reader is on a page inside it (or a Jira filter). */
       forcedOpen?: boolean;
+      /** Drawn in the Overview lens: line two is the summary's first sentence (D3). */
+      calm?: true;
     }
   | {
       /**
@@ -1294,6 +1300,10 @@ function railActivityOf(row: ActivityRow): RailActivity {
 }
 
 export interface RailInput {
+  /** The rail's lens (plan `muninn-wiki-rail-effort-headings`, D5): Overview
+   *  draws an effort fold's newest 3 rows flat with few chips (D6); absent or
+   *  All, the newest 8 on the derived-from tree. */
+  lens?: "overview" | "all";
   /** The pages the current facets AND query select, already sorted — today's
    *  rail, unchanged. */
   filtered: WikiListing[];
@@ -1782,6 +1792,8 @@ export function buildRail(input: RailInput): RailModel {
       /** Set only by an open effort fold in the All lens: where the row hangs
        *  on the fold's tree. Its attachment children are drawn under it. */
       tree?: { draw: RailTreeDraw; kids: boolean };
+      /** Set only by an open effort fold in the Overview lens (D6). */
+      calm?: boolean;
       /** Set only by the work-thread block: the open card's name. */
       thread?: string;
       /** The open card is a Sessions-stop card (no Make own thread on its rows). */
@@ -1827,6 +1839,7 @@ export function buildRail(input: RailInput): RailModel {
       ...(extra.created ? { created: true as const } : {}),
       ...(extra.role ? { role: extra.role } : {}),
       ...(extra.tree ? { tree: extra.tree.draw } : {}),
+      ...(extra.calm ? { calm: true as const } : {}),
     });
     if (mine.length && !folded) {
       // A child of a group MEMBER stays inside its own parent's group and
@@ -1836,7 +1849,7 @@ export function buildRail(input: RailInput): RailModel {
       // In an effort fold's tree the child keeps the lines that continue past
       // its row (D4), so a later sibling's guide line is not broken by it.
       const tree = extra.tree ? { draw: attachDraw(extra.tree.draw, extra.tree.kids), kids: false } : undefined;
-      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}) });
+      for (const c of mine) emitRow(c, section, { underParent: true, inGroup: extra.inGroup, inEffort: extra.inEffort, ...(tree ? { tree } : {}), ...(extra.calm ? { calm: true } : {}) });
     }
   };
 
@@ -2124,6 +2137,8 @@ export function buildRail(input: RailInput): RailModel {
     const forcedHere = !!input.expandAll || forcedEffortId === b.effort.id;
     const stored = groupFoldState(open, foldKey);
     const expanded = forcedHere || (stored ? stored === "open" : defaultsOpen);
+    // D5/D6: Overview is the calm rail — the newest 3 rows, flat, newest first.
+    const calm = input.lens === "overview";
     effortEmitted = true;
     entries.push({
       kind: "effort",
@@ -2136,26 +2151,30 @@ export function buildRail(input: RailInput): RailModel {
       ageMs: effortAge(b.effort.id),
       folded: !expanded,
       ...(forcedHere ? { forcedOpen: true } : {}),
+      ...(calm ? { calm: true as const } : {}),
     });
     if (!expanded) return;
     const allKey = normalizeFoldKey(effortAllKey(b.effort.id));
     // A Jira filter shows every row (its count promise); so does a pressed «+N more».
     const all = !!input.expandAll || isFoldOpen(open, allKey);
     const reveal = forcedEffortId === b.effort.id ? effortRevealKey : null;
-    const cap = EFFORT_ROWS_SHOWN.all;
+    const cap = EFFORT_ROWS_SHOWN[calm ? "overview" : "all"];
     // D4: choose the rows (the newest `cap` plus the forced row), then order
-    // the chosen set by lineage over itself only.
+    // the chosen set by lineage over itself only (All; Overview stays flat).
     const shown = all ? drawn : drawn.filter((p, i) => i < cap || normalizeRel(p.relPath) === reveal);
     const hidden = drawn.length - shown.length;
     const moreShows = hidden > 0 || (all && !input.expandAll && drawn.length > cap);
-    for (const { row: p, spot } of railLineageOrder(shown, (x) => normalizeRel(x.relPath), b.effort, moreShows)) {
+    const ordered = calm
+      ? shown.map((row) => ({ row, spot: null }))
+      : railLineageOrder(shown, (x) => normalizeRel(x.relPath), b.effort, moreShows);
+    for (const { row: p, spot } of ordered) {
       const key = normalizeRel(p.relPath);
       const r = rowOf.get(key);
       emitRow(p, "activity", {
         ...(r ? { activity: railActivityOf(r), newerChildren: r.newerChildren } : {}),
         inEffort: b.effort,
         role: b.effort.roles.get(key),
-        tree: { draw: treeDraw(spot), kids: spot.kids },
+        ...(spot ? { tree: { draw: treeDraw(spot), kids: spot.kids } } : { calm: true }),
       });
     }
     if (moreShows) {

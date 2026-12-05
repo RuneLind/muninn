@@ -34,7 +34,7 @@ import {
 } from "../views/components/wiki-atlas-semantic.ts";
 import { getLiveOrAppliedTopicKeysByWiki } from "../../db/wiki-proposals.ts";
 import { draftAndPersistSynthesis } from "../../gardener/synthesis-drafter.ts";
-import { questionRenderOptionsFor, readerPayload, renderWikiHtml, wikiPageAnchor } from "../../wiki/render.ts";
+import { listingLensFields, questionRenderOptionsFor, readerPayload, renderWikiHtml, wikiPageAnchor } from "../../wiki/render.ts";
 import { escapeHtml } from "../../format/markdown-core.ts";
 import { wikiLinksAsText } from "../../wiki/decision-text.ts";
 import { loadPageFiles, resolveContainedFile } from "../../wiki/page-files.ts";
@@ -1657,6 +1657,10 @@ export function registerWikiReadRoutes(
       // The words for a culled page, RESOLVED the same way (`parseCullLabels`):
       // the rail toggle, banner and markers render in the browser.
       cullLabels: index.readerConfig?.cullLabels ?? DEFAULT_CULL_LABELS,
+      // The rail's lens inputs (plan muninn-wiki-rail-effort-headings, D5):
+      // the wiki's default lens and its language, as the page payload's
+      // `reader` carries them, for the start view's rail too.
+      ...listingLensFields(entry?.name, index.readerConfig, config.wikiDefaultLens ?? resolveWikiDefaultLens()),
       // How much of this wiki the WORKED axis covers — `{matched, total,
       // returned}` — or ABSENT when no ledger answer has landed for this root.
       // The client hides the "Worked on" sort option on `matched: 0`, which is

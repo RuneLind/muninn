@@ -68,6 +68,10 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 
 const MAP = "e2e-rail-efforts";
 const NOMAP = "e2e-rail-efforts-nomap";
+/** The map wiki again, in Norwegian with Overview as its default lens
+ *  (effort-headings D5, D7). */
+const NOWIKI = "e2e-rail-efforts-no";
+const LENS_KEY = "muninn.wiki.lens.v1";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.now();
@@ -104,7 +108,7 @@ const EPS_DERIVED: Record<string, string> = { "plans/eps-5.md": "plans/eps-2.md"
 /** Epsilon's shown rows in lineage order: eps-5 under eps-2. */
 const EPS_SHOWN = ["plans/eps-1.md", "plans/eps-2.md", "plans/eps-5.md", "plans/eps-3.md", "plans/eps-4.md", "plans/eps-6.md", "plans/eps-7.md", "plans/eps-8.md"];
 
-function mapJson(runAtMs: number, rename: Record<string, string> = {}): string {
+function mapJson(runAtMs: number, rename: Record<string, string> = {}, wiki = MAP): string {
   const e = (id: string, name: string, pages: string[], extra: Record<string, unknown> = {}) => ({
     id, name: rename[id] ?? name, aliases: [], oneLine: "", state: "active",
     pages: pages.map((p, i) => ({ id: p, role: i === 0 ? "plan" : "report", ...(EPS_DERIVED[p] ? { derivedFrom: EPS_DERIVED[p] } : {}) })),
@@ -112,7 +116,7 @@ function mapJson(runAtMs: number, rename: Record<string, string> = {}): string {
   });
   const of = (id: string) => PAGES.filter((p) => p[3] === id).map((p) => p[0]);
   return JSON.stringify({
-    version: 1, wiki: MAP, runAtMs, model: "test-model",
+    version: 1, wiki, runAtMs, model: "test-model",
     coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 8, threads: 1, logEntries: 0, digestChars: 1, warnings: [] },
     summary: "", themes: [],
     needsYou: [{ title: "Pick a shape", kind: "decision", why: "", action: "", pages: [], effort: "alpha" }],
@@ -162,11 +166,12 @@ function startLedger(): Promise<Server> {
 }
 
 test.beforeAll(async () => {
-  for (const name of [MAP, NOMAP]) {
+  for (const name of [MAP, NOMAP, NOWIKI]) {
     const root = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
     roots[name] = root;
     // Activity ranks by change recency alone, so the hours above are its order.
-    await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ activity: { agePenalty: 0, hubPenalty: 0, planBoost: 0, rows: 12 } }), "utf8");
+    const lang = name === NOWIKI ? { language: "no", defaultLens: "overview" } : {};
+    await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ activity: { agePenalty: 0, hubPenalty: 0, planBoost: 0, rows: 12 }, ...lang }), "utf8");
     for (const [rel, title, hours, , status] of PAGES) {
       const abs = path.join(root, rel);
       await mkdir(path.dirname(abs), { recursive: true });
@@ -176,6 +181,7 @@ test.beforeAll(async () => {
     }
   }
   await writeFile(path.join(roots[MAP]!, ".work-map.json"), mapJson(NOW - HOUR / 2), "utf8");
+  await writeFile(path.join(roots[NOWIKI]!, ".work-map.json"), mapJson(NOW - HOUR / 2, {}, NOWIKI), "utf8");
   ledger = await startLedger();
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
@@ -188,7 +194,7 @@ test.beforeAll(async () => {
       SCHEDULER_ENABLED: "false",
       WORK_MAP_WIKIS: "",
       WIKI_DIR: "",
-      WIKI_EXTRA: `${MAP}=${roots[MAP]},${NOMAP}=${roots[NOMAP]}`,
+      WIKI_EXTRA: `${MAP}=${roots[MAP]},${NOMAP}=${roots[NOMAP]},${NOWIKI}=${roots[NOWIKI]}`,
       CLAUDE_USAGE_URL: LEDGER_BASE,
     },
     stdio: "ignore",
@@ -955,5 +961,153 @@ test.describe("Wiki rail: group by effort", () => {
     // The poll runs every 5 s.
     await expect(page.locator("#wikiWorkCard")).toContainText("Alpha renamed", { timeout: 15_000 });
     await expect(headName(page, "alpha")).toHaveText("Alpha renamed");
+  });
+
+  // ── PR 2: the lens drives the rail (effort-headings D5–D7, D11) ──────────
+  const epsRows = (page: Page) =>
+    page.locator("#wikiList .wiki-list-item.member").evaluateAll(
+      (els) => els.filter((e) => (e.getAttribute("title") ?? "").includes("In the Epsilon work")).length,
+    );
+  const lensBtn = (page: Page, l: "overview" | "all") => page.locator(`#wikiList [data-rail-lens="${l}"]`);
+  const articleLens = (page: Page) =>
+    page.locator("#articleWrap .wiki-article").evaluate((el) => (el.classList.contains("lens-overview") ? "overview" : el.classList.contains("lens-all") ? "all" : null));
+  async function openPage(page: Page, rel: string, wiki = MAP, query = ""): Promise<void> {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${wiki}&relPath=${encodeURIComponent(rel)}${query}`);
+    await expect(page.locator(".wiki-article-head h1")).toBeVisible();
+    await expect(effortRows(page).first()).toBeVisible();
+  }
+
+  test("PR 2: the top-bar switch and v change the rail — All draws eight rows on the tree, Overview three, flat and calm", async ({ page }) => {
+    await openPage(page, "plans/alpha-one.md");
+    expect(await epsRows(page)).toBe(8);
+    await expect(lensBtn(page, "all")).toHaveAttribute("aria-pressed", "true");
+    await page.locator("#wikiBreadcrumb .wiki-lens-switch button[data-lens=\"overview\"]").click();
+    await expect.poll(() => epsRows(page)).toBe(3);
+    await expect(lensBtn(page, "overview")).toHaveAttribute("aria-pressed", "true");
+    // D6: a calm row shows no role chip, no work bar, no tree; in-flight keeps its pill.
+    await expect(pageRow(page, "plans/eps-1.md").locator(".wiki-effort-role")).toHaveCount(0);
+    await expect(pageRow(page, "plans/eps-1.md").locator(".wiki-status")).toHaveText("in-flight");
+    await expect(page.locator("#wikiList .wiki-list-item.tree")).toHaveCount(0);
+    // D3: the heading's line two is the summary's first sentence.
+    await expect(effortRow(page, "epsilon").locator(".wiki-effort-meta")).toContainText("Ship Epsilon one");
+    await page.locator("body").click({ position: { x: 700, y: 5 } });
+    await page.keyboard.press("v");
+    await expect.poll(() => epsRows(page)).toBe(8);
+    expect(await page.evaluate((k) => localStorage.getItem(k), LENS_KEY)).toBe("all");
+  });
+
+  test("PR 2: the rail's switch changes the open article's lens and stores it; focus stays on the pressed button", async ({ page }) => {
+    await openPage(page, "plans/alpha-one.md");
+    await lensBtn(page, "overview").click();
+    await expect.poll(() => epsRows(page)).toBe(3);
+    await expect.poll(() => articleLens(page)).toBe("overview");
+    expect(await page.evaluate((k) => localStorage.getItem(k), LENS_KEY)).toBe("overview");
+    await expect(lensBtn(page, "overview")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(lensBtn(page, "all")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => epsRows(page)).toBe(8);
+    await expect(lensBtn(page, "all")).toBeFocused();
+    await expect.poll(() => articleLens(page)).toBe("all");
+  });
+
+  test("PR 2: on the start view (no article) the rail's switch stores the lens and repaints the rail; the next page opens in it", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${MAP}`);
+    await expect.poll(() => epsRows(page)).toBe(8);
+    await expect(page.locator("#articleWrap .wiki-article")).toHaveCount(0);
+    await lensBtn(page, "overview").click();
+    await expect.poll(() => epsRows(page)).toBe(3);
+    expect(await page.evaluate((k) => localStorage.getItem(k), LENS_KEY)).toBe("overview");
+    await expect(lensBtn(page, "overview")).toBeFocused();
+    await pageRow(page, "plans/gamma-one.md").click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Gamma one");
+    await expect.poll(() => articleLens(page)).toBe("overview");
+  });
+
+  test("PR 2: ?lens=overview is the article's alone — the rail stays in the stored lens", async ({ page }) => {
+    await page.addInitScript((k) => localStorage.setItem(k, "all"), LENS_KEY);
+    await openPage(page, "plans/alpha-one.md", MAP, "&lens=overview");
+    await expect.poll(() => articleLens(page)).toBe("overview");
+    await expect(lensBtn(page, "all")).toHaveAttribute("aria-pressed", "true");
+    expect(await epsRows(page)).toBe(8);
+  });
+
+  test("PR 2: on a language: no wiki with defaultLens overview the start view's rail opens in Oversikt, and «?» explains it in Norwegian", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${NOWIKI}`);
+    await expect(effortRows(page).first()).toBeVisible();
+    await expect(lensBtn(page, "overview")).toHaveText("Oversikt");
+    await expect(lensBtn(page, "all")).toHaveText("Alt");
+    await expect(lensBtn(page, "overview")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => epsRows(page)).toBe(3);
+    const help = page.locator("#wikiList [data-rail-help]");
+    await help.click();
+    await expect(pop(page)).toBeVisible();
+    await expect(pop(page)).toContainText("Om Activity"); // the heading reads Activity in every language
+    await expect(pop(page)).toContainText("Oversikt er den roligere sidelisten");
+    await expect(help).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(pop(page)).toBeHidden();
+    await expect(help).toBeFocused();
+  });
+
+  test("PR 2: the switch and «?» show only while an effort fold draws", async ({ page }) => {
+    await open(page, NOMAP);
+    await expect(page.locator("#wikiList [data-rail-lens], #wikiList [data-rail-help]")).toHaveCount(0);
+    await open(page);
+    await expect(page.locator("#wikiList [data-rail-help]")).toHaveCount(1);
+    await page.locator("#wikiOptionsBtn").click();
+    await page.locator("#wikiGroupEfforts").uncheck();
+    await expect(page.locator("#wikiList [data-rail-lens], #wikiList [data-rail-help]")).toHaveCount(0);
+    await page.locator("#wikiGroupEfforts").check();
+  });
+
+  test("PR 2: a reveal and an Agent-free background repaint leave the rail's lens alone; the next navigation picks up another tab's choice", async ({ page }) => {
+    await openPage(page, "plans/alpha-one.md");
+    expect(await epsRows(page)).toBe(8);
+    // Another tab stores Overview; this tab repaints the rail in the background.
+    await page.evaluate((wiki) => {
+      localStorage.setItem("muninn.wiki.lens.v1", "overview");
+      const key = `muninn.wiki.threadPin.v1:${wiki}`;
+      localStorage.setItem(key, "plans/beta-thread.md");
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    }, MAP);
+    await page.waitForTimeout(300);
+    expect(await epsRows(page)).toBe(8);
+    await pageRow(page, "plans/gamma-one.md").click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Gamma one");
+    await expect.poll(() => epsRows(page)).toBe(3);
+  });
+
+  test("PR 2: an in-place reload (a fact-check append) leaves the rail's lens alone; the next navigation picks up another tab's choice", async ({ page }) => {
+    await page.route("**/api/wiki/factcheck?**", (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+        body: `event: done\ndata: ${JSON.stringify({ answer: "Alt stemmer.", baseHash: "h1" })}\n\n`,
+      }),
+    );
+    await page.route("**/api/wiki/factcheck/append", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ written: true }) }),
+    );
+    await openPage(page, "plans/alpha-one.md");
+    expect(await epsRows(page)).toBe(8);
+    // Another tab stores Overview, with no event here.
+    await page.evaluate(() => localStorage.setItem("muninn.wiki.lens.v1", "overview"));
+    let refetched = 0;
+    page.on("request", (r) => {
+      if (r.url().includes("/api/wiki/page?") && r.url().includes("alpha-one")) refetched++;
+    });
+    await page.locator("#wikiFactcheckArticleBtn").dispatchEvent("mousedown");
+    await page.locator("#wikiFactcheckAppendBtn").click();
+    await expect.poll(() => refetched).toBe(1);
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Alpha one");
+    await page.waitForTimeout(300);
+    expect(await epsRows(page)).toBe(8);
+    await pageRow(page, "plans/gamma-one.md").click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Gamma one");
+    await expect.poll(() => epsRows(page)).toBe(3);
   });
 });

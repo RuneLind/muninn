@@ -24,6 +24,25 @@ export function setRailEfforts(index: Map<string, RailEffort> | null): Map<strin
   return index;
 }
 
+/** Whether the last paint drew an effort fold: the ACTIVITY heading's lens
+ *  switch and «?» show only then (effort-headings D7). */
+let foldsDrawn = false;
+
+export function setRailFoldsDrawn(drawn: boolean): boolean {
+  foldsDrawn = drawn;
+  return drawn;
+}
+
+export function railFoldsDrawn(): boolean {
+  return foldsDrawn;
+}
+
+/** Whether the last paint folded by a themes map's themes (D10). */
+export function railEffortsThemes(): boolean {
+  for (const e of railEfforts?.values() ?? []) return e.kind === "themes";
+  return false;
+}
+
 /** The effort with this id as the last paint drew it, or null. */
 export function railEffortById(id: string): RailEffort | null {
   for (const e of railEfforts?.values() ?? []) if (e.id === id) return e;
@@ -50,7 +69,7 @@ export function effortHeadingHtml(
   entry: Extract<RailEntry, { kind: "effort" }>,
   now: number,
   done: ReadonlySet<string>,
-  ctx: { href: string; forcedWhy: string },
+  ctx: { href: string; forcedWhy: string; summary?: string },
 ): string {
   const { effort } = entry;
   // A pinned page is still the effort's: the roll-up counts its ghost too.
@@ -70,6 +89,13 @@ export function effortHeadingHtml(
   ];
   const toggleTitle = `${why[0]}: ${why.slice(1).join(" · ")}`;
   const sep = '<span class="wiki-rollup-sep"> ·</span>';
+  // Line two: in Overview (`summary` given, D3) the state and the summary's
+  // first sentence on one clamped line; in All the page count and roll-up.
+  if (ctx.summary !== undefined) {
+    const stateWord = `<span class="wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`;
+    const line = ctx.summary ? `${stateWord}<span class="wiki-rollup-sep"> · </span>${esc(ctx.summary)}` : stateWord;
+    return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta wiki-effort-calm" title="${esc(ctx.summary)}">${line}</small>`, moves, age, what);
+  }
   const parts = [
     `<span class="wiki-rollup-part wiki-effort-state st-${esc(effort.state)}">${esc(effort.state)}</span>`,
     `<span class="wiki-rollup-part">${n} page${n === 1 ? "" : "s"}</span>`,
@@ -80,6 +106,20 @@ export function effortHeadingHtml(
   // The separator rides inside the part before it, so a wrapped line never
   // starts with one (the series roll-up's rule).
   const meta = parts.map((h, i) => (i < parts.length - 1 ? h.replace(/<\/span>$/, sep + "</span>") : h)).join(" ");
+  return headingHtml(entry, ctx, toggleTitle, `<small class="wiki-group-rollup wiki-effort-meta">${meta}</small>`, moves, age, what);
+}
+
+/** The heading's markup around its second line `metaHtml`. */
+function headingHtml(
+  entry: Extract<RailEntry, { kind: "effort" }>,
+  ctx: { href: string },
+  toggleTitle: string,
+  metaHtml: string,
+  moves: number,
+  age: string,
+  what: string,
+): string {
+  const { effort } = entry;
   const { href } = ctx;
   const infoOpen = effortPopoverOpenId() === effort.id;
   return (
@@ -94,7 +134,7 @@ export function effortHeadingHtml(
     (moves > 0 ? `<span class="wiki-effort-moves">✋ ${moves}</span>` : "") +
     (age ? `<span class="wiki-effort-age">${esc(age)}</span>` : "") +
     `</span></div>` +
-    `<small class="wiki-group-rollup wiki-effort-meta">${meta}</small>` +
+    metaHtml +
     `<a class="wiki-effort-open" href="${esc(href)}" data-effort-link="${esc(effort.id)}" aria-label="${esc(`Open the ${what} page: ${effort.name}`)}" title="${esc(`Open the ${what} page: ${effort.name}`)}">Open →</a>` +
     `</div>`
   );

@@ -319,7 +319,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-04, reader calm PR 2 fix round 2 batch 1 (a range reveal fires from both ends; a chip's offset skips comment siblings): +171 bytes from a2e7736a (1,051,149) to 1,051,320 (355,875 gzipped), so the pin moves to 1,051,500.
 // 2026-12-05, effort headings PR 1 with its fix rounds (the heading painter, the ⓘ popover with its close and refill rules, the derived-from tree): +7,869 bytes from 91fc0128 (1,051,320) to 1,059,189 at 1a3f3c43 (358,660 gzipped), so the pin moves to 1,059,300.
 // Its class check (one focus rule for every popover close, a document scroll follows): +323 bytes to 1,059,512 at f5389141, so the pin moves to 1,059,600.
-const WIKI_CLIENT_MAX_BYTES = 1_059_600;
+// 2026-12-05, effort headings PR 2 (the rail follows the lens: Overview rows, the heading's summary line, the Overview/All switch and «?» on Activity, the lens seam): +4,806 bytes from 6c74d93b (1,059,512) to 1,064,318 (360,492 gzipped), so the pin moves to 1,064,400.
+const WIKI_CLIENT_MAX_BYTES = 1_064_400;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -377,7 +378,10 @@ test("wikiClientScript stays under its size pin", async () => {
 // state to `enhanceReportBlocks` (the state lives in `wiki-report-blocks.ts`): 3,417.
 // Its fix round 1 batch 4: the status blocks' expanded state carried the same
 // way (its import and the option; the state lives in `wiki-lens.ts`): 3,419.
-const WIKI_BROWSER_MAX_LINES = 3_419;
+// 2026-12-05, effort headings PR 2: the rail's lens — one import, the listing
+// adoption's call and the page render's re-resolve (the state lives in
+// `wiki-rail-lens.ts`), and `chooseReaderLens` in `RailDeps`: 3,423.
+const WIKI_BROWSER_MAX_LINES = 3_423;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {
