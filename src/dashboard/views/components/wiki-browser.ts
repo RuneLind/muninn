@@ -145,6 +145,7 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
+import { adoptRailListing, chooseReaderLens, reresolveRailLens } from "./wiki-rail-lens.ts";
 import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
@@ -1762,6 +1763,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       const readerLang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
       // An in-place reload of this relPath (`inPlace &&`: a missing relPath never matches) or Back's place keeps the lanes (reader calm PR 2).
       const keptLens = inPlace && inPlace.relPath === data.meta.relPath ? inPlace.lens : null;
+      if (!keptLens && reresolveRailLens(storedLens())) renderList();
       const keptLanes = keptLens ? inPlace?.lanes : keptByPlace(place, currentRelPath, currentPageHash)?.lanes;
       enhanceReportBlocks(articleRoot, { language: readerLang, idLabels: reader?.idLabels, roles: reader?.roles, keptLanes });
       // `<Query>` result tables: header-click sorting. No-op without one.
@@ -2300,6 +2302,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   }
   // Re-parsed per field for the same reason; an absent block keeps the defaults.
   if (data.cullLabels && typeof data.cullLabels === "object") setCullLabels(data.cullLabels);
+  adoptRailListing(data.defaultLens, data.language, storedLens());
   // After the weights (it reads `workedGate`) and after `scannedAtMs` (so
   // `recencyNow()` is anchored).
   workedGate = workedGateFor(data.pages, activityWeights, recencyNow(), data.workedCoverage?.asOfMs);
@@ -2629,6 +2632,7 @@ function railDeps(): RailDeps {
     openWorkCardMenu,
     openThreadRowMenu,
     showWorkBoundaryStatus,
+    chooseReaderLens,
   };
 }
 

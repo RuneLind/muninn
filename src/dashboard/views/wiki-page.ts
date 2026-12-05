@@ -1154,6 +1154,30 @@ function buildWikiPageCss(): string {
       content: ""; position: absolute; left: 16px; top: 0; height: 50%; width: 7px; pointer-events: none;
       border-left: 1px solid var(--border-secondary); border-bottom: 1px solid var(--border-secondary); border-bottom-left-radius: 4px;
     }
+    /* The ACTIVITY heading's lens switch and «?» (effort-headings D5, D7),
+       drawn while an effort fold draws. Mixed case: the heading's caps and
+       tracking are for its label only. */
+    .wiki-rail-lens {
+      margin-left: auto; display: inline-flex; border: 1px solid var(--border-secondary); border-radius: 999px;
+      overflow: hidden; text-transform: none; letter-spacing: 0;
+    }
+    .wiki-rail-lens-btn {
+      font: inherit; font-size: 10.5px; line-height: 16px; padding: 0 7px; border: 0;
+      background: none; color: var(--text-muted); cursor: pointer;
+    }
+    .wiki-rail-lens-btn[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); }
+    .wiki-rail-help {
+      flex: 0 0 auto; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border-secondary); border-radius: 50%;
+      background: none; color: var(--text-muted); font: inherit; font-size: 11px; line-height: 16px;
+      text-transform: none; letter-spacing: 0; cursor: pointer;
+    }
+    .wiki-rail-help:hover, .wiki-rail-help[aria-expanded="true"] { color: var(--accent-light); border-color: var(--accent); }
+    .wiki-rail-lens-btn:focus-visible, .wiki-rail-help:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    /* Overview's heading line two: the state and the summary's first sentence,
+       one clamped line (D3); the title holds the whole sentence. */
+    .wiki-effort-meta.wiki-effort-calm {
+      display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+    }
     /* The info popover (D3): one element on <body>, placed under its button. */
     .wiki-effort-pop {
       position: fixed; z-index: 60; box-sizing: border-box; overflow: auto; padding: 10px 12px;

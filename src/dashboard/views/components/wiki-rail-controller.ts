@@ -21,8 +21,11 @@ import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
 import { canEditSeriesPage, seriesMenuBtnHtml } from "./wiki-series-menu.ts";
 import { workMapDoneSet, type IndexCoverage } from "./wiki-start-cards.ts";
 import { EFFORTS_OFF_TOGGLE_KEY, effortsOn, effortsToggleWords } from "./wiki-effort-rail.ts";
-import { initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
-import { effortHeadingHtml, effortProse, railEffortById, setRailEfforts, treeGuidesHtml } from "./wiki-effort-heading.ts";
+import { helpPopoverOpen, initEffortPopover, syncEffortPopover } from "./wiki-effort-popover.ts";
+import { effortHeadingHtml, effortProse, railEffortById, railEffortsThemes, railFoldsDrawn, setRailEfforts, setRailFoldsDrawn, treeGuidesHtml } from "./wiki-effort-heading.ts";
+import { chooseRailLens, railLanguage, railLens } from "./wiki-rail-lens.ts";
+import { firstSummarySentence, railHelpHtml, railLensControlsHtml } from "./wiki-rail-lens-view.ts";
+import { LENS_CHOSEN_EVENT } from "./wiki-lens.ts";
 import { railIssuePillsHtml } from "./wiki-issue-pills.ts";
 import { leaveFocusMode } from "./wiki-pane-toggle.ts";
 import { revealScrollTop, rowFullyVisible } from "./wiki-rail-reveal.ts";
@@ -167,6 +170,7 @@ export interface RailDeps {
   openWorkCardMenu(btn: HTMLElement): void; // relayed: ⋯ menus
   openThreadRowMenu(btn: HTMLElement): void; // relayed: ⋯ menus
   showWorkBoundaryStatus(text: string | null): void; // relayed: ⋯ menus
+  chooseReaderLens(lens: "overview" | "all"): void; // the rail's lens switch (effort-headings D11)
 }
 
 /** Set once, by {@link initRail}, before anything here runs. */
@@ -919,6 +923,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       showRetired: showRetired(),
       familiesOn: familiesOn(),
       effortsOn: effortsGrouped(),
+      lens: railLens(),
       pins,
       openFolds,
       openRelPath: deps.currentRelPath() || undefined,
@@ -937,6 +942,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   );
   workCardsDrawn = railInput.threads ?? [];
   const rail = buildRail(railInput);
+  // The ACTIVITY heading's lens switch and «?» draw only while a fold does (D7).
+  const foldsDraw = setRailFoldsDrawn(rail.entries.some((x) => x.kind === "effort"));
   // The open page's sessions used to be a section at the head of this rail. They
   // are now rows in the chain under the page title, which is where they have
   // room; `railListHtml` below still owns the empty state, because the rule that
@@ -1018,6 +1025,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       html +=
         `<div class="wiki-list-sec" data-section="${esc(entry.section)}">` +
         `<span class="wiki-sec-label">${esc(entry.label)}</span>` +
+        (entry.section === "activity" && foldsDraw ? railLensControlsHtml(railLens(), railLanguage(), helpPopoverOpen()) : "") +
         `</div>`;
       return;
     }
@@ -1120,6 +1128,7 @@ export function renderList(cause: "storage" | "local" = "local"): void {
       html += effortHeadingHtml(entry, now, effortDone, {
         href: effortHrefFor(deps.WIKI(), deps.filters, entry.effort.id),
         forcedWhy: forcedOpenWhy("group"),
+        ...(entry.calm ? { summary: firstSummarySentence(effortProse(entry.effort.takeaway || entry.effort.oneLine, deps.allPages())) } : {}),
       });
       return;
     }
@@ -1247,7 +1256,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     // because a dot cannot: the words live in the reader header.
     const latestWhy = entry.latest ? "newest plan in this series that is not retired" : "";
     const threadWhy = entry.thread ? `In the ${entry.thread.name} work thread` : "";
-    const pills = railIssuePillsHtml(p.issues, (id) => deps.trackerLabels()[id] ?? "");
+    // Overview's calm row (D6) hides the issue pills with the other marks.
+    const pills = entry.calm ? "" : railIssuePillsHtml(p.issues, (id) => deps.trackerLabels()[id] ?? "");
     // A retired row (the toggle is on, or a search found it) says so on hover;
     // the row itself is muted by `.culled` and grows no element.
     const culledWhy = p.culled ? cullLabels().marker : "";
@@ -1312,8 +1322,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
     // The work bar goes FIRST, into the meta line's icon gutter (`wiki-page.ts`),
     // so it takes no room from the marks: pill + ⚑ + ✋ 12 + NEW + bar in line
     // left the chip 36px at the 260px rail, under its 46px floor, and it wrapped.
-    const subItems =
-      workBarHtml(p, now) +
+    // Overview's calm row in an effort fold (D6): ✋, and a status pill only
+    // for in-flight and blocked; the fold chip stays, it is a control.
+    const subItems = entry.calm
+      ? (p.plan_status === "in-flight" || p.plan_status === "blocked" ? statusPillHtml(p) : "") + movesFlagHtml(p) + chipSlot
+      : workBarHtml(p, now) +
       statusPillHtml(p) +
       followupFlagHtml(p) +
       movesFlagHtml(p) +
@@ -1676,6 +1689,9 @@ export function railControlSelector(el: Element | null): string | null {
     // effort repaints the rail.
     "data-effort-link",
     "data-effort-info",
+    // The ACTIVITY heading's lens buttons (by lens) and its «?».
+    "data-rail-lens",
+    "data-rail-help",
   ]) {
     const v = el.getAttribute(attr);
     if (v !== null) return at(attr, v);
@@ -1739,6 +1755,7 @@ export function initRail(d: RailDeps): void {
     hrefFor: (id) => effortHrefFor(deps.WIKI(), deps.filters, id),
     prose: (raw) => effortProse(raw, deps.allPages()),
     restoringFocus: () => restoringRailFocus,
+    help: () => (railFoldsDrawn() ? railHelpHtml(railLanguage(), railEffortsThemes(), getWorkMapRunAt()) : null),
   });
   pins = readPins(deps.WIKI());
   openFolds = readFolds(deps.WIKI());
@@ -1772,9 +1789,20 @@ export function registerRail(): void {
    * document synchronously, before any document listener runs. The rule stands as
    * a rule; the story about it was invented.
    */
+  // The reader chose a lens anywhere (effort-headings D11): Overview or All
+  // repaints the rail in it; Agent is ignored.
+  document.addEventListener(LENS_CHOSEN_EVENT, (e) => {
+    if (chooseRailLens((e as CustomEvent<{ lens?: string }>).detail?.lens)) renderList();
+  });
   document.getElementById("wikiList")!.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (!target.closest) return;
+    const lensBtn = target.closest("[data-rail-lens]");
+    if (lensBtn) {
+      const l = lensBtn.getAttribute("data-rail-lens");
+      if (l === "overview" || l === "all") deps.chooseReaderLens(l);
+      return;
+    }
     // A click outside the open Group menu closes it in the pressed control's own
     // render, which also refocuses that control; the document handler below
     // repaints only when no render here removed the menu.

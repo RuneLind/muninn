@@ -29,6 +29,10 @@ import type { ListingMirrorStatus } from "./wiki-mirror-status.ts";
  *  It lives here rather than in `wiki-browser.ts` so this module can name it
  *  concretely instead of carrying a single-use type parameter. */
 export interface WikiPagesResponse {
+  /** The rail's lens inputs (effort-headings D5, D7): the wiki's default lens
+   *  and its language. Absent from an older server. */
+  defaultLens?: string | null;
+  language?: string;
   pages: WikiListing[];
   scannedAt: number | null;
   /** The owner is set and this wiki takes answers, so `movesWaiting` applies. */

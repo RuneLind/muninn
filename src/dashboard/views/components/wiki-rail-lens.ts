@@ -6,9 +6,16 @@
  * where the article resolves its own (never on an in-place reload or a
  * background repaint), and set when the reader chooses Overview or All. Agent
  * and a reveal leave it as it is.
+ *
+ * `wiki-browser.ts` calls {@link adoptRailListing} where it adopts each
+ * listing (the caller's repaint shows the result) and {@link reresolveRailLens}
+ * where the page render resolves the article's lens, skipping an in-place
+ * reload. `chooseReaderLens` is re-exported for its `RailDeps` entry, so the
+ * shell keeps one import line for the rail's lens.
  */
 
 import { resolveRailLens, type StoredLens } from "../../../format/reader-lens.ts";
+export { chooseReaderLens } from "./wiki-lens.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 interface RailListingLens {

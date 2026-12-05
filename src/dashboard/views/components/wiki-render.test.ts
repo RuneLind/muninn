@@ -377,7 +377,10 @@ test("wikiClientScript stays under its size pin", async () => {
 // state to `enhanceReportBlocks` (the state lives in `wiki-report-blocks.ts`): 3,417.
 // Its fix round 1 batch 4: the status blocks' expanded state carried the same
 // way (its import and the option; the state lives in `wiki-lens.ts`): 3,419.
-const WIKI_BROWSER_MAX_LINES = 3_419;
+// 2026-12-05, effort headings PR 2: the rail's lens — one import, the listing
+// adoption's call and the page render's re-resolve (the state lives in
+// `wiki-rail-lens.ts`), and `chooseReaderLens` in `RailDeps`: 3,423.
+const WIKI_BROWSER_MAX_LINES = 3_423;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {
