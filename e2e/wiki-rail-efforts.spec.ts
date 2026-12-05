@@ -108,7 +108,8 @@ function serMapJson(runAtMs: number): string {
     version: 1, wiki: SER, runAtMs, model: "test-model",
     coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 3, threads: 0, logEntries: 0, digestChars: 1, warnings: [] },
     summary: "", themes: [], needsYou: [],
-    efforts: [e("prod", "Prod work"), e("rev", "Rev work"), e("meth", "Meth work")],
+    // Meth's long name makes Shipping pipeline's shelf line wrap at 300 px.
+    efforts: [e("prod", "Prod work"), e("rev", "Rev work"), e("meth", "Meth work across every pipeline review round")],
     loose: [],
   });
 }
@@ -1220,9 +1221,11 @@ test.describe("Wiki rail: a series inside its effort («Earlier work» PR 2, D8/
     await expect(subFold(page, "ship")).toHaveCount(0);
     await expect(shelfSeries(page, "ship")).toHaveCount(1);
     const line = shelfSeries(page, "ship").locator(".wiki-group-sub");
-    await expect(line).toHaveText("3 pages in Rev work, 2 in Meth work");
-    // Wrapped, never clipped, at the 300 px rail.
-    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(line).toHaveText("3 pages in Rev work, 2 in Meth work across every pipeline review round");
+    // Wrapped onto a second line, never clipped, at the 300 px rail.
+    const box = await line.evaluate((el) => ({ fits: el.scrollWidth <= el.clientWidth, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight || "14")) }));
+    expect(box.fits).toBe(true);
+    expect(box.lines).toBeGreaterThanOrEqual(2);
     await expect(page.locator("#wikiList .wiki-list-shelf")).toContainText("1 series");
   });
 

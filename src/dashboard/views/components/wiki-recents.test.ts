@@ -3921,6 +3921,17 @@ describe("buildRail — a series inside its effort (plan muninn-wiki-rail-earlie
     expect(nestedRows("all").some((r) => r.calm)).toBe(false);
   });
 
+  test("fix round 1 batch 3: an attachment child carrying the series key is no member, so its fold does not count it", () => {
+    // 1 of 5 members in Prod (20%) stays. Counting fag-1's same-stem child
+    // too would make it 2 of 5 (40%) and move the series.
+    const spec = seriesPages("fag", "Fag RAG", 5, [E.prod]);
+    const kid = page({ relPath: "plans/fag-1.html", series: "fag", parent: "plans/fag-1.mdx", pairedBy: "stem" });
+    const m = world([...spec, { page: kid, effort: E.prod }]);
+    expect(inEffort(m)).toEqual([]);
+    const g = m.entries.find((e): e is Group => e.kind === "group" && e.section === "series")!;
+    expect(g.census).toEqual({ shown: 4, total: 5, elsewhere: [{ name: "Effort prod", n: 1 }] });
+  });
+
   test("effort mode off: no series moves and the census is today's", () => {
     const spec = seriesPages("fag", "Fag RAG", 5, [E.prod, E.prod]);
     const m = world(spec, { efforts: undefined, activity: [], seriesGroups: groupSeries(spec.map((x) => x.page), spec.map((x) => x.page), NOW) });

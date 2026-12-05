@@ -1265,9 +1265,10 @@ export type RailEntry =
       census?: {
         shown: number;
         total: number;
-        /** SHELF series only (D8): the effort folds holding the series' other
-         *  pages in this render, most first, so the line names them instead of
-         *  reading as a filter. Absent when no fold holds one. */
+        /** A series on the shelf or at an effort fold's foot (D8), never one in
+         *  Activity (D9): the effort folds holding its other pages in this
+         *  render, most first, so the line names them instead of reading as a
+         *  filter. Absent when no fold holds one. */
         elsewhere?: { name: string; n: number }[];
       };
       /** True when the group is CLOSED, so its members are not emitted. */

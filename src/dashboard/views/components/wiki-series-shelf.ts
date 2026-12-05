@@ -29,7 +29,7 @@ const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? o
 
 /**
  * A series' census line: «N of M shown» when a facet hides part of it, or,
- * on the shelf, the effort folds that hold the rest (D8): «13 pages in
+ * on the shelf and in a fold's sub-fold title, the effort folds that hold the rest (D8): «13 pages in
  * Vedtaksmetadata (8308), 2 in E2E». Pages neither drawn nor in a fold (a
  * facet hid them) close the line as «N not shown». "" when there is none.
  */
