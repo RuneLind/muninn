@@ -210,12 +210,13 @@ const FOCUS_SECTIONS: readonly { sel: string; key?: string }[] = [
 ];
 
 /** Where a focused control sits in its card: its kind, its key (the page it
- *  names), its prose section (index and key into FOCUS_SECTIONS, or none) and
+ *  names), its prose section (index into FOCUS_SECTIONS, key, and which of
+ *  the sections with that key it is: two needs may share a title; or none) and
  *  which occurrence of that kind and key it is within the section. */
 export interface FocusSpot {
   kind: number;
   key: string | null;
-  section: { i: number; key: string | null } | null;
+  section: { i: number; key: string | null; ord: number } | null;
   n: number;
 }
 
@@ -241,7 +242,9 @@ export function focusSpotOf(card: Element, el: Element | null): FocusSpot | null
       const s = FOCUS_SECTIONS[i]!;
       const sec = hit.closest(s.sel);
       if (!sec || !card.contains(sec)) continue;
-      return { kind, key, section: { i, key: s.key ? sec.getAttribute(s.key) : null }, n: sameKind(sec, kind, key).indexOf(hit) };
+      const secKey = s.key ? sec.getAttribute(s.key) : null;
+      const ord = keyed(card, s.sel, s.key, secKey).indexOf(sec);
+      return { kind, key, section: { i, key: secKey, ord }, n: sameKind(sec, kind, key).indexOf(hit) };
     }
     return { kind, key, section: null, n: sameKind(card, kind, key).indexOf(hit) };
   }
@@ -254,9 +257,11 @@ export function focusSpotOf(card: Element, el: Element | null): FocusSpot | null
  *  else null. */
 export function focusSpotIn(card: Element, spot: FocusSpot): HTMLElement | null {
   const s = spot.section ? FOCUS_SECTIONS[spot.section.i] : undefined;
-  const sec = s ? keyed(card, s.sel, s.key, spot.section!.key)[0] : undefined;
+  const secs = s ? keyed(card, s.sel, s.key, spot.section!.key) : [];
+  const sec = secs[Math.min(spot.section?.ord ?? 0, secs.length - 1)];
   const same = sameKind(sec ?? card, spot.kind, spot.key);
-  const n = sec ? spot.n : Infinity;
+  // A section that is gone (a ticked need): the card's last link to the page.
+  const n = sec || !spot.section ? spot.n : Infinity;
   return (same[Math.min(n, same.length - 1)] as HTMLElement | undefined) ?? (sec ? focusSpotIn(card, { ...spot, section: null, n: Infinity }) : null);
 }
 

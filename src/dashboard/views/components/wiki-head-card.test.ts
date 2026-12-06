@@ -276,6 +276,37 @@ describe("focus across a redraw that adds or drops a need", () => {
   });
 });
 
+// PR 943 fix round 1.
+describe("focus across a redraw: fix round 1", () => {
+  const doc = new Window().document as unknown as Document;
+  const card = (html: string) => {
+    const d = doc.createElement("div");
+    d.innerHTML = html;
+    return d.firstElementChild!;
+  };
+  test("a control outside the prose sections keeps its occurrence", () => {
+    const html = '<div><button class="wiki-hc-go" data-series-go="p">1</button><button class="wiki-hc-go" data-series-go="p">2</button></div>';
+    const before = card(html), after = card(html);
+    const first = (c: Element) => c.querySelectorAll(".wiki-hc-go")[0]!;
+    expect(focusSpotIn(after, focusSpotOf(before, first(before))!) === first(after)).toBe(true);
+  });
+  test("two needs with the same kind and title: focus stays on the second", () => {
+    const li = '<li data-need="decide|X"><a data-relpath="p" href="/p">p</a></li>';
+    const html = `<div><div class="wiki-hc-needs"><ul>${li}${li}</ul></div></div>`;
+    const before = card(html), after = card(html);
+    const second = (c: Element) => c.querySelectorAll("a")[1]!;
+    expect(focusSpotIn(after, focusSpotOf(before, second(before))!) === second(after)).toBe(true);
+  });
+  test("its section gone, focus goes to the page's LAST link in the card", () => {
+    const need = '<li data-need="decide|Gone"><a data-relpath="p" href="/p">p</a></li>';
+    const rest = '<p class="wiki-hc-oneline"><a data-relpath="p" href="/p">a</a></p><p class="wiki-hc-next"><a data-relpath="p" href="/p">b</a></p>';
+    const before = card(`<div><div class="wiki-hc-needs"><ul>${need}</ul></div>${rest}</div>`);
+    const after = card(`<div>${rest}</div>`);
+    const spot = focusSpotOf(before, before.querySelector("li a"))!;
+    expect(focusSpotIn(after, spot) === after.querySelector(".wiki-hc-next a")).toBe(true);
+  });
+});
+
 describe("lastWorkedDay", () => {
   test("the newest day with a commit or a session; none for an idle effort", () => {
     expect(lastWorkedDay([{ day: "2026-12-01", commits: 0, sessions: 1 }, { day: "2026-12-04", commits: 0, sessions: 0 }])).toBe("2026-12-01");
