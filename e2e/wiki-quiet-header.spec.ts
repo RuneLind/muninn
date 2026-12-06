@@ -30,7 +30,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
@@ -49,6 +49,9 @@ const WIKI_EN = "e2e-quiet-en";
 const REL = "plans/lykt.mdx";
 const ANSWERS_REL = "plans/svar.mdx";
 const CREATED_REL = "plans/ny-lykt.mdx";
+/** Long Norwegian dates: an old `created` and a file last changed three days
+ *  ago, «opprettet 15.09 · oppdatert for 3 dager siden» (PR 947 fix round 1). */
+const LONG_DATES_REL = "plans/gamle-lykter.mdx";
 const YEAR = new Date().getFullYear();
 
 const PAGE = (lang: "no" | "en") =>
@@ -239,6 +242,10 @@ test.beforeAll(async () => {
   // A page with a `<Question>`: the answer export mounts in the tools.
   await writeFile(path.join(root, "no", ANSWERS_REL), ["---", "title: Svar om lyktene", "type: plan", "---", "", '<Question id="q-1">', "", "**Hvilken farge?**", "", "</Question>", ""].join("\n"), "utf8");
   // A page created and never updated: no date in the status line.
+  const longDates = path.join(root, "no", LONG_DATES_REL);
+  await writeFile(longDates, ["---", "title: Gamle lykter", "type: plan", `created: ${YEAR - 1}-09-15`, "---", "", "De gamle lyktene står.", ""].join("\n"), "utf8");
+  const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000);
+  await utimes(longDates, threeDaysAgo, threeDaysAgo);
   await writeFile(path.join(root, "no", CREATED_REL), ["---", "title: Ny lykt ved dammen", "type: plan", `created: ${YEAR}-05-04`, "---", "", "Lykten ved dammen er bestilt.", ""].join("\n"), "utf8");
   await writeFile(path.join(root, "no", LONG_TITLE_REL), LONG_TITLE_PAGE, "utf8");
   // An explainer: no lens, so the tools stay displayed whatever «Mer» does.
@@ -351,6 +358,9 @@ const barOrder = (page: Page) =>
       .map((c) => (c.tagName === "TEMPLATE" ? "TEMPLATE" : c.className.split(" ")[0]!))
       .filter((c) => c !== "wiki-bc-date" && c !== "wiki-bc-date-one"),
   );
+/** Two frames: row 1's dates and Discuss are placed by a ResizeObserver
+ *  (placeBarRow1), which runs at the next rendering step after a resize. */
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 const lensOf = (page: Page) =>
   page.locator(".wiki-article").evaluate((el) => (el.classList.contains("lens-overview") ? "overview" : "all"));
 const about = (page: Page) => page.locator("#wikiAboutPage");
@@ -1269,6 +1279,7 @@ test.describe("Wiki reader: the quiet header", () => {
       await expect(one, lens).toBeHidden();
       expect(await place(page, ".wiki-bc-date"), `${lens} slots`).toBe("row 1");
       await page.setViewportSize({ width: 1000, height: 950 });
+      await settle(page);
       await expect(slots, lens).toBeHidden();
       await expect(one, lens).toBeVisible();
       // The file was written today, so `pageHeaderDates` gives an update: the word follows the slot.
@@ -1276,6 +1287,7 @@ test.describe("Wiki reader: the quiet header", () => {
       await expect(one).toHaveAttribute("title", new RegExp(`created ${YEAR}-05-04`));
       expect(await place(page, ".wiki-bc-date-one"), `${lens} one date at 1000px`).toBe("row 1");
       await page.setViewportSize({ width: 820, height: 950 });
+      await settle(page);
       await expect(one, lens).toBeVisible();
       expect(await place(page, ".wiki-bc-date-one"), `${lens} one date at 820px`).toBe("below");
     }
@@ -1435,6 +1447,7 @@ test.describe("Wiki reader: the quiet header", () => {
       await open(page, { rel: CREATED_REL, lens, width: 1920 });
       for (let width = 760; width <= 1920; width += 40) {
         await page.setViewportSize({ width, height: 950 });
+        await settle(page);
         const m = await page.evaluate(() => {
           const bar = document.getElementById("wikiBreadcrumb")!;
           const shown = Array.from(bar.querySelectorAll<HTMLElement>(":scope > .wiki-bc-date, :scope > .wiki-bc-date-one")).filter((e) => e.getClientRects().length);
@@ -1448,6 +1461,31 @@ test.describe("Wiki reader: the quiet header", () => {
           return { shown: shown.length, clipped, spread: Math.max(...row1) - Math.min(...row1), trail };
         });
         if (m.shown !== 1 || m.clipped || m.spread > 2 || m.trail < 120) bad.push(`${lens} ${width}px: ${JSON.stringify(m)}`);
+      }
+    }
+    expect(bad.join("\n")).toBe("");
+  });
+
+  // PR 947 fix round 1 batch 1 (finding 2): which date fits row 1 is measured
+  // from the dates' own width, not guessed per bar width, so long Norwegian
+  // dates never wrap row 1 or crush the trail.
+  test("long Norwegian dates: row 1 stays one line and the trail at least 140px, 760 to 1920px, both lenses", async ({ page }) => {
+    const bad: string[] = [];
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { rel: LONG_DATES_REL, lens, width: 1920 });
+      await expect(page.locator("#wikiBreadcrumb > .wiki-bc-date")).toContainText("for 3 dager siden");
+      for (let width = 760; width <= 1920; width += 20) {
+        await page.setViewportSize({ width, height: 950 });
+        await settle(page);
+        const m = await page.evaluate(() => {
+          const bar = document.getElementById("wikiBreadcrumb")!;
+          const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+          const trail = bar.querySelector(":scope > .wiki-bc-trail")!.getBoundingClientRect();
+          const mid = (r: DOMRect) => (r.top + r.bottom) / 2;
+          const shown = Array.from(bar.querySelectorAll<HTMLElement>(":scope > .wiki-bc-date, :scope > .wiki-bc-date-one")).filter((e) => e.getClientRects().length);
+          return { trail: Math.round(trail.width), moreOnTrailLine: Math.abs(mid(more) - mid(trail)) <= 2, shown: shown.length };
+        });
+        if (m.trail < 140 || !m.moreOnTrailLine || m.shown !== 1) bad.push(`${lens} ${width}px: ${JSON.stringify(m)}`);
       }
     }
     expect(bad.join("\n")).toBe("");

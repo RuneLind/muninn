@@ -12,7 +12,7 @@
  *   `#wikiBcTools`, displayed in All and in Overview only while «Mer» is
  *   open, so Overview is one row at rest; then «Mer»'s row («On this page»,
  *   D4, painted by `wiki-page-marks.ts`); no node moves. On a narrow bar the
- *   date, then Discuss, go to row 2 by container queries. «Mer» is a
+ *   date, then Discuss, go to row 2: {@link placeBarRow1} measures what fits. «Mer» is a
  *   disclosure toggled by its button or `m` ({@link toggleBarMore}): open,
  *   it displays its row in flow in the bar and, in Overview, the tools. Its
  *   state is remembered per lens ({@link storedMore}) and applied at each
@@ -259,10 +259,13 @@ function storeMore(lens: string | undefined, open: boolean): void {
   } catch { /* private mode, quota */ }
 }
 
-/** The reader opens or closes «Mer» (its button, `m`): set and remembered for the bar's lens. */
+/** The reader opens or closes «Mer» (its button, `m`): set, and remembered
+ *  for the bar's lens. A bar with no lens (an explainer) never has the memory
+ *  applied ({@link applyHeaderLens} is not called for it), so it does not
+ *  write it either: it would change what the next All page shows. */
 function chooseBarMore(bar: HTMLElement, open: boolean): void {
   setBarMore(bar, open);
-  storeMore(bar.dataset.lens, open);
+  if (bar.dataset.lens) storeMore(bar.dataset.lens, open);
 }
 
 /** Open or close «Mer» in `bar`, as its button does: what the `m` key calls.
@@ -353,6 +356,65 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
   });
 }
 
+/** The trail's width row 1 keeps before the dates or Discuss take any of it;
+ *  e2e/wiki-copy-path.spec.ts holds it above 120px from 760 to 1920px. */
+const TRAIL_FLOOR_PX = 140;
+
+/** What row 1 holds besides the trail, the switch and «Mer» (header follow-up):
+ *  the dates and 💬 Discuss, kept on row 1 only while the trail keeps
+ *  {@link TRAIL_FLOOR_PX}. Measured, since a date's width depends on its
+ *  language and slots (from «i dag» to «opprettet 15.09 · jobbet med for 6
+ *  dager siden · oppdatert for 3 dager siden», 434px; PR 947 fix round 1).
+ *  `data-dates` is `all` (every slot), `one` (D8's one date) or `below` (the
+ *  one date on row 2); `data-discuss` is `below` when Discuss goes to row 2
+ *  too. The dates leave row 1 before Discuss does. Does nothing while the bar
+ *  is not displayed. */
+export function placeBarRow1(bar: HTMLElement): void {
+  if (!bar.isConnected || bar.getClientRects().length === 0) return;
+  const full = bar.querySelector<HTMLElement>(":scope > .wiki-bc-date");
+  const one = bar.querySelector<HTMLElement>(":scope > .wiki-bc-date-one");
+  const discuss = bar.querySelector<HTMLElement>(":scope > .wiki-bc-discuss");
+  const width = (e: HTMLElement | null) => (e ? e.getBoundingClientRect().width : 0);
+  // Both date forms laid out out of flow, to read their own widths.
+  bar.dataset.dates = "measure";
+  const fullW = width(full);
+  const oneW = width(one);
+  const discussW = width(discuss);
+  const cs = getComputedStyle(bar);
+  const gap = parseFloat(cs.columnGap) || 0;
+  const content = bar.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+  // Row 1's pinned items: everything before the break but the trail, the dates and Discuss.
+  let pinned = 0;
+  for (const c of Array.from(bar.children)) {
+    if (c.classList.contains("wiki-bc-break")) break;
+    if (c === full || c === one || c === discuss || c.classList.contains("wiki-bc-trail")) continue;
+    const w = width(c as HTMLElement);
+    if (w > 0) pinned += w + gap;
+  }
+  let room = content - TRAIL_FLOOR_PX - pinned;
+  const discussUp = !discuss || room >= discussW + gap;
+  if (discuss && discussUp) room -= discussW + gap;
+  if (discussUp) delete bar.dataset.discuss;
+  else bar.dataset.discuss = "below";
+  if (!full && !one) delete bar.dataset.dates;
+  else if (discussUp && full && fullW > 0 && room >= fullW + gap) bar.dataset.dates = "all";
+  else if (discussUp && one && room >= oneW + gap) bar.dataset.dates = "one";
+  else bar.dataset.dates = "below";
+}
+
+/** Keep {@link placeBarRow1} right as the bar's width changes (the window,
+ *  the rail, the right pane), held on the bar like the other observers. */
+function watchBarRow1(bar: HTMLElement): void {
+  if (typeof ResizeObserver === "undefined") return;
+  const ro = new ResizeObserver(() => placeBarRow1(bar));
+  ro.observe(bar);
+  holdOnBar(bar, "row1", () => {
+    ro.disconnect();
+    delete bar.dataset.dates;
+    delete bar.dataset.discuss;
+  });
+}
+
 /** Wire «Mer»'s button in a freshly drawn bar (`m` reaches it through
  *  {@link toggleBarMore}). The bar has no lens until one is applied, and holds
  *  nothing from the page before. */
@@ -360,6 +422,7 @@ export function wireBarMore(bar: HTMLElement): void {
   releaseBar(bar);
   bar.removeAttribute(TITLE_OUT_ATTR);
   delete bar.dataset.lens;
+  watchBarRow1(bar);
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
   btn?.addEventListener("click", () => chooseBarMore(bar, btn.getAttribute("aria-expanded") !== "true"));
 }
@@ -381,6 +444,8 @@ export function applyHeaderLens(
     bar.dataset.lens = lens;
     setBarMore(bar, storedMore(lens), lens, false);
   }
+  // The switch is mounted by now; it is one of row 1's pinned items.
+  if (bar) placeBarRow1(bar);
   refocus(had, articleRoot, bar);
 }
 
@@ -466,32 +531,25 @@ export function quietHeaderCss(): string {
     .wiki-bc-break { flex: 0 0 100%; height: 0; }
     .wiki-bc-break ~ *, .wiki-bc-break ~ .wiki-bc-tools > * { margin-top: 7px; }
     /* Row 1 holds the trail, the dates, 💬 Discuss, the switch and «Mer» in
-       every lens (header follow-up); the trail is the only item that shrinks,
-       so the rest give way by the bar's content width (a container query: the
-       rail and the right pane, not the viewport, set it; 818px at a 1500px
-       viewport). Discuss, the switch and «Mer» take 274px and the gaps 40, so
-       the thresholds leave the trail about 140px or more: every date slot
-       (~184–250px) from 712px, D8's one date (~90px, every slot in its
-       title) from 541px; below that the one date, and below 460px Discuss
-       too, go to the row under it, ahead of the tools (\`order\` 1 on them
-       and the tools, so their own order holds; «Mer»'s row stays last). A
-       right pane opened at 1120px leaves a 438px bar, so this is not only a
-       phone's. e2e/wiki-copy-path.spec.ts holds the trail above 120px from
-       760 to 1920px. */
-    .wiki-breadcrumb { container: wiki-bar / inline-size; }
+       every lens (header follow-up). placeBarRow1 measures what fits while
+       the trail keeps 140px and writes data-dates / data-discuss: every slot,
+       D8's one date (every slot in its title), or the one date and then
+       Discuss on the row under it, ahead of the tools (\`order\` 1 on them
+       and the tools, so their own order holds; «Mer»'s row stays last).
+       Before it runs (or with no ResizeObserver) every slot shows. */
     .wiki-bc-date, .wiki-bc-date-one { flex-shrink: 0; white-space: nowrap; }
     .wiki-bc-date-one { display: none; }
-    @container wiki-bar (max-width: 711px) {
-      .wiki-bc-date { display: none; }
-      .wiki-bc-date-one { display: inline; }
-    }
-    @container wiki-bar (max-width: 540px) {
-      .wiki-bc-date-one, .wiki-bc-tools > * { order: 1; }
-      .wiki-bc-date-one { margin-top: 7px; }
-    }
-    @container wiki-bar (max-width: 459px) {
-      .wiki-bc-discuss { order: 1; margin-top: 7px; }
-    }
+    .wiki-breadcrumb[data-dates="one"] > .wiki-bc-date,
+    .wiki-breadcrumb[data-dates="below"] > .wiki-bc-date { display: none; }
+    .wiki-breadcrumb[data-dates="one"] > .wiki-bc-date-one,
+    .wiki-breadcrumb[data-dates="below"] > .wiki-bc-date-one { display: inline; }
+    .wiki-breadcrumb[data-dates="below"] > .wiki-bc-date-one,
+    .wiki-breadcrumb[data-discuss="below"] > .wiki-bc-discuss { order: 1; margin-top: 7px; }
+    .wiki-breadcrumb[data-dates="below"] .wiki-bc-tools > *,
+    .wiki-breadcrumb[data-discuss="below"] .wiki-bc-tools > * { order: 1; }
+    /* placeBarRow1 reads both forms' own widths out of flow, then sets the state. */
+    .wiki-breadcrumb[data-dates="measure"] > .wiki-bc-date,
+    .wiki-breadcrumb[data-dates="measure"] > .wiki-bc-date-one { display: inline; position: absolute; visibility: hidden; }
     /* D7, in every lens since the header follow-up: the trail ends at the
        folder until the title has scrolled out of the pane (data-title-out,
        watchTitleLeaf), and the leaf is then the way back to the top. An

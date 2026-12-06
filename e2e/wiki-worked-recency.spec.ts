@@ -657,6 +657,9 @@ test.describe("Wiki reader: worked-on recency", () => {
   test("acceptance 6 — the article header names the worked day, a later change, or no session", async ({
     page,
   }) => {
+    // Wide enough that the bar keeps every slot on row 1 (PR 947: a narrower
+    // bar shows D8's one date instead).
+    await page.setViewportSize({ width: 1920, height: 950 });
     const open = async (rel: string) => {
       await openReader(page, MARK);
       await page.goto(`${BASE}/wiki?wiki=${MARK}&relPath=${encodeURIComponent(rel)}`);
@@ -666,17 +669,19 @@ test.describe("Wiki reader: worked-on recency", () => {
     };
 
     let date = await open(MARK_WORKED);
-    await expect(date.locator(".wiki-bc-worked")).toHaveText("worked 2025-02-01");
+    // The bar's short day words (PR 947), every day as written in the title.
+    await expect(date.locator(".wiki-bc-worked")).toHaveText("worked 1 Feb 2025");
+    await expect(date).toHaveAttribute("title", /worked 2025-02-01/);
     await expect(date).not.toContainText("updated");
     await expect(date).not.toContainText("no session");
 
     date = await open(MARK_CHANGED);
-    await expect(date.locator(".wiki-bc-worked")).toHaveText("worked 2025-01-01");
-    await expect(date.locator(".wiki-bc-changed")).toHaveText("updated 2025-06-01");
+    await expect(date.locator(".wiki-bc-worked")).toHaveText("worked 1 Jan 2025");
+    await expect(date.locator(".wiki-bc-changed")).toHaveText("updated 1 Jun 2025");
 
     date = await open(MARK_NONE);
     await expect(date.locator(".wiki-bc-worked")).toHaveCount(0);
-    await expect(date.locator(".wiki-bc-fallback")).toHaveText("updated 2025-03-01");
+    await expect(date.locator(".wiki-bc-fallback")).toHaveText("updated 1 Mar 2025");
     await expect(date.locator(".wiki-bc-nosession")).toHaveText("no session");
     // Readable, not faint: --text-faint measures ~2.3:1 on the header ground.
     const [note, muted] = await date.locator(".wiki-bc-nosession").evaluate((e) => {

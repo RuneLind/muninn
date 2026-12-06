@@ -2219,7 +2219,8 @@ function buildWikiPageCss(): string {
          lens switch and «Mer»; a forced break (.wiki-bc-break) starts row 2,
          the tools, displayed in All and in Overview only while «Mer» is open,
          so Overview is one row at rest. Row 1 never wraps: the trail is its
-         only shrinkable item, the dates fold to one below 1000px, and
+         only shrinkable item, the dates and then Discuss leave it as
+         placeBarRow1 measures (the trail keeps 140px), and
          Discuss, the switch and «Mer» are pinned right, at the same x in
          every lens. Row 2 wraps within itself where its items do not fit. The
          Explained crumb is not in the bar (PR 940), so an Explain turn never

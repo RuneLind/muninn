@@ -223,6 +223,9 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
    * the trail 0px beside a 100%-wide break).
    */
   async function breadcrumbGeometry(page: import("@playwright/test").Page) {
+    // Row 1's dates and Discuss are placed by a ResizeObserver (placeBarRow1,
+    // PR 947), which runs at the next rendering step, before paint: read after it.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     return page.evaluate(() => {
       const trail = document.querySelector(".wiki-bc-trail");
       const bc = document.querySelector(".wiki-breadcrumb") as HTMLElement | null;

@@ -12,7 +12,7 @@ import { GlobalWindow } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
 import { applyLaneRoles, enhanceReportBlocks, readCounts, waitingForYou } from "../components/wiki-report-blocks.ts";
-import { barMarksHtml, legendHtml, statusLineHtml } from "../components/wiki-quiet-header.ts";
+import { MORE_KEY, applyHeaderLens, barMarksHtml, barMoreHtml, legendHtml, statusLineHtml, wireBarMore } from "../components/wiki-quiet-header.ts";
 import { escHtml } from "../components/escape.ts";
 import type { PageFileResult } from "../../../format/query-block.ts";
 
@@ -475,4 +475,41 @@ describe("the ✋ chip's title over every lane mix (class check, round 3)", () =
       expect(`${name}: ${title}`).toBe(`${name}: ${want === "own" ? "✋ Steps that wait for you" : "✋ Steps in the page's lanes, for whoever the lane names"}`);
     });
   }
+});
+
+// PR 947 fix round 1: «Mer» is remembered per lens (MORE_KEY). An explainer's
+// bar has no lens, so it neither applies nor writes the memory: before the
+// fix it wrote the All key, and the next All page opened with «Mer» open.
+describe("«Mer» memory on a bar with no lens (PR 947 fix round 1 batch 1)", () => {
+  const drawBar = (): HTMLElement => {
+    document.body.innerHTML =
+      `<div id="wikiBreadcrumb"><div class="wiki-bc-trail">a</div>${barMoreHtml("en")}<span class="wiki-bc-break"></span>` +
+      `<div class="wiki-bc-tools" id="wikiBcTools"><button>x</button></div>${barMarksHtml("en")}</div>`;
+    const bar = document.getElementById("wikiBreadcrumb")!;
+    wireBarMore(bar);
+    return bar;
+  };
+  const expanded = (bar: HTMLElement) => bar.querySelector("#wikiMoreBtn")!.getAttribute("aria-expanded");
+  test("opening «Mer» on an explainer leaves every lens's stored state alone", () => {
+    localStorage.setItem(MORE_KEY, JSON.stringify({ all: false }));
+    const explainer = drawBar();
+    explainer.querySelector<HTMLElement>("#wikiMoreBtn")!.click();
+    expect(expanded(explainer)).toBe("true");
+    expect(JSON.parse(localStorage.getItem(MORE_KEY)!)).toEqual({ all: false });
+    const next = drawBar();
+    applyHeaderLens(document, next, "all", null);
+    expect(expanded(next)).toBe("false");
+  });
+  test("a bar with a lens writes and applies its own key", () => {
+    localStorage.removeItem(MORE_KEY);
+    const bar = drawBar();
+    applyHeaderLens(document, bar, "all", null);
+    bar.querySelector<HTMLElement>("#wikiMoreBtn")!.click();
+    expect(JSON.parse(localStorage.getItem(MORE_KEY)!)).toEqual({ all: true });
+    const next = drawBar();
+    applyHeaderLens(document, next, "overview", null);
+    expect(expanded(next)).toBe("false");
+    applyHeaderLens(document, next, "all", null);
+    expect(expanded(next)).toBe("true");
+  });
 });
