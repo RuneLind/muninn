@@ -127,9 +127,9 @@ export function relativeDayWords(day: string, lang: Lang, now: Date): string {
 
 /** The word before Overview's one date in the top bar (D8 in mimir
  *  `plans/muninn-wiki-page-header-more`). */
-export const BAR_DATE_WORDS: Record<Lang, { worked: string; touched: string; updated: string; created: string }> = {
-  no: { worked: "jobbet med", touched: "berørt", updated: "oppdatert", created: "opprettet" },
-  en: { worked: "worked", touched: "touched", updated: "updated", created: "created" },
+export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string }> = {
+  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet" },
+  en: { worked: "worked", updated: "updated", created: "created" },
 };
 
 /** The reader's keys, as the `?` sheet lists them, in this order. `m` and

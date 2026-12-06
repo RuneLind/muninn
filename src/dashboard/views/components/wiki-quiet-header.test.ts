@@ -69,19 +69,25 @@ describe("the bar's dates (D8: one date in Overview, every slot in All)", () => 
     expect(barOneDateHtml({ created: "2026-12-01" }, "en", now)).toContain(">created 2 days ago</span>");
     expect(barOneDateHtml({}, "en", now)).toBe("");
   });
-  test("a page whose window holds only touches says «touched», not «worked» (D15; fix round 1 batch 4)", () => {
-    const touched = { ...dates, touched: { ms: 0, label: "2026-12-02", pass: false } };
-    expect(barOneDateHtml(touched, "en", now)).toContain(">touched 1 day ago</span>");
-    expect(barOneDateHtml(touched, "en", now)).not.toContain("wiki-bc-worked");
-    expect(barOneDateHtml(touched, "no", now)).toContain(">berørt for 1 dag siden</span>");
+  // Class check (round 3, PR 940): the one date follows the rail's rule for a
+  // touched page — its real date and word, with a dotted mark — in every state.
+  const touch = { ms: 0, label: "2026-12-02", pass: false };
+  test("touched, with a worked day: the worked day, worked ink, a dotted mark; the title names the touch", () => {
+    const html = barOneDateHtml({ worked: "2026-11-20", touched: touch }, "en", now);
+    expect(html).toContain('class="wiki-bc-date-one wiki-bc-worked wiki-bc-date-touched"');
+    expect(html).toContain(">worked 13 days ago</span>");
+    expect(html).toMatch(/title="[^"]*worked 2026-11-20[^"]*touched 2026-12-02/);
   });
-  test("a touched page with a dated status line gets no bar date either (fix round 2 batch 2)", () => {
-    const touched = { created: "2024-01-02", updated: "2024-03-01", touched: { ms: 0, label: "2026-12-02", pass: false } };
-    expect(barOneDateHtml(touched, "en", now, true)).toBe("");
+  test("touched, no worked day, a dated status line: no bar date", () => {
+    expect(barOneDateHtml({ created: "2024-01-02", updated: "2024-03-01", touched: touch }, "en", now, true)).toBe("");
   });
-  test("a touched page names its worked day, marked touched, as the rail and All do (D15; fix round 2 batch 2)", () => {
-    const t = { worked: "2026-11-20", touched: { ms: 0, label: "2026-12-02", pass: false } };
-    expect(barOneDateHtml(t, "en", now)).toContain(">touched 13 days ago</span>");
+  test("touched, no worked day, no dated status line: the update, marked; never the touch's day", () => {
+    const html = barOneDateHtml({ created: "2026-11-01", updated: "2026-11-23", touched: touch }, "no", now);
+    expect(html).toContain('class="wiki-bc-date-one wiki-bc-date-touched"');
+    expect(html).toContain(">oppdatert for 10 dager siden</span>");
+  });
+  test("not touched: no mark", () => {
+    expect(barOneDateHtml({ worked: "2026-12-02" }, "en", now)).not.toContain("wiki-bc-date-touched");
   });
   test("a frontmatter date with a time reads as its day (fix round 1 batch 4)", () => {
     expect(barOneDateHtml({ created: "2026-12-01 10:30" }, "en", now)).toContain(">created 2 days ago</span>");

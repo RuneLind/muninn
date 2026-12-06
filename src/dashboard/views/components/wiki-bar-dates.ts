@@ -53,8 +53,8 @@ export function barDatesHtml(dates: WikiHeaderDates): string {
   return slots.length ? `<span class="${BAR_DATE_CLASS}">` + slots.join(" · ") + "</span>" : "";
 }
 
-/** Overview's one date: «worked 1 day ago» (marked «touched» on a
- *  touched-only page, D15), else touched, else updated, else created, with
+/** Overview's one date: «worked 1 day ago», else updated, else created, with
+ *  a dotted mark on a touched-only page (D15, as the rail marks it), with
  *  every slot in its title. Empty when the page has no date, and when it has
  *  no worked day but the status line already shows a date (`statusLineDated`:
  *  the frontmatter `updated`), so Overview never shows two different
@@ -66,28 +66,25 @@ export function barOneDateHtml(
   statusLineDated = false,
 ): string {
   const w = BAR_DATE_WORDS[lang];
-  // State T/T0 (D15): the window holds only touches, so the worked day shows
-  // marked «touched», as the rail and All's slots show it; with no worked day
-  // a touch, like an update, gives way to a dated status line.
+  // The rail's rule (`workedChip`, D15): the page's real date — worked, else
+  // updated, else created — never the touch's own day. A touch (state T/T0)
+  // is a dotted mark, and the title names it; the word stays the date's own.
   const pick = dates.worked
-    ? dates.touched
-      ? { word: w.touched, day: dates.worked, cls: "" }
-      : { word: w.worked, day: dates.worked, cls: " wiki-bc-worked" }
+    ? { word: w.worked, day: dates.worked, cls: " wiki-bc-worked" }
     : statusLineDated
       ? null
-      : dates.touched
-        ? { word: w.touched, day: dates.touched.label, cls: "" }
-        : dates.updated
-          ? { word: w.updated, day: dates.updated, cls: "" }
-          : dates.created
-            ? { word: w.created, day: dates.created, cls: "" }
-            : null;
+      : dates.updated
+        ? { word: w.updated, day: dates.updated, cls: "" }
+        : dates.created
+          ? { word: w.created, day: dates.created, cls: "" }
+          : null;
   if (!pick) return "";
+  if (dates.touched) pick.cls += " wiki-bc-date-touched";
   const all = [
     dates.created && `created ${dates.created}`,
     dates.worked && `worked ${dates.worked}`,
     dates.updated && `updated ${dates.updated}`,
-    dates.touched && `touched ${dates.touched.label}`,
+    dates.touched && touchedLine(dates.touched),
   ].filter(Boolean).join(" · ");
   return (
     `<span class="${BAR_DATE_ONE_CLASS}${pick.cls}" title="${esc(all)}">` +

@@ -317,6 +317,8 @@ export function quietHeaderCss(): string {
     .wiki-bc-date-one { flex-shrink: 0; }
     /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
     .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
+    /* A touched-only page's date (D15): the rail's dotted mark. */
+    .wiki-bc-date-one.wiki-bc-date-touched { text-decoration: underline dotted; text-underline-offset: 2px; }
     /* The legend: a row of the bar in flow, under the rest, whatever is
        appended to the bar after it. */
     .wiki-bc-pop { order: 1; flex: 1 0 100%; min-width: 0; padding-top: 7px; border-top: 1px solid var(--border-secondary); font-size: 12px; }
