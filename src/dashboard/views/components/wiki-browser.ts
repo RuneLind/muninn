@@ -1251,7 +1251,6 @@ function projectHubChipHtml(m: WikiListing): string {
 /** The card under the head (D11–D13, `wiki-head-card.ts`): the page's effort,
  *  or its series, from the listing the rail holds and the cached work map. */
 function seriesStripHtml(m: WikiListing): string {
-  const runAt = getWorkMapRunAt();
   // D11: with no map yet the series card stands, and the card repaints when the
   // map lands (one shared GET), if the same view and page are still open. Every
   // head render asks: an article, an explainer, a series write's repaint.
@@ -1264,7 +1263,7 @@ function seriesStripHtml(m: WikiListing): string {
     pages: allPages,
     now: recencyNow(),
     map,
-    done: runAt !== null ? workMapDoneSet(runAt) : new Set(),
+    doneFor: workMapDoneSet,
     hrefFor: pageUrlByRelPath,
     editHtml: seriesEditable() && canEditSeriesPage(m.relPath) ? seriesEditBtnHtml(m.relPath) : "",
   });

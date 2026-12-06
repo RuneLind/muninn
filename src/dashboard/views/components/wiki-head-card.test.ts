@@ -5,7 +5,7 @@
  * listing.
  */
 import { describe, expect, test } from "bun:test";
-import { headCardHtml, lastWorkedDay, type HeadCardInput } from "./wiki-head-card.ts";
+import { headCardCss, headCardHtml, lastWorkedDay, type HeadCardInput } from "./wiki-head-card.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 
@@ -43,7 +43,7 @@ const workMap = (over: Record<string, unknown> = {}) =>
   }) as unknown as AnyWorkMap;
 
 const input = (p: WikiListing, map: AnyWorkMap | null, over: Partial<HeadCardInput> = {}): HeadCardInput => ({
-  page: p, pages: PAGES, now: NOW, map, done: new Set(), hrefFor: (r) => `/wiki?relPath=${r}`, editHtml: "", ...over,
+  page: p, pages: PAGES, now: NOW, map, doneFor: () => new Set(), hrefFor: (r) => `/wiki?relPath=${r}`, editHtml: "", ...over,
 });
 
 describe("which card (D11, D12)", () => {
@@ -80,7 +80,7 @@ describe("which card (D11, D12)", () => {
 });
 
 describe("the effort card (D11)", () => {
-  const html = headCardHtml(input(C, workMap(), { done: new Set(["decide|Already done"]), editHtml: '<button class="edit">edit series</button>' }));
+  const html = headCardHtml(input(C, workMap(), { doneFor: () => new Set(["decide|Already done"]), editHtml: '<button class="edit">edit series</button>' }));
   test("head: EFFORT name, state, last worked (the newest day with work), N pages", () => {
     expect(html).toMatch(/<span class="wiki-series-lbl">Effort<\/span><span class="wiki-series-name">Prod<\/span>/);
     expect(html).toContain(`last worked ${day(5)}`);
@@ -119,6 +119,37 @@ describe("state words (fix round 1)", () => {
     const odd = page("plans/odd.mdx", "Odd", { series: "trip", plan_status: "constructor", updated: day(1) } as Partial<WikiListing>);
     const html = headCardHtml({ ...input(odd, null), pages: [...PAGES, odd] });
     expect(html).toContain('title="Odd — constructor"');
+  });
+});
+
+describe("fix round 1 batch 2", () => {
+  test("the done set is read under the map's own run, as the rail and the effort page read it", () => {
+    const asked: number[] = [];
+    const map = workMap({ runAtMs: NOW + 5 });
+    const html = headCardHtml(input(C, map, { doneFor: (r: number) => (asked.push(r), new Set(r === NOW + 5 ? ["decide|Already done"] : [])) }));
+    expect(asked).toEqual([NOW + 5]);
+    expect(html).not.toContain("Already done");
+  });
+  test("the bar names every member and its state for a screen reader, oldest first, this page marked", () => {
+    const html = headCardHtml(input(A, workMap()));
+    const label = /class="wiki-hc-bar" role="img" aria-label="([^"]*)"/.exec(html)?.[1] ?? "";
+    for (const t of ["Alpha", "Beta", "Gamma"]) expect(label).toContain(t);
+    expect(label).toContain("Blocked");
+    expect(label).toContain("Alpha (this page) — Shipped");
+  });
+  test("a status with no colour of its own still draws a visible cell (not the border colour)", () => {
+    expect(headCardCss()).toMatch(/\.wiki-hc-cell \{[^}]*background: var\(--text-muted\)/);
+  });
+  test("«Live part» on a tie names the effort the map lists first", () => {
+    // Two efforts hold two members each: «Prod» (listed first in the map) holds Gamma
+    // and Eps, «Other» holds Beta and Delta2, the members the series meets first.
+    const D2 = page("plans/d2.mdx", "Delta2", { series: "trip", plan_status: "shipped", updated: day(40) } as Partial<WikiListing>);
+    const E = page("plans/e.mdx", "Eps", { series: "trip", plan_status: "shipped", updated: day(50) } as Partial<WikiListing>);
+    const map = workMap();
+    (map.efforts as unknown[]).push({ ...(map.efforts[0] as object), id: "other", name: "Other", pages: [{ id: "plans/b.mdx", role: "plan" }, { id: "plans/d2.mdx", role: "plan" }] });
+    (map.efforts[0] as { pages: unknown[] }).pages = [{ id: "plans/c.mdx", role: "plan" }, { id: "plans/e.mdx", role: "plan" }];
+    const html = headCardHtml({ ...input(A, map), pages: [A, B, C, D2, E, LONE] });
+    expect(html).toContain("Live part: 2 of 5 pages are in «Prod»");
   });
 });
 

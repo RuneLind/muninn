@@ -331,7 +331,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // Its fix round 1 batch 1 (the row's repaint compares what it wrote, a failed load empties it, an explainer mounts it): +344 bytes to 1,083,853 (366,958 gzipped), so the pin moves to 1,084,000.
 // Its fix round 1 batches 2–5 (the chips' words from the status line and countPillLabel, the legend's mark lines, the chip's age under a late line, a peek's clone counted nowhere): +273 bytes to 1,084,126, so the pin moves to 1,084,300.
 // 2026-12-06, page header PR 3 (the effort card and the series card in place of the timeline, `wiki-head-card.ts`): +3,045 bytes from 0b2fde3f (1,084,298) to 1,087,343, so the pin moves to 1,087,500.
-const WIKI_CLIENT_MAX_BYTES = 1_087_500;
+// Its fix round 1 batches 1–2 (headCardMap, state words, the bar's spoken label, the tie rule): 1,087,664, so 1,087,800.
+const WIKI_CLIENT_MAX_BYTES = 1_087_800;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

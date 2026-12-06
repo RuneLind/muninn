@@ -46,8 +46,9 @@ export interface HeadCardInput {
   now: number;
   /** The cached work map for the listing's run, or null (none yet, a failed GET, no map). */
   map: AnyWorkMap | null;
-  /** The Needs-you items marked done for this run (`workMapDoneSet`). */
-  done: ReadonlySet<string>;
+  /** The Needs-you items marked done for a map run (`workMapDoneSet`), asked
+   *  with the map's own `runAtMs`, the key the start card writes under. */
+  doneFor: (runAtMs: number) => ReadonlySet<string>;
   /** A page's reader URL. */
   hrefFor: (rel: string) => string;
   /** «edit series» for this page, or "" where the write is refused. */
@@ -69,7 +70,7 @@ export function headCardHtml(i: HeadCardInput): string {
   const series = seriesOf(i);
   if (work && effort) return effortCardHtml(i, work, effort.id, series);
   if (!series) return "";
-  return seriesCardHtml(i, series, efforts);
+  return seriesCardHtml(i, series, efforts, work ? new Map(work.efforts.map((e, n) => [e.id, n])) : null);
 }
 
 interface SeriesView {
@@ -97,7 +98,11 @@ function seriesOf(i: HeadCardInput): SeriesView | null {
 
 /** The members' states as one bar, oldest to newest, the open page marked. */
 function seriesBarHtml(s: SeriesView, open: string): string {
-  const cells = seriesStripOrder(s.members)
+  const ordered = seriesStripOrder(s.members);
+  const spoken = ordered
+    .map((p) => `${displayTitleOf(p)}${normalizeRel(p.relPath) === open ? " (this page)" : ""} — ${planStateWord(p.plan_status, "en") ?? "no status"}`)
+    .join("; ");
+  const cells = ordered
     .map((p) => {
       const state = p.plan_status?.trim() || "none";
       const word = planStateWord(p.plan_status, "en") ?? "no status";
@@ -105,7 +110,7 @@ function seriesBarHtml(s: SeriesView, open: string): string {
       return `<span class="wiki-hc-cell plan-${esc(state)}${here ? " here" : ""}" title="${esc(`${displayTitleOf(p)} — ${word}`)}"></span>`;
     })
     .join("");
-  return `<div class="wiki-hc-bar" role="img" aria-label="${esc(`States of the ${s.members.length} pages, oldest first`)}">${cells}</div>`;
+  return `<div class="wiki-hc-bar" role="img" aria-label="${esc(`States of the ${s.members.length} pages, oldest first: ${spoken}`)}">${cells}</div>`;
 }
 
 function continueHtml(s: SeriesView): string {
@@ -116,7 +121,12 @@ function continueHtml(s: SeriesView): string {
 
 /** D12: the series card. `efforts` is the work map's index, or null when none
  *  is known (not loaded, failed, no map, a themes map). */
-function seriesCardHtml(i: HeadCardInput, s: SeriesView, efforts: Map<string, { id: string; name: string }> | null): string {
+function seriesCardHtml(
+  i: HeadCardInput,
+  s: SeriesView,
+  efforts: Map<string, { id: string; name: string }> | null,
+  mapOrder: ReadonlyMap<string, number> | null,
+): string {
   const open = normalizeRel(i.page.relPath);
   let head =
     `<div class="wiki-series-strip">` +
@@ -128,12 +138,13 @@ function seriesCardHtml(i: HeadCardInput, s: SeriesView, efforts: Map<string, { 
   if (s.continueAt) head += sep + continueHtml(s);
   if (i.editHtml) head += sep + i.editHtml;
   head += `</div>`;
-  return `<div class="${SERIES_CARD_CLASS}">${head}${seriesBarHtml(s, open)}${livePartHtml(s, efforts)}</div>`;
+  return `<div class="${SERIES_CARD_CLASS}">${head}${seriesBarHtml(s, open)}${livePartHtml(s, efforts, mapOrder)}</div>`;
 }
 
 /** «Live part: K of N pages are in «<effort>»» for the effort holding most
- *  members (each counted once, its first effort in map order); "" for none. */
-function livePartHtml(s: SeriesView, efforts: Map<string, { id: string; name: string }> | null): string {
+ *  members (each counted once, its first effort in map order), the effort the
+ *  map lists first on a tie; "" for none. */
+function livePartHtml(s: SeriesView, efforts: Map<string, { id: string; name: string }> | null, mapOrder: ReadonlyMap<string, number> | null): string {
   if (!efforts) return "";
   const counts = new Map<string, { name: string; n: number }>();
   for (const p of s.members) {
@@ -143,8 +154,9 @@ function livePartHtml(s: SeriesView, efforts: Map<string, { id: string; name: st
     c.n++;
     counts.set(e.id, c);
   }
-  let best: { name: string; n: number } | null = null;
-  for (const c of counts.values()) if (!best || c.n > best.n) best = c;
+  let best: { id: string; name: string; n: number } | null = null;
+  const rank = (id: string) => mapOrder?.get(id) ?? Infinity;
+  for (const [id, c] of counts) if (!best || c.n > best.n || (c.n === best.n && rank(id) < rank(best.id))) best = { id, ...c };
   if (!best) return "";
   return `<div class="wiki-hc-live">Live part: ${best.n} of ${plural(s.members.length, "page")} ${best.n === 1 ? "is" : "are"} in «${esc(best.name)}»</div>`;
 }
@@ -171,7 +183,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const raw = (map.efforts as readonly WorkMapEffort[]).find((e) => e.id === id);
   // A work map's efforts (the caller passes no themes map).
   const joined = (joinWorkMap(map, i.pages, i.now).efforts as readonly { id: string; pages: Parameters<typeof lineageOrder<WikiListing>>[0] }[]).find((e) => e.id === id);
-  if (!raw || !joined) return series ? seriesCardHtml(i, series, null) : "";
+  if (!raw || !joined) return series ? seriesCardHtml(i, series, null, null) : "";
   const byKey = new Map<string, CardPage>(i.pages.map((p) => [normalizeRel(p.relPath), p as unknown as CardPage]));
   // A prose link keeps its real href; the article's delegate opens its `data-relpath` in place.
   const prose = (s: string) => proseHtml(s, byKey, i.hrefFor);
@@ -187,7 +199,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
     sep +
     `<span class="wiki-hc-meta">${plural(joined.pages.length, "page")}</span>` +
     `</div>`;
-  const needs = openNeeds(effortNeedItems(map.needsYou, id), i.done)
+  const needs = openNeeds(effortNeedItems(map.needsYou, id), i.doneFor(map.runAtMs))
     .map((n) => map.needsYou[n.i])
     .filter((n): n is NonNullable<typeof n> => !!n)
     .map((n) => `<li>${prose(n.title)}</li>`)
@@ -253,7 +265,9 @@ export function headCardCss(): string {
     .wiki-hc-series { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
     .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
     .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
-    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--border-primary); }
+    /* A state with no colour of its own (proposed, ready, superseded, none) is
+       --text-muted, which holds 4.5:1 as text and so 3:1 as a graphic. */
+    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-muted); }
     .wiki-hc-cell.plan-in-flight { background: var(--accent); }
     .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
     .wiki-hc-cell.plan-shipped { background: var(--status-success); }
