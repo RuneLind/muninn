@@ -161,6 +161,12 @@ const PROBES: ReadonlyArray<[string, () => Omit<RequestInit, "method">]> = [
 
 describe("every write route answers a non-JSON request with 415", () => {
 
+  test("every allowlist entry is a registered write route (no stale entries)", () => {
+    const registered = new Set(writeRoutes().routes);
+    const stale = [...UNGATED.keys()].filter((k) => !registered.has(k));
+    expect(stale).toEqual([]);
+  });
+
   test("an allowlisted route answers a cross-origin preflight as its reason says", async () => {
     // OPTIONS reaches a route's own preflight handler, and also any `app.all` or
     // `app.mount` handler; no allowlisted route is either today (0 ALL routes).

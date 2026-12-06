@@ -192,6 +192,12 @@ describe("readDotEnv + probeEnv on the raw bytes", () => {
     expect(await probeEnv("FOO", realDeps(dir))).toEqual(UNKNOWN1);
     expect(await probeEnv("BAR", realDeps(dir))).toEqual(UNKNOWN1);
   });
+  test("readDotEnv hands back the file's exact bytes; a missing file is no .env", async () => {
+    const raw = bytesOf(BOM, "A=1\n#", [0xff, 0xfe, 0x00], "\r\n");
+    const read = await readDotEnv(dotEnvDir(raw));
+    expect("bytes" in read && [...read.bytes]).toEqual([...raw]);
+    expect(await readDotEnv(testTempDirSync(path.join(tmpdir(), "env-names-none-")))).toEqual({ missing: true });
+  });
   bunTest("ill-formed UTF-8 in a comment, read through readDotEnv: the reader loses track at that line, though Bun loads the next key", async () => {
     const SEQS: number[][] = [[0xe2, 0x80], [0xc3], [0xff], [0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xf0, 0x9f], [0xf8, 0x88, 0x80, 0x80, 0x80]];
     for (let b = 0x80; b <= 0xff; b++) SEQS.push([b]);
