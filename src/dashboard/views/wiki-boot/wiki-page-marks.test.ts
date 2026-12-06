@@ -323,3 +323,18 @@ describe("the chips' words (fix round 1 batch 2)", () => {
     for (const t of titles) expect(`${t} in legend: ${sheet.includes(escHtml(t))}`).toBe(`${t} in legend: true`);
   });
 });
+
+describe("the status chip's age (fix round 1 batch 3)", () => {
+  test("a late status-date line lifted onto the status line hides the chip's age, as it hides the line's", async () => {
+    const wrap = render("Prose.\n", { plan_status: "blocked", status_date: "2026-09-16" });
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml("en");
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    const chip = () => bar.querySelector(".wiki-pm-status")?.textContent?.replace(/\s+/g, " ").trim();
+    expect(chip()).toBe("Blocked 81 d");
+    wrap.querySelector(".wiki-status-line > .wiki-sl-flags")!.innerHTML = '<span id="wikiStatusDate"><span data-status-date="late">⚠ late</span></span>';
+    await new Promise((r) => setTimeout(r, 0));
+    expect(chip()).toBe("Blocked");
+  });
+});

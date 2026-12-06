@@ -92,7 +92,7 @@ export function statusLineHtml(
   // D6: the state's age and, on a blocked plan, its reason, after the word.
   // The age carries the day count for «On this page»'s status chip.
   const age = word ? statusAgeDays(m.plan_status, m.status_date, now) : null;
-  const reason = word && m.plan_status?.trim() === "blocked" ? blockedReason(m.status_note) : null;
+  const reason = word && m.plan_status?.trim().toLowerCase() === "blocked" ? blockedReason(m.status_note) : null;
   const since =
     (age !== null ? `<span class="${SL_AGE_CLASS}" data-age-days="${age}">· ${esc(dayCountWords(age, lang))}</span>` : "") +
     (reason ? `<span class="${SL_REASON_CLASS}">· ${esc(reason)}</span>` : "");

@@ -26,7 +26,7 @@ import type { IdLabels } from "../../../format/reader-lens.ts";
 import { countPillLabel, decisionPillTarget, readCounts, STATUS_LANE_CLASS, waitingForYou } from "./wiki-report-blocks.ts";
 import { revealElement } from "./wiki-hash-target.ts";
 import { openKeySheet } from "./wiki-key-sheet.ts";
-import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_LANE_SLOT_CLASS, SL_STATE_CLASS, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
+import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_FLAGS_CLASS, SL_LANE_SLOT_CLASS, SL_STATE_CLASS, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
 
 export interface PageMark {
   kind: PageMarkKind;
@@ -71,7 +71,9 @@ function statusChipHtml(wrap: ParentNode, lang: QuestionLanguage): string {
   const status = state?.dataset.planStatus;
   const word = planStateWord(status, lang);
   if (!state || !status || !word) return "";
-  const age = state.querySelector<HTMLElement>(`.${SL_AGE_CLASS}`)?.dataset.ageDays;
+  // Not while a late status-date line is lifted onto the line, which hides the line's age too (D6).
+  const late = wrap.querySelector(`.${STATUS_LINE_CLASS} > .${SL_FLAGS_CLASS} [data-status-date="late"]`);
+  const age = late ? undefined : state.querySelector<HTMLElement>(`.${SL_AGE_CLASS}`)?.dataset.ageDays;
   const w = PAGE_MARK_WORDS[lang];
   return (
     `<span class="wiki-pm-chip wiki-pm-status" title="${esc(w.statusTitle)}">` +
@@ -153,6 +155,7 @@ export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement): void
   const article = wrap.querySelector(":scope > .wiki-article");
   const head = wrap.querySelector(":scope > .wiki-article-head");
   const lane = wrap.querySelector(`.${STATUS_LINE_CLASS} > .${SL_LANE_SLOT_CLASS}`);
+  const flags = wrap.querySelector(`.${STATUS_LINE_CLASS} > .${SL_FLAGS_CLASS}`);
   if (typeof MutationObserver === "undefined" || (!article && !head)) return;
   const watch = new MutationObserver(() => {
     // The pane replaced without a bar render (a failed load): this page is gone.
@@ -164,6 +167,8 @@ export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement): void
   watch.observe(wrap, { childList: true });
   if (article) watch.observe(article, { attributes: true, attributeFilter: ["class"] });
   if (lane) watch.observe(lane, { childList: true });
+  // A status-date line lifted here, or repainted in place (`paintSlot`), hides or shows the status chip's age.
+  if (flags) watch.observe(flags, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-status-date"] });
   holdOnBar(bar, "marks", () => watch.disconnect());
 }
 

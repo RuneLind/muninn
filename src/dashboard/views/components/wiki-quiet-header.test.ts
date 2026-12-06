@@ -183,3 +183,9 @@ describe("«Mer»'s row (D4)", () => {
     expect(barMarksHtml("en")).not.toContain("data-id-labels");
   });
 });
+
+describe("the reason on any casing of blocked (fix round 1 batch 3)", () => {
+  test("plan_status «Blocked» reads its reason too", () => {
+    expect(statusLineHtml({ plan_status: "Blocked", status_note: "BLOCKED on ROS" }, "en", new Date(2026, 11, 6))).toContain('<span class="wiki-sl-reason">· on ROS</span>');
+  });
+});

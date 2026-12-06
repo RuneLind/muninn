@@ -233,3 +233,11 @@ describe("«On this page»'s words (D4)", () => {
     }
   });
 });
+
+describe("blockedReason's cut (fix round 1 batch 3)", () => {
+  test("a reason whose 61st character is a space keeps its 60-character prefix whole", () => {
+    const note = "Blocked on approval from the security architect and the privacy team lead today";
+    expect("on approval from the security architect and the privacy team".length).toBe(60);
+    expect(blockedReason(note)).toBe("on approval from the security architect and the privacy team…");
+  });
+});

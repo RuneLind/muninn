@@ -90,7 +90,8 @@ export function blockedReason(note: string | null | undefined): string | null {
   let text = hit[1]!.split(/:|;|\. | — /)[0]!.replace(/\s+/g, " ").trim().replace(/[\s.,!?…–—-]+$/, "");
   if (text.length > REASON_MAX) {
     const cut = text.slice(0, REASON_MAX);
-    const space = cut.lastIndexOf(" ");
+    // A space right after the cut ends a whole word there (fix round 1 batch 3).
+    const space = text[REASON_MAX] === " " ? REASON_MAX : cut.lastIndexOf(" ");
     text = `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s.,!?…–—-]+$/, "")}…`;
   }
   return text || null;
