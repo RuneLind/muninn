@@ -1742,3 +1742,15 @@ test.describe("Wiki reader: the status line at phone width (PR 941 fix round 1 b
   });
 });
 
+
+test.describe("Wiki reader: an empty «On this page» (PR 941 fix round 1 batch 5)", () => {
+  test("a page holding no mark and no status: no «On this page» head, only the ? link", async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(CREATED_REL)}&lens=all`);
+    await expect(page.locator(".wiki-article")).toBeVisible();
+    await page.locator("#wikiMoreBtn").click();
+    await expect(page.locator("#wikiMorePop .wiki-pm-help")).toBeVisible();
+    await expect(page.locator("#wikiMorePop .wiki-pm-head")).toBeHidden();
+  });
+});

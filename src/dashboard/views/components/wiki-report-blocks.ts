@@ -119,7 +119,8 @@ interface MovesTally {
  *  (`countedNextMovesLanes`) never descends into a block either. */
 export function countedLanes(article: HTMLElement): HTMLElement[] {
   return Array.from(article.querySelectorAll<HTMLElement>(".next-moves"))
-    .filter((block) => !block.parentElement?.closest(".next-moves") && !block.closest(SETTLED_SECTION_SELECTOR))
+    // Not a ref-link peek's clone either (`PEEK_CLASS`): «On this page» recounts while one is open.
+    .filter((block) => !block.parentElement?.closest(".next-moves") && !block.closest(SETTLED_SECTION_SELECTOR) && !block.closest(`.${PEEK_CLASS}`))
     .flatMap((block) =>
       Array.from(
         block.querySelectorAll<HTMLElement>(
@@ -436,7 +437,8 @@ export function readCounts(article: ParentNode): Record<CountKind, CountTally> {
   };
   const seen: Record<CountKind, Set<string>> = { decisions: new Set(), open: new Set(), queries: new Set(), cases: new Set() };
   const add = (kind: CountKind, key: string, el: HTMLElement) => {
-    if (seen[kind].has(key)) return;
+    // A ref-link peek's clone is no item of the page («On this page» recounts while one is open).
+    if (seen[kind].has(key) || el.closest(`.${PEEK_CLASS}`)) return;
     seen[kind].add(key);
     out[kind].count++;
     out[kind].first ??= el;
@@ -450,7 +452,7 @@ export function readCounts(article: ParentNode): Record<CountKind, CountTally> {
   article.querySelectorAll<HTMLElement>("section.query").forEach((card) => {
     const id = card.querySelector(".query-id")?.textContent?.trim();
     if (id) add("queries", id, card);
-    else {
+    else if (!card.closest(`.${PEEK_CLASS}`)) {
       out.queries.count++;
       out.queries.first ??= card;
     }
@@ -582,7 +584,7 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
     );
   }
 
-  // Beside the status chip: after the last badge/status/flag in the row.
+  // After the last badge/status/flag in the row (the head has no status chip since header PR 2, D10).
   const anchors = row.querySelectorAll(".wiki-badge, .wiki-status, .wiki-followup-flag");
   let after: Element | undefined = anchors[anchors.length - 1];
   for (const pill of pills) {

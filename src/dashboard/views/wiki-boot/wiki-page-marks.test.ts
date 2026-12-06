@@ -338,3 +338,24 @@ describe("the status chip's age (fix round 1 batch 3)", () => {
     expect(chip()).toBe("Blocked");
   });
 });
+
+describe("a peek card's clone counts nowhere (fix round 1 batch 5)", () => {
+  test("an open ref-link peek holding a checklist, lanes and a decision log changes no chip on a repaint", async () => {
+    const wrap = render(FULL, {}, CASES);
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml("en");
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    const chips = () => Array.from(bar.querySelectorAll(".wiki-pm-chip")).map((c) => c.textContent?.replace(/\s+/g, " ").trim());
+    const before = chips();
+    const peek = document.createElement("div");
+    peek.className = "wiki-ref-peek";
+    for (const sel of ["section.run-checklist", ".next-moves", "section.decision-log", "section.query"]) {
+      peek.append(article(wrap).querySelector(sel)!.cloneNode(true));
+    }
+    article(wrap).append(peek);
+    article(wrap).classList.add("lens-all");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(chips()).toEqual(before);
+  });
+});

@@ -966,7 +966,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   const dates = pageHeaderDates(m, recencyNow(), { ledger: workedAxisOn, ledgerAsOfMs: workedGate?.asOfMs });
   const dateHtml = barDatesHtml(dates);
   // The quiet header: trail, lens switch (`enhanceLens` puts it after the
-  // trail), «Mer», the tools it reveals in Overview, 💬 Discuss, the legend row.
+  // trail), «Mer», the tools it reveals in Overview, 💬 Discuss, «Mer»'s row.
   const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
   el.innerHTML =
     '<div class="wiki-bc-trail">' +

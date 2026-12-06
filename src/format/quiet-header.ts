@@ -1,6 +1,6 @@
 /**
  * The words of the reader's quiet header ("A — quiet header"): the status
- * line under the title, «Om siden», «Mer» and its legend. Pure and
+ * line under the title, «Om siden», «Mer» and its «On this page» row, the `?` sheet. Pure and
  * browser-safe; the DOM half is `views/components/wiki-quiet-header.ts`.
  */
 

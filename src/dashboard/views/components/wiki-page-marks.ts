@@ -25,6 +25,7 @@ import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { IdLabels } from "../../../format/reader-lens.ts";
 import { countPillLabel, decisionPillTarget, readCounts, STATUS_LANE_CLASS, waitingForYou } from "./wiki-report-blocks.ts";
 import { revealElement } from "./wiki-hash-target.ts";
+import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { openKeySheet } from "./wiki-key-sheet.ts";
 import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_FLAGS_CLASS, SL_LANE_SLOT_CLASS, SL_STATE_CLASS, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
 
@@ -39,13 +40,16 @@ export interface PageMark {
 
 /** A fold not inside another `<details>`: the section bar's rule (`sectionTargets`). */
 const topFolds = (article: Element): HTMLElement[] =>
-  Array.from(article.querySelectorAll<HTMLElement>("details.fold")).filter((d) => !d.parentElement?.closest("details"));
+  Array.from(article.querySelectorAll<HTMLElement>("details.fold")).filter((d) => !d.parentElement?.closest("details") && !inPeek(d));
+
+/** Inside a ref-link peek card: a clone, never an item of the page. */
+const inPeek = (el: Element): boolean => el.closest(`.${PEEK_CLASS}`) !== null;
 
 /** The marks `article` holds, in chip order, each with a count above 0. */
 export function readPageMarks(article: HTMLElement, now: Date = new Date()): PageMark[] {
   const counts = readCounts(article);
   const you = waitingForYou(article, now);
-  const checklists = Array.from(article.querySelectorAll<HTMLElement>("section.run-checklist"));
+  const checklists = Array.from(article.querySelectorAll<HTMLElement>("section.run-checklist")).filter((c) => !inPeek(c));
   const folds = topFolds(article);
   const found: Record<PageMarkKind, { count: number; first: HTMLElement | null }> = {
     you: { count: you.count, first: you.first },
@@ -167,7 +171,7 @@ export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement): void
   watch.observe(wrap, { childList: true });
   if (article) watch.observe(article, { attributes: true, attributeFilter: ["class"] });
   if (lane) watch.observe(lane, { childList: true });
-  // A status-date line lifted here, or repainted in place (`paintSlot`), hides or shows the status chip's age.
+  // A late status-date line lifted here hides the status chip's age; it moves out when it goes quiet.
   if (flags) watch.observe(flags, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-status-date"] });
   holdOnBar(bar, "marks", () => watch.disconnect());
 }
@@ -184,6 +188,8 @@ export function pageMarksCss(): string {
       font: inherit; font-size: 12px; line-height: 1.5; white-space: nowrap;
     }
     button.wiki-pm-chip { cursor: pointer; }
+    /* Nothing on this page: no head over an empty row, the ? link alone. */
+    .${PAGE_MARKS_CLASS}:not(:has(.wiki-pm-chip)) > .wiki-pm-head { display: none; }
     button.wiki-pm-chip:hover, button.wiki-pm-chip:focus-visible { background: var(--tint-neutral); border-color: var(--accent); }
     .wiki-pm-n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
     .wiki-pm-help {
