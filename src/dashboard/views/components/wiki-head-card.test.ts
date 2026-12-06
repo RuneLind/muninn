@@ -97,7 +97,7 @@ describe("the effort card (D11)", () => {
   });
   test("the pages as a tree by derivedFrom, this page marked", () => {
     expect(html).toContain('<li class="wiki-hc-page" style="--hc-depth:0"><button type="button" class="wiki-hc-go" data-series-go="plans/b.mdx"');
-    expect(html).toContain('<li class="wiki-hc-page here" style="--hc-depth:1"><span class="wiki-hc-here">Gamma</span>');
+    expect(html).toContain('<li class="wiki-hc-page here" style="--hc-depth:1"><span class="wiki-hc-here" aria-current="page">Gamma</span>');
   });
   test("the series bar and «continue at», then a foot with «edit series» and the run", () => {
     expect(html).toContain('class="wiki-hc-bar"');
@@ -159,6 +159,12 @@ describe("fix round 1 batch 3", () => {
   });
   test("the foot prints the map's run as a day and a time, the card's other dates being ISO days", () => {
     expect(headCardHtml(input(C, workMap()))).toMatch(/Work map from \d{4}-\d{2}-\d{2} \d{2}:\d{2}</);
+  });
+});
+
+describe("fix round 1 batch 4", () => {
+  test("the open page in the tree is the current page for assistive tech", () => {
+    expect(headCardHtml(input(C, workMap()))).toContain('<span class="wiki-hc-here" aria-current="page">Gamma</span>');
   });
 });
 

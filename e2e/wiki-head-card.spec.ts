@@ -164,11 +164,15 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
   });
 
   test("4. the map GET fails: the series card, and a second render sends no second GET", async ({ page }) => {
+    // Effort grouping off, so the rail never asks for the map and only the card's
+    // own failure (`effortMapFor`) can latch the run (fix round 1).
+    await page.addInitScript((w) => localStorage.setItem(`muninn.wiki.folds.v1:${w}`, JSON.stringify(["toggle:no-efforts"])), WIKI);
     const gets = countMapGets(page);
     await page.route("**/api/wiki/work-map*", (r) => r.fulfill({ status: 500, json: { error: "boom" } }));
     await open(page, "plans/b.mdx");
     await expect(seriesCard(page)).toBeVisible();
     await expect.poll(gets).toBe(1);
+    await expect(page.locator("#wikiList .wiki-effort-fold")).toHaveCount(0);
     await seriesCard(page).locator(".wiki-series-go").first().click();
     await expect(page.locator(".wiki-article-head h1")).not.toHaveText("Beta");
     await expect(seriesCard(page)).toBeVisible();
@@ -222,6 +226,20 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     release();
     await page.waitForTimeout(500);
     await expect(page.locator("#wikiEffortPage .wiki-effort-card, #wikiEffortPage .wiki-series-head")).toHaveCount(0);
+  });
+
+  test("9. focus on «edit series» moves to the effort card's «edit series» when the map lands", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/work-map*", async (r: Route) => {
+      await held;
+      await r.continue().catch(() => {});
+    });
+    await open(page, "plans/b.mdx");
+    await seriesCard(page).locator("[data-series-edit]").focus();
+    release();
+    await expect(effortCard(page)).toBeVisible();
+    expect(await page.evaluate(() => !!document.activeElement?.matches(".wiki-effort-card [data-series-edit]"))).toBe(true);
   });
 
   test("6. a themes map: the series card", async ({ page }) => {

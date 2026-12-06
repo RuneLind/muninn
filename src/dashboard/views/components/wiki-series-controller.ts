@@ -431,9 +431,13 @@ export function repaintHeadCard(): void {
   const meta = deps.allPages().find((p) => normalizeRel(p.relPath) === key);
   const html = meta ? deps.seriesStripHtml(meta) : "";
   const existing = host.querySelector(HEAD_CARD_SELECTOR);
+  // Focus on «edit series» or «continue at» moves to the same control in the new card.
+  const had = existing?.contains(document.activeElement) ? document.activeElement : null;
+  const refocus = had?.closest(`[${SERIES_EDIT_ATTR}]`) ? `[${SERIES_EDIT_ATTR}]` : had?.closest(".wiki-series-go") ? ".wiki-series-go" : null;
   if (existing) {
     if (html) existing.outerHTML = html;
     else existing.remove();
+    if (refocus) host.querySelector(HEAD_CARD_SELECTOR)?.querySelector<HTMLElement>(refocus)?.focus();
   } else if (html) {
     // After «Om siden» (the quiet header), which holds the meta row.
     (host.querySelector(":scope > .wiki-about") ?? host.querySelector(".wiki-meta-row"))?.insertAdjacentHTML("afterend", html);

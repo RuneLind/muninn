@@ -218,7 +218,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
       const here = normalizeRel(p.relPath) === open;
       return (
         `<li class="wiki-hc-page${here ? " here" : ""}" style="--hc-depth:${r.depth}">` +
-        (here ? `<span class="wiki-hc-here">${esc(displayTitleOf(p))}</span><span class="wiki-hc-you">this page</span>` : goHtml(p, "wiki-hc-go")) +
+        (here ? `<span class="wiki-hc-here" aria-current="page">${esc(displayTitleOf(p))}</span><span class="wiki-hc-you">this page</span>` : goHtml(p, "wiki-hc-go")) +
         `</li>`
       );
     })
