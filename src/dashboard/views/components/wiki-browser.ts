@@ -183,7 +183,7 @@ import {
 import {
   findPageByName,
   findPageByRelPath,
-  navTargetFrom,
+  leavesToHref, navTargetFrom,
   normalizeRel,
   NAV_LINK_SELECTOR,
   type NavTarget,
@@ -3008,7 +3008,7 @@ export function boot(): { dispose(): void } {
     // wiki with same-stem pages. The decision is pure + unit-tested (`wiki-nav.ts`);
     // this listener only does the DOM half.
     const targetPage = navTargetFrom(link);
-    if (!targetPage) return;
+    if (!targetPage || leavesToHref(e, link)) return;
     e.preventDefault();
     openNavTarget(targetPage, true);
   });

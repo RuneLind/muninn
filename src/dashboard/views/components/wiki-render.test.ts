@@ -336,7 +336,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // Its fix round 1 batch 4 (focus kept across the card's repaint, `aria-current`): 1,088,058, so 1,088,200.
 // Fix round 2 batch 1 (the run on the Oslo clock, `refocusSelector`): 1,088,450, so 1,088,600.
 // The class check at fix round 3 (focus found again by kind, key and occurrence, `focusSpotOf`): 1,088,620, so 1,088,800.
-const WIKI_CLIENT_MAX_BYTES = 1_088_800;
+// A modified click on a page link left to its href (`leavesToHref`): 1,088,910, so 1,089,000.
+const WIKI_CLIENT_MAX_BYTES = 1_089_000;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -500,7 +501,7 @@ const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][]
   ["wiki-work-map-cache.ts", 148, 5],
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
-  ["wiki-article-controller.ts", 1_185, 10],
+  ["wiki-article-controller.ts", 1_186, 10], // +1: the issue row's plan link gets a reader href.
   ["wiki-series-controller.ts", 555, 3],
 ];
 

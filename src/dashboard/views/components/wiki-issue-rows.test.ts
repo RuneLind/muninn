@@ -27,6 +27,7 @@ const opts = (over: Partial<IssueSectionOptions> = {}): IssueSectionOptions => (
   stampable: true,
   markdown: true,
   relPath: "notes/a.md",
+  hrefFor: (r) => `/wiki?relPath=${encodeURIComponent(r)}`,
   ...over,
 });
 
@@ -154,5 +155,12 @@ describe("the section", () => {
   test("nothing to show ⇒ nothing rendered", () => {
     expect(issueSectionHtml([], opts())).toBe("");
     expect(issueSectionHtml(undefined, opts())).toBe("");
+  });
+});
+
+describe("the plan link (modified-click follow-up)", () => {
+  test("carries the plan's reader href, never #, so a ⌘-click opens a page", () => {
+    const html = issueSectionHtml([row("ABC-1", ["created"], { planPages: [{ relPath: "plans/p.mdx", title: "P" }] })], opts());
+    expect(html).toContain('<a class="wiki-issue-plan" href="/wiki?relPath=plans%2Fp.mdx" data-relpath="plans/p.mdx">');
   });
 });
