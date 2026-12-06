@@ -325,7 +325,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-06, WIKI_MODEL_ROOTS (PR 938: a listed root's own blocked-click toast and "Asking here is off" placeholder, and the `__WIKI_MODEL_ALLOWED__` flag reader): +342 bytes from 1,072,475 to 1,072,817 at 16efef52 (363,130 gzipped), so the pin moves to 1,072,900.
 // 2026-12-06, page header PR 1 (one two-row header in both lenses, Overview's one bar date, `m` for «Mer» and the `?` keys sheet, `wiki-bar-dates.ts` and `wiki-key-sheet.ts`): +3,898 bytes from 829da60d (1,072,817) to 1,076,715 (364,459 gzipped), so the pin moves to 1,076,800.
 // Its fix round 1 batch 1 (the keys sheet opaque, closed on a page change, a drag out of it no outside click): +167 bytes to 1,076,882 (364,502 gzipped), so the pin moves to 1,076,900.
-const WIKI_CLIENT_MAX_BYTES = 1_076_900;
+// Its fix round 1 batch 3 (the keys sheet names Ctrl K off a Mac): +96 bytes to 1,076,978 (364,554 gzipped), so the pin moves to 1,077,000.
+const WIKI_CLIENT_MAX_BYTES = 1_077_000;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

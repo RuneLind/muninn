@@ -23,6 +23,7 @@ import type { IdLabels } from "../../../format/reader-lens.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { navMenuOpen, readerKeyEventOf, readerKeyRefused, type ReaderKeyEvent } from "./wiki-panes.ts";
 import { legendHtml, toggleBarMore } from "./wiki-quiet-header.ts";
+import { isMacPlatform } from "./wiki-find-view.ts";
 
 export const KEY_SHEET_ID = "wikiKeySheet";
 export const KEY_SHEET_TPL_ID = "wikiKeySheetTpl";
@@ -33,13 +34,18 @@ export function closeKeySheet(): void {
   document.querySelector(`.${SCRIM_CLASS}`)?.remove();
 }
 
-/** The sheet's content, as an inert template the bar carries. */
-export function keySheetTemplateHtml(lang: QuestionLanguage, idLabels?: IdLabels): string {
+/** The sheet's content, as an inert template the bar carries. The find key
+ *  is the platform's: ⌘K on a Mac, Ctrl K elsewhere (`isFindToggleKey`). */
+export function keySheetTemplateHtml(
+  lang: QuestionLanguage,
+  idLabels?: IdLabels,
+  mac: boolean = typeof navigator !== "undefined" && isMacPlatform(navigator.platform || navigator.userAgent || ""),
+): string {
   const w = KEY_SHEET_WORDS[lang];
   const rows = READER_KEYS.map(
     (k) =>
       `<div class="wiki-key-row"><span>${esc(k.what[lang])}</span><span>` +
-      k.keys.map((x) => `<kbd>${esc(x)}</kbd>`).join(" ") +
+      k.keys.map((x) => `<kbd>${esc(x === "⌘K" && !mac ? "Ctrl K" : x)}</kbd>`).join(" ") +
       `</span></div>`,
   ).join("");
   return (

@@ -99,6 +99,12 @@ describe("the header's keys (D3)", () => {
       expect(headerKeyAction(ev("?", { shiftKey: true, ...more }))).toBeNull();
     }
   });
+  test("the sheet names the find key of the reader's platform: ⌘K on a Mac, Ctrl K elsewhere (fix round 1 batch 3)", () => {
+    expect(keySheetTemplateHtml("en", undefined, true)).toContain("<kbd>⌘K</kbd>");
+    expect(keySheetTemplateHtml("en", undefined, true)).not.toContain("Ctrl K");
+    expect(keySheetTemplateHtml("en", undefined, false)).toContain("<kbd>Ctrl K</kbd>");
+    expect(keySheetTemplateHtml("en", undefined, false)).not.toContain("⌘K");
+  });
   test("the sheet's template is inert and carries the keys and the legend", () => {
     const html = keySheetTemplateHtml("en");
     expect(html.startsWith('<template id="wikiKeySheetTpl">')).toBe(true);

@@ -350,6 +350,12 @@ describe("renderNav for role `user`", () => {
     listener!({ ...m, shiftKey: false });
     expect(classes.has(HEADER_HIDDEN_CLASS)).toBe(false);
 
+    // Caps Lock on: Shift+m reads as `m` with Shift held on Windows and Linux; still ⇧M (PR 940 fix round 1 batch 3).
+    listener!({ ...m, key: "m" });
+    expect(classes.has(HEADER_HIDDEN_CLASS)).toBe(true);
+    listener!({ ...m, key: "m" });
+    expect(classes.has(HEADER_HIDDEN_CLASS)).toBe(false);
+    added.length = 0;
     listener!(m);
     expect(classes.has(HEADER_HIDDEN_CLASS)).toBe(true);
     expect(stored[HEADER_HIDDEN_KEY]).toBe("1");

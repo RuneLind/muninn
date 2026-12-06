@@ -780,8 +780,9 @@ export function renderNav(
       var modalOpen = ${modalOpen.toString()};
       var navMenuOpen = ${navMenuOpen.toString()};
       document.addEventListener('keydown', function(e) {
-        // ⇧M only: a plain m is the wiki reader's «Mer» (wiki-key-sheet.ts).
-        if (e.key !== 'M' || !e.shiftKey) return;
+        // ⇧M only: a plain m is the wiki reader's «Mer» (wiki-key-sheet.ts). With
+        // Caps Lock on, Shift+m reads as 'm' with Shift held on Windows and Linux.
+        if ((e.key !== 'M' && e.key !== 'm') || !e.shiftKey) return;
         if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
         var t = e.target;
         if (t && (['INPUT','TEXTAREA','SELECT'].includes(t.tagName) || t.isContentEditable)) return;
