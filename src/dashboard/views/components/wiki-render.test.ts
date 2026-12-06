@@ -334,7 +334,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // Its fix round 1 batches 1–2 (headCardMap, state words, the bar's spoken label, the tie rule): 1,087,664, so 1,087,800.
 // Its fix round 1 batch 3 (the card strip's div head, `runTimeLabel`): 1,087,832, so 1,088,000.
 // Its fix round 1 batch 4 (focus kept across the card's repaint, `aria-current`): 1,088,058, so 1,088,200.
-const WIKI_CLIENT_MAX_BYTES = 1_088_200;
+// Fix round 2 batch 1 (the run on the Oslo clock, `refocusSelector`): 1,088,450, so 1,088,600.
+const WIKI_CLIENT_MAX_BYTES = 1_088_600;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

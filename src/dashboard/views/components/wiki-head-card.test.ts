@@ -5,7 +5,8 @@
  * listing.
  */
 import { describe, expect, test } from "bun:test";
-import { headCardCss, headCardHtml, lastWorkedDay, type HeadCardInput } from "./wiki-head-card.ts";
+import { headCardCss, headCardHtml, lastWorkedDay, refocusSelector, runTimeLabel, type HeadCardInput } from "./wiki-head-card.ts";
+import { osloDay } from "../../../wiki/work-map/ids.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 
@@ -165,6 +166,37 @@ describe("fix round 1 batch 3", () => {
 describe("fix round 1 batch 4", () => {
   test("the open page in the tree is the current page for assistive tech", () => {
     expect(headCardHtml(input(C, workMap()))).toContain('<span class="wiki-hc-here" aria-current="page">Gamma</span>');
+  });
+});
+
+describe("fix round 2 batch 1", () => {
+  test("the run reads on the Oslo clock, as the strip's days do, whatever the reader's time zone", () => {
+    // 23:30Z is 00:30 the next day in Oslo: the strip's last day is 2026-12-07.
+    const at = Date.UTC(2026, 11, 6, 23, 30);
+    expect(runTimeLabel(at)).toBe("2026-12-07 00:30");
+    expect(runTimeLabel(at).slice(0, 10)).toBe(osloDay(at));
+    expect(runTimeLabel(Date.UTC(2026, 5, 30, 22, 5))).toBe("2026-07-01 00:05");
+  });
+  // A fake element: what `closest` finds for each selector, and its attributes.
+  const el = (found: Record<string, { cls?: string; attrs?: Record<string, string> } | undefined>) =>
+    ({
+      closest: (sel: string) => {
+        const f = found[sel];
+        return f ? { classList: [f.cls ?? ""], getAttribute: (n: string) => f.attrs?.[n] ?? null } : null;
+      },
+    }) as unknown as Element;
+  test("refocusSelector names the same control in the redrawn card, by kind and key", () => {
+    expect(refocusSelector(null)).toBeNull();
+    expect(refocusSelector(el({ "[data-series-edit]": {} }))).toBe("[data-series-edit]");
+    expect(refocusSelector(el({ "[data-series-go]": { cls: "wiki-hc-go", attrs: { "data-series-go": 'plans/"x".mdx' } } }))).toBe(
+      '.wiki-hc-go[data-series-go="plans/\\"x\\".mdx"]',
+    );
+    expect(refocusSelector(el({ "[data-series-go]": { cls: "wiki-series-go", attrs: { "data-series-go": "plans/a.mdx" } } }))).toBe(
+      '.wiki-series-go[data-series-go="plans/a.mdx"]',
+    );
+    expect(refocusSelector(el({ "a[data-relpath]": { attrs: { "data-relpath": "plans/d.mdx" } } }))).toBe('a[data-relpath="plans/d.mdx"]');
+    expect(refocusSelector(el({ ".wiki-ef-strip": {} }))).toBe(".wiki-ef-strip");
+    expect(refocusSelector(el({}))).toBeNull();
   });
 });
 

@@ -178,12 +178,28 @@ const EFFORT_STATE_WORDS: Record<string, string> = {
   active: "Active", cooling: "Cooling", quiet: "Quiet", shipped: "Shipped", blocked: "Blocked", proposed: "Proposed",
 };
 
-/** The map's run as «YYYY-MM-DD HH:MM» in the reader's time zone: the
- *  card's other dates are ISO days, and a locale string printed seconds. */
+/** The map's run as «YYYY-MM-DD HH:MM» on the Oslo clock, the clock the
+ *  activity strip's days are counted on (`osloDay`), so the foot's day is the
+ *  strip's last day wherever the reader is. sv-SE prints that shape. */
+const OSLO_RUN_TIME = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Oslo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 export function runTimeLabel(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return OSLO_RUN_TIME.format(new Date(ms));
+}
+
+/** The control in a redrawn card that matches `el`, the one focused in the
+ *  card it replaced: «edit series», a page button or «continue at» by class and
+ *  page, a prose link by page, the activity strip; null for anything else. */
+export function refocusSelector(el: Element | null): string | null {
+  if (!el) return null;
+  const q = (s: string) => s.replace(/["\\]/g, "\\$&");
+  if (el.closest("[data-series-edit]")) return "[data-series-edit]";
+  const go = el.closest("[data-series-go]");
+  if (go) return `.${go.classList[0]}[data-series-go="${q(go.getAttribute("data-series-go") ?? "")}"]`;
+  const link = el.closest("a[data-relpath]");
+  if (link) return `a[data-relpath="${q(link.getAttribute("data-relpath") ?? "")}"]`;
+  return el.closest(".wiki-ef-strip") ? ".wiki-ef-strip" : null;
 }
 
 /** D11: the effort card. */

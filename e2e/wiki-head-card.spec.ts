@@ -126,8 +126,9 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     await expect(card.locator(".wiki-hc-head")).toContainText("Prod");
     await expect(card.locator(".wiki-hc-head")).toContainText("3 pages");
     await expect(card.locator(".wiki-hc-oneline")).toContainText("Ut i drift, se Gamma");
-    // A prose link keeps its real href (⌘-click, middle-click, «Copy link»), and the
-    // article delegate opens it in place through its `data-relpath` (fix round 1).
+    // A prose link keeps its real href (middle-click, «Copy link»), and the article
+    // delegate opens it in place through its `data-relpath` (fix round 1). A ⌘-click
+    // opens in place too, as on every wiki link in the reader (the delegate's rule).
     await expect(card.locator('.wiki-hc-next a.wiki-wm-link[data-relpath="plans/d.mdx"]')).toHaveAttribute("href", /relPath=plans%2Fd\.mdx/);
     await expect(card.locator(".wiki-hc-needs")).toContainText("Godkjenn Beta");
     await expect(card.locator(".wiki-hc-page.here")).toContainText("Gamma");
