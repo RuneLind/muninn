@@ -550,6 +550,7 @@ function issueSectionFor(relPath: string | null): string {
     stampable: issueStampable,
     markdown: isMarkdownRel(relPath),
     relPath,
+    hrefFor: (r) => deps.withWiki(`/wiki?relPath=${encodeURIComponent(r)}`),
     states,
     discuss: !wikiReadonlyWikiFlag(),
     locked: pageLinkLocked(relPath),

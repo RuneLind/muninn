@@ -187,9 +187,9 @@ export function withTimeout<T>(work: Promise<T>, ms: number, what: string): Prom
   ]).finally(() => clearTimeout(t));
 }
 
-/** Replay's level check. A pass uses growth instead (`RSS_GROWTH_GUARD_BYTES`). */
-export const overRss = () => process.memoryUsage().rss > RSS_GUARD_BYTES;
 export const processRss = () => process.memoryUsage().rss;
+/** Replay's level check, on `rss` (the process's own by default). A pass uses growth instead (`RSS_GROWTH_GUARD_BYTES`). */
+export const overRss = (rss: () => number = processRss) => rss() > RSS_GUARD_BYTES;
 
 /** A per-run repo resolver: one fetch per repo however many cards name it. */
 export function repoResolver(roots: RepoRoots, git: GitRun, opts: { fetch: boolean }) {

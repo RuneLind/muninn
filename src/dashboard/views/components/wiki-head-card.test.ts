@@ -229,6 +229,99 @@ describe("focus across a redraw: every kind of control", () => {
   });
 });
 
+// Follow-up of PR 942: a prose link's occurrence counts within its section
+// (the one-line, one need, the next step), so a need that appears or is ticked
+// above the focused link leaves focus on that link.
+describe("focus across a redraw that adds or drops a need", () => {
+  const doc = new Window().document as unknown as Document;
+  const card = (html: string) => {
+    const d = doc.createElement("div");
+    d.innerHTML = html;
+    return d.firstElementChild!;
+  };
+  const C_LINK = 'a[data-relpath="plans/c.mdx"]';
+  const need = (title: string) => ({ kind: "decide", title, effort: "prod", why: "", action: "", pages: [] });
+  const mapWith = (needs: object[]) => {
+    const m = workMap({ needsYou: needs });
+    (m.efforts[0] as { next: string }).next = "Deploy after ⟦plans/c.mdx⟧";
+    return m;
+  };
+  const inNext = (c: Element) => c.querySelector(`.wiki-hc-next ${C_LINK}`)!;
+  test("a new need linking the same page: focus stays on the next step's link", () => {
+    const before = card(headCardHtml(input(C, mapWith([]))));
+    const after = card(headCardHtml(input(C, mapWith([need("Check ⟦plans/c.mdx⟧")]))));
+    expect(after.querySelectorAll(C_LINK).length).toBe(3);
+    expect(focusSpotIn(after, focusSpotOf(before, inNext(before))!) === inNext(after)).toBe(true);
+  });
+  test("a ticked need above: focus stays on the later need's link", () => {
+    const needs = [need("First ⟦plans/c.mdx⟧"), need("Second ⟦plans/c.mdx⟧")];
+    const second = (c: Element) => [...c.querySelectorAll(".wiki-hc-needs li")].find((li) => li.textContent!.startsWith("Second"))!.querySelector(C_LINK)!;
+    const before = card(headCardHtml(input(C, mapWith(needs))));
+    const after = card(headCardHtml(input(C, mapWith(needs), { doneFor: () => new Set(["decide|First ⟦plans/c.mdx⟧"]) })));
+    expect(focusSpotIn(after, focusSpotOf(before, second(before))!) === second(after)).toBe(true);
+  });
+  test("a new need above the focused one: focus stays on the focused need's link", () => {
+    const second = need("Second ⟦plans/c.mdx⟧");
+    const inSecond = (c: Element) => [...c.querySelectorAll(".wiki-hc-needs li")].find((li) => li.textContent!.startsWith("Second"))!.querySelector(C_LINK)!;
+    const before = card(headCardHtml(input(C, mapWith([second]))));
+    const after = card(headCardHtml(input(C, mapWith([need("First ⟦plans/c.mdx⟧"), second]))));
+    expect(focusSpotIn(after, focusSpotOf(before, inSecond(before))!) === inSecond(after)).toBe(true);
+  });
+  test("the focused need ticked: focus falls back to the page's last link", () => {
+    const needs = [need("First ⟦plans/c.mdx⟧")];
+    const before = card(headCardHtml(input(C, mapWith(needs))));
+    const after = card(headCardHtml(input(C, mapWith(needs), { doneFor: () => new Set(["decide|First ⟦plans/c.mdx⟧"]) })));
+    const spot = focusSpotOf(before, before.querySelector(`.wiki-hc-needs ${C_LINK}`))!;
+    expect(focusSpotIn(after, spot) === inNext(after)).toBe(true);
+  });
+});
+
+// PR 943 fix round 1.
+describe("focus across a redraw: fix round 1", () => {
+  const doc = new Window().document as unknown as Document;
+  const card = (html: string) => {
+    const d = doc.createElement("div");
+    d.innerHTML = html;
+    return d.firstElementChild!;
+  };
+  test("a control outside the prose sections keeps its occurrence", () => {
+    const html = '<div><button class="wiki-hc-go" data-series-go="p">1</button><button class="wiki-hc-go" data-series-go="p">2</button></div>';
+    const before = card(html), after = card(html);
+    const first = (c: Element) => c.querySelectorAll(".wiki-hc-go")[0]!;
+    expect(focusSpotIn(after, focusSpotOf(before, first(before))!) === first(after)).toBe(true);
+  });
+  test("two needs with the same kind and title: focus stays on the second", () => {
+    const li = '<li data-need="decide|X"><a data-relpath="p" href="/p">p</a></li>';
+    const html = `<div><div class="wiki-hc-needs"><ul>${li}${li}</ul></div></div>`;
+    const before = card(html), after = card(html);
+    const second = (c: Element) => c.querySelectorAll("a")[1]!;
+    expect(focusSpotIn(after, focusSpotOf(before, second(before))!) === second(after)).toBe(true);
+  });
+  test("fewer same-key needs after a new run: focus stays in the one left", () => {
+    const li = '<li data-need="decide|X"><a data-relpath="p" href="/p">p</a></li>';
+    const tail = '<p class="wiki-hc-next"><a data-relpath="p" href="/p">n</a></p>';
+    const before = card(`<div><div class="wiki-hc-needs"><ul>${li}${li}</ul></div>${tail}</div>`);
+    const after = card(`<div><div class="wiki-hc-needs"><ul>${li}</ul></div>${tail}</div>`);
+    const spot = focusSpotOf(before, before.querySelectorAll("li a")[1]!)!;
+    expect(focusSpotIn(after, spot) === after.querySelector("li a")).toBe(true);
+  });
+  test("its section kept but no longer linking the page: the page's LAST link, not its old index", () => {
+    const before = card('<div><p class="wiki-hc-oneline"><a data-relpath="q" href="/q">q</a><a data-relpath="p" href="/p">p</a></p></div>');
+    const spot = focusSpotOf(before, before.querySelector('a[data-relpath="p"]'))!;
+    // n is 0 in the one-line; the card's last link to p is the third.
+    const after = card('<div><p class="wiki-hc-oneline">none</p><p class="wiki-hc-next"><a data-relpath="p" href="/p">1</a><a data-relpath="p" href="/p">2</a><a data-relpath="p" href="/p">3</a></p></div>');
+    expect(focusSpotIn(after, spot) === after.querySelectorAll("a")[2]).toBe(true);
+  });
+  test("its section gone, focus goes to the page's LAST link in the card", () => {
+    const need = '<li data-need="decide|Gone"><a data-relpath="p" href="/p">p</a></li>';
+    const rest = '<p class="wiki-hc-oneline"><a data-relpath="p" href="/p">a</a></p><p class="wiki-hc-next"><a data-relpath="p" href="/p">b</a></p>';
+    const before = card(`<div><div class="wiki-hc-needs"><ul>${need}</ul></div>${rest}</div>`);
+    const after = card(`<div>${rest}</div>`);
+    const spot = focusSpotOf(before, before.querySelector("li a"))!;
+    expect(focusSpotIn(after, spot) === after.querySelector(".wiki-hc-next a")).toBe(true);
+  });
+});
+
 describe("lastWorkedDay", () => {
   test("the newest day with a commit or a session; none for an idle effort", () => {
     expect(lastWorkedDay([{ day: "2026-12-01", commits: 0, sessions: 1 }, { day: "2026-12-04", commits: 0, sessions: 0 }])).toBe("2026-12-01");

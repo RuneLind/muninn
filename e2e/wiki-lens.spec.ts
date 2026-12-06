@@ -1121,3 +1121,29 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 });
+
+// A ⌘/Ctrl-click on a page link is the browser's: it opens the link's href in
+// a new tab and leaves the open page where it is (follow-up of mimir
+// `plans/muninn-wiki-page-header-more`; a plain click still opens in place).
+test.describe("Wiki reader: a modified click on a page link", () => {
+  test("⌘/Ctrl-click opens the link in a new page and the open page keeps its h1", async ({ page, context }) => {
+    const seen = await open_(page, WIKI, REPORT_REL);
+    const h1 = page.locator(".wiki-article-head h1");
+    const before = (await h1.textContent())!;
+    const link = page.locator(".wiki-article a.wiki-link", { hasText: "counts" });
+    const [opened] = await Promise.all([
+      context.waitForEvent("page", { timeout: 5_000 }),
+      link.click({ modifiers: ["ControlOrMeta"] }),
+    ]);
+    await expect.poll(() => new URL(opened.url()).searchParams.get("relPath")).toBe(COUNTS_REL);
+    await expect(opened.locator(".wiki-article-head h1")).toHaveText("Counts page");
+    await expect(h1).toHaveText(before);
+    expect(new URL(page.url()).searchParams.get("relPath")).toBe(REPORT_REL);
+    await opened.close();
+    // A plain click still opens in place.
+    await link.click();
+    await expect(h1).toHaveText("Counts page");
+    expect(context.pages()).toHaveLength(1);
+    expectClean(seen);
+  });
+});

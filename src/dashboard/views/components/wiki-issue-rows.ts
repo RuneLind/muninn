@@ -38,6 +38,8 @@ export interface IssueSectionOptions {
   markdown: boolean;
   /** The open page's relPath, so a plan that IS this page says so. */
   relPath: string;
+  /** A page's reader URL: the plan link's href, which a modified click opens. */
+  hrefFor: (relPath: string) => string;
   /** Per-key Link state, from the last attempt. */
   states?: ReadonlyMap<string, IssueRowState>;
   /** The Discuss dialog can open here (false on a read-only wiki, which seeds
@@ -144,13 +146,13 @@ export function statusHtml(row: Pick<IssueRow, "category" | "known" | "status" |
   return `<span class="wiki-issue-status cat-${esc(row.category)}" data-status-cat="${esc(row.category)}" title="${esc(title)}">${esc(text)}</span>`;
 }
 
-function coverHtml(row: IssueRow, relPath: string): string {
+function coverHtml(row: IssueRow, relPath: string, hrefFor: (relPath: string) => string): string {
   if (!row.planPages.length) return `<span class="wiki-issue-cover none">no plan</span>`;
   const [first, ...rest] = row.planPages;
   const more = rest.length ? ` <span class="wiki-issue-more" title="${esc(rest.map((p) => p.title).join("\n"))}">+${rest.length}</span>` : "";
   if (first!.relPath === relPath) return `<span class="wiki-issue-cover covered">this page is the plan</span>${more}`;
   return (
-    `<span class="wiki-issue-cover covered">plan: <a class="wiki-issue-plan" href="#" data-relpath="${esc(first!.relPath)}">` +
+    `<span class="wiki-issue-cover covered">plan: <a class="wiki-issue-plan" href="${esc(hrefFor(first!.relPath))}" data-relpath="${esc(first!.relPath)}">` +
     `${esc(first!.title)}</a></span>${more}`
   );
 }
@@ -181,7 +183,7 @@ function rowHtml(row: IssueRow, opts: IssueSectionOptions): string {
     : `<span class="wiki-issue-key">${esc(row.key)}</span>`;
   const ledger = ledgerLabel(row.ledger);
   const meta = [
-    coverHtml(row, opts.relPath),
+    coverHtml(row, opts.relPath, opts.hrefFor),
     ledger ? `<span class="wiki-issue-ledger" title="${esc(ledgerTitle(row.ledger))}">${esc(ledger)}</span>` : "",
     row.pageCount > 1 ? `<span class="wiki-issue-pages">${row.pageCount} pages</span>` : "",
   ].filter(Boolean);
