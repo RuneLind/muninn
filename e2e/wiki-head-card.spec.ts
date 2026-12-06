@@ -126,6 +126,9 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     await expect(card.locator(".wiki-hc-head")).toContainText("Prod");
     await expect(card.locator(".wiki-hc-head")).toContainText("3 pages");
     await expect(card.locator(".wiki-hc-oneline")).toContainText("Ut i drift, se Gamma");
+    // A prose link keeps its real href (⌘-click, middle-click, «Copy link»), and the
+    // article delegate opens it in place through its `data-relpath` (fix round 1).
+    await expect(card.locator('.wiki-hc-next a.wiki-wm-link[data-relpath="plans/d.mdx"]')).toHaveAttribute("href", /relPath=plans%2Fd\.mdx/);
     await expect(card.locator(".wiki-hc-needs")).toContainText("Godkjenn Beta");
     await expect(card.locator(".wiki-hc-page.here")).toContainText("Gamma");
     await expect(card.locator(".wiki-hc-series .wiki-hc-bar .wiki-hc-cell")).toHaveCount(3);
@@ -194,6 +197,28 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     } else {
       await expect(effortCard(page).locator(".wiki-hc-page.here")).toContainText(shown);
     }
+  });
+
+  test("5b. the map lands after the reader left for the effort page: no card is drawn there", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/work-map*", async (r: Route) => {
+      await held;
+      await r.continue().catch(() => {});
+    });
+    await open(page, "plans/b.mdx");
+    await expect(seriesCard(page)).toBeVisible();
+    // The effort page has a `.wiki-article-head` of its own, the slot a stray
+    // repaint would draw into.
+    // In-app: the reader routes a popstate to the effort view (the held GET survives).
+    await page.evaluate((w) => {
+      history.pushState(null, "", `/wiki?wiki=${w}&effort=prod&lens=all`);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, WIKI);
+    await expect(page.locator("#wikiEffortPage")).toBeVisible();
+    release();
+    await page.waitForTimeout(500);
+    await expect(page.locator("#wikiEffortPage .wiki-effort-card, #wikiEffortPage .wiki-series-head")).toHaveCount(0);
   });
 
   test("6. a themes map: the series card", async ({ page }) => {

@@ -327,7 +327,7 @@ import {
   renderEffort,
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
-import { effortMapFor, getRailMapFailedAt, getWorkMap, getWorkMapCache, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { headCardHtml } from "./wiki-head-card.ts";
 import { workMapDoneSet } from "./wiki-start-cards.ts";
 import {
@@ -404,7 +404,7 @@ import { initDiscussTab } from "./wiki-discuss-tab.ts";
 import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
-import { beginPageEntry, enterView, setViewTeardown, viewIsLive, type PaneViewKind } from "./wiki-pane-view.ts";
+import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -1252,12 +1252,18 @@ function projectHubChipHtml(m: WikiListing): string {
  *  or its series, from the listing the rail holds and the cached work map. */
 function seriesStripHtml(m: WikiListing): string {
   const runAt = getWorkMapRunAt();
-  const cached = getWorkMapCache();
+  // D11: with no map yet the series card stands, and the card repaints when the
+  // map lands (one shared GET), if the same view and page are still open. Every
+  // head render asks: an article, an explainer, a series write's repaint.
+  const view = viewToken(), rel = normalizeRel(m.relPath);
+  const map = headCardMap(withWiki, () => {
+    if (viewIsLive(view) && currentRelPath && normalizeRel(currentRelPath) === rel) repaintHeadCard();
+  });
   return headCardHtml({
     page: m,
     pages: allPages,
     now: recencyNow(),
-    map: runAt !== null && cached?.runAt === runAt ? cached.body.map : null,
+    map,
     done: runAt !== null ? workMapDoneSet(runAt) : new Set(),
     hrefFor: pageUrlByRelPath,
     editHtml: seriesEditable() && canEditSeriesPage(m.relPath) ? seriesEditBtnHtml(m.relPath) : "",
@@ -1687,11 +1693,6 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       }
       mountSectionBar(articleRoot); // after the lens and 🧭 (titles skip them), before the hash reveal
       mountPageMarks(document.getElementById("wikiBreadcrumb"), articleRoot); // «Mer»'s «On this page» (D4)
-      // D11: the effort card paints when the map lands (one shared GET); the series card stands until then.
-      const cardRunAt = getWorkMapRunAt(), cardRel = currentRelPath;
-      if (cardRunAt !== null && getWorkMapCache()?.runAt !== cardRunAt && getRailMapFailedAt() !== cardRunAt) {
-        void effortMapFor(cardRunAt, withWiki).then((map) => map && viewIsLive(view) && currentRelPath === cardRel && repaintHeadCard());
-      }
       watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // Overview's trail leaf (D7)
       const renderedEl = articleRoot.querySelector(".wiki-article");
       renderedArticle = currentRelPath && renderedEl ? { relPath: currentRelPath, el: renderedEl } : null;

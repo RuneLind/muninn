@@ -32,7 +32,7 @@ import { effortNeedItems, openNeeds, proseHtml, type CardPage } from "./wiki-wor
 import { displayTitleOf, type WikiListing } from "./wiki-filter.ts";
 import { clipSeriesTitle, seriesContinuePlan, seriesKeyOf, seriesMembersOf, seriesStripOrder } from "./wiki-groups.ts";
 import { normalizeRel } from "./wiki-nav.ts";
-import { PLAN_STATE_WORDS } from "../../../format/quiet-header.ts";
+import { planStateWord } from "../../../format/quiet-header.ts";
 
 export const EFFORT_CARD_CLASS = "wiki-effort-card";
 export const SERIES_CARD_CLASS = "wiki-series-head";
@@ -100,7 +100,7 @@ function seriesBarHtml(s: SeriesView, open: string): string {
   const cells = seriesStripOrder(s.members)
     .map((p) => {
       const state = p.plan_status?.trim() || "none";
-      const word = PLAN_STATE_WORDS.en[state] ?? (p.plan_status ? p.plan_status : "no status");
+      const word = planStateWord(p.plan_status, "en") ?? "no status";
       const here = normalizeRel(p.relPath) === open;
       return `<span class="wiki-hc-cell plan-${esc(state)}${here ? " here" : ""}" title="${esc(`${displayTitleOf(p)} — ${word}`)}"></span>`;
     })
@@ -156,6 +156,16 @@ export function lastWorkedDay(daily: readonly { day: string; commits: number; se
   return best;
 }
 
+/** An effort state in the status line's casing («Active», «Cooling»); an
+ *  unknown state reads as itself. Own keys only: a state such as
+ *  `constructor` never reads an Object.prototype member. */
+export function effortStateWord(state: string): string {
+  return Object.hasOwn(EFFORT_STATE_WORDS, state) ? EFFORT_STATE_WORDS[state]! : state;
+}
+const EFFORT_STATE_WORDS: Record<string, string> = {
+  active: "Active", cooling: "Cooling", quiet: "Quiet", shipped: "Shipped", blocked: "Blocked", proposed: "Proposed",
+};
+
 /** D11: the effort card. */
 function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: SeriesView | null): string {
   const raw = (map.efforts as readonly WorkMapEffort[]).find((e) => e.id === id);
@@ -163,10 +173,10 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const joined = (joinWorkMap(map, i.pages, i.now).efforts as readonly { id: string; pages: Parameters<typeof lineageOrder<WikiListing>>[0] }[]).find((e) => e.id === id);
   if (!raw || !joined) return series ? seriesCardHtml(i, series, null) : "";
   const byKey = new Map<string, CardPage>(i.pages.map((p) => [normalizeRel(p.relPath), p as unknown as CardPage]));
-  // Page links open in place: the article's delegate reads `data-series-go`.
-  const prose = (s: string) => proseHtml(s, byKey, i.hrefFor).replace(/<a class="wiki-wm-link" href="[^"]*" data-relpath="([^"]*)">/g, '<a class="wiki-wm-link" href="#" data-series-go="$1">');
+  // A prose link keeps its real href; the article's delegate opens its `data-relpath` in place.
+  const prose = (s: string) => proseHtml(s, byKey, i.hrefFor);
   const open = normalizeRel(i.page.relPath);
-  const state = PLAN_STATE_WORDS.en[raw.state] ?? raw.state;
+  const state = effortStateWord(raw.state);
   const worked = lastWorkedDay(raw.daily);
   const head =
     `<div class="wiki-hc-head">` +

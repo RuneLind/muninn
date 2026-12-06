@@ -76,6 +76,18 @@ export function effortMapFor(runAt: number, withWiki: (url: string) => string): 
   return workMapFetchFor(runAt, withWiki).then((r) => (r.ok && r.body?.map ? r.body.map : failed()), failed);
 }
 
+/** The head card's map: the cached map for the listing's run now, or null.
+ *  On null it starts (or joins) that run's GET unless the run failed, and
+ *  calls `landed` when a map arrives; the caller re-asks, so a run that moved
+ *  meanwhile is fetched in its turn (PR 942 fix round 1). */
+export function headCardMap(withWiki: (url: string) => string, landed: () => void): AnyWorkMap | null {
+  const runAt = getWorkMapRunAt();
+  if (runAt === null) return null;
+  if (workMapCache?.runAt === runAt) return workMapCache.body.map;
+  if (railMapFailedAt !== runAt) void effortMapFor(runAt, withWiki).then((m) => m && landed());
+  return null;
+}
+
 /** A map newer than the listing's run becomes the run time and the cache;
  *  `false` (nothing changed) for an older or same run, or no listing run yet. */
 export function adoptIfNewer(body: WorkMapGetBody): boolean {

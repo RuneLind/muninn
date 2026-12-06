@@ -399,7 +399,8 @@ test("wikiClientScript stays under its size pin", async () => {
 // `wiki-meta-chips.ts`, «On this page» and the title watch mount in two lines: 3,382.
 // Its fix round 1 batch 1: an explainer mounts «On this page» too: 3,383.
 // 2026-12-06, page header PR 3: the series timeline moved out to `wiki-head-card.ts`: 3,289.
-const WIKI_BROWSER_MAX_LINES = 3_289;
+// Its fix round 1 batch 1: every head render asks for the map (`headCardMap`): 3,290.
+const WIKI_BROWSER_MAX_LINES = 3_290;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {
@@ -480,13 +481,15 @@ test("wiki-browser.ts does not grow: line count and module-level lets", async ()
 // 2026-12-06, page header PR 3: the work-map cache 124 → 136 (`effortMapFor`, the
 // effort card's GET, which shares the rail's and records its failure); the series
 // controller 549 → 550 (`repaintHeadCard` repaints whichever card is drawn, its import).
+// Its fix round 1 batch 1: the cache 136 → 148 (`headCardMap`, the card's ask for the
+// listing's run now, so a run that moved during a GET is fetched in its turn).
 const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][] = [
   ["wiki-rail-controller.ts", 2_298, 16],
   ["wiki-shell-state.ts", 50, 3],
   ["wiki-status-pills.ts", 29, 0],
   ["wiki-stale-controller.ts", 524, 18],
   ["wiki-effort-controller.ts", 230, 3],
-  ["wiki-work-map-cache.ts", 136, 5],
+  ["wiki-work-map-cache.ts", 148, 5],
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
   ["wiki-article-controller.ts", 1_185, 10],

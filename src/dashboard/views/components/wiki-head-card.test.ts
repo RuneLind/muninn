@@ -86,13 +86,13 @@ describe("the effort card (D11)", () => {
     expect(html).toContain(`last worked ${day(5)}`);
     expect(html).toContain("3 pages");
   });
-  test("one line and next, their page markers as in-place links", () => {
-    expect(html).toContain('Ship it, see <a class="wiki-wm-link" href="#" data-series-go="plans/c.mdx">Gamma</a>');
-    expect(html).toContain('data-series-go="plans/d.mdx">Delta</a>');
+  test("one line and next, their page markers as links with real hrefs", () => {
+    expect(html).toContain('Ship it, see <a class="wiki-wm-link" href="/wiki?relPath=plans/c.mdx" data-relpath="plans/c.mdx">Gamma</a>');
+    expect(html).toContain('data-relpath="plans/d.mdx">Delta</a>');
   });
   test("needs you, less what is marked done", () => {
     expect(html).toContain("✋ Needs you");
-    expect(html).toContain('Approve <a class="wiki-wm-link" href="#" data-series-go="plans/b.mdx">Beta</a>');
+    expect(html).toContain('Approve <a class="wiki-wm-link" href="/wiki?relPath=plans/b.mdx" data-relpath="plans/b.mdx">Beta</a>');
     expect(html).not.toContain("Already done");
   });
   test("the pages as a tree by derivedFrom, this page marked", () => {
@@ -103,6 +103,22 @@ describe("the effort card (D11)", () => {
     expect(html).toContain('class="wiki-hc-bar"');
     expect(html).toContain("continue at:");
     expect(html).toMatch(/<div class="wiki-hc-foot"><button class="edit">edit series<\/button>.*Work map from /);
+  });
+});
+
+describe("state words (fix round 1)", () => {
+  test("every effort state reads capitalised in the card head, as the status line's words do", () => {
+    for (const state of ["active", "cooling", "quiet", "shipped", "blocked", "proposed"]) {
+      const map = workMap();
+      (map.efforts[0] as { state: string }).state = state;
+      const word = /<span class="wiki-hc-state[^"]*"><span class="wiki-sl-dot"[^>]*><\/span>([^<]*)<\/span>/.exec(headCardHtml(input(C, map)))?.[1] ?? "";
+      expect(word).toBe(state[0]!.toUpperCase() + state.slice(1));
+    }
+  });
+  test("a plan_status naming an Object.prototype key reads as itself in the bar", () => {
+    const odd = page("plans/odd.mdx", "Odd", { series: "trip", plan_status: "constructor", updated: day(1) } as Partial<WikiListing>);
+    const html = headCardHtml({ ...input(odd, null), pages: [...PAGES, odd] });
+    expect(html).toContain('title="Odd — constructor"');
   });
 });
 
