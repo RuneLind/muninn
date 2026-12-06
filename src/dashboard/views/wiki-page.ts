@@ -2217,16 +2217,17 @@ function buildWikiPageCss(): string {
          (.wiki-bc-break) starts row 2, the dates, the tools and 💬 Discuss.
          Row 1 never wraps: the trail is its only shrinkable item and the
          switch and «Mer» are pinned right, so «Mer» sits at the same x in both
-         lenses. On row 2 All's dates are the shrinkable item, so a tool
-         that mounts late (Ask Claude Code, the answer export) narrows them
-         instead of wrapping the row and moving the article; below their
-         floor row 2 wraps within itself. "e2e/wiki-copy-path.spec.ts" sweeps
-         760–1920px in both selection states and holds the rule: the trail
-         keeps a legible width, nothing overflows the pane, row 1 holds
-         exactly the trail, the switch and «Mer». The break's own line has
-         zero height but two row-gaps around it, so the gap is 3.5px: rows 1
-         and 2 sit 7px apart, as a wrapped line of the old one-row bar did. */
-      flex-wrap: wrap; row-gap: 3.5px;
+         lenses. Row 2 wraps within itself where its items do not fit; an
+         item that lands on it after load (the Explained crumb) can add a
+         line then (a declared limitation). "e2e/wiki-copy-path.spec.ts"
+         sweeps 760–1920px in both selection states and holds the rule: the
+         trail keeps a legible width, nothing overflows the pane, row 1 holds
+         exactly the trail, the switch and «Mer». Vertical spacing is not the
+         row-gap (0): a row-gap also opens around the break's zero-height
+         line, so everything after the break carries a 7px top margin
+         instead (wiki-quiet-header.ts), and every line below row 1 sits 7px
+         under the one above. */
+      flex-wrap: wrap; row-gap: 0;
     }
     /* The trail takes row 1's free width (basis 0), so the switch and «Mer»
        stay pinned right; "min-width: 0" keeps the ellipsis working inside a
@@ -2241,11 +2242,7 @@ function buildWikiPageCss(): string {
        nothing the accent does not already give. */
     .wiki-bc-wiki { color: var(--accent-light); text-decoration: none; }
     .wiki-bc-wiki:hover, .wiki-bc-wiki:focus-visible { text-decoration: underline; }
-    /* All's dates give way before row 2 wraps: flex breaks lines on the
-       basis (12ch, the first date readable), then the dates grow back to
-       their own width where the line has room, and clip with an ellipsis
-       where it does not. */
-    .wiki-bc-date { color: var(--text-dim); flex: 1 1 12ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wiki-bc-date { color: var(--text-dim); flex-shrink: 0; }
     .wiki-bc-worked { color: var(--worked-ink); font-weight: 600; }
     .wiki-bc-changed { color: var(--changed-ink); }
     .wiki-bc-fallback { text-decoration: underline dotted var(--text-muted); text-underline-offset: 2px; }

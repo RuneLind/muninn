@@ -1294,23 +1294,40 @@ test.describe("Wiki reader: the quiet header", () => {
     }
   });
 
-  // PR 940 fix round 1 batch 2: what lands on row 2 after load (the Explained
-  // crumb, through appendToBar) gives way, with All's dates, instead of
-  // wrapping row 2 onto another line,
-  // which moved the article under a reader's drag (CI: wiki-selection-menu).
-  test("a late Explained crumb on row 2 gives way with the dates; the bar keeps its height", async ({ page }) => {
-    // Widths where they have room to give. This fixture's row 2 is full at 1360
-    // (⌘ Ask Claude Code is on it: 581 of 630px), so wrapping is the right call
-    // there; wiki-selection-menu.spec.ts holds the 1360 case without that tool.
-    for (const width of [1500, 1920]) {
-      await open(page, { lens: "all", width });
-      const height = () => page.locator("#wikiBreadcrumb").evaluate((b) => b.getBoundingClientRect().height);
-      const before = await height();
-      await page.locator("#wikiDiscussBtn").evaluate((d) => {
-        d.insertAdjacentHTML("beforebegin", '<button type="button" class="wiki-explained-crumb">«the night route for the ferry and the bus» · 2 explained</button>');
-      });
-      expect(await height(), `${width}px, a crumb`).toBe(before);
+  // PR 940 fix round 2 batch 1: All's dates are never clipped (D8: All keeps
+  // every date slot); row 2 wraps instead.
+  test("All shows every date slot, unclipped, from 760 to 1920px", async ({ page }) => {
+    await open(page, { lens: "all", width: 1920 });
+    const clipped: string[] = [];
+    for (let width = 760; width <= 1920; width += 40) {
+      await page.setViewportSize({ width, height: 950 });
+      const d = await page.locator("#wikiBcTools .wiki-bc-date").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      if (d.sw > d.cw) clipped.push(`${width}px: ${d.cw}/${d.sw}`);
     }
+    expect(clipped.join("\n")).toBe("");
+  });
+
+  // PR 940 fix round 2 batch 1: every line of the bar after row 1 sits 7px
+  // below the one above it, row 2's own wrapped lines and the legend row too.
+  test("row 2's wrapped lines and the legend row sit 7px below the line above", async ({ page }) => {
+    await open(page, { lens: "all", width: 800 });
+    await more(page).click();
+    const gaps = await page.evaluate(() => {
+      const bar = document.getElementById("wikiBreadcrumb")!;
+      const boxes = Array.from(bar.querySelectorAll(":scope > *, :scope > #wikiBcTools > *"))
+        .map((c) => c.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      // Distinct lines by top edge, then each line's top minus the previous line's bottom.
+      const lines: { top: number; bottom: number }[] = [];
+      for (const r of boxes.sort((a, b) => a.top - b.top)) {
+        const l = lines.find((x) => r.top < x.bottom - 2);
+        if (l) l.bottom = Math.max(l.bottom, r.bottom);
+        else lines.push({ top: r.top, bottom: r.bottom });
+      }
+      return lines.slice(1).map((l, k) => Math.round(l.top - lines[k]!.bottom));
+    });
+    expect(gaps.length, `lines: ${gaps}`).toBeGreaterThanOrEqual(3);
+    for (const g of gaps) expect(g, `gaps ${gaps}`).toBeGreaterThanOrEqual(6);
   });
 
   // PR 940 fix round 1 batch 4: Overview's one date is text a new reader reads: ≥ 4.5:1 in both themes.

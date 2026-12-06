@@ -334,6 +334,10 @@ async function textBox(page: Page, text: string, after = ""): Promise<{ x0: numb
 async function dragSelect(page: Page, text: string, selected = text, after = ""): Promise<{ x0: number; y0: number; x1: number; y1: number }> {
   // A press inside a live selection drags it instead of starting a new one.
   await page.evaluate(() => getSelection()!.removeAllRanges());
+  // The top bar's row 2 can gain a line when the Explained crumb lands after
+  // load (a declared limitation of the two-row bar, PR 940), which moves the
+  // text under the drag: measure only once the page's reads have settled.
+  await page.waitForLoadState("networkidle");
   let at = await textBox(page, text, after);
   // Off screen (the quiet header's status line made the head taller): bring
   // the text into the pane first, or the drag lands on the top bar.

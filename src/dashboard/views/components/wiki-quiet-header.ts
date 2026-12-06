@@ -305,12 +305,11 @@ export function quietHeaderCss(): string {
       font-family: var(--font-mono, monospace); font-size: 10px; font-weight: 500; color: var(--text-muted);
     }
     /* Row 2 starts here in both lenses: a zero-height full-width item on a
-       line of its own (the bar's row-gap is halved for it, wiki-page.ts). */
+       line of its own. The bar's row-gap is 0 (wiki-page.ts); everything
+       after the break carries a 7px top margin, so row 2's first line and
+       each line it wraps to sit 7px under the line above. */
     .wiki-bc-break { flex: 0 0 100%; height: 0; }
-    /* The Explained crumb lands on row 2 after load (appendToBar); like
-       All's dates it gives way (a 10ch basis, grown back to its own width)
-       rather than wrapping row 2 under a reader's pointer. */
-    .wiki-breadcrumb > .wiki-explained-crumb { flex: 1 1 10ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
+    .wiki-bc-break ~ *, .wiki-bc-break ~ .wiki-bc-tools > * { margin-top: 7px; }
     /* Overview shows one date (wiki-bar-dates.ts), «Mer» open or closed; the
        slots are in its title. All and an explainer (no lens) show every slot. */
     .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
