@@ -12,7 +12,7 @@ import { GlobalWindow } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
 import { applyLaneRoles, enhanceReportBlocks, readCounts, waitingForYou } from "../components/wiki-report-blocks.ts";
-import { MORE_KEY, applyHeaderLens, barMarksHtml, barMoreHtml, legendHtml, statusLineHtml, wireBarMore } from "../components/wiki-quiet-header.ts";
+import { MORE_KEY, applyHeaderLens, barMarksHtml, barMoreHtml, legendHtml, statusLineHtml, watchTitleLeaf, wireBarMore } from "../components/wiki-quiet-header.ts";
 import { escHtml } from "../components/escape.ts";
 import type { PageFileResult } from "../../../format/query-block.ts";
 
@@ -511,5 +511,38 @@ describe("«Mer» memory on a bar with no lens (PR 947 fix round 1 batch 1)", ()
     expect(expanded(next)).toBe("false");
     applyHeaderLens(document, next, "all", null);
     expect(expanded(next)).toBe("true");
+  });
+});
+
+// PR 947 fix round 1 batch 2: the title leaf as the way back to the top.
+describe("the title leaf (PR 947 fix round 1 batch 2)", () => {
+  const draw = (lang: "no" | "en"): { bar: HTMLElement; wrap: HTMLElement; leaf: HTMLElement } => {
+    document.body.innerHTML =
+      `<div id="wikiBreadcrumb"><div class="wiki-bc-trail">a<span class="wiki-bc-sep">/</span><span class="wiki-bc-cur">T</span></div>${barMoreHtml(lang)}` +
+      `<span class="wiki-bc-break"></span>${barMarksHtml(lang)}</div><div id="articleWrap"><div class="wiki-article-head"><h1>T</h1></div></div>`;
+    const bar = document.getElementById("wikiBreadcrumb")!;
+    return { bar, wrap: document.getElementById("articleWrap")!, leaf: bar.querySelector<HTMLElement>(".wiki-bc-cur")! };
+  };
+  const g2 = globalThis as unknown as { IntersectionObserver?: unknown };
+  let hadIo: unknown;
+  beforeAll(() => {
+    hadIo = g2.IntersectionObserver;
+    g2.IntersectionObserver ??= class { observe() {} disconnect() {} };
+  });
+  afterAll(() => {
+    g2.IntersectionObserver = hadIo;
+  });
+  test("a second watch on one bar keeps the leaf a control (the old stop ran after the new marks)", () => {
+    const { bar, wrap, leaf } = draw("en");
+    watchTitleLeaf(bar, wrap);
+    watchTitleLeaf(bar, wrap);
+    expect(leaf.getAttribute("role")).toBe("button");
+    expect(leaf.getAttribute("tabindex")).toBe("0");
+    expect(leaf.title).toBe("Back to the top");
+  });
+  test("the leaf's title is in the wiki's language", () => {
+    const { bar, wrap, leaf } = draw("no");
+    watchTitleLeaf(bar, wrap);
+    expect(leaf.title).toBe("Tilbake til toppen");
   });
 });

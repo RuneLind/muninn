@@ -95,12 +95,26 @@ describe("the bar's dates (row 1: every slot when wide, one date when narrow)", 
     );
     expect(barDatesHtml({}, "en", now)).toBe("");
   });
+  // PR 947 fix round 1 batch 2: every slot in the wiki's language, every day in short words.
+  test("no session, ledger read and touched in Norwegian, the touch's day in short words too", () => {
+    const html = barDatesHtml({ created: "2026-09-15", updated: "2026-12-02", noSession: true, ledgerReadDay: "2026-12-02", touched: { ms: 0, label: "2026-12-01", pass: false } }, "no", now);
+    expect(html).toContain(">ledger lest i går</span>");
+    expect(html).toContain(">berørt for 2 dager siden</span>");
+    // The visible words; the slots' explanations in their titles stay English, as the rail's are.
+    expect(html.replace(/<[^>]*>/g, "")).not.toMatch(/ledger read|no session|touched/);
+    expect(barDatesHtml({ updated: "2026-12-02", noSession: true }, "no", now)).toContain(">ingen økt</span>");
+    expect(barDatesHtml({ updated: "2026-12-02", noSession: true, touched: { ms: 0, label: "2026-12-01", pass: false } }, "en", now)).toContain(">touched 2 days ago</span>");
+  });
+  test("the dates' title names every day as written, in the wiki's language", () => {
+    expect(barDatesHtml(dates, "no", now)).toContain('title="opprettet 2026-09-15 · jobbet med 2026-12-02 · oppdatert 2026-12-03"');
+    expect(barOneDateHtml(dates, "no", now)).toContain('title="opprettet 2026-09-15 · jobbet med 2026-12-02 · oppdatert 2026-12-03"');
+  });
   test("created on its worked day: «created & worked», in both forms", () => {
     const same = { worked: "2026-12-03", createdSameDay: true };
     expect(barDatesHtml(same, "en", now)).toContain(">created &amp; worked today</span>");
     expect(barDatesHtml(same, "no", now)).toContain(">opprettet og jobbet med i dag</span>");
     expect(barOneDateHtml(same, "en", now)).toContain(">created &amp; worked today</span>");
-    expect(barOneDateHtml(same, "en", now)).toContain('title="created and worked 2026-12-03"');
+    expect(barOneDateHtml(same, "en", now)).toContain('title="created &amp; worked 2026-12-03"');
   });
 });
 

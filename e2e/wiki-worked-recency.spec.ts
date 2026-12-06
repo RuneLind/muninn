@@ -775,7 +775,9 @@ test.describe("Wiki reader: worked-on recency", () => {
     // The article header: the update and the touch, no "no session" slot.
     await page.goto(`${BASE}/wiki?wiki=${TOUCH}&relPath=${encodeURIComponent(BARE_TOUCHED)}`);
     const date = page.locator("#wikiBreadcrumb .wiki-bc-date");
-    await expect(date.locator(".wiki-bc-touched")).toHaveText(`touched ${touchDay}`);
+    // Short day words since PR 947 (the touch was two hours ago); the day as written is in the title.
+    await expect(date.locator(".wiki-bc-touched")).toHaveText(/^touched (today|yesterday)$/);
+    await expect(date.locator(".wiki-bc-touched")).toHaveAttribute("title", new RegExp(`^touched ${touchDay} `));
     await expect(date.locator(".wiki-bc-nosession")).toHaveCount(0);
     await expect(date.locator(".wiki-bc-fallback")).toHaveCount(0);
     await expect(date).not.toContainText("no session");
@@ -792,8 +794,10 @@ test.describe("Wiki reader: worked-on recency", () => {
     await expect(cells.nth(1)).toHaveAttribute("title", /^Focused — /);
     // The article header of the touched page says the same.
     await page.goto(`${BASE}/wiki?wiki=${TOUCH}&relPath=${encodeURIComponent(TOUCH_TOUCHED)}`);
-    await expect(page.locator("#wikiBreadcrumb .wiki-bc-touched")).toHaveText(
-      `touched ${new Date(TOUCH_AT).toISOString().slice(0, 10)}`,
+    await expect(page.locator("#wikiBreadcrumb .wiki-bc-touched")).toHaveText(/^touched (today|yesterday)$/);
+    await expect(page.locator("#wikiBreadcrumb .wiki-bc-touched")).toHaveAttribute(
+      "title",
+      new RegExp(`^touched ${new Date(TOUCH_AT).toISOString().slice(0, 10)} `),
     );
   });
 

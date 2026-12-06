@@ -1,8 +1,8 @@
 /**
  * The top bar's dates (`renderBreadcrumb`), on row 1 after the trail in every
- * lens: every slot `pageHeaderDates` gives where the bar is wide, the one date
- * (D8 in mimir `plans/muninn-wiki-page-header-more`) below 1000px; the CSS
- * picks (`wiki-quiet-header.ts`). Pure: html out.
+ * lens: every slot `pageHeaderDates` gives, or the one date (D8 in mimir
+ * `plans/muninn-wiki-page-header-more`), as `placeBarRow1` in
+ * `wiki-quiet-header.ts` measures what fits. Pure: html out.
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -51,29 +51,31 @@ export function barDatesHtml(dates: WikiHeaderDates, lang: QuestionLanguage, now
   if (dates.noSession) {
     slots.push(
       `<span class="wiki-bc-nosession" title="${esc(noSessionTitle)}">` +
-        (dates.ledgerReadDay ? `ledger read ${day(dates.ledgerReadDay)}` : "no session") +
+        (dates.ledgerReadDay ? `${esc(w.ledgerRead)} ${day(dates.ledgerReadDay)}` : esc(w.noSession)) +
         "</span>",
     );
   }
   // State T/T0 (D15): the window holds only touches or pass markers for this
   // page, so the dates above are not focused work — the mark names the touch.
   if (dates.touched) {
-    slots.push(`<span class="wiki-bc-touched" title="${esc(touchedLine(dates.touched))}">touched ${esc(dates.touched.label)}</span>`);
+    slots.push(`<span class="wiki-bc-touched" title="${esc(touchedLine(dates.touched))}">${esc(w.touched)} ${day(dates.touched.label)}</span>`);
   }
-  return slots.length ? `<span class="${BAR_DATE_CLASS}" title="${esc(datesTitle(dates))}">` + slots.join(" · ") + "</span>" : "";
+  return slots.length ? `<span class="${BAR_DATE_CLASS}" title="${esc(datesTitle(dates, lang))}">` + slots.join(" · ") + "</span>" : "";
 }
 
-/** Every day as written: the dates' hover text. */
-function datesTitle(dates: WikiHeaderDates): string {
+/** Every day as written, in the wiki's language: the dates' hover text. The
+ *  touch's explanation (`touchedLine`) is English, as the rail's is. */
+function datesTitle(dates: WikiHeaderDates, lang: QuestionLanguage): string {
+  const w = BAR_DATE_WORDS[lang];
   return [
-    dates.created && `created ${dates.created}`,
-    dates.worked && `${dates.createdSameDay ? "created and worked" : "worked"} ${dates.worked}`,
-    dates.updated && `updated ${dates.updated}`,
+    dates.created && `${w.created} ${dates.created}`,
+    dates.worked && `${dates.createdSameDay ? w.createdWorked : w.worked} ${dates.worked}`,
+    dates.updated && `${w.updated} ${dates.updated}`,
     dates.touched && touchedLine(dates.touched),
   ].filter(Boolean).join(" · ");
 }
 
-/** The one date the bar shows below 1000px: «worked today», else updated,
+/** D8's one date, where row 1 has no room for every slot (`placeBarRow1`): «worked today», else updated,
  *  else created, with a dotted mark on a touched-only page (D15, as the rail
  *  marks it), with every slot in its title. Empty when the page has no date.
  *  One text element: the first-screen measure counts each. */
@@ -92,7 +94,7 @@ export function barOneDateHtml(dates: WikiHeaderDates, lang: QuestionLanguage, n
   if (!pick) return "";
   if (dates.touched) pick.cls += " wiki-bc-date-touched";
   return (
-    `<span class="${BAR_DATE_ONE_CLASS}${pick.cls}" title="${esc(datesTitle(dates))}">` +
+    `<span class="${BAR_DATE_ONE_CLASS}${pick.cls}" title="${esc(datesTitle(dates, lang))}">` +
     `${esc(pick.word)} ${esc(relativeDayWords(pick.day, lang, now))}</span>`
   );
 }

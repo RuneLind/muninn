@@ -1693,7 +1693,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       }
       mountSectionBar(articleRoot); // after the lens and 🧭 (titles skip them), before the hash reveal
       mountPageMarks(document.getElementById("wikiBreadcrumb"), articleRoot); // «Mer»'s «On this page» (D4)
-      watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // Overview's trail leaf (D7)
+      watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // the trail's leaf, every lens (D7), and the way back to the top
       const renderedEl = articleRoot.querySelector(".wiki-article");
       renderedArticle = currentRelPath && renderedEl ? { relPath: currentRelPath, el: renderedEl } : null;
       // The pill and marks from the report already held for this page (an

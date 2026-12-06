@@ -1275,7 +1275,7 @@ test.describe("Wiki reader: the quiet header", () => {
       const one = page.locator("#wikiBreadcrumb > .wiki-bc-date-one");
       await expect(slots, lens).toBeVisible();
       await expect(slots, lens).toContainText(/opprettet 04\.05/);
-      await expect(slots).toHaveAttribute("title", new RegExp(`created ${YEAR}-05-04`));
+      await expect(slots).toHaveAttribute("title", new RegExp(`opprettet ${YEAR}-05-04`));
       await expect(one, lens).toBeHidden();
       expect(await place(page, ".wiki-bc-date"), `${lens} slots`).toBe("row 1");
       await page.setViewportSize({ width: 1000, height: 950 });
@@ -1284,7 +1284,7 @@ test.describe("Wiki reader: the quiet header", () => {
       await expect(one, lens).toBeVisible();
       // The file was written today, so `pageHeaderDates` gives an update: the word follows the slot.
       await expect(one).toHaveText(/^(oppdatert|opprettet) (i dag|i går|for \d+ dager siden|\d{2}\.\d{2})$/);
-      await expect(one).toHaveAttribute("title", new RegExp(`created ${YEAR}-05-04`));
+      await expect(one).toHaveAttribute("title", new RegExp(`opprettet ${YEAR}-05-04`));
       expect(await place(page, ".wiki-bc-date-one"), `${lens} one date at 1000px`).toBe("row 1");
       await page.setViewportSize({ width: 820, height: 950 });
       await settle(page);
@@ -1789,7 +1789,7 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
       });
       await expect(leaf).toBeVisible();
       await expect(leaf).toHaveText("Merker i parken");
-      await expect(leaf).toHaveAttribute("title", "Back to the top");
+      await expect(leaf).toHaveAttribute("title", "Tilbake til toppen");
       expect(await moreLeft(page)).toBe(left);
       await leaf.click();
       await expect.poll(wrapTop).toBe(0);

@@ -116,7 +116,8 @@ export function statusLinePill<P extends { kind: string; label: string }>(
 export const HEAD_WORDS: Record<
   Lang,
   // «Mer»'s title: `moreTitle` in Overview (it shows the tools), `moreTitleLegend` otherwise.
-  { more: string; moreTitle: string; moreTitleLegend: string; about: string; aboutTitle: string; legend: string; waiting: string; states: string }
+  // `toTop`: the trail's title leaf's title, once it is the way back to the top.
+  { more: string; moreTitle: string; moreTitleLegend: string; about: string; aboutTitle: string; legend: string; waiting: string; states: string; toTop: string }
 > = {
   no: {
     more: "Mer",
@@ -127,6 +128,7 @@ export const HEAD_WORDS: Record<
     legend: "Merkene",
     waiting: "venter på deg",
     states: "Status",
+    toTop: "Tilbake til toppen",
   },
   en: {
     more: "More",
@@ -137,6 +139,7 @@ export const HEAD_WORDS: Record<
     legend: "Marks",
     waiting: "waiting for you",
     states: "Status",
+    toTop: "Back to the top",
   },
 };
 
@@ -171,12 +174,15 @@ export function relativeDayWords(day: string, lang: Lang, now: Date): string {
   return `${Number(hit[3])} ${MONTHS_EN[Number(hit[2]) - 1]}${thisYear ? "" : ` ${hit[1]}`}`;
 }
 
-/** The word before each date in the top bar (D8 in mimir
+/** The words of the top bar's dates (D8 in mimir
  *  `plans/muninn-wiki-page-header-more`; `createdWorked` when a page was
- *  created on the day a session last worked it). */
-export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string; createdWorked: string }> = {
-  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet", createdWorked: "opprettet og jobbet med" },
-  en: { worked: "worked", updated: "updated", created: "created", createdWorked: "created & worked" },
+ *  created on the day a session last worked it; the ledger's three marks). */
+export const BAR_DATE_WORDS: Record<
+  Lang,
+  { worked: string; updated: string; created: string; createdWorked: string; noSession: string; ledgerRead: string; touched: string }
+> = {
+  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet", createdWorked: "opprettet og jobbet med", noSession: "ingen økt", ledgerRead: "ledger lest", touched: "berørt" },
+  en: { worked: "worked", updated: "updated", created: "created", createdWorked: "created & worked", noSession: "no session", ledgerRead: "ledger read", touched: "touched" },
 };
 
 /** «On this page»'s chips (D4), in the order they show, after the status chip. */

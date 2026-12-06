@@ -299,9 +299,6 @@ export function releaseBar(bar: HTMLElement | null): void {
   held?.clear();
 }
 
-/** The title leaf's tooltip while it is the way back to the top. */
-const LEAF_TOP_TITLE = "Back to the top";
-
 /** On the bar while the page's title (its H1) has scrolled up out of the pane. */
 export const TITLE_OUT_ATTR = "data-title-out";
 
@@ -326,7 +323,6 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
     },
     { root: wrap },
   );
-  io.observe(h1);
   // The leaf is the page itself, so a click on it goes back to the top
   // (header follow-up). It shows only once the title is out (the CSS), so
   // it is a control only then.
@@ -337,13 +333,7 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
     e.preventDefault();
     toTop();
   };
-  if (leaf) {
-    leaf.setAttribute("role", "button");
-    leaf.tabIndex = 0;
-    leaf.title = LEAF_TOP_TITLE;
-    leaf.addEventListener("click", toTop);
-    leaf.addEventListener("keydown", onKey);
-  }
+  // Held first: an earlier watch's stop clears the same leaf (PR 947 fix round 1 batch 2).
   holdOnBar(bar, "title", () => {
     io.disconnect();
     bar.removeAttribute(TITLE_OUT_ATTR);
@@ -354,6 +344,16 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
     leaf.removeAttribute("tabindex");
     leaf.removeAttribute("title");
   });
+  io.observe(h1);
+  if (leaf) {
+    // The wiki's language rides on «Mer»'s row (`barMarksHtml`).
+    const lang = bar.querySelector<HTMLElement>(`.${PAGE_MARKS_CLASS}`)?.dataset.lang === "no" ? "no" : "en";
+    leaf.setAttribute("role", "button");
+    leaf.tabIndex = 0;
+    leaf.title = HEAD_WORDS[lang].toTop;
+    leaf.addEventListener("click", toTop);
+    leaf.addEventListener("keydown", onKey);
+  }
 }
 
 /** The trail's width row 1 keeps before the dates or Discuss take any of it;
@@ -536,7 +536,9 @@ export function quietHeaderCss(): string {
        D8's one date (every slot in its title), or the one date and then
        Discuss on the row under it, ahead of the tools (\`order\` 1 on them
        and the tools, so their own order holds; «Mer»'s row stays last).
-       Before it runs (or with no ResizeObserver) every slot shows. */
+       Before it first runs every slot shows; applyHeaderLens runs it on an
+       article page even with no ResizeObserver, so only an explainer then
+       keeps every slot. */
     .wiki-bc-date, .wiki-bc-date-one { flex-shrink: 0; white-space: nowrap; }
     .wiki-bc-date-one { display: none; }
     .wiki-breadcrumb[data-dates="one"] > .wiki-bc-date,
