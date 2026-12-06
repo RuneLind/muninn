@@ -2,7 +2,7 @@
 /**
  * The Explained tab (Discuss v3 P5, mimir plan muninn-wiki-discuss-v3): the
  * page thread's cards as a list in the side pane, a ✨ mark after each
- * explained passage, and the breadcrumb button to the current card. The pure
+ * explained passage (no top-bar button since PR 940). The pure
  * half (groups, rows, markup) and the mark's insert are `wiki-explained-model.ts`.
  *
  * - The turns come from the page's light thread read, which carries the live
@@ -30,29 +30,27 @@
  *   running turn (`reopenDecision` in the model, P5 fix round 1 batch 2):
  *   that outcome goes to this tab, on its group's row (P6, ruling 1), which
  *   opens the card as any row does. The reader's own presses (rows, marks,
- *   the crumb, D6) replace the open card, as a new Explain does.
+ *   D6) replace the open card, as a new Explain does.
  * - D6: Explain on a selection at an explained group's place (a follow-up
  *   group's too) opens its card and sends nothing (`reExplain`, the selection
  *   menu's hook).
  * - Shown exactly where the wiki agent is (not read-only) and the page has an
  *   article (not an explainer, which has no text to mark). None of its
- *   controls sends a turn: rows, marks and the crumb open cards; a row's
+ *   controls sends a turn: rows and marks open cards; a row's
  *   «Check again» previews a lost Apply's turn again.
  */
 
 import { hashTargetFor, revealRange } from "./wiki-hash-target.ts";
 import { discussionHere, discussPageOn, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
-import { currentGroup, explainedCrumbHtml, explainedCrumbText, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
+import { currentGroup, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
 import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { revealRightPane } from "./wiki-pane-toggle.ts";
-import { appendToBar } from "./wiki-quiet-header.ts";
 
 export const EXPLAINED_TAB = "explained";
 export const EXPLAINED_BODY_ID = "explainedBody";
-const CRUMB_ID = "wikiExplainedCrumb";
 
 export interface ExplainedDeps {
   wiki(): string;
@@ -279,21 +277,6 @@ function paintList(groups: ExplainedGroup[]): void {
   }
 }
 
-function syncCrumb(groups: ExplainedGroup[]): void {
-  const bc = document.getElementById("wikiBreadcrumb");
-  const withPassage = groups.filter((g) => g.id !== PAGE_GROUP && g.passage);
-  const cur = currentGroup(groups);
-  const btn = document.getElementById(CRUMB_ID);
-  if (!bc || !explainedOn() || !cur?.passage) {
-    btn?.remove();
-    return;
-  }
-  // Compared by its text: its markup reads back with other escaping (' " &).
-  if (btn?.textContent === explainedCrumbText(cur.passage.selection, withPassage.length)) return;
-  btn?.remove();
-  appendToBar(bc, explainedCrumbHtml(CRUMB_ID, cur.passage.selection, withPassage.length));
-}
-
 function syncTab(): void {
   const tab = document.querySelector<HTMLElement>(`[data-conntab="${EXPLAINED_TAB}"]`);
   const on = explainedOn();
@@ -444,7 +427,6 @@ function repaint(): void {
   syncTab();
   const groups = explainedOn() ? groupsHere() : [];
   syncMarks(groups);
-  syncCrumb(groups);
   if (tabShown()) {
     paintList(groups);
     void loadOthers();
@@ -456,8 +438,7 @@ function repaint(): void {
 }
 
 /** Show the tab to show the reader something there: an Apply's outcome on
- *  its row, «Ask here»'s D10 row, a D10 group opened from a link or the
- *  crumb. The right pane is unfolded and focus left first, as the Discuss
+ *  its row, «Ask here»'s D10 row, a D10 group opened from a link. The right pane is unfolded and focus left first, as the Discuss
  *  tab's `openDiscussTab` did: a tab switched inside a folded pane or in
  *  focus mode shows nothing (PR 920 fix round 1 G1). */
 function openTab(): void {
@@ -468,7 +449,7 @@ function openTab(): void {
 }
 
 /** What opening a group scrolls: `reveal` the card and its passage, flashed
- *  (a row, a link, the crumb); `card` the card alone (a reload's memo with no
+ *  (a row, a link); `card` the card alone (a reload's memo with no
  *  hash target); `none` nothing (an Apply's reopen, which `finishApply`
  *  reveals; a memo whose hash names an element in the article). */
 type GroupScroll = "reveal" | "card" | "none";
@@ -596,11 +577,6 @@ export function initExplained(d: ExplainedDeps): void {
     if (mark) {
       e.preventDefault();
       openGroup(mark.dataset.explainedMark ?? "");
-      return;
-    }
-    if (t.closest(`#${CRUMB_ID}`)) {
-      const g = currentGroup(groupsHere());
-      if (g && !openGroup(g.id)) openTab();
       return;
     }
     // The shell switches to the tab on this click: paint it once it shows.

@@ -97,7 +97,6 @@ export function explainedTabStyles(): string {
     .wiki-explained-mark::before { content: "✨" attr(data-turns); }
     .wiki-explained-mark { display: inline-block; user-select: none; margin: 0 1px 0 2px; padding: 0 3px; border: none; border-radius: 6px; background: var(--bg-inset); color: var(--text-secondary); font: inherit; font-size: 0.72em; line-height: 1.4; vertical-align: super; cursor: pointer; }
     .wiki-explained-mark:hover { color: var(--text-primary); background: var(--bg-surface); outline: 1px solid var(--accent); }
-    .wiki-explained-crumb { padding: 2px 8px; border-radius: 8px; border: 1px solid var(--border-secondary); background: var(--bg-inset); color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
     .wiki-explained-before { font-size: 12px; color: var(--text-secondary); }
     .wiki-explained-before > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
     .wiki-explained-before-group { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; padding: 8px; border-radius: 8px; border: 1px solid var(--border-primary); background: var(--bg-surface); }
@@ -107,6 +106,5 @@ export function explainedTabStyles(): string {
     .wiki-explained-outcome { padding: 0 9px 7px; font-size: 11.5px; color: var(--text-secondary); line-height: 1.5; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
     .wiki-explained-outcome[data-outcome="applied"] { color: var(--status-success); }
     .wiki-explained-outcome[data-outcome="refused"] { color: var(--status-warning); }
-    .wiki-explained-crumb:hover { color: var(--text-primary); border-color: var(--accent); }
   `;
 }

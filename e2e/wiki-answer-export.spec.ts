@@ -320,6 +320,9 @@ test.describe("Wiki reader: answer export fix round 2", () => {
     );
     expect((await exportedRows("plans/borte.mdx")).map((r) => r.exported_at !== null)).toEqual([true]);
     await expect(orphanBtn).toBeHidden();
+    // PR 940: hidden, it keeps its place in the bar (visibility, not display),
+    // so a count arriving after load never adds a line and moves the article.
+    expect(await orphanBtn.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(0);
   });
 
   for (const away of ["the start view", "an explainer"] as const) {

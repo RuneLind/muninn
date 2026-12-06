@@ -45,7 +45,6 @@ describe("quietHeaderCss sizes the head, never the article body", () => {
       .filter((m) => /(?:^|[\s;])(?:min-|max-)?width\s*:/.test(m[2]!))
       .map((m) => m[1]!.trim().replace(/\s+/g, " "));
     expect(sized).toEqual([
-      ".wiki-breadcrumb > .wiki-explained-crumb",
       ".wiki-bc-pop",
       ".wiki-sl-dot",
       ".wiki-status-line",

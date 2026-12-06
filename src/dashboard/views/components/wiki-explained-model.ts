@@ -257,17 +257,6 @@ export function explainedMarkHtml(groupId: string, turns: number): string {
   return `<button type="button" class="wiki-explained-mark" data-reader-only data-explained-mark="${esc(groupId)}" data-turns="${turns}" aria-label="${label}" title="${label}"></button>`;
 }
 
-/** The breadcrumb button: the current card's first words and how many passages are explained. */
-export function explainedCrumbHtml(id: string, words: string, passages: number): string {
-  return `<button type="button" class="wiki-explained-crumb" id="${id}" title="Go to the current explained passage">${esc(explainedCrumbText(words, passages))}</button>`;
-}
-
-/** The crumb button's text, as the browser reads it back: what a repaint
- *  compares (its markup reads back with other escaping, fix round 1 batch 4). */
-export function explainedCrumbText(words: string, passages: number): string {
-  return `✨ «${firstWords(words, 4)}» · ${passages} explained`;
-}
-
 /**
  * Put a ✨ mark right after `range`, out of a link (a press on it opens no
  * page). In the middle of a text node the node is split with every kept chip

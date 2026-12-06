@@ -130,7 +130,9 @@ export function mountAnswerExport(
     ui.newBtn.textContent = L.copyNew(n);
     ui.newBtn.disabled = busy || n === 0;
     ui.againBtn.disabled = busy || !again || again.count === 0;
-    ui.orphanBtn.hidden = orphanCount === 0;
+    // Visibility, not display: the button keeps its place in the bar, so a
+    // count arriving after load never adds a line and moves the article.
+    ui.orphanBtn.style.visibility = orphanCount === 0 ? "hidden" : "";
     ui.orphanBtn.textContent = L.copyOrphans(orphanCount);
     ui.orphanBtn.disabled = busy || orphanCount === 0;
     ui.msg.textContent = message?.text ?? "";
@@ -303,7 +305,7 @@ function build(L: QuestionLabels): ExportUi {
   orphanBtn.className = "wiki-bc-answers wiki-answer-export-orphans";
   orphanBtn.setAttribute("data-answer-export", "orphans");
   orphanBtn.title = L.exportStatus.orphansTitle;
-  orphanBtn.hidden = true;
+  orphanBtn.style.visibility = "hidden";
   const msg = document.createElement("span");
   msg.className = "wiki-answer-export-msg";
   msg.setAttribute("role", "status");

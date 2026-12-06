@@ -1310,35 +1310,6 @@ test.describe("Wiki reader: the quiet header", () => {
     }
   });
 
-  // PR 940 CI: the Explained crumb lands after load on row 1, after the trail
-  // (appendToBar); with the crumb's CSS the bar keeps its height and «Mer» its
-  // place at every width, so nothing under the bar moves.
-  test("a late Explained crumb on row 1 moves nothing, 390 to 1920px", async ({ page }) => {
-    const moved: string[] = [];
-    for (const lens of ["overview", "all"] as const) {
-      await open(page, { lens, width: 1920 });
-      for (let width = 390; width <= 1920; width += 30) {
-        await page.setViewportSize({ width, height: 950 });
-        const box = () => page.evaluate(() => {
-          const bar = document.getElementById("wikiBreadcrumb")!.getBoundingClientRect();
-          const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
-          return `${Math.round(bar.height)} ${Math.round(more.x)},${Math.round(more.y)}`;
-        });
-        const before = await box();
-        await page.evaluate(() => {
-          document.querySelector("#wikiBreadcrumb > .wiki-bc-trail")!.insertAdjacentHTML(
-            "afterend",
-            '<button type="button" class="wiki-explained-crumb" id="lateCrumb">✨ «Havnen venter på skipene» · 2 explained</button>',
-          );
-        });
-        const after = await box();
-        if (after !== before) moved.push(`${lens} ${width}px: ${before} → ${after}`);
-        await page.evaluate(() => document.getElementById("lateCrumb")!.remove());
-      }
-    }
-    expect(moved.join("\n")).toBe("");
-  });
-
   // PR 940 fix round 2 batch 1: All's dates are never clipped (D8: All keeps
   // every date slot); row 2 wraps instead.
   test("All shows every date slot, unclipped, from 760 to 1920px", async ({ page }) => {
