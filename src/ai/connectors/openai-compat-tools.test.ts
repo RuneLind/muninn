@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { configure, reset as resetLogging, type LogRecord } from "@logtape/logtape";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +171,23 @@ describe("loadToolsForBot — an unreadable .mcp.json at a retry", () => {
     expect(r.failedServers).toEqual(["bad"]);
   });
 
+  test("a retry asked for while that read is in flight makes the failure due at once", async () => {
+    failing.add("bad");
+    const bot = botWith(["good", "bad"]);
+    await loadToolsForBot(bot);
+    writeFileSync(join(bot.dir, ".mcp.json"), "{");
+    clock += 5 * 60_000;
+    failing.clear();
+    const turn = loadToolsForBot(bot); // refresh started, awaiting the config read
+    retryFailedServersNow(bot.name);
+    expect((await turn).failedServers).toEqual(["bad"]);
+    writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: { good: { command: "x" }, bad: { command: "x" } } }));
+    clock += 1000;
+    const r = await loadToolsForBot(bot);
+    expect(r.failedServers).toEqual([]);
+    expect(toolNames(r)).toEqual(["good_tool", "bad_tool"]);
+  });
+
   test("a first load with no readable config has no tools and no notice", async () => {
     const bot = botWith([]);
     writeFileSync(join(bot.dir, ".mcp.json"), "{");
@@ -219,6 +237,45 @@ describe("loadToolsForBot — MCP_FAILED_SERVER_RETRY_MS values", () => {
     clock += 1;
     await loadToolsForBot(bot);
     expect(connects).toEqual(["wiki-sok", "wiki-sok"]);
+  });
+
+  test("a change to the value at runtime takes effect at the next turn", async () => {
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "1000";
+    failing.add("wiki-sok");
+    const bot = botWith(["wiki-sok"]);
+    await loadToolsForBot(bot);
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "60000";
+    clock += 1000;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok"]);
+    clock += 59_000;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok", "wiki-sok"]);
+  });
+
+  test("an invalid value warns once across several turns", async () => {
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [
+        { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
+        { category: ["logtape", "meta"], sinks: [], lowestLevel: "warning" },
+      ],
+      reset: true,
+    });
+    try {
+      process.env.MCP_FAILED_SERVER_RETRY_MS = "abc";
+      failing.add("wiki-sok");
+      const bot = botWith(["wiki-sok"]);
+      for (let i = 0; i < 4; i++) {
+        await loadToolsForBot(bot);
+        clock += 60_000;
+      }
+      const warnings = records.filter((r) => r.level === "warning" && r.message.join("").includes('MCP_FAILED_SERVER_RETRY_MS="abc"'));
+      expect(warnings).toHaveLength(1);
+    } finally {
+      await resetLogging();
+    }
   });
 
   test("parseFailedRetryMs: digits only, floor 1000, else the default with a warning", () => {
@@ -324,6 +381,24 @@ process.stdin.on("data", (c) => {
   }
 });
 `;
+
+describe("the default connection check", () => {
+  // Every test in this file swaps the check, and `__testing.reset()` restores the
+  // real one, so only a fresh module shows the default it was loaded with.
+  test("a fresh module reports a server whose connect never held a connection as failed", () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-tools-default-"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { s: { command: "unused" } } }));
+    const script = [
+      `import { loadToolsForBot, __testing } from ${JSON.stringify(join(import.meta.dir, "openai-compat-tools.ts"))};`,
+      `__testing.setConnect(async () => ({ tools: [{ name: "s_tool", inputSchema: { type: "object" } }] }));`,
+      `const r = await loadToolsForBot({ name: "default-check", dir: ${JSON.stringify(dir)} });`,
+      `console.log(JSON.stringify(r.failedServers));`,
+    ].join("\n");
+    const p = Bun.spawnSync([process.execPath, "-e", script], { cwd: join(import.meta.dir, "../../.."), stderr: "pipe" });
+    expect(p.exitCode).toBe(0);
+    expect(p.stdout.toString().trim().split("\n").at(-1)).toBe('["s"]');
+  }, 20_000);
+});
 
 describe("retryFailedServersNow while a refresh is in flight", () => {
   /** `slow` hangs until released, then fails; once `fixed`, it connects. */
