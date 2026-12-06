@@ -403,11 +403,15 @@ export function placeBarRow1(bar: HTMLElement): void {
 }
 
 /** Keep {@link placeBarRow1} right as the bar's width changes (the window,
- *  the rail, the right pane), held on the bar like the other observers. */
+ *  the rail, the right pane), held on the bar like the other observers. It
+ *  watches the bar's parent, the article pane, whose size the bar's height
+ *  does not change: on the bar itself, placing row 1 resized what was
+ *  observed and the browser raised "ResizeObserver loop completed with
+ *  undelivered notifications" as a window error (PR 947 fix round 2). */
 function watchBarRow1(bar: HTMLElement): void {
   if (typeof ResizeObserver === "undefined") return;
   const ro = new ResizeObserver(() => placeBarRow1(bar));
-  ro.observe(bar);
+  ro.observe(bar.parentElement ?? bar);
   holdOnBar(bar, "row1", () => {
     ro.disconnect();
     delete bar.dataset.dates;

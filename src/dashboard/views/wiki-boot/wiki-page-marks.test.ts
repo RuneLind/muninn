@@ -500,6 +500,18 @@ describe("«Mer» memory on a bar with no lens (PR 947 fix round 1 batch 1)", ()
     applyHeaderLens(document, next, "all", null);
     expect(expanded(next)).toBe("false");
   });
+  // PR 947 fix round 2: the test below writes only in All, so a store that
+  // always wrote the All key passed it; this one writes in Overview.
+  test("opening «Mer» in Overview writes the Overview key, not All's", () => {
+    localStorage.removeItem(MORE_KEY);
+    const bar = drawBar();
+    applyHeaderLens(document, bar, "overview", null);
+    bar.querySelector<HTMLElement>("#wikiMoreBtn")!.click();
+    expect(JSON.parse(localStorage.getItem(MORE_KEY)!)).toEqual({ overview: true });
+    const next = drawBar();
+    applyHeaderLens(document, next, "all", null);
+    expect(expanded(next)).toBe("false");
+  });
   test("a bar with a lens writes and applies its own key", () => {
     localStorage.removeItem(MORE_KEY);
     const bar = drawBar();

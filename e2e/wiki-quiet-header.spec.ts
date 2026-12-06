@@ -1491,6 +1491,26 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(bad.join("\n")).toBe("");
   });
 
+  // PR 947 fix round 2 batch 1: placing row 1 changes the bar's height, so an
+  // observer on the bar itself raised "ResizeObserver loop completed with
+  // undelivered notifications" as a window error each time the dates moved
+  // rows (105 over this sweep). None may be raised.
+  test("placing row 1 raises no window error across a resize sweep, both lenses", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __roErrors: string[] };
+      w.__roErrors = [];
+      window.addEventListener("error", (e) => w.__roErrors.push(String(e.message)));
+    });
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { rel: LONG_DATES_REL, lens, width: 1920 });
+      for (const width of [1920, 1280, 900, 760, 1120, 1500, 800, 1920]) {
+        await page.setViewportSize({ width, height: 950 });
+        await settle(page);
+      }
+    }
+    expect(await page.evaluate(() => (window as unknown as { __roErrors: string[] }).__roErrors)).toEqual([]);
+  });
+
   // PR 940 fix round 2 batch 1: every line of the bar after row 1 sits 7px
   // below the one above it, row 2's own wrapped lines and the legend row too.
   test("row 2's wrapped lines and the legend row sit 7px below the line above", async ({ page }) => {
