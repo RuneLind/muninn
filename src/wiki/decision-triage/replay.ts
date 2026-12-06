@@ -34,6 +34,9 @@ export interface ReplayDeps {
   owner: string | null;
   groups: GatherContext["groups"];
   now: () => number;
+  /** The RSS the memory guard reads, the process's own by default. A test passes its
+   *  own: a test process holding hundreds of files stands over the 3 GiB guard. */
+  rss?: () => number;
 }
 
 export interface GatheredReplay {
@@ -93,7 +96,7 @@ export async function gatherReplay(cards: readonly ReplayCard[], deps: ReplayDep
       out.refused.push({ card, reason: "the answer time does not parse" });
       continue;
     }
-    if (overRss()) {
+    if (overRss(deps.rss)) {
       out.refused.push({ card, reason: MEMORY_GUARD_REASON });
       continue;
     }

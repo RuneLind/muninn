@@ -11,6 +11,7 @@ import type { WikiIndex } from "../store.ts";
 import { answeredByChoice, commitView, gatherCardFacts, gatherPageFacts, liveAnswers, liveView, logEntriesNaming, readPageText, type GatherContext } from "./facts.ts";
 import { parseRepoRoots, realGit, resolveRepo, type GitRun } from "./git.ts";
 import { renderBatch } from "./prompt.ts";
+import { MEMORY_GUARD_REASON } from "./run.ts";
 import { gatherReplay, messageMoments, replayBatches, replayCounts, replayDigest, ReplayRefused, runReplay, type ReplayDeps } from "./replay.ts";
 import { readBaselineLabels } from "./baseline.ts";
 import { replayLogPath } from "./log.ts";
@@ -704,7 +705,15 @@ describe("replay's mechanics, with no score", () => {
     owner: "Eier (X123456)",
     groups: new Map(),
     now: Date.now,
+    // The file runs in the unit chain's first link, a process past the 3 GiB guard.
+    rss: () => 0,
     ...over,
+  });
+
+  test("the memory guard reads the RSS it is given: over 3 GiB, every card is refused", async () => {
+    const r = await gatherReplay(readBaselineCards(baseline(false)).cards, deps({ rss: () => 4 * 1024 ** 3 }));
+    expect(r.items).toHaveLength(0);
+    expect(r.refused.map((x) => x.reason)).toContain(MEMORY_GUARD_REASON);
   });
 
   test("flipping every label leaves the facts and the prompt byte-identical", async () => {
