@@ -2208,23 +2208,26 @@ function buildWikiPageCss(): string {
     }
 
     /* ── Middle: article pane ──────────────────────────── */
-    /* Breadcrumb bar above the article: the trail, the lens switch, «Mer», the
-       tools (\`#wikiBcTools\`, the dates too), 💬 Discuss (wiki-quiet-header.ts). */
+    /* Breadcrumb bar above the article: the trail, the dates, 💬 Discuss, the
+       lens switch, «Mer», then the tools (\`#wikiBcTools\`) (wiki-quiet-header.ts). */
     .wiki-breadcrumb {
       flex-shrink: 0; display: flex; align-items: center; gap: 8px;
       padding: 9px 24px; border-bottom: 1px solid var(--border-primary);
       font-size: 12px; color: var(--text-muted);
-      /* Two rows in both lenses (D2 in mimir plans/muninn-wiki-page-header-more):
-         row 1 is the trail, the lens switch and «Mer»; a forced break
-         (.wiki-bc-break) starts row 2, the dates, the tools and 💬 Discuss.
-         Row 1 never wraps: the trail is its only shrinkable item and the
-         switch and «Mer» are pinned right, so «Mer» sits at the same x in both
-         lenses. Row 2 wraps within itself where its items do not fit. The
+      /* D2 in mimir plans/muninn-wiki-page-header-more, as the header
+         follow-up amends it: row 1 is the trail, the dates, 💬 Discuss, the
+         lens switch and «Mer»; a forced break (.wiki-bc-break) starts row 2,
+         the tools, displayed in All and in Overview only while «Mer» is open,
+         so Overview is one row at rest. Row 1 never wraps: the trail is its
+         only shrinkable item, the dates and then Discuss leave it as
+         placeBarRow1 measures (the trail keeps 140px), and
+         Discuss, the switch and «Mer» are pinned right, at the same x in
+         every lens. Row 2 wraps within itself where its items do not fit. The
          Explained crumb is not in the bar (PR 940), so an Explain turn never
          gains it a line. "e2e/wiki-copy-path.spec.ts"
          sweeps 760–1920px in both selection states and holds the rule: the
          trail keeps a legible width, nothing overflows the pane, row 1 holds
-         exactly the trail, the switch and «Mer». Vertical spacing is not the
+         exactly the trail, the dates, Discuss, the switch and «Mer». Vertical spacing is not the
          row-gap (0): a row-gap also opens around the break's zero-height
          line, so everything after the break carries a 7px top margin
          instead (wiki-quiet-header.ts), and every line below row 1 sits 7px
@@ -2244,7 +2247,8 @@ function buildWikiPageCss(): string {
        nothing the accent does not already give. */
     .wiki-bc-wiki { color: var(--accent-light); text-decoration: none; }
     .wiki-bc-wiki:hover, .wiki-bc-wiki:focus-visible { text-decoration: underline; }
-    .wiki-bc-date { color: var(--text-dim); flex-shrink: 0; }
+    /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
+    .wiki-bc-date { color: var(--text-muted); }
     .wiki-bc-worked { color: var(--worked-ink); font-weight: 600; }
     .wiki-bc-changed { color: var(--changed-ink); }
     .wiki-bc-fallback { text-decoration: underline dotted var(--text-muted); text-underline-offset: 2px; }

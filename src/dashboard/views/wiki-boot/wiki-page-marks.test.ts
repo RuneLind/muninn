@@ -12,7 +12,7 @@ import { GlobalWindow } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
 import { applyLaneRoles, enhanceReportBlocks, readCounts, waitingForYou } from "../components/wiki-report-blocks.ts";
-import { barMarksHtml, legendHtml, statusLineHtml } from "../components/wiki-quiet-header.ts";
+import { MORE_KEY, applyHeaderLens, barMarksHtml, barMoreHtml, legendHtml, statusLineHtml, watchTitleLeaf, wireBarMore } from "../components/wiki-quiet-header.ts";
 import { escHtml } from "../components/escape.ts";
 import type { PageFileResult } from "../../../format/query-block.ts";
 
@@ -140,5 +140,87 @@ describe("mountPageMarks paints «Mer»'s row", () => {
     const { bar } = mount("Just prose.\n");
     expect(chipText(bar)).toEqual([]);
     expect(bar.querySelector(".wiki-pm-help")).not.toBeNull();
+  });
+});
+
+// PR 947 fix round 1: «Mer» is remembered per lens (MORE_KEY). An explainer's
+// bar has no lens, so it neither applies nor writes the memory: before the
+// fix it wrote the All key, and the next All page opened with «Mer» open.
+describe("«Mer» memory on a bar with no lens (PR 947 fix round 1 batch 1)", () => {
+  const drawBar = (): HTMLElement => {
+    document.body.innerHTML =
+      `<div id="wikiBreadcrumb"><div class="wiki-bc-trail">a</div>${barMoreHtml("en")}<span class="wiki-bc-break"></span>` +
+      `<div class="wiki-bc-tools" id="wikiBcTools"><button>x</button></div>${barMarksHtml("en")}</div>`;
+    const bar = document.getElementById("wikiBreadcrumb")!;
+    wireBarMore(bar);
+    return bar;
+  };
+  const expanded = (bar: HTMLElement) => bar.querySelector("#wikiMoreBtn")!.getAttribute("aria-expanded");
+  test("opening «Mer» on an explainer leaves every lens's stored state alone", () => {
+    localStorage.setItem(MORE_KEY, JSON.stringify({ all: false }));
+    const explainer = drawBar();
+    explainer.querySelector<HTMLElement>("#wikiMoreBtn")!.click();
+    expect(expanded(explainer)).toBe("true");
+    expect(JSON.parse(localStorage.getItem(MORE_KEY)!)).toEqual({ all: false });
+    const next = drawBar();
+    applyHeaderLens(document, next, "all", null);
+    expect(expanded(next)).toBe("false");
+  });
+  // PR 947 fix round 2: the test below writes only in All, so a store that
+  // always wrote the All key passed it; this one writes in Overview.
+  test("opening «Mer» in Overview writes the Overview key, not All's", () => {
+    localStorage.removeItem(MORE_KEY);
+    const bar = drawBar();
+    applyHeaderLens(document, bar, "overview", null);
+    bar.querySelector<HTMLElement>("#wikiMoreBtn")!.click();
+    expect(JSON.parse(localStorage.getItem(MORE_KEY)!)).toEqual({ overview: true });
+    const next = drawBar();
+    applyHeaderLens(document, next, "all", null);
+    expect(expanded(next)).toBe("false");
+  });
+  test("a bar with a lens writes and applies its own key", () => {
+    localStorage.removeItem(MORE_KEY);
+    const bar = drawBar();
+    applyHeaderLens(document, bar, "all", null);
+    bar.querySelector<HTMLElement>("#wikiMoreBtn")!.click();
+    expect(JSON.parse(localStorage.getItem(MORE_KEY)!)).toEqual({ all: true });
+    const next = drawBar();
+    applyHeaderLens(document, next, "overview", null);
+    expect(expanded(next)).toBe("false");
+    applyHeaderLens(document, next, "all", null);
+    expect(expanded(next)).toBe("true");
+  });
+});
+
+// PR 947 fix round 1 batch 2: the title leaf as the way back to the top.
+describe("the title leaf (PR 947 fix round 1 batch 2)", () => {
+  const draw = (lang: "no" | "en"): { bar: HTMLElement; wrap: HTMLElement; leaf: HTMLElement } => {
+    document.body.innerHTML =
+      `<div id="wikiBreadcrumb"><div class="wiki-bc-trail">a<span class="wiki-bc-sep">/</span><span class="wiki-bc-cur">T</span></div>${barMoreHtml(lang)}` +
+      `<span class="wiki-bc-break"></span>${barMarksHtml(lang)}</div><div id="articleWrap"><div class="wiki-article-head"><h1>T</h1></div></div>`;
+    const bar = document.getElementById("wikiBreadcrumb")!;
+    return { bar, wrap: document.getElementById("articleWrap")!, leaf: bar.querySelector<HTMLElement>(".wiki-bc-cur")! };
+  };
+  const g2 = globalThis as unknown as { IntersectionObserver?: unknown };
+  let hadIo: unknown;
+  beforeAll(() => {
+    hadIo = g2.IntersectionObserver;
+    g2.IntersectionObserver ??= class { observe() {} disconnect() {} };
+  });
+  afterAll(() => {
+    g2.IntersectionObserver = hadIo;
+  });
+  test("a second watch on one bar keeps the leaf a control (the old stop ran after the new marks)", () => {
+    const { bar, wrap, leaf } = draw("en");
+    watchTitleLeaf(bar, wrap);
+    watchTitleLeaf(bar, wrap);
+    expect(leaf.getAttribute("role")).toBe("button");
+    expect(leaf.getAttribute("tabindex")).toBe("0");
+    expect(leaf.title).toBe("Back to the top");
+  });
+  test("the leaf's title is in the wiki's language", () => {
+    const { bar, wrap, leaf } = draw("no");
+    watchTitleLeaf(bar, wrap);
+    expect(leaf.title).toBe("Tilbake til toppen");
   });
 });
