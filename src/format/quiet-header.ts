@@ -6,7 +6,7 @@
 
 import type { QuestionLanguage } from "./question-labels.ts";
 import type { IdLabels } from "./reader-lens.ts";
-import { isCalendarDay } from "./calendar-day.ts";
+import { daysSince, isCalendarDay } from "./calendar-day.ts";
 
 type Lang = QuestionLanguage;
 
@@ -113,30 +113,22 @@ export function legendIds(labels: IdLabels | undefined, lang: Lang): { id: strin
   ];
 }
 
-/** Whole days from `day` (`YYYY-MM-DD`) to `now`'s calendar day, in the
- *  viewer's time zone; null for a value that is not a calendar day. */
-export function daysSince(day: string, now: Date): number | null {
-  if (!isCalendarDay(day)) return null;
-  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
-  const then = new Date(y, m - 1, d).getTime();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return Math.round((today - then) / 86_400_000);
-}
-
 /** «today», «1 day ago», «12 days ago» (Norwegian «i dag», «for 12 dager
- *  siden»); a future or unreadable day prints as written. */
+ *  siden») for a `YYYY-MM-DD` day, a time after it allowed (as frontmatter and
+ *  `updatedWords` take it); a future or unreadable day prints as written. */
 export function relativeDayWords(day: string, lang: Lang, now: Date): string {
-  const n = daysSince(day, now);
-  if (n === null || n < 0) return day;
+  const hit = ISO_DAY_RE.exec(day.trim());
+  const n = hit ? daysSince(`${hit[1]}-${hit[2]}-${hit[3]}`, now) : null;
+  if (n === null) return day;
   if (lang === "no") return n === 0 ? "i dag" : `for ${n} ${n === 1 ? "dag" : "dager"} siden`;
   return n === 0 ? "today" : `${n} ${n === 1 ? "day" : "days"} ago`;
 }
 
 /** The word before Overview's one date in the top bar (D8 in mimir
  *  `plans/muninn-wiki-page-header-more`). */
-export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string }> = {
-  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet" },
-  en: { worked: "worked", updated: "updated", created: "created" },
+export const BAR_DATE_WORDS: Record<Lang, { worked: string; touched: string; updated: string; created: string }> = {
+  no: { worked: "jobbet med", touched: "berørt", updated: "oppdatert", created: "opprettet" },
+  en: { worked: "worked", touched: "touched", updated: "updated", created: "created" },
 };
 
 /** The reader's keys, as the `?` sheet lists them, in this order. `m` and

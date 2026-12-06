@@ -53,7 +53,8 @@ export function barDatesHtml(dates: WikiHeaderDates): string {
   return slots.length ? `<span class="${BAR_DATE_CLASS}">` + slots.join(" · ") + "</span>" : "";
 }
 
-/** Overview's one date: «worked 1 day ago», else updated, else created, with
+/** Overview's one date: «touched» on a touched-only page (D15), else «worked
+ *  1 day ago», else updated, else created, with
  *  every slot in its title. Empty when the page has no date, and when it has
  *  no worked day but the status line already shows a date (`statusLineDated`:
  *  the frontmatter `updated`), so Overview never shows two different
@@ -65,8 +66,11 @@ export function barOneDateHtml(
   statusLineDated = false,
 ): string {
   const w = BAR_DATE_WORDS[lang];
-  const pick = dates.worked
-    ? { word: w.worked, day: dates.worked, cls: " wiki-bc-worked" }
+  // State T/T0 (D15): the window holds only touches, so the day is a touch, not focused work.
+  const pick = dates.touched
+    ? { word: w.touched, day: dates.touched.label, cls: "" }
+    : dates.worked
+      ? { word: w.worked, day: dates.worked, cls: " wiki-bc-worked" }
     : statusLineDated
       ? null
       : dates.updated

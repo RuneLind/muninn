@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { PLAN_STATUS_VALUES } from "../wiki/store.ts";
 import { PLAN_STATUSES } from "../plans/constants.ts";
-import { HEAD_WORDS, KEY_SHEET_WORDS, PLAN_STATE_WORDS, READER_KEYS, daysSince, legendIds, planStateWord, relativeDayWords, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
+import { daysSince } from "./calendar-day.ts";
+import { HEAD_WORDS, KEY_SHEET_WORDS, PLAN_STATE_WORDS, READER_KEYS, legendIds, planStateWord, relativeDayWords, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
@@ -135,6 +136,10 @@ describe("relativeDayWords (Overview's one bar date, D8)", () => {
   test("counts calendar days in the viewer's zone, not 24-hour spans", () => {
     expect(daysSince("2026-12-02", new Date(2026, 11, 3, 0, 5))).toBe(1);
     expect(daysSince("2026-12-03", new Date(2026, 11, 3, 23, 55))).toBe(0);
+  });
+  test("a day with a time after it reads as that day (fix round 1 batch 4)", () => {
+    expect(relativeDayWords("2026-12-02 10:30", "en", now)).toBe("1 day ago");
+    expect(relativeDayWords("2026-12-02T10:30:00Z", "no", now)).toBe("for 1 dag siden");
   });
   test("a future or unreadable day prints as written", () => {
     expect(relativeDayWords("2026-12-09", "en", now)).toBe("2026-12-09");

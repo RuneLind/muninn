@@ -24,6 +24,7 @@
  * Idempotent: a re-run removes its own controls before adding them again.
  */
 
+import { daysSince } from "../../../format/calendar-day.ts";
 import { CODE_REF_CLASS, CODE_REF_GROUP_CLASS, CODE_REF_LINK_CLASS } from "../../../wiki/code-refs.ts";
 import { DL_DECISION_CLASS, DL_ORDER_ATTR, READER_ONLY_ATTR, type IdLabels } from "../../../format/reader-lens.ts";
 import { DECISION_ID_RE } from "../../../format/question.ts";
@@ -86,22 +87,8 @@ const MOVES_PILL_TITLE: Record<PillKind, string> = {
  */
 export const SETTLED_SECTION_SELECTOR = "section.historic, details.callout-resolved";
 
-/** Whole days from the calendar day `since` (`YYYY-MM-DD`) to `now`'s day, both
- *  in the viewer's timezone; 0 for today, null for a FUTURE day (there is no
- *  age to show yet, so the lane shows the date) and for a bad date. */
-export function daysSince(since: string, now: Date): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(since);
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  // `setFullYear`, not the constructor, which maps years 0–99 to the 1900s.
-  const day = new Date(2000, 0, 1);
-  day.setFullYear(y, mo - 1, d);
-  if (day.getFullYear() !== y || day.getMonth() !== mo - 1 || day.getDate() !== d) return null;
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  // Rounded, not floored: a DST day is 23 or 25 hours long.
-  const days = Math.round((today.getTime() - day.getTime()) / 86_400_000);
-  return days < 0 ? null : days;
-}
+// `daysSince` lives in the render layer now, beside the header's words.
+export { daysSince };
 
 /** A kind's header pill. With an authored `who` the label is the author's own
  *  words (`✋ Du · 3`), so the pill reads from the page's perspective rather

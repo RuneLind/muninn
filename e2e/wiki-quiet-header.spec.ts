@@ -35,7 +35,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
-import { token } from "./contrast.ts";
+import { contrastOf, token } from "./contrast.ts";
 import { countFirstScreen } from "../scripts/first-screen-measure.ts";
 import { LENS_KEY } from "../src/format/reader-lens.ts";
 import { COPIED_MS } from "../src/dashboard/views/components/copy-path.ts";
@@ -1310,6 +1310,15 @@ test.describe("Wiki reader: the quiet header", () => {
         d.insertAdjacentHTML("beforebegin", '<button type="button" class="wiki-explained-crumb">«the night route for the ferry and the bus» · 2 explained</button>');
       });
       expect(await height(), `${width}px, a crumb`).toBe(before);
+    }
+  });
+
+  // PR 940 fix round 1 batch 4: Overview's one date is text a new reader reads: ≥ 4.5:1 in both themes.
+  test("Overview's one bar date reads at 4.5:1 or better in light and dark", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page, { rel: CREATED_REL });
+      expect(await contrastOf(page.locator("#wikiBreadcrumb > .wiki-bc-date-one")), scheme).toBeGreaterThanOrEqual(4.5);
     }
   });
 

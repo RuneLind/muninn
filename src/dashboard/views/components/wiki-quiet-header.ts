@@ -316,7 +316,8 @@ export function quietHeaderCss(): string {
     .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
     .wiki-breadcrumb[data-lens="overview"] .wiki-bc-tools .wiki-bc-date { display: none; }
     .wiki-bc-date-one { flex-shrink: 0; }
-    .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-dim); }
+    /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
+    .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
     /* The legend: a row of the bar in flow, under the rest, whatever is
        appended to the bar after it. */
     .wiki-bc-pop { order: 1; flex: 1 0 100%; min-width: 0; padding-top: 7px; border-top: 1px solid var(--border-secondary); font-size: 12px; }

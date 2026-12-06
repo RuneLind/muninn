@@ -70,6 +70,16 @@ describe("the bar's dates (D8: one date in Overview, every slot in All)", () => 
     expect(barOneDateHtml({ created: "2026-12-01" }, "en", now)).toContain(">created 2 days ago</span>");
     expect(barOneDateHtml({}, "en", now)).toBe("");
   });
+  test("a page whose window holds only touches says «touched», not «worked» (D15; fix round 1 batch 4)", () => {
+    const touched = { ...dates, touched: { ms: 0, label: "2026-12-02", pass: false } };
+    expect(barOneDateHtml(touched, "en", now)).toContain(">touched 1 day ago</span>");
+    expect(barOneDateHtml(touched, "en", now)).not.toContain("wiki-bc-worked");
+    expect(barOneDateHtml(touched, "no", now)).toContain(">berørt for 1 dag siden</span>");
+  });
+  test("a frontmatter date with a time reads as its day (fix round 1 batch 4)", () => {
+    expect(barOneDateHtml({ created: "2026-12-01 10:30" }, "en", now)).toContain(">created 2 days ago</span>");
+    expect(barOneDateHtml({ updated: "2026-12-02T08:00:00Z" }, "no", now)).toContain(">oppdatert for 1 dag siden</span>");
+  });
   test("no second «updated»: with no worked day and a dated status line, no bar date", () => {
     expect(barOneDateHtml({ created: "2026-09-15", updated: "2026-12-03" }, "en", now, true)).toBe("");
     expect(barOneDateHtml(dates, "en", now, true)).toContain(">worked 1 day ago</span>");
