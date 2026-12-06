@@ -1,5 +1,5 @@
 import { test, expect, describe, afterAll } from "bun:test";
-import { rm, readFile } from "node:fs/promises";
+import { rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BotConfig } from "../bots/config.ts";
@@ -7,6 +7,7 @@ import type { Config } from "../config.ts";
 import { createChatRoutes, researchStageForPrompt } from "./routes.ts";
 import { chatState } from "./state.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { loadToolsForBot, __testing } from "../ai/connectors/openai-compat-tools.ts";
 
 // The /specs endpoints persist the domain layer of a spec as a first-class
 // artifact (Phase 0). They mirror /reports and share the path-traversal guards.
@@ -204,5 +205,34 @@ describe("POST /conversations — web conversations get the deterministic id", (
     }))).json();
 
     expect(a.conversation.id).not.toBe(b.conversation.id);
+  });
+});
+
+describe("POST /mcp-status/:botName/refresh and the openai-compat failed-server cache", () => {
+  afterAll(() => __testing.reset());
+
+  test("a refresh makes a server that failed to load due, so the next turn loads it with no notice", async () => {
+    const { app, dir } = await appWithBot();
+    // A port nothing listens on, so the route's own status probe fails fast.
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { "wiki-sok": { type: "http", url: "http://127.0.0.1:9/mcp" } } }));
+    const bot = { name: "testbot", dir } as unknown as BotConfig;
+    let failing = true;
+    __testing.reset();
+    __testing.setClock(() => 1_000_000); // inside the retry interval for the whole test
+    __testing.setIsConnected(() => !failing);
+    __testing.setConnect(async () => {
+      if (failing) throw new Error("Connection closed");
+      return { tools: [{ name: "search", inputSchema: { type: "object" } }] };
+    });
+
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["wiki-sok"]);
+    failing = false; // the server is fixed
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["wiki-sok"]);
+
+    const res = await app.request("/mcp-status/testbot/refresh", { method: "POST" });
+    expect(res.status).toBe(200);
+    const r = await loadToolsForBot(bot);
+    expect(r.failedServers).toEqual([]);
+    expect(r.openaiTools.map((t) => t.function.name)).toEqual(["search"]);
   });
 });

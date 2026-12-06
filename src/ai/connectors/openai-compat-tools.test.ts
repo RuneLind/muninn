@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadToolsForBot, failedServersNotice, parseFailedRetryMs, __testing } from "./openai-compat-tools.ts";
 import { buildInitialMessages } from "./openai-compat.ts";
+import { connectToServer, disconnectAll, isConnected } from "../mcp-tool-caller.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 
@@ -255,6 +256,73 @@ describe("loadToolsForBot — a loaded server whose connection is gone", () => {
     expect(r.failedServers).toEqual(["alpha"]);
   });
 });
+
+describe("loadToolsForBot — a server removed from .mcp.json", () => {
+  test("a removed failed server that comes back is connected at once, not after the interval", async () => {
+    failing.add("bad");
+    const bot = botWith(["good", "bad"]);
+    await loadToolsForBot(bot);
+    writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: { good: { command: "x" } } }));
+    connected.delete("good"); // something due, so the config is read again
+    expect((await loadToolsForBot(bot)).failedServers).toEqual([]);
+    failing.clear();
+    writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: { good: { command: "x" }, bad: { command: "x" } } }));
+    connected.delete("good");
+    const r = await loadToolsForBot(bot);
+    expect(r.failedServers).toEqual([]);
+    expect(toolNames(r)).toEqual(["good_tool", "bad_tool"]);
+  });
+
+  describe("with real children", () => {
+    afterEach(() => disconnectAll());
+
+    test("its child is closed at the next refresh of a config that parses", async () => {
+      __testing.setConnect(connectToServer);
+      __testing.setIsConnected(isConnected);
+      const dir = testTempDirSync(join(tmpdir(), "muninn-oc-tools-prune-"));
+      const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+      const pidFile = join(dir, "old.pid");
+      writeFileSync(join(dir, "server.ts"), [
+        `import { writeFileSync } from "node:fs";`,
+        `import { McpServer } from ${mcp("server/mcp.js")};`,
+        `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+        `if (process.env.PID_FILE) writeFileSync(process.env.PID_FILE, String(process.pid));`,
+        `const s = new McpServer({ name: "t", version: "1" });`,
+        `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+        `await s.connect(new StdioServerTransport());`,
+      ].join("\n"));
+      const old = { command: process.execPath, args: [join(dir, "server.ts")], env: { PID_FILE: pidFile } };
+      const bad = { command: join(dir, "no-such-binary") };
+      writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { old, bad } }));
+      const bot = { name: `tools-prune-${crypto.randomUUID()}`, dir, connector: "openai-compat" } as BotConfig;
+
+      const first = await loadToolsForBot(bot);
+      expect(first.failedServers).toEqual(["bad"]);
+      expect(isConnected(bot.name, "old")).toBe(true);
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      expect(alive(pid)).toBe(true);
+
+      writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { bad } }));
+      clock += 5 * 60_000; // "bad" is due: the config is read again
+      const r = await loadToolsForBot(bot);
+      expect(r.failedServers).toEqual(["bad"]);
+      expect(toolNames(r)).toEqual([]);
+      const deadline = Date.now() + 5000;
+      while ((isConnected(bot.name, "old") || alive(pid)) && Date.now() < deadline) await Bun.sleep(50);
+      expect(isConnected(bot.name, "old")).toBe(false);
+      expect(alive(pid)).toBe(false);
+    }, 20_000);
+  });
+});
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 describe("the model-visible notice", () => {
   test("no failed server: the messages are exactly the system prompt and the user prompt", () => {

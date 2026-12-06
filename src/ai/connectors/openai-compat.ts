@@ -21,7 +21,7 @@ const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_TOOL_TURNS = 50;
 
-export type ChatMessage =
+type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
   | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> }

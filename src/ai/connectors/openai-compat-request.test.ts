@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executePrompt } from "./openai-compat.ts";
+import { disconnectAll } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -89,7 +90,10 @@ beforeAll(() => {
   base = `http://127.0.0.1:${server.port}/v1`;
 });
 
-afterAll(() => server.stop(true));
+afterAll(async () => {
+  server.stop(true);
+  await disconnectAll(); // the MCP children the tool cases spawned
+});
 afterEach(() => { seen = []; sentTools = []; sentSystem = []; sentToolResult = []; });
 
 function alive(pid: number): boolean {

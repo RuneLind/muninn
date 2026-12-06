@@ -2,6 +2,7 @@ import type { BotConfig } from "../../bots/config.ts";
 import {
   loadMcpConfig,
   connectToServer,
+  disconnectServer,
   isConnected as isServerConnected,
   type McpServerConfig,
   type ToolInfo,
@@ -23,10 +24,8 @@ export interface LoadedTools {
   failedServers: string[];
 }
 
-/** How long a server that failed to load stays failed before the next spawn.
- *  A broken config does not heal by itself and a hanging one costs the full
- *  connect timeout (30 s) per attempt; 5 min bounds that to one attempt per
- *  interval while a server that comes back is picked up within minutes. */
+/** How long a failed server stays failed before the next spawn: one 30 s
+ *  connect timeout per interval at most. */
 const DEFAULT_FAILED_RETRY_MS = 5 * 60_000;
 /** Floor for `MCP_FAILED_SERVER_RETRY_MS`: `0` would respawn a failing server
  *  every turn, the storm the interval exists to stop. */
@@ -143,6 +142,22 @@ export async function loadToolsForBot(botConfig: BotConfig): Promise<LoadedTools
   return { openaiTools, toolServerMap, failedServers };
 }
 
+/** Make a bot's failed servers due now, so its next turn spawns them again
+ *  instead of waiting out the retry interval. For the MCP status refresh and
+ *  the dashboard connect, which can show a server healthy while the bot still
+ *  holds it failed. Returns the servers it cleared. */
+export function retryFailedServersNow(botName: string): string[] {
+  const entry = botCache.get(botName);
+  if (!entry) return [];
+  const cleared: string[] = [];
+  for (const [name, state] of entry.state) {
+    if (state.kind !== "failed") continue;
+    entry.state.delete(name);
+    cleared.push(name);
+  }
+  return cleared;
+}
+
 /** Re-read `.mcp.json` and connect every server that is new or due; loaded
  *  servers keep their cached tools. Reading the config here rather than once
  *  means a fixed `.mcp.json` is picked up at the next retry. */
@@ -164,6 +179,19 @@ async function refresh(botConfig: BotConfig, previous: BotEntry | undefined): Pr
   }
   const servers = mcpConfig?.mcpServers ?? {};
   const names = Object.keys(servers);
+  // A server gone from a config that parsed: drop its state and close its
+  // child, or a removed or renamed server keeps a process for the life of muninn.
+  for (const name of new Set([...(previous?.servers ?? []), ...state.keys()])) {
+    if (name in servers) continue;
+    state.delete(name);
+    disconnectServer(botConfig.name, name).catch((e) => {
+      log.warn("Failed to disconnect removed MCP server {server}: {error}", {
+        botName: botConfig.name,
+        server: name,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    });
+  }
   await Promise.all(
     names
       .filter((name) => isDue(botConfig.name, name, state.get(name)))

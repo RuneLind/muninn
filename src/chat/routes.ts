@@ -18,6 +18,7 @@ import { mintCorrelationToken, setCorrelationToken } from "../hivemind/correlati
 import { getToolUsageStats } from "../db/traces.ts";
 import { linkSpecToDevRun, setResearchStageByThread, getDevRunByThreadId, listHandoffs, listDevRunEvents } from "../db/dev-runs.ts";
 import { getMcpStatus, invalidateMcpStatus, getCachedMcpStatus, onMcpStatusChange } from "../ai/mcp-status.ts";
+import { retryFailedServersNow } from "../ai/connectors/openai-compat-tools.ts";
 import { formatWebHtml } from "../web/web-format.ts";
 import { consumePendingMessage } from "./pending-messages.ts";
 import { isValidUuid } from "../dashboard/routes/route-utils.ts";
@@ -874,6 +875,9 @@ export function createChatRoutes(botConfigs: BotConfig[], config: Config, opts: 
     const bot = botConfigs.find((b) => b.name === botName);
     if (!bot) return c.json({ error: `Bot "${botName}" not found` }, 404);
     invalidateMcpStatus(botName);
+    // The openai-compat connector would otherwise keep a server failed for up
+    // to its retry interval while this probe shows it "ok".
+    retryFailedServersNow(botName);
     try {
       const servers = await getMcpStatus(bot, { force: true });
       return c.json({ servers });
