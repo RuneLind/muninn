@@ -40,6 +40,8 @@
       "src/ai/vertex-access.test.ts",
       "src/gcp/access-token.test.ts",
       "src/ai/connectors/openai-compat-auth.test.ts",
+      "src/ai/connectors/openai-compat-tools.test.ts",
+      "src/ai/mcp-tool-caller.test.ts",
       "src/ai/connectors/tool-span.test.ts",
       "src/core/mcp-env-snapshot.test.ts",
       "src/core/tool-spans.test.ts",

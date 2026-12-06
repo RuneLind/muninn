@@ -8,7 +8,7 @@ import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
 
-interface McpServerConfig {
+export interface McpServerConfig {
   type?: string;
   command?: string;
   args?: string[];
@@ -73,6 +73,7 @@ export async function connectToServer(
   serverName: string,
   serverConfig: McpServerConfig,
   botDir?: string,
+  opts?: { connectTimeoutMs?: number },
 ): Promise<{ tools: ToolInfo[]; serverInfo?: { name: string; version: string } }> {
   const key = connectionKey(botName, serverName);
 
@@ -118,9 +119,21 @@ export async function connectToServer(
     { capabilities: {} },
   );
 
-  await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, "MCP connect");
-
-  const { tools: rawTools } = await withTimeout(client.listTools(), CONNECT_TIMEOUT_MS, "MCP listTools");
+  const timeoutMs = opts?.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+  let rawTools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+  try {
+    await withTimeout(client.connect(transport), timeoutMs, "MCP connect");
+    ({ tools: rawTools } = await withTimeout(client.listTools(), timeoutMs, "MCP listTools"));
+  } catch (e) {
+    // A timed-out connect or a failed listTools leaves the child running:
+    // close it, or every retry adds another orphan process.
+    try {
+      await client.close();
+    } catch {
+      // the child may already be gone
+    }
+    throw e;
+  }
   const tools: ToolInfo[] = rawTools.map((t) => ({
     name: t.name,
     description: t.description,

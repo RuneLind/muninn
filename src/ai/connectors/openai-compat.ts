@@ -9,7 +9,7 @@ import { callTool } from "../mcp-tool-caller.ts";
 import { preflightMcpForRequest } from "../mcp-status.ts";
 import { getLog } from "../../logging.ts";
 import { doStreamRequest, type StreamResult } from "./openai-compat-stream.ts";
-import { loadToolsForBot, type OpenAITool } from "./openai-compat-tools.ts";
+import { loadToolsForBot, failedServersNotice, type OpenAITool } from "./openai-compat-tools.ts";
 import { createAuthorizer, requestWithRefresh } from "./openai-compat-auth.ts";
 import { optionalEnvInt } from "../../config.ts";
 import { currentActiveTurn } from "../../hivemind/active-turn.ts";
@@ -21,7 +21,7 @@ const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_TOOL_TURNS = 50;
 
-type ChatMessage =
+export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
   | { role: "assistant"; content: string | null; tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> }
@@ -78,16 +78,11 @@ export async function executePrompt(
 
   // Load MCP tools for this bot (cached per bot NAME after first call, so a
   // tool-less call must bypass the cache rather than share its key).
-  const { openaiTools, toolServerMap } = botConfig.toolsDisabled
-    ? { openaiTools: [], toolServerMap: new Map<string, string>() }
+  const { openaiTools, toolServerMap, failedServers } = botConfig.toolsDisabled
+    ? { openaiTools: [], toolServerMap: new Map<string, string>(), failedServers: [] }
     : await loadToolsForBot(botConfig);
 
-  // Build initial messages
-  const messages: ChatMessage[] = [];
-  if (systemPrompt) {
-    messages.push({ role: "system", content: systemPrompt });
-  }
-  messages.push({ role: "user", content: prompt });
+  const messages = buildInitialMessages(prompt, systemPrompt, failedServers);
 
   // Tracking
   let totalInputTokens = 0;
@@ -290,6 +285,24 @@ export async function executePrompt(
     contextTokens: lastTurnInputTokens || undefined,
     toolCalls: trackedToolCalls.length > 0 ? trackedToolCalls : undefined,
   };
+}
+
+/**
+ * The turn's opening messages. A server in `failedServers` adds a notice to the
+ * system message so the model does not call or invent its tools; with none, the
+ * array is exactly the system prompt and the user prompt.
+ */
+export function buildInitialMessages(
+  prompt: string,
+  systemPrompt: string | undefined,
+  failedServers: string[],
+): ChatMessage[] {
+  const notice = failedServersNotice(failedServers);
+  const system = notice ? (systemPrompt ? `${systemPrompt}\n\n${notice}` : notice) : systemPrompt;
+  const messages: ChatMessage[] = [];
+  if (system) messages.push({ role: "system", content: system });
+  messages.push({ role: "user", content: prompt });
+  return messages;
 }
 
 /**

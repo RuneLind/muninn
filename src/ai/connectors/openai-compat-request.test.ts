@@ -37,6 +37,8 @@ let mode: Mode = "ok";
 let seen: { authorization: string | null; contentType: string | null }[] = [];
 /** Whether each request body carried a `tools` key, in order. */
 let sentTools: boolean[] = [];
+/** The system message of each request body, in order (`null` when there is none). */
+let sentSystem: (string | null)[] = [];
 
 function sse(...chunks: unknown[]): Response {
   const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -54,7 +56,9 @@ beforeAll(() => {
   server = Bun.serve({
     port: 0,
     async fetch(req) {
-      sentTools.push("tools" in ((await req.json()) as Record<string, unknown>));
+      const body = (await req.json()) as { messages?: { role: string; content: string }[] };
+      sentTools.push("tools" in body);
+      sentSystem.push(body.messages?.find((m) => m.role === "system")?.content ?? null);
       seen.push({
         authorization: req.headers.get("authorization"),
         contentType: req.headers.get("content-type"),
@@ -78,7 +82,7 @@ beforeAll(() => {
 });
 
 afterAll(() => server.stop(true));
-afterEach(() => { seen = []; sentTools = []; });
+afterEach(() => { seen = []; sentTools = []; sentSystem = []; });
 
 /** A distinct bot NAME per case: `loadToolsForBot` caches on it. */
 let botCounter = 0;
@@ -266,5 +270,44 @@ describe("the declared tool surface, driven from runCaptureOneShot", () => {
     await expect(executePrompt("p", config, { ...bot({ dir }), toolSurface: { web: true } }))
       .rejects.toThrow(/openai-compat: the \{ web \} tool surface is not supported/);
     expect(seen).toHaveLength(2);
+  }, 20_000);
+});
+
+describe("executePrompt — a configured MCP server that fails to load", () => {
+  test("the system message names it; a healthy server keeps its tools; toolsDisabled and all-healthy get no notice", async () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-failed-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+      mcpServers: {
+        t: { command: process.execPath, args: [join(dir, "server.ts")] },
+        "wiki-sok": { command: process.execPath, args: [join(dir, "finnes-ikke.ts")] },
+      },
+    }));
+    const healthyDir = testTempDirSync(join(tmpdir(), "muninn-oc-healthy-"));
+    writeFileSync(join(healthyDir, ".mcp.json"), JSON.stringify({
+      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
+    }));
+    mode = "ok";
+
+    const broken = bot({ dir });
+    await run(broken); // fresh failure
+    await run(broken); // cached failure
+    await run(bot({ dir, toolsDisabled: true }));
+    await run(bot({ dir: healthyDir }));
+
+    expect(sentTools).toEqual([true, true, false, true]);
+    for (const system of sentSystem.slice(0, 2)) {
+      expect(system).toStartWith("du er en assistent\n\n[Tool status] ");
+      expect(system).toContain('"wiki-sok" failed to load');
+      expect(system).not.toContain('"t"');
+    }
+    expect(sentSystem.slice(2)).toEqual(["du er en assistent", "du er en assistent"]);
   }, 20_000);
 });
