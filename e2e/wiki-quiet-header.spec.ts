@@ -1268,6 +1268,18 @@ test.describe("Wiki reader: the quiet header", () => {
   });
 
   // PR 940 fix round 1 batch 1: a press inside the sheet that ends outside it is a drag, not an outside click.
+  // PR 940 fix round 2 batch 2: the other direction, a press on the scrim released inside the sheet.
+  test("a drag from the scrim into the keys sheet leaves it open", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("?");
+    const title = (await page.locator(".wiki-key-sheet-title").boundingBox())!;
+    await page.mouse.move(5, 5);
+    await page.mouse.down();
+    await page.mouse.move(title.x + 4, title.y + title.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+
   test("a drag from inside the keys sheet to the scrim leaves it open", async ({ page }) => {
     await open(page);
     await page.keyboard.press("?");

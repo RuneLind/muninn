@@ -100,15 +100,19 @@ export function openKeySheet(bar: HTMLElement): boolean {
   };
   const closeBtn = sheet.querySelector<HTMLButtonElement>(".wiki-key-sheet-close");
   closeBtn?.addEventListener("click", close);
-  // An outside click is a press AND a release on the scrim: a drag that
-  // starts in the sheet (selecting its text) and ends outside it lands its
-  // click on the scrim too, their common ancestor.
+  // An outside click is a press AND a release on the scrim: a drag between
+  // the sheet and the scrim, either way, lands its click on the scrim too,
+  // their common ancestor.
   let pressedOnScrim = false;
+  let releasedOnScrim = false;
   scrim.addEventListener("mousedown", (e) => {
     pressedOnScrim = e.target === scrim;
   });
+  scrim.addEventListener("mouseup", (e) => {
+    releasedOnScrim = e.target === scrim;
+  });
   scrim.addEventListener("click", (e) => {
-    if (e.target === scrim && pressedOnScrim) close();
+    if (e.target === scrim && pressedOnScrim && releasedOnScrim) close();
   });
   scrim.addEventListener("keydown", (e) => {
     // Every key stops here, so nothing bound on the document fires under the sheet.
