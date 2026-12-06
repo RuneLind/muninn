@@ -241,7 +241,7 @@ describe("the row's lifecycle (fix round 1 batch 1)", () => {
   }
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
-  test("a repaint keeps every chip node: a focused chip keeps focus (an English status title holds a ')", async () => {
+  test("a repaint keeps every chip node (an English status title holds a ')", async () => {
     const { wrap, bar } = mountEn(FULL, { plan_status: "in-flight", status_date: "2026-11-01" });
     const before = bar.querySelector<HTMLButtonElement>('[data-mark="folds"]')!;
     article(wrap).classList.add("lens-overview");
@@ -251,7 +251,7 @@ describe("the row's lifecycle (fix round 1 batch 1)", () => {
     expect(before.isConnected).toBe(true);
   });
 
-  test("a failed load replaces the pane: the row empties and nothing reveals into the old article", async () => {
+  test("a failed load replaces the pane: the row empties", async () => {
     const { wrap, bar } = mountEn(FULL, { plan_status: "in-flight", status_date: "2026-11-01" });
     expect(bar.querySelectorAll(".wiki-pm-chip").length).toBeGreaterThan(0);
     wrap.innerHTML = '<div class="wiki-error">Could not load the page.</div>';
@@ -259,7 +259,7 @@ describe("the row's lifecycle (fix round 1 batch 1)", () => {
     expect(bar.querySelectorAll(".wiki-pm-chip").length).toBe(0);
   });
 
-  test("an explainer's pane (a head, no article): the status chip and the ? link work", () => {
+  test("a pane with a head and no article: the status chip and the ? link work", () => {
     const wrap = document.createElement("div");
     wrap.id = "articleWrap";
     wrap.innerHTML = `<div class="wiki-article-head"><h1>E</h1>${statusLineHtml({ plan_status: "shipped" }, "en")}</div><iframe></iframe>`;

@@ -11,10 +11,12 @@
  * jumps, `decisionPillTarget`, the others their first item). The row's last
  * control opens the `?` sheet.
  *
- * {@link mountPageMarks} paints the row once per article render and again
- * when the lens changes the article's class or «Se som rolle» redraws the
- * status line's lane control; its observer is held on the bar and stopped by
- * the bar's next render or `hideBreadcrumb` (`releaseBar`). Nothing runs at import.
+ * {@link mountPageMarks} paints the row once per article or explainer render,
+ * and again when the lens changes the article's class, «Se som rolle» redraws
+ * the status line's lane control, or a child of `#articleWrap` comes or goes;
+ * a pane replaced without a bar render (a failed load) empties it. Its observer
+ * is held on the bar and stopped by the bar's next render or `hideBreadcrumb`
+ * (`releaseBar`). Nothing runs at import.
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -109,8 +111,8 @@ function paint(row: HTMLElement, wrap: HTMLElement): void {
         );
       })
       .join("");
-  // Written only on a change, compared with what was written (`innerHTML`
-  // serialises `&#39;` back as `'`), so a repaint keeps every chip and its focus.
+  // Written only on a change, compared with what was written: `innerHTML`
+  // serialises `&#39;` back as `'`, so an English title never matched it.
   if (chips.wikiPainted !== html) {
     chips.innerHTML = html;
     chips.wikiPainted = html;

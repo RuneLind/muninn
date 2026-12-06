@@ -1706,7 +1706,7 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
 });
 
 test.describe("Wiki reader: «On this page» on an explainer (PR 941 fix round 1 batch 1)", () => {
-  test("«Mer» on an explainer shows its status chip and the ? link opens the sheet", async ({ page }) => {
+  test("«Mer» on an explainer: the ? link opens the sheet", async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 950 });
     await stubStale(page, "none");
     await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent("plans/forklaring.html")}`);
