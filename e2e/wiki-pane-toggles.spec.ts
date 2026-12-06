@@ -12,7 +12,7 @@
  *  3. F → rail and pane gone, article spans the layout; Esc restores; a reload
  *     does NOT bring focus back.
  *  4. `]` typed into the Ask textarea is a character, not a toggle.
- *  5. `m` hides the whole header and shows it again; the choice is remembered
+ *  5. ⇧M hides the whole header and shows it again (a plain `m` is «Mer»); the choice is remembered
  *     across a reload and on the other pages, and the reader's layout takes
  *     the freed height (it is sized against the header via `--header-h`).
  *
@@ -362,6 +362,15 @@ test.describe("Wiki pane toggles", () => {
     await page.locator("body").press("Shift+M");
     await expect(header).toBeVisible();
     await expect(page.locator("header h1")).toBeVisible();
+    // …and on /plans (D3 names it): ⇧M hides it there too, and a plain m does not.
+    await page.goto(`${BASE}/plans`);
+    await expect(header).toBeVisible();
+    await page.locator("body").press("m");
+    await expect(header).toBeVisible();
+    await page.locator("body").press("Shift+M");
+    await expect(header).toBeHidden();
+    await page.locator("body").press("Shift+M");
+    await expect(header).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), HEADER_HIDDEN_KEY)).toBe("0");
   });
 

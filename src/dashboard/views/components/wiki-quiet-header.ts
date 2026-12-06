@@ -202,8 +202,8 @@ export function toggleBarMore(bar: HTMLElement | null): boolean {
   return true;
 }
 
-/** Wire «Mer» in a freshly drawn bar: its button and `m` open or close it.
- *  The bar has no lens until one is applied. */
+/** Wire «Mer»'s button in a freshly drawn bar (`m` reaches it through
+ *  {@link toggleBarMore}). The bar has no lens until one is applied. */
 export function wireBarMore(bar: HTMLElement): void {
   delete bar.dataset.lens;
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
@@ -311,8 +311,8 @@ export function quietHeaderCss(): string {
        All's dates it gives way (a 10ch basis, grown back to its own width)
        rather than wrapping row 2 under a reader's pointer. */
     .wiki-breadcrumb > .wiki-explained-crumb { flex: 1 1 10ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
-    /* Overview shows one date at rest (wiki-bar-dates.ts); every slot is in
-       its title. All, an explainer (no lens) and an open «Mer» show them all. */
+    /* Overview shows one date (wiki-bar-dates.ts), «Mer» open or closed; the
+       slots are in its title. All and an explainer (no lens) show every slot. */
     .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
     .wiki-breadcrumb[data-lens="overview"] .wiki-bc-tools .wiki-bc-date { display: none; }
     .wiki-bc-date-one { flex-shrink: 0; }

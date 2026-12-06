@@ -569,7 +569,7 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("a role-user reads full height, and m brings the header back without the nav, remembered", async ({ page }) => {
+test("a role-user reads full height, and ⇧M brings the header back without the nav, remembered", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(PAGE_REL)}`);
   await expect(page.locator(".callout-info .callout-title")).toHaveText("Merk");

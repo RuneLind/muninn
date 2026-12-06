@@ -1,7 +1,7 @@
 /**
  * The top bar's dates (`renderBreadcrumb`): every slot `pageHeaderDates` gives,
- * for All and for an open «Mer» in Overview, and the one date Overview shows at
- * rest (D8 in mimir `plans/muninn-wiki-page-header-more`). Pure: html out.
+ * for All and an explainer, and the one date Overview shows whether «Mer» is
+ * open or closed (D8 in mimir `plans/muninn-wiki-page-header-more`). Pure: html out.
  */
 
 import { escHtml as esc } from "./escape.ts";

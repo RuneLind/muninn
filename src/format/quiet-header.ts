@@ -7,6 +7,7 @@
 import type { QuestionLanguage } from "./question-labels.ts";
 import type { IdLabels } from "./reader-lens.ts";
 import { daysSince, isCalendarDay } from "./calendar-day.ts";
+import { LENS_LABELS } from "./reader-lens.ts";
 
 type Lang = QuestionLanguage;
 
@@ -137,7 +138,7 @@ export const BAR_DATE_WORDS: Record<Lang, { worked: string; touched: string; upd
  *  `wiki-panes.ts`, `theme.ts`, `shared-styles.ts`). */
 export const READER_KEYS: readonly { keys: readonly string[]; what: Record<Lang, string> }[] = [
   { keys: ["/", "⌘K"], what: { no: "Finn en side", en: "Find a page" } },
-  { keys: ["v"], what: { no: "Oversikt ⇄ Alt", en: "Overview ⇄ All" } },
+  { keys: ["v"], what: { no: `${LENS_LABELS.no.overview} ⇄ ${LENS_LABELS.no.all}`, en: `${LENS_LABELS.en.overview} ⇄ ${LENS_LABELS.en.all}` } },
   { keys: ["m"], what: { no: "Mer", en: "More" } },
   { keys: ["g"], what: { no: "Graf", en: "Graph" } },
   { keys: ["f"], what: { no: "Fokus og fullskjerm", en: "Focus and full screen" } },

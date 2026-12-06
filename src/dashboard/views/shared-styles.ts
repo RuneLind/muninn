@@ -729,14 +729,15 @@ export function renderNav(
         } catch (e) { /* storage unavailable: keep the bare link */ }
       });
 `;
-  // `m` hides or shows the whole header, remembered per browser. Applied to
-  // `<html>` before the header is parsed, so a hidden header never flashes. The
-  // key is refused while typing, with a modifier, on repeat, while the Tools ▾
+  // ⇧M hides or shows the whole header, remembered per browser (a plain `m` is
+  // the wiki reader's «Mer»). Applied to `<html>` before the header is parsed,
+  // so a hidden header never flashes. The key needs Shift and is refused while
+  // typing, with Ctrl, ⌘ or Alt, on repeat, while the Tools ▾
   // menu is open and while a modal or menu is on screen — the reader's own
   // single-key rules (`navMenuOpen`, `modalOpen`). On the pod, where the wiki
   // read slice is role `user`'s surface, that role starts with the header
   // hidden and its first such load says how to bring it back, once. A choice
-  // made with `m` is stored and beats the default, for every role. Off the pod
+  // made with ⇧M is stored and beats the default, for every role. Off the pod
   // role `user` reaches only /chat, whose bot selector is in the header.
   const headerHiddenByDefault = !linksForRole && servesWikiReadSliceOnly(profile);
   const navToggle = `
