@@ -297,6 +297,21 @@ describe("focus across a redraw: fix round 1", () => {
     const second = (c: Element) => c.querySelectorAll("a")[1]!;
     expect(focusSpotIn(after, focusSpotOf(before, second(before))!) === second(after)).toBe(true);
   });
+  test("fewer same-key needs after a new run: focus stays in the one left", () => {
+    const li = '<li data-need="decide|X"><a data-relpath="p" href="/p">p</a></li>';
+    const tail = '<p class="wiki-hc-next"><a data-relpath="p" href="/p">n</a></p>';
+    const before = card(`<div><div class="wiki-hc-needs"><ul>${li}${li}</ul></div>${tail}</div>`);
+    const after = card(`<div><div class="wiki-hc-needs"><ul>${li}</ul></div>${tail}</div>`);
+    const spot = focusSpotOf(before, before.querySelectorAll("li a")[1]!)!;
+    expect(focusSpotIn(after, spot) === after.querySelector("li a")).toBe(true);
+  });
+  test("its section kept but no longer linking the page: the page's LAST link, not its old index", () => {
+    const before = card('<div><p class="wiki-hc-oneline"><a data-relpath="q" href="/q">q</a><a data-relpath="p" href="/p">p</a></p></div>');
+    const spot = focusSpotOf(before, before.querySelector('a[data-relpath="p"]'))!;
+    // n is 0 in the one-line; the card's last link to p is the third.
+    const after = card('<div><p class="wiki-hc-oneline">none</p><p class="wiki-hc-next"><a data-relpath="p" href="/p">1</a><a data-relpath="p" href="/p">2</a><a data-relpath="p" href="/p">3</a></p></div>');
+    expect(focusSpotIn(after, spot) === after.querySelectorAll("a")[2]).toBe(true);
+  });
   test("its section gone, focus goes to the page's LAST link in the card", () => {
     const need = '<li data-need="decide|Gone"><a data-relpath="p" href="/p">p</a></li>';
     const rest = '<p class="wiki-hc-oneline"><a data-relpath="p" href="/p">a</a></p><p class="wiki-hc-next"><a data-relpath="p" href="/p">b</a></p>';
