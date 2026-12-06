@@ -1494,7 +1494,8 @@ test.describe("Wiki reader: the quiet header", () => {
   // PR 947 fix round 2 batch 1: placing row 1 changes the bar's height, so an
   // observer on the bar itself raised "ResizeObserver loop completed with
   // undelivered notifications" as a window error each time the dates moved
-  // rows (105 over this sweep). None may be raised.
+  // rows. None may be raised. Read after each lens's sweep: the init script
+  // starts a fresh list on every navigation, and `open` navigates.
   test("placing row 1 raises no window error across a resize sweep, both lenses", async ({ page }) => {
     await page.addInitScript(() => {
       const w = window as unknown as { __roErrors: string[] };
@@ -1507,8 +1508,8 @@ test.describe("Wiki reader: the quiet header", () => {
         await page.setViewportSize({ width, height: 950 });
         await settle(page);
       }
+      expect(await page.evaluate(() => (window as unknown as { __roErrors: string[] }).__roErrors), lens).toEqual([]);
     }
-    expect(await page.evaluate(() => (window as unknown as { __roErrors: string[] }).__roErrors)).toEqual([]);
   });
 
   // PR 940 fix round 2 batch 1: every line of the bar after row 1 sits 7px
