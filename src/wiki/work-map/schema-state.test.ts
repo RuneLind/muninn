@@ -189,6 +189,12 @@ describe("work map answer schema, state space", () => {
     expect(failures).toEqual([]);
   });
 
+  test("the enumerated fields are the schema's fields", () => {
+    const shapes = (schema as Record<string, unknown>).ANSWER_SHAPES as Record<Level, Record<string, unknown>> | undefined;
+    expect(shapes).toBeDefined();
+    for (const level of Object.keys(FIELDS) as Level[]) expect([level, Object.keys(shapes![level]).sort()]).toEqual([level, Object.keys(FIELDS[level]).sort()]);
+  });
+
   test("efforts: [] is accepted; a non-empty efforts with no valid member rejects", () => {
     expect(workMapAnswerSchema.safeParse({ ...fixture(), efforts: [] }).success).toBe(true);
     const none = workMapAnswerSchema.safeParse({ ...fixture(), efforts: [null] });
@@ -314,6 +320,10 @@ describe("theme answer schema, state space", () => {
   test("every field × every wrong shape: rejects only a missing or non-array themes, keeps every valid member, places every active source once", () => {
     const failures = TCASES.map((c) => [`${c.level}.${c.field} ${c.variant}`, tVerdict(c.level, c.field, c.rule, c.variant, c.make)] as const).filter(([, v]) => v);
     expect(failures).toEqual([]);
+  });
+
+  test("the enumerated fields are the schema's fields", () => {
+    for (const level of Object.keys(TFIELDS) as TLevel[]) expect([level, Object.keys(THEME_ANSWER_SHAPES[level]).sort()]).toEqual([level, Object.keys(TFIELDS[level]).sort()]);
   });
 
   test("themes: [] is accepted; a non-empty themes with no valid member rejects; a work answer is no theme answer", () => {

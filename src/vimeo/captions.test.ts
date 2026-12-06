@@ -807,6 +807,25 @@ describe("deHeadlessUserAgent", () => {
 });
 
 describe("no browser driver is loaded by importing this module", () => {
+  // LOAD-BEARING: `src/dashboard/routes.ts` statically imports every route
+  // module, so anything that loads a browser driver at MODULE level here pulls
+  // one into a `MUNINN_PROFILE=nais` boot, in an image built without one.
+  //
+  // The old version of this test was a line-anchored regex over the source, and
+  // it was VACUOUS against the two regressions that would actually happen: a
+  // module-scope `const pw = await import("playwright-core")` (top-level await,
+  // no `import` statement at all) and a bare side-effect `import
+  // "playwright-core";` (no `from` clause) both passed it. So the property is
+  // checked two ways, neither of them a line-shaped regex.
+
+  test("the module PARSES with no static playwright import", () => {
+    // Bun's own parser, not a regex: it sees a multi-line `import x\n from
+    // "playwright"` and a side-effect `import "playwright-core";` alike, and it
+    // reports the dynamic import as a different KIND.
+    const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(captionsSource);
+    const playwright = imports.filter((i) => i.path.startsWith("playwright"));
+    expect(playwright.map((i) => `${i.kind} ${i.path}`)).toEqual(["dynamic-import playwright-core"]);
+  });
 
   test("IMPORTING the module does not load a browser driver", async () => {
     // The property itself, executed: a child process that refuses to load any
@@ -832,6 +851,13 @@ describe("no browser driver is loaded by importing this module", () => {
     expect(output).toContain("CLEAN");
     expect(child.exitCode).toBe(0);
   }, 30_000);
+
+  test("the load site is a dynamic import of playwright-CORE", () => {
+    expect(captionsSource).toContain('await import("playwright-core")');
+    // `playwright`, not `playwright-core`, ships the browser binaries and a
+    // postinstall — the package name itself is part of the decision.
+    expect(captionsSource).not.toMatch(/["']playwright["']/);
+  });
 });
 
 describe("harvestVimeoCaptions — waiting for the manifest (v2 PR 4)", () => {

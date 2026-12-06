@@ -157,3 +157,57 @@ describe("src/index.ts: the scheduler start is part of boot", () => {
     expect(r.exitCode).toBe(1);
   });
 });
+
+describe("src/index.ts: backstop wiring (parsed source)", () => {
+  test("calls markBooted() exactly once", async () => {
+    expect(markBootedCalls(await parseIndex()).length).toBe(1);
+  });
+
+  test("marks boot complete as the last statement of the scheduler-start timer", async () => {
+    const sf = await parseIndex();
+    const timer = schedulerTimer(sf);
+    expect(timer, "a top-level setTimeout whose callback calls startScheduler").not.toBeNull();
+    const body = timer!.cb.body;
+    expect(ts.isBlock(body), "the scheduler-start callback has a block body").toBe(true);
+    const last = (body as ts.Block).statements.at(-1);
+    expect(last && ts.isExpressionStatement(last) && callName(last.expression) === "markBooted", "markBooted() is the callback's last statement").toBe(true);
+  });
+
+  test("the scheduler-start timer cannot return before markBooted()", async () => {
+    // An early return would leave the instance in boot mode for good, where any
+    // uncaught throw exits the process. Nested functions' returns are their own.
+    const sf = await parseIndex();
+    const timer = schedulerTimer(sf);
+    expect(timer, "a top-level setTimeout whose callback calls startScheduler").not.toBeNull();
+    const call = markBootedCalls(timer!.cb)[0];
+    expect(call, "the callback calls markBooted()").toBeDefined();
+    const early = descendants(timer!.cb.body, false)
+      .filter((d) => ts.isReturnStatement(d) && d.getStart(sf) < call!.getStart(sf))
+      .map((d) => `line ${sf.getLineAndCharacterOfPosition(d.getStart(sf)).line + 1}: ${d.getText(sf)}`);
+    expect(early, "return statements before markBooted()").toEqual([]);
+  });
+
+  test("installs the backstop after the unhandledRejection handler and before the first top-level await after it", async () => {
+    const sf = await parseIndex();
+    const stmts = [...sf.statements];
+    const rejection = stmts.findIndex(
+      (s) =>
+        ts.isExpressionStatement(s) &&
+        callName(s.expression) === "on" &&
+        ts.isStringLiteral((s.expression as ts.CallExpression).arguments[0]!) &&
+        ((s.expression as ts.CallExpression).arguments[0] as ts.StringLiteral).text === "unhandledRejection",
+    );
+    const install = stmts.findIndex(
+      (s) =>
+        ts.isVariableStatement(s) &&
+        s.declarationList.declarations.some(
+          (d) => d.initializer !== undefined && callName(d.initializer) === "installUncaughtBackstop",
+        ),
+    );
+    expect(rejection, "a top-level process.on(\"unhandledRejection\", …)").toBeGreaterThan(-1);
+    expect(install, "a top-level installUncaughtBackstop(…) declaration").toBeGreaterThan(rejection);
+    const firstAwait = stmts.findIndex((s, i) => i > rejection && awaitsAtTopLevel(s));
+    expect(firstAwait, "a top-level await follows the rejection handler").toBeGreaterThan(-1);
+    expect(install, "installed before that await").toBeLessThan(firstAwait);
+  });
+});

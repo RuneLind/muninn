@@ -286,6 +286,13 @@ describe("decomposeSpanAttributes", () => {
     expect(decomposeSpanAttributes("q", { ...base, degraded: "malformed", backend: "vertex" }))
       .toEqual({ question: "q", subQuestions: ["a"], rationale: "r", passthrough: true, degraded: "malformed", backend: "vertex" });
   });
+
+  // Omitted, not falsified: a healthy result has no degradation, and a chain
+  // that threw outright has no backend to name.
+  test("absent fields are omitted rather than written as undefined", () => {
+    const attrs = decomposeSpanAttributes("q", { ...base, passthrough: false, subQuestions: ["a", "b"] });
+    expect(Object.keys(attrs).sort()).toEqual(["passthrough", "question", "rationale", "subQuestions"]);
+  });
 });
 
 describe("the knowledge_decompose span actually carries it", () => {

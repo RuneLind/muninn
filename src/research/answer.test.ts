@@ -100,6 +100,10 @@ You may optionally use a few presentational block components to highlight struct
 - <Pill tone="rec|warn">label</Pill> — a small status/tag chip. <Figure caption="...">…</Figure> — a captioned block. <FileRef path="src/x.ts" /> — a file-path reference.
 Grammar (strict — break it and the tag renders as visible text): put each opening and closing tag on its own line, flush to the left margin; never place a tag inside a sentence, a list item, or a paragraph (they are block-level only). Use double-quoted attribute values. Keep [n] citations in the surrounding prose, not inside the tags.`;
 
+test("SYNTHESIS_SYSTEM_PROMPT is byte-for-byte unchanged (regression pin)", () => {
+  expect(SYNTHESIS_SYSTEM_PROMPT).toBe(LC_SYNTHESIS_PROMPT_PIN);
+});
+
 /**
  * The sibling of the tool-text fix: `/api/research/ask` shows a HUMAN the canned
  * "this topic may simply not be indexed yet" whenever `hitCount === 0`, without

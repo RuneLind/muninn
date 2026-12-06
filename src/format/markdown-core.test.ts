@@ -38,6 +38,11 @@ describe("escapeHtml", () => {
 });
 
 describe("Placeholders", () => {
+  test("returns sentinel containing marker and index", () => {
+    const p = new Placeholders();
+    expect(p.add("CODE", "<pre>x</pre>")).toBe("\x00CODE0\x01");
+    expect(p.add("CODE", "<pre>y</pre>")).toBe("\x00CODE1\x01");
+  });
 
   test("restores stored values in place", () => {
     const p = new Placeholders();

@@ -47,6 +47,33 @@ function valueProblems(text: string): (ShownAttr & { problem: string })[] {
 const runtimeImports = async (file: string) =>
   new Bun.Transpiler({ loader: "ts" }).scanImports(await Bun.file(`${import.meta.dir}/${file}`).text()).map((i) => i.path).sort();
 
+// component-spec.ts is bundled for the browser and imported by markdown-ast.ts,
+// so a runtime import back into the renderer would be a cycle. Type-only
+// imports are erased and `scanImports` leaves them out.
+test("component-spec.ts imports only calendar-day.ts at runtime", async () => {
+  expect(await runtimeImports("component-spec.ts")).toEqual(["./calendar-day.ts"]);
+  expect(await runtimeImports("calendar-day.ts")).toEqual([]);
+});
+
+test("component-docs.ts imports nothing at runtime but component-spec.ts", async () => {
+  for (const path of await runtimeImports("component-docs.ts")) expect(path).toBe("./component-spec.ts");
+});
+
+test("wiki teach set is every component but Fact and FactCheck", () => {
+  const wiki = COMPONENT_NAMES.filter((n) => docs[n].teach.includes("wiki"));
+  expect(wiki).toEqual(COMPONENT_NAMES.filter((n) => n !== "Fact" && n !== "FactCheck"));
+});
+
+test("chat teach set is exactly what COMPONENT_VOCABULARY_RULES names", () => {
+  const taughtNames = new Set([...COMPONENT_VOCABULARY_RULES.matchAll(/<([A-Z][A-Za-z]*)/g)].map((m) => m[1]!));
+  const chat = COMPONENT_NAMES.filter((n) => docs[n].teach.includes("chat"));
+  expect((chat as string[]).sort()).toEqual([...taughtNames].sort());
+  // Attributes: every `attr="` the rules show on a tag, per component.
+  const taughtAttrs = new Set(shownAttrs(COMPONENT_VOCABULARY_RULES).map((a) => `${a.name}.${a.attr}`));
+  const chatAttrs = chat.flatMap((n) => COMPONENT_ATTRS[n].filter((a) => attrTeach(n, a).includes("chat")).map((a) => `${n}.${a}`));
+  expect(chatAttrs.sort()).toEqual([...taughtAttrs].sort());
+});
+
 describe("hints", () => {
 
   test("a raw value that names an Object.prototype member finds nothing", () => {

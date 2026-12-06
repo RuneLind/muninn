@@ -48,6 +48,32 @@ function bytesFetch(body: (url: string) => Uint8Array<ArrayBuffer>, status = 200
 }
 
 describe("parseVimeoManifest — the committed fixture", () => {
+  test("is a real manifest's shape: 5 video + 2 audio representations, 12 segments each, in the LIVE order", () => {
+    const m = fixture();
+    // UNSORTED, as vimeo.com/1223642971's manifest listed them on 2026-09-05 —
+    // the property `chooseRepresentation`'s sort is load-bearing for. A fixture
+    // normalised to descending order would pass every choice test without it.
+    expect(m.video.map((r) => r.height)).toEqual([1080, 360, 720, 540, 240]);
+    expect(m.audio.map((r) => r.codecs)).toEqual(["mp4a.40.2", "opus"]);
+    for (const r of [...m.video, ...m.audio]) {
+      expect(r.segments.length).toBe(12);
+      expect(r.segments[0]!.start).toBe(0);
+      expect(r.durationSec).toBeCloseTo(r.segments[11]!.end);
+    }
+    expect(m.baseUrl).toBe("../../../../../range/prot/");
+  });
+
+  test("carries no live signed path, id or URL", () => {
+    const text = readFileSync(FIXTURE_PATH, "utf8");
+    expect(text).not.toMatch(/pathsig=[0-9a-f]{8}~/);
+    expect(text).not.toMatch(/exp=\d{10}/);
+    expect(text).not.toMatch(/hmac=/);
+    expect(text).not.toMatch(/psid=[0-9a-f]{20,}/);
+    // Every representation id is a named placeholder, never a live UUID.
+    for (const r of [...FIXTURE_RAW.video, ...FIXTURE_RAW.audio]) {
+      expect(r.id).toMatch(/^rep-(video-\d+p|audio-(opus|aac))$/);
+    }
+  });
 
   test("ignores keys it does not read and refuses a missing load-bearing one, naming the path", () => {
     const grown = structuredClone(FIXTURE_RAW);
@@ -451,6 +477,15 @@ describe("fix round 1 — what the review found", () => {
     const outcome = await fetchVimeoManifest(MANIFEST_URL, { fetchImpl: impl }).catch((e) => e);
     expect(outcome).toBeInstanceOf(VimeoMediaDownloadError);
     expect((outcome as Error).message).toMatch(/Manifest body could not be read/);
+  });
+
+  test("the media host lives in download.ts, and captions.ts does not import media.ts", () => {
+    expect(VIMEO_MEDIA_HOST).toBe("vod-adaptive-ak.vimeocdn.com");
+    expect(new VimeoDownloadError("x")).toBeInstanceOf(Error);
+    const src = readFileSync(new URL("./captions.ts", import.meta.url).pathname, "utf8");
+    const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(src).map((i) => i.path);
+    expect(imports).not.toContain("./media.ts");
+    expect(imports).toContain("./download.ts");
   });
 });
 

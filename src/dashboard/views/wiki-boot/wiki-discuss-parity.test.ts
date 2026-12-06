@@ -472,3 +472,8 @@ const FILE_FORMS: [string, string][] = [
   ["a Diagram's text form, read from its src= file", 'Above.\n\n<Diagram src="order.lifecycle.json" />\n\nBelow.\n'],
   ["a Steps' text form, read from its src= file", 'Above.\n\n<Steps src="order.lifecycle.json" />\n\nBelow.\n'],
 ];
+
+test("every component in COMPONENT_SPEC has a row in the fixture or the forms", () => {
+  const all = [FIXTURE, ...FORMS.map(([, md]) => md), ...FILE_FORMS.map(([, md]) => md)].join("\n");
+  expect(Object.keys(COMPONENT_SPEC).filter((c) => !new RegExp(`<${c}[\\s/>]`).test(all))).toEqual([]);
+});

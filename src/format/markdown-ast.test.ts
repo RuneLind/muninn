@@ -757,6 +757,24 @@ describe("the fence grammar, tabulated", () => {
   test.each(FENCE_CASES)("$axis: $md", ({ md, want }) => {
     expect(summarize(parseBlocks(md))).toBe(want);
   });
+
+  test("every axis still has at least one row", () => {
+    const axes = new Set(FENCE_CASES.map((c) => c.axis));
+    expect([...axes].sort()).toEqual([
+      "body",
+      "closer-indent",
+      "closer-run",
+      "closer-tail",
+      "info-backtick",
+      "info-lang",
+      "midline",
+      "opener-indent",
+      "opener-run",
+      "scan-memo",
+      "tilde",
+      "unclosed",
+    ]);
+  });
 });
 
 describe("what an UNCLOSED fence actually does", () => {
@@ -964,6 +982,10 @@ describe("nested lists in the AST", () => {
     expect(parseBlocks("- a\n  - b\n- c")).toEqual([
       { type: "ul", items: ["a", "c"], nested: [[{ type: "ul", items: ["b"] }]] },
     ]);
+  });
+
+  test("a flat list carries no nested key", () => {
+    expect(Object.keys(parseBlocks("- a\n- b")[0]!)).toEqual(["type", "items"]);
   });
 
   test("a nested ordered list after a blank line keeps its own start, and the list is loose", () => {

@@ -96,6 +96,17 @@ test("promptMaskBody masks .mdx component TAG MARKUP only — inner prose stays"
   expect(promptMaskBody(page, false)).toContain("<Callout");
 });
 
+test("integrateBodyLen measures the PROMPT mask — kilobytes below a sentinel-only measure", () => {
+  const codeHeavy = ["Prose.", "", "```ts", "x".repeat(4000), "```", "", "Tail."].join("\n");
+  // A sentinel-only (same-length) masker reports the raw length by construction.
+  expect(matchMaskBody(codeHeavy).length).toBe(codeHeavy.length);
+  // The pinned referent measures the NOT-length-preserving prompt mask instead —
+  // the whole reason the factcheck `done.bodyLen` and the integrate route's cap
+  // check both call this ONE function rather than measuring locally.
+  expect(integrateBodyLen(codeHeavy)).toBe(promptMaskBody(codeHeavy).length);
+  expect(integrateBodyLen(codeHeavy)).toBeLessThan(codeHeavy.length - 3900);
+});
+
 test("findExclusionZones merges and covers all four kinds on an .mdx page", () => {
   const page = `---\na: b\n---\n\n<Figure caption="x">\ntext\n</Figure>\n\n\`\`\`\ncode\n\`\`\`\n\n${FACTCHECK_SENTINEL_START}\nq\n${FACTCHECK_SENTINEL_END}\n`;
   const kinds = findExclusionZones(page, true).map((z) => z.kind);
@@ -298,6 +309,31 @@ describe("pageHasComponentVocabulary", () => {
     expect(pageHasComponentVocabulary("a.md", FOLD_PAGE)).toBe(true);
     expect(pageHasComponentVocabulary("a.md", FOLD_PAGE)).toBe(true);
     expect(pageHasComponentVocabulary("a.md", FOLD_PAGE)).toBe(true);
+  });
+
+  test("a tag that only appears inside a FENCE flips the flag and changes no zone", () => {
+    // Documenting a real consequence rather than a guard: the flag is a cheap
+    // line-anchored probe that does not parse fences, so a page whose only tag is
+    // a fenced EXAMPLE reads as component-carrying. It costs nothing, because the
+    // zones the flag would add are already inside the fence zone.
+    const page = [
+      "# Page",
+      "",
+      "Prose about folding.",
+      "",
+      "```md",
+      '<Fold title="What was measured">',
+      "body",
+      "</Fold>",
+      "```",
+      "",
+      "Tail prose.",
+      "",
+    ].join("\n");
+    expect(pageHasComponentVocabulary("plans/x.md", page)).toBe(true);
+    expect(findExclusionZones(page, true)).toEqual(findExclusionZones(page, false));
+    // …unlike the same tag OUTSIDE a fence, which is the case the flag exists for.
+    expect(findExclusionZones(FOLD_PAGE, true).filter((z) => z.kind === "component")).toHaveLength(2);
   });
 });
 
@@ -752,4 +788,24 @@ test("preview context is unclamped when no zone is within reach", () => {
   expect(o.beforeCtx).toBe("Plain intro prose. The device ");
   expect(o.afterCtx).toBe(". Plain trailing prose.\n");
   expect([o.beforeCut, o.afterCut]).toEqual([undefined, undefined]);
+});
+
+test("preview context: a side bounded by its 120 characters, not a zone, is not cut (D15)", () => {
+  const long = "Plain words fill the line. ".repeat(8);
+  const body = `${long}The device ships 4M units.\n\n\`\`\`js\nconst a = 1;\n\`\`\`\n`;
+  const o = applyEdits(body, [edit({ old: "ships 4M units", new: "ships 2.1M units" })]).outcomes[0]!;
+  expect(o.beforeCtx!.length).toBe(120);
+  expect([o.beforeCut, o.afterCut]).toEqual([undefined, true]);
+});
+
+test("buildIntegratePrompt: the wiki prompt is byte-identical to the pre-voice builder (golden)", async () => {
+  const golden = (await Bun.file(new URL("./__fixtures__/integrate-prompt-wiki.golden.json", import.meta.url)).json()) as {
+    input: { pageTitle: string; wikiName: string; claims: never[]; maskedBody: string };
+    withSources: { systemPrompt: string; userPrompt: string };
+    withoutSources: { systemPrompt: string; userPrompt: string };
+  };
+  expect(buildIntegratePrompt({ ...golden.input, hasSourcesSection: true })).toEqual(golden.withSources);
+  expect(buildIntegratePrompt({ ...golden.input, hasSourcesSection: false })).toEqual(golden.withoutSources);
+  // The default IS the wiki voice.
+  expect(buildIntegratePrompt({ ...golden.input, hasSourcesSection: true, voice: WIKI_EDITOR_VOICE })).toEqual(golden.withSources);
 });

@@ -27,6 +27,16 @@ const turn = (seq: number, over: Partial<ContinueTurn> = {}): ContinueTurn => ({
 
 describe("renderContinuePrompt", () => {
 
+  test("over the bound: the oldest answers go first, the last turn stays whole", () => {
+    const long = "x".repeat(2900);
+    const turns = Array.from({ length: 8 }, (_, k) => turn(k + 1, { answer: `${long} end ${k + 1}` }));
+    const p = renderContinuePrompt({ path: "/p", turns });
+    expect(p.length).toBeLessThanOrEqual(CONTINUE_PROMPT_MAX);
+    expect(p).toContain("Answer: (left out to fit)");
+    expect(p).toContain("end 8");
+    expect(p).not.toContain("end 1");
+  });
+
   test("a trace key with a quote is quoted for the shell, and a whole key's ERE escapes its metacharacters", () => {
     const sub = renderContinuePrompt({ path: null, trace: { wiki: "kode", root: "/w/kode", key: "it's", mentionsUrl: "u", wholeKey: false }, turns: [turn(1, { selection: null })] });
     expect(sub).toContain("LC_ALL=C.UTF-8 ");

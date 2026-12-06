@@ -759,6 +759,19 @@ describe("claude-cli argv, driven from runCaptureOneShot", () => {
     expect(spawned).toHaveLength(0);
   });
 
+  test("a fenced run with no effort anywhere states --effort high (the user effortLevel is dropped)", async () => {
+    await tracedOneShot(silentTracer(), "claude", "p", driveConfig, driveBot(botDir, { connector: "claude-cli" }), {
+      toolSurface: { web: true },
+    });
+    expect(flagValues(spawned[0]!.args, "--effort")).toEqual(["high"]);
+    await executeOneShot("p", driveConfig, driveBot(botDir, { connector: "claude-cli", effort: "medium" }), {
+      toolSurface: { read: [framesDir] },
+    });
+    expect(flagValues(spawned[1]!.args, "--effort")).toEqual(["medium"]);
+    await executeOneShot("p", driveConfig, driveBot(botDir, { connector: "claude-cli" }), { toolSurface: "bot" });
+    expect(spawned[2]!.args).not.toContain("--effort");
+  });
+
   test("a CLI older than 2.1.303 refuses the fenced shapes before spawning", async () => {
     __setClaudeCliVersionForTest("2.1.302");
     await expect(driveCapture(driveBot(botDir, { connector: "claude-cli" }), { web: true })).rejects.toThrow(/2\.1\.303/);

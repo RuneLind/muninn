@@ -135,6 +135,27 @@ describe("attachToolSpans", () => {
     expect(childSpans[0]!.attributes!.output).toBeUndefined();
   });
 
+  test("attaches mcpEnvIntended only for trace-emitting tools", async () => {
+    process.env.HUGINN_TRACE_POINTER = "1";
+    process.env.HUGINN_TRACE_DEFAULT = "1";
+    const { tracer, childSpans } = recordingTracer();
+    await attachToolSpans(
+      tracer,
+      [
+        makeToolCall({ id: "g", name: "mcp__gmail__search", displayName: "search (gmail)" }),
+        makeToolCall({ id: "k", name: KNOWLEDGE_TOOL, displayName: "search_knowledge (knowledge)" }),
+      ],
+      false,
+    );
+    const gmail = childSpans.find((s) => s.attributes!.toolId === "g")!;
+    const knowledge = childSpans.find((s) => s.attributes!.toolId === "k")!;
+    expect(gmail.attributes!.mcpEnvIntended).toBeUndefined();
+    expect(knowledge.attributes!.mcpEnvIntended).toEqual({
+      huginnTracePointer: "1",
+      huginnTraceDefault: "1",
+    });
+  });
+
   describe("searchTrace handling", () => {
     test("passes through pre-populated searchTrace from connector", async () => {
       const trace = { schemaVersion: 1, collections: [] };

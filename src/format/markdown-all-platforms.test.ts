@@ -195,6 +195,36 @@ describe("italics (*i*) — Slack + email use the flanking rule, telegram + web 
       expect(formatSlackMrkdwn("*word;*")).toBe("_word;_");
       expect(formatEmailHtml("*word;*")).toContain("<em>word;</em>");
     });
+
+    test("the rule itself, compiled from the shared source", () => {
+      const re = new RegExp(RAW_EMPHASIS_SOURCES.italic, "gu");
+      expect("this is *italic* text".replace(re, "_$1_")).toBe("this is _italic_ text");
+      for (const md of inert) expect(md.replace(re, "_$1_")).toBe(md);
+      for (const [md, inner] of emphasized) expect(md.replace(re, "_$1_")).toContain(`_${inner}_`);
+    });
+
+    // The TRIPLE rule is built from the same pieces, so TABLE 1 has to survive it
+    // in isolation too — that is the whole content of round 3's third fix.
+    test("…and the triple rule, from the same pieces, leaves TABLE 1 alone", () => {
+      const re = new RegExp(RAW_EMPHASIS_SOURCES.triple, "gu");
+      expect("a ***triple*** span".replace(re, "*_$1_*")).toBe("a *_triple_* span");
+      for (const md of inert) expect(md.replace(re, "*_$1_*")).toBe(md);
+    });
+
+    // Round 4: the two COMPOSITION rules come from the same pieces, so TABLE 1
+    // has to survive each of them in isolation as well. They are the widest
+    // patterns in the file — each spans a two-star AND a three-star run — so this
+    // is the check that matters most for a future widening.
+    test("…and both composition rules leave TABLE 1 alone", () => {
+      const bti = new RegExp(RAW_EMPHASIS_SOURCES.boldThenItalic, "gu");
+      const itb = new RegExp(RAW_EMPHASIS_SOURCES.italicThenBold, "gu");
+      expect("a **bold *ital*** span".replace(bti, "*$1_$2_*")).toBe("a *bold _ital_* span");
+      expect("a ***ital* bold** span".replace(itb, "*_$1_$2*")).toBe("a *_ital_ bold* span");
+      for (const md of inert) {
+        expect(md.replace(bti, "*$1_$2_*")).toBe(md);
+        expect(md.replace(itb, "*_$1_$2*")).toBe(md);
+      }
+    });
   });
 
   // ── Round 3: a 3+ star run is claimed by the triple rule, or it is LITERAL ──

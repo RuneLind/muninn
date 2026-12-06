@@ -183,6 +183,22 @@ describe("the spawn", () => {
   });
 });
 
+test("every spawn leads its own process group, so a timeout reaches gcloud too", async () => {
+  const seen: { label: string; processGroup?: boolean }[] = [];
+  const app = appWith({
+    runProc: async (argv, _timeoutMs, label, opts) => {
+      seen.push({ label: argv.includes("--status") ? "status" : label, processGroup: opts?.processGroup });
+      return { stdout: argv.includes("--status") ? JSON.stringify({ "bøtte": "b", sider: [], "foreldreløse": [], "muligensForeldreløse": [] }) : "", stderr: "", exitCode: 0 };
+    },
+  });
+  await post(app, { ...ok, dryRun: false });
+  await post(app, { ...ok, action: "remove", dryRun: false });
+  await post(app, { wiki: "kode", action: "sync", dryRun: false, allowIdent: true });
+  await app.request("/api/wiki/felles-status?wiki=kode", { headers: { "x-muninn-felles": "status" } });
+  expect(seen.map((s) => s.processGroup)).toEqual([true, true, true, true]);
+  expect(seen.map((s) => s.label)).toEqual(["felles-publish", "felles-publish", "felles-publish", "status"]);
+});
+
 // Finding 31's sibling, finding 11: publish uploads the data files a page reads,
 // so a remove must take them too, or they stay in the bucket and on every pod.
 describe("remove takes the page's data files", () => {
@@ -624,6 +640,20 @@ describe("refusals before any spawn", () => {
 describe("sync", () => {
   const sync = { wiki: "kode", action: "sync", dryRun: true, allowIdent: true };
 
+  test("spawns --synk on the root, with the dialog's flags", async () => {
+    const res = await post(appWith(), sync);
+    expect(res.status).toBe(200);
+    expect((await readFile(argvFile, "utf8")).trim().split("\n")).toEqual([
+      "--synk",
+      "--dry-run",
+      "--tillat-ident",
+      root,
+      "DB=unset",
+    ]);
+    await post(appWith(), { ...sync, dryRun: false, allowIdent: false });
+    expect((await readFile(argvFile, "utf8")).trim().split("\n")).toEqual(["--synk", root, "DB=unset"]);
+  });
+
   test("runs under its own, longer timeout", async () => {
     const seen: number[] = [];
     const app = appWith({
@@ -715,6 +745,17 @@ describe("GET /api/wiki/felles-status", () => {
       orphans: [{ path: "gone.md", masked: false }],
       maybeOrphans: [],
     });
+  });
+
+  test("the real fake script's argv, through /bin/bash", async () => {
+    await get(appWith());
+    expect((await readFile(argvFile, "utf8")).trim().split("\n")).toEqual([
+      "--status",
+      "--json",
+      "--tillat-ident",
+      root,
+      "DB=unset",
+    ]);
   });
 
   test("anything but the status JSON is a 502, never the raw output", async () => {

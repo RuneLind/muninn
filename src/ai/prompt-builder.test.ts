@@ -160,6 +160,16 @@ describe("buildPrompt", () => {
     expect(result.systemPrompt).toContain("SVARFORMAT: bare saketeksten.");
   });
 
+  test("turnInstruction is LAST in the system prompt — closest to the user turn, after the persona", async () => {
+    const result = await bp({
+      persona: "You are Jarvis.",
+      turnInstruction: "SVARFORMAT: bare saketeksten.",
+    });
+    const at = result.systemPrompt.indexOf("SVARFORMAT: bare saketeksten.");
+    expect(at).toBeGreaterThan(result.systemPrompt.indexOf("You are Jarvis."));
+    expect(result.systemPrompt.trimEnd().endsWith("SVARFORMAT: bare saketeksten.")).toBe(true);
+  });
+
   test("absent or blank turnInstruction leaves the prompt byte-identical", async () => {
     const base = await bp({ persona: "You are Jarvis." });
     expect((await bp({ persona: "You are Jarvis.", turnInstruction: "" })).systemPrompt)
@@ -183,6 +193,19 @@ describe("buildPrompt", () => {
     };
     const result = await bp({ restrictedTools });
     expect(result.systemPrompt).not.toContain("Verktøyrestriksjoner");
+  });
+
+  test("appends the component-vocabulary block when componentAnswers is on", async () => {
+    const result = await bp({ componentAnswersEnabled: true });
+    expect(result.systemPrompt).toContain(COMPONENT_VOCABULARY_RULES);
+    // It sits in the tail region, after the persona/context blocks so it's near
+    // the user turn where instruction-following is strongest.
+    const blockIdx = result.systemPrompt.indexOf(COMPONENT_VOCABULARY_RULES);
+    const personaIdx = result.systemPrompt.indexOf("persona");
+    expect(blockIdx).toBeGreaterThan(personaIdx);
+    // Chat answers have no [n] citations — the research-only citation sentence
+    // must not ride along.
+    expect(result.systemPrompt).not.toContain("Keep [n] citations in the surrounding prose");
   });
 });
 

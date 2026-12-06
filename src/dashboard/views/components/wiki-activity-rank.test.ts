@@ -152,6 +152,29 @@ describe("rankActivity — the updated signal has to be a real EDIT", () => {
   });
 });
 
+describe("rankActivity — the `why` sentence is the score's own derivation", () => {
+  test("the listed factors multiply to the stated score", () => {
+    const rows = rankActivity(
+      [page({ relPath: "x.md", createdDaysAgo: 46, updatedDaysAgo: 3 / 24, backlinkCount: 25 })],
+      wide,
+      NOW,
+    );
+    const why = rows[0]!.why;
+    // Every `<name> <n>` / `<name> ×<n>` factor in the sentence, multiplied.
+    // The list opens after the `: ` and continues after each `, `.
+    const factors = [...why.matchAll(/[:,] [a-z]+ ×?(\d+\.\d\d)/g)].map((m) => Number(m[1]));
+    expect(factors.length).toBeGreaterThanOrEqual(5); // weight · recency · age · hub · type
+    const product = factors.reduce((a, b) => a * b, 1);
+    const stated = Number(why.slice(why.lastIndexOf("→ ") + 2));
+    expect(product).toBeCloseTo(stated, 2);
+  });
+
+  test("an age that formats as `now` reads as `just now`, with no dangling `ago`", () => {
+    const rows = rankActivity([page({ relPath: "x.md", createdDaysAgo: 0 })], wide, NOW);
+    expect(rows[0]!.why).toBe("created just now → 1.00");
+  });
+});
+
 /** A gate verdict by hand, for cases about what an open or closed gate DOES
  *  rather than about how one is measured. */
 const OPEN: WorkedGate = { open: true, candidates: 1, covered: 1, coverage: 1, asOfMs: NOW };
@@ -203,5 +226,79 @@ describe("rankActivity — worked-on substitution", () => {
     expect(row.kind).toBe("new");
     expect(row.worked).toBeUndefined();
     expect(row.why).toStartWith("created 5d ago");
+  });
+
+  test("an uncovered page ranks exactly as it did", () => {
+    const uncovered = page({ relPath: "u.md", createdDaysAgo: 40, updatedDaysAgo: 0.5 });
+    expect(rankActivity([uncovered], wide, NOW, OPEN)).toEqual(rankActivity([uncovered], wide, NOW, CLOSED));
+    expect("worked" in rankActivity([uncovered], wide, NOW, OPEN)[0]!).toBe(false);
+  });
+});
+
+/**
+ * Pinned against output of the implementation BEFORE the gate existed (45f8bff7):
+ * this fixture run through that file's `rankActivity` at default weights, rows 20,
+ * serialised. Every page but three carries a `workedMs`, so a closed gate that
+ * leaked the field anywhere — a score, a `why`, a key — fails here.
+ */
+describe("rankActivity — a closed gate is the pre-gate ranking, byte for byte", () => {
+  const specs: Parameters<typeof page>[0][] = [
+    { relPath: "new/fresh.md", createdDaysAgo: 0.5, workedDaysAgo: 0.5 },
+    { relPath: "new/older.md", createdDaysAgo: 9 },
+    { relPath: "changed/leaf.md", createdDaysAgo: 40, updatedDaysAgo: 0.5, workedDaysAgo: 6 },
+    { relPath: "changed/hub.md", createdDaysAgo: 40, updatedDaysAgo: 1, backlinkCount: 25, workedDaysAgo: 0.25 },
+    { relPath: "changed/old.md", createdDaysAgo: 80, updatedDaysAgo: 2 },
+    { relPath: "plans/live.mdx", createdDaysAgo: 20, updatedDaysAgo: 3, type: "plan", plan_status: "in-flight", workedDaysAgo: 12 },
+    { relPath: "plans/done.mdx", createdDaysAgo: 20, updatedDaysAgo: 3, type: "plan", plan_status: "shipped" },
+    { relPath: "blogs/post.mdx", createdDaysAgo: 15, updatedDaysAgo: 2, type: "blog", workedDaysAgo: 2 },
+    { relPath: "concepts/swept.md", createdDaysAgo: 5, updatedDaysAgo: null, birthtimeDaysAgo: 20, workedDaysAgo: 1 },
+    { relPath: "concepts/floor-old.md", createdDaysAgo: 30, updatedDaysAgo: null, workedDaysAgo: 0.5 },
+    { relPath: "notes/only-mtime.md", mtimeDaysAgo: 1 / 24, workedDaysAgo: 3 },
+    { relPath: "notes/authored.md", createdDaysAgo: 12, updatedDaysAgo: 1.5, createdFm: "2026-08-20" },
+    { relPath: "notes/future-worked.md", createdDaysAgo: 30, updatedDaysAgo: 4, workedDaysAgo: -5 },
+    { relPath: "notes/same-session.md", createdDaysAgo: 6, updatedDaysAgo: 0.5, workedDaysAgo: 5.8 },
+    { relPath: "notes/dormant.md", createdDaysAgo: 60, updatedDaysAgo: 30, workedDaysAgo: 0.5 },
+    { relPath: "log.md", createdDaysAgo: 90, updatedDaysAgo: 0.01, workedDaysAgo: 0.01 },
+    { relPath: "nothing.md" },
+  ];
+  const BASELINE = [
+    { relPath: "new/fresh.md", kind: "new", score: 0.9330329915368074, why: "created 12h ago → 0.93", ageMs: 43200000 },
+    { relPath: "notes/only-mtime.md", kind: "changed", score: 0.6932934032267783, why: "changed 1h ago, created ?: weight ×0.70, recency 0.99, age ×1.00, hub ×1.00 (0←), type ×1.00 → 0.69", ageMs: 3600000 },
+    { relPath: "notes/same-session.md", kind: "changed", score: 0.556811698837712, why: "changed 12h ago, created 6d ago: weight ×0.70, recency 0.89, age ×0.89, hub ×1.00 (0←), type ×1.00 → 0.56", ageMs: 43200000 },
+    { relPath: "plans/live.mdx", kind: "changed", score: 0.4, why: "changed 3d ago, created 20d ago: weight ×0.70, recency 0.50, age ×0.71, hub ×1.00 (0←), type ×1.60 → 0.40", ageMs: 259200000 },
+    { relPath: "blogs/post.mdx", kind: "changed", score: 0.37313046477655853, why: "changed 2d ago, created 15d ago: weight ×0.70, recency 0.63, age ×0.77, hub ×1.00 (0←), type ×1.10 → 0.37", ageMs: 172800000 },
+    { relPath: "changed/leaf.md", kind: "changed", score: 0.34646061261013195, why: "changed 12h ago, created 40d ago: weight ×0.70, recency 0.89, age ×0.56, hub ×1.00 (0←), type ×1.00 → 0.35", ageMs: 43200000 },
+    { relPath: "notes/authored.md", kind: "changed", score: 0.3367175148507369, why: "changed 2d ago, created 24d ago: weight ×0.70, recency 0.71, age ×0.68, hub ×1.00 (0←), type ×1.00 → 0.34", ageMs: 129600000 },
+    { relPath: "plans/done.mdx", kind: "changed", score: 0.325, why: "changed 3d ago, created 20d ago: weight ×0.70, recency 0.50, age ×0.71, hub ×1.00 (0←), type ×1.30 → 0.33", ageMs: 259200000 },
+    { relPath: "new/older.md", kind: "new", score: 0.2871745887492587, why: "created 9d ago → 0.29", ageMs: 777600000 },
+    { relPath: "notes/future-worked.md", kind: "changed", score: 0.17362199005902185, why: "changed 4d ago, created 30d ago: weight ×0.70, recency 0.40, age ×0.63, hub ×1.00 (0←), type ×1.00 → 0.17", ageMs: 345600000 },
+    { relPath: "changed/old.md", kind: "changed", score: 0.16960475671661757, why: "changed 2d ago, created 80d ago: weight ×0.70, recency 0.63, age ×0.38, hub ×1.00 (0←), type ×1.00 → 0.17", ageMs: 172800000 },
+    { relPath: "changed/hub.md", kind: "changed", score: 0.07716532891512082, why: "changed 1d ago, created 40d ago: weight ×0.70, recency 0.79, age ×0.56, hub ×0.25 (25←), type ×1.00 → 0.08", ageMs: 86400000 },
+    { relPath: "concepts/swept.md", kind: "new", score: 0.0625, why: "created 20d ago → 0.06", ageMs: 1728000000 },
+  ];
+  // JSON, not `toEqual`: `toEqual` ignores a key whose value is undefined, and
+  // key order is part of "byte for byte".
+  const serialise = (rows: ReturnType<typeof rankActivity>): string =>
+    JSON.stringify(rows.map(({ page: p, ...r }) => ({ relPath: p.relPath, ...r })));
+  const pages = specs.map(page);
+
+  test("no gate, a null gate, and a closed gate all reproduce the baseline", () => {
+    for (const gate of [undefined, null, CLOSED]) {
+      const rows = rankActivity(pages, wide, NOW, gate);
+      expect(serialise(rows)).toBe(JSON.stringify(BASELINE));
+      // `JSON.stringify` drops a `worked: undefined` key; `in` does not.
+      expect(rows.every((r) => !("worked" in r))).toBe(true);
+    }
+  });
+
+  test("…and so does this fixture's own gate at 100, which it cannot meet", () => {
+    const w = { ...wide, workedGate: 100 };
+    const gate = workedGateFor(pages, w, NOW);
+    expect(gate.open).toBe(false);
+    expect(serialise(rankActivity(pages, w, NOW, gate))).toBe(JSON.stringify(BASELINE));
+  });
+
+  test("the same fixture with the gate OPEN does move — the pair cannot pass vacuously", () => {
+    expect(serialise(rankActivity(pages, wide, NOW, OPEN))).not.toBe(JSON.stringify(BASELINE));
   });
 });

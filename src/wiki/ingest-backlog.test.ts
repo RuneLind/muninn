@@ -137,6 +137,22 @@ describe("computeIngestBacklog — credit rules + partition math", () => {
     expect(res.byCollection[0]!.queued).toBe(1);
     expect(res.byCollection[0]!.ingested).toBe(0);
   });
+
+  test("preserves collection insertion order in byCollection", () => {
+    const listed: Record<string, ListedDoc[]> = {
+      "youtube-summaries": [],
+      "x-articles": [],
+      "anthropic-summaries": [],
+      "tiktok-summaries": [],
+    };
+    const res = computeIngestBacklog(listed, refs(), new Set(), new Set());
+    expect(res.byCollection.map((c) => c.collection)).toEqual([
+      "youtube-summaries",
+      "x-articles",
+      "anthropic-summaries",
+      "tiktok-summaries",
+    ]);
+  });
 });
 
 describe("collectWikiRefs — sweeps .md AND .mdx pages", () => {

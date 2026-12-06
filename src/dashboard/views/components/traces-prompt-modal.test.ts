@@ -92,6 +92,10 @@ beforeEach(async () => {
   vm.runInContext(`${await helpersClientScript()}\n${tracesPromptModalScript()}`, ctx);
 });
 
+test("the modal markup carries a slot for the pass label", () => {
+  expect(tracesPromptModalHtml()).toContain('id="promptPassLabel"');
+});
+
 test("opening on a pass fetches THAT pass, url-encoded", async () => {
   nextResponse.body = { systemPrompt: "sheets", userPrompt: "frames", pass: "claude:select", kind: "capture" };
   await ctx.openPromptModal("claude:select");

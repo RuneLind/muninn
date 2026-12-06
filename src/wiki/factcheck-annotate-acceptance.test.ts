@@ -89,6 +89,27 @@ function run() {
   return { body, annotation, applied };
 }
 
+test("exactly ONE mark per resolvable claim, and no nesting", () => {
+  const { applied } = run();
+  const ns = [...applied.body.matchAll(/<Fact n="(\d+)"/g)].map((m) => m[1]);
+  expect(new Set(ns).size).toBe(ns.length);
+  expect(applied.body).not.toMatch(/<Fact\b[^>]*>(?:(?!<\/Fact>)[\s\S])*?<Fact\b/);
+  // Opening and closing tags balance.
+  expect(countFactWrappers(applied.body)).toBe(
+    (applied.body.match(/<\/Fact>/g) ?? []).length,
+  );
+});
+
+test("no multi-line span is ever spliced INLINE", () => {
+  const { applied } = run();
+  // An inline mark (open tag not alone on its line) must not cross a newline.
+  for (const m of applied.body.matchAll(/<Fact n="\d+" v="[a-z]+">([\s\S]*?)<\/Fact>/g)) {
+    const inner = m[1]!;
+    if (!inner.startsWith("\n")) expect(inner).not.toContain("\n");
+    else expect(inner.endsWith("\n")).toBe(true); // the legal BLOCK form
+  }
+});
+
 test("the write is a pure overlay — stripping it returns the corrected prose", () => {
   const { body, applied } = run();
   let expected = body;

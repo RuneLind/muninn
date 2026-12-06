@@ -124,6 +124,10 @@ describe("names, caption and node kinds", () => {
   test("the caption is visible text above the map, reader-only like the map", () => {
     expect(html).toContain('<div class="sm-caption" id="sm3-caption" aria-hidden="true" data-reader-only="">Systems &amp; co</div><div class="sm-map"');
   });
+
+  test("the peek drops the caption, the legend and the node list with the map", () => {
+    expect([...SYSTEM_MAP_CHROME_CLASSES]).toEqual(["sm-caption", "sm-map", "sm-legend", "sm-list", "sm-notes"]);
+  });
 });
 
 /**

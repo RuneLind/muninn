@@ -82,3 +82,22 @@ describe("misc", () => {
     expect(SHARE_EXCLUDED_TOOLS).toEqual(["WebSearch", "WebFetch"]);
   });
 });
+
+describe("buildShareUserPrompt — fact-check findings", () => {
+  const input = {
+    instruction: DEFAULT_SHARE_PROMPT,
+    lang: "nb" as const,
+    extra: "focus on the risk",
+    body: "A summary body.\n\n## Fact check? no",
+    title: "Talk",
+  };
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+  test("without a rider the prompt is byte-identical to the prompt before the rider existed", () => {
+    // Hash taken from `buildShareUserPrompt` on origin/main (6bac11ac).
+    const before = "f70178b7fea5e0b316387c27415d26a21ed02854d6df13f940b86c0ddc245ad7";
+    expect(sha(buildShareUserPrompt(input))).toBe(before);
+    expect(sha(buildShareUserPrompt({ ...input, factcheckRider: "" }))).toBe(before);
+    expect(sha(buildShareUserPrompt({ ...input, factcheckRider: "  \n" }))).toBe(before);
+  });
+});

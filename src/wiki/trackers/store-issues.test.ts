@@ -154,3 +154,24 @@ describe("every indexed issue key round-trips through parseKey", () => {
     }
   });
 });
+
+describe("a wiki with NO trackers block keeps today's behaviour", () => {
+  test("no page carries issues", () => {
+    expect(plain.pages.some((p) => "issues" in p)).toBe(false);
+  });
+
+  test("the facet counts exactly the stamped, key-shaped jira values", () => {
+    // What the facet counted before this change, restated: `p.jira`, shape-filtered.
+    const before: Record<string, number> = {};
+    for (const p of plain.pages) {
+      for (const k of new Set(p.jira ?? [])) {
+        if (/^[A-Z][A-Z0-9]*-[0-9]+$/.test(k)) before[k] = (before[k] ?? 0) + 1;
+      }
+    }
+    expect(jiraCounts(plain.pages)).toEqual(before);
+    expect(before).toEqual({ "DEMO-101": 1 });
+    const rows = listing(plain);
+    expect(filterPages(rows, { ...NO_FILTERS, jira: "DEMO-101" }).map((p) => p.relPath)).toEqual(["stamped.md"]);
+    expect(jiraChipCounts(rows, before, "", "", "")).toEqual(before);
+  });
+});

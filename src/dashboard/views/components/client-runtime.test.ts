@@ -69,6 +69,20 @@ test("sseClient opens the URL and wires named-event handlers", () => {
   ]);
 });
 
+test("sseClient maps onopen/onerror to the native callbacks, not addEventListener", () => {
+  const onopen = mock(() => {});
+  const onerror = mock(() => {});
+  const { instances } = withFakeEventSource(() => {
+    sseClient("/x", { onopen, onerror });
+  });
+  const es = instances[0]!;
+  expect(es.onopen).toBe(onopen);
+  expect(es.onerror).toBe(onerror);
+  // Not registered as named listeners.
+  expect(es.listeners.onopen).toBeUndefined();
+  expect(es.listeners.onerror).toBeUndefined();
+});
+
 // --- getJson ----------------------------------------------------------------
 
 function withFakeFetch<T>(impl: (url: string, opts?: RequestInit) => Response, run: () => T): T {

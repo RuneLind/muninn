@@ -576,4 +576,16 @@ describe("class check — resolver step 4's order, and the gate's skip", () => {
     const aliased = { ...ctxOver("notes/b.md", ["notes/b.md", "plans/x/y.md"]), byName: (key: string) => (key === "spec.md" ? ["plans/x/y.md"] : []) };
     expect(resolveRelatedEntries(readRelated(page("related: [spec.md]")).entries, aliased).targets).toEqual(["plans/x/y.md"]);
   });
+
+  test("a frontmatter naming neither key, with no backslash, is never parsed", () => {
+    const spy = spyOn(Bun.YAML, "parse");
+    try {
+      const none = readFrontmatterLists("---\ntitle: X\ntags: [a, b]\nstatus: open\n---\n\nBody [[x]].\n");
+      expect({ none, calls: spy.mock.calls.length }).toEqual({ none: { owns: readOwns(""), related: readRelated("") }, calls: 0 });
+      readFrontmatterLists("---\ntitle: X\nrelated: [x]\n---\n");
+      expect(spy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

@@ -38,7 +38,81 @@ function runLoad(stored: Record<string, string>): { dataset: Record<string, stri
   return { dataset, storage };
 }
 
+describe("palette registry", () => {
+  const chatNames = [...chatStyles().matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]!);
+  const declared = new Set([...baseTokenNames(), ...chatNames]);
+  const known = new Set([...declared, ...PALETTE_ONLY_TOKENS]);
+
+  test("ids are unique and never collide with a base or system", () => {
+    const ids = PALETTES.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(["system", "light", "dark"]).not.toContain(id);
+  });
+
+  for (const p of PALETTES) {
+    test(`${p.id}: a valid base, the full required token set, only known tokens`, () => {
+      expect(["light", "dark"]).toContain(p.base);
+      expect(p.label.length).toBeGreaterThan(0);
+      expect(PALETTE_REQUIRED_TOKENS.filter((t) => !(t in p.tokens))).toEqual([]);
+      expect(Object.keys(p.tokens).filter((t) => !known.has(t))).toEqual([]);
+      for (const v of Object.values(p.tokens)) expect(v.trim().length).toBeGreaterThan(0);
+    });
+  }
+
+  test("a palette-only token is declared by no base and no chat block", () => {
+    // Undefined in the bases is what keeps their colour main's (inherited).
+    expect(PALETTE_ONLY_TOKENS.filter((t) => declared.has(t))).toEqual([]);
+    expect(PALETTE_ONLY_TOKENS.every((t) => PALETTE_REQUIRED_TOKENS.includes(t))).toBe(true);
+  });
+
+  test("every required token is one the bases or the chat page declare", () => {
+    expect(PALETTE_REQUIRED_TOKENS.filter((t) => !known.has(t))).toEqual([]);
+    expect(CHAT_PALETTE_TOKENS.every((t) => PALETTE_REQUIRED_TOKENS.includes(t))).toBe(true);
+  });
+
+  test("the palette CSS comes after the base blocks, at the same specificity", () => {
+    const base = SHARED_STYLES.indexOf('html[data-theme="light"] {');
+    for (const p of PALETTES) {
+      const at = SHARED_STYLES.indexOf(`html[data-palette="${p.id}"] {`);
+      expect(at).toBeGreaterThan(base);
+    }
+    const chat = chatStyles();
+    for (const p of PALETTES) {
+      expect(chat.indexOf(`html[data-palette="${p.id}"] {`)).toBeGreaterThan(chat.indexOf('html[data-theme="light"] {'));
+    }
+  });
+
+  test("the summary export's token styles stay on the two bases", () => {
+    expect(themeTokenStyles()).not.toContain("data-palette");
+  });
+
+  test("System shows Reading mode on a dark OS and Light reading mode on a light one", () => {
+    expect(SYSTEM_PALETTES).toEqual({ dark: "reading", light: "paper-light" });
+    for (const [base, id] of Object.entries(SYSTEM_PALETTES)) {
+      const p = PALETTES.find((x) => x.id === id)!;
+      expect(p.base, id).toBe(base as PaletteBase);
+      const css = paletteTokenStyles();
+      const at = css.indexOf(`@media (prefers-color-scheme: ${base}) {\n      html:not([data-theme]) {`);
+      expect(at, `${base} block`).toBeGreaterThan(0);
+      expect(css.slice(at, css.indexOf("\n    }", at))).toContain(`--bg-page: ${p.tokens["--bg-page"]};`);
+      // After every explicit palette block, so source order cannot let one shadow it.
+      for (const q of PALETTES) expect(css.indexOf(`html[data-palette="${q.id}"] {`)).toBeLessThan(at);
+    }
+  });
+
+  test("paletteTokenStyles(only) narrows the emitted tokens", () => {
+    const css = paletteTokenStyles(CHAT_PALETTE_TOKENS);
+    expect(css).toContain("--bg-chat:");
+    expect(css).not.toContain("--bg-page:");
+  });
+});
+
 describe("theme init script", () => {
+  test("its id → base map equals the registry", () => {
+    const m = themeInitScript().match(/var BASES = (\{[^;]*\});/);
+    expect(m).not.toBeNull();
+    expect(JSON.parse(m![1]!)).toEqual({ light: "light", dark: "dark", ...paletteBaseMap() });
+  });
 
   test("system (absent) sets neither attribute", () => {
     expect(runInit({}).dataset).toEqual({});

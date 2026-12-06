@@ -63,3 +63,10 @@ describe("isEmptyCell", () => {
     expect(isEmptyCell("0")).toBe(false);
   });
 });
+
+describe("the source keeps its invisible characters as escapes", () => {
+  test("no literal NBSP, narrow NBSP or U+2212 in cell-number.ts", () => {
+    const src = readFileSync(new URL("./cell-number.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/[  −]/);
+  });
+});

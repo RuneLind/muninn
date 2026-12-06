@@ -37,6 +37,24 @@ function child(key: string, pages: string[], name = key): Pick<WorkGroupChild, "
 }
 const plan = (children: ReturnType<typeof child>[], pages: WikiListing[]) => saveAsSeriesPlan({ children: children as WorkGroupChild[] }, pages);
 
+describe("series-rules (IO-free, re-exported by lint-series)", () => {
+  test("the linter re-exports the same functions", () => {
+    expect(lint.isNarrativePage).toBe(isNarrativePage);
+    expect(lint.coinSeriesKey).toBe(coinSeriesKey);
+  });
+  test("coinSeriesKey mutates its taken set; a fresh set per caller", () => {
+    const taken = new Set(["a"]);
+    expect(coinSeriesKey("a", taken)).toBe("a-2");
+    expect(coinSeriesKey("A", taken)).toBe("A-3");
+    expect([...taken]).toEqual(["a", "a-2", "a-3"]);
+    expect(seriesPageStem("plans/x/My-plan.mdx")).toBe("My-plan");
+  });
+  test("isNarrativePage reads status_date too", () => {
+    expect(isNarrativePage({ relPath: "projects/x.md", type: "note" })).toBe(false);
+    expect(isNarrativePage({ relPath: "projects/x.md", type: "note", status_date: "2026-10-01" })).toBe(true);
+  });
+});
+
 describe("saveAsSeriesPlan", () => {
 
   test("two series: refused, naming both", () => {

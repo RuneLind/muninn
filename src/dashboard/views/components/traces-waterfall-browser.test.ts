@@ -98,6 +98,17 @@ beforeAll(async () => {
   vm.runInContext(`${helpers}\n${waterfall}`, ctx);
 });
 
+test("IIFE exposes click-bound handlers on globalThis", () => {
+  expect(typeof ctx.loadWaterfall).toBe("function");
+  expect(typeof ctx.closeWaterfall).toBe("function");
+  expect(typeof ctx.closeSpanDetails).toBe("function");
+});
+
+test("globalThis is seeded with currentWaterfallTraceId and waterfallSpans for prompt-modal", () => {
+  expect(ctx.currentWaterfallTraceId).toBeNull();
+  expect(Array.isArray(ctx.waterfallSpans)).toBe(true);
+});
+
 async function renderLabelFor(span: Record<string, unknown>): Promise<string> {
   // Render a single AI span (no toolName ⇒ chip is null ⇒ the aiSpanLabel path
   // runs) and pull its escaped label back out of the waterfall innerHTML.

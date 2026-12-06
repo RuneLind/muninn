@@ -179,6 +179,35 @@ const PIN_TITLE = "Pasted Article";
 const PIN_AUTHOR = "Someone";
 const PIN_BODY = "a long pasted article body";
 
+test("the run sends article's OWN system prompt, carrying both optional context lines", async () => {
+  const jobId = createJob(PIN_TITLE, ART_URL, PIN_AUTHOR);
+  await summarizeArticle(jobId, PIN_TITLE, ART_URL, PIN_AUTHOR, PIN_BODY, config, bot);
+
+  expect(lastSystemPrompt).toBe(
+    buildArticleSystemPrompt({ title: PIN_TITLE, author: PIN_AUTHOR, url: ART_URL }),
+  );
+  // A run that stopped passing the author is a DIFFERENT prompt, so the
+  // equality above pins the argument and not only the builder.
+  expect(lastSystemPrompt).not.toBe(buildArticleSystemPrompt({ title: PIN_TITLE, url: ART_URL }));
+  expect(lastSystemPrompt).not.toBe(
+    buildArticleSystemPrompt({ title: PIN_TITLE, author: ART_URL, url: PIN_AUTHOR }),
+  );
+  // Neither neighbour's builder, over the same inputs.
+  expect(lastSystemPrompt).not.toBe(
+    buildXArticleSystemPrompt({ title: PIN_TITLE, author: PIN_AUTHOR, url: ART_URL }),
+  );
+  expect(lastSystemPrompt).not.toBe(
+    buildAnthropicSystemPrompt({ framing: "anthropic", title: PIN_TITLE, url: ART_URL }),
+  );
+  // The lines themselves — a builder that dropped one would move both sides of
+  // the equality and nothing else here would notice.
+  expect(lastSystemPrompt).toContain(`Article title: ${PIN_TITLE}`);
+  expect(lastSystemPrompt).toContain(`Article author: ${PIN_AUTHOR}`);
+  expect(lastSystemPrompt).toContain(`Article URL: ${ART_URL}`);
+  // The pasted body IS the user prompt — this vertical has no user-prompt builder.
+  expect(lastPrompt).toBe(PIN_BODY);
+});
+
 // --- The paste's links (plan muninn-summary-links, PR 2) --------------------
 
 test("a pasted article's markdown links reach the list and the picked ones the section, plain without a repo detail", async () => {

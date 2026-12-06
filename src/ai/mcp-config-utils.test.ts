@@ -75,6 +75,14 @@ describe("buildInlineMcpConfig", () => {
     expect(buildInlineMcpConfig(broken)).toBeNull();
   });
 
+  test("emits a single-line JSON document (it is passed as one argv element)", () => {
+    const botDir = scratchBot({ mcpServers: { a: { type: "stdio", command: "x" } } });
+    const out = buildInlineMcpConfig(botDir)!;
+
+    expect(out).not.toContain("\n");
+    expect(JSON.parse(out).mcpServers.a.command).toBe("x");
+  });
+
   test("relocates a relative `command`, not just relative args", () => {
     // `"command": "./scripts/mcp.sh"` resolved against the bot dir under the old
     // spawn cwd; left alone it now resolves against the agent home and the server

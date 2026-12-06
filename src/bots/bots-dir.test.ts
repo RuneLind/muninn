@@ -126,6 +126,13 @@ describe("discovery reads the override", () => {
   });
 });
 
+test("MUNINN_BOTS_DIR is an instance-profile flag no suite may inherit", () => {
+  // Which bots this process has is the same class of value as which wikis it may
+  // write: an ambient one would give every bot-resolution suite a different
+  // roster on one machine than on the other.
+  expect(AMBIENT_INSTANCE_ENV).toContain("MUNINN_BOTS_DIR");
+});
+
 describe("discovery survives a bots root the process may not READ", () => {
   /**
    * The residual `resolveBotsDir` documented: directory-ness is checked with

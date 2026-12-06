@@ -378,6 +378,32 @@ describe("runSynthesisOneShot — tool fence + observability identity", () => {
     expect(seenBot.model).toBe("sonnet");
   });
 
+  // Moving onto the shared seam must not renumber the vertical: these strings are
+  // what `/traces`, `/agents` Recent and the gate deep-link key off, and existing
+  // rows carry them.
+  test("pins the seven observability strings, wired end to end", async () => {
+    expect(SYNTHESIS_ONESHOT_IDENTITY).toEqual({
+      traceName: "consolidation:draft",
+      platform: "capture",
+      kind: "capture",
+      phase: "drafting",
+      runNamePrefix: "Synthesis page: ",
+      sourcePage: "/wiki/gardener",
+      source: "consolidation-draft",
+    });
+
+    const { startAttrs } = await run(bot(), "Alpha Saga");
+    const row = agentStatus
+      .getRecentCompleted()
+      .find((r) => r.name === "Synthesis page: Alpha Saga");
+    expect(row).toBeDefined();
+    expect(row!.kind).toBe("capture");
+    expect(row!.phase).toBe("drafting");
+    expect(row!.sourcePage).toBe("/wiki/gardener");
+    expect(startAttrs[0]!.source).toBe("consolidation-draft");
+    expect(startAttrs[0]!.title).toBe("Alpha Saga");
+  });
+
   // The draft takes the seam's default budget (pinned equal to its own) so the
   // seam also sends `effort: "low"`; an injected budget is forwarded without it.
   test("runs at the seam's default budget with low effort; an override is forwarded without effort", async () => {

@@ -285,6 +285,27 @@ describe("web: Tldr", () => {
   });
 });
 
+describe("chat: no stylesheet rule outside the block CSS reaches the four blocks", () => {
+  const md = [
+    '<Tldr label="L">\n\nx\n\n</Tldr>',
+    "<Timeline>\n\n- 2026-09-30 a\n- b\n\n</Timeline>",
+    "<DecisionLog>\n\n- **D1** a\n- ~~**D2** b~~\n- c\n\n</DecisionLog>",
+    "<RunChecklist>\n\n- [x] a\n  - Kommando: `x`\n  - Forventet: y\n  - Stopp hvis: z\n  - note\n\n</RunChecklist>",
+  ].join("\n\n");
+  const classes = (html: string) => new Set([...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
+
+  test("every class the blocks add is free in chat's own rules", () => {
+    const unwrapped = md.replace(/^<\/?(?:Tldr|Timeline|DecisionLog|RunChecklist)[^>]*>$/gm, "");
+    const plain = classes(formatWebHtml(unwrapped));
+    const own = [...classes(formatWebHtml(md))].filter((c) => !plain.has(c));
+    // The fixture reaches every block's classes.
+    for (const c of ["tldr", "gtl-dated", "gtl-undated", "dl-dim", "dl-noid", "rc-command", "rc-expect", "rc-stop"]) expect(own).toContain(c);
+    const chatOwn = chatStyles().replace(componentBlockCss(".web-content"), "");
+    const hits = own.filter((c) => new RegExp(`\\.${c.replace(/-/g, "\\-")}(?![\\w-])`).test(chatOwn));
+    expect(hits).toEqual([]);
+  });
+});
+
 describe("DecisionLog date tail (D41)", () => {
   // [item text, label or null, the text the tail leaves]
   const rows: [string, string | null, string][] = [

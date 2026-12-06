@@ -417,6 +417,13 @@ describe("missingFullServers", () => {
     const unknown = { ...okServer("code", []), status: "unknown" as const };
     expect(missingFullServers([unknown, okServer("yggdrasil", [])])).toEqual([]);
   });
+
+  test("the order is the fence's, not the order the two buckets filled", () => {
+    // `code` absent (unconfigured) and `yggdrasil` present-but-down fill the two
+    // buckets in the opposite order to the canonical list, which is the only
+    // shape that can tell a concatenation apart from a canonical filter.
+    expect(missingFullServers([okServer("yggdrasil", [], "down")])).toEqual(["code", "yggdrasil"]);
+  });
 });
 
 // ── Single flight ────────────────────────────────────────────────────────────
@@ -434,6 +441,16 @@ describe("the thread's single-flight slot", () => {
     expect(acquireJiraFlight(key, "skisse", t0 + budget).ok).toBe(false);
     expect(acquireJiraFlight(key, "skisse", t0 + budget + JIRA_SLOT_SLACK_MS - 1).ok).toBe(false);
     expect(acquireJiraFlight(key, "skisse", t0 + budget + JIRA_SLOT_SLACK_MS).ok).toBe(true);
+  });
+
+  test("the slack still covers the longest work OUTSIDE the budget", () => {
+    // The slack is what the run does before and after the model turn, and the
+    // only bounded item left on this path is the `jira-issues` key-index listing
+    // key verification runs (≤ 15 s, `verify-keys.ts` — the notes path's 60 s
+    // Haiku condense and its 8 s doc pull died with it). Under that floor the
+    // slot can free itself while its holder is still verifying keys, and the
+    // next click starts a second interleaved turn in the same conversation.
+    expect(JIRA_SLOT_SLACK_MS).toBeGreaterThanOrEqual(15_000);
   });
 
   test("two threads are two slots — the key is the thread and nothing else", () => {
@@ -572,6 +589,21 @@ describe("the preflight advertises exactly the methods that carry CORS headers",
       method: "OPTIONS",
     });
     expect(real.status).toBe(204);
+  });
+});
+
+// ── The fake stands in for a module that still exists ────────────────────────
+
+describe("the jira-drafts mock mirrors the real module", () => {
+  test("it fakes nothing the real module does not export", () => {
+    // A mock key with no counterpart is a route contract asserted against a
+    // function nobody can call: PR 4 deleted `startJiraDraftRun` and
+    // `updateJiraDraftMarkdown` with the notes path, and the fakes for both
+    // outlived them here, silently claiming the regenerate and save-edit writers
+    // were still reachable.
+    const real = new Set(Object.keys(realJiraDrafts));
+    const extra = Object.keys(jiraDraftsMock).filter((k) => !real.has(k));
+    expect(extra).toEqual([]);
   });
 });
 

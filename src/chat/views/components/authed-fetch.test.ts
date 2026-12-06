@@ -46,6 +46,111 @@ async function sourceFiles(dir: string): Promise<string[]> {
   return out;
 }
 
+describe("acceptance 20 — no bare fetch survives under src/chat/views/", () => {
+  test("every source file routes through authedFetch", async () => {
+    const offenders: string[] = [];
+    for (const file of await sourceFiles(VIEWS_DIR)) {
+      if (path.basename(file) === DEFINITION_FILE) continue;
+      const text = await readFile(file, "utf8");
+      for (const [i, line] of text.split("\n").entries()) {
+        // Prose in a doc comment is not a call site.
+        if (line.trimStart().startsWith("*") || line.trimStart().startsWith("//")) continue;
+        if (BARE_FETCH.test(line)) offenders.push(`${path.relative(VIEWS_DIR, file)}:${i + 1}`);
+      }
+    }
+    expect(offenders, "these call sites bypass authedFetch and will retry a 401 in silence").toEqual([]);
+  });
+
+  /**
+   * The composed page's bare-`fetch` inventory, with a DISPOSITION per row —
+   * the `claimed-id-inventory.txt` idiom, because a bare count would either be
+   * a lie or a permanently-failing test.
+   *
+   * The source scan above cannot see a bundled browser module (`Bun.build`
+   * output interpolated into the page) or a script constant assembled at render
+   * time. The rendered page can — and it shows that three call sites reach this
+   * page from SHARED `src/dashboard/views/` modules, i.e. outside the directory
+   * acceptance 20 scopes. They are listed rather than converted: each is used by
+   * five other pages that have no `window.authedFetch`, so routing them belongs
+   * to a change that can review those pages too. A NEW row here — which is what
+   * a missed `src/chat/views/` call site would be — fails this test.
+   */
+  const SHARED_DASHBOARD_FETCHES = [
+    // client-runtime.ts `getJson` — the shared fetch+JSON helper.
+    "const res = await fetch(url, opts);",
+    // The reload-on-new-build poller. A 401 there is harmless: it polls again.
+    'const r = await fetch("/api/dashboard-build-hash", { cache: "no-store" });',
+    // doc-panel.ts — opens a knowledge document in the slide-over panel.
+    "fetch('/api/search/document/'",
+  ];
+
+  test("the COMPOSED page carries the definition plus a KNOWN shared-module set", async () => {
+    const html = await renderChatPage();
+    const bare = html
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => BARE_FETCH.test(l) && !l.startsWith("*") && !l.startsWith("//"));
+
+    const unaccounted = bare.filter(
+      (l) => !l.startsWith("var p = fetch(input, init)") && !SHARED_DASHBOARD_FETCHES.some((k) => l.includes(k)),
+    );
+    expect(unaccounted, "a bare fetch reached the chat page with no disposition").toEqual([]);
+    // And every dispositioned row still exists — a stale inventory is the other
+    // way this assertion rots into a tautology.
+    for (const known of SHARED_DASHBOARD_FETCHES) {
+      expect(bare.some((l) => l.includes(known)), `no longer present: ${known}`).toBe(true);
+    }
+    expect(bare.some((l) => l.startsWith("var p = fetch(input, init)"))).toBe(true);
+  });
+
+  test("the definition is interpolated ahead of every other script", async () => {
+    // A call site evaluated before window.authedFetch exists is a
+    // ReferenceError on the path whose job is to degrade gracefully.
+    const html = await renderChatPage();
+    expect(html.indexOf("window.authedFetch = function")).toBeGreaterThan(-1);
+    expect(html.indexOf("window.authedFetch = function")).toBeLessThan(html.indexOf("authedFetch("));
+  });
+
+  test("the pin catches the GLOBAL spellings of the same bare call", () => {
+    // `window.fetch(` is the identical unwrapped request and the identical
+    // silent 401 — and the first cut of this regex (`(?<![\w.])fetch\(`) let it
+    // through, so a call site written that way would have passed acceptance 20
+    // with nothing on screen at expiry. `.fetch(` on a real object still must
+    // NOT match, or the pin fires on every `res.fetch`-shaped method call.
+    for (const spelling of ["fetch(", "window.fetch(", "globalThis.fetch(", "self.fetch("]) {
+      expect(BARE_FETCH.test(`await ${spelling}'/x')`), spelling).toBe(true);
+    }
+    expect(BARE_FETCH.test("authedFetch('/x')")).toBe(false);
+    expect(BARE_FETCH.test("client.fetch('/x')")).toBe(false);
+  });
+
+  test("the sidecar login url is the ONE exported constant, not a hand-copied literal", () => {
+    // Producer: `unauthenticatedBody` (src/auth/middleware.ts). Consumer: the
+    // HTTP predicate below. Four copies of one string is four places a sidecar
+    // upgrade can silently stop the page reloading.
+    expect(authedFetchScript()).toContain(JSON.stringify(LOGIN_URL_HINT));
+  });
+
+  test("new WebSocket is covered by the 4401 predicate, and EventSource by its own", async () => {
+    const html = await renderChatPage();
+    expect(html).toContain("e.code === 4401");
+    expect(html).toContain("__muninnAuthRefusal('ws')");
+    expect(html).toContain("__muninnAuthRefusal('sse')");
+  });
+
+  test("both latch RELEASES are wired — the page has an onopen and a reconnect clear", async () => {
+    // A latch with no release is a permanent outage. These two call sites are
+    // the whole recovery path and both are template-string code no type checker
+    // looks at: deleting either restores the "one transient failure kills the
+    // stream for the life of the tab" regression, silently.
+    const html = await renderChatPage();
+    expect(html).toContain("__muninnAuthChannelRecovered('sse')");
+    expect(html).toContain("__muninnAuthReleaseLatch('sse')");
+    // And the socket's open is the ws-side half of the same rule.
+    expect(html).toContain("__muninnAuthChannelRecovered('ws')");
+  });
+});
+
 // ── The behaviour half ────────────────────────────────────────────────────
 
 interface Stub {
@@ -647,6 +752,14 @@ describe("the stamp and its window-guarded clear", () => {
     s.clearStamp();
     expect(s.store[RELOAD_STAMP_KEY]).toBeDefined();
     expect(s.refusal("ws")).toBe("banner");
+  });
+
+  test("the dead banner global is gone", () => {
+    // `window.__muninnShowExpiredBanner` had zero callers: every path goes
+    // through `__muninnAuthRefusal`, which is where the mode decision lives. A
+    // second, decision-free door onto the banner is how one gets shown in a
+    // mode that has no session to expire.
+    expect(authedFetchScript()).not.toContain("__muninnShowExpiredBanner");
   });
 
   test("…and does clear one that is already outside it", () => {

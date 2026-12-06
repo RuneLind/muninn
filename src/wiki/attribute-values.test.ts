@@ -686,6 +686,14 @@ const count = (html: string, mark: string) => html.split(mark).length - 1;
 
 describe("rendered attribute values (F58)", () => {
 
+  test("the fallback classes: FALLBACK_RE knows every one the renderers emit", async () => {
+    const sources = [...new Bun.Glob("src/format/*.ts").scanSync(), "src/web/web-format.ts"].filter((f) => !f.endsWith(".test.ts"));
+    const classes = new Set<string>();
+    for (const f of sources) for (const [c] of (await Bun.file(f).text()).matchAll(/\b[a-z][a-z0-9-]*-(?:fallback|unavailable)\b/g)) classes.add(c);
+    expect(classes.size).toBeGreaterThan(5);
+    expect([...classes].filter((c) => !FALLBACK_EXEMPT.has(c) && !FALLBACK_RE.test(c))).toEqual([]);
+  });
+
   /** A page of `<Question>` cards with these ids, a DecisionLog naming the
    *  three plain ones (so the grid draws), `extra` blocks before them and
    *  `items` more log items. */

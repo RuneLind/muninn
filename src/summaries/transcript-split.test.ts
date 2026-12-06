@@ -112,6 +112,18 @@ describe("parseCaptureFrontmatter", () => {
     "",
   ].join("\n");
 
+  test("every key is read in FILE order with its raw text intact", () => {
+    const fm = parseCaptureFrontmatter(DOC);
+    expect(fm.present).toBe(true);
+    expect(fm.entries.map((e) => e.key)).toEqual([
+      "date", "url", "vimeo_video_id", "caption_lang", "caption_kind",
+      "summary_kind", "summary_lang", "author", "upload_date", "speaker",
+      "thumbnail_url", "duration_sec", "category", "tags",
+    ]);
+    expect(fm.byKey.duration_sec).toBe("3180");
+    expect(fm.byKey.url).toBe('"https://example.invalid/talk/1"');
+  });
+
   test("EVERY value round-trips BYTE for byte, the bare integer included", () => {
     // The property the re-run's ingest rests on: `encode(decode(raw)) === raw`
     // for every value huginn's own writer emits. Without the bare-integer half,

@@ -53,6 +53,20 @@ describe("locateExcerpt", () => {
     expect(excerpt).toContain("needle target phrase here");
     expect(excerpt.length).toBeLessThanOrEqual(2 * EXPLAIN_WINDOW + EXPLAIN_WINDOW + 200);
   });
+
+  test("head-of-body fallback, capped at 2×EXPLAIN_WINDOW", () => {
+    const body = `${before}\n\n${after}`;
+    const excerpt = locateExcerpt(body, "absent selection zzz qqq");
+    expect(excerpt).toBe(body.slice(0, 2 * EXPLAIN_WINDOW).trim());
+    expect(excerpt.length).toBeLessThanOrEqual(2 * EXPLAIN_WINDOW);
+  });
+
+  test("heading-section fallback is capped at 2×EXPLAIN_WINDOW", () => {
+    const hugeSection = pad("H", 200); // ~8000 chars, well over the cap
+    const body = `${before}\n\n## Big Heading\n\n${hugeSection}\n\n${after}`;
+    const excerpt = locateExcerpt(body, "no match at all here xyz", "Big Heading");
+    expect(excerpt.length).toBeLessThanOrEqual(2 * EXPLAIN_WINDOW);
+  });
 });
 
 describe("htmlToText", () => {

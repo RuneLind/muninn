@@ -164,6 +164,52 @@ async function dropMovingEfforts(page: Page): Promise<void> {
   });
 }
 
+// Fix round 1 batch 2: the wide board's rules and its heads.
+test("the wide board's rules all sit behind @supports selector(::details-content), and without them the folds work at 1920", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await openStart(page, BOARD);
+  const card = boardCard(page);
+  await expect(card.locator(".wiki-wm-tile").first()).toBeAttached();
+  expect(await columnsShown(page)).toEqual(COLUMN_IDS);
+  // Chromium supports the selector, so no run here is a browser without it. This
+  // is the stylesheet's structure, then what such a browser does: it drops the block.
+  const shape = await page.evaluate(() => {
+    const out = { supported: CSS.supports("selector(::details-content)"), guarded: [] as string[], bare: [] as string[] };
+    const walk = (rules: CSSRuleList, guarded: boolean, wide: boolean) => {
+      for (const r of Array.from(rules)) {
+        if (r instanceof CSSSupportsRule) walk(r.cssRules, guarded || r.conditionText === "selector(::details-content)", wide);
+        else if (r instanceof CSSContainerRule) walk(r.cssRules, guarded, wide || (r.containerName === "wmboard" && r.containerQuery === "(min-width: 1040px)"));
+        else if (r instanceof CSSMediaRule) walk(r.cssRules, guarded, wide);
+        else if (wide && r instanceof CSSStyleRule) (guarded ? out.guarded : out.bare).push(r.selectorText);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList | null = null;
+      try { rules = sheet.cssRules; } catch { /* a cross-origin sheet */ }
+      if (rules) walk(rules, false, false);
+    }
+    return out;
+  });
+  expect(shape.supported).toBe(true);
+  expect(shape.bare).toEqual([]);
+  expect(shape.guarded.sort()).toEqual([".wiki-wm-col > summary", ".wiki-wm-col::details-content"]);
+  await page.evaluate(() => {
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList | null = null;
+      try { rules = sheet.cssRules; } catch { /* a cross-origin sheet */ }
+      if (!rules) continue;
+      for (let i = rules.length - 1; i >= 0; i--) {
+        const r = rules[i];
+        if (r instanceof CSSSupportsRule && r.conditionText === "selector(::details-content)") sheet.deleteRule(i);
+      }
+    }
+  });
+  expect(await columnsShown(page)).toEqual(["you", "moving"]);
+  await card.locator('[data-wm-lane="cooling"] > summary').click();
+  await expect(card.locator('[data-wm-lane="cooling"]')).toHaveAttribute("open", "");
+  expect(await columnsShown(page)).toEqual(["you", "moving", "cooling"]);
+});
+
 /** What Chromium's accessibility tree says of the board's columns. */
 async function columnsInAxTree(page: Page): Promise<{ groups: string[]; triangles: string[] }> {
   const cdp = await page.context().newCDPSession(page);

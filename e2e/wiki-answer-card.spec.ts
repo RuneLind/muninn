@@ -711,6 +711,32 @@ test.describe("Wiki reader: the admin Redact control (PR 5 fix round 1)", () => 
     await expect(r4).toBeFocused();
     expectClean(seen);
   });
+
+  test("an editor open on an answer a reload shows redacted closes, and its draft is gone", async ({ page }) => {
+    const seen = await openRedact(page);
+    const r12 = card(page, "R12");
+    await r12.locator("button.q-edit").click();
+    await r12.locator("textarea.q-text").fill("R12 text, being edited.");
+    await page.route("**/api/wiki/answers?*", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json()) as { answers: Record<string, unknown>[] };
+      const answers = body.answers.map((a) => (a.questionId === "R12" ? { ...a, redacted: true, body: "", choice: null } : a));
+      await route.fulfill({ response: res, json: { ...body, answers } });
+    });
+    const r13 = card(page, "R13");
+    await r13.locator("textarea.q-text").fill("R13 saved.");
+    await r13.locator("button.q-save").click();
+    await expect(r12.locator(".q-redacted")).toBeVisible();
+    await expect(r12.locator("form.q-composer")).toHaveCount(0);
+    // The draft is gone from every editor and composer on the page, not only R12's;
+    // R8's fixture composer stays open, so a page-wide count cannot say that.
+    await expect
+      .poll(() => page.locator("textarea.q-text").evaluateAll((els) => els.some((e) => (e as HTMLTextAreaElement).value.includes("R12 text"))))
+      .toBe(false);
+    await expect(r12).not.toContainText("R12 text");
+    expectClean(seen);
+  });
 });
 
 const f9Text = (page: Page) => card(page, "F9").locator("textarea.q-text");

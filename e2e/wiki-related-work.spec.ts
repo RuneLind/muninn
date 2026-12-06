@@ -270,6 +270,41 @@ async function openReader(page: Page): Promise<void> {
 
 const relatedRows = (page: Page) => page.locator(".wiki-conn-item.wiki-conn-related");
 
+/**
+ * The deliberate "re-measure on the live wiki before moving this" guard.
+ *
+ * Every other case here is sized FROM the constants, which is what keeps the
+ * boundary honest at any value — and what makes those cases blind to the value
+ * itself. Both numbers are fitted to a 547-page mimir clone (the measurements
+ * are in `related-constants.ts`: two pages over 25 backlinks, five over 15 PR
+ * refs against 18 in the 6–15 band), so moving one is a re-measurement rather
+ * than an edit, and this is the line that says so.
+ *
+ * A value pin in an ACCEPTANCE spec is not the unit-test tautology class: it
+ * stands beside the cases that drive the same numbers through a real index, so
+ * a red here reads "the tuning moved" rather than restating the source.
+ */
+test("the thresholds are the measured values — moving one means re-measuring", () => {
+  expect(RELATED_HUB_BACKLINKS).toBe(25);
+  expect(RELATED_HUB_OUTLINKS).toBe(25);
+  expect(RELATED_INDEX_WORDS_PER_LINK).toBe(32);
+  expect(RELATED_DIGEST_PRS).toBe(15);
+});
+
+/** The neighbour weights the bar draws and the order sorts on. Moving one moves
+ *  every score and STRENGTH_MAX, i.e. every bar's width — pinned here for the
+ *  same reason as the thresholds above. */
+test("the strength weights are the planned values — moving one rescales every bar", () => {
+  expect(STRENGTH_LINK_ONE_WAY).toBe(1.0);
+  expect(STRENGTH_LINK_BOTH_WAYS).toBe(1.6);
+  expect(STRENGTH_PR_WEIGHT).toBe(0.6);
+  expect(STRENGTH_PR_CAP).toBe(1.8);
+  expect(STRENGTH_SESSION_WEIGHT).toBe(1.2);
+  expect(STRENGTH_SESSION_CAP).toBe(2.4);
+  expect(STRENGTH_SESSION_DIGEST).toBe(12);
+  expect(STRENGTH_MAX).toBeCloseTo(5.8, 10);
+});
+
 test("the block leads the Connections panel, strongest first, with one why line and score per row", async ({
   page,
 }) => {

@@ -520,6 +520,34 @@ describe("checkEmail interest-profile injection", () => {
     expect(lastPrompt).toContain("OWNER-INTEREST-MARKER: agentic retrieval");
     expect(lastPrompt).not.toContain("WRONG-DEFAULT-USER-PROFILE");
   });
+
+  test("no profile row ⇒ prompt is byte-identical to the un-wrapped gate prompt", async () => {
+    // No profile set for the owner ⇒ loadInterestProfile returns null ⇒
+    // withInterestProfile returns the base prompt verbatim.
+    await checkEmail(baseWatcher(), undefined, "jarvis");
+    const withoutProfile = lastPrompt;
+
+    // Reconstruct the expected base prompt exactly as email.ts assembles it.
+    const query = buildGmailQuery(undefined, null, NOW_FIXED);
+    const { DEFAULT_EMAIL_PROMPT } = await import("./email.ts");
+    const expected = `You have access to Gmail MCP tools.
+Search for unread emails matching: "${query}"
+
+${DEFAULT_EMAIL_PROMPT}
+
+CRITICAL:
+- "id" MUST be the exact Gmail message ID from the API (e.g. "19abc123def"). Copy it verbatim.
+- "sender" MUST be the exact From header value (e.g. "Posten Norge")
+- "subject" MUST be the exact email subject line, verbatim — do NOT rephrase or shorten it.
+
+Return ONLY a JSON array (no markdown fences):
+[{"id":"msg_id","source":"email","sender":"exact sender","subject":"exact subject","summary":"**Fra:** sender — subject brief","urgency":"high|medium|low"}]
+If nothing worth notifying, return: []`;
+
+    expect(withoutProfile).toBe(expected);
+    // And no augmentation wording leaked in.
+    expect(withoutProfile).not.toContain("do NOT narrow");
+  });
 });
 
 describe("checkEmail Gmail liveness predicate", () => {
@@ -793,5 +821,29 @@ describe("checkEmail bounded retry", () => {
     spawnScript = [{ toolCalls: GMAIL_CALL, result: "I looked and found nothing!" }];
     expect((await checkEmail(baseWatcher(), gmailBotDir, "jarvis")).alerts).toEqual([]);
     expect(spawnOpts).toHaveLength(1);
+  });
+});
+
+// ── buildEmailPrompt ─────────────────────────────────────────────────
+//
+// Extracted from `checkEmail` so the deferral probe can send the REAL prompt
+// instead of a copy that had already drifted (it omitted the interest-profile
+// block). The extraction's whole justification is byte-identical output, and
+// nothing pinned it — a future edit would change every production email check
+// and the probe's fidelity claim together, silently.
+
+describe("buildEmailPrompt", () => {
+  const QUERY = "is:unread after:2026/08/14";
+
+  test("the SCAFFOLDING is exactly this, criteria aside", () => {
+    // A golden string, because the other assertions here are structural and survive an
+    // edit to the prompt text. It pins the SCAFFOLDING only — the criteria are a
+    // parameter, so `DEFAULT_EMAIL_PROMPT`'s own body is not pinned by it. The
+    // end-to-end claim (what `checkEmail` actually sends) is covered by "no profile row
+    // ⇒ prompt is byte-identical to the un-wrapped gate prompt" above, which drives the
+    // real checker; this is the cheap unit-level guard beside it.
+    expect(buildEmailPrompt(QUERY, "CRITERIA-HERE", null)).toBe(
+      `You have access to Gmail MCP tools.\nSearch for unread emails matching: "${QUERY}"\n\nCRITERIA-HERE\n\nCRITICAL:\n- "id" MUST be the exact Gmail message ID from the API (e.g. "19abc123def"). Copy it verbatim.\n- "sender" MUST be the exact From header value (e.g. "Posten Norge")\n- "subject" MUST be the exact email subject line, verbatim — do NOT rephrase or shorten it.\n\nReturn ONLY a JSON array (no markdown fences):\n[{"id":"msg_id","source":"email","sender":"exact sender","subject":"exact subject","summary":"**Fra:** sender — subject brief","urgency":"high|medium|low"}]\nIf nothing worth notifying, return: []`,
+    );
   });
 });

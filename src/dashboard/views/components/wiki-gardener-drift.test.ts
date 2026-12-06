@@ -17,4 +17,9 @@ describe("approveButtonFor", () => {
     expect(html).toContain("disabled");
     expect(html).toContain("could not be read");
   });
+  test("the gate's single card calls it with the row and nothing else", async () => {
+    const src = await Bun.file(new URL("./wiki-gardener-browser.ts", import.meta.url)).text();
+    expect(src).toContain("html += approveButtonFor(p);");
+    expect(src).not.toContain("approveButtonHtml");
+  });
 });

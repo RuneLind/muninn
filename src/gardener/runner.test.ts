@@ -124,6 +124,33 @@ describe("runGardener", () => {
     expect(draft).toContain(`> \`youtube-summaries/${IDS[0]}\` has no public URL yet.`);
   });
 
+  test("alert id is per-run-unique so repeat runs deliver", async () => {
+    const a = await runGardener(makeDeps().deps);
+    const b = await runGardener(makeDeps().deps);
+    // Both persist proposal id "1" (independent fakes), but a real run's ids differ
+    // per run; the id shape embeds them so the runner's dedup never drops run 2.
+    expect(a[0]!.id).toBe("wiki-gardener:1");
+    // Simulate a second run whose proposal got a different id.
+    let seq = 41;
+    const c = await runGardener(
+      makeDeps({
+        insertProposal: async (params) => ({
+          id: String((seq += 1)),
+          botName: params.botName, wikiName: params.wikiName ?? null, topicKey: params.topicKey,
+          groupKey: params.groupKey ?? null,
+          lintMeta: null, kind: params.kind, mode: params.mode,
+          targetPath: params.targetPath, baseHash: params.baseHash ?? null, draft: params.draft,
+          sourceDocs: params.sourceDocs, rationale: params.rationale ?? null,
+          containedLinks: params.containedLinks ?? null, relatedPages: params.relatedPages ?? null, status: "draft",
+          createdAt: NOW, resolvedAt: null,
+        }),
+      }).deps,
+    );
+    expect(c[0]!.id).toBe("wiki-gardener:42");
+    expect(c[0]!.id).not.toBe(a[0]!.id);
+    expect(b).toHaveLength(1);
+  });
+
   test("searchRelated hits are inlined into the draft prompt", async () => {
     let captured = "";
     const { deps } = makeDeps({

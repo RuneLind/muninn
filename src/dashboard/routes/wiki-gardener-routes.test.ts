@@ -743,6 +743,11 @@ describe("ingest-backlog pipeline + cache", () => {
     expect(data.errors).toBeUndefined();
   });
 
+  test("fetches each collection SEQUENTIALLY, one request per collection", async () => {
+    await computeIngestBacklogResponse(root, "jarvis", deps());
+    expect(fetchCalls.length).toBe(COLLECTION_COUNT);
+  });
+
   test("a failed collection lands in errors with partial data (never a throw)", async () => {
     failCollections = new Set(["anthropic-summaries"]);
     const data = await computeIngestBacklogResponse(root, "jarvis", deps());
@@ -1070,6 +1075,16 @@ describe("prune routes — dismiss / un-dismiss / reset guards (PR 2)", () => {
     const r3 = await post("/api/wiki/gardener/backlog-docs-dismiss-reset");
     expect(r3.status).toBe(200);
     expect(snapshots.get("backlog:dismissed")).toEqual([]);
+  });
+
+  test("the GET emits `dismissed` as its own live field", async () => {
+    const res = await app.request("/api/wiki/ingest-backlog?wiki=prunebot");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { dismissed?: number };
+    // No queued docs in this fixture — the point is the field is present + numeric,
+    // merged OUTSIDE the 5-min cache like `offered` (so a dismiss lands on a PLAIN
+    // refetch, no expensive `refresh=1` recompute).
+    expect(body.dismissed).toBe(0);
   });
 
   test("no seeded watcher → 404 (the snapshot's FK is the watcher id), exactly like Reset", async () => {
@@ -2791,6 +2806,33 @@ describe("lint proposals — seeding and the group verbs", () => {
       settleWrittenRows: ((rows, d, settle, opts) =>
         settleWrittenGroupRows(rows, { ...d, commit: async () => result, hasUncommittedChanges: async () => true }, settle, opts)) as typeof settleWrittenGroupRows,
     });
+
+    for (const [name, result, fields] of CASES) {
+      test(`Accept, commit ${name}: 200 carries ${JSON.stringify(fields)}, rows applied`, async () => {
+        const store = groupStore([await lintRow("r1", PAGE_A, "prov"), await lintRow("r2", PAGE_B, "prov")]);
+        registerWikiGardenerRoutes(app, deps({ ...store.deps, ...withCommit(result) }));
+        const res = await app.request(`/api/wiki/proposals/group/${GROUP}/approve?wiki=lintwiki`, JSON_POST);
+        expect(res.status).toBe(200);
+        const payload = (await res.json()) as Record<string, unknown>;
+        expect(Object.keys(payload).sort()).toEqual(["applied", "noop", "outcome", "recovered", "skipped", ...Object.keys(fields)].sort());
+        expect(payload).toMatchObject({ outcome: "applied", applied: [PAGE_A, PAGE_B], ...fields });
+        expect(store.rows().map((r) => r.status)).toEqual(["applied", "applied"]);
+      });
+
+      test(`Dismiss, commit ${name}: 200 carries ${JSON.stringify(fields)}, written rows applied`, async () => {
+        const rows = [await lintRow("r1", PAGE_A, "prov"), await lintRow("r2", PAGE_B, "prov")];
+        // An earlier Accept wrote both pages and never committed them.
+        for (const r of rows as Array<{ targetPath: string; draft: string }>) await Bun.write(path.join(root, r.targetPath), r.draft);
+        const store = groupStore(rows);
+        registerWikiGardenerRoutes(app, deps({ ...store.deps, ...withCommit(result) }));
+        const res = await app.request(`/api/wiki/proposals/group/${GROUP}/reject?wiki=lintwiki`, JSON_POST);
+        expect(res.status).toBe(200);
+        const payload = (await res.json()) as Record<string, unknown>;
+        expect(Object.keys(payload).sort()).toEqual(["alreadyWritten", "outcome", "rejected", ...Object.keys(fields)].sort());
+        expect(payload).toMatchObject({ outcome: "rejected", rejected: 0, alreadyWritten: [PAGE_A, PAGE_B], ...fields });
+        expect(store.rows().map((r) => r.status)).toEqual(["applied", "applied"]);
+      });
+    }
 
     test("a STOPPED Accept whose written page's commit failed says so on the 409", async () => {
       const store = groupStore([await lintRow("r1", PAGE_A, "prov"), await lintRow("r2", PAGE_B, "prov")]);
@@ -4871,5 +4913,25 @@ describe("runDrainUnderTrace", () => {
     expect(finishes).toEqual([
       { status: "error", attrs: { error: "draft blew up", agentKind: "gardener_drain", agentName: "Backlog drain" } },
     ]);
+  });
+});
+
+describe("drainGardenerRun", () => {
+  const ctx = (tracingEnabled: boolean) => ({
+    bot: { name: "testbot" } as BotConfig,
+    config: { tracingEnabled } as never,
+    apiUrl: "http://kb.test",
+    root: "/tmp/no-such-wiki",
+  });
+  const assembled = { batchKeys: ["c/a", "c/b"] } as never;
+  let finish: ReturnType<typeof spyOn>;
+  beforeEach(() => {
+    finish = spyOn(Tracer.prototype, "finish").mockImplementation(() => {});
+  });
+  afterEach(() => finish.mockRestore());
+
+  test("the backlog route hands its run to this seam", async () => {
+    const source = await Bun.file(new URL("./wiki-gardener-routes.ts", import.meta.url)).text();
+    expect(source).toContain("runGardener: drainGardenerRun({ bot, config, apiUrl: KNOWLEDGE_API_URL, root })");
   });
 });

@@ -611,6 +611,27 @@ describe("frames off — the capture that shipped before this PR", () => {
     expect(lastPrompt).toBeUndefined();
   });
 
+  test("one probe, no download, plain transcript URL, byte-identical prompt without a description", async () => {
+    const jobId = await run();
+
+    // The frames-off probe runs (for the description and the frontmatter), and
+    // without a description the prompt pair is what it always was.
+    expect(probeCalls).toEqual([WATCH_URL]);
+    expect(downloadCalls).toEqual([]);
+    expect(transcriptRequests).toEqual([`/api/youtube/transcript/${VIDEO_ID}`]);
+    // The frame list contributes nothing and the windowed-transcript rider is
+    // absent, so the prompt pair is what it always was.
+    expect(lastPrompt).toBe(transcriptBody.transcript);
+    expect(lastSystemPrompt).not.toContain("### [HH:MM:SS]");
+    // The SYSTEM prompt byte for byte: sha256 of what `buildYouTubeSystemPrompt`
+    // composes for these inputs on main ea8fa4d5, before description links existed.
+    expect(new Bun.CryptoHasher("sha256").update(lastSystemPrompt ?? "").digest("hex")).toBe(
+      "25056ca855d466533a0c8daf3144dfe03432dae4295a8b7962f59ebc76b33f52",
+    );
+    expect(lastToolSurface).toBe("none");
+    expect(getJob(jobId)?.status).toBe("complete");
+  });
+
   /**
    * This used to assert the OPPOSITE — a frames-off capture carried no
    * `## Transcript` at all, so the talk was indexed on its summary alone and a
@@ -646,6 +667,11 @@ describe("frames off — the capture that shipped before this PR", () => {
     expect(section).toContain("transcript truncated");
     expect(section.trimEnd()).not.toBe("_(transcript truncated — the talk continues past this point.)_");
   });
+
+  test("the capture keeps the shared 8k thinking cap", async () => {
+    await run();
+    expect(lastThinking).toBe(8000);
+  });
 });
 
 describe("frames on", () => {
@@ -668,6 +694,39 @@ describe("frames on", () => {
     await run({ frames: true });
     expect(transcriptRequests).toEqual([`/api/youtube/transcript/${VIDEO_ID}?timestamps=1`]);
     expect(lastSystemPrompt).toContain("### [HH:MM:SS]");
+  });
+
+  test("the download is video-only, capped, and budgeted from the probed duration", async () => {
+    await run({ frames: true });
+    expect(downloadCalls).toHaveLength(1);
+    expect(downloadCalls[0]!.opts.format).toBe(YOUTUBE_FRAME_FORMAT_SELECTOR);
+    expect(downloadCalls[0]!.opts.maxDurationSeconds).toBe(10_800);
+    // 1200 s × 300 ms, above the 300 s floor.
+    expect(downloadCalls[0]!.opts.timeoutMs).toBe(360_000);
+  });
+
+  test("the frames go in a subdir of the work dir, at the frame height", async () => {
+    const jobId = await run({ frames: true });
+    expect(extractCalls).toHaveLength(1);
+    expect(extractCalls[0]!.durationSec).toBe(1200);
+    // The WORK dir, not the media dir the download went to: the model reads the
+    // former as `--add-dir` and never sees the latter.
+    expect(extractCalls[0]!.outDir).toBe(join(workDirFor(jobId), "frames"));
+    expect(downloadCalls[0]!.workDir).toBe(mediaDirFor(jobId));
+    // The height itself is the SEAM's constant (`CAPTURE_FRAME_HEIGHT`), pinned
+    // in `src/summaries/frames.test.ts` — this vertical no longer keeps a
+    // second copy of it to assert against.
+  });
+
+  test("the work dir EXISTS by the time the download is handed it", async () => {
+    // yt-dlp creates the `-o` directory itself, so this is not load-bearing for
+    // the download — it is for everything after: the extractor writes into
+    // `<workDir>/frames`, which is the model's one Read dir. The
+    // sibling verticals all mkdir first.
+    let existed: boolean | null = null as boolean | null;
+    atDownload = (workDir) => { existed = existsSync(workDir); };
+    await run({ frames: true });
+    expect(existed).toBe(true);
   });
 
   test("the video file is gone BEFORE the model call, and the frames dir is the one Read dir", async () => {
@@ -1274,6 +1333,73 @@ describe("the dense scan path", () => {
   });
 });
 
+/**
+ * The run uses the BUILDERS — the pin that lets PR 3's re-run and
+ * `/summaries/prompts` claim they send and show what a capture sends.
+ *
+ * Both directions are asserted as EQUALITY against the builder over the same
+ * inputs, so a run that composed its prompt any other way fails here even when
+ * the result happens to contain every substring the older cases check.
+ */
+describe("the run uses the prompt builders", () => {
+  test("frames off: both prompts are the builders' output, byte for byte", async () => {
+    await run();
+    expect(lastSystemPrompt).toBe(
+      buildYouTubeSystemPrompt(STANDARD_PRESET, {
+        // No frames ⇒ the plain transcript URL ⇒ huginn answers unwindowed.
+        windowed: false,
+        title: "A talk",
+        videoUrl: WATCH_URL,
+      }),
+    );
+    expect(lastPrompt).toBe(
+      buildYouTubeUserPrompt(transcriptBody.transcript!, {
+        videoId: VIDEO_ID,
+        frames: [],
+        visualDetail: "selected",
+      }),
+    );
+  });
+
+  test("frames on: the frame list and the policy come from the builder too", async () => {
+    const jobId = await run({ frames: true, visualDetail: "detailed" });
+    const frames = extractTicks.map((t) => ({
+      path: join(workDirFor(jobId), "frames", `${t}.jpg`),
+      tSeconds: t,
+    }));
+    expect(lastSystemPrompt).toBe(
+      buildYouTubeSystemPrompt(STANDARD_PRESET, { windowed: true, title: "A talk", videoUrl: WATCH_URL }),
+    );
+    expect(lastPrompt).toBe(
+      buildYouTubeUserPrompt(transcriptBody.transcript!, {
+        videoId: VIDEO_ID,
+        frames,
+        visualDetail: "detailed",
+      }),
+    );
+    // The pin is only worth something if the two arguments really move the
+    // string: a builder called with the other policy is a DIFFERENT prompt.
+    expect(lastPrompt).not.toBe(
+      buildYouTubeUserPrompt(transcriptBody.transcript!, {
+        videoId: VIDEO_ID,
+        frames,
+        visualDetail: "selected",
+      }),
+    );
+  });
+
+  test("the KIND reaches the model through the builder, not around it", async () => {
+    const talkNotes = findCapturePreset(SHIPPED_CAPTURE_PRESETS, "talk-notes")!;
+    await run({ preset: talkNotes });
+    expect(lastSystemPrompt).toBe(
+      buildYouTubeSystemPrompt(talkNotes, { windowed: false, title: "A talk", videoUrl: WATCH_URL }),
+    );
+    expect(lastSystemPrompt).not.toBe(
+      buildYouTubeSystemPrompt(STANDARD_PRESET, { windowed: false, title: "A talk", videoUrl: WATCH_URL }),
+    );
+  });
+});
+
 describe("the description's links", () => {
   /** Invented: a funnel on the uploader's own domain, a profile, a source block and a repo outside it. */
   const DESCRIPTION = [
@@ -1328,6 +1454,20 @@ describe("the description's links", () => {
     const jobId = await run();
     expect(getJob(jobId)?.summary).not.toContain("LINKS:");
     expect(getJob(jobId)?.summary?.startsWith("### Heading\n- point\n\n## Links\n")).toBe(true);
+  });
+
+  test("a description with only promo: the system prompt is byte-identical, the user prompt has no list", async () => {
+    probeAnswer = null;
+    await run();
+    const bare = lastSystemPrompt;
+    probeAnswer = withDescription("Get it → https://c.examplechannel.example/free\nhttps://x.com/examplechannel\nA talk about things.");
+    const jobId = await run();
+    expect(lastSystemPrompt).toBe(bare);
+    expect(lastPrompt).toContain("## Video description\n\n");
+    expect(lastPrompt).toContain("A talk about things.");
+    expect(lastPrompt).not.toContain("## Links in the description");
+    // No qualifying line, no section — the count line included.
+    expect(getJob(jobId)?.summary).toBe("### Heading\n- point");
   });
 
   test("a model-written ## Links heading is demoted", async () => {

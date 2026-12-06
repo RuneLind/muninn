@@ -380,3 +380,8 @@ describe("the popup settles onto controls that match what a click submits", () =
     expect(d.node("options-note").classes.has("hidden")).toBe(false);
   });
 });
+
+test("the popup and its rules module are both on disk to drive", () => {
+  expect(existsSync(POPUP_JS)).toBe(true);
+  expect(existsSync(RULES_JS)).toBe(true);
+});

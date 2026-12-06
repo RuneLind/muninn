@@ -19,11 +19,32 @@ const bot = (over: Partial<BotConfig> = {}): BotConfig =>
 
 describe("the shipped kinds", () => {
 
+  test("standard's instruction IS the shared structure, so a standard capture is byte-identical to before the picker", () => {
+    const standard = SHIPPED_CAPTURE_PRESETS[0]!;
+    expect(buildSummarySystemPrompt("intro", ["a"], standard.instruction)).toBe(
+      buildSummarySystemPrompt("intro", ["a"]),
+    );
+    expect(buildSummarySystemPrompt("intro", ["a"])).toContain(
+      `   ${SUMMARY_STRUCTURE_BULLETS.join("\n   ")}`,
+    );
+  });
+
   test("deep is standard's structure with the run options changed, and nothing else", () => {
     const [standard, deep] = SHIPPED_CAPTURE_PRESETS;
     expect(deep!.instruction).toBe(standard!.instruction);
     expect(deep!.run).toEqual({ thinking: "inherit", model: "opus" });
     expect(standard!.run).toEqual({ thinking: "capped", model: "bot" });
+  });
+
+  test("talk-notes keeps the envelope bullets and adds the timeline", () => {
+    const notes = SHIPPED_CAPTURE_PRESETS[2]!;
+    expect(notes.instruction).toContain("## Timeline");
+    expect(notes.instruction).toContain("### [HH:MM:SS]");
+    // Ingress, key takeaways and the closer are the shared ones, verbatim.
+    expect(TALK_NOTES_STRUCTURE_BULLETS[0]).toBe(SUMMARY_STRUCTURE_BULLETS[0]);
+    expect(TALK_NOTES_STRUCTURE_BULLETS[1]).toBe(SUMMARY_STRUCTURE_BULLETS[1]);
+    expect(TALK_NOTES_STRUCTURE_BULLETS.at(-1)).toBe(SUMMARY_STRUCTURE_BULLETS.at(-1));
+    expect(notes.run).toEqual({ thinking: "capped", model: "bot" });
   });
 });
 

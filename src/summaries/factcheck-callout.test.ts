@@ -51,4 +51,12 @@ describe("fix round 1", () => {
   test("a closing fence may carry trailing spaces", () => {
     expect(dropFactcheckSentinelLines("```\ncode\n```   \n<!-- factcheck:end -->\nx")).toBe("```\ncode\n```   \nx");
   });
+
+  test("the /search page and the /summaries similar list run chunk text through it", async () => {
+    const { searchResultsScript } = await import("../dashboard/views/components/search-results.ts");
+    const script = searchResultsScript();
+    expect(script).toContain("var plainFactcheckText = function");
+    expect(script).toContain("plainFactcheckText(stripBreadcrumb(c.content))");
+    expect(script).toContain("plainFactcheckText(stripBreadcrumb(chunks[0].content))");
+  });
 });

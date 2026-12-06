@@ -606,3 +606,35 @@ describe("the card's controls", () => {
     expect(h.cards()["m-1|d-1"]).toContain("jira-card-saved");
   });
 });
+
+/**
+ * What only the PAGE can answer: the card layer is injected into one script
+ * scope beside `streaming-ui.ts`, and its CSS into one stylesheet beside the
+ * dashboard's tokens. Both are string concatenation, so nothing else notices a
+ * second copy of a helper or a token that was never defined.
+ */
+describe("the page the card is injected into", () => {
+  test("does not ship a second attribute escaper into the one script scope", () => {
+    const src = jiraCardScript();
+    // `cssAttrValue` is declared by streaming-ui.ts in the SAME IIFE and does
+    // exactly this. Two spellings of one rule is one that can drift.
+    expect(src).not.toContain("function jiraCardAttrValue");
+    expect(src).toContain("cssAttrValue(");
+  });
+
+  test("the amber badge uses a token that EXISTS — `--status-warn` is nobody's", () => {
+    const block = /\.jira-card-badge-warn\s*\{([^}]*)\}/.exec(chatStyles())?.[1] ?? "";
+    expect(block).toContain("--status-warning");
+    expect(block).not.toMatch(/--status-warn\b/);
+    expect(SHARED_STYLES).toContain("--status-warning:");
+  });
+
+  test("clearChat() resets the cards — a bot or user switch replaces the DOM too", async () => {
+    // `loadThreadMessages` was the only reset. Switching BOT or USER also wipes
+    // the message list (`selectBot` → `clearChat`), leaving records pointing at
+    // nodes that no longer exist and timers polling a thread nobody is reading.
+    const page = await renderChatPage();
+    const body = /function clearChat\(\) \{[\s\S]*?\n  \}/.exec(page)?.[0] ?? "";
+    expect(body).toContain("resetJiraCards()");
+  });
+});

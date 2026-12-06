@@ -261,6 +261,13 @@ describe("resolveBackendChain (derive-from-chain invariant)", () => {
     });
   }
 
+  test("chain always enumerates all 7 levels, non-short-circuiting", () => {
+    const chain = resolveBackendChain({ backend: "anthropic", connector: "copilot-sdk" });
+    expect(chain.map((c) => c.source)).toEqual([
+      "explicit", "override", "env", "config", "legacy", "connector", "default",
+    ]);
+  });
+
   test("invalid HAIKU_BACKEND override contributes null (falls through)", () => {
     // A DB override set to an invalid value must not win — parseHaikuBackendOverride
     // returns null, same fall-through as env.

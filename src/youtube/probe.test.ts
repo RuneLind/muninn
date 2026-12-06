@@ -49,6 +49,19 @@ afterAll(async () => {
 const answering = (result: ProcResult) => async () => result;
 
 describe("the template and the parse", () => {
+  test("ONE probe: the six shared fields plus description, metadata-only", () => {
+    expect(YOUTUBE_PROBE_TEMPLATE).toBe("%(.{id,title,duration,uploader,webpage_url,upload_date,description})j");
+    expect(youtubeProbeArgs(URL_)).toEqual([
+      "yt-dlp",
+      "--ignore-config",
+      "--no-plugin-dirs",
+      "-O",
+      YOUTUBE_PROBE_TEMPLATE,
+      "--skip-download",
+      "--no-playlist",
+      URL_,
+    ]);
+  });
 
   test("parses the shared fields and the description", () => {
     expect(parseYouTubeProbe(LINE)).toEqual({

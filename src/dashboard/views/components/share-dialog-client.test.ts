@@ -37,6 +37,24 @@ describe("the standalone share-dialog bundle", () => {
     expect(js).toContain("globalThis");
   }, 30_000);
 
+  test("it TREE-SHAKES the stylesheet — the host page must render that itself", async () => {
+    // `shareDialogStyles()` lives in the pure module the entrypoint imports, but
+    // nothing in the entrypoint's reachable graph calls it, so the bundler drops
+    // it. That is fine and intended — but it means a page that loads ONLY this
+    // script gets a transparent, unpositioned dialog (`e2e/summaries-share.spec.ts`
+    // asserts the computed background for exactly that reason, and
+    // `summaries-page.ts` renders `shareDialogStyles()` server-side).
+    //
+    // Pinned here because it is the cheap half of that pair: if a future refactor
+    // makes the bundle START carrying the CSS, the page would then ship it TWICE
+    // — and, worse, the /summaries z-index override would be racing a duplicate
+    // rule set. The `{` is what makes this a CSS-RULE test: the class NAME appears
+    // in the bundle legitimately (the scrim element is built in JS).
+    const js = await shareDialogClientScript();
+    expect(js).toContain("wiki-share-scrim");
+    expect(js).not.toContain("wiki-share-scrim {");
+  }, 30_000);
+
   test("it is memoized — a second request reuses the first build", async () => {
     const [a, b] = await Promise.all([shareDialogClientScript(), shareDialogClientScript()]);
     expect(a).toBe(b);

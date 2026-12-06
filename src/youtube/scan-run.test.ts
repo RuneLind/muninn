@@ -165,6 +165,27 @@ function decodeSecond(luma: number, table: readonly number[]): number {
   return best;
 }
 
+describe("denseScanArgs", () => {
+  // Pure, so it runs with or without ffmpeg — the argv is the contract.
+  test("one decode feeding both outputs, at the shipped geometry", () => {
+    const argv = denseScanArgs({ file: "/v.mp4", thumbPattern: "/o/%06d.jpg", signaturePath: "/o/s.gray" });
+    const graph = argv[argv.indexOf("-filter_complex") + 1]!;
+    expect(graph).toContain("fps=1/5");
+    expect(graph).toContain("split=2");
+    expect(graph).toContain(`scale=${CONTACT_SHEET.cellWidth}:-2`);
+    expect(graph).toContain("format=gray");
+    expect(argv).toContain("rawvideo");
+    // Both outputs come off the one `-i`, which is what makes the signature free.
+    expect(argv.filter((a) => a === "-i")).toHaveLength(1);
+  });
+
+  test("a non-integer interval is refused rather than handed to ffmpeg", () => {
+    expect(() =>
+      denseScanArgs({ file: "/v.mp4", thumbPattern: "/o/%06d.jpg", signaturePath: "/o/s.gray", intervalSec: 0 }),
+    ).toThrow(/positive integer/);
+  });
+});
+
 describe("contactSheetArgs", () => {
   // Pure, so it runs with or without ffmpeg — the filtergraph is the contract.
   const args = (n: number): string[] =>
@@ -403,6 +424,20 @@ describe.skipIf(!media)("the scan against real ffmpeg", () => {
     const { named, shows } = await decodeClockScan(tmpRoot());
     expect(shows).toEqual(named);
   }, 180_000);
+
+  test("the re-grab writes `<second>.jpg` at the asked-for height", async () => {
+    const root = tmpRoot();
+    const file = await makeFixture(root);
+    const frames = await regrabFrames({
+      file,
+      seconds: [22, 12, 12],
+      outDir: join(root, "frames"),
+      height: 180,
+    });
+    expect(frames.map((f) => f.tSeconds)).toEqual([12, 22]);
+    for (const f of frames) expect(existsSync(f.path)).toBe(true);
+    expect(readdirSync(join(root, "frames")).sort()).toEqual(["12.jpg", "22.jpg"]);
+  }, 120_000);
 });
 
 /** A rectangle of an image as raw gray bytes, from one ffmpeg decode. */

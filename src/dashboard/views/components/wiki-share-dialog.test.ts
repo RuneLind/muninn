@@ -121,6 +121,25 @@ describe("the dialog markup", () => {
 });
 
 describe("summaryShareTargetScript", () => {
+  test("emits the builder's OWN keys, with only the two values substituted", () => {
+    // The point of the seam: the /summaries page script cannot import, and
+    // hand-writing `fields: { source, docId }` there gave the field names a
+    // second spelling that nothing pinned. A rename of either key must move this
+    // string too.
+    const js = summaryShareTargetScript("_shareDoc.source", "_shareDoc.docId");
+    expect(js).toContain('"endpoint":"/api/summaries/share"');
+    expect(js).toContain('"source":_shareDoc.source');
+    expect(js).toContain('"docId":_shareDoc.docId');
+    // No sentinel survives, and the surface copy rides along.
+    expect(js).not.toContain("slot__");
+    expect(js).toContain("A share is already running for this document.");
+    // It is a JS object EXPRESSION: evaluating it reproduces the builder.
+    const evaluated = new Function(
+      "_shareDoc",
+      "return " + js,
+    )({ source: "youtube", docId: "ai/Some Title.md" }) as unknown;
+    expect(evaluated).toEqual(summaryShareTarget("youtube", "ai/Some Title.md"));
+  });
 
   test("substitution is ONE pass — an argument spelling a sentinel is not re-substituted", () => {
     // Two sequential split/joins re-scanned the text the first pass inserted, so
@@ -132,6 +151,14 @@ describe("summaryShareTargetScript", () => {
     };
     expect(evaluated.fields.source).toBe("__share_doc_id_slot__");
     expect(evaluated.fields.docId).toBe("real-doc");
+  });
+
+  test("no raw `<` survives — the string is interpolated into a page <script>", () => {
+    // Weak by construction (nothing in the target carries a `<` today), so it is
+    // only the wiring pin: the escape ITSELF is exercised below, on a value that
+    // actually contains one. Deleting `escJsonScript` from the builder still
+    // passes this assertion — hence the pair.
+    expect(summaryShareTargetScript("_a", "_b")).not.toContain("<");
   });
 
   test("escJsonScript neutralizes `</script>` and round-trips byte-for-byte", () => {

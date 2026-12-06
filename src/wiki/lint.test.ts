@@ -53,4 +53,33 @@ describe("lintWiki — stem-collision", () => {
     await write("entities/Shared Stem.md", md("Shared Stem", "entity"));
     expect(await stemFindings()).toEqual([]);
   });
+
+  test("only the SHADOWED page's extension is tested — the winner's is implied", async () => {
+    // A markdown loser can only ever have been displaced by an `.md` (the winner
+    // won on a strictly lower `extRank`), so testing `shadowedBy` too was an
+    // unreachable clause. Pinning the reachable half: a `.mdx` loser under a `.md`
+    // winner IS reported, and no fixture can produce a markdown loser under an
+    // `.html` winner.
+    await write("concepts/Only Md Wins.md", md("Only Md Wins", "concept"));
+    await write("sources/Only Md Wins.mdx", md("Only Md Wins", "source"));
+    await write("blogs/Only Md Wins.html", "<html><body>x</body></html>");
+    const found = await stemFindings();
+    expect(found.map((f) => f.relPath)).toEqual(["sources/Only Md Wins.mdx"]);
+    expect(found[0]!.detail).toBe("concepts/Only Md Wins.md");
+  });
+
+  test("an UPPERCASE-extension file is not a page at all — nothing to shadow", async () => {
+    // Not a case-folding assertion: `buildWikiIndex`'s discovery glob
+    // (`**/*.{md,mdx,html}`) is case-SENSITIVE, so `Casefold Stem.MDX` is never
+    // scanned, never a page, and therefore can neither shadow nor be shadowed.
+    // Pinned because it is the reason `isMarkdownWikiPath`'s own `.toLowerCase()`
+    // is unreachable from here (see its docblock): a reader checking whether this
+    // check handles uppercase extensions should find the answer in a test rather
+    // than re-derive it from the glob.
+    await write("concepts/Casefold Stem.md", md("Casefold Stem", "concept"));
+    await write("sources/Casefold Stem.MDX", md("Casefold Stem", "source"));
+    const index = await buildWikiIndex(root);
+    expect(index.pages.map((p) => p.relPath)).toEqual(["concepts/Casefold Stem.md"]);
+    expect(await stemFindings()).toEqual([]);
+  });
 });

@@ -49,6 +49,36 @@ describe("parseMcpConfig", () => {
     }
   });
 
+  test("propagates trace-pointer env vars from process.env to spawned MCP children", () => {
+    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
+    const mcpJson = { mcpServers: { huginn: { command: "uv", args: ["run", "x.py"] } } };
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
+
+    const previous = {
+      HUGINN_TRACE_POINTER: process.env.HUGINN_TRACE_POINTER,
+      YGGDRASIL_TRACE_POINTER: process.env.YGGDRASIL_TRACE_POINTER,
+      YGGDRASIL_TRACE_DEFAULT: process.env.YGGDRASIL_TRACE_DEFAULT,
+    };
+    process.env.HUGINN_TRACE_POINTER = "1";
+    process.env.YGGDRASIL_TRACE_POINTER = "1";
+    process.env.YGGDRASIL_TRACE_DEFAULT = "1";
+
+    try {
+      const result = parseMcpConfig(dir);
+      const huginn = result.huginn as { env: Record<string, string> };
+      expect(huginn.env.HUGINN_TRACE_POINTER).toBe("1");
+      expect(huginn.env.YGGDRASIL_TRACE_POINTER).toBe("1");
+      expect(huginn.env.YGGDRASIL_TRACE_DEFAULT).toBe("1");
+      // Forced flag still present.
+      expect(huginn.env.HUGINN_TRACE_DEFAULT).toBe("1");
+    } finally {
+      rmSync(dir, { recursive: true });
+      restoreEnv("HUGINN_TRACE_POINTER", previous.HUGINN_TRACE_POINTER);
+      restoreEnv("YGGDRASIL_TRACE_POINTER", previous.YGGDRASIL_TRACE_POINTER);
+      restoreEnv("YGGDRASIL_TRACE_DEFAULT", previous.YGGDRASIL_TRACE_DEFAULT);
+    }
+  });
+
   test("bot's .mcp.json env wins over inherited process.env on key collision", () => {
     const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
     const mcpJson = {

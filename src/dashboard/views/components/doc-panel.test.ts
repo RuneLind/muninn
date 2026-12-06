@@ -16,6 +16,12 @@ import { MARKED_CDN_SCRIPT } from "./doc-panel.ts";
 
 describe("docPanelHtml askFollowUp", () => {
 
+  test("the shared opener seeds the follow-up href from the doc title", () => {
+    const script = docPanelScript();
+    expect(script).toContain("setFollowUpHref");
+    expect(script).toContain("/research?q=");
+  });
+
   test("a summary collection adds factcheck=<source>:<docId>; any other collection does not", () => {
     const el = { href: "" };
     const doc = { getElementById: () => el, addEventListener: () => {} };
@@ -84,3 +90,7 @@ const FLAGLESS_DOC_PANEL_HTML = `
       <div class="doc-panel-body" id="docPanelBody"></div>
     </div>
   </div>`;
+
+test("the flagless docPanelHtml() is byte-identical to the pinned golden string", () => {
+  expect(docPanelHtml()).toBe(FLAGLESS_DOC_PANEL_HTML);
+});

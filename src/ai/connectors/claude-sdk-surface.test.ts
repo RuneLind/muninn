@@ -72,6 +72,18 @@ const ask = (options: Record<string, unknown>, tool: string, input: Record<strin
   );
 
 describe("claude-sdk options, driven from runCaptureOneShot", () => {
+  test('"bot": bypassPermissions in the bot folder with its MCP servers (today\'s surface)', async () => {
+    await driveCapture(sdkBot(), "bot");
+    const o = queryCalls[0]!.options;
+    expect(o.cwd).toBe(botDir);
+    expect(o.permissionMode).toBe("bypassPermissions");
+    expect(Object.keys(o.mcpServers as object)).toEqual(["stub"]);
+    expect("tools" in o).toBe(false);
+    expect("strictMcpConfig" in o).toBe(false);
+    expect("canUseTool" in o).toBe(false);
+    // A chat-shaped run keeps whatever settings the SDK resolves (fix round 1 batch 4 scope).
+    expect("settings" in o).toBe(false);
+  });
 
   test('"none": no tools, no MCP server, and strictMcpConfig so no project .mcp.json loads', async () => {
     await driveCapture(sdkBot(), "none");
@@ -148,6 +160,12 @@ describe("claude-sdk options, driven from runCaptureOneShot", () => {
     expect(await hook("Glob", { pattern: "../*", path: snap })).toMatchObject({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" } });
     expect(await hook("Grep", { pattern: "x" })).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
     expect(await hook("Bash", { command: "ls" })).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  });
+
+  test("{ read } and { web } carry no hook (their fences are unchanged)", async () => {
+    await driveCapture(sdkBot(), { read: [framesDir] });
+    await driveCapture(sdkBot(), { web: true });
+    expect(queryCalls.map((c) => "hooks" in c.options)).toEqual([false, false]);
   });
 
   test("{ mcpTools } is refused before query(), by capability and by the connector itself", async () => {

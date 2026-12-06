@@ -278,7 +278,18 @@ test("wikiClientScript bundles to a non-empty IIFE", async () => {
 // The class check at fix round 3 (focus found again by kind, key and occurrence, `focusSpotOf`): 1,088,620, so 1,088,800.
 // Focus occurrence counted per prose section (`FOCUS_SECTIONS`): 1,089,102, so 1,089,300.
 // A modified click on a page link left to its href (`leavesToHref`), on top of #943: 1,089,488, so 1,089,600.
-const WIKI_CLIENT_MAX_BYTES = 1_089_600;
+// The header follow-up (dates on row 1, «Mer» remembered per lens, the leaf back to the top), on top of #944: 1,090,798; PR 947 fix round 1 batch 1 (placeBarRow1 measures row 1): 1,091,909; batch 2 (the bar's words in the wiki's language): 1,092,179, so 1,092,400.
+const WIKI_CLIENT_MAX_BYTES = 1_092_400;
+
+// The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
+// the popover it replaced guessed through document listeners and timers when a
+// tool's surface closed, and every fix round of that machinery shipped a defect.
+test("wiki-quiet-header.ts adds no document or window listener and starts no timer («Mer»'s popover machinery, PR 930)", async () => {
+  const src = await Bun.file(new URL("./wiki-quiet-header.ts", import.meta.url)).text();
+  expect(src).not.toMatch(/document\s*\.\s*addEventListener/);
+  expect(src).not.toMatch(/window\s*\.\s*addEventListener/);
+  expect(src).not.toMatch(/\bset(Timeout|Interval)\s*\(/);
+});
 
 // Ratchets on the reader shell while it is split into controllers (mimir plan
 // muninn-wiki-browser-split): each number may only FALL. Raise one only in the

@@ -68,6 +68,24 @@ describe("the policy the prompt states", () => {
     });
   });
 
+  test("the detailed ceiling is twenty, in the constant AND in the rules the model reads", () => {
+    // Pinned HERE, beside the pass that enforces it, and not only in the
+    // summarizer test that counts images: the number is a product limit to
+    // evaluate, so a change to it is a decision, never a side effect.
+    expect(MAX_DETAILED_VISUALS).toBe(20);
+    expect(visualDetailPolicy("detailed", YOUTUBE_FRAME_SOURCE, YT_ID, true).rules).toContain(
+      `${MAX_DETAILED_VISUALS} distinct frames`,
+    );
+  });
+
+  test("neither policy raises the seam's inline bound", () => {
+    // The plan's explicit instruction: `MAX_INLINE_SLIDES` is not globally
+    // raised, and a body with more than eight images is no longer a summary.
+    for (const detail of VISUAL_DETAIL_VALUES) {
+      expect(visualDetailCaps(detail).maxInline).toBeLessThanOrEqual(MAX_INLINE_SLIDES);
+    }
+  });
+
   test("a policy that tried to quote more than the seam allows is refused", () => {
     const frames: CaptureFrame[] = [{ path: "/tmp/1.jpg", tSeconds: 1 }];
     expect(() =>

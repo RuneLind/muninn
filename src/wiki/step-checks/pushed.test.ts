@@ -130,6 +130,30 @@ describe("pushed: the truth table over a fake git", () => {
     expect(await run()).toEqual({ state: "ok", why: "every commit on skills's branches and worktree HEADs is on an origin branch, and no tracked file is modified or staged in its worktree" });
   });
 
+  test("every call carries the lookup switches; tips and worktree HEADs go on stdin; refs/remotes is never read", async () => {
+    const log: Call[] = [];
+    await run({ worktrees: OK(`${WORKTREES}worktree ${DIR2}\0HEAD ${WT}\0detached\0\0`) }, log);
+    expect(log.every((c) => Object.entries(CHECKOUT_GIT_ENV).every(([k, v]) => c.env?.[k] === v))).toBe(true);
+    expect(log.some((c) => c.args.join(" ").includes("refs/remotes"))).toBe(false);
+    const revList = log.find((c) => c.args[0] === "rev-list")!;
+    expect(revList.args).toEqual(["rev-list", "--count", "--branches", "HEAD", "--stdin"]);
+    expect(revList.stdin).toBe(`${LOCAL}\n${WT}\n^${R1}\n^${R2}\n`);
+    expect(log.find((c) => c.args[0] === "cat-file")!.stdin).toBe(`${R1}\n${R2}\n`);
+  });
+
+  test("status and ls-files run with fsmonitor off", async () => {
+    const log: Call[] = [];
+    await run({}, log);
+    for (const cmd of ["status", "ls-files"]) expect(log.find((c) => c.args.includes(cmd))!.args.slice(0, 3)).toEqual(["-c", "core.fsmonitor=false", cmd]);
+  });
+
+  test("commits missing while a remote tip is absent here: unknown, they may sit under that tip; only present tips are walked", async () => {
+    const log: Call[] = [];
+    const r = await run({ count: OK("2\n"), batch: () => OK(`${R1} commit 200\n${R2} missing\n`) }, log);
+    expect(r).toEqual({ state: "unknown", why: "origin has 1 branch tip skills does not have: fetch first" });
+    expect(log.find((c) => c.args[0] === "rev-list")!.stdin).toBe(`${LOCAL}\n^${R1}\n`);
+  });
+
   test("nothing missing while a remote tip is absent here: ok, every local commit is under a tip origin has", async () => {
     expect((await run({ batch: () => OK(`${R1} commit 200\n${R2} missing\n`) })).state).toBe("ok");
   });
@@ -434,6 +458,12 @@ describe("pushed: the truth table over a fake git", () => {
       expect((await run(w)).state).toBe("unknown");
     });
   }
+
+  test("a partial clone is refused before any object lookup", async () => {
+    const log: Call[] = [];
+    await run({ promisor: OK("remote.origin.promisor true\n") }, log);
+    expect(log.map((c) => c.args[0])).toEqual(["rev-parse", "remote", "config"]);
+  });
 
   describe("guards no row pinned before (PR #850 tests batch)", () => {
     const MISSING: ProbeResult = { state: "unknown", why: "a worktree of skills is missing its directory: muninn cannot check it" };

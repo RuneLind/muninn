@@ -115,6 +115,22 @@ describe("MUNINN_PROFILE=nais route surface", () => {
     expect(registeredPaths(build("nais")).has(path)).toBe(false);
     expect(registeredPaths(build("default")).has(path)).toBe(true);
   });
+
+  test("the same paths are REGISTERED on the default profile", () => {
+    // The other half of the pin: a 404 above has to mean "dropped", not "that
+    // path never existed" — a typo'd path would make the whole suite vacuous.
+    const paths = registeredPaths(build("default"));
+    for (const [group, path] of Object.entries({ ...DROPPED_PATHS, ...Object.fromEntries(DROPPED_PAGES.map((p) => [p, p])) })) {
+      expect(`${group} ${path} → ${paths.has(path)}`).toBe(`${group} ${path} → true`);
+    }
+  });
+
+  test("the surfaces the profile KEEPS are still registered", () => {
+    const paths = registeredPaths(build("nais"));
+    for (const path of ["/api/stats", "/traces", "/api/events", "/models", "/agents", "/jira", "/graph", "/research"]) {
+      expect(`${path} → ${paths.has(path)}`).toBe(`${path} → true`);
+    }
+  });
 });
 
 /**
@@ -161,6 +177,32 @@ describe("the wiki read slice under nais", () => {
         ...(r.method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {}),
       });
       expect(`${r.method} ${r.path} → ${res.status}`).toBe(`${r.method} ${r.path} → 404`);
+    }
+  });
+
+  test("the default profile registers both halves", async () => {
+    const paths = registeredPaths(build("default"));
+    for (const r of wikiRouteTable("tools")) {
+      expect(`${r.path} → ${paths.has(r.path)}`).toBe(`${r.path} → true`);
+    }
+    expect(paths.has("/api/wiki/page")).toBe(true);
+  });
+
+  test("the answer routes (`wiki-answers`) are KEPT by nais and registered on default (D14)", () => {
+    const answers = wikiRouteTable("answers");
+    expect(answers.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
+      "GET /api/wiki/answers",
+      "GET /api/wiki/answers/export",
+      "POST /api/wiki/answers",
+      "POST /api/wiki/answers/export/confirm",
+      "POST /api/wiki/answers/redact",
+    ]);
+    for (const profile of ["nais", "default"] as const) {
+      const app = build(profile);
+      for (const r of answers) {
+        expect(`${profile} ${r.method} ${r.path} → ${app.routes.some((x) => x.method === r.method && x.path === r.path)}`)
+          .toBe(`${profile} ${r.method} ${r.path} → true`);
+      }
     }
   });
 

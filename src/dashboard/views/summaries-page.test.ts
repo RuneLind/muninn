@@ -59,6 +59,79 @@ test("every inline script on /summaries parses as JavaScript", () => {
   expect(failures).toEqual([]);
 });
 
+describe("renderSummariesPage — the share mount", () => {
+  test("renders the 📤 Share button in the doc panel header", () => {
+    expect(html).toContain(`id="${DOC_PANEL_SHARE_BTN_ID}"`);
+  });
+
+  test("renders the 🗑 Delete button, its notice slot, and the collection the click posts", () => {
+    expect(html).toContain(`id="${DOC_PANEL_DELETE_BTN_ID}"`);
+    // The panel closes on success, so the outcome needs a home on the page.
+    expect(html).toContain('id="deleteNotice"');
+    // The click posts a huginn COLLECTION, read off the injected source map — the
+    // source id and the collection diverge (`x-article` → `x-articles`).
+    expect(html).toContain('"collection":"x-articles"');
+    expect(html).toContain("/api/wiki/gardener/backlog-doc-delete");
+    // …with an EXPLICIT ?wiki= from the server-resolved target — the route's own
+    // defaults answer a WIKI_DIR instance with a 404 and a WIKI_EXTRA one with a 400.
+    // Non-null, since the button IS rendered above — the two are gated together.
+    expect(html).toMatch(/const DELETE_TARGET = \{"wiki":"[^"]+"\};/);
+    expect(html).toContain("'wiki=' + encodeURIComponent(DELETE_TARGET.wiki)");
+  });
+
+  test("renders the dialog stylesheet server-side — the bundle drops it", () => {
+    // The CSS RULE, not just the class name: the bundle carries the name (it
+    // builds the scrim element in JS) and nothing else.
+    expect(html).toContain(".wiki-share-scrim {");
+    expect(html).toContain(".wiki-share {");
+  });
+
+  test("scopes the z-index over the doc panel's 1000 overlay", () => {
+    expect(html).toContain(".wiki-share-scrim { z-index: 1001; }");
+    expect(html).toContain(".wiki-share { z-index: 1002; }");
+  });
+
+  test("mounts EXACTLY ONE copy of the dialog module", () => {
+    // The bundle's own definition of the entry point. Two occurrences means the
+    // page loaded the standalone script AND something imported the module into
+    // another bundle on the same page.
+    const copies = html.split("function openShareDialog").length - 1;
+    expect(copies).toBe(1);
+    // …and the globals it publishes are the ones the page script calls.
+    expect(html).toContain("closeShareDialogOnNavigate");
+  });
+
+  test("the panel's Escape guard names the dialog's real id", () => {
+    // Interpolated from `SHARE_DIALOG_ID`, not hand-spelled — a rename that
+    // missed this guard would silently restore the one-Escape-closes-both bug.
+    expect(html).toContain(`document.getElementById('${SHARE_DIALOG_ID}')`);
+  });
+
+  test("the share target is emitted from the builder, keys and all", () => {
+    // The page script must post the field NAMES the route reads, and carry the
+    // surface's own copy rather than /wiki's nouns.
+    expect(html).toContain('"endpoint":"/api/summaries/share"');
+    expect(html).toContain('"presetsUrl":"/api/summaries/share/presets"');
+    expect(html).toContain('"source":_shareDoc.source');
+    expect(html).toContain('"docId":_shareDoc.docId');
+    expect(html).toContain("A share is already running for this document.");
+  });
+});
+
+/**
+ * The page's scripts share one scope, so a helper declared twice is decided
+ * by whichever declaration runs last, and the other copy (and any test that
+ * pins it) is dead. The reader's injected functions call `mapProseLines` and
+ * the library script declares it; the reader must not inject a second one.
+ */
+test("mapProseLines and the reader's imports are declared once on the page", () => {
+  for (const name of ["mapProseLines", "extractYouTubeVideoId"]) {
+    // A named function expression (`var x = function x(`) is not a declaration.
+    const decls = html.match(new RegExp(`(?<!=\\s*)\\bfunction\\s+${name}\\s*\\(|\\b(?:var|let|const)\\s+${name}\\s*=`, "g")) ?? [];
+    expect(decls.length, name).toBe(1);
+  }
+});
+
 function tokenMap(css: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const m of css.matchAll(/(--[\w-]+):\s*([^;]+);/g)) out.set(m[1] ?? "", (m[2] ?? "").trim());

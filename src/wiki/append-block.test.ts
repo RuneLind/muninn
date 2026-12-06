@@ -33,6 +33,18 @@ function makeDeps(
   return { opts, files, reindexed };
 }
 
+test("spliceSentinelBlock replaces an existing block in place (exactly one pair)", () => {
+  const oldBlock = buildFactcheckBlock("Stale verdict.", "2026-01-01");
+  const content = `# Title\n\nBody.\n\n${oldBlock}\n\n## Sources\n\n- url\n`;
+  const out = spliceSentinelBlock(content, BLOCK);
+  expect((out.match(/factcheck:start/g) ?? []).length).toBe(1);
+  expect((out.match(/factcheck:end/g) ?? []).length).toBe(1);
+  expect(out).not.toContain("Stale verdict.");
+  expect(out).toContain("Claim A");
+  // Sources + body preserved, block still above Sources.
+  expect(out.indexOf(FACTCHECK_SENTINEL_START)).toBeLessThan(out.indexOf("## Sources"));
+});
+
 test("appendBlockToPage writes, logs, and reindexes on a matching baseHash", async () => {
   const files: Record<string, string> = { "/wiki/analyses/page.md": "# Page\n\nBody.\n" };
   const { opts, reindexed } = makeDeps(files);

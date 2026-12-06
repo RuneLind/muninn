@@ -22,6 +22,64 @@ import type { BotConfig } from "../bots/config.ts";
 import type { ClaudeExecResult } from "../ai/executor.ts";
 import type { OneShotOptions } from "../ai/one-shot.ts";
 
+// --- buildSummarySystemPrompt ---
+
+test("buildSummarySystemPrompt reproduces the youtube/x-article scaffold byte-for-byte", () => {
+  const cats = ["ai/general", "tech", "science"];
+  const built = buildSummarySystemPrompt(
+    "You are a video content analyst. Summarize the following YouTube video transcript.",
+    cats,
+  );
+  const expected = `You are a video content analyst. Summarize the following YouTube video transcript.
+
+Instructions:
+1. Start your response with EXACTLY this line: CATEGORY: <category>
+   Choose from: ${cats.join(", ")}
+2. Then add a blank line, then SUMMARY: on its own line
+3. Then write a structured summary with:
+   - Open the summary with ONE short *italic* ingress line: what/who this is and why it matters — e.g. *Interview with Tom Griffiths, Princeton professor of psychology & CS, about his book tracing the mathematical history of cognition.*
+   - Then a \`## Key takeaways\` section FIRST (before any other section) — 3–6 tight bullet points, one line each, capturing the most important points.
+   - Then \`##\`-level section headers for each major topic; use \`###\` only for sub-sections. Keep the heading hierarchy consistent.
+   - When the source DICTATES something meant to be reused — a prompt, a command, a config, a query, a formula, a code snippet ("the prompt I use is…", "run this…", text shown on screen) — reproduce it VERBATIM inside a fenced code block, under a short line saying what it is. Never paraphrase or shorten it: for these, fidelity beats brevity and the "keep it concise" rule below does not apply. ALWAYS close the fence, and never label one \`mermaid\` — that is drawn, not shown. Quote it whole; only when it will not fit, quote the essential part, mark it \`(excerpted)\`, and still close the fence — never truncate silently. When what is dictated is itself markup the "plain markdown only" rule below forbids, describe it in prose rather than quoting it. If the source names such an artifact without ever giving its text, say so — never invent one.
+   - Use a markdown table when the content is genuinely comparative (options side by side, before/after, feature or tradeoff matrices) — don't force a table onto non-comparative content.
+   - **Bold** for key terms; bullet lists for enumerations, prefixed with a fitting emoji (as in \`- 🧪 Evals catch…\`).
+   - Plain markdown only — no HTML and no custom block components (no callouts, cards, verdicts, or pills).
+   - Keep it concise but comprehensive.
+   - End with a closing blockquote takeaway: \`> 💬 **Takeaway:** …\` — one or two sentences that COMPRESS the summary above into the source's own conclusion, in the source's own emphasis. Every clause must restate something the \`## Key takeaways\` bullets or the body already say; never add a cause, a ranking, a superlative or a reversal the source did not state, and prefer what the speaker actually concluded over a more memorable line. A reader who reads only this line must learn nothing the body would contradict.`;
+  // Hardcoded literals on purpose: this test is the change-detector that forces
+  // any edit to SUMMARY_STRUCTURE_BULLETS through an intentional review.
+  expect(built).toBe(expected);
+});
+
+// The byte-for-byte snapshot above already detects any wording change to the
+// array, so a second `toContain` on the same string would add no detection.
+// What it CANNOT see is ORDER coupling: the verbatim bullet disapplies two
+// later rules by referring to them as "below", and a reorder that keeps every
+// string intact leaves a dangling reference the snapshot happily accepts.
+//
+// The other blind spot USED to be the two short-video verticals, which
+// interpolated the array into a numbered prompt of their own instead of calling
+// buildSummarySystemPrompt. They call it now, through its `before`/`after`
+// slots, so the snapshot above covers their bullets too — and the end-to-end
+// pin against the prompt the real job hands the executor is still there, in
+// src/video/short-video.test.ts.
+describe("the verbatim-artifact rule", () => {
+  const idxOf = (needle: string) => SUMMARY_STRUCTURE_BULLETS.findIndex((b) => b.includes(needle));
+
+  test("is stated BEFORE both rules it exempts itself from", () => {
+    const verbatim = idxOf("VERBATIM");
+    // Case-sensitive on purpose: the verbatim bullet quotes both rule names in
+    // lowercase, so an uppercase needle cannot match the bullet itself.
+    const concise = idxOf("Keep it concise");
+    const plainMarkdown = idxOf("Plain markdown only");
+    expect(verbatim).toBeGreaterThanOrEqual(0);
+    expect(concise).toBeGreaterThanOrEqual(0);
+    expect(plainMarkdown).toBeGreaterThanOrEqual(0);
+    expect(verbatim).toBeLessThan(concise);
+    expect(verbatim).toBeLessThan(plainMarkdown);
+  });
+});
+
 // --- ingestSummary ---
 
 function stubFetch(handler: (input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>) {
@@ -535,6 +593,24 @@ describe("runCaptureOneShot", () => {
     expect(calls.filter((c) => c.op.startsWith("finish"))).toEqual([]);
   });
 
+  test("without `pass` the span is still `claude` — what the read-side fast paths join on", async () => {
+    const h = harness();
+    await runCaptureOneShot(h.opts);
+    expect(h.calls.filter((c) => c.op === "start").map((c) => c.label)).toEqual(["claude"]);
+  });
+
+  test("the capture trace root has ONE name, and the two-pass caller builds it with the same one", () => {
+    expect(captureTraceName("youtube")).toBe("capture:youtube");
+    // The NAME the tracer was constructed with, not merely that one was built.
+    // `createCaptureTracer` is the only other caller of the helper, so this is
+    // what stops a two-pass vertical opening a root under a name `/traces` does
+    // not group by — and asserting the traceId instead asserted `crypto`.
+    const tracer = createCaptureTracer("youtube", botConfig);
+    expect(tracer.name).toBe("capture:youtube");
+    expect(tracer.name).toBe(captureTraceName("youtube"));
+    expect(tracer.traceId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   // --- the prompt-snapshot write's lifetime -------------------------------
   //
   // The write is bounded, not unbounded: `runCaptureOneShot` waits up to
@@ -697,6 +773,20 @@ describe("runCaptureOneShot", () => {
     } finally {
       await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
     }
+  });
+});
+
+// --- the constants and riders the capture verticals share ---
+
+describe("the shared capture summarize floor", () => {
+  test("is 600 s, and a frame-less capture gets exactly it", () => {
+    // One constant for every vertical: Vimeo and YouTube both declared their
+    // own 600_000 with the same paragraph of rationale over it, which is the
+    // two-literals shape `src/video/media.ts` documents for the frame budget —
+    // where a raised ceiling stayed inert behind the second copy.
+    expect(CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS).toBe(600_000);
+    expect(summarizeTimeoutFor(0, CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS)).toBe(600_000);
+    expect(summarizeTimeoutFor(40, CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS)).toBe(600_000 + 10 * 24_000);
   });
 });
 

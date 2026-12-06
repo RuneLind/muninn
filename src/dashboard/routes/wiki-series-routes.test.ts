@@ -817,6 +817,52 @@ describe("the head move, as the two calls it is", () => {
     expect(await fence(SHIPPED)).toContain("series: prov");
     expect(await fence(PLAN)).toContain("series: prov");
   });
+
+  test("the label lands beside the key, so the round trip re-orders nothing", async () => {
+    // The two lines are one fact. Inserted at the fence's end instead, the label
+    // left the pair on the old head and came back at the bottom of the new
+    // head's frontmatter — a diff nobody asked for on every head move.
+    const planBefore = await fence(PLAN);
+    const set = await post({
+      wiki: "w",
+      relPath: SHIPPED,
+      baseHash: await hashOf(SHIPPED),
+      series: "prov",
+      seriesLabel: null,
+    });
+    expect(set.status).toBe(200);
+    const move = await post({
+      wiki: "w",
+      relPath: SHIPPED,
+      baseHash: await hashOf(SHIPPED),
+      series: "prov",
+      seriesLabel: "Wiki provenance",
+    });
+    // The other member still carries the label, so this one is refused — clear
+    // it the way the editor does, then move it.
+    expect(move.status).toBe(409);
+    await post({
+      wiki: "w",
+      relPath: PLAN,
+      baseHash: await hashOf(PLAN),
+      series: "prov",
+      seriesLabel: null,
+    });
+    const moved = await post({
+      wiki: "w",
+      relPath: SHIPPED,
+      baseHash: await hashOf(SHIPPED),
+      series: "prov",
+      seriesLabel: "Wiki provenance",
+    });
+    expect(moved.status).toBe(200);
+    const lines = await fence(SHIPPED);
+    expect(lines.indexOf("series_label: Wiki provenance")).toBe(
+      lines.findIndex((l) => l.startsWith("series:")) + 1,
+    );
+    // And the old head kept its own order, minus the line that left.
+    expect(await fence(PLAN)).toEqual(planBefore.filter((l) => !l.startsWith("series_label:")));
+  });
 });
 
 describe("who commits the write", () => {
@@ -975,6 +1021,12 @@ describe("POST /api/wiki/series — a batched series save refreshes the index on
     // The one refresh lands after the last write: the cached index holds all three.
     const idx = await getWikiIndex({ root });
     expect(THREE.map((rel) => idx!.resolveRelPath(rel)?.series)).toEqual(["newwork", "newwork", "newwork"]);
+  });
+
+  test("scope guard: an unbatched write still refreshes before and after", async () => {
+    const { statuses, builds } = await save([]);
+    expect(statuses).toEqual([200, 200, 200]);
+    expect(builds).toBe(6);
   });
 
   // Fix round 1 (finding E): the last write refreshed only when it WROTE, so a

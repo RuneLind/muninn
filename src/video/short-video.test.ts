@@ -655,6 +655,18 @@ for (const v of VERTICALS) {
     });
 
     /**
+     * The trace root's own name. `capture:<source>` and the model span's
+     * `source` attribute are the only place a capture says which vertical it
+     * was, and `/traces` is filtered on it — so the X vertical filing under
+     * `tiktok` would be invisible everywhere except the trace list.
+     */
+    test("the trace source is THIS spec's id", async () => {
+      await capture();
+      expect(lastCaptureSource).toBe(v.spec.id);
+      expect(lastCaptureSource).toBe(v.traceSource);
+    });
+
+    /**
      * The run uses the BUILDERS — the pin the re-run and `/summaries/prompts`
      * stand on. The work dir the frame paths are under is the one the download
      * was handed, so the expectation is built from what the run really produced
@@ -677,6 +689,45 @@ for (const v of VERTICALS) {
       // The frame list is what makes the user prompt more than the transcript —
       // otherwise the assertion above would pass on a run that sent no frames.
       expect(lastPrompt).not.toBe(buildShortVideoUserPrompt({ transcript, frames: [] }));
+    });
+
+    /**
+     * The completion record. It stays in the JOB rather than in the tail —
+     * it reports on the whole capture (its kind, its frame count, its tokens) —
+     * so a re-run has to write it itself, and nothing else observes it.
+     *
+     * The id it names is `spec.idFor`, which is the ONE place the two verticals
+     * disagree about what "this video" is: TikTok takes yt-dlp's id, X takes the
+     * STATUS id parsed out of the bare url, and on the X fixture those two are
+     * different numbers on purpose.
+     */
+    test("the completion line names this vertical's own id, under its own KEY", async () => {
+      await capture();
+      const line = logs.find((r) => String(r.message).startsWith(`Summarized ${v.spec.noun} `));
+      expect(line).toBeDefined();
+      expect(line!.category).toEqual(["muninn", ...v.spec.logCategory]);
+      // The KEY is the vertical's own: the JSONL sink is searched by field, and
+      // `statusId: 2081…` is a saved query the X vertical shipped with. A merge
+      // that renamed it to `videoId` would change what a search matches with no
+      // other signal — so it is a spec field, and it is asserted as one.
+      expect(line!.properties[v.spec.idLogKey]).toBe(v.loggedId);
+      expect(Object.keys(line!.properties)).toContain(v.idLogKey);
+      expect(Object.keys(line!.properties)).not.toContain(v.absentIdLogKey);
+      expect(line!.properties).toMatchObject({
+        category: "ai/claude-code",
+        kind: "standard",
+        frames: 2,
+      });
+
+      // A SECOND run with a different kind and a different frame count, so the
+      // two numbers are read off the run rather than matching a constant: with
+      // one fixture, `kind: "standard", frames: 2` hardcoded in the summarizer
+      // would satisfy the assertion above.
+      logs = [];
+      framesResult = [{ path: "frame_001.jpg", tSeconds: 4 }];
+      await capture(v.title, v.submitUrl, { preset: DEEP });
+      const second = logs.find((r) => String(r.message).startsWith(`Summarized ${v.spec.noun} `));
+      expect(second!.properties).toMatchObject({ kind: "deep", frames: 1 });
     });
   });
 }
@@ -754,5 +805,30 @@ describe("what the two specs do NOT share", () => {
       // …and the id falls back to yt-dlp's, since there is no status id to parse.
       expect(sourceDraftCalls[0]!.input.docId).toBe("2081276996567326720");
     });
+  });
+
+  test("the two specs differ in exactly the fields the merge kept apart", () => {
+    // A cheap enumeration, because "one job, two specs" is only honest while
+    // every remaining difference is DATA. A new divergence has to arrive here.
+    const differing = (Object.keys(TIKTOK_SPEC) as Array<keyof typeof TIKTOK_SPEC>).filter(
+      (k) => TIKTOK_SPEC[k] !== X_VIDEO_SPEC[k],
+    );
+    expect(differing.sort()).toEqual([
+      "canonicalUrl",
+      "collection",
+      "frameClause",
+      "id",
+      "idFor",
+      "idLogKey",
+      "ingestPath",
+      "logCategory",
+      "maxDurationSeconds",
+      "noun",
+      "platform",
+      "store",
+      "visualWarning",
+      "workDirPrefix",
+      "ytDlpExtractors",
+    ]);
   });
 });

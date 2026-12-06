@@ -78,6 +78,40 @@ describe("the yt-dlp target and the transcript URL", () => {
   });
 });
 
+describe("YOUTUBE_FRAME_FORMAT_SELECTOR", () => {
+  const tiers = YOUTUBE_FRAME_FORMAT_SELECTOR.split("/");
+
+  test("the whole selector, pinned — H.264 first, then any ≤720 mp4, then any ≤720 rendition", () => {
+    // Pinned as a STRING because the first tier is the fix: measured on
+    // `SkVqJ1SGeL0`, `bv[height<=720][ext=mp4]` resolved to format 398 (av01)
+    // on a video that also offered 136 (avc1) — mp4 is a container, not a
+    // codec, and every ffmpeg seek then paid for an AV1 decode.
+    expect(YOUTUBE_FRAME_FORMAT_SELECTOR).toBe(
+      "bv[height<=720][ext=mp4][vcodec^=avc1]/bv[height<=720][ext=mp4]/bv[height<=720]",
+    );
+  });
+
+  test("every tier is VIDEO-ONLY and capped at the frame height", () => {
+    // The whole point of the selector: the transcript comes from huginn, so a
+    // muxed tier would download an audio track to throw it away — and an
+    // uncapped one would pull 1080p only to scale it to 720.
+    expect(tiers.length).toBeGreaterThan(0);
+    for (const tier of tiers) {
+      expect(tier.startsWith("bv")).toBe(true);
+      expect(tier).toContain("[height<=720]");
+    }
+  });
+
+  test("mp4 is preferred, H.264 is asked for FIRST, and there is NO uncapped tail", () => {
+    expect(tiers[0]).toContain("[ext=mp4]");
+    expect(tiers[0]).toContain("[vcodec^=avc1]");
+    // The codec is a PREFERENCE, not a requirement: the tiers below it drop it
+    // again, so an upload with no H.264 rendition still gets frames.
+    expect(tiers.slice(1).some((t) => t.includes("vcodec"))).toBe(false);
+    expect(tiers.some((t) => t === "b" || t === "bv" || t === "bv*+ba")).toBe(false);
+  });
+});
+
 describe("youtubeDownloadTimeoutFor", () => {
 
   test("a nonsense duration still yields the floor, never 0 or NaN", () => {

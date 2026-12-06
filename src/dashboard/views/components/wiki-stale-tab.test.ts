@@ -56,3 +56,18 @@ describe("the STALE tab", () => {
     expect(draftFixHtml(null)).toBe("");
   });
 });
+
+describe("the shown page's one writer (A9)", () => {
+  // Leaving the shown page aborts its Check in `setCurrentRelPath`, so a new
+  // way off a page that assigned `currentRelPath` itself would skip the abort.
+  test("wiki-browser.ts assigns currentRelPath only inside setCurrentRelPath", async () => {
+    const src = await Bun.file(new URL("./wiki-browser.ts", import.meta.url)).text();
+    const writes = src.split("\n").filter((l) => /\bcurrentRelPath\s*=(?!=)/.test(l) && !/^\s*(\/\/|\*)/.test(l));
+    expect(writes.map((l) => l.trim())).toEqual(["currentRelPath = relPath;"]);
+    // Every view change moves the STALE tab with it; which view may paint is `enterView`'s token (R2B4).
+    expect(src).toMatch(/function setCurrentRelPath\(relPath: string \| null\): void \{\n  currentRelPath = relPath;\n  staleFollowShownPage\(relPath\);\n\}/);
+    // The tab's half lives in the stale controller since the split (C3): another page's Check ends there.
+    const ctl = await Bun.file(new URL("./wiki-stale-controller.ts", import.meta.url)).text();
+    expect(ctl).toMatch(/export function staleFollowShownPage\(relPath: string \| null\): void \{\n  if \(staleCheckRun && staleCheckRun\.relPath !== relPath\) abortStaleCheck\(\);\n  staleFollowPage\(relPath\);\n\}/);
+  });
+});

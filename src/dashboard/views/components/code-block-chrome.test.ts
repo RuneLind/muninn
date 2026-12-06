@@ -147,3 +147,70 @@ function strippedClassAttributes(label: string, html: string): string[] {
   }
   return out;
 }
+
+/**
+ * The THIRD leg of the own-chrome contract, and the one that had no guard.
+ *
+ * A component is skipped when `pre.closest(COMPONENT_FENCE_CHROME[name])`
+ * matches. Two things already have tests: the Record is exhaustive over
+ * `ComponentName` (a compile error otherwise), and each chrome-owning component
+ * really emits the class it is mapped to. The third — that the class SURVIVES
+ * the chat sanitizer — did not, and `annotated-code`/`filetree` were missing from
+ * `COMPONENT_CLASS_ALLOW` from #494 until the PR this test arrived with, so the
+ * skip was inert in chat and those blocks grew a second bar there while `/wiki`
+ * was correct.
+ *
+ * Derived over the Record rather than re-listing the four components:
+ * classifying a fifth (`Diff` is the obvious next one — `web-format.ts` already
+ * emits `class="diff"`) must fail HERE until its class is allowlisted, not
+ * silently in a browser nobody is looking at. Same default-deny reason
+ * `COMPONENT_FENCE_CHROME` is a `Record` and not a list.
+ */
+test("componentClassAllowCoversOwnChrome: every own-chrome class SURVIVES the chat sanitizer", () => {
+  // `Object.entries` widens the key to `string`; the fixture map is keyed by
+  // `ComponentName` on purpose (a typo'd key must be a compile error, not a
+  // silent coverage hole), so the narrowing happens once, here.
+  const owners = (Object.entries(COMPONENT_FENCE_CHROME) as [ComponentName, string | null][])
+    .filter(([, sel]) => sel !== null);
+
+  // Every chrome-owning component has a fixture. Derived from the RECORD, which
+  // is the half that can fail: the e2e sibling built its expectation from the
+  // fixture map itself and was a tautology — measured, dropping `Tab` left it
+  // green over three components.
+  expect(
+    owners.map(([name]) => name).filter((name) => !Object.hasOwn(OWN_CHROME_FIXTURES, name)),
+  ).toEqual([]);
+
+  const stripped = owners.flatMap(([name]) =>
+    strippedClassAttributes(name, formatWebHtml(OWN_CHROME_FIXTURES[name]!)),
+  );
+  // Named in the failure: `AnnotatedCode: class="annotated-code-file"` is the
+  // whole diagnosis, and a bare length assertion would withhold it.
+  expect(stripped).toEqual([]);
+});
+
+/**
+ * The exemption AXIS, pinned on synthetic markup rather than through the renderer.
+ *
+ * ⚠️ This is the case the round-4 commit said it could not isolate — WRONGLY. It
+ * only tried stamping a `language-*` token on the MAPPED wrapper, which also
+ * breaks the sibling "emits the class it is mapped to" assertion, so both forms
+ * went red and the difference stayed invisible. Put the token on a NON-mapped
+ * INNER wrapper and the sibling never notices: measured by making `web-format.ts`
+ * emit `<div class="annotated-code-file language-bash">`, the tag-keyed form
+ * fails and the content-keyed form passes 18/18. So the axis change is a real
+ * behaviour change with a demonstrable red, not the "analytical" one that commit
+ * claimed — and this test is the demonstration, kept so the claim cannot rot.
+ *
+ * It matters because `classIsComponent` requires EVERY token: that class would be
+ * stripped whole in chat, unstyling a header the block still renders.
+ */
+test("the exemption is keyed on the TAG — a non-code element carrying language-* is still checked", () => {
+  const html =
+    '<div class="annotated-code"><div class="annotated-code-file language-bash">a.ts</div>' +
+    '<pre><code class="language-ts">x</code></pre></div>';
+  // The `<code>` is exempt by tag; the div carrying the same prefix is not.
+  expect(strippedClassAttributes("probe", html)).toEqual([
+    'probe: class="annotated-code-file language-bash" (unlisted: language-bash)',
+  ]);
+});

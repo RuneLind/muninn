@@ -9,6 +9,14 @@ import { bootLineChanged, bootLineHtml, bootLineView } from "./wiki-boot-line.ts
 const LOCAL = { row: "same", restart: false, text: "started from 409bfd1a (#864) on 14.11 20:58", start: { known: false, reason: "x", at: 0 }, unread: [], readAt: 0 };
 
 describe("bootLineView / bootLineHtml", () => {
+  test("no peers: the single line, unchanged markup", () => {
+    const view = bootLineView(LOCAL)!;
+    expect(view.rows).toBeNull();
+    expect(bootLineHtml(view)).toBe(
+      `<div class="wiki-boot-line" data-boot-row="same" title="What this muninn started from, and what moved in its checkout since">started from 409bfd1a (#864) on 14.11 20:58</div>`,
+    );
+    expect(bootLineHtml(bootLineView({ ...LOCAL, row: "newer", restart: true }))).toStartWith(`<div class="wiki-boot-line restart" data-boot-row="newer"`);
+  });
 
   test("everything a peer sent is escaped: text, machine, row, why", () => {
     const html = bootLineHtml(

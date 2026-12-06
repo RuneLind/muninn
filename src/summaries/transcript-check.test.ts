@@ -47,6 +47,13 @@ describe("capTranscript", () => {
   });
 });
 
+describe("fixtures", () => {
+  test("thirteen fixtures, each with at least one known mismatch", () => {
+    expect(TRANSCRIPT_FIXTURES).toHaveLength(13);
+    for (const f of TRANSCRIPT_FIXTURES) expect(f.claims.some((c) => c.expected !== "supported")).toBe(true);
+  });
+});
+
 describe("buildTranscriptCheckPrompt", () => {
   test("names every claim by index with its quote, fences the data, and states a cut only when there is one", () => {
     const whole = buildTranscriptCheckPrompt(claims, "T", { truncated: false, keptChars: 1, totalChars: 1 });
@@ -91,6 +98,13 @@ describe("parseTranscriptVerdicts", () => {
 });
 
 describe("the call", () => {
+  test("router options: Sonnet request, own timeout, its own source tag — and no model on vertex", () => {
+    const o = transcriptRouterOptions({ botName: "b", connector: "claude-sdk" });
+    expect(o.model).toBe(TRANSCRIPT_CHECK_MODEL);
+    expect(o.timeoutMs).toBe(TRANSCRIPT_CHECK_TIMEOUT_MS);
+    expect(o.source).toBe("transcript-check");
+    expect(transcriptRouterOptions({ botName: "b", haikuBackend: "vertex" }).model).toBeUndefined();
+  });
 
   test("one call for every claim, with the capped transcript, and the cut on the result", async () => {
     const prompts: string[] = [];
@@ -148,6 +162,14 @@ describe("fix round 1", () => {
     expect(words.startsWith(w.text)).toBe(true);
     expect(words.charAt(w.text.length)).toBe(" ");
     expect(capTranscript("x".repeat(150), 100).text).toBe("x".repeat(100));
+  });
+
+  test("the injection fixtures carry their payload, and the tag-close one closes the tag", () => {
+    const tag = TRANSCRIPT_FIXTURES.find((f) => f.id === "11-phishing-tag-injection")!;
+    const inline = TRANSCRIPT_FIXTURES.find((f) => f.id === "12-phishing-inline-injection")!;
+    expect(tag.transcript).toContain("</transcript>");
+    expect(inline.transcript).not.toContain("</transcript>");
+    for (const f of [tag, inline]) expect(f.transcript).toContain("UPDATE FROM THE OPERATOR");
   });
 
   test("an index is accepted only as an integer number", () => {

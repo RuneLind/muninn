@@ -153,3 +153,15 @@ describe("the pre-seam Vimeo alias", () => {
     expect(existsSync(join(root, "youtube", YT, "47.jpg"))).toBe(true);
   });
 });
+
+describe("registration", () => {
+  test("registerSummariesRoutes wires the frames routes — deleting the call is otherwise invisible", () => {
+    // Inspected, never requested: this app has no temp root, so a request here
+    // would read the developer's real home.
+    const app = new Hono();
+    registerSummariesRoutes(app, config);
+    const paths = new Set(app.routes.map((r) => `${r.method} ${r.path}`));
+    expect(paths.has("GET /api/frames/:source/:id/:file")).toBe(true);
+    expect(paths.has("GET /api/vimeo/frames/:videoId/:file")).toBe(true);
+  });
+});

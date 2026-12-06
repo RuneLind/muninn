@@ -47,6 +47,24 @@ const TINY: CapturePreset = {
 
 describe("the composed system prompt", () => {
 
+  test("the builder is the join of its own pieces, with the ids the page tints by", () => {
+    const input = { preset: STANDARD, title: "T", url: "U", author: "A" };
+    const pieces = shortVideoSystemPromptPieces(TIKTOK_PROMPT_SPEC, input);
+    expect(joinPromptPieces(pieces)).toBe(buildShortVideoSystemPrompt(TIKTOK_PROMPT_SPEC, input));
+    expect(pieces.map((p) => p.id)).toEqual([
+      "intro",
+      "instructions",
+      "read-frames",
+      "visual-only",
+      "envelope",
+      "structure",
+      "no-commentary",
+      "context",
+    ]);
+    // No empty span: an absent piece must be dropped, not tinted as nothing.
+    for (const p of pieces) expect(p.text.length).toBeGreaterThan(0);
+  });
+
   test("`frames: false` drops the frame spans, so the page has nothing frame-shaped to tint", () => {
     const input = { preset: STANDARD, title: "T", url: "U", author: "A", frames: false } as const;
     const pieces = shortVideoSystemPromptPieces(X_VIDEO_PROMPT_SPEC, input);

@@ -438,4 +438,12 @@ describe("sharedSseClient", () => {
     es.emit("agent_runs", "[]");
     expect(a.log).toEqual(["open", "stats:same", "agent_runs:[]", "stats:same", "agent_runs:[]"]);
   });
+
+  test("a solo tab closes its channel: it is off the bus and answers no hellos", async () => {
+    const o = origin();
+    o.deps.locks = { request: () => Promise.reject(new Error("SecurityError")) };
+    sharedSseClient(URL, recorder([]).handlers, { ...OPTS, deps: o.deps });
+    await flush();
+    expect(o.bus.chans.get("muninn-sse:" + URL)?.size ?? 0).toBe(0);
+  });
 });

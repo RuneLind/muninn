@@ -150,6 +150,15 @@ describe("D11 property: Add never moves the checked text, through the real write
   });
 });
 
+describe("checkedTextOfRaw", () => {
+  test("strips frontmatter, rewrites S3 links and filters images, then cuts — pinned", () => {
+    const raw = SHAPES["visual reference + trailing takeaway"]!.raw;
+    expect(checkedTextOfRaw(raw)).toBe(
+      "Intro. See [file] and ![chart](https://example.org/c.png).\n\n> 💬 **Takeaway:** Sleep matters.",
+    );
+  });
+});
+
 describe("the `## Links` section (D14)", () => {
   const LINKS =
     "## Links\n\n- 📄 [A study](https://study.example/s) — Lab, A. Person · from description\n\n" +

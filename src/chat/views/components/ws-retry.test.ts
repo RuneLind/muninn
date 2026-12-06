@@ -221,3 +221,46 @@ describe("a dead session is terminal, and is not the amber notice", () => {
     expect(run.queued).toBe(0);
   });
 });
+
+describe("the rules are WIRED into the page", () => {
+  test("the page CALLS the ladder rather than re-implementing it", async () => {
+    const html = await renderChatPage();
+    // The emitted functions themselves.
+    expect(html).toContain(`var WS_PREOPEN_BACKOFF_MS = ${JSON.stringify(WS_PREOPEN_BACKOFF_MS)}`);
+    expect(html).toContain("function nextPreOpenRetryDelayMs(failures)");
+    expect(html).toContain("function classifyChatSessionProbe(res)");
+    expect(html).toContain("function makePreOpenRetry(deps)");
+    // …and the wiring: one construction, one close, one reset.
+    expect(html).toContain("makePreOpenRetry({");
+    expect(html).toContain("wsPreOpenRetry.onClose()");
+    expect(html).toContain("wsPreOpenRetry.reset()");
+    // The probe is the three-state one, including the transport-failure catch.
+    expect(html).toContain("authedFetch('/chat/me').then(classifyChatSessionProbe");
+    expect(html).toContain("function() { return 'unknown'; }");
+  });
+
+  test("the backoff array is read in exactly ONE place — the emitted function", async () => {
+    // The duplication this closes: the page indexed `WS_PREOPEN_BACKOFF_MS`
+    // itself, so `nextPreOpenRetryDelayMs` was tested and unused while the
+    // shipped rule was a hand-port beside it.
+    const html = await renderChatPage();
+    expect(html.split("WS_PREOPEN_BACKOFF_MS[").length - 1).toBe(1);
+  });
+
+  test("an ordinary post-open reconnect is UNCHANGED — still 2 s, still unbounded", async () => {
+    // The ladder must not touch the case it was not written for: a socket that
+    // demonstrably worked and then dropped is an ordinary blip that self-heals,
+    // and capping it would turn a laptop lid into a dead chat page.
+    const html = await renderChatPage();
+    expect(html).toContain("setTimeout(connectWs, 2000)");
+  });
+
+  test("the amber bar is STACKED under the expiry banner, not hidden behind it", async () => {
+    // Both are position:fixed at top:0 and the banner has the higher z-index, so
+    // at top:0 the amber bar was simply invisible whenever both were up.
+    const html = await renderChatPage();
+    expect(html).toContain("window.__muninnRestackNotices = function()");
+    expect(html).toContain("stalledNoticeTopPx()");
+    expect(html).toContain(JSON.stringify(EXPIRED_BANNER_ID));
+  });
+});

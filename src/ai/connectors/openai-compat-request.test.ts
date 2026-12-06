@@ -146,6 +146,14 @@ describe("executePrompt over a real socket — static key path", () => {
     expect(seen).toEqual([{ authorization: "Bearer sk-local", contentType: "application/json" }]);
   });
 
+  test("with no key set, sends no Authorization at all — and still answers", async () => {
+    mode = "ok";
+    delete process.env.OPENAI_API_KEY;
+    const { result } = await run(bot());
+    expect(result.result).toBe("hello world");
+    expect(seen).toEqual([{ authorization: null, contentType: "application/json" }]);
+  });
+
   test("a 401 on the static path is NOT retried — a wrong key is a wrong key", async () => {
     mode = "unauthorized-once";
     process.env.OPENAI_API_KEY = "sk-wrong";

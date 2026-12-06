@@ -59,6 +59,17 @@ function apply(model: PagesRefreshModel, data: WikiPagesResponse, fingerprint = 
   markApplied(model, { data, fingerprint });
 }
 
+// ── Constants ─────────────────────────────────────────────────────────
+
+test("the throttle floor is pinned at 30s and the idle tick at 5min", () => {
+  // Pinned literally: every throttle test below derives its clock from the
+  // constant, so a mutation to 1s would otherwise ship green.
+  expect(WIKI_REFETCH_MIN_INTERVAL_MS).toBe(30_000);
+  expect(WIKI_REFETCH_TICK_MS).toBe(300_000);
+  // The heartbeat must be slower than the floor, or every tick would fire.
+  expect(WIKI_REFETCH_TICK_MS).toBeGreaterThan(WIKI_REFETCH_MIN_INTERVAL_MS);
+});
+
 test("shouldRefetch blocks inside the window and allows exactly at the boundary", () => {
   const model = createRefreshModel();
   startFetch(model, 100_000);

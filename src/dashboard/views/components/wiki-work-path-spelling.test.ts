@@ -109,6 +109,10 @@ describe("the reproduced case (round 3)", () => {
 // `normalizeRel`) fails on the NFD listing even for the canonical spelling.
 const INERT: WikiFilters = { q: "", domain: "", folder: "", type: "", tag: "", status: "", followups: "", waiting: "", project: "", jira: "" };
 
+test("the write loop is not exported: both callers go through the open-page refusal", () => {
+  expect(Object.keys(seriesWrite)).not.toContain("runSeriesWrites");
+});
+
 test("workGroupPagePath refuses empty, root-escaping and trailing-slash paths, and reads a folder-shaped one back as the folder", () => {
   for (const v of ["", " ", "..", "../x", "a/../..", "plans/", ".", "a/.."]) expect(workGroupPagePath(v)).toBeNull();
   expect(workGroupPagePath("plans/.")).toBe("plans");

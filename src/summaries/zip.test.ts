@@ -57,4 +57,19 @@ describe("buildStoredZip", () => {
   test("a non-ASCII entry name is refused, never written", () => {
     expect(() => buildStoredZip([{ name: "frames/tøm.jpg", data: new Uint8Array([1]) }])).toThrow(/ASCII/);
   });
+
+  test("an empty archive is still a valid archive", async () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-zip-"));
+    try {
+      const path = join(dir, "empty.zip");
+      writeFileSync(path, buildStoredZip([]));
+      // `unzip -t` on an empty archive exits 1 ("zipfile is empty"); the
+      // signature-level check is that the EOCD is where a reader looks for it.
+      const bytes = buildStoredZip([]);
+      expect(bytes.length).toBe(22);
+      expect([...bytes.slice(0, 4)]).toEqual([0x50, 0x4b, 0x05, 0x06]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

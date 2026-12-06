@@ -113,6 +113,21 @@ describe("finishShortVideoSummary", () => {
     expect(out.summary).toBe("### Heading\n- one spoken point, nothing else");
     expect(logs).toEqual([]);
   });
+
+  test("the warn is recorded under the VERTICAL's own category, not the shared module's", () => {
+    // The searchable field, not the file name: the JSONL sink is queried by
+    // category, and moving this code into `src/video/` must not move the records
+    // a saved query already selects.
+    finishShortVideoSummary(TIKTOK_SPEC, {
+      raw: NO_VISUAL,
+      jobId: "t6",
+      videoId: "7523456789",
+      frameCount: 2,
+    });
+    const warn = logs.find((r) => String(r.message).includes("mentions no visual content"));
+    expect(warn).toBeDefined();
+    expect(warn!.category).toEqual(["muninn", "tiktok", "summarizer"]);
+  });
 });
 
 describe("mentionsVisualContent", () => {

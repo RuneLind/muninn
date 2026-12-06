@@ -71,3 +71,18 @@ describe("the glyph table", () => {
     expect(Object.keys(GLYPHS).sort()).toEqual(Object.keys(expected).sort());
   });
 });
+
+describe("toPgm", () => {
+  test("a binary P5 header followed by the plane verbatim", () => {
+    const bitmap = renderTextBitmap("1", 1);
+    const pgm = toPgm(bitmap);
+    const header = `P5\n${GLYPH_WIDTH} ${GLYPH_HEIGHT}\n255\n`;
+    expect(new TextDecoder().decode(pgm.subarray(0, header.length))).toBe(header);
+    expect(pgm).toHaveLength(header.length + GLYPH_WIDTH * GLYPH_HEIGHT);
+    expect([...pgm.subarray(header.length)]).toEqual([...bitmap.pixels]);
+  });
+
+  test("a plane whose byte count disagrees with its size is refused", () => {
+    expect(() => toPgm({ width: 4, height: 4, pixels: new Uint8Array(15) })).toThrow(/16 bytes; got 15/);
+  });
+});

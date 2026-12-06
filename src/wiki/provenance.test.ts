@@ -72,6 +72,21 @@ describe("the shape fixture", () => {
       expect(Object.hasOwn(fm, key), key).toBe(true);
     }
   });
+
+  test("it is byte-identical to claude-usage's copy — WHEN that checkout is here", async () => {
+    // Each repo pins its OWN half (the two tests above pin the reading side;
+    // claude-usage's suite pins the writing side), and neither assertion can see
+    // the other file — so the honest statement is that the two are compared by
+    // hand, plus this opportunistic diff. It SKIPS when there is no sibling
+    // checkout, by design: CI clones one repo, and a machine without the other
+    // must not go red over a file it does not have.
+    const sibling = path.resolve(import.meta.dir, "..", "..", "..", "claude-usage", "test", "fixtures", "wiki-stamp", "shape.md");
+    if (!(await Bun.file(sibling).exists())) {
+      expect(true).toBe(true); // no sibling checkout — nothing to compare
+      return;
+    }
+    expect(await Bun.file(sibling).text()).toBe(await Bun.file(FIXTURE).text());
+  });
 });
 
 describe("the store mapping", () => {

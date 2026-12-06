@@ -167,6 +167,12 @@ describe("the prompt list, the pick and the section", () => {
 
 describe("fix round 2 batch 2 pins", () => {
 
+  test("a fallback title carries at most 60 characters of the query (M10b)", () => {
+    const query = `q=${"a".repeat(100)}`;
+    const [link] = classifyTextLinks(`https://example.org/search?${query}`);
+    expect(link!.title).toBe(`example.org/search?${query.slice(0, 60)}`);
+  });
+
   test("substitution tries the longest URL first, whatever the map's order (M26)", () => {
     const out = substituteUrls(
       "a https://bit.ly/x?y=1 b https://bit.ly/x",

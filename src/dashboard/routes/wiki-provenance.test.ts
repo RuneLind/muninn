@@ -211,6 +211,13 @@ describe("the listing and the page route", () => {
     expect(row.sessionsBackfilled).toBeUndefined();
   });
 
+  test("/api/wiki/pages carries NO `prRefs` on any row — it is stripped for all three callers", async () => {
+    const body = await (await pageApp.request("/api/wiki/pages?wiki=mimir")).json();
+    // The derived field exists on the INDEX for these pages (the route test
+    // below proves the rows it produces), so its absence here is the strip.
+    expect(body.pages.some((p: Record<string, unknown>) => "prRefs" in p)).toBe(false);
+  });
+
   test("/api/wiki/page carries `related[]` with its why lines, and still no `prRefs`", async () => {
     const body = await (await pageApp.request("/api/wiki/page?wiki=mimir&relPath=plan.md")).json();
     expect(body.related.map((r: { relPath: string; why: string }) => [r.relPath, r.why])).toEqual([

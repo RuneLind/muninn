@@ -55,6 +55,19 @@ const B4 = {
   heading: "Design",
 };
 
+describe("the mask", () => {
+  test("frontmatter and block component tag lines become empty lines, one for one; code and fact wrappers stay", () => {
+    const m = packMask(PLAN);
+    expect(m.length).toBe(PLAN.split("\n").length);
+    expect(m.slice(0, 4)).toEqual(["", "", "", ""]);
+    expect(m[9]).toBe("");
+    expect(m[18]).toBe("");
+    expect(m[12]).toBe('A <Fact n="1" v="ok">checked</Fact> claim.');
+    expect(m[15]).toBe("<Callout>kept as code</Callout>");
+    expect(m[11]).toContain("B4, late.");
+  });
+});
+
 describe("the pack", () => {
   test("a passage: its lines, the section it sits in with the file's line numbers, the headings", () => {
     const pack = buildContextPack({ ...input, ...B4 });
@@ -76,6 +89,13 @@ describe("the pack", () => {
     expect(pack.location).toMatchObject({ found: "none" });
     expect(pack.section).toBeNull();
     expect(pack.headingTrail).toEqual([]);
+  });
+  test("a section past the bound is cut, and the cut is marked", () => {
+    const long = page("# L", "", ...Array.from({ length: 400 }, (_, k) => `Line ${k} of a very long section about the harbour.`));
+    const pack = buildContextPack({ ...input, raw: long, selection: "Line 3 of a very long section about the harbour.", before: "Line 2 of a very long section about the harbour.", after: "Line 4 of a very long section about the harbour." });
+    expect(pack.section!.cut).toBe(true);
+    expect(pack.section!.text.length).toBeLessThan(PACK_SECTION_MAX + 200);
+    expect(pack.section!.text).toMatch(/\[… cut at 12,000 characters; the section runs to line 402 …\]$/);
   });
   test("a selection past the shared bound is refused, never cut", () => {
     expect(() => buildContextPack({ ...input, selection: "x".repeat(HANDOFF_SELECTION_MAX + 1) })).toThrow(RangeError);

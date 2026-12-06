@@ -432,3 +432,8 @@ describe("historyFor with wholeKey: a timeout after progress, through realGit", 
     }
   });
 });
+
+test("the constants the rows assume", async () => {
+  const tracked = await import("./tracked-files.ts");
+  expect([(tracked as Record<string, unknown>).HISTORY_TIMEOUT_MS, (tracked as Record<string, unknown>).HISTORY_NAMES_RESERVE_MS]).toEqual([TIMEOUT, RESERVE]);
+});

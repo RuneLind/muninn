@@ -82,6 +82,13 @@ beforeEach(() => {
 const copilotBot = () => driveBot(botDir, { connector: "copilot-sdk", model: "claude-sonnet-4.5" });
 
 describe("copilot-sdk session options, driven from runCaptureOneShot", () => {
+  test('"bot": the bot\'s MCP servers, nothing excluded', async () => {
+    await driveCapture(copilotBot(), "bot");
+    expect(Object.keys(sessions[0]!.mcpServers as object)).toEqual(["stub", "yggdrasil", "hivemind"]);
+    expect(sessions[0]!.workingDirectory).toBe(botDir);
+    expect("availableTools" in sessions[0]!).toBe(false);
+    expect("excludedTools" in sessions[0]!).toBe(false);
+  });
 
   test('"none": every tool source excluded, no MCP servers', async () => {
     await driveCapture(copilotBot(), "none");
@@ -202,6 +209,14 @@ describe("copilot-sdk { mcpTools }: an allow list of tool names", () => {
       }
     },
   );
+
+  test("the bot's other exclusions are not carried into the session: the allow list already leaves those tools out", () => {
+    const o = copilotNamedToolsSession(
+      { ...copilotBot(), excludedTools: ["yggdrasil-impact", "hivemind-*"] },
+      { mcpTools: { yggdrasil: ["search"] } },
+    );
+    expect(o.excludedTools).toEqual(["builtin:*", "custom:*"]);
+  });
 
   test("a runtime that reports no tool list is refused (fails closed)", async () => {
     reportTools = () => null;

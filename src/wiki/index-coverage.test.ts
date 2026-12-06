@@ -27,6 +27,13 @@ describe("computeIndexCoverage", () => {
     expect(cov.missing).toEqual([]);
     expect(cov.ghosts).toEqual([]);
   });
+
+  test("missing and ghosts are sorted", () => {
+    const pages = ["z.md", "a.md", "m.md"];
+    const cov = computeIndexCoverage(pages, [["ghost-b.md", "ghost-a.md"]]);
+    expect(cov.missing).toEqual(["a.md", "m.md", "z.md"]);
+    expect(cov.ghosts).toEqual(["ghost-a.md", "ghost-b.md"]);
+  });
 });
 
 describe("computeIndexCoverage — excludePattern / includePattern partition", () => {

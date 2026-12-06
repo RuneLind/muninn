@@ -269,6 +269,26 @@ describe("sum-job-card: the banner's lifecycle", () => {
     expect(h.appended()).toContain("open the summary");
   });
 
+  test("clearing the banner also clears WHOSE it was", () => {
+    // "Empty banner, no owner" keeps the invariant total. Without the reset the
+    // owner id outlives the banner it described, and the next reader of it is
+    // deciding whether to erase something on screen.
+    const h = harness();
+    h.showJob("job-1", "T", "https://vimeo.com/1223358361", "vimeo");
+    h.connectSSE("job-1", "vimeo");
+    h.showCaptureOutcome("https://vimeo.com/1223358361", {
+      status: "pending",
+      tone: "notice",
+      jobId: "job-1",
+      sentence: "Already being captured",
+    });
+    expect(h.bannerOwner()).toBe("job-1");
+
+    h.showJob("job-2", "T2", "https://vimeo.com/2", "vimeo");
+    expect(h.bannerText()).toBe("");
+    expect(h.bannerOwner()).toBeNull();
+  });
+
   test("showJob drops BOTH tones, not just `visible`", () => {
     const h = harness();
     h.showCaptureOutcome("https://vimeo.com/1", {

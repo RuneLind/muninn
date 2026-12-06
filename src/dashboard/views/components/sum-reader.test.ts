@@ -28,6 +28,15 @@ function injectedBlock(): string {
 }
 
 describe("sum-reader: the injected functions", () => {
+  test("every exported function is injected, with the imports it calls, and nothing else is", () => {
+    const injected = [...injectedBlock().matchAll(/^\s{4}var (\w+) = function\b/gm)].map((m) => m[1]);
+    const exported = Object.entries(reader)
+      .filter(([, v]) => typeof v === "function")
+      .map(([k]) => k);
+    const imported = reader.READER_IMPORTS.map((f) => f.name);
+    expect(imported.sort()).toEqual(["extractYouTubeVideoId"]);
+    expect(injected.slice().sort()).toEqual([...exported, ...imported].sort());
+  });
 
   test("the injected copies run standalone and agree with the module", () => {
     const names = reader.READER_FUNCTIONS.map((f) => f.name);
