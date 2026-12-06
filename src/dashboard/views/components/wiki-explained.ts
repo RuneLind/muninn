@@ -43,7 +43,7 @@
 import { hashTargetFor, revealRange } from "./wiki-hash-target.ts";
 import { discussionHere, discussPageOn, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
-import { currentGroup, explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
+import { explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
 import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
 import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";

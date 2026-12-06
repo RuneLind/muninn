@@ -2217,9 +2217,9 @@ function buildWikiPageCss(): string {
          (.wiki-bc-break) starts row 2, the dates, the tools and 💬 Discuss.
          Row 1 never wraps: the trail is its only shrinkable item and the
          switch and «Mer» are pinned right, so «Mer» sits at the same x in both
-         lenses. Row 2 wraps within itself where its items do not fit;
-         nothing is added to the bar after it is drawn, so it never gains a
-         line under the reader. "e2e/wiki-copy-path.spec.ts"
+         lenses. Row 2 wraps within itself where its items do not fit. The
+         Explained crumb is not in the bar (PR 940), so an Explain turn never
+         gains it a line. "e2e/wiki-copy-path.spec.ts"
          sweeps 760–1920px in both selection states and holds the rule: the
          trail keeps a legible width, nothing overflows the pane, row 1 holds
          exactly the trail, the switch and «Mer». Vertical spacing is not the

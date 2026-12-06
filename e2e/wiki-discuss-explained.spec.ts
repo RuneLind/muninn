@@ -1183,7 +1183,7 @@ test("fix round 1 batch 3 (R4), ruling 2: a link in to a whole-page turn opens t
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   expect(new URL(page.url()).searchParams.has("turn")).toBe(false);
-  // The whole-page turn is the newest: its row is first, the passage's row is «current», as the crumb says.
+  // The whole-page turn is the newest: its row is first, the passage's row is «current».
   await page.locator('[data-conntab="explained"]').click();
   await expect(rowsEl(page)).toHaveCount(2);
   await expect(rowsEl(page).nth(0)).toHaveAttribute("data-explained-group", "page");

@@ -14,8 +14,8 @@
  *   the bar and, in Overview, the tools. Closed at each lens change and bar
  *   render (a new page, and an in-place reload of the same page, as after a
  *   fact check is appended), left as it is when the same lens is applied
- *   again. Nothing is added to the bar after it is drawn: the Explained crumb
- *   is not in it (PR 940). A tool is displayed while it is used, so
+ *   again. The Explained crumb is not in the bar (PR 940); the answer export's
+ *   count and message still land in `#wikiBcTools` after load. A tool is displayed while it is used, so
  *   its result shows and a surface it opened hands focus back to it; a message
  *   a tool writes while the tools are hidden is neither shown nor announced.
  *   Known gap: while the Ask Claude Code panel is open, hiding its opener
