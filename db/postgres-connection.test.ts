@@ -278,3 +278,65 @@ describe("openPostgres wiring", () => {
       .not.toContain("");
   });
 });
+
+describe("call sites", () => {
+  /**
+   * The pin that keeps this fix from going inert. A fourth `postgres(` written
+   * next year would compile, pass every test, work on a laptop and fail only in
+   * the pod — which is the exact failure mode this module was added for.
+   *
+   * Walked in JS rather than shelled out to `grep`: the first version of this
+   * test ran `grep -rn --include=*.ts …` through Bun's shell, which refused the
+   * unquoted glob, and `.nothrow()` turned the refusal into an empty result —
+   * i.e. the pin passed for finding nothing, on a tree that had eleven matches.
+   */
+  const EXEMPT = new Set([
+    // The one legitimate construction, and this file's prose about it.
+    "db/postgres-connection.ts",
+    "db/postgres-connection.test.ts",
+    // Provisions the local test database from `src/test/test-db-url.ts`, whose
+    // URLs are plain by construction — no nais URL ever reaches it.
+    "db/setup-test-db.ts",
+    // The negative control: it must construct raw clients to demonstrate the
+    // failures `openPostgres` removes.
+    "scripts/smoke-nais-db-tls.ts",
+  ]);
+
+  test("nothing constructs a postgres client except openPostgres", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join, relative } = await import("node:path");
+
+    const walk = (dir: string, out: string[] = []): string[] => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full, out);
+        else if (entry.name.endsWith(".ts")) out.push(full);
+      }
+      return out;
+    };
+
+    const root = join(import.meta.dir, "..");
+    const offenders: string[] = [];
+    // `scripts/` is walked too, and that is not thoroughness for its own sake:
+    // seven scripts there constructed their own clients, and they are exactly
+    // the operator tools a `kubectl debug` runs INSIDE the pod, against the
+    // nais URL, where a raw client fails on the startup packet.
+    for (const file of [
+      ...walk(join(root, "src")),
+      ...walk(join(root, "db")),
+      ...walk(join(root, "scripts")),
+    ]) {
+      const rel = relative(root, file);
+      // Tests dial the local test database directly and legitimately.
+      if (EXEMPT.has(rel) || rel.endsWith(".test.ts")) continue;
+      const lines = readFileSync(file, "utf8").split("\n");
+      lines.forEach((line, i) => {
+        const code = line.trim();
+        if (code.startsWith("*") || code.startsWith("//") || code.startsWith("/*")) return;
+        if (/(^|[^.\w])postgres\(/.test(line)) offenders.push(`${rel}:${i + 1}: ${code}`);
+      });
+    }
+
+    expect(offenders).toEqual([]);
+  });
+});
