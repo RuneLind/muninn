@@ -12,7 +12,7 @@
  *  3. F → rail and pane gone, article spans the layout; Esc restores; a reload
  *     does NOT bring focus back.
  *  4. `]` typed into the Ask textarea is a character, not a toggle.
- *  5. `m` hides the whole header and shows it again; the choice is remembered
+ *  5. ⇧M hides the whole header and shows it again (a plain `m` is «Mer»); the choice is remembered
  *     across a reload and on the other pages, and the reader's layout takes
  *     the freed height (it is sized against the header via `--header-h`).
  *
@@ -322,7 +322,7 @@ test.describe("Wiki pane toggles", () => {
     await expect(page.locator("#wikiConnStrip [data-pane-toggle='focus']")).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("m hides the whole header and shows it again, remembered across pages", async ({ page }) => {
+  test("⇧M hides the whole header and shows it again, remembered across pages; a plain m does not", async ({ page }) => {
     await open(page);
     const header = page.locator("body > header");
     await expect(header).toBeVisible();
@@ -332,7 +332,11 @@ test.describe("Wiki pane toggles", () => {
     expect(Math.round(shown.y)).toBeGreaterThan(0);
     expect(Math.round(shown.y + shown.height)).toBe(900);
 
+    // A plain m is the reader's «Mer» (wiki-key-sheet.ts), never the header.
     await page.locator("body").press("m");
+    await expect(header).toBeVisible();
+    await expect(page.locator("#wikiMoreBtn")).toHaveAttribute("aria-expanded", "true");
+    await page.locator("body").press("Shift+M");
     await expect(header).toBeHidden();
     // A short notice says how to bring it back, then goes.
     await expect(page.locator(".header-hint")).toHaveText(HEADER_HINT_TEXT);
@@ -352,9 +356,21 @@ test.describe("Wiki pane toggles", () => {
     const chat = (await page.locator(".sim-layout").boundingBox())!;
     expect([Math.round(chat.y), Math.round(chat.height)]).toEqual([0, 900]);
 
-    await page.locator("body").press("M");
+    // On /chat a plain m does nothing to the header either.
+    await page.locator("body").press("m");
+    await expect(header).toBeHidden();
+    await page.locator("body").press("Shift+M");
     await expect(header).toBeVisible();
     await expect(page.locator("header h1")).toBeVisible();
+    // …and on /plans (D3 names it): ⇧M hides it there too, and a plain m does not.
+    await page.goto(`${BASE}/plans`);
+    await expect(header).toBeVisible();
+    await page.locator("body").press("m");
+    await expect(header).toBeVisible();
+    await page.locator("body").press("Shift+M");
+    await expect(header).toBeHidden();
+    await page.locator("body").press("Shift+M");
+    await expect(header).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), HEADER_HIDDEN_KEY)).toBe("0");
   });
 
@@ -368,26 +384,26 @@ test.describe("Wiki pane toggles", () => {
     await expect(page.locator("body > header")).toBeVisible();
   });
 
-  test("m with a modifier held is not the toggle", async ({ page }) => {
+  test("⇧M with another modifier held is not the toggle", async ({ page }) => {
     await open(page);
     // Nothing focused, so the typing guard cannot be what refuses it.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    for (const chord of ["Control+m", "Alt+m", "Meta+m"]) {
+    for (const chord of ["Control+Shift+M", "Alt+Shift+M", "Meta+Shift+M"]) {
       await page.keyboard.press(chord);
       await expect(page.locator("body > header"), chord).toBeVisible();
     }
-    // The same unmodified key on the same focus does toggle.
-    await page.keyboard.press("m");
+    // ⇧M alone on the same focus does toggle.
+    await page.keyboard.press("Shift+M");
     await expect(page.locator("body > header")).toBeHidden();
   });
 
-  test("m is refused while the Tools menu or a dialog is open, and on key repeat", async ({ page }) => {
+  test("⇧M is refused while the Tools menu or a dialog is open, and on key repeat", async ({ page }) => {
     await open(page);
     const nav = page.locator("body > header");
     // The nav's own Tools ▾ menu, open: a <details> no dialog selector sees.
     await page.locator("details.nav-dropdown > summary").click();
     await expect(page.locator("details.nav-dropdown")).toHaveAttribute("open", "");
-    await page.keyboard.press("m");
+    await page.keyboard.press("Shift+M");
     await expect(nav, "Tools menu open").toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator("details.nav-dropdown")).not.toHaveAttribute("open", "");
@@ -400,11 +416,11 @@ test.describe("Wiki pane toggles", () => {
       document.body.appendChild(d);
     });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await page.keyboard.press("m");
+    await page.keyboard.press("Shift+M");
     await expect(nav, "dialog open").toBeVisible();
     await page.evaluate(() => document.getElementById("e2eDialog")?.remove());
     // A held key's repeats do not flicker it.
-    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "m", repeat: true, bubbles: true })));
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "M", shiftKey: true, repeat: true, bubbles: true })));
     await expect(nav, "repeat").toBeVisible();
   });
 

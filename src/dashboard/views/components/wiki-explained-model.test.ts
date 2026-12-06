@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { newTurn, type DiscussTurnView, type DiscussionView } from "./wiki-discuss-state.ts";
-import { currentGroup, EXPLAINED_LOADING, EXPLAINED_UNPLACED, explainedCrumbHtml, explainedGroups, explainedListHtml, explainedRead, firstWords, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type LoadKind, type OpenNow, type ReopenSource } from "./wiki-explained-model.ts";
+import { currentGroup, EXPLAINED_LOADING, EXPLAINED_UNPLACED, explainedGroups, explainedListHtml, explainedRead, firstWords, groupForLink, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, type LoadKind, type OpenNow, type ReopenSource } from "./wiki-explained-model.ts";
 import * as explainedModel from "./wiki-explained-model.ts";
 import { EXPLAIN_QUESTION, FOLLOW_QUESTION } from "./wiki-selection-menu-model.ts";
 
@@ -152,11 +152,9 @@ describe("«current» is the newest passage group (P5 fix round 1 batch 3): the 
     expect(rows[1]).toContain('<span class="wiki-explained-current">current</span>');
     expect(rows[2]).not.toContain("data-current");
   });
-  test("currentGroup, `&turn=current` and the crumb's words name that same group", () => {
+  test("currentGroup and `&turn=current` name that same group", () => {
     expect(currentGroup(groups)?.id).toBe("b");
     expect(groupForLink(groups, "current")?.id).toBe("b");
-    const g = currentGroup(groups)!;
-    expect(explainedCrumbHtml("x", g.passage!.selection, 2)).toContain("«beta words here» · 2 explained");
   });
   test("a group with no passage (a follow-up whose origin is outside the read, sent with none) is not «current» either", () => {
     const g = explainedGroups(view([turn({ id: "a", seq: 1, sel: "alpha words here" }), turn({ id: "f", seq: 2, sel: null, q: "more", origin: "gone" })]));
@@ -426,21 +424,6 @@ describe("reopenDecision: every cell", () => {
   });
   test("a memo is a reload's only: the same memo with a card placed since load still reopens on a reload (the open state decides, not the history)", () => {
     expect(reopenDecision({ source: "memo", open: "none", load: "reload", openedSinceLoad: true })).toEqual({ place: true, outcome: "card" });
-  });
-});
-
-// Fix round 1 batch 4 (4c): the crumb is compared by its text, which the
-// browser reads back as written whatever the escaping; its markup is not.
-describe("explainedCrumbText", () => {
-  test("the crumb button's text as a browser reads it back, for words with ' \" & and <", async () => {
-    const { Window } = await import("happy-dom");
-    const win = new Window();
-    for (const words of [`the Brief's Status line`, `a "quoted" word`, `R&D <tag> here`]) {
-      const box = win.document.createElement("div");
-      box.innerHTML = explainedCrumbHtml("crumb", words, 3);
-      expect(box.firstElementChild!.textContent).toBe(explainedModel.explainedCrumbText(words, 3));
-      expect(explainedModel.explainedCrumbText(words, 3)).toContain(" · 3 explained");
-    }
   });
 });
 

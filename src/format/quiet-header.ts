@@ -6,7 +6,8 @@
 
 import type { QuestionLanguage } from "./question-labels.ts";
 import type { IdLabels } from "./reader-lens.ts";
-import { isCalendarDay } from "./calendar-day.ts";
+import { daysSince, isCalendarDay } from "./calendar-day.ts";
+import { LENS_LABELS } from "./reader-lens.ts";
 
 type Lang = QuestionLanguage;
 
@@ -112,3 +113,43 @@ export function legendIds(labels: IdLabels | undefined, lang: Lang): { id: strin
     { id: `${qPrefix}4`, noun: labels?.[qPrefix]?.one ?? fallback.S },
   ];
 }
+
+/** «today», «1 day ago», «12 days ago» (Norwegian «i dag», «for 12 dager
+ *  siden») for a `YYYY-MM-DD` day, a time after it allowed (as frontmatter and
+ *  `updatedWords` take it); a future or unreadable day prints as written. */
+export function relativeDayWords(day: string, lang: Lang, now: Date): string {
+  const hit = ISO_DAY_RE.exec(day.trim());
+  const n = hit ? daysSince(`${hit[1]}-${hit[2]}-${hit[3]}`, now) : null;
+  if (n === null) return day;
+  if (lang === "no") return n === 0 ? "i dag" : `for ${n} ${n === 1 ? "dag" : "dager"} siden`;
+  return n === 0 ? "today" : `${n} ${n === 1 ? "day" : "days"} ago`;
+}
+
+/** The word before Overview's one date in the top bar (D8 in mimir
+ *  `plans/muninn-wiki-page-header-more`). */
+export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string }> = {
+  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet" },
+  en: { worked: "worked", updated: "updated", created: "created" },
+};
+
+/** The reader's keys, as the `?` sheet lists them, in this order. `m` and
+ *  `?` are the header's own; the rest are bound elsewhere in the reader
+ *  (`wiki-find-palette.ts`, `wiki-lens.ts`, `wiki-graph-view.ts`,
+ *  `wiki-panes.ts`, `theme.ts`, `shared-styles.ts`). */
+export const READER_KEYS: readonly { keys: readonly string[]; what: Record<Lang, string> }[] = [
+  { keys: ["/", "⌘K"], what: { no: "Finn en side", en: "Find a page" } },
+  { keys: ["v"], what: { no: `${LENS_LABELS.no.overview} ⇄ ${LENS_LABELS.no.all}`, en: `${LENS_LABELS.en.overview} ⇄ ${LENS_LABELS.en.all}` } },
+  { keys: ["m"], what: { no: "Mer", en: "More" } },
+  { keys: ["g"], what: { no: "Graf", en: "Graph" } },
+  { keys: ["f"], what: { no: "Fokus og fullskjerm", en: "Focus and full screen" } },
+  { keys: ["]"], what: { no: "Høyre panel", en: "Right pane" } },
+  { keys: ["t"], what: { no: "Tema", en: "Theme" } },
+  { keys: ["⇧M"], what: { no: "Skjul eller vis toppmenyen", en: "Hide or show the site menu" } },
+  { keys: ["?"], what: { no: "Denne oversikten", en: "This sheet" } },
+  { keys: ["Esc"], what: { no: "Lukk", en: "Close" } },
+];
+
+export const KEY_SHEET_WORDS: Record<Lang, { title: string; keys: string; close: string }> = {
+  no: { title: "Taster og merker", keys: "Taster", close: "Lukk" },
+  en: { title: "Keys and marks", keys: "Keys", close: "Close" },
+};

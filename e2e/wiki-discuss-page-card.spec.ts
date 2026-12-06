@@ -789,13 +789,14 @@ test.describe("Wiki reader: the page card, «Ask here» in a card, the Explained
           expect(seen.cardInView, `the ${kind} card in view after the reload (${JSON.stringify(seen)})`).toBe(true);
         }
         if (kind === "passage" && state === "stale") {
-          // An unchanged row of the table: the crumb still scrolls to its card's passage.
+          // An unchanged row of the table: the Explained tab's current row still scrolls to its card's passage.
           await closeCard(page);
           await page.evaluate(() => void (document.getElementById("articleWrap")!.scrollTop = 0));
           expect((await revealed(page, DEEP)).inView).toBe(false);
-          await page.locator("#wikiExplainedCrumb").click();
+          await page.locator('[data-conntab="explained"]').click();
+          await page.locator("#explainedBody .wiki-explained-row[data-current] [data-explained-open]").click();
           await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
-          await expect.poll(async () => (await revealed(page, DEEP)).inView, { message: "the crumb's passage in view" }).toBe(true);
+          await expect.poll(async () => (await revealed(page, DEEP)).inView, { message: "the current row's passage in view" }).toBe(true);
         }
       });
     }

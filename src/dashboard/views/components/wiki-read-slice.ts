@@ -72,7 +72,6 @@ export const WIKI_READ_SLICE_HIDDEN_SELECTOR = [
   '[data-conntab="explained"]',
   '[data-pane-open="explained"]',
   "#explainedBody",
-  "#wikiExplainedCrumb",
   // P4's Apply and «Change the wording»: `POST /api/wiki/discuss/apply` is in the same group.
   "[data-discuss-apply]",
   "[data-discuss-reword]",

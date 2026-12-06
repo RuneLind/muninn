@@ -156,6 +156,8 @@ import { EXPLAINER_SANDBOX } from "../../../wiki/explainer-sandbox.ts";
 import { enhanceFactCheck } from "./wiki-factcheck-reader.ts";
 import { enhanceAnswerCards } from "./wiki-answer-cards.ts";
 import { mountAnswerExport, unmountAnswerExport } from "./wiki-answer-export.ts";
+import { barDatesHtml, barOneDateHtml } from "./wiki-bar-dates.ts";
+import { closeKeySheet, keySheetTemplateHtml, onHeaderKey } from "./wiki-key-sheet.ts";
 import {
   aboutOpenTag,
   applyHeaderLens,
@@ -896,13 +898,6 @@ let waitsCounted = false;
 // Shows "wiki / folder / page · updated" for the open page and hosts the
 // Explain affordance (a button shown only while a selection exists — see the
 // Select-to-Explain section). Hidden on the start view and on Ask answers.
-const WORKED_SLOT_TITLE = "The day an agent session last wrote this page (claude-usage's session ledger)";
-const CHANGED_SINCE_TITLE =
-  "Changed after the last session by something the ledger does not record: a hand edit, a script, a lint or sync commit";
-const ledgerReadTitle = (day: string) =>
-  `The session ledger was last read ${day}; this page changed after that, so whether a session wrote it is not known yet.`;
-const NO_SESSION_TITLE =
-  "No agent session write is recorded for this page (bulk passes are not counted). The date is the file's own.";
 function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage; idLabels?: IdLabels }): void {
   // A page render starts over: the previous page's provenance load is not wanted.
   abortProvLoad();
@@ -925,6 +920,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   closeShareDialogOnNavigate(m.relPath || m.name);
   // A walkthrough panel belongs to the page it was opened on.
   closeWalkthroughOnNavigate(m.relPath || null);
+  closeKeySheet(); // the keys sheet: its words are this page's language
   // The answer export belongs to the page that mounted it; the markdown path
   // mounts it again after this render, an explainer never does.
   unmountAnswerExport();
@@ -967,39 +963,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // the page; `updated` then appears only as a change after that session, or as
   // the fallback on a page no session wrote.
   const dates = pageHeaderDates(m, recencyNow(), { ledger: workedAxisOn, ledgerAsOfMs: workedGate?.asOfMs });
-  // The page changed after the ledger was last read: whether a session wrote
-  // it is not known yet, so the slots say when the ledger was read instead.
-  const noSessionTitle = dates.ledgerReadDay ? ledgerReadTitle(dates.ledgerReadDay) : NO_SESSION_TITLE;
-  const changedTitle = dates.ledgerReadDay ? ledgerReadTitle(dates.ledgerReadDay) : CHANGED_SINCE_TITLE;
-  const slots: string[] = [];
-  if (dates.created) slots.push("created " + esc(dates.created));
-  if (dates.worked) {
-    slots.push(
-      `<span class="wiki-bc-worked" title="${esc(WORKED_SLOT_TITLE)}">worked ${esc(dates.worked)}</span>`,
-    );
-  }
-  if (dates.updated) {
-    slots.push(
-      dates.changedSince
-        ? `<span class="wiki-bc-changed" title="${esc(changedTitle)}">updated ${esc(dates.updated)}</span>`
-        : dates.noSession
-          ? `<span class="wiki-bc-fallback" title="${esc(noSessionTitle)}">updated ${esc(dates.updated)}</span>`
-          : "updated " + esc(dates.updated),
-    );
-  }
-  if (dates.noSession) {
-    slots.push(
-      `<span class="wiki-bc-nosession" title="${esc(noSessionTitle)}">` +
-        (dates.ledgerReadDay ? `ledger read ${esc(dates.ledgerReadDay)}` : "no session") +
-        "</span>",
-    );
-  }
-  // State T/T0 (D15): the window holds only touches or pass markers for this
-  // page, so the dates above are not focused work — the mark names the touch.
-  if (dates.touched) {
-    slots.push(`<span class="wiki-bc-touched" title="${esc(touchedLine(dates.touched))}">touched ${esc(dates.touched.label)}</span>`);
-  }
-  const dateHtml = slots.length ? '<span class="wiki-bc-date">' + slots.join(" · ") + "</span>" : "";
+  const dateHtml = barDatesHtml(dates);
   // The quiet header: trail, lens switch (`enhanceLens` puts it after the
   // trail), «Mer», the tools it reveals in Overview, 💬 Discuss, the legend row.
   const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
@@ -1007,6 +971,9 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
     "</div>" + barMoreHtml(lang) +
+    // Row 2 (D2): the one date Overview shows at rest, then the tools.
+    '<span class="wiki-bc-break" aria-hidden="true"></span>' +
+    barOneDateHtml(dates, lang, new Date(recencyNow()), !!m.updated?.trim()) +
     `<div class="wiki-bc-tools" id="${BAR_TOOLS_ID}">` +
     dateHtml +
     // ⧉ Copy path — first in the action cluster because it is about the trail to
@@ -1033,7 +1000,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     // Take this page into a real chat thread: a primary action, in the bar in
     // every lens — see `discussArticleBtnHtml`.
     discussArticleBtnHtml() +
-    barLegendHtml(lang, reader?.idLabels);
+    barLegendHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels);
   wireBarMore(el);
   el.style.display = "flex";
 }
@@ -1043,6 +1010,7 @@ function hideBreadcrumb(): void {
   if (el) el.style.display = "none";
   unmountAnswerExport(); // an Ask answer, the start view or an issue graph: no page
   closeWalkthroughOnNavigate(null);
+  closeKeySheet();
   // No page is open any more, so there is nothing for the Discuss button to act
   // on. Leaving the last page stamped here is the stale-state trap: the button is
   // hidden with the breadcrumb, but every other path that reads `currentArticle`
@@ -2858,6 +2826,8 @@ export function boot(): { dispose(): void } {
     if (!lensKeyToggles(readerKeyEventOf(e))) return;
     if (toggleLens(document.getElementById("articleWrap")!)) e.preventDefault();
   });
+  // `m` opens «Mer», `?` the keys and marks sheet (wiki-key-sheet.ts).
+  document.addEventListener("keydown", onHeaderKey);
   // ── Event wiring (all clicks delegated) ───────────────────────────────
   document.body.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;

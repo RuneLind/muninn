@@ -3,17 +3,19 @@
  * The quiet header ("A — quiet header"): the reader's top bar and article
  * head, one markup for both lenses, with the lens deciding what shows.
  *
- * - **Top bar.** In order: the trail, the lens switch, «Mer ▾», the
- *   secondary tools (dates, copy path, locate, Fact check, Ask Claude Code,
- *   Share, Felles, the answer export) in one container, `#wikiBcTools`, then
- *   💬 Discuss at the row's right edge and the legend row; no node moves. «Mer»
- *   is a disclosure toggled only by its button ({@link setBarMore}): open, it
- *   displays the legend as an in-flow row of the bar and, in Overview, the
- *   tools, which appear after it, so it holds still (the Overview trail does
- *   not grow). Closed at each lens change and bar render (a new page, and an
- *   in-place reload of the same page, as after a fact check is appended), left
- *   as it is when the same lens is applied again. A late item goes before the
- *   legend row ({@link appendToBar}). A tool is displayed while it is used, so
+ * - **Top bar**, two rows in both lenses (D2 in mimir
+ *   `plans/muninn-wiki-page-header-more`). Row 1: the trail, which grows, then
+ *   the lens switch and «Mer ▾», pinned right. A break, then row 2: Overview's
+ *   one date (`wiki-bar-dates.ts`), the secondary tools (dates, copy path,
+ *   locate, Fact check, Ask Claude Code, Share, Felles, the answer export) in
+ *   one container, `#wikiBcTools`, 💬 Discuss, and the legend row; no node
+ *   moves. «Mer» is a disclosure toggled by its button or `m`
+ *   ({@link toggleBarMore}): open, it displays the legend as an in-flow row of
+ *   the bar and, in Overview, the tools. Closed at each lens change and bar
+ *   render (a new page, and an in-place reload of the same page, as after a
+ *   fact check is appended), left as it is when the same lens is applied
+ *   again. The Explained crumb is not in the bar (PR 940); the answer export's
+ *   count and message still land in `#wikiBcTools` after load. A tool is displayed while it is used, so
  *   its result shows and a surface it opened hands focus back to it; a message
  *   a tool writes while the tools are hidden is neither shown nor announced.
  *   Known gap: while the Ask Claude Code panel is open, hiding its opener
@@ -129,7 +131,8 @@ export function wireAbout(root: ParentNode): void {
 
 // ── The top bar's «Mer» ───────────────────────────────────────────────────
 
-function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
+/** What the marks mean: «Mer»'s row, and the `?` sheet's second half. */
+export function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
   const w = HEAD_WORDS[lang];
   const states = Object.entries(PLAN_STATE_WORDS[lang])
     .map(([s, word]) => `<span class="wiki-legend-state"><span class="wiki-sl-dot plan-${esc(s)}" aria-hidden="true"></span>${esc(word)}</span>`)
@@ -152,7 +155,7 @@ export function barMoreHtml(lang: Lang): string {
   return (
     `<div class="wiki-bc-more">` +
     // Titled for no lens (All's); `setBarMore` picks one per lens.
-    `<button type="button" class="wiki-bc-more-btn" id="${MORE_BTN_ID}" aria-expanded="false" aria-controls="${MORE_POP_ID}" title="${esc(w.moreTitleLegend)}" data-title-tools="${esc(w.moreTitle)}" data-title-legend="${esc(w.moreTitleLegend)}">${esc(w.more)} <span aria-hidden="true">▾</span></button>` +
+    `<button type="button" class="wiki-bc-more-btn" id="${MORE_BTN_ID}" aria-expanded="false" aria-controls="${MORE_POP_ID}" aria-keyshortcuts="m" title="${esc(w.moreTitleLegend)} (m)" data-title-tools="${esc(w.moreTitle)} (m)" data-title-legend="${esc(w.moreTitleLegend)} (m)">${esc(w.more)} <span aria-hidden="true">▾</span><kbd class="wiki-bc-kbd" aria-hidden="true">m</kbd></button>` +
     `</div>`
   );
 }
@@ -161,14 +164,6 @@ export function barMoreHtml(lang: Lang): string {
  *  under the others. */
 export function barLegendHtml(lang: Lang, idLabels?: IdLabels): string {
   return `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>${legendHtml(lang, idLabels)}</div>`;
-}
-
-/** Add `html` to the bar after everything but the legend row, so a late item
- *  comes before the legend in tab order too (CSS keeps the row last on screen). */
-export function appendToBar(bar: HTMLElement, html: string): void {
-  const pop = bar.querySelector(`:scope > #${MORE_POP_ID}`);
-  if (pop) pop.insertAdjacentHTML("beforebegin", html);
-  else bar.insertAdjacentHTML("beforeend", html);
 }
 
 /** Set «Mer» open or closed in `bar` for its lens (`data-lens`; none, as on an
@@ -191,8 +186,17 @@ function setBarMore(bar: HTMLElement, open: boolean, lens = bar.dataset.lens, fo
   if (focus) refocus(had, null, bar);
 }
 
-/** Wire «Mer» in a freshly drawn bar: its button is the only thing that
- *  opens or closes it. The bar has no lens until one is applied. */
+/** Open or close «Mer» in `bar`, as its button does: what the `m` key calls.
+ *  False when the bar has no «Mer» or is not displayed (the start view). */
+export function toggleBarMore(bar: HTMLElement | null): boolean {
+  const btn = bar?.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
+  if (!bar || !btn || !displayed(btn)) return false;
+  setBarMore(bar, btn.getAttribute("aria-expanded") !== "true");
+  return true;
+}
+
+/** Wire «Mer»'s button in a freshly drawn bar (`m` reaches it through
+ *  {@link toggleBarMore}). The bar has no lens until one is applied. */
 export function wireBarMore(bar: HTMLElement): void {
   delete bar.dataset.lens;
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
@@ -289,15 +293,25 @@ export function quietHeaderCss(): string {
     .wiki-bc-more-btn:hover, .wiki-bc-more-btn:focus-visible, .wiki-bc-more-btn[aria-expanded="true"] {
       background: var(--tint-neutral); color: var(--text-primary);
     }
-    /* 💬 Discuss at the row's right edge, after the tools. */
-    .wiki-breadcrumb > .wiki-bc-discuss { margin-left: auto; }
-    /* Overview: the trail neither grows nor yields to the tools «Mer» reveals
-       after it, so «Mer» holds still; it is capped to leave the switch, «Mer»
-       and Discuss room on its row (with the gaps 288px in English, 276px in
-       Norwegian, measured 2026-12-03; a switch with the Agent button is wider
-       and sends Discuss to the next row). All keeps the trail's grow, so the
-       tools share its row (e2e/wiki-copy-path.spec.ts). */
-    .wiki-breadcrumb[data-lens="overview"] > .wiki-bc-trail { flex: 0 1 auto; max-width: max(160px, 100% - 300px); }
+    .wiki-bc-kbd {
+      margin-left: 6px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--border-secondary);
+      font-family: var(--font-mono, monospace); font-size: 10px; font-weight: 500; color: var(--text-muted);
+    }
+    /* Row 2 starts here in both lenses: a zero-height full-width item on a
+       line of its own. The bar's row-gap is 0 (wiki-page.ts); everything
+       after the break carries a 7px top margin, so row 2's first line and
+       each line it wraps to sit 7px under the line above. */
+    .wiki-bc-break { flex: 0 0 100%; height: 0; }
+    .wiki-bc-break ~ *, .wiki-bc-break ~ .wiki-bc-tools > * { margin-top: 7px; }
+    /* Overview shows one date (wiki-bar-dates.ts), «Mer» open or closed; the
+       slots are in its title. All and an explainer (no lens) show every slot. */
+    .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
+    .wiki-breadcrumb[data-lens="overview"] .wiki-bc-tools .wiki-bc-date { display: none; }
+    .wiki-bc-date-one { flex-shrink: 0; }
+    /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
+    .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
+    /* A touched-only page's date (D15): the rail's dotted mark. */
+    .wiki-bc-date-one.wiki-bc-date-touched { text-decoration: underline dotted; text-underline-offset: 2px; }
     /* The legend: a row of the bar in flow, under the rest, whatever is
        appended to the bar after it. */
     .wiki-bc-pop { order: 1; flex: 1 0 100%; min-width: 0; padding-top: 7px; border-top: 1px solid var(--border-secondary); font-size: 12px; }

@@ -620,15 +620,15 @@ ${paletteTokenStyles()}
     .hover-wash:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 `;
 
-/** localStorage key for the header's hidden state, toggled with `m`. */
+/** localStorage key for the header's hidden state, toggled with ⇧M. */
 export const HEADER_HIDDEN_KEY = "muninn-header-hidden";
 /** The class on `<html>` that hides the header. It also sets `--header-h` to
  *  0, which the pages sized against the header (`calc(100vh - var(--header-h,
  *  …))`) read, so their content takes the freed height. */
 export const HEADER_HIDDEN_CLASS = "header-hidden";
-/** The short notice shown when `m` hides the header. */
+/** The short notice shown when ⇧M hides the header. */
 export const HEADER_HINT_CLASS = "header-hint";
-export const HEADER_HINT_TEXT = "Header hidden — press m to show it";
+export const HEADER_HINT_TEXT = "Header hidden — press ⇧M to show it";
 
 type NavPage = "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira";
 
@@ -729,14 +729,15 @@ export function renderNav(
         } catch (e) { /* storage unavailable: keep the bare link */ }
       });
 `;
-  // `m` hides or shows the whole header, remembered per browser. Applied to
-  // `<html>` before the header is parsed, so a hidden header never flashes. The
-  // key is refused while typing, with a modifier, on repeat, while the Tools ▾
+  // ⇧M hides or shows the whole header, remembered per browser (a plain `m` is
+  // the wiki reader's «Mer»). Applied to `<html>` before the header is parsed,
+  // so a hidden header never flashes. The key needs Shift and is refused while
+  // typing, with Ctrl, ⌘ or Alt, on repeat, while the Tools ▾
   // menu is open and while a modal or menu is on screen — the reader's own
   // single-key rules (`navMenuOpen`, `modalOpen`). On the pod, where the wiki
   // read slice is role `user`'s surface, that role starts with the header
   // hidden and its first such load says how to bring it back, once. A choice
-  // made with `m` is stored and beats the default, for every role. Off the pod
+  // made with ⇧M is stored and beats the default, for every role. Off the pod
   // role `user` reaches only /chat, whose bot selector is in the header.
   const headerHiddenByDefault = !linksForRole && servesWikiReadSliceOnly(profile);
   const navToggle = `
@@ -780,7 +781,9 @@ export function renderNav(
       var modalOpen = ${modalOpen.toString()};
       var navMenuOpen = ${navMenuOpen.toString()};
       document.addEventListener('keydown', function(e) {
-        if (e.key !== 'm' && e.key !== 'M') return;
+        // ⇧M only: a plain m is the wiki reader's «Mer» (wiki-key-sheet.ts). With
+        // Caps Lock on, Shift+m reads as 'm' with Shift held on Windows and Linux.
+        if ((e.key !== 'M' && e.key !== 'm') || !e.shiftKey) return;
         if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
         var t = e.target;
         if (t && (['INPUT','TEXTAREA','SELECT'].includes(t.tagName) || t.isContentEditable)) return;
@@ -851,7 +854,7 @@ ${wikiNavRewrite}      // Close the Tools ▾ dropdown on outside-click / Escape
   </script>
   <header>
     <div class="header-left">
-      <h1 title="Press m to hide or show the header"><span>M</span>uninn</h1>
+      <h1 title="Press ⇧M (Shift+M) to hide or show the header"><span>M</span>uninn</h1>
       ${!linksForRole ? "" : `<nav>
         ${link("dashboard", "/", "Dashboard")}
         ${link("agents", "/agents", "Agents")}

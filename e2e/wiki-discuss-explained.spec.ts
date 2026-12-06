@@ -698,52 +698,18 @@ test("fix round 1 batch 4 (4b): a mark drawn earlier in the same text node keeps
   expect(await flashedCopy(page, "QZW")).toBe(14);
 });
 
-test("fix round 1 batch 4 (4c): the crumb for a passage with an apostrophe is the same button across repaints", async ({ page }) => {
+// PR 940 (Rune, 2026-12-06): no Explained crumb in the top bar. An Explain
+// turn adds nothing to the bar, so the bar keeps its height and the article
+// does not move; the ✨ marks and the Explained tab lead to the passages.
+test("PR 940: an Explain turn adds nothing to the top bar, which keeps its height", async ({ page }) => {
   test.setTimeout(300_000);
   await openPage(page);
+  const barHeight = () => page.locator("#wikiBreadcrumb").evaluate((el) => Math.round(el.getBoundingClientRect().height));
+  const before = await barHeight();
   await explain(page, "Brief's Status", "compares the frontmatter");
-  const crumb = page.locator("#wikiExplainedCrumb");
-  await expect(crumb).toContainText("«Brief's Status» · 1 explained");
-  await crumb.evaluate((el) => ((el as HTMLElement & { probe?: number }).probe = 1));
-  // Showing the tab repaints the crumb (and the list).
-  await page.locator('[data-conntab="explained"]').click();
-  await expect(rowsEl(page)).toHaveCount(1);
-  await page.waitForTimeout(300);
-  expect(await page.locator("#wikiExplainedCrumb").evaluate((el) => (el as HTMLElement & { probe?: number }).probe ?? null)).toBe(1);
-});
-
-test("PR 930 fix round 1 batch 7: the crumb sits in the bar's rows above «Mer»'s legend row, before it in tab order", async ({ page }) => {
-  test.setTimeout(300_000);
-  await openPage(page);
-  await explain(page, "Brief's Status", "compares the frontmatter");
-  const crumb = page.locator("#wikiExplainedCrumb");
-  await expect(crumb).toBeVisible();
-  const where = () =>
-    page.evaluate(() => {
-      const c = document.getElementById("wikiExplainedCrumb")!;
-      const pop = document.getElementById("wikiMorePop")!;
-      const bar = document.getElementById("wikiBreadcrumb")!;
-      return {
-        crumbTop: c.getBoundingClientRect().top,
-        crumbBottom: c.getBoundingClientRect().bottom,
-        legendTop: pop.getBoundingClientRect().top,
-        barBottom: bar.getBoundingClientRect().bottom,
-        beforeLegend: !!(c.compareDocumentPosition(pop) & Node.DOCUMENT_POSITION_FOLLOWING),
-        inBar: c.parentElement === bar,
-      };
-    });
-  await page.locator("#wikiMoreBtn").click();
-  await expect(page.locator("#wikiMorePop")).toBeVisible();
-  const open = await where();
-  expect(open.inBar).toBe(true);
-  expect(open.beforeLegend).toBe(true);
-  expect(open.crumbTop).toBeLessThan(open.legendTop);
-  expect(open.crumbBottom).toBeLessThanOrEqual(open.legendTop);
-  await page.locator("#wikiMoreBtn").click();
-  await expect(page.locator("#wikiMorePop")).toBeHidden();
-  const closed = await where();
-  await expect(crumb).toBeVisible();
-  expect(closed.crumbBottom).toBeLessThanOrEqual(closed.barBottom);
+  await expect(page.locator("#articleWrap [data-explained-mark]").first()).toBeVisible();
+  await expect(page.locator("#wikiBreadcrumb .wiki-explained-crumb")).toHaveCount(0);
+  expect(await barHeight()).toBe(before);
 });
 
 test("a phrase that stands twice: the mark is at the selected copy, and Explain on the other copy runs a turn", async ({ page }) => {
@@ -1217,14 +1183,13 @@ test("fix round 1 batch 3 (R4), ruling 2: a link in to a whole-page turn opens t
   await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(1);
   await expect(page.locator('[data-conntab="explained"]')).not.toHaveClass(/\bactive\b/);
   expect(new URL(page.url()).searchParams.has("turn")).toBe(false);
-  // The whole-page turn is the newest: its row is first, the passage's row is «current», as the crumb says.
+  // The whole-page turn is the newest: its row is first, the passage's row is «current».
   await page.locator('[data-conntab="explained"]').click();
   await expect(rowsEl(page)).toHaveCount(2);
   await expect(rowsEl(page).nth(0)).toHaveAttribute("data-explained-group", "page");
   await expect(rowsEl(page).nth(0)).not.toHaveAttribute("data-current", "");
   await expect(rowsEl(page).nth(1)).toHaveAttribute("data-current", "");
   await expect(rowsEl(page).nth(1)).toHaveAttribute("data-explained-group", (await ledger())[0]!.id);
-  await expect(page.locator("#wikiExplainedCrumb")).toContainText("«TWFA» · 1 explained");
   // The whole-page row opens the page card, closed first.
   await pageCard.locator("[data-sel-card-close]").click();
   await expect(pageCard).toHaveCount(0);

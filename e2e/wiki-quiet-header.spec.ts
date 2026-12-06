@@ -35,7 +35,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
-import { token } from "./contrast.ts";
+import { contrastOf, token } from "./contrast.ts";
 import { countFirstScreen } from "../scripts/first-screen-measure.ts";
 import { LENS_KEY } from "../src/format/reader-lens.ts";
 import { COPIED_MS } from "../src/dashboard/views/components/copy-path.ts";
@@ -262,14 +262,25 @@ async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "ove
 const FIRST_SCREEN_OVERVIEW = [
   "⌂ e2e-quiet/plans/Nye lyktestolper i par", // the trail, one item, cut at 40 chars by the measure
   "OversiktAlt", // the lens switch, one group
-  "Mer ▾", // «Mer», before the tools it reveals (hidden in Overview) and Discuss
-  "💬 Discuss", // Discuss, at the bar's right edge
+  "Mer ▾m", // «Mer» with its key cap, pinned right of row 1
+  "💬 Discuss", // Discuss, row 2 (no bar date: the status line has `updated`, and no session wrote it)
   "Pågår", // the state word (plan_status: in-flight)
   "oppdatert 14.03", // `updated`, this year, so no year printed
   "✋ 2 venter på deg", // the lane control: the viewer's utvikler lane, two steps
   "Om siden ▾", // «Om siden», closed
 ];
 
+// The bar's children in order (D2, plans/muninn-wiki-page-header-more): row 1 is
+// the trail, the switch and «Mer»; the break; row 2 is Overview's one date where
+// the page has one, the tools and Discuss; then the legend row and the `?`
+// sheet's template. The one date's place is pinned where it is drawn.
+const BAR_ORDER = ["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-break", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-pop", "TEMPLATE"];
+const barOrder = (page: Page) =>
+  page.locator("#wikiBreadcrumb").evaluate((bc) =>
+    Array.from(bc.children)
+      .map((c) => (c.tagName === "TEMPLATE" ? "TEMPLATE" : c.className.split(" ")[0]!))
+      .filter((c, i, all) => c !== "wiki-bc-date-one" || all[i - 1] === "wiki-bc-break"),
+  );
 const lensOf = (page: Page) =>
   page.locator(".wiki-article").evaluate((el) => (el.classList.contains("lens-overview") ? "overview" : "all"));
 const about = (page: Page) => page.locator("#wikiAboutPage");
@@ -324,9 +335,8 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator("#wikiBreadcrumb > #wikiBcTools")).toHaveCount(1);
     await expect(page.locator("#wikiBreadcrumb #wikiFactcheckArticleBtn")).toBeVisible();
     await expect(page.locator("#wikiBreadcrumb .wiki-bc-copy").first()).toBeVisible();
-    // Order in the bar: trail, switch, «Mer», tools, Discuss, the legend row.
-    const order = await page.locator("#wikiBreadcrumb").evaluate((bc) => Array.from(bc.children).map((c) => c.className.split(" ")[0]));
-    expect(order.slice(0, 6)).toEqual(["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-pop"]);
+    // Order in the bar: row 1 trail, switch, «Mer»; the break; row 2 tools, Discuss; the legend row.
+    expect(await barOrder(page)).toEqual(BAR_ORDER);
   });
 
   test("«Om siden» opens and closes for this view; v swaps the lens and the header follows", async ({ page }) => {
@@ -749,8 +759,8 @@ test.describe("Wiki reader: the quiet header", () => {
 
   // PR 930 fix round 1 batch 8, finding 3: «Mer»'s title names the tools only where it shows them.
   test("«Mer»'s title follows the lens: Overview, v, v, a page opened in All, another page", async ({ page }) => {
-    const TOOLS = "Flere verktøy og forklaring av merkene";
-    const LEGEND = "Forklaring av merkene";
+    const TOOLS = "Flere verktøy og forklaring av merkene (m)";
+    const LEGEND = "Forklaring av merkene (m)";
     const titleFor = async () => ((await lensOf(page)) === "overview" ? TOOLS : LEGEND);
     await open(page);
     await expect(more(page)).toHaveAttribute("title", TOOLS);
@@ -796,7 +806,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
     await expect(pop(page)).toBeHidden();
     // No lens, so the legend only, as drawn and after «Mer» is used (an explainer's bar is in English).
-    await expect(more(page)).toHaveAttribute("title", "What the marks mean");
+    await expect(more(page)).toHaveAttribute("title", "What the marks mean (m)");
     const fc = page.locator("#wikiFactcheckArticleBtn");
     await expect(fc).toBeVisible();
     await more(page).click();
@@ -805,7 +815,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(pop(page)).toBeHidden();
     await expect(fc).toBeVisible();
     await expect(more(page)).toHaveAttribute("aria-controls", "wikiMorePop");
-    await expect(more(page)).toHaveAttribute("title", "What the marks mean");
+    await expect(more(page)).toHaveAttribute("title", "What the marks mean (m)");
   });
 
   test("with «Mer» open the scroller under the bar still lands an in-page jump in view", async ({ page }) => {
@@ -826,8 +836,6 @@ test.describe("Wiki reader: the quiet header", () => {
 
   // Fix round 1 batch 7 (finding 1): «Mer» sits before the tools it reveals,
   // so pressing it moves nothing a second click could land on.
-  const BAR_ORDER = ["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-pop"];
-  const barOrder = (page: Page) => page.locator("#wikiBreadcrumb").evaluate((bc) => Array.from(bc.children).map((c) => c.className.split(" ")[0]));
   const moreBox = (page: Page) => page.evaluate(() => {
     const r = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
     return { x: r.x, y: r.y, w: r.width, h: r.height };
@@ -835,26 +843,33 @@ test.describe("Wiki reader: the quiet header", () => {
   const sameBox = (a: { x: number; y: number; w: number; h: number }, b: typeof a, what: string) => {
     for (const k of ["x", "y", "w", "h"] as const) expect(Math.abs(a[k] - b[k]), `${what}: ${k} ${a[k]} → ${b[k]}`).toBeLessThanOrEqual(0.5);
   };
-  /** How far 💬 Discuss's right edge sits from the bar's content edge. */
-  const discussGap = (page: Page) => page.evaluate(() => {
+  /** Row 1 and row 2 (D2): how far «Mer»'s right edge sits from the bar's
+   *  content edge, and whether 💬 Discuss starts below «Mer». */
+  const rows = (page: Page) => page.evaluate(() => {
     const bar = document.getElementById("wikiBreadcrumb")!;
     const edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
-    return Math.abs(edge - document.getElementById("wikiDiscussBtn")!.getBoundingClientRect().right);
+    const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+    const discuss = document.getElementById("wikiDiscussBtn")!.getBoundingClientRect();
+    return { moreGap: Math.abs(edge - more.right), discussBelow: discuss.top >= more.bottom - 1 };
   });
   for (const width of [390, 768, 1100, 1500]) {
-    test(`«Mer» holds still when pressed at ${width}px, short and long trail, both lenses; the bar's order; Discuss at the right edge`, async ({ page }) => {
+    test(`«Mer» holds still when pressed at ${width}px, short and long trail, both lenses, at one place in both; the bar's order; Discuss on row 2`, async ({ page }) => {
       for (const rel of [REL, LONG_TITLE_REL]) {
+        const xByLens: number[] = [];
         for (const lens of ["overview", "all"] as const) {
           await open(page, { rel, lens, width });
           const what = `${rel} ${lens} ${width}px`;
           expect(await barOrder(page), what).toEqual(BAR_ORDER);
           const before = await moreBox(page);
-          expect(await discussGap(page), `${what} Discuss edge`).toBeLessThanOrEqual(1);
+          xByLens.push(before.x);
+          const r = await rows(page);
+          expect(r.moreGap, `${what} «Mer» pinned right`).toBeLessThanOrEqual(1);
+          expect(r.discussBelow, `${what} Discuss on row 2`).toBe(true);
           await more(page).click();
           await expect(more(page)).toHaveAttribute("aria-expanded", "true");
           if (lens === "overview") await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
           sameBox(before, await moreBox(page), `${what} open`);
-          expect(await discussGap(page), `${what} open: Discuss edge`).toBeLessThanOrEqual(1);
+          expect((await rows(page)).discussBelow, `${what} open: Discuss on row 2`).toBe(true);
           await more(page).click();
           await expect(more(page)).toHaveAttribute("aria-expanded", "false");
           sameBox(before, await moreBox(page), `${what} closed again`);
@@ -863,6 +878,8 @@ test.describe("Wiki reader: the quiet header", () => {
             expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} page scroll`).toBeLessThanOrEqual(0);
           }
         }
+        // Acceptance 1: «Mer»'s left edge is the same in both lenses.
+        expect(Math.abs(xByLens[0]! - xByLens[1]!), `${rel} ${width}px «Mer» x across lenses`).toBeLessThanOrEqual(0.5);
       }
     });
   }
@@ -1122,6 +1139,222 @@ test.describe("Wiki reader: the quiet header", () => {
     });
   }
 
+  // D8 (plans/muninn-wiki-page-header-more): Overview shows one date on row 2,
+  // every slot in its title; All shows the slots. A page whose status line has
+  // a date (`updated`) gets none here: the measure above pins that case.
+  test("Overview's one bar date on a page with no `updated`; All's slots instead", async ({ page }) => {
+    await open(page, { rel: CREATED_REL });
+    const one = page.locator("#wikiBreadcrumb > .wiki-bc-date-one");
+    await expect(one).toBeVisible();
+    // The file was written today, so `pageHeaderDates` gives an update: the word follows the slot.
+    await expect(one).toHaveText(/^(oppdatert|opprettet) (i dag|for \d+ dag(er)? siden)$/);
+    await expect(one).toHaveAttribute("title", new RegExp(`created ${YEAR}-05-04`));
+    await expect(page.locator("#wikiBcTools .wiki-bc-date")).toBeHidden();
+    const r = await page.evaluate(() => {
+      const one = document.querySelector("#wikiBreadcrumb > .wiki-bc-date-one")!.getBoundingClientRect();
+      const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+      return one.top >= more.bottom - 1;
+    });
+    expect(r, "the date is on row 2").toBe(true);
+    // «Mer» open in Overview: the tools show, the slot list stays hidden (the one date says it).
+    await more(page).click();
+    await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
+    await expect(page.locator("#wikiBcTools .wiki-bc-date")).toBeHidden();
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("all");
+    await expect(one).toBeHidden();
+    await expect(page.locator("#wikiBcTools .wiki-bc-date")).toBeVisible();
+  });
+
+  // D3: `m` opens and closes «Mer», ⇧M is the site menu's, typing is typing.
+  test("m opens and closes «Mer» in both lenses; ⇧M leaves it; m in a text field is a character", async ({ page }) => {
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { lens });
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.keyboard.press("m");
+      await expect(more(page), lens).toHaveAttribute("aria-expanded", "true");
+      await expect(pop(page)).toBeVisible();
+      if (lens === "overview") await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
+      await page.keyboard.press("m");
+      await expect(more(page), lens).toHaveAttribute("aria-expanded", "false");
+      await page.keyboard.press("Shift+M");
+      await expect(more(page), `${lens} ⇧M`).toHaveAttribute("aria-expanded", "false");
+      await page.keyboard.press("Shift+M");
+    }
+    await page.locator(".wiki-conn-tab[data-conntab='ask']").click();
+    const input = page.locator("#wikiAskInput");
+    await input.click();
+    await input.press("m");
+    await input.press("?");
+    await expect(input).toHaveValue("m?");
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#wikiKeySheet")).toHaveCount(0);
+  });
+
+  // D3: `?` opens the keys and marks sheet, a modal that holds focus and every key.
+  test("? opens the keys sheet: focus inside, no reader key under it, Escape and a click outside close it", async ({ page }) => {
+    await open(page);
+    await more(page).focus();
+    await page.keyboard.press("?");
+    const sheet = page.locator("#wikiKeySheet");
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toHaveAttribute("role", "dialog");
+    await expect(sheet).toHaveAttribute("aria-modal", "true");
+    await expect(sheet.locator(".wiki-key-row")).toHaveCount(10);
+    await expect(sheet.locator(".wiki-legend-pair")).toHaveText(["D7Beslutning", "S4Spørsmål"]);
+    await expect(sheet.locator(".wiki-key-sheet-close")).toBeFocused();
+    const before = await page.evaluate(() => ({
+      theme: document.documentElement.getAttribute("data-theme"),
+      cls: document.documentElement.className,
+      lens: document.querySelector(".wiki-article")!.classList.contains("lens-overview"),
+      focusMode: !!document.querySelector("#wikiFocusExit:not([hidden])"),
+      fs: !!document.fullscreenElement,
+    }));
+    for (const k of ["f", "t", "v", "g", "]", "m", "Tab"]) await page.keyboard.press(k);
+    await expect(sheet.locator(".wiki-key-sheet-close")).toBeFocused();
+    const after = await page.evaluate(() => ({
+      theme: document.documentElement.getAttribute("data-theme"),
+      cls: document.documentElement.className,
+      lens: document.querySelector(".wiki-article")!.classList.contains("lens-overview"),
+      focusMode: !!document.querySelector("#wikiFocusExit:not([hidden])"),
+      fs: !!document.fullscreenElement,
+    }));
+    expect(after).toEqual(before);
+    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
+    // A click outside the sheet closes it too.
+    await page.keyboard.press("?");
+    await expect(sheet).toBeVisible();
+    await page.mouse.click(5, 5);
+    await expect(sheet).toHaveCount(0);
+  });
+
+  // PR 940 fix round 1 batch 1: the sheet is opaque on a token the page defines,
+  // in both themes, compared to that token resolved on a probe (not a literal).
+  test("the keys sheet has an opaque background, the page's surface token, in light and dark", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page);
+      await page.keyboard.press("?");
+      const c = await page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.background = "var(--bg-surface)";
+        document.body.appendChild(probe);
+        const want = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return { got: getComputedStyle(document.getElementById("wikiKeySheet")!).backgroundColor, want };
+      });
+      expect(c.want, `${scheme}: the token resolves`).not.toMatch(/^rgba\(0, 0, 0, 0\)$|^transparent$/);
+      expect(c.got, scheme).toBe(c.want);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+  // PR 940 fix round 1 batch 1: a page change closes the sheet, like the Share dialog.
+  test("the keys sheet closes when the page changes (Back), and opens again on the new page", async ({ page }) => {
+    await open(page);
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
+    await page.keyboard.press("?");
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+    await page.evaluate(() => history.back());
+    await expect(page.locator(".wiki-article .tldr")).toBeVisible();
+    await expect(page.locator("#wikiKeySheet")).toHaveCount(0);
+    await expect(page.locator(".wiki-key-sheet-scrim")).toHaveCount(0);
+    await page.keyboard.press("?");
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+
+  // PR 940 fix round 1 batch 1: a press inside the sheet that ends outside it is a drag, not an outside click.
+  // PR 940 fix round 2 batch 2: the other direction, a press on the scrim released inside the sheet.
+  test("a drag from the scrim into the keys sheet leaves it open", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("?");
+    const title = (await page.locator(".wiki-key-sheet-title").boundingBox())!;
+    await page.mouse.move(5, 5);
+    await page.mouse.down();
+    await page.mouse.move(title.x + 4, title.y + title.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+
+  test("a drag from inside the keys sheet to the scrim leaves it open", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("?");
+    const title = (await page.locator(".wiki-key-sheet-title").boundingBox())!;
+    await page.mouse.move(title.x + 4, title.y + title.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(5, 5, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+
+  // PR 940 fix round 1 batch 2: rows 1 and 2 are 7px apart (the old
+  // single-row bar's wrap distance), not two gaps.
+  test("rows 1 and 2 are 7px apart, not two row-gaps", async ({ page }) => {
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { lens, width: 1500 });
+      const gap = await page.evaluate(() => {
+        // Row 2's first line: the topmost displayed item after the break (💬
+        // Discuss can sit on a later line where row 2 wraps).
+        const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+        const row2 = Array.from(document.querySelectorAll("#wikiBreadcrumb > .wiki-bc-break ~ *, #wikiBreadcrumb > .wiki-bc-break ~ #wikiBcTools > *"))
+          .map((c) => c.getBoundingClientRect())
+          .filter((r) => r.width > 0 && r.height > 0);
+        return Math.min(...row2.map((r) => r.top)) - more.bottom;
+      });
+      expect(gap, lens).toBeGreaterThanOrEqual(5);
+      expect(gap, lens).toBeLessThanOrEqual(9);
+    }
+  });
+
+  // PR 940 fix round 2 batch 1: All's dates are never clipped (D8: All keeps
+  // every date slot); row 2 wraps instead.
+  test("All shows every date slot, unclipped, from 760 to 1920px", async ({ page }) => {
+    await open(page, { lens: "all", width: 1920 });
+    const clipped: string[] = [];
+    for (let width = 760; width <= 1920; width += 40) {
+      await page.setViewportSize({ width, height: 950 });
+      const d = await page.locator("#wikiBcTools .wiki-bc-date").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      if (d.sw > d.cw) clipped.push(`${width}px: ${d.cw}/${d.sw}`);
+    }
+    expect(clipped.join("\n")).toBe("");
+  });
+
+  // PR 940 fix round 2 batch 1: every line of the bar after row 1 sits 7px
+  // below the one above it, row 2's own wrapped lines and the legend row too.
+  test("row 2's wrapped lines and the legend row sit 7px below the line above", async ({ page }) => {
+    await open(page, { lens: "all", width: 800 });
+    await more(page).click();
+    const gaps = await page.evaluate(() => {
+      const bar = document.getElementById("wikiBreadcrumb")!;
+      const boxes = Array.from(bar.querySelectorAll(":scope > *, :scope > #wikiBcTools > *"))
+        .map((c) => c.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      // Distinct lines by top edge, then each line's top minus the previous line's bottom.
+      const lines: { top: number; bottom: number }[] = [];
+      for (const r of boxes.sort((a, b) => a.top - b.top)) {
+        const l = lines.find((x) => r.top < x.bottom - 2);
+        if (l) l.bottom = Math.max(l.bottom, r.bottom);
+        else lines.push({ top: r.top, bottom: r.bottom });
+      }
+      return lines.slice(1).map((l, k) => Math.round(l.top - lines[k]!.bottom));
+    });
+    expect(gaps.length, `lines: ${gaps}`).toBeGreaterThanOrEqual(3);
+    for (const g of gaps) expect(g, `gaps ${gaps}`).toBeGreaterThanOrEqual(6);
+  });
+
+  // PR 940 fix round 1 batch 4: Overview's one date is text a new reader reads: ≥ 4.5:1 in both themes.
+  test("Overview's one bar date reads at 4.5:1 or better in light and dark", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page, { rel: CREATED_REL });
+      expect(await contrastOf(page.locator("#wikiBreadcrumb > .wiki-bc-date-one")), scheme).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test("English words", async ({ page }) => {
     await open(page, { wiki: WIKI_EN });
     const line = page.locator(".wiki-status-line");
@@ -1130,9 +1363,9 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(line.locator(".wiki-sl-waiting")).toHaveText("✋ 2 waiting for you");
     await expect(aboutBtn(page)).toHaveText(/^About this page/);
     await expect(more(page)).toHaveText(/^More/);
-    await expect(more(page)).toHaveAttribute("title", "More tools, and what the marks mean");
+    await expect(more(page)).toHaveAttribute("title", "More tools, and what the marks mean (m)");
     await page.keyboard.press("v");
-    await expect(more(page)).toHaveAttribute("title", "What the marks mean");
+    await expect(more(page)).toHaveAttribute("title", "What the marks mean (m)");
     await page.keyboard.press("v");
     await more(page).click();
     await expect(pop(page).locator(".wiki-legend-pair")).toHaveText(["D7Decision", "S4Question"]);
