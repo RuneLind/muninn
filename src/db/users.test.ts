@@ -25,6 +25,14 @@ describe("users", () => {
       const user = await getUser("tg-101");
       expect(user!.displayName).toBe("Bob Smith");
     });
+
+    test("sets lastSeenAt on creation", async () => {
+      await ensureUser({ id: "tg-102", username: "charlie", platform: "telegram" });
+
+      const user = await getUser("tg-102");
+      expect(user!.lastSeenAt).not.toBeNull();
+      expect(user!.lastSeenAt).toBeGreaterThan(0);
+    });
   });
 
   describe("getUser", () => {
@@ -179,6 +187,11 @@ describe("users", () => {
       const users = await getUsers("bot1");
       expect(users).toHaveLength(1);
       expect(users[0]!.id).toBe("tg-420");
+    });
+
+    test("returns empty array when no users exist for bot", async () => {
+      const users = await getUsers("nonexistent-bot");
+      expect(users).toHaveLength(0);
     });
   });
 

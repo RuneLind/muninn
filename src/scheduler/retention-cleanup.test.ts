@@ -69,6 +69,23 @@ describe("runRetentionCleanup", () => {
     expect(args.cleanupOldStaleVerdicts).toBe(90);
   });
 
+  test("every statement is passed the Postgres statement timeout", async () => {
+    const seen: Record<string, unknown> = {};
+    const deps: RetentionCleanupDeps = {
+      harvestSearchSignals: async (opts) => ((seen.harvest = opts), 0),
+      cleanupOldTraces: async (_d, opts) => ((seen.traces = opts), 0),
+      cleanupOldSnapshots: async (_w, opts) => ((seen.snapshots = opts), 0),
+      cleanupThreadCitations: async (_d, opts) => ((seen.citations = opts), 0),
+      cleanupOldStaleVerdicts: async (_d, opts) => ((seen.verdicts = opts), 0),
+    };
+    await runRetentionCleanup(CONFIG, deps);
+    const bound = { statementTimeoutMs: RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS };
+    // The deletes also get the stop flag, checked between their batches.
+    const withStop = { ...bound, shouldStop: expect.any(Function) };
+    expect(seen).toEqual({ harvest: bound, traces: withStop, snapshots: withStop, citations: withStop, verdicts: withStop });
+    expect(RETENTION_CLEANUP_STATEMENT_TIMEOUT_MS).toBe(300_000);
+  });
+
   test("a harvest failure is logged and the three deletes still run", async () => {
     const records = await capture();
     const { deps, calls } = recordingDeps({
@@ -343,6 +360,10 @@ describe("startRetentionCleanup", () => {
     startRetentionCleanup(CONFIG, { deps: second.deps, firstDelayMs: 0, intervalMs: 60_000 });
     await Bun.sleep(30);
     expect(second.calls).toEqual(["harvestSearchSignals", "cleanupOldTraces", "cleanupOldSnapshots", "cleanupThreadCitations", "cleanupOldStaleVerdicts"]);
+  });
+
+  test("the stop waits at most a few seconds for a run in flight", () => {
+    expect(RETENTION_CLEANUP_STOP_WAIT_MS).toBeLessThanOrEqual(5_000);
   });
 
   test("a run that never finishes: stop returns after its bound", async () => {

@@ -15,6 +15,10 @@ import {
 setupTestDb();
 
 describe("goals", () => {
+  test("saveGoal returns an id", async () => {
+    const id = await saveGoal(makeGoal());
+    expect(id).toBeTruthy();
+  });
 
   test("getGoalById returns saved goal", async () => {
     const id = await saveGoal(makeGoal({
@@ -134,5 +138,12 @@ describe("goals", () => {
 
     const all = await getAllGoals("bot1");
     expect(all[0]!.status).toBe("active");
+  });
+
+  test("saveGoal with deadline", async () => {
+    const deadline = new Date("2026-06-15T00:00:00Z");
+    const id = await saveGoal(makeGoal({ userId: "u1", title: "with deadline", deadline }));
+    const goal = await getGoalById(id);
+    expect(goal!.deadline).not.toBeNull();
   });
 });

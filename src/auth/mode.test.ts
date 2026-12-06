@@ -71,6 +71,14 @@ describe("acceptance 5 — fail closed, both directions", () => {
     expect(resolveAuthConfig(localEnv({ NAIS_CLUSTER_NAME: "dev-gcp" })).mode).toBe("local");
   });
 
+  // The boundary the previous pass depended on, now crossed. This PR is the one
+  // that made `entra` answerable (the Texas introspector + migration 073), so
+  // the constant is `true` and the refusal it drove is inert.
+  test("AUTH_ZONES_IMPLEMENTED is true, and entra no longer refuses on it", () => {
+    expect(AUTH_ZONES_IMPLEMENTED).toBe(true);
+    expect(() => resolveAuthConfig(entraEnv())).not.toThrow();
+  });
+
   test("entra boots with its full config, on nais included", () => {
     const config = resolveAuthConfig(entraEnv({ NAIS_CLUSTER_NAME: "prod-gcp" }));
     expect(config.mode).toBe("entra");
@@ -208,6 +216,10 @@ describe("the resolved local config", () => {
     expect(config.adminIdents).toEqual(["a123456", "b999999"]);
     expect(config.allowedOrigins).toEqual(["https://muninn-host.example-tailnet.ts.net"]);
   });
+
+  test("displayName falls back to the pinned userId", () => {
+    expect(resolveAuthConfig(localEnv()).local?.displayName).toBe("rune");
+  });
 });
 
 describe("MUNINN_LOCAL_IDENT", () => {
@@ -265,6 +277,16 @@ describe("MUNINN_LOCAL_ROLE", () => {
     expect(resolveAuthConfig({ MUNINN_LOCAL_ROLE: "admin" }).localRole).toBe("user");
     expect(resolveAuthConfig({ MUNINN_AUTH: "off", MUNINN_LOCAL_ROLE: "admin" }).localRole).toBe("user");
   });
+});
+
+test("the excluded-path list is the two health endpoints and nothing else", () => {
+  // An entry here is a route reachable with NO credential on an authenticating
+  // instance, so the list being short is the property. It was empty until the
+  // zone model landed; `/api/live` and `/api/ready` are what a platform probe
+  // needs and are the reason the open zone exists. Anything else added here
+  // must be justified the same way — which is why this is a constant rather
+  // than an env var, and why this test names the members rather than counting.
+  expect([...AUTH_EXCLUDED_PATHS].sort()).toEqual(["/api/live", "/api/ready"]);
 });
 
 describe("MUNINN_LOCAL_USER and the report/spec path segment", () => {

@@ -72,6 +72,10 @@ describe("source-draft-attempts", () => {
     expect(byKey.get(`${base.collection}/other.md`)).toBeDefined();
   });
 
+  test("deleting a doc that was never attempted is a no-op, not an error", async () => {
+    await deleteSourceDraftAttempt("jarvis", "x-articles", "never-seen.md");
+  });
+
   // A gardener CONCEPT proposal lists every member doc in `source_docs`. Keying the
   // reject cleanup on those docs blanked the "why" line for members whose OWN source
   // draft was still live in the gate — so it is keyed on the proposal instead.

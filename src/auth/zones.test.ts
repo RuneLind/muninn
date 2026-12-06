@@ -329,6 +329,14 @@ describe("the wiki read slice in the user zone", () => {
     }
   });
 
+  test("the method rows carry exact paths and a note", () => {
+    for (const e of WIKI_READ_SLICE_METHOD_ENTRIES) {
+      expect(e.path.endsWith("/"), e.path).toBe(false);
+      expect(e.note.length, e.path).toBeGreaterThan(10);
+      expect(inPathList(USER_ZONE_PATHS, e.path), e.path).toBe(false);
+    }
+  });
+
   test("an admin passes the zone on both halves, slice or not", () => {
     for (const r of [...wikiRouteTable("read"), ...wikiRouteTable("tools")]) {
       expect(asAdmin(r.path, r.method).allowed, `${r.method} ${r.path}`).toBe(true);

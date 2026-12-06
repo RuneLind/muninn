@@ -99,6 +99,16 @@ describe("mintNavUserId", () => {
     expect((new Error("the database is unreachable") as { unmintableClaims?: unknown }).unmintableClaims)
       .toBeUndefined();
   });
+
+  test("the minted id is validated against the SHARED VALID_USER_ID", () => {
+    // `slugifyIdPart` hard-codes that regex's charset. They were a local const
+    // in `src/chat/routes.ts` and a hand-written character class here; one
+    // export means a change to either is a compile-or-test failure rather than
+    // a route that 400s for a whole class of colleague.
+    expect(VALID_USER_ID.test(mintNavUserId(claims()))).toBe(true);
+    expect(VALID_USER_ID.test("nav-")).toBe(true);
+    expect(VALID_USER_ID.test("")).toBe(false);
+  });
 });
 
 describe("acceptance 13 — one row pair on first login, nothing on the second", () => {

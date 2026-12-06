@@ -300,6 +300,10 @@ describe("dev-runs", () => {
   });
 
   describe("claimForReengage + clearOrchestrateHandoffs (Phase 6b re-engage on red)", () => {
+    test("a fresh run starts with reengage_count 0", async () => {
+      const run = await birthDevRun({ botName: "b", userId: "u", issueKey: "P6B-0" });
+      expect(run.reengageCount).toBe(0);
+    });
 
     test("claimForReengage increments + re-opens red → building for the single winner", async () => {
       const run = await birthDevRun({ botName: "b", userId: "u", issueKey: "P6B-1" });
@@ -405,6 +409,12 @@ describe("dev-runs", () => {
       }
       const events = await listDevRunEvents(run.id, 3);
       expect(events.map((e) => e.text)).toEqual(["note 2", "note 3", "note 4"]);
+    });
+
+    test("role is optional (a note with no matching handoff)", async () => {
+      const run = await birthDevRun({ botName: "b", userId: "u", issueKey: "EV-4" });
+      const e = await insertDevRunEvent({ runId: run.id, peerName: "unknown", kind: "discovery", text: "x" });
+      expect(e.role).toBeUndefined();
     });
 
     test("FK CASCADE: deleting a run removes its events", async () => {

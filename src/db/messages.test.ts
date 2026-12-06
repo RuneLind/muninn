@@ -8,6 +8,29 @@ import { ensureUser } from "./users.ts";
 setupTestDb();
 
 describe("messages", () => {
+  test("saveMessage returns an id", async () => {
+    const id = await saveMessage(makeMessage());
+    expect(id).toBeTruthy();
+    expect(typeof id).toBe("string");
+  });
+
+  test("saveMessage stores all fields", async () => {
+    const id = await saveMessage(makeMessage({
+      userId: "u1",
+      botName: "bot1",
+      username: "alice",
+      role: "assistant",
+      content: "Hello there",
+      costUsd: 0.01,
+      durationMs: 500,
+      model: "sonnet",
+      inputTokens: 100,
+      outputTokens: 50,
+      source: "watcher:email",
+      platform: "telegram",
+    }));
+    expect(id).toBeTruthy();
+  });
 
   test("getRecentMessages returns messages in chronological order", async () => {
     await saveMessage(makeMessage({ userId: "u1", botName: "bot1", content: "first" }));

@@ -83,4 +83,12 @@ describe("readAppliedMigrations on a busy pool", () => {
     const rows = await getDb()<{ version: string }[]>`SELECT version FROM schema_migrations`;
     expect(await readAppliedMigrations()).toEqual(new Set(rows.map((r) => r.version)));
   });
+
+  test("no step-check source calls `.cancel(`: a cancel reaches whatever the backend runs next", () => {
+    const dir = path.join(import.meta.dir, "../wiki/step-checks");
+    const sources = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+    expect(sources.length).toBeGreaterThan(3);
+    const callers = sources.filter((f) => /\.cancel\s*\(/.test(readFileSync(path.join(dir, f), "utf8")));
+    expect(callers).toEqual([]);
+  });
 });

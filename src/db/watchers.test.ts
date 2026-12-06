@@ -20,6 +20,24 @@ import { getDb } from "./client.ts";
 setupTestDb();
 
 describe("watchers", () => {
+  test("saveWatcher returns an id", async () => {
+    const id = await saveWatcher(makeWatcher());
+    expect(id).toBeTruthy();
+  });
+
+  test("saveWatcher uses default interval for email (5min)", async () => {
+    const id = await saveWatcher(makeWatcher({ type: "email" }));
+    const all = await getAllWatchers();
+    const watcher = all.find((w) => w.id === id)!;
+    expect(watcher.intervalMs).toBe(300000);
+  });
+
+  test("saveWatcher uses 1 hour interval for news", async () => {
+    const id = await saveWatcher(makeWatcher({ type: "news" }));
+    const all = await getAllWatchers();
+    const watcher = all.find((w) => w.id === id)!;
+    expect(watcher.intervalMs).toBe(3600000);
+  });
 
   test("saveWatcher uses custom interval when specified", async () => {
     const id = await saveWatcher(makeWatcher({ intervalMs: 60000 }));

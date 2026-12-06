@@ -16,6 +16,12 @@ function probe() {
 }
 
 describe("the policy seam", () => {
+  test("the DEFAULT is off — a standalone createDashboardRoutes in a unit test", () => {
+    __setAuthPolicyForTest(null);
+    expect(isAuthenticatingInstance()).toBe(false);
+    expect(policyAllowedOrigins()).toEqual([]);
+    expect(sharedMemoryReadsAllowed()).toBe(true);
+  });
 
   test("setAuthPolicy publishes the resolved mode and the allowlist", () => {
     setAuthPolicy(resolveAuthConfig({

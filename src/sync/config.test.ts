@@ -97,6 +97,11 @@ describe("parseSyncRepos", () => {
     expect(repos[0]).toMatchObject({ name: "x", path: "/a/b", mode: "plain" });
   });
 
+  test("a collection-less wiki carries no collections field (⇒ no reindex kick)", () => {
+    const { repos } = parseSyncRepos("v=/w:wiki", [wiki("v", "/w")]);
+    expect(repos[0]!.collections).toBeUndefined();
+  });
+
   test("two entries on ONE repo are refused — different names, same git toplevel", async () => {
     // The in-flight guard and the ledger are keyed by NAME, so two entries for
     // one repo pass every later check and then race each other's rebase.
@@ -137,6 +142,12 @@ describe("parseSyncRepos", () => {
     } finally {
       await rm(base, { recursive: true, force: true });
     }
+  });
+
+  test("a plain-mode repo with no registered wiki inside it is warning-free", () => {
+    const { repos, warnings } = parseSyncRepos("skills=/a/skills:plain", [wiki("v", "/w/vault")]);
+    expect(warnings).toEqual([]);
+    expect(repos[0]!.containedWikiRoots).toBeUndefined();
   });
 });
 

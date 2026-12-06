@@ -20,6 +20,11 @@ describe("parseQueueYaml", () => {
     expect(warnings).toEqual([]);
   });
 
+  test("an absent/empty file is every column unranked, not an error", () => {
+    expect(parseQueueYaml("")).toEqual({ order: {}, warnings: [] });
+    expect(parseQueueYaml("   \n")).toEqual({ order: {}, warnings: [] });
+  });
+
   test("drops unknown columns", () => {
     const { order, warnings } = parseQueueYaml("shipped:\n  - a-plan\n", KNOWN);
     expect(order).toEqual({});
@@ -220,5 +225,22 @@ describe("mergeQueueOrder", () => {
       "proposed",
     ]);
     expect(Object.keys(merged)).toEqual(["proposed", "blocked"]);
+  });
+});
+
+describe("the queue fixture mirrors mimir's own", () => {
+  // muninn's copy is what makes the byte-shape assertions hermetic; mimir's is
+  // what its strict parser is pinned against. A drift between them is a green
+  // suite on both sides and a file neither writes the same way.
+  const MIMIR_FIXTURE =
+    "/Users/rune/source/private/mimir/scripts/plan-status/fixtures/queue.canonical.yaml";
+
+  test("byte-identical to the checked-in copy, when mimir is on this host", async () => {
+    const upstream = Bun.file(MIMIR_FIXTURE);
+    if (!(await upstream.exists())) return; // not this machine — nothing to compare
+    const ours = await Bun.file(
+      path.join(import.meta.dir, "fixtures", "queue.canonical.yaml"),
+    ).text();
+    expect(await upstream.text()).toBe(ours);
   });
 });
