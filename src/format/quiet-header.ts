@@ -178,8 +178,8 @@ export type PageMarkKind = (typeof PAGE_MARK_KINDS)[number];
 
 /** «On this page»'s words: the row's head, the link to the `?` sheet, and the
  *  legend line of each mark, which is both a chip's `title` and a line of the
- *  `?` sheet's legend (D4). `youLane` is ✋'s line when the steps are not the
- *  viewer's. The counted chips' nouns are the All pills' (`countPillLabel`);
+ *  `?` sheet's legend (D4). `youLane` is ✋'s line when not every step its
+ *  count holds is the reader's (`youForViewer` in `wiki-page-marks.ts`). The counted chips' nouns are the All pills' (`countPillLabel`);
  *  checklists and folds have their own, one and many. */
 export const PAGE_MARK_WORDS: Record<
   Lang,

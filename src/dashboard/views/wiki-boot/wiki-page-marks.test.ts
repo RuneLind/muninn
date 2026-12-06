@@ -435,6 +435,23 @@ describe("the ✋ chip's title over every lane mix (class check, round 3)", () =
     ["the viewer's role lane, then another role's", [UTV, FAG], ["utvikler"], "own"],
     ["another role's lane, then the viewer's", [FAG, UTV], ["utvikler"], "own"],
   ];
+  // Lanes the count leaves out never decide the title: one with every step done
+  // (count 0), and a lane of another kind (a waiting lane with a role).
+  for (const [name, extra] of [
+    ["a bare lane and another role's lane with every step done", ['<Lane kind="you" role="fag">', "", "- [x] Ferdig.", "", "</Lane>", ""]],
+    ["a bare lane and another role's waiting lane", ['<Lane kind="waiting" role="fag">', "", "- Svar.", "", "</Lane>", ""]],
+  ] as const) {
+    test(`${name}: ✋'s own title`, () => {
+      const wrap = render(["<NextMoves>", "", ...lane(BARE), ...extra, "</NextMoves>", ""].join("\n"));
+      enhanceReportBlocks(wrap, { language: "en", roles: { viewer: [], keys: ["fag", "utvikler"], preview: false } });
+      const bar = document.createElement("div");
+      bar.innerHTML = barMarksHtml("en");
+      document.body.prepend(bar);
+      mountPageMarks(bar, wrap);
+      expect(`${name}: ${bar.querySelector('[data-mark="you"]')?.getAttribute("title")}`).toBe(`${name}: ✋ Steps that wait for you`);
+    });
+  }
+
   // Two NextMoves blocks: the viewer's lanes go first within a list, not across lists.
   test("a bare lane in one block, the viewer's lane in another: ✋'s own title", () => {
     const wrap = render(page([BARE]) + "\nProse.\n\n" + page([UTV]));
