@@ -41,6 +41,8 @@
  * |                        |                                         | closes, focus moves to its heading or summary (no scroll);   |
  * |                        |                                         | the picked section stays current until its heading moves     |
  * |                        |                                         | more than 2 px in the viewport                               |
+ * | ≤ 24 sections          | click a tick on the track               | as picking that section from the menu; the ticks up to the   |
+ * |                        |                                         | current one are filled (> 24: one continuous fill)           |
  * | any                    | `#anchor` link, load with a hash, a     | the section holding the revealed element is current (also    |
  * |                        | card chip or pill (`wiki:reveal`)       | near the foot) until the pane scrolls again                  |
  * | any                    | 🧭 buttons, reader-only marks, size     | titles read without them (`[data-walkthrough-btn]`,          |
@@ -62,6 +64,9 @@ const READ_LINE = 140;
 const JUMP_GAP = 12;
 /** Fewer sections than this: no bar. */
 export const SECTION_BAR_MIN = 3;
+/** Up to this many sections the track is one tick per section (D5 in mimir
+ *  `plans/muninn-wiki-page-header-more`); above it, the continuous fill. */
+export const SECTION_TICKS_MAX = 24;
 
 export const SECTION_BAR_ID = "wikiSectionBar";
 const MENU_ID = "wikiSectionMenu";
@@ -177,7 +182,8 @@ export function mountSectionBar(wrap: HTMLElement): void {
   const menu = bar.querySelector<HTMLOListElement>(".wiki-sec-menu")!;
   const nEl = bar.querySelector<HTMLElement>(".wiki-sec-n")!;
   const tEl = bar.querySelector<HTMLElement>(".wiki-sec-t")!;
-  const fill = bar.querySelector<HTMLElement>(".wiki-sec-bar i")!;
+  const track = bar.querySelector<HTMLElement>(".wiki-sec-bar")!;
+  let fill: HTMLElement | null = track.querySelector("i");
   const m: Mounted = { article, wrap, bar, sections: [], cur: -1, frame: 0, dirty: true, teardown: () => {} };
 
   const rebuild = (): void => {
@@ -202,6 +208,17 @@ export function mountSectionBar(wrap: HTMLElement): void {
       li.append(item);
       menu.append(li);
     });
+    // The track: a tick per section, each a jump, or one fill above the cap.
+    // Pointer only (the menu is the keyboard's way), so `tabindex=-1` under
+    // the track's `aria-hidden`.
+    const ticks = next.length <= SECTION_TICKS_MAX;
+    track.classList.toggle("wiki-sec-ticks", ticks);
+    track.innerHTML = ticks
+      ? next.map((_, k) => `<button type="button" class="wiki-sec-tick" tabindex="-1" data-sec="${k}"></button>`).join("")
+      : "<i></i>";
+    track.querySelectorAll<HTMLElement>(".wiki-sec-tick").forEach((t, k) => (t.title = `${k + 1}. ${sectionTitle(next[k]!)}`));
+    fill = ticks ? null : track.querySelector("i");
+    lastWidth = "";
     if (next.length < SECTION_BAR_MIN) closeMenu(false);
   };
 
@@ -249,7 +266,9 @@ export function mountSectionBar(wrap: HTMLElement): void {
         if (k === cur) it.setAttribute("aria-current", "location");
         else it.removeAttribute("aria-current");
       });
+      track.querySelectorAll(".wiki-sec-tick").forEach((t, k) => t.classList.toggle("on", k <= cur));
     }
+    if (!fill) return;
     const width = `${(max > 0 ? Math.min(1, wrap.scrollTop / max) * 100 : 0).toFixed(1)}%`;
     // Compared with the last written string: the style reads back normalised (`0%`).
     if (width !== lastWidth) fill.style.width = lastWidth = width;
@@ -301,6 +320,10 @@ export function mountSectionBar(wrap: HTMLElement): void {
   menu.addEventListener("click", (e) => {
     const it = (e.target as Element).closest<HTMLElement>(".wiki-sec-item");
     if (it) jump(Number(it.dataset.sec));
+  });
+  track.addEventListener("click", (e) => {
+    const tick = (e.target as Element).closest<HTMLElement>(".wiki-sec-tick");
+    if (tick) jump(Number(tick.dataset.sec));
   });
   // On the host, which outlives this mount: teardown removes it.
   const onKey = (e: KeyboardEvent): void => {
@@ -385,6 +408,13 @@ export function sectionBarCss(): string {
     .wiki-sec-caret { color: var(--text-muted); flex-shrink: 0; }
     .wiki-sec-bar { flex: 1; height: 3px; border-radius: 2px; background: var(--border-primary); overflow: hidden; }
     .wiki-sec-bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+    /* D5: a tick per section, filled up to the current one; each jumps to its
+       section. A taller hit area than the 3px it draws. */
+    .wiki-sec-bar.wiki-sec-ticks { display: flex; gap: 3px; height: 13px; align-items: center; background: none; border-radius: 0; overflow: visible; }
+    .wiki-sec-tick { all: unset; flex: 1; height: 100%; display: flex; align-items: center; cursor: pointer; }
+    .wiki-sec-tick::before { content: ""; flex: 1; height: 3px; border-radius: 2px; background: var(--border-primary); }
+    .wiki-sec-tick.on::before { background: var(--accent); }
+    .wiki-sec-tick:hover::before { height: 5px; }
     .wiki-sec-menu {
       position: absolute; top: calc(100% + 2px); left: 18px; z-index: 50; min-width: 300px; max-width: min(560px, calc(100% - 36px));
       max-height: 60vh; overflow-y: auto; margin: 0; padding: 6px 0; list-style: none;
@@ -410,6 +440,8 @@ export function sectionBarCss(): string {
       .wiki-sec { padding: 5px 14px 7px; }
       .wiki-sec-btn { max-width: 100%; }
       .wiki-sec-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 0; }
+      .wiki-sec-bar.wiki-sec-ticks { height: 2px; gap: 1px; }
+      .wiki-sec-tick::before, .wiki-sec-tick:hover::before { height: 2px; border-radius: 0; }
       .wiki-sec-menu { left: 8px; min-width: 0; width: calc(100% - 16px); max-width: none; }
     }
   `;

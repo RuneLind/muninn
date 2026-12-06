@@ -400,8 +400,8 @@ test.describe("NextMoves in the reader", () => {
     // The `you` pill sits in the status line (the quiet header), the rest in the chip row.
     await expect(page.locator(`.wiki-article-head .wiki-status-line .${MOVES_PILL_CLASS}`)).toHaveText(["✋ Du · 2"]);
     await expect(pills).toHaveText(["⏳ Venter på fag · 1", "✉ Utkast, ikke sendt · 2 · 2 d"]);
-    // Beside the status chip.
-    expect(await pills.first().evaluate((el) => el.previousElementSibling?.className)).toContain("wiki-status");
+    // Right after the badge (the status chip left the row, header PR 2 D10).
+    expect(await pills.first().evaluate((el) => el.previousElementSibling?.className)).toContain("wiki-badge");
     const waiting = page.locator('.nm-lane[data-kind="waiting"] .nm-since');
     // D37: the lane's age in the wiki's language, «asked» on a waiting lane.
     await expect(waiting).toHaveText("asked 30.09 · 1 d");

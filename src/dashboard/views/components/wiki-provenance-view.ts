@@ -881,7 +881,8 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
     const v = chipView(chip, p.ledger);
     const when = sessionWhen(chip, opts.timeZone);
     const what = v.bareCopy ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
-    const why = ghost ? "linked by the ledger, not stamped on this page · " : "";
+    // What the mark is first (D10 in mimir plans/muninn-wiki-page-header-more), then which one.
+    const why = ghost ? "○ dashed: a session linked by the ledger, not stamped on this page · " : "○ an agent session that wrote this page · ";
     return (
       `<span class="wiki-prov-mark wiki-prov-mark-${ghost ? "ghost" : "session"}"` +
       ` data-mark="${ghost ? "ghost" : "session"}"` +
@@ -898,7 +899,7 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
     const where = coordinate ? `${coordinate.repo} ` : "";
     mergeMarks.push(
       `<span class="wiki-prov-mark wiki-prov-mark-merge" data-mark="merge"` +
-        ` title="merged ${esc(where + label)}">▪</span>`,
+        ` title="▪ a merged pull request · merged ${esc(where + label)}">▪</span>`,
     );
   }
   const byKind = [sessionMarks, ghostMarks, mergeMarks];

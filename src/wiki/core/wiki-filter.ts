@@ -474,6 +474,20 @@ export function connectionTypeOrder(itemTypes: Iterable<string>, order: string[]
   return [...known, ...extras];
 }
 
+const STANDARD_FOLDER_TYPES: Readonly<Record<string, string>> = { sources: "source", concepts: "concept", entities: "entity", analyses: "analysis" };
+
+/** The type a page's folder gives it (`typeFromFrontmatter` in `store.ts`
+ *  types an untyped page by it): the wiki's `typeMap` entry for the first path
+ *  segment after a `life/` prefix, else the built-in standard folder names;
+ *  null for any other folder. The reader drops a type badge equal to it (D10
+ *  in mimir `plans/muninn-wiki-page-header-more`). */
+export function folderTypeOf(relPath: string, typeMap: Readonly<Record<string, string>> | null | undefined): string | null {
+  const folder = relPath.replace(/\\/g, "/").replace(/^life\//, "").split("/")[0] ?? "";
+  // Own-key guard: a folder named e.g. `constructor` must not read the prototype.
+  if (typeMap && Object.hasOwn(typeMap, folder) && typeMap[folder]) return typeMap[folder]!;
+  return Object.hasOwn(STANDARD_FOLDER_TYPES, folder) ? STANDARD_FOLDER_TYPES[folder]! : null;
+}
+
 /** The wiki-root-relative top-level folder a page lives in (`ROOT_FOLDER` when it
  *  sits directly in the wiki root). Nested pages report their FIRST segment, so
  *  mimir's `archive/muninn/x.md` is filed under `archive`. */

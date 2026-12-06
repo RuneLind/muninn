@@ -163,7 +163,7 @@ import {
   applyHeaderLens,
   setAboutForLens,
   BAR_TOOLS_ID,
-  barMoreHtml, barLegendHtml,
+  barMoreHtml, barMarksHtml, releaseBar, watchTitleLeaf,
   FLAG_HOME_CLASS,
   statusLineHtml,
   wireAbout,
@@ -303,7 +303,8 @@ import {
   showRetired,
   type RailDeps,
 } from "./wiki-rail-controller.ts";
-import { followupFlagHtml, statusPillHtml } from "./wiki-status-pills.ts";
+import { metaChipsHtml, setFolderTypeMap } from "./wiki-meta-chips.ts";
+import { mountPageMarks } from "./wiki-page-marks.ts";
 import {
   getStaleSummary,
   initStale,
@@ -1000,7 +1001,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     // Take this page into a real chat thread: a primary action, in the bar in
     // every lens — see `discussArticleBtnHtml`.
     discussArticleBtnHtml() +
-    barLegendHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels);
+    barMarksHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels);
   wireBarMore(el);
   el.style.display = "flex";
 }
@@ -1011,6 +1012,7 @@ function hideBreadcrumb(): void {
   unmountAnswerExport(); // an Ask answer, the start view or an issue graph: no page
   closeWalkthroughOnNavigate(null);
   closeKeySheet();
+  releaseBar(el); // «On this page» and the title watch (D4, D7)
   // No page is open any more, so there is nothing for the Discuss button to act
   // on. Leaving the last page stamped here is the stale-state trap: the button is
   // hidden with the breadcrumb, but every other path that reads `currentArticle`
@@ -1021,19 +1023,6 @@ function hideBreadcrumb(): void {
 }
 
 // ── Middle pane: article / start view ─────────────────────────────────
-function badgeHtml(p: WikiListing): string {
-  // A custom type (e.g. mimir's "subsystem") has no dedicated `badge-*` rule — the
-  // neutral `.wiki-badge` base styles it. `esc` guards the class + label since the
-  // type string can come from a wiki's `.wiki-reader.json`.
-  let html = `<span class="wiki-badge badge-${esc(p.type)}">${esc(p.type)}</span>`;
-  if (p.domain === "life") html += '<span class="wiki-badge badge-life">life</span>';
-  // Plan status sits beside the type badge (same row), with the follow-up flag as
-  // its own marker. Both are page-driven, not facet-driven: a page with no
-  // `plan_status` shows no pill here even on a wiki where the Status facet is live.
-  html += statusPillHtml(p) + followupFlagHtml(p);
-  return html;
-}
-
 /** One hub grid of cards from a pre-sorted page list. */
 function hubGridHtml(heading: string, pages: WikiListing[]): string {
   let html = `<h2>${heading}</h2><div class="wiki-hub-grid">`;
@@ -1449,10 +1438,7 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lan
     statusLineHtml(m, lang) +
     aboutOpenTag() +
     `<div class="wiki-meta-row">` +
-    badgeHtml(m);
-  m.tags.forEach((t) => {
-    head += `<span class="wiki-tag">${esc(t)}</span>`;
-  });
+    metaChipsHtml(m); // less what the trail and the status line say (D10)
   if (m.created || m.updated) {
     head += `<span class="wiki-dates">${esc(m.created || "")}${m.updated && m.updated !== m.created ? " · upd " + esc(m.updated) : ""}</span>`;
   }
@@ -1798,6 +1784,8 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
         });
       }
       mountSectionBar(articleRoot); // after the lens and 🧭 (titles skip them), before the hash reveal
+      mountPageMarks(document.getElementById("wikiBreadcrumb"), articleRoot); // «Mer»'s «On this page» (D4)
+      watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // Overview's trail leaf (D7)
       const renderedEl = articleRoot.querySelector(".wiki-article");
       renderedArticle = currentRelPath && renderedEl ? { relPath: currentRelPath, el: renderedEl } : null;
       // The pill and marks from the report already held for this page (an
@@ -2257,6 +2245,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   if (data.folderLabels && typeof data.folderLabels === "object") {
     folderLabels = data.folderLabels;
   }
+  setFolderTypeMap(data.typeMap); // which type a folder gives: the head's badge (D10)
   // Same degrade rule again: an older server / an absent field keeps the last
   // known value rather than re-admitting the leftovers bucket mid-session.
   if (typeof data.defaultType === "string") {

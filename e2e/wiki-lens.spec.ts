@@ -752,9 +752,9 @@ test.describe("Wiki reader: lenses", () => {
     await expect(row.locator(".wiki-count-pill-open")).toHaveCount(0);
     await expect(row.locator(".wiki-count-pill-queries")).toHaveText("3 queries");
     await expect(row.locator(".wiki-count-pill-cases")).toHaveText("3 saker");
-    // The historic pill stays beside the status chip.
+    // The historic pill comes first after the badge (the status chip left the row, header PR 2 D10).
     expect(await row.locator(".wiki-historic-pill").evaluate((el) => el.previousElementSibling?.className)).toContain(
-      "wiki-status",
+      "wiki-badge",
     );
     expectClean(seen);
   });
