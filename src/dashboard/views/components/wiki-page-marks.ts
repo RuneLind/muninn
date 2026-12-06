@@ -76,9 +76,21 @@ function statusChipHtml(wrap: ParentNode, lang: QuestionLanguage): string {
   );
 }
 
+/** The markup last written into a row's chips, held on the element. */
+type PaintedChips = HTMLElement & { wikiPainted?: string };
+
+/** Empty the row: the page it described is gone. */
+function clear(row: HTMLElement): void {
+  const chips = row.querySelector<PaintedChips>(".wiki-pm-chips");
+  if (!chips) return;
+  chips.replaceChildren();
+  chips.wikiPainted = "";
+  chips.onclick = null;
+}
+
 /** Paint the row's chips from `wrap` (`#articleWrap`). */
 function paint(row: HTMLElement, wrap: HTMLElement): void {
-  const chips = row.querySelector<HTMLElement>(".wiki-pm-chips");
+  const chips = row.querySelector<PaintedChips>(".wiki-pm-chips");
   if (!chips) return;
   const lang: QuestionLanguage = row.dataset.lang === "no" ? "no" : "en";
   const w = PAGE_MARK_WORDS[lang];
@@ -97,13 +109,17 @@ function paint(row: HTMLElement, wrap: HTMLElement): void {
         );
       })
       .join("");
-  // Written only on a change: a repaint never rebuilds a chip under a press.
-  if (chips.innerHTML !== html) chips.innerHTML = html;
+  // Written only on a change, compared with what was written (`innerHTML`
+  // serialises `&#39;` back as `'`), so a repaint keeps every chip and its focus.
+  if (chips.wikiPainted !== html) {
+    chips.innerHTML = html;
+    chips.wikiPainted = html;
+  }
   const targets = new Map(marks.map((m) => [m.kind, m.target]));
   chips.onclick = (e) => {
     const chip = (e.target as Element).closest<HTMLElement>("[data-mark]");
     const target = chip && targets.get(chip.dataset.mark as PageMarkKind);
-    if (article && target) revealElement(article, target());
+    if (article?.isConnected && target) revealElement(article, target());
   };
 }
 
@@ -115,11 +131,17 @@ export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement): void
   if (help) help.onclick = () => openKeySheet(bar);
   paint(row, wrap);
   const article = wrap.querySelector(":scope > .wiki-article");
+  const head = wrap.querySelector(":scope > .wiki-article-head");
   const lane = wrap.querySelector(`.${STATUS_LINE_CLASS} > .${SL_LANE_SLOT_CLASS}`);
-  if (typeof MutationObserver === "undefined" || (!article && !lane)) return;
+  if (typeof MutationObserver === "undefined" || (!article && !head)) return;
   const watch = new MutationObserver(() => {
-    if (row.isConnected && wrap.contains(article ?? lane)) paint(row, wrap);
+    // The pane replaced without a bar render (a failed load): this page is gone.
+    if (!wrap.contains(article ?? head)) {
+      clear(row);
+      watch.disconnect();
+    } else if (row.isConnected) paint(row, wrap);
   });
+  watch.observe(wrap, { childList: true });
   if (article) watch.observe(article, { attributes: true, attributeFilter: ["class"] });
   if (lane) watch.observe(lane, { childList: true });
   holdOnBar(bar, "marks", () => watch.disconnect());

@@ -1492,6 +1492,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
     `<iframe class="wiki-explainer-frame" src="${esc(src)}" sandbox="${EXPLAINER_SANDBOX}" title="${esc(m.title)}"></iframe>`;
   // No lens on an explainer: «Om siden» stays open and the tools inline.
   wireAbout(document.getElementById("articleWrap")!);
+  mountPageMarks(document.getElementById("wikiBreadcrumb"), document.getElementById("articleWrap")!); // its status chip and ? link
   document.getElementById("articleWrap")!.scrollTop = 0;
   applyDisplay();
   document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Loading…</div>';

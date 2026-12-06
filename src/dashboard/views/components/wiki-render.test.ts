@@ -328,7 +328,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // Its fix round 1 batch 3 (the keys sheet names Ctrl K off a Mac): +96 bytes to 1,076,978 (364,554 gzipped), so the pin moves to 1,077,000.
 // Its fix rounds (to the Explained crumb's removal from the bar): 1,076,112 bytes (364,275 gzipped), so the pin moves to 1,076,200.
 // 2026-12-06, page header PR 2 («On this page» in «Mer», the status line's age and reason, Overview's trail leaf on scroll, the section bar's ticks, the chips row's dedup, `wiki-page-marks.ts` and `wiki-meta-chips.ts`): +7,397 bytes from 8831a1a5 (1,076,112) to 1,083,509 (366,893 gzipped), so the pin moves to 1,083,600.
-const WIKI_CLIENT_MAX_BYTES = 1_083_600;
+// Its fix round 1 batch 1 (the row's repaint compares what it wrote, a failed load empties it, an explainer mounts it): +344 bytes to 1,083,853 (366,958 gzipped), so the pin moves to 1,084,000.
+const WIKI_CLIENT_MAX_BYTES = 1_084_000;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -394,7 +395,8 @@ test("wikiClientScript stays under its size pin", async () => {
 // Its fix round 1 batch 1: the keys sheet closes on a page render and on the start view: 3,393.
 // 2026-12-06, page header PR 2: the chips row's badge and tags moved to
 // `wiki-meta-chips.ts`, «On this page» and the title watch mount in two lines: 3,382.
-const WIKI_BROWSER_MAX_LINES = 3_382;
+// Its fix round 1 batch 1: an explainer mounts «On this page» too: 3,383.
+const WIKI_BROWSER_MAX_LINES = 3_383;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {

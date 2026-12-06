@@ -228,3 +228,47 @@ describe("mountPageMarks paints «Mer»'s row", () => {
     expect(bar.querySelector(".wiki-pm-help")).not.toBeNull();
   });
 });
+
+describe("the row's lifecycle (fix round 1 batch 1)", () => {
+  function mountEn(md: string, meta: { plan_status?: string; status_date?: string }) {
+    const wrap = render(md, meta);
+    const bar = document.createElement("div");
+    bar.id = "wikiBreadcrumb";
+    bar.innerHTML = barMarksHtml("en");
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    return { wrap, bar };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  test("a repaint keeps every chip node: a focused chip keeps focus (an English status title holds a ')", async () => {
+    const { wrap, bar } = mountEn(FULL, { plan_status: "in-flight", status_date: "2026-11-01" });
+    const before = bar.querySelector<HTMLButtonElement>('[data-mark="folds"]')!;
+    article(wrap).classList.add("lens-overview");
+    await settle();
+    // Compared as booleans: a failing `toBe` on a node prints the whole happy-dom window.
+    expect(bar.querySelector('[data-mark="folds"]') === before).toBe(true);
+    expect(before.isConnected).toBe(true);
+  });
+
+  test("a failed load replaces the pane: the row empties and nothing reveals into the old article", async () => {
+    const { wrap, bar } = mountEn(FULL, { plan_status: "in-flight", status_date: "2026-11-01" });
+    expect(bar.querySelectorAll(".wiki-pm-chip").length).toBeGreaterThan(0);
+    wrap.innerHTML = '<div class="wiki-error">Could not load the page.</div>';
+    await settle();
+    expect(bar.querySelectorAll(".wiki-pm-chip").length).toBe(0);
+  });
+
+  test("an explainer's pane (a head, no article): the status chip and the ? link work", () => {
+    const wrap = document.createElement("div");
+    wrap.id = "articleWrap";
+    wrap.innerHTML = `<div class="wiki-article-head"><h1>E</h1>${statusLineHtml({ plan_status: "shipped" }, "en")}</div><iframe></iframe>`;
+    document.body.replaceChildren(wrap);
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml("en");
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    expect(bar.querySelector(".wiki-pm-status")?.textContent?.trim()).toBe("Shipped");
+    expect(bar.querySelector<HTMLButtonElement>(".wiki-pm-help")!.onclick !== null).toBe(true);
+  });
+});
