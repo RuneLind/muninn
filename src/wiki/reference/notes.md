@@ -1222,14 +1222,14 @@ the roll-up line reads `1 in-flight · 1 shipped · 1 blog` rather than reportin
 and an archive report as the same nothing. Series-only: a family lives in one
 folder, where the word would be the same on every member.
 
-**The reader header.** A member's article head carries one line —
-`Series · <label> · N pages · continue at: <the newest plan that is not this
-page>` — plus a timeline of the members, oldest → newest, with the open page and
-the shipped ones marked. Built from the listing the rail already holds, so it
-costs no request, and through `seriesMembersOf` and `seriesDateSignal`, so it
-can never report a different set or a different day from the fold: the timeline
-is the fold's own order REVERSED, and each step prints the day it was ordered
-by, mtime rung included. *continue at* never names the open page (a reader
+**The reader header.** A member's article head carries a card (`wiki-head-card.ts`,
+mimir plan muninn-wiki-page-header-more D11–D12): the effort card when a work map
+puts the page in an effort, else the series card — one line, `Series · <label> ·
+N pages · continue at: <the newest plan that is not this page>`, and a bar of the
+members' states, oldest → newest, the open page outlined. Built from the listing
+the rail already holds and through `seriesMembersOf`, so it can never report a
+different set from the fold: the bar is the fold's own order REVERSED
+(`seriesStripOrder`). The timeline's per-step days went with it (D12). *continue at* never names the open page (a reader
 usually arrives there from the latest row), is omitted when there is no other plan,
 and clips its label at `SERIES_CONTINUE_MAX` (64 code points) with the whole
 title on `title=` — a mimir plan title runs past 100 characters and took the

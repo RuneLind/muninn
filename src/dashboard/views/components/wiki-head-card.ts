@@ -19,8 +19,9 @@
  * Which effort a page is in is `railEffortIndex` over the cached map and the
  * listing array the rail uses: the first effort in map order on a tie. The
  * HTML builders are pure; `wiki-browser.ts` passes the map it holds and
- * repaints the card when the map lands. Every page link is a `data-series-go`
- * control, which the article's click delegate opens in place.
+ * repaints the card when the map lands (`headCardMap`). Tree buttons and
+ * «continue at» are `data-series-go` controls; prose links keep their href and
+ * `data-relpath`; the article's click delegate opens both in place.
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -320,7 +321,7 @@ export function headCardCss(): string {
     .wiki-hc-series { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
     .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
     .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
-    /* A state with no colour of its own (proposed, ready, superseded, none) is
+    /* A state with no colour of its own (proposed, ready, superseded, abandoned, none) is
        --text-muted, which holds 4.5:1 as text and so 3:1 as a graphic. */
     .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--text-muted); }
     .wiki-hc-cell.plan-in-flight { background: var(--accent); }

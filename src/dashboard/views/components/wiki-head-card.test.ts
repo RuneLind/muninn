@@ -138,6 +138,11 @@ describe("fix round 1 batch 2", () => {
     for (const t of ["Alpha", "Beta", "Gamma"]) expect(label).toContain(t);
     expect(label).toContain("Blocked");
     expect(label).toContain("Alpha (this page) — Shipped");
+    // In the cells' own order, oldest first, and a member with no status says so.
+    const cells = [...html.matchAll(/class="wiki-hc-cell[^"]*" title="([^"]*)"/g)].map((m) => m[1]!.split(" — ")[0]!);
+    expect(label.split(": ")[1]!.split("; ").map((x) => x.split(" — ")[0]!.replace(" (this page)", ""))).toEqual(cells);
+    const bare = page("plans/bare.mdx", "Bare", { series: "trip", updated: day(3) } as Partial<WikiListing>);
+    expect(headCardHtml({ ...input(bare, null), pages: [...PAGES, bare] })).toContain("Bare (this page) — no status");
   });
   test("a status with no colour of its own still draws a visible cell (not the border colour)", () => {
     expect(headCardCss()).toMatch(/\.wiki-hc-cell \{[^}]*background: var\(--text-muted\)/);

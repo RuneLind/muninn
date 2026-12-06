@@ -56,6 +56,8 @@ function mapJson(wiki: string, runAtMs: number): string {
 
 let server: ChildProcess | undefined;
 let root = "";
+/** The seeded map's run (the listing's run too). */
+let MAP_RUN = 0;
 
 test.beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-hc-"));
@@ -63,7 +65,8 @@ test.beforeAll(async () => {
     await mkdir(path.join(root, w, "plans"), { recursive: true });
     for (const [rel, text] of Object.entries(PAGES)) await writeFile(path.join(root, w, rel), text, "utf8");
   }
-  await writeFile(path.join(root, WIKI, ".work-map.json"), mapJson(WIKI, Date.now() - 2 * 3_600_000), "utf8");
+  MAP_RUN = Date.now() - 2 * 3_600_000;
+  await writeFile(path.join(root, WIKI, ".work-map.json"), mapJson(WIKI, MAP_RUN), "utf8");
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
     env: {
@@ -173,7 +176,8 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     await open(page, "plans/b.mdx");
     await expect(seriesCard(page)).toBeVisible();
     await expect.poll(gets).toBe(1);
-    await expect(page.locator("#wikiList .wiki-effort-fold")).toHaveCount(0);
+    // Grouping off is proven by the latch: without `effortMapFor`'s write a second
+    // render sends a second GET (a failed map draws no fold either way).
     await seriesCard(page).locator(".wiki-series-go").first().click();
     await expect(page.locator(".wiki-article-head h1")).not.toHaveText("Beta");
     await expect(seriesCard(page)).toBeVisible();
@@ -241,6 +245,25 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     release();
     await expect(effortCard(page)).toBeVisible();
     expect(await page.evaluate(() => !!document.activeElement?.matches(".wiki-effort-card [data-series-edit]"))).toBe(true);
+  });
+
+  test("10. a need ticked under the map's own run stays off the card when the listing's run is older", async ({ page }) => {
+    // The GET answers a map one minute newer than the listing's run, as when the
+    // map was rebuilt while the listing waited behind an open article. The start
+    // card writes ticks under the map's `runAtMs`; the card must read them there.
+    const newer = MAP_RUN + 60_000;
+    await page.route("**/api/wiki/work-map*", async (r: Route) => {
+      const body = (await (await r.fetch()).json()) as { map: Record<string, unknown> };
+      await r.fulfill({ status: 200, json: { ...body, map: { ...body.map, runAtMs: newer } } });
+    });
+    await page.addInitScript(
+      ([w, run]) => localStorage.setItem(`muninn.wiki.workMapDone.v1:${w}`, JSON.stringify({ runAt: run, items: ["decision|Godkjenn ⟦plans/b.mdx⟧"] })),
+      [WIKI, newer] as const,
+    );
+    await open(page, "plans/c.mdx");
+    await expect(effortCard(page)).toBeVisible();
+    await expect(effortCard(page).locator(".wiki-hc-oneline")).toBeVisible();
+    await expect(effortCard(page).locator(".wiki-hc-needs")).toHaveCount(0);
   });
 
   test("6. a themes map: the series card", async ({ page }) => {

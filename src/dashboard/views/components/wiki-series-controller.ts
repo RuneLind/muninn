@@ -45,7 +45,7 @@ export interface SeriesPort {
   recencyNow(): number;
   /** The shell's `requestPagesAwaited()` (listing refresh): the refetch after a write. */
   requestPagesAwaited(opts: { refresh: boolean; boot?: boolean; force?: boolean }): Promise<ReceiveOutcome | "error">;
-  /** The shell's `seriesStripHtml()` (the article head): the strip a write repaints. */
+  /** The shell's `seriesStripHtml()` (the article head): the head card a write or a landing map repaints. */
   seriesStripHtml(m: WikiListing): string;
   /** The shell's `openPageAtLoad()`, the same member `MenusDeps` has: it reads
    *  only shell lets (`currentRelPath`, `currentPageHash`). */
@@ -419,10 +419,10 @@ export async function refreshAfterSeriesWrite(): Promise<ReceiveOutcome | "error
   return outcome;
 }
 
-/** Repaint the open article's series header from the fresh listing — the rail's
- *  own `renderList` does not reach inside `#articleWrap`. Adds, replaces or
- *  removes the block, in the slot `articleHeadHtml` puts it (right after
- *  «Om siden»). */
+/** Repaint the open article's head card (series or effort) from the fresh
+ *  listing and the cached map — the rail's own `renderList` does not reach inside
+ *  `#articleWrap`. Adds, replaces or removes it, in the slot `articleHeadHtml` puts
+ *  it (right after «Om siden»). */
 export function repaintHeadCard(): void {
   if (!deps.currentRelPath()) return;
   const host = document.querySelector<HTMLElement>(".wiki-article-head");
