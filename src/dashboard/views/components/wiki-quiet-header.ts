@@ -559,7 +559,8 @@ export function quietHeaderCss(): string {
     /* D7, in every lens since the header follow-up: the trail ends at the
        folder until the title has scrolled out of the pane (data-title-out,
        watchTitleLeaf), and the leaf is then the way back to the top. An
-       explainer (no lens, no H1) keeps its leaf. */
+       explainer (no lens, so no rule hides it, and no watchTitleLeaf) keeps its
+       leaf as plain text. */
     .wiki-breadcrumb[data-lens]:not([${TITLE_OUT_ATTR}]) .wiki-bc-cur,
     .wiki-breadcrumb[data-lens]:not([${TITLE_OUT_ATTR}]) .wiki-bc-sep:has(+ .wiki-bc-cur) { display: none; }
     .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"] { cursor: pointer; }
