@@ -961,19 +961,23 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // the page; `updated` then appears only as a change after that session, or as
   // the fallback on a page no session wrote.
   const dates = pageHeaderDates(m, recencyNow(), { ledger: workedAxisOn, ledgerAsOfMs: workedGate?.asOfMs });
-  const dateHtml = barDatesHtml(dates);
-  // The quiet header: trail, lens switch (`enhanceLens` puts it after the
-  // trail), «Mer», the tools it reveals in Overview, 💬 Discuss, «Mer»'s row.
+  // The quiet header: row 1 is the trail, the dates (every slot, or the one
+  // date on a narrow bar), 💬 Discuss, the lens switch (`enhanceLens` puts it
+  // before «Mer») and «Mer»; row 2 the tools «Mer» reveals in Overview; then
+  // «Mer»'s row.
   const lang = reader?.language ?? DEFAULT_QUESTION_LANGUAGE;
+  const now = new Date(recencyNow());
   el.innerHTML =
     '<div class="wiki-bc-trail">' +
     crumbs.join('<span class="wiki-bc-sep">/</span>') +
-    "</div>" + barMoreHtml(lang) +
-    // Row 2 (D2): the one date Overview shows at rest, then the tools.
+    "</div>" +
+    barDatesHtml(dates, lang, now) + barOneDateHtml(dates, lang, now) +
+    // Take this page into a real chat thread: a primary action, on row 1 in
+    // every lens — see `discussArticleBtnHtml`.
+    discussArticleBtnHtml() +
+    barMoreHtml(lang) +
     '<span class="wiki-bc-break" aria-hidden="true"></span>' +
-    barOneDateHtml(dates, lang, new Date(recencyNow()), !!m.updated?.trim()) +
     `<div class="wiki-bc-tools" id="${BAR_TOOLS_ID}">` +
-    dateHtml +
     // ⧉ Copy path — first in the action cluster because it is about the trail to
     // its left, not about the page's content. Deliberately NOT in either
     // read-only selector list (`wiki-readonly-client.ts`): it spends no model
@@ -995,9 +999,6 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
     // ⇪ Felles — publish to the melosys-felles bucket, on an allowlisted wiki only.
     (fellesPublishBin ? fellesBtnHtml(m.relPath, fellesSync?.markFor(m.relPath) ?? null) : "") +
     "</div>" +
-    // Take this page into a real chat thread: a primary action, in the bar in
-    // every lens — see `discussArticleBtnHtml`.
-    discussArticleBtnHtml() +
     barMarksHtml(lang, reader?.idLabels) + keySheetTemplateHtml(lang, reader?.idLabels);
   wireBarMore(el);
   el.style.display = "flex";
@@ -1692,7 +1693,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
       }
       mountSectionBar(articleRoot); // after the lens and 🧭 (titles skip them), before the hash reveal
       mountPageMarks(document.getElementById("wikiBreadcrumb"), articleRoot); // «Mer»'s «On this page» (D4)
-      watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // Overview's trail leaf (D7)
+      watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // the trail's leaf, every lens (D7), and the way back to the top
       const renderedEl = articleRoot.querySelector(".wiki-article");
       renderedArticle = currentRelPath && renderedEl ? { relPath: currentRelPath, el: renderedEl } : null;
       // The pill and marks from the report already held for this page (an

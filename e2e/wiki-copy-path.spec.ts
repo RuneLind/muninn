@@ -223,11 +223,15 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
    * the trail 0px beside a 100%-wide break).
    */
   async function breadcrumbGeometry(page: import("@playwright/test").Page) {
+    // Row 1's dates and Discuss are placed by a ResizeObserver (placeBarRow1,
+    // PR 947), which runs at the next rendering step, before paint: read after it.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     return page.evaluate(() => {
       const trail = document.querySelector(".wiki-bc-trail");
       const bc = document.querySelector(".wiki-breadcrumb") as HTMLElement | null;
-      // The row's LAST item, measured: 💬 Discuss (#wikiDiscussBtn) in both lenses on this page;
-      // #wikiBcTools (display: contents) and the closed popover after Discuss measure 0 wide.
+      // The row's LAST displayed item, measured: the last tool (or Discuss
+      // where the narrow rules put it last); #wikiBcTools (display: contents)
+      // and the closed popover measure 0 wide.
       const share = Array.from(bc!.children)
         .filter((c) => c.getBoundingClientRect().width > 0)
         .pop();
@@ -238,17 +242,21 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
         trail: t.width,
         shareOverflow: sh.right - pane!.getBoundingClientRect().right,
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
-        // Row 1 (D2): the trail, the switch and «Mer» on one line — each one's
-        // top above the trail's bottom — and every other displayed item of
-        // the bar starting at or below «Mer»'s bottom. Comparing against a
-        // BOTTOM edge, not a top, is what "on the next line" means at any font
-        // size (baseline alignment moves a button's top within one line).
+        // Row 1 (D2, as the header follow-up amends it): the trail, the
+        // switch and «Mer» on one line — each one's top above the trail's
+        // bottom — with the dates and 💬 Discuss there too unless the narrow
+        // rules sent them under it (\`order\` 1), and every other displayed
+        // item of the bar starting at or below «Mer»'s bottom. Comparing
+        // against a BOTTOM edge, not a top, is what "on the next line" means
+        // at any font size (baseline alignment moves a button's top within one line).
         row1: (() => {
           const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
           const sw = bc!.querySelector(".wiki-lens-switch")?.getBoundingClientRect();
-          const together = more.top < t.bottom - 2 && (!sw || sw.top < t.bottom - 2);
+          const mayRow1 = Array.from(bc!.querySelectorAll<HTMLElement>(":scope > .wiki-bc-date, :scope > .wiki-bc-date-one, :scope > .wiki-bc-discuss"))
+            .filter((c) => c.getBoundingClientRect().width > 0 && getComputedStyle(c).order === "0");
+          const together = more.top < t.bottom - 2 && (!sw || sw.top < t.bottom - 2) && mayRow1.every((c) => c.getBoundingClientRect().top < t.bottom - 2);
           const strays = Array.from(bc!.querySelectorAll(":scope > *, :scope > #wikiBcTools > *"))
-            .filter((c) => !c.matches(".wiki-bc-trail, .wiki-lens-switch, .wiki-bc-more, #wikiBcTools, .wiki-bc-break"))
+            .filter((c) => !c.matches(".wiki-bc-trail, .wiki-lens-switch, .wiki-bc-more, #wikiBcTools, .wiki-bc-break") && !mayRow1.includes(c as HTMLElement))
             .filter((c) => c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().top < more.bottom - 2)
             .map((c) => c.id || c.className.split(" ")[0]);
           return { together, strays };

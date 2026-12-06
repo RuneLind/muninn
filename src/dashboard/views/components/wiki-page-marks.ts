@@ -91,12 +91,12 @@ function statusChipHtml(wrap: ParentNode, lang: QuestionLanguage): string {
   if (!state || !status || !word) return "";
   // Not while a late status-date line is lifted onto the line, which hides the line's age too (D6).
   const late = wrap.querySelector(`.${STATUS_LINE_CLASS} > .${SL_FLAGS_CLASS} [data-status-date="late"]`);
-  const age = late ? undefined : state.querySelector<HTMLElement>(`.${SL_AGE_CLASS}`)?.dataset.ageDays;
+  const age = late ? undefined : state.querySelector<HTMLElement>(`.${SL_AGE_CLASS}`)?.textContent?.trim();
   const w = PAGE_MARK_WORDS[lang];
   return (
     `<span class="wiki-pm-chip wiki-pm-status" title="${esc(w.statusTitle)}">` +
     `<span class="wiki-sl-dot plan-${esc(status)}" aria-hidden="true"></span>${esc(word)}` +
-    (age ? ` <span class="wiki-pm-n">${esc(age)} ${esc(w.ageUnit)}</span>` : "") +
+    (age ? ` <span class="wiki-pm-n">${esc(age)}</span>` : "") +
     `</span>`
   );
 }

@@ -603,8 +603,8 @@ test.describe("section bar", () => {
     await page.locator(".wiki-article a", { hasText: /Short page|short/ }).first().evaluate((a) => (a as HTMLAnchorElement).click());
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Short page");
     await expect(page.locator("#wikiSectionBar")).toBeHidden();
-    // The breadcrumb is as before.
-    await expect(page.locator("#wikiBreadcrumb .wiki-bc-cur")).toBeVisible();
+    // The breadcrumb is as before: the new page's leaf, shown once its title scrolls out (D7).
+    await expect(page.locator("#wikiBreadcrumb .wiki-bc-cur")).toHaveText("Short page");
     await page.goBack();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Long plan");
     await expect(page.locator("#wikiSectionBar")).toBeVisible();

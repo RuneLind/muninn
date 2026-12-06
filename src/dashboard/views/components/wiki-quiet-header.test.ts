@@ -1,21 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { SL_UPDATED_CLASS, barMarksHtml, barMoreHtml, quietHeaderCss, statusLineHtml } from "./wiki-quiet-header.ts";
+import { SL_AGE_CLASS, barMarksHtml, barMoreHtml, quietHeaderCss, statusLineHtml } from "./wiki-quiet-header.ts";
 import { barDatesHtml, barOneDateHtml } from "./wiki-bar-dates.ts";
 import { headerKeyAction, keySheetTemplateHtml } from "./wiki-key-sheet.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
-describe("statusLineHtml's date", () => {
-  // A page's listing, as the reader passes it: `created` is on it.
-  const created: { updated?: string; created: string } = { created: "2026-05-04" };
-  const both = { created: "2026-02-01", updated: "2026-03-14" };
-  test("a page with only `created` has no date item: a creation is no update", () => {
-    expect(statusLineHtml(created, "no", now)).not.toContain(SL_UPDATED_CLASS);
-    expect(statusLineHtml(created, "en", now)).not.toContain(SL_UPDATED_CLASS);
+describe("statusLineHtml", () => {
+  test("no date item: the page's dates have one home, the bar (header follow-up)", () => {
+    const html = statusLineHtml({ plan_status: "in-flight", status_date: "2026-11-30" }, "no", now);
+    expect(html).not.toMatch(/oppdatert|opprettet|\d{2}\.\d{2}/);
   });
-  test("`updated` is the date item, its hover text the value as written", () => {
-    const html = statusLineHtml(both, "no", now);
-    expect(html).toContain(`<span class="${SL_UPDATED_CLASS}" title="2026-03-14">oppdatert 14.03</span>`);
+  test("the age reads as words after the state, the count in data-age-days", () => {
+    expect(statusLineHtml({ plan_status: "shipped", status_date: "2026-12-03" }, "en", now)).toContain(`<span class="${SL_AGE_CLASS}" data-age-days="0">today</span>`);
+    expect(statusLineHtml({ plan_status: "blocked", status_date: "2026-11-30" }, "en", now)).toContain(`<span class="${SL_AGE_CLASS}" data-age-days="3">for 3 days</span>`);
   });
 });
 
@@ -55,14 +52,14 @@ describe("quietHeaderCss sizes the head, never the article body", () => {
   });
 });
 
-describe("the bar's dates (D8: one date in Overview, every slot in All)", () => {
+describe("the bar's dates (row 1: every slot when wide, one date when narrow)", () => {
   const dates = { created: "2026-09-15", worked: "2026-12-02", updated: "2026-12-03" };
-  test("Overview's one date is the worked day, relative, with every slot in its title", () => {
+  test("the one date is the worked day, relative, with every slot in its title", () => {
     const html = barOneDateHtml(dates, "en", now);
     expect(html).toContain('title="created 2026-09-15 · worked 2026-12-02 · updated 2026-12-03"');
     expect(html).toContain('<span class="wiki-bc-date-one wiki-bc-worked" title=');
-    expect(html).toContain(">worked 1 day ago</span>");
-    expect(barOneDateHtml(dates, "no", now)).toContain(">jobbet med for 1 dag siden</span>");
+    expect(html).toContain(">worked yesterday</span>");
+    expect(barOneDateHtml(dates, "no", now)).toContain(">jobbet med i går</span>");
   });
   test("falls back to updated, then created, and is empty with no date", () => {
     expect(barOneDateHtml({ created: "2026-09-15", updated: "2026-12-03" }, "en", now)).toContain(">updated today</span>");
@@ -75,31 +72,49 @@ describe("the bar's dates (D8: one date in Overview, every slot in All)", () => 
   test("touched, with a worked day: the worked day, worked ink, a dotted mark; the title names the touch", () => {
     const html = barOneDateHtml({ worked: "2026-11-20", touched: touch }, "en", now);
     expect(html).toContain('class="wiki-bc-date-one wiki-bc-worked wiki-bc-date-touched"');
-    expect(html).toContain(">worked 13 days ago</span>");
+    expect(html).toContain(">worked 20 Nov</span>");
     expect(html).toMatch(/title="[^"]*worked 2026-11-20[^"]*touched 2026-12-02/);
   });
-  test("touched, no worked day, a dated status line: no bar date", () => {
-    expect(barOneDateHtml({ created: "2024-01-02", updated: "2024-03-01", touched: touch }, "en", now, true)).toBe("");
-  });
-  test("touched, no worked day, no dated status line: the update, marked; never the touch's day", () => {
+  test("touched, no worked day: the update, marked; never the touch's day", () => {
     const html = barOneDateHtml({ created: "2026-11-01", updated: "2026-11-23", touched: touch }, "no", now);
     expect(html).toContain('class="wiki-bc-date-one wiki-bc-date-touched"');
-    expect(html).toContain(">oppdatert for 10 dager siden</span>");
+    expect(html).toContain(">oppdatert 23.11</span>");
   });
   test("not touched: no mark", () => {
     expect(barOneDateHtml({ worked: "2026-12-02" }, "en", now)).not.toContain("wiki-bc-date-touched");
   });
   test("a frontmatter date with a time reads as its day (fix round 1 batch 4)", () => {
     expect(barOneDateHtml({ created: "2026-12-01 10:30" }, "en", now)).toContain(">created 2 days ago</span>");
-    expect(barOneDateHtml({ updated: "2026-12-02T08:00:00Z" }, "no", now)).toContain(">oppdatert for 1 dag siden</span>");
+    expect(barOneDateHtml({ updated: "2026-12-02T08:00:00Z" }, "no", now)).toContain(">oppdatert i går</span>");
   });
-  test("no second «updated»: with no worked day and a dated status line, no bar date", () => {
-    expect(barOneDateHtml({ created: "2026-09-15", updated: "2026-12-03" }, "en", now, true)).toBe("");
-    expect(barOneDateHtml(dates, "en", now, true)).toContain(">worked 1 day ago</span>");
+  test("every slot: created, worked, updated, every day as written in the title", () => {
+    expect(barDatesHtml(dates, "en", now)).toBe(
+      '<span class="wiki-bc-date" title="created 2026-09-15 · worked 2026-12-02 · updated 2026-12-03">created 15 Sep · ' +
+        '<span class="wiki-bc-worked" title="The day an agent session last wrote this page (claude-usage&#39;s session ledger)">worked yesterday</span> · ' +
+        "updated today</span>",
+    );
+    expect(barDatesHtml({}, "en", now)).toBe("");
   });
-  test("All's slots are unchanged: created, worked, updated", () => {
-    expect(barDatesHtml(dates)).toMatch(/^<span class="wiki-bc-date">created 2026-09-15 · <span class="wiki-bc-worked"[^>]*>worked 2026-12-02<\/span> · updated 2026-12-03<\/span>$/);
-    expect(barDatesHtml({})).toBe("");
+  // PR 947 fix round 1 batch 2: every slot in the wiki's language, every day in short words.
+  test("no session, ledger read and touched in Norwegian, the touch's day in short words too", () => {
+    const html = barDatesHtml({ created: "2026-09-15", updated: "2026-12-02", noSession: true, ledgerReadDay: "2026-12-02", touched: { ms: 0, label: "2026-12-01", pass: false } }, "no", now);
+    expect(html).toContain(">ledger lest i går</span>");
+    expect(html).toContain(">berørt for 2 dager siden</span>");
+    // The visible words; the slots' explanations in their titles stay English, as the rail's are.
+    expect(html.replace(/<[^>]*>/g, "")).not.toMatch(/ledger read|no session|touched/);
+    expect(barDatesHtml({ updated: "2026-12-02", noSession: true }, "no", now)).toContain(">ingen økt</span>");
+    expect(barDatesHtml({ updated: "2026-12-02", noSession: true, touched: { ms: 0, label: "2026-12-01", pass: false } }, "en", now)).toContain(">touched 2 days ago</span>");
+  });
+  test("the dates' title names every day as written, in the wiki's language", () => {
+    expect(barDatesHtml(dates, "no", now)).toContain('title="opprettet 2026-09-15 · jobbet med 2026-12-02 · oppdatert 2026-12-03"');
+    expect(barOneDateHtml(dates, "no", now)).toContain('title="opprettet 2026-09-15 · jobbet med 2026-12-02 · oppdatert 2026-12-03"');
+  });
+  test("created on its worked day: «created & worked», in both forms", () => {
+    const same = { worked: "2026-12-03", createdSameDay: true };
+    expect(barDatesHtml(same, "en", now)).toContain(">created &amp; worked today</span>");
+    expect(barDatesHtml(same, "no", now)).toContain(">opprettet og jobbet med i dag</span>");
+    expect(barOneDateHtml(same, "en", now)).toContain(">created &amp; worked today</span>");
+    expect(barOneDateHtml(same, "en", now)).toContain('title="created &amp; worked 2026-12-03"');
   });
 });
 
@@ -138,19 +153,19 @@ describe("the header's keys (D3)", () => {
 
 describe("the status line's age and reason (D6)", () => {
   const NOW = new Date(2026, 11, 6, 12);
-  test("a blocked plan: the word, then «· 81 dager · on ROS approval» in one element of the state span", () => {
+  test("a blocked plan: the word, then «i 81 dager · on ROS approval» in one element of the state span", () => {
     const html = statusLineHtml(
       { plan_status: "blocked", status_date: "2026-09-16", status_note: "BLOCKED 2026-09-16 on ROS approval: PRs 1-2 landed." },
       "no",
       NOW,
     );
-    expect(html).toContain('<span class="wiki-sl-since"><span class="wiki-sl-age" data-age-days="81">· 81 dager</span><span class="wiki-sl-reason">· on ROS approval</span></span></span>');
+    expect(html).toContain('<span class="wiki-sl-since"><span class="wiki-sl-age" data-age-days="81">i 81 dager</span><span class="wiki-sl-reason">· on ROS approval</span></span></span>');
     // The note the chips row's status chip carried, now the state's hover.
     expect(html).toContain('title="2026-09-16 — BLOCKED 2026-09-16 on ROS approval: PRs 1-2 landed."');
   });
   test("in flight: the age, no reason, even with a note that reads like one", () => {
     const html = statusLineHtml({ plan_status: "in-flight", status_date: "2026-11-24", status_note: "Blocked on nothing" }, "en", NOW);
-    expect(html).toContain('<span class="wiki-sl-age" data-age-days="12">· 12 days</span>');
+    expect(html).toContain('<span class="wiki-sl-age" data-age-days="12">for 12 days</span>');
     expect(html).not.toContain("wiki-sl-reason");
   });
   test("no status_date, or proposed: no age; no state: neither", () => {

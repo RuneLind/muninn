@@ -30,7 +30,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
@@ -38,6 +38,7 @@ import { e2ePort } from "./ports.ts";
 import { contrastOf, token } from "./contrast.ts";
 import { countFirstScreen } from "../scripts/first-screen-measure.ts";
 import { LENS_KEY } from "../src/format/reader-lens.ts";
+import { MORE_KEY } from "../src/dashboard/views/components/wiki-quiet-header.ts";
 import { COPIED_MS } from "../src/dashboard/views/components/copy-path.ts";
 
 const PORT = e2ePort("wiki-quiet-header");
@@ -48,6 +49,9 @@ const WIKI_EN = "e2e-quiet-en";
 const REL = "plans/lykt.mdx";
 const ANSWERS_REL = "plans/svar.mdx";
 const CREATED_REL = "plans/ny-lykt.mdx";
+/** Long Norwegian dates: an old `created` and a file last changed three days
+ *  ago, «opprettet 15.09 · oppdatert for 3 dager siden» (PR 947 fix round 1). */
+const LONG_DATES_REL = "plans/gamle-lykter.mdx";
 const YEAR = new Date().getFullYear();
 
 const PAGE = (lang: "no" | "en") =>
@@ -238,6 +242,10 @@ test.beforeAll(async () => {
   // A page with a `<Question>`: the answer export mounts in the tools.
   await writeFile(path.join(root, "no", ANSWERS_REL), ["---", "title: Svar om lyktene", "type: plan", "---", "", '<Question id="q-1">', "", "**Hvilken farge?**", "", "</Question>", ""].join("\n"), "utf8");
   // A page created and never updated: no date in the status line.
+  const longDates = path.join(root, "no", LONG_DATES_REL);
+  await writeFile(longDates, ["---", "title: Gamle lykter", "type: plan", `created: ${YEAR - 1}-09-15`, "---", "", "De gamle lyktene står.", ""].join("\n"), "utf8");
+  const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000);
+  await utimes(longDates, threeDaysAgo, threeDaysAgo);
   await writeFile(path.join(root, "no", CREATED_REL), ["---", "title: Ny lykt ved dammen", "type: plan", `created: ${YEAR}-05-04`, "---", "", "Lykten ved dammen er bestilt.", ""].join("\n"), "utf8");
   await writeFile(path.join(root, "no", LONG_TITLE_REL), LONG_TITLE_PAGE, "utf8");
   // An explainer: no lens, so the tools stay displayed whatever «Mer» does.
@@ -317,7 +325,9 @@ async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "ove
   await page.setViewportSize({ width: opts.width ?? 1500, height: opts.height ?? 950 });
   await stubStale(page, opts.stale ?? "none");
   await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}`);
-  await page.evaluate((k) => localStorage.removeItem(k), LENS_KEY);
+  // Each open starts from no stored lens and «Mer» closed in every lens; the
+  // tests of the memory itself navigate without `open`.
+  await page.evaluate((ks) => ks.forEach((k) => localStorage.removeItem(k)), [LENS_KEY, MORE_KEY]);
   await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}&relPath=${encodeURIComponent(opts.rel ?? REL)}&lens=${opts.lens ?? "overview"}`);
   await expect(page.locator(opts.rel ? ".wiki-article" : ".wiki-article .tldr")).toBeVisible();
   // The provenance strip lands after the article.
@@ -327,26 +337,30 @@ async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "ove
 /** What `countFirstScreen` finds above the first sentence of `REL` in Overview at 1500×950, in order. */
 const FIRST_SCREEN_OVERVIEW = [
   "⌂ e2e-quiet/plans/Nye lyktestolper i par", // the trail, one item, cut at 40 chars by the measure
+  "opprettet 01.02 · oppdatert i dag", // the dates, one item on row 1 (the file was written today; no session wrote it)
+  "💬 Discuss", // Discuss, row 1, left of the switch
   "OversiktAlt", // the lens switch, one group
   "Mer ▾m", // «Mer» with its key cap, pinned right of row 1
-  "💬 Discuss", // Discuss, row 2 (no bar date: the status line has `updated`, and no session wrote it)
-  "Pågår", // the state word (plan_status: in-flight)
-  "oppdatert 14.03", // `updated`, this year, so no year printed
+  "Pågår", // the state word (plan_status: in-flight); no date on the status line
   "✋ 2 venter på deg", // the lane control: the viewer's utvikler lane, two steps
   "Om siden ▾", // «Om siden», closed
 ];
 
-// The bar's children in order (D2, plans/muninn-wiki-page-header-more): row 1 is
-// the trail, the switch and «Mer»; the break; row 2 is Overview's one date where
-// the page has one, the tools and Discuss; then the legend row and the `?`
-// sheet's template. The one date's place is pinned where it is drawn.
-const BAR_ORDER = ["wiki-bc-trail", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-break", "wiki-bc-tools", "wiki-bc-discuss", "wiki-bc-pop", "TEMPLATE"];
+// The bar's children in order (D2, plans/muninn-wiki-page-header-more, as the
+// header follow-up amends it): row 1 is the trail, the dates, 💬 Discuss, the
+// switch and «Mer»; the break; row 2 the tools; then the legend row and the
+// `?` sheet's template. The dates are there only on a page that has one, so
+// they are pinned by the dates tests, not here.
+const BAR_ORDER = ["wiki-bc-trail", "wiki-bc-discuss", "wiki-lens-switch", "wiki-bc-more", "wiki-bc-break", "wiki-bc-tools", "wiki-bc-pop", "TEMPLATE"];
 const barOrder = (page: Page) =>
   page.locator("#wikiBreadcrumb").evaluate((bc) =>
     Array.from(bc.children)
       .map((c) => (c.tagName === "TEMPLATE" ? "TEMPLATE" : c.className.split(" ")[0]!))
-      .filter((c, i, all) => c !== "wiki-bc-date-one" || all[i - 1] === "wiki-bc-break"),
+      .filter((c) => c !== "wiki-bc-date" && c !== "wiki-bc-date-one"),
   );
+/** Two frames: row 1's dates and Discuss are placed by a ResizeObserver
+ *  (placeBarRow1), which runs at the next rendering step after a resize. */
+const settle = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 const lensOf = (page: Page) =>
   page.locator(".wiki-article").evaluate((el) => (el.classList.contains("lens-overview") ? "overview" : "all"));
 const about = (page: Page) => page.locator("#wikiAboutPage");
@@ -372,10 +386,10 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(typeof r.firstSentenceY).toBe("number");
     expect(r.above).toBe(FIRST_SCREEN_OVERVIEW.length);
     expect(r.above).toBeLessThanOrEqual(10);
-    // The status line holds state, date, lane control and «Om siden»; no type word.
+    // The status line holds state, lane control and «Om siden»; no date (the bar has them), no type word.
     const line = page.locator(".wiki-status-line");
     await expect(line.locator(".wiki-sl-state")).toHaveText("Pågår");
-    await expect(line.locator(".wiki-sl-updated")).toHaveText("oppdatert 14.03");
+    await expect(line).not.toContainText("oppdatert");
     await expect(line).not.toContainText("plan");
     await expect(aboutBtn(page)).toHaveAttribute("aria-expanded", "false");
     await expect(aboutBtn(page)).toHaveAttribute("aria-controls", "wikiAboutPage");
@@ -401,7 +415,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator("#wikiBreadcrumb > #wikiBcTools")).toHaveCount(1);
     await expect(page.locator("#wikiBreadcrumb #wikiFactcheckArticleBtn")).toBeVisible();
     await expect(page.locator("#wikiBreadcrumb .wiki-bc-copy").first()).toBeVisible();
-    // Order in the bar: row 1 trail, switch, «Mer»; the break; row 2 tools, Discuss; the legend row.
+    // Order in the bar: row 1 trail, (dates,) Discuss, switch, «Mer»; the break; row 2 the tools; the legend row.
     expect(await barOrder(page)).toEqual(BAR_ORDER);
   });
 
@@ -501,6 +515,10 @@ test.describe("Wiki reader: the quiet header", () => {
     await page.keyboard.press("v");
     expect(await lensOf(page)).toBe("overview");
     expect(await page.evaluate((h) => h === document.getElementById("wikiBcTools") && h!.parentElement?.id === "wikiBreadcrumb", handle)).toBe(true);
+    // «Mer» was left open in Overview, so it is open again (remembered per lens).
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(fc).toBeVisible();
+    await more(page).click();
     await expect(fc).toBeHidden();
   });
 
@@ -846,19 +864,30 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(more(page)).toHaveAttribute("title", await titleFor());
   });
 
-  test("another page and a re-render set «Mer» closed", async ({ page }) => {
+  test("another page, Back and a reload keep «Mer» as the reader left it in the lens", async ({ page }) => {
     await open(page);
+    // Chosen, so stored: the next page opens in Overview too.
+    await page.locator('.wiki-lens-switch [data-lens="overview"]').click();
+    await page.keyboard.press("v");
+    await page.keyboard.press("v");
+    expect(await lensOf(page)).toBe("overview");
     await more(page).click();
     await expect(more(page)).toHaveAttribute("aria-expanded", "true");
     await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
-    await expect(more(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(pop(page)).toBeHidden();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(pop(page)).toBeVisible();
     await more(page).click();
     await page.goBack();
     await expect(page.locator(".wiki-article .tldr")).toBeVisible();
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
     await expect(pop(page)).toBeHidden();
+    await more(page).click();
+    await page.reload();
+    await expect(page.locator(".wiki-article .tldr")).toBeVisible();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(pop(page)).toBeVisible();
+    await more(page).click();
     // Back on a page with tools that follow the lens: hidden in Overview only.
     const fc = page.locator("#wikiFactcheckArticleBtn");
     if ((await lensOf(page)) === "overview") await expect(fc).toBeHidden();
@@ -910,17 +939,20 @@ test.describe("Wiki reader: the quiet header", () => {
   const sameBox = (a: { x: number; y: number; w: number; h: number }, b: typeof a, what: string) => {
     for (const k of ["x", "y", "w", "h"] as const) expect(Math.abs(a[k] - b[k]), `${what}: ${k} ${a[k]} → ${b[k]}`).toBeLessThanOrEqual(0.5);
   };
-  /** Row 1 and row 2 (D2): how far «Mer»'s right edge sits from the bar's
-   *  content edge, and whether 💬 Discuss starts below «Mer». */
+  /** Row 1 (D2 as the header follow-up amends it): how far «Mer»'s right
+   *  edge sits from the bar's content edge, and whether 💬 Discuss is on
+   *  «Mer»'s line, left of the switch. */
   const rows = (page: Page) => page.evaluate(() => {
     const bar = document.getElementById("wikiBreadcrumb")!;
     const edge = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
     const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+    const sw = bar.querySelector(".wiki-lens-switch")!.getBoundingClientRect();
     const discuss = document.getElementById("wikiDiscussBtn")!.getBoundingClientRect();
-    return { moreGap: Math.abs(edge - more.right), discussBelow: discuss.top >= more.bottom - 1 };
+    const mid = (r: DOMRect) => (r.top + r.bottom) / 2;
+    return { moreGap: Math.abs(edge - more.right), discussRow1: Math.abs(mid(discuss) - mid(more)) <= 2 && discuss.right <= sw.left };
   });
   for (const width of [390, 768, 1100, 1500]) {
-    test(`«Mer» holds still when pressed at ${width}px, short and long trail, both lenses, at one place in both; the bar's order; Discuss on row 2`, async ({ page }) => {
+    test(`«Mer» holds still when pressed at ${width}px, short and long trail, both lenses, at one place in both; the bar's order; Discuss on row 1`, async ({ page }) => {
       for (const rel of [REL, LONG_TITLE_REL]) {
         const xByLens: number[] = [];
         for (const lens of ["overview", "all"] as const) {
@@ -931,12 +963,13 @@ test.describe("Wiki reader: the quiet header", () => {
           xByLens.push(before.x);
           const r = await rows(page);
           expect(r.moreGap, `${what} «Mer» pinned right`).toBeLessThanOrEqual(1);
-          expect(r.discussBelow, `${what} Discuss on row 2`).toBe(true);
+          // Below 460px of bar content Discuss gives row 1 back to the trail (a phone).
+          expect(r.discussRow1, `${what} Discuss on row 1`).toBe(width > 390);
           await more(page).click();
           await expect(more(page)).toHaveAttribute("aria-expanded", "true");
           if (lens === "overview") await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
           sameBox(before, await moreBox(page), `${what} open`);
-          expect((await rows(page)).discussBelow, `${what} open: Discuss on row 2`).toBe(true);
+          expect((await rows(page)).discussRow1, `${what} open: Discuss on row 1`).toBe(width > 390);
           await more(page).click();
           await expect(more(page)).toHaveAttribute("aria-expanded", "false");
           sameBox(before, await moreBox(page), `${what} closed again`);
@@ -990,7 +1023,7 @@ test.describe("Wiki reader: the quiet header", () => {
     });
   }
 
-  test("Tab from open «Mer» in Overview reaches the first tool, and Discuss after the last", async ({ page }) => {
+  test("Tab from open «Mer» in Overview reaches the first tool, and «On this page» after the last", async ({ page }) => {
     await open(page);
     await more(page).click();
     await more(page).focus();
@@ -1005,13 +1038,21 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(first.isFirst).toBe(true);
     await tabTo(page, `#${first.last}`);
     await page.keyboard.press("Tab");
-    await expect(page.locator("#wikiDiscussBtn")).toBeFocused();
+    expect(await page.evaluate(() => !!document.activeElement?.closest("#wikiMorePop"))).toBe(true);
+    // Discuss is on row 1 now, before the switch: Shift+Tab from «Mer» crosses the switch to it.
+    await more(page).focus();
+    await tabTo(page, "#wikiDiscussBtn", true);
   });
 
-  // Finding 2: «Mer» closes on a lens CHANGE and a new page, not on a re-apply of the same lens.
-  test("«Mer» stays open on a same-lens re-apply; a lens change and another page close it", async ({ page }) => {
+  // Finding 2, as the header follow-up amends it: a re-apply of the same lens
+  // leaves «Mer» as it is; a lens change and another page set it as the
+  // reader last left it in that lens.
+  test("«Mer» stays open on a same-lens re-apply; a lens change gives that lens's own state; another page keeps it", async ({ page }) => {
+    await open(page, { lens: "overview" });
     for (const lens of ["overview", "all"] as const) {
-      await open(page, { lens });
+      await page.locator(`.wiki-lens-switch [data-lens="${lens}"]`).click();
+      // All was never opened: a lens change gives that lens's own state, closed.
+      await expect(more(page)).toHaveAttribute("aria-expanded", "false");
       await more(page).click();
       await page.locator(`.wiki-lens-switch [data-lens="${lens}"]`).click();
       await expect(more(page)).toHaveAttribute("aria-expanded", "true");
@@ -1025,13 +1066,20 @@ test.describe("Wiki reader: the quiet header", () => {
     expect(await lensOf(page)).toBe("all");
     await expect(more(page)).toHaveAttribute("aria-expanded", "true");
     await expect(pop(page)).toBeVisible();
-    // A change closes it.
+    // Both lenses were left open: a change keeps it open in each.
+    await page.locator('.wiki-lens-switch [data-lens="overview"]').click();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
+    await expect(tools(page)).toBeVisible();
+    // Closed in Overview, still open in All: each lens keeps its own.
+    await more(page).click();
+    await expect(tools(page)).toBeHidden();
+    await page.locator('.wiki-lens-switch [data-lens="all"]').click();
+    await expect(more(page)).toHaveAttribute("aria-expanded", "true");
     await page.locator('.wiki-lens-switch [data-lens="overview"]').click();
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(tools(page)).toBeHidden();
-    await more(page).click();
     await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
+    expect(await lensOf(page)).toBe("overview");
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -1130,11 +1178,14 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator(".wiki-status-line #wikiStalePill .wiki-stale-pill-review")).toBeVisible();
   });
 
-  test("a page with only `created` shows no date in the status line", async ({ page }) => {
-    await open(page, { rel: CREATED_REL });
-    await expect(page.locator(".wiki-status-line")).toBeVisible();
-    await expect(page.locator(".wiki-status-line .wiki-sl-updated")).toHaveCount(0);
-    await expect(page.locator(".wiki-status-line")).not.toContainText("oppdatert");
+  // «One home for updated» (header follow-up): the status line names no date,
+  // with or without frontmatter `updated`; the bar has the page's dates.
+  test("the status line shows no date, with `updated` or only `created`", async ({ page }) => {
+    for (const rel of [REL, CREATED_REL]) {
+      await open(page, { rel });
+      await expect(page.locator(".wiki-status-line")).toBeVisible();
+      await expect(page.locator(".wiki-status-line")).not.toContainText(/oppdatert|opprettet/);
+    }
   });
 
   test("Overview: a flagged pill with keyboard focus repainted quiet goes into the closed «Om siden», focus to its button", async ({ page }) => {
@@ -1206,31 +1257,40 @@ test.describe("Wiki reader: the quiet header", () => {
     });
   }
 
-  // D8 (plans/muninn-wiki-page-header-more): Overview shows one date on row 2,
-  // every slot in its title; All shows the slots. A page whose status line has
-  // a date (`updated`) gets none here: the measure above pins that case.
-  test("Overview's one bar date on a page with no `updated`; All's slots instead", async ({ page }) => {
-    await open(page, { rel: CREATED_REL });
-    const one = page.locator("#wikiBreadcrumb > .wiki-bc-date-one");
-    await expect(one).toBeVisible();
-    // The file was written today, so `pageHeaderDates` gives an update: the word follows the slot.
-    await expect(one).toHaveText(/^(oppdatert|opprettet) (i dag|for \d+ dag(er)? siden)$/);
-    await expect(one).toHaveAttribute("title", new RegExp(`created ${YEAR}-05-04`));
-    await expect(page.locator("#wikiBcTools .wiki-bc-date")).toBeHidden();
-    const r = await page.evaluate(() => {
-      const one = document.querySelector("#wikiBreadcrumb > .wiki-bc-date-one")!.getBoundingClientRect();
+  // The header follow-up: the dates are on row 1 after the trail in both
+  // lenses, every slot where the bar is wide and D8's one date (every slot in
+  // its title) below 1000px of bar.
+  test("the bar's dates in both lenses: every slot on row 1 when wide, the one date when narrower, on row 2 when narrower still", async ({ page }) => {
+    const place = (page: Page, sel: string) => page.evaluate((sel) => {
+      const d = document.querySelector(`#wikiBreadcrumb > ${sel}`)!.getBoundingClientRect();
       const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
-      return one.top >= more.bottom - 1;
-    });
-    expect(r, "the date is on row 2").toBe(true);
-    // «Mer» open in Overview: the tools show, the slot list stays hidden (the one date says it).
-    await more(page).click();
-    await expect(page.locator("#wikiFactcheckArticleBtn")).toBeVisible();
-    await expect(page.locator("#wikiBcTools .wiki-bc-date")).toBeHidden();
-    await page.keyboard.press("v");
-    expect(await lensOf(page)).toBe("all");
-    await expect(one).toBeHidden();
-    await expect(page.locator("#wikiBcTools .wiki-bc-date")).toBeVisible();
+      const trail = document.querySelector("#wikiBreadcrumb > .wiki-bc-trail")!.getBoundingClientRect();
+      if (Math.abs((d.top + d.bottom) / 2 - (more.top + more.bottom) / 2) <= 2 && d.left >= trail.right - 1) return "row 1";
+      return d.top >= more.bottom ? "below" : "elsewhere";
+    }, sel);
+    for (const lens of ["overview", "all"] as const) {
+      // 1500px: a 818px bar; 1000px: 674; 820px: 494 (the bar's content width decides).
+      await open(page, { rel: CREATED_REL, lens, width: 1500 });
+      const slots = page.locator("#wikiBreadcrumb > .wiki-bc-date");
+      const one = page.locator("#wikiBreadcrumb > .wiki-bc-date-one");
+      await expect(slots, lens).toBeVisible();
+      await expect(slots, lens).toContainText(/opprettet 04\.05/);
+      await expect(slots).toHaveAttribute("title", new RegExp(`opprettet ${YEAR}-05-04`));
+      await expect(one, lens).toBeHidden();
+      expect(await place(page, ".wiki-bc-date"), `${lens} slots`).toBe("row 1");
+      await page.setViewportSize({ width: 1000, height: 950 });
+      await settle(page);
+      await expect(slots, lens).toBeHidden();
+      await expect(one, lens).toBeVisible();
+      // The file was written today, so `pageHeaderDates` gives an update: the word follows the slot.
+      await expect(one).toHaveText(/^(oppdatert|opprettet) (i dag|i går|for \d+ dager siden|\d{2}\.\d{2})$/);
+      await expect(one).toHaveAttribute("title", new RegExp(`opprettet ${YEAR}-05-04`));
+      expect(await place(page, ".wiki-bc-date-one"), `${lens} one date at 1000px`).toBe("row 1");
+      await page.setViewportSize({ width: 820, height: 950 });
+      await settle(page);
+      await expect(one, lens).toBeVisible();
+      expect(await place(page, ".wiki-bc-date-one"), `${lens} one date at 820px`).toBe("below");
+    }
   });
 
   // D3: `m` opens and closes «Mer», ⇧M is the site menu's, typing is typing.
@@ -1363,9 +1423,10 @@ test.describe("Wiki reader: the quiet header", () => {
   test("rows 1 and 2 are 7px apart, not two row-gaps", async ({ page }) => {
     for (const lens of ["overview", "all"] as const) {
       await open(page, { lens, width: 1500 });
+      // Overview has no row 2 until «Mer» shows the tools.
+      if (lens === "overview") await more(page).click();
       const gap = await page.evaluate(() => {
-        // Row 2's first line: the topmost displayed item after the break (💬
-        // Discuss can sit on a later line where row 2 wraps).
+        // Row 2's first line: the topmost displayed item after the break.
         const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
         const row2 = Array.from(document.querySelectorAll("#wikiBreadcrumb > .wiki-bc-break ~ *, #wikiBreadcrumb > .wiki-bc-break ~ #wikiBcTools > *"))
           .map((c) => c.getBoundingClientRect())
@@ -1377,17 +1438,78 @@ test.describe("Wiki reader: the quiet header", () => {
     }
   });
 
-  // PR 940 fix round 2 batch 1: All's dates are never clipped (D8: All keeps
-  // every date slot); row 2 wraps instead.
-  test("All shows every date slot, unclipped, from 760 to 1920px", async ({ page }) => {
-    await open(page, { lens: "all", width: 1920 });
-    const clipped: string[] = [];
-    for (let width = 760; width <= 1920; width += 40) {
-      await page.setViewportSize({ width, height: 950 });
-      const d = await page.locator("#wikiBcTools .wiki-bc-date").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
-      if (d.sw > d.cw) clipped.push(`${width}px: ${d.cw}/${d.sw}`);
+  // PR 940 fix round 2 batch 1, as the header follow-up moves the dates to
+  // row 1: whichever dates show are never clipped, and row 1 stays one line
+  // (the trail, the dates, Discuss, the switch and «Mer» share a middle).
+  test("a date always shows, unclipped, and row 1 is one line with a legible trail, from 760 to 1920px, both lenses", async ({ page }) => {
+    const bad: string[] = [];
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { rel: CREATED_REL, lens, width: 1920 });
+      for (let width = 760; width <= 1920; width += 40) {
+        await page.setViewportSize({ width, height: 950 });
+        await settle(page);
+        const m = await page.evaluate(() => {
+          const bar = document.getElementById("wikiBreadcrumb")!;
+          const shown = Array.from(bar.querySelectorAll<HTMLElement>(":scope > .wiki-bc-date, :scope > .wiki-bc-date-one")).filter((e) => e.getClientRects().length);
+          const clipped = shown.filter((e) => e.scrollWidth > e.clientWidth + 1).length;
+          // Row 1's items: an item the narrow rules sent to the row under it (order 1) is not one.
+          const row1 = [".wiki-bc-trail", ".wiki-bc-date", ".wiki-bc-date-one", ".wiki-bc-discuss", ".wiki-lens-switch", ".wiki-bc-more"]
+            .map((c) => bar.querySelector<HTMLElement>(`:scope > ${c}`))
+            .filter((e): e is HTMLElement => !!e && e.getClientRects().length > 0 && getComputedStyle(e).order === "0")
+            .map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+          const trail = bar.querySelector(":scope > .wiki-bc-trail")!.getBoundingClientRect().width;
+          return { shown: shown.length, clipped, spread: Math.max(...row1) - Math.min(...row1), trail };
+        });
+        if (m.shown !== 1 || m.clipped || m.spread > 2 || m.trail < 120) bad.push(`${lens} ${width}px: ${JSON.stringify(m)}`);
+      }
     }
-    expect(clipped.join("\n")).toBe("");
+    expect(bad.join("\n")).toBe("");
+  });
+
+  // PR 947 fix round 1 batch 1 (finding 2): which date fits row 1 is measured
+  // from the dates' own width, not guessed per bar width, so long Norwegian
+  // dates never wrap row 1 or crush the trail.
+  test("long Norwegian dates: row 1 stays one line and the trail at least 140px, 760 to 1920px, both lenses", async ({ page }) => {
+    const bad: string[] = [];
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { rel: LONG_DATES_REL, lens, width: 1920 });
+      await expect(page.locator("#wikiBreadcrumb > .wiki-bc-date")).toContainText("for 3 dager siden");
+      for (let width = 760; width <= 1920; width += 20) {
+        await page.setViewportSize({ width, height: 950 });
+        await settle(page);
+        const m = await page.evaluate(() => {
+          const bar = document.getElementById("wikiBreadcrumb")!;
+          const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+          const trail = bar.querySelector(":scope > .wiki-bc-trail")!.getBoundingClientRect();
+          const mid = (r: DOMRect) => (r.top + r.bottom) / 2;
+          const shown = Array.from(bar.querySelectorAll<HTMLElement>(":scope > .wiki-bc-date, :scope > .wiki-bc-date-one")).filter((e) => e.getClientRects().length);
+          return { trail: Math.round(trail.width), moreOnTrailLine: Math.abs(mid(more) - mid(trail)) <= 2, shown: shown.length };
+        });
+        if (m.trail < 140 || !m.moreOnTrailLine || m.shown !== 1) bad.push(`${lens} ${width}px: ${JSON.stringify(m)}`);
+      }
+    }
+    expect(bad.join("\n")).toBe("");
+  });
+
+  // PR 947 fix round 2 batch 1: placing row 1 changes the bar's height, so an
+  // observer on the bar itself raised "ResizeObserver loop completed with
+  // undelivered notifications" as a window error each time the dates moved
+  // rows. None may be raised. Read after each lens's sweep: the init script
+  // starts a fresh list on every navigation, and `open` navigates.
+  test("placing row 1 raises no window error across a resize sweep, both lenses", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __roErrors: string[] };
+      w.__roErrors = [];
+      window.addEventListener("error", (e) => w.__roErrors.push(String(e.message)));
+    });
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { rel: LONG_DATES_REL, lens, width: 1920 });
+      for (const width of [1920, 1280, 900, 760, 1120, 1500, 800, 1920]) {
+        await page.setViewportSize({ width, height: 950 });
+        await settle(page);
+      }
+      expect(await page.evaluate(() => (window as unknown as { __roErrors: string[] }).__roErrors), lens).toEqual([]);
+    }
   });
 
   // PR 940 fix round 2 batch 1: every line of the bar after row 1 sits 7px
@@ -1409,7 +1531,8 @@ test.describe("Wiki reader: the quiet header", () => {
       }
       return lines.slice(1).map((l, k) => Math.round(l.top - lines[k]!.bottom));
     });
-    expect(gaps.length, `lines: ${gaps}`).toBeGreaterThanOrEqual(3);
+    // Row 1, the tools, the legend row: at least two gaps.
+    expect(gaps.length, `lines: ${gaps}`).toBeGreaterThanOrEqual(2);
     for (const g of gaps) expect(g, `gaps ${gaps}`).toBeGreaterThanOrEqual(6);
   });
 
@@ -1426,7 +1549,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await open(page, { wiki: WIKI_EN });
     const line = page.locator(".wiki-status-line");
     await expect(line.locator(".wiki-sl-state")).toHaveText("In flight");
-    await expect(line.locator(".wiki-sl-updated")).toHaveText(`updated ${YEAR}-03-14`);
+    await expect(line).not.toContainText("updated");
     await expect(line.locator(".wiki-sl-waiting")).toHaveText("✋ 2 waiting for you");
     await expect(aboutBtn(page)).toHaveText(/^About this page/);
     await expect(more(page)).toHaveText(/^More/);
@@ -1519,7 +1642,6 @@ test.describe("Wiki reader: the quiet header", () => {
           chipBorder: cs("#wikiMorePop .wiki-pm-chip").borderTopColor,
           help: cs("#wikiMorePop .wiki-pm-help").color,
           state: cs(".wiki-sl-state").color,
-          updated: cs(".wiki-sl-updated").color,
           dot: cs(".wiki-status-line .wiki-sl-dot").backgroundColor,
         };
       });
@@ -1528,7 +1650,6 @@ test.describe("Wiki reader: the quiet header", () => {
       expect(got.chipBorder).toBe(await token(page, "--border-secondary"));
       expect(got.help).toBe(await token(page, "--text-muted"));
       expect(got.state).toBe(await token(page, "--text-primary"));
-      expect(got.updated).toBe(await token(page, "--text-muted"));
       expect(got.dot).toBe(await token(page, "--accent", "backgroundColor"));
     });
   }
@@ -1598,7 +1719,7 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
       await open(page, { rel: MARKS_REL, lens });
       const left = await moreLeft(page);
       await page.keyboard.press("m");
-      await expect(chips(page)).toHaveText(["Blokkert 81 d", "2 beslutninger", "1 spørring", "☑ 1 sjekkliste", "▸ 2 foldinger"]);
+      await expect(chips(page)).toHaveText(["Blokkert i 81 dager", "2 beslutninger", "1 spørring", "☑ 1 sjekkliste", "▸ 2 foldinger"]);
       await expect(pop(page).locator('[data-mark="folds"]')).toHaveAttribute("title", /Deler som åpnes og lukkes/);
       await expect(pop(page).locator(".wiki-pm-status")).toHaveAttribute("title", /Planens status/);
       expect(await moreLeft(page)).toBe(left);
@@ -1646,11 +1767,11 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
     await expect(youChip).toHaveText("✋ 3 venter på deg");
   });
 
-  test("the status line: «Blokkert · 81 dager · on ROS approval», «Om siden» right after it (D6, D9)", async ({ page }) => {
+  test("the status line: «Blokkert i 81 dager · on ROS approval», «Om siden» right after it (D6, D9)", async ({ page }) => {
     await open(page, { rel: MARKS_REL });
     const line = page.locator(".wiki-status-line");
     await expect(line.locator(".wiki-sl-state")).toHaveAttribute("title", new RegExp(`^${BLOCKED_SINCE} — BLOCKED`));
-    await expect(line.locator(".wiki-sl-age")).toHaveText("· 81 dager");
+    await expect(line.locator(".wiki-sl-age")).toHaveText("i 81 dager");
     await expect(line.locator(".wiki-sl-reason")).toHaveText("· on ROS approval");
     // Not floated to the far right: «Om siden» follows the line's last item.
     const gap = await line.evaluate((l) => {
@@ -1674,27 +1795,40 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
     await expect(line.locator(".wiki-sl-reason")).toBeVisible();
   });
 
-  test("Overview's trail ends at the folder; the title joins it once the H1 scrolls out, More does not move (D7)", async ({ page }) => {
-    await open(page, { rel: MARKS_REL, width: 1100, height: 500 });
-    const leaf = page.locator("#wikiBreadcrumb .wiki-bc-cur");
-    await expect(page.locator("#wikiBreadcrumb .wiki-bc-folder")).toBeVisible();
-    await expect(leaf).toBeHidden();
-    const left = await moreLeft(page);
-    await page.evaluate(() => {
-      const w = document.getElementById("articleWrap")!;
-      w.scrollTop = w.scrollHeight;
+  // D7, in both lenses since the header follow-up, and the leaf is then the way back to the top.
+  for (const lens of ["overview", "all"] as const) {
+    test(`${lens}: the trail ends at the folder; the title joins it once the H1 scrolls out and takes the pane back to the top; More does not move (D7)`, async ({ page }) => {
+      await open(page, { rel: MARKS_REL, lens, width: 1100, height: 500 });
+      const leaf = page.locator("#wikiBreadcrumb .wiki-bc-cur");
+      const wrapTop = () => page.evaluate(() => document.getElementById("articleWrap")!.scrollTop);
+      await expect(page.locator("#wikiBreadcrumb .wiki-bc-folder")).toBeVisible();
+      await expect(leaf).toBeHidden();
+      const left = await moreLeft(page);
+      await page.evaluate(() => {
+        const w = document.getElementById("articleWrap")!;
+        w.scrollTop = w.scrollHeight;
+      });
+      await expect(leaf).toBeVisible();
+      await expect(leaf).toHaveText("Merker i parken");
+      await expect(leaf).toHaveAttribute("title", "Tilbake til toppen");
+      expect(await moreLeft(page)).toBe(left);
+      await leaf.click();
+      await expect.poll(wrapTop).toBe(0);
+      await expect(leaf).toBeHidden();
+      // By keyboard too.
+      await page.evaluate(() => {
+        const w = document.getElementById("articleWrap")!;
+        w.scrollTop = w.scrollHeight;
+      });
+      await expect(leaf).toBeVisible();
+      await leaf.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(wrapTop).toBe(0);
+      // A lens change re-renders nothing: still hidden at the top.
+      await page.keyboard.press("v");
+      await expect(leaf).toBeHidden();
     });
-    await expect(leaf).toBeVisible();
-    await expect(leaf).toHaveText("Merker i parken");
-    expect(await moreLeft(page)).toBe(left);
-    await page.evaluate(() => (document.getElementById("articleWrap")!.scrollTop = 0));
-    await expect(leaf).toBeHidden();
-    // All keeps the leaf at the top; the lens change re-renders nothing.
-    await page.keyboard.press("v");
-    await expect(leaf).toBeVisible();
-    await page.keyboard.press("v");
-    await expect(leaf).toBeHidden();
-  });
+  }
 
   test("All's chips row drops the type badge its folder says, the status chip and a tag equal to the type (D10)", async ({ page }) => {
     await open(page, { rel: MARKS_REL, lens: "all" });

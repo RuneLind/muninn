@@ -818,6 +818,7 @@ export function pageHeaderDates(
       // "created X · worked X" is the same noise the created/updated pair drops.
       const out: WikiHeaderDates = { worked: src.worked };
       if (created && created !== src.worked) out.created = created;
+      else if (created) out.createdSameDay = true;
       if (src.changedSince) {
         out.updated = src.changedSince;
         out.changedSince = true;
@@ -862,6 +863,9 @@ export interface WikiHeaderDates {
   updated?: string;
   /** The day the last agent session wrote the page. */
   worked?: string;
+  /** `created` was dropped because it is `worked`'s day: the bar reads
+   *  «created & worked <day>». */
+  createdSameDay?: boolean;
   /** `updated` is a change AFTER `worked` that no session recorded. */
   changedSince?: boolean;
   /** No session in the ledger wrote this page: `updated` is the fallback. */

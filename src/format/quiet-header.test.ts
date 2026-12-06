@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PLAN_STATUS_VALUES } from "../wiki/store.ts";
 import { PLAN_STATUSES } from "../plans/constants.ts";
 import { daysSince } from "./calendar-day.ts";
-import { HEAD_WORDS, KEY_SHEET_WORDS, PAGE_MARK_KINDS, PAGE_MARK_WORDS, PLAN_STATE_WORDS, READER_KEYS, blockedReason, dayCountWords, legendIds, planStateWord, relativeDayWords, statusAgeDays, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
+import { HEAD_WORDS, KEY_SHEET_WORDS, PAGE_MARK_KINDS, PAGE_MARK_WORDS, PLAN_STATE_WORDS, READER_KEYS, blockedReason, legendIds, planStateWord, relativeDayWords, statusAgeDays, statusAgeWords, statusLinePill, waitingForYouLabel } from "./quiet-header.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
@@ -36,29 +36,6 @@ describe("planStateWord", () => {
     expect(planStateWord("toString", "en")).toBe("toString");
     expect(planStateWord(undefined, "no")).toBeNull();
     expect(planStateWord("  ", "en")).toBeNull();
-  });
-});
-
-describe("updatedWords", () => {
-  test("Norwegian: day.month in the current year, the year otherwise", () => {
-    expect(updatedWords("2026-11-16", "no", now)).toBe("oppdatert 16.11");
-    expect(updatedWords("2025-11-16", "no", now)).toBe("oppdatert 16.11.2025");
-  });
-  test("English: the ISO day", () => {
-    expect(updatedWords("2026-11-16", "en", now)).toBe("updated 2026-11-16");
-    expect(updatedWords("2026-11-16T08:00:00Z", "en", now)).toBe("updated 2026-11-16");
-  });
-  test("not a day prints as written; none gives no item", () => {
-    expect(updatedWords("last week", "no", now)).toBe("oppdatert last week");
-    expect(updatedWords(undefined, "en", now)).toBeNull();
-  });
-  test("an impossible day prints as written, in both languages", () => {
-    expect(updatedWords("2026-13-45", "no", now)).toBe("oppdatert 2026-13-45");
-    expect(updatedWords("2026-02-30", "en", now)).toBe("updated 2026-02-30");
-  });
-  test("a real day with a time suffix still formats", () => {
-    expect(updatedWords("2026-11-16T08:00:00Z", "no", now)).toBe("oppdatert 16.11");
-    expect(updatedWords("2026-11-16 08:00", "no", now)).toBe("oppdatert 16.11");
   });
 });
 
@@ -128,18 +105,19 @@ describe("«Mer»'s titles", () => {
   });
 });
 
-describe("relativeDayWords (Overview's one bar date, D8)", () => {
-  test("today, one day, many days, in both languages", () => {
-    expect(["2026-12-03", "2026-12-02", "2026-11-21"].map((d) => relativeDayWords(d, "en", now))).toEqual(["today", "1 day ago", "12 days ago"]);
-    expect(["2026-12-03", "2026-12-02", "2026-11-21"].map((d) => relativeDayWords(d, "no", now))).toEqual(["i dag", "for 1 dag siden", "for 12 dager siden"]);
+describe("relativeDayWords (the bar's dates)", () => {
+  test("today, yesterday, days inside a week, then the day itself, in both languages", () => {
+    const days = ["2026-12-03", "2026-12-02", "2026-11-27", "2026-11-26", "2026-11-21", "2025-11-21"];
+    expect(days.map((d) => relativeDayWords(d, "en", now))).toEqual(["today", "yesterday", "6 days ago", "26 Nov", "21 Nov", "21 Nov 2025"]);
+    expect(days.map((d) => relativeDayWords(d, "no", now))).toEqual(["i dag", "i går", "for 6 dager siden", "26.11", "21.11", "21.11.2025"]);
   });
   test("counts calendar days in the viewer's zone, not 24-hour spans", () => {
     expect(daysSince("2026-12-02", new Date(2026, 11, 3, 0, 5))).toBe(1);
     expect(daysSince("2026-12-03", new Date(2026, 11, 3, 23, 55))).toBe(0);
   });
   test("a day with a time after it reads as that day (fix round 1 batch 4)", () => {
-    expect(relativeDayWords("2026-12-02 10:30", "en", now)).toBe("1 day ago");
-    expect(relativeDayWords("2026-12-02T10:30:00Z", "no", now)).toBe("for 1 dag siden");
+    expect(relativeDayWords("2026-12-02 10:30", "en", now)).toBe("yesterday");
+    expect(relativeDayWords("2026-12-01T10:30:00Z", "no", now)).toBe("for 2 dager siden");
   });
   test("a future or unreadable day prints as written", () => {
     expect(relativeDayWords("2026-12-09", "en", now)).toBe("2026-12-09");
@@ -203,7 +181,7 @@ describe("blockedReason (D6: the status line's reason on a blocked plan)", () =>
   });
 });
 
-describe("statusAgeDays and dayCountWords (D6: the state's age)", () => {
+describe("statusAgeDays and statusAgeWords (D6: the state's age)", () => {
   const NOW = new Date(2026, 11, 6, 12);
   test("days since status_date, on any status but proposed", () => {
     expect(statusAgeDays("blocked", "2026-09-16", NOW)).toBe(81);
@@ -217,11 +195,15 @@ describe("statusAgeDays and dayCountWords (D6: the state's age)", () => {
     expect(statusAgeDays("blocked", "16.09.2026", NOW)).toBeNull();
     expect(statusAgeDays("blocked", "2026-12-07", NOW)).toBeNull();
   });
-  test("one and many, in both languages", () => {
-    expect(dayCountWords(1, "no")).toBe("1 dag");
-    expect(dayCountWords(81, "no")).toBe("81 dager");
-    expect(dayCountWords(1, "en")).toBe("1 day");
-    expect(dayCountWords(0, "en")).toBe("0 days");
+  test("a settled state is a point in time: «Shipped today», never «0 days»", () => {
+    expect([0, 1, 4, 81].map((n) => statusAgeWords("shipped", n, "en", NOW))).toEqual(["today", "yesterday", "4 days ago", "16 Sep"]);
+    expect([0, 1, 4, 81].map((n) => statusAgeWords("abandoned", n, "no", NOW))).toEqual(["i dag", "i går", "for 4 dager siden", "16.09"]);
+    expect(statusAgeWords("superseded", 400, "en", NOW)).toBe("1 Nov 2025");
+  });
+  test("a live state is a span: «Blocked for 81 days», «since today»", () => {
+    expect([0, 1, 81].map((n) => statusAgeWords("blocked", n, "en", NOW))).toEqual(["since today", "for 1 day", "for 81 days"]);
+    expect([0, 1, 81].map((n) => statusAgeWords("in-flight", n, "no", NOW))).toEqual(["fra i dag", "i 1 dag", "i 81 dager"]);
+    expect(statusAgeWords("ready", 3, "en", NOW)).toBe("for 3 days");
   });
 });
 
