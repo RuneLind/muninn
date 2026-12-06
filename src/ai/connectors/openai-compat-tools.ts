@@ -2,10 +2,10 @@ import type { BotConfig } from "../../bots/config.ts";
 import {
   loadMcpConfig,
   connectToServer,
+  isConnected as isServerConnected,
   type McpServerConfig,
   type ToolInfo,
 } from "../mcp-tool-caller.ts";
-import { optionalEnvInt } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 
 const log = getLog("ai", "openai-compat");
@@ -28,6 +28,9 @@ export interface LoadedTools {
  *  connect timeout (30 s) per attempt; 5 min bounds that to one attempt per
  *  interval while a server that comes back is picked up within minutes. */
 const DEFAULT_FAILED_RETRY_MS = 5 * 60_000;
+/** Floor for `MCP_FAILED_SERVER_RETRY_MS`: `0` would respawn a failing server
+ *  every turn, the storm the interval exists to stop. */
+const MIN_FAILED_RETRY_MS = 1000;
 
 type ServerState =
   | { kind: "loaded"; tools: ToolInfo[] }
@@ -53,31 +56,67 @@ const refreshing = new Map<string, Promise<void>>();
 
 let now: () => number = () => Date.now();
 let connect: ConnectFn = connectToServer;
+let isConnected: (botName: string, serverName: string) => boolean = isServerConnected;
 
-/** Test hooks: an injectable clock and connect function, and a cache reset. */
+/** Test hooks: an injectable clock, connect and connection check, and a reset. */
 export const __testing = {
   setClock(fn: () => number) { now = fn; },
   setConnect(fn: ConnectFn) { connect = fn; },
+  setIsConnected(fn: (botName: string, serverName: string) => boolean) { isConnected = fn; },
   reset() {
     botCache.clear();
     refreshing.clear();
+    retryParsed = null;
     now = () => Date.now();
     connect = connectToServer;
+    isConnected = isServerConnected;
   },
 };
 
-function retryMs(): number {
-  return optionalEnvInt("MCP_FAILED_SERVER_RETRY_MS", DEFAULT_FAILED_RETRY_MS);
+/** Digits only, at least {@link MIN_FAILED_RETRY_MS}; anything else is the
+ *  default plus a warning. Never throws: this runs on a turn's failure path. */
+export function parseFailedRetryMs(raw: string | undefined): { ms: number; warning: string | null } {
+  const value = raw?.trim() ?? "";
+  if (!value) return { ms: DEFAULT_FAILED_RETRY_MS, warning: null };
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) {
+    return {
+      ms: DEFAULT_FAILED_RETRY_MS,
+      warning: `MCP_FAILED_SERVER_RETRY_MS="${raw}" is not a whole number of milliseconds; using ${DEFAULT_FAILED_RETRY_MS}`,
+    };
+  }
+  if (n < MIN_FAILED_RETRY_MS) {
+    return {
+      ms: MIN_FAILED_RETRY_MS,
+      warning: `MCP_FAILED_SERVER_RETRY_MS="${raw}" is below ${MIN_FAILED_RETRY_MS}; using ${MIN_FAILED_RETRY_MS}`,
+    };
+  }
+  return { ms: n, warning: null };
 }
 
-function isDue(state: ServerState | undefined): boolean {
+/** Parsed once per distinct env value, so an invalid value warns once. */
+let retryParsed: { raw: string | undefined; ms: number } | null = null;
+
+function retryMs(): number {
+  const raw = process.env.MCP_FAILED_SERVER_RETRY_MS;
+  if (retryParsed && retryParsed.raw === raw) return retryParsed.ms;
+  const { ms, warning } = parseFailedRetryMs(raw);
+  if (warning) log.warn(warning);
+  retryParsed = { raw, ms };
+  return ms;
+}
+
+/** Never loaded, failed past its interval, or loaded but its connection is gone
+ *  (the child died, or the dashboard disconnected it). */
+function isDue(botName: string, serverName: string, state: ServerState | undefined): boolean {
   if (!state) return true;
-  return state.kind === "failed" && now() - state.failedAt >= retryMs();
+  if (state.kind === "loaded") return !isConnected(botName, serverName);
+  return now() - state.failedAt >= retryMs();
 }
 
 export async function loadToolsForBot(botConfig: BotConfig): Promise<LoadedTools> {
   const cached = botCache.get(botConfig.name);
-  if (!cached || cached.servers.some((s) => isDue(cached.state.get(s)))) {
+  if (!cached || cached.servers.some((s) => isDue(botConfig.name, s, cached.state.get(s)))) {
     let pending = refreshing.get(botConfig.name);
     if (!pending) {
       pending = refresh(botConfig, cached).finally(() => refreshing.delete(botConfig.name));
@@ -104,17 +143,30 @@ export async function loadToolsForBot(botConfig: BotConfig): Promise<LoadedTools
   return { openaiTools, toolServerMap, failedServers };
 }
 
-/** Re-read `.mcp.json` and connect every server that is new or due for a
- *  retry; loaded servers keep their cached tools. Reading the config here
- *  rather than once means a fixed `.mcp.json` is picked up at the next retry. */
+/** Re-read `.mcp.json` and connect every server that is new or due; loaded
+ *  servers keep their cached tools. Reading the config here rather than once
+ *  means a fixed `.mcp.json` is picked up at the next retry. */
 async function refresh(botConfig: BotConfig, previous: BotEntry | undefined): Promise<void> {
   const mcpConfig = await loadMcpConfig(botConfig.dir);
-  const servers = mcpConfig?.mcpServers ?? {};
   const state = previous?.state ?? new Map<string, ServerState>();
+  if (!mcpConfig && previous && previous.servers.length > 0) {
+    // A missing or half-written `.mcp.json` must not wipe a known server list:
+    // keep it, and fail only the due servers, so they stay in the notice and
+    // the config is read again at their next retry.
+    const due = previous.servers.filter((name) => isDue(botConfig.name, name, state.get(name)));
+    log.warn("Could not read .mcp.json; keeping the last server list, {servers} stay failed (next attempt in {retryMs}ms)", {
+      botName: botConfig.name,
+      servers: due.join(", "),
+      retryMs: retryMs(),
+    });
+    for (const name of due) state.set(name, { kind: "failed", failedAt: now() });
+    return;
+  }
+  const servers = mcpConfig?.mcpServers ?? {};
   const names = Object.keys(servers);
   await Promise.all(
     names
-      .filter((name) => isDue(state.get(name)))
+      .filter((name) => isDue(botConfig.name, name, state.get(name)))
       .map(async (name) => {
         state.set(name, await connectServer(botConfig, name, servers[name]!));
       }),

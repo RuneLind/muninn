@@ -119,6 +119,13 @@ export async function connectToServer(
     { capabilities: {} },
   );
 
+  // A child that dies, or a dashboard disconnect, closes the transport: drop the
+  // entry so `isConnected` says so and the next turn reconnects. Only this
+  // client's entry: a newer connection may already hold the key.
+  client.onclose = () => {
+    if (connections.get(key)?.client === client) connections.delete(key);
+  };
+
   const timeoutMs = opts?.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
   let rawTools: Awaited<ReturnType<Client["listTools"]>>["tools"];
   try {
@@ -156,6 +163,11 @@ export async function connectToServer(
       ? { name: serverVersion.name, version: serverVersion.version }
       : undefined,
   };
+}
+
+/** Whether a live connection for this bot and server is held. */
+export function isConnected(botName: string, serverName: string): boolean {
+  return connections.has(connectionKey(botName, serverName));
 }
 
 export async function callTool(

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadToolsForBot, failedServersNotice, __testing } from "./openai-compat-tools.ts";
+import { loadToolsForBot, failedServersNotice, parseFailedRetryMs, __testing } from "./openai-compat-tools.ts";
 import { buildInitialMessages } from "./openai-compat.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -14,6 +14,8 @@ let clock = 0;
 /** Servers that fail when connected; anything else answers with one tool. */
 let failing = new Set<string>();
 let connects: string[] = [];
+/** Servers holding a live connection, as `isConnected` reports them. */
+let connected = new Set<string>();
 
 function botWith(servers: string[], name = `tools-test-${crypto.randomUUID()}`): BotConfig {
   const dir = testTempDirSync(join(tmpdir(), "muninn-oc-tools-"));
@@ -29,11 +31,14 @@ beforeEach(() => {
   clock = 1_000_000;
   failing = new Set();
   connects = [];
+  connected = new Set();
   __testing.reset();
   __testing.setClock(() => clock);
+  __testing.setIsConnected((_bot, server) => connected.has(server));
   __testing.setConnect(async (_bot, server) => {
     connects.push(server);
     if (failing.has(server)) throw new Error("Connection closed");
+    connected.add(server);
     return { tools: [{ name: `${server}_tool`, inputSchema: { type: "object" } }] };
   });
 });
@@ -126,6 +131,128 @@ describe("loadToolsForBot — failed servers", () => {
     expect(r1.failedServers).toEqual([]);
     expect(toolNames(r2)).toEqual(["a_tool", "b_tool"]);
     expect(connects).toEqual(["a", "b"]);
+  });
+});
+
+describe("loadToolsForBot — an unreadable .mcp.json at a retry", () => {
+  test("keeps the known servers and their tools, fails the due one again, and picks up the fixed file at the next retry", async () => {
+    failing.add("bad");
+    const bot = botWith(["good", "bad"]);
+    await loadToolsForBot(bot);
+    // Half-written at the moment the retry is due.
+    writeFileSync(join(bot.dir, ".mcp.json"), '{ "mcpServers": { "good": ');
+    clock += 5 * 60_000;
+    const r1 = await loadToolsForBot(bot);
+    expect(toolNames(r1)).toEqual(["good_tool"]);
+    expect(r1.failedServers).toEqual(["bad"]);
+    expect(connects).toEqual(["good", "bad"]);
+    // The unreadable read restarted the interval: fixing the file now is not
+    // seen until the next retry.
+    failing.clear();
+    writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: { good: { command: "x" }, bad: { command: "x" } } }));
+    clock += 5 * 60_000 - 1;
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["bad"]);
+    clock += 1;
+    const r2 = await loadToolsForBot(bot);
+    expect(toolNames(r2)).toEqual(["good_tool", "bad_tool"]);
+    expect(r2.failedServers).toEqual([]);
+  });
+
+  test("a missing .mcp.json at a retry also keeps the known servers", async () => {
+    failing.add("bad");
+    const bot = botWith(["good", "bad"]);
+    await loadToolsForBot(bot);
+    rmSync(join(bot.dir, ".mcp.json"));
+    clock += 5 * 60_000;
+    const r = await loadToolsForBot(bot);
+    expect(toolNames(r)).toEqual(["good_tool"]);
+    expect(r.failedServers).toEqual(["bad"]);
+  });
+
+  test("a first load with no readable config has no tools and no notice", async () => {
+    const bot = botWith([]);
+    writeFileSync(join(bot.dir, ".mcp.json"), "{");
+    const r = await loadToolsForBot(bot);
+    expect(r.openaiTools).toEqual([]);
+    expect(r.failedServers).toEqual([]);
+  });
+});
+
+describe("loadToolsForBot — MCP_FAILED_SERVER_RETRY_MS values", () => {
+  test("a non-number does not fail the turn and the interval is the default", async () => {
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "abc";
+    failing.add("wiki-sok");
+    const bot = botWith(["wiki-sok", "jira"]);
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["wiki-sok"]);
+    clock += 5 * 60_000 - 1;
+    const r = await loadToolsForBot(bot);
+    expect(toolNames(r)).toEqual(["jira_tool"]);
+    expect(connects).toEqual(["wiki-sok", "jira"]);
+    clock += 1;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok", "jira", "wiki-sok"]);
+  });
+
+  test("`5m` is not read as 5 ms: the interval is the default", async () => {
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "5m";
+    failing.add("wiki-sok");
+    const bot = botWith(["wiki-sok"]);
+    await loadToolsForBot(bot);
+    clock += 5 * 60_000 - 1;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok"]);
+    clock += 1;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok", "wiki-sok"]);
+  });
+
+  test("`0` is raised to the 1000 ms floor, not a respawn every turn", async () => {
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "0";
+    failing.add("wiki-sok");
+    const bot = botWith(["wiki-sok"]);
+    await loadToolsForBot(bot);
+    await loadToolsForBot(bot);
+    clock += 999;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok"]);
+    clock += 1;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["wiki-sok", "wiki-sok"]);
+  });
+
+  test("parseFailedRetryMs: digits only, floor 1000, else the default with a warning", () => {
+    expect(parseFailedRetryMs(undefined)).toEqual({ ms: 300_000, warning: null });
+    expect(parseFailedRetryMs("")).toEqual({ ms: 300_000, warning: null });
+    expect(parseFailedRetryMs("2500")).toEqual({ ms: 2500, warning: null });
+    for (const bad of ["abc", "5m", "-5", "1e3", "2.5", "99999999999999999999"]) {
+      const r = parseFailedRetryMs(bad);
+      expect(r.ms).toBe(300_000);
+      expect(r.warning).toContain("not a whole number");
+    }
+    expect(parseFailedRetryMs("0").ms).toBe(1000);
+    expect(parseFailedRetryMs("999").warning).toContain("below 1000");
+  });
+});
+
+describe("loadToolsForBot — a loaded server whose connection is gone", () => {
+  test("is reconnected on the next turn", async () => {
+    const bot = botWith(["alpha"]);
+    await loadToolsForBot(bot);
+    connected.delete("alpha"); // the child died, or the dashboard disconnected it
+    const r = await loadToolsForBot(bot);
+    expect(connects).toEqual(["alpha", "alpha"]);
+    expect(toolNames(r)).toEqual(["alpha_tool"]);
+    expect(r.failedServers).toEqual([]);
+  });
+
+  test("a failed reconnect drops its tools and names it in the notice", async () => {
+    const bot = botWith(["alpha", "beta"]);
+    await loadToolsForBot(bot);
+    connected.delete("alpha");
+    failing.add("alpha");
+    const r = await loadToolsForBot(bot);
+    expect(toolNames(r)).toEqual(["beta_tool"]);
+    expect(r.failedServers).toEqual(["alpha"]);
   });
 });
 
