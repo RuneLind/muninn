@@ -1,7 +1,7 @@
 /** Facts as of a date, against real git repos: nothing written after the moment
  *  reaches them, and a card's label cannot change a byte of them. */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { WikiAnswerVersion } from "../../db/wiki-answers.ts";
@@ -11,7 +11,7 @@ import type { WikiIndex } from "../store.ts";
 import { answeredByChoice, commitView, gatherCardFacts, gatherPageFacts, liveAnswers, liveView, logEntriesNaming, readPageText, type GatherContext } from "./facts.ts";
 import { parseRepoRoots, realGit, resolveRepo, type GitRun } from "./git.ts";
 import { renderBatch } from "./prompt.ts";
-import { MEMORY_GUARD_REASON } from "./run.ts";
+import { MEMORY_GUARD_REASON, overRss } from "./run.ts";
 import { gatherReplay, messageMoments, replayBatches, replayCounts, replayDigest, ReplayRefused, runReplay, type ReplayDeps } from "./replay.ts";
 import { readBaselineLabels } from "./baseline.ts";
 import { replayLogPath } from "./log.ts";
@@ -705,9 +705,19 @@ describe("replay's mechanics, with no score", () => {
     owner: "Eier (X123456)",
     groups: new Map(),
     now: Date.now,
-    // The file runs in the unit chain's first link, a process past the 3 GiB guard.
+    // The file runs in the unit chain's first link, which can stand over the 3 GiB guard (measured on a laptop; CI's shards stay below).
     rss: () => 0,
     ...over,
+  });
+
+  test("with no RSS given, the guard reads the process's own", () => {
+    const spy = spyOn(process, "memoryUsage").mockImplementation((() => ({ rss: 4 * 1024 ** 3 })) as never);
+    try {
+      expect(overRss()).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(overRss(() => 0)).toBe(false);
   });
 
   test("the memory guard reads the RSS it is given: over 3 GiB, every card is refused", async () => {
