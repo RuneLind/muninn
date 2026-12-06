@@ -188,18 +188,49 @@ export function runTimeLabel(ms: number): string {
   return OSLO_RUN_TIME.format(new Date(ms));
 }
 
-/** The control in a redrawn card that matches `el`, the one focused in the
- *  card it replaced: «edit series», a page button or «continue at» by class and
- *  page, a prose link by page, the activity strip; null for anything else. */
-export function refocusSelector(el: Element | null): string | null {
-  if (!el) return null;
-  const q = (s: string) => s.replace(/["\\]/g, "\\$&");
-  if (el.closest("[data-series-edit]")) return "[data-series-edit]";
-  const go = el.closest("[data-series-go]");
-  if (go) return `.${go.classList[0]}[data-series-go="${q(go.getAttribute("data-series-go") ?? "")}"]`;
-  const link = el.closest("a[data-relpath]");
-  if (link) return `a[data-relpath="${q(link.getAttribute("data-relpath") ?? "")}"]`;
-  return el.closest(".wiki-ef-strip") ? ".wiki-ef-strip" : null;
+/** The card's focusable controls, by kind (PR 942 class check): «edit
+ *  series» and «continue at» (one each), a tree button (one per page), a prose
+ *  link (a page may be linked more than once), the activity strip (one). */
+const FOCUS_KINDS: readonly { sel: string; key?: string }[] = [
+  { sel: "[data-series-edit]" },
+  { sel: ".wiki-hc-go", key: "data-series-go" },
+  { sel: ".wiki-series-go", key: "data-series-go" },
+  { sel: "a[data-relpath]", key: "data-relpath" },
+  { sel: ".wiki-ef-strip" },
+];
+
+/** Where a focused control sits in its card: its kind, its key (the page it
+ *  names) and which occurrence of that kind and key it is. */
+export interface FocusSpot {
+  kind: number;
+  key: string | null;
+  n: number;
+}
+
+function sameKind(card: Element, kind: number, key: string | null): Element[] {
+  const k = FOCUS_KINDS[kind]!;
+  // Keys are compared as values, never put into a selector: a page path may hold anything.
+  return [...card.querySelectorAll(k.sel)].filter((e) => !k.key || e.getAttribute(k.key) === key);
+}
+
+/** The spot of `el` in `card`, or null when it is no control of the card. */
+export function focusSpotOf(card: Element, el: Element | null): FocusSpot | null {
+  if (!el || !card.contains(el)) return null;
+  for (let kind = 0; kind < FOCUS_KINDS.length; kind++) {
+    const k = FOCUS_KINDS[kind]!;
+    const hit = el.closest(k.sel);
+    if (!hit || !card.contains(hit)) continue;
+    const key = k.key ? hit.getAttribute(k.key) : null;
+    return { kind, key, n: sameKind(card, kind, key).indexOf(hit) };
+  }
+  return null;
+}
+
+/** The control at `spot` in a redrawn card: the same occurrence, else the
+ *  last one of that kind and key (a done need dropped a link), else null. */
+export function focusSpotIn(card: Element, spot: FocusSpot): HTMLElement | null {
+  const same = sameKind(card, spot.kind, spot.key);
+  return (same[Math.min(spot.n, same.length - 1)] as HTMLElement | undefined) ?? null;
 }
 
 /** D11: the effort card. */

@@ -335,7 +335,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // Its fix round 1 batch 3 (the card strip's div head, `runTimeLabel`): 1,087,832, so 1,088,000.
 // Its fix round 1 batch 4 (focus kept across the card's repaint, `aria-current`): 1,088,058, so 1,088,200.
 // Fix round 2 batch 1 (the run on the Oslo clock, `refocusSelector`): 1,088,450, so 1,088,600.
-const WIKI_CLIENT_MAX_BYTES = 1_088_600;
+// The class check at fix round 3 (focus found again by kind, key and occurrence, `focusSpotOf`): 1,088,620, so 1,088,800.
+const WIKI_CLIENT_MAX_BYTES = 1_088_800;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -488,7 +489,8 @@ test("wiki-browser.ts does not grow: line count and module-level lets", async ()
 // Its fix round 1 batch 1: the cache 136 → 148 (`headCardMap`, the card's ask for the
 // listing's run now, so a run that moved during a GET is fetched in its turn).
 // Its fix round 1 batch 4: the series controller 550 → 554 (focus on «edit series» or
-// «continue at» moves to the same control in the repainted card).
+// «continue at» moves to the same control in the repainted card). The class check at
+// round 3: 554 → 555 (every control kind, found again by `focusSpotOf`/`focusSpotIn`).
 const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][] = [
   ["wiki-rail-controller.ts", 2_298, 16],
   ["wiki-shell-state.ts", 50, 3],
@@ -499,7 +501,7 @@ const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][]
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
   ["wiki-article-controller.ts", 1_185, 10],
-  ["wiki-series-controller.ts", 554, 3],
+  ["wiki-series-controller.ts", 555, 3],
 ];
 
 for (const [file, maxLines, maxLets] of SPLIT_MODULE_CEILINGS) {

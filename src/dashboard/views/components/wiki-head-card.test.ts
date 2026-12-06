@@ -5,7 +5,8 @@
  * listing.
  */
 import { describe, expect, test } from "bun:test";
-import { headCardCss, headCardHtml, lastWorkedDay, refocusSelector, runTimeLabel, type HeadCardInput } from "./wiki-head-card.ts";
+import { focusSpotIn, focusSpotOf, headCardCss, headCardHtml, lastWorkedDay, runTimeLabel, type HeadCardInput } from "./wiki-head-card.ts";
+import { Window } from "happy-dom";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
@@ -177,26 +178,49 @@ describe("fix round 2 batch 1", () => {
     expect(runTimeLabel(at).slice(0, 10)).toBe(osloDay(at));
     expect(runTimeLabel(Date.UTC(2026, 5, 30, 22, 5))).toBe("2026-07-01 00:05");
   });
-  // A fake element: what `closest` finds for each selector, and its attributes.
-  const el = (found: Record<string, { cls?: string; attrs?: Record<string, string> } | undefined>) =>
-    ({
-      closest: (sel: string) => {
-        const f = found[sel];
-        return f ? { classList: [f.cls ?? ""], getAttribute: (n: string) => f.attrs?.[n] ?? null } : null;
-      },
-    }) as unknown as Element;
-  test("refocusSelector names the same control in the redrawn card, by kind and key", () => {
-    expect(refocusSelector(null)).toBeNull();
-    expect(refocusSelector(el({ "[data-series-edit]": {} }))).toBe("[data-series-edit]");
-    expect(refocusSelector(el({ "[data-series-go]": { cls: "wiki-hc-go", attrs: { "data-series-go": 'plans/"x".mdx' } } }))).toBe(
-      '.wiki-hc-go[data-series-go="plans/\\"x\\".mdx"]',
-    );
-    expect(refocusSelector(el({ "[data-series-go]": { cls: "wiki-series-go", attrs: { "data-series-go": "plans/a.mdx" } } }))).toBe(
-      '.wiki-series-go[data-series-go="plans/a.mdx"]',
-    );
-    expect(refocusSelector(el({ "a[data-relpath]": { attrs: { "data-relpath": "plans/d.mdx" } } }))).toBe('a[data-relpath="plans/d.mdx"]');
-    expect(refocusSelector(el({ ".wiki-ef-strip": {} }))).toBe(".wiki-ef-strip");
-    expect(refocusSelector(el({}))).toBeNull();
+});
+
+// Class check at round 3 (PR 942): a focused control is found again in the
+// redrawn card by kind, key and occurrence, compared as attribute values.
+describe("focus across a redraw: every kind of control", () => {
+  const doc = new Window().document as unknown as Document;
+  const card = (html: string) => {
+    const d = doc.createElement("div");
+    d.innerHTML = html;
+    return d.firstElementChild!;
+  };
+  const twice = workMap({});
+  (twice.efforts[0] as { next: string }).next = "Deploy ⟦plans/d.mdx⟧ after ⟦plans/c.mdx⟧";
+  const opts = { editHtml: '<button type="button" data-series-edit="plans/c.mdx">edit series</button>' };
+  const html = headCardHtml(input(C, twice, opts));
+  const pick = (c: Element, sel: string, n = 0) => c.querySelectorAll(sel)[n]!;
+  const cases: [string, string, number][] = [
+    ["edit series", "[data-series-edit]", 0],
+    ["a tree button", '.wiki-hc-go[data-series-go="plans/d.mdx"]', 0],
+    ["continue at", ".wiki-series-go", 0],
+    ["the first link to a page", 'a[data-relpath="plans/c.mdx"]', 0],
+    ["the second link to the same page", 'a[data-relpath="plans/c.mdx"]', 1],
+    ["the activity strip", ".wiki-ef-strip", 0],
+  ];
+  for (const [name, sel, n] of cases) {
+    test(`${name}: the same control in the redrawn card`, () => {
+      const before = card(html), after = card(html);
+      const spot = focusSpotOf(before, pick(before, sel, n));
+      expect(focusSpotIn(after, spot!) === pick(after, sel, n)).toBe(true);
+    });
+  }
+  test("a key with a newline, a quote or a backslash is compared, never parsed", () => {
+    const c = card('<div><a data-relpath="a\nb.mdx" href="#">x</a><a data-relpath="q&quot;\\.mdx" href="#">y</a></div>');
+    c.querySelector("a")!.setAttribute("data-relpath", "a\nb.mdx");
+    for (const a of [...c.querySelectorAll("a")]) expect(focusSpotIn(c, focusSpotOf(c, a)!) === a).toBe(true);
+  });
+  test("an occurrence that is gone falls back to the last one of the same page; anything else is none", () => {
+    const before = card(html);
+    const spot = focusSpotOf(before, pick(before, 'a[data-relpath="plans/c.mdx"]', 1))!;
+    const one = card(headCardHtml(input(C, workMap(), opts)));
+    expect(focusSpotIn(one, spot) === pick(one, 'a[data-relpath="plans/c.mdx"]', 0)).toBe(true);
+    expect(focusSpotOf(before, before.querySelector(".wiki-hc-head")!)).toBeNull();
+    expect(focusSpotOf(before, null)).toBeNull();
   });
 });
 

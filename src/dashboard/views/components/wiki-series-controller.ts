@@ -16,7 +16,7 @@
  * directly; none of those imports it back, so the ⋯ menus keep reaching the
  * editor through the shell's `menusDeps()` relay.
  */
-import { HEAD_CARD_SELECTOR, refocusSelector } from "./wiki-head-card.ts";
+import { focusSpotIn, focusSpotOf, HEAD_CARD_SELECTOR } from "./wiki-head-card.ts";
 import { buildSeriesMenu, headMoveWrites, SERIES_EDIT_ATTR, SERIES_MENU_ATTR, SERIES_MENU_ID, seriesMenuHtml, type SeriesMenuModel, type SeriesWrite } from "./wiki-series-menu.ts";
 import { boundaryItemClick, focusPopOpener, type PopCloseCause, popCloseReturnsFocus, rowMenuItemHtml, workPopBusy } from "./wiki-menus-controller.ts";
 import { escHtml as esc } from "./escape.ts";
@@ -432,12 +432,13 @@ export function repaintHeadCard(): void {
   const html = meta ? deps.seriesStripHtml(meta) : "";
   const existing = host.querySelector(HEAD_CARD_SELECTOR);
   // Focus on a control of the card moves to the same control in the new one
-  // (`refocusSelector`), without a scroll, which would close an open popover.
-  const refocus = refocusSelector(existing?.contains(document.activeElement) ? document.activeElement : null);
+  // (`focusSpotOf`), without a scroll, which would close an open popover.
+  const spot = existing ? focusSpotOf(existing, document.activeElement) : null;
   if (existing) {
     if (html) existing.outerHTML = html;
     else existing.remove();
-    if (refocus) host.querySelector(HEAD_CARD_SELECTOR)?.querySelector<HTMLElement>(refocus)?.focus({ preventScroll: true });
+    const card = spot && host.querySelector(HEAD_CARD_SELECTOR);
+    if (card) focusSpotIn(card, spot)?.focus({ preventScroll: true });
   } else if (html) {
     // After «Om siden» (the quiet header), which holds the meta row.
     (host.querySelector(":scope > .wiki-about") ?? host.querySelector(".wiki-meta-row"))?.insertAdjacentHTML("afterend", html);
