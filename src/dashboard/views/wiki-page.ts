@@ -64,7 +64,8 @@ import { SECTION_BAR_ID, sectionBarCss } from "./components/wiki-section-bar.ts"
 import {
   wikiReadonlyStyles,
   WIKI_READONLY_ASK_HINT,
-  WIKI_READONLY_INPUT_PLACEHOLDER,
+  WIKI_MODEL_ASK_HINT,
+  wikiReadonlyInputPlaceholder,
 } from "./components/wiki-readonly-client.ts";
 import { isWikiReadonly } from "../../wiki/readonly.ts";
 import { WIKI_READ_SLICE_CLASS, wikiReadSliceStyles } from "./components/wiki-read-slice.ts";
@@ -136,6 +137,10 @@ export async function renderWikiPage(opts?: {
    *  click-block of both the write and the egress affordances. Presentation only
    *  — every server seam re-checks the root. */
   readonlyWiki?: boolean;
+  /** Is the selected read-only wiki also in `WIKI_MODEL_ROOTS` (a bot's own
+   *  search tool may send its pages to a model)? Only changes the read-only
+   *  texts; ignored unless `readonlyWiki`. */
+  modelWiki?: boolean;
   /** Absolute filesystem root the selected wiki is SERVED from — the same value
    *  the read-only check is keyed on. Injected as `__WIKI_ROOT__` so the
    *  breadcrumb's ⧉ Copy path button can hand over `root + relPath`. Null when
@@ -171,6 +176,7 @@ export async function renderWikiPage(opts?: {
   const gardener = opts?.gardener ?? true;
   const askBot = opts?.askBot ?? null;
   const readonlyWiki = opts?.readonlyWiki ?? false;
+  const modelWiki = readonlyWiki && (opts?.modelWiki ?? false);
   const wikiRoot = opts?.wikiRoot ?? null;
   const tools = opts?.tools ?? true;
   // "Answered by …" line under the Ask hint — who synthesizes this wiki's
@@ -361,7 +367,7 @@ export async function renderWikiPage(opts?: {
       </div>
       <div class="wiki-conn-body wiki-ask-body" id="askBody" style="display:none">
         <div class="wiki-ask-compose">
-          <textarea class="wiki-ask-input" id="wikiAskInput" rows="2" placeholder="${readonlyWiki ? escHtml(WIKI_READONLY_INPUT_PLACEHOLDER) : "Ask this wiki…"}"${readonlyWiki ? " disabled" : ""}></textarea>
+          <textarea class="wiki-ask-input" id="wikiAskInput" rows="2" placeholder="${readonlyWiki ? escHtml(wikiReadonlyInputPlaceholder(modelWiki)) : "Ask this wiki…"}"${readonlyWiki ? " disabled" : ""}></textarea>
           <div class="wiki-ask-actions">
             <button class="wiki-ask-btn" id="wikiAskBtn">Ask</button>
             <button class="wiki-ask-newchat" id="wikiNewChatBtn"
@@ -369,7 +375,7 @@ export async function renderWikiPage(opts?: {
           </div>
         </div>
         <div class="wiki-ask-status" id="wikiAskStatus" style="display:none"><span class="spinner"></span><span class="st"></span></div>
-        <div class="wiki-ask-hint" id="wikiAskHint">${readonlyWiki ? escHtml(WIKI_READONLY_ASK_HINT) : "Ask a question and this wiki answers in the main pane, with citations you can open as pages."}</div>
+        <div class="wiki-ask-hint" id="wikiAskHint">${readonlyWiki ? escHtml(modelWiki ? WIKI_MODEL_ASK_HINT : WIKI_READONLY_ASK_HINT) : "Ask a question and this wiki answers in the main pane, with citations you can open as pages."}</div>
         ${askBotLine}
         <div class="wiki-ask-history" id="wikiAskHistory"></div>
       </div>
@@ -390,9 +396,14 @@ export async function renderWikiPage(opts?: {
     // …and the PER-WIKI flag (WIKI_READONLY_ROOTS), which additionally dims the
     // egress affordances (Share, fact check, Explain, Discuss, Ask, Remember).
     // Independent of the one above — this laptop owns writes and still reads one
-    // wiki it must never write or send to a model. The picker navigates with a
-    // full page load, so the flag is always the open wiki's.
+    // wiki it must never write, and whose pages muninn itself never sends to a
+    // model (on a WIKI_MODEL_ROOTS root a bot's own search tool may; next flag).
+    // The picker navigates with a full page load, so the flag is always the
+    // open wiki's.
     window.__WIKI_READONLY_WIKI__ = ${readonlyWiki ? "true" : "false"};
+    // …also in WIKI_MODEL_ROOTS: a bot's own search tool may send these pages to
+    // a model, which picks the read-only texts that say so.
+    window.__WIKI_MODEL_ALLOWED__ = ${modelWiki ? "true" : "false"};
     // The wiki's root on THIS host — what makes the breadcrumb's ⧉ Copy path
     // yield a path an agent can open. A boot-time fact for the open wiki; the
     // picker navigates with a full page load, so it cannot go stale in place.

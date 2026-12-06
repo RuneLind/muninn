@@ -93,7 +93,7 @@ export function __setWikiReadonlyForTest(value?: boolean): void {
 
 import path from "node:path";
 import { realpathSync } from "node:fs";
-import { wikiReadonlyRootsFromEnv } from "../config.ts";
+import { wikiModelRootsFromEnv, wikiReadonlyRootsFromEnv } from "../config.ts";
 import { resolveConfiguredPath } from "./registry.ts";
 
 /** The env var name, so error copy, docs and the `/models` machine card agree. */
@@ -253,9 +253,109 @@ export function wikiReadonlyRootReason(root: string): string {
  * a root that belongs to no registry entry — so the sentence drops the quoted
  * name rather than rendering `the "" wiki`.
  */
-export function wikiNoEgressReason(wikiName: string): string {
+export function wikiNoEgressReason(wikiName: string, root: string | null): string {
+  // `root` picks the sentence and is never printed (the rule above).
+  if (isModelWikiRoot(root)) return WIKI_MODEL_ROOT_REASON;
   const subject = wikiName.trim() ? `the "${wikiName.trim()}" wiki is` : "this wiki is";
   return `${subject} registered read-only (${WIKI_READONLY_ROOTS_ENV}) — its pages are never sent to a model or to the web`;
+}
+
+/** The egress refusal on a root in `WIKI_MODEL_ROOTS`: muninn still refuses, but
+ *  "never sent to a model" would be false there. */
+export const WIKI_MODEL_ROOT_REASON =
+  "muninn's own model features are off for this wiki; only the bot's search tool may send its pages to the model";
+
+// ---------------------------------------------------------------------------
+// Model-allowed read-only roots (`WIKI_MODEL_ROOTS`)
+// ---------------------------------------------------------------------------
+//
+// A read-only root whose pages a bot's OWN tool (an external MCP server the bot
+// runs, not muninn) may send to a model. It changes what users are told, never
+// what muninn does: every guard above still holds, so muninn's own model
+// features stay refused on such a root.
+//
+// Matching: the bot's tool (muninn-nais `build/wiki-sok-kjerne.ts`, `rotGodkjent`)
+// serves a root only when `path.resolve(root)` equals an entry of BOTH lists
+// after plain `path.resolve`: no `~` expansion, relative entries against its own
+// cwd, no symlink resolution. Given the same root path and the same two lists
+// (the tool gets its root from `.mcp.json` and its env from its own process),
+// muninn must never say "may send" where the tool refuses, so an entry is accepted only when it is absolute and `path.resolve`s
+// to the same path as an absolute `WIKI_READONLY_ROOTS` entry, and a served root
+// is model-allowed only when it `path.resolve`s to an accepted entry. Any other
+// entry is refused with its reason (warned at boot, shown on `/models`).
+
+/** The env var name, for the boot warn, docs and the `/models` machine card. */
+export const WIKI_MODEL_ROOTS_ENV = "WIKI_MODEL_ROOTS";
+
+/** A refused `WIKI_MODEL_ROOTS` entry, as written, and why. */
+export interface RefusedModelRoot {
+  root: string;
+  reason: string;
+}
+
+let modelRootsTestOverride: string[] | undefined;
+let cachedModelRoots: { accepted: string[]; refused: RefusedModelRoot[] } | null = null;
+
+function rawEntries(raw: string | undefined): string[] {
+  return (raw ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
+function currentModelRoots(): { accepted: string[]; refused: RefusedModelRoot[] } {
+  if (!modelRootsTestOverride && cachedModelRoots) return cachedModelRoots;
+  const listed = modelRootsTestOverride ?? rawEntries(wikiModelRootsFromEnv());
+  const readonlyAbs = (rootsTestOverride ?? rawEntries(wikiReadonlyRootsFromEnv()))
+    .filter((r) => path.isAbsolute(r))
+    .map((r) => path.resolve(r));
+  const out: { accepted: string[]; refused: RefusedModelRoot[] } = { accepted: [], refused: [] };
+  for (const root of listed) {
+    if (!path.isAbsolute(root)) {
+      out.refused.push({
+        root,
+        reason: root.startsWith("~")
+          ? "starts with ~, which the bot's tool does not expand — write the absolute path"
+          : "relative, and the bot's tool resolves it against its own working directory — write the absolute path",
+      });
+    } else if (!readonlyAbs.includes(path.resolve(root))) {
+      out.refused.push({
+        root,
+        reason: `not in ${WIKI_READONLY_ROOTS_ENV} as the same absolute path (the bot's tool compares exact paths: no ~, no symlinks)`,
+      });
+    } else if (!out.accepted.includes(path.resolve(root))) {
+      out.accepted.push(path.resolve(root));
+    }
+  }
+  if (!modelRootsTestOverride) cachedModelRoots = out;
+  return out;
+}
+
+/** The accepted `WIKI_MODEL_ROOTS` entries, `path.resolve`d: each is also read-only. */
+export function modelWikiRoots(): string[] {
+  return [...currentModelRoots().accepted];
+}
+
+/** `WIKI_MODEL_ROOTS` entries refused, with the reason, for the boot warn and
+ *  the `/models` card. */
+export function refusedModelWikiRoots(): RefusedModelRoot[] {
+  return currentModelRoots().refused.map((r) => ({ ...r }));
+}
+
+/**
+ * May a bot's own tool send this read-only root's pages to a model? True only
+ * when the root is absolute and `path.resolve`s to an accepted entry — the bot's
+ * tool's own test — and `isReadonlyWikiRoot` holds. Presentation only: no
+ * muninn guard reads it to allow anything.
+ */
+export function isModelWikiRoot(root: string | undefined | null): boolean {
+  if (!root || !path.isAbsolute(root)) return false;
+  const { accepted } = currentModelRoots();
+  return accepted.includes(path.resolve(root)) && isReadonlyWikiRoot(root);
+}
+
+/** Force the `WIKI_MODEL_ROOTS` set for a test; no argument restores env
+ *  resolution and drops the memo. */
+export function __setModelWikiRootsForTest(roots?: string[]): void {
+  modelRootsTestOverride = roots;
+  cachedModelRoots = null;
 }
 
 /** Force the read-only root set for a test; no argument restores env resolution
@@ -271,4 +371,5 @@ export function wikiNoEgressReason(wikiName: string): string {
 export function __setReadonlyWikiRootsForTest(roots?: string[]): void {
   rootsTestOverride = roots;
   cachedRoots = null;
+  cachedModelRoots = null;
 }

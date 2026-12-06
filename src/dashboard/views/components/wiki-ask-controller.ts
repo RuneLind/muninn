@@ -20,7 +20,7 @@
 import { escHtml as esc } from "./escape.ts";
 import {
   wikiReadonlyWikiFlag,
-  WIKI_READONLY_INPUT_PLACEHOLDER,
+  wikiReadonlyInputPlaceholder,
 } from "./wiki-readonly-client.ts";
 import { makeSseFrameParser, sseClient, type SseFrame, type SseHandle } from "./client-runtime.ts";
 import { askAnswerBodyHtml, renderStreamingBody, enhanceConfidenceHtml } from "./wiki-ask-render.ts";
@@ -394,7 +394,7 @@ function askFollowupHtml(turn: AskTurn): string {
   // server renders into `#wikiAskInput`.)
   const ro = wikiReadonlyWikiFlag();
   const disabled = turn.answer && !ro ? "" : " disabled";
-  const placeholder = ro ? WIKI_READONLY_INPUT_PLACEHOLDER : "Ask a follow-up…";
+  const placeholder = ro ? wikiReadonlyInputPlaceholder() : "Ask a follow-up…";
   return (
     '<div class="wiki-followup" id="wikiFollowupBar">' +
     '<input id="wikiFollowupInput" class="wiki-followup-input" type="text" ' +

@@ -11,7 +11,13 @@ import path from "node:path";
 import { Hono } from "hono";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import { triagePassHeld, tryHoldTriagePass, type TriageLoopDeps, type TriagePassOutcome } from "../../wiki/decision-triage/loop-deps.ts";
-import { __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
+import {
+  __setModelWikiRootsForTest,
+  __setReadonlyWikiRootsForTest,
+  __setWikiReadonlyForTest,
+  isReadonlyWikiRoot,
+  WIKI_MODEL_ROOT_REASON,
+} from "../../wiki/readonly.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import { registerWikiDecisionTriageRunRoute, type TriageRunBody, type TriageRunDeps } from "./wiki-decision-triage-run.ts";
 
@@ -73,7 +79,7 @@ function fixture(over: Partial<TriageRunDeps> = {}, configOver: Partial<ReturnTy
   registerWikiDecisionTriageRunRoute(app, () => deps);
   const post = (q = "?wiki=mimir", headers: Record<string, string> = { "content-type": "application/json" }) =>
     app.request(`/api/wiki/decision-triage/run${q}`, { method: "POST", headers, body: "{}" });
-  return { post, runs, failed, setNext: (fn: typeof next) => (next = fn), setFailedAs: (v: typeof failedAs) => (failedAs = v) };
+  return { post, runs, failed, registry, setNext: (fn: typeof next) => (next = fn), setFailedAs: (v: typeof failedAs) => (failedAs = v) };
 }
 
 describe("POST /api/wiki/decision-triage/run", () => {
@@ -103,6 +109,25 @@ describe("POST /api/wiki/decision-triage/run", () => {
     expect(instance.status).toBe(403);
     expect(await instance.json()).toMatchObject({ readonly: true });
     expect(runs).toEqual([]);
+  });
+
+  test("a WIKI_MODEL_ROOTS root is still refused, with the model sentence; an unlisted read-only root keeps the old one", async () => {
+    const { post, runs, registry } = fixture({ isReadonlyRoot: isReadonlyWikiRoot });
+    __setReadonlyWikiRootsForTest([registry[2]!.root]);
+    __setModelWikiRootsForTest([registry[2]!.root]);
+    try {
+      const res = await post("?wiki=ro");
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: WIKI_MODEL_ROOT_REASON, readonly: true });
+      __setModelWikiRootsForTest([]);
+      const old = await post("?wiki=ro");
+      expect(old.status).toBe(403);
+      expect(((await old.json()) as { error: string }).error).toContain("never sent to a model");
+      expect(runs).toEqual([]);
+    } finally {
+      __setModelWikiRootsForTest();
+      __setReadonlyWikiRootsForTest();
+    }
   });
 
   test("409 while the model call is on (D3), and while the pass is off", async () => {

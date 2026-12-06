@@ -1,4 +1,7 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
+import { mkdir, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { BotConfig } from "../bots/config.ts";
 import type { WikiRegistryEntry } from "../wiki/registry.ts";
 import type { Watcher } from "../types.ts";
@@ -10,7 +13,8 @@ import {
   type ChatModelRow,
 } from "./models-overview.ts";
 import { _resetSnapshotForTests } from "../db/role-overrides.ts";
-import { __setWikiReadonlyForTest } from "../wiki/readonly.ts";
+import { testTempDir } from "../test/temp-dir.ts";
+import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../wiki/readonly.ts";
 
 /** Minimal BotConfig factory — only the fields the overview reads. */
 function bot(name: string, over: Partial<BotConfig> = {}): BotConfig {
@@ -464,6 +468,92 @@ test("machine: the readonly row reflects what the SEAMS enforce, not just the en
   const back = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")] }));
   expect(back.machine.wikiReadonly).toBe(false);
   expect(back.machine.wikiWriteOwner).toBe(true);
+});
+
+test("machine: modelRoots / readonlyRootsClosed split the matched read-only roots by the reader's predicate on the served root", async () => {
+  __setReadonlyWikiRootsForTest(["/w/fag", "/w/memory"]);
+  __setModelWikiRootsForTest(["/w/fag", "/w/not-readonly"]);
+  try {
+    const registry = [{ name: "fag", root: "/w/fag", source: "extra" as const }, { name: "memory", root: "/w/memory", source: "extra" as const }];
+    const out = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")], wikiRegistry: registry }));
+    expect(out.machine.readonlyRoots).toEqual(["/w/fag", "/w/memory"]);
+    expect(out.machine.modelRoots).toEqual(["/w/fag"]);
+    expect(out.machine.readonlyRootsClosed).toEqual(["/w/memory"]);
+    expect(out.machine.modelRootsRefused.map((r) => r.root)).toEqual(["/w/not-readonly"]);
+    expect(out.machine.modelRootsUnmatched).toEqual([]);
+  } finally {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  }
+  const back = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")] }));
+  expect(back.machine.modelRoots).toEqual([]);
+  expect(back.machine.modelRootsRefused).toEqual([]);
+});
+
+test("machine: a wiki served through a symlink is not model-allowed, and a model entry serving no wiki is unmatched", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "models-model-roots-"));
+  try {
+    const real = path.join(base, "real");
+    const link = path.join(base, "link");
+    await mkdir(real);
+    await symlink(real, link);
+    const ghost = path.join(base, "ghost");
+    __setReadonlyWikiRootsForTest([real, ghost]);
+    __setModelWikiRootsForTest([real, ghost]);
+    // WIKI_EXTRA spells the root through the symlink: read-only (realpath-aware),
+    // but the bot's tool, and so the reader, does not treat it as model-allowed.
+    const out = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")], wikiRegistry: [{ name: "fag", root: link, source: "extra" }] }));
+    expect(out.machine.modelRoots).toEqual([]);
+    expect(out.machine.readonlyRootsClosed).toEqual([real]);
+    expect(out.machine.modelRootsUnmatched).toEqual([real, ghost]);
+  } finally {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("machine: a root served both through its real path and a symlink is on both rows", async () => {
+  const base = await testTempDir(path.join(tmpdir(), "models-model-both-"));
+  try {
+    const real = path.join(base, "real");
+    const link = path.join(base, "link");
+    await mkdir(real);
+    await symlink(real, link);
+    __setReadonlyWikiRootsForTest([real]);
+    __setModelWikiRootsForTest([real]);
+    const registry = [{ name: "fag", root: real, source: "extra" as const }, { name: "fag-link", root: link, source: "extra" as const }];
+    const out = await assembleModelsOverview("jarvis", deps({ bots: [bot("jarvis")], wikiRegistry: registry }));
+    expect(out.machine.modelRoots).toEqual([real]);
+    expect(out.machine.readonlyRootsClosed).toEqual([real]);
+  } finally {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("machine: an unknown registry splits the read-only roots by the accepted WIKI_MODEL_ROOTS entries", async () => {
+  __setReadonlyWikiRootsForTest(["/w/fag", "/w/memory"]);
+  __setModelWikiRootsForTest(["/w/fag"]);
+  try {
+    const out = await assembleModelsOverview(
+      "jarvis",
+      deps({
+        bots: [bot("jarvis")],
+        getWikiRegistry: () => {
+          throw new Error("WIKI_EXTRA is malformed");
+        },
+      }),
+    );
+    expect(out.machine.wikisKnown).toBe(false);
+    expect(out.machine.modelRoots).toEqual(["/w/fag"]);
+    expect(out.machine.readonlyRootsClosed).toEqual(["/w/memory"]);
+    expect(out.machine.modelRootsUnmatched).toEqual([]);
+  } finally {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  }
 });
 
 test("machine: a failed wiki registry renders as UNKNOWN, never as `none`", async () => {

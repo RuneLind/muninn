@@ -729,14 +729,27 @@ export async function renderModelsPage(): Promise<string> {
         // the collapsed "Read-only wikis: 1" read as protection for a typo.
         var roUnmatched = m.readonlyRootsUnmatched || [];
         var roMatched = roRoots.filter(function (r) { return roUnmatched.indexOf(r) === -1; });
+        // The server splits the matched roots with the reader's own predicate
+        // on each served root (a root serving both kinds is on both rows), so
+        // "never sent to a model" is never shown where the reader says "may send".
+        var modelRoots = m.modelRoots || [];
+        var roClosed = m.readonlyRootsClosed || roMatched;
         var codes = function (list) {
           return list.map(function (r) { return '<code>' + esc(r) + '</code>'; }).join(' · ');
         };
-        h += machineRow('Read-only wikis',
-          roMatched.length ? val(String(roMatched.length)) : val('none matched', 'none'),
-          roMatched.length
-            ? 'WIKI_READONLY_ROOTS — never written, never sent to a model or the web: ' + codes(roMatched)
-            : 'WIKI_READONLY_ROOTS is set but no configured root matches a registered wiki');
+        if (roClosed.length || !modelRoots.length) {
+          h += machineRow('Read-only wikis',
+            roClosed.length ? val(String(roClosed.length)) : val('none matched', 'none'),
+            roClosed.length
+              ? 'WIKI_READONLY_ROOTS — never written, never sent to a model or the web: ' + codes(roClosed)
+              : 'WIKI_READONLY_ROOTS is set but no configured root matches a registered wiki');
+        }
+        if (modelRoots.length) {
+          h += machineRow('Read-only, model-allowed wikis',
+            val(String(modelRoots.length)),
+            'WIKI_READONLY_ROOTS + WIKI_MODEL_ROOTS — never written; muninn\\'s own model features are off; the bot\\'s search tool may send their pages to the model: ' +
+              codes(modelRoots));
+        }
         if (roUnmatched.length) {
           // Loud, not muted: 'none' is the style for an ABSENT value, and this row
           // exists precisely because a configured root that guards nothing reads
@@ -751,6 +764,22 @@ export async function renderModelsPage(): Promise<string> {
               codes(roUnmatched),
             'warn');
         }
+      }
+      var modelUnmatched = m.modelRootsUnmatched || [];
+      if (modelUnmatched.length) {
+        h += machineRow('Model roots unmatched',
+          val(String(modelUnmatched.length), 'warn'),
+          'WIKI_MODEL_ROOTS entry no registered wiki is served at, spelled the same way — no wiki shows the model-allowed texts for it (check WIKI_EXTRA / a bot\\'s wikiDir): ' +
+            modelUnmatched.map(function (r) { return '<code>' + esc(r) + '</code>'; }).join(' · '),
+          'warn');
+      }
+      var modelRefused = m.modelRootsRefused || [];
+      if (modelRefused.length) {
+        h += machineRow('Model roots refused',
+          val(String(modelRefused.length), 'warn'),
+          'WIKI_MODEL_ROOTS entry ignored: ' +
+            modelRefused.map(function (r) { return '<code>' + esc(r.root) + '</code> (' + esc(r.reason) + ')'; }).join(' · '),
+          'warn');
       }
       // Discovered ≠ running: a bot folder with no platform token is skipped at
       // startup ("Skipping bot X — no platform tokens"), which on the readonly

@@ -25,7 +25,7 @@ import { discussWhoFor, type DiscussThreadStore } from "../../wiki/discuss-engin
 import { DiscussTurnConflict } from "../../db/wiki-discuss-turns.ts";
 import { realGit, type GitRun } from "../../wiki/decision-triage/git.ts";
 import type { RunOutcome } from "../../wiki/plan-card-run.ts";
-import { __setReadonlyWikiRootsForTest } from "../../wiki/readonly.ts";
+import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest, WIKI_MODEL_ROOT_REASON } from "../../wiki/readonly.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest, getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { DISCUSS_TURN_TIMEOUT_MS, NOT_IN_REACH, WIKI_AGENT_RULES_FILE, WIKI_AGENT_RULES_MAX_BYTES } from "../../wiki/discuss-agent.ts";
@@ -369,6 +369,22 @@ describe("preflight refusals, as JSON before the stream", () => {
       expect(((await res.json()) as { readonly: boolean }).readonly).toBe(true);
     }
     expect(store.rows).toHaveLength(0);
+  });
+  test("a WIKI_MODEL_ROOTS wiki is still refused, with the model sentence; an unlisted read-only one keeps the old one", async () => {
+    __setReadonlyWikiRootsForTest([norules, agent]);
+    __setModelWikiRootsForTest([agent]);
+    try {
+      const { app, store } = setup();
+      const res = await post(app, { ...PASSAGE, wiki: "agent" });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: WIKI_MODEL_ROOT_REASON, readonly: true });
+      const old = await post(app, { ...PASSAGE, wiki: "norules" });
+      expect(old.status).toBe(403);
+      expect(((await old.json()) as { error: string }).error).toContain("never sent to a model");
+      expect(store.rows).toHaveLength(0);
+    } finally {
+      __setModelWikiRootsForTest();
+    }
   });
   test("a rules file over the bound is refused, never cut", async () => {
     const big = path.join(dir, "big");

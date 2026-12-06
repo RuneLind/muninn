@@ -1402,7 +1402,7 @@ function resolveBacklogBot(
     // 403 + `readonly: true`, not a 400: this is a POLICY refusal about the wiki,
     // not a complaint about the request, and it is the shape every other per-wiki
     // guard in the family answers with.
-    return { error: wikiNoEgressReason(entry.name), status: 403, readonly: true };
+    return { error: wikiNoEgressReason(entry.name, entry.root), status: 403, readonly: true };
   }
   const root = entry?.root;
   const bot = entry

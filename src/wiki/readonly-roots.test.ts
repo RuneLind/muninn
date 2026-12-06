@@ -4,7 +4,12 @@ import { tmpdir, homedir } from "node:os";
 import path from "node:path";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
+  __setModelWikiRootsForTest,
   __setReadonlyWikiRootsForTest,
+  isModelWikiRoot,
+  modelWikiRoots,
+  refusedModelWikiRoots,
+  WIKI_MODEL_ROOT_REASON,
   isReadonlyWikiRoot,
   parseReadonlyWikiRoots,
   readonlyWikiRoots,
@@ -14,7 +19,7 @@ import {
   WIKI_READONLY_ROOTS_ENV,
 } from "./readonly.ts";
 import { buildWikiRegistry } from "./registry.ts";
-import { unmatchedReadonlyWikiRoots } from "./registry-memo.ts";
+import { __resetWikiRegistryForTest, getWikiRegistry, unmatchedReadonlyWikiRoots } from "./registry-memo.ts";
 import { writeWikiPage } from "./page-write.ts";
 import { __resetWikiWriteQueueForTest } from "./queue.ts";
 import { buildWikiIndex, __resetWikiCacheForTest } from "./store.ts";
@@ -112,9 +117,9 @@ describe("WIKI_READONLY_ROOTS — parse + predicate", () => {
     expect(wikiReadonlyRootReason("/ro")).not.toContain("MUNINN_WIKI_READONLY");
     // The egress sentence names the WIKI and says what it refuses, since
     // "read-only" reads as "you can still ask it questions".
-    expect(wikiNoEgressReason("memory")).toContain("memory");
-    expect(wikiNoEgressReason("memory")).toMatch(/model|web/);
-    expect(wikiNoEgressReason("memory")).not.toContain("MUNINN_WIKI_READONLY");
+    expect(wikiNoEgressReason("memory", "/ro")).toContain("memory");
+    expect(wikiNoEgressReason("memory", "/ro")).toMatch(/model|web/);
+    expect(wikiNoEgressReason("memory", "/ro")).not.toContain("MUNINN_WIKI_READONLY");
   });
 
   test("the seam refusal names NO filesystem path — it lands in an HTTP body", () => {
@@ -131,9 +136,9 @@ describe("WIKI_READONLY_ROOTS — parse + predicate", () => {
   test("the egress sentence drops the quoted name when there is none (WIKI_DIR override)", () => {
     // A bare `/wiki` served from `WIKI_DIR` resolves NO registry entry, so the
     // route has no name to pass — `the "" wiki is …` would be the alternative.
-    expect(wikiNoEgressReason("")).not.toContain('""');
-    expect(wikiNoEgressReason("")).toContain("this wiki is");
-    expect(wikiNoEgressReason("   ")).toContain("this wiki is");
+    expect(wikiNoEgressReason("", null)).not.toContain('""');
+    expect(wikiNoEgressReason("", null)).toContain("this wiki is");
+    expect(wikiNoEgressReason("   ", null)).toContain("this wiki is");
   });
 
   test("sameWikiRoot matches through a symlink, both directions", async () => {
@@ -588,6 +593,217 @@ describe(".wiki-reader.json `include` — scan scope", () => {
     } finally {
       await reset();
       __setReadonlyWikiRootsForTest();
+    }
+  });
+});
+
+describe("WIKI_MODEL_ROOTS — accepted only beside WIKI_READONLY_ROOTS", () => {
+  const prevEnv = process.env.WIKI_MODEL_ROOTS;
+  afterEach(() => {
+    if (prevEnv === undefined) delete process.env.WIKI_MODEL_ROOTS;
+    else process.env.WIKI_MODEL_ROOTS = prevEnv;
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  });
+
+  test("an entry not in WIKI_READONLY_ROOTS is refused: listed for the boot warn, never model-allowed", () => {
+    __setReadonlyWikiRootsForTest(["/ro/fag"]);
+    __setModelWikiRootsForTest(["/ro/fag", "/rw/notes"]);
+    expect(modelWikiRoots()).toEqual(["/ro/fag"]);
+    expect(refusedModelWikiRoots().map((r) => r.root)).toEqual(["/rw/notes"]);
+    expect(isModelWikiRoot("/ro/fag")).toBe(true);
+    expect(isModelWikiRoot("/rw/notes")).toBe(false);
+    // The refusal does not make the root read-only either.
+    expect(isReadonlyWikiRoot("/rw/notes")).toBe(false);
+  });
+
+  test("read from the env, memo dropped by the setter; each refusal names its reason", () => {
+    __setReadonlyWikiRootsForTest(["/ro/fag"]);
+    process.env.WIKI_MODEL_ROOTS = " /ro/fag/ , /rw/notes , ~/fag, ro/fag,";
+    __setModelWikiRootsForTest();
+    expect(modelWikiRoots()).toEqual(["/ro/fag"]);
+    const refused = refusedModelWikiRoots();
+    expect(refused.map((r) => r.root)).toEqual(["/rw/notes", "~/fag", "ro/fag"]);
+    expect(refused[0]!.reason).toContain("not in WIKI_READONLY_ROOTS as the same absolute path");
+    expect(refused[1]!.reason).toContain("starts with ~");
+    expect(refused[2]!.reason).toContain("relative");
+  });
+
+  test("a root matches on its resolved, normalized form only — no realpath, as the bot's tool compares", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-match-"));
+    try {
+      const real = path.join(base, "real");
+      const link = path.join(base, "link");
+      await mkdir(real);
+      await symlink(real, link);
+      __setReadonlyWikiRootsForTest([real]);
+      __setModelWikiRootsForTest([real]);
+      expect(isModelWikiRoot(real)).toBe(true);
+      expect(isModelWikiRoot(real + "/")).toBe(true);
+      expect(isModelWikiRoot(path.join(real, "..", "real"))).toBe(true);
+      // The read-only guard follows the symlink; the model flag does not.
+      expect(isReadonlyWikiRoot(link)).toBe(true);
+      expect(isModelWikiRoot(link)).toBe(false);
+      expect(isModelWikiRoot(path.join(base, "other"))).toBe(false);
+      expect(isModelWikiRoot(null)).toBe(false);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("the egress refusal picks its sentence by root and never prints the path", () => {
+    __setReadonlyWikiRootsForTest(["/Users/someone/fag", "/Users/someone/memory"]);
+    __setModelWikiRootsForTest(["/Users/someone/fag"]);
+    const allowed = wikiNoEgressReason("fag", "/Users/someone/fag");
+    expect(allowed).toBe(WIKI_MODEL_ROOT_REASON);
+    expect(allowed).not.toContain("/Users");
+    expect(allowed).not.toContain("never sent");
+    const closed = wikiNoEgressReason("memory", "/Users/someone/memory");
+    expect(closed).toContain("never sent to a model");
+    expect(closed).not.toContain("/Users");
+    // No root (or one that is not listed read-only): the old sentence.
+    expect(wikiNoEgressReason("fag", null)).toContain("never sent to a model");
+  });
+});
+
+// The bot's search tool decides on its own whether it serves a root. This is a
+// copy of `liste` + `rotGodkjent` in muninn-nais `build/wiki-sok-kjerne.ts`
+// (another repo, so it cannot be imported): plain `path.resolve` on both comma
+// lists and on the root, no `~` expansion, no symlink resolution. `cwd` is the
+// tool's own working directory, which is not muninn's repo root.
+function toolServesRoot(root: string, env: Record<string, string | undefined>, cwd: string): boolean {
+  const liste = (v: string | undefined) =>
+    (v ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0).map((s) => path.resolve(cwd, s));
+  const r = path.resolve(cwd, root);
+  return liste(env.WIKI_MODEL_ROOTS).includes(r) && liste(env.WIKI_READONLY_ROOTS).includes(r);
+}
+
+describe("WIKI_MODEL_ROOTS — muninn's verdict against the bot's tool's", () => {
+  const keys = ["WIKI_MODEL_ROOTS", "WIKI_READONLY_ROOTS"] as const;
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  afterEach(() => {
+    for (const k of keys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  });
+
+  type Case = { name: string; ro: string; mo: string; served: string };
+  const verdicts = (cases: Case[], toolCwd: string) =>
+    cases.map((c) => {
+      process.env.WIKI_READONLY_ROOTS = c.ro;
+      process.env.WIKI_MODEL_ROOTS = c.mo;
+      __setReadonlyWikiRootsForTest();
+      __setModelWikiRootsForTest();
+      return { name: c.name, muninn: isModelWikiRoot(c.served), tool: toolServesRoot(c.served, process.env, toolCwd) };
+    });
+
+  test("absolute spellings: exact, trailing slash, //, .., symlink vs realpath in either list — the same verdict", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-contract-"));
+    try {
+      const real = path.join(base, "real");
+      const link = path.join(base, "link");
+      const toolCwd = path.join(base, "tool-cwd");
+      await mkdir(real);
+      await mkdir(toolCwd);
+      await symlink(real, link);
+      // String-built so path.join does not normalize them away.
+      const doubled = `${base}//real`;
+      const dotdot = `${real}/../real`;
+      const cases: Case[] = [
+        { name: "exact", ro: real, mo: real, served: real },
+        { name: "trailing slash in readonly", ro: real + "/", mo: real, served: real },
+        { name: "trailing slash in model", ro: real, mo: real + "/", served: real },
+        { name: "// in model", ro: real, mo: doubled, served: real },
+        { name: "// served", ro: real, mo: real, served: doubled },
+        { name: ".. in readonly", ro: dotdot, mo: real, served: real },
+        { name: ".. in model", ro: real, mo: dotdot, served: real },
+        { name: "symlink in readonly, realpath in model", ro: link, mo: real, served: real },
+        { name: "realpath in readonly, symlink in model", ro: real, mo: link, served: link },
+        { name: "realpath in readonly, symlink in model, real served", ro: real, mo: link, served: real },
+        { name: "both realpath, served through the symlink", ro: real, mo: real, served: link },
+        { name: "both symlink", ro: link, mo: link, served: link },
+        { name: "model not read-only", ro: path.join(base, "other"), mo: real, served: real },
+      ];
+      const got = verdicts(cases, toolCwd);
+      expect(got.filter((g) => g.muninn !== g.tool)).toEqual([]);
+      // Not vacuous: these spellings are allowed by both.
+      expect(got.filter((g) => g.tool).map((g) => g.name)).toEqual([
+        "exact",
+        "trailing slash in readonly",
+        "trailing slash in model",
+        "// in model",
+        "// served",
+        ".. in readonly",
+        ".. in model",
+        "both symlink",
+      ]);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("relative and ~ entries in either list: muninn refuses whatever the tool would do", async () => {
+    // The tool resolves a relative entry against its own cwd, so whether it
+    // accepts one depends on where it runs; muninn never says "may send" there.
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-relative-"));
+    try {
+      const real = path.join(base, "real");
+      await mkdir(real);
+      // `~` cases use the home directory itself (Bun caches os.homedir(), so
+      // $HOME cannot be pointed at the temp dir); nothing is written there.
+      const home = homedir();
+      const rel = path.relative(process.cwd(), real);
+      const cases: Case[] = [
+        { name: "relative model", ro: real, mo: rel, served: real },
+        { name: "./relative model", ro: real, mo: "./" + rel, served: real },
+        { name: "relative readonly", ro: rel, mo: real, served: real },
+        { name: "~/ in model", ro: home, mo: "~/", served: home },
+        { name: "~ in model", ro: home, mo: "~", served: home },
+        { name: "~/ in readonly", ro: "~/", mo: home, served: home },
+      ];
+      // `/` as the tool's cwd is where a relative entry lands back on `real`.
+      expect(verdicts(cases, "/").filter((g) => g.muninn)).toEqual([]);
+      expect(refusedModelWikiRoots().length).toBe(1);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("building the registry warns for an accepted model root no wiki is model-allowed through, and only for it", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "wiki-model-warn-"));
+    const prevExtra = process.env.WIKI_EXTRA;
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+      reset: true,
+    });
+    try {
+      const real = path.join(base, "real");
+      const link = path.join(base, "link");
+      const matched = path.join(base, "matched");
+      await mkdir(real);
+      await mkdir(matched);
+      await symlink(real, link);
+      // `fag` is registered through the symlink, so the tool would not serve it.
+      process.env.WIKI_EXTRA = `fag=${link},ok=${matched}`;
+      __setReadonlyWikiRootsForTest([real, matched]);
+      __setModelWikiRootsForTest([real, matched]);
+      __resetWikiRegistryForTest();
+      getWikiRegistry();
+      const warned = records
+        .filter((r) => r.level === "warning" && r.message.join("").includes("WIKI_MODEL_ROOTS"))
+        .map((r) => r.properties.root);
+      expect(warned).toEqual([real]);
+    } finally {
+      await reset();
+      if (prevExtra === undefined) delete process.env.WIKI_EXTRA;
+      else process.env.WIKI_EXTRA = prevExtra;
+      __resetWikiRegistryForTest();
+      await rm(base, { recursive: true, force: true });
     }
   });
 });

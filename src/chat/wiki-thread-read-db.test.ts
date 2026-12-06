@@ -23,7 +23,7 @@ import { registerWikiDiscussRoute, WIKI_DISCUSS_THREAD_CLOSE_PATH } from "../das
 import { EXPLAIN_QUESTION } from "../wiki/discuss-bounds.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../wiki/store.ts";
-import { __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
+import { __setModelWikiRootsForTest, __setReadonlyWikiRootsForTest } from "../wiki/readonly.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 import type { BotConfig } from "../bots/config.ts";
 import type { Config } from "../config.ts";
@@ -107,7 +107,7 @@ test("a wiki thread's read carries each user message's turn and the page; a chat
   const res = await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`);
   expect(res.status).toBe(200);
   const body = (await res.json()) as { messages: Msg[]; wikiPage?: unknown };
-  expect(body.wikiPage).toEqual({ wiki: "harbour", relPath: REL, traceKey: null, title: "Harbour note", closedAt: null, turnRunning: false, readOnly: false });
+  expect(body.wikiPage).toEqual({ wiki: "harbour", relPath: REL, traceKey: null, title: "Harbour note", closedAt: null, turnRunning: false, readOnly: false, modelAllowed: false });
   const users = body.messages.filter((m) => m.sender === "user");
   expect(users.map((m) => m.turn)).toEqual([
     { id: explain.id, question: EXPLAIN_QUESTION, passage: PASSAGE },
@@ -235,4 +235,23 @@ test("the read says whether the thread's wiki is read-only here, by the reader's
     __setReadonlyWikiRootsForTest();
   }
   expect((await read()).readOnly).toBe(false);
+});
+
+test("the read says whether a read-only wiki is also in WIKI_MODEL_ROOTS", async () => {
+  const a = app();
+  const thread = await wikiThread("kari");
+  const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: "kari" });
+  const read = async () =>
+    ((await (await a.request(`/chat/conversations/${conv.id}/messages?thread=${thread.id}`)).json()) as { wikiPage: { readOnly?: boolean; modelAllowed?: boolean } }).wikiPage;
+  const root = path.join(dir, "harbour");
+  __setModelWikiRootsForTest([root]);
+  try {
+    // Listed but not read-only: refused, so nothing changes.
+    expect(await read()).toMatchObject({ readOnly: false, modelAllowed: false });
+    __setReadonlyWikiRootsForTest([root]);
+    expect(await read()).toMatchObject({ readOnly: true, modelAllowed: true });
+  } finally {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+  }
 });

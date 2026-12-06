@@ -12,7 +12,8 @@
 import { discoverAllBots } from "../bots/config.ts";
 import { getLog } from "../logging.ts";
 import { buildWikiRegistry, resolveConfiguredPath, type WikiRegistryEntry } from "./registry.ts";
-import { isReadonlyWikiRoot, readonlyWikiRoots, sameWikiRoot } from "./readonly.ts";
+import path from "node:path";
+import { isModelWikiRoot, isReadonlyWikiRoot, modelWikiRoots, readonlyWikiRoots, sameWikiRoot } from "./readonly.ts";
 
 const log = getLog("wiki", "registry");
 
@@ -47,7 +48,25 @@ export function getWikiRegistry(): WikiRegistryEntry[] {
       { root },
     );
   }
+  // An accepted `WIKI_MODEL_ROOTS` entry no wiki is served at changes no text
+  // anywhere; most often `WIKI_EXTRA` names the root through a symlink or another
+  // real path (`~` there is expanded, so it never causes this).
+  for (const root of unmatchedModelWikiRoots(cachedRegistry)) {
+    log.warn(
+      "WIKI_MODEL_ROOTS: {root} matches no registered wiki root spelled the same way — no wiki shows the model-allowed texts for it (check WIKI_EXTRA / a bot's wikiDir)",
+      { root },
+    );
+  }
   return cachedRegistry;
+}
+
+/** The accepted `WIKI_MODEL_ROOTS` entries no registered wiki is model-allowed
+ *  through: no entry's root passes `isModelWikiRoot` and resolves to it. Drives
+ *  the warn above and the `/models` Machine card's warn row. */
+export function unmatchedModelWikiRoots(entries: WikiRegistryEntry[]): string[] {
+  return modelWikiRoots().filter(
+    (root) => !entries.some((e) => isModelWikiRoot(e.root) && path.resolve(e.root) === root),
+  );
 }
 
 /** The configured read-only roots that match NO entry in this registry — the

@@ -58,7 +58,7 @@ export function registerWikiDecisionTriageRunRoute(app: Hono, depsFor: () => Tri
       const named = entryOf(wiki);
       if (named && deps.isReadonlyRoot(named.root)) {
         log.info("Read-only wiki {wiki} refused POST {path}", { wiki: named.name, path: TRIAGE_RUN_PATH });
-        return c.json({ error: wikiNoEgressReason(named.name), readonly: true }, 403);
+        return c.json({ error: wikiNoEgressReason(named.name, named.root), readonly: true }, 403);
       }
       // The status line's scope, so Run now answers exactly where the line shows.
       const scope = await triageScope({ workMapWikis: deps.config().workMapWikis, answerWikis: deps.answerWikis(), entryOf, isReadonlyRoot: deps.isReadonlyRoot });

@@ -81,7 +81,7 @@ import { registerChecksBootLineRoute } from "./checks-boot-line.ts";
 import { realTriageStatusDeps, registerWikiDecisionTriageStatusRoutes } from "./wiki-decision-triage-status.ts";
 import { realTriageRunDeps, registerWikiDecisionTriageRunRoute } from "./wiki-decision-triage-run.ts";
 import { findRowsWikiName, findSelfWikiName, registerWikiFindEverywhereRoute } from "./wiki-find-everywhere.ts";
-import { isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
+import { isModelWikiRoot, isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
 import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport } from "../../wiki/stale.ts";
 import { placeStaleEdit } from "../../wiki/stale-fix.ts";
 import {
@@ -1503,6 +1503,7 @@ export function registerWikiReadRoutes(
     // the page's relPath. Every registered wiki, not just the one `/plans` reads.
     const servedRoot = readonlyCandidateRoot(entry, unknownWiki);
     const readonlyWiki = servedRoot !== null && isReadonlyWikiRoot(servedRoot);
+    const modelWiki = readonlyWiki && isModelWikiRoot(servedRoot);
     const findSelf = findSelfWikiName(registry, entry, servedRoot);
     const findRows = findRowsWikiName(registry, entry, servedRoot);
     // Resolved synthesis bot for the Ask tab's "Answered by …" line — same
@@ -1545,6 +1546,7 @@ export function registerWikiReadRoutes(
         // Read from the ROOT, not `entry.readonly`: the render and the seams then
         // answer the same question the same way even if the memo were stale.
         readonlyWiki,
+        modelWiki,
         wikiRoot: servedRoot,
         tools,
         findSelf,

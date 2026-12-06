@@ -29,6 +29,9 @@ export const CHAT_WIKI_CLOSED_TEXT = "Closed with Start over: the page's next qu
 /** The note on a closed thread whose wiki is read-only here: its page starts
  *  no new discussion, so D14's note would be false. */
 export const CHAT_WIKI_CLOSED_READONLY_TEXT = "Closed. This wiki is read-only here: nothing on it is sent to a model.";
+/** The read-only note on a wiki also in `WIKI_MODEL_ROOTS`, where the bot's own
+ *  search tool may send its pages to a model. */
+export const CHAT_WIKI_CLOSED_MODEL_TEXT = "Closed. This wiki is read-only here; only the bot's search tool may send its pages to the model.";
 /** The note before any read has said which (the switch's first draw, a failed read). */
 export const CHAT_WIKI_CLOSED_NEUTRAL_TEXT = "Closed: this discussion is read-only.";
 
@@ -38,6 +41,7 @@ export function wikiThreadBarScript(): string {
   var WIKI_CLOSED_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_TEXT)};
   var WIKI_CLOSED_READONLY_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_READONLY_TEXT)};
   var WIKI_CLOSED_NEUTRAL_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_NEUTRAL_TEXT)};
+  var WIKI_CLOSED_MODEL_TEXT = ${JSON.stringify(CHAT_WIKI_CLOSED_MODEL_TEXT)};
   // The page the active wiki thread's read named ({threadId, wiki, relPath,
   // traceKey, title}), and the newest answer the read ties to a turn
   // ({turnId, messageId}: Continue sits under that answer and names that turn).
@@ -52,6 +56,9 @@ export function wikiThreadBarScript(): string {
   // Per wiki thread: the read's \`readOnly\` (the reader's root rule). Start
   // over is drawn only once a read has said false; Continue never when true.
   var wikiReadOnly = {};
+  // Per wiki thread: the read's \`modelAllowed\` (WIKI_MODEL_ROOTS), which only
+  // picks the read-only closed note.
+  var wikiModelAllowed = {};
   // Per wiki thread: how many live messages have moved \`wikiTurnLive\`. A read
   // stamped before a live message seeds nothing: the live message is newer.
   var wikiLiveSeq = {};
@@ -73,6 +80,7 @@ export function wikiThreadBarScript(): string {
   function seedWikiTurnState(threadId, page, stamp) {
     if (!threadId || !page) return;
     wikiReadOnly[threadId] = page.readOnly === true;
+    wikiModelAllowed[threadId] = page.readOnly === true && page.modelAllowed === true;
     if (stamp === undefined || stamp === wikiLiveStamp(threadId)) wikiTurnLive[threadId] = !!page.turnRunning;
   }
 
@@ -80,7 +88,8 @@ export function wikiThreadBarScript(): string {
   // has named the wiki writable, the read-only one once it named it read-only.
   function wikiClosedNote(threadId) {
     var ro = wikiReadOnly[threadId];
-    return ro === true ? WIKI_CLOSED_READONLY_TEXT : ro === false ? WIKI_CLOSED_TEXT : WIKI_CLOSED_NEUTRAL_TEXT;
+    if (ro === true) return wikiModelAllowed[threadId] === true ? WIKI_CLOSED_MODEL_TEXT : WIKI_CLOSED_READONLY_TEXT;
+    return ro === false ? WIKI_CLOSED_TEXT : WIKI_CLOSED_NEUTRAL_TEXT;
   }
 
   // A thread closed anywhere is read-only here: header, box and bar (D14).

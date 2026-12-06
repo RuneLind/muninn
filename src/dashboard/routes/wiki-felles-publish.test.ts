@@ -11,7 +11,13 @@ import path from "node:path";
 import { Hono } from "hono";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
-import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest, WIKI_READONLY_REASON } from "../../wiki/readonly.ts";
+import {
+  __setModelWikiRootsForTest,
+  __setReadonlyWikiRootsForTest,
+  __setWikiReadonlyForTest,
+  WIKI_MODEL_ROOT_REASON,
+  WIKI_READONLY_REASON,
+} from "../../wiki/readonly.ts";
 import { registerWikiFellesPublishRoute, type FellesPublishRouteDeps } from "./wiki-felles-publish.ts";
 import { ProcTimeoutError } from "../../utils/run-proc.ts";
 import type { FellesPublishConfig } from "../../wiki/felles-publish.ts";
@@ -609,6 +615,25 @@ describe("refusals before any spawn", () => {
       const res = await post(appWith(watch()), ok);
       expect(res.status).toBe(403);
     } finally {
+      __setReadonlyWikiRootsForTest();
+    }
+    expect(spawned).toBe(false);
+  });
+
+  test("a WIKI_MODEL_ROOTS root is still refused, with the model sentence; unlisted, the old one", async () => {
+    spawned = false;
+    __setReadonlyWikiRootsForTest([root]);
+    __setModelWikiRootsForTest([root]);
+    try {
+      const res = await post(appWith(watch()), ok);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: WIKI_MODEL_ROOT_REASON, readonly: true });
+      __setModelWikiRootsForTest([]);
+      const old = await post(appWith(watch()), ok);
+      expect(old.status).toBe(403);
+      expect(((await old.json()) as { error: string }).error).toContain("never sent to a model");
+    } finally {
+      __setModelWikiRootsForTest();
       __setReadonlyWikiRootsForTest();
     }
     expect(spawned).toBe(false);

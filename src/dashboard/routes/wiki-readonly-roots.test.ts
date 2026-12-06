@@ -16,8 +16,10 @@ import type { WikiProposal } from "../../db/wiki-proposals.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { __resetWikiWriteQueueForTest } from "../../wiki/queue.ts";
 import {
+  __setModelWikiRootsForTest,
   __setReadonlyWikiRootsForTest,
   __setWikiReadonlyForTest,
+  WIKI_MODEL_ROOT_REASON,
   WIKI_READONLY_REASON,
 } from "../../wiki/readonly.ts";
 import { agentStatus } from "../../observability/agent-status.ts";
@@ -35,6 +37,11 @@ import {
   wikiReadonlyGuardPlan,
   WIKI_READONLY_INPUT_PLACEHOLDER,
   WIKI_READONLY_WIKI_MESSAGE,
+  WIKI_MODEL_ASK_HINT,
+  WIKI_MODEL_INPUT_PLACEHOLDER,
+  WIKI_MODEL_WIKI_MESSAGE,
+  wikiModelAllowedFlag,
+  wikiReadonlyInputPlaceholder,
 } from "../views/components/wiki-readonly-client.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
@@ -734,5 +741,146 @@ describe("WIKI_READONLY_ROOTS — client guard", () => {
     expect(WIKI_READONLY_ASK_HINT).toMatch(/model|web/);
     // It may not claim the INSTANCE flag on a write-owning host.
     expect(WIKI_READONLY_ASK_HINT).not.toContain("MUNINN_WIKI_READONLY");
+  });
+});
+
+/**
+ * `WIKI_MODEL_ROOTS`: a read-only root whose pages a bot's own search tool may
+ * send to a model. muninn still refuses everything it refused; only what users
+ * are told changes, so the old "never sent to a model" texts must not reach a
+ * listed wiki, and must still reach an unlisted read-only one.
+ */
+const OLD_NO_MODEL_PHRASES = [
+  "never sent to a model",
+  "sent to a model",
+  "no model calls",
+  "model call",
+  "never sent",
+  "no questions are sent",
+];
+
+describe("WIKI_MODEL_ROOTS — what users are told", () => {
+  let mo: string;
+  let ro: string;
+  let app: Hono;
+  let prevExtra: string | undefined;
+  const PAGE = "# Widgets\n\nThe device ships 4M units.\n";
+  const post = (p: string, body?: unknown) =>
+    app.request(p, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const askBox = (html: string) => html.match(/<textarea[^>]*id="wikiAskInput"[^>]*>/)![0];
+  const askHint = (html: string) => html.match(/<div class="wiki-ask-hint" id="wikiAskHint">([^<]*)<\/div>/)![1]!;
+
+  beforeEach(async () => {
+    mo = await testTempDir(path.join(tmpdir(), "wiki-model-root-"));
+    ro = await testTempDir(path.join(tmpdir(), "wiki-ro-root-"));
+    await Bun.write(path.join(mo, "Widgets.md"), PAGE);
+    await Bun.write(path.join(ro, "Widgets.md"), PAGE);
+    prevExtra = process.env.WIKI_EXTRA;
+    process.env.WIKI_EXTRA = `mowiki=${mo},rowiki=${ro}`;
+    __setWikiReadonlyForTest(false);
+    __setReadonlyWikiRootsForTest([mo, ro]);
+    __setModelWikiRootsForTest([mo]);
+    __resetWikiRegistryForTest();
+    __resetWikiCacheForTest();
+    __resetWikiWriteQueueForTest();
+    app = new Hono();
+    app.onError((err, c) => c.json({ error: String(err) }, 500));
+    registerWikiRoutes(app, {} as Parameters<typeof registerWikiRoutes>[1]);
+    registerWikiGardenerRoutes(app);
+  });
+
+  afterEach(async () => {
+    __setModelWikiRootsForTest();
+    __setReadonlyWikiRootsForTest();
+    __setWikiReadonlyForTest();
+    if (prevExtra === undefined) delete process.env.WIKI_EXTRA;
+    else process.env.WIKI_EXTRA = prevExtra;
+    __resetWikiRegistryForTest();
+    __resetWikiCacheForTest();
+    await rm(mo, { recursive: true, force: true });
+    await rm(ro, { recursive: true, force: true });
+  });
+
+  test("a listed wiki's page carries the model flag, the model hint and placeholder, and no old no-model string", async () => {
+    const html = await (await app.request("/wiki?wiki=mowiki")).text();
+    expect(html).toContain("window.__WIKI_READONLY_WIKI__ = true");
+    expect(html).toContain("window.__WIKI_MODEL_ALLOWED__ = true");
+    expect(askBox(html)).toContain(" disabled");
+    expect(askBox(html)).toContain(`placeholder="${WIKI_MODEL_INPUT_PLACEHOLDER}"`);
+    expect(askHint(html)).toBe(WIKI_MODEL_ASK_HINT.replace(/'/g, "&#39;"));
+    expect(html).not.toContain("Answered by");
+    for (const phrase of OLD_NO_MODEL_PHRASES) expect(`${phrase}: ${html.includes(phrase)}`).toBe(`${phrase}: false`);
+  });
+
+  test("an unlisted read-only wiki's page is unchanged", async () => {
+    const html = await (await app.request("/wiki?wiki=rowiki")).text();
+    expect(html).toContain("window.__WIKI_READONLY_WIKI__ = true");
+    expect(html).toContain("window.__WIKI_MODEL_ALLOWED__ = false");
+    expect(askBox(html)).toContain(WIKI_READONLY_INPUT_PLACEHOLDER);
+    expect(html).toContain(WIKI_READONLY_ASK_HINT);
+    expect(html).not.toContain(WIKI_MODEL_ASK_HINT.replace(/'/g, "&#39;"));
+  });
+
+  test("every egress route still refuses a listed wiki, with the model sentence; an unlisted one keeps the old", async () => {
+    const cases: [string, unknown?][] = [
+      ["GET /api/wiki/similar?wiki=W&relPath=Widgets.md"],
+      ["GET /api/wiki/ask?wiki=W&q=what%20is%20this"],
+      ["GET /api/wiki/explain?wiki=W&page=Widgets&sel=ships%204M"],
+      ["POST /api/wiki/share?wiki=W", { page: "Widgets", preset: "neutral", lang: "en" }],
+      ["POST /api/wiki/remember?wiki=W", { question: "q", answer: "a" }],
+      ["POST /api/wiki/ask/chat?wiki=W", { question: "q", answer: "a" }],
+      ["POST /api/wiki/reindex?wiki=W"],
+    ];
+    for (const [wiki, want] of [["mowiki", WIKI_MODEL_ROOT_REASON], ["rowiki", null]] as const) {
+      for (const [spec, body] of cases) {
+        const [method, url] = spec.replace("W", wiki).split(" ") as [string, string];
+        const res = method === "GET" ? await app.request(url) : await post(url, body);
+        expect(`${spec} ${wiki} → ${res.status}`).toBe(`${spec} ${wiki} → 403`);
+        const got = (await res.json()) as { error: string; readonly: boolean };
+        expect(got.readonly).toBe(true);
+        if (want) expect(got.error).toBe(want);
+        else expect(got.error).toContain("never sent to a model");
+      }
+    }
+    // The digest's own body carries the sentence as `reason`.
+    const digest = (await (await app.request("/api/wiki/digest?wiki=mowiki")).json()) as { reason: string };
+    expect(digest.reason).toBe(WIKI_MODEL_ROOT_REASON);
+  });
+
+  test("the gardener's drafting prologue refuses a listed bot wiki with the model sentence", async () => {
+    __setWikiRegistryForTest([
+      { name: "mobot", root: mo, source: "bot", readonly: true },
+      { name: "robot", root: ro, source: "bot", readonly: true },
+    ]);
+    const res = await app.request("/api/wiki/gardener/backlog-run?wiki=mobot", JSON_POST);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: WIKI_MODEL_ROOT_REASON, readonly: true });
+    const old = await app.request("/api/wiki/gardener/backlog-run?wiki=robot", JSON_POST);
+    expect(old.status).toBe(403);
+    expect(((await old.json()) as { error: string }).error).toContain("never sent to a model");
+  });
+
+  test("the refusal sentence names no path", () => {
+    expect(WIKI_MODEL_ROOT_REASON).not.toContain("/");
+    expect(WIKI_MODEL_ROOT_REASON).not.toContain(mo);
+  });
+
+  test("client: the banner, the placeholder and the flag pick the model form only when listed", () => {
+    expect(wikiBlockedMessageFor(false, true, true)).toBe(WIKI_MODEL_WIKI_MESSAGE);
+    expect(wikiBlockedMessageFor(true, true, true)).toBe(WIKI_MODEL_WIKI_MESSAGE);
+    expect(wikiBlockedMessageFor(false, true, false)).toBe(WIKI_READONLY_WIKI_MESSAGE);
+    expect(wikiBlockedMessageFor(false, true)).toBe(WIKI_READONLY_WIKI_MESSAGE);
+    expect(wikiReadonlyInputPlaceholder(true)).toBe(WIKI_MODEL_INPUT_PLACEHOLDER);
+    expect(wikiReadonlyInputPlaceholder(false)).toBe(WIKI_READONLY_INPUT_PLACEHOLDER);
+    expect(wikiModelAllowedFlag({ __WIKI_MODEL_ALLOWED__: true })).toBe(true);
+    expect(wikiModelAllowedFlag({ __WIKI_MODEL_ALLOWED__: "true" })).toBe(false);
+    expect(wikiModelAllowedFlag({})).toBe(false);
+    for (const text of [WIKI_MODEL_WIKI_MESSAGE, WIKI_MODEL_ASK_HINT, WIKI_MODEL_INPUT_PLACEHOLDER, WIKI_MODEL_ROOT_REASON]) {
+      for (const phrase of OLD_NO_MODEL_PHRASES) expect(text).not.toContain(phrase);
+    }
   });
 });

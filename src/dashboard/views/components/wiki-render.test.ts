@@ -322,7 +322,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-05, effort headings PR 2 (the rail follows the lens: Overview rows, the heading's summary line, the Overview/All switch and «?» on Activity, the lens seam): +4,806 bytes from 6c74d93b (1,059,512) to 1,064,318 (360,492 gzipped), so the pin moves to 1,064,400.
 // 2026-12-05, «Earlier work» shelf PR 1 with fix rounds 1–2 (the shelf row, its labels, an open end as a heading, a finished series as one line; the shelf's key stored explicitly and uncapped): +5,931 bytes from a8f36776 (1,064,283 measured there; the pin line above recorded 1,064,318) to 1,070,214 (362,188 gzipped), so the pin moves to 1,070,300.
 // 2026-12-05, «Earlier work» PR 2 (a series one effort fold holds 40% of drawn at that fold's foot; the shelf's census line names the folds): +2,261 bytes from f8500eac (1,070,214) to 1,072,475 (362,950 gzipped), so the pin moves to 1,072,600.
-const WIKI_CLIENT_MAX_BYTES = 1_072_600;
+// 2026-12-06, WIKI_MODEL_ROOTS (PR 938: a listed root's own blocked-click toast and "Asking here is off" placeholder, and the `__WIKI_MODEL_ALLOWED__` flag reader): +342 bytes from 1,072,475 to 1,072,817 at 16efef52 (363,130 gzipped), so the pin moves to 1,072,900.
+const WIKI_CLIENT_MAX_BYTES = 1_072_900;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
