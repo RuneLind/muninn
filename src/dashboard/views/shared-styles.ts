@@ -620,15 +620,15 @@ ${paletteTokenStyles()}
     .hover-wash:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 `;
 
-/** localStorage key for the header's hidden state, toggled with `m`. */
+/** localStorage key for the header's hidden state, toggled with ⇧M. */
 export const HEADER_HIDDEN_KEY = "muninn-header-hidden";
 /** The class on `<html>` that hides the header. It also sets `--header-h` to
  *  0, which the pages sized against the header (`calc(100vh - var(--header-h,
  *  …))`) read, so their content takes the freed height. */
 export const HEADER_HIDDEN_CLASS = "header-hidden";
-/** The short notice shown when `m` hides the header. */
+/** The short notice shown when ⇧M hides the header. */
 export const HEADER_HINT_CLASS = "header-hint";
-export const HEADER_HINT_TEXT = "Header hidden — press m to show it";
+export const HEADER_HINT_TEXT = "Header hidden — press ⇧M to show it";
 
 type NavPage = "dashboard" | "traces" | "search" | "research" | "logs" | "mcp-debug" | "chat" | "summaries" | "serena" | "wiki" | "graph" | "plans" | "benchmark" | "models" | "indexing" | "agents" | "jira";
 
@@ -780,7 +780,8 @@ export function renderNav(
       var modalOpen = ${modalOpen.toString()};
       var navMenuOpen = ${navMenuOpen.toString()};
       document.addEventListener('keydown', function(e) {
-        if (e.key !== 'm' && e.key !== 'M') return;
+        // ⇧M only: a plain m is the wiki reader's «Mer» (wiki-key-sheet.ts).
+        if (e.key !== 'M' || !e.shiftKey) return;
         if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
         var t = e.target;
         if (t && (['INPUT','TEXTAREA','SELECT'].includes(t.tagName) || t.isContentEditable)) return;
@@ -851,7 +852,7 @@ ${wikiNavRewrite}      // Close the Tools ▾ dropdown on outside-click / Escape
   </script>
   <header>
     <div class="header-left">
-      <h1 title="Press m to hide or show the header"><span>M</span>uninn</h1>
+      <h1 title="Press ⇧M (Shift+M) to hide or show the header"><span>M</span>uninn</h1>
       ${!linksForRole ? "" : `<nav>
         ${link("dashboard", "/", "Dashboard")}
         ${link("agents", "/agents", "Agents")}

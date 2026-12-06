@@ -244,11 +244,11 @@ describe("renderNav for role `user`", () => {
     }
   });
 
-  test("the `m` hint sits on the wordmark for every role, never on the nav", () => {
+  test("the ⇧M hint sits on the wordmark for every role, never on the nav", () => {
     const h1 = (html: string): string => html.match(/<h1[^>]*>/)![0];
     for (const role of ["admin", null, "user"] as const) {
       const html = renderNav("wiki", { profile: "nais", role });
-      expect(`${role}: ${h1(html)}`).toBe(`${role}: <h1 title="Press m to hide or show the header">`);
+      expect(`${role}: ${h1(html)}`).toBe(`${role}: <h1 title="Press ⇧M (Shift+M) to hide or show the header">`);
       if (role !== "user") expect(html.match(/<nav[^>]*>/)![0]).toBe("<nav>");
     }
   });
@@ -321,7 +321,7 @@ describe("renderNav for role `user`", () => {
    * (`.toString()`), so a renamed identifier or a new helper call passes tsc
    * and throws in the browser. Run the emitted script against a stub DOM.
    */
-  test("the emitted `m` script runs: toggles, remembers, hints, and refuses under a menu or dialog", () => {
+  test("the emitted ⇧M script runs: toggles, remembers, hints, and refuses a plain m and under a menu or dialog", () => {
     const html = renderNav("wiki", { profile: "default", role: "admin" });
     const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).find((s) => s.includes("__navToggle"))!;
     let listener: ((e: object) => void) | undefined;
@@ -343,7 +343,12 @@ describe("renderNav for role `user`", () => {
     };
     const localStorage = { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => { stored[k] = v; } };
     new Function("window", "document", "localStorage", "setTimeout", script)({}, document, localStorage, () => {});
-    const m = { key: "m", ctrlKey: false, metaKey: false, altKey: false, repeat: false, target: { tagName: "BODY" } };
+    const m = { key: "M", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false, repeat: false, target: { tagName: "BODY" } };
+
+    // A plain m (and Caps Lock's M without Shift) is the wiki reader's «Mer», never the header.
+    listener!({ ...m, key: "m", shiftKey: false });
+    listener!({ ...m, shiftKey: false });
+    expect(classes.has(HEADER_HIDDEN_CLASS)).toBe(false);
 
     listener!(m);
     expect(classes.has(HEADER_HIDDEN_CLASS)).toBe(true);

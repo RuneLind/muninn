@@ -587,9 +587,9 @@ test("a role-user reads full height, and m brings the header back without the na
   expect(await page.locator(".header-hint").count()).toBe(0);
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("m");
+  await page.keyboard.press("Shift+M");
   await expect(header).toBeVisible();
-  await expect(page.locator("header h1")).toHaveAttribute("title", "Press m to hide or show the header");
+  await expect(page.locator("header h1")).toHaveAttribute("title", "Press ⇧M (Shift+M) to hide or show the header");
   await expect(page.locator("header nav")).toHaveCount(0);
 
   // The choice to show it beats the role's default on the next load.

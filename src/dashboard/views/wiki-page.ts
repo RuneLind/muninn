@@ -59,6 +59,7 @@ import { liveFactsCss } from "./components/wiki-live-facts.ts";
 import { GRAPH_ON_CLASS } from "./components/wiki-graph-view.ts";
 import { lensCss } from "./components/wiki-lens.ts";
 import { quietHeaderCss } from "./components/wiki-quiet-header.ts";
+import { keySheetCss } from "./components/wiki-key-sheet.ts";
 import { NEW_TAG_LOOK, newSinceCss } from "./components/wiki-new-since.ts";
 import { SECTION_BAR_ID, sectionBarCss } from "./components/wiki-section-bar.ts";
 import {
@@ -2211,42 +2212,23 @@ function buildWikiPageCss(): string {
       flex-shrink: 0; display: flex; align-items: center; gap: 8px;
       padding: 9px 24px; border-bottom: 1px solid var(--border-primary);
       font-size: 12px; color: var(--text-muted);
-      /* The actions WRAP rather than crush the trail. ".wiki-bc-trail" is the
-         row's only shrinkable item, so every action added to this row comes out
-         of the trail's width — with a LABELLED copy button (~104px, measured as
-         the difference between main and the first cut at 1280) the trail
-         rendered at 27px at 1280 and 0px at 800, where the last action hung 72px
-         past the pane and the document scrolled sideways.
-
-         ⚠️ THE RULE, and it is enforced by measurement rather than by a list of
-         widths: the trail keeps a legible width everywhere, the row never
-         overflows its pane, and it wraps ONLY where a single line would leave
-         the trail cramped. "e2e/wiki-copy-path.spec.ts" sweeps 760–1920px in
-         both selection states — both states because ✨ Explain and ✓ Fact check
-         are hidden until the reader selects text, so any measurement of the
-         resting row is of a row two items shorter than the one a reader
-         reaching for Explain sees; that axis was missed by every hand sweep,
-         mine and three reviewers'.
-
-         The no-wrap half is a COUNTERFACTUAL, not a width list: the spec forces
-         "nowrap", reads what the trail would have got, and only then decides
-         whether wrapping bought anything. That is what makes it portable —
-         where a flex row breaks depends on the platform's font metrics, and CI
-         proved it by failing on Linux at two widths that stay on one line on
-         macOS. Measured against that rule, each mutation shown to apply: a basis
-         of 0 fails 7 cases, 100 fails 1, 180 fails 3, 200 fails 4, 260 fails 5,
-         and removing flex-wrap fails 7 — while 120, 140 and 160 all pass. So the
-         spec brackets the basis from both sides without dictating one value.
-         Re-tune by changing it and running the spec; do not read a number out of
-         this comment, which is how three previous attempts went wrong. */
+      /* Two rows in both lenses (D2 in mimir plans/muninn-wiki-page-header-more):
+         row 1 is the trail, the lens switch and «Mer»; a forced break
+         (.wiki-bc-break) starts row 2, the dates, the tools and 💬 Discuss.
+         Row 1 never wraps: the trail is its only shrinkable item and the
+         switch and «Mer» are pinned right, so «Mer» sits at the same x in both
+         lenses. Row 2 may wrap within itself at narrow widths; with a
+         selection it carries two more buttons (✨ Explain, ✓ Fact check).
+         "e2e/wiki-copy-path.spec.ts" sweeps 760–1920px in both selection
+         states and holds the rule: the trail keeps a legible width, nothing
+         overflows the pane, row 1 holds exactly the trail, the switch and
+         «Mer». Re-tune by running the spec, not by reading a number here. */
       flex-wrap: wrap; row-gap: 7px;
     }
-    /* "flex: 1 1 160px" rather than "flex: 1" (basis 0): with wrapping on, the
-       basis is what reserves the trail a legible width before anything wraps —
-       at basis 0 the trail is free to shrink toward nothing, which IS the 27px
-       case this fix exists for. "min-width: 0" keeps the ellipsis working inside
-       a flex item. The admissible band is the spec's, not this comment's. */
-    .wiki-bc-trail { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The trail takes row 1's free width (basis 0), so the switch and «Mer»
+       stay pinned right; "min-width: 0" keeps the ellipsis working inside a
+       flex item. Nothing else shares row 1, so basis 0 cannot crush it. */
+    .wiki-bc-trail { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .wiki-bc-sep { color: var(--text-dim); margin: 0 5px; }
     .wiki-bc-cur { color: var(--text-secondary); }
     /* The wiki crumb is the link back to the overview. Because it was styled to
@@ -2891,6 +2873,7 @@ function buildWikiPageCss(): string {
     /* The lens switch, what Overview hides, and the fold sizes (wiki-lens.ts). */
     ${lensCss()}
     ${quietHeaderCss()}
+    ${keySheetCss()}
     /* "New since last read" (D20): item marks and the head line (wiki-new-since.ts). */
     ${newSinceCss()}
     ${sectionBarCss()}

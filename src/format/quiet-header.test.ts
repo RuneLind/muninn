@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PLAN_STATUS_VALUES } from "../wiki/store.ts";
 import { PLAN_STATUSES } from "../plans/constants.ts";
-import { HEAD_WORDS, PLAN_STATE_WORDS, legendIds, planStateWord, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
+import { HEAD_WORDS, KEY_SHEET_WORDS, PLAN_STATE_WORDS, READER_KEYS, daysSince, legendIds, planStateWord, relativeDayWords, statusLinePill, updatedWords, waitingForYouLabel } from "./quiet-header.ts";
 
 const now = new Date(2026, 11, 3, 12);
 
@@ -124,5 +124,29 @@ describe("«Mer»'s titles", () => {
     expect(HEAD_WORDS.en.moreTitle).toBe("More tools, and what the marks mean");
     expect(HEAD_WORDS.en.moreTitleLegend).toBe("What the marks mean");
     expect(HEAD_WORDS.en.moreTitleLegend).not.toMatch(/tool/i);
+  });
+});
+
+describe("relativeDayWords (Overview's one bar date, D8)", () => {
+  test("today, one day, many days, in both languages", () => {
+    expect(["2026-12-03", "2026-12-02", "2026-11-21"].map((d) => relativeDayWords(d, "en", now))).toEqual(["today", "1 day ago", "12 days ago"]);
+    expect(["2026-12-03", "2026-12-02", "2026-11-21"].map((d) => relativeDayWords(d, "no", now))).toEqual(["i dag", "for 1 dag siden", "for 12 dager siden"]);
+  });
+  test("counts calendar days in the viewer's zone, not 24-hour spans", () => {
+    expect(daysSince("2026-12-02", new Date(2026, 11, 3, 0, 5))).toBe(1);
+    expect(daysSince("2026-12-03", new Date(2026, 11, 3, 23, 55))).toBe(0);
+  });
+  test("a future or unreadable day prints as written", () => {
+    expect(relativeDayWords("2026-12-09", "en", now)).toBe("2026-12-09");
+    expect(relativeDayWords("2026-13-45", "no", now)).toBe("2026-13-45");
+    expect(daysSince("someday", now)).toBeNull();
+  });
+});
+
+describe("the ? sheet's keys", () => {
+  test("lists the reader's keys in this order, with both languages for each", () => {
+    expect(READER_KEYS.map((k) => k.keys.join(" "))).toEqual(["/ ⌘K", "v", "m", "g", "f", "]", "t", "⇧M", "?", "Esc"]);
+    for (const k of READER_KEYS) expect(k.what.no && k.what.en).toBeTruthy();
+    expect(KEY_SHEET_WORDS.no.title && KEY_SHEET_WORDS.en.title).toBeTruthy();
   });
 });

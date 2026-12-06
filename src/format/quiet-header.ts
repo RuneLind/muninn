@@ -112,3 +112,51 @@ export function legendIds(labels: IdLabels | undefined, lang: Lang): { id: strin
     { id: `${qPrefix}4`, noun: labels?.[qPrefix]?.one ?? fallback.S },
   ];
 }
+
+/** Whole days from `day` (`YYYY-MM-DD`) to `now`'s calendar day, in the
+ *  viewer's time zone; null for a value that is not a calendar day. */
+export function daysSince(day: string, now: Date): number | null {
+  if (!isCalendarDay(day)) return null;
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const then = new Date(y, m - 1, d).getTime();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.round((today - then) / 86_400_000);
+}
+
+/** «today», «1 day ago», «12 days ago» (Norwegian «i dag», «for 12 dager
+ *  siden»); a future or unreadable day prints as written. */
+export function relativeDayWords(day: string, lang: Lang, now: Date): string {
+  const n = daysSince(day, now);
+  if (n === null || n < 0) return day;
+  if (lang === "no") return n === 0 ? "i dag" : `for ${n} ${n === 1 ? "dag" : "dager"} siden`;
+  return n === 0 ? "today" : `${n} ${n === 1 ? "day" : "days"} ago`;
+}
+
+/** The word before Overview's one date in the top bar (D8 in mimir
+ *  `plans/muninn-wiki-page-header-more`). */
+export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string }> = {
+  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet" },
+  en: { worked: "worked", updated: "updated", created: "created" },
+};
+
+/** The reader's keys, as the `?` sheet lists them, in this order. `m` and
+ *  `?` are the header's own; the rest are bound elsewhere in the reader
+ *  (`wiki-find-palette.ts`, `wiki-lens.ts`, `wiki-graph-view.ts`,
+ *  `wiki-panes.ts`, `theme.ts`, `shared-styles.ts`). */
+export const READER_KEYS: readonly { keys: readonly string[]; what: Record<Lang, string> }[] = [
+  { keys: ["/", "⌘K"], what: { no: "Finn en side", en: "Find a page" } },
+  { keys: ["v"], what: { no: "Oversikt ⇄ Alt", en: "Overview ⇄ All" } },
+  { keys: ["m"], what: { no: "Mer", en: "More" } },
+  { keys: ["g"], what: { no: "Graf", en: "Graph" } },
+  { keys: ["f"], what: { no: "Fokus og fullskjerm", en: "Focus and full screen" } },
+  { keys: ["]"], what: { no: "Høyre panel", en: "Right pane" } },
+  { keys: ["t"], what: { no: "Tema", en: "Theme" } },
+  { keys: ["⇧M"], what: { no: "Skjul eller vis toppmenyen", en: "Hide or show the site menu" } },
+  { keys: ["?"], what: { no: "Denne oversikten", en: "This sheet" } },
+  { keys: ["Esc"], what: { no: "Lukk", en: "Close" } },
+];
+
+export const KEY_SHEET_WORDS: Record<Lang, { title: string; keys: string; close: string }> = {
+  no: { title: "Taster og merker", keys: "Taster", close: "Lukk" },
+  en: { title: "Keys and marks", keys: "Keys", close: "Close" },
+};
