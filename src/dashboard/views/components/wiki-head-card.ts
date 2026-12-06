@@ -200,18 +200,34 @@ const FOCUS_KINDS: readonly { sel: string; key?: string }[] = [
   { sel: ".wiki-ef-strip" },
 ];
 
+/** The card's prose sections, each with its own key: a prose link's
+ *  occurrence counts within its section, so a need that appears or is ticked
+ *  above it does not move focus to another link to the same page. */
+const FOCUS_SECTIONS: readonly { sel: string; key?: string }[] = [
+  { sel: ".wiki-hc-oneline" },
+  { sel: "li[data-need]", key: "data-need" },
+  { sel: ".wiki-hc-next" },
+];
+
 /** Where a focused control sits in its card: its kind, its key (the page it
- *  names) and which occurrence of that kind and key it is. */
+ *  names), its prose section (index into FOCUS_SECTIONS, key, and which of
+ *  the sections with that key it is: two needs may share a title; or none) and
+ *  which occurrence of that kind and key it is within the section. */
 export interface FocusSpot {
   kind: number;
   key: string | null;
+  section: { i: number; key: string | null; ord: number } | null;
   n: number;
 }
 
-function sameKind(card: Element, kind: number, key: string | null): Element[] {
+// Keys are compared as values, never put into a selector: a page path or a need title may hold anything.
+function keyed(root: Element, sel: string, attr: string | undefined, key: string | null): Element[] {
+  return [...root.querySelectorAll(sel)].filter((e) => !attr || e.getAttribute(attr) === key);
+}
+
+function sameKind(scope: Element, kind: number, key: string | null): Element[] {
   const k = FOCUS_KINDS[kind]!;
-  // Keys are compared as values, never put into a selector: a page path may hold anything.
-  return [...card.querySelectorAll(k.sel)].filter((e) => !k.key || e.getAttribute(k.key) === key);
+  return keyed(scope, k.sel, k.key, key);
 }
 
 /** The spot of `el` in `card`, or null when it is no control of the card. */
@@ -222,16 +238,31 @@ export function focusSpotOf(card: Element, el: Element | null): FocusSpot | null
     const hit = el.closest(k.sel);
     if (!hit || !card.contains(hit)) continue;
     const key = k.key ? hit.getAttribute(k.key) : null;
-    return { kind, key, n: sameKind(card, kind, key).indexOf(hit) };
+    for (let i = 0; i < FOCUS_SECTIONS.length; i++) {
+      const s = FOCUS_SECTIONS[i]!;
+      const sec = hit.closest(s.sel);
+      if (!sec || !card.contains(sec)) continue;
+      const secKey = s.key ? sec.getAttribute(s.key) : null;
+      const ord = keyed(card, s.sel, s.key, secKey).indexOf(sec);
+      return { kind, key, section: { i, key: secKey, ord }, n: sameKind(sec, kind, key).indexOf(hit) };
+    }
+    return { kind, key, section: null, n: sameKind(card, kind, key).indexOf(hit) };
   }
   return null;
 }
 
-/** The control at `spot` in a redrawn card: the same occurrence, else the
- *  last one of that kind and key (a done need dropped a link), else null. */
+/** The control at `spot` in a redrawn card: the same occurrence in the same
+ *  section, else the last one of that kind and key in it, else (the section
+ *  is gone: a ticked need) the last one of that kind and key in the card,
+ *  else null. */
 export function focusSpotIn(card: Element, spot: FocusSpot): HTMLElement | null {
-  const same = sameKind(card, spot.kind, spot.key);
-  return (same[Math.min(spot.n, same.length - 1)] as HTMLElement | undefined) ?? null;
+  const s = spot.section ? FOCUS_SECTIONS[spot.section.i] : undefined;
+  const secs = s ? keyed(card, s.sel, s.key, spot.section!.key) : [];
+  const sec = secs[Math.min(spot.section?.ord ?? 0, secs.length - 1)];
+  const same = sameKind(sec ?? card, spot.kind, spot.key);
+  // A section that is gone (a ticked need): the card's last link to the page.
+  const n = sec || !spot.section ? spot.n : Infinity;
+  return (same[Math.min(n, same.length - 1)] as HTMLElement | undefined) ?? (sec ? focusSpotIn(card, { ...spot, section: null, n: Infinity }) : null);
 }
 
 /** D11: the effort card. */
@@ -256,9 +287,10 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
     `<span class="wiki-hc-meta">${plural(joined.pages.length, "page")}</span>` +
     `</div>`;
   const needs = openNeeds(effortNeedItems(map.needsYou, id), i.doneFor(map.runAtMs))
-    .map((n) => map.needsYou[n.i])
-    .filter((n): n is NonNullable<typeof n> => !!n)
-    .map((n) => `<li>${prose(n.title)}</li>`)
+    .flatMap((n) => {
+      const need = map.needsYou[n.i];
+      return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}</li>`] : [];
+    })
     .join("");
   const tree = lineageOrder(joined.pages)
     .map((r) => {

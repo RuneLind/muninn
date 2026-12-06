@@ -336,8 +336,9 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // Its fix round 1 batch 4 (focus kept across the card's repaint, `aria-current`): 1,088,058, so 1,088,200.
 // Fix round 2 batch 1 (the run on the Oslo clock, `refocusSelector`): 1,088,450, so 1,088,600.
 // The class check at fix round 3 (focus found again by kind, key and occurrence, `focusSpotOf`): 1,088,620, so 1,088,800.
-// A modified click on a page link left to its href (`leavesToHref`): 1,088,910, so 1,089,000.
-const WIKI_CLIENT_MAX_BYTES = 1_089_000;
+// Focus occurrence counted per prose section (`FOCUS_SECTIONS`): 1,089,102, so 1,089,300.
+// A modified click on a page link left to its href (`leavesToHref`), on top of #943: 1,089,488, so 1,089,600.
+const WIKI_CLIENT_MAX_BYTES = 1_089_600;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
