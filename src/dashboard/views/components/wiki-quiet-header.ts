@@ -3,20 +3,24 @@
  * The quiet header ("A — quiet header"): the reader's top bar and article
  * head, one markup for both lenses, with the lens deciding what shows.
  *
- * - **Top bar**, two rows in both lenses (D2 in mimir
- *   `plans/muninn-wiki-page-header-more`). Row 1: the trail, which grows, then
- *   the lens switch and «Mer ▾», pinned right. A break, then row 2: Overview's
- *   one date (`wiki-bar-dates.ts`), the secondary tools (dates, copy path,
- *   locate, Fact check, Ask Claude Code, Share, Felles, the answer export) in
- *   one container, `#wikiBcTools`, 💬 Discuss, and «Mer»'s row («On this
- *   page», D4, painted by `wiki-page-marks.ts`); no node moves. «Mer» is a
- *   disclosure toggled by its button or `m` ({@link toggleBarMore}): open, it
- *   displays its row in flow in the bar and, in Overview, the tools. The
- *   trail's leaf shows in Overview only once the title has scrolled out
- *   ({@link watchTitleLeaf}, D7). Closed at each lens change and bar
- *   render (a new page, and an in-place reload of the same page, as after a
- *   fact check is appended), left as it is when the same lens is applied
- *   again. The Explained crumb is not in the bar (PR 940); the answer export's
+ * - **Top bar** (D2 in mimir `plans/muninn-wiki-page-header-more`, as the
+ *   header follow-up amends it). Row 1: the trail, which grows, then the
+ *   dates (`wiki-bar-dates.ts`: every slot, or the one date on a narrow
+ *   bar), 💬 Discuss, the lens switch and «Mer ▾», pinned right. A break, then
+ *   row 2: the secondary tools (copy path, locate, Fact check, Ask Claude
+ *   Code, Share, Felles, the answer export) in one container,
+ *   `#wikiBcTools`, displayed in All and in Overview only while «Mer» is
+ *   open, so Overview is one row at rest; then «Mer»'s row («On this page»,
+ *   D4, painted by `wiki-page-marks.ts`); no node moves. On a narrow bar the
+ *   date, then Discuss, go to row 2 by container queries. «Mer» is a
+ *   disclosure toggled by its button or `m` ({@link toggleBarMore}): open,
+ *   it displays its row in flow in the bar and, in Overview, the tools. Its
+ *   state is remembered per lens ({@link storedMore}) and applied at each
+ *   lens change and bar render (a new page, and an in-place reload of the
+ *   same page), left as it is when the same lens is applied again. The
+ *   trail's leaf shows once the title has scrolled out, in every lens, and
+ *   then takes the pane back to the top ({@link watchTitleLeaf}, D7). The
+ *   Explained crumb is not in the bar (PR 940); the answer export's
  *   count and message still land in `#wikiBcTools` after load. A tool is displayed while it is used, so
  *   its result shows and a surface it opened hands focus back to it; a message
  *   a tool writes while the tools are hidden is neither shown nor announced.
@@ -24,19 +28,20 @@
  *   («Mer» closed in Overview, or a lens change to Overview) and then closing
  *   the panel can leave focus on `<body>`: it returns focus to a hidden opener.
  * - **Status line** (`.wiki-status-line`, first row under the title): the
- *   state dot and word with the state's age and a blocked plan's reason (D6),
- *   the updated date, the viewer's lane control
- *   (`wiki-report-blocks.ts` places it), the stale pill and the status-date
- *   line only while they flag something ({@link placeHeadFlags}), and «Om
- *   siden ▾».
+ *   state dot and word with the state's age in words («Shipped today»,
+ *   «Blocked for 81 days») and a blocked plan's reason (D6), the viewer's
+ *   lane control (`wiki-report-blocks.ts` places it), the stale pill and the
+ *   status-date line only while they flag something ({@link placeHeadFlags}),
+ *   and «Om siden ▾». No date: the bar is the dates' one home.
  * - **«Om siden»** (`#wikiAboutPage`): the meta row and the provenance strip.
  *   Closed in Overview, open in All and while the pane shows the graph, set at
  *   each render, lens change and graph mode change ({@link setAboutForLens});
  *   the button flips it for this view only.
  *
  * Nothing runs at import. No document or window listener, no timer, no
- * module state: the open state is the button's `aria-expanded`, and the
- * observers a page starts are held on the bar element ({@link holdOnBar}).
+ * module state: the open state is the button's `aria-expanded` (and
+ * localStorage, {@link MORE_KEY}), and the observers a page starts are held
+ * on the bar element ({@link holdOnBar}).
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -45,21 +50,20 @@ import {
   PAGE_MARK_WORDS,
   PLAN_STATE_WORDS,
   blockedReason,
-  dayCountWords,
   legendIds,
   planStateWord,
   statusAgeDays,
-  updatedWords,
+  statusAgeWords,
 } from "../../../format/quiet-header.ts";
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
+import { localStore } from "./wiki-local-store.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 type Lang = QuestionLanguage;
 
 export const STATUS_LINE_CLASS = "wiki-status-line";
 export const SL_STATE_CLASS = "wiki-sl-state";
-export const SL_UPDATED_CLASS = "wiki-sl-updated";
 /** D6: the state's age and a blocked plan's reason, one element in the state span. */
 export const SL_SINCE_CLASS = "wiki-sl-since";
 export const SL_AGE_CLASS = "wiki-sl-age";
@@ -81,20 +85,20 @@ export const PAGE_MARKS_CLASS = "wiki-page-marks";
 
 /** The status line, without the lane control and the flags (placed later). */
 export function statusLineHtml(
-  m: { plan_status?: string; updated?: string; status_date?: string; status_note?: string },
+  m: { plan_status?: string; status_date?: string; status_note?: string },
   lang: Lang,
   now: Date = new Date(),
 ): string {
   const word = planStateWord(m.plan_status, lang);
-  // `updated` only: a creation date is no update.
-  const updated = updatedWords(m.updated, lang, now);
+  // No date here: the page's dates have one home, the top bar (header
+  // follow-up, «one home for updated»), so the two never name different days.
   const w = HEAD_WORDS[lang];
   // D6: the state's age and, on a blocked plan, its reason, after the word.
   // The age carries the day count for «On this page»'s status chip.
   const age = word ? statusAgeDays(m.plan_status, m.status_date, now) : null;
   const reason = word && m.plan_status?.trim().toLowerCase() === "blocked" ? blockedReason(m.status_note) : null;
   const since =
-    (age !== null ? `<span class="${SL_AGE_CLASS}" data-age-days="${age}">· ${esc(dayCountWords(age, lang))}</span>` : "") +
+    (age !== null ? `<span class="${SL_AGE_CLASS}" data-age-days="${age}">${esc(statusAgeWords(m.plan_status, age, lang, now))}</span>` : "") +
     (reason ? `<span class="${SL_REASON_CLASS}">· ${esc(reason)}</span>` : "");
   // The note the chips row's status chip carried in its title (D10 drops that chip).
   const note = [m.status_date?.trim(), m.status_note?.trim()].filter(Boolean).join(" — ");
@@ -105,7 +109,6 @@ export function statusLineHtml(
         (since ? `<span class="${SL_SINCE_CLASS}">${since}</span>` : "") +
         `</span>`
       : "") +
-    (updated ? `<span class="${SL_UPDATED_CLASS}" title="${esc(m.updated!)}">${esc(updated)}</span>` : "") +
     `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span>` +
     `<button type="button" class="${ABOUT_BTN_CLASS}" aria-expanded="true" aria-controls="${ABOUT_ID}" title="${esc(w.aboutTitle)}">${esc(w.about)} <span class="wiki-about-caret" aria-hidden="true">▾</span></button>` +
     `</div>`
@@ -226,12 +229,48 @@ function setBarMore(bar: HTMLElement, open: boolean, lens = bar.dataset.lens, fo
   if (focus) refocus(had, null, bar);
 }
 
+/** localStorage key for «Mer»'s open state, one value per lens (header
+ *  follow-up): opening it in All never opens it on Overview's first screen. */
+export const MORE_KEY = "muninn.wiki.bar-more.v1";
+
+/** «Mer»'s stored state for `lens` (none, as on an explainer, counts as All):
+ *  closed unless the reader left it open there. */
+export function storedMore(lens: string | undefined): boolean {
+  try {
+    const all = JSON.parse(localStore()?.getItem(MORE_KEY) ?? "{}") as Record<string, unknown>;
+    return all[lens ?? "all"] === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remember «Mer» `open` for `lens`; a store that cannot be written is skipped. */
+function storeMore(lens: string | undefined, open: boolean): void {
+  const store = localStore();
+  if (!store) return;
+  try {
+    let all: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(store.getItem(MORE_KEY) ?? "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed as Record<string, unknown>;
+    } catch { /* a bad value is replaced */ }
+    all[lens ?? "all"] = open;
+    store.setItem(MORE_KEY, JSON.stringify(all));
+  } catch { /* private mode, quota */ }
+}
+
+/** The reader opens or closes «Mer» (its button, `m`): set and remembered for the bar's lens. */
+function chooseBarMore(bar: HTMLElement, open: boolean): void {
+  setBarMore(bar, open);
+  storeMore(bar.dataset.lens, open);
+}
+
 /** Open or close «Mer» in `bar`, as its button does: what the `m` key calls.
  *  False when the bar has no «Mer» or is not displayed (the start view). */
 export function toggleBarMore(bar: HTMLElement | null): boolean {
   const btn = bar?.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
   if (!bar || !btn || !displayed(btn)) return false;
-  setBarMore(bar, btn.getAttribute("aria-expanded") !== "true");
+  chooseBarMore(bar, btn.getAttribute("aria-expanded") !== "true");
   return true;
 }
 
@@ -257,13 +296,17 @@ export function releaseBar(bar: HTMLElement | null): void {
   held?.clear();
 }
 
+/** The title leaf's tooltip while it is the way back to the top. */
+const LEAF_TOP_TITLE = "Back to the top";
+
 /** On the bar while the page's title (its H1) has scrolled up out of the pane. */
 export const TITLE_OUT_ATTR = "data-title-out";
 
-/** D7 (mimir `plans/muninn-wiki-page-header-more`): Overview's trail ends at
- *  the folder, and the page title joins it as its leaf once the H1 has
- *  scrolled up out of `wrap` (`#articleWrap`, the scroll container; the bar
- *  sits above it). Watches in every lens and writes {@link TITLE_OUT_ATTR};
+/** D7 (mimir `plans/muninn-wiki-page-header-more`), in every lens since the
+ *  header follow-up: the trail ends at the folder, and the page title joins
+ *  it as its leaf once the H1 has scrolled up out of `wrap` (`#articleWrap`,
+ *  the scroll container; the bar sits above it); a click, Enter or Space on
+ *  the leaf then scrolls `wrap` back to the top. Watches in every lens and writes {@link TITLE_OUT_ATTR};
  *  the CSS keys on it with `data-lens`, so a lens change needs nothing here.
  *  Call after the article head paints. An entry whose H1 left the document (a
  *  failed load replaces the pane without a bar render) is ignored. */
@@ -281,9 +324,32 @@ export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void
     { root: wrap },
   );
   io.observe(h1);
+  // The leaf is the page itself, so a click on it goes back to the top
+  // (header follow-up). It shows only once the title is out (the CSS), so
+  // it is a control only then.
+  const leaf = bar.querySelector<HTMLElement>(".wiki-bc-cur");
+  const toTop = () => wrap.scrollTo({ top: 0, behavior: "smooth" });
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    toTop();
+  };
+  if (leaf) {
+    leaf.setAttribute("role", "button");
+    leaf.tabIndex = 0;
+    leaf.title = LEAF_TOP_TITLE;
+    leaf.addEventListener("click", toTop);
+    leaf.addEventListener("keydown", onKey);
+  }
   holdOnBar(bar, "title", () => {
     io.disconnect();
     bar.removeAttribute(TITLE_OUT_ATTR);
+    if (!leaf) return;
+    leaf.removeEventListener("click", toTop);
+    leaf.removeEventListener("keydown", onKey);
+    leaf.removeAttribute("role");
+    leaf.removeAttribute("tabindex");
+    leaf.removeAttribute("title");
   });
 }
 
@@ -295,12 +361,13 @@ export function wireBarMore(bar: HTMLElement): void {
   bar.removeAttribute(TITLE_OUT_ATTR);
   delete bar.dataset.lens;
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
-  btn?.addEventListener("click", () => setBarMore(bar, btn.getAttribute("aria-expanded") !== "true"));
+  btn?.addEventListener("click", () => chooseBarMore(bar, btn.getAttribute("aria-expanded") !== "true"));
 }
 
 /** The header follows the lens: «Om siden» closed in Overview and open
- *  otherwise (open in graph mode), on every apply; «Mer» closed when the lens
- *  changes (`data-lens`, gone on a new bar), left as it is on a re-apply. */
+ *  otherwise (open in graph mode), on every apply; «Mer» as the reader last
+ *  left it in that lens ({@link storedMore}) when the lens changes
+ *  (`data-lens`, gone on a new bar), left as it is on a re-apply. */
 export function applyHeaderLens(
   articleRoot: ParentNode,
   bar: HTMLElement | null,
@@ -312,7 +379,7 @@ export function applyHeaderLens(
   setAboutForLens(articleRoot, lens, false);
   if (bar && bar.dataset.lens !== lens) {
     bar.dataset.lens = lens;
-    setBarMore(bar, false, lens, false);
+    setBarMore(bar, storedMore(lens), lens, false);
   }
   refocus(had, articleRoot, bar);
 }
@@ -398,15 +465,41 @@ export function quietHeaderCss(): string {
        each line it wraps to sit 7px under the line above. */
     .wiki-bc-break { flex: 0 0 100%; height: 0; }
     .wiki-bc-break ~ *, .wiki-bc-break ~ .wiki-bc-tools > * { margin-top: 7px; }
-    /* Overview shows one date (wiki-bar-dates.ts), «Mer» open or closed; the
-       slots are in its title. All and an explainer (no lens) show every slot. */
-    .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
-    .wiki-breadcrumb[data-lens="overview"] .wiki-bc-tools .wiki-bc-date { display: none; }
-    .wiki-bc-date-one { flex-shrink: 0; }
-    /* D7: Overview's trail ends at the folder until the title has scrolled out
-       of the pane (data-title-out, watchTitleLeaf); All keeps the leaf. */
-    .wiki-breadcrumb[data-lens="overview"]:not([${TITLE_OUT_ATTR}]) .wiki-bc-cur,
-    .wiki-breadcrumb[data-lens="overview"]:not([${TITLE_OUT_ATTR}]) .wiki-bc-sep:has(+ .wiki-bc-cur) { display: none; }
+    /* Row 1 holds the trail, the dates, 💬 Discuss, the switch and «Mer» in
+       every lens (header follow-up); the trail is the only item that shrinks,
+       so the rest give way by the bar's content width (a container query: the
+       rail and the right pane, not the viewport, set it; 818px at a 1500px
+       viewport). Discuss, the switch and «Mer» take 274px and the gaps 40, so
+       the thresholds leave the trail about 140px or more: every date slot
+       (~184–250px) from 712px, D8's one date (~90px, every slot in its
+       title) from 541px; below that the one date, and below 460px Discuss
+       too, go to the row under it, ahead of the tools (\`order\` 1 on them
+       and the tools, so their own order holds; «Mer»'s row stays last). A
+       right pane opened at 1120px leaves a 438px bar, so this is not only a
+       phone's. e2e/wiki-copy-path.spec.ts holds the trail above 120px from
+       760 to 1920px. */
+    .wiki-breadcrumb { container: wiki-bar / inline-size; }
+    .wiki-bc-date, .wiki-bc-date-one { flex-shrink: 0; white-space: nowrap; }
+    .wiki-bc-date-one { display: none; }
+    @container wiki-bar (max-width: 711px) {
+      .wiki-bc-date { display: none; }
+      .wiki-bc-date-one { display: inline; }
+    }
+    @container wiki-bar (max-width: 540px) {
+      .wiki-bc-date-one, .wiki-bc-tools > * { order: 1; }
+      .wiki-bc-date-one { margin-top: 7px; }
+    }
+    @container wiki-bar (max-width: 459px) {
+      .wiki-bc-discuss { order: 1; margin-top: 7px; }
+    }
+    /* D7, in every lens since the header follow-up: the trail ends at the
+       folder until the title has scrolled out of the pane (data-title-out,
+       watchTitleLeaf), and the leaf is then the way back to the top. An
+       explainer (no lens, no H1) keeps its leaf. */
+    .wiki-breadcrumb[data-lens]:not([${TITLE_OUT_ATTR}]) .wiki-bc-cur,
+    .wiki-breadcrumb[data-lens]:not([${TITLE_OUT_ATTR}]) .wiki-bc-sep:has(+ .wiki-bc-cur) { display: none; }
+    .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"] { cursor: pointer; }
+    .wiki-breadcrumb[${TITLE_OUT_ATTR}] .wiki-bc-cur[role="button"]:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
     /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
     .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
     /* A touched-only page's date (D15): the rail's dotted mark. */
@@ -436,7 +529,6 @@ export function quietHeaderCss(): string {
       font-size: 12.5px; color: var(--text-secondary); max-width: var(--wiki-measure-wide);
     }
     .${SL_STATE_CLASS} { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
-    .${SL_UPDATED_CLASS} { color: var(--text-muted); }
     /* D6: the age and reason read as the state's own words, in muted ink, and
        wrap as text after the word: the state's items sit at its first line's
        top, the dot centred on that line (a long reason at 390 px centred the

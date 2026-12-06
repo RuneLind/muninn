@@ -1691,7 +1691,7 @@ test("pageHeaderDates (ledger): a worked page names the worked day, updated only
   });
   // Created and worked the same day: one slot, the worked one.
   const fresh = page({ workedMs: T("2026-09-22"), gitCreatedMs: T("2026-09-22"), gitTouchedMs: T("2026-09-22") });
-  expect(pageHeaderDates(fresh, MARK_NOW, { ledger: true })).toEqual({ worked: "2026-09-22" });
+  expect(pageHeaderDates(fresh, MARK_NOW, { ledger: true })).toEqual({ worked: "2026-09-22", createdSameDay: true });
 });
 
 test("pageHeaderDates (ledger): a page no session wrote keeps its dates and says so", () => {

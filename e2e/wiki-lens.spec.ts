@@ -540,7 +540,7 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("the switch sits in the top bar after the trail, stays in view, and a click or v swaps Overview and All", async ({ page }) => {
+  test("the switch sits in the top bar just left of «Mer», stays in view, and a click or v swaps Overview and All", async ({ page }) => {
     // The quiet header moved the switch from the head's meta row to the top
     // bar and dropped the breadcrumb chip, which did the same thing.
     await setStored(page, null);
@@ -549,7 +549,8 @@ test.describe("Wiki reader: lenses", () => {
     await expect(page.locator(".wiki-bc-lens")).toHaveCount(0);
     const sw = page.locator("#wikiBreadcrumb .wiki-lens-switch");
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
-    expect(await sw.evaluate((el) => el.previousElementSibling?.className ?? "")).toBe("wiki-bc-trail");
+    // Pinned right with «Mer»: the dates and 💬 Discuss sit between the trail and it (header follow-up).
+    expect(await sw.evaluate((el) => el.nextElementSibling?.className ?? "")).toBe("wiki-bc-more");
 
     // It stays in view while the article scrolls.
     await page.locator(".wiki-article-wrap").evaluate((el) => el.scrollTo(0, el.scrollHeight));
@@ -1073,7 +1074,7 @@ test.describe("Wiki reader: lenses", () => {
     expectClean(seen);
   });
 
-  test("the switch sits in the top bar right after the trail, also after a late strip", async ({ page }) => {
+  test("the switch sits in the top bar just left of «Mer», also after a late strip", async ({ page }) => {
     // Both mount the switch at render (the quiet header); PROV_ONLY_REL's strip
     // lands later and must not move or double it. The quiet header moved it
     // out of the meta row.
@@ -1084,7 +1085,7 @@ test.describe("Wiki reader: lenses", () => {
       await expect(bar.locator(":scope > .wiki-lens-switch")).toHaveCount(1);
       await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);
       const order = await bar.evaluate((r) => Array.from(r.children).map((c) => c.className));
-      expect(order.indexOf("wiki-lens-switch"), `${rel}: ${order.join(" | ")}`).toBe(order.indexOf("wiki-bc-trail") + 1);
+      expect(order.indexOf("wiki-lens-switch"), `${rel}: ${order.join(" | ")}`).toBe(order.indexOf("wiki-bc-more") - 1);
       expectClean(seen);
     }
   });

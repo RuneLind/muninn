@@ -627,8 +627,12 @@ function mountSwitch(article: HTMLElement, host: HTMLElement, ctx: LensContext):
     b.addEventListener("click", () => chooseLens(article, ctx, lens));
     sw.append(b);
   }
+  // Just left of «Mer», so it is pinned right with it (the header follow-up
+  // put the dates and 💬 Discuss between the trail and the switch).
+  const more = host.querySelector(":scope > .wiki-bc-more");
   const trail = host.querySelector(":scope > .wiki-bc-trail");
-  if (trail) trail.after(sw);
+  if (more) more.before(sw);
+  else if (trail) trail.after(sw);
   else host.prepend(sw);
   ctx.sw = sw;
   return sw;

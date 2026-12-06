@@ -6,7 +6,7 @@
 
 import type { QuestionLanguage } from "./question-labels.ts";
 import type { IdLabels } from "./reader-lens.ts";
-import { daysSince, isCalendarDay } from "./calendar-day.ts";
+import { daysSince } from "./calendar-day.ts";
 import { LENS_LABELS } from "./reader-lens.ts";
 
 type Lang = QuestionLanguage;
@@ -44,19 +44,6 @@ export function planStateWord(status: string | null | undefined, lang: Lang): st
 
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/;
 
-/** The status line's date: «oppdatert 16.11» in `now`'s year, «oppdatert
- *  16.11.2025» otherwise; "updated 2026-11-16" in English. A value that is not
- *  a calendar day (`2026-13-45` included) prints as written; none gives null. */
-export function updatedWords(date: string | null | undefined, lang: Lang, now: Date): string | null {
-  const d = date?.trim();
-  if (!d) return null;
-  const hit = ISO_DAY_RE.exec(d);
-  const m = hit && isCalendarDay(`${hit[1]}-${hit[2]}-${hit[3]}`) ? hit : null;
-  if (lang === "en") return `updated ${m ? `${m[1]}-${m[2]}-${m[3]}` : d}`;
-  if (!m) return `oppdatert ${d}`;
-  return `oppdatert ${m[3]}.${m[2]}${Number(m[1]) === now.getFullYear() ? "" : `.${m[1]}`}`;
-}
-
 /** How many days a plan has been in its state (D6 in mimir
  *  `plans/muninn-wiki-page-header-more`): from `status_date`, on any status
  *  but `proposed`. Null with no status, no or unreadable date, or a future one. */
@@ -71,10 +58,21 @@ export function statusAgeDays(
   return hit ? daysSince(`${hit[1]}-${hit[2]}-${hit[3]}`, now) : null;
 }
 
-/** «81 dager», «1 dag»; «81 days», «1 day». */
-export function dayCountWords(n: number, lang: Lang): string {
-  if (lang === "no") return `${n} ${n === 1 ? "dag" : "dager"}`;
-  return `${n} ${n === 1 ? "day" : "days"}`;
+/** States a plan is done in: their age reads as a point in time, not a span. */
+const SETTLED_STATES = new Set(["shipped", "superseded", "abandoned"]);
+
+/** The state's age after its word (D6, worded per the header follow-up): a
+ *  settled state is a point in time («Shipped today», «Levert for 4 dager
+ *  siden», as {@link relativeDayWords}), a live one a span («Blocked for 81
+ *  days», «Blokkert i 81 dager», «In flight since today»). */
+export function statusAgeWords(status: string | null | undefined, n: number, lang: Lang, now: Date): string {
+  if (SETTLED_STATES.has(status?.trim() ?? "")) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - n);
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return relativeDayWords(day, lang, now);
+  }
+  if (lang === "no") return n === 0 ? "fra i dag" : `i ${n} ${n === 1 ? "dag" : "dager"}`;
+  return n === 0 ? "since today" : `for ${n} ${n === 1 ? "day" : "days"}`;
 }
 
 const REASON_MAX = 60;
@@ -154,22 +152,31 @@ export function legendIds(labels: IdLabels | undefined, lang: Lang): { id: strin
   ];
 }
 
-/** «today», «1 day ago», «12 days ago» (Norwegian «i dag», «for 12 dager
- *  siden») for a `YYYY-MM-DD` day, a time after it allowed (as frontmatter and
- *  `updatedWords` take it); a future or unreadable day prints as written. */
+const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A bar date in few characters, for a `YYYY-MM-DD` day (a time after it
+ *  allowed): «today», «yesterday», «3 days ago» inside a week, then the day
+ *  itself, «20 Nov» («20.11» in Norwegian) in `now`'s year and «20 Nov 2025»
+ *  («20.11.2025») otherwise. A future or unreadable day prints as written. */
 export function relativeDayWords(day: string, lang: Lang, now: Date): string {
   const hit = ISO_DAY_RE.exec(day.trim());
   const n = hit ? daysSince(`${hit[1]}-${hit[2]}-${hit[3]}`, now) : null;
-  if (n === null) return day;
-  if (lang === "no") return n === 0 ? "i dag" : `for ${n} ${n === 1 ? "dag" : "dager"} siden`;
-  return n === 0 ? "today" : `${n} ${n === 1 ? "day" : "days"} ago`;
+  if (n === null || !hit) return day;
+  if (n < 7) {
+    if (lang === "no") return n === 0 ? "i dag" : n === 1 ? "i går" : `for ${n} dager siden`;
+    return n === 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+  }
+  const thisYear = Number(hit[1]) === now.getFullYear();
+  if (lang === "no") return `${hit[3]}.${hit[2]}${thisYear ? "" : `.${hit[1]}`}`;
+  return `${Number(hit[3])} ${MONTHS_EN[Number(hit[2]) - 1]}${thisYear ? "" : ` ${hit[1]}`}`;
 }
 
-/** The word before Overview's one date in the top bar (D8 in mimir
- *  `plans/muninn-wiki-page-header-more`). */
-export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string }> = {
-  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet" },
-  en: { worked: "worked", updated: "updated", created: "created" },
+/** The word before each date in the top bar (D8 in mimir
+ *  `plans/muninn-wiki-page-header-more`; `createdWorked` when a page was
+ *  created on the day a session last worked it). */
+export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string; createdWorked: string }> = {
+  no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet", createdWorked: "opprettet og jobbet med" },
+  en: { worked: "worked", updated: "updated", created: "created", createdWorked: "created & worked" },
 };
 
 /** «On this page»'s chips (D4), in the order they show, after the status chip. */
@@ -187,7 +194,6 @@ export const PAGE_MARK_WORDS: Record<
     head: string;
     help: string;
     statusTitle: string;
-    ageUnit: string;
     youLane: string;
     titles: Record<PageMarkKind, string>;
     nouns: Record<"checklists" | "folds", { glyph: string; one: string; other: string }>;
@@ -196,8 +202,7 @@ export const PAGE_MARK_WORDS: Record<
   no: {
     head: "På siden",
     help: "Alle merker og taster",
-    statusTitle: "Planens status, og hvor mange dager den har hatt den",
-    ageUnit: "d",
+    statusTitle: "Planens status, og hvor lenge den har hatt den",
     youLane: "✋ Steg i sidens baner, for dem banen nevner",
     titles: {
       you: "✋ Steg som venter på deg",
@@ -213,8 +218,7 @@ export const PAGE_MARK_WORDS: Record<
   en: {
     head: "On this page",
     help: "All marks and keys",
-    statusTitle: "The plan's status, and how many days it has had it",
-    ageUnit: "d",
+    statusTitle: "The plan's status, and how long it has had it",
     youLane: "✋ Steps in the page's lanes, for whoever the lane names",
     titles: {
       you: "✋ Steps that wait for you",

@@ -201,7 +201,7 @@ describe("mountPageMarks paints «Mer»'s row", () => {
   test("the status chip with its age, then the marks, each with its legend line as title", () => {
     const { bar } = mount(FULL, { plan_status: "blocked", status_date: "2026-09-16" });
     // No lane control drawn here (no enhanceReportBlocks), so ✋ shows its count alone.
-    expect(chipText(bar)).toEqual(["Blocked 81 d", "✋ 2", "2 decisions", "1 open", "1 query", "2 cases", "☑ 1 checklist", "▸ 2 folds"]);
+    expect(chipText(bar)).toEqual(["Blocked for 81 days", "✋ 2", "2 decisions", "1 open", "1 query", "2 cases", "☑ 1 checklist", "▸ 2 folds"]);
     expect(bar.querySelector('[data-mark="folds"]')?.getAttribute("title")).toContain("Sections that open and close");
   });
 
@@ -332,7 +332,7 @@ describe("the status chip's age (fix round 1 batch 3)", () => {
     document.body.prepend(bar);
     mountPageMarks(bar, wrap);
     const chip = () => bar.querySelector(".wiki-pm-status")?.textContent?.replace(/\s+/g, " ").trim();
-    expect(chip()).toBe("Blocked 81 d");
+    expect(chip()).toBe("Blocked for 81 days");
     wrap.querySelector(".wiki-status-line > .wiki-sl-flags")!.innerHTML = '<span id="wikiStatusDate"><span data-status-date="late">⚠ late</span></span>';
     await new Promise((r) => setTimeout(r, 0));
     expect(chip()).toBe("Blocked");
@@ -396,13 +396,13 @@ describe("fix round 2", () => {
     expect(chip()).toBe("Blocked");
     flags.replaceChildren();
     await settle();
-    expect(chip()).toBe("Blocked 81 d");
+    expect(chip()).toBe("Blocked for 81 days");
   });
 
   test("the ? sheet's legend holds every chip's line, the status's and ✋'s other line, each its own item", () => {
     const html = legendHtml("en", undefined);
     const items = [...html.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
-    const w = { status: "The plan&#39;s status, and how many days it has had it", lane: "✋ Steps in the page&#39;s lanes, for whoever the lane names" };
+    const w = { status: "The plan&#39;s status, and how long it has had it", lane: "✋ Steps in the page&#39;s lanes, for whoever the lane names" };
     expect(items).toContain(w.status);
     expect(items).toContain(w.lane);
     expect(items).toContain("▸ Sections that open and close");
