@@ -150,6 +150,9 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     await expect(card.locator(".wiki-hc-live")).toHaveText("Live part: 2 of 3 pages are in «Prod»");
     await expect(card.locator(".wiki-hc-bar .wiki-hc-cell")).toHaveCount(3);
     await expect(effortCard(page)).toHaveCount(0);
+    // «Live part» reads at the head line's size, not the body's (fix round 1).
+    const size = (sel: string) => card.locator(sel).evaluate((e) => getComputedStyle(e).fontSize);
+    expect(await size(".wiki-hc-live")).toBe(await size(".wiki-series-strip"));
   });
 
   test("3. a page in neither: no card", async ({ page }) => {

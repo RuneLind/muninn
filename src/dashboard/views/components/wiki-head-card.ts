@@ -178,6 +178,14 @@ const EFFORT_STATE_WORDS: Record<string, string> = {
   active: "Active", cooling: "Cooling", quiet: "Quiet", shipped: "Shipped", blocked: "Blocked", proposed: "Proposed",
 };
 
+/** The map's run as «YYYY-MM-DD HH:MM» in the reader's time zone: the
+ *  card's other dates are ISO days, and a locale string printed seconds. */
+export function runTimeLabel(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 /** D11: the effort card. */
 function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: SeriesView | null): string {
   const raw = (map.efforts as readonly WorkMapEffort[]).find((e) => e.id === id);
@@ -221,7 +229,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const foot =
     `<div class="wiki-hc-foot">` +
     (series && i.editHtml ? i.editHtml + sep : "") +
-    `<span>Work map from ${esc(new Date(map.runAtMs).toLocaleString())}</span>` +
+    `<span>Work map from ${esc(runTimeLabel(map.runAtMs))}</span>` +
     `</div>`;
   return (
     `<div class="${EFFORT_CARD_CLASS}" data-effort="${esc(id)}">` +
@@ -230,7 +238,7 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
     (needs ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ Needs you</span><ul>${needs}</ul></div>` : "") +
     (raw.next ? `<p class="wiki-hc-next"><span class="wiki-hc-label">Next</span> ${prose(raw.next)}</p>` : "") +
     `<ul class="wiki-hc-tree">${tree}</ul>` +
-    activityStripHtml(raw.daily, map.runAtMs, "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined) +
+    activityStripHtml(raw.daily, map.runAtMs, "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined, "div") +
     seriesPart +
     foot +
     `</div>`
@@ -272,7 +280,7 @@ export function headCardCss(): string {
     .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
     .wiki-hc-cell.plan-shipped { background: var(--status-success); }
     .wiki-hc-cell.here { outline: 2px solid var(--text-primary); outline-offset: 1px; }
-    .wiki-hc-live { margin-top: 6px; color: var(--text-muted); }
+    .wiki-hc-live { margin-top: 6px; color: var(--text-muted); font-size: 12px; }
     .wiki-hc-foot { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; }
   `;
 }

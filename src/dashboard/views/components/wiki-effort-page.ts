@@ -196,7 +196,7 @@ export function stripDayLabel(d: StripDay): string {
   return `${d.day}: ${parts.length ? parts.join(", ") : "no activity"}`;
 }
 
-export function activityStripHtml(daily: readonly WorkMapDaily[], runAtMs: number, sessionsSinceMs?: number): string {
+export function activityStripHtml(daily: readonly WorkMapDaily[], runAtMs: number, sessionsSinceMs?: number, headTag: "h2" | "div" = "h2"): string {
   const days = activityStrip(daily, runAtMs, sessionsSinceMs);
   const from = sessionsFromDay(daily, runAtMs, sessionsSinceMs);
   const maxCommits = Math.max(1, ...days.map((d) => d.commits));
@@ -227,7 +227,8 @@ export function activityStripHtml(daily: readonly WorkMapDaily[], runAtMs: numbe
       ? "No commits or sessions in the last 28 days"
       : `${plural(commits, "commit")} on ${plural(activeDays, "day")}` + (sessions ? ` · ${plural(sessions, "session")} since ${since}` : "");
   return (
-    '<section class="wiki-ef-section wiki-ef-activity"><h2 class="wiki-ef-h">Activity, last 28 days</h2>' +
+    // The head card under an article passes "div": its strip is no section of the article.
+    `<section class="wiki-ef-section wiki-ef-activity"><${headTag} class="wiki-ef-h">Activity, last 28 days</${headTag}>` +
     `<div class="wiki-ef-strip" role="img" tabindex="0" aria-label="${esc(`${summary}.${old.length ? ` Days before ${since} count commits only.` : ""}`)}">` +
     run(" old", "earlier · commits only", old) +
     run("", `since ${esc(since)} · commits and sessions`, recent) +

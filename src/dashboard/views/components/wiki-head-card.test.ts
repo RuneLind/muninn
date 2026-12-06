@@ -153,6 +153,15 @@ describe("fix round 1 batch 2", () => {
   });
 });
 
+describe("fix round 1 batch 3", () => {
+  test("the card holds no heading element: the article's own headings come first under the title", () => {
+    expect(headCardHtml(input(C, workMap()))).not.toMatch(/<h[1-6][\s>]/);
+  });
+  test("the foot prints the map's run as a day and a time, the card's other dates being ISO days", () => {
+    expect(headCardHtml(input(C, workMap()))).toMatch(/Work map from \d{4}-\d{2}-\d{2} \d{2}:\d{2}</);
+  });
+});
+
 describe("lastWorkedDay", () => {
   test("the newest day with a commit or a session; none for an idle effort", () => {
     expect(lastWorkedDay([{ day: "2026-12-01", commits: 0, sessions: 1 }, { day: "2026-12-04", commits: 0, sessions: 0 }])).toBe("2026-12-01");
