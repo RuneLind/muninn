@@ -1778,6 +1778,15 @@ test.describe("Wiki reader: page header PR 941 fix round 2", () => {
     expect(Math.abs(g.gap - 6), JSON.stringify(g)).toBeLessThan(1.5);
   });
 
+  test("with the age shown, the reason sits 6 px after it (class check, round 3)", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    const gap = await page.locator(".wiki-status-line .wiki-sl-state").evaluate((st) => {
+      const age = st.querySelector(".wiki-sl-age")!.getBoundingClientRect();
+      return st.querySelector(".wiki-sl-reason")!.getClientRects()[0]!.left - age.right;
+    });
+    expect(Math.abs(gap - 6), String(gap)).toBeLessThan(1.5);
+  });
+
   test("at 390 px a long reason's first line starts on the word's line", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await stubStale(page, "none");

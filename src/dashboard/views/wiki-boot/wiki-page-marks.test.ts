@@ -409,3 +409,53 @@ describe("fix round 2", () => {
     expect(items.length).toBe(9);
   });
 });
+
+describe("the ✋ chip's title over every lane mix (class check, round 3)", () => {
+  // One lane: [attrs, steps]. «own» = ✋'s own title; «lane» = «for whoever the lane names».
+  type L = [string, number];
+  const lane = ([attrs, n]: L) => [`<Lane kind="you"${attrs}>`, "", ...Array.from({ length: n }, (_, i) => `- Steg ${i + 1}.`), "", "</Lane>", ""];
+  const page = (lanes: L[]) => ["<NextMoves>", "", ...lanes.flatMap(lane), "</NextMoves>", ""].join("\n");
+  const BARE: L = ["", 2];
+  const WHO: L = [' who="Kari"', 2];
+  const FAG: L = [' role="fag"', 3];
+  const FAG_WHO: L = [' role="fag" who="Fag-teamet"', 3];
+  const UTV: L = [' role="utvikler"', 1];
+  const cases: [string, L[], string[], "own" | "lane"][] = [
+    ["a bare lane", [BARE], [], "own"],
+    ["a who lane", [WHO], [], "lane"],
+    ["a role lane, not the viewer's", [FAG], [], "lane"],
+    ["a role lane, the viewer's", [FAG], ["fag"], "own"],
+    ["a role+who lane, not the viewer's", [FAG_WHO], ["utvikler"], "lane"],
+    ["a role+who lane, the viewer's", [FAG_WHO], ["fag"], "own"],
+    ["bare, then a role lane not the viewer's", [BARE, FAG], [], "lane"],
+    ["bare, then a role lane the viewer's (only the viewer's counted)", [BARE, FAG], ["fag"], "own"],
+    ["a role lane not the viewer's, then bare", [FAG, BARE], [], "lane"],
+    ["two bare lanes", [BARE, BARE], [], "own"],
+    ["bare, then a who lane", [BARE, WHO], [], "lane"],
+    ["the viewer's role lane, then another role's", [UTV, FAG], ["utvikler"], "own"],
+    ["another role's lane, then the viewer's", [FAG, UTV], ["utvikler"], "own"],
+  ];
+  // Two NextMoves blocks: the viewer's lanes go first within a list, not across lists.
+  test("a bare lane in one block, the viewer's lane in another: ✋'s own title", () => {
+    const wrap = render(page([BARE]) + "\nProse.\n\n" + page([UTV]));
+    enhanceReportBlocks(wrap, { language: "en", roles: { viewer: ["utvikler"], keys: ["fag", "utvikler"], preview: false } });
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml("en");
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    expect(bar.querySelector('[data-mark="you"]')?.getAttribute("title")).toBe("✋ Steps that wait for you");
+  });
+
+  for (const [name, lanes, roles, want] of cases) {
+    test(`${name}: ${want === "own" ? "✋'s own title" : "«for whoever the lane names»"}`, () => {
+      const wrap = render(page(lanes));
+      enhanceReportBlocks(wrap, { language: "en", roles: { viewer: roles, keys: ["fag", "utvikler"], preview: false } });
+      const bar = document.createElement("div");
+      bar.innerHTML = barMarksHtml("en");
+      document.body.prepend(bar);
+      mountPageMarks(bar, wrap);
+      const title = bar.querySelector('[data-mark="you"]')?.getAttribute("title");
+      expect(`${name}: ${title}`).toBe(`${name}: ${want === "own" ? "✋ Steps that wait for you" : "✋ Steps in the page's lanes, for whoever the lane names"}`);
+    });
+  }
+});

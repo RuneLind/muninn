@@ -23,7 +23,7 @@ import { escHtml as esc } from "./escape.ts";
 import { PAGE_MARK_KINDS, PAGE_MARK_WORDS, planStateWord, type PageMarkKind } from "../../../format/quiet-header.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { IdLabels } from "../../../format/reader-lens.ts";
-import { countPillLabel, decisionPillTarget, readCounts, STATUS_LANE_CLASS, waitingForYou } from "./wiki-report-blocks.ts";
+import { countedLanes, countPillLabel, decisionPillTarget, LANE_MINE_CLASS, readCounts, STATUS_LANE_CLASS, waitingForYou } from "./wiki-report-blocks.ts";
 import { revealElement } from "./wiki-hash-target.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { openKeySheet } from "./wiki-key-sheet.ts";
@@ -32,8 +32,7 @@ import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_FLAGS_CLASS, SL_LANE_SLOT
 export interface PageMark {
   kind: PageMarkKind;
   count: number;
-  /** ✋ only: the steps are the viewer's (`waitingForYou`'s `mine`), or the
-   *  lane names nobody (no `role`, no `who`), so they are the reader's. */
+  /** ✋ only: every step the count holds is the reader's ({@link youForViewer}). */
   forViewer?: boolean;
   /** Where a click goes, read at click time. */
   target: () => HTMLElement;
@@ -42,6 +41,20 @@ export interface PageMark {
 /** A fold not inside another `<details>`: the section bar's rule (`sectionTargets`). */
 const topFolds = (article: Element): HTMLElement[] =>
   Array.from(article.querySelectorAll<HTMLElement>("details.fold")).filter((d) => !d.parentElement?.closest("details") && !inPeek(d));
+
+/** Whether every step ✋'s count holds is the reader's (class check, PR 941
+ *  round 3). The count is the viewer's own lanes when the first counted ✋ lane
+ *  is theirs (`mine`), else every counted ✋ lane with steps; such a lane is the
+ *  reader's when it is the viewer's or names nobody (no `who`; the renderer
+ *  writes `data-who` whenever a lane has a role or a who). */
+function youForViewer(article: HTMLElement, mine: boolean): boolean {
+  return (
+    mine ||
+    countedLanes(article)
+      .filter((l) => l.dataset.kind === "you" && (Number(l.dataset.count) || 0) > 0)
+      .every((l) => l.classList.contains(LANE_MINE_CLASS) || !(l.dataset.role || l.dataset.who))
+  );
+}
 
 /** Inside a ref-link peek card: a clone, never an item of the page. */
 const inPeek = (el: Element): boolean => el.closest(`.${PEEK_CLASS}`) !== null;
@@ -65,7 +78,7 @@ export function readPageMarks(article: HTMLElement, now: Date = new Date()): Pag
   for (const kind of PAGE_MARK_KINDS) {
     const { count, first } = found[kind];
     if (count === 0 || !first) continue;
-    out.push({ kind, count, ...(kind === "you" ? { forViewer: you.mine !== null || !(first.dataset.role || first.dataset.who) } : {}), target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
+    out.push({ kind, count, ...(kind === "you" ? { forViewer: youForViewer(article, you.mine !== null) } : {}), target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
   }
   return out;
 }
