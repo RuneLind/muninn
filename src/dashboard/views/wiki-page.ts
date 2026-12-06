@@ -2217,12 +2217,12 @@ function buildWikiPageCss(): string {
          (.wiki-bc-break) starts row 2, the dates, the tools and 💬 Discuss.
          Row 1 never wraps: the trail is its only shrinkable item and the
          switch and «Mer» are pinned right, so «Mer» sits at the same x in both
-         lenses. Row 2 wraps within itself where its items do not fit; an
-         item that lands on it after load (the Explained crumb) can add a
-         line then (a declared limitation). "e2e/wiki-copy-path.spec.ts"
+         lenses. Row 2 wraps within itself where its items do not fit; the
+         Explained crumb, which lands after load, goes on row 1 after the
+         trail (appendToBar), so it never adds a line. "e2e/wiki-copy-path.spec.ts"
          sweeps 760–1920px in both selection states and holds the rule: the
          trail keeps a legible width, nothing overflows the pane, row 1 holds
-         exactly the trail, the switch and «Mer». Vertical spacing is not the
+         the trail, the switch and «Mer» (and the crumb, when one lands). Vertical spacing is not the
          row-gap (0): a row-gap also opens around the break's zero-height
          line, so everything after the break carries a 7px top margin
          instead (wiki-quiet-header.ts), and every line below row 1 sits 7px

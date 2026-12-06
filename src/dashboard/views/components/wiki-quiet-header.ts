@@ -165,9 +165,17 @@ export function barLegendHtml(lang: Lang, idLabels?: IdLabels): string {
   return `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>${legendHtml(lang, idLabels)}</div>`;
 }
 
-/** Add `html` to the bar's row 2 before 💬 Discuss (else before the legend
- *  row, else at the end), so a late item comes before them in tab order too. */
+/** Add `html` to the bar's row 1 right after the trail (a bar with no trail:
+ *  before 💬 Discuss, else before the legend row, else at the end). */
 export function appendToBar(bar: HTMLElement, html: string): void {
+  // Row 1, right after the trail: the trail (`flex: 1 1 0`) gives the item its
+  // room, so a late item never adds a line and never moves the article. On
+  // row 2 it wrapped a full row under the reader's pointer (PR 940 CI).
+  const trail = bar.querySelector(`:scope > .wiki-bc-trail`);
+  if (trail) {
+    trail.insertAdjacentHTML("afterend", html);
+    return;
+  }
   const at = bar.querySelector(`:scope > .wiki-bc-discuss`) ?? bar.querySelector(`:scope > #${MORE_POP_ID}`);
   if (at) at.insertAdjacentHTML("beforebegin", html);
   else bar.insertAdjacentHTML("beforeend", html);
@@ -310,6 +318,12 @@ export function quietHeaderCss(): string {
        each line it wraps to sit 7px under the line above. */
     .wiki-bc-break { flex: 0 0 100%; height: 0; }
     .wiki-bc-break ~ *, .wiki-bc-break ~ .wiki-bc-tools > * { margin-top: 7px; }
+    /* The Explained crumb lands on row 1 after load (appendToBar). Its small
+       basis keeps row 1 on one line (flex breaks lines on the basis); it grows
+       back to its own width out of the trail's share, and clips only when the
+       row has no room left. No vertical padding: with it the crumb is 4px
+       taller than row 1's line and the bar grows when it lands. */
+    .wiki-breadcrumb > .wiki-explained-crumb { flex: 1 1 10ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; padding-block: 0; }
     /* Overview shows one date (wiki-bar-dates.ts), «Mer» open or closed; the
        slots are in its title. All and an explainer (no lens) show every slot. */
     .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }

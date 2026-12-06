@@ -1291,19 +1291,52 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator("#wikiKeySheet")).toBeVisible();
   });
 
-  // PR 940 fix round 1 batch 2: rows 1 and 2 are one row-gap's worth apart
-  // (the old single-row bar's wrap distance, 7px), not two.
+  // PR 940 fix round 1 batch 2: rows 1 and 2 are 7px apart (the old
+  // single-row bar's wrap distance), not two gaps.
   test("rows 1 and 2 are 7px apart, not two row-gaps", async ({ page }) => {
     for (const lens of ["overview", "all"] as const) {
       await open(page, { lens, width: 1500 });
       const gap = await page.evaluate(() => {
+        // Row 2's first line: the topmost displayed item after the break (💬
+        // Discuss can sit on a later line where row 2 wraps).
         const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
-        const discuss = document.getElementById("wikiDiscussBtn")!.getBoundingClientRect();
-        return discuss.top - more.bottom;
+        const row2 = Array.from(document.querySelectorAll("#wikiBreadcrumb > .wiki-bc-break ~ *, #wikiBreadcrumb > .wiki-bc-break ~ #wikiBcTools > *"))
+          .map((c) => c.getBoundingClientRect())
+          .filter((r) => r.width > 0 && r.height > 0);
+        return Math.min(...row2.map((r) => r.top)) - more.bottom;
       });
       expect(gap, lens).toBeGreaterThanOrEqual(5);
       expect(gap, lens).toBeLessThanOrEqual(9);
     }
+  });
+
+  // PR 940 CI: the Explained crumb lands after load on row 1, after the trail
+  // (appendToBar); with the crumb's CSS the bar keeps its height and «Mer» its
+  // place at every width, so nothing under the bar moves.
+  test("a late Explained crumb on row 1 moves nothing, 390 to 1920px", async ({ page }) => {
+    const moved: string[] = [];
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { lens, width: 1920 });
+      for (let width = 390; width <= 1920; width += 30) {
+        await page.setViewportSize({ width, height: 950 });
+        const box = () => page.evaluate(() => {
+          const bar = document.getElementById("wikiBreadcrumb")!.getBoundingClientRect();
+          const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+          return `${Math.round(bar.height)} ${Math.round(more.x)},${Math.round(more.y)}`;
+        });
+        const before = await box();
+        await page.evaluate(() => {
+          document.querySelector("#wikiBreadcrumb > .wiki-bc-trail")!.insertAdjacentHTML(
+            "afterend",
+            '<button type="button" class="wiki-explained-crumb" id="lateCrumb">✨ «Havnen venter på skipene» · 2 explained</button>',
+          );
+        });
+        const after = await box();
+        if (after !== before) moved.push(`${lens} ${width}px: ${before} → ${after}`);
+        await page.evaluate(() => document.getElementById("lateCrumb")!.remove());
+      }
+    }
+    expect(moved.join("\n")).toBe("");
   });
 
   // PR 940 fix round 2 batch 1: All's dates are never clipped (D8: All keeps

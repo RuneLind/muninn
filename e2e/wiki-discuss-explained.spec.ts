@@ -730,12 +730,15 @@ test("PR 930 fix round 1 batch 7: the crumb sits in the bar's rows above «Mer»
         barBottom: bar.getBoundingClientRect().bottom,
         beforeLegend: !!(c.compareDocumentPosition(pop) & Node.DOCUMENT_POSITION_FOLLOWING),
         inBar: c.parentElement === bar,
+        // PR 940: on row 1, right after the trail, where the trail gives it room.
+        afterTrail: !!c.previousElementSibling?.matches(".wiki-bc-trail"),
       };
     });
   await page.locator("#wikiMoreBtn").click();
   await expect(page.locator("#wikiMorePop")).toBeVisible();
   const open = await where();
   expect(open.inBar).toBe(true);
+  expect(open.afterTrail).toBe(true);
   expect(open.beforeLegend).toBe(true);
   expect(open.crumbTop).toBeLessThan(open.legendTop);
   expect(open.crumbBottom).toBeLessThanOrEqual(open.legendTop);
