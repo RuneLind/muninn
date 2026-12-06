@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadToolsForBot, failedServersNotice, parseFailedRetryMs, __testing } from "./openai-compat-tools.ts";
+import { loadToolsForBot, failedServersNotice, parseFailedRetryMs, retryFailedServersNow, __testing } from "./openai-compat-tools.ts";
 import { buildInitialMessages } from "./openai-compat.ts";
 import { connectToServer, disconnectAll, isConnected } from "../mcp-tool-caller.ts";
 import type { BotConfig } from "../../bots/config.ts";
@@ -236,14 +236,30 @@ describe("loadToolsForBot — MCP_FAILED_SERVER_RETRY_MS values", () => {
 });
 
 describe("loadToolsForBot — a loaded server whose connection is gone", () => {
-  test("is reconnected on the next turn", async () => {
-    const bot = botWith(["alpha"]);
+  test("inside the interval of its load it is failed with the notice and not respawned; after it, reconnected", async () => {
+    const bot = botWith(["alpha", "beta"]);
     await loadToolsForBot(bot);
     connected.delete("alpha"); // the child died, or the dashboard disconnected it
+    clock += 5 * 60_000 - 1;
+    const r1 = await loadToolsForBot(bot);
+    expect(connects).toEqual(["alpha", "beta"]);
+    expect(toolNames(r1)).toEqual(["beta_tool"]);
+    expect(r1.failedServers).toEqual(["alpha"]);
+    clock += 1;
+    const r2 = await loadToolsForBot(bot);
+    expect(connects).toEqual(["alpha", "beta", "alpha"]);
+    expect(toolNames(r2)).toEqual(["alpha_tool", "beta_tool"]);
+    expect(r2.failedServers).toEqual([]);
+  });
+
+  test("found gone after a healthy run longer than the interval: reconnected at once", async () => {
+    const bot = botWith(["alpha"]);
+    await loadToolsForBot(bot);
+    clock += 60 * 60_000;
+    connected.delete("alpha");
     const r = await loadToolsForBot(bot);
     expect(connects).toEqual(["alpha", "alpha"]);
     expect(toolNames(r)).toEqual(["alpha_tool"]);
-    expect(r.failedServers).toEqual([]);
   });
 
   test("a failed reconnect drops its tools and names it in the notice", async () => {
@@ -251,26 +267,170 @@ describe("loadToolsForBot — a loaded server whose connection is gone", () => {
     await loadToolsForBot(bot);
     connected.delete("alpha");
     failing.add("alpha");
+    clock += 5 * 60_000;
     const r = await loadToolsForBot(bot);
+    expect(connects).toEqual(["alpha", "beta", "alpha"]);
     expect(toolNames(r)).toEqual(["beta_tool"]);
     expect(r.failedServers).toEqual(["alpha"]);
+  });
+
+  describe("with a real child that exits right after tools/list", () => {
+    afterEach(() => disconnectAll());
+
+    test("is spawned once in four turns, and turns 2-4 carry the notice and none of its tools", async () => {
+      __testing.setConnect(connectToServer);
+      __testing.setIsConnected(isConnected);
+      __testing.setClock(() => Date.now());
+      const dir = testTempDirSync(join(tmpdir(), "muninn-oc-tools-oneshot-"));
+      const spawns = join(dir, "spawns");
+      writeFileSync(spawns, "");
+      writeFileSync(join(dir, "oneshot.ts"), ONESHOT_SERVER);
+      writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+        mcpServers: { o: { command: process.execPath, args: [join(dir, "oneshot.ts")], env: { SPAWNS: spawns } } },
+      }));
+      const bot = { name: `tools-oneshot-${crypto.randomUUID()}`, dir, connector: "openai-compat" } as BotConfig;
+      const later: Awaited<ReturnType<typeof loadToolsForBot>>[] = [];
+      for (let i = 0; i < 4; i++) {
+        const r = await loadToolsForBot(bot);
+        if (i > 0) later.push(r);
+        await Bun.sleep(300);
+      }
+      expect(readFileSync(spawns, "utf8").trim().split("\n")).toHaveLength(1);
+      for (const r of later) {
+        expect(r.failedServers).toEqual(["o"]);
+        expect(r.openaiTools).toEqual([]);
+      }
+    }, 20_000);
+  });
+});
+
+/** An MCP stdio server that answers `initialize` and `tools/list`, then exits. */
+const ONESHOT_SERVER = `
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.SPAWNS, process.pid + "\\n");
+let buf = "";
+process.stdin.on("data", (c) => {
+  buf += c;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    if (!line.trim()) continue;
+    const m = JSON.parse(line);
+    if (m.method === "initialize") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "o", version: "1" } } }) + "\\n");
+    } else if (m.method === "tools/list") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "ping", inputSchema: { type: "object" } }] } }) + "\\n", () => process.exit(0));
+    }
+  }
+});
+`;
+
+describe("retryFailedServersNow while a refresh is in flight", () => {
+  /** `slow` hangs until released, then fails; once `fixed`, it connects. */
+  let fixed = false;
+  let gate: Promise<void>;
+  let release!: () => void;
+  const newGate = () => { gate = new Promise<void>((r) => { release = r; }); };
+  beforeEach(() => {
+    fixed = false;
+    newGate();
+    __testing.setConnect(async (_bot, server) => {
+      connects.push(server);
+      if (!fixed) {
+        await gate;
+        throw new Error("MCP connect timed out");
+      }
+      connected.add(server);
+      return { tools: [{ name: `${server}_tool`, inputSchema: { type: "object" } }] };
+    });
+  });
+  const inFlight = async (n: number) => {
+    while (connects.length < n) await Bun.sleep(1);
+  };
+
+  test("on the bot's first load: the next turn connects the fixed server", async () => {
+    const bot = botWith(["slow"]);
+    const turn = loadToolsForBot(bot);
+    await inFlight(1);
+    retryFailedServersNow(bot.name); // operator fixed it and clicked refresh
+    fixed = true;
+    release();
+    expect((await turn).failedServers).toEqual(["slow"]);
+    clock += 60_000;
+    const r = await loadToolsForBot(bot);
+    expect(connects).toEqual(["slow", "slow"]);
+    expect(toolNames(r)).toEqual(["slow_tool"]);
+  });
+
+  test("during a retry of a cached failure: the in-flight failure does not restart the interval", async () => {
+    const bot = botWith(["slow", "ok"]);
+    const first = loadToolsForBot(bot);
+    await inFlight(2);
+    release();
+    await first; // both failed
+    newGate();
+    clock += 5 * 60_000;
+    const turn = loadToolsForBot(bot);
+    await inFlight(4);
+    retryFailedServersNow(bot.name);
+    fixed = true;
+    release();
+    expect((await turn).failedServers).toEqual(["slow", "ok"]);
+    clock += 60_000;
+    const r = await loadToolsForBot(bot);
+    expect(connects).toHaveLength(6);
+    expect(toolNames(r)).toEqual(["slow_tool", "ok_tool"]);
+    expect(r.failedServers).toEqual([]);
+  });
+
+  test("also makes a loaded server whose connection is gone due at once", async () => {
+    fixed = true;
+    const bot = botWith(["alpha"]);
+    await loadToolsForBot(bot);
+    connected.delete("alpha");
+    expect(retryFailedServersNow(bot.name)).toEqual(["alpha"]);
+    const r = await loadToolsForBot(bot);
+    expect(connects).toEqual(["alpha", "alpha"]);
+    expect(toolNames(r)).toEqual(["alpha_tool"]);
+  });
+
+  test("a failure in a refresh that started after the retry restarts the interval as usual", async () => {
+    failing.add("slow");
+    __testing.setConnect(async (_bot, server) => {
+      connects.push(server);
+      throw new Error("Connection closed");
+    });
+    const bot = botWith(["slow"]);
+    await loadToolsForBot(bot);
+    retryFailedServersNow(bot.name);
+    await loadToolsForBot(bot); // due at once: spawned, fails again
+    clock += 60_000;
+    await loadToolsForBot(bot);
+    expect(connects).toEqual(["slow", "slow"]);
   });
 });
 
 describe("loadToolsForBot — a server removed from .mcp.json", () => {
   test("a removed failed server that comes back is connected at once, not after the interval", async () => {
     failing.add("bad");
-    const bot = botWith(["good", "bad"]);
+    const bot = botWith(["a", "b", "bad"]);
+    const mcp = (names: string[]) =>
+      writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries(names.map((n) => [n, { command: "x" }])) }));
     await loadToolsForBot(bot);
-    writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: { good: { command: "x" } } }));
-    connected.delete("good"); // something due, so the config is read again
+    clock += 5 * 60_000;
+    await loadToolsForBot(bot); // "bad" fails again: held until +10 min
+    mcp(["a", "b"]);
+    clock += 60_000;
+    connected.delete("a"); // loaded 6 min ago and gone: due, so the config is read again
     expect((await loadToolsForBot(bot)).failedServers).toEqual([]);
     failing.clear();
-    writeFileSync(join(bot.dir, ".mcp.json"), JSON.stringify({ mcpServers: { good: { command: "x" }, bad: { command: "x" } } }));
-    connected.delete("good");
+    mcp(["a", "b", "bad"]);
+    clock += 60_000;
+    connected.delete("b");
     const r = await loadToolsForBot(bot);
+    expect(connects.filter((n) => n === "bad")).toHaveLength(3);
     expect(r.failedServers).toEqual([]);
-    expect(toolNames(r)).toEqual(["good_tool", "bad_tool"]);
+    expect(toolNames(r)).toEqual(["a_tool", "b_tool", "bad_tool"]);
   });
 
   describe("with real children", () => {

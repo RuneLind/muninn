@@ -334,7 +334,7 @@ describe("executePrompt — a configured MCP server that fails to load", () => {
 });
 
 describe("executePrompt — a loaded MCP server whose child dies between turns", () => {
-  test("the next turn reconnects it; a reconnect that fails drops its tools and adds the notice", async () => {
+  test("inside the retry interval of its load it is failed with the notice; after it, the next turn reconnects; a failed reconnect keeps the notice", async () => {
     const dir = testTempDirSync(join(tmpdir(), "muninn-oc-killed-"));
     const pidFile = join(dir, "pids");
     const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
@@ -362,23 +362,36 @@ describe("executePrompt — a loaded MCP server whose child dies between turns",
     // A tool result goes through the Huginn trace parser, which calls loadConfig.
     const prevDb = process.env.DATABASE_URL;
     process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "2000";
     try {
       await run(b);
       expect(sentToolResult).toEqual([null, expect.stringContaining("pong")]);
 
+      // Died well inside 2 s of its load: no respawn, no tools, the notice.
       await killLast();
+      let n = sentSystem.length;
+      await run(b);
+      expect(pids()).toHaveLength(1);
+      expect(sentTools[n]).toBe(false);
+      expect(sentSystem[n]).toContain('"t" failed to load');
+
+      await Bun.sleep(2000);
+      n = sentSystem.length;
       await run(b);
       expect(pids()).toHaveLength(2);
-      expect(sentToolResult.slice(2)).toEqual([null, expect.stringContaining("pong")]);
-      expect(sentSystem[2]).toBe("du er en assistent");
+      expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
+      expect(sentSystem[n]).toBe("du er en assistent");
 
       await killLast();
       writeFileSync(join(dir, "server.ts"), "process.exit(1);\n");
+      await Bun.sleep(2000);
+      n = sentSystem.length;
       await run(b);
-      expect(sentTools[4]).toBe(false);
-      expect(sentSystem[4]).toContain('"t" failed to load');
+      expect(sentTools[n]).toBe(false);
+      expect(sentSystem[n]).toContain('"t" failed to load');
     } finally {
       if (prevDb === undefined) delete process.env.DATABASE_URL;
+      delete process.env.MCP_FAILED_SERVER_RETRY_MS;
     }
   }, 30_000);
 });

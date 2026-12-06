@@ -203,6 +203,9 @@ export async function disconnectServer(botName: string, serverName: string): Pro
 
   log.info("Disconnecting from {server}", { botName, server: serverName });
 
+  // Drop the entry before awaiting close: a stdio close can take up to 4 s, and
+  // a connect for the same key meanwhile must spawn fresh, not reuse the dying client.
+  connections.delete(key);
   try {
     await conn.client.close();
   } catch (e) {
@@ -211,8 +214,6 @@ export async function disconnectServer(botName: string, serverName: string): Pro
       error: String(e),
     });
   }
-
-  connections.delete(key);
 }
 
 export async function disconnectAll(): Promise<void> {
