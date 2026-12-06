@@ -308,10 +308,4 @@ test.describe("Wiki rail: Activity", () => {
     await expect(page.locator(".wiki-list-item")).toHaveCount(CLOSED_ROWS);
     await expect(page.locator("#wikiCount")).toHaveText(`${CLOSED_ROWS} / ${ALL_PAGES}`);
   });
-
-  // The NEW tag and the green age, measured against what paints behind them in
-  // BOTH themes, and resolved to `--tok-str` on a body probe — `--status-success`
-  // is 3.30:1 in the light theme (see the CSS comment), so a revert must fail.
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

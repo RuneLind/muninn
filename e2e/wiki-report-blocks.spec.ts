@@ -242,7 +242,4 @@ test.describe("Wiki reader: report blocks", () => {
     expect(await page.evaluate((k) => localStorage.getItem(k), LINE_REFS_KEY)).toBe("on");
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

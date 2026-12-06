@@ -421,12 +421,6 @@ test.describe("Wiki reader: Steps", () => {
       expect(ids).toEqual(expect.arrayContaining(["dgm1-arrowhead", "dgm2-arrowhead", "dgm3-arrowhead"]));
     });
   }
-
-  for (const width of [1280, 360]) {
-  }
-
-  for (const scheme of ["dark", "light"] as const) {
-  }
 });
 
 /** The lit nodes of `sec`'s picture (or every node, with nothing dimmed) that

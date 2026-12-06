@@ -325,9 +325,6 @@ async function openLiveDrift(page: Page, name = "Drift check"): Promise<void> {
   await expect(page.locator("#wikiEffortPage h1")).toHaveText(name);
 }
 
-for (const [what, sel] of [["the activity strip", ".wiki-ef-strip"], ["the wiki crumb", ".wiki-ef-crumbs .wiki-bc-wiki"]] as const) {
-}
-
 const THEMES: { label: string; stored: string | null; scheme: "light" | "dark" }[] = [
   { label: "Light", stored: "light", scheme: "dark" },
   { label: "Dark", stored: "dark", scheme: "light" },
@@ -397,6 +394,3 @@ const STATE_CHIPS = [
   { cls: "wm-state-blocked", effort: "held", pane: "#wikiEffortPage", ink: "--tone-warn" },
   { cls: "wm-state-shipped", effort: "drift", pane: "#connBody", ink: "--tone-good" },
 ];
-
-for (const theme of THEMES) {
-}

@@ -253,12 +253,6 @@ test("a page reached only through a matched session shows under Everywhere, with
   expect(huginnQueries.some((q) => q.includes("brief=true") && q.includes("collection=every-coll"))).toBe(true);
 });
 
-for (const [label, url] of [
-  ["?wiki=", `${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(OPEN)}`],
-  ["the WIKI_DIR override", `${BASE}/wiki?relPath=${encodeURIComponent(OPEN)}`],
-] as const) {
-}
-
 test("an answer for a query the reader has since changed never paints", async ({ page }) => {
   // The old query answers ~0.6 s after its fetch, the new one ~1.8 s after its
   // own (inside the 2 s server budget), so between the

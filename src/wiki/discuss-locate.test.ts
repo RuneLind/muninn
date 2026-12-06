@@ -115,8 +115,6 @@ describe("the agreement rule, one side", () => {
     [48, true, 48, false, null, "partial"],
   ];
   const ALPHA = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  for (const [L, clientEdge, S, sourceEdge, d, want] of ROWS) {
-  }
   test("accepted: both sides full, and only then", () => {
     const STATES: SideState[] = ["full", "agrees", "open", "partial", "contradicted"];
     for (const l of STATES) for (const r of STATES) expect([l, r, contextAccepts(l, r)]).toEqual([l, r, l === "full" && r === "full"]);

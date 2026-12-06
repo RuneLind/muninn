@@ -2792,9 +2792,6 @@ describe("lint proposals — seeding and the group verbs", () => {
         settleWrittenGroupRows(rows, { ...d, commit: async () => result, hasUncommittedChanges: async () => true }, settle, opts)) as typeof settleWrittenGroupRows,
     });
 
-    for (const [name, result, fields] of CASES) {
-    }
-
     test("a STOPPED Accept whose written page's commit failed says so on the 409", async () => {
       const store = groupStore([await lintRow("r1", PAGE_A, "prov"), await lintRow("r2", PAGE_B, "prov")]);
       registerWikiGardenerRoutes(

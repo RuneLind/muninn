@@ -195,8 +195,6 @@ const contrast = async (el: Locator, bgOf: Locator) =>
 const shots = (name: string) => test.info().outputPath(`${name}.png`);
 
 test.describe("Wiki reader: RuleTree", () => {
-  for (const scheme of ["dark", "light"] as const) {
-  }
 
   test("an Explain selection across a tree locates in the page source", async ({ page }) => {
     await open(page, 1280);

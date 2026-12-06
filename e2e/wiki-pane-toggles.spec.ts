@@ -116,9 +116,4 @@ test.describe("Wiki pane toggles", () => {
     expect(await width(page, CONN)).toBe(connBefore);
     expect(await page.evaluate((k) => localStorage.getItem(k), PANES_KEY)).toBeNull();
   });
-
-  // One test per width (the copy-path sweep's shape): a second setViewportSize
-  // inside one test trips Chromium's window-bounds protocol error.
-  for (const w of [1000, 1400]) {
-  }
 });

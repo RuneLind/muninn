@@ -397,8 +397,6 @@ test.describe("Wiki reader: the quiet header", () => {
     { name: "⌘ Ask Claude Code", tool: "#wikiDiscussHandoffPageBtn", open: "#wikiDiscussHandoffPanel", wiki: WIKI },
     { name: "⇪ Felles", tool: "#wikiFellesBtn", open: "dialog[open]", wiki: WIKI_EN },
   ];
-  for (const s of surfaces) {
-  }
 
   /** Open Ask Claude Code from open «Mer» in Overview with a click. */
   async function askFromMore(page: Page): Promise<void> {
@@ -410,12 +408,6 @@ test.describe("Wiki reader: the quiet header", () => {
     await more(page).click();
     await page.locator("#wikiDiscussHandoffPageBtn").click();
     await expect(page.locator("#wikiDiscussHandoffPanel")).toBeVisible();
-  }
-
-  // PR 930 fix round 2 batch 2, finding 3: the declared gap as it is today
-  // (`closePanel` gives focus back to an opener that is hidden). When the gap
-  // is fixed, this test and the notes' «Declared gap» change together.
-  for (const path of ["v from Copy, Escape", "«Mer» closed by click, × clicked", "«Mer» closed by click, × by Enter", "«Mer» closed by click, Escape"] as const) {
   }
 
   // PR 930 fix round 1 batch 8, finding 1: a lens change that hides the
@@ -457,8 +449,6 @@ test.describe("Wiki reader: the quiet header", () => {
     const discuss = document.getElementById("wikiDiscussBtn")!.getBoundingClientRect();
     return { moreGap: Math.abs(edge - more.right), discussBelow: discuss.top >= more.bottom - 1 };
   });
-  for (const width of [390, 768, 1100, 1500]) {
-  }
 
   /** Count tool effects: non-GET requests, fact-check requests and clipboard writes. */
   async function watchTools(page: Page): Promise<{ hits: string[] }> {
@@ -478,9 +468,6 @@ test.describe("Wiki reader: the quiet header", () => {
   }
   const writes = (page: Page) => page.evaluate(() => (window as unknown as { __writes: number }).__writes);
 
-  for (const width of [768, 1100, 1500]) {
-  }
-
   // Whose lanes count: the page payload's `reader.roles.viewer` is replaced per
   // case, so the real view (not «Se som rolle») runs as that viewer.
   const laneCases: { wiki: string; rel: string; viewer: string[]; label: string; why: string }[] = [
@@ -491,8 +478,6 @@ test.describe("Wiki reader: the quiet header", () => {
     { wiki: WIKI, rel: LANES_REL, viewer: [], label: "✋ Fag · 5", why: "no role: the lane pill's own label" },
     { wiki: WIKI, rel: DONE_LANES_REL, viewer: ["utvikler"], label: "✋ Fag · 1", why: "own you lane with every step done: the lane pill's own label" },
   ];
-  for (const c of laneCases) {
-  }
 
   /** Hold a mouse press on the flagged pill in the status line. */
   async function pressPill(page: Page): Promise<void> {
@@ -502,24 +487,10 @@ test.describe("Wiki reader: the quiet header", () => {
   }
   const staleTab = (page: Page) => page.locator('.wiki-conn-tab[data-conntab="stale"]');
 
-  for (const lens of ["overview", "all"] as const) {
-  }
-
-  for (const width of [390, 768, 1100, 1500]) {
-    for (const lens of ["overview", "all"] as const) {
-    }
-  }
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
-
   /** Run the standalone export against this spec's server; resolves to its exit code. */
   const runExport = (out: string, lens: "overview" | "all") =>
     new Promise<number>((resolve) => {
       const p = spawn("bun", ["scripts/wiki-export-html.ts", WIKI, REL, out, "--base", BASE, "--lens", lens], { cwd: REPO_ROOT, stdio: "ignore", detached: true });
       p.on("exit", (code) => resolve(code ?? 1));
     });
-
-  for (const lens of ["overview", "all"] as const) {
-  }
 });

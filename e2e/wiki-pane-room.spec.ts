@@ -215,9 +215,6 @@ test("a drag on the pane's left edge widens it, a reload keeps it, double-click 
   await page.evaluate((k) => localStorage.removeItem(k), PANE_WIDTH_KEY);
 });
 
-for (const theme of ["light", "dark"] as const) {
-}
-
 test("the Trace follow-up box reads as a field in the dark theme; «Send» is off while it is empty; a refused send keeps the question and a started one clears it", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("muninn-theme", "dark"));
   await openPage(page);

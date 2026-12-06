@@ -114,14 +114,6 @@ async function adoptNewWait(page: Page, wiki: string): Promise<void> {
   await expect(page.locator("#wikiList")).toContainText("New wait");
 }
 
-for (const [reason, text] of [
-  ["no-gh", "not checked: install gh"],
-  ["auth", "not checked: log in with gh auth login"],
-  ["sso", "not checked: authorize the token for the organization (gh auth refresh)"],
-  ["no-access", "not checked: your gh login cannot see acme/gears (gh auth status)"],
-] as const) {
-}
-
 /**
  * The strip as laid out. `rows` holds the cell widths per rendered row; a `.wide`
  * cell spans its row and is left out of `narrow`. `broken` names each word whose
@@ -155,13 +147,6 @@ async function stripLayout(page: Page): Promise<{ rows: number[][]; narrow: numb
 }
 
 const STRIP_WIDTHS = [1280, 1265, 1200, 900, 800, 700, 480];
-
-// A repo name has no break of its own: only the remedy's cell may break it.
-for (const [width, length] of [[1280, 100], [700, 100], [700, 50], [480, 50]] as const) {
-}
-
-for (const width of STRIP_WIDTHS) {
-}
 
 /** How many checks answers the page has read. The page's own chain on `json()` runs in that promise's microtask
  *  checkpoint, so once this counts one, the page has handled it by the next `evaluate`. */
@@ -228,18 +213,6 @@ const selectCardTitle = (page: Page) =>
     return getSelection()!.toString();
   });
 
-for (const [name, lane, opened] of [
-  ["opens a closed lane", '[data-wm-lane="cooling"]', true],
-  ["closes an open lane", '[data-wm-lane="moving"]', false],
-] as const) {
-}
-
-for (const [name, heal] of [
-  ["a hover with no button down", async (page: Page, at: { x: number; y: number }) => { await page.mouse.move(at.x, at.y); await page.mouse.move(at.x + 4, at.y); }],
-  ["a context menu", async (page: Page) => { await page.evaluate(() => document.dispatchEvent(new MouseEvent("contextmenu"))); }],
-] as const) {
-}
-
 /** Open a page off the card, and come back. */
 async function visitAndReturn(page: Page): Promise<void> {
   await page.locator("#wikiWorkCard").locator('.wiki-wm-pages a[data-relpath], .wiki-wm-summary a[data-relpath]').first().click();
@@ -250,29 +223,10 @@ async function visitAndReturn(page: Page): Promise<void> {
 
 const GH_CONTRADICTION = { page: "plans/alpha.mdx", pr: 369, repo: "acme/gears", rowState: "open", ghState: "MERGED" as const, mergedAt: GH_MERGED_AT };
 
-for (const [name, first] of [
-  ["a remedy", { notChecked: { reason: "auth", repos: ["acme/gears"] } }],
-  ["no access", { notChecked: { reason: "no-access", repos: ["acme/gears"] } }],
-  ["rows left unchecked", { checked: 0, unchecked: 85 }],
-] as [string, Partial<WorkMapChecksBody>][]) {
-}
-
 // ── The check's lifecycle ─────────────────────────────────────────────
 const GH_REFRESHING = (): WorkMapChecksBody => checksBody({ refreshing: true, checked: 1, unchecked: 3, uncheckedRows: [{ page: "plans/beta.mdx", pr: 4, repo: "acme/gears" }] });
 const CHECKS_PATH = "/api/wiki/work-map/checks";
 const mapFile = (wiki: string) => path.join(roots[wiki]!, ".work-map.json");
-
-for (const [what, wiki, late] of [
-  ["An answer", GH_DROP_OK, (route: Route) => route.fulfill({ json: checksBody({ refreshing: true, contradictions: [GH_CONTRADICTION] }) })],
-  ["A failure", GH_DROP_FAIL, (route: Route) => route.fulfill({ status: 500, json: { error: "x" } })],
-] as const) {
-}
-
-for (const [what, answer] of [
-  ["rows left unchecked", (route: Route) => route.fulfill({ json: checksBody({ checked: 1, unchecked: 3, uncheckedRows: [{ page: "plans/beta.mdx", pr: 4, repo: "acme/gears" }] }) })],
-  ["a failed GET", (route: Route) => route.fulfill({ status: 500, json: { error: "x" } })],
-] as const) {
-}
 
 // The new map shares a title with the old one, so an old answer would land on it.
 async function refreshToNewMap(page: Page, second: (route: Route) => Promise<void>): Promise<{ card: Locator; checks: () => number }> {
@@ -341,12 +295,6 @@ test("a new map whose GET answers 500 keeps no mark from the previous answer", a
   await expect(card.locator(".wiki-wm-ghnote")).toHaveCount(0);
 });
 
-for (const width of [1280, 700]) {
-}
-
-for (const theme of THEMES) {
-}
-
 /** How often `cellPaint` reads, 50 ms apart, before it calls the card repainting for good. */
 const CELL_PAINT_READS = 40;
 
@@ -370,10 +318,4 @@ async function cellPaint(cell: Locator) {
     await cell.page().waitForTimeout(50);
   }
   throw new Error(`cellPaint: ${cell} was detached on all ${CELL_PAINT_READS} reads, so the card keeps repainting`);
-}
-
-for (const theme of THEMES) {
-}
-
-for (const scheme of ["light", "dark"] as const) {
 }

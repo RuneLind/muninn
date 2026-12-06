@@ -204,12 +204,4 @@ test.describe("Wiki reader: Tldr, Timeline, DecisionLog, RunChecklist", () => {
     await expect(rc.locator(".check-plain")).toHaveText("en vanlig note");
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-    for (const width of [1280, 390]) {
-    }
-  }
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

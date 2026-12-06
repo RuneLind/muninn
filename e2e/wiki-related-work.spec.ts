@@ -320,18 +320,9 @@ function paintedBg(locator: import("@playwright/test").Locator): Promise<string>
   });
 }
 
-for (const scheme of ["light", "dark"] as const) {
-}
-
 /** Contrast of an element's own BACKGROUND (a bar segment is a graphic, not
  *  text) against what paints behind it — WCAG 1.4.11 asks 3:1. */
 const fillContrast = (locator: import("@playwright/test").Locator) => paintedContrast(locator, { fill: true });
-
-for (const scheme of ["light", "dark"] as const) {
-}
-
-for (const scheme of ["light", "dark"] as const) {
-}
 
 /** Open a page through the reader's own popstate handler — a navigation the
  *  reader did not click, so nothing else races it. */

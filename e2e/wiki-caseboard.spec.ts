@@ -176,10 +176,4 @@ test.describe("Wiki reader: CaseBoard, DeltaTable, Query explorer", () => {
     await expect(board.locator(".cb-row#case-mel-1 .cb-pill")).toHaveAttribute("title", "status: blocked");
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

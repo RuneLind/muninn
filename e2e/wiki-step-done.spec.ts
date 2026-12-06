@@ -386,9 +386,6 @@ test("a write that lands after its preview was cancelled still renders the page 
   expect(await readFile(path.join(root, CANCEL_REL), "utf8")).not.toContain("Sort the blue folders");
 });
 
-for (const width of [390, 1280]) {
-}
-
 /** Answer every write (never a preview) with `answer()`, once `gate` lets it through. */
 async function answerWrites(p: Page, answer: () => { status: number; json: Record<string, unknown> }, gate?: Promise<void>): Promise<{ held: () => boolean }> {
   let held = false;

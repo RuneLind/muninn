@@ -100,8 +100,6 @@ describe("parseRelPathList", () => {
     ["JSON null", "null"],
     ["truncated array", '["a/b.md"'],
   ];
-  for (const [what, raw] of junk) {
-  }
 
   test("keeps order, drops non-strings and blanks, collapses duplicates to the first", () => {
     const raw = JSON.stringify(["a.md", 3, "b.md", "  ", null, "a.md", { x: 1 }, "c.md"]);
@@ -253,8 +251,6 @@ describe("the thread pin's state table (D7)", () => {
     ["R6 focused, retry a failed pin write", st(Y, null), render(null, true, null), out(Y, null, Y)],
     ["R6 focused, retry a failed unpin write", st(null, X), render(X, true, null), out(null, X, null)],
   ];
-  for (const [id, from, t, want] of ROWS) {
-  }
 
   test("a refused write never drops the pin: click, then the thread grows, storage refusing every write", () => {
     let s = threadPinStep(st(null, undefined), { kind: "boot", stored: null }).state;

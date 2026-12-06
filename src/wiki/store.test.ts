@@ -2570,16 +2570,6 @@ describe("flattenWikiLinks", () => {
     expect(flattenWikiLinks(body)).toBe(body);
   });
 
-  for (const [target, label] of [
-    ["plans/x.md", ".md"],
-    ["plans/x.mdx", ".mdx"],
-    ["blogs/x.html", ".html"],
-    ["projects/muninn", "extension-less bare path"],
-    ["../repos/huginn.md", "relative with .."],
-    ["#a-section", "same-page anchor"],
-  ] as const) {
-  }
-
   test("external http(s) and mailto links survive untouched", () => {
     const md = "see [docs](https://example.com/a) and [mail](mailto:x@example.com) and [p](http://x.test)";
     expect(flattenWikiLinks(md)).toBe(md);

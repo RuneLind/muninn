@@ -346,9 +346,6 @@ async function reanswer(p: Page, json: unknown): Promise<void> {
   await p.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
 }
 
-for (const lens of ["overview", "all"] as const) {
-}
-
 test("a read-only instance shows no pill, badge, mark or home line (D25)", async ({ page: p }) => {
   const staleGets: string[] = [];
   p.on("request", (r) => {

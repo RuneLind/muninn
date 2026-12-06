@@ -380,14 +380,6 @@ test("Later, Dismiss with Undo and Summarize persist, and dismissed and queued v
   expect(body.results.map((r) => r.videoId)).toEqual([NEW_C]);
 });
 
-// The header with every control a YouTube document shows: the title keeps real
-// width and no control spills out of the header, at every width the reader
-// lays out differently (phone, the 701–1000 px band, the breakpoint, the band
-// where the controls wrap, desktop). Above 700 px the primary action stays on
-// the title's row; from 1280 px everything fits on one row.
-for (const width of [390, 800, 1000, 1100, 1280, 1440]) {
-}
-
 /** A fresh batch shelf, and no stored run for CAPTURED_DOC, so a Last 7 days run adds that shelf. */
 async function seedBatchShelf(): Promise<void> {
   const sql = postgres(TEST_DB, { max: 1, onnotice: () => {} });

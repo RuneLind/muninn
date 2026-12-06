@@ -320,9 +320,6 @@ test("preview:role fag: the fag lane first and «til deg», --lens overview open
   expect(((await post.json()) as { code: string }).code).toBe("scanner_unavailable");
 });
 
-for (const scheme of ["light", "dark"] as const) {
-}
-
 /** The lanes outside settled sections. */
 const liveLanes = (page: Page) => page.locator(".wiki-article .nm-compact:not(section.historic .nm-compact) > .nm-lanes > .nm-lane");
 const liveRoles = (page: Page) => liveLanes(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.role ?? "-"));

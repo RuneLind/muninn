@@ -280,6 +280,3 @@ async function sweep(page: Page, selector: string, label: string): Promise<{ low
   expect(what.length, `${label}: nothing to measure`).toBeGreaterThan(0);
   return { low: ratios.flatMap((r, i) => (r < 4.5 ? [`${label}: ${what[i]} ${r.toFixed(2)}`] : [])), classes };
 }
-
-for (const theme of THEMES) {
-}

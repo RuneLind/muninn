@@ -390,14 +390,6 @@ test.describe("Wiki reader: lenses", () => {
     await expect(art.locator(".cb-lens-note")).toHaveCount(0);
     expectClean(seen);
   });
-
-  // Both ways a load fails: an error payload, and a rejected fetch (a 502 whose
-  // HTML body `r.json()` cannot parse).
-  for (const [kind, reply, shown] of [
-    ["an error payload", { json: { error: "page file unreadable" } }, "page file unreadable"],
-    ["a rejected fetch", { status: 502, contentType: "text/html", body: "<html>bad gateway</html>" }, /^Failed to load page/],
-  ] as const) {
-  }
 });
 
 // A ⌘/Ctrl-click on a page link is the browser's: it opens the link's href in

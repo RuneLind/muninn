@@ -403,14 +403,4 @@ test.describe("Wiki reader: tracker links", () => {
     expect(counts[0]).toBe(counts[1]);
     await expect(row(page, ANCHOR).locator(".wiki-list-title .wiki-issue-pills")).toHaveCount(1);
   });
-
-  // The mark is a glyph, not a key: it sits BESIDE the title on its first line,
-  // at the narrowest rail too. (The old key pill wrapped under the title there;
-  // the mark trades that extra line for 15px of title width — 11px plus the
-  // gap.) A long key does not widen it, and a count stays inside the budget.
-  for (const width of [260, 300]) {
-  }
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

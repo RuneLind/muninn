@@ -221,9 +221,6 @@ test.describe("Wiki reader: ⇪ Felles", () => {
     await expect(dialog.locator(".wiki-felles-confirm")).toBeHidden();
   });
 
-  for (const scheme of ["light", "dark"] as const) {
-  }
-
   test("a wiki not in FELLES_WIKI_PUBLISH_WIKIS has no button", async ({ page }) => {
     await page.goto(`${BASE}/wiki?wiki=${OTHER}&relPath=page.md`);
     await expect(page.locator("#wikiShareBtn")).toBeVisible();
@@ -283,9 +280,6 @@ test.describe("Wiki reader: Felles sync status", () => {
     await expect(changed.locator(".wiki-felles-files li")).toHaveText(["page changed", "plans/2026-09-29-vedtak.data.json"]);
     await expect(dialog.getByRole("button", { name: "Publish changed (1)" })).toBeEnabled();
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 
   test("Publish changed sends --synk, and the chip and the marker refresh", async ({ page }) => {
     await resetStub();

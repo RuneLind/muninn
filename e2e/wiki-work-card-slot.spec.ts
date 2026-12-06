@@ -201,12 +201,6 @@ const activeDesc = (page: Page) =>
     return !a || a === document.body ? "body" : `${a.tagName.toLowerCase()}${a.id ? "#" + a.id : ""}.${a.className}`;
   });
 
-for (const theme of [
-  { label: "Light", stored: "light", scheme: "dark" as const },
-  { label: "Dark", stored: "dark", scheme: "light" as const },
-]) {
-}
-
 // The boot line (mimir plan «Drain the owner-step queue», P1). The rows are unit-tested on real git
 // (boot-line.test.ts); here the GET answers a fixed «restart» row, held until the card has settled.
 const RESTART_TEXT = "started from 409bfd1a (#864) on 14.11 20:58 · the checkout holds 1 newer PR: #865: restart";

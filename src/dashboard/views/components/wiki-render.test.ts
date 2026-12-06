@@ -411,6 +411,3 @@ const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][]
   ["wiki-article-controller.ts", 1_186, 10], // +1: the issue row's plan link gets a reader href.
   ["wiki-series-controller.ts", 555, 3],
 ];
-
-for (const [file, maxLines, maxLets] of SPLIT_MODULE_CEILINGS) {
-}

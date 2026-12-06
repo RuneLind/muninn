@@ -251,12 +251,6 @@ describe("«Remove N checked» on the lane (owner-step checks PR 3)", () => {
     el.dispatchEvent(ev);
     return ev.defaultPrevented;
   };
-
-  for (const [how, shut] of [
-    ["Cancel", (a: HTMLElement) => a.querySelector<HTMLButtonElement>(".wiki-step-done-all + .wiki-step-done-panel .wiki-step-done-cancel")!.click()],
-    ["Escape in the preview", (a: HTMLElement) => expect(escape(a.querySelector("[data-step-done-all-confirm]")!)).toBe(true)],
-  ] as [string, (a: HTMLElement) => void][]) {
-  }
 });
 
 // D23 moves a top-level «Oppfølging» under the summary box on the page render,

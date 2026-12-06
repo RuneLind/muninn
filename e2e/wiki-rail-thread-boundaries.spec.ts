@@ -734,9 +734,6 @@ test.describe("Wiki rail: reset-area focus (class check)", () => {
     { name: "Forget the only entry (an anchor): the menu's checked stop", rec: { version: 1, keptApart: [LB, ANCHOR] }, on: anchor(ANCHOR), key: "Enter", focus: CHECKED_STOP, left: [] },
   ];
 
-  for (const row of rows) {
-  }
-
   test("the repro: Enter on Forget, then Enter again forgets the next entry and never resets", async ({ page }) => {
     await seedAndOpen(page, FULL);
     await page.locator(split("g2")).focus();
@@ -746,12 +743,4 @@ test.describe("Wiki rail: reset-area focus (class check)", () => {
     await expect(page.locator(".wiki-work-menu")).toHaveCount(1);
     await expect(page.locator(anchor(ANCHOR))).toBeFocused();
   });
-
-  // The verify pass's survivors E4 and E5: both actions clear a standing
-  // boundary note (one stands in, by id, as the note the click handlers find).
-  for (const [what, act] of [
-    ["Reset", (page: Page) => page.locator("[data-work-reset]").click()],
-    ["Forget", (page: Page) => page.locator(split("g1")).click()],
-  ] as const) {
-  }
 });

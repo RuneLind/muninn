@@ -433,9 +433,6 @@ test.describe("Wiki reader: Connections + Link", () => {
     expect(bytes.match(/^jira:.*$/gm)).toEqual(["jira: [DEMO-221]"]);
   });
 
-  for (const scheme of ["light", "dark"] as const) {
-  }
-
   test("hostile keys answer 4xx and never reach the stamper", async ({ page }) => {
     const before = await readFile(stampLog, "utf8");
     for (const key of ["ſemo-1", "ıther-1", `DEMO-${"1".repeat(200_000)}`, "FOO-1", "DEMO-0145"]) {

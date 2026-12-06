@@ -105,8 +105,6 @@ describe("objectRelPath", () => {
     ["felles/data/cases.yaml", "felles/", "data/cases.yaml"],
     ["data/cases.yml", "", "data/cases.yml"],
   ];
-  for (const [name, prefix, rel] of ok) {
-  }
 
   const refused: [string, string, RegExp][] = [
     ["felles/", "felles/", /empty name/],

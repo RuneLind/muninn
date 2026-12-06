@@ -286,9 +286,6 @@ test.describe("Wiki reader: answer export fix round 2", () => {
     expect((await exportedRows("plans/borte.mdx")).map((r) => r.exported_at !== null)).toEqual([true]);
     await expect(orphanBtn).toBeHidden();
   });
-
-  for (const away of ["the start view", "an explainer"] as const) {
-  }
 });
 
 test.describe("Wiki reader: no export for role user", () => {

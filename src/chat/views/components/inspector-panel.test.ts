@@ -87,8 +87,6 @@ const closedWikiThread = { id: "t-closed", name: "wiki: harbour", kind: "wiki", 
 const personal = (urls: string[]) => urls.filter((u) => /^\/api\/(memories|goals|scheduled-tasks)\//.test(u));
 
 describe("inspector Context on a wiki page's Discuss thread", () => {
-  for (const [label, t] of [["an open", wikiThread], ["a closed", closedWikiThread]] as const) {
-  }
 
   test("the page link encodes wiki and relPath into the href and escapes the label", async () => {
     const odd = { id: "t-odd", name: "wiki: odd", kind: "wiki", wiki: 'a&b#"<x', relPath: 'notes/a&b#"<c>.md' };

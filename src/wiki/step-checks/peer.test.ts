@@ -399,8 +399,6 @@ describe("why and log for a fetch that throws", () => {
     ["a TimeoutError", timeoutErr, "the peer for beta timed out"],
     ["an AbortError", abortErr, "the peer for beta timed out"],
   ];
-  for (const [name, err, why] of WHY) {
-  }
 
   describe("against real Bun fetch and a local stub", () => {
     test("a redirect reads «answered with a redirect»; a closed port «could not be reached»", async () => {

@@ -471,12 +471,6 @@ describe("the descriptor table", () => {
     }
     return [...new Set(keys)];
   }
-
-  for (const [file, ids, anchor] of BODY_FILES) {
-  }
-
-  for (const d of SUMMARY_SAVE_DESCRIPTORS) {
-  }
 });
 
 describe("a lapsed claim after a whole rival write", () => {

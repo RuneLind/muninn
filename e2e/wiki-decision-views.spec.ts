@@ -315,10 +315,4 @@ test.describe("Wiki reader: question grid", () => {
     await page.locator(".qg-rows > .qg-row").nth(2).locator(".qg-id a").click();
     await expect(page.locator(".wiki-article li.dl-item#o3")).toBeInViewport();
   });
-
-  for (const scheme of ["dark", "light"] as const) {
-  }
-
-  for (const scheme of ["dark", "light"] as const) {
-  }
 });

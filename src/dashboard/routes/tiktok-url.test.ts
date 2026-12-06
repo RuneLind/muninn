@@ -61,9 +61,6 @@ const UNMAPPED_EMBED_URLS = [
   "https://www.tiktok.com/player/v1/7412345678901234567/extra",
 ];
 
-for (const input of UNMAPPED_EMBED_URLS) {
-}
-
 for (const [input, expected] of DOWNLOAD_URLS) {
   test(`tiktokDownloadUrl hands yt-dlp an extractor-matched URL for ${input}`, () => {
     const out = tiktokDownloadUrl(parseAllowedTikTokUrl(input)!);
@@ -92,9 +89,6 @@ for (const short of SHORT_LINKS) {
     // Every shape TikTokVMIE matches, so none may reach yt-dlp unresolved.
     expect(() => tiktokDownloadUrl(u)).toThrow(/short link must be resolved/);
   });
-}
-
-for (const [video] of DOWNLOAD_URLS) {
 }
 
 /** A fetch stub that serves `routes[url]` and records every URL requested. */
@@ -239,14 +233,6 @@ for (const [short, requestedAt] of [
   test(`${short} is requested at ${requestedAt}`, () => {
     expect(shortLinkRequestUrl(parseAllowedTikTokUrl(short)!)).toBe(requestedAt);
   });
-}
-
-for (const [url, id] of [
-  ["https://www.tiktok.com/@u/video/7412345678901234567?x=1", "7412345678901234567"],
-  ["https://www.tiktok.com/?x=/video/7412345678901234567", null],
-  ["https://www.tiktok.com/#/video/7412345678901234567", null],
-  ["https://www.tiktok.com/?_r=1", null],
-] as Array<[string, string | null]>) {
 }
 
 // `/t/` needs a code: TikTokVMIE requires `\w+` after it, so a bare `/t/` is

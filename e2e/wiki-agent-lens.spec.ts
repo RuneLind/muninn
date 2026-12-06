@@ -304,11 +304,6 @@ test.describe("Wiki reader: the Agent lens", () => {
     { name: "an article link, All → Agent", wiki: WIKI, rel: PLAN, start: "#probeLink", to: "agent", want: "#wikiMoreBtn" },
     { name: "the pane's Run button, Agent → All", wiki: WIKI, rel: PLAN, start: '.wiki-agent-pane button[type="submit"]', to: "all", want: "#wikiMoreBtn" },
   ] as const;
-  for (const row of FOCUS_ROWS) {
-  }
-
-  for (const how of ["v", "dispatch"] as const) {
-  }
 
   test("the pane equals a direct run of the real plan-card with the same environment", async ({ page }) => {
     test.skip(!HAS_REAL, `no plan-card at ${REAL_BIN} (the claude-skills repo is not checked out here, as on CI)`);

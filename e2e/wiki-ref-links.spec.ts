@@ -262,7 +262,4 @@ test.describe("Wiki reader: in-page references", () => {
     expect(new URL(page.url()).hash).toBe("");
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

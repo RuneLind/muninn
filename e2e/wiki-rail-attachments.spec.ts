@@ -240,15 +240,6 @@ test.describe("Wiki rail: attachments", () => {
     await expect(page.locator("#articleWrap")).toContainText("Y page");
     await expect(page.locator(".wiki-explainer-frame")).toHaveCount(0);
   });
-
-  // Both themes, every state the text is READ in, and measured rather than
-  // eyeballed: these are counts, so 4.5:1 is the floor, and the background is
-  // whatever actually paints behind the element — which is the half a
-  // `toHaveCSS("color", <token>)` assertion cannot see. The row's own HOVER is
-  // the state a reader clicks the chip in, and it paints --bg-surface behind a
-  // transparent chip, where --text-muted measures 4.42:1 in the light theme.
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });
 
 /** Hover a group row at a point the CHIP does not occupy: halfway between the

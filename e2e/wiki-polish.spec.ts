@@ -246,13 +246,4 @@ test.describe("Wiki reader: polish", () => {
     await expect(d.locator('[aria-pressed="true"]')).toHaveCount(0);
     await expect(say).toHaveText("");
   });
-
-  for (const width of [1280, 700, 390] as const) {
-  }
-
-  for (const width of [1280, 700, 390] as const) {
-  }
-
-  for (const forced of [false, true]) {
-  }
 });

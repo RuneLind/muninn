@@ -397,12 +397,6 @@ async function checkBarsAndRange(page: Page, what: string): Promise<void> {
 const overflowsSection = (c: Locator) => c.evaluate((e) => e.scrollWidth - e.clientWidth);
 
 test.describe("Wiki reader: Chart", () => {
-  for (const scheme of ["dark", "light"] as const) {
-  }
-
-  // An explicit theme against the opposite system scheme: the marks follow the stored choice, not the media query.
-  for (const theme of ["dark", "light"] as const) {
-  }
 
   test("an Explain selection across a chart locates in the page source", async ({ page }) => {
     await open(page, 1280);
@@ -449,15 +443,6 @@ test.describe("Wiki reader: Chart", () => {
     expect(excerpt, JSON.stringify(sel)).toContain("The line before the gap chart,");
     expect(excerpt).toContain(GAP_CHART[4]!);
   });
-
-  for (const scheme of ["dark", "light"] as const) {
-  }
-
-  for (const width of [390, 320]) {
-  }
-
-  for (const scheme of ["dark", "light"] as const) {
-  }
 });
 
 test.describe("Chat bubbles: a Chart reaches chat as its table", () => {

@@ -376,8 +376,4 @@ describe("a trace's commands read the config the payload reads (class check)", (
       });
     }
   }
-
-  // Config: each row on the plain root, so a row shows its key's effect alone.
-  for (const row of CONFIG_ROWS) {
-  }
 });

@@ -273,7 +273,4 @@ test.describe("Wiki reader: SystemMap", () => {
       },
       [WIDTH_SAMPLES, host, cls] as const,
     );
-
-  for (const scheme of ["dark", "light"] as const) {
-  }
 });

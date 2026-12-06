@@ -312,6 +312,3 @@ const BACK_VARIANTS = [
   { stored: null, lens: "overview" },
   { stored: null, lens: "all" },
 ] as const;
-
-for (const v of BACK_VARIANTS) {
-}

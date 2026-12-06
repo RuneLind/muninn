@@ -232,12 +232,6 @@ async function openDeepLink(page: Page, id: string, source = "youtube"): Promise
 
 type PageWindow = Record<string, (...args: unknown[]) => unknown> & { docsByCategory: unknown; __gates: Array<() => void> };
 
-for (const [zone, instant] of [
-  ["America/Los_Angeles", "T03:00:00Z"], // 20:00 the evening before, local
-  ["Pacific/Auckland", "T20:00:00Z"], // 08:00 the morning after, local
-] as const) {
-}
-
 // --- Fix round 2 -----------------------------------------------------------
 
 const forceRefresh = (page: Page) =>
@@ -258,9 +252,6 @@ const DELETE_STATES: Array<{ name: string; source: string; id: string; unlisted?
   { name: "(f) the only doc of its source, re-listed with the same modifiedTime: hidden", source: "x-article", id: L1, steps: ["drop", "same"], shown: false },
   { name: "(g) deleted before the rail listed it: adopts the first listing, then a re-capture shows", source: "youtube", id: "ai/agents/Unlisted.md", unlisted: true, steps: ["lag", "new"], shown: true },
 ];
-
-for (const c of DELETE_STATES) {
-}
 
 // --- PR 1b: header, article hero, outline, Similar cards ---------------------
 

@@ -66,8 +66,6 @@ describe("parseKeyKinds keeps only patterns in the key grammar", () => {
   }
 
   const kept = ["MEL-\\d+", "[A-Z]{2,10}-\\d+", "MELOSYS-\\d+", "CASE-\\d+", "[A-Z0-9]{2,8}_\\d{1,8}", "v\\d{1,3}\\.\\d{1,3}\\.\\d+", "a?b?c*", "[a-cx]{3}\\d"];
-  for (const pattern of kept) {
-  }
 
   test("an accepted pattern classifies a hostile 80-character key at once", () => {
     const { kinds } = parseKeyKinds(kept.map((pattern, i) => ({ name: `k${i}`, pattern })));

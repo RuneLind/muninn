@@ -435,20 +435,4 @@ test.describe("Wiki rail: series", () => {
     await expect(head.locator(".wiki-series-name")).toHaveText(LABEL);
     await expect(head.locator(".wiki-series-count")).toHaveText(`${MEMBERS.length} pages`);
   });
-
-  // The census is the one thing on a group row a reader is asked to READ, and
-  // `toHaveText` passes on a fully clipped element — it reads the DOM, not the
-  // paint. Measured at the shipped default and at the narrowest rail, in both
-  // themes, because the label beside it is what ate the width.
-  for (const scheme of ["light", "dark"] as const) {
-    for (const width of [RAIL_WIDTH_DEFAULT, RAIL_WIDTH_MIN]) {
-    }
-  }
-
-  // Both themes, measured rather than eyeballed — these are a label, a name and
-  // a title, so 4.5:1 is the floor, and the background is whatever actually
-  // paints behind the element, which a `toHaveCSS("color", <token>)` assertion
-  // cannot see.
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

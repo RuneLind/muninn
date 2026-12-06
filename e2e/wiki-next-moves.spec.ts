@@ -392,10 +392,4 @@ test.describe("NextMoves in the reader", () => {
     expect(fits).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
-
-  for (const rel of ["plans/nested.mdx", "plans/nested-fold.mdx"]) {
-  }
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

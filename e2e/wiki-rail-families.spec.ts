@@ -238,11 +238,4 @@ test.describe("Wiki rail: families and months", () => {
     // …and `#wikiCount` went down by exactly the members the fold is hiding.
     expect(await countText(page)).toBe(`${PLANS_CLOSED.length} / ${ALL_PAGES}`);
   });
-
-  // Both themes, measured rather than eyeballed — these are a label, a count and
-  // a control's text, so 4.5:1 is the floor, and the background is whatever
-  // actually paints behind the element, which a `toHaveCSS("color", <token>)`
-  // assertion cannot see.
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

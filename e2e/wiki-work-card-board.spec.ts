@@ -95,15 +95,6 @@ async function boardInnerWidth(page: Page): Promise<number> {
   return boardCard(page).locator(".wiki-wm-board").evaluate((el) => el.getBoundingClientRect().width);
 }
 
-for (const [width, tracks, shown] of [
-  [1280, 2, ["you", "moving"]],
-  [1512, 3, ["you", "moving"]],
-  [1728, 4, ["you", "moving"]],
-  [1920, 5, COLUMN_IDS],
-  [390, 1, ["you", "moving"]],
-] as const) {
-}
-
 test("the column heads count every effort in the column, nested included, in the table's order", async ({ page }) => {
   await openSettled(page, BOARD);
   const heads = await boardCard(page).locator("details.wiki-wm-col > summary").allInnerTexts();
@@ -163,20 +154,6 @@ function chunk<T>(xs: readonly T[], n: number): T[][] {
   return Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, (i + 1) * n));
 }
 
-for (const [label, width, f, tracks] of [
-  ["1280", 1280, false, 2],
-  ["1512", 1512, false, 3],
-  ["1728", 1728, false, 4],
-  ["1920", 1920, false, 5],
-  ["1280 under F", 1280, true, 5],
-  ["800 under F", 800, true, 3],
-  ["390", 390, false, 1],
-] as const) {
-}
-
-for (const [width, tracks] of [[1280, 2], [1512, 3], [1728, 4], [390, 1]] as const) {
-}
-
 /** The tall map's Moving emptied: every effort that lands there is gone from the GET. */
 async function dropMovingEfforts(page: Page): Promise<void> {
   await page.route("**/api/wiki/work-map?*", async (route) => {
@@ -185,22 +162,6 @@ async function dropMovingEfforts(page: Page): Promise<void> {
     const out = new Set(["kids", "kid-two", "kid-long", "kid-idle", "moving-a", "moving-b"]);
     await route.fulfill({ json: { ...body, map: { ...body.map, efforts: body.map.efforts.filter((e) => !out.has(e.id)) } } });
   });
-}
-
-// Fix round 2: at 3 and 4 tracks a tall Moving spans the rows too.
-for (const [width, tracks] of [[1280, 2], [1512, 3], [1728, 4], [1920, 5]] as const) {
-}
-
-for (const [boardWidth, tracks] of [[619, 2], [620, 3], [829, 3], [830, 4], [1039, 4], [1040, 5]] as const) {
-}
-
-for (const [width, tracks] of [[1512, 3], [1728, 4]] as const) {
-}
-
-for (const width of [390, 320]) {
-}
-
-for (const column of [200, 245, 500]) {
 }
 
 /** What Chromium's accessibility tree says of the board's columns. */
@@ -218,12 +179,6 @@ async function columnsInAxTree(page: Page): Promise<{ groups: string[]; triangle
 }
 
 const COLUMN_NAMES = ["Waiting on you 3", "Moving 3", "Cooling 1", "Quiet 1", "Shipped 1"];
-
-for (const native of [true, false]) {
-}
-
-for (const forced of [false, true]) {
-}
 
 /** Every element in the card that paints its own text, measured where it sits
  *  (no `.first()`: one class can sit on two boxes). Returns the ratios and the
@@ -266,9 +221,6 @@ async function styledCardClasses(page: Page): Promise<string[]> {
     }
     return [...out].sort();
   });
-}
-
-for (const theme of THEMES) {
 }
 
 // Non-text marks need 3:1 (WCAG 1.4.11), a zero bar included: it is the row's baseline.
@@ -323,7 +275,4 @@ async function sparkRuns(l: Locator): Promise<{ runs: number; peak: number; lowe
     if (runs > best.runs || (runs === best.runs && peak > best.peak)) best = { runs, peak, lowest: inRun.length ? Math.min(...inRun.map((x) => ratios[x]!)) : 0, inked: ratios.filter((r) => r >= 1.2).length / w };
   }
   return best;
-}
-
-for (const scale of [1, 2]) {
 }

@@ -508,8 +508,6 @@ describe("parsePeers (MUNINN_PEERS)", () => {
     ["https hostname", "https://mini:3010", "https://mini:3010"],
     ["https localhost", "https://localhost:3010", "https://localhost:3010"],
   ];
-  for (const [label, url, kept] of SCHEME_HOST) {
-  }
 
   // Finding 2 (PR #852): the raw text must equal the parsed origin (or origin + "/"):
   // anything WHATWG normalisation had to change is dropped, as is port 0 and a host
@@ -536,8 +534,6 @@ describe("parsePeers (MUNINN_PEERS)", () => {
     ["kept: non-default port", "https://a.example:8443", "https://a.example:8443"],
     ["kept: https ipv4", "https://100.64.1.2", "https://100.64.1.2"],
   ];
-  for (const [label, url, kept] of URL_SHAPE) {
-  }
 
   // Finding 3 (PR #852): with no MUNINN_MACHINE every named machine answers before a
   // peer is asked, and the boot line asks no peer (PR #871), so a set peer list does nothing; say so once.

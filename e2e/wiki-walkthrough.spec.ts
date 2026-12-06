@@ -389,14 +389,6 @@ test.describe("Wiki reader: walk me through", () => {
     await expect(page.locator("#wikiWalkthrough")).toHaveCount(0);
   });
 
-  // Both listeners sit on `document`, so which runs first is the order they
-  // were bound in: the fact-check card's binds on the first page that carries
-  // a chip, the panel's on the first page with a heading. Opened directly, the
-  // card's runs first and moves focus to its chip before the panel's sees the
-  // key; reached from another page in-place, the panel's runs first.
-  for (const via of ["opened directly", "reached from another page"] as const) {
-  }
-
   for (const how of ["an error payload", "a rejected fetch"] as const) {
     test(`navigating to a page that fails to load (${how}) closes the panel; nothing renders late`, async ({ page }) => {
       const { held } = await stub(page, { hold: true });

@@ -233,7 +233,4 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
 
   /** The swept viewport widths: 760–1920 in 20px steps. */
   const GRID = Array.from({ length: (1920 - 760) / 20 + 1 }, (_, i) => 760 + i * 20);
-
-  for (const width of [1440, 1366, 1280, 1024, 1000, 800]) {
-  }
 });

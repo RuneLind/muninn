@@ -224,7 +224,4 @@ test.describe("Wiki reader: Query cards", () => {
     await expect(page.locator(".wiki-article")).not.toContainText(SECRET);
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

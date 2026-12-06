@@ -180,23 +180,6 @@ async function openCell(page: Page, sourceId: string, kindId: string | null) {
 
 test.describe("Summaries: the capture-prompt matrix", () => {
 
-  /**
-   * Every tinted span and the "not present" badge, as CONTRAST RATIOS computed
-   * from what the browser resolved — never a comparison of a token against a
-   * re-typed literal, which passes whatever the value is. Both themes: the tint
-   * ramp this page started on read fine on dark and failed AA on light.
-   *
-   * Contrast ALONE is not enough, and the short-video merge is what proved it:
-   * three new piece ids arrived with no `PIECE_TINTS` row, so eighteen spans
-   * rendered in the `<pre>`'s own inherited colour — which of course cleared
-   * 4.5:1, because that colour is the page's body text. So each span's resolved
-   * colour is also compared with the INHERITED one, read off a `.pm-prompt`
-   * that has no piece spans at all (the user-prompt block). A piece with no
-   * tint fails that comparison and passes every other check on the page.
-   */
-  for (const scheme of ["dark", "light"] as const) {
-  }
-
   test("a per-bot captureSummary.deep.md becomes the deep cell's structure, marked present", async ({ page }) => {
     test.setTimeout(90_000);
     mkdirSync(path.dirname(overridePath()), { recursive: true });

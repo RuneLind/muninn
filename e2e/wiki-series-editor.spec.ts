@@ -609,9 +609,3 @@ test.describe("the menu between clicks", () => {
     expect(await read(root, JOINER)).toBe(edited);
   });
 });
-
-/** Both themes, measured against whatever actually paints behind the text —
- *  the three sibling rail specs' rule, and the popover is the one surface in
- *  this feature a reader has to READ. */
-for (const scheme of ["light", "dark"] as const) {
-}

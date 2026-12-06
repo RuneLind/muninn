@@ -711,9 +711,6 @@ test.describe("Wiki reader: the admin Redact control (PR 5 fix round 1)", () => 
     await expect(r4).toBeFocused();
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });
 
 const f9Text = (page: Page) => card(page, "F9").locator("textarea.q-text");
@@ -861,7 +858,4 @@ test.describe("Wiki reader: answer groups (WIKI_ANSWER_GROUPS)", () => {
     expect(await page.content()).not.toMatch(/Z9900\d\d/);
     expectClean(seen);
   });
-
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

@@ -198,10 +198,4 @@ test.describe("Wiki reader: <Question> answer card", () => {
     await expect(cards.first().locator(".q-body strong")).toHaveText("Is the first one still open?");
     expectClean(seen);
   });
-
-  // Token + 4.5:1 in both themes, the genre-blocks pattern: the muted lines
-  // on --text-soft, the labels on --accent-light, and the state pill's text
-  // over each of its three tints.
-  for (const scheme of ["light", "dark"] as const) {
-  }
 });

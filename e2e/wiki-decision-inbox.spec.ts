@@ -261,7 +261,4 @@ test.describe.serial("the Decisions section", () => {
     await expect(lastRuns).toContainText(`partial (${reason})`);
     expect(await page.evaluate(() => (window as { __xss?: number }).__xss)).toBeUndefined();
   });
-
-  for (const theme of ["light", "dark"] as const) {
-  }
 });
