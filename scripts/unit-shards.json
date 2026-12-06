@@ -1,6 +1,9 @@
 {
   "groups": {
     "unit-1": [
+      "e2e/ports.test.ts",
+      "e2e/e2e-env.test.ts",
+      "scripts/e2e-shards.test.ts",
       "src/test/mock-isolation.test.ts",
       "src/test/count-tests.test.ts",
       "src/test/test-db-url.test.ts",
@@ -137,6 +140,7 @@
       "src/chat/pending-messages.test.ts",
       "src/test/no-raw-nul.test.ts",
       "src/dashboard/dashboard-build-hash.test.ts",
+      "scripts/test-chain.test.ts",
       "src/test/layer-direction.test.ts"
     ],
     "unit-2": [
@@ -172,6 +176,7 @@
       "src/test/wiki-write-guard.test.ts"
     ],
     "unit-3": [
+      "e2e/own-server.test.ts",
       "scripts/wiki-stale-handoff.test.ts",
       "db/postgres-connection.test.ts",
       "src/utils/",
