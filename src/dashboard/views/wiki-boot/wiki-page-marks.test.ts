@@ -359,3 +359,53 @@ describe("a peek card's clone counts nowhere (fix round 1 batch 5)", () => {
     expect(chips()).toEqual(before);
   });
 });
+
+describe("fix round 2", () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  function mountFull(md: string, lang: "no" | "en", opts: { idLabels?: Record<string, { one: string; other: string }>; roles?: string[]; meta?: { plan_status?: string; status_date?: string } } = {}) {
+    const wrap = render(md, opts.meta ?? {}, CASES);
+    enhanceReportBlocks(wrap, { language: lang, idLabels: opts.idLabels, roles: { viewer: opts.roles ?? [], keys: ["fag", "utvikler"], preview: false } });
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml(lang, opts.idLabels);
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    return { wrap, bar };
+  }
+
+  test("a ✋ lane naming nobody (no role, no who) is the reader's: its chip title is ✋'s own, never «for whoever the lane names»", () => {
+    const { bar } = mountFull(FULL, "en");
+    expect(bar.querySelector('[data-mark="you"]')!.getAttribute("title")).toBe("✋ Steps that wait for you");
+  });
+
+  test("the counted chips take the wiki's own nouns from idLabels", () => {
+    const { bar } = mountFull(FULL, "no", { idLabels: { D: { one: "Vedtak", other: "Vedtakene" }, Q: { one: "Uttrekk", other: "Uttrekkene" } } });
+    expect(bar.querySelector('[data-mark="decisions"]')?.textContent).toBe("2 vedtakene");
+    expect(bar.querySelector('[data-mark="queries"]')?.textContent).toBe("1 uttrekk");
+  });
+
+  test("the status chip's age comes back when the late line goes quiet", async () => {
+    const wrap = render("Prose.\n", { plan_status: "blocked", status_date: "2026-09-16" });
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml("en");
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    const chip = () => bar.querySelector(".wiki-pm-status")?.textContent?.replace(/\s+/g, " ").trim();
+    const flags = wrap.querySelector(".wiki-status-line > .wiki-sl-flags")!;
+    flags.innerHTML = '<span id="wikiStatusDate"><span data-status-date="late">⚠ late</span></span>';
+    await settle();
+    expect(chip()).toBe("Blocked");
+    flags.replaceChildren();
+    await settle();
+    expect(chip()).toBe("Blocked 81 d");
+  });
+
+  test("the ? sheet's legend holds every chip's line, the status's and ✋'s other line, each its own item", () => {
+    const html = legendHtml("en", undefined);
+    const items = [...html.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
+    const w = { status: "The plan&#39;s status, and how many days it has had it", lane: "✋ Steps in the page&#39;s lanes, for whoever the lane names" };
+    expect(items).toContain(w.status);
+    expect(items).toContain(w.lane);
+    expect(items).toContain("▸ Sections that open and close");
+    expect(items.length).toBe(9);
+  });
+});

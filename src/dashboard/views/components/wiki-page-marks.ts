@@ -32,8 +32,9 @@ import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_FLAGS_CLASS, SL_LANE_SLOT
 export interface PageMark {
   kind: PageMarkKind;
   count: number;
-  /** ✋ only: the steps are the viewer's own (`waitingForYou`'s `mine`). */
-  mine?: boolean;
+  /** ✋ only: the steps are the viewer's (`waitingForYou`'s `mine`), or the
+   *  lane names nobody (no `role`, no `who`), so they are the reader's. */
+  forViewer?: boolean;
   /** Where a click goes, read at click time. */
   target: () => HTMLElement;
 }
@@ -64,7 +65,7 @@ export function readPageMarks(article: HTMLElement, now: Date = new Date()): Pag
   for (const kind of PAGE_MARK_KINDS) {
     const { count, first } = found[kind];
     if (count === 0 || !first) continue;
-    out.push({ kind, count, ...(kind === "you" ? { mine: you.mine !== null } : {}), target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
+    out.push({ kind, count, ...(kind === "you" ? { forViewer: you.mine !== null || !(first.dataset.role || first.dataset.who) } : {}), target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
   }
   return out;
 }
@@ -131,7 +132,7 @@ function paint(row: HTMLElement, wrap: HTMLElement): void {
     statusChipHtml(wrap, lang) +
     marks
       .map((m) => {
-        const title = m.kind === "you" && !m.mine ? w.youLane : w.titles[m.kind];
+        const title = m.kind === "you" && !m.forViewer ? w.youLane : w.titles[m.kind];
         return `<button type="button" class="wiki-pm-chip wiki-pm-${m.kind}" data-mark="${m.kind}" title="${esc(title)}">${esc(label(m))}</button>`;
       })
       .join("");

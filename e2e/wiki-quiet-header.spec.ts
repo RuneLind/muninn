@@ -1754,3 +1754,53 @@ test.describe("Wiki reader: an empty «On this page» (PR 941 fix round 1 batch 
     await expect(page.locator("#wikiMorePop .wiki-pm-head")).toBeHidden();
   });
 });
+
+test.describe("Wiki reader: page header PR 941 fix round 2", () => {
+  const routeLate = (page: Page) =>
+    page.route(
+      (u) => u.pathname === "/api/wiki/claim-check",
+      (route) => route.fulfill({ status: 200, json: { verdict: "late", statusDate: BLOCKED_SINCE, newest: { pr: "RuneLind/muninn#802", repo: "RuneLind/muninn", n: 802, mergedDay: localDay(new Date()) } } }),
+    );
+  const reasonGap = (page: Page) =>
+    page.locator(".wiki-status-line .wiki-sl-state").evaluate((st) => {
+      const word = Array.from(st.childNodes).find((n) => n.nodeType === 3 && n.textContent!.trim())!;
+      const r = document.createRange();
+      r.selectNodeContents(word);
+      const reason = st.querySelector(".wiki-sl-reason")!.getClientRects()[0]!;
+      return { gap: reason.left - r.getBoundingClientRect().right, top: reason.top - r.getBoundingClientRect().top };
+    });
+
+  test("with the age hidden under a late line, the reason sits 6 px after the word", async ({ page }) => {
+    await routeLate(page);
+    await open(page, { rel: MARKS_REL });
+    await expect(page.locator(".wiki-status-line .wiki-sl-age")).toBeHidden();
+    const g = await reasonGap(page);
+    expect(Math.abs(g.gap - 6), JSON.stringify(g)).toBeLessThan(1.5);
+  });
+
+  test("at 390 px a long reason's first line starts on the word's line", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(LONG_REASON_REL)}&lens=overview`);
+    await expect(page.locator(".wiki-status-line .wiki-sl-reason")).toBeVisible();
+    const g = await reasonGap(page);
+    expect(Math.abs(g.top), JSON.stringify(g)).toBeLessThan(2);
+  });
+
+  test("the «On this page» head shows when the row holds chips, the status chip alone included", async ({ page }) => {
+    for (const rel of [MARKS_REL, LONG_REASON_REL]) {
+      await open(page, { rel });
+      await page.locator("#wikiMoreBtn").click();
+      await expect(page.locator("#wikiMorePop .wiki-pm-head"), rel).toBeVisible();
+      await page.unrouteAll();
+    }
+  });
+
+  test("the ? sheet lists each mark's line on a line of its own", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    await page.keyboard.press("?");
+    const tops = await page.locator("#wikiKeySheet .wiki-legend-marks li").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(tops.length).toBe(9);
+    expect(new Set(tops).size).toBe(9);
+  });
+});

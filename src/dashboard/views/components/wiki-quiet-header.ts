@@ -172,9 +172,10 @@ export function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
     `<div class="wiki-legend-row">✋ ${esc(w.waiting)}</div>` +
     `<div class="wiki-legend-row wiki-legend-states">${states}</div>` +
     `<div class="wiki-legend-row">${ids}</div>` +
-    `<div class="wiki-legend-row wiki-legend-marks">` +
-    [pm.statusTitle, ...Object.values(pm.titles), pm.youLane].map((t) => `<span>${esc(t)}</span>`).join("") +
-    `</div></div>`
+    // One line each: as spans in a wrapping row they ran together (fix round 2).
+    `<ul class="wiki-legend-marks">` +
+    [pm.statusTitle, ...Object.values(pm.titles), pm.youLane].map((t) => `<li>${esc(t)}</li>`).join("") +
+    `</ul></div>`
   );
 }
 
@@ -418,6 +419,7 @@ export function quietHeaderCss(): string {
     .wiki-legend-title { font-weight: 600; color: var(--text-primary); }
     .wiki-legend-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
     .wiki-legend-state, .wiki-legend-pair { display: inline-flex; align-items: center; gap: 5px; }
+    .wiki-legend-marks { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
     .wiki-legend-id {
       font-family: var(--font-mono, monospace); font-size: 11px; padding: 0 5px; border-radius: 4px;
       background: var(--tint-neutral); color: var(--text-primary);
@@ -445,6 +447,8 @@ export function quietHeaderCss(): string {
     .${SL_SINCE_CLASS} > * + * { margin-left: 6px; }
     /* A lifted late-status-date line already says the date is old: no age beside it. */
     .${STATUS_LINE_CLASS}:has(> .${SL_FLAGS_CLASS} [data-status-date="late"]) .${SL_AGE_CLASS} { display: none; }
+    /* …and the reason, then first, takes no margin: the state's gap is its space. */
+    .${STATUS_LINE_CLASS}:has(> .${SL_FLAGS_CLASS} [data-status-date="late"]) .${SL_REASON_CLASS} { margin-left: 0; }
     .${SL_LANE_SLOT_CLASS}, .${SL_FLAGS_CLASS}, .${FLAG_HOME_CLASS} { display: contents; }
     .${ABOUT_BTN_CLASS} {
       padding: 3px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
