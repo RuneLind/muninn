@@ -64,6 +64,18 @@ export function workMapFetchFor(runAt: number, withWiki: (url: string) => string
   return effortMapFetch!.done;
 }
 
+/** The work map for `runAt` for the article's effort card (D11 in mimir
+ *  `plans/muninn-wiki-page-header-more`): the same GET as the rail's
+ *  (`workMapFetchFor`), and a failure is the rail's failure too
+ *  (`railMapFailedAt`), so neither asks again for this run. Null when it fails. */
+export function effortMapFor(runAt: number, withWiki: (url: string) => string): Promise<AnyWorkMap | null> {
+  const failed = (): null => {
+    if (getWorkMapRunAt() === runAt) railMapFailedAt = runAt;
+    return null;
+  };
+  return workMapFetchFor(runAt, withWiki).then((r) => (r.ok && r.body?.map ? r.body.map : failed()), failed);
+}
+
 /** A map newer than the listing's run becomes the run time and the cache;
  *  `false` (nothing changed) for an older or same run, or no listing run yet. */
 export function adoptIfNewer(body: WorkMapGetBody): boolean {

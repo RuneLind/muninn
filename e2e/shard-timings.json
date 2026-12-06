@@ -88,6 +88,7 @@
     "wiki-query.spec.ts": 7.2,
     "wiki-question-card.spec.ts": 3.7,
     "wiki-quiet-header.spec.ts": 69,
+    "wiki-head-card.spec.ts": 12,
     "wiki-rail-activity.spec.ts": 4.2,
     "wiki-rail-attachments.spec.ts": 6.7,
     "wiki-rail-efforts.spec.ts": 14.3,

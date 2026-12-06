@@ -330,7 +330,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-06, page header PR 2 («On this page» in «Mer», the status line's age and reason, Overview's trail leaf on scroll, the section bar's ticks, the chips row's dedup, `wiki-page-marks.ts` and `wiki-meta-chips.ts`): +7,397 bytes from 8831a1a5 (1,076,112) to 1,083,509 (366,893 gzipped), so the pin moves to 1,083,600.
 // Its fix round 1 batch 1 (the row's repaint compares what it wrote, a failed load empties it, an explainer mounts it): +344 bytes to 1,083,853 (366,958 gzipped), so the pin moves to 1,084,000.
 // Its fix round 1 batches 2–5 (the chips' words from the status line and countPillLabel, the legend's mark lines, the chip's age under a late line, a peek's clone counted nowhere): +273 bytes to 1,084,126, so the pin moves to 1,084,300.
-const WIKI_CLIENT_MAX_BYTES = 1_084_300;
+// 2026-12-06, page header PR 3 (the effort card and the series card in place of the timeline, `wiki-head-card.ts`): +3,045 bytes from 0b2fde3f (1,084,298) to 1,087,343, so the pin moves to 1,087,500.
+const WIKI_CLIENT_MAX_BYTES = 1_087_500;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -397,7 +398,8 @@ test("wikiClientScript stays under its size pin", async () => {
 // 2026-12-06, page header PR 2: the chips row's badge and tags moved to
 // `wiki-meta-chips.ts`, «On this page» and the title watch mount in two lines: 3,382.
 // Its fix round 1 batch 1: an explainer mounts «On this page» too: 3,383.
-const WIKI_BROWSER_MAX_LINES = 3_383;
+// 2026-12-06, page header PR 3: the series timeline moved out to `wiki-head-card.ts`: 3,289.
+const WIKI_BROWSER_MAX_LINES = 3_289;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {
@@ -475,17 +477,20 @@ test("wiki-browser.ts does not grow: line count and module-level lets", async ()
 // its import and a comment: a flagging pill rises to the status line), the series
 // controller 548 → 549 (its strip goes after «Om siden», which holds the meta row).
 // Its fix round 1 batch 3: the stale controller 525 → 524 (the pill painted in place, `paintSlot`).
+// 2026-12-06, page header PR 3: the work-map cache 124 → 136 (`effortMapFor`, the
+// effort card's GET, which shares the rail's and records its failure); the series
+// controller 549 → 550 (`repaintHeadCard` repaints whichever card is drawn, its import).
 const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][] = [
   ["wiki-rail-controller.ts", 2_298, 16],
   ["wiki-shell-state.ts", 50, 3],
   ["wiki-status-pills.ts", 29, 0],
   ["wiki-stale-controller.ts", 524, 18],
   ["wiki-effort-controller.ts", 230, 3],
-  ["wiki-work-map-cache.ts", 124, 5],
+  ["wiki-work-map-cache.ts", 136, 5],
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
   ["wiki-article-controller.ts", 1_185, 10],
-  ["wiki-series-controller.ts", 549, 3],
+  ["wiki-series-controller.ts", 550, 3],
 ];
 
 for (const [file, maxLines, maxLets] of SPLIT_MODULE_CEILINGS) {

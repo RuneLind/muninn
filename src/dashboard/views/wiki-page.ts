@@ -61,6 +61,7 @@ import { lensCss } from "./components/wiki-lens.ts";
 import { quietHeaderCss } from "./components/wiki-quiet-header.ts";
 import { keySheetCss } from "./components/wiki-key-sheet.ts";
 import { pageMarksCss } from "./components/wiki-page-marks.ts";
+import { headCardCss } from "./components/wiki-head-card.ts";
 import { NEW_TAG_LOOK, newSinceCss } from "./components/wiki-new-since.ts";
 import { SECTION_BAR_ID, sectionBarCss } from "./components/wiki-section-bar.ts";
 import {
@@ -2469,33 +2470,6 @@ function buildWikiPageCss(): string {
     html[data-theme="light"] { --wiki-series-bad: #b91c1c; }
     .wiki-series-menu-msg { padding: 4px 8px 2px; color: var(--text-tertiary); }
     .wiki-series-menu-msg.bad { color: var(--wiki-series-bad); }
-    /* The timeline scrolls sideways rather than wrapping: the steps are a
-       sequence, and a wrapped one reads as two. */
-    .wiki-series-tl {
-      display: flex; gap: 0; align-items: flex-start;
-      margin: 10px 0 2px; overflow-x: auto; padding-bottom: 4px;
-    }
-    .wiki-series-step {
-      min-width: 150px; max-width: 220px; padding: 6px 10px 2px 0;
-      border-top: 2px solid var(--border-secondary); position: relative;
-    }
-    .wiki-series-step::before {
-      content: ""; position: absolute; top: -6px; left: 0;
-      width: 10px; height: 10px; border-radius: 50%; background: var(--border-secondary);
-    }
-    .wiki-series-step.current { border-top-color: var(--accent); }
-    .wiki-series-step.current::before { background: var(--accent); }
-    .wiki-series-step.shipped { border-top-color: var(--status-success); }
-    .wiki-series-step.shipped::before { background: var(--status-success); }
-    .wiki-series-step-date { font-size: 10px; color: var(--text-muted); }
-    .wiki-series-step-date.touched { text-decoration: underline dotted currentColor; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
-    .wiki-series-step-title {
-      font-size: 11.5px; color: var(--text-secondary); line-height: 1.3;
-      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-      overflow: hidden; overflow-wrap: anywhere;
-    }
-    .wiki-series-step.current .wiki-series-step-title { color: var(--text-primary); }
-    .wiki-series-step-kind { font-size: 10px; color: var(--text-muted); }
 
     /* ── Provenance ──────────────────────────────────────────────────────
        ONE surface under the title: a collapsed line (Jira row + one sentence of
@@ -2880,6 +2854,7 @@ function buildWikiPageCss(): string {
     ${quietHeaderCss()}
     ${keySheetCss()}
     ${pageMarksCss()}
+    ${headCardCss()}
     /* "New since last read" (D20): item marks and the head line (wiki-new-since.ts). */
     ${newSinceCss()}
     ${sectionBarCss()}

@@ -101,6 +101,7 @@ const HIDDEN_SELECTOR = OVERVIEW_HIDDEN.join(", ");
  *  line stay: they stand for the Jira row too. */
 export const OVERVIEW_HIDDEN_HEAD: readonly string[] = [
   ".wiki-series-head",
+  ".wiki-effort-card",
   ".wiki-prov-line",
   ".wiki-prov-chain",
   ".wiki-prov-strip:has(> .wiki-prov-line):not(:has(> .wiki-prov-jira-row))",

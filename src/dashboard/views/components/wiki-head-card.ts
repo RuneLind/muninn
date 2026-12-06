@@ -1,0 +1,254 @@
+/// <reference lib="dom" />
+/**
+ * The card under the article head in All (D11–D13 in mimir
+ * `plans/muninn-wiki-page-header-more`), in place of the series timeline:
+ *
+ * - **Effort card** (`.wiki-effort-card`): the page is in an effort of a
+ *   `work` map. Head «EFFORT <name> ● <state> · last worked <day> · N pages»,
+ *   then the effort's one line, what it needs from you (less the items marked
+ *   done), its next step, its pages as a tree by `derivedFrom` with this page
+ *   marked, its activity, the series bar and «continue at» when the page is in
+ *   a series, and a foot with «edit series» and the map's run time.
+ * - **Series card** (`.wiki-series-head`): a series page in no `work` effort,
+ *   before the map has loaded, after a failed map GET, on a wiki with no map,
+ *   or on a themes map. Head «SERIES <label> · N pages» (with «not part of an
+ *   effort» once a work map says so), the bar of the members' states, the live
+ *   part, «continue at» and «edit series».
+ * - Nothing on a page in neither.
+ *
+ * Which effort a page is in is `railEffortIndex` over the cached map and the
+ * listing array the rail uses: the first effort in map order on a tie. The
+ * HTML builders are pure; `wiki-browser.ts` passes the map it holds and
+ * repaints the card when the map lands. Every page link is a `data-series-go`
+ * control, which the article's click delegate opens in place.
+ */
+
+import { escHtml as esc } from "./escape.ts";
+import { isThemeMap, joinWorkMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
+import type { WorkMapEffort } from "../../../wiki/work-map/schema.ts";
+import { railEffortIndex } from "./wiki-effort-rail.ts";
+import { activityStripHtml, lineageOrder } from "./wiki-effort-page.ts";
+import { effortNeedItems, openNeeds, proseHtml, type CardPage } from "./wiki-work-card.ts";
+import { displayTitleOf, type WikiListing } from "./wiki-filter.ts";
+import { clipSeriesTitle, seriesContinuePlan, seriesKeyOf, seriesMembersOf, seriesStripOrder } from "./wiki-groups.ts";
+import { normalizeRel } from "./wiki-nav.ts";
+import { PLAN_STATE_WORDS } from "../../../format/quiet-header.ts";
+
+export const EFFORT_CARD_CLASS = "wiki-effort-card";
+export const SERIES_CARD_CLASS = "wiki-series-head";
+/** Either card: what a repaint replaces and Overview hides. */
+export const HEAD_CARD_SELECTOR = `.${SERIES_CARD_CLASS}, .${EFFORT_CARD_CLASS}`;
+
+export interface HeadCardInput {
+  page: WikiListing;
+  /** The listing array the rail uses (its identity is `railEffortIndex`'s memo key elsewhere). */
+  pages: readonly WikiListing[];
+  now: number;
+  /** The cached work map for the listing's run, or null (none yet, a failed GET, no map). */
+  map: AnyWorkMap | null;
+  /** The Needs-you items marked done for this run (`workMapDoneSet`). */
+  done: ReadonlySet<string>;
+  /** A page's reader URL. */
+  hrefFor: (rel: string) => string;
+  /** «edit series» for this page, or "" where the write is refused. */
+  editHtml: string;
+}
+
+const sep = `<span class="wiki-series-sep" aria-hidden="true">·</span>`;
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** A page link the article's delegate opens in place (`data-series-go`). */
+const goHtml = (p: WikiListing, cls: string, text = displayTitleOf(p)) =>
+  `<button type="button" class="${cls}" data-series-go="${esc(p.relPath)}" title="${esc("Open " + displayTitleOf(p))}">${esc(text)}</button>`;
+
+/** The card for `i.page`, or "" when it is in no effort and no series. */
+export function headCardHtml(i: HeadCardInput): string {
+  const key = normalizeRel(i.page.relPath);
+  const work = i.map && !isThemeMap(i.map) ? i.map : null;
+  const efforts = work ? railEffortIndex(work, i.pages, i.now) : null;
+  const effort = efforts?.get(key);
+  const series = seriesOf(i);
+  if (work && effort) return effortCardHtml(i, work, effort.id, series);
+  if (!series) return "";
+  return seriesCardHtml(i, series, efforts);
+}
+
+interface SeriesView {
+  label: string;
+  /** Newest first, the rail fold's order. */
+  members: WikiListing[];
+  continueAt: WikiListing | undefined;
+}
+
+/** The page's series as the strip read it, or null: no key, or the open page
+ *  is not among the members (a superseded child counts nowhere). */
+function seriesOf(i: HeadCardInput): SeriesView | null {
+  const key = seriesKeyOf(i.page);
+  if (!key) return null;
+  const { members, head } = seriesMembersOf(i.pages as WikiListing[], key, i.now);
+  const open = normalizeRel(i.page.relPath);
+  if (!members.some((p) => normalizeRel(p.relPath) === open)) return null;
+  return {
+    label: head?.seriesLabel || (head ? seriesKeyOf(head) : key),
+    members,
+    // Never the open page: a link back to it is the one useless answer.
+    continueAt: seriesContinuePlan(members.filter((p) => normalizeRel(p.relPath) !== open)),
+  };
+}
+
+/** The members' states as one bar, oldest to newest, the open page marked. */
+function seriesBarHtml(s: SeriesView, open: string): string {
+  const cells = seriesStripOrder(s.members)
+    .map((p) => {
+      const state = p.plan_status?.trim() || "none";
+      const word = PLAN_STATE_WORDS.en[state] ?? (p.plan_status ? p.plan_status : "no status");
+      const here = normalizeRel(p.relPath) === open;
+      return `<span class="wiki-hc-cell plan-${esc(state)}${here ? " here" : ""}" title="${esc(`${displayTitleOf(p)} — ${word}`)}"></span>`;
+    })
+    .join("");
+  return `<div class="wiki-hc-bar" role="img" aria-label="${esc(`States of the ${s.members.length} pages, oldest first`)}">${cells}</div>`;
+}
+
+function continueHtml(s: SeriesView): string {
+  if (!s.continueAt) return "";
+  const full = displayTitleOf(s.continueAt);
+  return `<span class="wiki-series-continue">continue at: ${goHtml(s.continueAt, "wiki-series-go", clipSeriesTitle(full))}</span>`;
+}
+
+/** D12: the series card. `efforts` is the work map's index, or null when none
+ *  is known (not loaded, failed, no map, a themes map). */
+function seriesCardHtml(i: HeadCardInput, s: SeriesView, efforts: Map<string, { id: string; name: string }> | null): string {
+  const open = normalizeRel(i.page.relPath);
+  let head =
+    `<div class="wiki-series-strip">` +
+    `<span class="wiki-series-lbl">Series</span>` +
+    `<span class="wiki-series-name">${esc(s.label)}</span>` +
+    sep +
+    `<span class="wiki-series-count">${plural(s.members.length, "page")}</span>` +
+    (efforts ? sep + `<span class="wiki-hc-note">not part of an effort</span>` : "");
+  if (s.continueAt) head += sep + continueHtml(s);
+  if (i.editHtml) head += sep + i.editHtml;
+  head += `</div>`;
+  return `<div class="${SERIES_CARD_CLASS}">${head}${seriesBarHtml(s, open)}${livePartHtml(s, efforts)}</div>`;
+}
+
+/** «Live part: K of N pages are in «<effort>»» for the effort holding most
+ *  members (each counted once, its first effort in map order); "" for none. */
+function livePartHtml(s: SeriesView, efforts: Map<string, { id: string; name: string }> | null): string {
+  if (!efforts) return "";
+  const counts = new Map<string, { name: string; n: number }>();
+  for (const p of s.members) {
+    const e = efforts.get(normalizeRel(p.relPath));
+    if (!e) continue;
+    const c = counts.get(e.id) ?? { name: e.name, n: 0 };
+    c.n++;
+    counts.set(e.id, c);
+  }
+  let best: { name: string; n: number } | null = null;
+  for (const c of counts.values()) if (!best || c.n > best.n) best = c;
+  if (!best) return "";
+  return `<div class="wiki-hc-live">Live part: ${best.n} of ${plural(s.members.length, "page")} ${best.n === 1 ? "is" : "are"} in «${esc(best.name)}»</div>`;
+}
+
+/** The newest day in the effort's activity with any commit or session, or null. */
+export function lastWorkedDay(daily: readonly { day: string; commits: number; sessions: number }[]): string | null {
+  let best: string | null = null;
+  for (const d of daily) if ((d.commits > 0 || d.sessions > 0) && (!best || d.day > best)) best = d.day;
+  return best;
+}
+
+/** D11: the effort card. */
+function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: SeriesView | null): string {
+  const raw = (map.efforts as readonly WorkMapEffort[]).find((e) => e.id === id);
+  // A work map's efforts (the caller passes no themes map).
+  const joined = (joinWorkMap(map, i.pages, i.now).efforts as readonly { id: string; pages: Parameters<typeof lineageOrder<WikiListing>>[0] }[]).find((e) => e.id === id);
+  if (!raw || !joined) return series ? seriesCardHtml(i, series, null) : "";
+  const byKey = new Map<string, CardPage>(i.pages.map((p) => [normalizeRel(p.relPath), p as unknown as CardPage]));
+  // Page links open in place: the article's delegate reads `data-series-go`.
+  const prose = (s: string) => proseHtml(s, byKey, i.hrefFor).replace(/<a class="wiki-wm-link" href="[^"]*" data-relpath="([^"]*)">/g, '<a class="wiki-wm-link" href="#" data-series-go="$1">');
+  const open = normalizeRel(i.page.relPath);
+  const state = PLAN_STATE_WORDS.en[raw.state] ?? raw.state;
+  const worked = lastWorkedDay(raw.daily);
+  const head =
+    `<div class="wiki-hc-head">` +
+    `<span class="wiki-series-lbl">Effort</span>` +
+    `<span class="wiki-series-name">${esc(raw.name)}</span>` +
+    `<span class="wiki-hc-state effort-${esc(raw.state)}"><span class="wiki-sl-dot" aria-hidden="true"></span>${esc(state)}</span>` +
+    (worked ? sep + `<span class="wiki-hc-meta">last worked ${esc(worked)}</span>` : "") +
+    sep +
+    `<span class="wiki-hc-meta">${plural(joined.pages.length, "page")}</span>` +
+    `</div>`;
+  const needs = openNeeds(effortNeedItems(map.needsYou, id), i.done)
+    .map((n) => map.needsYou[n.i])
+    .filter((n): n is NonNullable<typeof n> => !!n)
+    .map((n) => `<li>${prose(n.title)}</li>`)
+    .join("");
+  const tree = lineageOrder(joined.pages)
+    .map((r) => {
+      const p = r.page.page as unknown as WikiListing;
+      const here = normalizeRel(p.relPath) === open;
+      return (
+        `<li class="wiki-hc-page${here ? " here" : ""}" style="--hc-depth:${r.depth}">` +
+        (here ? `<span class="wiki-hc-here">${esc(displayTitleOf(p))}</span><span class="wiki-hc-you">this page</span>` : goHtml(p, "wiki-hc-go")) +
+        `</li>`
+      );
+    })
+    .join("");
+  const seriesPart = series
+    ? `<div class="wiki-hc-series"><span class="wiki-hc-label">Series ${esc(series.label)}</span>${seriesBarHtml(series, open)}${continueHtml(series)}</div>`
+    : "";
+  const foot =
+    `<div class="wiki-hc-foot">` +
+    (series && i.editHtml ? i.editHtml + sep : "") +
+    `<span>Work map from ${esc(new Date(map.runAtMs).toLocaleString())}</span>` +
+    `</div>`;
+  return (
+    `<div class="${EFFORT_CARD_CLASS}" data-effort="${esc(id)}">` +
+    head +
+    (raw.oneLine ? `<p class="wiki-hc-oneline">${prose(raw.oneLine)}</p>` : "") +
+    (needs ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ Needs you</span><ul>${needs}</ul></div>` : "") +
+    (raw.next ? `<p class="wiki-hc-next"><span class="wiki-hc-label">Next</span> ${prose(raw.next)}</p>` : "") +
+    `<ul class="wiki-hc-tree">${tree}</ul>` +
+    activityStripHtml(raw.daily, map.runAtMs, "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined) +
+    seriesPart +
+    foot +
+    `</div>`
+  );
+}
+
+/** Both cards' CSS: tokens only, so a theme or palette flip restyles them. */
+export function headCardCss(): string {
+  return `
+    .${EFFORT_CARD_CLASS} {
+      margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border-primary); border-radius: 10px;
+      max-width: var(--wiki-measure-wide); font-size: 13px; color: var(--text-secondary);
+    }
+    .wiki-hc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .wiki-hc-state { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--text-primary); }
+    .wiki-hc-state.effort-active .wiki-sl-dot { background: var(--accent); }
+    .wiki-hc-state.effort-blocked .wiki-sl-dot { background: var(--status-warning); }
+    .wiki-hc-state.effort-shipped .wiki-sl-dot { background: var(--status-success); }
+    .wiki-hc-meta, .wiki-hc-note, .wiki-hc-foot { color: var(--text-muted); }
+    .wiki-hc-label { font-weight: 600; color: var(--text-primary); margin-right: 6px; }
+    .wiki-hc-oneline, .wiki-hc-next { margin: 8px 0 0; }
+    .wiki-hc-needs { margin-top: 8px; }
+    .wiki-hc-needs ul { margin: 4px 0 0; padding-left: 18px; }
+    .wiki-hc-tree { list-style: none; margin: 8px 0 0; padding: 0; }
+    .wiki-hc-page { padding-left: calc(var(--hc-depth, 0) * 16px); line-height: 1.6; }
+    .wiki-hc-go {
+      all: unset; cursor: pointer; color: var(--accent-light); text-decoration: underline; text-underline-offset: 2px;
+    }
+    .wiki-hc-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+    .wiki-hc-here { font-weight: 600; color: var(--text-primary); }
+    .wiki-hc-you { margin-left: 6px; font-size: 11px; color: var(--text-muted); }
+    .wiki-hc-series { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    .wiki-hc-bar { display: flex; gap: 2px; min-width: 120px; flex: 1 1 160px; max-width: 360px; height: 8px; margin-top: 6px; }
+    .wiki-hc-series .wiki-hc-bar { margin-top: 0; }
+    .wiki-hc-cell { flex: 1; border-radius: 2px; background: var(--border-primary); }
+    .wiki-hc-cell.plan-in-flight { background: var(--accent); }
+    .wiki-hc-cell.plan-blocked { background: var(--status-warning); }
+    .wiki-hc-cell.plan-shipped { background: var(--status-success); }
+    .wiki-hc-cell.here { outline: 2px solid var(--text-primary); outline-offset: 1px; }
+    .wiki-hc-live { margin-top: 6px; color: var(--text-muted); }
+    .wiki-hc-foot { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; }
+  `;
+}
