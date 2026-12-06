@@ -251,11 +251,14 @@ test.describe("Wiki reader: plan-status facet", () => {
 
     await alphaRow.click();
     const head = page.locator(".wiki-article-head");
-    await expect(head.locator(".wiki-status")).toHaveText("shipped");
+    // The head's chips row has no status chip (page header PR 2, D10): the
+    // status line says it, and its state carries the note as its title.
+    await expect(head.locator(".wiki-status")).toHaveCount(0);
+    await expect(head.locator(".wiki-sl-state")).toHaveAttribute("data-plan-status", "shipped");
     await expect(head.locator(".wiki-followup-flag")).toBeVisible();
     // `status_note` survives verbatim through the escape — a broken escape would
     // have truncated this attribute at the embedded quote.
-    await expect(head.locator(".wiki-status")).toHaveAttribute(
+    await expect(head.locator(".wiki-sl-state")).toHaveAttribute(
       "title",
       `2026-07-30 — ${STATUS_NOTE}`,
     );

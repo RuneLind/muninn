@@ -435,8 +435,14 @@ export function quietHeaderCss(): string {
     }
     .${SL_STATE_CLASS} { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
     .${SL_UPDATED_CLASS} { color: var(--text-muted); }
-    /* D6: the age and reason read as the state's own words, in muted ink. */
-    .${SL_SINCE_CLASS} { display: inline-flex; flex-wrap: wrap; gap: 0 6px; font-weight: 400; color: var(--text-muted); }
+    /* D6: the age and reason read as the state's own words, in muted ink, and
+       wrap as text after the word: the state's items sit at its first line's
+       top, the dot centred on that line (a long reason at 390 px centred the
+       word between its lines, PR 941 fix round 1 batch 4). */
+    .${SL_STATE_CLASS}:has(> .${SL_SINCE_CLASS}) { align-items: flex-start; }
+    .${SL_STATE_CLASS}:has(> .${SL_SINCE_CLASS}) > .wiki-sl-dot { margin-top: calc(0.5lh - 4px); }
+    .${SL_SINCE_CLASS} { display: inline; font-weight: 400; color: var(--text-muted); }
+    .${SL_SINCE_CLASS} > * + * { margin-left: 6px; }
     /* A lifted late-status-date line already says the date is old: no age beside it. */
     .${STATUS_LINE_CLASS}:has(> .${SL_FLAGS_CLASS} [data-status-date="late"]) .${SL_AGE_CLASS} { display: none; }
     .${SL_LANE_SLOT_CLASS}, .${SL_FLAGS_CLASS}, .${FLAG_HOME_CLASS} { display: contents; }

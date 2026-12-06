@@ -198,6 +198,12 @@ const MARKS_PAGE = [
   "",
 ].join("\n");
 
+// A blocked plan whose reason is cut at 60 characters: the status line at phone width.
+const LONG_REASON_REL = "plans/lang-grunn.mdx";
+const LONG_REASON_PAGE = ["---", "title: Lang grunn", "type: plan", "plan_status: blocked", `status_date: ${BLOCKED_SINCE}`, '"status_note": x', "---", "", "Venter.", ""]
+  .join("\n")
+  .replace('"status_note": x', 'status_note: "BLOCKED on the security review of the new nais application manifest for the pod and its secrets"');
+
 const ID_LABELS = {
   S: { one: "Spørsmål", other: "spørsmål" },
   D: { one: "Beslutning", other: "beslutninger" },
@@ -214,6 +220,7 @@ test.beforeAll(async () => {
     await writeFile(path.join(root, dir, LANES_REL), LANES_PAGE, "utf8");
     await writeFile(path.join(root, dir, DONE_LANES_REL), DONE_LANES_PAGE, "utf8");
     await writeFile(path.join(root, dir, MARKS_REL), MARKS_PAGE, "utf8");
+    await writeFile(path.join(root, dir, LONG_REASON_REL), LONG_REASON_PAGE, "utf8");
     await writeFile(
       path.join(root, dir, ".wiki-reader.json"),
       JSON.stringify({
@@ -1714,3 +1721,24 @@ test.describe("Wiki reader: «On this page» on an explainer (PR 941 fix round 1
     await expect(page.locator("#wikiKeySheet")).toBeVisible();
   });
 });
+
+test.describe("Wiki reader: the status line at phone width (PR 941 fix round 1 batch 4)", () => {
+  test("a long blocked reason wraps as text after the word: the age starts on the word's line, the dot centred on it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(LONG_REASON_REL)}&lens=overview`);
+    await expect(page.locator(".wiki-status-line .wiki-sl-reason")).toBeVisible();
+    const g = await page.locator(".wiki-status-line .wiki-sl-state").evaluate((st) => {
+      const word = Array.from(st.childNodes).find((n) => n.nodeType === 3 && n.textContent!.trim())!;
+      const r = document.createRange();
+      r.selectNodeContents(word);
+      const w = r.getBoundingClientRect();
+      const age = st.querySelector(".wiki-sl-age")!.getClientRects()[0]!;
+      const dot = st.querySelector(".wiki-sl-dot")!.getBoundingClientRect();
+      return { wordTop: w.top, wordMid: (w.top + w.bottom) / 2, ageTop: age.top, dotMid: (dot.top + dot.bottom) / 2, lines: st.getClientRects().length, h: st.getBoundingClientRect().height };
+    });
+    expect(Math.abs(g.ageTop - g.wordTop), JSON.stringify(g)).toBeLessThan(2);
+    expect(Math.abs(g.dotMid - g.wordMid), JSON.stringify(g)).toBeLessThan(2);
+  });
+});
+
