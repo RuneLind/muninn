@@ -1279,6 +1279,40 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(page.locator("#wikiKeySheet")).toBeVisible();
   });
 
+  // PR 940 fix round 1 batch 2: rows 1 and 2 are one row-gap's worth apart
+  // (the old single-row bar's wrap distance, 7px), not two.
+  test("rows 1 and 2 are 7px apart, not two row-gaps", async ({ page }) => {
+    for (const lens of ["overview", "all"] as const) {
+      await open(page, { lens, width: 1500 });
+      const gap = await page.evaluate(() => {
+        const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+        const discuss = document.getElementById("wikiDiscussBtn")!.getBoundingClientRect();
+        return discuss.top - more.bottom;
+      });
+      expect(gap, lens).toBeGreaterThanOrEqual(5);
+      expect(gap, lens).toBeLessThanOrEqual(9);
+    }
+  });
+
+  // PR 940 fix round 1 batch 2: what lands on row 2 after load (the Explained
+  // crumb, through appendToBar) gives way, with All's dates, instead of
+  // wrapping row 2 onto another line,
+  // which moved the article under a reader's drag (CI: wiki-selection-menu).
+  test("a late Explained crumb on row 2 gives way with the dates; the bar keeps its height", async ({ page }) => {
+    // Widths where they have room to give. This fixture's row 2 is full at 1360
+    // (⌘ Ask Claude Code is on it: 581 of 630px), so wrapping is the right call
+    // there; wiki-selection-menu.spec.ts holds the 1360 case without that tool.
+    for (const width of [1500, 1920]) {
+      await open(page, { lens: "all", width });
+      const height = () => page.locator("#wikiBreadcrumb").evaluate((b) => b.getBoundingClientRect().height);
+      const before = await height();
+      await page.locator("#wikiDiscussBtn").evaluate((d) => {
+        d.insertAdjacentHTML("beforebegin", '<button type="button" class="wiki-explained-crumb">«the night route for the ferry and the bus» · 2 explained</button>');
+      });
+      expect(await height(), `${width}px, a crumb`).toBe(before);
+    }
+  });
+
   test("English words", async ({ page }) => {
     await open(page, { wiki: WIKI_EN });
     const line = page.locator(".wiki-status-line");

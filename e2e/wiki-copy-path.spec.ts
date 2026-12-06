@@ -215,11 +215,12 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
    * cases below run both.
    *
    * What is asserted is the rule, not a layout: the trail stays legible and the
-   * row never overflows its pane. The extra `noWrap` pin (no selection only)
-   * exists because a basis large enough to wrap everywhere costs ~29px of
-   * article height (42px → 71px) on every laptop forever — round 1's fix did
-   * exactly that across a wide band (measured ~800–1510px) while every
-   * assertion above it still passed.
+   * row never overflows its pane. Since the two-row bar (D2 in mimir
+   * plans/muninn-wiki-page-header-more, PR 940) the third half is ROW 1: the
+   * trail, the lens switch and «Mer» share one line, and every other item the
+   * bar displays starts below it. That replaced the one-row bar's no-wrap
+   * counterfactual, which the forced break made vacuous (a `nowrap` row gives
+   * the trail 0px beside a 100%-wide break).
    */
   async function breadcrumbGeometry(page: import("@playwright/test").Page) {
     return page.evaluate(() => {
@@ -237,30 +238,22 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
         trail: t.width,
         shareOverflow: sh.right - pane!.getBoundingClientRect().right,
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
-        // What the trail WOULD get on a single line, measured by forcing
-        // `nowrap` and reading it back. This is the counterfactual the no-wrap
-        // rule needs, and measuring it beats hardcoding widths: where a flex row
-        // breaks depends on the platform's font metrics (CI proved it — a build
-        // that stays on one line at 1366 on macOS wraps there on Linux), so any
-        // list of "widths that should not wrap" is a layout pin, not a rule.
-        oneLineTrail: (() => {
-          const prev = bc!.style.flexWrap;
-          bc!.style.flexWrap = "nowrap";
-          const w = trail!.getBoundingClientRect().width;
-          bc!.style.flexWrap = prev;
-          return w;
+        // Row 1 (D2): the trail, the switch and «Mer» on one line — each one's
+        // top above the trail's bottom — and every other displayed item of
+        // the bar starting at or below «Mer»'s bottom. Comparing against a
+        // BOTTOM edge, not a top, is what "on the next line" means at any font
+        // size (baseline alignment moves a button's top within one line).
+        row1: (() => {
+          const more = document.getElementById("wikiMoreBtn")!.getBoundingClientRect();
+          const sw = bc!.querySelector(".wiki-lens-switch")?.getBoundingClientRect();
+          const together = more.top < t.bottom - 2 && (!sw || sw.top < t.bottom - 2);
+          const strays = Array.from(bc!.querySelectorAll(":scope > *, :scope > #wikiBcTools > *"))
+            .filter((c) => !c.matches(".wiki-bc-trail, .wiki-lens-switch, .wiki-bc-more, #wikiBcTools, .wiki-bc-break"))
+            .filter((c) => c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().top < more.bottom - 2)
+            .map((c) => c.id || c.className.split(" ")[0]);
+          return { together, strays };
         })(),
-        // Did the row wrap? The last item BEGINS BELOW the first item's box.
-        //
-        // Not `height / 40`: that pins a line-box constant nothing enforces. And
-        // not `sh.top > t.top + 4` either — a verify pass measured that at
-        // font-size 30 the share button sits 6px lower than the trail on ONE
-        // line (trail 89–124, share 95.5–117.5) purely from baseline alignment,
-        // so a top-edge comparison false-alarms while the row is perfectly fine.
-        // Comparing against the trail's BOTTOM is what "on the next line"
-        // actually means, at any font size.
-        wrapped: sh.top >= t.bottom - 2,
-        // The boxes `wrapped` compared, so a red on CI reads from the log alone.
+        // The boxes compared, so a red on CI reads from the log alone.
         boxes: `trail ${t.top}–${t.bottom}, last item ${share!.id || share!.className} ${sh.top}–${sh.bottom}`,
       };
     });
@@ -290,18 +283,6 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
     await expect(page.locator("#wikiExplainBtn")).toBeVisible();
   }
 
-  /**
-   * The width below which a trail is too cramped for a single row to be worth
-   * keeping — so wrapping to buy the trail more space is the right call, and
-   * NOT wrapping above it means the second row bought nothing.
-   *
-   * ⚠️ **A constant, deliberately NOT read from the CSS basis.** It happens to
-   * equal it today because both encode the same judgement, but a test that read
-   * the basis would move with it and could never catch a basis that wraps too
-   * eagerly — which is exactly round 1's regression.
-   */
-  const COMFORTABLE_TRAIL_PX = 160;
-
   /** The swept viewport widths: 760–1920 in 20px steps. */
   const GRID = Array.from({ length: (1920 - 760) / 20 + 1 }, (_, i) => 760 + i * 20);
 
@@ -314,9 +295,8 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
       expect(m.trail).toBeGreaterThan(120);
       expect(m.shareOverflow).toBeLessThanOrEqual(0);
       expect(m.docOverflow).toBeLessThanOrEqual(0);
-      // …and the row does not double where a single line would have served:
-      // wrapping is only justified when one line leaves the trail cramped.
-      if (m.oneLineTrail >= COMFORTABLE_TRAIL_PX) expect(m.wrapped).toBe(false);
+      expect(m.row1.together, m.boxes).toBe(true);
+      expect(m.row1.strays).toEqual([]);
 
       // The other axis: with a selection live the row carries two more buttons.
       // The rule must still hold; whether it wraps to do so is the CSS's choice.
@@ -325,6 +305,8 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
       expect(sel.trail).toBeGreaterThan(120);
       expect(sel.shareOverflow).toBeLessThanOrEqual(0);
       expect(sel.docOverflow).toBeLessThanOrEqual(0);
+      expect(sel.row1.together).toBe(true);
+      expect(sel.row1.strays).toEqual([]);
     });
   }
 
@@ -362,56 +344,15 @@ test.describe("Wiki reader: ⧉ Copy path", () => {
         if (m.trail <= 120) violations.push(`${where}: trail ${m.trail.toFixed(1)}px`);
         if (m.shareOverflow > 0) violations.push(`${where}: share overflows ${m.shareOverflow.toFixed(1)}px`);
         if (m.docOverflow > 0) violations.push(`${where}: document overflows ${m.docOverflow}px`);
-        // A row that fits on one line must not be on two. Checked only without a
-        // selection: the two extra buttons legitimately push it over at some
-        // widths, and pinning that would pin the layout instead of the rule.
-        // …and the inverse, which is what stops the detector from being wired to
-        // a constant `false`: where a single line cannot serve the trail AT ALL,
-        // the row must actually be wrapping.
-        if (m.oneLineTrail < 40 && !m.wrapped) {
-          violations.push(`${where}: did NOT wrap though one line gives ${m.oneLineTrail.toFixed(0)}px`);
-        }
-        if (!selected && m.wrapped && m.oneLineTrail >= COMFORTABLE_TRAIL_PX) {
-          violations.push(
-            `${where}: wrapped though one line gives the trail ${m.oneLineTrail.toFixed(0)}px`,
-          );
-        }
+        // Row 1 holds exactly the trail, the switch and «Mer», in both selection states.
+        if (!m.row1.together) violations.push(`${where}: row 1 split (${m.boxes})`);
+        if (m.row1.strays.length) violations.push(`${where}: on row 1 beside «Mer»: ${m.row1.strays.join(", ")}`);
       }
     }
     // Joined, not compared as an array: Playwright's diff truncates a long list
     // to "+N", and on a CI-only failure the width that violated the rule is the
     // whole diagnosis.
     expect(violations.join("\n")).toBe("");
-  });
-
-  /**
-   * The wrap detector's own property, which a verify pass found had no test.
-   *
-   * `sh.top > t.top + 4` — the shape this replaced — reports a wrap at
-   * font-size 30 and up on a row that is plainly on ONE line (measured at 1920:
-   * trail 89–124, share 95.5–117.5), purely from baseline alignment. Comparing
-   * against the trail's BOTTOM is what "begins on the next line" means, and this
-   * pins it: a big font must not, by itself, read as a wrap.
-   *
-   * The row is held on one line by an inline `flex-wrap: nowrap`, not by the
-   * viewport: unforced, it wraps at 60px on macOS and at 48px on CI's Linux.
-   */
-  test("the wrap detector is not fooled by a large font on a single-line row", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1920, height: 900 });
-    await openPage(page, WIKI, PAGE_REL);
-    for (const fontSize of [12, 30, 48, 60, 72]) {
-      await page.evaluate((fs) => {
-        const bc = document.querySelector(".wiki-breadcrumb") as HTMLElement;
-        bc.style.fontSize = `${fs}px`;
-        bc.style.flexWrap = "nowrap";
-      }, fontSize);
-      const m = await breadcrumbGeometry(page);
-      // `oneLineTrail` restores the inline value it found, so the row is still forced.
-      expect(await page.locator(".wiki-breadcrumb").evaluate((el) => (el as HTMLElement).style.flexWrap)).toBe("nowrap");
-      expect(m.wrapped, `font-size ${fontSize}px at 1920 on one line: ${m.boxes}`).toBe(false);
-    }
   });
 
   test("is icon-only, and the tooltip carries what the dropped label used to", async ({ page }) => {

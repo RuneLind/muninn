@@ -304,10 +304,13 @@ export function quietHeaderCss(): string {
       margin-left: 6px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--border-secondary);
       font-family: var(--font-mono, monospace); font-size: 10px; font-weight: 500; color: var(--text-muted);
     }
-    /* Row 2 starts here in both lenses: a zero-height full-width item. Its own
-       line is held to zero height by the negative margin, so rows 1 and 2 are
-       one row-gap apart, not two. */
-    .wiki-bc-break { flex: 0 0 100%; height: 0; margin-top: -7px; }
+    /* Row 2 starts here in both lenses: a zero-height full-width item on a
+       line of its own (the bar's row-gap is halved for it, wiki-page.ts). */
+    .wiki-bc-break { flex: 0 0 100%; height: 0; }
+    /* The Explained crumb lands on row 2 after load (appendToBar); like
+       All's dates it gives way (a 10ch basis, grown back to its own width)
+       rather than wrapping row 2 under a reader's pointer. */
+    .wiki-breadcrumb > .wiki-explained-crumb { flex: 1 1 10ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
     /* Overview shows one date at rest (wiki-bar-dates.ts); every slot is in
        its title. All, an explainer (no lens) and an open «Mer» show them all. */
     .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
