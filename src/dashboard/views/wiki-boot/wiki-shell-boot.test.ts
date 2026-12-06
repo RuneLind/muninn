@@ -399,7 +399,7 @@ describe("wiki-browser.ts — listener order", () => {
       // Continue, Apply, «Change the wording», «Check again» and Discard.
       "document click 2y2m7",
       // Discuss v3 P5 (`initExplained`): the Explained tab's rows, the ✨ marks, the breadcrumb button and the tab's own click.
-      "document click 18l28",
+      "document click 2juk9",
       // Issue #623: the rail panel closes on Back/Forward and on leaving the narrow width.
       "window popstate 3fyct", "[object eventtarget] change 1g0ma", "document click 1wxv0",
       "document keydown 1wnp1",
