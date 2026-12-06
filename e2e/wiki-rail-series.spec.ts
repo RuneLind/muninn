@@ -337,6 +337,12 @@ async function setRailWidth(page: Page, px: number): Promise<void> {
   );
 }
 
+/** The pages of the series card's status bar, oldest first: each cell's
+ *  `title` is «<page> — <state>». `extra` narrows the cells (`.here`). */
+async function cellPages(head: import("@playwright/test").Locator, extra = ""): Promise<string[]> {
+  return head.locator(`.wiki-hc-bar .wiki-hc-cell${extra}`).evaluateAll((els) => els.map((e) => (e.getAttribute("title") ?? "").replace(/ — [^—]*$/, "")));
+}
+
 test.describe("Wiki rail: the «Earlier work» shelf", () => {
   const LENS_KEY = "muninn.wiki.lens.v1";
   const shelf = (page: Page) => page.locator(".wiki-shelf-fold");
@@ -748,17 +754,15 @@ test.describe("Wiki rail: series", () => {
     await expect(head.locator(".wiki-series-count")).toHaveText("4 pages");
     await expect(head.locator(".wiki-series-continue")).toContainText("continue at:");
     await expect(head.locator(".wiki-series-go")).toHaveText("Wiki provenance plan");
-    // The timeline is oldest → newest with the open page marked.
-    const steps = head.locator(".wiki-series-step-title");
-    await expect(steps).toHaveText([
+    // The status bar runs oldest → newest with the open page marked (D12: the
+    // timeline became the bar; each cell's title names its page).
+    expect(await cellPages(head)).toEqual([
       "Provenance campaign explained",
       "Slate piece 1",
       "Provenance chain strip",
       "Wiki provenance plan",
     ]);
-    await expect(head.locator(".wiki-series-step.current .wiki-series-step-title")).toHaveText(
-      "Provenance chain strip",
-    );
+    expect(await cellPages(head, ".here")).toEqual(["Provenance chain strip"]);
     // `continue at:` opens it.
     await head.locator(".wiki-series-go").click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Wiki provenance plan");
@@ -784,9 +788,7 @@ test.describe("Wiki rail: series", () => {
     await openPage(page, WIKI2, ORPHAN_LIVE, "Orphan live plan");
     const head = page.locator(".wiki-series-head");
     await expect(head.locator(".wiki-series-count")).toHaveText("1 page");
-    await expect(head.locator(".wiki-series-step.current .wiki-series-step-title")).toHaveText(
-      "Orphan live plan",
-    );
+    expect(await cellPages(head, ".here")).toEqual(["Orphan live plan"]);
 
     // The retired page carries the same key and counts NOWHERE: it renders under
     // a successor that is in no series. Its own key still resolves to a series
@@ -859,12 +861,9 @@ test.describe("Wiki rail: series", () => {
     await expect(head.locator(".wiki-series-count")).toHaveText(`${MEMBERS.length} pages`);
     // …including the member whose key is spelled differently, which a header
     // filtering `allPages` on the raw string dropped.
-    const titles = await head.locator(".wiki-series-step-title").allTextContents();
+    const titles = await cellPages(head);
     expect(titles).toHaveLength(MEMBERS.length);
     expect(titles).toContain("Slate piece 1");
-    // Every step carries the day the fold ordered it by — none is blank.
-    const days = await head.locator(".wiki-series-step-date").allTextContents();
-    expect(days.filter((d) => d.trim() !== "")).toHaveLength(MEMBERS.length);
 
     // …and the page whose OWN key is the case variant gets the same header,
     // which is what makes the membership helper's fold load-bearing on both
@@ -963,14 +962,8 @@ test.describe("Wiki rail: series", () => {
       expect(await contrastOf(head.locator(".wiki-series-name"))).toBeGreaterThanOrEqual(4.5);
       expect(await contrastOf(head.locator(".wiki-series-count"))).toBeGreaterThanOrEqual(4.5);
       expect(await contrastOf(head.locator(".wiki-series-go"))).toBeGreaterThanOrEqual(4.5);
-      expect(
-        await contrastOf(head.locator(".wiki-series-step-title").first()),
-      ).toBeGreaterThanOrEqual(4.5);
-      // The DATE is text the reader is asked for and it appears nowhere else on
-      // the step, so it takes the same floor as the title beside it.
-      expect(
-        await contrastOf(head.locator(".wiki-series-step-date").first()),
-      ).toBeGreaterThanOrEqual(4.5);
+      // The timeline's step titles and dates went with it (D12): the status bar
+      // has no text, its cells name their pages in a `title`.
     });
 
     // Its own case, so a failing date cell cannot mask it: the latest dot is

@@ -171,6 +171,8 @@ describe("activityStrip", () => {
     const days = activityStrip([{ day: "2026-10-01", commits: 1, sessions: 0 }], run);
     expect(days[0]).toEqual({ day: "2026-10-01", commits: 1, sessions: null });
     expect(activityStripHtml([{ day: "2026-10-01", commits: 1, sessions: 0 }], run)).toContain("1 commit on 1 day");
+    // The effort page's strip keeps its section heading; only the head card asks for a div (PR 942).
+    expect(activityStripHtml([], run)).toContain('<h2 class="wiki-ef-h">Activity, last 28 days</h2>');
   });
 
   test("a stored day older than the 28-day window widens the strip instead of vanishing", () => {

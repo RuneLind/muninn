@@ -38,6 +38,12 @@ export function enterView(kind: PaneViewKind, relPath: string | null = null): nu
   return t;
 }
 
+/** The token of the view on screen now: what a late result checks with
+ *  {@link viewIsLive} when it was not started by `enterView` itself. */
+export function viewToken(): number {
+  return token;
+}
+
 /** Is the view `t` was returned for still on screen? True through a pending
  *  page fetch: only the Ask answer asks this, so its stream keeps painting
  *  until the page replaces it. */

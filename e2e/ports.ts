@@ -408,6 +408,8 @@ export const E2E_PORTS = {
   "wiki-quiet-header": 3261,
   // Answer first (reader calm PR 2): «Oppfølging» under the summary box; no body reading width (D25).
   "wiki-answer-first": 3262,
+  // Page header PR 3: the effort card and the series card in All, on a seeded work map.
+  "wiki-head-card": 3263,
   // Mermaid in the reader's palette, readable size and the ⤢ full-window view.
   "wiki-mermaid-readable": 3417,
   // Wiki render richer PR 2: selection text and ref nouns over the reader shapes.

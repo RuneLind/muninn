@@ -166,6 +166,14 @@ describe("cleanExport", () => {
     expect(headHtml).toContain("<h1>T</h1>");
   });
 
+  test("drops the effort card and the series card (D11, D12): they paint from the work map and link into the reader", () => {
+    for (const card of ['<div class="wiki-effort-card" data-effort="e">E</div>', '<div class="wiki-series-head"><div class="wiki-series-strip">S</div></div>']) {
+      const { headHtml } = cleanExport({ ...captured(), headHtml: head.replace("<h1>T</h1>", "<h1>T</h1>" + card) });
+      expect(headHtml).toContain("<h1>T</h1>");
+      expect(headHtml).not.toContain(card.slice(0, 30));
+    }
+  });
+
   test("keeps external and in-page links, turns links into the local reader into text", () => {
     const { articleHtml } = cleanExport(captured());
     expect(articleHtml).toContain('<a href="https://docs.flowcase.com/cvs" target="_blank" rel="noopener">ext</a>');

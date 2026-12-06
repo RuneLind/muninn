@@ -31,6 +31,10 @@ export const CHROME_SELECTORS = [
   "a.embed-open",
   ".fact-btn",
   ".wiki-discuss-btn",
+  // The effort card and the series card (D11, D12 in mimir plans/muninn-wiki-page-header-more):
+  // they paint from the work map after load and link back into the reader.
+  ".wiki-effort-card",
+  ".wiki-series-head",
 ];
 
 /** Controls the exported page wires up itself; every other button or field is disabled. */

@@ -1106,7 +1106,7 @@ test.describe("Wiki reader: lenses", () => {
     await page.locator('#wikiSeriesMenu [data-series-cmd="join"][data-series-arg="lh"]').click();
     await expect(page.locator("#wikiSeriesMenu")).toHaveCount(0);
 
-    // `repaintSeriesHead` adds the strip from the fresh listing.
+    // `repaintHeadCard` adds the card from the fresh listing.
     const series = headEl.locator(".wiki-series-head");
     await expect(series).toHaveCount(1);
     await expect(page.locator(".wiki-lens-switch")).toHaveCount(1);

@@ -461,10 +461,10 @@ test.describe("Wiki: retired pages", () => {
     await page.goto(`${BASE}/wiki?wiki=${WIKI_ALPHA}&relPath=${encodeURIComponent(A1)}`);
     await expect(page.locator(".wiki-series-go")).toHaveText("Alpha two");
     await expect(page.locator(".wiki-series-go")).toHaveAttribute("data-series-go", A2);
-    const steps = page.locator(".wiki-series-step-title");
-    await expect(steps).toHaveCount(3);
-    await expect(steps.filter({ hasText: "Alpha three" }).locator(".wiki-cull-mark")).toHaveText("Retired");
-    await expect(steps.filter({ hasText: "Alpha two" }).locator(".wiki-cull-mark")).toHaveCount(0);
+    // The series card's bar still counts the retired member; the timeline's
+    // Retired mark on a step went with the timeline (D12 in mimir
+    // plans/muninn-wiki-page-header-more).
+    await expect(page.locator(".wiki-series-head .wiki-hc-bar .wiki-hc-cell")).toHaveCount(3);
   });
 
   test("fix 2: an all-retired folder stays in the picker, and the empty rail offers them", async ({ page }) => {

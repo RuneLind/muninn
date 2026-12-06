@@ -285,7 +285,7 @@ describe("the series editor (wiki-series-controller.ts)", () => {
     expect(JSON.parse(seriesPosts()[before]!.body!)).toEqual({ wiki: "w", relPath: "a.md", series: null, baseHash: "h-a+" });
     expect(fetched.filter((f) => f.url.startsWith("/api/wiki/pages?refresh=1")).length).toBeGreaterThan(0);
     expect(fetched.filter((f) => f.url.startsWith("/api/wiki/pages")).length).toBeGreaterThan(listingsBefore);
-    // The page left the series: `repaintSeriesHead` dropped the strip and its opener.
+    // The page left the series: `repaintHeadCard` dropped the card and its opener.
     expect(doc().querySelector("#articleWrap .wiki-series-head") === null).toBe(true);
     expect(editBtn() === null).toBe(true);
   });

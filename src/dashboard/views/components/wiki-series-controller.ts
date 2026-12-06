@@ -16,6 +16,7 @@
  * directly; none of those imports it back, so the ⋯ menus keep reaching the
  * editor through the shell's `menusDeps()` relay.
  */
+import { focusSpotIn, focusSpotOf, HEAD_CARD_SELECTOR } from "./wiki-head-card.ts";
 import { buildSeriesMenu, headMoveWrites, SERIES_EDIT_ATTR, SERIES_MENU_ATTR, SERIES_MENU_ID, seriesMenuHtml, type SeriesMenuModel, type SeriesWrite } from "./wiki-series-menu.ts";
 import { boundaryItemClick, focusPopOpener, type PopCloseCause, popCloseReturnsFocus, rowMenuItemHtml, workPopBusy } from "./wiki-menus-controller.ts";
 import { escHtml as esc } from "./escape.ts";
@@ -44,7 +45,7 @@ export interface SeriesPort {
   recencyNow(): number;
   /** The shell's `requestPagesAwaited()` (listing refresh): the refetch after a write. */
   requestPagesAwaited(opts: { refresh: boolean; boot?: boolean; force?: boolean }): Promise<ReceiveOutcome | "error">;
-  /** The shell's `seriesStripHtml()` (the article head): the strip a write repaints. */
+  /** The shell's `seriesStripHtml()` (the article head): the head card a write or a landing map repaints. */
   seriesStripHtml(m: WikiListing): string;
   /** The shell's `openPageAtLoad()`, the same member `MenusDeps` has: it reads
    *  only shell lets (`currentRelPath`, `currentPageHash`). */
@@ -411,28 +412,33 @@ export async function refreshAfterSeriesWrite(): Promise<ReceiveOutcome | "error
   // Bounded: both popovers hold their busy state across this await. A late
   // answer still lands through the listing's own sequence discipline.
   const outcome = await withinSeriesBound(deps.requestPagesAwaited({ refresh: true, force: true }), "error");
-  repaintSeriesHead();
+  repaintHeadCard();
   // Related work's rows carry series too, and the ⋯ on them is one of the
   // editor's openers.
   repaintRelatedBlock();
   return outcome;
 }
 
-/** Repaint the open article's series header from the fresh listing — the rail's
- *  own `renderList` does not reach inside `#articleWrap`. Adds, replaces or
- *  removes the block, in the slot `articleHeadHtml` puts it (right after
- *  «Om siden»). */
-function repaintSeriesHead(): void {
+/** Repaint the open article's head card (series or effort) from the fresh
+ *  listing and the cached map — the rail's own `renderList` does not reach inside
+ *  `#articleWrap`. Adds, replaces or removes it, in the slot `articleHeadHtml` puts
+ *  it (right after «Om siden»). */
+export function repaintHeadCard(): void {
   if (!deps.currentRelPath()) return;
   const host = document.querySelector<HTMLElement>(".wiki-article-head");
   if (!host) return;
   const key = normalizeRel(deps.currentRelPath()!);
   const meta = deps.allPages().find((p) => normalizeRel(p.relPath) === key);
   const html = meta ? deps.seriesStripHtml(meta) : "";
-  const existing = host.querySelector(".wiki-series-head");
+  const existing = host.querySelector(HEAD_CARD_SELECTOR);
+  // Focus on a control of the card moves to the same control in the new one
+  // (`focusSpotOf`), without a scroll, which would close an open popover.
+  const spot = existing ? focusSpotOf(existing, document.activeElement) : null;
   if (existing) {
     if (html) existing.outerHTML = html;
     else existing.remove();
+    const card = spot && host.querySelector(HEAD_CARD_SELECTOR);
+    if (card) focusSpotIn(card, spot)?.focus({ preventScroll: true });
   } else if (html) {
     // After «Om siden» (the quiet header), which holds the meta row.
     (host.querySelector(":scope > .wiki-about") ?? host.querySelector(".wiki-meta-row"))?.insertAdjacentHTML("afterend", html);

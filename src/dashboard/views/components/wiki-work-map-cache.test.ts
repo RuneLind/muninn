@@ -7,7 +7,7 @@
  * so it passes alone (`-t`) as well as in order.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEffortsIndex, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { adoptIfNewer, effortHrefFor, getRailMapFailedAt, getWorkMapCache, headCardMap, railEffortsIndex, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
@@ -159,5 +159,49 @@ describe("wiki-work-map-cache", () => {
     expect(getWorkMapCache()?.runAt).toBe(300);
     setWorkMapRunAt(null);
     expect(adoptIfNewer({ map: mapAt(40) } as WorkMapGetBody)).toBe(false);
+  });
+
+  // Fix round 1 (PR 942, lifecycle 1/2): the card asks for the map of the run
+  // the listing holds NOW, so a run that moved while a GET was out is fetched
+  // in its turn instead of leaving the series card for the rest of the view.
+  test("headCardMap: a run that moves during the GET is fetched on the next ask", async () => {
+    setWorkMapRunAt(910);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    gets = [];
+    globalThis.fetch = (async (input: unknown) => {
+      gets.push(String(input));
+      if (gets.length === 1) await held;
+      return Response.json({ map: mapAt(gets.length === 1 ? 910 : 911), organizable: true });
+    }) as unknown as typeof fetch;
+    let landed = 0;
+    expect(headCardMap(withWiki, () => landed++)).toBeNull();
+    expect(gets).toHaveLength(1);
+    setWorkMapRunAt(911);
+    release();
+    await settle();
+    await settle();
+    expect(landed).toBe(1);
+    // The run moved: the 910 answer is not 911's map, so the card asks again.
+    expect(headCardMap(withWiki, () => landed++)).toBeNull();
+    expect(gets).toHaveLength(2);
+    await settle();
+    await settle();
+    expect(headCardMap(withWiki, () => landed++)?.runAtMs).toBe(911);
+    expect(gets).toHaveLength(2);
+  });
+
+  test("headCardMap: a failed run is not asked again, and no run asks nothing", async () => {
+    setWorkMapRunAt(null);
+    serve(() => new Response("boom", { status: 500 }));
+    expect(headCardMap(withWiki, () => {})).toBeNull();
+    expect(gets).toHaveLength(0);
+    setWorkMapRunAt(920);
+    expect(headCardMap(withWiki, () => {})).toBeNull();
+    await settle();
+    await settle();
+    expect(getRailMapFailedAt()).toBe(920);
+    expect(headCardMap(withWiki, () => {})).toBeNull();
+    expect(gets).toHaveLength(1);
   });
 });

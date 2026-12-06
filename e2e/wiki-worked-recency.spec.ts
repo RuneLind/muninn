@@ -708,18 +708,16 @@ test.describe("Wiki reader: worked-on recency", () => {
     expect(await labels()).toEqual(["Alpha", "Mike", "Zulu"]);
   });
 
-  test("the reader strip prints the WORKED day, oldest first", async ({ page }) => {
-    // The one surface no other case here opens. The strip is the fold's order
-    // REVERSED and prints the same signal the fold's own rows show, so its date
-    // column must ASCEND — de-reversing it, or printing a second chain, left 370
-    // unit tests green and is only visible in a rendered page.
+  test("the series card's bar runs by the WORKED day, oldest first", async ({ page }) => {
+    // The bar is the fold's order REVERSED (D12 in mimir plans/muninn-wiki-page-header-more:
+    // the timeline's date cells went with it, the order stayed). mike-b was worked on
+    // 2026-05-01 and mike-a on 09-21; both carry the same `updated:`.
     await openReader(page, SERIES);
     await page.goto(`${BASE}/wiki?wiki=${SERIES}&relPath=plans%2Fmike-a.md`);
-    const dates = page.locator(".wiki-series-head .wiki-series-tl .wiki-series-step-date");
-    await expect(dates).toHaveCount(2);
-    // mike-b was worked on 2026-05-01 and mike-a on 09-21 — oldest first, and
-    // neither is the shared `updated:` every fixture page carries.
-    expect(await dates.allTextContents()).toEqual(["2026-05-01", "2026-09-21"]);
+    const cells = page.locator(".wiki-series-head .wiki-hc-bar .wiki-hc-cell");
+    await expect(cells).toHaveCount(2);
+    await expect(cells.nth(0)).toHaveAttribute("title", /mike-b/);
+    await expect(cells.nth(1)).toHaveAttribute("title", /mike-a/);
   });
 
   test("PR 4 — a page only TOUCHED sorts at its pre-touch position, below the page a session focused on", async ({
@@ -778,28 +776,15 @@ test.describe("Wiki reader: worked-on recency", () => {
     await expect(date).not.toContainText("no session");
   });
 
-  test("PR 4 — the fold sorts a touched member at its position; the strip prints its touch, marked", async ({ page }) => {
+  test("PR 4 — the fold sorts a touched member at its position; the series bar follows it", async ({ page }) => {
     await openReader(page, TOUCH);
     await page.goto(`${BASE}/wiki?wiki=${TOUCH}&relPath=${encodeURIComponent(TOUCH_FOCUSED)}`);
-    const steps = page.locator(".wiki-series-head .wiki-series-tl .wiki-series-step");
-    await expect(steps).toHaveCount(2);
+    const cells = page.locator(".wiki-series-head .wiki-hc-bar .wiki-hc-cell");
+    await expect(cells).toHaveCount(2);
     // Oldest first: the touched page's pre-touch position (09-01) is older than
-    // the focus three days ago — and its cell prints the touch, out of order.
-    expect(await steps.locator(".wiki-series-step-title").allTextContents()).toEqual(["Touched", "Focused"]);
-    const cells = steps.locator(".wiki-series-step-date");
-    expect(await cells.allTextContents()).toEqual([
-      new Date(TOUCH_AT).toISOString().slice(0, 10),
-      new Date(FOCUS_AT).toISOString().slice(0, 10),
-    ]);
-    await expect(cells.nth(0)).toHaveClass(/\btouched\b/);
-    await expect(cells.nth(1)).not.toHaveClass(/\btouched\b/);
-    // The same mark as the rail chip and Related work's age.
-    expect(
-      await cells.nth(0).evaluate((e) => {
-        const cs = getComputedStyle(e);
-        return `${cs.textDecorationLine} ${cs.textDecorationStyle} ${cs.textDecorationThickness}`;
-      }),
-    ).toBe("underline dotted 1.5px");
+    // the focus three days ago. The timeline's touch-dated cell went with it (D12).
+    await expect(cells.nth(0)).toHaveAttribute("title", /^Touched — /);
+    await expect(cells.nth(1)).toHaveAttribute("title", /^Focused — /);
     // The article header of the touched page says the same.
     await page.goto(`${BASE}/wiki?wiki=${TOUCH}&relPath=${encodeURIComponent(TOUCH_TOUCHED)}`);
     await expect(page.locator("#wikiBreadcrumb .wiki-bc-touched")).toHaveText(

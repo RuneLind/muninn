@@ -103,12 +103,7 @@ import {
   parseRelatedOrder,
 } from "./wiki-recents.ts";
 import {
-  clipSeriesTitle,
-  seriesContinuePlan,
   seriesKeyOf,
-  seriesMembersOf,
-  seriesStripOrder,
-  workedShownDay,
 } from "./wiki-groups.ts";
 import type { OpenPageAtLoad } from "./wiki-series-write.ts";
 import {
@@ -204,7 +199,6 @@ import {
   hasTypedHubs,
   hubTypeList,
   resolveSortMode,
-  touchedLine,
   pageDateLabel,
   pageHeaderDates,
   pageFolder,
@@ -333,7 +327,9 @@ import {
   renderEffort,
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
-import { getWorkMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { headCardHtml } from "./wiki-head-card.ts";
+import { workMapDoneSet } from "./wiki-start-cards.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -397,6 +393,7 @@ import {
   initSeries,
   refreshAfterSeriesWrite,
   registerSeriesInputs,
+  repaintHeadCard,
   seriesBaseHash,
   seriesMenuOpener,
   type SeriesPort,
@@ -407,7 +404,7 @@ import { initDiscussTab } from "./wiki-discuss-tab.ts";
 import { initExplained } from "./wiki-explained.ts";
 import { SEL_MAX_CHARS, SEL_MIN_CHARS, hideSelectionMenu, initSelectionMenu, inlineCardLive, placeInlineCard, selectionMenuMentionsOn, selectionMenuOpen, setSelectionMenuPage, showSelectionBarForExplainer } from "./wiki-selection-menu.ts";
 import { initKeyTrace } from "./wiki-key-trace.ts";
-import { beginPageEntry, enterView, setViewTeardown, viewIsLive, type PaneViewKind } from "./wiki-pane-view.ts";
+import { beginPageEntry, enterView, setViewTeardown, viewIsLive, viewToken, type PaneViewKind } from "./wiki-pane-view.ts";
 
 /** The URL parameter that opens a page in a lens (`?lens=overview`). */
 const LENS_PARAM = "lens";
@@ -1251,116 +1248,25 @@ function projectHubChipHtml(m: WikiListing): string {
   );
 }
 
-/** One strip cell's date: the SHOWN instant's day (D22) — on a touched page
- *  (T/T0) its real date, marked, so the strip reads out of order there. */
-function stepDateHtml(p: WikiListing, now: number): string {
-  const shown = workedShownDay(p, now);
-  return shown.touched
-    ? `<div class="wiki-series-step-date touched" title="${esc(touchedLine(shown.touched))}">${esc(shown.day)}</div>`
-    : `<div class="wiki-series-step-date">${esc(shown.day)}</div>`;
-}
-
-/**
- * The SERIES strip under a member's title: what the series is called, how many
- * pages it holds, where to continue, and the members on a date line.
- *
- * Built from `allPages` — the listing the rail already holds — so opening a page
- * costs no extra request. It renders nothing at all for a page carrying no
- * `series:`, which is almost every page of every wiki.
- *
- * Four rules worth stating:
- *
- *  - **Membership is `seriesMembersOf`, never a filter of its own.** This
- *    header and the rail's fold report the same number about the same pages
- *    because they run the same function: it folds the key's case, refuses an
- *    attachment child that happens to carry the key, and applies the successor
- *    test to a retired one. Re-deriving the set here is exactly what made
- *    `N pages` disagree with the fold's `N of M shown`, and let a prototype
- *    carrying a `series_label:` rename the strip. The open page has to be one
- *    of the members, not merely carry the key — see the guard below.
- *  - **`continue at:` never names the open page.** The newest plan IS usually
- *    the page the reader has open (they got here from the latest row), and a link
- *    back to it would be the one useless answer. It names the next-newest plan
- *    instead, and is omitted entirely when there is none. Its label is clipped
- *    to `SERIES_CONTINUE_MAX`, with the whole title one hover away — a wiki
- *    title runs to ~100 characters and an unclipped one took the whole line.
- *  - **The timeline runs oldest → newest**, the opposite of the rail's fold: the
- *    rail answers "where do I go now" and this answers "how did this get here",
- *    which is a story with a beginning. It is the fold's own order REVERSED, so
- *    the two cannot sequence one series two ways.
- *  - **Dates come from `workedShownDay`** — the fold's own day (`workedDateSignal`)
- *    except on a touched page, which prints its real date with a mark (D22) —
- *    the same one the fold's own rows print in their chips, because after the
- *    one-chain fix all three read one signal. Printing a different chain from
- *    the one the order is computed from is what left an mtime-dated member
- *    ordered correctly under a blank date cell, and it is the same trap one rung
- *    up: printing `seriesDateSignal`'s day here would put a `status_date` beside
- *    a row the ledger placed.
- */
+/** The card under the head (D11–D13, `wiki-head-card.ts`): the page's effort,
+ *  or its series, from the listing the rail holds and the cached work map. */
 function seriesStripHtml(m: WikiListing): string {
-  const key = seriesKeyOf(m);
-  if (!key) return "";
-  // ONE server-anchored instant for the whole strip — the order and every date
-  // cell below read it, and the future guard compares against it.
-  const now = recencyNow();
-  const { members, head } = seriesMembersOf(allPages, key, now);
-  const openKey = normalizeRel(m.relPath);
-  // The open page must be IN the body this header describes. Carrying the key
-  // is not the same as counting: a `superseded` child whose successor is in no
-  // series counts nowhere, and a `members.length` test alone painted `N pages`
-  // over a timeline the reader's own page was absent from.
-  if (!members.some((p) => normalizeRel(p.relPath) === openKey)) return "";
-  const label = head?.seriesLabel || (head ? seriesKeyOf(head) : key);
-  // The DISPLAY pointer (`seriesContinuePlan`): a retired plan is hidden from
-  // the rail, so the strip never sends the reader to one.
-  const continueAt = seriesContinuePlan(
-    members.filter((p) => normalizeRel(p.relPath) !== openKey),
-  );
-  // `members` is newest first, the fold's own order; the story reads the other
-  // way round. ONE exported spelling of that reversal (`seriesStripOrder`), so
-  // the invariant is pinned by a unit test rather than by this line.
-  const ordered = seriesStripOrder(members);
-  const sep = `<span class="wiki-series-sep" aria-hidden="true">·</span>`;
-  let strip =
-    `<div class="wiki-series-strip">` +
-    `<span class="wiki-series-lbl">Series</span>` +
-    `<span class="wiki-series-name">${esc(label)}</span>` +
-    sep +
-    `<span class="wiki-series-count">${members.length} page${members.length === 1 ? "" : "s"}</span>`;
-  if (continueAt) {
-    const full = displayTitleOf(continueAt);
-    strip +=
-      sep +
-      `<span class="wiki-series-continue">continue at: ` +
-      // A button, not an anchor: the reader is a single page and every other
-      // in-article navigation goes through the same delegate.
-      `<button type="button" class="wiki-series-go" data-series-go="${esc(continueAt.relPath)}"` +
-      ` title="${esc("Open " + full)}">${esc(clipSeriesTitle(full))}</button>` +
-      `</span>`;
-  }
-  // The `edit series` affordance PR A deliberately omitted rather than rendering
-  // inert — the function behind it is this PR's. Last in the strip, so it never
-  // pushes the label, the count or `continue at:` around; absent (never dimmed)
-  // where the write is refused, which is what the read-only acceptance asserts.
-  if (seriesEditable() && canEditSeriesPage(m.relPath)) {
-    strip += sep + seriesEditBtnHtml(m.relPath);
-  }
-  strip += `</div>`;
-  const steps = ordered
-    .map((p) => {
-      const isOpen = normalizeRel(p.relPath) === openKey;
-      const shipped = p.plan_status === "shipped";
-      const kind = [pageFolder(p), p.plan_status].filter(Boolean).join(" · ");
-      return (
-        `<div class="wiki-series-step${isOpen ? " current" : shipped ? " shipped" : ""}">` +
-        stepDateHtml(p, now) +
-        `<div class="wiki-series-step-title">${esc(displayTitleOf(p))}${p.culled ? " " + cullMarkHtml() : ""}</div>` +
-        `<div class="wiki-series-step-kind">${esc(kind)}</div>` +
-        `</div>`
-      );
-    })
-    .join("");
-  return `<div class="wiki-series-head">${strip}<div class="wiki-series-tl">${steps}</div></div>`;
+  // D11: with no map yet the series card stands, and the card repaints when the
+  // map lands (one shared GET), if the same view and page are still open. Every
+  // head render asks: an article, an explainer, a series write's repaint.
+  const view = viewToken(), rel = normalizeRel(m.relPath);
+  const map = headCardMap(withWiki, () => {
+    if (viewIsLive(view) && currentRelPath && normalizeRel(currentRelPath) === rel) repaintHeadCard();
+  });
+  return headCardHtml({
+    page: m,
+    pages: allPages,
+    now: recencyNow(),
+    map,
+    doneFor: workMapDoneSet,
+    hrefFor: pageUrlByRelPath,
+    editHtml: seriesEditable() && canEditSeriesPage(m.relPath) ? seriesEditBtnHtml(m.relPath) : "",
+  });
 }
 
 /** The open page as loaded, the snapshot both series writers compare its
