@@ -32,6 +32,25 @@ export interface AttrSource {
   getAttribute(name: string): string | null;
 }
 
+/** A click's modifier keys and button. */
+export interface ClickKeys {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  button: number;
+}
+
+/** A modified click (⌘, Ctrl, Shift, Alt or not the main button) on an anchor
+ *  with a real href is the browser's: a new tab or window on that href, as the
+ *  cull, effort and crumb links already do. A row or card with no href, or an
+ *  `href="#…"`, has nothing to fall back to and still opens in place. */
+export function leavesToHref(e: ClickKeys, el: AttrSource & { tagName: string }): boolean {
+  if (!(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return false;
+  const href = el.tagName.toLowerCase() === "a" ? el.getAttribute("href") : null;
+  return !!href && !href.startsWith("#");
+}
+
 /** Where a click should navigate: an exact page, or a stem to resolve
  *  server-side. `anchor`: an item on that page to land on (a cross-page id
  *  link's `data-anchor`), carried into the pushed URL's `#fragment`. */

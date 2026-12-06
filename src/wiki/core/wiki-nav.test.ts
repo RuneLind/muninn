@@ -3,6 +3,8 @@ import {
   findPageByName,
   findPageByRelPath,
   isActivePage,
+  leavesToHref,
+  type ClickKeys,
   navTargetFrom,
   NAV_LINK_SELECTOR,
 } from "./wiki-nav.ts";
@@ -159,5 +161,24 @@ describe("findPageByName", () => {
   test("a miss is undefined", () => {
     expect(findPageByName(pages, "nope")).toBeUndefined();
     expect(findPageByName(pages, "")).toBeUndefined();
+  });
+});
+
+describe("leavesToHref", () => {
+  const keys = (over: Partial<ClickKeys> = {}): ClickKeys => ({ metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, button: 0, ...over });
+  const el = (tagName: string, href: string | null) => ({ tagName, getAttribute: (n: string) => (n === "href" ? href : null) });
+  test("a modified or non-main click on an anchor with a real href is the browser's", () => {
+    for (const k of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      expect(leavesToHref(keys(k), el("A", "/wiki?relPath=a.md"))).toBe(true);
+    }
+    expect(leavesToHref(keys({ metaKey: true }), el("a", "/wiki?relPath=a.md"))).toBe(true);
+  });
+  test("a plain click, a row with no href, an empty href or a # href opens in place", () => {
+    expect(leavesToHref(keys(), el("A", "/wiki?relPath=a.md"))).toBe(false);
+    expect(leavesToHref(keys({ metaKey: true }), el("DIV", null))).toBe(false);
+    expect(leavesToHref(keys({ metaKey: true }), el("DIV", "/wiki?relPath=a.md"))).toBe(false);
+    expect(leavesToHref(keys({ metaKey: true }), el("A", null))).toBe(false);
+    expect(leavesToHref(keys({ metaKey: true }), el("A", ""))).toBe(false);
+    expect(leavesToHref(keys({ metaKey: true }), el("A", "#"))).toBe(false);
   });
 });

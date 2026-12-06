@@ -415,7 +415,7 @@ describe("wiki-browser.ts — listener order", () => {
       "#staleBody toggle capture 2a2m2", "document keydown 3nsjp",
       "window scroll capture p45k6", "window resize 2km4o", "document click 1bnhl", "document submit 3msp4",
       "document mouseover 1czfm", "document mouseout 2u68x", "document focusin 3ui45", "document change 1cb94",
-      "document keydown capture 2pgt9", "document keydown 2gxm7", "document keydown 1hysz", "document keydown 2kju9", "body click 20r2i",
+      "document keydown capture 2pgt9", "document keydown 2gxm7", "document keydown 1hysz", "document keydown 2kju9", "body click qcq6r",
       "document click 33ul7", "document keydown 1mf3n", "document keydown 2p96v", "window scroll capture 17plc",
       "window resize 24jk9",
       // 2026-12-05, effort headings PR 2 (`initRail`): the rail follows a lens chosen in the top bar, the rail or by `v` (D11, `LENS_CHOSEN_EVENT`); the list's click takes the rail's Overview/All switch.
