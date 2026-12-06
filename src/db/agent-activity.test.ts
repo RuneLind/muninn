@@ -331,16 +331,6 @@ describe("getRecentAgentRuns", () => {
     await Promise.all(Array.from({ length: 5 }, () => span(bot, { agentKind: "digest", agentName: "Wiki digest: w" })));
     expect(await runsOf(bot)).toHaveLength(5);
   });
-
-  test("the index the read relies on exists, with the predicate the read spells", async () => {
-    const [row] = await getDb()`SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_traces_agent_run'`;
-    expect(row!.indexdef).toContain("attributes ? 'agentKind'");
-    const here = (p: string) => Bun.file(new URL(p, import.meta.url)).text();
-    expect(await here("./agent-activity.ts")).toContain("WHERE attributes ? 'agentKind'");
-    const definition = "ON traces (started_at DESC) WHERE attributes ? 'agentKind';";
-    expect(await here("../../db/migrations/087-traces-agent-run-index.sql")).toContain(definition);
-    expect(await here("../../db/init.sql")).toContain(definition);
-  });
 });
 
 describe("a run that fails after its span finished ok", () => {

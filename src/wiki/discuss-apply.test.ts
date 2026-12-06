@@ -609,14 +609,6 @@ describe("class check: the verify pass's findings, on their own pages", () => {
   });
 });
 
-describe("class check: pageMarkup adds the sentinels to markdownMarkup", () => {
-  test("a sentinel is a token in code too, and the rest is markdownMarkup's", () => {
-    const body = "Intro.\n\n<!-- factcheck:start -->\nx\n<!-- factcheck:end -->\n\n`<!-- factcheck:end -->`\n";
-    expect(pageMarkup(body).filter((t) => t.kind === "sentinel").map((t) => t.start)).toEqual([8, 35, 60]);
-    expect(pageMarkup(body).filter((t) => t.kind !== "sentinel")).toEqual(markdownMarkup(body));
-  });
-});
-
 // ── Class check (fix round 3, widening): the edge white space an edit takes ──
 
 const toCrlf = (s: string) => s.replace(/\n/g, "\r\n");

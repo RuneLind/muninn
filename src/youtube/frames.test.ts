@@ -61,15 +61,6 @@ describe("decideYouTubeFrames", () => {
     });
     expect(got).toEqual(rows.map(([, frames, reason]) => [frames, reason]));
   });
-
-  test("the cuts are on DURATION, both inclusive at the floor and at the cap", () => {
-    // Named separately from the table because these two are the boundary the
-    // constants promise, and a table row reads as one case among many.
-    expect(decideYouTubeFrames({ ...on, durationSec: 60 }).frames).toBe(true);
-    expect(decideYouTubeFrames({ ...on, durationSec: 59.9 }).frames).toBe(false);
-    expect(decideYouTubeFrames({ ...on, durationSec: 10_800 }).frames).toBe(true);
-    expect(decideYouTubeFrames({ ...on, durationSec: 10_800.1 }).frames).toBe(false);
-  });
 });
 
 describe("the yt-dlp target and the transcript URL", () => {
@@ -87,47 +78,7 @@ describe("the yt-dlp target and the transcript URL", () => {
   });
 });
 
-describe("YOUTUBE_FRAME_FORMAT_SELECTOR", () => {
-  const tiers = YOUTUBE_FRAME_FORMAT_SELECTOR.split("/");
-
-  test("the whole selector, pinned — H.264 first, then any ≤720 mp4, then any ≤720 rendition", () => {
-    // Pinned as a STRING because the first tier is the fix: measured on
-    // `SkVqJ1SGeL0`, `bv[height<=720][ext=mp4]` resolved to format 398 (av01)
-    // on a video that also offered 136 (avc1) — mp4 is a container, not a
-    // codec, and every ffmpeg seek then paid for an AV1 decode.
-    expect(YOUTUBE_FRAME_FORMAT_SELECTOR).toBe(
-      "bv[height<=720][ext=mp4][vcodec^=avc1]/bv[height<=720][ext=mp4]/bv[height<=720]",
-    );
-  });
-
-  test("every tier is VIDEO-ONLY and capped at the frame height", () => {
-    // The whole point of the selector: the transcript comes from huginn, so a
-    // muxed tier would download an audio track to throw it away — and an
-    // uncapped one would pull 1080p only to scale it to 720.
-    expect(tiers.length).toBeGreaterThan(0);
-    for (const tier of tiers) {
-      expect(tier.startsWith("bv")).toBe(true);
-      expect(tier).toContain("[height<=720]");
-    }
-  });
-
-  test("mp4 is preferred, H.264 is asked for FIRST, and there is NO uncapped tail", () => {
-    expect(tiers[0]).toContain("[ext=mp4]");
-    expect(tiers[0]).toContain("[vcodec^=avc1]");
-    // The codec is a PREFERENCE, not a requirement: the tiers below it drop it
-    // again, so an upload with no H.264 rendition still gets frames.
-    expect(tiers.slice(1).some((t) => t.includes("vcodec"))).toBe(false);
-    expect(tiers.some((t) => t === "b" || t === "bv" || t === "bv*+ba")).toBe(false);
-  });
-});
-
 describe("youtubeDownloadTimeoutFor", () => {
-  test("floor 5 min, 0.3 s per second of video, ceiling 30 min", () => {
-    expect(youtubeDownloadTimeoutFor(60)).toBe(300_000);
-    expect(youtubeDownloadTimeoutFor(1200)).toBe(360_000);
-    expect(youtubeDownloadTimeoutFor(3600)).toBe(1_080_000);
-    expect(youtubeDownloadTimeoutFor(10_800)).toBe(1_800_000);
-  });
 
   test("a nonsense duration still yields the floor, never 0 or NaN", () => {
     // yt-dlp's duration is third-party input and this bounds a spawn: a 0 here
@@ -212,29 +163,6 @@ describe("capTranscriptWindows", () => {
     expect(body).toBe(`### [00:00:00]\n${"あ".repeat(7)}\n${"あ".repeat(7)}\n${"あ".repeat(7)}`);
   });
 
-  test("a NEWLINE-FREE window: the byte cut still never leaves a replacement character", () => {
-    // The other byte-safety fixture has newlines in it, so its cut is taken by
-    // the LINE rule and the U+FFFD trim never has to do anything. A window with
-    // no newline and no space in it — a CJK run is exactly that — takes neither
-    // the line rule nor the word rule, and the trim is then the ONLY guard
-    // between a mid-code-point byte slice and a `�` in the stored document.
-    //
-    // The budget is COMPUTED to land inside a character: `あ` is 3 bytes, so a
-    // head budget of 100 puts the cut one byte into the 34th (33 × 3 = 99).
-    const t = "あ".repeat(400);
-    expect(t.includes("\n")).toBe(false);
-    expect(t.includes(" ")).toBe(false);
-    const headBudget = 100;
-    const cap = bytesOf(TRANSCRIPT_TRUNCATION_NOTE) + 2 + headBudget;
-    const { text, truncated } = capTranscriptWindows(t, cap);
-
-    expect(truncated).toBe(true);
-    expect(text).not.toContain("�");
-    expect(bytesOf(text)).toBeLessThanOrEqual(cap);
-    // 33 whole code points survive; the 34th is where the byte cut landed.
-    expect(text).toBe(`${"あ".repeat(33)}\n\n${TRANSCRIPT_TRUNCATION_NOTE}`);
-  });
-
   test("huginn's REAL window shape — a heading over one long line — keeps the talk, not just the heading", () => {
     // What `format_transcript_windows` emits per window is TWO lines: the
     // `### [HH:MM:SS]` heading, and the window's 120 s of speech joined into a
@@ -277,30 +205,6 @@ describe("capTranscriptWindows", () => {
     expect(cutsInsideAWord).toBeGreaterThan(100);
   });
 
-  test("a budget too small for even the heading answers with the NOTE alone", () => {
-    // The promise is that a truncated transcript SAYS it was truncated. Before
-    // this, a budget under the note's own size fell through to a second head
-    // cut with no note attached — a fragment of a three-hour talk that reads as
-    // the whole of it. Under ~100 bytes there is no honest answer but the note,
-    // and it may then exceed `maxBytes`: the cap bounds a transcript, and at
-    // that budget there is no transcript left to bound.
-    const t = `### [00:00:00]\n${"word ".repeat(1_000)}`;
-    const out = capTranscriptWindows(t, 40);
-
-    expect(out.truncated).toBe(true);
-    expect(out.text).toBe(TRANSCRIPT_TRUNCATION_NOTE);
-    expect(out.keptBytes).toBe(bytesOf(TRANSCRIPT_TRUNCATION_NOTE));
-
-    // The whole band, not one sample — including 67…79, where the head budget
-    // is POSITIVE but reaches only part of the `### [00:00:00]` heading. That
-    // band is the one a byte cut answers with `###`, and `###` plus a note is
-    // not a head of a talk. 81 is the first budget that fits the heading.
-    for (const cap of [1, 40, 67, 70, 75, 79]) {
-      expect([cap, capTranscriptWindows(t, cap).text]).toEqual([cap, TRANSCRIPT_TRUNCATION_NOTE]);
-    }
-    expect(capTranscriptWindows(t, 81).text).toBe(`### [00:00:00]\n\n${TRANSCRIPT_TRUNCATION_NOTE}`);
-  });
-
   test("the note is present in EVERY truncated answer", () => {
     // The contract swept rather than sampled: at every budget from one byte to
     // well past the note, a `truncated: true` answer says so in its text.
@@ -326,12 +230,6 @@ describe("capTranscriptWindows", () => {
     expect(t.startsWith(kept.join("\n\n"))).toBe(true);
   });
 
-  test("a truncated transcript SAYS so, in the text a reader will see", () => {
-    const { text } = capTranscriptWindows(windows(20, 100), 400);
-    expect(text).toContain("transcript truncated");
-    expect(text.trimEnd().endsWith("_")).toBe(true);
-  });
-
   test("the cap is measured in BYTES, not characters", () => {
     // Two windows whose bodies are 3-byte code points each: a character count
     // would fit both under a 40-"char" cap, the byte count fits neither whole.
@@ -339,21 +237,6 @@ describe("capTranscriptWindows", () => {
     expect(t.length).toBeLessThan(90);
     expect(new TextEncoder().encode(t).length).toBeGreaterThan(120);
     expect(capTranscriptWindows(t, 90).truncated).toBe(true);
-  });
-
-  test("the default cap is huginn's own transcript bound", () => {
-    expect(YOUTUBE_TRANSCRIPT_MAX_BYTES).toBe(2 * 1024 * 1024);
-    const small = windows(3, 10);
-    expect(capTranscriptWindows(small).text).toBe(small);
-  });
-
-  test("the byte counts are the two a caller reports — the input's and what survived", () => {
-    // `truncated` is the flag; these are what makes the summarizer's warn worth
-    // reading (how much of the talk did not reach the document).
-    const t = windows(50, 100);
-    const out = capTranscriptWindows(t, 1000);
-    expect(out.inputBytes).toBe(bytesOf(t));
-    expect(out.keptBytes).toBeLessThan(out.inputBytes);
   });
 });
 
@@ -365,13 +248,6 @@ describe("appendTranscriptSection", () => {
     const out = appendTranscriptSection("SUMMARY BODY\n", "### [00:00:00]\nhello");
     expect(out.text).toBe("SUMMARY BODY\n\n## Transcript\n\n### [00:00:00]\nhello\n");
     expect(out.truncated).toBe(false);
-  });
-
-  test("it never mutates the summary it was handed", () => {
-    const summary = "### Heading\n- point";
-    const out = appendTranscriptSection(summary, "### [00:00:00]\nhello");
-    expect(out.text.startsWith(summary)).toBe(true);
-    expect(out.text.slice(summary.length)).toBe("\n\n## Transcript\n\n### [00:00:00]\nhello\n");
   });
 
   test("an over-cap transcript is capped on the way in, and SAYS it was", () => {

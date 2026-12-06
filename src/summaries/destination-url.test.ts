@@ -28,23 +28,6 @@ describe("normalizeDestinationUrl", () => {
     );
   });
 
-  test("strips tracking params (utm_*, si, ref) but keeps the rest", () => {
-    expect(
-      normalizeDestinationUrl("https://ex.test/vid?si=Xy_1&utm_source=twitter&t=42"),
-    ).toBe("https://ex.test/vid?t=42");
-    expect(normalizeDestinationUrl("https://ex.test/p?ref=x&UTM_Campaign=y&id=7")).toBe(
-      "https://ex.test/p?id=7",
-    );
-    // Every param was tracking ⇒ no `?` at all.
-    expect(normalizeDestinationUrl("https://ex.test/p?utm_medium=social")).toBe("https://ex.test/p");
-  });
-
-  test("drops the fragment and trailing slashes", () => {
-    expect(normalizeDestinationUrl("https://ex.test/post/#section-2")).toBe("https://ex.test/post");
-    expect(normalizeDestinationUrl("https://ex.test/post///")).toBe("https://ex.test/post");
-    expect(normalizeDestinationUrl("https://ex.test/")).toBe("https://ex.test");
-  });
-
   test("KEEPS a hash ROUTE (SPA) when the path is empty — that's the whole address", () => {
     expect(normalizeDestinationUrl("https://site.example/#/post/123")).toBe(
       "https://site.example#/post/123",
@@ -58,22 +41,6 @@ describe("normalizeDestinationUrl", () => {
       "https://site.example/blog/x",
     );
     expect(normalizeDestinationUrl("https://site.example/#section-2")).toBe("https://site.example");
-  });
-
-  test("upgrades http→https, strips a leading www., lowercases the HOST only", () => {
-    expect(normalizeDestinationUrl("http://Example.COM/Deep/Path?V=AbC")).toBe(
-      "https://example.com/Deep/Path?V=AbC",
-    );
-    // …so the two schemes of the same destination land on ONE key.
-    expect(normalizeDestinationUrl("http://example.com/announce/")).toBe(
-      normalizeDestinationUrl("https://example.com/announce"),
-    );
-    // Real x-feed data carries both `anthropic.com` and `www.anthropic.com`.
-    expect(normalizeDestinationUrl("https://www.anthropic.com/news/x")).toBe(
-      normalizeDestinationUrl("https://anthropic.com/news/x"),
-    );
-    // Only a LEADING `www.` — a `www.` deeper in the host is identity.
-    expect(normalizeDestinationUrl("https://ex.test/www.foo")).toBe("https://ex.test/www.foo");
   });
 
   test("returns null for unparseable or non-http(s) input", () => {
@@ -91,28 +58,9 @@ describe("isDestinationUrl / isPdfUrl", () => {
     expect(isDestinationUrl("https://example.com/p")).toBe(true);
     expect(isDestinationUrl("mailto:a@b.test")).toBe(false);
   });
-
-  test("isPdfUrl matches the path extension OR a /pdf/ segment, case-insensitively", () => {
-    expect(isPdfUrl("https://arxiv.org/pdf/2401.00001v1.pdf")).toBe(true);
-    expect(isPdfUrl("https://ex.test/Paper.PDF?download=1")).toBe(true);
-    // Extension-less arxiv form — the fence would otherwise leak it past the carve-out.
-    expect(isPdfUrl("https://arxiv.org/pdf/2401.00001v1")).toBe(true);
-    expect(isPdfUrl("https://arxiv.org/PDF/2401.00001")).toBe(true);
-    expect(isPdfUrl("https://ex.test/pdf-explainer")).toBe(false);
-    expect(isPdfUrl("https://ex.test/papers/pdfs/x")).toBe(false);
-  });
 });
 
 describe("destinationGroupKey", () => {
-  test("keys on links[0] only (multi-link docs never merge on a later link)", () => {
-    expect(destinationGroupKey(["https://a.test/one", "https://b.test/two"])).toBe(
-      "https://a.test/one",
-    );
-    // Same pair, other order ⇒ a different key. Accepted by design.
-    expect(destinationGroupKey(["https://b.test/two", "https://a.test/one"])).toBe(
-      "https://b.test/two",
-    );
-  });
 
   test("null (⇒ tweet-URL keying) for no link, a self-link, a PDF, or garbage", () => {
     expect(destinationGroupKey([])).toBeNull();

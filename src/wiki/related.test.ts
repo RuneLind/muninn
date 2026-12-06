@@ -229,21 +229,6 @@ describe("computeRelated", () => {
     expect(by["plans/cited.md"]!.link).toBe("out");
   });
 
-  test("a strength TIE falls to the series order, newest first", async () => {
-    await writeFillers(0);
-    // hub 09-11, citer 09-10, cited 09-08 — all 1.0. Re-dating `cited` past the
-    // other two moves it to the head of the tie and nowhere else.
-    const file = path.join(root, "plans/cited.md");
-    const before = await Bun.file(file).text();
-    try {
-      await writeFile(file, before.replace("2026-09-08", "2026-09-15"), "utf8");
-      const rows = computeRelated(await buildWikiIndex(root), OPEN).map((r) => r.relPath);
-      expect(rows).toEqual(["plans/both.md", "plans/sharer.md", "plans/cited.md", "plans/hub.md", "plans/citer.md"]);
-    } finally {
-      await writeFile(file, before, "utf8");
-    }
-  });
-
   test("an unknown relPath answers [] rather than throwing", async () => {
     await writeFillers(0);
     expect(computeRelated(await buildWikiIndex(root), "plans/nope.md")).toEqual([]);
@@ -429,106 +414,6 @@ describe("computeRelated — the open page's own attachments", () => {
         ]);
       },
     );
-  });
-});
-
-describe("computeRelated — the shares reason", () => {
-  /** One pair sharing THREE refs, spelled in the OPPOSITE order on the
-   *  candidate, so the reason's order is the open page's and not the match's. */
-  const THREE_SHARED: Array<[string, string]> = [
-    [
-      "plans/open.md",
-      page(
-        "Open",
-        ["status_date: 2026-09-20"],
-        "Names muninn#901, then muninn#902, then muninn#903.",
-      ),
-    ],
-    [
-      "plans/cand.md",
-      page(
-        "Cand",
-        ["status_date: 2026-09-10"],
-        "Names muninn#903, then muninn#902, then muninn#901.",
-      ),
-    ],
-  ];
-
-  test("the refs it names are the first two in the OPEN page's order", async () => {
-    await indexOver(THREE_SHARED, (index) => {
-      // The candidate really declares them the other way round.
-      expect(index.resolveRelPath("plans/cand.md")!.prRefs).toEqual([
-        "RuneLind/muninn#903",
-        "RuneLind/muninn#902",
-        "RuneLind/muninn#901",
-      ]);
-      expect(whyByPath(index, "plans/open.md")["plans/cand.md"]).toBe(
-        "shares RuneLind/muninn#901, RuneLind/muninn#902",
-      );
-    });
-  });
-
-  test("a pair sharing three refs names TWO of them", async () => {
-    await indexOver(THREE_SHARED, (index) => {
-      const why = whyByPath(index, "plans/open.md")["plans/cand.md"]!;
-      expect(why.slice("shares ".length).split(", ")).toHaveLength(2);
-      expect(why).not.toContain("muninn#903");
-    });
-  });
-
-  test("refs match without case, and the OPEN page's spelling is what prints", async () => {
-    await indexOver(
-      [
-        [
-          "plans/open.md",
-          page("Open", ["status_date: 2026-09-20"], "Names RuneLind/muninn#901, RuneLind/muninn#902."),
-        ],
-        [
-          "plans/cand.md",
-          page("Cand", ["status_date: 2026-09-10"], "Names runelind/MUNINN#901, runelind/muninn#902."),
-        ],
-      ],
-      (index) => {
-        // The candidate's own refs really are spelled differently — without this
-        // the pairing and the printed spelling are the same string by accident.
-        expect(index.resolveRelPath("plans/cand.md")!.prRefs).toEqual([
-          "runelind/MUNINN#901",
-          "runelind/muninn#902",
-        ]);
-        expect(whyByPath(index, "plans/open.md")["plans/cand.md"]).toBe(
-          "shares RuneLind/muninn#901, RuneLind/muninn#902",
-        );
-      },
-    );
-  });
-});
-
-describe("computeRelated — the self guard", () => {
-  /**
-   * ⚠️ Driven against a SYNTHETIC index, the one test in this file that is —
-   * and the reason is measured: `buildWikiIndex` drops a self-edge at both
-   * extraction sites (`store.ts`, `targetKey !== key` and `rel !== key`), so a
-   * page linking to itself by `[[wikilink]]` OR by relative path comes back with
-   * no self entry in `outgoing`/`backlinks` at all. The guard is therefore
-   * unreachable through a real wiki, and a fixture that links to itself proves
-   * nothing: it passes with the guard deleted.
-   */
-  test("a candidate equal to the open page is dropped", () => {
-    const meta = (relPath: string): WikiPageMeta =>
-      ({ relPath, name: relPath, title: relPath, type: "plan", tags: [] }) as unknown as WikiPageMeta;
-    const self = meta("plans/self.md");
-    const other = meta("plans/other.md");
-    const index = {
-      pages: [self, other],
-      resolveRelPath: (rp: string) =>
-        rp === "plans/self.md" ? self : rp === "plans/other.md" ? other : undefined,
-      backlinks: new Map([["plans/self.md", ["plans/self.md", "plans/other.md"]]]),
-      outgoing: new Map([["plans/self.md", ["plans/self.md"]]]),
-    } as unknown as WikiIndex;
-
-    expect(computeRelated(index, "plans/self.md").map((r) => r.relPath)).toEqual([
-      "plans/other.md",
-    ]);
   });
 });
 

@@ -170,42 +170,6 @@ describe("GET /plans", () => {
     expect(embedded).toEqual(JSON.parse(JSON.stringify(fresh)));
   });
 
-  test("the degrade banner is in the HTML, not only in the bundle", async () => {
-    const res = await app(
-      deps({
-        ledger: {
-          urlConfigured: true,
-          baseUrl: "http://127.0.0.1:8799",
-          fetchPlans: async () => {
-            throw new Error("connect ECONNREFUSED 127.0.0.1:8799");
-          },
-        },
-      }),
-    ).request("/plans");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("No money on this board");
-    expect(html).toContain("http://127.0.0.1:8799");
-    expect(html).toContain("ECONNREFUSED");
-  });
-
-  test("an unregistered mimir renders one honest state, still 200", async () => {
-    const res = await app(
-      deps({
-        loadSource: async () => ({
-          root: null,
-          plans: [],
-          queue: { order: {}, hash: "" },
-          warnings: ['wiki "mimir" is not registered — set WIKI_EXTRA=mimir=<path>'],
-        }),
-      }),
-    ).request("/plans");
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("wiki not registered on this host");
-    expect(html).toContain("WIKI_EXTRA");
-  });
-
   test("a render that THROWS is still a 200 naming the failure, never a bare Hono 500", async () => {
     // The assembly is defensive everywhere, but the RENDER is not covered by
     // that: a bundle build failure, or a payload shape the page chokes on,

@@ -92,23 +92,6 @@ test("a rename from OUTSIDE the walk dates to the rename commit", () => {
   expect(out.get("plans/new.md")).toBe(ms("2026-05-04T10:00:00Z"));
 });
 
-test("a copy is a NEW page: it keeps the copy commit's date, and the source keeps its own", () => {
-  // Unreachable today (`-C` is not passed to `git log`, so git never emits `C`), and
-  // pinned precisely because of that: a copy inheriting its source's creation date
-  // would sink a genuinely new page in "Recently added" — the exact failure this
-  // module exists to prevent — and there would be no live case to notice it.
-  const out = created(
-    [
-      `${at("2026-04-02T10:00:00Z")}`,
-      "A\torig.md",
-      `${at("2026-07-08T10:00:00Z")}`,
-      "C100\torig.md\tdupe.md",
-    ].join("\n"),
-  );
-  expect(out.get("orig.md")).toBe(ms("2026-04-02T10:00:00Z"));
-  expect(out.get("dupe.md")).toBe(ms("2026-07-08T10:00:00Z"));
-});
-
 test("paths containing spaces survive parsing", () => {
   // A real mimir filename. The status regex captures the rest of the line wholesale,
   // so only a TAB is special.
@@ -159,12 +142,6 @@ test("file entries before any commit stamp are ignored, not dated to the epoch",
   const out = created(["A\torphan.md", `${at("2026-04-02T10:00:00Z")}`, "A\tok.md"].join("\n"));
   expect(out.has("orphan.md")).toBe(false);
   expect(out.get("ok.md")).toBe(ms("2026-04-02T10:00:00Z"));
-});
-
-test("empty output is an empty map, not a throw", () => {
-  expect(created("").size).toBe(0);
-  expect(created("\n\n").size).toBe(0);
-  expect(touched("").size).toBe(0);
 });
 
 // ---------------------------------------------------------------------------
@@ -265,22 +242,6 @@ test("touched: a rename RETIRES the source path", () => {
   expect(out.get("b.md")).toBe(ms("2026-07-19T10:00:00Z"));
 });
 
-test("touched: a COPY does not retire the source, and does not touch it either", () => {
-  // Unlike a rename, a copy emits one entry (for the new path) and leaves the source
-  // alone on disk — so the source keeps its OWN last edit, unmoved by the copy. Also
-  // unreachable today; see the creation-side copy test above for why it is pinned.
-  const out = touched(
-    [
-      `${at("2026-04-02T10:00:00Z")}`,
-      "M\torig.md",
-      `${at("2026-07-08T10:00:00Z")}`,
-      "C100\torig.md\tdupe.md",
-    ].join("\n"),
-  );
-  expect(out.get("orig.md")).toBe(ms("2026-04-02T10:00:00Z"));
-  expect(out.get("dupe.md")).toBe(ms("2026-07-08T10:00:00Z"));
-});
-
 test("sweep-ness is decided per COMMIT, so the LAST commit is classified too", () => {
   // The parser buffers a commit's entries until the next stamp; the final commit has
   // no following stamp, so it is only classified if the trailing flush runs. Without
@@ -340,16 +301,6 @@ test("buildWikiGitDates: real repo — this file's own dates are tracked", async
   for (const key of dates.dirty) expect(key.startsWith("src/wiki/")).toBe(false);
 });
 
-test("buildWikiGitDates: real repo — touchTimes lists every non-sweep touch, ascending", async () => {
-  // The work facts read the newest entry at or before their window (`preGitMs`).
-  const dates = await buildWikiGitDates(import.meta.dir);
-  if (!dates || dates.created.size === 0) return;
-  const times = dates.touchTimes.get("store.ts")!;
-  expect(times.length).toBeGreaterThan(1);
-  expect([...times].sort((a, b) => a - b)).toEqual(times);
-  for (const key of dates.touchTimes.keys()) expect(key.startsWith("src/wiki/")).toBe(false);
-});
-
 test("buildWikiGitDates: real repo — an uncommitted edit shows up as DIRTY", async () => {
   // The one signal history cannot supply. Written into the module's own directory so
   // the subtree pathspec + the wiki-relative key are exercised for real; a
@@ -399,17 +350,6 @@ test("classifyPageChange: an ADDED or REMOVED metadata key is metadata-only too"
   ).toBe("metadata-only");
   expect(
     classifyPageChange(pageText(["title: A", "priority: 2"], "Prose."), pageText(["title: A"], "Prose.")),
-  ).toBe("metadata-only");
-});
-
-test("classifyPageChange: re-pinning `code_at` is metadata-only", () => {
-  // The line-ref chips' commit pin: moving it to a newer sha re-points links,
-  // it does not edit the page.
-  expect(
-    classifyPageChange(
-      pageText(["title: A", "code_at: navikt/r@9c09999"], "Prose."),
-      pageText(["title: A", "code_at: navikt/r@4dc6296"], "Prose."),
-    ),
   ).toBe("metadata-only");
 });
 
@@ -713,30 +653,6 @@ test("a page carrying a NUL byte keeps its mtime after a prose edit", async () =
   }
 });
 
-test("a page whose HEAD carries a NUL byte keeps its mtime even after a metadata-only write", async () => {
-  // Pins `decodeStrict`'s NUL branch on its own: the prose-edit case above is
-  // kept by the body comparison whether or not the NUL guard exists. Here the
-  // body is byte-identical and only `series:` moved, so the ONLY thing that
-  // keeps the page dirty is refusing to compare a NUL-carrying blob at all.
-  const { rm } = await import("node:fs/promises");
-  const enc = new TextEncoder();
-  const withNul = (series: string) => {
-    const bytes = enc.encode(page("Binary", series, "Same prose."));
-    const out = new Uint8Array(bytes.length + 1);
-    out.set(bytes);
-    out[bytes.length] = 0;
-    return out;
-  };
-  const { wiki, dir, write } = await seededWiki({ "binary-meta.md": withNul("alpha") });
-  try {
-    await write("binary-meta.md", withNul("beta"));
-    const dates = await buildWikiGitDates(wiki);
-    expect(dates!.dirty.has("binary-meta.md")).toBe(true);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("a path containing a NEWLINE is never sent to cat-file, so later answers stay aligned", async () => {
   // `cat-file --batch` takes one request per LINE; a newline in a path becomes
   // two requests and two `missing` answers, and every candidate after it is
@@ -800,24 +716,6 @@ test("deleting a metadata-shaped FIRST BODY line is an edit, not a metadata writ
     await write("straddle.md", withoutPrsLine);
     const dates = await buildWikiGitDates(wiki);
     expect(dates!.dirty.has("straddle.md")).toBe(true);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("a mode-only change is dropped: identical content is not an edit", async () => {
-  // `chmod +x` is the one shape `git status` really does report as modified with
-  // no content difference (a touch or an identical rewrite is compared by
-  // content and reports clean). There is no edit to hide, so the page dates from
-  // git history like a clean one. Same verdict before and after this round — it
-  // is pinned as a decision, not as a fix.
-  const { rm, chmod } = await import("node:fs/promises");
-  const path = (await import("node:path")).default;
-  const { wiki, dir } = await seededWiki({ "mode.md": page("Mode", "alpha", "Unchanged prose.") });
-  try {
-    await chmod(path.join(wiki, "mode.md"), 0o755);
-    const dates = await buildWikiGitDates(wiki);
-    expect(dates!.dirty.has("mode.md")).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

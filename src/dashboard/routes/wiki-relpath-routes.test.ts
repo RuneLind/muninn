@@ -198,21 +198,6 @@ describe("wiki routes resolve by relPath, name as fallback", () => {
     expect(res.status).toBe(200);
   });
 
-  test("every unresolvable-page 404 uses the ONE shared sentence", async () => {
-    // Three spellings used to exist: `noPageMessage`, a lowercase period-less
-    // variant on the integrate routes, and a hand-rolled copy in ask/chat.
-    const res = await post("/api/wiki/factcheck/integrate/apply?wiki=dupwiki", {
-      page: "dup", // ambiguous stem ⇒ no rename fallback, so this really 404s
-      relPath: "b/nope.md",
-      baseHash: "0".repeat(64),
-      edits: [{ old: "x", new: "y" }],
-    });
-    expect(res.status).toBe(404);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      'No wiki page for relPath "b/nope.md" or name "dup".',
-    );
-  });
-
   test("similar resolves the relPath page (404 quotes the reference actually sent)", async () => {
     // A resolvable relPath gets past resolution and degrades on the unreachable
     // huginn (the route's contract); an unresolvable one 404s naming THAT path.

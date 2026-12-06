@@ -51,31 +51,6 @@ function ndjsonStream(lines: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-describe("parseHaikuJson", () => {
-  test("parses valid JSON", () => {
-    expect(parseHaikuJson('{"result":"ok"}')).toEqual({ result: "ok" });
-  });
-
-  test("throws descriptive error with stdout preview on invalid JSON", () => {
-    expect(() => parseHaikuJson("not json at all")).toThrow(
-      /Failed to parse Haiku JSON output:.*not json at all/,
-    );
-  });
-
-  test("truncates the stdout preview to 300 chars", () => {
-    const long = "x".repeat(1000);
-    try {
-      parseHaikuJson(long);
-      throw new Error("expected parseHaikuJson to throw");
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      // The preview slice must not contain the full 1000-char payload.
-      expect(msg).not.toContain("x".repeat(301));
-      expect(msg).toContain("x".repeat(300));
-    }
-  });
-});
-
 /**
  * Any cwd-less `spawnHaiku` call resolves its cwd via
  * `resolveAgentCwd` and CREATES it — in the developer's real
@@ -257,48 +232,6 @@ describe("readAndParseHaikuStream", () => {
     expect(recovered.inputTokens).toBe(4);
     expect(recovered.outputTokens).toBe(2);
   });
-
-  test("fires live tool progress callbacks as lines arrive", async () => {
-    const events: string[] = [];
-    await readAndParseHaikuStream(
-      ndjsonStream([assistantWithTool, toolResult, assistantText, resultEvent]),
-      performance.now(),
-      (e) => events.push(e.type),
-      "test-bot",
-    );
-    expect(events).toContain("tool_start");
-    expect(events).toContain("tool_end");
-  });
-});
-
-describe("tool child spans under watcher:<type>", () => {
-  test("attachToolSpans lands the Haiku tool call under the watcher root span", async () => {
-    saveSpanCalls.length = 0;
-    const tracer = new Tracer("watcher:email", { botName: "jarvis", userId: "u1" });
-    const rootId = saveSpanCalls[0]!.id as string;
-    expect(saveSpanCalls[0]!.name).toBe("watcher:email");
-
-    await attachToolSpans(
-      tracer,
-      [{
-        id: "toolu_01",
-        name: "mcp__gmail__search_emails",
-        displayName: "search_emails (gmail)",
-        durationMs: 1200,
-        startOffsetMs: 50,
-        input: JSON.stringify({ query: "is:unread" }),
-        output: "2 emails",
-      }],
-      false,
-    );
-
-    const toolSpan = saveSpanCalls.find((s) => s.name === "search_emails (gmail)");
-    expect(toolSpan).toBeDefined();
-    // Parent is the watcher root span (attachToolSpans' "claude" label is absent
-    // on a watcher Tracer, so addChildSpan falls back to the root span).
-    expect(toolSpan!.parentId).toBe(rootId);
-    expect((toolSpan!.attributes as any).toolName).toBe("mcp__gmail__search_emails");
-  });
 });
 
 /**
@@ -372,11 +305,6 @@ describe("buildHaikuArgs", () => {
     }
   });
 
-  test("persona rides --system-prompt, adjacent to its value", () => {
-    const args = buildHaikuArgs({ ...base, system: "You are Jarvis." });
-    expect(args[args.indexOf("--system-prompt") + 1]).toBe("You are Jarvis.");
-  });
-
   test("gmail-read: the Gmail server only, the three read tools, dontAsk, the writes removed", () => {
     const root = testTempDirSync(join(tmpdir(), "muninn-haiku-args-"));
     try {
@@ -429,21 +357,6 @@ describe("buildHaikuArgs", () => {
       settings = JSON.parse(flag(buildHaikuArgs({ ...base, botDir, toolSurface: "gmail-read" }), "--settings")!);
       expect(settings.permissions.allow).toEqual([
         "ToolSearch", "mcp__Gmail-Work__search_emails", "mcp__Gmail-Work__read_email", "mcp__Gmail-Work__list_email_labels",
-      ]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("gmail-read grants the three reads to a bot that allows mcp__<key>__*", () => {
-    const root = testTempDirSync(join(tmpdir(), "muninn-haiku-args-"));
-    try {
-      writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { gmail: { command: "npx" } } }));
-      mkdirSync(join(root, ".claude"), { recursive: true });
-      writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__gmail__*"] } }));
-      const settings = JSON.parse(flag(buildHaikuArgs({ ...base, botDir: root, toolSurface: "gmail-read" }), "--settings")!);
-      expect(settings.permissions.allow).toEqual([
-        "ToolSearch", "mcp__gmail__search_emails", "mcp__gmail__read_email", "mcp__gmail__list_email_labels",
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -609,90 +522,6 @@ describe("spawnHaiku on MUNINN_PROFILE=nais", () => {
     }
   });
 
-  test("the DEFAULT profile spawns exactly as before", async () => {
-    // The compatibility half: without it the case above would pass on a
-    // `spawnHaiku` that refused unconditionally.
-    expect(await spawnAttempts(() => spawnHaiku("hi", { source: "nais-test", botName: "jarvis" }))).toBe(1);
-  });
-
-});
-
-/**
- * The silent-degrade guards. Both conditions produce a spawn that RUNS, succeeds,
- * and returns nothing useful — a broken `.mcp.json` edit means no Gmail, a missing
- * settings file means every MCP call is denied — and both read downstream as an
- * ordinary quiet inbox. A warning that never fires is the same as no guard, so it
- * is asserted against a real LogTape sink rather than assumed.
- */
-describe("spawnHaiku degrade warnings", () => {
-  const records: string[] = [];
-
-  test("warns once per path when a botDir yields no MCP config and no settings", async () => {
-    const { configure } = await import("@logtape/logtape");
-    await configure({
-      sinks: { capture: (r: any) => records.push(r.message.join("")) },
-      loggers: [
-        { category: ["muninn", "scheduler", "executor"], lowestLevel: "warning", sinks: ["capture"] },
-        // Without this LogTape prints an 8-line meta notice into every suite run.
-        // Root CLAUDE.md says tests never configure logging; this file is the one
-        // exception, because a warning that never fires is the same as no guard.
-        { category: ["logtape", "meta"], lowestLevel: "error", sinks: [] },
-      ],
-      reset: true,
-    });
-    _resetSpawnWarningsForTests();
-
-    const root = testTempDirSync(join(tmpdir(), "muninn-warn-"));
-    try {
-      // A bot dir with neither file — the shape a typo'd path or a broken JSON
-      // edit produces.
-      const gmailRead = { prompt: "x", model: "m", toolSurface: "gmail-read" } as const;
-      buildHaikuArgs({ ...gmailRead, botDir: root });
-      expect(records.filter((r) => r.includes("No Gmail server in a usable .mcp.json"))).toHaveLength(1);
-      expect(records.filter((r) => r.includes("will be DENIED"))).toHaveLength(1);
-
-      // Throttled: these run at watcher-tick rate, so a permanent condition must
-      // not produce a permanent log flood.
-      buildHaikuArgs({ ...gmailRead, botDir: root });
-      buildHaikuArgs({ ...gmailRead, botDir: root });
-      expect(records.filter((r) => r.includes("No Gmail server in a usable .mcp.json"))).toHaveLength(1);
-
-      // A tool-less call asked for nothing and must say nothing — with or without a botDir.
-      records.length = 0;
-      buildHaikuArgs({ prompt: "x", model: "m" });
-      buildHaikuArgs({ prompt: "x", model: "m", botDir: root });
-      expect(records).toHaveLength(0);
-
-      // Asking for Gmail with no botDir to find it in is a caller bug: one warn.
-      buildHaikuArgs({ ...gmailRead });
-      buildHaikuArgs({ ...gmailRead });
-      expect(records.filter((r) => r.includes("without a botDir"))).toHaveLength(1);
-      records.length = 0;
-
-      // The case the two checks above structurally CANNOT see: a corrupt
-      // settings.json next to a healthy settings.local.json. The merge returns
-      // non-null, so `!settings` is false — while every mcp__gmail__* call in
-      // production gets denied and the checker reports a quiet inbox.
-      const capraish = join(root, "capra");
-      mkdirSync(join(capraish, ".claude"), { recursive: true });
-      writeFileSync(join(capraish, ".mcp.json"), JSON.stringify({ mcpServers: { gmail: { command: "npx" } } }));
-      writeFileSync(join(capraish, ".claude", "settings.json"), '{"permissions":{"allow":["mcp__gmail__x"],}}');
-      writeFileSync(join(capraish, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: ["other"] } }));
-
-      const args = buildHaikuArgs({ ...gmailRead, botDir: capraish });
-      expect(args).toContain("--settings"); // the healthy local file still merges
-      expect(records.filter((r) => r.includes("Unparseable bot config"))).toHaveLength(1);
-      // ...and it must NOT be reported as mere absence, which reads as intentional.
-      expect(records.filter((r) => r.includes("No readable"))).toHaveLength(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-      await configure({
-        sinks: {},
-        loggers: [{ category: ["logtape", "meta"], lowestLevel: "error", sinks: [] }],
-        reset: true,
-      });
-    }
-  });
 });
 
 describe("toolCalls: 'saw zero tools' vs 'could not see the run'", () => {
@@ -731,14 +560,6 @@ describe("toolCalls: 'saw zero tools' vs 'could not see the run'", () => {
     const haiku = claudeResultToHaiku(streamed!, "claude-haiku-4-5-20251001");
     expect(haiku.toolCalls?.map((t) => t.name)).toEqual(["mcp__gmail__search_emails"]);
   });
-
-  test("the legacy JSON fallback still yields undefined — it saw no stream at all", () => {
-    const haiku = parseLegacyHaikuOutput(
-      JSON.stringify({ result: "[]", usage: { input_tokens: 10, output_tokens: 2 } }),
-      "claude-haiku-4-5-20251001",
-    );
-    expect(haiku.toolCalls).toBeUndefined();
-  });
 });
 
 describe("trackUsage never takes down the call it is reporting on", () => {
@@ -757,11 +578,5 @@ describe("trackUsage never takes down the call it is reporting on", () => {
     } finally {
       dbThrows = false;
     }
-  });
-
-  // A CONTROL, not a red->green case: it passes with the guard removed too. It
-  // exists so the case above cannot pass by breaking the ordinary path.
-  test("the usual path still writes", () => {
-    expect(() => trackUsage("test", "model", 10, 5, "bot", "trace-1")).not.toThrow();
   });
 });

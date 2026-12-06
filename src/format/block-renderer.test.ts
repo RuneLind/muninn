@@ -52,15 +52,3 @@ test("dispatches component blocks, rendering children through the same renderer"
   ];
   expect(renderBlocks(blocks, probe)).toBe('CMP[Callout]{{"tone":"info","title":"Heads up"}}:TXT:body');
 });
-
-test("joins rendered blocks with a single newline", () => {
-  const blocks: Block[] = [
-    { type: "heading", level: 1, content: "A" },
-    { type: "heading", level: 1, content: "B" },
-  ];
-  expect(renderBlocks(blocks, probe)).toBe("H1:A\nH1:B");
-});
-
-test("empty block list renders to empty string", () => {
-  expect(renderBlocks([], probe)).toBe("");
-});

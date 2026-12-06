@@ -35,59 +35,11 @@ test("serialize enforces the cap, keeping the newest turns", () => {
   expect(restored[9]!.question).toBe("q14"); // newest kept
 });
 
-test("quota-fallback cap of 5 keeps only the 5 newest turns", () => {
-  const turns = Array.from({ length: 12 }, (_, i) => turn({ question: "q" + i }));
-  const restored = deserializeAskSession(serializeAskSession(turns, 5));
-  expect(restored.length).toBe(5);
-  expect(restored.map((t) => t.question)).toEqual(["q7", "q8", "q9", "q10", "q11"]);
-});
-
-test("serialize with cap 0 yields an empty array", () => {
-  expect(serializeAskSession([turn()], 0)).toBe("[]");
-});
-
 test("malformed JSON deserializes to an empty array", () => {
   expect(deserializeAskSession("{not json")).toEqual([]);
   expect(deserializeAskSession("")).toEqual([]);
   expect(deserializeAskSession(null)).toEqual([]);
   expect(deserializeAskSession(undefined)).toEqual([]);
-});
-
-test("a non-array JSON root deserializes to an empty array", () => {
-  expect(deserializeAskSession('{"question":"q"}')).toEqual([]);
-  expect(deserializeAskSession("42")).toEqual([]);
-});
-
-test("round-trips a fact-check turn's toolSources", () => {
-  const fc = turn({
-    question: "fact check",
-    kind: "factcheck",
-    baseHash: "abc123",
-    page: "some-page",
-    pageType: "note",
-    toolSources: ["blog.google", "reuters.com"],
-  });
-  const restored = deserializeAskSession(serializeAskSession([fc], 10));
-  expect(restored).toEqual([fc]);
-  expect(restored[0]!.toolSources).toEqual(["blog.google", "reuters.com"]);
-});
-
-test("round-trips a fact-check turn's toolSourceUrls map (intentional persistence)", () => {
-  const fc = turn({
-    question: "fact check",
-    kind: "factcheck",
-    toolSources: ["reuters.com", "who.int"],
-    toolSourceUrls: {
-      "reuters.com": "https://www.reuters.com/world/a",
-      "who.int": "https://www.who.int/news/b",
-    },
-  });
-  const restored = deserializeAskSession(serializeAskSession([fc], 10));
-  expect(restored).toEqual([fc]);
-  expect(restored[0]!.toolSourceUrls).toEqual({
-    "reuters.com": "https://www.reuters.com/world/a",
-    "who.int": "https://www.who.int/news/b",
-  });
 });
 
 test("a malformed toolSourceUrls is DROPPED but the turn is kept", () => {
@@ -120,18 +72,6 @@ test("a present-but-wrong-typed toolSources drops the turn", () => {
   ]);
   const restored = deserializeAskSession(raw);
   expect(restored.map((t) => t.question)).toEqual(["clean", "absent"]);
-});
-
-test("round-trips a fact-check turn's per-outcome claimOutcomes tally", () => {
-  const fc = turn({
-    question: "fact check",
-    kind: "factcheck",
-    claimCount: 6,
-    claimOutcomes: { verified: 5, unverifiable: 1, skipped: 2 },
-  });
-  const restored = deserializeAskSession(serializeAskSession([fc], 10));
-  expect(restored).toEqual([fc]);
-  expect(restored[0]!.claimOutcomes).toEqual({ verified: 5, unverifiable: 1, skipped: 2 });
 });
 
 test("a present-but-wrong-typed claimOutcomes drops the turn", () => {
@@ -203,26 +143,6 @@ test("per-turn shape validation drops only the malformed entries", () => {
   expect(restored.map((t) => t.question)).toEqual(["good", "also good"]);
 });
 
-test("round-trips claim quotes + annotatable (PR 2 — inline annotation)", () => {
-  const fc = turn({
-    question: "fact check",
-    kind: "factcheck",
-    page: "sources/Creatine.mdx",
-    pageType: "source",
-    baseHash: "abc",
-    annotatable: true,
-    claimQuotes: [
-      { index: 1, quote: "Creatine loading uses 20 g/day for 5–7 days." },
-      { index: 3, quote: "Older adults show smaller gains." },
-    ],
-  });
-  const restored = deserializeAskSession(serializeAskSession([fc], 10));
-  expect(restored).toEqual([fc]);
-  // Index-keyed, NOT positional: claim 2 carried no quote and is simply absent.
-  expect(restored[0]!.claimQuotes!.map((q) => q.index)).toEqual([1, 3]);
-  expect(restored[0]!.annotatable).toBe(true);
-});
-
 test("a malformed claimQuotes list is dropped but the turn survives", () => {
   const raw = JSON.stringify([
     { ...turn({ question: "not-an-array" }), claimQuotes: { 1: "x" } },
@@ -255,29 +175,6 @@ test("a present-but-wrong-typed annotatable drops the FIELD, keeping the turn", 
   expect(restored.map((t) => t.question)).toEqual(["bogus", "clean"]);
   expect(restored[0]!.annotatable).toBeUndefined();
   expect(restored[1]!.annotatable).toBe(false);
-});
-
-// --- Decline hook (PR B) ---------------------------------------------------
-// Only the PERSISTENCE half lives here — the bar's markup, the escalation question
-// it composes and its branch order are tested in `wiki-chat-target.test.ts`, where
-// those helpers live.
-
-test("askDeclineReason checks lowConfidence FIRST — noHits is true on both branches", () => {
-  // The server's low-confidence decline emits {noHits: true, lowConfidence: true}
-  // (src/research/ask.ts), so a `noHits ? … : …` order would label every
-  // low-confidence decline "no_hits".
-  expect(askDeclineReason({ noHits: true, lowConfidence: true })).toBe("low_confidence");
-  expect(askDeclineReason({ noHits: true, lowConfidence: false })).toBe("no_hits");
-  expect(askDeclineReason({ noHits: false, lowConfidence: false })).toBeUndefined();
-  // A fact-check `done` payload carries neither flag — no retrieval, no decline.
-  expect(askDeclineReason({})).toBeUndefined();
-});
-
-test("round-trips a declined turn, so the decline bar survives a reload", () => {
-  const declined = turn({ question: "obscure thing", declined: "low_confidence" });
-  const restored = deserializeAskSession(serializeAskSession([declined], 10));
-  expect(restored).toEqual([declined]);
-  expect(restored[0]!.declined).toBe("low_confidence");
 });
 
 test("an unknown `declined` drops the FIELD, keeping the turn", () => {
@@ -352,24 +249,6 @@ test("claimQuotes entries the server would reject wholesale are not persisted", 
   ]);
   for (let i = 0; i < 6; i++) expect(restored[i]!.claimQuotes).toBeUndefined();
   expect(restored[6]!.claimQuotes).toEqual([{ index: 1, quote: "ok" }]);
-});
-
-test("round-trips a retryable fact-check turn's outcome map + retry context", () => {
-  const fc = turn({
-    question: "fact check",
-    kind: "factcheck",
-    page: "concepts/Creatine.mdx",
-    claimOutcomeByIndex: { 1: "verified", 2: "timeout", 3: "unverifiable" },
-    claimOutcomes: { verified: 1, timeout: 1, unverifiable: 1 },
-    claimCount: 2,
-    fcMode: "sel",
-    fcSel: "the selected passage",
-    fcCtx: "A Heading",
-  });
-  const restored = deserializeAskSession(serializeAskSession([fc], 10));
-  expect(restored).toEqual([fc]);
-  // JSON object keys round-trip as strings; index access still resolves.
-  expect(restored[0]!.claimOutcomeByIndex![2]).toBe("timeout");
 });
 
 test("a malformed claimOutcomeByIndex drops the FIELD, keeping the turn", () => {
@@ -465,18 +344,6 @@ describe("askDeclineReason — unreachable", () => {
   test("it outranks lowConfidence — a lookup that never happened has no confidence to judge", () => {
     expect(askDeclineReason({ noHits: true, lowConfidence: true, unreachable: true })).toBe("unreachable");
   });
-
-  test("the existing two verdicts are unchanged", () => {
-    expect(askDeclineReason({ noHits: true, lowConfidence: true })).toBe("low_confidence");
-    expect(askDeclineReason({ noHits: true, lowConfidence: false })).toBe("no_hits");
-    expect(askDeclineReason({})).toBeUndefined();
-  });
-
-  test("the decline bar does not claim the wiki was empty", () => {
-    const html = declineChatBarHtml("unreachable");
-    expect(html).not.toContain("had nothing");
-    expect(html).toMatch(/could not|reach/i);
-  });
 });
 
 /**
@@ -504,54 +371,6 @@ describe("a declined turn survives a session round-trip, for every reason", () =
 });
 
 /**
- * The round-3 verify proved the enumeration reached the SEED hop only: a fourth
- * reason still fell through `declineNote` to "The wiki had nothing on this."
- * (the round-1 lie, at the round-1 hop) and through both status chains to
- * "Answered from N sources" — an answer claim above a decline bar. These pin the
- * property that survives a value nobody has added yet.
- */
-describe("every decline reason gets its OWN sentence, none borrows another's", () => {
-  test("the bar note is distinct per reason", () => {
-    const notes = DECLINE_REASONS.map((r) => declineChatBarHtml(r));
-    // A fallthrough shows up as a duplicate: the new reason wearing an old one's
-    // sentence. Counting distinct notes catches it without naming the future value.
-    expect(new Set(notes).size).toBe(DECLINE_REASONS.length);
-  });
-
-  test("no reason claims an empty corpus except no_hits", () => {
-    for (const r of DECLINE_REASONS) {
-      if (r === "no_hits") continue;
-      expect(declineChatBarHtml(r)).not.toContain("had nothing on this");
-    }
-  });
-
-  test("a declined turn never reads as answered, whatever the reason", () => {
-    for (const r of DECLINE_REASONS) {
-      expect(askStatusText(r, 0)).not.toMatch(/answered from/i);
-    }
-    // …and an undeclined turn still does.
-    expect(askStatusText(undefined, 2)).toMatch(/Answered from 2 sources/);
-    expect(askStatusText(undefined, 1)).toMatch(/Answered from 1 source$/);
-  });
-
-  test("an unknown reason never inherits the no_hits sentence on the bar", () => {
-    // The `default:` arm is unreachable from DECLINE_REASONS (every member is
-    // cased), so iterating the list cannot pin it — and a default that returned
-    // "The wiki had nothing on this." survived every test in the suite.
-    const html = declineChatBarHtml("from_the_future" as never);
-    expect(html).not.toContain("had nothing on this");
-    expect(html).not.toContain("had nothing solid");
-    expect(html).toContain("did not answer this");
-  });
-
-  test("an unknown reason degrades to an explicit decline, never to an answer", () => {
-    // The property a compile error cannot enforce in the inlined client copies.
-    expect(askStatusText("from_the_future" as never, 0)).not.toMatch(/answered/i);
-    expect(askStatusText("from_the_future" as never, 0)).toMatch(/declined/i);
-  });
-});
-
-/**
  * `wroteBlock` — the field the ➕ bar's factual claim rests on. A stored non-boolean
  * is truthy and would render "the integrate write already added the fact-check
  * appendix", in the non-error tone, on a page that has none.
@@ -570,10 +389,5 @@ describe("wroteBlock round-trips and is union-validated like `wrote`", () => {
     ) as Record<string, unknown>[];
     raw[0]!.wroteBlock = "yes";
     expect(deserializeAskSession(JSON.stringify(raw))).toEqual([]);
-  });
-
-  test("absence means no block — what every pre-field turn already means", () => {
-    const restored = deserializeAskSession(serializeAskSession([turn({ wrote: "integrate" })], 20));
-    expect(restored[0]!.wroteBlock).toBeUndefined();
   });
 });

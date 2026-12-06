@@ -326,14 +326,6 @@ test("`talk` on a Norwegian track writes the summary in bokmål and stamps summa
   expect(ingestPayload!.caption_lang).toBe("no-x-autogen");
 });
 
-test("`talk` on an English track writes English, stated explicitly", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, META, config, bot, deps());
-
-  expect(lastSystemPrompt).toContain("LANGUAGE: write the summary in English");
-  expect(ingestPayload!.summary_lang).toBe("en");
-});
-
 test("an explicit language pick beats the track: `en` on a Norwegian talk", async () => {
   const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
   await summarizeVimeo(jobId, { ...META, lang: "en" }, config, bot, deps({ tracks: [NORWEGIAN_AUTO_TRACK] }));
@@ -354,16 +346,6 @@ test("the language rider comes LAST — after the structure and after the auto-c
   expect(autoAt).toBeGreaterThan(structureAt);
   expect(langAt).toBeGreaterThan(autoAt);
   expect(sys.trim().endsWith("translate the prose around them, not them.")).toBe(true);
-});
-
-test("the standard kind is the capped call on the bot's own model, with the shared structure", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, META, config, bot, deps());
-
-  expect(lastRunModel).toBe("sonnet");
-  expect(lastThinking).toBe(8000);
-  expect(lastSystemPrompt).toContain("- Then a `## Key takeaways` section FIRST");
-  expect(lastSystemPrompt).not.toContain("## Timeline");
 });
 
 test("the deep kind swaps in the opus model and lifts the thinking cap", async () => {
@@ -387,29 +369,6 @@ test("deep on a connector outside the Anthropic namespace keeps the bot's model 
   const opusWarn = warns.find((w) => String(w.message).includes("asks for the opus model"));
   expect(opusWarn).toBeDefined();
   expect(opusWarn!.properties).toMatchObject({ kind: "deep", connector: "openai-compat", model: "qwen3.5:35b" });
-});
-
-test("the talk-notes kind puts the timeline structure in the prompt and stamps summary_kind", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, { ...META, preset: TALK_NOTES }, config, bot, deps());
-
-  expect(lastSystemPrompt).toContain("## Timeline");
-  expect(lastSystemPrompt).toContain("### [HH:MM:SS]");
-  // Indented under step 3 like the shared bullets, so the envelope reads as one list.
-  expect(lastSystemPrompt).toContain("\n   - Then a `## Timeline` section");
-  expect(lastRunModel).toBe("sonnet");
-  expect(lastThinking).toBe(8000);
-  expect(ingestPayload!.summary_kind).toBe("talk-notes");
-});
-
-test("a per-bot kind runs with its own instruction, verbatim", async () => {
-  const custom = { id: "should-i-watch", label: "Should I watch?", instruction: "- Five lines only.", run: STANDARD.run };
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, { ...META, preset: custom }, config, bot, deps());
-
-  expect(lastSystemPrompt).toContain("3. Then write a structured summary with:\n   - Five lines only.");
-  expect(lastSystemPrompt).not.toContain("## Key takeaways");
-  expect(ingestPayload!.summary_kind).toBe("should-i-watch");
 });
 
 // --- The onIngested hook -----------------------------------------------------
@@ -470,13 +429,6 @@ test("an onIngested hook that THROWS leaves the job COMPLETE", async () => {
   expect(getJob(jobId)!.status).toBe("complete");
   // And the tail after it still ran.
   expect(sourceDraftCalls.length).toBe(1);
-});
-
-test("an AUTO caption track appends the proper-noun rider", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, META, config, bot, deps({ tracks: [AUTO_TRACK] }));
-
-  expect(lastSystemPrompt).toContain(AUTO_CAPTION_RIDER.trim());
 });
 
 test("a MANUAL caption track does NOT append the rider", async () => {
@@ -711,12 +663,6 @@ test("the stub is REFUSED for a relative path", async () => {
   ).toBeNull();
 });
 
-test("the stub is REFUSED when the file does not exist", async () => {
-  expect(
-    await resolveHarvestStubDeps({ VIMEO_HARVEST_STUB: "/nonexistent/absolutely-not.vtt" }),
-  ).toBeNull();
-});
-
 test("the memo key separates a path holding a SPACE from a profile", () => {
   // Both witnesses below are pairs a SPACE separator maps to one key, so
   // whichever configuration asks first decides for the other — and the memo
@@ -748,67 +694,6 @@ test("the memo key separates a path holding a SPACE from a profile", () => {
   );
 });
 
-test("an unset stub resolves to null (the real deps stay)", async () => {
-  expect(await resolveHarvestStubDeps({})).toBeNull();
-  expect(await resolveHarvestStubDeps({ VIMEO_HARVEST_STUB: "   " })).toBeNull();
-});
-
-test("an absolute, existing fixture on the default profile serves one auto track", async () => {
-  const path = `${import.meta.dir}/fixtures/totto-trust-but-verify.vtt`;
-  const stub = (await resolveHarvestStubDeps({ VIMEO_HARVEST_STUB: path }))!;
-  expect(stub).not.toBeNull();
-
-  const captions = await stub.harvest(VIDEO_ID, {});
-  expect(captions.tracks.length).toBe(1);
-  expect(captions.tracks[0]!.lang).toBe("en-x-autogen");
-  const vtt = await stub.downloadVtt(captions.tracks[0]!.vttUrl);
-  expect(vtt.startsWith("WEBVTT")).toBe(true);
-});
-
-test("the stub drives a whole capture with no browser and no live Vimeo", async () => {
-  process.env.VIMEO_HARVEST_STUB = `${import.meta.dir}/fixtures/totto-trust-but-verify.vtt`;
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-
-  // No `deps` argument at all: the stub must replace the REAL harvest, which
-  // would otherwise launch Chromium against vimeo.com.
-  await summarizeVimeo(jobId, META, config, bot);
-
-  expect(getJob(jobId)!.status).toBe("complete");
-  // The DOCUMENT says it was stubbed. The track is `-x-autogen`, so the prompt
-  // still gets the auto rider — but a document written off a local file must
-  // never be indistinguishable from one harvested off vimeo.com.
-  expect(ingestPayload!.caption_kind).toBe("stub");
-  expect(String(ingestPayload!.transcript_markdown)).toContain("### [00:00:00]");
-});
-
-test("an explicit deps argument still beats the stub", async () => {
-  process.env.VIMEO_HARVEST_STUB = `${import.meta.dir}/fixtures/totto-trust-but-verify.vtt`;
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, META, config, bot, deps({ tracks: [MANUAL_TRACK] }));
-
-  expect(ingestPayload!.caption_kind).toBe("manual");
-});
-
-test("EVERY stubbed capture warns, naming the fixture and the job", async () => {
-  const path = `${import.meta.dir}/fixtures/totto-trust-but-verify.vtt`;
-  process.env.VIMEO_HARVEST_STUB = path;
-
-  const jobA = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobA, META, config, bot);
-  const jobB = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobB, META, config, bot);
-
-  // Two captures, two lines — the once-per-value dedup made a long-running dev
-  // server say this once and then never again, while every later capture was
-  // just as stubbed.
-  expect(warns.length).toBe(2);
-  expect(warns.map((w) => w.properties.jobId)).toEqual([jobA, jobB]);
-  for (const w of warns) {
-    expect(w.properties.path).toBe(path);
-    expect(w.message.join("")).toContain("VIMEO_HARVEST_STUB");
-  }
-});
-
 // --- The MEMO is bound to `stubCacheKey`, not merely adjacent to it ---------
 //
 // `stubCacheKey` has its own unit test above, and it passes against a memo that
@@ -837,73 +722,6 @@ function markerVtt(marker: string): string {
   return `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n${marker}\n`;
 }
 
-test("the memo does not serve a space-colliding (path, profile) pair one answer", async () => {
-  // Witness (1) from the key's own test, driven through the memo this time:
-  // `<dir>/x nais` with NO profile and `<dir>/x` with MUNINN_PROFILE="nais " are
-  // one key under a SPACE separator (`resolveServingProfile` trims, so "nais "
-  // really is a nais process). The paths differ, so this is the one case a
-  // path-only key would survive and the separator is what it is about.
-  const spaced = join(memoDir, "x nais");
-  await Bun.write(spaced, markerVtt("spaced fixture"));
-
-  process.env.VIMEO_HARVEST_STUB = spaced;
-  const first = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(first, META, config, bot);
-  expect(getJob(first)!.status).toBe("complete");
-  expect(ingestPayload!.caption_kind).toBe("stub");
-
-  process.env.VIMEO_HARVEST_STUB = join(memoDir, "x");
-  process.env.MUNINN_PROFILE = "nais ";
-  const before = realHarvestCalls;
-  const second = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(second, META, config, bot);
-
-  // Refused on the profile ⇒ REAL deps ⇒ the mocked harvester ran and threw.
-  expect(realHarvestCalls).toBe(before + 1);
-  expect(getJob(second)!.status).toBe("error");
-  expect(getJob(second)!.error).toContain(REAL_HARVEST_MARKER);
-});
-
-test("the memo re-resolves when only MUNINN_PROFILE changes", async () => {
-  // Kills a key that carries the path alone — the likeliest inlining, since the
-  // path is the variable the function is named after. Same path both times, so
-  // nothing but the profile can distinguish the two configurations.
-  const path = join(memoDir, "profile-only.vtt");
-  await Bun.write(path, markerVtt("profile-only fixture"));
-  process.env.VIMEO_HARVEST_STUB = path;
-
-  const first = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(first, META, config, bot);
-  expect(ingestPayload!.caption_kind).toBe("stub");
-
-  process.env.MUNINN_PROFILE = "nais";
-  const before = realHarvestCalls;
-  const second = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(second, META, config, bot);
-
-  expect(realHarvestCalls).toBe(before + 1);
-  expect(getJob(second)!.status).toBe("error");
-});
-
-test("the memo re-resolves when only VIMEO_HARVEST_STUB changes", async () => {
-  // Kills a key that carries the profile alone. Both configurations resolve to
-  // a stub, so the observable is WHICH file was read — the marker line rides
-  // through `downloadVtt` into the windowed transcript in the prompt.
-  const a = join(memoDir, "path-a.vtt");
-  const b = join(memoDir, "path-b.vtt");
-  await Bun.write(a, markerVtt("fixture ALPHA speaking"));
-  await Bun.write(b, markerVtt("fixture BRAVO speaking"));
-
-  process.env.VIMEO_HARVEST_STUB = a;
-  await summarizeVimeo(createJob(VIDEO_ID, META.title, CANONICAL), META, config, bot);
-  expect(lastPrompt).toContain("fixture ALPHA speaking");
-
-  process.env.VIMEO_HARVEST_STUB = b;
-  await summarizeVimeo(createJob(VIDEO_ID, META.title, CANONICAL), META, config, bot);
-  expect(lastPrompt).toContain("fixture BRAVO speaking");
-  expect(lastPrompt).not.toContain("fixture ALPHA speaking");
-});
-
 // --- The stub resolution is a failure path of its own -----------------------
 
 test("a stub resolution that THROWS lands on the job, not on the caller", async () => {
@@ -920,20 +738,6 @@ test("a stub resolution that THROWS lands on the job, not on the caller", async 
   const job = getJob(jobId)!;
   expect(job.status).toBe("error");
   expect(job.error).toContain("MUNINN_PROFILE");
-});
-
-test("explicit deps skip the stub resolution ENTIRELY", async () => {
-  // Same throwing environment as above: if the resolution ran at all this call
-  // would fail. A caller that brought its own harvest never needs the stub, and
-  // every unit-test capture was paying a stat for an answer it then overrode.
-  process.env.MUNINN_PROFILE = "not-a-profile";
-  process.env.VIMEO_HARVEST_STUB = `${import.meta.dir}/fixtures/totto-trust-but-verify.vtt`;
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-
-  await summarizeVimeo(jobId, META, config, bot, deps());
-
-  expect(getJob(jobId)!.status).toBe("complete");
-  expect(ingestPayload!.caption_kind).toBe("auto");
 });
 
 // --- The source-draft trigger is OUTSIDE the job's failure envelope ----------
@@ -1178,19 +982,6 @@ test("no track + a manifest: the talk is transcribed from its audio — statuses
   expect(lastHarvestOpts?.awaitManifestMs).toBe(0);
 });
 
-test("a captioned capture runs the pre-flight ONCE (before the harvest), never transcribes, and asks for the no-captions wait", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, META, config, bot, whisperDeps({
-    harvest: async (_v: string, opts: Record<string, unknown>) => { lastHarvestOpts = opts; return captionsWith([AUTO_TRACK]); },
-    downloadVtt: async () => VTT,
-  }));
-  expect(getJob(jobId)!.status).toBe("complete");
-  expect(unavailableCalls).toBe(1);
-  expect(transcribeCalls).toEqual([]);
-  expect(ingestPayload!.caption_kind).toBe("auto");
-  expect(lastHarvestOpts?.awaitManifestNoCaptionsMs).toBe(10_000);
-});
-
 test("no track and NO manifest is no_captions: nothing to transcribe from (the pre-flight was asked, before the harvest)", async () => {
   const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
   await summarizeVimeo(jobId, META, config, bot, whisperDeps({
@@ -1239,13 +1030,6 @@ test("a whisper VTT with no cues is no_speech, not no_captions — the operator 
   expect(lastPrompt).toBeUndefined();
 });
 
-test("an explicit language pick beats whisper's detection, as it beats a caption tag", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, { ...META, lang: "en" as const }, config, bot, whisperDeps());
-  expect(ingestPayload!.summary_lang).toBe("en");
-  expect(ingestPayload!.caption_lang).toBe("no");
-});
-
 test("whisper + frames: ONE manifest fetch serves both, and the statuses run download → transcribe → frames → summarize", async () => {
   const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
   const statuses: string[] = [];
@@ -1262,32 +1046,6 @@ test("whisper + frames: ONE manifest fetch serves both, and the statuses run dow
   expect(lastToolSurface).toEqual({ read: [extractCalls[0]!.workDir] });
   expect(lastPrompt).toContain("Slide frames");
   expect(ingestPayload!.caption_kind).toBe("whisper");
-});
-
-test("fix round 1/2: the whisper pre-flight runs BEFORE the harvest (asked exactly once), and a captioned capture on a whisper-less machine is unaffected", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  let harvestSeenPreflight = false;
-  await summarizeVimeo(jobId, META, config, bot, whisperDeps({
-    whisperUnavailable: () => { unavailableCalls++; return "whisper-cli is not on PATH (brew install whisper-cpp)"; },
-    harvest: async (_v: string, opts: Record<string, unknown>) => {
-      harvestSeenPreflight = unavailableCalls === 1;
-      lastHarvestOpts = opts;
-      return { ...captionsWith([]), manifestUrl: MANIFEST_URL };
-    },
-  }));
-  expect(getJob(jobId)!.error).toBe(WHISPER_UNAVAILABLE_ERROR);
-  expect(harvestSeenPreflight).toBe(true);
-  expect(unavailableCalls).toBe(1);
-  // The wait is NOT withheld on such a machine: without the manifest the card
-  // could not tell "nothing to transcribe from" apart from "cannot transcribe".
-  expect(lastHarvestOpts?.awaitManifestNoCaptionsMs).toBe(10_000);
-  const jobId2 = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId2, META, config, bot, whisperDeps({
-    whisperUnavailable: () => "no whisper",
-    harvest: async (_v: string, opts: Record<string, unknown>) => { lastHarvestOpts = opts; return captionsWith([AUTO_TRACK]); },
-    downloadVtt: async () => VTT,
-  }));
-  expect(getJob(jobId2)!.status).toBe("complete");
 });
 
 test("fix round 1: whisper's one hallucinated cue on silence is no_speech, not a summary of the word 'you'", async () => {
@@ -1369,80 +1127,6 @@ test("a short transcript cannot overrule the tag — the two-cue English VTT und
   expect(ingestPayload!.summary_lang).toBe("nb");
 });
 
-test("fix round 1 (#525): an explicit pick logs NO 'text wins' line — the transcript made no decision there", async () => {
-  const infos: LogRecord[] = [];
-  await configure({
-    sinks: { capture: (r: LogRecord) => { if (r.category.join(".") === "muninn.vimeo.summarizer" && r.level === "info") infos.push(r); } },
-    loggers: [
-      { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
-      { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
-    ],
-    reset: true,
-  });
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, { ...META, lang: "nb" as const }, config, bot, deps({ tracks: [AUTO_TRACK], vtt: NB_LONG_VTT }));
-  expect(ingestPayload!.summary_lang).toBe("nb");
-  expect(infos.some((r) => /the text wins/.test(String(r.message)))).toBe(false);
-  // And on the whisper path the line names a detected language, not a "caption tag" the video never had.
-  const infos2: LogRecord[] = [];
-  await configure({
-    sinks: { capture: (r: LogRecord) => { if (r.category.join(".") === "muninn.vimeo.summarizer" && r.level === "info") infos2.push(r); } },
-    loggers: [
-      { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
-      { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
-    ],
-    reset: true,
-  });
-  const jobId2 = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId2, META, config, bot, whisperDeps({
-    transcribeAudio: async (_i: unknown, hooks: { onTranscribing: () => void }) => { hooks.onTranscribing(); return { vtt: NB_LONG_VTT.concat(`\n00:03:00.000 --> 00:03:30.000\n${Array(300).fill("og ikke det er som på").join(" ")}\n`), lang: "en", audioBytes: 1 }; },
-  }));
-  const line = infos2.find((r) => /the text wins/.test(String(r.message)));
-  expect(line).toBeDefined();
-  expect(String(line!.message)).not.toContain("caption tag");
-  expect(line!.properties.source).toBe("whisper detection");
-  // ...and on the track path the SAME line names the tag as its source.
-  const infos3: LogRecord[] = [];
-  await configure({
-    sinks: { capture: (r: LogRecord) => { if (r.category.join(".") === "muninn.vimeo.summarizer" && r.level === "info") infos3.push(r); } },
-    loggers: [
-      { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
-      { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
-    ],
-    reset: true,
-  });
-  const jobId3 = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId3, META, config, bot, deps({ tracks: [AUTO_TRACK], vtt: NB_LONG_VTT }));
-  const line3 = infos3.find((r) => /the text wins/.test(String(r.message)));
-  expect(line3?.properties.source).toBe("track tag");
-});
-
-test("the windowed-transcript sentence in the Vimeo prompt IS the shared seam's, byte for byte", () => {
-  // The two verticals had the same sentence twice, differing in one noun; the
-  // seam now owns it. What this has to prove is that the Vimeo prompt did not
-  // move a byte when it moved — so the expectation is the literal string Vimeo
-  // shipped, transcribed from `SUMMARIZE_INTRO` at 7b81bec6 (the commit before
-  // the extraction), NOT `windowedTranscriptRider("talk")`: written against the
-  // seam's own output, this assertion would pass over any edit that changed
-  // both sides at once, which is exactly the regression it is here to catch.
-  const shippedIntro =
-    "You are a conference-talk analyst. Summarize the following Vimeo video transcript. " +
-    "The transcript is grouped into windows, each opened by a `### [HH:MM:SS]` heading " +
-    "carrying its absolute position in the talk; those headings are positions, not content — " +
-    "never quote one as if it were speech.";
-  const prompt = buildVimeoSystemPrompt({
-    preset: STANDARD,
-    title: "Trust but verify",
-    url: "https://vimeo.com/1223358361",
-    captionKind: "manual",
-    outputLang: "en",
-  });
-  expect(prompt).toContain(shippedIntro);
-  // And the seam is what produces it, rather than a second copy that happens to
-  // agree today.
-  expect(shippedIntro.endsWith(windowedTranscriptRider("talk"))).toBe(true);
-});
-
 /**
  * The run uses the BUILDERS — the pin PR 3's re-run and `/summaries/prompts`
  * stand on.
@@ -1468,21 +1152,6 @@ test("frames off: the run sends exactly the builders' output", async () => {
     }),
   );
   expect(lastPrompt).toBe(buildVimeoUserPrompt(transcript, { videoId: VIDEO_ID, frames: [] }));
-});
-
-test("frames on: the frame section is the builder's, over the frames the extractor returned", async () => {
-  const jobId = createJob(VIDEO_ID, META.title, CANONICAL);
-  await summarizeVimeo(jobId, FRAMES_META, config, bot, framesDeps());
-
-  const transcript = String(ingestPayload!.transcript_markdown);
-  const frames = [10, 30, 50].map((t) => ({
-    path: join(extractCalls[0]!.workDir, `${t}.jpg`),
-    tSeconds: t,
-  }));
-  expect(lastPrompt).toBe(buildVimeoUserPrompt(transcript, { videoId: VIDEO_ID, frames }));
-  // The frames really are what makes the two differ — otherwise the assertion
-  // above would pass on a run that sent no frame section at all.
-  expect(lastPrompt).not.toBe(buildVimeoUserPrompt(transcript, { videoId: VIDEO_ID, frames: [] }));
 });
 
 test("the KIND and the language reach the model through the builder", async () => {

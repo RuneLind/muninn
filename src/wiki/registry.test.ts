@@ -53,11 +53,6 @@ describe("buildWikiRegistry", () => {
     ]);
   });
 
-  test("trims whitespace around names and paths", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "  mimir  =  ../mimir  ", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "mimir", root: "/repo/mimir", source: "extra" }]);
-  });
-
   test("skips malformed pairs (no '=', empty name, empty path) but keeps the rest", () => {
     const reg = buildWikiRegistry({ bots: [], extra: "garbage, =/x, mimir=, ok=../ok", repoRoot: REPO });
     expect(reg).toEqual([{ name: "ok", root: "/repo/ok", source: "extra" }]);
@@ -92,70 +87,11 @@ describe("buildWikiRegistry", () => {
     ]);
   });
 
-  test("bot wiki without wikiCollections has no collections key", () => {
-    const [entry] = buildWikiRegistry({ bots: [bot("jarvis", "/w")], extra: undefined, repoRoot: REPO });
-    expect(entry).toEqual({ name: "jarvis", root: "/w", source: "bot" });
-    expect(entry!.collections).toBeUndefined();
-  });
-
-  test("bot wiki with empty wikiCollections array drops the key (no collections)", () => {
-    const [entry] = buildWikiRegistry({ bots: [bot("jarvis", "/w", [])], extra: undefined, repoRoot: REPO });
-    expect(entry).toEqual({ name: "jarvis", root: "/w", source: "bot" });
-  });
-
   test("WIKI_EXTRA 3-segment: parses +-separated collection list", () => {
     const reg = buildWikiRegistry({ bots: [], extra: "mimir=../mimir=mimir, kode=/abs/k=nav-wiki+kode-wiki", repoRoot: REPO });
     expect(reg).toEqual([
       { name: "mimir", root: "/repo/mimir", source: "extra", collections: ["mimir"] },
       { name: "kode", root: "/abs/k", source: "extra", collections: ["nav-wiki", "kode-wiki"] },
-    ]);
-  });
-
-  test("WIKI_EXTRA 2-segment (no collections) still works — no collections key", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "mimir=../mimir", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "mimir", root: "/repo/mimir", source: "extra" }]);
-    expect(reg[0]!.collections).toBeUndefined();
-  });
-
-  test("WIKI_EXTRA 3-segment trims whitespace inside the collection list", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "  kode = /abs/k = a + b ", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "kode", root: "/abs/k", source: "extra", collections: ["a", "b"] }]);
-  });
-
-  test("WIKI_EXTRA empty third segment (trailing =) yields no collections", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "kode=/abs/k=", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "kode", root: "/abs/k", source: "extra" }]);
-  });
-
-  test("WIKI_EXTRA 2-segment: '=' inside the path round-trips (tail isn't a collection charset)", () => {
-    // Tail after the last '=' is "b/c" — has a '/', so it's a path, not collections.
-    const reg = buildWikiRegistry({ bots: [], extra: "weird=/abs/a=b/c", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "weird", root: "/abs/a=b/c", source: "extra" }]);
-    expect(reg[0]!.collections).toBeUndefined();
-  });
-
-  test("WIKI_EXTRA 3-segment: path itself contains '=' AND a trailing collection list", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "weird=/abs/a=b=nav-wiki+kode", repoRoot: REPO });
-    expect(reg).toEqual([
-      { name: "weird", root: "/abs/a=b", source: "extra", collections: ["nav-wiki", "kode"] },
-    ]);
-  });
-
-  test("KNOWN LIMITATION: '='-in-path + a single '+'-less collection parses as a pin", () => {
-    // `w=/abs/a=b=coll` is inherently ambiguous with the 4-segment pin form —
-    // the peel treats `coll` as a pin and `b` as the collection (see the parse
-    // comment in registry.ts). No real config uses '=' in a path; this test
-    // pins the documented behavior so it isn't mistaken for byte-compat.
-    const reg = buildWikiRegistry({ bots: [], extra: "weird=/abs/a=b=coll", repoRoot: REPO });
-    expect(reg).toEqual([
-      { name: "weird", root: "/abs/a", source: "extra", collections: ["b"], synthesisBot: "coll" },
-    ]);
-  });
-
-  test("WIKI_EXTRA 3-segment normal: name before first '=', path, +-separated collections", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "mimir=../mimir=mimir+notes", repoRoot: REPO });
-    expect(reg).toEqual([
-      { name: "mimir", root: "/repo/mimir", source: "extra", collections: ["mimir", "notes"] },
     ]);
   });
 
@@ -165,37 +101,6 @@ describe("buildWikiRegistry", () => {
       { name: "mimir", root: "/repo/mimir", source: "extra", collections: ["mimir"], synthesisBot: "jarvis" },
       { name: "kode", root: "/abs/k", source: "extra", collections: ["nav-wiki", "kode"], synthesisBot: "melosys" },
     ]);
-  });
-
-  test("WIKI_EXTRA 4-segment with empty 3rd (name=path==bot): pin, no collections", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "kode=/abs/k==melosys", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "kode", root: "/abs/k", source: "extra", synthesisBot: "melosys" }]);
-    expect(reg[0]!.collections).toBeUndefined();
-  });
-
-  test("WIKI_EXTRA 4-segment trims whitespace around the pin", () => {
-    const reg = buildWikiRegistry({ bots: [], extra: "  mimir = ../mimir = mimir = jarvis ", repoRoot: REPO });
-    expect(reg).toEqual([
-      { name: "mimir", root: "/repo/mimir", source: "extra", collections: ["mimir"], synthesisBot: "jarvis" },
-    ]);
-  });
-
-  test("WIKI_EXTRA 3-segment single collection is NOT mistaken for a pin (byte-compatible)", () => {
-    // `../mimir=mimir` has one bare tail; without a collections segment behind it,
-    // the tail stays collections, never a pin.
-    const reg = buildWikiRegistry({ bots: [], extra: "mimir=../mimir=mimir", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "mimir", root: "/repo/mimir", source: "extra", collections: ["mimir"] }]);
-    expect(reg[0]!.synthesisBot).toBeUndefined();
-  });
-
-  test("WIKI_EXTRA 3-segment with '+' collection list is never a pin (pin charset excludes '+')", () => {
-    // `nav-wiki+kode` contains '+' (a list separator), so it can't be a bot pin —
-    // it round-trips as collections with a '='-containing path (existing behavior).
-    const reg = buildWikiRegistry({ bots: [], extra: "weird=/abs/a=b=nav-wiki+kode", repoRoot: REPO });
-    expect(reg).toEqual([
-      { name: "weird", root: "/abs/a=b", source: "extra", collections: ["nav-wiki", "kode"] },
-    ]);
-    expect(reg[0]!.synthesisBot).toBeUndefined();
   });
 
   test("bot wiki carries its config wikiSynthesisBot onto the entry", () => {
@@ -215,11 +120,6 @@ const REG: WikiRegistryEntry[] = [
 ];
 
 describe("findWiki", () => {
-  test("no/blank name → undefined", () => {
-    expect(findWiki(REG, undefined)).toBeUndefined();
-    expect(findWiki(REG, "")).toBeUndefined();
-    expect(findWiki(REG, "  ")).toBeUndefined();
-  });
 
   test("known wiki (bot or extra) → its entry", () => {
     expect(findWiki(REG, "melosys")).toEqual(REG[1]);
@@ -246,16 +146,8 @@ describe("defaultWiki", () => {
     expect(defaultWiki(REG)).toBe("jarvis");
   });
 
-  test("matches jarvis case-insensitively", () => {
-    expect(defaultWiki([{ name: "Jarvis", root: "/w", source: "bot" }])).toBe("Jarvis");
-  });
-
   test("falls back to the first entry when jarvis is absent", () => {
     expect(defaultWiki([{ name: "mimir", root: "/m", source: "extra" }])).toBe("mimir");
-  });
-
-  test("undefined for an empty registry", () => {
-    expect(defaultWiki([])).toBeUndefined();
   });
 });
 

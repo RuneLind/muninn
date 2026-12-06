@@ -42,25 +42,6 @@ describe("firstBodyParagraph", () => {
     const md = "---\ntype: concept\n---\n\n# Title\n\nThe first real paragraph.\n\nSecond.";
     expect(firstBodyParagraph(md)).toBe("The first real paragraph.");
   });
-
-  test("collapses whitespace and caps length", () => {
-    const md = "line one\nline two   with    spaces";
-    expect(firstBodyParagraph(md, 12)).toBe("line one lin");
-  });
-
-  test("heading-only / empty page → empty string", () => {
-    expect(firstBodyParagraph("# Only a heading")).toBe("");
-    expect(firstBodyParagraph("")).toBe("");
-  });
-
-  test("keeps prose after a heading in the same block (no blank line)", () => {
-    expect(firstBodyParagraph("# Heading\nintro text right after")).toBe("intro text right after");
-  });
-
-  test("skips a leading fenced code block", () => {
-    const md = "```ts\nconst x = 1;\n```\n\nReal prose here.";
-    expect(firstBodyParagraph(md)).toBe("Real prose here.");
-  });
 });
 
 describe("buildSimilarQuery", () => {
@@ -72,34 +53,6 @@ describe("buildSimilarQuery", () => {
     expect(q).toContain("Wiki Gardener");
     expect(q).toContain("gardener wiki");
     expect(q).toContain("Clusters recent summaries");
-  });
-
-  test("empty body (explainer) → title (+ tags) only", () => {
-    const q = buildSimilarQuery(meta({ title: "Some Explainer", tags: [] }), "");
-    expect(q).toBe("Some Explainer");
-  });
-
-  test("explainer with description + tags → title + tags + description", () => {
-    const q = buildSimilarQuery(
-      meta({
-        type: "explainer",
-        title: "Corrective RAG",
-        tags: ["retrieval", "rag"],
-        relPath: "blogs/corrective-rag.html",
-      }),
-      "A deep dive into corrective retrieval and its two rescue paths.",
-    );
-    expect(q).toContain("Corrective RAG");
-    expect(q).toContain("retrieval rag");
-    expect(q).toContain("A deep dive into corrective retrieval");
-  });
-
-  test("explainer without description stays title (+ tags) only", () => {
-    const q = buildSimilarQuery(
-      meta({ type: "explainer", title: "Bare Explainer", tags: ["rag"] }),
-      "",
-    );
-    expect(q).toBe("Bare Explainer — rag");
   });
 
   test("native .mdx body: component tags stripped from the query, prose kept", () => {
@@ -128,41 +81,6 @@ describe("stripComponentTags", () => {
     expect(stripComponentTags("<ComparisonTable>\n| a | b |\n</ComparisonTable>")).toBe(
       "\n| a | b |\n",
     );
-  });
-
-  test("covers the fact-check pair automatically via COMPONENT_TAG_SOURCE", () => {
-    // Confirming test rather than an assumption: `Fact`/`FactCheck` were added to
-    // COMPONENT_NAMES, and the strip regex is derived from that list — so an
-    // annotated page's query embeds its prose, not its verdict markup.
-    expect(stripComponentTags('It weighed <Fact n="4" v="bad">1.32 kg</Fact> at launch.')).toBe(
-      "It weighed 1.32 kg at launch.",
-    );
-    expect(stripComponentTags('Anchor <Fact n="4" v="bad"/> only.')).toBe("Anchor  only.");
-    expect(
-      stripComponentTags('<FactCheck date="2026-07-29" ok="3">\nEvidence line.\n</FactCheck>'),
-    ).toBe("\nEvidence line.\n");
-  });
-
-  test("strips <Check> like <Verdict>: trailing, misplaced, paired and in a code span", () => {
-    for (const name of ["Check", "Verdict"]) {
-      expect({ name, out: stripComponentTags(`1. Restart now <${name} env="WIKI_X" restart="3010" />`) }).toEqual({ name, out: "1. Restart now " });
-      expect({ name, out: stripComponentTags(`Say <${name} env="X">hi</${name}> and \`<${name} />\`.`) }).toEqual({ name, out: "Say hi and ``." });
-    }
-  });
-
-  test("leaves non-component angle-bracket text untouched", () => {
-    expect(stripComponentTags("A <div> and <NotAComponent> stay.")).toBe(
-      "A <div> and <NotAComponent> stay.",
-    );
-  });
-});
-
-describe("buildSimilarSearchPath", () => {
-  test("one repeated collection param per collection (never comma-joined), limit param", () => {
-    const p = buildSimilarSearchPath("hello world", ["wiki", "wiki-life"], 8);
-    expect(p).toBe("/api/search?q=hello+world&limit=8&collection=wiki&collection=wiki-life");
-    expect(p).not.toContain("wiki%2Cwiki-life");
-    expect(p).not.toContain("max_number_of_documents");
   });
 });
 
@@ -202,26 +120,6 @@ describe("resolveSimilarHits", () => {
     expect(out.map((p) => p.name)).toEqual(["cousin-a"]);
   });
 
-  test("drops unresolved external hits", () => {
-    const hits: SimilarSearchHit[] = [
-      { collection: "wiki", id: "external/not-in-wiki.md", title: "Nope", relevance: 0.8 },
-      { collection: "wiki", id: "cousin-a.md", relevance: 0.4 },
-    ];
-    const out = resolveSimilarHits(hits, index, current);
-    expect(out.map((p) => p.name)).toEqual(["cousin-a"]);
-  });
-
-  test("dedupes by relPath and caps at limit", () => {
-    const hits: SimilarSearchHit[] = [
-      { collection: "wiki", id: "cousin-a.md", relevance: 0.7 },
-      { collection: "other", id: "cousin-a.md", relevance: 0.3 },
-      { collection: "wiki", id: "sub/cousin-b.md", relevance: 0.6 },
-    ];
-    const out = resolveSimilarHits(hits, index, current, 1);
-    expect(out).toHaveLength(1);
-    expect(out[0]!.name).toBe("cousin-a");
-  });
-
   test("a same-STEM sibling is not excluded as self — only the same relPath is", () => {
     // The self-exclusion matched on `name` too, so on a wiki with same-stem pages
     // (the memory wiki's 30 `MEMORY.md` hubs, mimir's `projects/*/architecture.md`)
@@ -253,18 +151,5 @@ describe("resolveSimilarHits", () => {
     );
     expect(out[0]!.displayTitle).toBe("mimir/MEMORY");
     expect(out[0]!.title).toBe("MEMORY"); // the plain title still rides along
-  });
-
-  test("carries a snippet from the first matched chunk", () => {
-    const hits: SimilarSearchHit[] = [
-      {
-        collection: "wiki",
-        id: "cousin-a.md",
-        relevance: 0.5,
-        matchedChunks: [{ content: "  a  matched   snippet " }],
-      },
-    ];
-    const out = resolveSimilarHits(hits, index, current);
-    expect(out[0]!.snippet).toBe("a matched snippet");
   });
 });

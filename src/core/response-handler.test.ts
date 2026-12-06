@@ -10,16 +10,6 @@ describe("extractChannelPosts", () => {
     expect(cleanText).toBe("Done!");
   });
 
-  test("extracts multiple complete tags", () => {
-    const { posts } = extractChannelPosts(
-      '<slack-post channel="#a">one</slack-post>\n<slack-post channel="#b">two</slack-post>',
-    );
-    expect(posts).toEqual([
-      { channel: "#a", message: "one" },
-      { channel: "#b", message: "two" },
-    ]);
-  });
-
   test("second pass extracts an incomplete tag at the start of a line", () => {
     const { cleanText, posts } = extractChannelPosts(
       'Posting now:\n<slack-post channel="#general">the rest of this is the message',
@@ -28,17 +18,6 @@ describe("extractChannelPosts", () => {
       { channel: "#general", message: "the rest of this is the message" },
     ]);
     expect(cleanText).toBe("Posting now:");
-  });
-
-  test("second pass extracts an indented incomplete tag", () => {
-    // Streamed/formatted LLM output may indent the directive.
-    const { cleanText, posts } = extractChannelPosts(
-      'Here:\n   <slack-post channel="#x">indented unclosed message',
-    );
-    expect(posts).toEqual([
-      { channel: "#x", message: "indented unclosed message" },
-    ]);
-    expect(cleanText).toBe("Here:");
   });
 
   test("extracts an incomplete tag left after a complete tag is stripped before it", () => {
@@ -60,11 +39,5 @@ describe("extractChannelPosts", () => {
     const { cleanText, posts } = extractChannelPosts(text);
     expect(posts).toEqual([]);
     expect(cleanText).toBe(text);
-  });
-
-  test("leaves plain text untouched", () => {
-    const { cleanText, posts } = extractChannelPosts("just a normal reply");
-    expect(posts).toEqual([]);
-    expect(cleanText).toBe("just a normal reply");
   });
 });

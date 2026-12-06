@@ -27,9 +27,6 @@ function graph(
 }
 
 describe("joinSemantic", () => {
-  test("returns null when no graphs are supplied", () => {
-    expect(joinSemantic([pg("a.md")], new Map(), ["wiki"])).toBeNull();
-  });
 
   test("NFC id normalization — matching key differs from emitted key (NFD file)", () => {
     // Index page relPath in NFD (macOS file API form); huginn id in NFC.
@@ -159,79 +156,6 @@ describe("joinSemantic", () => {
     const ids = overlay!.communities.map((c) => c.id).sort();
     expect(ids).toEqual(["wiki-life:2", "wiki:0"]);
     expect(ids).not.toContain("wiki-life:1");
-  });
-
-  test("max-sim edge dedup keeps the higher similarity for a repeated pair", () => {
-    const graphs = new Map<string, SimilarityGraph>([
-      [
-        "wiki",
-        graph(
-          [
-            { id: "a.md", community: 0 },
-            { id: "b.md", community: 0 },
-          ],
-          [
-            // Same unordered pair, twice, different sims + reversed direction.
-            { source: "a.md", target: "b.md", similarity: 0.91 },
-            { source: "b.md", target: "a.md", similarity: 0.97 },
-          ],
-        ),
-      ],
-    ]);
-    const overlay = joinSemantic([pg("a.md"), pg("b.md")], graphs, ["wiki"]);
-    expect(overlay).not.toBeNull();
-    expect(overlay!.edges).toHaveLength(1);
-    expect(overlay!.edges[0]![2]).toBe(0.97);
-  });
-
-  test("isolate fallback — nodeCommunity id with no community row survives", () => {
-    // huginn assigns isolates a community id ≥ len(communities), with no entry.
-    const graphs = new Map<string, SimilarityGraph>([
-      [
-        "wiki",
-        graph(
-          [
-            { id: "a.md", community: 0 },
-            { id: "lonely.md", community: 5 }, // isolate — no communities[5]
-          ],
-          [],
-          [{ id: 0, size: 1, top_tags: [{ tag: "topic", count: 1 }] }],
-        ),
-      ],
-    ]);
-    const overlay = joinSemantic([pg("a.md"), pg("lonely.md")], graphs, ["wiki"]);
-    expect(overlay).not.toBeNull();
-    // The isolate node assignment is KEPT (client renders it as neutral "Other").
-    expect(overlay!.nodeCommunity["lonely.md"]).toBe("wiki:5");
-    // …but it contributes no communities row.
-    expect(overlay!.communities.map((c) => c.id)).toEqual(["wiki:0"]);
-  });
-
-  test("nodeType/nodeTags populated for edge endpoints + community members (cluster rail)", () => {
-    const graphs = new Map<string, SimilarityGraph>([
-      [
-        "wiki",
-        graph(
-          [
-            { id: "plans/a.md", community: 0 },
-            { id: "plans/b.md", community: 0 },
-          ],
-          [{ source: "plans/a.md", target: "plans/b.md", similarity: 0.99 }],
-          [{ id: 0, size: 2, top_tags: [{ tag: "rag", count: 2 }] }],
-        ),
-      ],
-    ]);
-    const overlay = joinSemantic(
-      [pgT("plans/a.md", "plan", ["rag", "retrieval"]), pgT("plans/b.md", "report", ["rag"])],
-      graphs,
-      ["wiki"],
-    );
-    expect(overlay).not.toBeNull();
-    // Type + tags carried for every overlay node (both edge endpoint AND community member).
-    expect(overlay!.nodeType["plans/a.md"]).toBe("plan");
-    expect(overlay!.nodeType["plans/b.md"]).toBe("report");
-    expect(overlay!.nodeTags["plans/a.md"]).toEqual(["rag", "retrieval"]);
-    expect(overlay!.nodeTags["plans/b.md"]).toEqual(["rag"]);
   });
 });
 

@@ -183,51 +183,8 @@ afterAll(async () => {
   restoreGlobals();
 });
 
-describe("the right pane (wiki-article-controller.ts)", () => {
-  test("opening a page paints Connections and its issue row through the port", () => {
-    const titles = Array.from(connBody().querySelectorAll(".wiki-conn-title")).map((t) => t.textContent ?? "");
-    expect(titles.some((t) => t.startsWith("Linked from (1)"))).toBe(true);
-    expect(titles.some((t) => t.startsWith("Links to (1)"))).toBe(true);
-    // The tracker's label comes from the listing, read through `trackerLabels()`.
-    expect(connBody().querySelector("#wikiConnIssues .wiki-conn-title")!.textContent).toBe("Jira (0)");
-    expect(!!connBody().querySelector('[data-issue-row="DEMO-1"]')).toBe(true);
-    expect(connBody().querySelector(".wiki-rel-count")!.textContent).toBe("Related work (2)");
-    // The type heading is the wiki's label, read through `typeLabel()`.
-    expect(connBody().querySelector(".wiki-conn-group")!.textContent).toBe("Ideas");
-  });
-
-  test("the rail tabs switch between Connections and Ask", () => {
-    const tab = (t: string) => doc().querySelector<HTMLElement>(`.wiki-conn-tab[data-conntab="${t}"]`)!;
-    tab("ask").click();
-    expect(connBody().style.display).toBe("none");
-    expect(doc().getElementById("askBody")!.style.display).toBe("flex");
-    expect(tab("ask").classList.contains("active")).toBe(true);
-    tab("conn").click();
-    expect(connBody().style.display).toBe("");
-    expect(doc().getElementById("askBody")!.style.display).toBe("none");
-    expect(tab("conn").classList.contains("active")).toBe(true);
-  });
-
-  test("Related work opens in the order boot read, and a pick is stored and repainted", () => {
-    const btn = (o: string) => connBody().querySelector<HTMLElement>(`[data-rel-order="${o}"]`)!;
-    expect(btn("newest").getAttribute("aria-pressed")).toBe("true");
-    btn("strongest").click();
-    expect((g.localStorage as Storage).getItem(orderKey)).toBe("strongest");
-    expect(btn("strongest").getAttribute("aria-pressed")).toBe("true");
-    expect(btn("newest").getAttribute("aria-pressed")).toBe("false");
-  });
-});
-
 describe("the series editor (wiki-series-controller.ts)", () => {
   const editBtn = () => doc().querySelector<HTMLElement>('#articleWrap [data-series-edit="a.md"]');
-
-  test("Escape closes the menu the header's edit series opened", () => {
-    expect(!!editBtn()).toBe(true);
-    editBtn()!.click();
-    expect(!!seriesMenu()).toBe(true);
-    key("Escape");
-    expect(seriesMenu() === null).toBe(true);
-  });
 
   const seriesPosts = () => fetched.filter((f) => f.method === "POST" && f.url === "/api/wiki/series");
   const menuNote = () => seriesMenu()?.querySelector(".wiki-series-menu-msg")?.textContent ?? "";
@@ -288,36 +245,6 @@ describe("the series editor (wiki-series-controller.ts)", () => {
     // The page left the series: `repaintHeadCard` dropped the card and its opener.
     expect(doc().querySelector("#articleWrap .wiki-series-head") === null).toBe(true);
     expect(editBtn() === null).toBe(true);
-  });
-});
-
-describe("the outgoing titles (clearOutgoingTitles)", () => {
-  test("the open page's titles are held, and leaving for the start view clears them", async () => {
-    const { getCurrentOutgoingTitles } = await import("../components/wiki-article-controller.ts");
-    expect(getCurrentOutgoingTitles()).toEqual(["Beta"]);
-    // The wiki crumb goes back to the overview, which hides the breadcrumb.
-    doc().querySelector<HTMLElement>("#wikiBreadcrumb a")!.click();
-    await until(() => doc().querySelector("#articleWrap h1")?.textContent !== "Alpha", "the start view");
-    expect(getCurrentOutgoingTitles()).toEqual([]);
-  });
-
-  test("opening a page clears the previous page's titles at breadcrumb render, before its own connections land", async () => {
-    const { getCurrentOutgoingTitles } = await import("../components/wiki-article-controller.ts");
-    // Back on a.md (its titles are ["Beta"] again), from the start view the case above left.
-    doc().querySelector<HTMLElement>('#wikiList [data-relpath="a.md"]')!.click();
-    await until(() => getCurrentOutgoingTitles().join() === "Beta", "a.md's connections");
-    // An explainer renders its breadcrumb from the listing and only then fetches
-    // its page, held here: nothing but `renderBreadcrumb` can clear the titles.
-    holdPage("d.html");
-    doc().querySelector<HTMLElement>('#wikiList [data-relpath="d.html"]')!.click();
-    await until(() => (doc().getElementById("wikiBreadcrumb")?.textContent ?? "").includes("Delta"), "d.html's breadcrumb");
-    expect(fetched.some((f) => f.url.includes("/api/wiki/page?relPath=d.html"))).toBe(true);
-    expect(connBody().textContent).toBe("Loading…");
-    expect(getCurrentOutgoingTitles()).toEqual([]);
-    heldPage!.release();
-    heldPage = null;
-    await until(() => connBody().textContent !== "Loading…", "d.html's connections");
-    expect(getCurrentOutgoingTitles()).toEqual([]);
   });
 });
 

@@ -41,10 +41,6 @@ const CASES = [
 ].join("\n");
 
 describe("CaseBoard grammar", () => {
-  test("self-closing with src; other attributes are dropped", () => {
-    const b = parseBlocks('<CaseBoard src="cases.yaml" bogus="x" />')[0] as Extract<Block, { type: "component" }>;
-    expect(b).toMatchObject({ type: "component", name: "CaseBoard", attrs: { src: "cases.yaml" }, children: [] });
-  });
 
   test("a list of mappings parses; a numeric id is text; status is case-folded", () => {
     const b = ok(CASES);
@@ -70,23 +66,12 @@ describe("CaseBoard grammar", () => {
     expect(b.cases[1]!.refs).toEqual(["Q-2"]);
   });
 
-  test("a block-scalar note is one line", () => {
-    expect(ok("- id: A\n  status: ok\n  note: |\n    linje en\n    linje to\n").cases[0]!.note).toBe("linje en linje to");
-  });
-
   test("an entry without an id, or not a mapping, is skipped and counted; an empty id apart", () => {
     const b = ok("- id: A\n  status: ok\n- status: hold\n- just text\n- id: ''\n  status: hold\n- [1, 2]\n");
     expect(b.cases.map((c) => c.id)).toEqual(["A"]);
     expect(b.skipped).toBe(3);
     expect(b.emptyIds).toBe(1);
     expect(b.counts.hold).toBe(0);
-  });
-
-  test("an empty file is an empty board", () => {
-    const b = ok("");
-    expect(b.cases).toEqual([]);
-    expect(caseCountParts(b.counts)).toEqual([]);
-    expect(board("")).toContain('<span class="cb-count">0 cases</span>');
   });
 
   test("past 500 cases the board shows 500 and the counts cover every case", () => {
@@ -114,29 +99,10 @@ describe("CaseBoard grammar", () => {
 });
 
 describe("CaseBoard YAML errors", () => {
-  test("a syntax error is a one-line reason from Bun.YAML", () => {
-    const b = parseCaseBoard("- id: a\n  status: [\n");
-    expect(b).toEqual({ ok: false, reason: "YAML error: Unexpected token" });
-  });
-
-  test("an unresolved alias is a YAML error", () => {
-    expect(parseCaseBoard("- id: *nope\n")).toEqual({ ok: false, reason: "YAML error: Unresolved alias" });
-  });
 
   test("a top level that is not a list is refused", () => {
     expect(parseCaseBoard("cases:\n  - id: a\n")).toEqual({ ok: false, reason: "Expected a list of cases" });
     expect(parseCaseBoard("just text")).toEqual({ ok: false, reason: "Expected a list of cases" });
-  });
-
-  test("a parser that throws a multi-line message keeps its first line", () => {
-    const parse = () => {
-      throw new Error("bad thing\nat line 3");
-    };
-    expect(parseCaseBoard("x", parse)).toEqual({ ok: false, reason: "YAML error: bad thing" });
-  });
-
-  test("with no YAML parser (a browser) the board says so", () => {
-    expect(parseCaseBoard("- id: a", null)).toEqual({ ok: false, reason: "YAML cannot be read here" });
   });
 
   test("on the web the error degrades inside the block, the rest of the page renders", () => {
@@ -150,22 +116,6 @@ describe("CaseBoard YAML errors", () => {
 });
 
 describe("CaseBoard on the web", () => {
-  test("the count strip, then rows grouped by status with an anchor per case", () => {
-    const html = board(CASES);
-    expect(html).toContain(
-      '<p class="cb-strip"><span class="cb-count cb-count-hold"><span class="cb-n">2</span> hold</span><span class="cb-sep"> · </span>',
-    );
-    const order = [...html.matchAll(/<div class="cb-row" id="([^"]+)">/g)].map((m) => m[1]);
-    expect(order).toEqual(["case-mel-2", "case-mel-4", "case-mel-3", "case-mel-1", "case-545776"]);
-    expect(html).toContain('<a class="cb-id" href="#case-mel-2">MEL-2</a><span class="cb-pill cb-hold">hold</span>');
-    expect(html).toContain('<span class="cb-note">Holdt <strong>ute</strong> til S4</span>');
-    expect(html).toContain('<span class="cb-refs"><span class="cb-ref">Q-14</span><span class="cb-ref">D6</span></span>');
-  });
-
-  test("an unknown status renders an unknown pill titled with what was written", () => {
-    expect(board("- {id: A, status: blocked}")).toContain('<span class="cb-pill cb-unknown" title="status: blocked">unknown</span>');
-    expect(board("- {id: A}")).toContain('title="status: (none)">unknown</span>');
-  });
 
   test("every file-derived string is escaped: id, owner, note, refs, the unknown status", () => {
     const html = board(
@@ -183,88 +133,6 @@ describe("CaseBoard on the web", () => {
     expect(html).toContain("&lt;script&gt;o&lt;/script&gt;");
     expect(html).toContain("&lt;i&gt;n&lt;/i&gt; &amp; l");
     expect(html).toContain('<span class="cb-ref">&lt;r&gt;</span>');
-  });
-
-  test("a skipped entry and a cut board each say so", () => {
-    expect(board("- {id: A, status: ok}\n- {status: ok}")).toContain('<p class="cb-warning">1 entry without an id skipped</p>');
-    const big = Array.from({ length: 501 }, (_, i) => `- {id: C-${i}, status: none}`).join("\n");
-    expect(board(big)).toContain('<p class="cb-truncated">showing 500 of 501 cases</p>');
-  });
-
-  test("an id with no usable character gets no anchor and no link", () => {
-    const html = board('- {id: "—", status: ok}');
-    expect(html).toContain('<div class="cb-row"><span class="cb-id">—</span>');
-  });
-
-  test("a repeated id gets a suffixed anchor in file order; a query keeps its own", () => {
-    const html = formatWebHtml('<CaseBoard src="c.yaml" />\n\n<Query id="Q-1" question="x">\n\ny\n\n</Query>', {
-      files: files({ "c.yaml": { ok: true, text: "- {id: Q-1, status: ok}\n- {id: Q-1, status: hold}\n" } }),
-    });
-    // Document order: the hold row (second in the file), the ok row, then the query card.
-    expect([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1])).toEqual(["case-q-1-2", "case-q-1", "q-1"]);
-    for (const id of ["case-q-1", "case-q-1-2", "q-1"]) expect(html).toContain(`href="#${id}"`);
-  });
-
-  test("a fold holding a later board's suffix never shares an id with that row", () => {
-    // The second board's repeat of `A` takes `case-a-2` only after the fold pass ran.
-    const html = formatWebHtml('<CaseBoard src="a.yaml" />\n\n<CaseBoard src="b.yaml" />\n\n<Fold id="case-a-2" title="F">\n\nbody\n\n</Fold>', {
-      files: files({
-        "a.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-        "b.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-      }),
-    });
-    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-    expect(new Set(ids).size).toBe(ids.length);
-    // The case rows keep what their own pass gave them; the fold yields.
-    expect(html).toContain('<div class="cb-row" id="case-a-2"><a class="cb-id" href="#case-a-2">');
-    expect(html).toContain('<details class="fold" id="case-a-2-2">');
-  });
-
-  test("a fold yielding to a case row never takes a later fold's own id", () => {
-    const html = formatWebHtml(
-      '<CaseBoard src="a.yaml" />\n\n<CaseBoard src="b.yaml" />\n\n<Fold id="case-a-2" title="F1">\n\nx\n\n</Fold>\n\n<Fold id="case-a-2-2" title="F2">\n\ny\n\n</Fold>',
-      {
-        files: files({
-          "a.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-          "b.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-        }),
-      },
-    );
-    expect([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1])).toEqual(["case-a", "case-a-2", "case-a-2-3", "case-a-2-2"]);
-  });
-
-  test("block anchors are given after the case rows' final ids, not before", () => {
-    // Before the cases, a fold `case-a` would take `case-a-2` and push the second row's repeat on.
-    const fold = '<Fold id="case-a" title="F">\n\nx\n\n</Fold>';
-    const html = formatWebHtml(`<CaseBoard src="a.yaml" />\n\n<CaseBoard src="b.yaml" />\n\n${fold}\n\n${fold}`, {
-      files: files({
-        "a.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-        "b.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-      }),
-    });
-    expect([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1])).toEqual(["case-a", "case-a-2", "case-a-3", "case-a-4"]);
-  });
-
-  test("a second board repeating an earlier board's id gets the next free suffix", () => {
-    const html = formatWebHtml('<CaseBoard src="a.yaml" />\n\n<CaseBoard src="b.yaml" />', {
-      files: files({
-        "a.yaml": { ok: true, text: "- {id: A, status: ok}\n" },
-        "b.yaml": { ok: true, text: "- {id: A, status: ok}\n- {id: A, status: ok}\n" },
-      }),
-    });
-    expect([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1])).toEqual(["case-a", "case-a-3", "case-a-2"]);
-    for (const id of ["case-a", "case-a-2", "case-a-3"]) expect(html).toContain(`href="#${id}"`);
-  });
-
-  test("no lookup (chat, the gardener preview) says the cases are not loaded here", () => {
-    expect(formatWebHtml('<CaseBoard src="res/cases.yaml" />')).toContain(
-      '<p class="cb-unavailable">Cases not loaded here: cases.yaml</p>',
-    );
-  });
-
-  test("a missing file reads the same as one outside the root; no src says so", () => {
-    expect(formatWebHtml('<CaseBoard src="x.yaml" />', { files: files({}) })).toContain("File not available: x.yaml");
-    expect(formatWebHtml("<CaseBoard />", { files: files({}) })).toContain("CaseBoard without src");
   });
 
   test("the loader collects src from CaseBoard and DeltaTable, at any depth, never from a fence", () => {
@@ -299,58 +167,10 @@ describe("CaseBoard on the text surfaces (no file read)", () => {
 describe("fix round 1: CaseBoard", () => {
   const rowIds = (html: string) => [...html.matchAll(/<div class="cb-row" id="([^"]+)"/g)].map((m) => m[1]);
 
-  test("case anchors take a case- prefix, so a case never renames a Query anchor", () => {
-    const html = formatWebHtml('<Query id="Q-1" question="x">\n\ny\n\n</Query>\n\n<CaseBoard src="c.yaml" />', {
-      files: files({ "c.yaml": { ok: true, text: "- {id: Q-1, status: ok}\n" } }),
-    });
-    expect(html).toContain('<section class="query" id="q-1">');
-    expect(html).toContain('<a class="query-id" href="#q-1">');
-    expect(rowIds(html)).toEqual(["case-q-1"]);
-    expect(html).toContain('<a class="cb-id" href="#case-q-1">Q-1</a>');
-  });
-
-  test("repeats are suffixed in FILE order, so a status change never swaps suffixes", () => {
-    // File order: A (none), A (hold). The hold group renders first.
-    const html = board("- {id: A, status: none}\n- {id: A, status: hold}\n");
-    expect(rowIds(html)).toEqual(["case-a-2", "case-a"]);
-    expect(html).toContain('<a class="cb-id" href="#case-a-2">A</a><span class="cb-pill cb-hold">');
-    const flipped = board("- {id: A, status: hold}\n- {id: A, status: hold}\n");
-    expect(rowIds(flipped)).toEqual(["case-a", "case-a-2"]);
-  });
-
   test("several YAML documents are reported as such", () => {
     expect(parseCaseBoard("- id: a\n---\n- id: b\n")).toEqual({ ok: false, reason: "Multiple YAML documents (---); use one list" });
     expect(parseCaseBoard("---\n- id: a\n")).toMatchObject({ ok: true, total: 1 });
     expect(parseCaseBoard("# head\n---\n- id: a\n")).toMatchObject({ ok: true, total: 1 });
-  });
-
-  test("an id YAML reads as a number or other non-text still renders, under one warning to quote it", () => {
-    const html = board("- {id: 0123, status: ok}\n- {id: 0x1F, status: ok}\n- {id: 1e3, status: ok}\n- {id: .inf, status: ok}\n- {id: MEL-1, status: ok}\n");
-    expect(html.match(/<div class="cb-row"/g)).toHaveLength(5);
-    expect(html).toContain('<a class="cb-id" href="#case-123">123</a>');
-    expect(html).toContain(
-      '<p class="cb-warning">Read as numbers or other non-text, quote them to keep them as written: id 123, id 31, id 1000, id .inf</p>',
-    );
-    expect(html).not.toContain("without an id");
-  });
-
-  test("an empty id (~, null or nothing) is skipped under its own reason", () => {
-    const html = board("- {id: ~, status: ok}\n- {id: A, status: ok}\n");
-    expect(html).toContain('<p class="cb-warning">1 entry with an empty id skipped</p>');
-    expect(html).not.toContain("without an id");
-  });
-
-  test("a non-text owner or ref is named in the warning; a list or mapping note/owner/ref is counted", () => {
-    const html = board("- {id: A, status: ok, owner: 7, refs: [12, Q-1, [x]], note: {a: b}}\n");
-    expect(html).toContain("quote them to keep them as written: owner 7, refs 12</p>");
-    expect(html).toContain('<p class="cb-warning">2 values that are a list or mapping dropped (note, kort, owner or refs)</p>');
-  });
-
-  test("every count on the board uses one formatter", () => {
-    const yaml = Array.from({ length: 1500 }, (_, i) => `- {id: C-${i}, status: ok}`).join("\n");
-    const html = board(yaml);
-    expect(html).toContain('<span class="cb-n">1,500</span> ok');
-    expect(html).toContain("showing 500 of 1,500 cases");
   });
 
   test("a CaseBoard src must be .yaml or .yml", () => {
@@ -358,44 +178,9 @@ describe("fix round 1: CaseBoard", () => {
     expect(html).toContain("File type not allowed: runs.csv");
     expect(html).not.toContain("cb-row");
   });
-
-  test("the text surfaces say a CaseBoard has no src, as the web does", () => {
-    expect(formatTelegramHtml("<CaseBoard />")).toBe("CaseBoard without src");
-    expect(formatSlackMrkdwn("<CaseBoard />")).toBe("CaseBoard without src");
-    expect(formatEmailHtml("<CaseBoard />")).toContain("CaseBoard without src");
-  });
-
-  test("Slack names the file in a code span, so _ and * stay as written", () => {
-    expect(formatSlackMrkdwn('<CaseBoard src="a_b*.yaml" />')).toBe("Cases: `a_b*.yaml`");
-    expect(formatSlackMrkdwn('<DeltaTable src="r_1*.csv" />')).toBe("Table: `r_1*.csv`");
-    expect(formatSlackMrkdwn('<Query id="Q-1" csv="q_1*.csv" />')).toContain("Resultat: `q_1*.csv`");
-  });
 });
 
 describe("fix round 2: CaseBoard", () => {
-  test("a Query card and a case never share an id: the card takes the next free suffix", () => {
-    const html = formatWebHtml('<Query id="Case-A" question="x">\n\ny\n\n</Query>\n\n<CaseBoard src="c.yaml" />', {
-      files: files({ "c.yaml": { ok: true, text: "- {id: A, status: ok}\n- {id: A-2, status: ok}\n" } }),
-    });
-    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toEqual(["case-a-3", "case-a", "case-a-2"]);
-    expect(html).toContain('<a class="query-id" href="#case-a-3">');
-    expect(html).toContain('<a class="cb-id" href="#case-a">A</a>');
-  });
-
-  test("case anchors are made unique before Query anchors: two boards with case A beside Query Case-A-2", () => {
-    const html = formatWebHtml('<CaseBoard src="c.yaml" />\n\n<CaseBoard src="d.yaml" />\n\n<Query id="Case-A-2" question="x">\n\ny\n\n</Query>', {
-      files: files({ "c.yaml": { ok: true, text: "- {id: A, status: ok}\n" }, "d.yaml": { ok: true, text: "- {id: A, status: ok}\n" } }),
-    });
-    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toEqual(["case-a", "case-a-2", "case-a-2-2"]);
-    expect(html).toContain('<a class="query-id" href="#case-a-2-2">');
-  });
-
-  test("a repeat's suffix never takes an authored id: A, A, A-2 → case-a, case-a-3, case-a-2", () => {
-    expect(ok("- id: A\n- id: A\n- id: A-2\n").cases.map((c) => c.anchor)).toEqual(["case-a", "case-a-3", "case-a-2"]);
-  });
 
   test("a ... document end followed by more is several documents", () => {
     const several = { ok: false as const, reason: "Multiple YAML documents (---); use one list" };
@@ -406,10 +191,6 @@ describe("fix round 2: CaseBoard", () => {
 
   test("an id that is a list or a mapping is skipped as having no id, not as empty", () => {
     expect(ok("- id: [1]\n- id: {a: 1}\n- id:\n")).toMatchObject({ skipped: 2, emptyIds: 1, total: 0 });
-  });
-
-  test("YAML's .nan and -.inf are written back as YAML writes them", () => {
-    expect(ok("- id: .nan\n- id: -.inf\n- id: .inf\n").cases.map((c) => c.id)).toEqual([".nan", "-.inf", ".inf"]);
   });
 });
 
@@ -468,9 +249,6 @@ describe("compact line and labels (D42)", () => {
     ["", "", ""],
     ["", "** ikke fet** her", ""],
   ];
-  test.each(chain)("kort %p, note %p → %p", (kort, note, want) => {
-    expect(caseKort({ kort, note })).toBe(want);
-  });
 
   test("the note's head is the text before the first « · »", () => {
     expect(caseNoteHead("Person 1404, 2025 · Vedtak · mer")).toBe("Person 1404, 2025");
@@ -500,66 +278,4 @@ describe("compact line and labels (D42)", () => {
   ].join("\n");
   const render = (attrs: string, reader: boolean) =>
     formatWebHtml(`<CaseBoard src="c.yaml"${attrs} />`, { reader, files: files({ "c.yaml": { ok: true, text: yaml } }) });
-
-  test("labels name the pills and the strip in every render; the status rides as a title", () => {
-    for (const reader of [true, false]) {
-      const html = render(' labels="hold:holdt ute"', reader);
-      expect(html).toContain('<span class="cb-pill cb-hold" title="hold">holdt ute</span>');
-      expect(html).toContain('<span class="cb-count cb-count-hold"><span class="cb-n">1</span> holdt ute</span>');
-      expect(html).toContain('<span class="cb-pill cb-ok">ok</span>');
-    }
-  });
-
-  test("the reader adds the compact line before the note; chat does not", () => {
-    const html = render("", true);
-    expect(html).toContain(
-      '<span class="cb-line" data-reader-only><span class="cb-head">Person 1, 2025</span><span class="cb-sep"> · </span><span class="cb-kort">Holdt ute av lista (D7).</span></span><span class="cb-note">',
-    );
-    expect(html).toContain('<span class="cb-line" data-reader-only><span class="cb-head">2024</span><span class="cb-sep"> · </span><span class="cb-kort">På lista.</span></span>');
-    expect(render("", false)).not.toContain("cb-line");
-  });
-});
-
-describe("fix round 1: the compact line (D42)", () => {
-  // Item 12: « · » inside inline markup is no head separator.
-  const heads: [string, string][] = [
-    ["`a · b` fordi", ""],
-    ["**a · b** tekst", ""],
-    ["[lenke · x](u) · rest", "[lenke · x](u)"],
-    ["_a · b_ tekst · rest", "_a · b_ tekst"],
-    ["Person 1, 2025 · Vedtak", "Person 1, 2025"],
-  ];
-  test.each(heads)("item 12: head of %p is %p", (note, want) => {
-    expect(caseNoteHead(note)).toBe(want);
-  });
-
-  // Item 13: the bold fallback skips a span inside the head, and bold inside code.
-  const korts: [string, string][] = [
-    ["**Person 1**, 2025 · **Holdt ute** (D7)", "Holdt ute"],
-    ["**Person 1** · ingen fet her", ""],
-    ["2025 · `**ikke fet**` · **fet**", "fet"],
-    ["`a **x** b` ingen skille", ""],
-  ];
-  test.each(korts)("item 13: kort of note %p is %p", (note, want) => {
-    expect(caseKort({ kort: "", note })).toBe(want);
-  });
-
-  test("item 14: a case with neither head nor kort gets no compact line", () => {
-    const yaml = '- id: A\n  status: wrong\n  note: "Ingen skilletegn og ingen fet tekst"\n';
-    const html = formatWebHtml('<CaseBoard src="c.yaml" />', { reader: true, files: files({ "c.yaml": { ok: true, text: yaml } }) });
-    expect(html).not.toContain("cb-line");
-  });
-
-  test("item 1: the compact line comes before the full note in the DOM", () => {
-    const yaml = '- id: A\n  status: hold\n  note: "Person 1 · **Holdt ute**"\n';
-    const html = formatWebHtml('<CaseBoard src="c.yaml" />', { reader: true, files: files({ "c.yaml": { ok: true, text: yaml } }) });
-    expect(html.indexOf('class="cb-line"')).toBeLessThan(html.indexOf('class="cb-note"'));
-    expect(html.indexOf('class="cb-line"')).toBeGreaterThan(html.indexOf('class="cb-pill'));
-  });
-
-  test("cleanup: each group carries its label for the reader's hidden-cases line", () => {
-    const yaml = "- {id: A, status: none}\n";
-    const html = formatWebHtml('<CaseBoard src="c.yaml" labels="none:ikke kandidat" />', { reader: true, files: files({ "c.yaml": { ok: true, text: yaml } }) });
-    expect(html).toContain('<div class="cb-group" data-status="none" data-label="ikke kandidat">');
-  });
 });

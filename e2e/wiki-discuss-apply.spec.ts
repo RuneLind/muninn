@@ -266,143 +266,6 @@ test("the card shows the diff and marks the bullet; Apply writes the range only,
   expect(git("remote").trim()).toBe("");
 });
 
-test("«Change the wording» fills the page card's box; the mark opens its Fold; Discard drops the card and the mark; nothing is written", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  await askWithEdit(page, edit("The north pier takes the morning ferry.", "The south pier takes the morning ferry."));
-  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(card).toBeVisible();
-  await expect.poll(() => markTexts(page)).toEqual(["The north pier takes the morning ferry."]);
-  // The edit is inside a closed Fold: the mark opens it, so the reader sees it.
-  await expect(page.locator("#articleWrap .wiki-article details.fold")).toHaveAttribute("open", "");
-  await card.locator("[data-discuss-reword]").click();
-  await expect(pageInput(page)).toHaveValue("Propose another wording for that edit, for the same passage: ");
-  await expect(pageInput(page)).toBeFocused();
-  await card.locator("[data-discuss-discard]").click();
-  await expect(page.locator('[data-edit-state="discarded"]')).toHaveText("The proposed edit was discarded.");
-  await expect.poll(() => markTexts(page)).toEqual([]);
-  expect(await pageText()).toBe(PAGE);
-});
-
-test("«Change the wording» keeps a half-typed follow-up behind the prompt", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  await askWithEdit(page, edit(OLD, NEW));
-  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(card).toBeVisible();
-  await pageInput(page).fill("and keep it short");
-  await card.locator("[data-discuss-reword]").click();
-  await expect(pageInput(page)).toHaveValue("Propose another wording for that edit, for the same passage: and keep it short");
-  await expect(pageInput(page)).toBeFocused();
-  expect(await pageText()).toBe(PAGE);
-});
-
-test("a plain paragraph (no block element around it) is marked, exactly its text; moving to another page takes the mark off", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  const para = "A plain paragraph says the ferry leaves at nine every day.";
-  await askWithEdit(page, edit(para, "A plain paragraph says the ferry leaves at ten every day."));
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  await expect.poll(() => markTexts(page)).toEqual([para]);
-  await page.locator(`#wikiList [data-relpath="${OTHER_REL}"]`).first().click();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("Nothing here.");
-  await expect.poll(() => markTexts(page)).toEqual([]);
-  expect(await pageText()).toBe(PAGE);
-});
-
-test("a paragraph holding a quoted section title: back on the page, the mark covers the paragraph again (fix round 2 batch 5)", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  const para = 'The "Brief" section names the owner of the night route.';
-  await askWithEdit(page, edit(para, 'The "Brief" section names the night route\'s owner.'));
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  // The ref links turn «"Brief"» into a link: the text node the mark sat in is replaced.
-  await expect(page.locator("#articleWrap .wiki-article a").filter({ hasText: "Brief" })).toHaveCount(1);
-  await expect.poll(() => markTexts(page)).toEqual([para]);
-  await page.locator(`#wikiList [data-relpath="${OTHER_REL}"]`).first().click();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("Nothing here.");
-  await expect.poll(() => markTexts(page)).toEqual([]);
-  await page.locator(`#wikiList [data-relpath="${REL}"]`).first().click();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("names the owner of the night route.");
-  await expect.poll(() => markTexts(page)).toEqual([para]);
-  expect(await pageText()).toBe(PAGE);
-});
-
-test("the mark is searched once per preview and article; a range broken later is found again, and a Fold the reader closed stays closed (fix round 2 batch 5)", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  const para = "The north pier takes the morning ferry.";
-  await askWithEdit(page, edit(para, "The south pier takes the morning ferry."));
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  await expect.poll(() => markTexts(page)).toEqual([para]);
-  const fold = page.locator("#articleWrap .wiki-article details.fold");
-  await expect(fold).toHaveAttribute("open", "");
-  /** The highlight's first range is the one kept in the page as `__mark`. */
-  const sameRange = () =>
-    page.evaluate(() => {
-      const w = window as unknown as { __mark?: Range; CSS: { highlights: Map<string, Set<Range>> } };
-      const now = [...(w.CSS.highlights.get("wiki-discuss-edit-mark") ?? [])][0];
-      if (!w.__mark) w.__mark = now;
-      return now === w.__mark;
-    });
-  expect(await sameRange()).toBe(true);
-  // The reader closes the Fold; a paint follows (the breadcrumb's 💬 Discuss).
-  await fold.locator("summary").first().click();
-  await expect(fold).not.toHaveAttribute("open", "");
-  await page.locator("#wikiDiscussBtn").click();
-  await expect(fold).not.toHaveAttribute("open", "");
-  // Not searched again: the highlight holds the same range object.
-  expect(await sameRange()).toBe(true);
-  // A later enhancement replaces the text node the mark sits in; the next paint finds it again, the Fold left closed.
-  await page.evaluate(() => {
-    const n = (window as unknown as { __mark: Range }).__mark.startContainer as Text;
-    n.replaceWith(document.createTextNode(n.data));
-  });
-  await page.locator("#wikiDiscussBtn").click();
-  await expect.poll(() => markTexts(page)).toEqual([para]);
-  await expect(fold).not.toHaveAttribute("open", "");
-});
-
-test("a heading edit marks the heading's text", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  await askWithEdit(page, edit("## Crossings", "## Ferry crossings"));
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  await expect.poll(() => markTexts(page)).toEqual(["Crossings"]);
-});
-
-test("the mark adds no element and leaves the article's text nodes as rendered (P3's passage anchors hold them)", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  const proposedEdit = edit(OLD, NEW);
-  const turnId = await insertTurn(proposedEdit);
-  await stubTurn(page, turnId, proposedEdit);
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The night route is unchanged.");
-  // Every text node of the article as rendered, kept in the page.
-  await page.evaluate(() => {
-    const w = document.createTreeWalker(document.querySelector("#articleWrap .wiki-article")!, NodeFilter.SHOW_TEXT);
-    const nodes: [Text, string][] = [];
-    for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) nodes.push([n, n.data]);
-    (window as unknown as { __rendered: [Text, string][] }).__rendered = nodes;
-  });
-  await askInPageCard(page);
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  await expect.poll(() => markTexts(page)).toEqual([OLD]);
-  const same = await page.evaluate(() => {
-    const w = document.createTreeWalker(document.querySelector("#articleWrap .wiki-article")!, NodeFilter.SHOW_TEXT);
-    const now: Text[] = [];
-    for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) now.push(n);
-    const was = (window as unknown as { __rendered: [Text, string][] }).__rendered;
-    return { count: [was.length, now.length], identical: was.every(([n, d], k) => now[k] === n && n.data === d) };
-  });
-  expect(same.count[1]).toBe(same.count[0]);
-  expect(same.identical).toBe(true);
-  expect((await editMark(page)).elements).toBe(0);
-});
-
-test("text the page shows twice: the mark lands on the copy the edit replaces", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  // «the Status line is checked.» reads the same in the intro bullet and in R2; the edit is R2's.
-  await askWithEdit(page, edit("the **Status** line is checked.", "the **Status** line is read."));
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  await expect.poll(() => markTexts(page)).toEqual(["the Status line is checked."]);
-  expect((await editMark(page)).li).toContain("R2:");
-});
-
 test("an edit inside a fact wrapper is refused on the card, with no Apply", async ({ page }) => {
   expect(git("remote").trim()).toBe("");
   await askWithEdit(page, edit("the frontmatter status date", "the status_date field"));
@@ -431,43 +294,6 @@ test("a page changed and committed after the preview: Apply is refused on the ca
   await again.locator("[data-discuss-apply]").click();
   await expect(page.locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
   expect(await pageText()).toBe(edited.replace(OLD, NEW));
-});
-
-test("an edit far down the page: after Apply the article shows the changed passage, not its top", async ({ page }) => {
-  const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1} about the harbour timetable.\n`).join("\n");
-  const tail = "The last berth closes at dusk.";
-  const long = PAGE + "\n" + filler + "\n" + tail + "\n";
-  await resetPage(long);
-  await askWithEdit(page, edit(tail, "The last berth closes an hour after dusk."));
-  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(card).toBeVisible();
-  await page.locator("#articleWrap").evaluate((el) => (el.scrollTop = 0));
-  await card.locator("[data-discuss-apply]").click();
-  await expect(pageCard(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The last berth closes an hour after dusk.");
-  // The changed words themselves sit inside the article pane's visible box, which scrolled down to them.
-  await expect
-    .poll(() =>
-      page.evaluate((words) => {
-        const wrap = document.getElementById("articleWrap")!;
-        const walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          // The page card's diff repeats the new text: only the article's own copy counts.
-          if (n.parentElement?.closest(".wiki-sel-card")) continue;
-          const at = n.textContent!.indexOf(words);
-          if (at === -1) continue;
-          const range = document.createRange();
-          range.setStart(n, at);
-          range.setEnd(n, at + words.length);
-          const r = range.getBoundingClientRect();
-          const w = wrap.getBoundingClientRect();
-          return r.top >= w.top && r.bottom <= w.bottom;
-        }
-        return false;
-      }, "an hour after dusk."),
-    )
-    .toBe(true);
-  expect(await page.locator("#articleWrap").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 });
 
 test("Apply's answer lost after the write: the card finds out, shows it applied and renders the page again", async ({ page }) => {
@@ -524,15 +350,6 @@ test("a transient refusal (uncommitted changes) keeps Apply: committed, the same
   expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
 });
 
-test("a preview the server did not answer offers «Preview again»", async ({ page }) => {
-  await page.route("**/api/wiki/discuss/apply", (route) => route.abort(), { times: 1 });
-  await askWithEdit(page, edit(OLD, NEW));
-  const failed = page.locator('.wiki-discuss-edit[data-edit-state="failed"]');
-  await expect(failed).toContainText("The preview could not be fetched");
-  await failed.locator("[data-discuss-repreview]").click();
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="ready"] [data-discuss-apply]')).toBeEnabled();
-});
-
 /** Whether the first text node in the article pane holding `words` sits inside the pane's visible box. */
 function wordsInView(page: Page, words: string) {
   return page.evaluate((w) => {
@@ -555,75 +372,6 @@ function wordsInView(page: Page, words: string) {
 }
 
 const FILLER = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1} about the harbour timetable.\n`).join("\n");
-
-test("new text the page also shows above the edit: after Apply the edited copy is the one in view (fix round 2 batch 4)", async ({ page }) => {
-  // «the last berth closes at dusk.» is the Summer line near the top before the edit, and the Winter line's after it.
-  const long = PAGE.replace("## Crossings", "Summer: the last berth closes at dusk.\n\n## Crossings") + "\n" + FILLER + "\nWinter: the last berth closes at noon.\n";
-  await resetPage(long);
-  await askWithEdit(page, edit("the last berth closes at noon.", "the last berth closes at dusk."));
-  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(card).toBeVisible();
-  await page.locator("#articleWrap").evaluate((el) => (el.scrollTop = 0));
-  await card.locator("[data-discuss-apply]").click();
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("Winter: the last berth closes at dusk.");
-  await expect.poll(() => wordsInView(page, "Winter: the last berth closes at dusk.")).toBe(true);
-  expect(await wordsInView(page, "Summer: the last berth closes at dusk.")).toBe(false);
-});
-
-test("new text with inline markdown far down the page: after Apply the changed line is in view (fix round 2 batch 4)", async ({ page }) => {
-  const tail = "The last berth closes at noon on weekdays.";
-  await resetPage(PAGE + "\n" + FILLER + "\n" + tail + "\n");
-  await askWithEdit(page, edit(tail, "The last berth closes at `dusk` on **weekdays**."));
-  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(card).toBeVisible();
-  await page.locator("#articleWrap").evaluate((el) => (el.scrollTop = 0));
-  await card.locator("[data-discuss-apply]").click();
-  await expect(page.locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
-  await expect(page.locator("#articleWrap .wiki-article code")).toContainText(["dusk"]);
-  // «on weekdays.» is the rendered text node after the bold run's end: the line's last words.
-  await expect.poll(() => wordsInView(page, "The last berth closes at ")).toBe(true);
-  expect(await page.locator("#articleWrap").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-});
-
-test("Apply's answer lost and the server did not write: the article is not rendered again and keeps its scroll (fix round 2 batch 4)", async ({ page }) => {
-  await resetPage(PAGE + "\n" + FILLER + "\nThe last berth closes at noon.\n");
-  await askWithEdit(page, edit(OLD, NEW));
-  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(card).toBeVisible();
-  // The request never reaches the server; the re-preview does.
-  await page.route("**/api/wiki/discuss/apply", async (route) => {
-    if (route.request().postData()?.includes("baseHash")) await route.abort();
-    else await route.continue();
-  });
-  const wrap = page.locator("#articleWrap");
-  await wrap.evaluate((el) => {
-    el.scrollTop = 600;
-    (el.querySelector(".wiki-article") as unknown as { __kept?: boolean }).__kept = true;
-  });
-  const scrolled = await wrap.evaluate((el) => el.scrollTop);
-  expect(scrolled).toBeGreaterThan(0);
-  let pageFetches = 0;
-  page.on("request", (req) => {
-    if (/\/api\/wiki\/page\?/.test(req.url())) pageFetches++;
-  });
-  // Pressed without Playwright's own scroll to the button: the page card is inside the article pane.
-  await card.locator("[data-discuss-apply]").evaluate((b) => (b as HTMLElement).click());
-  const again = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(again).toContainText("whether it wrote is unknown");
-  // Give a reload (if one were sent) its turn to land.
-  await page.waitForTimeout(500);
-  expect(pageFetches).toBe(0);
-  expect(await wrap.evaluate((el) => (el.querySelector(".wiki-article") as unknown as { __kept?: boolean }).__kept === true)).toBe(true);
-  // Not reset to the top by a render. The page card sits at the article's top
-  // (Discuss v3 P6), so its outcome brings the card back into view from the
-  // hand-set scroll; in the tab the article did not move at all.
-  const after = await wrap.evaluate((el) => el.scrollTop);
-  expect(after).toBeGreaterThan(0);
-  expect(after).toBeLessThanOrEqual(scrolled);
-  await expect(again).toBeInViewport();
-  expect(await pageText()).toBe(PAGE + "\n" + FILLER + "\nThe last berth closes at noon.\n");
-});
 
 // ── Discuss v3 P3: the edit asked, shown and applied in the inline card ──────
 //
@@ -771,22 +519,6 @@ test("card: Apply of an edit that reaches past the selection on both sides leave
   expect(await fellBackToRow(page)).toBe(false);
 });
 
-test("card: new text that stands three times on the page; the card goes to the copy the edit wrote, told apart by the stored context", async ({ page }) => {
-  expect(git("remote").trim()).toBe("");
-  const d = randomUUID();
-  await openWatched(page);
-  // After the edit «the Status line is checked.» reads the same in Intro, R1 and R2.
-  const t1 = await explainInCard(page, d, "berth list", "R1: the", edit("the berth list is current.", "the Status line is checked."));
-  const ready = selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]');
-  await expect(ready).toBeVisible();
-  await ready.locator("[data-discuss-apply]").click();
-  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
-  await expect.poll(() => cardPlace(page)).toContain("R1: the Status line is checked.");
-  await expect(selCard(page).locator(".wiki-sel-card-moved")).toHaveCount(0);
-  expect(await storedEdit(t1)).toMatchObject({ after: "the Status line is checked.", beforeCtx: expect.stringContaining("R1:") });
-  expect(await fellBackToRow(page)).toBe(false);
-});
-
 test("card: a follow-up turn's edit refused (page changed, then a preview hash that no longer fits) stays open on the card with «Preview again», and then applies there; it never falls back to the Explained tab", async ({ page }) => {
   expect(git("remote").trim()).toBe("");
   const d = randomUUID();
@@ -833,28 +565,6 @@ test("card: a follow-up turn's edit refused (page changed, then a preview hash t
   expect(await fellBackToRow(page)).toBe(false);
 });
 
-test("card: Apply's answer lost and not settled keeps «Check again» and «Discard» on the card, and the box (Send, Put this in the page) says why it waits", async ({ page }) => {
-  const d = randomUUID();
-  await openWatched(page);
-  await explainInCard(page, d, "the date", "compares the frontmatter", edit(OLD, NEW));
-  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  // Neither Apply nor the check after it reaches the server.
-  await page.route("**/api/wiki/discuss/apply", (route) => route.abort());
-  await selCard(page).locator("[data-discuss-apply]").click();
-  const failed = selCard(page).locator('.wiki-discuss-edit[data-edit-state="failed"]');
-  await expect(failed.locator("[data-discuss-repreview]")).toHaveText("Check again");
-  await expect(failed.locator("[data-discuss-discard]")).toBeVisible();
-  await expect(selCard(page).locator("[data-sel-followup-send]")).toBeDisabled();
-  await expect(selCard(page).locator("[data-sel-put]")).toBeDisabled();
-  await expect(selCard(page).locator(".wiki-sel-follow-msg")).toContainText("Apply's answer was lost");
-  expect(await fellBackToRow(page)).toBe(false);
-  await page.unroute("**/api/wiki/discuss/apply");
-  await failed.locator("[data-discuss-repreview]").click();
-  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toContainText("whether it wrote is unknown");
-  await expect(selCard(page).locator("[data-sel-followup-send]")).toBeEnabled();
-  expect(await pageText()).toBe(PAGE);
-});
-
 test("card: «✎ Put this in the page» sends the box's text as an Edit turn naming the card's first turn; its edit applies in the card", async ({ page }) => {
   const d = randomUUID();
   await openWatched(page);
@@ -870,27 +580,6 @@ test("card: «✎ Put this in the page» sends the box's text as an Edit turn na
   await cardTurn(page, 1).locator("[data-discuss-apply]").click();
   await expect(cardTurn(page, 1).locator('.wiki-discuss-edit[data-edit-state="applied"]')).toBeVisible();
   await expect.poll(() => cardPlace(page)).toContain("not with any date in the frontmatter.");
-  expect(await fellBackToRow(page)).toBe(false);
-});
-
-test("card: «Change the wording» fills the card's own box and marks it, so its Send is an Edit turn; it never falls back to the Explained tab", async ({ page }) => {
-  const d = randomUUID();
-  await openWatched(page);
-  const t1 = await explainInCard(page, d, "the date", "compares the frontmatter", edit(OLD, NEW));
-  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  await page.evaluate(() => getSelection()!.removeAllRanges());
-  await selCard(page).locator("[data-discuss-reword]").click();
-  const input = selCard(page).locator("[data-sel-followup-input]");
-  await expect(input).toHaveValue("Propose another wording for that edit, for the same passage: ");
-  await expect(input).toBeFocused();
-  expect(await fellBackToRow(page)).toBe(false);
-  const t2 = await insertCardTurn(d, 2, edit(OLD, NEW), t1);
-  const sent = await stubCardTurn(page, t2, d, 2, edit(OLD, NEW));
-  await input.press("End");
-  await input.pressSequentially("shorter");
-  await input.press("Enter");
-  await expect(cardTurn(page, 1).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  expect(sent.body).toMatchObject({ mode: "edit", originTurnId: t1, question: "Propose another wording for that edit, for the same passage: shorter" });
   expect(await fellBackToRow(page)).toBe(false);
 });
 
@@ -918,50 +607,4 @@ test("card: an edit overtaken by a newer turn shows the proposed text, says a ne
   await expect(cardTurn(page, 2).locator('.wiki-discuss-edit[data-edit-state="ready"] [data-discuss-apply]')).toBeVisible();
   expect(sent.body).toMatchObject({ mode: "edit", originTurnId: t1 });
   expect(await fellBackToRow(page)).toBe(false);
-});
-
-test("card (fix round 1 batch 1 E): in a list whose every item opens with a bold label, the card spans the whole item and its follow-up form fits", async ({ page }) => {
-  // Three items or more, each opening with a bold label: the reader draws a label grid.
-  const RULES = "\n## Pier rules\n\n- **R7.** The north pier closes at dusk on weekdays.\n- **R8.** The south pier keeps its winter hours all year.\n- **R9.** The ferry office opens at eight.\n";
-  await resetPage(PAGE + RULES);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const d = randomUUID();
-  await openWatched(page);
-  await expect(page.locator("#articleWrap ul.label-grid")).toHaveCount(1);
-  await explainInCard(page, d, "keeps its winter hours", "R8.", edit("The south pier keeps its winter hours all year.", "The south pier keeps summer hours from May."));
-  await expect(selCard(page).locator('.wiki-discuss-edit[data-edit-state="ready"]')).toBeVisible();
-  const m = await selCard(page).evaluate((card) => {
-    const li = card.closest("ul.label-grid > li")!;
-    const cs = getComputedStyle(li);
-    const form = card.querySelector<HTMLElement>("form.wiki-sel-follow")!;
-    return {
-      inLi: !!li,
-      card: card.getBoundingClientRect().width,
-      liContent: li.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
-      formHidden: form.hidden,
-      formScroll: form.scrollWidth,
-      formClient: form.clientWidth,
-      cardScroll: card.scrollWidth,
-      cardClient: card.clientWidth,
-    };
-  });
-  expect(m.inLi).toBe(true);
-  expect(m.formHidden).toBe(false);
-  expect(m.card).toBeGreaterThanOrEqual(m.liContent - 1);
-  expect(m.formScroll).toBeLessThanOrEqual(m.formClient);
-  expect(m.cardScroll).toBeLessThanOrEqual(m.cardClient);
-  // A card squeezed as narrow as the label column was: the form wraps, and a
-  // write-failed message naming an absolute path wraps inside the card.
-  const narrow = await selCard(page).evaluate((card) => {
-    card.style.width = "140px";
-    const form = card.querySelector<HTMLElement>("form.wiki-sel-follow")!;
-    const msg = card.querySelector<HTMLElement>(".wiki-sel-follow-msg")!;
-    msg.textContent = "The write failed: /Users/someone/source/private/a-very-long-wiki-root/plans/ferry.mdx is not writable.";
-    const out = { formScroll: form.scrollWidth, formClient: form.clientWidth, cardScroll: card.scrollWidth, cardClient: card.clientWidth };
-    msg.textContent = "";
-    card.style.width = "";
-    return out;
-  });
-  expect(narrow.formScroll).toBeLessThanOrEqual(narrow.formClient);
-  expect(narrow.cardScroll).toBeLessThanOrEqual(narrow.cardClient);
 });

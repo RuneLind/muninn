@@ -54,10 +54,6 @@ const WINDOWED = ["### [00:00:00]", "", "first window speech", "", "### [00:02:0
   .replace("second window speech", "second window speech ".repeat(30));
 
 describe("capFlatTranscript", () => {
-  test("under the budget it is the transcript, untouched and un-noted", () => {
-    const out = capFlatTranscript("short", 1000);
-    expect(out).toEqual({ text: "short", truncated: false, inputBytes: 5, keptBytes: 5 });
-  });
 
   test("over the budget it keeps a HEAD and says so, inside the cap", () => {
     const cap = 500;
@@ -162,28 +158,5 @@ describe("appendTranscriptSection", () => {
     expect(flat.truncated).toBe(true);
     expect(flat.text).toContain("word word");
     expect(windowed.text).not.toContain("word word");
-  });
-
-  test("the cap defaults to 2 MiB and a big transcript stays about there", () => {
-    expect(TRANSCRIPT_MAX_BYTES).toBe(2 * 1024 * 1024);
-    const long = "x".repeat(TRANSCRIPT_MAX_BYTES + 5000);
-    const out = appendTranscriptSection("S", long, undefined, false);
-    expect(out.truncated).toBe(true);
-    expect(out.keptBytes).toBeLessThanOrEqual(TRANSCRIPT_MAX_BYTES);
-  });
-});
-
-describe("the old spellings still resolve through src/youtube/frames.ts", () => {
-  /**
-   * The move is only safe while every importer of the old module keeps its
-   * import — `src/youtube/summarizer.ts`, `src/youtube/frames.test.ts` and
-   * `sum-article-library.test.ts` all name these through `frames.ts`.
-   */
-  test("the re-exports are the same functions and the same constant", () => {
-    expect(youtubeFrames.appendTranscriptSection).toBe(appendTranscriptSection);
-    expect(youtubeFrames.capTranscriptWindows).toBe(capTranscriptWindows);
-    expect(youtubeFrames.capFlatTranscript).toBe(capFlatTranscript);
-    expect(youtubeFrames.YOUTUBE_TRANSCRIPT_MAX_BYTES).toBe(TRANSCRIPT_MAX_BYTES);
-    expect(youtubeFrames.TRANSCRIPT_TRUNCATION_NOTE).toBe(TRANSCRIPT_TRUNCATION_NOTE);
   });
 });

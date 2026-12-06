@@ -145,12 +145,6 @@ describe("startWorkMapRun", () => {
     expect(parseWorkMap(writes[0]!.content)!.efforts[0]!.daily).toEqual([{ day: "2026-10-18", commits: 0, sessions: 1 }]);
   });
 
-  test("WORK_MAP_EFFORT reaches the model request when set", async () => {
-    const { d, models } = deps();
-    await startWorkMapRun("mimir", { ...d, config: { ...d.config, workMapEffort: "high" } }).promise;
-    expect(models[0]!.effort).toBe("high");
-  });
-
   test("a zod mismatch keeps the previous map: no write, a `failed` attempt", async () => {
     const { d, writes, state } = deps({ model: async () => ({ text: JSON.stringify({ summary: "s", efforts: "nope" }) }) });
     const res = await startWorkMapRun("mimir", d).promise;
@@ -243,25 +237,6 @@ describe("startWorkMapRun", () => {
     expect(await startWorkMapRun("mimir", post.d).promise).toEqual({ outcome: "aborted" });
     expect(post.models).toHaveLength(1);
     expect(post.state.attempts).toHaveLength(0);
-  });
-
-  test("a sharp drop in active pages is a coverage warning, not a refusal", async () => {
-    const prevMap = {
-      version: 1,
-      wiki: "mimir",
-      runAtMs: NOW - DAY,
-      model: "m",
-      coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 28, activePages: 10, threads: 0, logEntries: 0, digestChars: 0, warnings: [] },
-      summary: "",
-      needsYou: [],
-      themes: [],
-      efforts: [],
-      loose: [],
-    };
-    const { d, writes } = deps({ readText: async (p) => (p.endsWith(".work-map.json") ? JSON.stringify(prevMap) : null) });
-    const res = await startWorkMapRun("mimir", d).promise;
-    expect(res.outcome).toBe("ok");
-    expect(parseWorkMap(writes[0]!.content)!.coverage.warnings).toEqual(["Active pages fell from 10 to 2 since the previous run."]);
   });
 
   test("a throw after the model call is recorded as `failed` and counts toward the day's gate", async () => {

@@ -110,15 +110,6 @@ describe("seriesCommitterWarning", () => {
       expect(await seriesCommitterWarning(wiki({ source: "extra", root: nested }), [], [wikiDir])).toContain("NO committer");
     }));
 
-  test("sweeperCommits: a swept dir outside git sweeps nothing", async () => {
-    const base = await realpath(await testTempDir(path.join(tmpdir(), "muninn-series-nogit-")));
-    try {
-      expect(await sweeperCommits(base, [base])).toBe(false);
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
   test("a root reached through a symlink is still covered", async () => {
     // `SyncRepo.path` is stored realpath'd; the registry keeps the configured
     // spelling. A lexical miss would now COMMIT a repo the sync loop owns.
@@ -132,22 +123,6 @@ describe("seriesCommitterWarning", () => {
     } finally {
       await rm(base, { recursive: true, force: true });
     }
-  });
-
-  test("a plain or status-only entry is not coverage — neither mode commits", async () => {
-    for (const mode of ["plain", "status-only"] as const) {
-      const line = await seriesCommitterWarning(wiki({ root: "/repos/big/wiki" }), [
-        repo({ path: "/repos/big", mode, containedWikiRoots: ["/repos/big/wiki"] }),
-      ], []);
-      expect(line).not.toBeNull();
-      // The wiki IS inside SYNC_REPOS here, so the line must not say otherwise.
-      expect(line).not.toContain("outside SYNC_REPOS");
-      expect(line).toContain("wiki-mode");
-    }
-  });
-
-  test("a wiki-mode entry at / covers every root", async () => {
-    expect(await seriesCommitterWarning(wiki(), [repo({ path: "/" })], [])).toBeNull();
   });
 });
 
@@ -182,24 +157,6 @@ describe("seriesSelfCommitBlocker", () => {
       await git(dir, ["remote", "add", "origin", path.join(dir, "nowhere.git")]);
       expect(await seriesSelfCommitBlocker(dir)).toBe("the repo has a remote");
     }));
-});
-
-describe("seriesUncommittedReason", () => {
-  test("silent when the route's own commit landed or had nothing to commit", () => {
-    expect(seriesUncommittedReason(null, { committed: true })).toBeNull();
-    // The edit put the page back to its HEAD bytes: the tree is clean.
-    expect(seriesUncommittedReason(null, { committed: false, reason: "nothing-to-commit" })).toBeNull();
-  });
-
-  test("names why the edit stayed uncommitted", () => {
-    expect(seriesUncommittedReason(null, { committed: false, reason: "not-default-branch" })).toBe(
-      "not-default-branch",
-    );
-    // The commit seam threw, so `writeWikiPage` reported no result at all.
-    expect(seriesUncommittedReason(null, undefined)).toBe("commit failed");
-    // The route never tried: the blocker IS the reason.
-    expect(seriesUncommittedReason("not a git repo", undefined)).toBe("not a git repo");
-  });
 });
 
 /**

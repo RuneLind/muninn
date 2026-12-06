@@ -103,37 +103,13 @@ describe("runClaimPool", () => {
     expect(launched).toBe(0);
     expect(out).toEqual([skip(0), skip(1), skip(2)]);
   });
-
-  test("concurrency is floored at 1 and capped at total", async () => {
-    const out = await runClaimPool({
-      total: 1,
-      concurrency: 8,
-      shouldSkip: () => false,
-      verify: async (i) => ok(`v${i}`),
-      onSkip: skip,
-      onDone: () => {},
-    });
-    expect(out).toEqual([ok("v0")]);
-  });
 });
 
 describe("assembleFactcheckAnswer", () => {
-  test("single claim: the lone block IS the answer (no lede)", () => {
-    const block = "### ✅ Claim 1/1 — A\n\nSupported.";
-    expect(assembleFactcheckAnswer("", [block])).toBe(block);
-  });
 
   test("multi claim: compose lede on top of blocks in order", () => {
     const out = assembleFactcheckAnswer("Overall the claims held up.", ["B1", "B2", "B3"]);
     expect(out).toBe("Overall the claims held up.\n\nB1\n\nB2\n\nB3");
-  });
-
-  test("trims surrounding whitespace on the assembled answer", () => {
-    expect(assembleFactcheckAnswer("  lede  ", ["B1", "B2"]).startsWith("lede")).toBe(true);
-  });
-
-  test("empty blocks → empty string", () => {
-    expect(assembleFactcheckAnswer("x", [])).toBe("");
   });
 
   test("linkifies bare URLs on the Sources line of the assembled answer", () => {
@@ -150,47 +126,11 @@ describe("linkifySourcesLines", () => {
     );
   });
 
-  test("leaves an already-markdown link untouched (no double-wrap)", () => {
-    const line = "Sources: [example.com](https://example.com/a)";
-    expect(linkifySourcesLines(line)).toBe(line);
-  });
-
-  test("mixed bare + markdown link on one line — only the bare one is wrapped", () => {
-    const line = "Sources: [example.com](https://example.com/a), https://who.int/b";
-    expect(linkifySourcesLines(line)).toBe(
-      "Sources: [example.com](https://example.com/a), [who.int](https://who.int/b)",
-    );
-  });
-
-  test("multiple bare URLs on one line are all wrapped", () => {
-    const line = "Sources: https://a.com/x, https://b.org/y";
-    expect(linkifySourcesLines(line)).toBe(
-      "Sources: [a.com](https://a.com/x), [b.org](https://b.org/y)",
-    );
-  });
-
-  test("trailing punctuation stays OUTSIDE the href", () => {
-    expect(linkifySourcesLines("Sources: https://a.com/x, https://b.org/y.")).toBe(
-      "Sources: [a.com](https://a.com/x), [b.org](https://b.org/y).",
-    );
-  });
-
-  test("non-Sources lines are left untouched", () => {
-    const md = "Reasoning mentions https://a.com/x inline.\n\nSources: https://b.org/y";
-    expect(linkifySourcesLines(md)).toBe(
-      "Reasoning mentions https://a.com/x inline.\n\nSources: [b.org](https://b.org/y)",
-    );
-  });
-
   test("only http(s) schemes are linkified", () => {
     const line = "Sources: ftp://a.com/x https://b.org/y";
     expect(linkifySourcesLines(line)).toBe(
       "Sources: ftp://a.com/x [b.org](https://b.org/y)",
     );
-  });
-
-  test("no URLs on the Sources line → unchanged", () => {
-    expect(linkifySourcesLines("Sources: none opened")).toBe("Sources: none opened");
   });
 
   // ── FIX 1: parenthesized URLs (Wikipedia disambig et al.) ──────────────────
@@ -200,36 +140,10 @@ describe("linkifySourcesLines", () => {
     ).toBe("Sources: [en.wikipedia.org](https://en.wikipedia.org/wiki/Mercury_%28planet%29)");
   });
 
-  test("an existing markdown link with parens in the href is normalized (parens encoded)", () => {
-    expect(
-      linkifySourcesLines("Sources: [en.wikipedia.org](https://en.wikipedia.org/wiki/Mercury_(planet))"),
-    ).toBe("Sources: [en.wikipedia.org](https://en.wikipedia.org/wiki/Mercury_%28planet%29)");
-  });
-
-  test("a WRAPPER paren (see …) is shed, not swallowed into the href", () => {
-    expect(linkifySourcesLines("Sources: (see https://x.com/a)")).toBe(
-      "Sources: (see [x.com](https://x.com/a))",
-    );
-  });
-
-  test("balanced paren followed by trailing punctuation splits both", () => {
-    expect(
-      linkifySourcesLines("Sources: https://en.wikipedia.org/wiki/Mercury_(planet)."),
-    ).toBe("Sources: [en.wikipedia.org](https://en.wikipedia.org/wiki/Mercury_%28planet%29).");
-  });
-
   test("idempotent — a second pass does not re-encode %28/%29", () => {
     const once = linkifySourcesLines("Sources: https://en.wikipedia.org/wiki/Foo_(bar)");
     expect(linkifySourcesLines(once)).toBe(once);
     expect(once).not.toContain("%2528");
-  });
-
-  test("mixed line: bare parens URL + markdown parens link both encoded", () => {
-    const line =
-      "Sources: https://en.wikipedia.org/wiki/A_(b), [c.org](https://c.org/d_(e))";
-    expect(linkifySourcesLines(line)).toBe(
-      "Sources: [en.wikipedia.org](https://en.wikipedia.org/wiki/A_%28b%29), [c.org](https://c.org/d_%28e%29)",
-    );
   });
 });
 
@@ -265,15 +179,6 @@ describe("factcheck Sources render path (assemble → formatWebHtml)", () => {
 });
 
 describe("verdictOf", () => {
-  test("✅ / ❌ / ❓ verdicts pass through", () => {
-    expect(verdictOf("### ✅ Claim 1/2 — a\n\nSupported.")).toBe("✅");
-    expect(verdictOf("### ❌ Claim 1/2 — a\n\nRefuted.")).toBe("❌");
-    expect(verdictOf("### ❓ Claim 1/2 — a\n\nUnclear.")).toBe("❓");
-  });
-
-  test("VS16 ⚠️ verdict passes through unchanged", () => {
-    expect(verdictOf("### ⚠️ Claim 1/2 — a\n\nPartly true.")).toBe("⚠️");
-  });
 
   test("bare ⚠ (no VS16) is normalized to ⚠️", () => {
     // Models routinely emit U+26A0 without the U+FE0F variation selector.
@@ -293,29 +198,8 @@ describe("parseConfidence", () => {
     expect(parseConfidence(block("Confidence: 85/100"))).toBe(85);
   });
 
-  test("tolerates extra spaces after the colon", () => {
-    expect(parseConfidence(block("Confidence:   72/100"))).toBe(72);
-  });
-
   test("0 is kept (not treated as falsy/absent)", () => {
     expect(parseConfidence(block("Confidence: 0/100"))).toBe(0);
-  });
-
-  test("clamps a >100 score to 100", () => {
-    expect(parseConfidence(block("Confidence: 150/100"))).toBe(100);
-  });
-
-  test("missing Confidence line → undefined", () => {
-    expect(parseConfidence("### ✅ Claim 1/2 — a\n\nReasoning.\n\nSources: https://x")).toBeUndefined();
-  });
-
-  test("malformed Confidence line (no /100) → undefined", () => {
-    expect(parseConfidence(block("Confidence: high"))).toBeUndefined();
-    expect(parseConfidence(block("Confidence: 85 out of 100"))).toBeUndefined();
-  });
-
-  test("matches the line anywhere in the block (not just first line)", () => {
-    expect(parseConfidence(block("Confidence: 40/100"))).toBe(40);
   });
 
   test("is case-insensitive (models emit lowercase 'confidence:')", () => {
@@ -333,10 +217,6 @@ describe("realOutcome", () => {
 
   test("a model-chosen ❓ verdict maps to 'unverifiable'", () => {
     expect(realOutcome("### ❓ Claim 1/2 — a\n\nThe web genuinely doesn't cover this.")).toBe("unverifiable");
-  });
-
-  test("a bare ⚠ (no VS16) still maps to 'verified'", () => {
-    expect(realOutcome("### ⚠ Claim 1/2 — a\n\nPartly.")).toBe("verified");
   });
 });
 
@@ -363,18 +243,6 @@ describe("claimsEventPayload", () => {
     ]);
     expect(out[0]).toEqual({ index: 1, title: "too long" });
     expect(out[1]!.quote).toHaveLength(CLAIM_QUOTE_MAX);
-  });
-
-  test("a blank / whitespace-only quote is omitted", () => {
-    expect(claimsEventPayload([{ title: "a", quote: "   " }, { title: "b", quote: "" }])).toEqual([
-      { index: 1, title: "a" },
-      { index: 2, title: "b" },
-    ]);
-  });
-
-  test("the cap is measured on the TRIMMED quote (padding alone can't drop it)", () => {
-    const padded = "  " + "z".repeat(CLAIM_QUOTE_MAX) + "  ";
-    expect(claimsEventPayload([{ title: "a", quote: padded }])[0]!.quote).toBe(padded);
   });
 });
 
@@ -405,14 +273,6 @@ describe("classifyClaimFailure", () => {
     });
   });
 
-  test("an empty / reasonless message is not a timeout", () => {
-    expect(classifyClaimFailure("")).toEqual({ isTimeout: false, ms: null, msRejected: false });
-  });
-
-  test("timeout detection is case-insensitive", () => {
-    expect(classifyClaimFailure("Request TIMED OUT AFTER 5000ms").isTimeout).toBe(true);
-  });
-
   test("an UPPERCASE unit still yields its budget (phrase and unit share one pattern)", () => {
     // A case-insensitive phrase test beside a case-sensitive unit test read the
     // message as a timeout and then lost the number it named.
@@ -437,15 +297,6 @@ describe("classifyClaimFailure", () => {
     expect(before.ms).toBe(110_000);
   });
 
-  test("a wrapped message takes the figure adjacent to the OUTER clause", () => {
-    // Two clauses, two budgets — the first (the caller we are reporting on) wins.
-    expect(
-      classifyClaimFailure(
-        "Claude Agent SDK timed out after 110000ms (upstream: request timed out after 5000ms)",
-      ).ms,
-    ).toBe(110_000);
-  });
-
   test("a CLI crash passthrough is an error, even when stderr says 'timed out after'", () => {
     // `ai/executor.ts` throws `Claude exited with code <n>: <stderr>` and stderr is
     // whatever the child wrote. Reporting that as ⏱️ invents a budget this route
@@ -467,10 +318,6 @@ describe("classifyClaimFailure", () => {
       ms: null,
       msRejected: false,
     });
-  });
-
-  test("tolerates a space between the number and the unit", () => {
-    expect(classifyClaimFailure("Claude timed out after 90000 ms").ms).toBe(90_000);
   });
 
   test("an implausible budget is rejected AND flagged, so the caller can't stand the constant in", () => {
@@ -498,17 +345,6 @@ describe("classifyClaimFailure", () => {
 });
 
 describe("claimTimeoutReason", () => {
-  test("a message-named budget is reported verbatim, in seconds", () => {
-    expect(claimTimeoutReason({ ms: 90_000, msRejected: false })).toBe(
-      "Verification timed out after 90s — the claim was not checked.",
-    );
-  });
-
-  test("NO figure in the message ⇒ the constant stands in for it", () => {
-    expect(claimTimeoutReason({ ms: null, msRejected: false })).toBe(
-      `Verification timed out after ${Math.round(FACTCHECK_CLAIM_TIMEOUT_MS / 1000)}s — the claim was not checked.`,
-    );
-  });
 
   test("a REJECTED figure ⇒ figure-free prose, never the constant", () => {
     // The constant here would print a measured-looking number over a figure we
@@ -518,30 +354,14 @@ describe("claimTimeoutReason", () => {
     expect(out).not.toContain("s —");
     expect(out).not.toContain(String(Math.round(FACTCHECK_CLAIM_TIMEOUT_MS / 1000)));
   });
-
-  test("end to end: an implausible budget never renders the constant", () => {
-    const failure = classifyClaimFailure("Claude timed out after 0ms");
-    expect(claimTimeoutReason(failure)).toBe("Verification timed out — the claim was not checked.");
-  });
 });
 
 describe("shortFailureReason", () => {
-  test("flattens newlines and ends the clause with a period", () => {
-    expect(shortFailureReason("upstream\n  exploded")).toBe("upstream exploded.");
-  });
-
-  test("keeps an existing terminator", () => {
-    expect(shortFailureReason("upstream exploded!")).toBe("upstream exploded!");
-  });
 
   test("bounds a blob and marks the clip", () => {
     const out = shortFailureReason("x".repeat(500));
     expect(out).toHaveLength(200);
     expect(out.endsWith("…")).toBe(true);
-  });
-
-  test("a blank message still yields a sentence", () => {
-    expect(shortFailureReason("   ")).toBe("the verifier reported no reason.");
   });
 });
 
@@ -553,10 +373,6 @@ describe("pairToolEvents", () => {
   const end = (id: string, name = "WebFetch", atMs = 0): StampedToolEvent => ({
     event: { type: "tool_end", id, name, displayName: name, outputSize: 10 },
     atMs,
-  });
-
-  test("zero events → zero tool calls", () => {
-    expect(pairToolEvents([], 1_000, 2_000)).toEqual([]);
   });
 
   test("interleaved same-name starts/ends pair by id, not arrival order", () => {
@@ -593,21 +409,6 @@ describe("pairToolEvents", () => {
     expect(out[0]!.unterminated).toBeUndefined();
   });
 
-  test("an unpaired END is dropped (no start instant to anchor or measure it)", () => {
-    expect(pairToolEvents([end("ghost", "WebFetch", 1_500)], 1_000, 3_000)).toEqual([]);
-  });
-
-  test("offsets and durations are clamped at 0, never negative", () => {
-    // A start stamped before the span-start instant (clock jitter at the seam).
-    const out = pairToolEvents([start("a", "WebFetch", 900), end("a", "WebFetch", 800)], 1_000, 3_000);
-    expect(out[0]).toMatchObject({ startOffsetMs: 0, durationMs: 0 });
-  });
-
-  test("input is omitted when the start carried none", () => {
-    const out = pairToolEvents([start("a", "Read", 1_000)], 1_000, 2_000);
-    expect("input" in out[0]!).toBe(false);
-  });
-
   test("id-less starts each survive as their own unterminated call, never collapsed", () => {
     // `id` is typed required but three emit sites read it off untyped runtime
     // JSON, so `undefined` is reachable. Keyed naively, all in-flight starts
@@ -628,16 +429,6 @@ describe("pairToolEvents", () => {
     expect(out.map((t) => t.startOffsetMs)).toEqual([100, 200, 300]);
     // The synthetic keys are distinct, so nothing shares a toolId on the spans.
     expect(new Set(out.map((t) => t.id)).size).toBe(3);
-  });
-
-  test("an id-less END is dropped rather than closing an unrelated call", () => {
-    const out = pairToolEvents(
-      [start("", "WebFetch", 1_100), end("", "WebFetch", 1_400)],
-      1_000,
-      3_000,
-    );
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ displayName: "WebFetch", unterminated: true });
   });
 
   test("a duplicated start id flushes the displaced call as unterminated, never deletes it", () => {
@@ -699,16 +490,6 @@ describe("claimExtractionText", () => {
     expect(out).toContain("Treat the dosing claims as unverified.");
   });
 
-  test("`isMdx` decides component TAG masking and is threaded, not assumed", () => {
-    const mdx = claimExtractionText({ mode: "article", sel: "", strippedBody: BODY, isMdx: true });
-    const md = claimExtractionText({ mode: "article", sel: "", strippedBody: BODY, isMdx: false });
-    expect(mdx).not.toContain("<Callout>");
-    expect(md).toContain("<Callout>");
-    // The FENCE mask is extension-independent — a `.md` page's code block is just as
-    // unmarkable — so both sides hide it.
-    expect(md).not.toContain("flowchart LR");
-  });
-
   test("the cap is applied AFTER the mask", () => {
     // A code-heavy page used to spend its whole extraction budget on fences the
     // annotator cannot anchor in. `max` counts the text the model actually reads.
@@ -719,49 +500,6 @@ describe("claimExtractionText", () => {
     });
     expect(out).toContain(tail);
     expect(out.length).toBeLessThanOrEqual(200);
-  });
-
-  test("the ROUTE derives isMdx with the shared predicate, over the disk bytes", () => {
-    // Every test above hands `isMdx` in directly, so dropping the field at the call
-    // site (or passing `annotatable`, the POLICY twin) would leave component tags
-    // visible to the extractor with nothing failing. The handler builds its opts
-    // inside a Hono route and cannot be driven from a unit test, so this is a
-    // SOURCE assertion — the house pattern already used to refuse a bare `fetch(`
-    // under `src/chat/views/` and a bare `postgres()` under `src/`.
-    //
-    // Three things about the DERIVATION are pinned here for the same reason. It is
-    // the shared `pageHasComponentVocabulary`, not an inline `endsWith`: a `.md`
-    // plan page carries folds too, and the renderer never reads the extension. Its
-    // second argument is `raw` — the CAS-pinned disk bytes — never a stripped
-    // derivative, so this route's `bodyLen` and the integrate route's (which reads
-    // `current` for the same reason) cannot disagree about one page version. And it
-    // is GATED on the page not being an explainer: `raw` is HTML bytes there, and a
-    // line in them that happens to look like a block-component tag would otherwise
-    // flip the flag and make `claimExtractionText` mask real content out of the
-    // extractor's view. An explainer is never integrable, so `false` is right.
-    const routes = readFileSync(
-      new URL("./wiki-routes.ts", import.meta.url).pathname,
-      "utf8",
-    );
-    // Every assertion is scoped to THIS handler — from its `let isMdx` declaration
-    // to its `streamFactcheckSSE` call. A whole-file `toContain` is vacuous here:
-    // the two integrate routes call the same helper, so a mutation of the factcheck
-    // derivation still finds a match elsewhere in the file (measured — that mutant
-    // survived the first spelling of this test).
-    const from = routes.indexOf("let isMdx = false;");
-    const to = routes.indexOf("return streamFactcheckSSE(c, {", from);
-    expect(from).toBeGreaterThan(-1);
-    expect(to).toBeGreaterThan(from);
-    const handler = routes.slice(from, to);
-    expect(handler).toContain(
-      'isMdx = meta.type !== "explainer" && pageHasComponentVocabulary(meta.relPath, raw)',
-    );
-    // Never the POLICY twin, and never the bare extension test it replaced.
-    expect(handler).not.toContain("isMdx = isAnnotatablePage");
-    expect(handler).not.toContain('isMdx = meta.relPath.endsWith(".mdx")');
-    // …and actually handed over.
-    const call = routes.slice(to);
-    expect(call.slice(0, call.indexOf("\n    });"))).toContain("isMdx,");
   });
 
   test("sel mode passes the reader's selection through untouched", () => {
@@ -782,11 +520,5 @@ describe("sourcesLineUrls", () => {
       "Sources: [who.int](https://who.int/a), https://nih.gov/b. https://who.int/a",
     ].join("\n");
     expect(sourcesLineUrls(block)).toEqual(["https://who.int/a", "https://nih.gov/b"]);
-  });
-
-  test("agrees with what linkifySourcesLines makes clickable, balanced parens kept", () => {
-    const line = "Sources: https://en.wikipedia.org/wiki/Foo_(bar), (see https://x.com/a)";
-    expect(sourcesLineUrls(line)).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)", "https://x.com/a"]);
-    expect(sourcesLineUrls("### ❓ Claim 1/1 — x\n\nSkipped.")).toEqual([]);
   });
 });

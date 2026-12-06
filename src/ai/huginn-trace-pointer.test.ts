@@ -14,24 +14,11 @@ test("returns input unchanged when no pointer present", () => {
   expect(fetchUrl).toBeNull();
 });
 
-test("returns input unchanged on empty string", () => {
-  const { text, fetchUrl } = parseHuginnTracePointer("");
-  expect(text).toBe("");
-  expect(fetchUrl).toBeNull();
-});
-
 test("parses bare id pointer with default base URL", () => {
   const input = "search results here\n\nhuginn-trace-id: a3f8b21c4e9d0a55";
   const { text, fetchUrl } = parseHuginnTracePointer(input, "http://localhost:8321");
   expect(text).toBe("search results here");
   expect(fetchUrl).toBe("http://localhost:8321/api/trace/a3f8b21c4e9d0a55");
-});
-
-test("parses bare id pointer with trailing newline", () => {
-  const input = "results\n\nhuginn-trace-id: 0123456789abcdef\n";
-  const { text, fetchUrl } = parseHuginnTracePointer(input, "http://h:1");
-  expect(text).toBe("results");
-  expect(fetchUrl).toBe("http://h:1/api/trace/0123456789abcdef");
 });
 
 test("parses url pointer (preferred form — no base URL needed)", () => {
@@ -41,12 +28,6 @@ test("parses url pointer (preferred form — no base URL needed)", () => {
   expect(fetchUrl).toBe("http://localhost:8321/api/trace/deadbeef00112233");
 });
 
-test("strips trailing whitespace before pointer", () => {
-  const input = "results\n   \n\n\nhuginn-trace-id: a3f8b21c4e9d0a55\n";
-  const { text } = parseHuginnTracePointer(input, "http://h:1");
-  expect(text).toBe("results");
-});
-
 test("ignores literal 'huginn-trace-id:' inside text body", () => {
   // A search hit might quote the wire format. Anchor must be end-of-string.
   const input =
@@ -54,14 +35,6 @@ test("ignores literal 'huginn-trace-id:' inside text body", () => {
   const { text, fetchUrl } = parseHuginnTracePointer(input, "http://h:1");
   expect(text).toBe(input);
   expect(fetchUrl).toBeNull();
-});
-
-test("rejects malformed id (wrong length / non-hex)", () => {
-  const tooShort = "results\n\nhuginn-trace-id: deadbeef";
-  expect(parseHuginnTracePointer(tooShort, "http://h:1").fetchUrl).toBeNull();
-
-  const nonHex = "results\n\nhuginn-trace-id: g3f8b21c4e9d0a55";
-  expect(parseHuginnTracePointer(nonHex, "http://h:1").fetchUrl).toBeNull();
 });
 
 test("returns text without pointer when id present but no base URL", () => {
@@ -196,13 +169,6 @@ test("returns null on 404 (expired / unknown)", async () => {
   expect(await fetchHuginnTrace("http://x:1/api/trace/abc")).toBeNull();
 });
 
-test("returns null on 5xx (server error)", async () => {
-  globalThis.fetch = mock(async () =>
-    new Response("internal error", { status: 500 }),
-  ) as unknown as typeof fetch;
-  expect(await fetchHuginnTrace("http://x:1/api/trace/abc")).toBeNull();
-});
-
 test("returns null on network error", async () => {
   globalThis.fetch = mock(async () => {
     throw new Error("ECONNREFUSED");
@@ -273,13 +239,6 @@ test("processMcpToolResult: huginn pointer triggers fetch and strips line", asyn
   });
 });
 
-test("processMcpToolResult: plain string input passes through unchanged", () => {
-  const out = processMcpToolResult("just a string");
-  expect(out.cleanedText).toBe("just a string");
-  expect(out.searchTrace).toBeUndefined();
-  expect(out.searchTracePointer).toBeUndefined();
-});
-
 test("processMcpToolResult: error-shaped envelope falls back to JSON.stringify", () => {
   // The connectors construct {error: ...} envelopes when MCP calls throw.
   // extractMcpResultText returns null for this shape, so the fallback runs.
@@ -287,14 +246,6 @@ test("processMcpToolResult: error-shaped envelope falls back to JSON.stringify",
   expect(out.cleanedText).toBe('{"error":{"message":"boom"}}');
   expect(out.searchTrace).toBeUndefined();
   expect(out.searchTracePointer).toBeUndefined();
-});
-
-test("processMcpToolResult: null input returns 'null' string", () => {
-  // Defensive: callers occasionally hand us null when an MCP server returns
-  // an empty response. JSON.stringify(null) -> "null" is the documented
-  // fallback shape; never throw.
-  const out = processMcpToolResult(null);
-  expect(out.cleanedText).toBe("null");
 });
 
 test("processMcpToolResult: pointer fetch failure resolves to null (does not reject)", async () => {

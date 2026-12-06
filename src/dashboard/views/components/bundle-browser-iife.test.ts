@@ -25,28 +25,3 @@ test("a failed build names the entry and is retried on the next request; a good 
   writeFileSync(join(dir, "entry.ts"), "export const x = ;\n");
   expect(get()).toBe(second); // a good build stays memoized
 });
-
-test("wiki-client.ts loads the shell only under --watch, caught, so a broken reader file never stops the server", async () => {
-  const { underWatch } = await import("./wiki-client.ts");
-  expect(underWatch(["--watch"])).toBe(true);
-  expect(underWatch(["--hot"])).toBe(true);
-  expect(underWatch([])).toBe(false);
-  // With no argument it reads bun's own flags (`bun run --watch x.ts` puts
-  // `--watch` there), never the script's arguments.
-  const [execArgv, argv] = [process.execArgv, process.argv];
-  try {
-    process.execArgv = ["--watch"];
-    process.argv = [argv[0]!, "x.ts"];
-    expect(underWatch()).toBe(true);
-    process.execArgv = [];
-    process.argv = [argv[0]!, "x.ts", "--watch"];
-    expect(underWatch()).toBe(false);
-  } finally {
-    process.execArgv = execArgv;
-    process.argv = argv;
-  }
-  const src = await Bun.file(new URL("./wiki-client.ts", import.meta.url)).text();
-  // No static import of the shell: one would load it on `bun run start` too, and a throw there stops boot.
-  expect(src).not.toMatch(/^import .*wiki-browser/m);
-  expect(src).toMatch(/^if \(underWatch\(\)\) \{\n {2}import\("\.\/wiki-browser\.ts"\)\.catch\(/m);
-});

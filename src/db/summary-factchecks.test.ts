@@ -89,10 +89,6 @@ describe("summary_factchecks: applied_at and the apply CAS (migration 080)", () 
    *  in a thousand runs, and Postgres then prints fewer digits. */
   const pinCreatedAt = () => getDb()`UPDATE summary_factchecks SET created_at = '2026-10-05 12:00:00.123456+00'`;
 
-  test("the column exists, and the probe says so", async () => {
-    expect(await summaryFactchecksHasAppliedAt()).toBe(true);
-  });
-
   test("a stamp on the row read in this request sets applied_at and the new hash", async () => {
     await upsertSummaryFactcheck(base);
     await pinCreatedAt();

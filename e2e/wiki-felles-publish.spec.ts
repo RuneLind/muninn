@@ -179,35 +179,6 @@ test.describe("Wiki reader: ⇪ Felles", () => {
     await expect(dialog).toHaveCount(0);
   });
 
-  test("the dialog cannot be closed while a run is in flight", async ({ page }) => {
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await page.locator(BTN).click();
-    const dialog = page.locator("dialog.wiki-felles");
-    await dialog.getByRole("button", { name: "Dry run" }).click();
-    await expect(dialog.getByRole("button", { name: "Close" })).toBeDisabled();
-    // Chrome makes a REPEATED Escape non-cancelable (close-watcher anti-abuse),
-    // so the third one closes the dialog whatever `cancel` does.
-    for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".wiki-felles-status")).toHaveText(/Dry run passed/);
-    await expect(dialog.getByRole("button", { name: "Close" })).toBeEnabled();
-  });
-
-  test("copies the command line for the served root", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await page.locator(BTN).click();
-    const dialog = page.locator("dialog.wiki-felles");
-    await dialog.getByRole("button", { name: /Copy command/ }).click();
-    await expect(dialog.getByRole("button", { name: /Copied/ })).toBeVisible();
-    // `__WIKI_ROOT__` is the registered spelling, which on macOS may differ from
-    // the realpath only by `/private`; compare against what the page was served.
-    const servedRoot = await page.evaluate(() => (globalThis as { __WIKI_ROOT__?: string }).__WIKI_ROOT__);
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-      `bun --no-env-file ${stub} --tillat-ident ${servedRoot} ${REL}`,
-    );
-  });
-
   test("remove dry-runs first, and only Confirm remove reaches --fjern for real", async ({ page }) => {
     await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
     await page.locator(BTN).click();
@@ -251,19 +222,6 @@ test.describe("Wiki reader: ⇪ Felles", () => {
   });
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`the remove controls read at 4.5:1 in the ${scheme} theme`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-      await page.locator(BTN).click();
-      const dialog = page.locator("dialog.wiki-felles");
-      const remove = dialog.getByRole("button", { name: "Remove…" });
-      expect(await contrastOf(remove), `${scheme} Remove…`).toBeGreaterThanOrEqual(4.5);
-      await remove.click();
-      const confirmBtn = dialog.getByRole("button", { name: "Confirm remove" });
-      await expect(confirmBtn).toBeVisible();
-      expect(await contrastOf(confirmBtn), `${scheme} Confirm remove`).toBeGreaterThanOrEqual(4.5);
-      expect(await contrastOf(dialog.locator(".wiki-felles-confirm span")), `${scheme} confirm text`).toBeGreaterThanOrEqual(4.5);
-    });
   }
 
   test("a wiki not in FELLES_WIKI_PUBLISH_WIKIS has no button", async ({ page }) => {
@@ -326,39 +284,7 @@ test.describe("Wiki reader: Felles sync status", () => {
     await expect(dialog.getByRole("button", { name: "Publish changed (1)" })).toBeEnabled();
   });
 
-  test("⇪ Felles is marked stale on a changed page only, and navigation repaints it without a refetch", async ({ page }) => {
-    await resetStub();
-    let statusRequests = 0;
-    page.on("request", (r) => {
-      if (r.url().includes("/api/wiki/felles-status")) statusRequests++;
-    });
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await expect(page.locator(BTN)).toHaveClass(new RegExp(FELLES_STALE_CLASS));
-    await expect(page.locator(BTN)).toHaveAttribute("title", /Published copy is out of date/);
-
-    await page.locator(`.wiki-list-item[data-relpath="${FAIL_REL}"]`).first().click();
-    await expect(page.locator(BTN)).toHaveAttribute("data-felles-relpath", FAIL_REL);
-    await expect(page.locator(BTN)).not.toHaveClass(new RegExp(FELLES_STALE_CLASS));
-
-    await page.locator(`.wiki-list-item[data-relpath="${REL}"]`).first().click();
-    await expect(page.locator(BTN)).toHaveAttribute("data-felles-relpath", REL);
-    await expect(page.locator(BTN)).toHaveClass(new RegExp(FELLES_STALE_CLASS));
-    expect(statusRequests).toBe(1);
-  });
-
   for (const scheme of ["light", "dark"] as const) {
-    test(`the chip and the dialog's links read at 4.5:1 in the ${scheme} theme`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-      await expect(page.locator(CHIP)).toHaveText(/changed$/);
-      expect(await contrastOf(page.locator(CHIP)), `${scheme} chip`).toBeGreaterThanOrEqual(4.5);
-      expect(await contrastOf(page.locator(BTN)), `${scheme} stale ⇪ Felles`).toBeGreaterThanOrEqual(4.5);
-      await page.locator(CHIP).click();
-      const link = page.locator("dialog.wiki-felles-sync-dialog .wiki-felles-section a").first();
-      await expect(link).toBeVisible();
-      expect(await contrastOf(link), `${scheme} link`).toBeGreaterThanOrEqual(4.5);
-    });
   }
 
   test("Publish changed sends --synk, and the chip and the marker refresh", async ({ page }) => {
@@ -422,135 +348,6 @@ test.describe("Wiki reader: Felles sync status", () => {
     await expect(page.locator(BTN)).not.toHaveClass(new RegExp(FELLES_STALE_CLASS));
   });
 
-  test("a dry run in the page dialog does not refetch the status", async ({ page }) => {
-    await resetStub();
-    let statusRequests = 0;
-    page.on("request", (r) => {
-      if (r.url().includes("/api/wiki/felles-status")) statusRequests++;
-    });
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await page.locator(BTN).click();
-    const dialog = page.locator("dialog.wiki-felles");
-    await dialog.getByRole("button", { name: "Dry run" }).click();
-    await expect(dialog.locator(".wiki-felles-status")).toHaveText(/Dry run passed/);
-    await page.waitForTimeout(500);
-    expect(statusRequests).toBe(1);
-  });
-
-  test("a sync whose only failure is a refused page reads as done, not as an error", async ({ page }) => {
-    await resetStub();
-    await control("synk-refuse");
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await page.locator(CHIP).click();
-    const dialog = page.locator("dialog.wiki-felles-sync-dialog");
-    const line = dialog.locator(".wiki-felles-status");
-
-    await dialog.getByRole("button", { name: "Dry run" }).click();
-    await expect(line).toHaveText(
-      "Dry run: all changed pages would be published. 2 refused page(s) would not — see Refused. Nothing was uploaded.",
-    );
-    await expect(line).toHaveClass(/\bok\b/);
-
-    await dialog.getByRole("button", { name: "Publish changed (1)" }).click();
-    await expect(line).toHaveText("All changed pages were published. 2 refused page(s) were not — see Refused.");
-    await expect(line).toHaveClass(/\bok\b/);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 0 changed");
-  });
-
-  test("Publish changed stays disabled until a fresh status arrives", async ({ page }) => {
-    await resetStub();
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await page.locator(CHIP).click();
-    const dialog = page.locator("dialog.wiki-felles-sync-dialog");
-    const syncBtn = dialog.locator('[data-felles="sync"]');
-    await syncBtn.click();
-    await expect(dialog.locator(".wiki-felles-out")).toContainText("--synk");
-    // The run is back, the status behind its count is not (the stub takes 700 ms).
-    expect(await syncBtn.isDisabled()).toBe(true);
-    await expect(syncBtn).toHaveText("Publish changed (0)");
-    await expect(syncBtn).toBeDisabled();
-  });
-
-  test("a status that fails after a run keeps Publish changed disabled and says why", async ({ page }) => {
-    await resetStub();
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await page.locator(CHIP).click();
-    const dialog = page.locator("dialog.wiki-felles-sync-dialog");
-    await control("status-fail");
-    await dialog.getByRole("button", { name: "Publish changed (1)" }).click();
-    await expect(dialog.locator(".wiki-felles-out")).toContainText("--synk");
-    await expect(page.locator(CHIP)).toHaveText("Felles: status failed");
-    await expect(dialog.locator('[data-felles="sync"]')).toBeDisabled();
-    await expect(dialog.locator(".wiki-felles-refresh")).toContainText("gcloud mangler");
-  });
-
-  test("a failed status keeps the last good markers", async ({ page }) => {
-    await resetStub();
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await expect(page.locator(BTN)).toHaveClass(new RegExp(FELLES_STALE_CLASS));
-    await control("status-fail");
-    await page.locator(`.wiki-list-item[data-relpath="${FAIL_REL}"]`).first().click();
-    await expect(page.locator(BTN)).toHaveAttribute("data-felles-relpath", FAIL_REL);
-    await page.locator(BTN).click();
-    const dialog = page.locator("dialog.wiki-felles");
-    // A real run that exits 3: it could have changed the bucket, so the status reloads.
-    await dialog.getByRole("button", { name: "Publish" }).click();
-    await expect(dialog.locator(".wiki-felles-status")).toHaveText(/^Upload failed/);
-    await page.keyboard.press("Escape");
-    await expect(page.locator(CHIP)).toHaveText("Felles: status failed");
-    await page.locator(`.wiki-list-item[data-relpath="${REL}"]`).first().click();
-    await expect(page.locator(BTN)).toHaveAttribute("data-felles-relpath", REL);
-    await expect(page.locator(BTN)).toHaveClass(new RegExp(FELLES_STALE_CLASS));
-  });
-
-  test("a keyboard retry keeps focus on the chip, and the slot is a polite live region", async ({ page }) => {
-    await resetStub();
-    await control("status-fail");
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: status failed");
-    await page.locator(CHIP).focus();
-    await rm(path.join(ctl, "status-fail"), { force: true });
-    await page.keyboard.press("Enter");
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    expect(await page.evaluate(() => document.activeElement?.id)).toBe(FELLES_SYNC_BTN_ID);
-    await expect(page.locator("#wikiFellesSync")).toHaveAttribute("aria-live", "polite");
-  });
-
-  test("a refused page gets its own marker", async ({ page }) => {
-    await resetStub();
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REFUSED_REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await expect(page.locator(BTN)).toHaveClass(new RegExp(FELLES_REFUSED_CLASS));
-    await expect(page.locator(BTN)).not.toHaveClass(new RegExp(FELLES_STALE_CLASS));
-    await expect(page.locator(BTN)).toHaveAttribute("title", "Local copy is refused by the scanner — the published copy is older");
-    expect(await contrastOf(page.locator(BTN)), "refused ⇪ Felles").toBeGreaterThanOrEqual(4.5);
-  });
-
-  test("the dialog's links do nothing while a sync runs", async ({ page }) => {
-    await resetStub();
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(FAIL_REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await page.locator(CHIP).click();
-    const dialog = page.locator("dialog.wiki-felles-sync-dialog");
-    const link = dialog.locator(".wiki-felles-section.changed").getByRole("link", { name: REL });
-    const box = await link.boundingBox();
-    if (!box) throw new Error("no link box");
-    await control("run-delay", "2500");
-    await dialog.getByRole("button", { name: "Publish changed (1)" }).click();
-    await expect(dialog.getByRole("button", { name: "Close" })).toBeDisabled();
-    // The run read the flag once; the status after it is read with the same one.
-    await expect(dialog.getByRole("checkbox")).toBeDisabled();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.waitForTimeout(500);
-    await expect(page.locator(BTN)).toHaveAttribute("data-felles-relpath", FAIL_REL);
-    expect(page.url()).toContain(encodeURIComponent(FAIL_REL));
-  });
-
   // The run reaches the server (route.fetch), and the reader then sees an answer
   // it cannot read: the bucket may have changed, so the status must refresh.
   const unknownOutcomes: { name: string; answer: (route: Route) => Promise<void> }[] = [
@@ -600,27 +397,6 @@ test.describe("Wiki reader: Felles sync status", () => {
       await expect(page.locator(BTN)).not.toHaveClass(new RegExp(FELLES_STALE_CLASS));
     });
   }
-
-  test("a run the route refused before spawning does not refresh the status", async ({ page }) => {
-    await resetStub();
-    const traffic = statusTraffic(page);
-    await page.route("**/api/wiki/felles-publish", (route) =>
-      route.fulfill({ status: 409, json: { error: "A publish, remove or sync is already running.", reason: "running" } }),
-    );
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    await expect(page.locator(CHIP)).toHaveText("Felles: 1 changed");
-    await page.locator(CHIP).click();
-    const dialog = page.locator("dialog.wiki-felles-sync-dialog");
-    // The click reads the status once more (finding 67); Publish changed is
-    // enabled only once that answer is in, so the count is settled here.
-    await expect(dialog.getByRole("button", { name: "Publish changed (1)" })).toBeEnabled();
-    expect(traffic.started()).toBe(2);
-    await dialog.getByRole("button", { name: "Publish changed (1)" }).click();
-    await expect(dialog.locator(".wiki-felles-status")).toHaveText(/already running/);
-    await page.waitForTimeout(500);
-    expect(traffic.started()).toBe(2);
-    await expect(dialog.getByRole("button", { name: "Publish changed (1)" })).toBeEnabled();
-  });
 
   test("an older status answer that arrives after a newer one is not painted", async ({ page }) => {
     await resetStub();

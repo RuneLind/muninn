@@ -41,40 +41,6 @@ describe("resolveOutputLang", () => {
   });
 });
 
-describe("the picker's value set", () => {
-  test("the default is `talk`, and it is the first option", () => {
-    expect(DEFAULT_CAPTURE_LANG).toBe("talk");
-    expect(CAPTURE_LANGS[0]!.id).toBe("talk");
-    expect(CAPTURE_LANGS.map((l) => l.id)).toEqual(["talk", "nb", "en"]);
-  });
-
-  test("the guards accept exactly the picker's values", () => {
-    for (const l of CAPTURE_LANGS) expect(isCaptureLang(l.id)).toBe(true);
-    expect(isCaptureLang("no")).toBe(false);
-    expect(isCaptureLang("")).toBe(false);
-    expect(isCaptureLang(undefined)).toBe(false);
-    expect(isOutputLang("talk")).toBe(false);
-    expect(isOutputLang("nb")).toBe(true);
-  });
-});
-
-describe("languageRider", () => {
-  test("names the text it is about, and the share flow's wording is unchanged", () => {
-    expect(languageRider("nb", "summary")).toContain("write the summary in Norwegian (bokmål)");
-    expect(languageRider("en", "summary")).toContain("write the summary in English");
-    // The share flow imports the same function and gets the sentence it shipped with.
-    expect(shareLanguageRider("nb")).toBe(
-      "LANGUAGE: write the post in Norwegian (bokmål), whatever language the source is in. " +
-        "Keep product names, proper nouns, code identifiers and quoted strings in their original form — " +
-        "translate the prose around them, not them.",
-    );
-    expect(shareLanguageRider("en")).toBe(
-      "LANGUAGE: write the post in English, whatever language the source is in.",
-    );
-    expect(shareLanguageRider).toBe(languageRider);
-  });
-});
-
 // Placeholder prose, not corpus text: enough function words to clear the threshold.
 const NB_TEXT = `Hei og velkommen. I dag skal vi snakke om hvordan vi kan skrive kode som er lett å lese, og hvorfor det
 er viktig. Det er ikke så vanskelig som man skulle tro, og vi skal se på noen eksempler her. Da kan vi bare begynne

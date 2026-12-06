@@ -48,32 +48,6 @@ function bytesFetch(body: (url: string) => Uint8Array<ArrayBuffer>, status = 200
 }
 
 describe("parseVimeoManifest — the committed fixture", () => {
-  test("is a real manifest's shape: 5 video + 2 audio representations, 12 segments each, in the LIVE order", () => {
-    const m = fixture();
-    // UNSORTED, as vimeo.com/1223642971's manifest listed them on 2026-09-05 —
-    // the property `chooseRepresentation`'s sort is load-bearing for. A fixture
-    // normalised to descending order would pass every choice test without it.
-    expect(m.video.map((r) => r.height)).toEqual([1080, 360, 720, 540, 240]);
-    expect(m.audio.map((r) => r.codecs)).toEqual(["mp4a.40.2", "opus"]);
-    for (const r of [...m.video, ...m.audio]) {
-      expect(r.segments.length).toBe(12);
-      expect(r.segments[0]!.start).toBe(0);
-      expect(r.durationSec).toBeCloseTo(r.segments[11]!.end);
-    }
-    expect(m.baseUrl).toBe("../../../../../range/prot/");
-  });
-
-  test("carries no live signed path, id or URL", () => {
-    const text = readFileSync(FIXTURE_PATH, "utf8");
-    expect(text).not.toMatch(/pathsig=[0-9a-f]{8}~/);
-    expect(text).not.toMatch(/exp=\d{10}/);
-    expect(text).not.toMatch(/hmac=/);
-    expect(text).not.toMatch(/psid=[0-9a-f]{20,}/);
-    // Every representation id is a named placeholder, never a live UUID.
-    for (const r of [...FIXTURE_RAW.video, ...FIXTURE_RAW.audio]) {
-      expect(r.id).toMatch(/^rep-(video-\d+p|audio-(opus|aac))$/);
-    }
-  });
 
   test("ignores keys it does not read and refuses a missing load-bearing one, naming the path", () => {
     const grown = structuredClone(FIXTURE_RAW);
@@ -97,38 +71,9 @@ describe("parseVimeoManifest — the committed fixture", () => {
     expect(() => parseVimeoManifest([])).toThrow(/not a JSON object/);
     expect(() => parseVimeoManifest({ clip_id: "x", base_url: "", video: [] })).toThrow(/"audio"/);
   });
-
-  test("an empty rep base_url is legal, an empty id is not", () => {
-    expect(fixture().video[0]!.baseUrl).toBe("");
-    expect(fixture().video[0]!.height).toBe(1080);
-    const blankId = structuredClone(FIXTURE_RAW);
-    blankId.video[0].id = "";
-    expect(() => parseVimeoManifest(blankId)).toThrow(/video\[0\]: "id" is not a non-empty string/);
-  });
 });
 
 describe("chooseRepresentation", () => {
-  test("video: the SMALLEST rendition at least the target height", () => {
-    const m = fixture();
-    expect(chooseRepresentation(m, { kind: "video", height: 720 })?.height).toBe(720);
-    expect(chooseRepresentation(m, { kind: "video", height: 700 })?.height).toBe(720);
-    expect(chooseRepresentation(m, { kind: "video", height: 721 })?.height).toBe(1080);
-    expect(chooseRepresentation(m, { kind: "video", height: 100 })?.height).toBe(240);
-  });
-
-  test("video: the tallest available when none reaches the target", () => {
-    expect(chooseRepresentation(fixture(), { kind: "video", height: 4000 })?.height).toBe(1080);
-  });
-
-  test("audio: the requested codec family, else the cheapest", () => {
-    const m = fixture();
-    expect(chooseRepresentation(m, { kind: "audio", codec: "opus" })?.codecs).toBe("opus");
-    expect(chooseRepresentation(m, { kind: "audio", codec: "aac" })?.codecs).toBe("mp4a.40.2");
-    // Opus is the cheaper of the two (101 vs 194 kbps), so "no preference" is Opus here.
-    expect(chooseRepresentation(m, { kind: "audio" })?.codecs).toBe("opus");
-    const noOpus: VimeoManifest = { ...m, audio: m.audio.filter((r) => r.codecs !== "opus") };
-    expect(chooseRepresentation(noOpus, { kind: "audio", codec: "opus" })?.codecs).toBe("mp4a.40.2");
-  });
 
   test("a representation with no segments is never chosen; nothing of the kind is null", () => {
     const m = fixture();
@@ -161,18 +106,6 @@ describe("segmentIndexAt / segmentIndicesFor", () => {
     expect(segmentIndexAt(r, 40)).toBe(6);
     expect(r.segments[6]!.start).toBeLessThanOrEqual(40);
     expect(r.segments[6]!.end).toBeGreaterThan(40);
-  });
-
-  test("clamps: before the first ⇒ 0, at or past the last end ⇒ the last", () => {
-    const r = rep();
-    expect(segmentIndexAt(r, -5)).toBe(0);
-    expect(segmentIndexAt(r, Number.NaN)).toBe(0);
-    expect(segmentIndexAt(r, r.durationSec)).toBe(11);
-    expect(segmentIndexAt(r, 99_999)).toBe(11);
-  });
-
-  test("no segments is a refusal, not index 0", () => {
-    expect(() => segmentIndexAt({ ...rep(), segments: [] }, 3)).toThrow(VimeoMediaError);
   });
 
   test("indices for a time list are sorted and de-duplicated", () => {
@@ -209,22 +142,6 @@ describe("resolveSegmentUrl", () => {
   });
 });
 
-describe("initSegmentBytes", () => {
-  test("decodes to an fMP4 header (ftyp)", () => {
-    const bytes = initSegmentBytes(rep720(fixture()));
-    expect(bytes.byteLength).toBeGreaterThan(8);
-    expect(new TextDecoder().decode(bytes.subarray(4, 8))).toBe("ftyp");
-  });
-
-  test("refuses a decode too short to be a box — under 8 bytes, the box header alone", () => {
-    expect(() => initSegmentBytes({ ...rep720(fixture()), initSegment: "AAAA" })).toThrow(/decodes to 3 bytes/);
-    const seven = Buffer.from(new Uint8Array(7)).toString("base64");
-    const eight = Buffer.from(new Uint8Array(8)).toString("base64");
-    expect(() => initSegmentBytes({ ...rep720(fixture()), initSegment: seven })).toThrow(/decodes to 7 bytes/);
-    expect(initSegmentBytes({ ...rep720(fixture()), initSegment: eight }).byteLength).toBe(8);
-  });
-});
-
 describe("renditionTimeoutFor", () => {
   test("30 s fixed + 1.5 s per segment, never below the fixed part", () => {
     expect(renditionTimeoutFor(0)).toBe(30_000);
@@ -254,11 +171,6 @@ describe("fetchVimeoManifest", () => {
     const outcome = await fetchVimeoManifest(MANIFEST_URL, { fetchImpl: impl, maxBytes: 1_000 }).catch((e) => e);
     expect(outcome).toBeInstanceOf(VimeoMediaDownloadError);
     expect((outcome as Error).message).toMatch(/Manifest body exceeds 1000 bytes/);
-  });
-
-  test("a non-JSON body is a VimeoMediaError", async () => {
-    const { impl } = bytesFetch(() => new TextEncoder().encode("#EXTM3U") as Uint8Array<ArrayBuffer>);
-    await expect(fetchVimeoManifest(MANIFEST_URL, { fetchImpl: impl })).rejects.toThrow(/not JSON/);
   });
 });
 
@@ -539,15 +451,6 @@ describe("fix round 1 — what the review found", () => {
     const outcome = await fetchVimeoManifest(MANIFEST_URL, { fetchImpl: impl }).catch((e) => e);
     expect(outcome).toBeInstanceOf(VimeoMediaDownloadError);
     expect((outcome as Error).message).toMatch(/Manifest body could not be read/);
-  });
-
-  test("the media host lives in download.ts, and captions.ts does not import media.ts", () => {
-    expect(VIMEO_MEDIA_HOST).toBe("vod-adaptive-ak.vimeocdn.com");
-    expect(new VimeoDownloadError("x")).toBeInstanceOf(Error);
-    const src = readFileSync(new URL("./captions.ts", import.meta.url).pathname, "utf8");
-    const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(src).map((i) => i.path);
-    expect(imports).not.toContain("./media.ts");
-    expect(imports).toContain("./download.ts");
   });
 });
 

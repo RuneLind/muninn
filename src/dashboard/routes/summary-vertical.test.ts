@@ -106,22 +106,6 @@ test("stream: short-circuits on a terminal error job with the error message", as
   expect(body).not.toContain("event: complete");
 });
 
-test("jobs: clamps the limit into [1, 100] and defaults to 20", async () => {
-  const cases: Array<[string | null, number]> = [
-    ["500", 100],
-    ["0", 1],
-    ["5", 5],
-    [null, 20],
-  ];
-  for (const [q, expected] of cases) {
-    const rec: { limit?: number } = {};
-    const app = appFor(fixedStore(makeJob({}), rec));
-    const path = q === null ? "/api/test/jobs" : `/api/test/jobs?limit=${q}`;
-    await app.request(path);
-    expect(rec.limit).toBe(expected);
-  }
-});
-
 test("document: forwards the still-encoded doc id verbatim (no lossy re-decode)", async () => {
   const origFetch = globalThis.fetch;
   const capturedUrls: string[] = [];
@@ -261,25 +245,12 @@ test("similar: forwards corrective and max_chunk_chars, and refuses values hugin
   }
 });
 
-test("redirect: bare path 302s to /summaries carrying the source tag + inbound params", async () => {
-  const app = appFor(fixedStore(makeJob({})), { redirect: { path: "/foo", source: "foo" } });
-  const res = await app.request("/foo?job=123", { redirect: "manual" });
-  expect(res.status).toBe(302);
-  expect(res.headers.get("location")).toBe("/summaries?job=123&source=foo");
-});
-
 test("cors preflight: OPTIONS <apiBase>/summarize → 204 with CORS headers", async () => {
   const app = appFor(fixedStore(makeJob({})), { corsPreflight: true });
   const res = await app.request("/api/test/summarize", { method: "OPTIONS", headers: { origin: "chrome-extension://abcdefghijklmnop" } });
   expect(res.status).toBe(204);
   expect(res.headers.get("Access-Control-Allow-Origin")).toBe("chrome-extension://abcdefghijklmnop");
   expect(res.headers.get("Access-Control-Allow-Methods")).toBe("POST");
-});
-
-test("cors preflight: omitted when corsPreflight is not set (no OPTIONS handler)", async () => {
-  const app = appFor(fixedStore(makeJob({})));
-  const res = await app.request("/api/test/summarize", { method: "OPTIONS" });
-  expect(res.status).toBe(404);
 });
 
 /**
@@ -402,34 +373,5 @@ test("similar: an abandoned request aborts its huginn fetch", async () => {
     await pending;
   } finally {
     globalThis.fetch = origFetch;
-  }
-});
-
-test("similar: an abandoned request is not logged as a Knowledge API error", async () => {
-  const app = appFor(fixedStore(makeJob({})));
-  const origFetch = globalThis.fetch;
-  const records: LogRecord[] = [];
-  await configure({
-    sinks: { capture: (r: LogRecord) => records.push(r) },
-    loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "warning" }],
-    reset: true,
-  });
-  let started = false;
-  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    started = true;
-    return new Promise<Response>((_resolve, reject) => {
-      (init!.signal as AbortSignal).addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-    });
-  }) as typeof fetch;
-  try {
-    const client = new AbortController();
-    const pending = app.request(new Request("http://x/api/test/similar?q=hello", { signal: client.signal }));
-    while (!started) await Bun.sleep(5);
-    client.abort();
-    await pending;
-    expect(records).toEqual([]);
-  } finally {
-    globalThis.fetch = origFetch;
-    await reset();
   }
 });

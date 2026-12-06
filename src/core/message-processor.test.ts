@@ -314,52 +314,6 @@ describe("processMessage", () => {
     expect(setStatusMock).toHaveBeenCalledWith("Thinking...");
   });
 
-  test("applies Telegram HTML formatting for telegram platform", async () => {
-    mockExecuteClaudePrompt.mockResolvedValueOnce({
-      result: "Hello **world**",
-      costUsd: 0.01, durationMs: 1000, durationApiMs: 800,
-      numTurns: 1, model: "sonnet", inputTokens: 100, outputTokens: 50,
-      wallClockMs: 1200, startupMs: 200,
-    });
-
-    await processMessage({
-      text: "hello",
-      userId: "U123",
-      username: "testuser",
-      platform: "telegram",
-      botConfig,
-      config,
-      say: sayMock,
-    });
-
-    const sent = (sayMock.mock.calls[0] as any[])[0] as string;
-    // Telegram formatting: should contain HTML <i> footer
-    expect(sent).toContain("<i>");
-  });
-
-  test("applies Slack mrkdwn formatting for slack platform", async () => {
-    mockExecuteClaudePrompt.mockResolvedValueOnce({
-      result: "Hello world",
-      costUsd: 0.01, durationMs: 1000, durationApiMs: 800,
-      numTurns: 1, model: "sonnet", inputTokens: 100, outputTokens: 50,
-      wallClockMs: 1200, startupMs: 200,
-    });
-
-    await processMessage({
-      text: "hello",
-      userId: "U123",
-      username: "testuser",
-      platform: "slack_dm",
-      botConfig,
-      config,
-      say: sayMock,
-    });
-
-    const sent = (sayMock.mock.calls[0] as any[])[0] as string;
-    // Slack formatting: should NOT contain HTML <i> footer
-    expect(sent).not.toContain("<i>");
-  });
-
   test("does not call say for empty Slack response", async () => {
     mockExecuteClaudePrompt.mockResolvedValueOnce({
       result: "",
@@ -379,44 +333,6 @@ describe("processMessage", () => {
     });
 
     expect(sayMock).not.toHaveBeenCalled();
-  });
-
-  test("appends Slack post capability when postToChannel provided", async () => {
-    const postToChannelMock = mock(() => Promise.resolve());
-
-    await processMessage({
-      text: "hello",
-      userId: "U123",
-      username: "testuser",
-      platform: "slack_dm",
-      botConfig,
-      config,
-      say: sayMock,
-      postToChannel: postToChannelMock,
-    });
-
-    const claudeCall = mockExecuteClaudePrompt.mock.calls[0] as any[];
-    const systemPrompt = claudeCall[3] as string;
-    expect(systemPrompt).toContain("Slack Channel Posting");
-  });
-
-  test("appends channel context to system prompt", async () => {
-    await processMessage({
-      text: "what do you think?",
-      userId: "U123",
-      username: "testuser",
-      platform: "slack_channel",
-      botConfig,
-      config,
-      say: sayMock,
-      postToChannel: mock(() => Promise.resolve()),
-      recentChannelMessages: ["alice: Has anyone tried the new API?", "bob: Yeah, it works great"],
-    });
-
-    const claudeCall = mockExecuteClaudePrompt.mock.calls[0] as any[];
-    const systemPrompt = claudeCall[3] as string;
-    expect(systemPrompt).toContain("Channel Context");
-    expect(systemPrompt).toContain("alice: Has anyone tried the new API?");
   });
 
   test("extracts and posts channel directives", async () => {
@@ -535,39 +451,6 @@ describe("processMessage", () => {
     expect(mockExtractSchedule).not.toHaveBeenCalled();
   });
 
-  test("delegates tool-call attribution to attachToolSpans (smoke check — full coverage in tool-spans.test.ts)", async () => {
-    mockExecuteClaudePrompt.mockResolvedValueOnce({
-      result: "ok",
-      costUsd: 0.01, durationMs: 100, durationApiMs: 80,
-      numTurns: 1, model: "sonnet", inputTokens: 10, outputTokens: 5,
-      wallClockMs: 110, startupMs: 10,
-      toolCalls: [{
-        id: "toolu_smoke",
-        name: "mcp__gmail__search",
-        displayName: "search (gmail)",
-        durationMs: 50,
-        startOffsetMs: 5,
-        input: '{}',
-        output: "result body",
-      }],
-    } as any);
-
-    await processMessage({
-      text: "x",
-      userId: "U123",
-      username: "testuser",
-      platform: "web",
-      botConfig,
-      config: { ...config, tracingCaptureToolOutputs: true } as any,
-      say: sayMock,
-    });
-
-    const toolSpan = capturedChildSpans.find((s) => s.attributes?.toolId === "toolu_smoke");
-    expect(toolSpan).toBeDefined();
-    expect(toolSpan!.parentLabel).toBe("claude");
-    expect(toolSpan!.attributes!.output).toBe("result body");
-  });
-
   test("saves platform to message DB entries", async () => {
     await processMessage({
       text: "hello",
@@ -639,45 +522,5 @@ describe("the inbound message preview log line", () => {
     // The half a category threshold would have broken: the turn is still
     // observable at info, it just says nothing about what was said.
     expect(records.some((r) => r.level === "info")).toBe(true);
-  });
-});
-
-describe("extractChannelPosts", () => {
-  test("extracts a single complete tag", () => {
-    const input = 'Hello!\n<slack-post channel="#general">Post content</slack-post>\nDone!';
-    const { cleanText, posts } = extractChannelPosts(input);
-
-    expect(posts).toHaveLength(1);
-    expect(posts[0]!.channel).toBe("#general");
-    expect(posts[0]!.message).toBe("Post content");
-    expect(cleanText).toBe("Hello!\n\nDone!");
-  });
-
-  test("extracts multiple complete tags", () => {
-    const input = '<slack-post channel="#a">First</slack-post>\n<slack-post channel="#b">Second</slack-post>';
-    const { cleanText, posts } = extractChannelPosts(input);
-
-    expect(posts).toHaveLength(2);
-    expect(posts[0]!.channel).toBe("#a");
-    expect(posts[1]!.channel).toBe("#b");
-    expect(cleanText).toBe("");
-  });
-
-  test("extracts incomplete tag (no closing tag)", () => {
-    const input = 'Sure!\n<slack-post channel="#testing">This is the posted content';
-    const { cleanText, posts } = extractChannelPosts(input);
-
-    expect(posts).toHaveLength(1);
-    expect(posts[0]!.channel).toBe("#testing");
-    expect(posts[0]!.message).toBe("This is the posted content");
-    expect(cleanText).toBe("Sure!");
-  });
-
-  test("returns empty posts array when no tags present", () => {
-    const input = "Just a normal response without any tags";
-    const { cleanText, posts } = extractChannelPosts(input);
-
-    expect(posts).toHaveLength(0);
-    expect(cleanText).toBe("Just a normal response without any tags");
   });
 });

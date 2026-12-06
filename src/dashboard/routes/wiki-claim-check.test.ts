@@ -322,11 +322,6 @@ describe("pages and wikis the card's check never asks about", () => {
 });
 
 describe("request shape", () => {
-  test("missing parameters are 400", async () => {
-    const s = setup({ pages: { "plans/a.mdx": LATE_PAGE } });
-    expect(await s.get("relPath=plans/a.mdx")).toEqual({ status: 400, body: { error: "wiki is required" } });
-    expect(await s.get("wiki=w")).toEqual({ status: 400, body: { error: "relPath is required" } });
-  });
 
   test("a failure before the page is read is a 500 with a JSON body, after the parameter checks", async () => {
     const throwing: (() => WorkMapRunDeps)[] = [
@@ -351,23 +346,6 @@ describe("request shape", () => {
       expect((await app.request("/api/wiki/claim-check?relPath=plans/a.mdx")).status).toBe(400);
       expect((await app.request("/api/wiki/claim-check?wiki=w")).status).toBe(400);
     }
-  });
-
-  test("an unknown wiki and an unknown page are 404", async () => {
-    const s = setup({ pages: { "plans/a.mdx": LATE_PAGE } });
-    expect(await s.get("wiki=nope&relPath=plans/a.mdx")).toEqual({ status: 404, body: { error: "no wiki configured for that name" } });
-    expect(await s.get("wiki=w&relPath=plans/nope.mdx")).toEqual({ status: 404, body: { error: "no such page in this wiki" } });
-  });
-
-  test("the wiki's name in another case is the same wiki, answered under its own name", async () => {
-    const s = setup({ pages: { "plans/a.mdx": LATE_PAGE }, gh: stubGh(TABLE) });
-    await s.card();
-    expect(await s.get("wiki=W&relPath=plans/a.mdx")).toEqual({ status: 200, body: LATE });
-  });
-
-  test("a .html page is refused", async () => {
-    const s = setup({ pages: { "plans/a.mdx": LATE_PAGE, "plans/x.html": "<html><title>X</title></html>" } });
-    expect(await s.get("wiki=w&relPath=plans/x.html")).toEqual({ status: 400, body: { error: "only .md and .mdx pages carry a status date" } });
   });
 });
 

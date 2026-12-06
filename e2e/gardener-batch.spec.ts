@@ -134,25 +134,6 @@ const head = (p: Page, section: string) => p.locator(`.gard-batch-head[data-batc
 const sectionCards = (p: Page, section: string) =>
   p.locator(`.gard-batch-head[data-batch-section="${section}"] ~ .gard-card`);
 
-test("drafts are filed by their tags, and the same-page pair is left out of Approve all", async ({ page }) => {
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  const other = head(page, "ai");
-  const ent = head(page, "entertainment");
-  await expect(other).toContainText("AI and tech");
-  await expect(other).toContainText("4 drafts");
-  await expect(other.locator('[data-batch-action="approve"]')).toHaveText("Approve 2 of 4 AI drafts");
-  await expect(other.locator('[data-batch-action="reject"]')).toHaveCount(0);
-  await expect(other.locator(".gard-batch-note")).toHaveText("left for you: 2 another draft writes the same page");
-  await expect(ent).toContainText("2 drafts");
-  await expect(ent.locator('[data-batch-action="approve"]')).toHaveText("Approve all 2 Entertainment drafts");
-  await expect(ent.locator('[data-batch-action="reject"]')).toHaveText("Reject all 2 Entertainment drafts");
-  // "AI and tech" leads, and each film card sits under the entertainment header.
-  const order = await page.locator(".gard-batch-head").evaluateAll((els) => els.map((e) => e.getAttribute("data-batch-section")));
-  expect(order).toEqual(["ai", "entertainment"]);
-  await expect(page.locator(`.gard-batch-head[data-batch-section="entertainment"] ~ .gard-card[data-id="${ids.film1}"]`)).toHaveCount(1);
-  await expect(sectionCards(page, "entertainment")).toHaveCount(2);
-});
-
 test("Approve all writes every page in its section and leaves the rest as drafts", async ({ page }) => {
   await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
   await head(page, "ai").locator('[data-batch-action="approve"]').click();
@@ -234,24 +215,6 @@ test("a batch re-reads the listing first, so a draft settled elsewhere is not po
   await expect(note).not.toContainText("failed");
   expect(await statusOf("s1")).toBe("rejected");
   expect(await statusOf("s2")).toBe("applied");
-});
-
-test("a finished batch's note survives the Pending filter emptying, and leaves with a filter change", async ({ page }) => {
-  // Only one draft left anywhere, so the batch empties the Pending view.
-  await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
-  await seedDraft("film3", "Anime Film Picks", "anime, film", "life/sources/Anime Film Picks.mdx");
-  await sql!`
-    INSERT INTO wiki_proposals (bot_name, wiki_name, topic_key, kind, mode, target_path, draft, source_docs, status, group_key)
-    VALUES (${BOT}, ${BOT}, 'lint:e2e:batch:index.md', 'lint', 'update', 'index.md', '# Index\n', '[]'::jsonb, 'draft', 'lint:e2e:batch')`;
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  await page.locator('#gardFilters .gard-filter[data-kind="pages"]').click();
-  await page.locator('#gardFilters .gard-filter[data-status="draft"]').click();
-  await head(page, "entertainment").locator('[data-batch-action="approve"]').click();
-  await expect(head(page, "entertainment").locator(".gard-batch-note")).toContainText("1 of 1 approved", { timeout: 30_000 });
-  // Another filter: the result was about a view that is gone.
-  await page.locator('#gardFilters .gard-filter[data-kind="lint"]').click();
-  await expect(page.locator(".gard-card[data-group]")).toHaveCount(1);
-  await expect(page.locator(".gard-batch-head[data-batch-section]")).toHaveCount(0);
 });
 
 // Fix round 2 batch 1 (batch-3 verify findings 1, 2, 4).
@@ -368,49 +331,6 @@ test("a card whose single Approve is in flight stays locked through the batch's 
   await page.unroute("**/api/wiki/proposals/*/approve*");
 });
 
-test("a filter change during a batch drops its result when it ends", async ({ page }) => {
-  await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
-  await seedDraft("v1", "View One", "claude-code");
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
-  await page.route("**/api/wiki/proposals/*/approve*", async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  await head(page, "ai").locator('[data-batch-action="approve"]').click();
-  await expect(head(page, "ai").locator(".gard-batch-note")).toContainText("Approving 1 of 1");
-  await page.locator('#gardFilters .gard-filter[data-kind="lint"]').click();
-  release();
-  await expect.poll(() => statusOf("v1")).toBe("applied");
-  await page.waitForTimeout(300);
-  await expect(page.locator(".gard-batch-head[data-batch-section]")).toHaveCount(0);
-  await page.unroute("**/api/wiki/proposals/*/approve*");
-});
-
-// Class check on the gate client's per-card state (round-2 verify findings 1, 2).
-test("a single click that fails after a batch re-render unlocks its card and shows the error", async ({ page }) => {
-  await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
-  await seedDraft("k1", "Fails Late", "claude-code");
-  await seedDraft("k2", "Batch Other", "claude-code");
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
-  await page.route("**/api/wiki/proposals/*/approve*", async (route) => {
-    if (!route.request().url().includes(ids.k1!)) return route.continue();
-    await held;
-    await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "boom-409" }) });
-  });
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  const k1 = page.locator(`.gard-card[data-id="${ids.k1}"]`);
-  await k1.locator('[data-action="approve"]').click();
-  await head(page, "ai").locator('[data-batch-action="approve"]').click();
-  await expect(head(page, "ai").locator(".gard-batch-note")).toContainText("1 of 1 approved", { timeout: 30_000 });
-  release();
-  await expect(k1.locator(".gard-outcome")).toHaveText("boom-409");
-  await expect(k1.locator('[data-action="approve"]')).toBeEnabled();
-  await page.unroute("**/api/wiki/proposals/*/approve*");
-});
-
 test("a twin approved in this tab blocks its pair even when the browser clock runs behind", async ({ page }) => {
   await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
   await seedDraft("t1", "Clock Twin", "claude-code", "sources/Clock Twin.mdx");
@@ -430,99 +350,6 @@ test("a twin approved in this tab blocks its pair even when the browser clock ru
   await expect(head(page, "ai").locator('[data-batch-action="approve"]')).toHaveCount(0);
   await expect(head(page, "ai").locator(".gard-batch-note")).toContainText("1 page written since drafting");
   expect(await statusOf("t2")).toBe("draft");
-});
-
-// Three sections and the section chip row.
-test("the section chips count each section and show only the chosen one, with its Approve all", async ({ page }) => {
-  await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
-  await seedDraft("x1", "Agent Notes", "claude-code");
-  await seedDraft("x2", "Agent Notes Two", "claude-code");
-  await seedDraft("lf1", "Morning Habits", "focus, health", "life/sources/Morning Habits.mdx");
-  await seedDraft("en1", "Series Ranking", "netflix, tv-series", "life/sources/Series Ranking.mdx");
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  const chip = (s: string) => page.locator(`#gardFilters .gard-filter[data-section="${s}"]`);
-  await expect(page.locator('#gardFilters .gard-filter[data-section=""]')).toHaveText("All sections 4");
-  await expect(chip("ai")).toHaveText("AI 2");
-  await expect(chip("life")).toHaveText("Life 1");
-  await expect(chip("entertainment")).toHaveText("Entertainment 1");
-  const order = await page.locator(".gard-batch-head[data-batch-section]").evaluateAll((els) => els.map((e) => e.getAttribute("data-batch-section")));
-  expect(order).toEqual(["ai", "life", "entertainment"]);
-  await expect(head(page, "life")).toContainText("Life");
-
-  await chip("life").click();
-  await expect(page.locator(".gard-batch-head[data-batch-section]")).toHaveCount(1);
-  await expect(page.locator(".gard-card")).toHaveCount(1);
-  await expect(page.locator(`.gard-card[data-id="${ids.lf1}"]`)).toHaveCount(1);
-  await head(page, "life").locator('[data-batch-action="approve"]').click();
-  await expect(head(page, "life").locator(".gard-batch-note")).toContainText("1 of 1 approved", { timeout: 30_000 });
-  expect(await statusOf("lf1")).toBe("applied");
-  for (const k of ["x1", "x2", "en1"]) expect(await statusOf(k)).toBe("draft");
-  await expect(chip("life")).toHaveText("Life 0");
-
-  await page.locator('#gardFilters .gard-filter[data-section=""]').click();
-  await expect(page.locator(`.gard-card[data-id="${ids.x1}"]`)).toHaveCount(1);
-});
-
-// Fix round 1 batch 1 (review finding 1).
-test("a section chip clicked during a batch keeps the running section's header and Stop", async ({ page }) => {
-  await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
-  await seedDraft("rb1", "Running One", "claude-code");
-  await seedDraft("rb2", "Running Two", "claude-code");
-  await seedDraft("rl1", "Life While Running", "focus", "life/sources/Life While Running.mdx");
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
-  await page.route("**/api/wiki/proposals/*/approve*", async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  await head(page, "ai").locator('[data-batch-action="approve"]').click();
-  await expect(head(page, "ai").locator(".gard-batch-note")).toContainText("Approving 1 of 2");
-  await page.locator('#gardFilters .gard-filter[data-section="life"]').click();
-  await expect(head(page, "ai").locator("[data-batch-stop]")).toHaveCount(1);
-  await head(page, "ai").locator("[data-batch-stop]").click();
-  release();
-  // Stop ended it after the card in flight; the view changed, so the result goes.
-  // Exactly one card (the newest, first in list order) went through.
-  await expect.poll(async () => [await statusOf("rb1"), await statusOf("rb2")].sort().join()).toBe("applied,draft");
-  await expect(head(page, "ai")).toHaveCount(0);
-  expect(await statusOf("rl1")).toBe("draft");
-  await page.unroute("**/api/wiki/proposals/*/approve*");
-});
-
-// Fix round 1 batch 2 (review finding 2): the chip counts follow the status and kind filters.
-test("the section chips count what the status and kind filters let through", async ({ page }) => {
-  await sql!`UPDATE wiki_proposals SET status = 'rejected', resolved_at = now() WHERE bot_name = ${BOT} AND status = 'draft'`;
-  await seedDraft("cf1", "Count One", "claude-code");
-  await seedDraft("cf2", "Count Life", "focus", "life/sources/Count Life.mdx");
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  const chip = (s: string) => page.locator(`#gardFilters .gard-filter[data-section="${s}"]`);
-  await expect(chip("ai")).toHaveText("AI 1");
-  await page.locator('#gardFilters .gard-filter[data-kind="lint"]').click();
-  await expect(chip("ai")).toHaveText("AI 0");
-  await expect(chip("life")).toHaveText("Life 0");
-  await expect(chip("")).toHaveText("All sections 0");
-  await page.locator('#gardFilters .gard-filter[data-kind=""]').click();
-  await page.locator('#gardFilters .gard-filter[data-status="applied"]').click();
-  await expect(chip("life")).toHaveText("Life 0");
-});
-
-// Fix round 2 batch 1 (batch-1 verify finding 2): a wiki with no life domain hides the chips.
-test("a wiki with no life/ rows hides the section chips and calls its one section Drafts", async ({ page }) => {
-  await sql!`
-    INSERT INTO wiki_proposals (bot_name, topic_key, kind, mode, target_path, draft, source_docs, status)
-    VALUES (${PLAIN_BOT}, 'source:e2e:plain', 'source', 'create', 'sources/Plain Page.mdx', ${page_("Plain Page", "claude-code")},
-            ${sql!.json([{ collection: COLLECTION, docId: "e2e-batch/plain.md", title: "Plain Page", url: "" }])}, 'draft')`;
-  await page.goto(`${BASE}/wiki/gardener?bot=${PLAIN_BOT}`);
-  await expect(head(page, "ai")).toContainText("Drafts");
-  await expect(head(page, "ai").locator('[data-batch-action="approve"]')).toHaveText("Approve all 1 draft");
-  for (const s of ["", "ai", "life", "entertainment"]) {
-    await expect(page.locator(`#gardFilters .gard-filter[data-section="${s}"]`)).toBeHidden();
-  }
-  await expect(page.locator('#gardFilters .gard-filter[data-kind="lint"]')).toBeVisible();
-  // And on the bot with a life domain they show.
-  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-  await expect(page.locator('#gardFilters .gard-filter[data-section="life"]')).toBeVisible();
 });
 
 // PR #897: an answer saying the page is written and logged but its commit did

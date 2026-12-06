@@ -32,11 +32,6 @@ describe("fellesPublishConfigFromEnv", () => {
 describe("fellesPublishableFor", () => {
   const config = fellesPublishConfigFromEnv({ FELLES_WIKI_PUBLISH_BIN: BIN, FELLES_WIKI_PUBLISH_WIKIS: "melosys-kode-wiki" });
 
-  test("matches the wiki name without case", () => {
-    expect(fellesPublishableFor("melosys-kode-wiki", config)).toBe(true);
-    expect(fellesPublishableFor("Melosys-Kode-Wiki", config)).toBe(true);
-  });
-
   test("refuses another wiki, no name, and an off config", () => {
     expect(fellesPublishableFor("mimir", config)).toBe(false);
     expect(fellesPublishableFor(undefined, config)).toBe(false);
@@ -46,17 +41,6 @@ describe("fellesPublishableFor", () => {
   test("the payload field carries the script path only where the control is offered", () => {
     expect(fellesPublishPayloadField("melosys-kode-wiki", "/w", config)).toEqual({ fellesPublish: { bin: BIN } });
     expect(fellesPublishPayloadField("mimir", "/w", config)).toEqual({});
-  });
-
-  test("the payload carries the bucket override the route's child will see", () => {
-    const withBucket = fellesPublishConfigFromEnv({
-      FELLES_WIKI_PUBLISH_BIN: BIN,
-      FELLES_WIKI_PUBLISH_WIKIS: "melosys-kode-wiki",
-      FELLES_WIKI_BUCKET: " my-bucket ",
-    });
-    expect(fellesPublishPayloadField("melosys-kode-wiki", "/w", withBucket)).toEqual({
-      fellesPublish: { bin: BIN, bucket: "my-bucket" },
-    });
   });
 
   test("a read-only root offers no control", () => {

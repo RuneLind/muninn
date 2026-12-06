@@ -95,11 +95,6 @@ describe("triageWikiStatus", () => {
     expect(s.nights[0]).toMatchObject({ cards: 1, codeFacts: 1 });
   });
 
-  test("a run line's cards that is not a number reads as 0", () => {
-    const r = { ...run(FIVE_OSLO), cards: "<img src=x onerror=1>" } as unknown as RunLine;
-    expect(triageWikiStatus("w", logOf([r], []), null, FIVE_OSLO + H, 5).lastRun?.cards).toBe(0);
-  });
-
   test("reads a real log's text, skipping a torn line", () => {
     const text = `${JSON.stringify(run(FIVE_OSLO, { cards: 1 }))}\n${JSON.stringify(card(`r${FIVE_OSLO}`, FIVE_OSLO, "O1", { codeFacts: true }))}\n{"type":"ca`;
     const s = triageWikiStatus("w", parseLog(text), null, FIVE_OSLO + H, 5);

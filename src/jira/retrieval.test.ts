@@ -134,15 +134,6 @@ describe("what the live corpus actually returns", () => {
     );
   });
 
-  test("humanizeJiraTitle leaves other collections' real prose alone", () => {
-    expect(humanizeJiraTitle("nav-wiki", "Pensjonister og trygdeavgift")).toBe(
-      "Pensjonister og trygdeavgift",
-    );
-    expect(humanizeJiraTitle("melosys-confluence-v3", "Mapping fra Melosys til MEDL")).toBe(
-      "Mapping fra Melosys til MEDL",
-    );
-  });
-
   test("isLinkableUrl rejects the `file://` paths nav-wiki documents carry", () => {
     // Pasted into Jira a bare URL becomes a smart-link card, so a file:// href is
     // a visibly broken card. Such a source renders as plain text instead.

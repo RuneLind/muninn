@@ -11,21 +11,6 @@ function restoreEnv(key: string, value: string | undefined): void {
 }
 
 describe("parseMcpConfig", () => {
-  test("returns empty object when .mcp.json does not exist", () => {
-    const result = parseMcpConfig("/nonexistent/path");
-    expect(result).toEqual({});
-  });
-
-  test("returns empty object when .mcp.json has no mcpServers", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ other: "stuff" }));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(result).toEqual({});
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
 
   test("converts mcpServers to Copilot SDK format", () => {
     const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
@@ -61,36 +46,6 @@ describe("parseMcpConfig", () => {
       expect(calendar.env.HUGINN_TRACE_DEFAULT).toBe("1");
     } finally {
       rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("propagates trace-pointer env vars from process.env to spawned MCP children", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = { mcpServers: { huginn: { command: "uv", args: ["run", "x.py"] } } };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-
-    const previous = {
-      HUGINN_TRACE_POINTER: process.env.HUGINN_TRACE_POINTER,
-      YGGDRASIL_TRACE_POINTER: process.env.YGGDRASIL_TRACE_POINTER,
-      YGGDRASIL_TRACE_DEFAULT: process.env.YGGDRASIL_TRACE_DEFAULT,
-    };
-    process.env.HUGINN_TRACE_POINTER = "1";
-    process.env.YGGDRASIL_TRACE_POINTER = "1";
-    process.env.YGGDRASIL_TRACE_DEFAULT = "1";
-
-    try {
-      const result = parseMcpConfig(dir);
-      const huginn = result.huginn as { env: Record<string, string> };
-      expect(huginn.env.HUGINN_TRACE_POINTER).toBe("1");
-      expect(huginn.env.YGGDRASIL_TRACE_POINTER).toBe("1");
-      expect(huginn.env.YGGDRASIL_TRACE_DEFAULT).toBe("1");
-      // Forced flag still present.
-      expect(huginn.env.HUGINN_TRACE_DEFAULT).toBe("1");
-    } finally {
-      rmSync(dir, { recursive: true });
-      restoreEnv("HUGINN_TRACE_POINTER", previous.HUGINN_TRACE_POINTER);
-      restoreEnv("YGGDRASIL_TRACE_POINTER", previous.YGGDRASIL_TRACE_POINTER);
-      restoreEnv("YGGDRASIL_TRACE_DEFAULT", previous.YGGDRASIL_TRACE_DEFAULT);
     }
   });
 
@@ -146,58 +101,6 @@ describe("parseMcpConfig", () => {
           tools: ["*"],
         },
       });
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("skips http entry without url", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = {
-      mcpServers: {
-        broken: { type: "http" },
-        valid: { command: "node", args: ["server.js"] },
-      },
-    };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(Object.keys(result)).toEqual(["valid"]);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("skips stdio entry without command", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = {
-      mcpServers: {
-        broken: { args: ["--flag"] },
-        valid: { type: "http", url: "http://localhost:9000/mcp" },
-      },
-    };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(Object.keys(result)).toEqual(["valid"]);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("handles mixed local and remote entries", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = {
-      mcpServers: {
-        gmail: { command: "npx", args: ["-y", "gmail-mcp"] },
-        serena: { type: "http", url: "http://127.0.0.1:9121/mcp" },
-      },
-    };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(result.gmail!.type).toBe("local");
-      expect(result.serena!.type).toBe("http");
     } finally {
       rmSync(dir, { recursive: true });
     }

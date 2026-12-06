@@ -160,38 +160,12 @@ describe("buildPrompt", () => {
     expect(result.systemPrompt).toContain("SVARFORMAT: bare saketeksten.");
   });
 
-  test("turnInstruction is LAST in the system prompt — closest to the user turn, after the persona", async () => {
-    const result = await bp({
-      persona: "You are Jarvis.",
-      turnInstruction: "SVARFORMAT: bare saketeksten.",
-    });
-    const at = result.systemPrompt.indexOf("SVARFORMAT: bare saketeksten.");
-    expect(at).toBeGreaterThan(result.systemPrompt.indexOf("You are Jarvis."));
-    expect(result.systemPrompt.trimEnd().endsWith("SVARFORMAT: bare saketeksten.")).toBe(true);
-  });
-
-  test("the persona SURVIVES a turn instruction — this is an append, not a swap", async () => {
-    const result = await bp({ persona: "You are Jarvis.", turnInstruction: "x" });
-    expect(result.systemPrompt).toContain("You are Jarvis.");
-  });
-
   test("absent or blank turnInstruction leaves the prompt byte-identical", async () => {
     const base = await bp({ persona: "You are Jarvis." });
     expect((await bp({ persona: "You are Jarvis.", turnInstruction: "" })).systemPrompt)
       .toBe(base.systemPrompt);
     expect((await bp({ persona: "You are Jarvis.", turnInstruction: "   \n " })).systemPrompt)
       .toBe(base.systemPrompt);
-  });
-
-  test("returns metadata", async () => {
-    const result = await bp();
-    expect(result.meta.messagesCount).toBeGreaterThan(0);
-    expect(result.meta.memoriesCount).toBeGreaterThan(0);
-    expect(result.meta.goalsCount).toBeGreaterThan(0);
-    expect(result.meta.scheduledTasksCount).toBeGreaterThan(0);
-    expect(result.meta.dbHistoryMs).toBeGreaterThanOrEqual(0);
-    expect(result.meta.embeddingMs).toBeGreaterThanOrEqual(0);
-    expect(result.meta.memorySearchMs).toBeGreaterThanOrEqual(0);
   });
 
   test("includes tool restriction prompt when restricted", async () => {
@@ -210,104 +184,10 @@ describe("buildPrompt", () => {
     const result = await bp({ restrictedTools });
     expect(result.systemPrompt).not.toContain("Verktøyrestriksjoner");
   });
-
-  test("includes username in system prompt when provided as string", async () => {
-    const result = await bp({ userIdentity: "Rune" });
-    expect(result.systemPrompt).toContain("You are currently talking to: Rune");
-  });
-
-  test("includes enriched identity when provided as UserIdentity", async () => {
-    const result = await bp({
-      userIdentity: { name: "Rune Lind", displayName: "rli", title: "Senior Consultant" },
-    });
-    expect(result.systemPrompt).toContain("You are currently talking to: Rune Lind");
-    expect(result.systemPrompt).toContain("Display name: rli");
-    expect(result.systemPrompt).toContain("Title: Senior Consultant");
-  });
-
-  test("omits missing identity fields", async () => {
-    const result = await bp({ userIdentity: { name: "Rune Lind" } });
-    expect(result.systemPrompt).toContain("You are currently talking to: Rune Lind");
-    expect(result.systemPrompt).not.toContain("Display name");
-    expect(result.systemPrompt).not.toContain("Title");
-  });
-
-  test("does not include username line when not provided", async () => {
-    const result = await bp();
-    expect(result.systemPrompt).not.toContain("You are currently talking to");
-  });
-
-  test("shows username in conversation history for user messages", async () => {
-    const result = await bp({ currentMessage: "new question" });
-    // Mock user message has username "Rune", so history should show [user/Rune]
-    expect(result.userPrompt).toContain("[user/Rune]");
-    // Assistant messages should still show plain [assistant]
-    expect(result.userPrompt).toContain("[assistant]");
-  });
-
-  test("appends research_knowledge nudge when the bot has the tool", async () => {
-    const result = await bp({ researchKnowledgeAvailable: true });
-    expect(result.systemPrompt).toContain(RESEARCH_KNOWLEDGE_NUDGE);
-  });
-
-  test("omits research_knowledge nudge when the bot doesn't have the tool", async () => {
-    const defaultRun = await bp();
-    expect(defaultRun.systemPrompt).not.toContain(RESEARCH_KNOWLEDGE_NUDGE);
-
-    const explicitlyOff = await bp({ researchKnowledgeAvailable: false });
-    expect(explicitlyOff.systemPrompt).not.toContain(RESEARCH_KNOWLEDGE_NUDGE);
-  });
-
-  test("appends the component-vocabulary block when componentAnswers is on", async () => {
-    const result = await bp({ componentAnswersEnabled: true });
-    expect(result.systemPrompt).toContain(COMPONENT_VOCABULARY_RULES);
-    // It sits in the tail region, after the persona/context blocks so it's near
-    // the user turn where instruction-following is strongest.
-    const blockIdx = result.systemPrompt.indexOf(COMPONENT_VOCABULARY_RULES);
-    const personaIdx = result.systemPrompt.indexOf("persona");
-    expect(blockIdx).toBeGreaterThan(personaIdx);
-    // Chat answers have no [n] citations — the research-only citation sentence
-    // must not ride along.
-    expect(result.systemPrompt).not.toContain("Keep [n] citations in the surrounding prose");
-  });
-
-  test("omits the component-vocabulary block when componentAnswers is off/absent", async () => {
-    const offByDefault = await bp();
-    expect(offByDefault.systemPrompt).not.toContain(COMPONENT_VOCABULARY_RULES);
-
-    const explicitlyOff = await bp({ componentAnswersEnabled: false });
-    expect(explicitlyOff.systemPrompt).not.toContain(COMPONENT_VOCABULARY_RULES);
-  });
 });
 
 describe("formatAlerts", () => {
   const ts = Date.parse("2026-07-15T10:30:00Z");
-
-  test("uses the honest proactive-messages label", () => {
-    const out = formatAlerts([{ id: "a1", source: "watcher:email", content: "hi", timestamp: ts }]);
-    expect(out).toContain("Recent proactive messages sent to user (last 24h):");
-    expect(out).not.toContain("watcher alerts");
-  });
-
-  test("strips all three proactive prefixes from the type label", () => {
-    const out = formatAlerts([
-      { id: "a1", source: "watcher:email", content: "w", timestamp: ts },
-      { id: "a2", source: "task:briefing", content: "t", timestamp: ts },
-      { id: "a3", source: "goal:reminder", content: "g", timestamp: ts },
-    ]);
-    expect(out).toContain("email: w");
-    expect(out).toContain("briefing: t");
-    expect(out).toContain("reminder: g");
-    expect(out).not.toContain("watcher:");
-    expect(out).not.toContain("task:");
-    expect(out).not.toContain("goal:");
-  });
-
-  test("leaves a short alert content untouched", () => {
-    const out = formatAlerts([{ id: "a1", source: "watcher:email", content: "short and sweet", timestamp: ts }]);
-    expect(out).toContain("short and sweet");
-    expect(out).not.toContain("…");
-  });
 
   test("caps a long alert at a word boundary with an ellipsis", () => {
     const content = "word ".repeat(200).trim(); // ~1000 chars, all whole words

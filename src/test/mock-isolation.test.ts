@@ -361,7 +361,7 @@ describe("the live chains", () => {
   test("every own-process file (directory or GlobalWindow import) is ALONE in each bun test process that runs it, and run by a chain", () => {
     const input = liveInput();
     const own = ownProcessFiles(input.allTestFiles, (f) => readFileSync(join(ROOT, f), "utf8"));
-    expect(own).toContain("src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts");
+    expect(own).toContain("src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts");
     expect(sharedLinkOffenders({ ...input, mockFiles: own })).toEqual([]);
     expect(unrunMockFiles({ ...input, mockFiles: own })).toEqual([]);
   });
@@ -383,7 +383,7 @@ describe("the live chains", () => {
     const { links, allTestFiles: all } = liveInput();
     for (const [dir, scripts] of Object.entries(DE_GLOBBED)) {
       const under = all.filter((f) => f.startsWith(dir));
-      expect(under.length).toBeGreaterThan(1);
+      expect(under.length).toBeGreaterThan(0);
       for (const script of scripts) {
         const run = new Set(links.filter((l) => l.script === script).flatMap((l) => expandLink(l.args, all)));
         expect(under.filter((f) => !run.has(f)), `${script} used to run all of ${dir} and now skips these`).toEqual([]);

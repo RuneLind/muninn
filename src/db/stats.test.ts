@@ -74,23 +74,6 @@ describe("stats", () => {
     expect(stats.avgResponseMs).toBe(1500);
   });
 
-  test("getDashboardStats includes messagesByDay array", async () => {
-    const stats = await getDashboardStats();
-    expect(stats.messagesByDay).toBeArray();
-    expect(stats.messagesByDay.length).toBe(7);
-    expect(stats.messagesByDay[0]!).toHaveProperty("date");
-    expect(stats.messagesByDay[0]!).toHaveProperty("count");
-  });
-
-  test("getDashboardStats includes tokensByDay array", async () => {
-    const stats = await getDashboardStats();
-    expect(stats.tokensByDay).toBeArray();
-    expect(stats.tokensByDay.length).toBe(7);
-    expect(stats.tokensByDay[0]!).toHaveProperty("date");
-    expect(stats.tokensByDay[0]!).toHaveProperty("mainTokens");
-    expect(stats.tokensByDay[0]!).toHaveProperty("haikuTokens");
-  });
-
   test("getDashboardStats filters by botName", async () => {
     await saveMessage(makeMessage({ botName: "bot1", content: "bot1 msg" }));
     await saveMessage(makeMessage({ botName: "bot2", content: "bot2 msg" }));

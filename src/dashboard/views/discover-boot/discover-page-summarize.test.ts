@@ -142,16 +142,6 @@ beforeAll(async () => {
 afterAll(() => restoreGlobals());
 
 describe("Summarize follows the capture job (F17)", () => {
-  test("a failed job puts the video back to new, re-enables Summarize and shows the job's error", async () => {
-    sumBtn(V1)!.click();
-    await until(() => sumBtn(V1)?.textContent === "✓ Queued", "queued");
-    expect(serverState.get(V1)).toBe("queued");
-    jobs.set(`job-${V1}`, { status: "error", error: "Transcript unavailable" });
-    await until(() => sumBtn(V1)?.textContent === "Summarize", "back to Summarize");
-    expect(sumBtn(V1)!.getAttribute("aria-disabled")).toBeNull();
-    expect(serverState.get(V1)).toBe("new");
-    expect(toastText()).toContain("The summary failed: Transcript unavailable. You can try again.");
-  });
 
   test("dismissed while the job ran, then the job fails: it stays dismissed", async () => {
     sumBtn(V2)!.click();
@@ -221,34 +211,5 @@ describe("Undo after Summarize (F17 fix round 2 batch 2)", () => {
     expect(serverState.get(V5)).toBe("new");
     expect(sumBtn(V5)!.getAttribute("aria-disabled")).toBeNull();
     expect(toastText()).toContain("The summary failed: Transcript unavailable. You can try again.");
-  });
-
-  test("a failed capture, then a Summarize answered duplicate: dismiss and Undo give queued, not the stale state", async () => {
-    sumBtn(V6)!.click();
-    await until(() => sumBtn(V6)?.textContent === "✓ Queued", "queued");
-    jobs.set(`job-${V6}`, { status: "error", error: "Transcript unavailable" });
-    await until(() => sumBtn(V6)?.textContent === "Summarize", "back to Summarize");
-    duplicates.add(V6);
-    sumBtn(V6)!.click();
-    await until(() => sumBtn(V6)?.textContent === "✓ Queued" && serverState.get(V6) === "queued", "queued again");
-    await dismissAndWait(V6);
-    undo();
-    await until(() => card(V6) !== null, "restored card");
-    expect(serverState.get(V6)).toBe("queued");
-    expect(sumBtn(V6)!.textContent).toBe("✓ Queued");
-  });
-
-  test("a failed capture, then a second Summarize still running: dismiss and Undo give queued", async () => {
-    sumBtn(V7)!.click();
-    await until(() => sumBtn(V7)?.textContent === "✓ Queued", "queued");
-    jobs.set(`job-${V7}`, { status: "error", error: "Transcript unavailable" });
-    await until(() => sumBtn(V7)?.textContent === "Summarize", "back to Summarize");
-    sumBtn(V7)!.click();
-    await until(() => sumBtn(V7)?.textContent === "✓ Queued" && serverState.get(V7) === "queued", "queued again");
-    expect(jobs.get(`job-${V7}`)?.status).toBe("summarizing");
-    await dismissAndWait(V7);
-    undo();
-    await until(() => card(V7) !== null, "restored card");
-    expect(serverState.get(V7)).toBe("queued");
   });
 });

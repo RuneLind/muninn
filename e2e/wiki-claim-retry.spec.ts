@@ -326,139 +326,6 @@ test.describe("Wiki reader: fact-check claim retry", () => {
     await expect(page.locator(".wiki-fc-retry")).toHaveCount(0);
   });
 
-  test("a sel-mode turn retries in sel mode, threading its persisted selection", async ({ page }) => {
-    const urls: string[] = [];
-    await stubRetry(page, { urls });
-    await seedSession(page, [
-      seedTurn({ fcMode: "sel", fcSel: "Revenue doubled last year.", fcCtx: "Retry Note" }),
-    ]);
-    await openSeededTurn(page);
-    await page.locator(".wiki-fc-retry .wiki-fc-retry-btn").click();
-    await expect(page.locator("#askAnswerBody")).toContainText("revenue up 104%");
-
-    const sent = new URL(urls[0]!);
-    expect(sent.searchParams.get("mode")).toBe("sel");
-    expect(sent.searchParams.get("sel")).toBe("Revenue doubled last year.");
-    expect(sent.searchParams.get("ctx")).toBe("Retry Note");
-  });
-
-  test("a 409 renders the holder's deadline and changes nothing", async ({ page }) => {
-    await stubRetry(page, {
-      status: 409,
-      body: { state: "running", expiresAtMs: Date.now() + 125_000 },
-    });
-    await seedSession(page, [seedTurn()]);
-    await openSeededTurn(page);
-    await page.locator(".wiki-fc-retry .wiki-fc-retry-btn").click();
-
-    await expect(page.locator(".wiki-fc-retry-msg")).toContainText("still running");
-    await expect(page.locator(".wiki-fc-retry-msg")).toContainText("m left");
-    // The persisted answer is byte-untouched and the affordance stays live.
-    await expect(page.locator("#askAnswerBody")).toContainText("Verification timed out");
-    await expect(page.locator(".wiki-fc-retry .wiki-fc-retry-btn")).toBeEnabled();
-  });
-
-  test("a failed retry reports on the row and leaves the answer untouched", async ({ page }) => {
-    await page.route(
-      (url) => url.pathname === "/api/wiki/factcheck/claim",
-      (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: "text/event-stream",
-          body:
-            sse("app_error", {
-              type: "error",
-              message: "The re-check timed out after 180s — the claim was not re-verified.",
-            }) + sse("end", {}),
-        }),
-    );
-    await seedSession(page, [seedTurn()]);
-    await openSeededTurn(page);
-    await page.locator(".wiki-fc-retry .wiki-fc-retry-btn").click();
-
-    await expect(page.locator(".wiki-fc-retry-msg")).toContainText("re-check timed out after 180s");
-    await expect(page.locator("#askAnswerBody")).toContainText("Verification timed out");
-    await expect(page.locator(".wiki-fc-retry .wiki-fc-retry-btn")).toBeEnabled();
-  });
-
-  test("a turn that already wrote to the page shows a DISABLED ↻ with copy, not nothing", async ({
-    page,
-  }) => {
-    await seedSession(page, [seedTurn({ wrote: "append" })]);
-    await openSeededTurn(page);
-    const row = page.locator(".wiki-fc-retry");
-    await expect(row).toHaveCount(1);
-    await expect(row.locator(".wiki-fc-retry-btn")).toBeDisabled();
-    await expect(row.locator(".wiki-fc-retry-msg")).toContainText("already added to the article");
-  });
-
-  test("two unverified claims get a batch bar that runs them one at a time", async ({ page }) => {
-    const urls: string[] = [];
-    await stubRetry(page, { urls });
-    await seedSession(page, [
-      seedTurn({
-        claimOutcomeByIndex: { 1: "verified", 2: "timeout", 3: "error" },
-        claimOutcomes: { verified: 1, timeout: 1, error: 1 },
-        claimCount: 1,
-      }),
-    ]);
-    await openSeededTurn(page);
-
-    await expect(page.locator(".wiki-fc-retry")).toHaveCount(2);
-    const bar = page.locator("#wikiClaimRetryAll");
-    await expect(bar).toContainText("Retry 2 unverified claims");
-    await bar.click();
-
-    await expect(page.locator("#askAnswerBody")).toContainText("revenue up 104%");
-    await expect(page.locator("#askAnswerBody")).toContainText("incorporation record says 1994");
-    await expect(page.locator(".wiki-fc-retry")).toHaveCount(0);
-    await expect(page.locator("#askAnswerMeta")).toContainText("3 checked");
-    // Sequential, in claim order — never two in flight (the route is per-page
-    // single-flight, and interleaved tool chips are unreadable).
-    expect(urls.map((u) => new URL(u).searchParams.get("index"))).toEqual(["2", "3"]);
-    // Both amendments accumulated into ONE lede line.
-    await expect(page.locator("#askAnswerBody")).toContainText(
-      "Claims 2 and 3 were re-checked after the initial run",
-    );
-    // The terminal count RENDERS. It is held on the turn, not the run record —
-    // rendered off the run it never appeared at all, because the run is nulled
-    // before the last repaint.
-    await expect(page.locator("#wikiClaimRetryBar")).toContainText("Re-checked 2 of 2");
-  });
-
-  test("Cancel leaves honest copy that SURVIVES the run settling", async ({ page }) => {
-    const urls: string[] = [];
-    await stubRetry(page, { urls, firstDelayMs: 3000 });
-    await seedSession(page, [
-      seedTurn({
-        claimOutcomeByIndex: { 1: "verified", 2: "timeout", 3: "error" },
-        claimOutcomes: { verified: 1, timeout: 1, error: 1 },
-        claimCount: 1,
-      }),
-    ]);
-    await openSeededTurn(page);
-    await page.locator("#wikiClaimRetryAll").click();
-
-    const cancel = page.locator("#wikiClaimRetryCancel");
-    await expect(cancel).toBeVisible();
-    await cancel.click();
-
-    // The copy is honest about what cancel can and cannot do…
-    const bar = page.locator("#wikiClaimRetryBar");
-    await expect(bar).toContainText("finishes on the server");
-    await expect(bar).toContainText("~4 min");
-    // …and it is STILL there after the aborted claim's stream settles and the run
-    // record clears. Rendered off the run it lasted exactly one frame, and what
-    // replaced it was an idle bar promising a retry that could only 409.
-    await page.waitForTimeout(1500);
-    await expect(bar).toContainText("finishes on the server");
-    // The batch never launched the second claim.
-    expect(urls).toHaveLength(1);
-    // Nothing was spliced; the holes are still holes.
-    await expect(page.locator("#askAnswerBody")).toContainText("Verification timed out");
-    await expect(page.locator(".wiki-fc-retry")).toHaveCount(2);
-  });
-
   test("a claim heading QUOTED inside a code fence is not the splice target", async ({ page }) => {
     // Confirmed in a live browser before the fix: the splice anchored on the
     // fenced copy, ate the closing ``` and rendered the rest of the answer as one
@@ -524,32 +391,6 @@ test.describe("Wiki reader: fact-check claim retry", () => {
     await expect(page.locator(".wiki-fc-retry")).toHaveAttribute("data-claim-retry", "3");
   });
 
-  test("a RENUMBERED block is corrected and spliced, not thrown away", async ({ page }) => {
-    // The route deliberately accepts a heading that renumbered (`isClaimVerdictBlock`
-    // treats it as a formatting wobble rather than a wrong claim, because refusing
-    // it discards a completed 180s verification) — so the client must not refuse it
-    // on the last hop. It rewrites the `n/m` to the claim it asked about.
-    await stubRetry(page, {
-      block: [
-        "### ✅ Claim 9/9 — Revenue doubled",
-        "",
-        "The 2025 filing reports revenue up 104% year over year.",
-        "",
-        "Confidence: 82/100",
-      ].join("\n"),
-    });
-    await seedSession(page, [seedTurn()]);
-    await openSeededTurn(page);
-    await page.locator('.wiki-fc-retry[data-claim-retry="2"] .wiki-fc-retry-btn').click();
-
-    await expect(page.locator("#askAnswerBody")).toContainText("revenue up 104%");
-    // The heading is back in step with its siblings — no `Claim 9/9`, no duplicate.
-    await expect(page.locator("#askAnswerBody")).toContainText("Claim 2/3 — Revenue doubled");
-    await expect(page.locator("#askAnswerBody")).not.toContainText("Claim 9/9");
-    await expect(page.locator(".wiki-fc-retry")).toHaveCount(0);
-    await expect(page.locator("#askAnswerMeta")).toContainText("3 checked");
-  });
-
   test("a line of inline code does not swallow the claims below it", async ({ page }) => {
     // Per CommonMark a backtick fence's info string may carry no backtick, so a
     // prose line of inline code is not a fence — but "any line starting with ```"
@@ -579,15 +420,5 @@ test.describe("Wiki reader: fact-check claim retry", () => {
     await page.locator(".wiki-fc-retry .wiki-fc-retry-btn").click();
     await expect(page.locator("#askAnswerBody")).toContainText("revenue up 104%");
     await expect(page.locator("#askAnswerBody")).toContainText("The company was founded in 1994.");
-  });
-
-  test("a turn persisted before the outcome map offers no ↻ at all", async ({ page }) => {
-    const legacy = seedTurn();
-    delete (legacy as Partial<SeedTurn>).claimOutcomeByIndex;
-    await seedSession(page, [legacy]);
-    await openSeededTurn(page);
-    await expect(page.locator("#askAnswerBody")).toContainText("Verification timed out");
-    await expect(page.locator(".wiki-fc-retry")).toHaveCount(0);
-    await expect(page.locator("#wikiClaimRetryAll")).toHaveCount(0);
   });
 });

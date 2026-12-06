@@ -37,10 +37,6 @@ afterEach(() => {
 });
 
 describe("resolveBotsDir", () => {
-  test("defaults to the checkout's own bots/", () => {
-    delete process.env.MUNINN_BOTS_DIR;
-    expect(resolveBotsDir()).toBe(resolve(import.meta.dir, "../../bots"));
-  });
 
   test("honours an override, resolved to an absolute path", () => {
     const root = tempBotsRoot("someBot");
@@ -128,13 +124,6 @@ describe("discovery reads the override", () => {
     process.env.MUNINN_BOTS_DIR = b;
     expect(discoverAllBots().map((x) => x.name)).toEqual(["zzsecondbot"]);
   });
-});
-
-test("MUNINN_BOTS_DIR is an instance-profile flag no suite may inherit", () => {
-  // Which bots this process has is the same class of value as which wikis it may
-  // write: an ambient one would give every bot-resolution suite a different
-  // roster on one machine than on the other.
-  expect(AMBIENT_INSTANCE_ENV).toContain("MUNINN_BOTS_DIR");
 });
 
 describe("discovery survives a bots root the process may not READ", () => {

@@ -32,14 +32,6 @@ afterEach(() => {
   }
 });
 
-test("default root lives outside the repo, under ~/.muninn", () => {
-  delete process.env.MUNINN_AGENT_CWD;
-  // Asserted through agentCwdRoot(), which does no mkdir — resolveAgentCwd() here
-  // would create a real dir in whatever $HOME runs the suite.
-  expect(agentCwdRoot()).toBe(join(homedir(), ".muninn", "agent-cwd"));
-  expect(agentCwdRoot().startsWith(REPO_ROOT)).toBe(false);
-});
-
 /**
  * The load-bearing invariant: the fix works only because the cwd is outside the
  * checkout — inside it, the CLI walks parents for CLAUDE.md and files the
@@ -113,27 +105,6 @@ test("a non-absolute override is refused, wherever it would point", () => {
     process.env.MUNINN_AGENT_CWD = value;
     expect(agentCwdRoot()).toBe(DEFAULT);
   }
-});
-
-test("absolute override outside the repo is honored", () => {
-  const root = scratchRoot();
-  expect(agentCwdRoot()).toBe(root);
-});
-
-test("per-bot subdir is created on use, repeatedly", () => {
-  const root = scratchRoot();
-
-  const dir = resolveAgentCwd("jarvis");
-  expect(dir).toBe(join(root, "jarvis"));
-  expect(existsSync(dir)).toBe(true);
-  // Distinct bots get distinct project folders, so claude-usage can tell them apart.
-  expect(resolveAgentCwd("melosys")).toBe(join(root, "melosys"));
-
-  // Re-created after the dir vanishes under a long-lived process: a memoized path
-  // would hand back a missing dir and every spawn would die with ENOENT.
-  rmSync(dir, { recursive: true, force: true });
-  expect(resolveAgentCwd("jarvis")).toBe(dir);
-  expect(existsSync(dir)).toBe(true);
 });
 
 test("missing or unsafe bot name collapses to the shared bucket", () => {

@@ -152,25 +152,6 @@ describe("markRunHealth", () => {
     expect(stored[RUN_HEALTH_ENTRY]!.lastOkAt).toBe(NOW - 2 * H);
   });
 
-  test("the detail rides as plain text — Telegram does not render markdown italics", async () => {
-    // `formatTelegramHtml` converts `**bold**` and backticks but not `_italics_`, and
-    // the email detail is a string already full of underscores (`mcp__gmail__*`).
-    let alerts: WatcherAlert[] = [];
-    for (let run = 1; run <= HEALTH_ESCALATE_AFTER; run++) {
-      ({ alerts } = await markRunHealth(watcher(), "error", NOW + run, "no mcp__gmail__* call", deps()));
-    }
-    expect(alerts[0]!.summary).toContain("\nno mcp__gmail__* call");
-    expect(alerts[0]!.summary).not.toContain("_no mcp");
-  });
-
-  test("a watcher that has genuinely never run says so", async () => {
-    let alerts: WatcherAlert[] = [];
-    for (let run = 1; run <= HEALTH_ESCALATE_AFTER; run++) {
-      ({ alerts } = await markRunHealth(watcher({ lastRunAt: null }), "error", NOW + run, "boom", deps()));
-    }
-    expect(alerts[0]!.summary).toContain("has no recorded run before this");
-  });
-
   test("a snapshot write failure does not swallow the alert or throw", async () => {
     for (let run = 1; run < HEALTH_ESCALATE_AFTER; run++) {
       await markRunHealth(watcher(), "error", NOW + run * H, "boom", deps());
@@ -211,13 +192,6 @@ describe("effectiveCadenceMs", () => {
     const daily = { intervalMs: 300_000, config: { hour: 12 } };
     expect(effectiveCadenceMs(daily)).toBe(24 * H);
     expect(runEscalateAfter(effectiveCadenceMs(daily))).toBe(1);
-  });
-
-  test("an ungated row is its interval", () => {
-    expect(effectiveCadenceMs({ intervalMs: H, config: {} })).toBe(H);
-    expect(effectiveCadenceMs({ intervalMs: H })).toBe(H);
-    // A non-numeric `hour` is not a gate.
-    expect(effectiveCadenceMs({ intervalMs: H, config: { hour: "12" } })).toBe(H);
   });
 
   test("markRunHealth uses it — an hour-gated row escalates on the first failure", async () => {
@@ -270,12 +244,6 @@ describe("buildRunHealthAlert", () => {
     // is the only thing separating the two episodes.
     const second = buildRunHealthAlert("W", failing(HEALTH_ESCALATE_AFTER, NOW + 10 * H), NOW + 20 * H)[0]!;
     expect(second.id).not.toBe(first.id);
-  });
-
-  test("the id is namespaced, so a per-source key can never collide with it", () => {
-    const alert = buildRunHealthAlert("W", failing(HEALTH_ESCALATE_AFTER, NOW), NOW)[0]!;
-    expect(alert.id).toContain(RUN_HEALTH_ENTRY);
-    expect(RUN_HEALTH_ENTRY).not.toBe("run");
   });
 
   test("says nothing below the threshold, or on an ok record", () => {

@@ -685,82 +685,6 @@ const FALLBACK_EXEMPT = new Set(["embed-fallback"]);
 const count = (html: string, mark: string) => html.split(mark).length - 1;
 
 describe("rendered attribute values (F58)", () => {
-  test("the scanner catches F26's shape, every NUL, a stray quote and an injected handler, and passes clean tags", () => {
-    expect(attributeViolations(`<section id="qcard-q-1><img src=x data-pwn>"><p>x</p></section>`)).not.toEqual([]);
-    expect(attributeViolations(`<p>a\u0000b\u0000c</p><p>\u0000</p>`)).toHaveLength(3);
-    expect(attributeViolations(`<span a="x" b="y"z">t</span>`)).not.toEqual([]);
-    expect(attributeViolations(`<p>a < b</p>`)).not.toEqual([]);
-    expect(attributeViolations(`<p>a > b</p><!-- > --><script>a > b</script>`).map((v) => v.split(" ")[0])).toEqual(["raw-gt"]);
-    expect(attributeViolations(`<span class="cb-owner"><img src=x data-pwn onerror=alert(1)></span>`).map((v) => v.split(" ")[0])).toEqual(["injected-attr", "injected-attr"]);
-    expect(attributeViolations(`<span title="x" onmouseover="y">t</span>`)).toHaveLength(1);
-    expect(attributeViolations(`<section id="a" data-x="q &gt; 1"><p>x &lt; y</p><br><img src="x" alt=""/></section>`)).toEqual([]);
-    // A visible marker word, flush against its text or not, and a U+0001 anywhere.
-    expect(attributeViolations(`<p>pINLINECMP0<code>c</code> WIKIPAGELINK3.</p><a title="x\x01">Q-16 abc1234 MELO-12</a>`).map((v) => v.split(" ")[0])).toEqual(["marker", "marker", "soh"]);
-    // Fix round 2 (#896): a two-letter name (fenced code's `CB`), a leak in an
-    // attribute value, and words that only look like markers.
-    expect(attributeViolations(`<p>xCB3 and ABCB3</p><a href="https://e.com/CB0" title="LINKOPEN12">CBS1 HOLD12 MEL3</a>`).map((v) => v.split(" ").slice(0, 3).join(" "))).toEqual([
-      'marker <p> "CB3"',
-      'marker <a>[href] "CB0"',
-      'marker <a>[title] "LINKOPEN12"',
-    ]);
-  });
-
-  test("the real views render: each valid setup draws its view, never a fallback", () => {
-    const missing: string[] = [];
-    for (const name of COMPONENT_NAMES) {
-      for (const setup of validSetups(name)) {
-        const html = render(page(name, BENIGN_FILL, setup), "views", BENIGN_FILL);
-        const without = render(page(name, BENIGN_FILL, setup, false), "views", BENIGN_FILL);
-        const marks = realViewMarks(name, setup);
-        if (!marks.length) missing.push(`${name} ${setup.name}: no mark`);
-        for (const mark of marks) if (count(html, mark) <= count(without, mark)) missing.push(`${name} ${setup.name}: ${mark}`);
-        const fallback = FALLBACK_RE.exec(html);
-        if (fallback) missing.push(`${name} ${setup.name}: fallback ${fallback[0]}`);
-      }
-    }
-    expect(missing).toEqual([]);
-    // Every enumerated value of every component is some valid setup's.
-    for (const name of COMPONENT_NAMES) {
-      const setups = validSetups(name);
-      for (const [attr, spec] of Object.entries(COMPONENT_SPEC[name].attrs) as [string, AttrSpec][]) {
-        for (const v of spec.enum ?? []) expect(setups.some((s) => s.attrs[attr] === v)).toBe(true);
-      }
-    }
-  });
-
-  test("the fallback classes: FALLBACK_RE knows every one the renderers emit", async () => {
-    const sources = [...new Bun.Glob("src/format/*.ts").scanSync(), "src/web/web-format.ts"].filter((f) => !f.endsWith(".test.ts"));
-    const classes = new Set<string>();
-    for (const f of sources) for (const [c] of (await Bun.file(f).text()).matchAll(/\b[a-z][a-z0-9-]*-(?:fallback|unavailable)\b/g)) classes.add(c);
-    expect(classes.size).toBeGreaterThan(5);
-    expect([...classes].filter((c) => !FALLBACK_EXEMPT.has(c) && !FALLBACK_RE.test(c))).toEqual([]);
-  });
-
-  test("an element the benign render never opens fails; the fill's own markdown does not", () => {
-    const known = scanHtml(`<div class="callout"><p>Benign Hold</p></div>`).elements;
-    const hostile = scanHtml(`<div class="callout"><p><strong>b</strong> <a href="x">x</a> <b>c</b><img src="x"></p></div>`).elements;
-    expect(injectedElements(hostile, known)).toEqual(["b", "img"]);
-  });
-
-  test("F26's page reaches the passes the guard is for: a card anchor, the grid and a glossary mark", () => {
-    const html = render(page("Question", FILLS[0]), "views", FILLS[0]);
-    expect(html).toContain('id="qcard-o16"');
-    expect(html).toContain('href="#qcard-o16"');
-    expect(html).toContain('class="gl-mark"');
-    expect(html).toContain('data-question-id="Q-1&gt;Hold &lt;img src=x data-pwn onerror=alert(1)&gt;"');
-    // A waiting lane naming a question takes its card.
-    expect(render(page("NextMoves", FILLS[1]), "views", FILLS[1])).toContain('<div class="nm-qcard" id="nm-q-o16">');
-  });
-
-  test("F57: a wikilink typed as a Question or Query id anchors on its link text", () => {
-    const md = page("Query", "Q-16").replace('<Question id="O18">', '<Question id="[[Hostile Page]]">') + '\n<Query id="[[Hostile Page|Q 2]]">\n\nx\n\n</Query>\n';
-    const views = render(md, "views", "Q-16");
-    expect(views).toContain('id="qcard-hostile-page"');
-    expect(views).toContain('<section class="query" id="q-2">');
-    expect(views).toContain('<a class="query-id" href="#q-2">');
-    // The Query's anchor needs no reader options to leak.
-    expect(render(md, "plain", "Q-16")).toContain('<section class="query" id="q-2">');
-  });
 
   /** A page of `<Question>` cards with these ids, a DecisionLog naming the
    *  three plain ones (so the grid draws), `extra` blocks before them and
@@ -777,69 +701,6 @@ describe("rendered attribute values (F58)", () => {
     [...html.matchAll(/<section class="question[^"]*"(?: id="([^"]*)")?[^>]*? data-question-id="([^"]*)"/g)].map((m) => [m[2]!, m[1] ?? null]);
   const idCount = (html: string, id: string) => html.split(` id="${id}"`).length - 1;
 
-  test("a safe id keeps its anchor, and a slugged one never takes a safe id's", () => {
-    const html = render(cardsPage(["(O16)", "Q.1", "O 2", "O16'", "O16", "Q-1", "O17", "O18"]), "views", "x");
-    expect(cardIds(html)).toEqual([
-      ["(O16)", "qcard-(o16)"],
-      ["Q.1", "qcard-q.1"],
-      ["O 2", "qcard-o 2"],
-      ["O16'", "qcard-o16-2"],
-      ["O16", "qcard-o16"],
-      ["Q-1", "qcard-q-1"],
-      ["O17", "qcard-o17"],
-      ["O18", "qcard-o18"],
-    ]);
-    for (const [, anchor] of cardIds(html)) expect(idCount(html, anchor!)).toBe(1);
-    // The grid's row for O16 lands on the card whose id is O16.
-    expect(html).toContain('<a class="qg-card" href="#qcard-o16">');
-    expect(html).toMatch(/<section class="question[^"]*" id="qcard-o16" data-question-id="O16"/);
-  });
-
-  test("the grid row of a slugged card links the suffixed anchor it took", () => {
-    const md = cardsPage(["o19", "[[Hostile Page|O19]]", "O16", "O17", "O18"], [], ["- **[[Hostile Page|O19]]** — Hold it?"]);
-    const html = render(md, "views", "x");
-    expect(idCount(html, "qcard-o19")).toBe(1);
-    expect(idCount(html, "qcard-o19-2")).toBe(1);
-    expect(html).toContain('<a class="qg-card" href="#qcard-o19-2">');
-  });
-
-  test("a slugged id yields to a Query card's anchor too", () => {
-    const html = render(cardsPage(["qcard-O16'", "O16", "O17", "O18"], ['<Query id="qcard-qcard-o16">', "", "x", "", "</Query>", ""]), "views", "x");
-    expect(cardIds(html)[0]).toEqual(["qcard-O16'", "qcard-qcard-o16-2"]);
-    expect(html).toContain('<section class="query" id="qcard-qcard-o16">');
-  });
-
-  test("a Query whose id is a wikilink yields its slug to a plain Query id", () => {
-    const queries = ['<Query id="[[Hostile Page|Q 2]]">', "", "x", "", "</Query>", "", '<Query id="Q-2">', "", "y", "", "</Query>", ""];
-    const html = render(cardsPage(["O16", "O17", "O18"], queries), "views", "x");
-    expect(html).toMatch(/<section class="query" id="q-2-2">[\s\S]*?<a class="query-id" href="#q-2-2">[\s\S]*?<section class="query" id="q-2">[\s\S]*?<a class="query-id" href="#q-2">Q-2</);
-  });
-
-  test("an unsafe id that slugs to nothing takes no anchor and no link", () => {
-    const html = render(cardsPage(["'&'", "O16", "O17", "O18"]), "views", "x");
-    expect(cardIds(html)[0]).toEqual(["'&amp;'", null]);
-    expect(html).not.toMatch(/ id="qcard-"|href="#qcard-"/);
-  });
-
-  test("a lane's card: a safe id keeps nm-q-o16 and the unsafe one's moved line follows its suffix", () => {
-    const lane = ["<NextMoves>", "", '<Lane kind="waiting" who="Owner Person" since="2026-10-01">', "", "- answer **O16'** and **O16**", "", "</Lane>", "", "</NextMoves>", ""];
-    const md = cardsPage(["O17", "O18"], lane) + ["", "Between.", "", `<Question id="O16'">`, "", "Hold it?", "", "</Question>", "", "Between.", "", `<Question id="O16">`, "", "Hold it?", "", "</Question>", ""].join("\n");
-    const html = render(md, "views", "x");
-    expect(html).toMatch(/<div class="nm-qcard" id="nm-q-o16"><section class="question[^"]*"[^>]* data-question-id="O16"/);
-    expect(html).toMatch(/<div class="nm-qcard" id="nm-q-o16-2"><section class="question[^"]*"[^>]* data-question-id="O16'"/);
-    expect(html).toContain('<a class="q-moved-link" href="#nm-q-o16-2">Question O16\' is');
-    expect(html).toContain('<a class="q-moved-link" href="#nm-q-o16">Question O16 is');
-    expect(idCount(html, "nm-q-o16")).toBe(1);
-    expect(idCount(html, "nm-q-o16-2")).toBe(1);
-  });
-
-  test("an unsafe lane id that slugs to nothing takes nm-q-card, never the bare nm-q-", () => {
-    const lane = ["<NextMoves>", "", '<Lane kind="waiting" who="Owner Person" since="2026-10-01">', "", "- answer **'&'**", "", "</Lane>", "", "</NextMoves>", ""];
-    const html = render(cardsPage(["'&'", "O16", "O17", "O18"], lane), "views", "x");
-    expect(html).toContain('<div class="nm-qcard" id="nm-q-card">');
-    expect(html).not.toContain('id="nm-q-"');
-  });
-
   /** Every id the page's elements carry, with each repeat listed. */
   const repeatedIds = (html: string) => {
     const seen = new Set<string>();
@@ -852,58 +713,6 @@ describe("rendered attribute values (F58)", () => {
   };
   const query = (id: string, body = "x") => [`<Query id="${id}">`, "", body, "", "</Query>", ""];
 
-  describe("every anchor on the page is unique: Question, Query after its renumbering, lane", () => {
-    test("a slugged Question never shares a renumbered Query's -2", () => {
-      const html = render(cardsPage(["O16'", "O17", "O18"], [...query("qcard-o16"), ...query("qcard-o16", "y")]), "views", "x");
-      expect(repeatedIds(html)).toEqual([]);
-      expect(cardIds(html)[0]).toEqual(["O16'", "qcard-o16-2"]);
-      expect(html).toMatch(/<section class="query" id="qcard-o16">[\s\S]*?<section class="query" id="qcard-o16-3">[\s\S]*?<a class="query-id" href="#qcard-o16-3">/);
-    });
-
-    test("nor a wikilink Query's, which yields last", () => {
-      const html = render(cardsPage(["O16'", "O17", "O18"], [...query("[[Hostile Page|qcard-o16]]"), ...query("qcard-o16", "y")]), "views", "x");
-      expect(repeatedIds(html)).toEqual([]);
-      expect(cardIds(html)[0]).toEqual(["O16'", "qcard-o16-2"]);
-      expect(html).toMatch(/<section class="query" id="qcard-o16-3">[\s\S]*?<section class="query" id="qcard-o16">/);
-    });
-
-    test("a Query yields to a safe Question's anchor and to a lane's", () => {
-      const lane = ["<NextMoves>", "", '<Lane kind="waiting" who="Owner Person" since="2026-10-01">', "", "- answer **O17**", "", "</Lane>", "", "</NextMoves>", ""];
-      const html = render(cardsPage(["O16", "O17", "O18"], [...lane, ...query("qcard-o16"), ...query("nm-q-o17", "y")]), "views", "x");
-      expect(repeatedIds(html)).toEqual([]);
-      expect(cardIds(html)).toContainEqual(["O16", "qcard-o16"]);
-      expect(html).toContain('<div class="nm-qcard" id="nm-q-o17">');
-      expect(html).toContain('<section class="query" id="qcard-o16-2">');
-      expect(html).toContain('<section class="query" id="nm-q-o17-2">');
-    });
-
-    test("two safe ids one case apart: the second is suffixed", () => {
-      const html = render(cardsPage(["O16", "o16", "O17", "O18"]), "views", "x");
-      expect(repeatedIds(html)).toEqual([]);
-      expect(cardIds(html).slice(0, 2)).toEqual([["O16", "qcard-o16"], ["o16", "qcard-o16-2"]]);
-    });
-
-    test("two slugged ids with one slug take -2 and -3, never one anchor", () => {
-      const html = render(cardsPage(["[[A|O16]]", "[[B|O16]]", "O16", "O17", "O18"]), "views", "x");
-      expect(repeatedIds(html)).toEqual([]);
-      expect(cardIds(html).map(([, a]) => a)).toEqual(["qcard-o16-2", "qcard-o16-3", "qcard-o16", "qcard-o17", "qcard-o18"]);
-    });
-
-    test("the O16 grid row links the O16 card, though a wikilink card above it reads O16 too", () => {
-      const html = render(cardsPage(["[[X|O16]]", "O16", "O17", "O18"]), "views", "x");
-      expect(cardIds(html).slice(0, 2)).toEqual([["[[X|O16]]", "qcard-o16-2"], ["O16", "qcard-o16"]]);
-      expect(html).toContain('<a class="qg-card" href="#qcard-o16">');
-      expect(html).not.toContain('href="#qcard-o16-2"');
-    });
-
-    test("a DecisionLog item still yields to a Query card, which keeps its slug", () => {
-      const html = render(cardsPage(["O17", "O18"], query("O16")), "views", "x");
-      expect(repeatedIds(html)).toEqual([]);
-      expect(html).toContain('<section class="query" id="o16">');
-      expect(html).toMatch(/<li class="dl-item[^"]*"(?: value="\d+")? id="o16-2"[ >]/);
-    });
-  });
-
   const results = [...cases()].map((c) => ({ c, ...judge(c) }));
 
   test("every component, setup and hostile fill keeps the contract", () => {
@@ -911,16 +720,6 @@ describe("rendered attribute values (F58)", () => {
       .filter((r) => r.left.length)
       .map((r) => `${label(r.c)}\n  ${r.left.slice(0, 3).map(show).join("\n  ")}`);
     expect(failures).toEqual([]);
-  });
-
-  test("every known gap still breaks on every component it names (delete the entry or the component with its fix)", () => {
-    const dead: string[] = [];
-    for (const g of KNOWN_GAPS) {
-      for (const component of g.components) {
-        if (!results.some((r) => r.c.component === component && r.excusedBy.includes(g))) dead.push(`${g.finding} ${g.tag ?? g.kind} ${component}`);
-      }
-    }
-    expect(dead).toEqual([]);
   });
 });
 

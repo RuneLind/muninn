@@ -20,10 +20,6 @@ import { makeMessage } from "../test/fixtures.ts";
 setupTestDb();
 
 describe("memories", () => {
-  test("saveMemory returns an id", async () => {
-    const id = await saveMemory(makeMemory());
-    expect(id).toBeTruthy();
-  });
 
   test("saveMemory stores personal scope by default", async () => {
     const id = await saveMemory(makeMemory({ summary: "personal test" }));

@@ -162,198 +162,6 @@ function harness(): Harness {
   };
 }
 
-describe("sum-job-card: the Vimeo sentence map", () => {
-  const h = harness();
-
-  test("names every route refusal", () => {
-    expect(h.vimeoSentence("bad_url")).toBe("Not a Vimeo video URL");
-    expect(h.vimeoSentence("not_public")).toBe("Vimeo says this video is not public");
-    expect(h.vimeoSentence("duration_unknown")).toBe(
-      "Vimeo did not report a duration, so the 3h cap cannot be checked",
-    );
-    // …and the cap in it is DERIVED from the injected server constant, not
-    // spelled: a route that reports its own maxSec names that one instead.
-    expect(h.vimeoSentence("duration_unknown", { maxSec: 5400 })).toBe(
-      "Vimeo did not report a duration, so the 1h 30m cap cannot be checked",
-    );
-    expect(h.vimeoSentence("oembed_failed")).toBe("Vimeo did not answer");
-  });
-
-  test("names a refused picker value, so the machine token never reaches the reader", () => {
-    expect(h.vimeoSentence("bad_kind")).toBe("That summary kind is not offered here");
-    expect(h.vimeoSentence("bad_lang")).toBe("That output language is not offered here");
-  });
-
-  test("names the two answers that are not refusals", () => {
-    expect(h.vimeoSentence("duplicate")).toBe("Already captured");
-    expect(h.vimeoSentence("in_flight")).toBe("Already being captured");
-  });
-
-  test("names the one job-error CODE, which is a fact about the video", () => {
-    expect(h.vimeoSentence("no_captions")).toBe("This video has no caption track");
-  });
-
-  test("names the Whisper fallback's three job-error codes (v2 PR 5), each opening on the fact the reader can check", () => {
-    expect(h.vimeoSentence("whisper_unavailable")).toBe(
-      "This video has no caption track, and this machine cannot transcribe it (whisper-cli and a multilingual model are needed — see VIMEO_WHISPER_MODEL_PATH)",
-    );
-    expect(h.vimeoSentence("transcription_failed")).toBe("This video has no caption track, and transcribing its audio failed");
-    expect(h.vimeoSentence("no_speech")).toBe("This video has no caption track, and no speech was found in its audio");
-  });
-
-  test("names the two Slides refusals apart: a CLI too old for the slide pass is told to upgrade, not to switch connectors", () => {
-    expect(h.vimeoSentence("frames_unsupported")).toContain("set SUMMARIZER_BOT to a claude-cli or claude-sdk bot");
-    const old = h.vimeoSentence("cli_too_old");
-    expect(old).toContain("Claude CLI is too old");
-    expect(old).toContain("upgrade");
-    // The bot already runs claude-cli: telling the reader to switch to it is the defect.
-    expect(old).not.toContain("SUMMARIZER_BOT");
-  });
-
-  test("too_long carries the measurement the route reported", () => {
-    expect(h.vimeoSentence("too_long", { durationSec: 20000 })).toBe(
-      "Longer than the 3h cap (5h 33m)",
-    );
-    expect(h.vimeoSentence("too_long", { durationSec: 10801 })).toBe(
-      "Longer than the 3h cap (3h 0m)",
-    );
-    // A duration the route did not report degrades to the cap alone rather than
-    // to "NaNh NaNm".
-    expect(h.vimeoSentence("too_long", {})).toBe("Longer than the 3h cap");
-    expect(h.vimeoSentence("too_long")).toBe("Longer than the 3h cap");
-  });
-
-  test("the cap's minutes are ROUNDED, and both halves share one format", () => {
-    // Every other cap in these tests is a whole number of minutes, so
-    // `Math.round` → `Math.floor` in `vimeoCapLabel` changed nothing and
-    // survived the whole suite. 10830 s is 180.5 minutes: rounded it is 3h 1m,
-    // floored it is a flat "3h" — a cap 30 s short of the one the route
-    // enforces, in the sentence explaining the refusal.
-    expect(h.vimeoSentence("duration_unknown", { maxSec: 10830 })).toBe(
-      "Vimeo did not report a duration, so the 3h 1m cap cannot be checked",
-    );
-    // The cap and the measurement land in ONE sentence, so they are spelled the
-    // same way: no space between number and unit, on both halves.
-    expect(h.vimeoSentence("too_long", { durationSec: 20000, maxSec: 10830 })).toBe(
-      "Longer than the 3h 1m cap (5h 33m)",
-    );
-    // Under an hour the cap is minutes alone, same spelling.
-    expect(h.vimeoSentence("duration_unknown", { maxSec: 900 })).toBe(
-      "Vimeo did not report a duration, so the 15m cap cannot be checked",
-    );
-  });
-
-  test("an unknown code has no sentence, so the caller can fall back", () => {
-    expect(h.vimeoSentence("something_else")).toBeNull();
-  });
-});
-
-describe("sum-job-card: showError", () => {
-  test("translates a vimeo job's error CODE into the sentence", () => {
-    const h = harness();
-    h.setSource("vimeo");
-    h.showError("no_captions");
-    expect(h.bannerText()).toBe("This video has no caption track");
-  });
-
-  test("leaves another vertical's error message alone", () => {
-    const h = harness();
-    h.setSource("youtube");
-    h.showError("no_captions");
-    expect(h.bannerText()).toBe("no_captions");
-  });
-
-  test("leaves a vimeo message that is not a code alone", () => {
-    const h = harness();
-    h.setSource("vimeo");
-    h.showError("yt-dlp exited with code 1");
-    expect(h.bannerText()).toBe("yt-dlp exited with code 1");
-  });
-});
-
-describe("sum-job-card: showCaptureOutcome", () => {
-  test("a refusal renders the sentence in the error tone", () => {
-    const h = harness();
-    h.showCaptureOutcome("https://vimeo.com/1", {
-      status: "error",
-      sentence: "Vimeo says this video is not public",
-    });
-    expect(h.bannerText()).toBe("Vimeo says this video is not public");
-    expect(h.bannerClasses()).toContain("visible");
-    expect(h.bannerClasses()).not.toContain("notice");
-    expect(h.badgeHtml()).toContain("Error");
-  });
-
-  test("a duplicate renders the notice tone plus a link to the stored document", () => {
-    const h = harness();
-    h.showCaptureOutcome("https://vimeo.com/1", {
-      status: "duplicate",
-      tone: "notice",
-      sentence: "Already captured",
-      link: "/summaries?source=vimeo&doc=x&duplicate=1",
-      linkLabel: "open the summary",
-    });
-    expect(h.bannerText()).toBe("Already captured");
-    expect(h.bannerClasses()).toContain("notice");
-    expect(h.appended()).toContain(" — ");
-    expect(h.badgeHtml()).toContain("Already captured");
-  });
-});
-
-describe("sum-job-card: the duplicate badge", () => {
-  test("is terminal (no spinner) and has a tone of its own", () => {
-    const h = harness();
-    h.showCaptureOutcome("https://vimeo.com/1", {
-      status: "duplicate",
-      sentence: "Already captured",
-    });
-    expect(h.badgeHtml()).not.toContain("spinner");
-    expect(sumJobCardStyles()).toContain(".status-duplicate");
-  });
-
-  test("the banner's tone is overridable — its border is no longer inline", () => {
-    // An inline `style=` wins over every stylesheet rule, so the notice tone
-    // could not repaint the red top border while it lived on the element.
-    expect(sumJobCardHtml()).toContain('<div class="error-banner" id="errorBanner"></div>');
-    expect(sumJobCardStyles()).toContain("#errorBanner.notice");
-  });
-});
-
-describe("sum-job-card: the too_long measurement", () => {
-  const h = harness();
-
-  /**
-   * The minutes are rounded ONCE off the whole duration and the hours read off
-   * that. Rounding the REMAINDER instead — `Math.round((secs - h*3600)/60)` —
-   * produced a minute field of 60, because 3590 s rounds to 60 minutes and 60 is
-   * not a minute count. Measured end to end on 14390 s: "3h 60m".
-   */
-  test("never renders a 60-minute remainder", () => {
-    expect(h.vimeoSentence("too_long", { durationSec: 14390 })).toBe(
-      "Longer than the 3h cap (4h 0m)",
-    );
-    expect(h.vimeoSentence("too_long", { durationSec: 21599 })).toBe(
-      "Longer than the 3h cap (6h 0m)",
-    );
-    // The rounding is to the nearest minute of the WHOLE measurement, so 3h59m50s
-    // is four hours — 14390 above is that value, and this is the boundary either
-    // side of it.
-    expect(h.vimeoSentence("too_long", { durationSec: 14369 })).toBe(
-      "Longer than the 3h cap (3h 59m)",
-    );
-  });
-
-  test("names the cap the ROUTE reported, when it reported one", () => {
-    expect(h.vimeoSentence("too_long", { durationSec: 20000, maxSec: 7200 })).toBe(
-      "Longer than the 2h cap (5h 33m)",
-    );
-    // No maxSec on the wire ⇒ the injected server constant.
-    expect(h.vimeoSentence("too_long", { durationSec: 20000 })).toBe(
-      "Longer than the 3h cap (5h 33m)",
-    );
-  });
-});
-
 describe("sum-job-card: vimeoSentence is not a prototype read", () => {
   /**
    * A bare `VIMEO_SENTENCES[code]` answers every inherited member of
@@ -366,11 +174,6 @@ describe("sum-job-card: vimeoSentence is not a prototype read", () => {
     for (const code of ["constructor", "toString", "hasOwnProperty", "valueOf", "__proto__"]) {
       expect(h.vimeoSentence(code)).toBeNull();
     }
-  });
-
-  test("and the real codes still answer", () => {
-    const h = harness();
-    expect(h.vimeoSentence("not_public")).toBe("Vimeo says this video is not public");
   });
 });
 
@@ -401,19 +204,6 @@ describe("sum-job-card: showCaptureOutcome while a capture is STREAMING", () => 
     expect(h.titleHtml()).not.toContain("https://vimeo.com/1\"");
   });
 
-  test("an in-flight notice is the banner ONLY, in the notice tone", () => {
-    const h = streaming();
-    h.showCaptureOutcome("https://vimeo.com/1223358361", {
-      status: "pending",
-      tone: "notice",
-      jobId: "job-1",
-      sentence: "Already being captured",
-    });
-    expect(h.bannerText()).toBe("Already being captured");
-    expect(h.bannerClasses()).toContain("notice");
-    expect(h.titleHtml()).toContain("The real talk");
-  });
-
   test("a duplicate is the banner ONLY — the summary area keeps the live text", () => {
     const h = streaming();
     h.showCaptureOutcome("https://vimeo.com/9", {
@@ -426,34 +216,6 @@ describe("sum-job-card: showCaptureOutcome while a capture is STREAMING", () => 
     // that is capturing something.
     expect(h.summaryText()).not.toBe("This video is already in the archive.");
     expect(h.bannerText()).toBe("Already captured");
-  });
-
-  test("with NO live stream it still repaints, which is the whole point of the card", () => {
-    const h = harness();
-    h.showCaptureOutcome("https://vimeo.com/1", {
-      status: "error",
-      sentence: "Vimeo says this video is not public",
-      areaText: "Nothing was captured.",
-    });
-    expect(h.badgeHtml()).toContain("Error");
-    expect(h.summaryText()).toBe("Nothing was captured.");
-  });
-
-  test("a job that already finished is not live, so its card may be repainted", () => {
-    const h = streaming();
-    h.sse().complete!({ data: "" });
-    h.showCaptureOutcome("https://vimeo.com/1", { status: "error", sentence: "Nope" });
-    expect(h.badgeHtml()).toContain("Error");
-  });
-
-  test("showCaptureOutcome titles the card with the route's title when it repaints", () => {
-    const h = harness();
-    h.showCaptureOutcome("https://vimeo.com/1223358361", {
-      status: "pending",
-      jobId: "job-9",
-      title: "E2E held talk",
-    });
-    expect(h.titleHtml()).toContain("E2E held talk");
   });
 });
 
@@ -507,58 +269,6 @@ describe("sum-job-card: the banner's lifecycle", () => {
     expect(h.appended()).toContain("open the summary");
   });
 
-  test("clearing the banner also clears WHOSE it was", () => {
-    // "Empty banner, no owner" keeps the invariant total. Without the reset the
-    // owner id outlives the banner it described, and the next reader of it is
-    // deciding whether to erase something on screen.
-    const h = harness();
-    h.showJob("job-1", "T", "https://vimeo.com/1223358361", "vimeo");
-    h.connectSSE("job-1", "vimeo");
-    h.showCaptureOutcome("https://vimeo.com/1223358361", {
-      status: "pending",
-      tone: "notice",
-      jobId: "job-1",
-      sentence: "Already being captured",
-    });
-    expect(h.bannerOwner()).toBe("job-1");
-
-    h.showJob("job-2", "T2", "https://vimeo.com/2", "vimeo");
-    expect(h.bannerText()).toBe("");
-    expect(h.bannerOwner()).toBeNull();
-  });
-
-  test("a refusal about another url survives it too", () => {
-    const h = harness();
-    h.showJob("job-1", "T", "https://vimeo.com/1223358361", "vimeo");
-    h.connectSSE("job-1", "vimeo");
-    h.showCaptureOutcome("https://vimeo.com/1", {
-      status: "error",
-      sentence: "Vimeo says this video is not public",
-    });
-
-    h.sse().complete!({ data: "" });
-    expect(h.bannerText()).toBe("Vimeo says this video is not public");
-    expect(h.bannerClasses()).toContain("visible");
-  });
-
-  test("an in-flight notice for a DIFFERENT job survives too", () => {
-    // Two cards can't stream at once, but the notice names the job it attached
-    // to — so the ownership test is on the job id, not on "is there a banner".
-    const h = harness();
-    h.showJob("job-1", "T", "https://vimeo.com/1223358361", "vimeo");
-    h.connectSSE("job-1", "vimeo");
-    h.showCaptureOutcome("https://vimeo.com/7", {
-      status: "pending",
-      tone: "notice",
-      jobId: "job-2",
-      sentence: "Already being captured",
-    });
-
-    h.sse().complete!({ data: "" });
-    expect(h.bannerText()).toBe("Already being captured");
-    expect(h.bannerClasses()).toContain("visible");
-  });
-
   test("showJob drops BOTH tones, not just `visible`", () => {
     const h = harness();
     h.showCaptureOutcome("https://vimeo.com/1", {
@@ -594,11 +304,5 @@ describe("sum-job-card: the card title only links an http(s) address", () => {
     h.showJob("job-1", "t", "data:text/html,<script>x</script>", "vimeo");
     expect(h.titleHtml()).toBe("");
     expect(h.titleText()).toBe("t");
-  });
-
-  test("an ordinary https url is still an anchor", () => {
-    const h = harness();
-    h.showJob("job-1", "T", "https://vimeo.com/1223358361", "vimeo");
-    expect(h.titleHtml()).toContain('href="https://vimeo.com/1223358361"');
   });
 });

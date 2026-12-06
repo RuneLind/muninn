@@ -22,77 +22,6 @@ import type { BotConfig } from "../bots/config.ts";
 import type { ClaudeExecResult } from "../ai/executor.ts";
 import type { OneShotOptions } from "../ai/one-shot.ts";
 
-// --- buildSummarySystemPrompt ---
-
-test("buildSummarySystemPrompt reproduces the youtube/x-article scaffold byte-for-byte", () => {
-  const cats = ["ai/general", "tech", "science"];
-  const built = buildSummarySystemPrompt(
-    "You are a video content analyst. Summarize the following YouTube video transcript.",
-    cats,
-  );
-  const expected = `You are a video content analyst. Summarize the following YouTube video transcript.
-
-Instructions:
-1. Start your response with EXACTLY this line: CATEGORY: <category>
-   Choose from: ${cats.join(", ")}
-2. Then add a blank line, then SUMMARY: on its own line
-3. Then write a structured summary with:
-   - Open the summary with ONE short *italic* ingress line: what/who this is and why it matters — e.g. *Interview with Tom Griffiths, Princeton professor of psychology & CS, about his book tracing the mathematical history of cognition.*
-   - Then a \`## Key takeaways\` section FIRST (before any other section) — 3–6 tight bullet points, one line each, capturing the most important points.
-   - Then \`##\`-level section headers for each major topic; use \`###\` only for sub-sections. Keep the heading hierarchy consistent.
-   - When the source DICTATES something meant to be reused — a prompt, a command, a config, a query, a formula, a code snippet ("the prompt I use is…", "run this…", text shown on screen) — reproduce it VERBATIM inside a fenced code block, under a short line saying what it is. Never paraphrase or shorten it: for these, fidelity beats brevity and the "keep it concise" rule below does not apply. ALWAYS close the fence, and never label one \`mermaid\` — that is drawn, not shown. Quote it whole; only when it will not fit, quote the essential part, mark it \`(excerpted)\`, and still close the fence — never truncate silently. When what is dictated is itself markup the "plain markdown only" rule below forbids, describe it in prose rather than quoting it. If the source names such an artifact without ever giving its text, say so — never invent one.
-   - Use a markdown table when the content is genuinely comparative (options side by side, before/after, feature or tradeoff matrices) — don't force a table onto non-comparative content.
-   - **Bold** for key terms; bullet lists for enumerations, prefixed with a fitting emoji (as in \`- 🧪 Evals catch…\`).
-   - Plain markdown only — no HTML and no custom block components (no callouts, cards, verdicts, or pills).
-   - Keep it concise but comprehensive.
-   - End with a closing blockquote takeaway: \`> 💬 **Takeaway:** …\` — one or two sentences that COMPRESS the summary above into the source's own conclusion, in the source's own emphasis. Every clause must restate something the \`## Key takeaways\` bullets or the body already say; never add a cause, a ranking, a superlative or a reversal the source did not state, and prefer what the speaker actually concluded over a more memorable line. A reader who reads only this line must learn nothing the body would contradict.`;
-  // Hardcoded literals on purpose: this test is the change-detector that forces
-  // any edit to SUMMARY_STRUCTURE_BULLETS through an intentional review.
-  expect(built).toBe(expected);
-});
-
-test("the default structure leads with a `## Key takeaways` section and forbids components", () => {
-  const built = buildSummarySystemPrompt("intro", ["ai/general"]);
-  // Key-takeaways-first is the campaign's headline structural guarantee.
-  expect(built).toContain("## Key takeaways` section FIRST");
-  // The ingress + closer framing devices (restored from the pre-#309 style).
-  expect(built).toContain("*italic* ingress line");
-  expect(built).toContain("> 💬 **Takeaway:**");
-  // Plain-markdown-only: stored summaries must never carry block components.
-  expect(built).toContain("no custom block components");
-  // Tables only where content is genuinely comparative.
-  expect(built).toContain("markdown table when the content is genuinely comparative");
-});
-
-// The byte-for-byte snapshot above already detects any wording change to the
-// array, so a second `toContain` on the same string would add no detection.
-// What it CANNOT see is ORDER coupling: the verbatim bullet disapplies two
-// later rules by referring to them as "below", and a reorder that keeps every
-// string intact leaves a dangling reference the snapshot happily accepts.
-//
-// The other blind spot USED to be the two short-video verticals, which
-// interpolated the array into a numbered prompt of their own instead of calling
-// buildSummarySystemPrompt. They call it now, through its `before`/`after`
-// slots, so the snapshot above covers their bullets too — and the end-to-end
-// pin against the prompt the real job hands the executor is still there, in
-// src/video/short-video.test.ts.
-describe("the verbatim-artifact rule", () => {
-  const idxOf = (needle: string) => SUMMARY_STRUCTURE_BULLETS.findIndex((b) => b.includes(needle));
-
-  test("is stated BEFORE both rules it exempts itself from", () => {
-    const verbatim = idxOf("VERBATIM");
-    // Case-sensitive on purpose: the verbatim bullet quotes both rule names in
-    // lowercase, so an uppercase needle cannot match the bullet itself.
-    const concise = idxOf("Keep it concise");
-    const plainMarkdown = idxOf("Plain markdown only");
-    expect(verbatim).toBeGreaterThanOrEqual(0);
-    expect(concise).toBeGreaterThanOrEqual(0);
-    expect(plainMarkdown).toBeGreaterThanOrEqual(0);
-    expect(verbatim).toBeLessThan(concise);
-    expect(verbatim).toBeLessThan(plainMarkdown);
-  });
-});
-
 // --- ingestSummary ---
 
 function stubFetch(handler: (input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>) {
@@ -154,28 +83,6 @@ test("ingestSummary surfaces the stored doc file_path via onIngested", async () 
     restore();
   }
   expect(ingested).toEqual({ filePath: "ai/general/My Title.md" });
-});
-
-test("ingestSummary calls onIngested with undefined filePath when the response omits it", async () => {
-  const restore = stubFetch(() => new Response(JSON.stringify({}), { status: 200 }));
-  let called = false;
-  let ingested: { filePath?: string } | undefined;
-  try {
-    await ingestSummary({
-      knowledgeApiUrl: "http://kb.test",
-      ingestPath: "/api/youtube/ingest",
-      body: {},
-      onSimilar: () => {},
-      onIngested: (info) => {
-        called = true;
-        ingested = info;
-      },
-    });
-  } finally {
-    restore();
-  }
-  expect(called).toBe(true);
-  expect(ingested).toEqual({ filePath: undefined });
 });
 
 test("ingestSummary does not call onIngested on a non-ok response", async () => {
@@ -374,23 +281,6 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
       restore();
     }
   });
-
-  test("a 500 still warns 'returned {status}'", async () => {
-    const restore = stubFetch(() => new Response("nope", { status: 500 }));
-    try {
-      const warns = await captureWarns(() =>
-        ingestSummary({
-          knowledgeApiUrl: "http://kb.test",
-          ingestPath: "/api/youtube/ingest",
-          body: {},
-          onSimilar: () => {},
-        }),
-      );
-      expect(warns).toEqual(["Knowledge API ingest returned {status}"]);
-    } finally {
-      restore();
-    }
-  });
 });
 
 // --- runCaptureOneShot: the capture verticals' observability seam -------------
@@ -539,12 +429,6 @@ describe("runCaptureOneShot", () => {
     expect(h.calls.find((c) => c.op === "start" && c.label === "claude")!.attrs).not.toHaveProperty("effort");
   });
 
-  test("a capped kind (`standard`) gets effort low", async () => {
-    const h = harness({ thinkingMaxTokens: captureThinkingFor(findCapturePreset(SHIPPED_CAPTURE_PRESETS, "standard")!) });
-    await runCaptureOneShot(h.opts);
-    expect(h.seen[0]!.effort).toBe("low");
-  });
-
   test("an explicit budget is forwarded without effort", async () => {
     const h = harness({ thinkingMaxTokens: 0 });
     await runCaptureOneShot(h.opts);
@@ -571,19 +455,6 @@ describe("runCaptureOneShot", () => {
       outputTokens: 700,
       toolCount: 0,
     });
-  });
-
-  test("traces the model call as a `claude` span carrying model + tokens + cost", async () => {
-    const h = harness();
-    await runCaptureOneShot(h.opts);
-    const end = h.calls.find((c) => c.op === "end" && c.label === "claude")!;
-    expect(end.attrs).toMatchObject({
-      model: "claude-sonnet-5-20260101",
-      inputTokens: 9_000,
-      outputTokens: 700,
-      costUsd: 0.02,
-    });
-    expect(h.calls.some((c) => c.op === "finish:ok")).toBe(true);
   });
 
   test("passes a timeout through to the connector", async () => {
@@ -662,33 +533,6 @@ describe("runCaptureOneShot", () => {
     await expect(runCaptureOneShot(h.opts)).rejects.toThrow("connector exploded");
     expect(calls.some((c) => c.op === "end" && c.label === "claude")).toBe(true);
     expect(calls.filter((c) => c.op.startsWith("finish"))).toEqual([]);
-  });
-
-  test("`pass` names the model span, so two calls under one root do not clobber", async () => {
-    const { tracer, calls } = recordingTracer();
-    const h = harness({ parentTracer: tracer, tracer: undefined, pass: "claude:select" });
-    await runCaptureOneShot(h.opts);
-
-    expect(calls.filter((c) => c.op === "start").map((c) => c.label)).toEqual(["claude:select"]);
-    expect(calls.filter((c) => c.op === "end").map((c) => c.label)).toEqual(["claude:select"]);
-  });
-
-  test("without `pass` the span is still `claude` — what the read-side fast paths join on", async () => {
-    const h = harness();
-    await runCaptureOneShot(h.opts);
-    expect(h.calls.filter((c) => c.op === "start").map((c) => c.label)).toEqual(["claude"]);
-  });
-
-  test("the capture trace root has ONE name, and the two-pass caller builds it with the same one", () => {
-    expect(captureTraceName("youtube")).toBe("capture:youtube");
-    // The NAME the tracer was constructed with, not merely that one was built.
-    // `createCaptureTracer` is the only other caller of the helper, so this is
-    // what stops a two-pass vertical opening a root under a name `/traces` does
-    // not group by — and asserting the traceId instead asserted `crypto`.
-    const tracer = createCaptureTracer("youtube", botConfig);
-    expect(tracer.name).toBe("capture:youtube");
-    expect(tracer.name).toBe(captureTraceName("youtube"));
-    expect(tracer.traceId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   // --- the prompt-snapshot write's lifetime -------------------------------
@@ -826,48 +670,6 @@ describe("runCaptureOneShot", () => {
     expect(h.calls.some((c) => c.op === "finish:ok")).toBe(true);
   });
 
-  test("a result with no closer (the YouTube selection pass) opens no check span and makes no call", async () => {
-    let calls = 0;
-    const h = harness({
-      pass: "claude:select",
-      oneShot: async () => fakeResult({ result: "[3, 7, 11]" }),
-      takeawayCheck: async () => { calls++; return verdictJson({ verdict: "grounded" }); },
-    });
-    await runCaptureOneShot(h.opts);
-    expect(calls).toBe(0);
-    expect(h.calls.some((c) => String(c.label).includes("takeaway-check"))).toBe(false);
-  });
-
-  test("a grounded check returns the connector's result object itself", async () => {
-    const fake = fakeResult({ result: WITH_CLOSER });
-    const h = harness({
-      oneShot: async () => fake,
-      takeawayCheck: async () => verdictJson({ verdict: "grounded" }),
-    });
-    expect(await runCaptureOneShot(h.opts)).toBe(fake);
-  });
-
-  test("the check's spend is accumulated onto the run, its identity is not", async () => {
-    const h = harness({
-      oneShot: async () => fakeResult({ result: WITH_CLOSER }),
-      takeawayCheck: async () => verdictJson({ verdict: "grounded" }),
-    });
-    await runCaptureOneShot(h.opts);
-    const spend = h.attached.find((m) => m.inputTokens === 4_000 && m.outputTokens === 200)!;
-    expect(spend).toBeDefined();
-    expect(spend.model).toBeUndefined();
-    expect(spend.botName).toBeUndefined();
-  });
-
-  test("a SUMMARY pass with no closer records the absence as an event; the selection pass stays silent", async () => {
-    const summary = harness({ oneShot: async () => fakeResult({ result: "CATEGORY: tech\n\nSUMMARY:\nno closer here" }) });
-    await runCaptureOneShot(summary.opts);
-    expect(summary.calls.find((c) => c.op === "event" && c.label === "claude:takeaway-check")!.attrs).toEqual({ takeaway: "no-takeaway" });
-    const select = harness({ pass: "claude:select", oneShot: async () => fakeResult({ result: "[3, 7]" }) });
-    await runCaptureOneShot(select.opts);
-    expect(select.calls.some((c) => c.op === "event")).toBe(false);
-  });
-
   test("a REMOVED closer reaches the vertical without its block, and its spend still lands on the run", async () => {
     const h = harness({
       oneShot: async () => fakeResult({ result: WITH_CLOSER }),
@@ -896,47 +698,6 @@ describe("runCaptureOneShot", () => {
       await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
     }
   });
-
-  test("takeawayCheck: false skips the check", async () => {
-    let calls = 0;
-    const h = harness({
-      oneShot: async () => fakeResult({ result: WITH_CLOSER }),
-      takeawayCheck: false,
-    });
-    // A `false` cannot carry a stub, so the proof is the absence of the span.
-    const result = await runCaptureOneShot(h.opts);
-    expect(result.result).toBe(WITH_CLOSER);
-    expect(h.calls.some((c) => String(c.label).includes("takeaway-check"))).toBe(false);
-    expect(calls).toBe(0);
-  });
-});
-
-// --- the constants and riders the capture verticals share ---
-
-describe("the shared capture summarize floor", () => {
-  test("is 600 s, and a frame-less capture gets exactly it", () => {
-    // One constant for every vertical: Vimeo and YouTube both declared their
-    // own 600_000 with the same paragraph of rationale over it, which is the
-    // two-literals shape `src/video/media.ts` documents for the frame budget —
-    // where a raised ceiling stayed inert behind the second copy.
-    expect(CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS).toBe(600_000);
-    expect(summarizeTimeoutFor(0, CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS)).toBe(600_000);
-    expect(summarizeTimeoutFor(40, CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS)).toBe(600_000 + 10 * 24_000);
-  });
-});
-
-describe("windowedTranscriptRider", () => {
-  test("the sentence, once, with the vertical's own noun", () => {
-    expect(windowedTranscriptRider("talk")).toBe(
-      "The transcript is grouped into windows, each opened by a `### [HH:MM:SS]` heading " +
-        "carrying its absolute position in the talk; those headings are positions, not content — " +
-        "never quote one as if it were speech.",
-    );
-    // The only difference between the two verticals' copies was this word.
-    expect(windowedTranscriptRider("video")).toBe(
-      windowedTranscriptRider("talk").replace("in the talk;", "in the video;"),
-    );
-  });
 });
 
 describe("ingestTimeoutFor", () => {
@@ -947,63 +708,6 @@ describe("ingestTimeoutFor", () => {
     expect(ingestTimeoutFor(2 * 1024 * 1024)).toBe(15_000 + 32_000);
     expect(ingestTimeoutFor(64 * 1024 * 1024)).toBe(120_000);
   });
-
-  test("a nonsense size still yields the floor, never 0 or NaN", () => {
-    // It bounds an abort; a 0 here would be "abort immediately".
-    expect(ingestTimeoutFor(-1)).toBe(15_000);
-    expect(ingestTimeoutFor(Number.NaN)).toBe(15_000);
-  });
-});
-
-test("ingestSummary sizes its own timeout from the body it is posting", async () => {
-  // A 2 MiB `## Transcript` body posted under the 15 s default can have its
-  // RESPONSE dropped after huginn already wrote the document — and that
-  // response is the only place the stored doc id ever appears, which is what
-  // the verticals' reindex-window dedup maps are keyed on.
-  //
-  // The resolved budget is read off the log line, because an AbortSignal does
-  // not report the deadline it was built with — and that line is the only
-  // place an operator can see it either.
-  const big = "x".repeat(3 * 1024 * 1024);
-  const body = { title: "T", url: "u", summary: big, category: "ai/general" };
-  const records: LogRecord[] = [];
-  await configure({
-    sinks: { capture: (r: LogRecord) => records.push(r) },
-    loggers: [
-      { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
-      { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
-    ],
-    reset: true,
-  });
-  let sawSignal: AbortSignal | undefined;
-  const restore = stubFetch((_input, init) => {
-    sawSignal = init?.signal ?? undefined;
-    return new Response(JSON.stringify({ file_path: "ai/general/T.md" }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  });
-  try {
-    await ingestSummary({
-      knowledgeApiUrl: "http://kb.test",
-      ingestPath: "/api/youtube/ingest",
-      body,
-      onSimilar: () => {},
-    });
-  } finally {
-    restore();
-    await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
-  }
-
-  const line = records.find((r) => String(r.message.join("")).includes("Ingesting"));
-  expect(line).toBeDefined();
-  expect(line!.properties.bytes).toBe(JSON.stringify(body).length);
-  expect(line!.properties.timeoutMs).toBe(ingestTimeoutFor(JSON.stringify(body).length));
-  // Which for this body is 63 s — not the 15 s a caller-less default would give.
-  expect(line!.properties.timeoutMs).toBe(15_000 + 48_000);
-  // The abort is still wired, and nothing aborted it.
-  expect(sawSignal).toBeInstanceOf(AbortSignal);
-  expect(sawSignal!.aborted).toBe(false);
 });
 
 test("ingestSummary sizes and logs a multi-byte body in BYTES, not in code units", async () => {

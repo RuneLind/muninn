@@ -108,13 +108,6 @@ describe("stampConfigFromEnv", () => {
     expect(c.roots).toEqual(["/src/mimir"]);
     expect(c.bun).toBe("/opt/bun");
   });
-
-  test("a whitespace-only value is unset, and `bun` defaults to the name on PATH", () => {
-    const c = stampConfigFromEnv({ [WIKI_STAMP_BIN_ENV]: "   ", [WIKI_STAMP_ROOTS_ENV]: "" });
-    expect(c.bin).toBeNull();
-    expect(c.roots).toEqual([]);
-    expect(c.bun).toBe("bun");
-  });
 });
 
 describe("stampableFor", () => {

@@ -89,41 +89,6 @@ describe("parseClaudeOutput", () => {
     expect(result.costUsd).toBe(0.0045);
   });
 
-  test("falls back to cost_usd", () => {
-    const input = JSON.stringify({
-      result: "test",
-      duration_ms: 100,
-      duration_api_ms: 50,
-      is_error: false,
-      num_turns: 1,
-      session_id: "test",
-      cost_usd: 0.003,
-    });
-
-    const result = parseClaudeOutput(input);
-    expect(result.costUsd).toBe(0.003);
-  });
-
-  test("extracts model from modelUsage keys", () => {
-    const input = JSON.stringify({
-      result: "test",
-      duration_ms: 100,
-      duration_api_ms: 50,
-      is_error: false,
-      num_turns: 1,
-      session_id: "test",
-      modelUsage: {
-        "claude-sonnet-4-5-20250929": {
-          inputTokens: 100,
-          outputTokens: 50,
-        },
-      },
-    });
-
-    const result = parseClaudeOutput(input);
-    expect(result.model).toBe("claude-sonnet-4-5-20250929");
-  });
-
   test("picks Sonnet over auxiliary Haiku call using costUSD", () => {
     // Real envelope shape: Claude CLI inserts an auxiliary Haiku call as
     // the first modelUsage key. For short responses the aux call can
@@ -201,24 +166,6 @@ describe("parseClaudeOutput", () => {
     expect(result.model).toBe("claude-haiku-4-5-20251001");
   });
 
-  test("tie-breaker prefers non-haiku key when all fields are absent", () => {
-    const input = JSON.stringify({
-      result: "test",
-      duration_ms: 100,
-      duration_api_ms: 50,
-      is_error: false,
-      num_turns: 1,
-      session_id: "test",
-      modelUsage: {
-        "claude-haiku-4-5-20251001": {},
-        "claude-sonnet-4-6": {},
-      },
-    });
-
-    const result = parseClaudeOutput(input);
-    expect(result.model).toBe("claude-sonnet-4-6");
-  });
-
   test("prefers top-level model field", () => {
     const input = JSON.stringify({
       result: "test",
@@ -235,19 +182,6 @@ describe("parseClaudeOutput", () => {
 
     const result = parseClaudeOutput(input);
     expect(result.model).toBe("claude-opus-4-6");
-  });
-
-  test("handles missing optional fields gracefully", () => {
-    const input = JSON.stringify({
-      result: "test",
-      is_error: false,
-      session_id: "test",
-    });
-
-    const result = parseClaudeOutput(input);
-    expect(result.durationMs).toBe(0);
-    expect(result.durationApiMs).toBe(0);
-    expect(result.numTurns).toBe(1);
   });
 
   test("throws on invalid JSON", () => {

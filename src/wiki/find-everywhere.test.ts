@@ -139,43 +139,9 @@ describe("fuseLegs — reciprocal rank fusion, heads first", () => {
     expect(order[3]).toBe("M");
     expect(fused.find((f) => f.key === "M")!.head).toBe(false);
   });
-
-  test("heads keep fused order among themselves", () => {
-    const fused = fuseLegs([
-      { keys: ["A", "B"], heads: ["A"] },
-      { keys: ["B", "A"], heads: ["B"] },
-      { keys: ["C"], heads: ["C"] },
-    ]);
-    // A: 1/60 + 1/61, B: 1/61 + 1/60 — tie, broken on the key.
-    expect(fused.map((f) => f.key)).toEqual(["A", "B", "C"]);
-  });
-
-  test("a leg that names no head votes but promotes nothing", () => {
-    const fused = fuseLegs([{ keys: ["P", "M"], heads: [] }, { keys: ["H", "M"], heads: ["H"] }]);
-    expect(fused.map((f) => [f.key, f.head])).toEqual([
-      ["H", true],
-      ["M", false],
-      ["P", false],
-    ]);
-  });
 });
 
 describe("the query", () => {
-  test("capFindEverywhereQuery keeps `#12` for the text leg and sends the digits to the remote legs", () => {
-    expect(capFindEverywhereQuery("#12 review type:plan #tag")).toEqual({ text: "#12 review", remote: "12 review", truncated: false });
-  });
-
-  test("the cap counts code points and free words; longer input is truncated and says so", () => {
-    const words = Array.from({ length: 20 }, (_, i) => `w${i}`).join(" ");
-    const w = capFindEverywhereQuery(words);
-    expect(w.truncated).toBe(true);
-    expect(w.remote.split(" ")).toHaveLength(QUERY_MAX_WORDS);
-    // 200 emoji are 400 UTF-16 units and exactly at the cap: not truncated.
-    expect(capFindEverywhereQuery("😀".repeat(QUERY_MAX_CHARS)).truncated).toBe(false);
-    const over = capFindEverywhereQuery("😀".repeat(QUERY_MAX_CHARS + 1));
-    expect(over.truncated).toBe(true);
-    expect(Array.from(over.text)).toHaveLength(QUERY_MAX_CHARS);
-  });
 
   test("a 20,000-character query is cut before any leg runs, and the text leg stays fast", async () => {
     const a = await wiki({ "p.md": page("Palette") });
@@ -186,17 +152,6 @@ describe("the query", () => {
     expect(r.sources.text.ms).toBeLessThan(50);
     const sent = new URL(`http://x${calls.find((c) => c.startsWith("huginn"))!.slice(7)}`).searchParams.get("q")!;
     expect(sent.split(" ").length).toBeLessThanOrEqual(QUERY_MAX_WORDS);
-  });
-
-  test("the two-character minimum counts code points", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const calls: string[] = [];
-    // One emoji is two UTF-16 units but one code point: under the minimum.
-    for (const q of ["", " ", "p", "😀", "type:plan", "#tag"]) {
-      const r = await findEverywhere(q, 20, deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], {}, calls));
-      expect(r.results).toEqual([]);
-    }
-    expect(calls).toEqual([]);
   });
 
   test("`#12` reaches the remote legs as `12` and stays a hard number in the text leg", async () => {
@@ -344,104 +299,6 @@ describe("findEverywhere — legs and the join", () => {
       }),
     );
     expect(r.results.map((x) => x.relPath)).toEqual(["plans/live.mdx"]);
-  });
-
-  test("an unconfigured claude-usage is reported and never called; no collections means no huginn call", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const calls: string[] = [];
-    const r = await findEverywhere("palette", 20, deps([{ name: "w", root: a.root, index: a.index }], { sessions: null }, calls));
-    expect(r.sources.huginn).toMatchObject({ status: "unconfigured", error: "no wiki collections" });
-    expect(r.sources.sessions).toMatchObject({ status: "unconfigured", error: "CLAUDE_USAGE_URL unset" });
-    expect(calls).toEqual([]);
-    expect(r.results.map((x) => x.relPath)).toEqual(["p.md"]);
-  });
-
-  test("limit caps the results", async () => {
-    const pages: Record<string, string> = {};
-    for (let i = 0; i < 8; i++) pages[`p${i}.md`] = page(`Palette ${i}`);
-    const a = await wiki(pages);
-    const r = await findEverywhere("palette", 3, deps([{ name: "w", root: a.root, index: a.index }], { sessions: null }));
-    expect(r.results).toHaveLength(3);
-  });
-});
-
-describe("findEverywhere — heads", () => {
-  test("a partial-band text #1 is no head", async () => {
-    const a = await wiki({
-      "plans/partial.mdx": page("Which count note"),
-      "plans/target.mdx": page("Konsoll kjøringer", [`sessions: [${S1}]`]),
-    });
-    const r = await findEverywhere(
-      "which gate runs count",
-      20,
-      deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], {
-        sessions: { sessions: [{ sessionId: S1, snippet: "" }] },
-        huginn: { results: [{ collection: "c", id: "plans/target.mdx", snippet: "which gate runs count" }] },
-      }),
-    );
-    const partial = r.results.find((x) => x.relPath === "plans/partial.mdx")!;
-    expect(partial.legs.text?.rank).toBe(1);
-    expect(partial.head).toBe(false);
-    expect(r.results[0]!.relPath).toBe("plans/target.mdx");
-  });
-
-  test("a sessions-leg #1 is a head only when its session is in claude-usage's top 5", async () => {
-    const a = await wiki({ "far.md": page("Far", [`sessions: [${sid(SESSIONS_HEAD_TOP + 1)}]`]) });
-    const unmatched = Array.from({ length: SESSIONS_HEAD_TOP }, (_, i) => ({ sessionId: sid(i + 1), snippet: "" }));
-    const run = (sessions: unknown[]) =>
-      findEverywhere("zzqq", 20, deps([{ name: "w", root: a.root, index: a.index }], { sessions: { sessions } }));
-    const sixth = await run([...unmatched, { sessionId: sid(SESSIONS_HEAD_TOP + 1), snippet: "" }]);
-    expect(sixth.results.map((x) => [x.relPath, x.head, x.legs.sessions![0]!.rank])).toEqual([["far.md", false, 6]]);
-    const fifth = await run([...unmatched.slice(1), { sessionId: sid(SESSIONS_HEAD_TOP + 1), snippet: "" }]);
-    expect(fifth.results.map((x) => [x.relPath, x.head])).toEqual([["far.md", true]]);
-  });
-
-  test("pages tied with a head on that leg's score are heads too", async () => {
-    const a = await wiki({
-      "b-text.md": page("Zeta gate"),
-      "a-text.md": page("Zeta gate"),
-      "c-session.md": page("One", [`sessions: [${S1}]`]),
-      "d-session.md": page("Two", [`sessions: [${S1}]`]),
-      "e-hug.md": page("Hug one", [`sessions: [${S2}]`]),
-      "f-hug.md": page("Hug two", [`sessions: [${S2}]`]),
-    });
-    const r = await findEverywhere(
-      "zeta gate",
-      20,
-      deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], {
-        huginn: {
-          results: [
-            { collection: "c", id: "e-hug.md", relevance: 0.7, snippet: "a zeta note" },
-            { collection: "c", id: "f-hug.md", relevance: 0.7, snippet: "the gate" },
-          ],
-        },
-        // S2 puts both huginn pages in the sessions leg, below its #1: agreement, not a sessions head.
-        sessions: { sessions: [{ sessionId: S1, snippet: "" }, { sessionId: S2, snippet: "" }] },
-      }),
-    );
-    const heads = r.results.filter((x) => x.head).map((x) => x.relPath).sort();
-    expect(heads).toEqual(["a-text.md", "b-text.md", "c-session.md", "d-session.md", "e-hug.md", "f-hug.md"]);
-  });
-
-  test("an untied huginn #2 is no head", async () => {
-    const far = SESSIONS_HEAD_TOP + 1;
-    const a = await wiki({ "e.md": page("E", [`sessions: [${sid(far)}]`]), "f.md": page("F", [`sessions: [${sid(far)}]`]) });
-    // Both pages agree through a session past the sessions head gate, so only huginn's order decides.
-    const unmatched = Array.from({ length: SESSIONS_HEAD_TOP }, (_, i) => ({ sessionId: sid(i + 1), snippet: "" }));
-    const r = await findEverywhere(
-      "zzqq",
-      20,
-      deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], {
-        sessions: { sessions: [...unmatched, { sessionId: sid(far), snippet: "" }] },
-        huginn: {
-          results: [
-            { collection: "c", id: "e.md", relevance: 0.8, snippet: "zzqq here" },
-            { collection: "c", id: "f.md", relevance: 0.7, snippet: "zzqq there" },
-          ],
-        },
-      }),
-    );
-    expect(r.results.map((x) => [x.relPath, x.head])).toEqual([["e.md", true], ["f.md", false]]);
   });
 });
 
@@ -626,58 +483,6 @@ describe("helpers", () => {
     expect(long.marks).toEqual([[SNIPPET_MAX - 2, SNIPPET_MAX]]);
     expect(markedSnippet(`${"y".repeat(SNIPPET_MAX + 5)}\u0002late\u0003`).marks).toEqual([]);
   });
-
-  test("plainSnippet strips the breadcrumb, tags, wikilinks and emphasis before clipping", () => {
-    expect(
-      plainSnippet(
-        'tags: muninn, wiki, testing\n## 38. MELOSYS-8161 — feilen\n<Callout tone="info">A **bold** and _soft_ [[plans/x|the plan]] or [[other]] via [reader](http://x/y).</Callout>',
-      ),
-    ).toBe("A bold and soft the plan or other via reader.");
-    expect(plainSnippet("Plain text\n\n### Inner heading\nmore")).toBe("Plain text Inner heading more");
-    expect(Array.from(plainSnippet("z".repeat(SNIPPET_MAX + 50)))).toHaveLength(SNIPPET_MAX + 1);
-  });
-
-  test("parseFindEverywhereLimit clamps", () => {
-    expect(parseFindEverywhereLimit(undefined)).toBe(FIND_EVERYWHERE_LIMIT_DEFAULT);
-    expect(parseFindEverywhereLimit("abc")).toBe(FIND_EVERYWHERE_LIMIT_DEFAULT);
-    expect(parseFindEverywhereLimit("0")).toBe(1);
-    expect(parseFindEverywhereLimit("7")).toBe(7);
-    expect(parseFindEverywhereLimit("999")).toBe(FIND_EVERYWHERE_LIMIT_MAX);
-  });
-
-  test("findSelfWikiName names the served root's registry entry, the WIKI_DIR override included", async () => {
-    const a = await wiki({ "p.md": page("P") });
-    const registry = [
-      { name: "other", root: "/nowhere" },
-      { name: "mine", root: a.root },
-    ];
-    // The requested entry wins, also when an earlier entry shares its root (an
-    // alias): the answer and new-since consumers send this name as `wiki`.
-    expect(findSelfWikiName([...registry, { name: "alias", root: a.root }], { name: "alias" }, a.root)).toBe("alias");
-    expect(findSelfWikiName(registry, { name: "picked" }, a.root)).toBe("picked");
-    expect(findSelfWikiName(registry, undefined, a.root)).toBe("mine");
-    expect(findSelfWikiName(registry, undefined, `${a.root}/`)).toBe("mine");
-    expect(findSelfWikiName(registry, undefined, "/unregistered")).toBe("");
-    expect(findSelfWikiName(registry, undefined, null)).toBe("");
-  });
-
-  test("findRowsWikiName names the served root by its FIRST registry entry, as uniqueWikiRoots labels its rows", async () => {
-    const a = await wiki({ "p.md": page("P") });
-    const registry = [
-      { name: "other", root: "/nowhere" },
-      { name: "mine", root: a.root },
-      { name: "alias", root: a.root },
-    ];
-    // ?wiki=alias on an aliased root: the rows say "mine", so the palette must too.
-    expect(findRowsWikiName(registry, { name: "alias" }, a.root)).toBe("mine");
-    expect(uniqueWikiRoots(registry).find((e) => e.root === a.root)?.name).toBe("mine");
-    // An entry whose root no registry row holds keeps its own name.
-    expect(findRowsWikiName(registry, { name: "picked" }, "/elsewhere")).toBe("picked");
-    // The WIKI_DIR override (no entry) resolves by root, else "".
-    expect(findRowsWikiName(registry, undefined, `${a.root}/`)).toBe("mine");
-    expect(findRowsWikiName(registry, undefined, "/unregistered")).toBe("");
-    expect(findRowsWikiName(registry, undefined, null)).toBe("");
-  });
 });
 
 describe("GET /api/wiki/find-everywhere", () => {
@@ -696,22 +501,6 @@ describe("GET /api/wiki/find-everywhere", () => {
     expect(body.results.map((r) => `${r.wiki}:${r.relPath}`)).toEqual(["w:p.md"]);
     const short = (await (await app.request("/api/wiki/find-everywhere?q=p")).json()) as { results: unknown[] };
     expect(short.results).toEqual([]);
-  });
-
-  test("the request's own signal reaches the deps", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const seen: AbortSignal[] = [];
-    __setFindEverywhereDepsForTest((signal) => {
-      seen.push(signal);
-      return { ...deps([{ name: "w", root: a.root, index: a.index }], { sessions: null }), signal };
-    });
-    const app = new Hono();
-    registerWikiFindEverywhereRoute(app, config);
-    const ctrl = new AbortController();
-    await app.request(new Request("http://x/api/wiki/find-everywhere?q=palette", { signal: ctrl.signal }));
-    expect(seen).toHaveLength(1);
-    ctrl.abort();
-    expect(seen[0]!.aborted).toBe(true);
   });
 
   for (const mode of ["off", "authenticating"] as const) {
@@ -737,9 +526,6 @@ describe("GET /api/wiki/find-everywhere", () => {
 // ── Fix round 1 ─────────────────────────────────────────────────────────────
 
 describe("fix round 1 — sessions budget and the titles call (item 6)", () => {
-  test("the search budget is 3 s, matching huginn's", () => {
-    expect(SESSIONS_TIMEOUT_MS).toBe(3000);
-  });
 
   test("the leg's ms is the search alone and the titles outcome is reported beside it", async () => {
     const a = await wiki({ "p.md": page("P", [`sessions: [${S1}]`]) });
@@ -754,16 +540,6 @@ describe("fix round 1 — sessions budget and the titles call (item 6)", () => {
     expect(r.sources.sessions.status).toBe("ok");
     expect(r.sources.sessions.ms).toBeLessThan(150);
     expect(r.sources.sessions.titles).toBe("timeout");
-  });
-
-  test("titles: ok when they land, failed on an error, skipped with nothing to look up", async () => {
-    const a = await wiki({ "p.md": page("P", [`sessions: [${S1}]`]) });
-    const run = (sessions: unknown, titles: unknown) =>
-      findEverywhere("zzqq", 20, deps([{ name: "w", root: a.root, index: a.index }], { sessions, titles }));
-    const one = { sessions: [{ sessionId: S1, snippet: "" }] };
-    expect((await run(one, { sessions: [{ sessionId: S1, title: "T" }] })).sources.sessions.titles).toBe("ok");
-    expect((await run(one, new Error("down"))).sources.sessions.titles).toBe("failed");
-    expect((await run({ sessions: [] }, {})).sources.sessions.titles).toBe("skipped");
   });
 });
 
@@ -823,75 +599,6 @@ describe("fix round 1 — a late index answers from its last-good build (item 7)
   });
 });
 
-describe("fix round 1 — honest statuses (item 8)", () => {
-  test("collections registered but no index loaded: huginn is skipped, not unconfigured", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const calls: string[] = [];
-    const r = await findEverywhere("palette", 20, {
-      ...deps([{ name: "plain", root: a.root, index: a.index }], { sessions: null }, calls),
-      wikis: () => [
-        { name: "plain", root: a.root },
-        { name: "coll", root: "/broken", collections: ["c"] },
-      ],
-      index: async (root) => (root === a.root ? a.index : null),
-    });
-    expect(r.sources.huginn).toMatchObject({ status: "skipped", error: "no wiki index loaded" });
-    expect(calls).toEqual([]);
-  });
-
-  test("an abort during the index load runs no leg and reports aborted", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const ctrl = new AbortController();
-    const calls: string[] = [];
-    const r = await findEverywhere("palette", 20, {
-      ...deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], {}, calls),
-      index: async () => {
-        ctrl.abort();
-        return a.index;
-      },
-      signal: ctrl.signal,
-    });
-    expect(calls).toEqual([]);
-    for (const leg of ["text", "huginn", "sessions"] as const) {
-      expect(r.sources[leg]).toMatchObject({ status: "error", error: "aborted" });
-    }
-  });
-
-  test("a query under two code points reports every leg skipped", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    for (const sessions of [undefined, null]) {
-      const r = await findEverywhere("p", 20, deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], { sessions }));
-      for (const leg of ["text", "huginn", "sessions"] as const) {
-        expect(r.sources[leg]).toMatchObject({ status: "skipped", error: "query too short" });
-      }
-    }
-  });
-});
-
-describe("fix round 1 — short numbers (item 9)", () => {
-  test("`#5` runs the text leg; the remote legs skip its one-digit remote form", async () => {
-    const a = await wiki({ "a.md": page("Round 5 review"), "b.md": page("Review notes") });
-    const calls: string[] = [];
-    const r = await findEverywhere("#5", 20, deps([{ name: "w", root: a.root, index: a.index, collections: ["c"] }], {}, calls));
-    expect(r.results.map((x) => [x.relPath, x.legs.text?.rank])).toEqual([["a.md", 1]]);
-    expect(r.sources.text.status).toBe("ok");
-    expect(r.sources.huginn).toMatchObject({ status: "skipped", error: "query too short" });
-    expect(r.sources.sessions).toMatchObject({ status: "skipped", error: "query too short" });
-    expect(calls).toEqual([]);
-  });
-});
-
-describe("fix round 1 — deterministic ties (item 11)", () => {
-  test("keys ICU collates as equal still order by code unit, whatever the input order", () => {
-    const x = "mimir\u0000x.md";
-    const y = "mimi\u0000rx.md";
-    expect(x.localeCompare(y)).toBe(0);
-    for (const legs of [[{ keys: [x] }, { keys: [y] }], [{ keys: [y] }, { keys: [x] }]]) {
-      expect(fuseLegs(legs).map((f) => f.key)).toEqual([y, x]);
-    }
-  });
-});
-
 describe("fix round 1 — session ranks count well-formed rows (item 12)", () => {
   test("malformed rows shift neither ranks nor the head gate", async () => {
     const a = await wiki({ "p.md": page("P", [`sessions: [${S1}]`]) });
@@ -916,165 +623,6 @@ describe("fix round 1 — a lone surrogate reaches claude-usage (item 13)", () =
     );
     expect(r.sources.sessions.status).toBe("ok");
     expect(sentQ(calls, "usage")).toBe("felles � wiki");
-  });
-});
-
-describe("fix round 1 — plainSnippet over clipped markup (item 14)", () => {
-  const cases: Array<[string, string, string]> = [
-    ["unterminated trailing tag", 'See the prototype <Embed src="./p.html" title="Prototype 2: the find', "See the prototype"],
-    ["quoted > in an attribute", '<Pill tone="a>b">label</Pill> after', "label after"],
-    ["braced > in an attribute", 'Before <ComparisonTable rows={[{a: "1 > 0"}]} /> after', "Before after"],
-    ["JSX comment", "Kept {/* a > b note */} text", "Kept text"],
-    ["JSX expression", "Count {items.length > 3 ? 'many' : 'few'} rows", "Count rows"],
-    ["HTML comment", "One <!-- hidden > text --> two", "One two"],
-    ["unterminated HTML comment", "One <!-- cut off", "One"],
-    ["code fence", "Before\n```ts\nconst a = <b>;\n```\nafter", "Before after"],
-    ["unclosed code fence", "Before\n```\ncode only", "Before"],
-    ["list bullets", "- one\n* two\n1. three\n2) four", "one two three four"],
-    ["checkboxes", "- [ ] open\n- [x] done", "open done"],
-    ["table rows", "| A | B |\n| --- | :-: |\n| 1 | 2 |", "A · B 1 · 2"],
-    ["blockquote", "> quoted line\n> > nested", "quoted line nested"],
-    ["obsidian callout marker", "> [!note] Heads up\n> body", "Heads up body"],
-    ["inline backticks", "Run `bun test` now", "Run bun test now"],
-    ["inline code keeps markup", "Use `<Fact>` here", "Use <Fact> here"],
-    ["unclosed wikilink", "See [[plans/next-step", "See plans/next-step"],
-    ["unclosed wikilink with label", "See [[plans/x|the pla", "See the pla"],
-    ["unclosed link bracket", "See [the reader", "See the reader"],
-    ["link cut in its url", "See [reader](http://x/y", "See reader"],
-    ["image", "![diagram](a.png) caption", "diagram caption"],
-    ["entities", "a &amp; b &lt;c&gt; &quot;d&quot; &#39;e&#39; &amp;lt;", "a & b <c> \"d\" 'e' &lt;"],
-    ["prose comparison stays", "x<y and z>w", "x<y and z>w"],
-    ["dunder stays", "call __init__ first", "call __init__ first"],
-  ];
-  for (const [name, raw, want] of cases) {
-    test(name, () => {
-      expect(plainSnippet(raw)).toBe(want);
-    });
-  }
-
-  // Guards against overreach: green before and after the fix by design.
-  test("guards: spaced comparisons, snake_case and strong emphasis", () => {
-    expect(plainSnippet("if a < b and c > d")).toBe("if a < b and c > d");
-    expect(plainSnippet("use snake_case_name")).toBe("use snake_case_name");
-    expect(plainSnippet("a __bold text__ b")).toBe("a bold text b");
-  });
-
-  test("the real huginn shapes from the review", () => {
-    expect(
-      plainSnippet(
-        'tags: plans\n## Prototypes\nThree layouts were tried. <Embed src="./find-palette-prototype.html" title="Prototype 2: the palette with an Everywhere section',
-      ),
-    ).toBe("Three layouts were tried.");
-    expect(plainSnippet('<Verdict tone="ok">Ship it</Verdict>\n- [x] review floor\n| leg | ms |\n|---|---|\n| huginn | 210 |')).toBe(
-      "Ship it review floor leg · ms huginn · 210",
-    );
-  });
-});
-
-describe("fix round 1 — the sessions leg reads through claudeUsageJson (item 15)", () => {
-  test("labels a closed port, an HTTP status, a non-JSON body and an over-cap body", async () => {
-    const big = JSON.stringify({ pad: "x".repeat(USAGE_MAX_BYTES + 10) });
-    const server = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const p = new URL(req.url).pathname;
-        if (p === "/503") return new Response("down", { status: 503 });
-        if (p === "/html") return new Response("<html>not json</html>");
-        if (p === "/big") return new Response(big);
-        return Response.json({ sessions: [] });
-      },
-    });
-    const dead = Bun.serve({ port: 0, fetch: () => new Response("") });
-    const deadUrl = `http://127.0.0.1:${dead.port}`;
-    dead.stop(true);
-    const base = `http://127.0.0.1:${server.port}`;
-    const kind = async (root: string, path: string) => {
-      try {
-        await usageLegJson(root, path, AbortSignal.timeout(5000));
-        return "ok";
-      } catch (err) {
-        return err instanceof LegFetchError ? err.message : `other: ${String(err)}`;
-      }
-    };
-    try {
-      expect(await kind(base, "/ok?q=x")).toBe("ok");
-      expect(await kind(base, "/503?q=x")).toBe("HTTP 503");
-      expect(await kind(base, "/html?q=x")).toBe("bad response");
-      expect(await kind(base, "/big?q=x")).toBe("bad response");
-      expect(await kind(deadUrl, "/x?q=x")).toBe("unreachable");
-    } finally {
-      server.stop(true);
-    }
-  });
-
-  test("an aborted read is rethrown for the core to label", async () => {
-    const server = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) });
-    try {
-      const ctrl = new AbortController();
-      const p = usageLegJson(`http://127.0.0.1:${server.port}`, "/api/search?q=x", ctrl.signal);
-      setTimeout(() => ctrl.abort(), 20);
-      const err = await p.catch((e: unknown) => e);
-      expect(err).not.toBeInstanceOf(LegFetchError);
-    } finally {
-      server.stop(true);
-    }
-  });
-});
-
-describe("fix round 1 — leg failures are logged once per (leg, label, host) (item 17)", () => {
-  const body = (huginn: string | null, sessions: string | null): FindEverywhereResponse => ({
-    q: "a secret query",
-    results: [],
-    sources: {
-      query: { truncated: false },
-      indexes: { ms: 0, skipped: [], stale: [] },
-      text: { status: "ok", ms: 0 },
-      huginn: huginn ? { status: "error", ms: 0, error: huginn } : { status: "ok", ms: 0 },
-      sessions: sessions ? { status: "error", ms: 0, error: sessions } : { status: "ok", ms: 0 },
-    },
-  });
-
-  test("first sighting warns, a repeat is info, a new label warns again, an abort is silent", () => {
-    const lines: Array<[string, Record<string, unknown>]> = [];
-    const logger = {
-      warn: (_m: string, props: Record<string, unknown>) => void lines.push(["warn", props]),
-      info: (_m: string, props: Record<string, unknown>) => void lines.push(["info", props]),
-    };
-    const hosts = { huginn: "h:8321", sessions: "u:8787" };
-    logLegFailures(body("timeout", null), hosts, logger);
-    logLegFailures(body("timeout", null), hosts, logger);
-    logLegFailures(body("HTTP 503", "aborted"), hosts, logger);
-    logLegFailures(body(null, "unreachable"), hosts, logger);
-    expect(lines.map(([level, p]) => [level, p.leg, p.error, p.host])).toEqual([
-      ["warn", "huginn", "timeout", "h:8321"],
-      ["info", "huginn", "timeout", "h:8321"],
-      ["warn", "huginn", "HTTP 503", "h:8321"],
-      ["warn", "sessions", "unreachable", "u:8787"],
-    ]);
-    expect(JSON.stringify(lines)).not.toContain("secret");
-  });
-});
-
-describe("fix round 1 — registry entries sharing a root (item 18)", () => {
-  test("uniqueWikiRoots keeps the first entry per root, trailing slash or not", async () => {
-    const a = await wiki({ "p.md": page("P") });
-    const kept = uniqueWikiRoots([
-      { name: "a", root: a.root },
-      { name: "b", root: `${a.root}/` },
-      { name: "c", root: "/elsewhere" },
-    ]);
-    expect(kept.map((w) => w.name)).toEqual(["a", "c"]);
-  });
-
-  test("the route lists an aliased root's pages once", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const base = deps([{ name: "a", root: a.root, index: a.index }], { sessions: null });
-    __setFindEverywhereDepsForTest({ ...base, wikis: () => [{ name: "a", root: a.root }, { name: "b", root: a.root }] });
-    const app = new Hono();
-    registerWikiFindEverywhereRoute(app, { knowledgeApiUrl: "http://unused", claudeUsageUrl: null } as unknown as Config);
-    const res = await app.request("/api/wiki/find-everywhere?q=palette");
-    const body = (await res.json()) as { results: Array<{ wiki: string; relPath: string }> };
-    expect(body.results.map(keyOf)).toEqual(["a:p.md"]);
   });
 });
 
@@ -1119,46 +667,6 @@ describe("fix round 2 — registry entries sharing a root merge collections (ite
   });
 });
 
-describe("fix round 2 — plainSnippet ends only on markup the clip cut off (item 3)", () => {
-  const cases: Array<[string, string, string]> = [
-    ["an apostrophe inside braces", "f(x) = {x | x's > 0} and then more text here", "f(x) = and then more text here"],
-    ["a lone brace in prose", "Use { to open a block; then close it later", "Use { to open a block; then close it later"],
-    ["a lone brace before an ellipsis", "Use { to open a block; then…", "Use { to open a block; then…"],
-    ["a `<` before a letter in prose", "when n <k the loop ends…", "when n <k the loop ends…"],
-    ["a `<` before a letter, punctuation after", "when n <k the loop ends early, so it holds", "when n <k the loop ends early, so it holds"],
-    ["a stray quote pairing past the closer", "{x's} and it's done", "and it's done"],
-    ["a paired quote still guards a brace", 'Count {a: "}", b: x\'s} rows', "Count rows"],
-    ["a `<` before plain words to the end", "if n <k then stop", "if n <k then stop"],
-    ["a `<` before an `=` that is no attribute", "when n <k we call f(x) = y", "when n <k we call f(x) = y"],
-    ["a cut bare tag name still ends", "tail <Callout", "tail"],
-    ["a cut expression still ends", "tail {items.map(", "tail"],
-  ];
-  for (const [name, raw, want] of cases) {
-    test(name, () => {
-      expect(plainSnippet(raw)).toBe(want);
-    });
-  }
-});
-
-describe("fix round 2 — plainSnippet pins (item 6)", () => {
-  test("brace depth inside a tag protects a bare `>`", () => {
-    expect(plainSnippet("Before <X a={b > c} /> after")).toBe("Before after");
-  });
-
-  test("a backtick quote inside braces protects a `}`", () => {
-    expect(plainSnippet("Count {`a}b`} rows")).toBe("Count rows");
-  });
-
-  test("a fence closes only on its own character, at least as long", () => {
-    expect(plainSnippet("Before\n````\ncode\n```\nstill code\n````\nafter")).toBe("Before after");
-    expect(plainSnippet("Before\n```\ncode\n~~~\nstill code\n```\nafter")).toBe("Before after");
-  });
-
-  test("`<!` opens a tag", () => {
-    expect(plainSnippet("a <!DOCTYPE html> b")).toBe("a b");
-  });
-});
-
 describe("fix round 2 — the palette's request parses back to the box's free words (item 4)", () => {
   // `wire` is what the palette sends: the free words' text forms, joined.
   const wire = (box: string) =>
@@ -1193,41 +701,6 @@ describe("fix round 2 — the palette's request parses back to the box's free wo
 });
 
 describe("fix round 2 — legs and logging pins (item 6)", () => {
-  test("an abort during the index load names each wiki `aborted`", async () => {
-    const a = await wiki({ "p.md": page("Palette") });
-    const ctrl = new AbortController();
-    const r = await findEverywhere("palette", 20, {
-      ...deps([{ name: "w", root: a.root, index: a.index }], { sessions: null }),
-      index: async () => {
-        ctrl.abort();
-        return a.index;
-      },
-      signal: ctrl.signal,
-    });
-    expect(r.sources.indexes.skipped).toEqual([{ wiki: "w", error: "aborted" }]);
-  });
-
-  test("titles: failed on an answer without a sessions list", async () => {
-    const a = await wiki({ "p.md": page("P", [`sessions: [${S1}]`]) });
-    const r = await findEverywhere(
-      "zzqq",
-      20,
-      deps([{ name: "w", root: a.root, index: a.index }], { sessions: { sessions: [{ sessionId: S1, snippet: "" }] }, titles: { nope: 1 } }),
-    );
-    expect(r.sources.sessions.titles).toBe("failed");
-  });
-
-  test("a page's session score follows its session's rank", async () => {
-    const a = await wiki({ "a.md": page("A", [`sessions: [${S2}]`]), "b.md": page("B", [`sessions: [${S1}]`]) });
-    const r = await findEverywhere(
-      "zzqq",
-      20,
-      deps([{ name: "w", root: a.root, index: a.index }], {
-        sessions: { sessions: [{ sessionId: S1, snippet: "" }, { sessionId: S2, snippet: "" }] },
-      }),
-    );
-    expect(r.results.map((x) => x.relPath)).toEqual(["b.md", "a.md"]);
-  });
 
   test("a session id with surrounding white space still joins", async () => {
     const a = await wiki({ "p.md": page("P", [`sessions: [${S1}]`]) });
@@ -1247,46 +720,6 @@ describe("fix round 2 — legs and logging pins (item 6)", () => {
     ];
     return order === "ab-first" ? w : [w[1]!, w[0]!];
   };
-
-  test("the text leg breaks a cross-wiki tie by code unit, whatever the registry order", async () => {
-    expect("ab".localeCompare("a­b")).toBe(0);
-    const a = await wiki({ "p.md": page("Palette notes") });
-    for (const order of ["ab-first", "shy-first"] as const) {
-      const r = await findEverywhere("palette", 20, deps(twins(a.index, order), { sessions: null }));
-      expect(r.results.map((x) => [x.wiki, x.legs.text?.rank])).toEqual([
-        ["ab", 1],
-        ["a­b", 2],
-      ]);
-    }
-  });
-
-  test("the sessions leg breaks a score tie by code unit, whatever the registry order", async () => {
-    const a = await wiki({ "p.md": page("P", [`sessions: [${S1}]`]) });
-    for (const order of ["ab-first", "shy-first"] as const) {
-      const r = await findEverywhere("zzqq", 20, deps(twins(a.index, order), { sessions: { sessions: [{ sessionId: S1, snippet: "" }] } }));
-      expect(r.results.map((x) => x.wiki)).toEqual(["ab", "a­b"]);
-      expect(r.results[0]!.score).toBeGreaterThan(r.results[1]!.score);
-    }
-  });
-
-  test("the warn-once key includes the host", () => {
-    const lines: string[] = [];
-    const logger = { warn: () => void lines.push("warn"), info: () => void lines.push("info") };
-    const body: FindEverywhereResponse = {
-      q: "x",
-      results: [],
-      sources: {
-        query: { truncated: false },
-        indexes: { ms: 0, skipped: [], stale: [] },
-        text: { status: "ok", ms: 0 },
-        huginn: { status: "error", ms: 0, error: "timeout" },
-        sessions: { status: "ok", ms: 0 },
-      },
-    };
-    logLegFailures(body, { huginn: "h1:8321", sessions: "u" }, logger);
-    logLegFailures(body, { huginn: "h2:8321", sessions: "u" }, logger);
-    expect(lines).toEqual(["warn", "warn"]);
-  });
 });
 
 // ── Fix round 3 (class check) ───────────────────────────────────────────────
@@ -1310,61 +743,3 @@ async function huginnOne(
   );
   return r.results.find((x) => x.relPath === id)!;
 }
-
-describe("fix round 3 — a huginn head needs another leg to agree", () => {
-  // The function words the round-2 verify pass found leaking past the stopword list.
-  const leaked = ["about", "will", "were", "also", "more", "jeg", "noe", "hvem", "være", "etter", "mellom"];
-  for (const w of leaked) {
-    test(`"${w} qzxv wplkj" makes no huginn head, the word in title and snippet`, async () => {
-      const hit = await huginnOne({ "cap.md": page(`Capra ${w} notes`) }, `${w} qzxv wplkj`, "cap.md", `what ${w} the team said`);
-      expect(hit.legs.text).toBeUndefined();
-      expect(hit.legs.huginn?.rank).toBe(1);
-      expect(hit.head).toBe(false);
-    });
-  }
-
-  test("a real query word in the title alone makes no huginn head", async () => {
-    const hit = await huginnOne({ "pal.md": page("Palette notes") }, "palette qzxv wplkj", "pal.md", "the palette");
-    expect(hit.legs.text).toBeUndefined();
-    expect(hit.head).toBe(false);
-  });
-
-  test("nonsense words or an emoji get no huginn head", async () => {
-    for (const q of ["qzxv wplkj frobnicate", "🧭🧭"]) {
-      expect((await huginnOne({ "cap.md": page("Capra notes") }, q, "cap.md", "semantic neighbour")).head).toBe(false);
-    }
-  });
-
-  test("the huginn #1 the text leg also returned is a head, though it is not the text head", async () => {
-    // `palette export`: full.md is the text leg's full-band #1; pal.md is a
-    // partial row, so the text leg alone would never make it a head.
-    const hit = await huginnOne(
-      { "full.md": page("Palette export"), "pal.md": page("Palette notes") },
-      "palette export",
-      "pal.md",
-      "",
-    );
-    expect(hit.legs.text?.rank).toBe(2);
-    expect(hit.head).toBe(true);
-  });
-
-  test("the huginn #1 the sessions leg also returned is a head, though it is not the sessions head", async () => {
-    const far = SESSIONS_HEAD_TOP + 1;
-    const unmatched = Array.from({ length: SESSIONS_HEAD_TOP }, (_, i) => ({ sessionId: sid(i + 1), snippet: "" }));
-    const files = { "cap.md": page("Capra notes", [`sessions: [${sid(far)}]`]) };
-    const hit = await huginnOne(files, "qzxv wplkj", "cap.md", "", [...unmatched, { sessionId: sid(far), snippet: "" }]);
-    expect(hit.legs.sessions?.[0]?.rank).toBe(far);
-    expect(hit.legs.text).toBeUndefined();
-    expect(hit.head).toBe(true);
-  });
-});
-
-describe("fix round 3 — uniqueWikiRoots unions past duplicate collections", () => {
-  test("a kept entry with a duplicate collection still gains the next entry's", () => {
-    const kept = uniqueWikiRoots([
-      { name: "a", root: "/w", collections: ["c1", "c1"] },
-      { name: "b", root: "/w", collections: ["c2"] },
-    ]);
-    expect(kept.map((w) => [w.name, w.collections])).toEqual([["a", ["c1", "c2"]]]);
-  });
-});

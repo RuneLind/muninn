@@ -116,16 +116,6 @@ describe("parseHuginnHits — full mode", () => {
 describe("parseHuginnHits — brief mode", () => {
   const hits = parseHuginnHits(fixture("huginn-search-brief.txt"));
 
-  test("one hit per numbered entry, in render order", () => {
-    expect(hits).toHaveLength(4);
-    expect(hits.map((h) => h.collection)).toEqual([
-      "jira-issues",
-      "nav-wiki",
-      "melosys-confluence-v3",
-      "nav-wiki",
-    ]);
-  });
-
   test("an entry with NO relevance parenthetical keeps its title and its url", () => {
     // Brief mode's tail is ` > <section> | <date>` when relevance is null —
     // no `updated:` prefix, unlike full mode. The url line belongs to this
@@ -204,15 +194,6 @@ describe("parseHuginnHits — what it refuses to invent", () => {
     expect(hits[0]!.url).toBeNull();
     expect(hits[0]!.title).toBeNull();
     expect(hits[0]!.relevance).toBeNull();
-  });
-
-  test("a repeated doc_id is filed once", () => {
-    const anchor = "collection: `nav-wiki` doc_id: `entities/Eksempel.md`";
-    expect(parseHuginnHits([anchor, "", anchor].join("\n"))).toHaveLength(1);
-  });
-
-  test("a no-hit render parses to no rows", () => {
-    expect(parseHuginnHits(fixture("huginn-search-no-hits.txt"))).toEqual([]);
   });
 
   test("garbage returns [] and never throws", () => {

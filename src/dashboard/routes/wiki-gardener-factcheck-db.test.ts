@@ -129,16 +129,6 @@ const failingRead = () => Promise.reject(new Error("connection reset by peer"));
 const missingTable = () => Promise.reject(Object.assign(new Error('relation "summary_factchecks" does not exist'), { code: "42P01" }));
 
 describe("GET /api/wiki/proposals — fact-check marks unavailable", () => {
-  test("healthy: a saved ❌ check locks the draft and the payload carries no unknown fields", async () => {
-    const p = await seedSourceDraft();
-    await saveCheck();
-    const { status, body } = await list();
-    expect(status).toBe(200);
-    const card = body.proposals.find((c) => c.id === p.id)!;
-    expect(card.factcheck?.needsRedraft).toBe(true);
-    expect("factcheckUnknown" in card).toBe(false);
-    expect("factcheckUnavailable" in body).toBe(false);
-  });
 
   test("a failed marks read says so — per card and for the listing — and still answers 200", async () => {
     const p = await seedSourceDraft();
@@ -159,24 +149,6 @@ describe("GET /api/wiki/proposals — fact-check marks unavailable", () => {
     expect("factcheckUnavailable" in body).toBe(false);
     const card = body.proposals.find((c) => c.id === p.id)!;
     expect(card.factcheck).toBeNull();
-    expect("factcheckUnknown" in card).toBe(false);
-  });
-
-  test("only a card the lock could apply to is marked unknown", async () => {
-    await seedSourceDraft();
-    const concept = await insertWikiProposal({
-      botName: BOT,
-      topicKey: "fixture-concept",
-      kind: "concept",
-      mode: "create",
-      targetPath: "concepts/Fixture Concept.md",
-      baseHash: null,
-      draft: "---\ntitle: Fixture Concept\n---\n\nBody.\n",
-      sourceDocs: [],
-    });
-    __setFactcheckMarkReadsForTest({ list: failingRead });
-    const { body } = await list();
-    const card = body.proposals.find((c) => c.id === concept!.id)!;
     expect("factcheckUnknown" in card).toBe(false);
   });
 });

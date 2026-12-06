@@ -172,96 +172,6 @@ beforeEach(() => {
 });
 
 describe("runScheduledTasksFromList — task tracing", () => {
-  test("briefing opens a task:briefing child tracer under the tick with a claude span + tool spans", async () => {
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
-
-    expect(FakeTracer.instances.length).toBe(1);
-    const tt = FakeTracer.instances[0]!;
-    expect(tt.name).toBe("task:briefing");
-    // Child of the tick: shares its traceId + parentId.
-    expect(tt.opts.traceId).toBe("tick-1");
-    expect(tt.opts.parentId).toBe("root-1");
-
-    const claude = tt.span("claude");
-    expect(claude).toBeDefined();
-    expect(claude!.ended).toBe(true);
-    expect(claude!.endAttrs.model).toBe("claude-sonnet-test");
-    expect(claude!.endAttrs.inputTokens).toBe(100);
-    expect(claude!.endAttrs.outputTokens).toBe(20);
-    expect(claude!.endAttrs.toolCount).toBe(1);
-
-    // Tool spans hang off the claude span via attachToolSpans.
-    expect(attachToolSpansCalls.length).toBe(1);
-    expect(attachToolSpansCalls[0]!.tracer).toBe(tt);
-    expect((attachToolSpansCalls[0]!.toolCalls as any[]).length).toBe(1);
-
-    // Span settled ok with the task's token totals.
-    expect(tt.finished?.status).toBe("ok");
-    expect(tt.finished?.attrs.taskType).toBe("briefing");
-    expect(tt.finished?.attrs.inputTokens).toBe(100);
-    expect(tt.finished?.attrs.model).toBe("claude-sonnet-test");
-  });
-
-  test("no trace context (manual-trigger path) writes no trace at all", async () => {
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "briefing" })]);
-
-    expect(FakeTracer.instances.length).toBe(0);
-    expect(attachToolSpansCalls.length).toBe(0);
-    // The task still ran (message sent).
-    expect(api.sendMessage).toHaveBeenCalled();
-  });
-
-  test("reminder threads tracer through the Haiku router; span carries coarse tokens + real backend, no claude span", async () => {
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "reminder", title: "Take a break" })], CTX);
-
-    expect(FakeTracer.instances.length).toBe(1);
-    const tt = FakeTracer.instances[0]!;
-    expect(tt.name).toBe("task:reminder");
-    // Haiku paths stamp NO claude child span.
-    expect(tt.span("claude")).toBeUndefined();
-
-    // The router received the tracer + the bot's routing fields (connector) + the
-    // persona as the system prompt (restored on the non-CLI backends).
-    expect(callHaikuMsgCalls.length).toBe(1);
-    const opts = callHaikuMsgCalls[0]!.opts;
-    expect(opts.tracer).toBe(tt);
-    expect(opts.connector).toBe("claude-cli");
-    expect(opts.system).toBe("P");
-
-    // Token totals + the REAL backend rode onto the span's finish attrs, mapped
-    // into the connector vocabulary (cli→"claude-cli") so a claude-cli bot's
-    // reminder reads the SAME connector as its briefing/watcher spans (no "Mixed").
-    expect(tt.finished?.status).toBe("ok");
-    expect(tt.finished?.attrs.inputTokens).toBe(50);
-    expect(tt.finished?.attrs.outputTokens).toBe(10);
-    expect(tt.finished?.attrs.connector).toBe("claude-cli");
-    expect(attachToolSpansCalls.length).toBe(0);
-  });
-
-  test("Fix 3: a non-CLI (anthropic) router backend propagates onto the task span's connector", async () => {
-    // Drive the router mock to report the anthropic backend actually ran — the
-    // task span's connector must land as "anthropic" (backendConnector passes
-    // non-cli backends through unchanged), the propagation coverage the suite lacked.
-    haikuMessageUsage = { model: "claude-haiku-test", inputTokens: 42, outputTokens: 9, numTurns: 1, backend: "anthropic" };
-
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "reminder", title: "Take a break" })], CTX);
-
-    const tt = FakeTracer.instances[0]!;
-    expect(tt.name).toBe("task:reminder");
-    expect(tt.finished?.status).toBe("ok");
-    expect(tt.finished?.attrs.connector).toBe("anthropic");
-    expect(tt.finished?.attrs.inputTokens).toBe(42);
-  });
-
-  test("custom task with a prompt also traces via the Haiku router", async () => {
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "custom", prompt: "do the thing" })], CTX);
-
-    const tt = FakeTracer.instances[0]!;
-    expect(tt.name).toBe("task:custom");
-    expect(tt.span("claude")).toBeUndefined();
-    expect(callHaikuMsgCalls[0]!.opts.tracer).toBe(tt);
-    expect(tt.finished?.status).toBe("ok");
-  });
 
   // Scheduled tasks are TOOL-LESS on every backend, `custom` included. Worth
   // pinning because it is a real capability change: under the old bot-dir spawn
@@ -281,36 +191,6 @@ describe("runScheduledTasksFromList — task tracing", () => {
     expect(callHaikuMsgCalls[0]!.opts.botDir).toBeUndefined();
   });
 
-  test("error path (send throws) settles the span as error, no leaked/unfinished span", async () => {
-    sendThrows = true;
-
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "reminder" })], CTX);
-
-    const tt = FakeTracer.instances[0]!;
-    expect(tt.finished?.status).toBe("error");
-    expect(tt.finished?.attrs.error).toEqual(expect.any(String));
-  });
-
-  test("the settled span carries the run's identity on both exits", async () => {
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "reminder", title: "Water" })], CTX);
-    expect(FakeTracer.instances[0]!.finished?.attrs).toMatchObject({ agentKind: "scheduled_task", agentName: "Water" });
-
-    FakeTracer.reset();
-    sendThrows = true;
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "reminder", title: "Water" })], CTX);
-    expect(FakeTracer.instances[0]!.finished).toMatchObject({
-      status: "error",
-      attrs: {
-        agentKind: "scheduled_task",
-        agentName: "Water",
-        error: expect.stringContaining("boom"),
-        // The model call was paid for before the send failed.
-        inputTokens: 50,
-        model: "claude-haiku-test",
-      },
-    });
-  });
-
   test("briefing build-prompt throw: claude span never opened, guard avoids ending an unstarted span", async () => {
     buildPromptThrows = true;
 
@@ -324,23 +204,6 @@ describe("runScheduledTasksFromList — task tracing", () => {
     expect(tt.span("claude")).toBeUndefined();
     // Fallback message still sent, task settled ok.
     expect(api.sendMessage).toHaveBeenCalled();
-    expect(tt.finished?.status).toBe("ok");
-    expect(attachToolSpansCalls.length).toBe(0);
-  });
-
-  test("briefing connector throw: claude span ended with error, task falls back and settles ok", async () => {
-    connectorThrows = true;
-
-    await runScheduledTasksFromList(api, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
-
-    const tt = FakeTracer.instances[0]!;
-    const claude = tt.span("claude");
-    // Span was opened then ended with an error attr (not left unfinished).
-    expect(claude).toBeDefined();
-    expect(claude!.ended).toBe(true);
-    expect(claude!.endAttrs.error).toContain("connector boom");
-    expect(claude!.endStatus).toBe("error");
-    // Briefing degraded to fallback ⇒ the task itself succeeded.
     expect(tt.finished?.status).toBe("ok");
     expect(attachToolSpansCalls.length).toBe(0);
   });

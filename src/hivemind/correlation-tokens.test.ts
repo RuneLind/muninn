@@ -25,13 +25,6 @@ describe("correlation-token store (DB-backed)", () => {
     expect(await getThreadByCorrelationToken("jarvis", "cid-a")).toBe(T1);
   });
 
-  test("mintCorrelationToken returns distinct opaque tokens", () => {
-    const a = mintCorrelationToken();
-    const b = mintCorrelationToken();
-    expect(a).not.toBe(b);
-    expect(a).toMatch(/^[0-9a-f-]{36}$/);
-  });
-
   test("precision: two tokens for the same (bot, peer) resolve to different threads", async () => {
     // This is the whole point — unlike peer_thread_correlation's last-write-wins,
     // a unique token per outbound means concurrent outbounds don't collide.

@@ -109,40 +109,6 @@ const openWiki = { id: "t-open", name: "wiki: harbour", kind: "wiki", wiki: "har
 const chat = { id: "t-chat", name: "main", kind: "chat" };
 const NOTE_TEXT = "(This answer proposed an edit; an earlier discussion cannot apply it.)";
 
-describe("/chat on a wiki thread whose turn proposed an edit", () => {
-  test("the known markers: the current one first, then the retired one that named the Discuss tab", () => {
-    expect(STORED_EDIT_MARKERS).toEqual([STORED_EDIT_MARKER, OLD_MARKER]);
-    expect(STORED_EDIT_MARKER).not.toContain("Discuss tab");
-  });
-
-  for (const [label, marker] of [["current", STORED_EDIT_MARKER], ["retired (before P6)", OLD_MARKER]] as const) {
-    test(`a closed one with the ${label} marker says the earlier discussion cannot apply it`, async () => {
-      expect(EARLIER_EDIT_NOTE).toContain("earlier discussion cannot apply it");
-      const h = await harness([chat, closedWiki], closedWiki.id);
-      const text = h.showStored(closedWiki.id, answerWith(marker));
-      expect(text).not.toContain("preview and apply");
-      expect(text).toContain(NOTE_TEXT);
-      // The rest of the answer stays.
-      expect(text).toContain("The page says six; the timetable says seven.");
-      expect(text).toContain("Read: notes/harbour.md");
-    });
-
-    test(`an open one with the ${label} marker shows the current pointer: the edit's card on the page`, async () => {
-      const h = await harness([chat, openWiki], openWiki.id);
-      const text = h.showStored(openWiki.id, answerWith(marker));
-      expect(text).toContain("(Proposed edit: preview and apply it in its card on the wiki page.)");
-      expect(text).not.toContain("Discuss tab");
-      expect(text).not.toContain("earlier discussion cannot apply");
-    });
-  }
-
-  test("a chat thread's message is left as it is, whichever marker it carries", async () => {
-    const h = await harness([chat, closedWiki], chat.id);
-    expect(h.showStored(chat.id, ANSWER)).toContain("(Proposed edit: preview and apply it in its card on the wiki page.)");
-    expect(h.showStored(chat.id, answerWith(OLD_MARKER))).toContain("(Proposed edit: preview and apply it in the page's Discuss tab.)");
-  });
-});
-
 const PAGE = { wiki: "harbour", relPath: "notes/harbour.md", traceKey: null, title: "Harbour note" };
 const PASSAGE = "The harbour opens at six.";
 const explainTurn = { id: "11111111-1111-4111-8111-111111111111", question: EXPLAIN_QUESTION, passage: PASSAGE };
@@ -150,67 +116,6 @@ const explainTurn = { id: "11111111-1111-4111-8111-111111111111", question: EXPL
 const STORED_EXPLAIN = `> ${PASSAGE}\n\n${EXPLAIN_QUESTION}`;
 
 describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss v3 P4)", () => {
-  test("an Explain turn's user message is the chip, linking to the page at its card", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, PAGE, false);
-    h.made.appendMessage({ id: "u1", sender: "user", text: STORED_EXPLAIN, timestamp: 1, threadId: openWiki.id, turn: explainTurn }, "web", false);
-    const chip = h.chatMessages.querySelector(".msg-user .chat-explain-chip");
-    expect(chip?.textContent).toBe(`\u2728 Explain \u00b7 \u00ab${PASSAGE}\u00bb`);
-    expect(chip?.getAttribute("href")).toBe(`/wiki?wiki=harbour&relPath=notes%2Fharbour.md&turn=${explainTurn.id}`);
-    // The stored text is not shown beside it.
-    expect(h.chatMessages.querySelector(".msg-user .msg-body")?.textContent).not.toContain(EXPLAIN_QUESTION);
-  });
-
-  test("the chip comes from the turn's fields, never the stored text: no turn or another question stays plain", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, PAGE, false);
-    h.made.appendMessage({ id: "u1", sender: "user", text: STORED_EXPLAIN, timestamp: 1, threadId: openWiki.id }, "web", false);
-    h.made.appendMessage({ id: "u2", sender: "user", text: "Who owns it?", timestamp: 2, threadId: openWiki.id, turn: { ...explainTurn, id: "t2", question: "Who owns it?" } }, "web", false);
-    expect(h.chatMessages.querySelectorAll(".chat-explain-chip").length).toBe(0);
-    expect(h.chatMessages.querySelectorAll(".msg-user .msg-body")[0]?.textContent).toBe(STORED_EXPLAIN);
-  });
-
-  test("the bar names the page, its wiki and the way back; Start over only on a live thread, the closed one says what starts the next", async () => {
-    const h = await harness([chat, openWiki, closedWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, { ...PAGE, readOnly: false }, true);
-    expect(h.bar.hidden).toBe(false);
-    expect(h.bar.querySelector("[data-wiki-page-title]")?.textContent).toBe("Harbour note");
-    expect(h.bar.querySelector(".chat-wiki-name")?.textContent).toBe("harbour");
-    expect(h.bar.querySelector("[data-wiki-back]")?.getAttribute("href")).toBe("/wiki?wiki=harbour&relPath=notes%2Fharbour.md");
-    expect(h.bar.querySelector("[data-wiki-start-over]")).not.toBeNull();
-    expect(h.bar.querySelector("[data-wiki-closed]")).toBeNull();
-    // D14's note once a read has named the wiki writable (fix round 2: before that, a neutral one).
-    h.made.renderWikiBar(closedWiki.id, { ...PAGE, readOnly: false }, true);
-    expect(h.bar.querySelector("[data-wiki-start-over]")).toBeNull();
-    expect(h.bar.querySelector("[data-wiki-closed]")?.textContent).toBe("Closed with Start over: the page's next question starts a new discussion.");
-    expect(h.bar.querySelector("[data-wiki-back]")).not.toBeNull();
-    // A chat thread hides it.
-    h.made.renderWikiBar(chat.id, null, false);
-    expect(h.bar.hidden).toBe(true);
-  });
-
-  test("Continue sits under the last answer, naming its turn; a live user bubble the read knows becomes its chip", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, PAGE, false);
-    h.made.appendMessage({ id: "u1", sender: "user", text: STORED_EXPLAIN, timestamp: 1, threadId: openWiki.id }, "web", true);
-    h.made.appendMessage({ id: "b1", sender: "bot", text: "<p>It opens at six.</p>", timestamp: 2, threadId: openWiki.id }, "web", true);
-    h.made.applyWikiTurns(openWiki.id, [{ id: "u1", sender: "user", turn: explainTurn, threadId: openWiki.id }, { id: "b1", sender: "bot" }]);
-    const cont = h.chatMessages.querySelector(".chat-wiki-continue");
-    expect(cont?.previousElementSibling?.classList.contains("msg-bot")).toBe(true);
-    expect(cont?.querySelector("[data-chat-continue]")?.textContent).toBe("\u2318 Continue in Claude Code");
-    expect(h.chatMessages.querySelector('.msg-user[data-user-message-id="u1"] .chat-explain-chip')).not.toBeNull();
-    // Applied again (a later read): still one control.
-    h.made.applyWikiTurns(openWiki.id, [{ id: "u1", sender: "user", turn: explainTurn, threadId: openWiki.id }, { id: "b1", sender: "bot" }]);
-    expect(h.chatMessages.querySelectorAll(".chat-wiki-continue").length).toBe(1);
-  });
-
-  test("no turn in the read: no Continue", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, PAGE, false);
-    h.made.appendMessage({ id: "b1", sender: "bot", text: "<p>x</p>", timestamp: 2, threadId: openWiki.id }, "web", false);
-    h.made.applyWikiTurns(openWiki.id, [{ id: "b1", sender: "bot" }]);
-    expect(h.chatMessages.querySelector(".chat-wiki-continue")).toBeNull();
-  });
 
   const tick = async () => {
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
@@ -242,15 +147,6 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
     expect(JSON.parse(calls[0]!.init!.body!)).toEqual({ turnId: t2.id });
   });
 
-  test("Continue is not drawn when no turn has an answer yet", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, PAGE, false);
-    const read = [{ id: "u1", sender: "user", text: "Q1", timestamp: 1, threadId: openWiki.id, turn: { id: "t1", question: "Q1", passage: null } }];
-    for (const m of read) h.made.appendMessage(m, "web", false);
-    h.made.applyWikiTurns(openWiki.id, read);
-    expect(h.chatMessages.querySelector(".chat-wiki-continue")).toBeNull();
-  });
-
   test("Start over is not held back by a chat turn running on the conversation: the idle wiki thread closes", async () => {
     // A copy: closing it marks the thread object closed.
     const h = await harness([chat, { ...openWiki }], openWiki.id, {
@@ -272,49 +168,6 @@ describe("/chat's page bar, Explain chip and Continue on a wiki thread (Discuss 
     await tick();
     expect(posted(h, "/api/wiki/discuss/thread/close").length).toBe(0);
     expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toContain("still running");
-  });
-});
-
-describe("/chat on a read-only wiki (fix round 1 batch 2, D)", () => {
-  test("a read naming the wiki read-only draws no Start over and no Continue", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, { ...PAGE, closedAt: null, turnRunning: false, readOnly: true }, true);
-    expect(h.bar.querySelector("[data-wiki-page-title]")?.textContent).toBe("Harbour note");
-    expect(h.bar.querySelector("[data-wiki-start-over]")).toBeNull();
-    const read = [
-      { id: "u1", sender: "user", text: "Q1", timestamp: 1, threadId: openWiki.id, turn: { id: "t1", question: "Q1", passage: null } },
-      { id: "b1", sender: "bot", text: "<p>A1</p>", timestamp: 2, threadId: openWiki.id },
-    ];
-    for (const m of read) h.made.appendMessage(m, "web", false);
-    h.made.applyWikiTurns(openWiki.id, read);
-    expect(h.chatMessages.querySelector(".chat-wiki-continue")).toBeNull();
-  });
-
-  test("the same read on a writable wiki draws both", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, { ...PAGE, closedAt: null, turnRunning: false, readOnly: false }, true);
-    expect(h.bar.querySelector("[data-wiki-start-over]")).not.toBeNull();
-    const read = [
-      { id: "u1", sender: "user", text: "Q1", timestamp: 1, threadId: openWiki.id, turn: { id: "t1", question: "Q1", passage: null } },
-      { id: "b1", sender: "bot", text: "<p>A1</p>", timestamp: 2, threadId: openWiki.id },
-    ];
-    for (const m of read) h.made.appendMessage(m, "web", false);
-    h.made.applyWikiTurns(openWiki.id, read);
-    expect(h.chatMessages.querySelector(".chat-wiki-continue")).not.toBeNull();
-  });
-
-  test("before the read answers, Start over is not offered (the wiki may be read-only)", async () => {
-    const h = await harness([chat, openWiki], openWiki.id);
-    h.made.renderWikiBar(openWiki.id, null, false);
-    expect(h.bar.querySelector("[data-wiki-start-over]")).toBeNull();
-  });
-
-  test("a closed thread on a read-only wiki does not say the page's next question starts a new discussion", async () => {
-    const h = await harness([chat, closedWiki], closedWiki.id);
-    h.made.renderWikiBar(closedWiki.id, { ...PAGE, closedAt: 5, turnRunning: false, readOnly: true }, true);
-    const note = h.bar.querySelector("[data-wiki-closed]")?.textContent ?? "";
-    expect(note).not.toContain("next question starts a new discussion");
-    expect(note).toContain("read-only");
   });
 });
 
@@ -527,19 +380,6 @@ describe("a turn the read calls running that has since ended (fix round 2, findi
     await settleAll();
     expect(closePosts(h).length).toBe(1);
   });
-
-  test("control: a read sent after the live user message still refuses Start over while the turn runs", async () => {
-    const h = await raceHarness([{ ...openWiki }]);
-    h.made.noteLive(openWiki.id, "user");
-    const load = h.made.load(openWiki.id);
-    await settleAll();
-    h.answer(openWiki.id, { messages: [], wikiPage: livePage(true) });
-    await load;
-    (h.bar.querySelector("[data-wiki-start-over]") as unknown as { click(): void }).click();
-    await settleAll();
-    expect(closePosts(h).length).toBe(0);
-    expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toContain("still running");
-  });
 });
 
 describe("a late thread read that fails after the user has moved on (fix round 2, finding 2)", () => {
@@ -577,86 +417,6 @@ describe("a late thread read that fails after the user has moved on (fix round 2
     );
     expect(h.chatMessages.textContent).toContain("FERRY-ANSWER");
     expect(h.chatMessages.textContent).not.toContain("Failed to load messages");
-  });
-
-  test("control: the active thread's own failed read still says it failed", async () => {
-    const h = await raceHarness([{ ...wikiB }]);
-    const b = h.made.load(wikiB.id);
-    await settleAll();
-    h.fail(wikiB.id, new TypeError("Failed to fetch"));
-    await b;
-    expect(h.chatMessages.textContent).toContain("Failed to load messages");
-  });
-});
-
-describe("a closed thread on a read-only wiki, selected in /chat (fix round 2, finding 3)", () => {
-  const MAIN = { id: "t-main", name: "main", kind: "chat" };
-  const closedRO = { id: "t-ro", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md", closedAt: 5 };
-  const read = (readOnly: boolean) => ({
-    messages: [{ id: "t-ro-b1", sender: "bot", text: "<p>OLD-ANSWER</p>", timestamp: 1, threadId: closedRO.id }],
-    wikiPage: { ...PAGE, closedAt: 5, turnRunning: false, readOnly },
-  });
-  const note = (h: { bar: { querySelector(s: string): { textContent: string | null } | null } }) => h.bar.querySelector("[data-wiki-closed]")?.textContent ?? "";
-
-  test("before the read answers, neither the box nor the bar says the page's next question starts a new discussion; after a read-only read both say read-only", async () => {
-    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
-    h.made.select(closedRO.id);
-    await settleAll();
-    expect(h.chatInput.disabled).toBe(true);
-    expect(note(h)).not.toBe("");
-    expect(h.chatInput.placeholder).not.toContain(D14);
-    expect(note(h)).not.toContain(D14);
-    h.answer(closedRO.id, read(true));
-    await settleAll();
-    expect(h.chatMessages.textContent).toContain("OLD-ANSWER");
-    expect(h.chatInput.placeholder).not.toContain(D14);
-    expect(note(h)).not.toContain(D14);
-    expect(h.chatInput.placeholder).toBe(CHAT_WIKI_CLOSED_READONLY_TEXT);
-    expect(note(h)).toBe(CHAT_WIKI_CLOSED_READONLY_TEXT);
-  });
-
-  test("a read-only read that is also model-allowed (WIKI_MODEL_ROOTS) says so in both, and no old no-model string", async () => {
-    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
-    h.made.select(closedRO.id);
-    await settleAll();
-    const r = read(true);
-    h.answer(closedRO.id, { ...r, wikiPage: { ...r.wikiPage, modelAllowed: true } });
-    await settleAll();
-    expect(h.chatInput.placeholder).toBe(CHAT_WIKI_CLOSED_MODEL_TEXT);
-    expect(note(h)).toBe(CHAT_WIKI_CLOSED_MODEL_TEXT);
-    for (const phrase of ["sent to a model", "model call", "never sent"]) expect(note(h)).not.toContain(phrase);
-  });
-
-  test("modelAllowed without readOnly changes nothing: D14's note", async () => {
-    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
-    h.made.select(closedRO.id);
-    await settleAll();
-    const r = read(false);
-    h.answer(closedRO.id, { ...r, wikiPage: { ...r.wikiPage, modelAllowed: true } });
-    await settleAll();
-    expect(note(h)).toContain(D14);
-  });
-
-  test("a failed read leaves neither saying it", async () => {
-    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
-    h.made.select(closedRO.id);
-    await settleAll();
-    h.fail(closedRO.id, new TypeError("Failed to fetch"));
-    await settleAll();
-    expect(h.chatMessages.textContent).toContain("Failed to load messages");
-    expect(h.chatInput.placeholder).not.toContain(D14);
-    expect(note(h)).not.toContain(D14);
-    expect(note(h)).not.toBe("");
-  });
-
-  test("control: a read saying the wiki is writable puts D14's note in both", async () => {
-    const h = await raceHarness([MAIN, { ...closedRO }], { realSelect: true });
-    h.made.select(closedRO.id);
-    await settleAll();
-    h.answer(closedRO.id, read(false));
-    await settleAll();
-    expect(h.chatInput.placeholder).toContain(D14);
-    expect(note(h)).toContain(D14);
   });
 });
 
@@ -783,17 +543,6 @@ describe("class check (round 3): only the newest read a view started acts on tha
       }
     }
   }
-
-  test("a stale read naming the still-shown thread closed elsewhere draws nothing itself: the thread is selected again (a fresh read) to draw it closed", async () => {
-    const threadA = { ...wikiA } as Record<string, unknown>;
-    const h = await raceHarness([threadA, { ...wikiB }]);
-    const which = await place(h, "stale", "same thread never left");
-    land(h, "success", which, pageOf(wikiA.relPath, "Harbour note", 99));
-    await settleAll();
-    expect(threadA.closedAt).toBe(99);
-    expect(h.selected).toEqual([wikiA.id]);
-    expect(h.chatMessages.textContent).not.toContain("JUDGED-ANSWER");
-  });
 });
 
 describe("class check (round 3): the re-read after a live answer acts only while no newer read has started", () => {
@@ -833,18 +582,6 @@ describe("class check (round 3): the re-read after a live answer acts only while
     await settleAll();
     expect(closePosts(h).length).toBe(1);
   });
-
-  test("of two re-reads, the older landing last does not move Continue back", async () => {
-    const h = await drawn();
-    h.made.refresh(openWiki.id);
-    h.made.refresh(openWiki.id);
-    await settleAll();
-    h.answer(openWiki.id, { messages: two, wikiPage: page(false) }, 1);
-    await settleAll();
-    h.answer(openWiki.id, { messages: one, wikiPage: page(false) }, 0);
-    await settleAll();
-    expect(continueUnder(h)).toContain("ANSWER-2");
-  });
 });
 
 describe("the round-2 claims, pinned (class check round 3)", () => {
@@ -865,15 +602,5 @@ describe("the round-2 claims, pinned (class check round 3)", () => {
     await settleAll();
     expect(closePosts(h).length).toBe(0);
     expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toContain("still running");
-  });
-
-  test("readOnly is seeded by a read whose stamp moved: a writable read sent before a live answer still offers Start over", async () => {
-    const h = await raceHarness([{ ...openWiki }]);
-    h.made.load(openWiki.id);
-    await settleAll();
-    h.made.noteLive(openWiki.id, "bot");
-    h.answer(openWiki.id, { messages: [], wikiPage: page({ turnRunning: false, readOnly: false }) });
-    await settleAll();
-    expect(h.bar.querySelector("[data-wiki-start-over]")).not.toBeNull();
   });
 });

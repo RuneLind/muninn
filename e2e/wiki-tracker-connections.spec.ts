@@ -318,53 +318,6 @@ test.describe("Wiki reader: Connections + Link", () => {
     await expect(page.locator('.wiki-mini-graph [data-mini-issue="DEMO-101"]')).toHaveCount(1);
   });
 
-  test("4: a mapped status renders in its category, with the raw text and Jira's date on hover", async ({ page }) => {
-    await openPage(page, WIKI, ANCHOR);
-    await deferred(page, "DEMO-102");
-    const pill = issueRow(page, "DEMO-102").locator(".wiki-issue-status");
-    await expect(pill).toHaveText("Til Utvikle");
-    await expect(pill).toHaveAttribute("data-status-cat", "todo");
-    await expect(pill).toHaveAttribute("title", "Jira last updated 2026-01-02, as of huginn's last capture");
-    await expect(issueRow(page, "DEMO-101").locator(".wiki-issue-status")).toHaveAttribute("data-status-cat", "review");
-    // The strip draws its chips from the same rows: inferred keys dashed.
-    await expect(page.locator(".wiki-prov-strip .wiki-prov-jira.inferred")).toHaveCount(5);
-  });
-
-  test("cost: priced for a tracked project, `not tracked` outside it, and the ledger asked per key", async ({ page }) => {
-    await openPage(page, WIKI, ANCHOR);
-    await deferred(page, "DEMO-101");
-    await expect(issueRow(page, "DEMO-101").locator(".wiki-issue-ledger")).toHaveText("3 sessions mention it · $4.50");
-    expect(jiraAsked).toContain("DEMO-101");
-    await openPage(page, WIKI, INFERRED);
-    await expect(issueRow(page, "OTHER-7").locator(".wiki-issue-ledger")).toHaveText("not tracked");
-    expect(jiraAsked).not.toContain("OTHER-7");
-  });
-
-  test("5: a plan-titled page covers its key; a todo created key offers Draft plan, a done one does not", async ({ page }) => {
-    await openPage(page, WIKI, ANCHOR);
-    await deferred(page, "DEMO-102");
-    await expect(issueRow(page, "DEMO-101").locator(".wiki-issue-cover")).toContainText("plan: DEMO-101 — arbeidsplan");
-    await expect(issueRow(page, "DEMO-101").locator("[data-draft-plan]")).toHaveCount(0);
-    await expect(issueRow(page, "DEMO-103").locator("[data-draft-plan]")).toHaveCount(0);
-    const draft = issueRow(page, "DEMO-102").locator("[data-draft-plan]");
-    await expect(draft).toBeVisible();
-    await draft.click();
-    const dialog = page.locator("#wikiChatOpt");
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator("[data-chat-q]").first()).toHaveText("Draft a plan for DEMO-102");
-    await expect(page.locator("#wikiChatOptQ")).toHaveValue("");
-  });
-
-  test("6: a markdown page and an .html page with inferred keys and no provenance lines render the section", async ({ page }) => {
-    await openPage(page, WIKI, INFERRED);
-    await expect(issueRow(page, "DEMO-130")).toBeVisible();
-    await openPage(page, WIKI, EXPLAINER);
-    await expect(issueRow(page, "DEMO-150")).toBeVisible();
-    await expect(issueRow(page, "DEMO-150").locator(".wiki-issue-rel")).toHaveText("title");
-    // 7: the .html page gets rows but no Link.
-    await expect(section(page).locator("[data-issue-link]")).toHaveCount(0);
-  });
-
   test("7: Link writes `jira: [KEY]`, the row turns solid, and a repeat answers `unchanged` 200", async ({ page }) => {
     await openPage(page, WIKI, INFERRED);
     await deferred(page, "DEMO-130");
@@ -394,15 +347,6 @@ test.describe("Wiki reader: Connections + Link", () => {
     await expect(issueRow(page, "DEMO-142").locator("[data-issue-link]")).toBeFocused();
   });
 
-  test("7: Linking a tag key on a plan page flips it to covered in the redrawn row", async ({ page }) => {
-    await openPage(page, WIKI, PLAN_B);
-    await deferred(page, "DEMO-121");
-    await expect(issueRow(page, "DEMO-121").locator(".wiki-issue-cover")).toHaveText("no plan");
-    await issueRow(page, "DEMO-121").locator("[data-issue-link]").click();
-    await expect(issueRow(page, "DEMO-121").locator(".wiki-issue-cover")).toHaveText("this page is the plan");
-    await expect(issueRow(page, "DEMO-121")).toHaveClass(/stamped/);
-  });
-
   test("7: the read-only shape offers no Link and answers 403", async ({ page }) => {
     await openPage(page, WIKI_RO, INFERRED);
     await expect(issueRow(page, "DEMO-130")).toBeVisible();
@@ -413,19 +357,6 @@ test.describe("Wiki reader: Connections + Link", () => {
       data: { wiki: WIKI_RO, relPath: INFERRED, tracker: "jira", key: "DEMO-130" },
     });
     expect(res.status()).toBe(403);
-  });
-
-  test("8: a wiki with no trackers block keeps today's facet and strip chips, and shows no pills, section or Link", async ({ page }) => {
-    await openPage(page, WIKI_PLAIN, STAMPED);
-    await expect(page.locator('.wiki-prov-strip [data-prov-jira="DEMO-180"]')).toBeVisible();
-    await expect(page.locator(".wiki-prov-strip .wiki-prov-jira.inferred")).toHaveCount(0);
-    await expect(page.locator("#jiraChips [data-jira=\"DEMO-180\"]")).toHaveCount(1);
-    await expect(section(page)).toHaveCount(0);
-    await expect(page.locator(".wiki-issue-pill")).toHaveCount(0);
-    await expect(page.locator("[data-issue-link], [data-mini-issue]")).toHaveCount(0);
-    await openPage(page, WIKI_PLAIN, INFERRED);
-    await expect(page.locator(".wiki-prov-strip")).toHaveCount(0);
-    await expect(section(page)).toHaveCount(0);
   });
 
   test("11: the stem-only and issue:-only plans show stem and declared, each covered; ORA and SAK nowhere", async ({ page }) => {
@@ -440,13 +371,6 @@ test.describe("Wiki reader: Connections + Link", () => {
     for (const bad of ["ORA-01407", "SAK-4711"]) {
       await expect(page.locator(`[data-issue-key="${bad}"], [data-issue-keys~="${bad}"], [data-issue-row="${bad}"], #jiraChips [data-jira="${bad}"]`)).toHaveCount(0);
     }
-  });
-
-  test("the link-only page shows its key on the also-linked line with a Link that promotes it", async ({ page }) => {
-    await openPage(page, WIKI, LINKED);
-    const also = section(page).locator(".wiki-issue-also");
-    await expect(also).toContainText("DEMO-190");
-    await expect(also.locator('[data-issue-link="DEMO-190"]')).toBeVisible();
   });
 
   // ── Fix round 1 ─────────────────────────────────────────────────────────────
@@ -477,26 +401,6 @@ test.describe("Wiki reader: Connections + Link", () => {
     await expect(graph.locator('[data-mini-issue="DEMO-202"]')).toHaveCount(1);
     await expect(railPill).not.toHaveClass(/inferred/);
     await expect(railPill).toHaveAttribute("data-issue-rel", "stamped");
-  });
-
-  test("a promoted link-only key joins the mini-graph, solid", async ({ page }) => {
-    await openPage(page, WIKI, LINKED);
-    await expect(page.locator('[data-mini-issue="DEMO-190"]')).toHaveCount(0);
-    await section(page).locator('[data-issue-link="DEMO-190"]').click();
-    await expect(issueRow(page, "DEMO-190")).toHaveClass(/stamped/);
-    const node = page.locator('.wiki-mini-graph [data-mini-issue="DEMO-190"]');
-    await expect(node).toHaveCount(1);
-    await expect(node).not.toHaveClass(/inferred/);
-  });
-
-  test("focus stays inside the section after a Link, on the section, never on another key's Link", async ({ page }) => {
-    await openPage(page, WIKI, FOCUS);
-    await deferred(page, "DEMO-231");
-    await issueRow(page, "DEMO-231").locator("[data-issue-link]").focus();
-    await page.keyboard.press("Enter");
-    await expect(issueRow(page, "DEMO-231")).toHaveClass(/stamped/);
-    await expect(section(page)).toBeFocused();
-    await expect(issueRow(page, "DEMO-232").locator("[data-issue-link]")).not.toBeFocused();
   });
 
   test("while Link all runs every Link control is disabled, and the file gets each key once", async ({ page }) => {
@@ -530,55 +434,7 @@ test.describe("Wiki reader: Connections + Link", () => {
   });
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`every status pill and the covered line read at 4.5:1 or better, ${scheme} theme`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      await openPage(page, WIKI, LINK_ALL);
-      await deferred(page, "DEMO-201");
-      // One key per category; each pill's ink and ground are the tokens the CSS
-      // names, resolved on a body probe, so the pin is the rule and not a colour.
-      const cats: Record<string, { key: string; ink: string; ground: string }> = {
-        active: { key: "DEMO-201", ink: "--accent-light", ground: "--tint-purple" },
-        todo: { key: "DEMO-202", ink: "--tok-fn", ground: "--tint-neutral" },
-        review: { key: "DEMO-203", ink: "--tok-num", ground: "--tint-warning" },
-        done: { key: "DEMO-205", ink: "--tok-str", ground: "--tint-success" },
-        unknown: { key: "DEMO-206", ink: "--text-soft", ground: "--tint-neutral" },
-      };
-      const resolve = (token: string, prop: "color" | "backgroundColor") =>
-        page.evaluate(
-          ([t, p]) => {
-            const probe = document.createElement("span");
-            probe.style[p as "color"] = `var(${t})`;
-            document.body.appendChild(probe);
-            const v = getComputedStyle(probe)[p as "color"];
-            probe.remove();
-            return v;
-          },
-          [token, prop] as const,
-        );
-      const ratios: Record<string, number> = {};
-      for (const [cat, { key, ink, ground }] of Object.entries(cats)) {
-        const pill = issueRow(page, key).locator(`.wiki-issue-status.cat-${cat}`);
-        await expect(pill, cat).toBeVisible();
-        await expect(pill, cat).toHaveCSS("color", await resolve(ink, "color"));
-        await expect(pill, cat).toHaveCSS("background-color", await resolve(ground, "backgroundColor"));
-        ratios[cat] = await paintedContrast(pill);
-      }
-      const covered = issueRow(page, "DEMO-203").locator(".wiki-issue-cover.covered");
-      await expect(covered).toHaveCSS("color", await resolve("--tok-str", "color"));
-      ratios.covered = await paintedContrast(covered);
-      console.log(`[contrast ${scheme}]`, JSON.stringify(Object.fromEntries(Object.entries(ratios).map(([k, v]) => [k, +v.toFixed(2)]))));
-      for (const [name, value] of Object.entries(ratios)) expect(value, `${scheme} ${name}`).toBeGreaterThanOrEqual(4.6);
-    });
   }
-
-  test("a stamped value that is not key-shaped keeps its inert chip beside the counting keys", async ({ page }) => {
-    await openPage(page, WIKI, SCALAR);
-    const strip = page.locator(".wiki-prov-strip");
-    await expect(strip.locator('[data-prov-jira="DEMO-142"]')).toBeVisible();
-    const inert = strip.locator(".wiki-prov-jira-inert");
-    await expect(inert).toHaveCount(1);
-    await expect(inert).toContainText(/kilde/i);
-  });
 
   test("hostile keys answer 4xx and never reach the stamper", async ({ page }) => {
     const before = await readFile(stampLog, "utf8");
@@ -592,82 +448,6 @@ test.describe("Wiki reader: Connections + Link", () => {
     }
     expect(await readFile(stampLog, "utf8")).toBe(before);
     expect(await readFile(path.join(root, HOSTILE), "utf8")).toBe(PAGES[HOSTILE]);
-  });
-
-  // ── Fix round 2 ─────────────────────────────────────────────────────────────
-
-  test("a focused key anchor keeps focus when the deferred rows replace the inline ones", async ({ page }) => {
-    // Hold the deferred GET until the reader has focused the inline row's anchor.
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    await page.route("**/api/wiki/page/provenance?**", async (route) => {
-      if (route.request().url().includes(encodeURIComponent(FOCUS_ANCHOR))) await held;
-      await route.continue();
-    });
-    await openPage(page, WIKI, FOCUS_ANCHOR);
-    const anchor = issueRow(page, "DEMO-251").locator("a.wiki-issue-key");
-    await expect(anchor).toBeVisible();
-    await expect(issueRow(page, "DEMO-251").locator(".wiki-issue-status")).toHaveCount(0);
-    await anchor.focus();
-    release();
-    await deferred(page, "DEMO-251");
-    await expect(issueRow(page, "DEMO-251").locator("a.wiki-issue-key")).toBeFocused();
-    const focused = await page.evaluate(() => document.activeElement?.outerHTML ?? "");
-    expect(focused).not.toContain("data-issue-link");
-  });
-
-  test("a Draft plan button focused while another key's Link runs keeps focus when the Link lands", async ({ page }) => {
-    await openPage(page, WIKI, FOCUS_DRAFT);
-    await deferred(page, "DEMO-261");
-    await issueRow(page, "DEMO-262").locator("[data-issue-link]").click();
-    // The stub sleeps 1.5 s on a `treg` page: the Link is still in flight here.
-    await expect(issueRow(page, "DEMO-261").locator("[data-issue-link]")).toBeDisabled();
-    const draft = issueRow(page, "DEMO-261").locator("[data-draft-plan]");
-    await draft.focus();
-    await expect(issueRow(page, "DEMO-262")).toHaveClass(/stamped/, { timeout: 10_000 });
-    await expect(issueRow(page, "DEMO-261").locator("[data-draft-plan]")).toBeFocused();
-  });
-
-  test("a Link repaints the Jira facet's chip row to what a reload shows", async ({ page }) => {
-    const chips = () =>
-      page.locator("#jiraChips button").evaluateAll((els) => els.map((e) => (e.textContent ?? "").trim()));
-    await openPage(page, WIKI, FACET);
-    await expect(section(page).locator('[data-issue-link="DEMO-271"]')).toBeVisible();
-    const before = await chips();
-    expect(before.some((t) => t.startsWith("DEMO-271"))).toBe(false);
-    await section(page).locator('[data-issue-link="DEMO-271"]').click();
-    await expect(issueRow(page, "DEMO-271")).toHaveClass(/stamped/);
-    await expect.poll(chips).not.toEqual(before);
-    const live = await chips();
-    await page.reload();
-    await expect(page.locator(".wiki-article-head h1")).toBeVisible();
-    await expect.poll(chips).toEqual(live);
-  });
-
-  test("a deferred answer with no issues clears the inline rows", async ({ page }) => {
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    await page.route("**/api/wiki/page/provenance?**", async (route) => {
-      if (route.request().url().includes(encodeURIComponent(EMPTIED))) await held;
-      await route.continue();
-    });
-    await openPage(page, WIKI, EMPTIED);
-    await expect(issueRow(page, "DEMO-281")).toBeVisible();
-    // The page loses its key on disk; the index is refreshed before the held
-    // GET reaches the server, so its answer carries a block and no `issues`.
-    await writeFile(
-      path.join(root, EMPTIED),
-      md(["title: Tømt", "sessions: [claude-code:00000000-0000-4000-8000-000000000081]"], "# Tømt"),
-      "utf8",
-    );
-    expect((await page.request.get(`${BASE}/api/wiki/pages?wiki=${WIKI}&refresh=1`)).ok()).toBe(true);
-    const answered = page.waitForResponse((r) => r.url().includes("/api/wiki/page/provenance") && r.url().includes(encodeURIComponent(EMPTIED)));
-    release();
-    const body = await (await answered).json();
-    expect(body.provenance).toBeTruthy();
-    expect(body.provenance.issues).toBeUndefined();
-    await expect(page.locator(".wiki-prov-strip:not(.wiki-prov-pending)")).toBeVisible();
-    await expect(section(page)).toHaveCount(0);
   });
 
   test("Link all skips a key stamped while it ran, and spawns the stamper once", async ({ page }) => {

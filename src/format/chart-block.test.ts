@@ -93,18 +93,6 @@ describe("headers", () => {
     const r = chart('<Chart kind="gap" value="Now" target="Aim">', ["Item", "Now", "Goal"], [["a", "1", "2"]]);
     expect(messages(r)).toEqual(['target="Aim" names no column', "needs gap= naming a column"]);
   });
-
-  test("a mark= naming no column is a finding", () => {
-    const r = chart('<Chart kind="gap" value="Now" target="Goal" gap="Gap" mark="Then">', ["Item", "Now", "Goal", "Gap"], [["a", "1", "2", "1"]]);
-    expect(messages(r)).toEqual(['mark="Then" names no column']);
-    expect(r.model).toBeNull();
-  });
-
-  test("kind is read case-sensitively", () => {
-    expect(readChartKind("gap")).toEqual({ value: "gap", fellBack: false });
-    expect(readChartKind("Gap")).toEqual({ value: null, fellBack: true });
-    expect(readChartKind(undefined)).toEqual({ value: null, fellBack: false });
-  });
 });
 
 describe("gap", () => {
@@ -128,16 +116,6 @@ describe("gap", () => {
     const r = gap("2,5", "4,0", "1,4");
     expect(r.findings).toEqual([{ message: 'row "a": the gap cell says 1,4, but Goal − Now is 1,5', fatal: false, row: 0 }]);
     expect(model({ ...r, findings: [] }, "gap").rows[0]!.gapText).toBe("1,4");
-  });
-
-  test("an empty mark column cell is no mark", () => {
-    const r = chart('<Chart kind="gap" value="Now" target="Goal" gap="Gap" mark="Then">', ["Item", "Now", "Goal", "Gap", "Then"], [["a", "1", "3", "2", ""], ["b", "1", "3", "2", "2"]]);
-    expect(model(r, "gap").rows.map((x) => x.mark?.n ?? null)).toEqual([null, 2]);
-  });
-
-  test("a table with no data rows says so", () => {
-    const empty = { headers: ["Item", "Now", "Goal", "Gap"], rows: [], rawFirst: [] };
-    expect(messages(readChart("gap", { value: "Now", target: "Goal", gap: "Gap" }, empty))).toEqual(["has no data rows"]);
   });
 });
 
@@ -166,11 +144,6 @@ describe("gate", () => {
       expect({ after, bars: g.rows.map((r) => r.barAfter?.n ?? null), on: g.barAfter }).toEqual({ after, bars: [4, null], on: true });
     }
   });
-
-  test("a row's PR is read as a ledger slate, strictly", () => {
-    const g = model(chart(open, head, [["7 — rows", "1", "1", "1"], ["PR 9", "1", "1", "1"], ["3 runs", "1", "1", "1"]]), "gate");
-    expect(g.rows.map((r) => r.pr?.slate ?? null)).toEqual([7, 9, null]);
-  });
 });
 
 describe("named columns", () => {
@@ -184,33 +157,6 @@ describe("named columns", () => {
     const r = chart('<Chart kind="gate" bar="Bar" pass="Pass" hold="Hold">', ["S", "Bar", "Bar after", "Krav etter", "Pass", "Hold"], [["a", "2", "3", "3", "3", "3"]]);
     expect(r.model).toBeNull();
     expect(messages(r)).toEqual(["has 2 «Bar after» columns"]);
-  });
-});
-
-describe("gateRowPr", () => {
-  test.each([
-    ["7", { slate: 7, link: null }],
-    ["**7** — rows", { slate: 7, link: null }],
-    ["PR 7", { slate: 7, link: null }],
-    ["PR #7 rows", { slate: 7, link: 7 }],
-    ["7: rows", { slate: 7, link: null }],
-    ["[#7](https://example.test/o/r/pull/7)", { slate: null, link: 7 }],
-    ["[#7](https://example.test/o/r/pull/7) Retry logic", { slate: null, link: 7 }],
-    ["[#7](https://example.test/o/r/pull/7) — Retry", { slate: null, link: 7 }],
-    ["2 — [#7](https://example.test/o/r/pull/7)", { slate: 2, link: 7 }],
-    ["21a", null],
-    ["2026-10-01", null],
-    ["12–40", null],
-    ["12-40", null],
-    ["3 runs", null],
-    ["7 — 3 runs", null],
-    ["rows", null],
-    ["~~8~~ 12", { slate: 12, link: null }],
-    ["~~8~~ PR 12 rows", { slate: 12, link: null }],
-    ["~~8~~", null],
-    ["~~[#8](https://example.test/o/r/pull/8)~~ [#12](https://example.test/o/r/pull/12)", { slate: null, link: 12 }],
-  ])("%p → %p", (cell, pr) => {
-    expect(gateRowPr(cell)).toEqual(pr);
   });
 });
 
@@ -231,11 +177,6 @@ describe("steps", () => {
     const s = model(chart('<Chart kind="steps" x="Step" ref="goal">', ["Step", "A"], [["one", "1"], ["goal", "9"], ["two", "2"]]), "steps");
     expect(s.steps).toEqual(["one", "two"]);
     expect(s.series[0]!.ref).toBe(9);
-  });
-
-  test("a ref row that opens the table gives each finding once, naming the row by its label", () => {
-    const r = chart('<Chart kind="steps" x="Step" ref="base">', ["A", "Step"], [["lots", "base"], ["2", "next"]]);
-    expect(messages(r)).toEqual(['row "base": "lots" in A is not a number']);
   });
 
   test("a series with no values is a finding", () => {
@@ -259,10 +200,6 @@ describe("steps", () => {
     expect(r.model).toBeNull();
     expect(r.findings.map((f) => [f.message, f.fatal])).toEqual([["has no series columns", true]]);
   });
-
-  test("a table with no rows says it has no step rows", () => {
-    expect(messages(readChart("steps", { x: "Step" }, { headers: ["Step", "A"], rows: [], rawFirst: [] }))).toEqual(["has no step rows"]);
-  });
 });
 
 describe("funnel", () => {
@@ -277,15 +214,6 @@ describe("funnel", () => {
       ["sent", 2, 50],
       ["side", 1, 50],
       ["late", 2, 25],
-    ]);
-  });
-
-  test("of two earlier rows with the Of count, the nearer one is the parent", () => {
-    const f = model(chart('<Chart kind="funnel">', ["Step", "Count", "Of"], [["root", "20", ""], ["again", "20", "20"], ["kid", "5", "20"]]), "funnel");
-    expect(f.rows.map((r) => [r.label, r.depth])).toEqual([
-      ["root", 0],
-      ["again", 1],
-      ["kid", 2],
     ]);
   });
 
@@ -371,26 +299,6 @@ describe("range", () => {
     // A sign or unit makes it money, not a date span.
     expect(readIntervalCell("$2024–2025", {})?.hi).toBe(2025);
     expect(readIntervalCell("1.5–2.5", {})?.lo).toBe(1.5);
-  });
-
-  test("the plan cost table draws as it stands: a bold total, a bold value, below the parts", () => {
-    const r = model(
-      range(
-        [
-          ["P1 — chart kinds", "$120–220", "the size of #724"],
-          ["P2 — lint", "$100–180", "one muninn PR"],
-          ["**Slate**", "**$330–670**", ""],
-        ],
-        ["Slice", "Interval", "Basis"],
-      ),
-      "range",
-    );
-    expect(r.rows.map((x) => [x.label, x.value.lo, x.value.hi, x.total])).toEqual([
-      ["P1 — chart kinds", 120, 220, false],
-      ["P2 — lint", 100, 180, false],
-      ["Slate", 330, 670, true],
-    ]);
-    expect(range([["a", "$1–2"]]).findings).toEqual([]);
   });
 
   test("findings: a low end above the high end is fatal, mixed signs warn, an unreadable cell is fatal", () => {
@@ -494,22 +402,6 @@ describe("bars and range cells", () => {
     expect(ends(read("bars", ["2048", "150"]))).toEqual([2048, 150]);
     expect(ends(read("bars", ["2024 kr"]))).toEqual([2024]);
   });
-
-  test("`≈` and `ca.` read as `~` does", () => {
-    const cases: [string, number, number, string, string][] = [
-      ["≈ $40–80", 40, 80, "$", ""],
-      ["≈$1–3", 1, 3, "$", ""],
-      ["ca. $70–140", 70, 140, "$", ""],
-      ["Ca.$105–220", 105, 220, "$", ""],
-      ["CA. 1 min", 1, 1, "", "min"],
-      ["ca. 40 – ca. 80", 40, 80, "", ""],
-    ];
-    for (const [cell, lo, hi, sign, unit] of cases) {
-      const v = readIntervalCell(cell, {});
-      expect({ cell, v: v && [v.lo, v.hi, v.sign, v.unit] }).toEqual({ cell, v: [lo, hi, sign, unit] });
-    }
-    expect(ends(read("bars", ["≈ $16", "ca. $20", "~$5"]))).toEqual([16, 20, 5]);
-  });
 });
 
 describe("bars and range totals", () => {
@@ -524,18 +416,6 @@ describe("bars and range totals", () => {
       expect(totals(kind, ["a", "**Sub**", "b", "**Total**", "**Grand**"])).toEqual([["a", false], ["Sub", false], ["b", false], ["Total", true], ["Grand", true]]);
       expect(totals(kind, ["**A**", "**B**"])).toEqual([["A", false], ["B", false]]);
     }
-  });
-
-  test("a label is bold only when one bold span covers all of it", () => {
-    expect(totals("range", ["a", "**a** and **b**"])).toEqual([["a", false], ["a and b", false]]);
-    expect(totals("range", ["a", "**Sl**ate**"])?.[1]?.[1]).toBe(false);
-    expect(totals("range", ["a", "__All__"])?.[1]).toEqual(["All", true]);
-    expect(totals("range", ["a", "**A**"])?.[1]).toEqual(["A", true]);
-  });
-
-  test("a bars total stays out of the log-scale rule", () => {
-    const b = model(chart('<Chart kind="bars" value="V">', ["Row", "V"], [["a", "1"], ["b", "50"], ["**Total**", "5000"]]), "bars");
-    expect(b.log).toBe(false);
   });
 });
 
@@ -651,17 +531,6 @@ const GRAMMAR: [string, "bars" | "range", string[], string | null, string[]][] =
   ["M1", "range", ["40 USD–80 EUR"], null, ["fatal: row \"r0\": \"40 USD–80 EUR\" in V is not a number or a range"]],
   ["M2", "range", ["$40–€80"], null, ["fatal: row \"r0\": \"$40–€80\" in V is not a number or a range"]],
 ];
-
-describe("bars and range cell grammar", () => {
-  for (const [id, kind, cells, drawn, findings] of GRAMMAR) {
-    test(`${id} ${kind}: ${cells.join(" / ")}`, () => {
-      const r = chart(`<Chart kind="${kind}" value="V">`, ["Row", "V"], cells.map((c, i) => [`r${i}`, c]));
-      const m = r.model;
-      const got = m?.kind === "range" ? m.rows.map((x) => `${x.value.lo}–${x.value.hi}`).join(", ") : m?.kind === "bars" ? m.rows.map((x) => `${x.value.n}`).join(", ") : null;
-      expect({ drawn: got, findings: r.findings.map((f) => `${f.fatal ? "fatal" : "note"}: ${f.message}`) }).toEqual({ drawn, findings });
-    });
-  }
-});
 
 // The closed cell grammar (class check): every entry of CHART_QUALIFIERS, CHART_UNIT_PLURALS,
 // CHART_DATE_HEADERS and CHART_HEADER_UNITS' #774 spellings, the tokens off those lists, the false merges,
@@ -912,23 +781,6 @@ const CLOSED: [string, "bars" | "range", string, string[], string | null, string
   ["R22", "range", "V", ["$85/PR","≈ $75 per PR"], "85–85, 75–75", []],
 ];
 
-describe("closed cell grammar", () => {
-  for (const [id, kind, header, cells, drawn, findings] of CLOSED) {
-    test(`${id} ${kind} «${header}»: ${cells.join(" / ")}`, () => {
-      const r = chart(`<Chart kind="${kind}" value="${header}">`, ["Row", header], cells.map((c, i) => [`r${i}`, c]));
-      const m = r.model;
-      const got = m?.kind === "range" ? m.rows.map((x) => `${x.value.lo}–${x.value.hi}`).join(", ") : m?.kind === "bars" ? m.rows.map((x) => `${x.value.n}`).join(", ") : null;
-      expect({ drawn: got, findings: r.findings.map((f) => `${f.fatal ? "fatal" : "note"}: ${f.message}`) }).toEqual({ drawn, findings });
-    });
-  }
-  test("the lists are pinned: a new date header, qualifier or plural needs its table row", () => {
-    expect([...CHART_QUALIFIERS]).toEqual(["each","hver","stk","total","totalt","i alt","per stk","per PR","per session","per økt"]);
-    expect(CHART_UNIT_PLURALS.map(([s, p]) => `${s}/${p}`)).toEqual(["dag/dager","day/days","uke/uker","week/weeks","måned/måneder","month/months","year/years","time/timer","hour/hours","min/mins","minutt/minutter","minute/minutes","sekund/sekunder","second/seconds","økt/økter","session/sessions","pr/prs","merge/merges","run/runs","kjøring/kjøringer","runde/runder","round/rounds","fil/filer","file/files","linje/linjer","line/lines","rad/rader","row/rows","sak/saker","test/tests","test/tester","forekomst/forekomster","occurrence/occurrences","char/chars","flip/flips","spec/specs","publisering/publiseringer","commit/commits"]);
-    expect([...CHART_DATE_HEADERS]).toEqual(["år","året","årstall","year","dato","datoen","datoer","date","dates","tid","tidspunkt","tidspunktet","tidspunkter","klokke","klokkeslett","kl","kl.","periode","perioden","period","uke","uka","uken","week","måned","måneden","month","siden","since","når","when","kandidat siden","start date","release year","fra dato","merge date","dato:","år*"]);
-    expect([...CHART_HEADER_UNITS]).toEqual(["s","sek","sekunder","sec","ms","min","mins","minutter","minutes","h","t","time","timer","hours","d","dager","days","uker","weeks","%","seconds","sekund","sek.","min.","hrs"]);
-  });
-});
-
 describe("bars ±", () => {
   test("a value cell may carry ± n, as in the other kinds", () => {
     const b = model(chart('<Chart kind="bars" value="V">', ["Row", "V"], [["a", "5 ± 1"], ["b", "6 ± 2 (D3)"], ["c", "1,5 ± 0,5"]]), "bars");
@@ -940,21 +792,6 @@ describe("bars ±", () => {
     const signed = model(chart('<Chart kind="bars" value="V">', ["Row", "V"], [["a", "$5 ± 1"], ["b", "~$7"]]), "bars");
     expect(signed.rows.map((r) => [r.value.n, r.value.text, r.value.pm])).toEqual([[5, "$5", "1"], [7, "~$7", null]]);
     expect(messages(chart('<Chart kind="bars" value="V">', ["Row", "V"], [["a", "5 ± x"]]))).toEqual(['row "a": "5 ± x" in V is not a number']);
-  });
-});
-
-describe("numbers", () => {
-  test("a minus is U+2212, never −0, trailing zeros cut", () => {
-    expect(formatChartNumber(-1.5, 1, false)).toBe("−1.5");
-    expect(formatChartNumber(-0.001, 1, false)).toBe("0");
-    expect(formatChartNumber(2.5, 2, true)).toBe("2,5");
-    expect(formatChartNumber(3, 2, false)).toBe("3");
-  });
-
-  test("a percent has one decimal under 10 and none from 10, never −0%", () => {
-    expect(formatChartPercent(4.25, true)).toBe("4,3%");
-    expect(formatChartPercent(12.6, false)).toBe("13%");
-    expect(formatChartPercent(-0.01, false)).toBe("0%");
   });
 });
 

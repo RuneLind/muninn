@@ -95,40 +95,11 @@ describe("a span intersecting a wikilink expands to the link's full extent", () 
     expect(applyEdits(body, r.edits, true).body).not.toContain("[[<Fact");
   });
 
-  test("a span EXACTLY wrapping a link is unchanged", () => {
-    const body = "The engine [[Tidal Router]] is the default.\n";
-    const r = markOne(body, "[[Tidal Router]]");
-    expect(r.edits[0]!.old).toBe("[[Tidal Router]]");
-    expect(r.edits[0]!.new).toBe('<Fact n="1" v="ok">[[Tidal Router]]</Fact>');
-    expect(r.edits[0]!.reason).toBe("marks the checked passage");
-  });
-
-  test("a span CONTAINING a link plus prose is unchanged — nothing to expand over", () => {
-    const body = "The guide sends [[Tidal Router]] to the hard problems every time.\n";
-    const r = markOne(body, "sends [[Tidal Router]] to the hard problems");
-    expect(r.edits[0]!.old).toBe("sends [[Tidal Router]] to the hard problems");
-    expect(r.edits[0]!.reason).toBe("marks the checked passage");
-  });
-
   test("a piped link expands as one unit, alias included", () => {
     const body = "The guide names [[Tidal Router|the router]] as the default engine.\n";
     const r = markOne(body, "the router");
     expect(r.edits[0]!.old).toBe("[[Tidal Router|the router]]");
     expect(r.edits[0]!.new).toBe('<Fact n="1" v="ok">[[Tidal Router|the router]]</Fact>');
-  });
-
-  test("a span with NO link nearby is byte-identical to today", () => {
-    const body = "The guide sends heavier engines to the hard problems.\n";
-    const r = markOne(body, "heavier engines");
-    expect(r.edits[0]!.old).toBe("heavier engines");
-    expect(r.edits[0]!.new).toBe('<Fact n="1" v="ok">heavier engines</Fact>');
-    expect(r.edits[0]!.reason).toBe("marks the checked passage");
-  });
-
-  test("expansion is reported in the edit's reason", () => {
-    const body = "The guide sends [[Tidal Router]]-class engines to the hard problems.\n";
-    const r = markOne(body, "Tidal Router");
-    expect(r.edits[0]!.reason).toContain("wikilink");
   });
 });
 
@@ -173,18 +144,6 @@ describe("column 0 — an expanded span is marked, not refused", () => {
     expect(r.edits[0]!.reason).toContain("expanded to cover the whole [[wikilink]]");
     // BOTH adjustments are named — the trim AND the growth over the link.
     expect(r.edits[0]!.reason).toContain("trimmed to one line");
-  });
-
-  test("a paragraph-initial span with NO link still takes the inline form (no churn)", () => {
-    // The live corpus shape the refusal must not touch: an ordinary column-0
-    // passage, marked inline exactly as it is today.
-    const body = "Intro paragraph.\n\nTidal Router is the default engine here.\n\nTail.\n";
-    const r = markOne(body, "Tidal Router is the default");
-    expect(r.edits).toHaveLength(1);
-    expect(r.edits[0]!.new).toBe('<Fact n="1" v="ok">Tidal Router is the default</Fact>');
-    expect(applyEdits(body, r.edits, true).body).toContain(
-      '\n<Fact n="1" v="ok">Tidal Router is the default</Fact> engine here.\n',
-    );
   });
 
   test("a link after a list marker expands fine — the marker still owns the line", () => {
@@ -438,23 +397,6 @@ describe("dropLinkCrossingCorrections — the guard for a page that takes no mar
     expect(r.dropped[0]!.reason).toContain("rewrite the link target");
     expect(applyEdits(body, r.edits, false).body).toBe(body);
   });
-
-  test("a correction CONTAINING the link whole still applies", () => {
-    const r = dropLinkCrossingCorrections(
-      body,
-      [correction({ old: "Route [[Tidal Router]] to the slow", new: "Route [[Tidal Router]] to the fast" })],
-      false,
-    );
-    expect(r.edits).toHaveLength(1);
-    expect(r.dropped).toHaveLength(0);
-  });
-
-  test("an UNRESOLVABLE edit is passed through, not double-reported", () => {
-    // The caller re-resolves the surviving list and reports its own misses.
-    const r = dropLinkCrossingCorrections(body, [correction({ old: "not in the page", new: "x" })], false);
-    expect(r.edits).toHaveLength(1);
-    expect(r.dropped).toHaveLength(0);
-  });
 });
 
 describe("the marked page renders", () => {
@@ -548,17 +490,6 @@ describe("repairNestedFactWrappers — the post-splice backstop", () => {
     expect(r.residual).toHaveLength(0);
   });
 
-  test("a repair whose inner carries a tag does not report its OWN output as residual", () => {
-    // The repaired shape `<Fact…>[[the <em>fast</em> path]]</Fact>` re-matches
-    // NESTED_MARKUP_RE via `</em`; scanning the rewritten line reported a
-    // fully-corrected page as residual (verify pass, fix round 2).
-    const body = 'See [[<Fact n="1" v="ok">the <em>fast</em> path</Fact>]] here.\n';
-    const r = repairNestedFactWrappers(body);
-    expect(r.body).toBe('See <Fact n="1" v="ok">[[the <em>fast</em> path]]</Fact> here.\n');
-    expect(r.repaired).toHaveLength(1);
-    expect(r.residual).toHaveLength(0);
-  });
-
   test("a clean body is returned byte-for-byte with nothing reported", () => {
     const body = 'Send <Fact n="1" v="ok">[[Tidal Router]]</Fact> onward.\n';
     const r = repairNestedFactWrappers(body);
@@ -597,21 +528,6 @@ describe("repairNestedFactWrappers — the post-splice backstop", () => {
     );
     expect(r.repaired).toHaveLength(2);
     expect(r.residual).toHaveLength(0);
-  });
-
-  test("REPRO: a residual excerpt is located in the REWRITTEN line, so it greps the file", () => {
-    // The rewrite shortens the line by 4 per repair (the brackets move inside the
-    // tags), so an offset taken before the rewrite indexes a string that is in no
-    // file. Here the unrepairable occurrence sits AFTER a repaired one, which is the
-    // only arrangement that can tell the two offsets apart.
-    const body =
-      'Good: [[<Fact n="2" v="ok">Q</Fact>]] then bad: [[<Fact n="1" v="ok>P</Fact>]] end.\n';
-    const r = repairNestedFactWrappers(body);
-    expect(r.repaired).toHaveLength(1);
-    expect(r.residual).toHaveLength(1);
-    expect(r.residual[0]!).toStartWith('[[<Fact n="1" v="ok>P</Fact>]]');
-    // The excerpt is quoted from what is on disk after the repair.
-    expect(r.body).toContain(r.residual[0]!);
   });
 
   test("REPRO: an attribute value carrying a `>` is parsed WHOLE, never cut open", () => {

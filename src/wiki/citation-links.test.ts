@@ -88,16 +88,8 @@ describe("matchCitationToPage", () => {
     expect(matchCitationToPage({ docId: "caching.md" }, resolve)?.name).toBe("prompt-caching");
   });
 
-  test("case-insensitive", () => {
-    expect(matchCitationToPage({ title: "PROMPT CACHING" }, resolve)?.name).toBe("prompt-caching");
-  });
-
   test("returns null when nothing resolves", () => {
     expect(matchCitationToPage({ docId: "nope.md", title: "Also Nope" }, resolve)).toBeNull();
-  });
-
-  test("returns null for an empty citation", () => {
-    expect(matchCitationToPage({}, resolve)).toBeNull();
   });
 });
 

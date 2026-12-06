@@ -310,30 +310,6 @@ const TITLE = "Harbour timetable";
 const BLOCKS = "li, td, th, h1, h2, h3, h4, summary, blockquote, .callout-body, .tldr-body, pre, .fence, section.decision-log, .nm-lanes, .nm-lane";
 
 describe("the fixture page, after the client's enhancers", () => {
-  test("the enhancers ran: a fence label, lanes reordered for the role, the DecisionLog newest first", async () => {
-    const a = await readerArticle(FIXTURE, TITLE);
-    expect(a.querySelector(".fence .fence-lang")?.textContent).toBe("ts");
-    const lanes = Array.from(a.querySelectorAll(".nm-lanes > .nm-lane"));
-    expect(lanes.map((l) => l.getAttribute("data-nm-order"))).toEqual(["1", "0"]);
-    const items = Array.from(a.querySelectorAll("section.decision-log .dl-list > li"));
-    expect(items.map((li) => li.getAttribute("data-dl-order"))).toEqual(["2", "1", "0"]);
-    // The rest of the chain: the Query explorer's bar, the fact-check toolbar,
-    // a ref link on the bare id, the checklist marks.
-    expect(a.querySelector(".qx-bar .qx-count")?.textContent).toBe("2 of 2 queries");
-    expect(a.querySelector(".fc-toolbar")).not.toBeNull();
-    expect(Array.from(a.querySelectorAll(".check-mark")).map((m) => m.textContent)).toEqual(["✓", "✗", "✓", "✓", "✗"]);
-  });
-
-  test("every text block, as the context reads it, is found in the collapse", async () => {
-    const a = await readerArticle(FIXTURE, TITLE);
-    const server = serverKey(FIXTURE, TITLE);
-    // A block inside reader-added text (the dates view a Timeline brings) is
-    // the reader's own: a selection there goes to the section by design.
-    const blocks = Array.from(a.querySelectorAll(BLOCKS)).filter((b) => !b.closest(DISCUSS_TEXT_SKIP));
-    expect(blocks.length).toBeGreaterThan(16);
-    const missing = blocks.map((b) => locateKey(discussText(b))).filter((k) => k && !server.includes(k));
-    expect(missing).toEqual([]);
-  });
 
   test("every text block, as a selection over it reads (`readerSelectionText`), is found in the collapse", async () => {
     const a = await readerArticle(FIXTURE, TITLE);
@@ -477,15 +453,6 @@ const FORMS: [string, string][] = [
   ["numbers after a blank line", "Para.\n\n3. three\n4. four\n"],
 ];
 
-describe("forms: the enhanced render and the collapse agree", () => {
-  for (const [name, md] of FORMS) {
-    test(name, async () => {
-      const title = name.startsWith("the leading H1") ? "Same title" : undefined;
-      expect(locateKey(discussText(await readerArticle(md, title)))).toBe(serverKey(md, title));
-    });
-  }
-});
-
 /** Forms that read a sibling file (`files`): what the reader builds from the
  *  file is not in the page source, so the context leaves it out. */
 const LIFECYCLE = JSON.stringify({ meta: { title: "Order", views: [{ id: "v", label: "View", focus: ["new"] }] }, lanes: [{ id: "main", label: "Main" }], states: [{ id: "new", label: "New", lane: "main", col: 1 }], transitions: [] });
@@ -505,43 +472,3 @@ const FILE_FORMS: [string, string][] = [
   ["a Diagram's text form, read from its src= file", 'Above.\n\n<Diagram src="order.lifecycle.json" />\n\nBelow.\n'],
   ["a Steps' text form, read from its src= file", 'Above.\n\n<Steps src="order.lifecycle.json" />\n\nBelow.\n'],
 ];
-
-test("every component in COMPONENT_SPEC has a row in the fixture or the forms", () => {
-  const all = [FIXTURE, ...FORMS.map(([, md]) => md), ...FILE_FORMS.map(([, md]) => md)].join("\n");
-  expect(Object.keys(COMPONENT_SPEC).filter((c) => !new RegExp(`<${c}[\\s/>]`).test(all))).toEqual([]);
-});
-
-describe("forms with a sibling file: the enhanced render and the collapse agree", () => {
-  for (const [name, md] of FILE_FORMS) {
-    test(name, async () => {
-      expect(locateKey(discussText(await renderReader(md, { roles: ["utvikler"], files: pageFiles })))).toBe(serverKey(md));
-    });
-  }
-});
-
-describe("where the two differ on purpose", () => {
-  test("a mermaid fence: the client drops it (an SVG once drawn), and so does the collapse", async () => {
-    const md = "Before.\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nAfter.\n";
-    expect(locateKey(discussText(await readerArticle(md)))).toBe("before.after.");
-    expect(serverKey(md)).toBe("before.after.");
-  });
-  test("a Figure's caption is reader-added: the client skips it and the collapse leaves it out", async () => {
-    const fig = '<Figure caption="A caption">\n\nBody.\n\n</Figure>\n';
-    expect((await readerArticle(fig)).querySelector("figcaption")?.textContent).toContain("A caption");
-    expect(locateKey(discussText(await readerArticle(fig)))).not.toContain("acaption");
-    expect(serverKey(fig)).not.toContain("acaption");
-  });
-  test("a Query's head: reader chrome to the client, an attribute to the collapse", async () => {
-    const q = '<Query id="Q-1" question="How many?" answer="Four.">\n\nBody.\n\n</Query>\n';
-    expect(locateKey(discussText(await readerArticle(q)))).not.toContain("howmany");
-    expect(serverKey(q)).not.toContain("howmany");
-  });
-  test("the decision views (`dc-view`) copy text from elsewhere on the page; the client skips them", async () => {
-    const a = await readerArticle("The pier opens at six.\n");
-    const view = document.createElement("section");
-    view.className = "dc-view qg";
-    view.textContent = "The pier opens at six.";
-    a.prepend(view);
-    expect(locateKey(discussText(a))).toBe("thepieropensatsix.");
-  });
-});

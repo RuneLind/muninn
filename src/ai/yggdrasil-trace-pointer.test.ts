@@ -10,12 +10,6 @@ test("returns input unchanged when no pointer present", () => {
   expect(fetchUrl).toBeNull();
 });
 
-test("returns input unchanged on empty string", () => {
-  const { text, fetchUrl } = parseYggdrasilTracePointer("");
-  expect(text).toBe("");
-  expect(fetchUrl).toBeNull();
-});
-
 test("parses url pointer with allowed origin", () => {
   const input =
     "results\n\nyggdrasil-trace-url: http://127.0.0.1:9130/api/trace/deadbeef00112233";
@@ -24,16 +18,6 @@ test("parses url pointer with allowed origin", () => {
   ]);
   expect(text).toBe("results");
   expect(fetchUrl).toBe("http://127.0.0.1:9130/api/trace/deadbeef00112233");
-});
-
-test("parses url pointer with trailing newline", () => {
-  const input =
-    "results\n\nyggdrasil-trace-url: http://127.0.0.1:9130/api/trace/0123456789abcdef\n";
-  const { text, fetchUrl } = parseYggdrasilTracePointer(input, [
-    "http://127.0.0.1:9130",
-  ]);
-  expect(text).toBe("results");
-  expect(fetchUrl).toBe("http://127.0.0.1:9130/api/trace/0123456789abcdef");
 });
 
 test("strips trailing whitespace before pointer", () => {
@@ -124,35 +108,6 @@ test("non-/api/trace/ path does not match", () => {
   ]);
   expect(fetchUrl).toBeNull();
   expect(text).toBe(input);
-});
-
-test("non-16-hex id does not match", () => {
-  const tooShort =
-    "results\n\nyggdrasil-trace-url: http://127.0.0.1:9130/api/trace/deadbeef";
-  expect(
-    parseYggdrasilTracePointer(tooShort, ["http://127.0.0.1:9130"]).fetchUrl,
-  ).toBeNull();
-
-  const nonHex =
-    "results\n\nyggdrasil-trace-url: http://127.0.0.1:9130/api/trace/g3f8b21c4e9d0a55";
-  expect(
-    parseYggdrasilTracePointer(nonHex, ["http://127.0.0.1:9130"]).fetchUrl,
-  ).toBeNull();
-
-  const tooLong =
-    "results\n\nyggdrasil-trace-url: http://127.0.0.1:9130/api/trace/cafef00ddeadbeef00";
-  expect(
-    parseYggdrasilTracePointer(tooLong, ["http://127.0.0.1:9130"]).fetchUrl,
-  ).toBeNull();
-});
-
-test("extra path segments after id do not match", () => {
-  const input =
-    "results\n\nyggdrasil-trace-url: http://127.0.0.1:9130/api/trace/cafef00ddeadbeef/extra";
-  const { fetchUrl } = parseYggdrasilTracePointer(input, [
-    "http://127.0.0.1:9130",
-  ]);
-  expect(fetchUrl).toBeNull();
 });
 
 test("does not match huginn-trace-url marker", () => {

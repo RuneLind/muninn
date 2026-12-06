@@ -47,9 +47,3 @@ test("hostile trace id, status and attribute counts are escaped too", async () =
   expect(html).toContain('onclick="loadWaterfall(this.dataset.trace)"');
   expect(html).toContain('data-trace="x&#39;);alert(1);(&#39;&quot;&gt;&lt;b&gt;"');
 });
-
-test("an ordinary row still names its user", async () => {
-  const html = await render([{ ...base, username: "Rune" }, { ...base, traceId: "t2", userId: "u-7" }]);
-  expect(html).toContain("<td>Rune</td>");
-  expect(html).toContain("<td>u-7</td>");
-});

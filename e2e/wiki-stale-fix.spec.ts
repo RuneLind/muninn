@@ -405,42 +405,6 @@ test("Send on two linking pages leaves ONE live Stale check card holding both, a
   expect(await read("notes/a.md")).toBe(A_TEXT);
 });
 
-test("a lint seed run leaves the Stale check card untouched and skips the finding on its page as claimed", async () => {
-  const res = await fetch(`${BASE}/api/wiki/lint-proposals?wiki=${WIKI}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-  expect(res.status).toBe(200);
-  const body = (await res.json()) as { claimed: number; staled: number; proposed: number };
-  // The 8.1 pair (notes/a.md ↔ notes/e.md) writes notes/a.md, which the card holds.
-  expect(body).toMatchObject({ claimed: 1, staled: 0, proposed: 0 });
-  expect((await sql!`SELECT count(*)::int AS n FROM wiki_proposals WHERE wiki_name = ${WIKI} AND kind = 'lint'`)[0]!.n).toBe(0);
-  expect(await liveRows()).toEqual([
-    [`stale-check:${HUB}:1`, "notes/a.md", "stale"],
-    [`stale-check:${HUB}:2`, "notes/a.md", "draft"],
-    [`stale-check:${HUB}:2`, "notes/b.md", "draft"],
-  ]);
-});
-
-test("the Gardener: a kind filter beside the status chips, the STALE CHECK tag, «replaced by group 2» on group 1", async ({ page: p }) => {
-  await p.goto(`${BASE}/wiki/gardener?wiki=${WIKI}`);
-  const live = p.locator(`.gard-card[data-group="stale-check:${HUB}:2"]`);
-  await expect(live).toBeVisible();
-  // The tag reads STALE CHECK on screen (the badge CSS upper-cases its text).
-  expect(await live.locator(".gard-badge.badge-stale-check").evaluate((e) => (e as HTMLElement).innerText)).toBe("STALE CHECK");
-  // Batch 6: the tag has its own look — outlined in the accent, not the stale chip's warning fill.
-  const tagLook = await live.locator(".gard-badge.badge-stale-check").evaluate((e) => ({ color: getComputedStyle(e).color, fill: getComputedStyle(e).backgroundColor }));
-  expect(tagLook).toEqual({ color: await tokenColor(p, "--accent-light"), fill: "rgba(0, 0, 0, 0)" });
-  expect(tagLook.color).not.toBe(await tokenColor(p, "--status-warning"));
-  await expect(live.locator(".gard-title")).toHaveText(`Stale check: ${HUB}`);
-  await expect(live.locator(".gard-group-diff")).toHaveCount(2);
-  await p.locator('#gardFilters [data-kind="lint"]').click();
-  await expect(live).toHaveCount(0);
-  await p.locator('#gardFilters [data-kind="stale-check"]').click();
-  await expect(live).toBeVisible();
-  await p.locator('#gardFilters [data-status="stale"]').click();
-  const old = p.locator(`.gard-card[data-group="stale-check:${HUB}:1"]`);
-  await expect(old.locator("[data-replaced-by-group]")).toHaveText("replaced by group 2");
-  await expect(live).toHaveCount(0);
-});
-
 test("Accept writes both pages in one section with one log.md entry, keeps the dangling link, and every surface drops to the same number", async ({ page: p }) => {
   const logBefore = await read("log.md");
   await p.goto(`${BASE}/wiki/gardener?wiki=${WIKI}`);

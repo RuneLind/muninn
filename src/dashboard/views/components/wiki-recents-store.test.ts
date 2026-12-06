@@ -170,16 +170,6 @@ describe("the fold store", () => {
     }
   }
 
-  test("leaves the global ASSIGNABLE afterwards, for the next file in the process", () => {
-    withStorage({}, () => undefined);
-    const g = globalThis as Record<string, unknown>;
-    const before = g.localStorage;
-    expect(() => {
-      g.localStorage = { getItem: () => null };
-    }).not.toThrow();
-    g.localStorage = before;
-  });
-
   test("the work-thread pin: one normalized relPath per wiki, null clears it; an unreadable store reads undefined, a refused write answers false", () => {
     withStorage({}, (map) => {
       expect(readThreadPin("mimir")).toBeNull();

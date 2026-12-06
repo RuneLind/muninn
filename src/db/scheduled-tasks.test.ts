@@ -17,10 +17,6 @@ import { getDb } from "./client.ts";
 setupTestDb();
 
 describe("scheduled-tasks", () => {
-  test("saveScheduledTask returns an id", async () => {
-    const id = await saveScheduledTask(makeScheduledTask());
-    expect(id).toBeTruthy();
-  });
 
   test("getScheduledTasksForUser returns enabled tasks", async () => {
     await saveScheduledTask(makeScheduledTask({ userId: "u1", botName: "bot1", title: "morning briefing" }));

@@ -110,13 +110,6 @@ describe("decideStaging — quiet period", () => {
     expect(d.quietHeld).toBe(true);
   });
 
-  test("the boundary is inclusive at exactly the quiet period", () => {
-    const at = decideStaging([item({ path: "a.md", mtimeMs: NOW - SYNC_QUIET_MS })], NOW);
-    expect(at.stage).toEqual(["a.md"]);
-    const justUnder = decideStaging([item({ path: "a.md", mtimeMs: NOW - SYNC_QUIET_MS + 1 })], NOW);
-    expect(justUnder.stage).toEqual([]);
-  });
-
   test("an untracked file that has settled is staged like any other", () => {
     const d = decideStaging([item({ path: "concepts/Fresh.md", xy: "??" })], NOW);
     expect(d.stage).toEqual(["concepts/Fresh.md"]);

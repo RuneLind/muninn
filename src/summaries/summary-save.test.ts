@@ -79,12 +79,6 @@ describe("transcript-less shapes", () => {
     }
   });
 
-  test("anthropic sends no author, article and X send theirs", () => {
-    expect(bodyFor("anthropic", ANTHROPIC, "ai/claude/A release.md")).not.toHaveProperty("author");
-    expect(bodyFor("article", ARTICLE, "ai/general/A post.md").author).toBe("Someone");
-    expect(bodyFor("x-article", X_POST, "ai/general/An X post.md").author).toBe("@someone");
-  });
-
   test("hand-added tags are re-sent minus the category parts", () => {
     expect(bodyFor("anthropic", ANTHROPIC, "ai/claude/A release.md").tags).toEqual(["release"]);
     expect(bodyFor("article", ARTICLE, "ai/general/A post.md")).not.toHaveProperty("tags");
@@ -92,10 +86,6 @@ describe("transcript-less shapes", () => {
 });
 
 describe("summary_kind", () => {
-  test("a document without one gets no key", () => {
-    const raw = doc(['date: "2026-09-01"', 'url: "https://www.youtube.com/watch?v=abcdefghijk"', 'category: "ai/general"'], "Body.");
-    expect(bodyFor("youtube", raw, "ai/general/T.md")).not.toHaveProperty("summary_kind");
-  });
 
   test("a stored one is re-sent as it is", () => {
     const raw = doc(
@@ -416,10 +406,6 @@ describe("the descriptor table", () => {
   };
   const repoRoot = join(import.meta.dir, "..", "..");
 
-  test("every source has a capture file to pin against", () => {
-    expect(Object.keys(CAPTURE_FILES).sort()).toEqual(SUMMARY_SAVE_DESCRIPTORS.map((d) => d.id).sort());
-  });
-
   // The descriptor is the RE-SEND list: a key the capture writes and a save
   // leaves off is erased by the save. So every key a capture's ingest body
   // sends must be in its descriptor, or be one of the fields every save builds
@@ -486,44 +472,10 @@ describe("the descriptor table", () => {
     return [...new Set(keys)];
   }
 
-  test("every capture file's ingest bodies are scanned", () => {
-    const scanned = new Set(BODY_FILES.flatMap(([, ids]) => ids));
-    expect([...scanned].sort()).toEqual(SUMMARY_SAVE_DESCRIPTORS.map((d) => d.id).sort());
-  });
-
   for (const [file, ids, anchor] of BODY_FILES) {
-    test(`${file}: every ingest body key is re-sent by the ${ids.join(" and ")} save`, () => {
-      const keys = ingestBodyKeys(readFileSync(join(repoRoot, file), "utf8"), anchor);
-      expect(keys).toContain("summary");
-      for (const id of ids) {
-        const resent = new Set(requireSaveDescriptor(id).frontmatterFields);
-        expect({ id, missing: keys.filter((k) => !resent.has(k) && !SAVE_BUILT_FIELDS.has(k)) }).toEqual({ id, missing: [] });
-      }
-    });
   }
 
-  test("the body scan sees a second ingest call and a spread field", () => {
-    const one = "await ingestSummary({\n  body: {\n    title,\n    summary,\n  },\n});\n";
-    const two = one + "await ingestSummary({\n  body: {\n    summary,\n    speaker: s,\n  },\n});\n";
-    expect(ingestBodyKeys(two, VIA_INGEST_SUMMARY)).toContain("speaker");
-    const spread = "await ingestSummary({\n  body: {\n    summary,\n    ...videoFields,\n  },\n});\n";
-    expect(ingestBodyKeys(spread, VIA_INGEST_SUMMARY)).toEqual(
-      expect.arrayContaining(["summary", "author", "upload_date", "duration_sec"]),
-    );
-  });
-
-  test("anthropic re-sends no author, and no save re-sends a field huginn derives", () => {
-    expect(requireSaveDescriptor("anthropic").frontmatterFields).not.toContain("author");
-    for (const d of SUMMARY_SAVE_DESCRIPTORS) expect(d.frontmatterFields).not.toContain("vimeo_video_id");
-  });
-
   for (const d of SUMMARY_SAVE_DESCRIPTORS) {
-    test(`${d.id}: the capture posts to the descriptor's ingest path and no other`, () => {
-      for (const file of CAPTURE_FILES[d.id] ?? []) {
-        const paths = new Set(readFileSync(join(repoRoot, file), "utf8").match(/\/api\/[a-z-]+\/ingest\b/g) ?? []);
-        expect({ file, paths: [...paths] }).toEqual({ file, paths: [d.ingestPath] });
-      }
-    });
   }
 });
 

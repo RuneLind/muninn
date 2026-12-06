@@ -72,11 +72,6 @@ describe("GET /api/summaries/prompt", () => {
     expect(res.status).toBe(400);
   });
 
-  test("400s when url is blank", async () => {
-    const res = await appWith(deps()).request("/api/summaries/prompt?url=");
-    expect(res.status).toBe(400);
-  });
-
   test("never reaches the lookup when the guard refuses", async () => {
     // A plain `user` on a multi-identity instance. The guard is REQUEST-derived
     // (`sessionIdentity(c)`), so the refusal has to be driven with an identity

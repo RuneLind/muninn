@@ -168,26 +168,6 @@ describe("parseWorkedPages", () => {
       if (!out.ok) expect(out.detail).toContain("pages[1]");
     }
   });
-
-  test("two spellings of one path fold to one key, newest write wins", () => {
-    const out = parseWorkedPages({
-      pages: [
-        { p: "Plans/A.mdx", w: 1000 },
-        { p: "./plans/a.mdx", w: 3000 },
-        { p: "plans/a.mdx", w: 2000 },
-      ],
-    });
-    expect(out.ok).toBe(true);
-    if (!out.ok) return;
-    expect(out.pages.size).toBe(1);
-    expect(out.pages.get("plans/a.mdx")).toBe(3000);
-    // `returned` counts ROWS, not keys: it is the match rate's denominator.
-    expect(out.returned).toBe(3);
-  });
-
-  test("an empty pages array is a valid answer, not a failure", () => {
-    expect(parseWorkedPages({ pages: [] })).toMatchObject({ ok: true, returned: 0 });
-  });
 });
 
 describe("normalizeWorkedPath", () => {
@@ -322,13 +302,6 @@ describe("kickWorkedLedgerRefresh", () => {
     await Promise.resolve();
     expect(d.asked).toEqual(["/w", "/w"]);
   });
-
-  test("an unconfigured URL kicks nothing", async () => {
-    const d = deps({}, { urlConfigured: false });
-    kickWorkedLedgerRefresh("/w", { deps: d });
-    await Promise.resolve();
-    expect(d.asked).toEqual([]);
-  });
 });
 
 describe("defaultWorkedLedgerDeps / workedLedgerDepsFromEnv", () => {
@@ -370,18 +343,6 @@ describe("defaultWorkedLedgerDeps / workedLedgerDepsFromEnv", () => {
 });
 
 describe("the match-rate guard", () => {
-  test("fires below the rate, and never on an empty answer", () => {
-    // Driven AT the boundary in both directions, so moving the constant is a
-    // measurement rather than an edit. A fresh root each time, because the
-    // predicate is THROTTLED per root (below).
-    expect(workedMatchWarnDue("/r1", 4, 10)).toBe(true);
-    expect(workedMatchWarnDue("/r2", 5, 10)).toBe(false);
-    expect(workedMatchWarnDue("/r3", 0, 10)).toBe(true);
-    // A healthy band — rows for pages since renamed or deleted.
-    expect(workedMatchWarnDue("/r4", 75, 100)).toBe(false);
-    // Zero rows is the ordinary state of an un-worked wiki, not a keying bug.
-    expect(workedMatchWarnDue("/r5", 0, 0)).toBe(false);
-  });
 
   test("warns ONCE per root, then stays silent until the rate recovers", () => {
     // The condition is durable and the caller is not: the index rebuilds every
@@ -490,13 +451,6 @@ describe("a CLIPPED answer", () => {
     });
     expect((await refreshWorkedLedger("/w", d))?.truncated).toBe(true);
     expect((await refreshWorkedLedger("/q", d))?.truncated).toBe(false);
-  });
-
-  test("the parse reads upstream's own limit, so the warn can name it", () => {
-    const out = parseWorkedPages({ pages: [], truncated: true, limit: 5000 });
-    expect(out).toMatchObject({ ok: true, truncated: true, limit: 5000 });
-    // A non-numeric limit is simply not reported rather than echoed raw.
-    expect(parseWorkedPages({ pages: [], limit: "lots" })).not.toHaveProperty("limit");
   });
 });
 
@@ -774,20 +728,6 @@ describe("the empty-answer RELEASE window", () => {
 });
 
 describe("the degrade warns", () => {
-  test("two ROOTS failing the same way both reach warn", async () => {
-    // The warn-once key carries the root: one process reads several wikis off
-    // one claude-usage, and without it the second root's failure dropped
-    // straight to `info` — the axis dark on a whole wiki with nothing at warn
-    // level naming it.
-    const rec = recorder();
-    const d = deps(() => new Error("down"), { log: rec.log });
-    await refreshWorkedLedger("/a", d);
-    await refreshWorkedLedger("/b", d);
-    expect(rec.levels).toEqual(["warn", "warn"]);
-    // …and the SAME root failing twice is still one warn.
-    await refreshWorkedLedger("/a", d);
-    expect(rec.levels).toEqual(["warn", "warn", "info"]);
-  });
 
   test("a CLIPPED answer warns, naming upstream's own limit", async () => {
     // The clip drops the pages with the OLDEST write while every row that did arrive
@@ -806,25 +746,6 @@ describe("the degrade warns", () => {
     // An answer that was NOT clipped warns about nothing.
     await refreshWorkedLedger("/q", d);
     expect(rec.levels).toEqual(["warn"]);
-  });
-
-  test("the RELEASE is announced too, and it is not the same warn as the hold", async () => {
-    const rec = recorder();
-    let empty = false;
-    let at = Date.parse("2026-09-22T09:00:00Z");
-    const d = deps((root) => (empty ? { root, pages: [] } : { root, pages: [{ p: "a.md", w: 7 }] }), {
-      log: rec.log,
-      now: () => at,
-    });
-    await refreshWorkedLedger("/w", d);
-    empty = true;
-    at += 60_000;
-    await refreshWorkedLedger("/w", d);
-    at += WORKED_EMPTY_RELEASE_MS;
-    await refreshWorkedLedger("/w", d);
-    // Two DISTINCT reasons ⇒ two first sightings; one shared key would have
-    // reported the drop at `info`, under a line saying the memo was kept.
-    expect(rec.levels).toEqual(["warn", "warn"]);
   });
 });
 

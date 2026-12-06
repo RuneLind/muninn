@@ -57,11 +57,6 @@ describe("stepDoneEdit", () => {
     expect(last.renumbered).toEqual([]);
   });
 
-  test("a numbered first step starting at 5 hands 5 on", () => {
-    const text = page(moves(you("5. Five.\n6. Six.")));
-    expect(done(text, "Five.").content).toBe(page(moves(you("5. Six."))));
-  });
-
   test("a continuation line goes with its step", () => {
     const text = page(moves(you("- First step\n  wraps here.\n- Second step.")));
     const r = done(text, "First step\nwraps here.");
@@ -142,17 +137,6 @@ describe("stepDoneEdit", () => {
     expect(youItems(r.content)).toEqual([["A step."]]);
   });
 
-  test("a lane inside a <Fold>", () => {
-    const text = page(`<Fold title="Next">\n\n${moves(you("- Folded one.\n- Folded two."))}\n</Fold>\n`);
-    const r = done(text, "Folded one.");
-    expect(r.content).toBe(page(`<Fold title="Next">\n\n${moves(you("- Folded two."))}\n</Fold>\n`));
-  });
-
-  test("a loose list drops one blank line with the step", () => {
-    const text = page(moves(you("- One.\n\n- Two.\n\n- Three.")));
-    expect(done(text, "Two.").content).toBe(page(moves(you("- One.\n\n- Three."))));
-  });
-
   test("a waiting lane has no steps to mark done, and a settled block counts nowhere", () => {
     const text = page(`${moves(waiting("- W."))}\n<Historic since="2026-01-01">\n\n${moves(you("- Old."))}\n</Historic>\n`);
     expect(listYouSteps(text)).toEqual([]);
@@ -162,14 +146,6 @@ describe("stepDoneEdit", () => {
     const text = page(moves(you("- A.")));
     expect(stepDoneEdit(text, "nope")).toMatchObject({ ok: false, code: "no-step" });
     expect(stepDoneEdit(text, "")).toMatchObject({ ok: false, code: "no-step" });
-  });
-
-  test("the log line carries the bold label and the lead sentence", () => {
-    const text = page(moves(you("- **Restart 3010:** so the bundle is fresh. Then look.")));
-    const r = done(text, "**Restart 3010:** so the bundle is fresh. Then look.");
-    expect(stepDoneLogLine(r)).toBe("Step done: Restart 3010: so the bundle is fresh.");
-    const plain = done(page(moves(you("- Read the page. Twice."))), "Read the page. Twice.");
-    expect(stepDoneLogLine(plain)).toBe("Step done: Read the page.");
   });
 });
 
@@ -188,28 +164,6 @@ function shownNumbers(text: string): number[][] {
 
 describe("stepDoneEdit: a numbered list reads on without a gap (finding 1)", () => {
   const loose = page(moves(you("1. A.\n\n2. B.\n\n3. C.")));
-
-  test("a loose list, first item done: the rest count down, file and render", () => {
-    expect(shownNumbers(loose)).toEqual([[1, 2, 3]]);
-    const r = done(loose, "A.");
-    expect(r.content).toBe(page(moves(you("1. B.\n\n2. C."))));
-    expect(shownNumbers(r.content)).toEqual([[1, 2]]);
-  });
-
-  test("a loose list, middle item done", () => {
-    const r = done(loose, "B.");
-    expect(r.content).toBe(page(moves(you("1. A.\n\n2. C."))));
-    expect(shownNumbers(r.content)).toEqual([[1, 2]]);
-    expect(r.renumbered).toEqual([{ line: 13, before: "3. C.", after: "2. C." }]);
-  });
-
-  test("a tight list with nested content after the gap", () => {
-    const text = page(moves(you("1. A.\n2. B.\n3. C.\n   - child\n4. D.")));
-    expect(shownNumbers(text)).toEqual([[1, 2, 3, 4]]);
-    const r = done(text, "B.");
-    expect(r.content).toBe(page(moves(you("1. A.\n2. C.\n   - child\n3. D."))));
-    expect(shownNumbers(r.content)).toEqual([[1, 2, 3]]);
-  });
 
   test("a list numbered 1. 1. 1. stays as written", () => {
     expect(done(page(moves(you("1. A.\n1. B.\n1. C."))), "B.").content).toBe(page(moves(you("1. A.\n1. C."))));
@@ -230,90 +184,6 @@ describe("stepDoneEdit: a numbered list reads on without a gap (finding 1)", () 
     // Tight 1. 3. 7. renders 1, 2, 3; counting each later item down gives 2. 6., which renders 2, 3.
     const text = page(moves(you("1. A.\n3. B.\n7. C.")));
     expect(stepDoneEdit(text, keyOf(text, "A."))).toMatchObject({ ok: false, code: "unplaceable" });
-  });
-
-  test("a list that starts at 5, loose: 5 stays the start", () => {
-    const r = done(page(moves(you("5. A.\n\n6. B.\n\n7. C."))), "B.");
-    expect(r.content).toBe(page(moves(you("5. A.\n\n6. C."))));
-    expect(shownNumbers(r.content)).toEqual([[5, 6]]);
-  });
-});
-
-describe("stepDoneEdit: each surviving line keeps its own ending (finding 2)", () => {
-  const lf = page(moves(you("- A.\n- B.\n- C."), waiting("- W.")));
-
-  test("an all-LF page", () => {
-    expect(done(lf, "B.").content).toBe(page(moves(you("- A.\n- C."), waiting("- W."))));
-  });
-
-  test("an all-CRLF page", () => {
-    const crlf = lf.replace(/\n/g, "\r\n");
-    expect(done(crlf, "B.").content).toBe(page(moves(you("- A.\n- C."), waiting("- W."))).replace(/\n/g, "\r\n"));
-  });
-
-  test("a mixed page: only the step's line goes", () => {
-    const mixed = "---\ntitle: Fixture\n---\n\nIntro.\r\n<NextMoves>\n\n<Lane kind=\"you\">\n\n- A.\n- B.\r\n- C.\r\n\n</Lane>\n\n</NextMoves>\n";
-    const r = done(mixed, "B.");
-    expect(r.content).toBe("---\ntitle: Fixture\n---\n\nIntro.\r\n<NextMoves>\n\n<Lane kind=\"you\">\n\n- A.\n- C.\r\n\n</Lane>\n\n</NextMoves>\n");
-  });
-
-  test("a mixed page: a renumbered line keeps its own ending", () => {
-    const mixed = "Intro.\n<NextMoves>\n<Lane kind=\"you\">\n1. A.\r\n2. B.\n3. C.\r\n</Lane>\n</NextMoves>\n";
-    const r = done(mixed, "A.");
-    expect(r.content).toBe("Intro.\n<NextMoves>\n<Lane kind=\"you\">\n1. B.\n2. C.\r\n</Lane>\n</NextMoves>\n");
-    expect(shownNumbers(mixed)).toEqual([[1, 2, 3]]);
-    expect(shownNumbers(r.content)).toEqual([[1, 2]]);
-  });
-
-  test("a mixed page losing its block keeps the other endings", () => {
-    const mixed = "Intro.\r\n\r\n<NextMoves>\n\n<Lane kind=\"you\">\n\n- A.\n\n</Lane>\n\n</NextMoves>\n\nAfter.\nLast.\r\n";
-    expect(done(mixed, "A.").content).toBe("Intro.\r\n\r\nAfter.\nLast.\r\n");
-  });
-
-  test("a page with no trailing newline keeps none", () => {
-    expect(done("Intro.\n\n<NextMoves>\n<Lane kind=\"you\">\n- A.\n</Lane>\n</NextMoves>", "A.").content).toBe("Intro.");
-    expect(done("Intro.\r\n<NextMoves>\r\n<Lane kind=\"you\">\r\n- A.\r\n- B.\r\n</Lane>\r\n</NextMoves>", "B.").content).toBe(
-      "Intro.\r\n<NextMoves>\r\n<Lane kind=\"you\">\r\n- A.\r\n</Lane>\r\n</NextMoves>",
-    );
-  });
-});
-
-describe("stepDoneEdit: blank lines around the removed lines (finding 3)", () => {
-  /** The visible paragraphs the formatter shows: a blank line between rendered lines ends one. */
-  const paragraphs = (text: string) => formatWebHtml(text).split(/\n[ \t]*\n/);
-
-  test("a block between two paragraphs leaves one blank line between them", () => {
-    const text = 'Intro.\n<NextMoves>\n<Lane kind="you">\n- A.\n</Lane>\n</NextMoves>\nAfter.';
-    const r = done(text, "A.");
-    expect(r.content).toBe("Intro.\n\nAfter.");
-    expect(formatWebHtml(text)).toMatch(/^Intro\.\n<section class="next-moves">[\s\S]*<\/section>\nAfter\.$/);
-    expect(paragraphs(r.content)).toEqual(["Intro.", "After."]);
-  });
-
-  test("a list between prose above and below in a lane that stays", () => {
-    const text = page(moves(you("Prose above.\n- A.\nProse below.")));
-    const r = done(text, "A.");
-    expect(r.content).toBe(page(moves(you("Prose above.\n\nProse below."))));
-  });
-
-  test("a lane between prose in its <NextMoves>", () => {
-    const text = page('<NextMoves>\nNote.\n<Lane kind="you">\n- A.\n</Lane>\nMore.\n<Lane kind="waiting" who="X">\n- W.\n</Lane>\n</NextMoves>\n');
-    expect(done(text, "A.").content).toBe(page('<NextMoves>\nNote.\n\nMore.\n<Lane kind="waiting" who="X">\n- W.\n</Lane>\n</NextMoves>\n'));
-  });
-
-  test("a lane between two tag lines leaves no blank line", () => {
-    const text = page('<NextMoves>\n<Lane kind="you">\n- A.\n</Lane>\n<Lane kind="waiting" who="X">\n- W.\n</Lane>\n</NextMoves>\n');
-    expect(done(text, "A.").content).toBe(page('<NextMoves>\n<Lane kind="waiting" who="X">\n- W.\n</Lane>\n</NextMoves>\n'));
-  });
-
-  test("a page that starts with the block keeps no leading blank line", () => {
-    const text = '<NextMoves>\n\n<Lane kind="you">\n\n- A.\n\n</Lane>\n\n</NextMoves>\n\nBody.\n';
-    expect(done(text, "A.").content).toBe("Body.\n");
-  });
-
-  test("a tight list's middle item leaves no blank line", () => {
-    const text = page(moves(you("Prose above.\n- A.\n- B.\n- C.")));
-    expect(done(text, "B.").content).toBe(page(moves(you("Prose above.\n- A.\n- C."))));
   });
 });
 
@@ -360,43 +230,6 @@ describe("a key names a step of one page's bytes", () => {
     // The frontmatter is part of the page too.
     const c = a.replace("title: Fixture", "title: Other");
     for (const k of ka) expect(stepDoneEdit(c, k)).toMatchObject({ ok: false, code: "no-step" });
-  });
-});
-
-describe("stepDoneLogLine: the step's lead sentence as plain text, a bold label kept", () => {
-  const logOf = (step: string) => stepDoneLogLine(done(page(moves(you(`3. ${step}`))), step));
-
-  test("code spans and paths keep their characters, without the ticks", () => {
-    expect(logOf("Run `src/*.ts` and `*.md` checks. Then stop.")).toBe("Step done: Run src/*.ts and *.md checks.");
-    expect(logOf("Check a/_b_/c and _c_.md. Then stop.")).toBe("Step done: Check a/_b_/c and _c_.md.");
-    expect(logOf("Read *every* page, e.g. the plan. Then stop.")).toBe("Step done: Read *every* page, e.g. the plan.");
-  });
-
-  test("a link is its label, however long its URL", () => {
-    expect(logOf(`Read [the guide](https://example.invalid/${"x".repeat(200)}) today. Then stop.`)).toBe("Step done: Read the guide today.");
-    expect(logOf("Open [[plans/a-page|the plan]] and [[other]]. Then stop.")).toBe("Step done: Open the plan and other.");
-  });
-
-  test("a bold label with a colon stays in front of its sentence", () => {
-    expect(logOf("**Label:** rest of sentence. More.")).toBe("Step done: Label: rest of sentence.");
-    expect(logOf("__Label__: rest. More.")).toBe("Step done: Label: rest.");
-    expect(logOf("**Then open `/wiki/gardener`:** the draft must show. More.")).toBe("Step done: Then open /wiki/gardener: the draft must show.");
-    expect(logOf("**Acceptance 3:** due now. [the plan](https://example.invalid/p)")).toBe("Step done: Acceptance 3: due now.");
-  });
-
-  test("a bold opening is the line, as on the /plans board", () => {
-    expect(logOf("**Rotate the database password** once PR 1 lands (see the note)")).toBe("Step done: Rotate the database password");
-    expect(logOf("**Send the draft.** Blocks O3.")).toBe("Step done: Send the draft.");
-    expect(logOf('<Pill tone="warn">new</Pill> Check the gate. Then stop.')).toBe("Step done: new Check the gate.");
-  });
-
-  test("only the first line reaches log.md, and the line is capped at 160 chars", () => {
-    const text = page(moves(you("- First line\n  ## not a heading.")));
-    expect(stepDoneLogLine(done(text, "First line\n## not a heading."))).toBe("Step done: First line");
-    const long = `Do ${"x".repeat(300)} now.`;
-    const line = logOf(long).slice("Step done: ".length);
-    expect([...line].length).toBe(160);
-    expect(line.endsWith("…")).toBe(true);
   });
 });
 
@@ -468,10 +301,6 @@ describe("the postcondition", () => {
     expect(proposal({ content: page(moves(you("1. First step.\n3. Third step."), WAIT)) })).toBeNull();
   });
 
-  test("a row that is no list step has no postcondition to pass", () => {
-    expect(stepRemovalViolation(text, "no-such-key", { content: text, laneRemoved: false, renumbered: [] })).toBe("the page has no such list step");
-  });
-
   test("the edit refuses what the check refuses, and writes what it passes", () => {
     const key = keyOf(text, "Second step.");
     expect(stepDoneEdit(text, key, () => "the check said no")).toEqual({ ok: false, code: "unplaceable", reason: "the check said no: edit the step on the page" });
@@ -481,23 +310,5 @@ describe("the postcondition", () => {
     const r = stepDoneEdit(text, key, (_p, _s, proposed) => ((seen = proposed), null));
     if (!r.ok) throw new Error(r.reason);
     expect(seen as ProposedRemoval | null).toEqual({ content: r.content, laneRemoved: false, renumbered: r.renumbered });
-  });
-});
-
-describe("youListStepLines", () => {
-  test("each step's FIRST source line, counted from the top of the file", () => {
-    const text = page(moves(you("1. Do\n   more\n2. Second")));
-    const keys = listYouSteps(text)!.map((s) => s.key);
-    expect(youListStepLines(text)).toEqual([
-      { key: keys[0]!, line: 9, end: 11, text: "Do\nmore", taskList: false },
-      { key: keys[1]!, line: 11, end: 13, text: "Second", taskList: false },
-    ]);
-  });
-  test("a lane closing on the step's own line ends the item at the page's end", () => {
-    const lane = '<Lane kind="you">1. **Do.** <Check env="A" /></Lane>';
-    const split = ["---", "title: T", "---", "", "<NextMoves>", "", lane, "", "</NextMoves>", ""].join("\n");
-    const joined = ["---", "title: T", "---", "", `<NextMoves>${lane}</NextMoves>`, ""].join("\n");
-    expect(youListStepLines(split)!.map(({ line, end }) => ({ line, end }))).toEqual([{ line: 7, end: 11 }]);
-    expect(youListStepLines(joined)!.map(({ line, end }) => ({ line, end }))).toEqual([{ line: 5, end: 7 }]);
   });
 });

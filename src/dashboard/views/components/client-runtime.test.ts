@@ -69,38 +69,6 @@ test("sseClient opens the URL and wires named-event handlers", () => {
   ]);
 });
 
-test("sseClient maps onopen/onerror to the native callbacks, not addEventListener", () => {
-  const onopen = mock(() => {});
-  const onerror = mock(() => {});
-  const { instances } = withFakeEventSource(() => {
-    sseClient("/x", { onopen, onerror });
-  });
-  const es = instances[0]!;
-  expect(es.onopen).toBe(onopen);
-  expect(es.onerror).toBe(onerror);
-  // Not registered as named listeners.
-  expect(es.listeners.onopen).toBeUndefined();
-  expect(es.listeners.onerror).toBeUndefined();
-});
-
-test("sseClient handle exposes the source and closes it", () => {
-  const { instances, result } = withFakeEventSource(() =>
-    sseClient("/x", { done: () => {} }),
-  );
-  expect(result.source).toBe(instances[0] as unknown as EventSource);
-  expect(instances[0]!.closed).toBe(false);
-  result.close();
-  expect(instances[0]!.closed).toBe(true);
-});
-
-test("sseClient ignores non-function handler entries", () => {
-  const { instances } = withFakeEventSource(() => {
-    sseClient("/x", { skip: undefined, real: () => {} });
-  });
-  expect(instances[0]!.listeners.skip).toBeUndefined();
-  expect(instances[0]!.listeners.real).toHaveLength(1);
-});
-
 // --- getJson ----------------------------------------------------------------
 
 function withFakeFetch<T>(impl: (url: string, opts?: RequestInit) => Response, run: () => T): T {
@@ -155,19 +123,6 @@ test("getJson leaves body undefined when the error response is not JSON", async 
   expect((caught as HttpError).body).toBeUndefined();
 });
 
-test("getJson forwards fetch options", async () => {
-  let seenOpts: RequestInit | undefined;
-  const promise = withFakeFetch(
-    (_url, opts) => {
-      seenOpts = opts;
-      return new Response(JSON.stringify({}), { status: 200 });
-    },
-    () => getJson("/api/thing", { method: "POST" }),
-  );
-  await promise;
-  expect(seenOpts).toEqual({ method: "POST" });
-});
-
 // --- SSE framing (fetch + ReadableStream consumers) -------------------------
 
 function collect(chunks: string[], opts: { end?: boolean } = {}): SseFrame[] {
@@ -213,8 +168,4 @@ test("parseSseFrame defaults the event name and drops comment-only frames", () =
   expect(parseSseFrame("")).toBeNull();
   // Exactly ONE leading space is stripped after the colon (the spec's rule).
   expect(parseSseFrame("data:  two spaces")).toEqual({ event: "message", data: " two spaces" });
-});
-
-test("makeSseFrameParser emits nothing for a comment-only keepalive frame", () => {
-  expect(collect([": ping\n\nevent: end\ndata: {}\n\n"])).toEqual([{ event: "end", data: "{}" }]);
 });

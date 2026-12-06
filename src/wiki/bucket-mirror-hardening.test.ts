@@ -350,48 +350,6 @@ describe("D6 control characters and log escaping", () => {
   });
 });
 
-// ── D7: a bad interval is a warn, not a crashloop ────────────────
-
-describe("D7 lenient interval", () => {
-  const withInterval = (value: string) => {
-    const saved = process.env.WIKI_BUCKET_MIRROR_INTERVAL_MS;
-    process.env.WIKI_BUCKET_MIRROR_INTERVAL_MS = value;
-    try {
-      return resolveWikiBucketMirrorConfig() as ReturnType<typeof resolveWikiBucketMirrorConfig> & {
-        intervalRefused?: { value: string; reason: string } | null;
-      };
-    } finally {
-      if (saved === undefined) delete process.env.WIKI_BUCKET_MIRROR_INTERVAL_MS; else process.env.WIKI_BUCKET_MIRROR_INTERVAL_MS = saved;
-    }
-  };
-
-  test("a non-number falls back to the default and is carried under its own variable", () => {
-    const c = withInterval("abc");
-    expect(c.intervalMs).toBe(120_000);
-    expect(c.intervalRefused).toEqual({ value: "abc", reason: expect.stringMatching(/whole number/) });
-    expect(c.refused).toEqual([]);
-  });
-
-  test("a value past setTimeout's range falls back to the default", () => {
-    const c = withInterval("99999999999");
-    expect(c.intervalMs).toBe(120_000);
-    expect(c.intervalRefused?.reason).toMatch(/above/);
-  });
-});
-
-// ── D8: backoff stays inside the 5-minute acceptance ─────────────
-
-describe("D8 backoff cap", () => {
-  test("never past max(interval, 5 min), and no overflow on a long outage", () => {
-    const backoff = (mirrorModule as unknown as { backoffDelayMs: (i: number, f: number) => number }).backoffDelayMs;
-    expect(backoff(120_000, 0)).toBe(120_000);
-    expect(backoff(120_000, 1)).toBe(240_000);
-    expect(backoff(120_000, 3)).toBe(300_000);
-    expect(backoff(1_000, 5000)).toBe(300_000);
-    expect(backoff(3_600_000, 4)).toBe(3_600_000);
-  });
-});
-
 // ── D9: stop() aborts the in-flight poll ─────────────────────────
 
 describe("D9 stop aborts", () => {

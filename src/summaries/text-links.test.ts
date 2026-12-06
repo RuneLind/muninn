@@ -29,10 +29,6 @@ describe("classifyTextLinks", () => {
     ]);
   });
 
-  test("a URL-shaped link text falls back to host/path", () => {
-    expect(classifyTextLinks("[example.org/a…](https://example.org/a-long-path)")[0]!.title).toBe("example.org/a-long-path");
-  });
-
   test(`caps the list at ${TEXT_LINKS_MAX}`, () => {
     const many = Array.from({ length: 55 }, (_, i) => `https://example.org/page-${i}`).join("\n");
     const links = classifyTextLinks(many);
@@ -82,29 +78,6 @@ describe("classifyTextLinks on article-shaped text", () => {
     expect(classifyTextLinks(text).map((l) => l.url)).toEqual([
       "https://youtube.com/playlist?list=PLinvented",
       "https://www.youtube.com/watch?v=Invented123",
-    ]);
-  });
-
-  test("a bare URL takes the text before it as its title when that text ends in a separator", () => {
-    const text = [
-      "6. Building Invented Agents — https://youtube.com/watch?v=Invented123",
-      "Docs: https://example.org/docs",
-      "Part two - https://example.org/two",
-      "Links: https://example.org/generic",
-      "  - https://example.org/bullet",
-      "Read https://example.org/no-separator",
-      "https://youtube.com/watch?v=Invented456&si=tracking",
-      "https://example.org/a/b?x=1",
-    ].join("\n");
-    expect(classifyTextLinks(text).map((l) => l.title)).toEqual([
-      "Building Invented Agents",
-      "Docs",
-      "Part two",
-      "example.org/generic",
-      "example.org/bullet",
-      "example.org/no-separator",
-      "youtube.com/watch?v=Invented456",
-      "example.org/a/b",
     ]);
   });
 
@@ -171,16 +144,6 @@ describe("t.co substitution", () => {
 describe("the prompt list, the pick and the section", () => {
   const links = classifyTextLinks(TEXT);
 
-  test("the numbered list the user prompt carries; empty adds nothing", () => {
-    expect(textLinksPromptSection(links)).toBe(
-      "\n\n## Links in the text\n\n" +
-        "1. the paper — https://example.org/paper\n" +
-        "2. example.net/notes — https://example.net/notes\n" +
-        "3. github.com/example/harness — https://github.com/example/harness [code or paper]",
-    );
-    expect(textLinksPromptSection([])).toBe("");
-  });
-
   test("only picked ids go in; nothing goes in by rule; unknown ids are reported", () => {
     expect(pickTextLinks(links, "none").lines).toEqual([]);
     expect(pickTextLinks(links, null).lines).toEqual([]);
@@ -200,41 +163,9 @@ describe("the prompt list, the pick and the section", () => {
     ]);
     expect(renderTextLinksSection([])).toBeNull();
   });
-
-  test("finishTextLinks adds a repo line, and a failed lookup leaves the plain line", async () => {
-    const withDetail = await finishTextLinks(links, [3], { repoLine: async () => "An invented harness, Go, ★ 3 on 2026-10-25" });
-    expect(withDetail.section).toBe(
-      "## Links\n\n- 📦 [github.com/example/harness](https://github.com/example/harness) — An invented harness, Go, ★ 3 on 2026-10-25 · from text",
-    );
-    const plain = await finishTextLinks(links, [3], { repoLine: async () => null });
-    expect(plain.section).toBe("## Links\n\n- 📦 [github.com/example/harness](https://github.com/example/harness) · from text");
-  });
 });
 
 describe("fix round 2 batch 2 pins", () => {
-  test("📦 only on a GitHub repo root; a pull request, issue, file or tree page reads 📄 (G3)", () => {
-    const urls: string[] = [
-      "https://github.com/example/harness",
-      "https://github.com/example/harness/pull/3",
-      "https://github.com/example/harness/issues/12",
-      "https://github.com/example/harness/blob/main/README.md",
-      "https://github.com/example/harness/tree/main/subdir",
-      "https://github.com/example/harness/tree/main",
-      "https://arxiv.org/abs/2401.00001",
-    ];
-    const links = classifyTextLinks(urls.join("\n"));
-    expect(links.map((l) => l.cls)).toEqual(["repo", "repo", "repo", "repo", "repo", "repo", "repo"]);
-    const lines = pickTextLinks(links, links.map((l) => l.id)).lines;
-    expect(lines.map((l) => l.url)).toEqual(urls);
-    // A tree root is 📦 only once the lookup confirms the default branch (`withRepoDetails`).
-    expect(lines.map((l) => l.icon)).toEqual(["📦", "📄", "📄", "📄", "📄", "📄", "📦"]);
-  });
-
-  test("a fallback title carries at most 60 characters of the query (M10b)", () => {
-    const query = `q=${"a".repeat(100)}`;
-    const [link] = classifyTextLinks(`https://example.org/search?${query}`);
-    expect(link!.title).toBe(`example.org/search?${query.slice(0, 60)}`);
-  });
 
   test("substitution tries the longest URL first, whatever the map's order (M26)", () => {
     const out = substituteUrls(

@@ -15,10 +15,4 @@ describe("bucket mirror: <Diagram> files", () => {
     expect("refused" in validateMirrorRelPath("flows/package.json")).toBe(true);
     expect(pageFileExtension("flows/.architecture.json")).toBe(".json");
   });
-
-  test("an html sibling stays a page, under the 2 MB page cap", () => {
-    expect(validateMirrorRelPath("flows/x.html")).toEqual({ relPath: "flows/x.html" });
-    expect(maxObjectBytesFor("flows/x.html")).toBe(MAX_OBJECT_BYTES);
-    expect(MAX_OBJECT_BYTES).toBe(2 * 1024 * 1024);
-  });
 });

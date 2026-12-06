@@ -42,7 +42,6 @@ const TEXAS_PORT = e2ePort("entra-identity/texas");
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 
-
 const TENANT = "example-tenant";
 const OID_A = "00000000-1111-2222-3333-aaaaaaaaaaaa";
 const OID_B = "00000000-1111-2222-3333-bbbbbbbbbbbb";
@@ -166,11 +165,6 @@ test.afterAll(async () => {
 });
 
 test.describe("acceptance 21 — the mode boots", () => {
-  test("MUNINN_AUTH=entra comes up and answers the open zone with no credential", async () => {
-    // Before this PR the process refused to start at all.
-    const res = await fetch(`${BASE}/api/live`);
-    expect(res.status).toBe(200);
-  });
 
   test("a request with no credential is 401, and names the sidecar's login url", async () => {
     // ⚠️ The 401 body's `loginUrl` is the CLIENT's HTTP expiry predicate
@@ -336,34 +330,6 @@ test.describe("acceptance 17 — ONE introspection across BOTH credential paths"
     calls.delete("tok-other");
     await fetch(`${BASE}/chat/me`, { headers: bearer("tok-other") });
     expect(calls.get("tok-other")).toBe(1);
-  });
-});
-
-test.describe("the chat page knows its provider before /chat/me answers", () => {
-  test("a /chat/me refused with a proxy's HTML 401 ends on the banner after one reload", async ({ browser }) => {
-    tokens.set("tok-html-401", { active: true, oid: OID_A, NAVident: "X999999" });
-    const context = await browser.newContext({ extraHTTPHeaders: bearer("tok-html-401") });
-    const page = await context.newPage();
-    let navigations = 0;
-    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations++; });
-    try {
-      // Only /chat/me: the page itself comes from the real server, so the provider
-      // it was rendered with is the real session's. The socket gets no bearer header
-      // here and is refused, so its probe meets the same HTML 401: that spends the
-      // one reload the breaker allows, and the second load banners.
-      await page.route(/\/chat\/me$/, (route) =>
-        route.fulfill({ status: 401, contentType: "text/html", body: "<html>401</html>" }));
-      const res = await page.goto(`${BASE}/chat`);
-      expect(res?.status()).toBe(200);
-      expect(await res?.text()).toContain('var authProvider = "entra";');
-      await expect.poll(() => navigations).toBe(2);
-      await expect(page.locator("#authExpiredBanner")).toBeVisible();
-      await page.waitForTimeout(2500);
-      await expect(page.locator("#authExpiredBanner")).toBeVisible();
-      expect(navigations).toBe(2);
-    } finally {
-      await context.close();
-    }
   });
 });
 

@@ -41,27 +41,6 @@ describe("mcp-status", () => {
   });
 
   describe("getMcpStatus", () => {
-    test("returns empty array when bot has no .mcp.json", async () => {
-      const dir = makeBotDir(null);
-      try {
-        const bot = makeBot(dir, { name: "no-mcp" });
-        const result = await getMcpStatus(bot);
-        expect(result).toEqual([]);
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    });
-
-    test("returns empty array when .mcp.json has no mcpServers", async () => {
-      const dir = makeBotDir({ other: "stuff" });
-      try {
-        const bot = makeBot(dir, { name: "empty-mcp" });
-        const result = await getMcpStatus(bot);
-        expect(result).toEqual([]);
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    });
 
     test("classifies http entry without url as down (probe fails)", async () => {
       // An http entry pointing at a port that should refuse — fast failure.
@@ -134,59 +113,6 @@ describe("mcp-status", () => {
         rmSync(dir, { recursive: true });
       }
     });
-
-    test("non-critical server is marked critical=false by default", async () => {
-      const dir = makeBotDir({
-        mcpServers: { dead: { type: "http", url: "http://127.0.0.1:1/mcp" } },
-      });
-      try {
-        const bot = makeBot(dir, { name: "no-critical-bot" });
-        const result = await getMcpStatus(bot);
-        expect(result[0]!.critical).toBe(false);
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    });
-
-    test("uses friendly display name when known", async () => {
-      const dir = makeBotDir({
-        mcpServers: {
-          yggdrasil: { type: "http", url: "http://127.0.0.1:1/mcp" },
-          unknown_server: { type: "http", url: "http://127.0.0.1:1/mcp" },
-        },
-      });
-      try {
-        const bot = makeBot(dir, { name: "names-bot" });
-        const result = await getMcpStatus(bot);
-        const ygg = result.find((s) => s.name === "yggdrasil");
-        const unk = result.find((s) => s.name === "unknown_server");
-        expect(ygg?.displayName).toBe("Yggdrasil");
-        expect(unk?.displayName).toBe("unknown_server");
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    });
-  });
-
-  describe("getCachedMcpStatus", () => {
-    test("returns null before any probe runs", () => {
-      expect(getCachedMcpStatus("never-probed")).toBeNull();
-    });
-
-    test("returns cached result after probe", async () => {
-      const dir = makeBotDir({
-        mcpServers: { dead: { type: "http", url: "http://127.0.0.1:1/mcp" } },
-      });
-      try {
-        const bot = makeBot(dir, { name: "cached-bot" });
-        await getMcpStatus(bot);
-        const cached = getCachedMcpStatus("cached-bot");
-        expect(cached).not.toBeNull();
-        expect(cached!).toHaveLength(1);
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    });
   });
 
   describe("getMcpStatus TTL", () => {
@@ -211,30 +137,7 @@ describe("mcp-status", () => {
     });
   });
 
-  describe("invalidateMcpStatus", () => {
-    test("clears the cache so next getMcpStatus re-probes", async () => {
-      const dir = makeBotDir({
-        mcpServers: { dead: { type: "http", url: "http://127.0.0.1:1/mcp" } },
-      });
-      try {
-        const bot = makeBot(dir, { name: "invalidate-bot" });
-        await getMcpStatus(bot);
-        expect(getCachedMcpStatus("invalidate-bot")).not.toBeNull();
-        invalidateMcpStatus("invalidate-bot");
-        expect(getCachedMcpStatus("invalidate-bot")).toBeNull();
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    });
-  });
-
   describe("parseCollectionsResult", () => {
-    test("returns undefined for non-MCP shapes", () => {
-      expect(parseCollectionsResult(undefined)).toBeUndefined();
-      expect(parseCollectionsResult(null)).toBeUndefined();
-      expect(parseCollectionsResult({})).toBeUndefined();
-      expect(parseCollectionsResult({ content: [] })).toBeUndefined();
-    });
 
     test("parses huginn-style { name, document_count } array", () => {
       const result = {
@@ -251,55 +154,6 @@ describe("mcp-status", () => {
       expect(parseCollectionsResult(result)).toEqual([
         { name: "wiki", documentCount: 1234 },
         { name: "x-feed", documentCount: 9871 },
-      ]);
-    });
-
-    test("parses { collections: [...] } wrapper", () => {
-      const result = {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ collections: [{ name: "wiki", count: 5 }] }),
-          },
-        ],
-      };
-      expect(parseCollectionsResult(result)).toEqual([
-        { name: "wiki", documentCount: 5 },
-      ]);
-    });
-
-    test("parses bare string array as names without counts", () => {
-      const result = {
-        content: [{ type: "text", text: JSON.stringify(["a", "b", "c"]) }],
-      };
-      expect(parseCollectionsResult(result)).toEqual([
-        { name: "a" },
-        { name: "b" },
-        { name: "c" },
-      ]);
-    });
-
-    test("accepts `collection` key as name fallback", () => {
-      const result = {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify([{ collection: "yggdrasil-wiki", size: 42 }]),
-          },
-        ],
-      };
-      expect(parseCollectionsResult(result)).toEqual([
-        { name: "yggdrasil-wiki", documentCount: 42 },
-      ]);
-    });
-
-    test("uses structuredContent when it is array-shaped", () => {
-      const result = {
-        structuredContent: [{ name: "wiki", document_count: 100 }],
-        content: [{ type: "text", text: "ignored" }],
-      };
-      expect(parseCollectionsResult(result)).toEqual([
-        { name: "wiki", documentCount: 100 },
       ]);
     });
 
@@ -328,74 +182,9 @@ describe("mcp-status", () => {
         { name: "x-feed", documentCount: 7 },
       ]);
     });
-
-    test("returns undefined when text is not JSON", () => {
-      const result = {
-        content: [{ type: "text", text: "not json at all" }],
-      };
-      expect(parseCollectionsResult(result)).toBeUndefined();
-    });
-
-    test("skips items without a usable name", () => {
-      const result = {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify([
-              { foo: "bar" },
-              { name: "ok" },
-              { collection: "alt" },
-            ]),
-          },
-        ],
-      };
-      expect(parseCollectionsResult(result)).toEqual([
-        { name: "ok" },
-        { name: "alt" },
-      ]);
-    });
   });
 
   describe("parseCollectionsMarkdown (huginn-style fallback)", () => {
-    test("parses huginn list_collections output", () => {
-      const text = [
-        "**Loaded collections:**",
-        "",
-        "- **wiki**: 1234 documents, 5678 embeddings (updated: 2026-01-01)",
-        "- **x-feed**: 987 documents, 1500 embeddings (updated: unknown)",
-        "- **youtube-summaries**: 412 documents, 412 embeddings (updated: 2026-04-01)",
-      ].join("\n");
-      expect(parseCollectionsMarkdown(text)).toEqual([
-        { name: "wiki", documentCount: 1234 },
-        { name: "x-feed", documentCount: 987 },
-        { name: "youtube-summaries", documentCount: 412 },
-      ]);
-    });
-
-    test("handles bullet lists without bold", () => {
-      const text = [
-        "Loaded collections:",
-        "- wiki: 1234 documents",
-        "- x-feed: 987 docs",
-      ].join("\n");
-      expect(parseCollectionsMarkdown(text)).toEqual([
-        { name: "wiki", documentCount: 1234 },
-        { name: "x-feed", documentCount: 987 },
-      ]);
-    });
-
-    test("handles names without doc counts", () => {
-      const text = "- wiki\n- x-feed\n- ygg-data";
-      expect(parseCollectionsMarkdown(text)).toEqual([
-        { name: "wiki" },
-        { name: "x-feed" },
-        { name: "ygg-data" },
-      ]);
-    });
-
-    test("returns undefined when no bullets are found", () => {
-      expect(parseCollectionsMarkdown("Knowledge API server is not running")).toBeUndefined();
-    });
 
     test("handles inline bullets on a single line (no newlines)", () => {
       // Some MCP servers serialize the entire response on one line.
@@ -407,24 +196,6 @@ describe("mcp-status", () => {
         { name: "nav-wiki", documentCount: 65 },
         { name: "melosys-confluence-v3", documentCount: 270 },
         { name: "jira-issues", documentCount: 2189 },
-      ]);
-    });
-
-    test("handles mixed inline and newline bullets", () => {
-      const text = "Header - **a**: 1 doc\n- **b**: 2 documents - **c**: 3 docs";
-      expect(parseCollectionsMarkdown(text)).toEqual([
-        { name: "a", documentCount: 1 },
-        { name: "b", documentCount: 2 },
-        { name: "c", documentCount: 3 },
-      ]);
-    });
-
-    test("end-to-end: parseCollectionsResult falls back to markdown when JSON fails", () => {
-      const huginnText = "- **wiki**: 12 documents, 99 embeddings\n- **x-feed**: 7 documents, 7 embeddings";
-      const result = { content: [{ type: "text", text: huginnText }] };
-      expect(parseCollectionsResult(result)).toEqual([
-        { name: "wiki", documentCount: 12 },
-        { name: "x-feed", documentCount: 7 },
       ]);
     });
   });

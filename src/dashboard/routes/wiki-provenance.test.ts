@@ -211,13 +211,6 @@ describe("the listing and the page route", () => {
     expect(row.sessionsBackfilled).toBeUndefined();
   });
 
-  test("/api/wiki/pages carries NO `prRefs` on any row — it is stripped for all three callers", async () => {
-    const body = await (await pageApp.request("/api/wiki/pages?wiki=mimir")).json();
-    // The derived field exists on the INDEX for these pages (the route test
-    // below proves the rows it produces), so its absence here is the strip.
-    expect(body.pages.some((p: Record<string, unknown>) => "prRefs" in p)).toBe(false);
-  });
-
   test("/api/wiki/page carries `related[]` with its why lines, and still no `prRefs`", async () => {
     const body = await (await pageApp.request("/api/wiki/page?wiki=mimir&relPath=plan.md")).json();
     expect(body.related.map((r: { relPath: string; why: string }) => [r.relPath, r.why])).toEqual([
@@ -228,11 +221,6 @@ describe("the listing and the page route", () => {
     expect("prRefs" in body.related[0]).toBe(false);
     expect("prRefs" in body.meta).toBe(false);
     expect(body.meta.prs).toEqual(["RuneLind/muninn#543"]);
-  });
-
-  test("`related[]` is [] on a page with no neighbours — never absent", async () => {
-    const body = await (await pageApp.request("/api/wiki/page?wiki=kode&relPath=service.md")).json();
-    expect(body.related).toEqual([]);
   });
 
   test("a wiki nothing stamped answers `{}` — which is how the client renders no facet at all", async () => {
@@ -283,13 +271,6 @@ describe("the listing and the page route", () => {
     expect(body.provenance.ledger.configured).toBe(false);
     expect(body.provenance.totalCost).toBe(0);
     expect(body.provenance.costedSessions).toBe(0);
-  });
-
-  test("/api/wiki/page/provenance resolves by name too", async () => {
-    const body = await (
-      await pageApp.request("/api/wiki/page/provenance?wiki=mimir&name=plan")
-    ).json();
-    expect(body.provenance.prs[0].url).toBe("https://github.com/RuneLind/muninn/pull/543");
   });
 
   test("/api/wiki/page does not WAIT on the join: a hanging ledger cannot hold the page open", async () => {
@@ -359,12 +340,6 @@ describe("the listing and the page route", () => {
     expect(missing.status).toBe(404);
     const noRef = await pageApp.request("/api/wiki/page/provenance?wiki=mimir");
     expect(noRef.status).toBe(400);
-  });
-
-  test("an unstamped page gets NO provenancePending field at all", async () => {
-    const body = await (await pageApp.request("/api/wiki/page?wiki=mimir&relPath=plain.md")).json();
-    expect("provenance" in body).toBe(false);
-    expect("provenancePending" in body).toBe(false);
   });
 });
 

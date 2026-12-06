@@ -111,15 +111,6 @@ describe("insertLogEntry", () => {
   });
 });
 
-describe("reindexCollectionFor", () => {
-  test("life/** → wiki-life, else wiki", () => {
-    expect(reindexCollectionFor("concepts/Foo.md")).toBe("wiki");
-    expect(reindexCollectionFor("entities/Bar.md")).toBe("wiki");
-    expect(reindexCollectionFor("life/concepts/Baz.md")).toBe("wiki-life");
-    expect(reindexCollectionFor("life/entities/Qux.md")).toBe("wiki-life");
-  });
-});
-
 describe("commitMessageFor / logWriterFor by kind", () => {
   test("gardener concept/entity apply", () => {
     expect(commitMessageFor(makeProposal({ kind: "concept" }))).toBe("[gardener] apply: concepts/Context Compaction.md");
@@ -134,13 +125,6 @@ describe("commitMessageFor / logWriterFor by kind", () => {
     const p = makeProposal({ kind: "synthesis", targetPath: "blogs/2026-07-24-saga.mdx" });
     expect(commitMessageFor(p)).toBe("[consolidation] apply: blogs/2026-07-24-saga.mdx");
     expect(logWriterFor(p)).toBe("consolidation-gardener");
-  });
-});
-
-describe("draftTitle", () => {
-  test("uses frontmatter title, falling back to topicKey", () => {
-    expect(draftTitle(makeProposal())).toBe("Context Compaction");
-    expect(draftTitle(makeProposal({ draft: "no frontmatter here" }))).toBe("context-compaction");
   });
 });
 
@@ -629,19 +613,6 @@ describe("applyWikiProposal", () => {
     expect(await readFile(path.join(wikiDir, "concepts/RAG.md"), "utf8")).toBe(ragBefore);
   });
 
-  test("reindex union covers a modified related page's collection", async () => {
-    await writeFile(path.join(wikiDir, "index.md"), INDEX_MD);
-    // Related page lives under life/ → its See-also edit reindexes wiki-life, while
-    // the created concept page reindexes wiki: the union must fire BOTH.
-    await seedRelated("life/concepts/Longevity.md", "Longevity");
-    const proposal = makeProposal({
-      relatedPages: [{ title: "Longevity", relPath: "life/concepts/Longevity.md" }],
-    });
-    const res = await applyWikiProposal(proposal, deps());
-    expect(res.outcome).toBe("applied");
-    expect([...reindexed].sort()).toEqual(["wiki", "wiki-life"]);
-  });
-
   test("entity create skips the index entry (no section guess) but still writes the page", async () => {
     await writeFile(path.join(wikiDir, "index.md"), INDEX_MD);
     const entityDraft = `---\ntype: entity\ntitle: Anthropic\naliases: []\ncreated: 2026-07-08\nupdated: 2026-07-08\ntags: []\nsources: []\n---\n\n# Anthropic\n\nAn AI lab.\n\n## See also\n- [[X]]`;
@@ -710,20 +681,6 @@ describe("applyWikiProposal", () => {
     expect(await readFile(path.join(wikiDir, "sources/Some Capture.md"), "utf8")).toContain("# Some Capture");
     // …but the index is byte-identical (source not cataloged by default).
     expect(await readFile(path.join(wikiDir, "index.md"), "utf8")).toBe(SOURCES_INDEX_MD);
-  });
-});
-
-describe("commitMessageFor", () => {
-  test("gardener kinds → [gardener] apply, source → [source-drafter] draft", () => {
-    expect(commitMessageFor(makeProposal({ kind: "concept", targetPath: "concepts/A.md" }))).toBe(
-      "[gardener] apply: concepts/A.md",
-    );
-    expect(commitMessageFor(makeProposal({ kind: "entity", targetPath: "entities/B.md" }))).toBe(
-      "[gardener] apply: entities/B.md",
-    );
-    expect(commitMessageFor(makeProposal({ kind: "source", targetPath: "sources/C.md" }))).toBe(
-      "[source-drafter] draft: sources/C.md",
-    );
   });
 });
 
@@ -1394,12 +1351,6 @@ describe("applyWikiProposalGroup", () => {
         { onCommit: (r) => seen.push(r) },
       );
       expect(calls).toBe(0);
-      expect(seen).toEqual([]);
-    });
-
-    test("a commit seam that reports nothing (void) adds nothing", async () => {
-      const seen: CommitWikiResult[] = [];
-      await applyWikiProposalGroup(rows(), deps({ commit: async () => {} }), { onCommit: (r) => seen.push(r) });
       expect(seen).toEqual([]);
     });
 

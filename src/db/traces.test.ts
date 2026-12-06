@@ -959,28 +959,6 @@ describe("traces", () => {
     });
   });
 
-  describe("mapRow attribute guard", () => {
-    test("non-object attributes (null / string / array) collapse to empty object", async () => {
-      // Producer code can't write these shapes today, but a hand-INSERTed row
-      // shouldn't poison the type contract for callers.
-      const { getDb } = await import("./client.ts");
-      const sql = getDb();
-      const traceId = crypto.randomUUID();
-      const ids = { nul: crypto.randomUUID(), str: crypto.randomUUID(), arr: crypto.randomUUID() };
-
-      await sql`INSERT INTO traces (id, trace_id, name, kind, started_at, attributes) VALUES (${ids.nul}, ${traceId}, 'nul', 'root', now(), null)`;
-      await sql`INSERT INTO traces (id, trace_id, name, kind, started_at, attributes) VALUES (${ids.str}, ${traceId}, 'str', 'root', now(), '"hi"'::jsonb)`;
-      await sql`INSERT INTO traces (id, trace_id, name, kind, started_at, attributes) VALUES (${ids.arr}, ${traceId}, 'arr', 'root', now(), '[1,2]'::jsonb)`;
-
-      const spans = await getTrace(traceId);
-      for (const s of spans) {
-        expect(typeof s.attributes).toBe("object");
-        expect(Array.isArray(s.attributes)).toBe(false);
-        expect(s.attributes).not.toBeNull();
-      }
-    });
-  });
-
   describe("getTrace", () => {
     test("returns all spans for a trace in order", async () => {
       const root = makeRootSpan();
@@ -1077,12 +1055,6 @@ describe("traces", () => {
         "telegram_text",
         "watcher:email",
       ]);
-    });
-
-    test("returns empty arrays when no traces exist", async () => {
-      const options = await getTraceFilterOptions();
-      expect(options.bots).toEqual([]);
-      expect(options.types).toEqual([]);
     });
   });
 

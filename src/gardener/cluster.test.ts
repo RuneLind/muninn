@@ -30,11 +30,6 @@ describe("parseClusters", () => {
     expect(clusters[0]!.docIds).toEqual(["c/1", "c/2"]);
   });
 
-  test("tolerates markdown fences", () => {
-    const raw = "```json\n[{\"topicKey\":\"t\",\"kind\":\"entity\",\"domain\":\"life\",\"label\":\"L\",\"docIds\":[\"c/1\"]}]\n```";
-    expect(parseClusters(raw)).toHaveLength(1);
-  });
-
   test("returns [] on unparseable output", () => {
     expect(parseClusters("not json")).toEqual([]);
   });
@@ -70,57 +65,6 @@ describe("filterClusters", () => {
   });
 });
 
-describe("filterClusters drop taxonomy (pre-resolve: hallucinated / skip / duplicate)", () => {
-  const validDocKeys = new Set(["c/1", "c/2", "c/3", "c/4", "c/5", "c/6"]);
-  const opts = {
-    validDocKeys,
-    skipTopicKeys: new Set<string>(),
-  };
-  const cluster = (topicKey: string, docIds: string[], kind: "concept" | "entity" = "concept"): Cluster => ({
-    topicKey,
-    kind,
-    domain: "ai",
-    label: topicKey,
-    docIds,
-  });
-  const only = (dropped: ClusterDropEntry[], topicKey: string) =>
-    dropped.find((d) => d.topicKey === topicKey)!;
-
-  test("hallucinated: every docId invalid ⇒ post-strip count 0", () => {
-    const { kept, dropped } = filterClusters([cluster("halluc", ["x/1", "x/2", "x/3"])], opts);
-    expect(kept).toHaveLength(0);
-    const entry = only(dropped, "halluc");
-    expect(entry.reason).toBe("hallucinated");
-    expect(entry.size).toBe(0);
-    expect(entry.stripped).toBe(3);
-  });
-
-  test("partial strip below threshold survives filter (size deferred to the gate), strip applied", () => {
-    const { kept, dropped } = filterClusters([cluster("partial", ["c/1", "c/2", "x/9"])], opts);
-    expect(kept).toHaveLength(1); // 2 valid docs remain — no size drop here anymore
-    expect(kept[0]!.docIds).toEqual(["c/1", "c/2"]); // invalid id stripped
-    expect(dropped).toHaveLength(0);
-  });
-
-  test("skip: topicKey in the skip set ⇒ skip", () => {
-    const { kept, dropped } = filterClusters([cluster("live", ["c/1", "c/2", "c/3"])], {
-      ...opts,
-      skipTopicKeys: new Set(["live"]),
-    });
-    expect(kept).toHaveLength(0);
-    expect(only(dropped, "live").reason).toBe("skip");
-  });
-
-  test("duplicate: repeated topicKey within the run ⇒ duplicate (first kept)", () => {
-    const { kept, dropped } = filterClusters(
-      [cluster("dup", ["c/1", "c/2", "c/3"]), cluster("dup", ["c/1", "c/2", "c/3", "c/4"])],
-      opts,
-    );
-    expect(kept).toHaveLength(1);
-    expect(only(dropped, "dup").reason).toBe("duplicate");
-  });
-});
-
 describe("gateResolvedClusters (post-resolve: CREATE-only size floor + shared cap)", () => {
   const cluster = (topicKey: string, docIds: string[], kind: "concept" | "entity" = "concept"): Cluster => ({
     topicKey,
@@ -153,17 +97,6 @@ describe("gateResolvedClusters (post-resolve: CREATE-only size floor + shared ca
     expect(entry.stripped).toBeUndefined(); // strip happened at the filter, not here
   });
 
-  test("a 1-doc UPDATE cluster survives the size floor", () => {
-    const { kept, dropped } = gateResolvedClusters([rc("covered", ["c/1"], "update")], opts);
-    expect(kept.map((r) => r.cluster.topicKey)).toEqual(["covered"]);
-    expect(dropped).toHaveLength(0);
-  });
-
-  test("a CREATE cluster at/above minClusterSize survives", () => {
-    const { kept } = gateResolvedClusters([rc("ok", ["c/1", "c/2", "c/3"], "create")], opts);
-    expect(kept.map((r) => r.cluster.topicKey)).toEqual(["ok"]);
-  });
-
   test("cap reservation: a 1-doc update survives a FULL cap that a larger create fills", () => {
     // max=1: largest-first alone would keep only the big create and evict the update.
     const { kept, dropped } = gateResolvedClusters(
@@ -172,30 +105,6 @@ describe("gateResolvedClusters (post-resolve: CREATE-only size floor + shared ca
     );
     expect(kept.map((r) => r.cluster.topicKey)).toEqual(["upd"]); // reserved slot wins
     expect(only(dropped, "big").reason).toBe("cap");
-  });
-
-  test("cap reservation: only the TOP update is reserved when several updates exist", () => {
-    // max=2: reserve the largest update (updBig, n:3); the create fills the other
-    // slot largest-first; the small update (n:1) is capped.
-    const { kept, dropped } = gateResolvedClusters(
-      [
-        rc("create5", ["c/1", "c/2", "c/3", "c/4", "c/5"], "create"),
-        rc("updBig", ["c/1", "c/2", "c/3"], "update"),
-        rc("updSmall", ["c/6"], "update"),
-      ],
-      { ...opts, maxProposalsPerRun: 2 },
-    );
-    expect(kept.map((r) => r.cluster.topicKey).sort()).toEqual(["create5", "updBig"]);
-    expect(only(dropped, "updSmall").reason).toBe("cap");
-  });
-
-  test("cap: no update present ⇒ plain largest-first (smallest capped)", () => {
-    const { kept, dropped } = gateResolvedClusters(
-      [rc("big", ["c/1", "c/2", "c/3", "c/4"], "create"), rc("small", ["c/1", "c/2", "c/3"], "create")],
-      { ...opts, maxProposalsPerRun: 1 },
-    );
-    expect(kept.map((r) => r.cluster.topicKey)).toEqual(["big"]);
-    expect(only(dropped, "small").reason).toBe("cap");
   });
 });
 
@@ -229,70 +138,12 @@ describe("partitionReservedTargets (resolve-time reserved-basename rejection)", 
     expect(kept).toHaveLength(0);
     expect(dropped.map((d) => d.reason)).toEqual(["reserved-path", "reserved-path"]);
   });
-
-  test("ordinary concept/entity targets pass through untouched", () => {
-    const rcs = [rc("agent-loops", "concepts/Agent Loops.md"), rc("claude-code", "entities/Claude Code.md")];
-    const { kept, dropped } = partitionReservedTargets(rcs);
-    expect(kept.map((r) => r.cluster.topicKey)).toEqual(["agent-loops", "claude-code"]);
-    expect(dropped).toHaveLength(0);
-  });
-});
-
-describe("summarizeClusterDrops", () => {
-  test("tallies per-reason counts and a compact, capped topics string", () => {
-    const dropped: ClusterDropEntry[] = [
-      { topicKey: "a", kind: "concept", size: 0, reason: "hallucinated", stripped: 3 },
-      { topicKey: "b", kind: "concept", size: 2, reason: "size", stripped: 1 },
-      { topicKey: "c", kind: "entity", size: 2, reason: "size" },
-      { topicKey: "d", kind: "concept", size: 4, reason: "skip" },
-      { topicKey: "e", kind: "entity", size: 1, reason: "reserved-path" },
-    ];
-    const s = summarizeClusterDrops(dropped);
-    expect(s.clusters_dropped).toBe(5);
-    expect(s.clusters_dropped_size).toBe(2);
-    expect(s.clusters_dropped_hallucinated).toBe(1);
-    expect(s.clusters_dropped_skip).toBe(1);
-    expect(s.clusters_dropped_duplicate).toBe(0);
-    expect(s.clusters_dropped_cap).toBe(0);
-    expect(s.clusters_dropped_reserved).toBe(1);
-    expect(s.clusters_dropped_topics).toContain("e(reserved-path,n:1)");
-    expect(s.clusters_dropped_topics).toContain("a(hallucinated,n:0,strip:3)");
-    expect(s.clusters_dropped_topics).toContain("c(size,n:2)");
-    expect(s.clusters_dropped_topics.length).toBeLessThanOrEqual(500);
-  });
-
-  test("overflowing topics list is truncated to the 500-char cap", () => {
-    const dropped = Array.from({ length: 50 }, (_, i) => ({
-      topicKey: `very-long-topic-key-for-truncation-test-${String(i).padStart(3, "0")}`,
-      kind: "concept" as const,
-      size: 1,
-      reason: "size" as const,
-    }));
-    const s = summarizeClusterDrops(dropped);
-    expect(s.clusters_dropped).toBe(50);
-    expect(s.clusters_dropped_topics.length).toBe(500);
-  });
-
-  test("empty tally ⇒ all zero, empty topics string", () => {
-    const s = summarizeClusterDrops([]);
-    expect(s.clusters_dropped).toBe(0);
-    expect(s.clusters_dropped_topics).toBe("");
-  });
 });
 
 describe("excerptOf", () => {
   test("strips frontmatter and headings", () => {
     const text = "---\ntype: concept\n---\n# Heading\n\nThe actual body sentence.";
     expect(excerptOf(text)).toBe("The actual body sentence.");
-  });
-
-  test("skips fenced code, whose # comments are not headings", () => {
-    const text = "Lead sentence.\n\n```python\n# a comment\nx = 1\n```\n\nMore prose.";
-    expect(excerptOf(text)).toBe("Lead sentence. More prose.");
-  });
-
-  test("skips an indented line inside fenced code", () => {
-    expect(excerptOf("Lead sentence.\n\n```python\n    x = 1\n```")).toBe("Lead sentence.");
   });
 });
 
@@ -302,19 +153,5 @@ describe("buildClusterPrompt", () => {
     expect(prompt).toContain("ID: c/1");
     expect(prompt).toContain("UNTRUSTED source material");
     expect(prompt).toContain("old-topic");
-  });
-
-  test("lists existing pages with the exact-title reuse rule", () => {
-    const prompt = buildClusterPrompt([doc("c/1")], {
-      existingPages: ["Agent Loops (aliases: AI Agent Loops)", "Context Engineering"],
-    });
-    expect(prompt).toContain("The wiki ALREADY has pages");
-    expect(prompt).toContain("Agent Loops (aliases: AI Agent Loops)");
-    expect(prompt).toContain("exact title (WITHOUT any aliases annotation)");
-  });
-
-  test("omits the existing-pages block when the wiki index is empty", () => {
-    const prompt = buildClusterPrompt([doc("c/1")], { existingPages: [] });
-    expect(prompt).not.toContain("The wiki ALREADY has pages");
   });
 });

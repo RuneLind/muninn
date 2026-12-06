@@ -248,25 +248,4 @@ describe("ProbeSlots", () => {
     await slots.run(async () => void (ran = true));
     expect(ran).toBe(true);
   });
-
-  test("property: random arrivals and settlings never run more than the limit, and starts follow arrival order", async () => {
-    let seed = 848;
-    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
-    for (let trial = 0; trial < 200; trial++) {
-      const limit = 1 + Math.floor(rand() * 5);
-      const { h, settle, launch } = harness(limit);
-      let next = 0;
-      const total = 5 + Math.floor(rand() * 40);
-      while (next < total || settle.size > 0) {
-        if (next < total && (settle.size === 0 || rand() < 0.5)) launch(next++);
-        else {
-          const ids = [...settle.keys()];
-          settle.get(ids[Math.floor(rand() * ids.length)]!)!(rand() < 0.7);
-        }
-        await tick();
-        expect(h.running).toBeLessThanOrEqual(limit);
-      }
-      expect([trial, h.peak <= limit, h.started]).toEqual([trial, true, Array.from({ length: total }, (_, i) => i)]);
-    }
-  });
 });

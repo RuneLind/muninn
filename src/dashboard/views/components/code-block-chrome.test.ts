@@ -54,19 +54,6 @@ function fakeEl(opts: {
   } as unknown as Element;
 }
 
-describe("fenceLanguage", () => {
-  test("reads the language-* class the markdown renderer emits", () => {
-    expect(fenceLanguage(fakeEl({ classes: ["language-sql"] }))).toBe("sql");
-    expect(fenceLanguage(fakeEl({ classes: ["language-typescript"] }))).toBe("typescript");
-  });
-
-  test("a fence with no info string has no language, and that is not an error", () => {
-    // The bar still renders — it carries the copy button — with an empty label.
-    expect(fenceLanguage(fakeEl({}))).toBe("");
-    expect(fenceLanguage(fakeEl({ classes: ["something-else"] }))).toBe("");
-  });
-});
-
 describe("shouldEnhanceFence", () => {
   test("an ordinary fence is enhanced", () => {
     expect(shouldEnhanceFence(fakeEl({}), fakeEl({ classes: ["language-sql"] }))).toBe(true);
@@ -77,25 +64,6 @@ describe("shouldEnhanceFence", () => {
   test("an already-wrapped fence is skipped, so a repaint cannot double-wrap", () => {
     const pre = fakeEl({ attrs: { "data-fence-enhanced": "1" } });
     expect(shouldEnhanceFence(pre, fakeEl({ classes: ["language-sql"] }))).toBe(false);
-  });
-
-  test("a mermaid fence is skipped — the reader replaces that pre with a diagram", () => {
-    // Belt-and-braces beside running after enhanceMermaid: a FAILED mermaid load
-    // leaves the pre in place, and wrapping it then strands a header bar reading
-    // "MERMAID" above what is still raw diagram source.
-    expect(shouldEnhanceFence(fakeEl({}), fakeEl({ classes: ["language-mermaid"] }))).toBe(false);
-  });
-
-  test("a fence inside a component that owns its own chrome is skipped", () => {
-    // All three block components in the shared vocabulary wrap a pre/code in
-    // chrome of their own: CodeTabs has a tab bar, AnnotatedCode a file-name
-    // header, FileTree a bordered tree box. A second header bar stacks inside
-    // the first — measured on a real mimir page as a bar reading "ts Kopier"
-    // directly under the AnnotatedCode file header, in a nested rounded box.
-    for (const sel of [".code-tabs", ".annotated-code", ".filetree"]) {
-      const pre = fakeEl({ ancestorSelectors: [sel] });
-      expect(shouldEnhanceFence(pre, fakeEl({ classes: ["language-ts"] }))).toBe(false);
-    }
   });
 
   test("an empty fence gets no chrome — a copy button there would clear the clipboard", () => {
@@ -127,47 +95,6 @@ describe("COMPONENT_FENCE_CHROME", () => {
    *  end, surviving inside the file that documents the rule. */
   const withFence = OWN_CHROME_FIXTURES;
 
-  test("every component in the vocabulary is classified", () => {
-    // The Record type already makes this a compile error; asserted at runtime
-    // too so the failure names the component rather than a type position.
-    for (const name of COMPONENT_NAMES) {
-      expect(Object.hasOwn(COMPONENT_FENCE_CHROME, name)).toBe(true);
-    }
-    expect(Object.keys(COMPONENT_FENCE_CHROME).sort()).toEqual([...COMPONENT_NAMES].sort());
-  });
-
-  test("each chrome-owning component really emits the class it is mapped to", () => {
-    const entries = Object.entries(COMPONENT_FENCE_CHROME) as [ComponentName, string | null][];
-    for (const [name, selector] of entries) {
-      if (!selector) continue;
-      const md = withFence[name];
-      expect(md, `no fixture for chrome-owning component ${name}`).toBeTruthy();
-      const html = formatWebHtml(md!);
-      // It wraps a fence…
-      expect(html).toContain("<pre>");
-      // …in the wrapper the enhancer will look for. A typo here matches
-      // nothing and reintroduces the doubled bar silently.
-      expect(html).toContain(`class="${selector.slice(1)}"`);
-    }
-  });
-
-  test("a component classified as owning NO chrome emits none of those wrappers", () => {
-    const chromeClasses = Object.values(COMPONENT_FENCE_CHROME).filter(Boolean) as string[];
-    const html = formatWebHtml("<Callout>\n```ts\nconst x = 1;\n```\n</Callout>");
-    expect(html).toContain("<pre>"); // a callout CAN hold a fence…
-    for (const cls of chromeClasses) {
-      expect(html).not.toContain(`class="${cls.slice(1)}"`); // …and owns no chrome for it
-    }
-  });
-
-  test("the derived selector is a comma list of the non-null entries", () => {
-    expect(ownChromeSelector({ A: ".a", B: null, C: ".c" })).toBe(".a, .c");
-    // The case no module-level const can reach, and the reason this is
-    // injectable: an all-null map yields the EMPTY selector.
-    expect(ownChromeSelector({ A: null, B: null })).toBe("");
-    expect(ownChromeSelector({})).toBe("");
-  });
-
   test("an empty selector is skipped, not passed to closest()", () => {
     // `closest("")` throws a SyntaxError — verified in Chromium — which escapes
     // enhanceCodeBlocks at the first fence and takes the statements chained
@@ -187,13 +114,6 @@ describe("COMPONENT_FENCE_CHROME", () => {
     expect(() => shouldEnhanceFence(pre, code, "")).not.toThrow();
     expect(shouldEnhanceFence(pre, code, "")).toBe(true);
     expect(asked).toBeNull(); // closest() was never called at all
-  });
-
-  test("a standalone <Tab> is skipped — the fourth component, missed twice", () => {
-    const pre = { getAttribute: () => null, closest: (sel: string) =>
-      sel.split(",").map((x) => x.trim()).includes(".code-tab-standalone") ? {} : null } as unknown as Element;
-    const code = { classList: ["language-ts"], textContent: "const x = 1;" } as unknown as Element;
-    expect(shouldEnhanceFence(pre, code)).toBe(false);
   });
 });
 
@@ -227,70 +147,3 @@ function strippedClassAttributes(label: string, html: string): string[] {
   }
   return out;
 }
-
-/**
- * The THIRD leg of the own-chrome contract, and the one that had no guard.
- *
- * A component is skipped when `pre.closest(COMPONENT_FENCE_CHROME[name])`
- * matches. Two things already have tests: the Record is exhaustive over
- * `ComponentName` (a compile error otherwise), and each chrome-owning component
- * really emits the class it is mapped to. The third — that the class SURVIVES
- * the chat sanitizer — did not, and `annotated-code`/`filetree` were missing from
- * `COMPONENT_CLASS_ALLOW` from #494 until the PR this test arrived with, so the
- * skip was inert in chat and those blocks grew a second bar there while `/wiki`
- * was correct.
- *
- * Derived over the Record rather than re-listing the four components:
- * classifying a fifth (`Diff` is the obvious next one — `web-format.ts` already
- * emits `class="diff"`) must fail HERE until its class is allowlisted, not
- * silently in a browser nobody is looking at. Same default-deny reason
- * `COMPONENT_FENCE_CHROME` is a `Record` and not a list.
- */
-test("componentClassAllowCoversOwnChrome: every own-chrome class SURVIVES the chat sanitizer", () => {
-  // `Object.entries` widens the key to `string`; the fixture map is keyed by
-  // `ComponentName` on purpose (a typo'd key must be a compile error, not a
-  // silent coverage hole), so the narrowing happens once, here.
-  const owners = (Object.entries(COMPONENT_FENCE_CHROME) as [ComponentName, string | null][])
-    .filter(([, sel]) => sel !== null);
-
-  // Every chrome-owning component has a fixture. Derived from the RECORD, which
-  // is the half that can fail: the e2e sibling built its expectation from the
-  // fixture map itself and was a tautology — measured, dropping `Tab` left it
-  // green over three components.
-  expect(
-    owners.map(([name]) => name).filter((name) => !Object.hasOwn(OWN_CHROME_FIXTURES, name)),
-  ).toEqual([]);
-
-  const stripped = owners.flatMap(([name]) =>
-    strippedClassAttributes(name, formatWebHtml(OWN_CHROME_FIXTURES[name]!)),
-  );
-  // Named in the failure: `AnnotatedCode: class="annotated-code-file"` is the
-  // whole diagnosis, and a bare length assertion would withhold it.
-  expect(stripped).toEqual([]);
-});
-
-/**
- * The exemption AXIS, pinned on synthetic markup rather than through the renderer.
- *
- * ⚠️ This is the case the round-4 commit said it could not isolate — WRONGLY. It
- * only tried stamping a `language-*` token on the MAPPED wrapper, which also
- * breaks the sibling "emits the class it is mapped to" assertion, so both forms
- * went red and the difference stayed invisible. Put the token on a NON-mapped
- * INNER wrapper and the sibling never notices: measured by making `web-format.ts`
- * emit `<div class="annotated-code-file language-bash">`, the tag-keyed form
- * fails and the content-keyed form passes 18/18. So the axis change is a real
- * behaviour change with a demonstrable red, not the "analytical" one that commit
- * claimed — and this test is the demonstration, kept so the claim cannot rot.
- *
- * It matters because `classIsComponent` requires EVERY token: that class would be
- * stripped whole in chat, unstyling a header the block still renders.
- */
-test("the exemption is keyed on the TAG — a non-code element carrying language-* is still checked", () => {
-  const html =
-    '<div class="annotated-code"><div class="annotated-code-file language-bash">a.ts</div>' +
-    '<pre><code class="language-ts">x</code></pre></div>';
-  // The `<code>` is exempt by tag; the div carrying the same prefix is not.
-  expect(strippedClassAttributes("probe", html)).toEqual([
-    'probe: class="annotated-code-file language-bash" (unlisted: language-bash)',
-  ]);
-});

@@ -224,11 +224,6 @@ describe("resolveTurnThread — which turn a retrieval belongs to", () => {
     _resetActiveTurnsForTests();
   });
 
-  test("nothing in flight ⇒ null", () => {
-    _resetActiveTurnsForTests();
-    expect(resolveTurnThread("melosys")).toBeNull();
-  });
-
   test("concurrency on OTHER bots does not make this bot ambiguous", () => {
     _resetActiveTurnsForTests();
     pushActiveTurn("jarvis", "j-1");

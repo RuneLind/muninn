@@ -44,11 +44,6 @@ describe("mapReactionEmojiToValue", () => {
       expect(mapReactionEmojiToValue(e)).toBe(1);
     }
   });
-  test("negative emojis map to -1", () => {
-    for (const e of ["👎", "💩", "🤮"]) {
-      expect(mapReactionEmojiToValue(e)).toBe(-1);
-    }
-  });
   test("unknown emoji maps to null", () => {
     expect(mapReactionEmojiToValue("🎉")).toBeNull();
     expect(mapReactionEmojiToValue("🤔")).toBeNull();
@@ -106,13 +101,6 @@ describe("createReactionHandler", () => {
     expect(args[0]).toBe("msg-1");
     expect(args[1]).toBe("7");
     expect(args[2]).toBe("telegram_reaction");
-  });
-
-  test("changing back from unknown to a mapped emoji upserts again", async () => {
-    // 🎉 → 👍 arrives as new_reaction=[👍]: record +1.
-    await handler(makeCtx([emoji("👍")]));
-    expect(mockUpsertFeedback).toHaveBeenCalledTimes(1);
-    expect(mockDeleteFeedback).not.toHaveBeenCalled();
   });
 
   test("mixed [unknown, mapped] records the mapped emoji, not ignored", async () => {

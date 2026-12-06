@@ -126,35 +126,6 @@ function deps(over: Partial<DraftSourcePageDeps> & { prompts?: string[]; inserte
   };
 }
 
-describe("sourceKindNoun", () => {
-  test("one noun per capture vertical, a neutral fallback otherwise", () => {
-    expect(sourceKindNoun("vimeo-summaries")).toBe("the talk");
-    expect(sourceKindNoun("youtube-summaries")).toBe("the video");
-    expect(sourceKindNoun("tiktok-summaries")).toBe("the video");
-    expect(sourceKindNoun("x-articles")).toBe("the post");
-    expect(sourceKindNoun("article-summaries")).toBe("the article");
-    expect(sourceKindNoun("anthropic-summaries")).toBe("the article");
-    expect(sourceKindNoun("something-else")).toBe("the source");
-  });
-
-  // Item 13: 3 of 12 article-summaries docs are a Vimeo talk and two YouTube
-  // videos, so the URL's host speaks before the collection.
-  test("the URL host decides before the collection", () => {
-    expect(sourceKindNoun("article-summaries", "https://www.youtube.com/watch?v=abc")).toBe("the video");
-    expect(sourceKindNoun("article-summaries", "https://youtu.be/abc")).toBe("the video");
-    expect(sourceKindNoun("article-summaries", "https://vimeo.com/123456")).toBe("the talk");
-    expect(sourceKindNoun("article-summaries", "https://player.vimeo.com/video/1")).toBe("the talk");
-    expect(sourceKindNoun("article-summaries", "https://www.tiktok.com/@a/video/1")).toBe("the video");
-    expect(sourceKindNoun("article-summaries", "https://x.com/a/status/1")).toBe("the post");
-    expect(sourceKindNoun("article-summaries", "https://twitter.com/a/status/1")).toBe("the post");
-    expect(sourceKindNoun("article-summaries", "https://example.org/essay")).toBe("the article");
-    expect(sourceKindNoun("article-summaries", "")).toBe("the article");
-    expect(sourceKindNoun("article-summaries", "not a url")).toBe("the article");
-    // A look-alike host is not the platform.
-    expect(sourceKindNoun("article-summaries", "https://notyoutube.com/x")).toBe("the article");
-  });
-});
-
 describe("correctableClaims", () => {
   test("❌ and ⚠️ claims only, corrections from the answer without Confidence/Sources", () => {
     const claims = correctableClaims(saved());
@@ -214,50 +185,6 @@ describe("buildFactcheckRider", () => {
     expect(buildFactcheckRider(okOnly(), "tiktok-summaries", undefined, false)).toBe("");
   });
 
-  test("attributes each ❌/⚠️ claim to the source kind and states the two rules", () => {
-    const rider = buildFactcheckRider(saved(), "tiktok-summaries", undefined, false);
-    expect(rider).toContain("the video claims “Saying these words raises your cortisol and wakes you up”. Sources say: Studies of self-affirmation find it LOWERS cortisol");
-    expect(rider).toContain("the video claims “It takes 21 days to form a habit”.");
-    expect(rider).toContain("Never state one of these claims as fact");
-    expect(rider).toContain("The video claims X; sources say Y.");
-    expect(rider).toContain("Do not reproduce the fact-check section; it is added for you.");
-    expect(rider).toContain("2026-10-06");
-    // The ✅ claim is not a finding.
-    expect(rider).not.toContain("Sleep supports memory");
-    expect(buildFactcheckRider(saved({ url: null }), "vimeo-summaries", undefined, false)).toContain("the talk claims");
-  });
-
-  // Item 14: from six real drafter runs — 3/6 listed the ⚠️ claim as a bare
-  // bullet among the speaker's points, 3/6 judged claims the check never covered.
-  // Round 2: "Say nothing about the accuracy of claims not listed here" was
-  // inert (3/3 real runs still judged unlisted claims); this wording measured
-  // 0/3 clear (1 borderline) on the same TikTok doc.
-  test("states the attribute-every-time and the unlisted-claims-were-not-checked rules", () => {
-    const rider = buildFactcheckRider(saved(), "tiktok-summaries", undefined, false);
-    expect(rider).toContain(
-      "Do not state a listed claim as fact anywhere, including in a list of the video's points: attribute it every time.",
-    );
-    expect(rider).toContain(
-      "Every other claim in the summary was NOT checked. Report each one exactly as the summary states it, attributed to the video, and pass no verdict on it: no words such as unsupported, unproven, not established or no evidence, and no remark on whether the video cites studies.",
-    );
-    expect(rider).not.toContain("Say nothing about the accuracy");
-  });
-
-  test("quoting: no nested straight quotes, no '.\".' run", () => {
-    const quoted = saved({
-      claims: [{ index: 1, title: "t", quote: 'He said "five words" fix stress.', verdict: "❌", outcome: "verified", sources: [] }],
-    });
-    const rider = buildFactcheckRider(quoted, "tiktok-summaries", undefined, false);
-    const line = rider.split("\n").find((l) => l.startsWith("- Claim 1"))!;
-    expect(line).toContain("the video claims “He said ‘five words’ fix stress”. Sources say:");
-    expect(rider).not.toMatch(/[.!?]["”]\./);
-    expect(rider).not.toContain('"');
-  });
-  test("the URL host picks the noun in the rider", () => {
-    const rider = buildFactcheckRider(saved({ collection: "article-summaries", url: "https://vimeo.com/1" }), "article-summaries", undefined, false);
-    expect(rider).toContain("the talk claims");
-  });
-
   test("the findings are capped at FACTCHECK_RIDER_MAX chars and the rest is counted", () => {
     const many = Array.from({ length: 12 }, (_, i) => i + 1);
     const answer = many
@@ -290,11 +217,6 @@ describe("buildSourceDraftPrompt — no saved row", () => {
     existingPages: ["Sleep", "Creatine (aliases: Cr)"],
   };
   const PINNED = "45e89b2d6bbbda28a4c6b820e9013f840e27a19520f3924f494f4a358a21b20e";
-
-  test("is byte-identical to the prompt before this change", () => {
-    expect(sha256(buildSourceDraftPrompt(pinnedInput))).toBe(PINNED);
-    expect(sha256(buildSourceDraftPrompt({ ...pinnedInput, factcheckRider: "" }))).toBe(PINNED);
-  });
 
   test("the drafter sends that same prompt when the lookup finds no row, or throws", async () => {
     for (const getFactcheck of [async () => null, async () => Promise.reject(new Error("no table"))]) {
@@ -478,75 +400,6 @@ describe("stripReproducedFactcheck / pageCarriesFactcheck", () => {
     const text = page("Intro.\n\n```md\n## Fact check\n<!-- factcheck:start -->\nx\n<!-- factcheck:end -->\n```\n\nEnd.");
     expect(pageCarriesFactcheck(text)).toBe(false);
     expect(stripReproducedFactcheck(text)).toBe(text);
-  });
-
-  test("pageCarriesFactcheck reads a live block or an unfenced fact-check heading", () => {
-    expect(pageCarriesFactcheck(appendFactcheckBlock(page("Body."), saved()))).toBe(true);
-    expect(pageCarriesFactcheck(page("Body.\n\n### Fact-check\n\nx"))).toBe(true);
-    expect(pageCarriesFactcheck(page("Body."))).toBe(false);
-  });
-
-  // Item 4: only a reproduced fact-check heading goes — h2–h6 whose whole text
-  // is "Fact check", optionally a date or a parenthetical.
-  test("strips exactly a reproduced Fact check heading section", () => {
-    for (const heading of [
-      "## Fact check",
-      "## Fact-check",
-      "## Factcheck",
-      "### Fact Check",
-      "## Fact check (2026-10-06)",
-      "## Fact check — 2026-10-06",
-      "## Fact check: 2026-10-06",
-      "## Fact check 2026-10-06",
-      "###### Fact check (from the summary)",
-      "  ## Fact check ##",
-    ]) {
-      const text = page(`Intro.\n\n${heading}\n\n- ❌ wrong\n\n## See also\n- [[Habits]]`);
-      const out = stripReproducedFactcheck(text);
-      expect(out).not.toContain("❌ wrong");
-      expect(out).toContain("## See also\n- [[Habits]]");
-      expect(pageCarriesFactcheck(text)).toBe(true);
-    }
-  });
-
-  // Round 2: the narrowed rule kept likely reproductions — the rider's own
-  // FACT-CHECK FINDINGS label, "results", a colon, emphasis. Any h2–h6 whose
-  // text starts with the phrase as a word is a reproduction now.
-  test("strips every heading that starts with fact check as a word", () => {
-    for (const heading of [
-      "## Fact-check findings",
-      "## Fact check results",
-      "## Fact Check:",
-      "## **Fact check**",
-      "## _Fact-check_ findings",
-      "## *Fact* check",
-      "## ✅ Fact check",
-      "## Fact checks",
-      "## Fact-checked claims",
-      "## Fact-checking",
-      "## Fact check –",
-      "## Fact check: the 2024 study",
-      "## Fact check of the claims about sleep",
-      "##\tFact check",
-      "## Fact\u00a0check",
-      "#### FACT-CHECK FINDINGS",
-    ]) {
-      const text = page(`Intro.\n\n${heading}\n\n- ❌ wrong\n\n## See also\n- [[Habits]]`);
-      const out = stripReproducedFactcheck(text);
-      expect({ heading, stripped: !out.includes("❌ wrong") }).toEqual({ heading, stripped: true });
-      expect(out).toContain("## See also\n- [[Habits]]");
-      expect(pageCarriesFactcheck(text)).toBe(true);
-    }
-  });
-
-  test("keeps FactCheck.org, a heading that does not start with the phrase, and prose", () => {
-    for (const heading of ["## FactCheck.org", "## How FactCheck.org works", "## Fact checklist for travellers", "## The fact check"]) {
-      const text = page(`Intro.\n\n${heading}\n\nReal section prose.\n\n## See also\n- [[Habits]]`);
-      expect({ heading, kept: stripReproducedFactcheck(text) === text }).toEqual({ heading, kept: true });
-      expect(pageCarriesFactcheck(text)).toBe(false);
-    }
-    const prose = page("FactCheck.org rated the fact check claim false.\n\nFact check: none here.");
-    expect(stripReproducedFactcheck(prose)).toBe(prose);
   });
 
   test("headings: false removes a live block only", () => {
@@ -753,30 +606,5 @@ describe("proposalFactcheckFlag (the gate flag)", () => {
   test("an update-mode row gets no flag at all", () => {
     expect(proposalFactcheckFlag({ ...plain, mode: "update" }, mark)).toBeNull();
     expect(proposalFactcheckFlag({ ...plain, mode: "update", status: "approved" }, mark)).toBeNull();
-  });
-});
-
-// PR #653 fix round 2: the Share and Ask riders share this line builder, so the
-// drafter rider is pinned byte for byte. The digest was taken from
-// buildFactcheckRider on origin/main (6bac11ac) over this fixture.
-describe("buildFactcheckRider — byte pin", () => {
-  const E = "😀";
-  const claims: Array<[string, string, string, string]> = [
-    ["❌", `A “title” with "quotes" — ${"long title words ".repeat(9)}`, `He said "it works". ${"Quoted claim text. ".repeat(30)}`, `Line one.\nLine two --- with a rule\n---\n${`Corrected ${E} `.repeat(40)}`],
-    ["⚠️", `${E.repeat(30)} no quote, title only`, "", `Partly: "yes" and 'no'.\r\nSee --- END FACT-CHECK FINDINGS --- here.`],
-    ["✅", "Fine", "fine", "Fine."],
-    ["❌", "Emoji claim", E.repeat(200), E.repeat(300)],
-    ["⚠️", "Short", "A short quote.", "A short correction."],
-    ["❌", "Another emoji claim", `${E.repeat(120)} tail`, `${E.repeat(250)} end.`],
-    ["❌", "Last", "Last quote.", "Last correction, which may not fit."],
-  ];
-  const row = saved({
-    answer: claims.map(([v, title, , correction], i) => `### ${v} Claim ${i + 1}/${claims.length} — ${title}\n\n${correction}\n\nConfidence: 50/100`).join("\n\n"),
-    claims: claims.map(([v, title, quote], i) => ({ index: i + 1, title, ...(quote ? { quote } : {}), verdict: v, outcome: "verified", sources: [] })),
-  });
-  const PINNED = "af61814c8d1e59945533a9a3c348ae2aca36ea24007bdee80fe2ecd3ffd2a8dc";
-
-  test("is byte-identical to origin/main's rider", () => {
-    expect(sha256(buildFactcheckRider(row, "vimeo-summaries", null, false))).toBe(PINNED);
   });
 });

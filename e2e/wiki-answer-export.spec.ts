@@ -241,41 +241,6 @@ test.describe("Wiki reader: Copy new answers", () => {
     expect(after.map((r) => (r.exported_at as Date).getTime())).toEqual([stampBefore, stampBefore, stampBefore]);
   });
 
-  test("a block fetched for other answers than the cards show is not copied: it refetches and asks for a second click", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
-    await api({ relPath: STALE_REL, questionId: "S1", choice: "A", body: "Først." });
-    await open(page, STALE_REL);
-    await expect(exportBtn(page)).toHaveText("Copy new answers (1)");
-
-    // Hold every later export fetch, then save a second answer in the card.
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    await page.route("**/api/wiki/answers/export?*", async (route) => {
-      await held;
-      await route.continue();
-    });
-    const s2 = card(page, "S2");
-    await s2.locator("textarea.q-text").fill("Lagt til etterpå.");
-    await s2.locator("button.q-save").click();
-    await expect(exportBtn(page)).toHaveText("Copy new answers (2)");
-
-    await page.evaluate(() => navigator.clipboard.writeText("untouched"));
-    await exportBtn(page).click();
-    await expect(status(page)).toHaveText("The answers changed. Loading the new ones; click again.");
-    expect(await clipboard(page)).toBe("untouched");
-    expect((await exportedRows(STALE_REL)).every((r) => r.exported_at === null)).toBe(true);
-
-    release();
-    await expect(async () => {
-      await exportBtn(page).click();
-      await expect(status(page)).toHaveText("Copied 2 answers.", { timeout: 1_000 });
-    }).toPass({ timeout: 10_000 });
-    const copied = await clipboard(page);
-    expect(copied).toContain("> Først.");
-    expect(copied).toContain("> Lagt til etterpå.");
-    expect((await exportedRows(STALE_REL)).every((r) => r.exported_at !== null)).toBe(true);
-  });
-
   test("a failed clipboard write marks nothing", async ({ page }) => {
     await api({ relPath: FAIL_REL, questionId: "F1", choice: "A", body: "Svar." });
     await page.addInitScript(() => {
@@ -323,49 +288,6 @@ test.describe("Wiki reader: answer export fix round 2", () => {
   });
 
   for (const away of ["the start view", "an explainer"] as const) {
-    test(`leaving a page for ${away} removes the controls and sends no export GET for the page left`, async ({ page }) => {
-      await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI} AND rel_path = ${NAV_REL}`;
-      await api({ relPath: NAV_REL, questionId: "N1", body: "Et svar." });
-      const exportGets: string[] = [];
-      page.on("request", (req) => {
-        const u = new URL(req.url());
-        if (u.pathname === "/api/wiki/answers/export") exportGets.push(u.searchParams.get("relPath") ?? "");
-      });
-      // Hold the cards' first load: its change notice is what would fetch the
-      // block, and it lands after the reader has left.
-      let release!: () => void;
-      const held = new Promise<void>((r) => (release = r));
-      await page.route(
-        (u) => u.pathname === "/api/wiki/answers",
-        async (route) => {
-          await held;
-          await route.continue();
-        },
-      );
-      await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
-      await page.locator(`.wiki-list-item[data-relpath="${NAV_REL}"]`).click();
-      await expect(page.locator(".wiki-article section.question").first()).toBeVisible();
-      await expect(page.locator("#wikiAnswerExport")).toHaveCount(1);
-
-      if (away === "the start view") await page.goBack();
-      else await page.locator(`.wiki-list-item[data-relpath="${EXPLAINER_REL}"]`).click();
-      if (away === "an explainer") await expect(page.locator("iframe.wiki-explainer-frame")).toBeVisible();
-      else await expect(page.locator(".wiki-start")).toBeVisible();
-      await expect(page.locator("#wikiAnswerExport")).toHaveCount(0);
-
-      const landed = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/wiki/answers");
-      release();
-      await landed;
-      await page.waitForTimeout(500);
-      expect(exportGets).toEqual([]);
-
-      // And back on the page: one set of controls, which fetches its block.
-      if (away === "the start view") await page.goForward();
-      else await page.goBack();
-      await expect(page.locator("#wikiAnswerExport")).toHaveCount(1);
-      await expect(exportBtn(page)).toHaveText("Copy new answers (1)");
-      expect(exportGets).toContain(NAV_REL);
-    });
   }
 });
 

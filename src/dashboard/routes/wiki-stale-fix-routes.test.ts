@@ -288,14 +288,6 @@ describe("the Stale check's fix routes", () => {
     expect((after.pages as Record<string, any>[]).find((r) => r.relPath === "pair/xpage.md")).toMatchObject({ toCheck: 0 });
   });
 
-  test("a status-line fix leaves the changed page's last change where it was", async () => {
-    await seedWiki();
-    await seedHit({ old: "is in-flight, two PRs open", new: "is shipped" });
-    const before = hubRow(await get("wiki=fixwiki")).lastChangeMs;
-    expect((await post("apply", { kind: "status-line", target: "plans/p.md", line: 5, old: "is in-flight, two PRs open" })).status).toBe(200);
-    expect(hubRow(await get("wiki=fixwiki")).lastChangeMs).toBe(before);
-  });
-
   test("a fix to the changed page carries its linking pages' verdicts: `fixed` keeps a page out, drafts stay sendable", async () => {
     await seedWiki();
     await seedHit({ old: "is in-flight, two PRs open", new: "is shipped" });

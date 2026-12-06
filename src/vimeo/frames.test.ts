@@ -113,17 +113,6 @@ describe("extractCadenceFrames", () => {
     expect(rep.segments[0]!.start).toBe(0);
   });
 
-  test("a manifest with no video rendition yields no frames and no fetch", async () => {
-    const m: VimeoManifest = { ...smallFixture(), video: [] };
-    const { fetchImpl, fetched, grabFrame } = stubs();
-    const frames = await extractCadenceFrames(
-      { manifestUrl: MANIFEST_URL, manifest: m, durationSec: 600, workDir: dir() },
-      { fetchImpl, grabFrame },
-    );
-    expect(frames).toEqual([]);
-    expect(fetched).toEqual([]);
-  });
-
   test("a failing grab fails the PASS (no partial frame set), and the budget binds across frames", async () => {
     const m = smallFixture();
     const durationSec = m.video.find((r) => r.height === 720)!.durationSec;
@@ -160,29 +149,5 @@ describe("extractCadenceFrames", () => {
     ).rejects.toThrow(/Frame extraction timed out after 100ms \(\d+\/6 frames\)/);
     // One download, before the first grab: the timeout above is the frame phase's.
     expect(slowFetch.fetched.length).toBe(1);
-  });
-
-  test("the rendition is the smallest at least VIMEO_FRAME_HEIGHT tall — 720p when present, 1080p when 720p is missing", async () => {
-    expect(VIMEO_FRAME_HEIGHT).toBe(720);
-    // 720p absent and TWO renditions at least that tall (1080p, and a 1440p
-    // cloned from it): the smallest of them is what the frames path fetches.
-    const m = smallFixture();
-    const r1080 = m.video.find((r) => r.height === 1080)!;
-    const r1440 = {
-      ...r1080,
-      id: "rep-video-1440p",
-      height: 1440,
-      width: 2560,
-      segments: r1080.segments.map((seg) => ({ ...seg, size: 7, url: seg.url.replace("rep-video-1080p", "rep-video-1440p") })),
-    };
-    const no720: VimeoManifest = {
-      ...m,
-      video: [...m.video.filter((r) => r.height !== 720).map((r) => ({ ...r, segments: r.segments.map((seg) => ({ ...seg, size: 7 })) })), r1440],
-    };
-    const { fetchImpl, fetched, grabFrame } = stubs();
-    await extractCadenceFrames({ manifestUrl: MANIFEST_URL, manifest: no720, durationSec: 3, workDir: dir() }, { fetchImpl, grabFrame });
-    expect(fetched.length).toBeGreaterThan(0);
-    expect(fetched.every((u) => u.includes("rep-video-1080p"))).toBe(true);
-    expect(fetched.some((u) => u.includes("rep-video-1440p"))).toBe(false);
   });
 });

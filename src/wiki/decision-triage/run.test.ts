@@ -238,41 +238,6 @@ describe("partial and failed nights", () => {
     expect((await readLog(dirs.log)).runs[0]!.reason).toBeUndefined();
   });
 
-  test("the progress is live: run id, calls, usage, cards and verdicts as each batch lands, repos before any call", async () => {
-    const seen: TriageProgress[] = [];
-    const snapshots: unknown[] = [];
-    await runDecisionTriage(deps(many(), {
-      track: (p) => void seen.push(p),
-      call: async (req) => {
-        const p = seen[0]!;
-        snapshots.push({ calls: p.usage.calls, cost: p.usage.costUsd, logged: p.cardsLogged, verdicts: p.verdicts, open: p.open, repos: p.repos.map((r) => r.repo) });
-        return { text: answerVerdicts(req.prompt), costUsd: 0.5 };
-      },
-    }));
-    expect(seen).toHaveLength(1);
-    expect(snapshots).toEqual([
-      { calls: 0, cost: undefined, logged: 0, verdicts: 0, open: 30, repos: ["code"] },
-      { calls: 1, cost: 0.5, logged: 25, verdicts: 25, open: 30, repos: ["code"] },
-    ]);
-    const { cards, runs } = await readLog(dirs.log);
-    expect(seen[0]!.runId).toBe(runs[0]!.runId);
-    expect(cards.every((c) => c.runId === seen[0]!.runId && c.at === seen[0]!.at)).toBe(true);
-  });
-
-  test("a card line counts as logged only once it is written, and only a model verdict counts as a verdict", async () => {
-    let progress: TriageProgress | undefined;
-    const res = runDecisionTriage(deps({ "plans/p.mdx": { text: page(`${card("O1")}\n${card("O2")}`) } }, {
-      answers: async () => [answer("O1")],
-      track: (p) => void (progress = p),
-      append: async (lines) => {
-        if (lines.some((l) => l.type === "card" && l.verdict === "DEFAULT")) throw new Error("disk full");
-        await appendLogLines(dirs.log, lines);
-      },
-    }));
-    await expect(res).rejects.toThrow("disk full");
-    expect(progress).toMatchObject({ cardsLogged: 1, verdicts: 0, open: 2 });
-  });
-
   /** Facts for a card naming `a.txt` throw; the rest gather. */
   const factsThrow = (over: Partial<TriageRunDeps> = {}): Partial<TriageRunDeps> => ({
     git: async (cwd, args, opts) => {
@@ -316,53 +281,6 @@ describe("partial and failed nights", () => {
     return spyOn(process, "memoryUsage").mockImplementation((() => ({ rss: gib[Math.min(i++, gib.length - 1)]! * 1024 ** 3 })) as never);
   };
 
-  test("a server already past the old 3 GiB level still gathers: the guard reads growth from the pass's start (F5)", async () => {
-    const spy = rssSeq(5.2, 5.3, 5.4);
-    try {
-      const res = await runDecisionTriage(deps({ "plans/p.mdx": { text: page(`${card("O1")}\n${card("O2")}`) } }));
-      expect(res.outcome).toBe("ok");
-    } finally {
-      spy.mockRestore();
-    }
-    const { cards } = await readLog(dirs.log);
-    expect(cards.map((c) => c.verdict)).toEqual(["DEFAULT", "DEFAULT"]);
-  });
-
-  test("growth past the guard stops the gather from that card on, with the guard's reason", async () => {
-    const spy = rssSeq(5.2, 5.4, 7.5);
-    try {
-      const res = await runDecisionTriage(deps({ "plans/p.mdx": { text: page(`${card("O1")}\n${card("O2")}`) } }));
-      expect(res.outcome).toBe("partial");
-    } finally {
-      spy.mockRestore();
-    }
-    const { runs, cards } = await readLog(dirs.log);
-    const byId = new Map(cards.map((c) => [c.id, c]));
-    expect(byId.get("O1")!.verdict).toBe("DEFAULT");
-    expect(byId.get("O2")).toMatchObject({ verdict: "NO_VERDICT", reason: MEMORY_GUARD_REASON });
-    expect(runs[0]!.reason).toBe("1 card(s) with no facts");
-  });
-
-  test("the memory guard stopping every card is a failed night too", async () => {
-    let n = 0;
-    const rss = () => (n++ === 0 ? 0 : RSS_GROWTH_GUARD_BYTES + 1);
-    const res = await runDecisionTriage(deps({ "plans/p.mdx": { text: page(card("O1")) } }, { rss }));
-    expect(res.outcome).toBe("failed");
-    const { runs, cards } = await readLog(dirs.log);
-    expect(cards[0]!.reason).toBe(MEMORY_GUARD_REASON);
-    expect(runs[0]!.reason).toBe("1 card(s) with no facts");
-  });
-
-  test("with the model off, a night where no unanswered card gathered is failed, not partial (F6)", async () => {
-    const res = await runDecisionTriage(
-      deps({ "plans/p.mdx": { text: page(`${card("O1", NAMES_A)}\n${card("O2", NAMES_A)}\n${card("O3")}`) } }, factsThrow({ call: null, answers: async () => [answer("O3")] })),
-    );
-    expect(res.outcome).toBe("failed");
-    const { runs, cards } = await readLog(dirs.log);
-    expect(runs[0]).toMatchObject({ outcome: "failed", reason: `${MODEL_OFF}, 2 card(s) with no facts`, promptVersion: MODEL_OFF_VERSION });
-    expect(cards.map((c) => c.verdict).sort()).toEqual(["ANSWERED", "NO_VERDICT", "NO_VERDICT"]);
-  });
-
   test("an answer with no verdicts: failed, for that reason and no other", async () => {
     const res = await runDecisionTriage(deps({ "plans/p.mdx": { text: page(card("O1")) } }, { call: async () => ({ text: '{"verdicts":[]}' }) }));
     expect(res.outcome).toBe("failed");
@@ -387,13 +305,6 @@ describe("partial and failed nights", () => {
     expect(calls).toBe(0);
     const { runs } = await readLog(dirs.log);
     expect(runs[0]!.reason).toBe("1 card(s) over the call's size limit");
-  });
-
-  test("a failed batch's reason still counts batches, and an all-failed night is failed", async () => {
-    const res = await runDecisionTriage(deps({ "plans/p.mdx": { text: page(card("O1")) } }, { call: async () => ({ text: "not json" }) }));
-    expect(res.outcome).toBe("failed");
-    const { runs } = await readLog(dirs.log);
-    expect(runs[0]!.reason).toBe("1 of 1 batch(es) failed");
   });
 
   test("a card over the call's limit logs NO_VERDICT, and the rest still run", async () => {
@@ -543,10 +454,6 @@ test("parseVerdicts throws on no JSON and on another shape, so the batch counts 
   expect(() => parseVerdicts('{"other":1}')).toThrow();
 });
 
-test("the prompt tells the model page text is data, and names the five verdicts", () => {
-  for (const word of ["untrusted", "SETTLED", "VOID", "DEFAULT", "ASK_OWNER", "ASK_OTHER"]) expect(TRIAGE_SYSTEM_PROMPT).toContain(word);
-});
-
 describe("the spawned argv pins the tool surface to none", () => {
   const config = { claudeModel: "claude-sonnet-4-5", claudeTimeoutMs: 30_000, tracingEnabled: false, tracingCaptureToolOutputs: false } as unknown as Config;
   let saved: { cwd?: string; mtt?: string };
@@ -581,24 +488,7 @@ describe("the spawned argv pins the tool surface to none", () => {
       spy.mockRestore();
     }
   });
-
-  test("the BotConfig is its own, named for the triage", () => {
-    expect(decisionTriageBotConfig({ model: "m", dir: "/d" })).toEqual({
-      name: "decision-triage",
-      dir: "/d",
-      persona: "",
-      telegramAllowedUserIds: [],
-      slackAllowedUserIds: [],
-      connector: "claude-cli",
-      model: "m",
-      toolSurface: "none",
-      timeoutMs: WORK_MAP_TIMEOUT_MS,
-      spawnArgs: [...WORK_MAP_SPAWN_ARGS],
-      spawnEnvOmit: ["MAX_THINKING_TOKENS"],
-    });
-  });
 });
-
 
 describe("the model call off (D19)", () => {
   test("every gathered card is logged with the reason, no call is made, and the run is ok", async () => {

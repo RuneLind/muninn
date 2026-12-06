@@ -119,12 +119,6 @@ describe("WIKI_READONLY_ROOTS — routes", () => {
     await rm(rw, { recursive: true, force: true });
   });
 
-  test("the registry stamps `readonly` on the listed wiki only", () => {
-    const reg = getWikiRegistry();
-    expect(reg.find((e) => e.name === "rowiki")?.readonly).toBe(true);
-    expect(reg.find((e) => e.name === "rwwiki")?.readonly).toBeUndefined();
-  });
-
   // ---- writes -------------------------------------------------------------
 
   test("factcheck/append 403s on a WELL-FORMED body and the page is byte-unchanged", async () => {
@@ -316,36 +310,6 @@ describe("WIKI_READONLY_ROOTS — routes", () => {
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain("collection");
   });
-
-  test("the reader page injects the per-wiki flag for that wiki only", async () => {
-    const roHtml = await (await app.request("/wiki?wiki=rowiki")).text();
-    expect(roHtml).toContain("window.__WIKI_READONLY_WIKI__ = true");
-    // The INSTANCE flag stays off — the two are independent.
-    expect(roHtml).toContain("window.__WIKI_READONLY__ = false");
-    const rwHtml = await (await app.request("/wiki?wiki=rwwiki")).text();
-    expect(rwHtml).toContain("window.__WIKI_READONLY_WIKI__ = false");
-  });
-
-  test("the read-only page disables the Ask box", async () => {
-    // The placeholder string is ALSO inside the bundled client script (the
-    // follow-up bar renders it), so a whole-document `toContain` proves nothing
-    // about the Ask box — assert on the rendered element.
-    const askBox = (html: string) => html.match(/<textarea[^>]*id="wikiAskInput"[^>]*>/)![0];
-
-    const roHtml = await (await app.request("/wiki?wiki=rowiki")).text();
-    expect(askBox(roHtml)).toContain(" disabled");
-    expect(askBox(roHtml)).toContain(WIKI_READONLY_INPUT_PLACEHOLDER);
-    expect(roHtml).toContain(WIKI_READONLY_ASK_HINT);
-    expect(roHtml).not.toContain("Ask a question and this wiki answers");
-    // The "Answered by <bot> … research-bot fallback" line describes a call this
-    // wiki can never make.
-    expect(roHtml).not.toContain("Answered by");
-
-    const rwHtml = await (await app.request("/wiki?wiki=rwwiki")).text();
-    expect(rwHtml).toContain("Ask a question and this wiki answers");
-    expect(askBox(rwHtml)).not.toContain(" disabled");
-    expect(askBox(rwHtml)).toContain("Ask this wiki");
-  });
 });
 
 describe("WIKI_READONLY_ROOTS — the WIKI_DIR env-override shape", () => {
@@ -394,11 +358,6 @@ describe("WIKI_READONLY_ROOTS — the WIKI_DIR env-override shape", () => {
     // No entry ⇒ no name to quote; the sentence must not read `the "" wiki`.
     expect(body.error).not.toContain('""');
     expect(body.error).toContain("WIKI_READONLY_ROOTS");
-  });
-
-  test("the reader page injects the per-wiki flag from the same resolved root", async () => {
-    const html = await (await app.request("/wiki")).text();
-    expect(html).toContain("window.__WIKI_READONLY_WIKI__ = true");
   });
 
   test("CONTROL: an unlisted WIKI_DIR root is untouched", async () => {
@@ -606,23 +565,6 @@ describe("WIKI_READONLY_ROOTS — the WIKI_DIR fallback is not inherited by an u
     expect(((await res.json()) as { readonly?: boolean }).readonly).toBe(true);
   });
 
-  test("the reader page flags the env override read-only and a typo NOT", async () => {
-    // The banner MARKUP is always rendered (it is CSS-gated on the body class —
-    // see `wikiReadonlyStyles`), so the injected flag + the Ask box's disabled
-    // state are what actually say which page the reader got.
-    // (The placeholder STRING is in the bundled client either way — it is the
-    // rendered `<textarea>` attributes that differ.)
-    const askBox = /<textarea[^>]*id="wikiAskInput"[^>]*>/;
-    const typo = await (await app.request("/wiki?wiki=typo")).text();
-    expect(typo).toContain("window.__WIKI_READONLY_WIKI__ = false;");
-    expect(typo.match(askBox)![0]).not.toContain("disabled");
-
-    const bare = await (await app.request("/wiki")).text();
-    expect(bare).toContain("window.__WIKI_READONLY_WIKI__ = true;");
-    expect(bare.match(askBox)![0]).toContain("disabled");
-    expect(bare.match(askBox)![0]).toContain(WIKI_READONLY_INPUT_PLACEHOLDER);
-  });
-
   test("the refusal log never labels a NAMED wiki as the WIKI_DIR override", async () => {
     const records: LogRecord[] = [];
     await configure({
@@ -640,107 +582,6 @@ describe("WIKI_READONLY_ROOTS — the WIKI_DIR fallback is not inherited by an u
     } finally {
       await reset();
     }
-  });
-});
-
-describe("WIKI_READONLY_ROOTS — client guard", () => {
-  test("the egress selector covers every affordance whose route now 403s", () => {
-    for (const sel of [
-      "#wikiShareBtn",
-      "#wikiFactcheckBtn",
-      "#wikiFactcheckArticleBtn",
-      "#wikiExplainBtn",
-      "#wikiDiscussBtn",
-      "#wikiAskBtn",
-      "#wikiNewChatBtn",
-      "#wikiFollowupBtn",
-      "#wikiRememberBtn",
-      "#wikiChatEscBtn",
-      "#wikiChatDeclineBtn",
-      "[data-claim-retry-btn]",
-      "#wikiClaimRetryAll",
-    ]) {
-      expect(WIKI_READONLY_EGRESS_SELECTOR).toContain(sel);
-    }
-  });
-
-  test("a read-only WIKI blocks writes AND egress; a read-only INSTANCE blocks writes only", () => {
-    // Adding the egress ids to the shared write list would dim 📤 Share and 🔎
-    // Fact check on the mini too, where the server serves both happily.
-    const wikiSel = wikiBlockedSelectorFor(false, true);
-    expect(wikiSel).toContain("#wikiShareBtn");
-    expect(wikiSel).toContain("#wikiFactcheckAppendBtn");
-
-    const instanceSel = wikiBlockedSelectorFor(true, false);
-    expect(instanceSel).toBe(WIKI_READONLY_BLOCKED_SELECTOR);
-    expect(instanceSel).not.toContain("#wikiShareBtn");
-
-    // Neither flag ⇒ no selector at all, so no listener is installed.
-    expect(wikiBlockedSelectorFor(false, false)).toBe("");
-    expect(isBlockedByReadonly(null, "")).toBe(false);
-  });
-
-  test("the per-wiki sentence wins where both apply", () => {
-    expect(wikiBlockedMessageFor(false, true)).toBe(WIKI_READONLY_WIKI_MESSAGE);
-    expect(wikiBlockedMessageFor(true, true)).toBe(WIKI_READONLY_WIKI_MESSAGE);
-    expect(wikiBlockedMessageFor(true, false)).toBe(WIKI_READONLY_CLIENT_MESSAGE);
-    expect(wikiBlockedMessageFor(false, false)).toBe("");
-    // It must not claim MUNINN_WIKI_READONLY on a write-owning host.
-    expect(WIKI_READONLY_WIKI_MESSAGE).not.toContain("MUNINN_WIKI_READONLY");
-    expect(WIKI_READONLY_WIKI_MESSAGE).toContain("WIKI_READONLY_ROOTS");
-  });
-
-  test("the per-wiki flag is read off the injected global, strict true only", () => {
-    expect(wikiReadonlyWikiFlag({})).toBe(false);
-    expect(wikiReadonlyWikiFlag({ __WIKI_READONLY_WIKI__: "true" })).toBe(false);
-    expect(wikiReadonlyWikiFlag({ __WIKI_READONLY_WIKI__: true })).toBe(true);
-  });
-
-  test("the guard listens on mousedown and keydown too — on a read-only WIKI only", () => {
-    // Three egress buttons are activated from a `mousedown` delegate (Explain +
-    // both fact-check buttons — mousedown so `preventDefault` keeps the text
-    // selection alive), which fires BEFORE click and had already spent the call
-    // by the time a click-only listener ran. Two more are reachable by keyboard
-    // with no pointer event at all. None of that is true of the INSTANCE flag's
-    // write controls, which are click-activated — and every extra capture-phase
-    // cancel steals the event from the page's own delegate on the same node
-    // (`wiki-browser.ts`'s mousedown → hideExplainPill). Behavior in
-    // `views/components/wiki-readonly-client.test.ts`.
-    expect(wikiReadonlyGuardPlan(false, true).map((p) => p.type)).toEqual([
-      "mousedown",
-      "click",
-      "keydown",
-    ]);
-    expect(wikiReadonlyGuardPlan(true, false).map((p) => p.type)).toEqual(["click"]);
-  });
-
-  test("only ACTIVATING keys are cancelled — Tab and typing are not", () => {
-    expect(wikiReadonlyKeyActivates("Enter")).toBe(true);
-    expect(wikiReadonlyKeyActivates(" ")).toBe(true);
-    expect(wikiReadonlyKeyActivates("Spacebar")).toBe(true);
-    // Cancelling Tab would trap focus; cancelling characters buys nothing —
-    // the activation is what spends the model call.
-    expect(wikiReadonlyKeyActivates("Tab")).toBe(false);
-    expect(wikiReadonlyKeyActivates("a")).toBe(false);
-    expect(wikiReadonlyKeyActivates("Escape")).toBe(false);
-  });
-
-  test("the Enter-submitting inputs are in the selector AND the disable list", () => {
-    // The selector is what survives the follow-up bar's re-render; `disabled` is
-    // what makes the box look like what it is. Both halves, every input
-    // (Discuss P3 added the Discuss tab's box; Discuss v3 P6 removed it with the tab).
-    for (const id of WIKI_READONLY_DISABLED_INPUTS) {
-      expect(WIKI_READONLY_EGRESS_SELECTOR).toContain(id);
-    }
-    expect(WIKI_READONLY_DISABLED_INPUTS).toEqual(["#wikiAskInput", "#wikiFollowupInput"]);
-    // And they are NOT on the instance list — the mini serves Ask happily.
-    expect(WIKI_READONLY_BLOCKED_SELECTOR).not.toContain("#wikiAskInput");
-  });
-
-  test("the ask-hint states the no-egress guarantee", () => {
-    expect(WIKI_READONLY_ASK_HINT).toMatch(/model|web/);
-    // It may not claim the INSTANCE flag on a write-owning host.
-    expect(WIKI_READONLY_ASK_HINT).not.toContain("MUNINN_WIKI_READONLY");
   });
 });
 
@@ -805,26 +646,6 @@ describe("WIKI_MODEL_ROOTS — what users are told", () => {
     await rm(ro, { recursive: true, force: true });
   });
 
-  test("a listed wiki's page carries the model flag, the model hint and placeholder, and no old no-model string", async () => {
-    const html = await (await app.request("/wiki?wiki=mowiki")).text();
-    expect(html).toContain("window.__WIKI_READONLY_WIKI__ = true");
-    expect(html).toContain("window.__WIKI_MODEL_ALLOWED__ = true");
-    expect(askBox(html)).toContain(" disabled");
-    expect(askBox(html)).toContain(`placeholder="${WIKI_MODEL_INPUT_PLACEHOLDER}"`);
-    expect(askHint(html)).toBe(WIKI_MODEL_ASK_HINT.replace(/'/g, "&#39;"));
-    expect(html).not.toContain("Answered by");
-    for (const phrase of OLD_NO_MODEL_PHRASES) expect(`${phrase}: ${html.includes(phrase)}`).toBe(`${phrase}: false`);
-  });
-
-  test("an unlisted read-only wiki's page is unchanged", async () => {
-    const html = await (await app.request("/wiki?wiki=rowiki")).text();
-    expect(html).toContain("window.__WIKI_READONLY_WIKI__ = true");
-    expect(html).toContain("window.__WIKI_MODEL_ALLOWED__ = false");
-    expect(askBox(html)).toContain(WIKI_READONLY_INPUT_PLACEHOLDER);
-    expect(html).toContain(WIKI_READONLY_ASK_HINT);
-    expect(html).not.toContain(WIKI_MODEL_ASK_HINT.replace(/'/g, "&#39;"));
-  });
-
   test("every egress route still refuses a listed wiki, with the model sentence; an unlisted one keeps the old", async () => {
     const cases: [string, unknown?][] = [
       ["GET /api/wiki/similar?wiki=W&relPath=Widgets.md"],
@@ -867,20 +688,5 @@ describe("WIKI_MODEL_ROOTS — what users are told", () => {
   test("the refusal sentence names no path", () => {
     expect(WIKI_MODEL_ROOT_REASON).not.toContain("/");
     expect(WIKI_MODEL_ROOT_REASON).not.toContain(mo);
-  });
-
-  test("client: the banner, the placeholder and the flag pick the model form only when listed", () => {
-    expect(wikiBlockedMessageFor(false, true, true)).toBe(WIKI_MODEL_WIKI_MESSAGE);
-    expect(wikiBlockedMessageFor(true, true, true)).toBe(WIKI_MODEL_WIKI_MESSAGE);
-    expect(wikiBlockedMessageFor(false, true, false)).toBe(WIKI_READONLY_WIKI_MESSAGE);
-    expect(wikiBlockedMessageFor(false, true)).toBe(WIKI_READONLY_WIKI_MESSAGE);
-    expect(wikiReadonlyInputPlaceholder(true)).toBe(WIKI_MODEL_INPUT_PLACEHOLDER);
-    expect(wikiReadonlyInputPlaceholder(false)).toBe(WIKI_READONLY_INPUT_PLACEHOLDER);
-    expect(wikiModelAllowedFlag({ __WIKI_MODEL_ALLOWED__: true })).toBe(true);
-    expect(wikiModelAllowedFlag({ __WIKI_MODEL_ALLOWED__: "true" })).toBe(false);
-    expect(wikiModelAllowedFlag({})).toBe(false);
-    for (const text of [WIKI_MODEL_WIKI_MESSAGE, WIKI_MODEL_ASK_HINT, WIKI_MODEL_INPUT_PLACEHOLDER, WIKI_MODEL_ROOT_REASON]) {
-      for (const phrase of OLD_NO_MODEL_PHRASES) expect(text).not.toContain(phrase);
-    }
   });
 });

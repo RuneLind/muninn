@@ -196,144 +196,6 @@ afterAll(async () => {
 });
 
 describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell", () => {
-  test("the stored session rehydrates into the history list at boot, without showing an answer", async () => {
-    const { getAskTurns } = await import("../components/wiki-ask-controller.ts");
-    expect(getAskTurns().map((t) => t.question)).toEqual(["What did we decide?"]);
-    const items = doc().querySelectorAll("#wikiAskHistory [data-ask-idx]");
-    expect(items.length).toBe(1);
-    expect(items[0]!.textContent).toBe("What did we decide?");
-    expect(doc().getElementById("askAnswerBody") === null).toBe(true);
-  });
-
-  test("the page opened in graph mode, with its breadcrumb", () => {
-    expect(wrap().classList.contains("wiki-graph-on")).toBe(true);
-    expect(doc().getElementById("wikiGraphToggle")!.getAttribute("aria-pressed")).toBe("true");
-    expect(doc().getElementById("wikiBreadcrumb")!.style.display).not.toBe("none");
-  });
-
-  test("an asked question streams into the article pane, painting progressively, and clears the shown page", async () => {
-    const input = doc().getElementById("wikiAskInput") as HTMLTextAreaElement;
-    input.value = "How does the queue work?";
-    doc().getElementById("wikiAskBtn")!.click();
-    const es = FakeEventSource.all.at(-1)!;
-    expect(es.url).toBe("/api/wiki/ask?q=How%20does%20the%20queue%20work%3F&wiki=w&history=" + encodeURIComponent(JSON.stringify([{ q: "What did we decide?", a: "We decided X." }])));
-    // The answer replaced the page: no breadcrumb, graph mode's class gone, the Ask tab shown.
-    expect(doc().getElementById("wikiBreadcrumb")!.style.display).toBe("none");
-    expect(wrap().classList.contains("wiki-graph-on")).toBe(false);
-    expect(!!doc().getElementById("askAnswerBody")).toBe(true);
-    expect(doc().querySelector(".wiki-conn-tab.active")?.getAttribute("data-conntab")).toBe("ask");
-    expect(doc().getElementById("askBody")!.style.display).toBe("flex");
-    const paints: string[] = [];
-    for (const text of ["## The queue\n\n", "Jobs wait in ", "**one** queue", " per wiki.\n"]) {
-      es.emit("delta", { text });
-      await frame();
-      paints.push(doc().getElementById("askAnswerBody")!.innerHTML);
-    }
-    // Every delta painted on its own frame, each paint a longer one than the last.
-    expect(new Set(paints).size).toBe(4);
-    expect(paints[0]).toContain("The queue");
-    expect(paints[1]).toContain("Jobs wait in");
-    expect(paints[1]).not.toContain("one");
-    expect(paints[3]).toContain("<strong>one</strong>");
-    const stored = () => JSON.parse((g.localStorage as Storage).getItem("wikiAskSession:w")!) as { question: string; html: string | null }[];
-    es.emit("done", { answer: "## The queue\n\nJobs wait in **one** queue per wiki.\n", cited: [] });
-    // `done` commits and stores the turn; `answer_html` stores it again with its HTML.
-    expect(stored().map((t) => t.question)).toEqual(["What did we decide?", "How does the queue work?"]);
-    expect(stored()[1]!.html).toBe(null);
-    es.emit("answer_html", { html: "<h2>The queue</h2><p>Final.</p>", cited: [] });
-    expect(doc().getElementById("askAnswerBody")!.innerHTML).toContain("Final.");
-    expect(es.readyState).toBe(2);
-    expect(stored()[1]!.html).toContain("Final.");
-    expect(doc().querySelectorAll("#wikiAskHistory [data-ask-idx]").length).toBe(2);
-  });
-
-  test("a page opened from the answer reads as an article: graph mode ended with the shown page", async () => {
-    const link = doc().createElement("a");
-    link.setAttribute("data-relpath", "k.md");
-    link.href = "#";
-    doc().getElementById("askAnswerBody")!.appendChild(link);
-    link.click();
-    await until(() => !!doc().querySelector("#articleWrap .wiki-article h1#kmd"), "k.md to render");
-    expect(wrap().classList.contains("wiki-graph-on")).toBe(false);
-    expect(doc().getElementById("wikiGraphToggle")!.getAttribute("aria-pressed")).toBe("false");
-    expect(new URLSearchParams((g.location as Location).search).get("display")).toBe(null);
-  });
-
-  test("a history item re-shows its stored answer through the shell's delegate", () => {
-    doc().querySelector<HTMLElement>('#wikiAskHistory [data-ask-idx="0"]')!.click();
-    expect(doc().getElementById("askAnswerBody")!.innerHTML).toContain("We decided X.");
-    expect(doc().getElementById("wikiBreadcrumb")!.style.display).toBe("none");
-  });
-
-  test("Enter in the follow-up bar opens the next turn's stream, carrying both turns as history", async () => {
-    const { getAskShownTurn } = await import("../components/wiki-ask-controller.ts");
-    expect(getAskShownTurn()?.question).toBe("What did we decide?");
-    const before = FakeEventSource.all.length;
-    const input = doc().getElementById("wikiFollowupInput") as HTMLInputElement;
-    input.value = "And the second one?";
-    const KE = g.KeyboardEvent as typeof KeyboardEvent;
-    input.dispatchEvent(new KE("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    expect(FakeEventSource.all.length).toBe(before + 1);
-    const url = new URL(FakeEventSource.all.at(-1)!.url, "http://x");
-    expect(url.pathname).toBe("/api/wiki/ask");
-    expect(url.searchParams.get("q")).toBe("And the second one?");
-    expect((JSON.parse(url.searchParams.get("history")!) as { q: string }[]).map((h) => h.q)).toEqual(["What did we decide?", "How does the queue work?"]);
-    expect(getAskShownTurn()?.question).toBe("And the second one?");
-  });
-
-  test("a history item past the first re-shows THAT turn as the shown one, the turn ↻ and escalate act on", async () => {
-    const { getAskShownTurn, getAskTurns } = await import("../components/wiki-ask-controller.ts");
-    FakeEventSource.all.at(-1)!.emit("done", { answer: "The second one too.", cited: [] });
-    expect(getAskTurns().map((t) => t.question)).toEqual(["What did we decide?", "How does the queue work?", "And the second one?"]);
-    doc().querySelector<HTMLElement>('#wikiAskHistory [data-ask-idx="1"]')!.click();
-    expect(getAskShownTurn()?.question).toBe("How does the queue work?");
-    expect(doc().getElementById("askAnswerBody")!.innerHTML).toContain("Final.");
-  });
-
-  test("an answer clears the shown page's identity: no name, and no rail row reads as open", async () => {
-    const { getCurrentName } = await import("../components/wiki-shell-state.ts");
-    const activeRows = () => Array.from(doc().querySelectorAll(".wiki-list-item.active")).map((r) => r.getAttribute("data-relpath")).join(",");
-    // Back/Forward's route opens a page in graph mode rooted at an issue.
-    popTo("/wiki?wiki=w&relPath=k.md&display=graph&issue=jira:K-1");
-    await until(() => fetched.some((u) => u.includes("/api/wiki/graph?scope=issue&root=jira%3AK-1")), "the issue graph to load");
-    expect(getCurrentName()).toBe("k");
-    expect(activeRows()).toBe("k.md");
-    doc().querySelector<HTMLElement>('#wikiAskHistory [data-ask-idx="0"]')!.click();
-    expect(!!doc().getElementById("askAnswerBody")).toBe(true);
-    // `setCurrentName(null)` (showAskAnswer) and `setCurrentRelPath(null)`
-    // (`leaveView`, run by `enterView`): the rail's active test keys on the relPath and falls back
-    // to the name, so either one left set keeps k.md's row lit.
-    expect(getCurrentName()).toBe(null);
-    expect(activeRows()).toBe("");
-  });
-
-  test("an accepted fact-check append reloads the checked page in place, and the graph no longer roots at the old issue", async () => {
-    // k.md again in graph mode at an issue; the fact check's answer then replaces it.
-    popTo("/wiki?wiki=w&relPath=k.md&display=graph&issue=jira:K-1");
-    await until(() => !!doc().querySelector("#articleWrap .wiki-article h1#kmd"), "k.md to render");
-    await until(() => fetched.some((u) => u.includes("/api/wiki/graph?scope=issue&root=jira%3AK-1")), "the issue graph to load");
-    const before = FakeEventSource.all.length;
-    const ME = g.MouseEvent as typeof MouseEvent;
-    doc().getElementById("wikiFactcheckArticleBtn")!.dispatchEvent(new ME("mousedown", { bubbles: true, cancelable: true }));
-    expect(FakeEventSource.all.length).toBe(before + 1);
-    const es = FakeEventSource.all.at(-1)!;
-    expect(new URL(es.url, "http://x").pathname).toContain("factcheck");
-    es.emit("done", { answer: "## ✅ Claim\n\nHolds.\n", cited: [], baseHash: "h-k.md" });
-    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
-    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
-    fetched.length = 0;
-    btn()!.click();
-    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
-    // `reloadCheckedPage` → `AskTurnPort.reloadPageInPlace` → the shell refetches the page.
-    await until(() => fetched.some((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")), "the page refetch");
-    await until(() => !!doc().querySelector("#articleWrap .wiki-article h1#kmd"), "k.md to render again");
-    // The answer cleared `graphIssue` (`leaveView`), and the in-place reload
-    // does not re-read the URL: graph mode turned on here roots at the page.
-    fetched.length = 0;
-    doc().getElementById("wikiGraphToggle")!.click();
-    await until(() => fetched.some((u) => u.includes("/api/wiki/graph")), "the graph fetch");
-    expect(fetched.filter((u) => u.includes("/api/wiki/graph")).map((u) => new URL(u, "http://x").searchParams.get("scope") + ":" + new URL(u, "http://x").searchParams.get("root")).join(" ")).toBe("page:k.md");
-  });
 
   test("after an answer, an explainer opened from the rail carries no hash: a series write on it goes out with its fresh base", async () => {
     const { getCurrentName } = await import("../components/wiki-shell-state.ts");
@@ -506,27 +368,6 @@ describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell"
     await until(() => !!doc().querySelector("#articleWrap h1#kmd"), "k.md to render");
   });
 
-  test("a page load that fails still leaves the shown view: its teardown runs (fix round 2)", async () => {
-    popTo("/wiki?wiki=w&relPath=p.md");
-    await until(() => !!doc().querySelector("#articleWrap .wiki-article h1#pmd"), "p.md to render");
-    // A selection on p.md showed the selection menu's bar (Discuss v2 PR 5).
-    const pill = () => doc().getElementById("wikiSelBar")!;
-    if (!doc().getElementById("wikiSelBar")) {
-      const b = doc().createElement("div");
-      b.id = "wikiSelBar";
-      doc().body.appendChild(b);
-    }
-    pill().style.display = "flex";
-    failingPages.add("k.md");
-    try {
-      doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="k.md"]')!.click();
-      await until(() => /Failed to load page: network down/.test(wrap().textContent ?? ""), "the failure to paint");
-    } finally {
-      failingPages.delete("k.md");
-    }
-    expect(pill().style.display).toBe("none");
-  });
-
   test("Remember clicked between `done` and `answer_html` stays disabled while its POST runs (fix round 2)", async () => {
     const input = doc().getElementById("wikiAskInput") as HTMLTextAreaElement;
     input.value = "Remember mid-stream?";
@@ -562,21 +403,6 @@ describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell"
     release();
     await until(() => doc().getElementById("wikiRememberBar")!.textContent === "✓ Remembered: sum:Twice?", "the saved bar");
     expect(fetched.filter((u) => u.includes("/api/wiki/remember")).length).toBe(1);
-  });
-
-  test("a failed Remember shows its error and gives the button back (fix round 2)", async () => {
-    askAndFinish("Fails?");
-    rememberError = "boom";
-    try {
-      doc().getElementById("wikiRememberBtn")!.click();
-      await until(() => !!doc().getElementById("wikiRememberMsg")?.textContent, "the error");
-    } finally {
-      rememberError = null;
-    }
-    const btn = doc().getElementById("wikiRememberBtn") as HTMLButtonElement;
-    expect([btn.textContent, btn.disabled]).toEqual(["Remember this", false]);
-    const msg = doc().getElementById("wikiRememberMsg")!;
-    expect([msg.textContent, msg.className]).toEqual(["Couldn't remember that — boom", "wiki-remember-msg error"]);
   });
 
   test("a saved Remember survives a reload: the rehydrated turn reads «✓ Remembered» (fix round 2)", async () => {

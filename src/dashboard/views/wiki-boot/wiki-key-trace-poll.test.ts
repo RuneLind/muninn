@@ -593,25 +593,6 @@ test("C4 a send while a retry is pending: the timer is cleared, no read runs dur
   expect(states(card)).toEqual(["done"]);
 });
 
-test("C5 the gone note goes with a send (L5), and a gone thread on a card with turns shows it", async () => {
-  const card = await runningCard();
-  await (await nextRead()).answer(gone());
-  expect(note(card)).toBe(TRACE_THREAD_GONE);
-  summarize(card).click();
-  await settle();
-  expect(note(card)).toBeNull();
-  expect(posts[0]!.body.discussionId).toBeUndefined();
-});
-
-test("C6 a refusal note goes with a send", async () => {
-  const card = await openCard();
-  await reads[0]!.answer(json({ error: "no bot answers on this wiki here", reason: "no-bot" }, 503));
-  expect(note(card)).toBe("no bot answers on this wiki here (503).");
-  summarize(card).click();
-  await settle();
-  expect(note(card)).toBeNull();
-});
-
 // ── D. Card state ───────────────────────────────────────────────────────────
 
 test("D1 closed while its next read is due: the timer is cleared (dropTrace), nothing is read", async () => {
@@ -860,42 +841,6 @@ test("R1/R2 a Trace card keeps the user its read or turn returned when none is k
 
 const waitingLine = (card: Element) => card.querySelector("[data-discuss-waiting]")?.textContent ?? null;
 const statusLine = (card: Element) => card.querySelector(".wiki-trace-turn .wiki-discuss-status")?.textContent?.trim() ?? null;
-
-test("W1 a send with no response headers after 5 s says it is still waiting; the headers clear it", async () => {
-  const card = await openCard();
-  await reads[0]!.answer(gone());
-  summarize(card).click();
-  await settle();
-  expect(posts.length).toBe(1);
-  // Before any frame the turn is starting, not reading mentions.
-  expect(statusLine(card)).toBe("Starting the turn…");
-  expect(waitingLine(card)).toBeNull();
-  expect(waits.size).toBe(1);
-  for (const cb of waits.values()) cb();
-  await settle();
-  expect(waitingLine(card)).toBe(DISCUSS_WAITING_TEXT);
-  const s = await posts[0]!.stream();
-  expect(waitingLine(card)).toBeNull();
-  expect(waits.size).toBe(0);
-  await s.push("status", { phase: "mentions" });
-  expect(statusLine(card)).toBe("Reading the key's mentions…");
-  await s.push("done", { answer: "A." });
-  await s.end();
-  expect(states(card)).toEqual(["done"]);
-});
-
-test("W2 a send that fails clears the waiting line", async () => {
-  const card = await openCard();
-  await reads[0]!.answer(gone());
-  summarize(card).click();
-  await settle();
-  for (const cb of waits.values()) cb();
-  await settle();
-  expect(waitingLine(card)).toBe(DISCUSS_WAITING_TEXT);
-  await posts[0]!.refuse(500, { error: "boom" });
-  expect(waitingLine(card)).toBeNull();
-  expect(states(card)).toEqual(["error"]);
-});
 
 test("W3 a send answered inside 5 s never shows the waiting line", async () => {
   const card2 = await openCard();

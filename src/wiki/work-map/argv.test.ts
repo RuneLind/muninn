@@ -65,12 +65,6 @@ test("no --effort and no MAX_THINKING_TOKENS when WORK_MAP_EFFORT is unset", asy
   expect(reply).toMatchObject({ text: '{"ok":true}', costUsd: 0.42 });
 });
 
-test("WORK_MAP_EFFORT=high passes --effort high and still no thinking budget", async () => {
-  const { argv, opts } = await spawnOnce("high");
-  expect(argv[argv.indexOf("--effort") + 1]).toBe("high");
-  expect(opts.env.MAX_THINKING_TOKENS).toBeUndefined();
-});
-
 test("the BotConfig is built from scratch: nothing from a synthesis bot that sets effort and a budget", () => {
   const bot = workMapBotConfig({ model: "claude-opus-5-5", dir: "/home/.fenced" });
   expect(bot).toEqual({

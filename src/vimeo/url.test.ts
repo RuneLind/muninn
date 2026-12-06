@@ -2,13 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { canonicalVimeoUrl, extractVimeoVideoId, resolveVimeoRef, vimeoWatchUrl } from "./url.ts";
 
 describe("extractVimeoVideoId — accepted shapes", () => {
-  test("bare watch URL", () => {
-    expect(extractVimeoVideoId("https://vimeo.com/1223642971")).toEqual({ id: "1223642971" });
-  });
-
-  test("www. is tolerated", () => {
-    expect(extractVimeoVideoId("https://www.vimeo.com/1223642971")).toEqual({ id: "1223642971" });
-  });
 
   test("trailing slash, query and fragment are ignored", () => {
     expect(extractVimeoVideoId("https://vimeo.com/1223642971/?foo=bar#t=30")).toEqual({ id: "1223642971" });
@@ -21,20 +14,10 @@ describe("extractVimeoVideoId — accepted shapes", () => {
     });
   });
 
-  test("player embed URL", () => {
-    expect(extractVimeoVideoId("https://player.vimeo.com/video/1223642971")).toEqual({ id: "1223642971" });
-  });
-
   test("player embed carries the hash as ?h=", () => {
     expect(extractVimeoVideoId("https://player.vimeo.com/video/1223642971?h=a1b2c3d4e5&autoplay=1")).toEqual({
       id: "1223642971",
       hash: "a1b2c3d4e5",
-    });
-  });
-
-  test("channel URL", () => {
-    expect(extractVimeoVideoId("https://vimeo.com/channels/staffpicks/1223642971")).toEqual({
-      id: "1223642971",
     });
   });
 

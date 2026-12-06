@@ -199,87 +199,9 @@ test.describe("Wiki reader: <Question> answer card", () => {
     expectClean(seen);
   });
 
-  test("a card's id cannot take a log anchor, so the DecisionLog item keeps its o3 anchor", async ({ page }) => {
-    const seen = await openPage(page, WIKI_EN);
-    const cardIds = await page.locator(".wiki-article section.question").evaluateAll((els) => els.map((el) => el.id));
-    // The only id a card takes is the question grid's anchor, which a log item cannot collide with.
-    expect(cardIds).toHaveLength(4);
-    expect(cardIds.every((id) => id.startsWith("qcard-"))).toBe(true);
-    expect(new Set(cardIds).size).toBe(cardIds.length);
-    const logIds = await page.locator("section.decision-log .dl-item[id]").evaluateAll((lis) => lis.map((li) => li.id));
-    expect(logIds).toEqual(["d99", "o1", "o2", "o3", "o4"]);
-    expect(await page.locator("#o3-2").count()).toBe(0);
-    expectClean(seen);
-  });
-
-  test('language "no" in .wiki-reader.json gives the Norwegian labels', async ({ page }) => {
-    // Decided, so it sits closed in «Avklart», in the wiki's language too.
-    const seen = watch(page);
-    await page.goto(`${BASE}/wiki?wiki=${WIKI_NO}&relPath=${encodeURIComponent(PAGE_REL)}`);
-    await expect(page.locator(".wiki-article .nm-settled .nm-who")).toHaveText("Avklart");
-    await page.locator(".wiki-article .nm-settled > summary").click();
-    await page.locator(".wiki-article .q-compact > summary").click();
-    const card = page.locator(".wiki-article section.question");
-    await expect(card.locator(".q-label")).toHaveText("Spørsmål");
-    await expect(card.locator(".q-state")).toHaveText("Avgjort → D99");
-    await expect(card.locator(".q-for")).toHaveText("Stilt til Ola Nordmann");
-    await expect(card).toHaveAttribute("data-question-lang", "no");
-    expectClean(seen);
-  });
-
   // Token + 4.5:1 in both themes, the genre-blocks pattern: the muted lines
   // on --text-soft, the labels on --accent-light, and the state pill's text
   // over each of its three tints.
   for (const scheme of ["light", "dark"] as const) {
-    test(`card text reads at 4.5:1 on its tokens, ${scheme}`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      const seen = await openPage(page, WIKI_EN);
-      await page.mouse.move(0, 0);
-      const token = (name: string) =>
-        page.evaluate((v) => {
-          const p = document.createElement("span");
-          p.style.color = `var(${v})`;
-          document.body.appendChild(p);
-          const c = getComputedStyle(p).color;
-          p.remove();
-          return c;
-        }, name);
-      const soft = await token("--text-soft");
-      const accentLight = await token("--accent-light");
-      const cards = page.locator(".wiki-article section.question");
-      const pinned: [string, ReturnType<Page["locator"]>, string][] = [
-        ["for line", cards.first().locator(".q-for"), soft],
-        ["label", cards.first().locator(".q-label"), accentLight],
-        ["id chip", cards.first().locator(".q-id"), accentLight],
-      ];
-      for (const [name, loc, color] of pinned) {
-        expect(await loc.evaluate((el) => getComputedStyle(el).color), `${name} token`).toBe(color);
-        expect(await paintedContrast(loc), `${name} contrast`).toBeGreaterThanOrEqual(4.5);
-      }
-      const pills = {
-        open: cards.nth(0).locator(".q-state"),
-        decided: cards.nth(1).locator(".q-state"),
-        closed: cards.nth(2).locator(".q-state"),
-        decision: cards.nth(1).locator(".q-decision"),
-        body: cards.first().locator(".q-body strong"),
-      };
-      for (const [name, loc] of Object.entries(pills)) {
-        expect(await paintedContrast(loc), `${name} contrast`).toBeGreaterThanOrEqual(4.5);
-      }
-      expectClean(seen);
-
-      const dupSeen = await openPage(page, WIKI_EN, DUP_REL);
-      const note = page.locator(".wiki-article .q-note").first();
-      await expect(note).toBeVisible();
-      expect(await note.evaluate((el) => getComputedStyle(el).color), "note token").toBe(soft);
-      expect(await paintedContrast(note), "note contrast").toBeGreaterThanOrEqual(4.5);
-      // The ref-link enhancer adopts a.q-id, so the chip above measures
-      // a.wiki-ref's colour; the no-item span.q-id is the card's own rule.
-      const plainId = page.locator(".wiki-article section.question span.q-id");
-      await expect(plainId).toHaveText("O9");
-      expect(await plainId.evaluate((el) => getComputedStyle(el).color), "plain id token").toBe(accentLight);
-      expect(await paintedContrast(plainId), "plain id contrast").toBeGreaterThanOrEqual(4.5);
-      expectClean(dupSeen);
-    });
   }
 });

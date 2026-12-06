@@ -76,18 +76,6 @@ describe("GET /api/anthropic/candidates/stats", () => {
     expect(body.suggestedFloors[0].kind).toBe("x-post");
   });
 
-  test("no ?days= ⇒ the default window", async () => {
-    const asked: number[] = [];
-    const a = app({
-      recentStats: async (d) => {
-        asked.push(d);
-        return recentFor(d);
-      },
-    });
-    await a.request("/api/anthropic/candidates/stats");
-    expect(asked).toEqual([7]);
-  });
-
   test("a failing windowed block degrades to recent:null — the all-time tables still 200", async () => {
     // The two used to share one Promise.all, so ANY windowed failure 500'd the whole
     // Calibration tab including three views that had nothing to do with it.

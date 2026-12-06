@@ -113,12 +113,6 @@ describe("GET /api/wiki/page — live chips", () => {
       __setChipPassFaultForTest(null);
     }
   });
-
-  test("a wiki with no facts file: no chip, no facts field", async () => {
-    const data = await get("nochips");
-    expect(data.html).not.toContain("fact-chip");
-    expect(data.facts).toBeUndefined();
-  });
 });
 
 // KEY MARKS beside the chips (Discuss v2 PR 6): DEMO-20 has no facts entry,

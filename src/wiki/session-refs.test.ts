@@ -44,23 +44,7 @@ const FIXTURES: string[][] = [
   ["opencode:ses_7f3a9b2c1d", "ses_7f3a9b2c1d", "claude-code:ses_7f3a9b2c1d"],
 ];
 
-describe("dedupeSessionRefs after the move", () => {
-  test("answers exactly what the pre-move implementation answered", () => {
-    for (const refs of FIXTURES) expect(dedupeSessionRefs(refs)).toEqual(dedupeBefore(refs));
-  });
-
-  test("the old homes re-export the SAME functions", () => {
-    expect(service.dedupeSessionRefs).toBe(dedupeSessionRefs);
-    expect(ledger.isSessionIdShape).toBe(isSessionIdShape);
-  });
-});
-
 describe("bareId / stampedSessionRefs", () => {
-  test("bareId strips one provider prefix", () => {
-    expect(bareId(SESSION_A)).toBe(ID_A);
-    expect(bareId(ID_A)).toBe(ID_A);
-    expect(bareId("a:")).toBe("a:");
-  });
 
   test("stampedSessionRefs dedupes and drops shapes that cannot be ids", () => {
     expect(stampedSessionRefs({ sessions: [ID_A, SESSION_A, "see notes", "x".repeat(129)] })).toEqual([

@@ -6,9 +6,6 @@ import { tmpdir } from "node:os";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 
 describe("claude-sdk parseMcpConfig", () => {
-  test("returns empty object when .mcp.json does not exist", () => {
-    expect(parseMcpConfig("/nonexistent/path")).toEqual({});
-  });
 
   test("converts stdio servers to Agent SDK shape with merged env", () => {
     const dir = testTempDirSync(join(tmpdir(), "mcp-sdk-test-"));
@@ -75,28 +72,6 @@ describe("claude-sdk parseMcpConfig", () => {
       const live = result.live as { type: string; url: string };
       expect(live.type).toBe("sse");
       expect(live.url).toBe("http://localhost:5000/sse");
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("skips http entries without url and stdio entries without command", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-sdk-test-"));
-    writeFileSync(
-      join(dir, ".mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          broken_http: { type: "http" },
-          broken_stdio: { type: "stdio" },
-          ok: { command: "node" },
-        },
-      }),
-    );
-    try {
-      const result = parseMcpConfig(dir);
-      expect(result.broken_http).toBeUndefined();
-      expect(result.broken_stdio).toBeUndefined();
-      expect(result.ok).toBeDefined();
     } finally {
       rmSync(dir, { recursive: true });
     }

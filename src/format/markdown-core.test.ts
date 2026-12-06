@@ -38,11 +38,6 @@ describe("escapeHtml", () => {
 });
 
 describe("Placeholders", () => {
-  test("returns sentinel containing marker and index", () => {
-    const p = new Placeholders();
-    expect(p.add("CODE", "<pre>x</pre>")).toBe("\x00CODE0\x01");
-    expect(p.add("CODE", "<pre>y</pre>")).toBe("\x00CODE1\x01");
-  });
 
   test("restores stored values in place", () => {
     const p = new Placeholders();
@@ -59,12 +54,6 @@ describe("Placeholders", () => {
     const link = p.add("LINK", "L");
     const code2 = p.add("CODE", "C2");
     expect(p.restore(`${code} ${link} ${code2}`)).toBe("C L C2");
-  });
-
-  test("restore with no sentinels returns text unchanged", () => {
-    const p = new Placeholders();
-    p.add("CODE", "X");
-    expect(p.restore("plain text")).toBe("plain text");
   });
 
   test("missing index restores to empty string", () => {

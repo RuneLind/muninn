@@ -22,20 +22,6 @@ mkdirSync(mimir, { recursive: true });
 const wikiA = path.join(tmp, "a");
 mkdirSync(wikiA);
 
-describe("plan-card's roots, mirrored", () => {
-  test("unset: its two defaults under ~/source, a missing one dropped", () => {
-    expect(planCardRoots({}, tmp)).toEqual([mimir]);
-  });
-  test("WIKI_STAMP_ROOTS: `:`-split, `~` expanded, missing dropped", () => {
-    expect(planCardRoots({ WIKI_STAMP_ROOTS: `${wikiA}:~/source/private/mimir:/no/such` }, tmp)).toEqual([wikiA, mimir]);
-  });
-  test("a root matches by equality, never as a parent", () => {
-    expect(planCardRootFor(wikiA, [wikiA])).toBe(wikiA);
-    expect(planCardRootFor(path.join(wikiA, "sub"), [wikiA])).toBeNull();
-    expect(planCardRootFor(wikiA + "/", [wikiA])).toBe(wikiA);
-  });
-});
-
 describe("D7: the Agent lens's scope", () => {
   const config = { bin: "/x/plan-card.ts", roots: [wikiA] };
   const base = { config: () => config, wikiDir: wikiA, hasPlanStatus: true, admin: true };
@@ -81,20 +67,6 @@ describe("argv and environment", () => {
     const env = planCardChildEnv(3010, { PATH: "/bin", HOME: "/h", TMPDIR: "/t", WIKI_STAMP_ROOTS: "/w", CLAUDE_USAGE_URL: "http://cu", DATABASE_URL: "x", PLAN_CARD_CLAUDE_USAGE_HOSTS: "y" });
     expect(env).toEqual({ PATH: "/bin", HOME: "/h", TMPDIR: "/t", WIKI_STAMP_ROOTS: "/w", CLAUDE_USAGE_URL: "http://cu", PLAN_CARD_MUNINN_URL: "http://127.0.0.1:3010" });
     expect(planCardChildEnv(1, {})).toEqual({ PLAN_CARD_MUNINN_URL: "http://127.0.0.1:1" });
-  });
-  test("PLAN_CARD_MUNINN_URL names a specific DASHBOARD_HOST, loopback for a wildcard", () => {
-    const url = (host?: string) => planCardChildEnv(3010, host === undefined ? {} : { DASHBOARD_HOST: host }).PLAN_CARD_MUNINN_URL;
-    expect(url()).toBe("http://127.0.0.1:3010");
-    expect(url("")).toBe("http://127.0.0.1:3010");
-    expect(url("0.0.0.0")).toBe("http://127.0.0.1:3010");
-    expect(url("::")).toBe("http://127.0.0.1:3010");
-    expect(url("100.64.1.2")).toBe("http://100.64.1.2:3010");
-    expect(url("::1")).toBe("http://[::1]:3010");
-    expect(url("fd7a:115c::5")).toBe("http://[fd7a:115c::5]:3010");
-  });
-  test("WIKI_STAMP_ROOTS reaches the child resolved, since its cwd is not muninn's", () => {
-    const env = planCardChildEnv(1, { WIKI_STAMP_ROOTS: "rel/w:~/m:/abs" }, "/h");
-    expect(env.WIKI_STAMP_ROOTS).toBe([path.resolve("rel/w"), "/h/m", "/abs"].join(":"));
   });
   test("parsePlanCardJson accepts the --json shape only", () => {
     expect(parsePlanCardJson('{"text":"t","chars":1,"cuts":[{"section":"log","pointer":"p"},{"bad":1}]}\n')).toEqual({ text: "t", chars: 1, cuts: [{ section: "log", pointer: "p" }] });

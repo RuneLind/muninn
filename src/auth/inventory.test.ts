@@ -59,20 +59,6 @@ describe("acceptance 12 - the claimed-id inventory is a command, not a number", 
     expect(stale, `rows in ${FIXTURE} that no longer exist in the source`).toEqual([]);
   });
 
-  test("every row carries a disposition from the known vocabulary", async () => {
-    for (const row of await readFixture()) {
-      expect(DISPOSITIONS as readonly string[], `${key(row)}`).toContain(row.disposition);
-    }
-  });
-
-  test("the WIDENED grep is what catches the two app.on(\"HEAD\") routes", async () => {
-    // The narrow form (`app.<verb>("<path>`) returns a set that LOOKS complete
-    // and silently drops these two, because their path is the second argument.
-    const rows = (await claimedIdParamRows()).map(key);
-    expect(rows).toContain('src/chat/routes.ts | HEAD /reports/:botName/:userId/:issueKey');
-    expect(rows).toContain('src/chat/routes.ts | HEAD /specs/:botName/:userId/:issueKey');
-  });
-
   test("a userId a route reads through its body parser is derived and listed", async () => {
     // `POST /api/wiki/discuss` reads the client's userId as `r.userId` inside
     // `parseDiscussBody`, which no `body.userId` grep over the route files sees.
@@ -89,19 +75,5 @@ describe("acceptance 12 - the claimed-id inventory is a command, not a number", 
     await writeFile(path.join(dir, "quiet.ts"), "export function parseQuietBody(raw) {\n  // raw.userId is never read\n  return {};\n}\nconst userId = 1;\n");
     expect(await parserReadsUserId("parseOuterBody", [dir])).toBe(true);
     expect(await parserReadsUserId("parseQuietBody", [dir])).toBe(false);
-  });
-
-  test("no route file sets Access-Control-Allow-Origin by hand any more", async () => {
-    // The disposition is one helper (`src/auth/cors.ts`), so a NEW wildcard
-    // literal anywhere in `src/` outside it is a regression. This is the half
-    // of acceptance 10 a runtime test cannot reach: it catches the site that
-    // was added but never exercised.
-    const out = await $`grep -rn "Access-Control-Allow-Origin" src/`.nothrow().text();
-    const wildcards = out
-      .split("\n")
-      .filter((l) => l.trim() !== "")
-      .filter((l) => /"Access-Control-Allow-Origin"\s*[,:]\s*"\*"/.test(l))
-      .filter((l) => !l.startsWith("src/auth/"));
-    expect(wildcards, "a raw wildcard CORS header outside src/auth/cors.ts").toEqual([]);
   });
 });

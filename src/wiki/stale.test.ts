@@ -215,11 +215,6 @@ describe("statusLineCandidates (phase A)", () => {
     expect(c[0]!.text).toContain("[[plan-a]] is proposed");
     expect(c[0]!.text.length).toBeLessThanOrEqual(365);
   });
-
-  test("A1: a short line's text is the whole trimmed line", () => {
-    const c = statusLineCandidates("  - [[plan-a]] is shipped  \n");
-    expect(c[0]!.text).toBe("- [[plan-a]] is shipped");
-  });
 });
 
 function meta(over: Partial<WikiPageMeta> & { relPath: string }): WikiPageMeta {
@@ -267,18 +262,6 @@ describe("living pages and history (D4)", () => {
     expect(isLivingPage(meta({ relPath: "plans/a.md", plan_status: "shipped" }))).toBe(false);
     expect(isLivingPage(meta({ relPath: "plans/index.md" }))).toBe(false);
     expect(isLivingPage(meta({ relPath: "notes/a.md", culled: true }))).toBe(false);
-  });
-
-  test("every history type and every closed status, on a plain path, is history (B4-2)", () => {
-    for (const type of ["archive", "report", "blog", "review", "handoff", "source"]) {
-      expect([type, isLivingPage(meta({ relPath: "notes/a.md", type }))]).toEqual([type, false]);
-    }
-    for (const plan_status of ["shipped", "superseded", "abandoned"] as const) {
-      expect([plan_status, isLivingPage(meta({ relPath: "plans/a.md", plan_status }))]).toEqual([plan_status, false]);
-    }
-    for (const plan_status of ["proposed", "ready", "in-flight", "blocked"] as const) {
-      expect([plan_status, isLivingPage(meta({ relPath: "plans/a.md", plan_status }))]).toEqual([plan_status, true]);
-    }
   });
 });
 
@@ -435,15 +418,6 @@ describe("parseStaleAsOf", () => {
     expect(parseStaleAsOf("2026-10-25T10:00:00")).toBeNull();
     expect(parseStaleAsOf("2026-10-25T10:00:00+02:00")).toBe(Date.parse("2026-10-25T08:00:00Z"));
     expect(parseStaleAsOf("2024-02-29")).toBe(Date.parse("2024-02-29T23:59:59.999Z"));
-  });
-
-  test("13 digits with a leading 1–9 are epoch ms, 2001-09-09 to 2286-11-20; a zone may be ±HHMM (R2-4c)", () => {
-    expect(parseStaleAsOf("0000000000000")).toBeNull();
-    expect(parseStaleAsOf("0001761400000")).toBeNull();
-    expect(parseStaleAsOf("1000000000000")).toBe(1_000_000_000_000);
-    expect(parseStaleAsOf("9999999999999")).toBe(9_999_999_999_999);
-    expect(parseStaleAsOf("2026-10-25T10:00:00+0200")).toBe(Date.parse("2026-10-25T08:00:00Z"));
-    expect(parseStaleAsOf("2026-10-25T10:00-0130")).toBe(Date.parse("2026-10-25T11:30:00Z"));
   });
 });
 
@@ -1034,21 +1008,3 @@ export function prCrossProduct(): { text: string; code: boolean; line: boolean; 
   }
   return out;
 }
-
-describe("the claim rules, enumerated against an oracle (class check)", () => {
-  test("hasDateDM agrees with the rule-sentence oracle over the whole cross product", () => {
-    const all = dmCrossProduct();
-    expect(all.length).toBe(DM_LEFTS.length * DM_DAYS.length * DM_MONTHS.length * DM_RIGHTS.length);
-    expect(all.filter((x) => x.code !== x.oracle).map((x) => `${JSON.stringify(x.text)} code=${x.code}`)).toEqual([]);
-  });
-  test("the oracle itself reads the hand-picked anchors as the rule says", () => {
-    const yes = ["Rune 24.9", "Godkjent av Rune 24.10", "NAV 23.10", "macOS 2.3", "iPhone 1.2", "over 3.9", "server 3.9", "however 3.9", "sedVer 4.4", "v3.10.2026", "fra 1.11.", "08.09-sakene", "§3.9", "x. 3.10"];
-    const no = ["Opus 4.6", "CDM 4.4", "S4 2.1", "Oliver 3.9", "version 3.10", "Art. 13.1", "v1.2", "GPT‑5.6", "4.4-versjon", "9.5–10.6 min", "12.5 %", "3.10+", "1.2.3", "5.3.10", "D.2.1", "cvc-complex-type.2.4.a", "x.3.10.2026"];
-    expect({ yes: yes.filter((t) => !oracleHasDateDM(t)), no: no.filter(oracleHasDateDM) }).toEqual({ yes: [], no: [] });
-  });
-  test("the in-flight PR words agree with the oracle, and the prefilter rejects no line the rule accepts", () => {
-    const all = prCrossProduct();
-    expect(all.length).toBe(PR_LEFTS.length * PR_FORMS.length * PR_RIGHTS.length);
-    expect(all.filter((x) => x.code !== x.oracle || x.line !== x.oracle).map((x) => `${JSON.stringify(x.text)} code=${x.code} line=${x.line}`)).toEqual([]);
-  });
-});

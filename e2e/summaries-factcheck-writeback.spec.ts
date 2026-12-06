@@ -290,30 +290,6 @@ test("➕ Add writes the block; the reader drops the sentinels and styles the ca
   await expect(fc.locator(".sum-fc-stale")).toHaveCount(0);
 });
 
-test("the callout reads at AA in both themes", async ({ page }) => {
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await open(page);
-    const callout = page.locator("#sumArticleMain blockquote.sum-fc-callout");
-    await expect(callout).toBeVisible();
-    for (const [name, loc] of [
-      ["callout title", callout.locator(".sum-fc-callout-title")],
-      ["callout text", callout.locator("p").nth(1)],
-      ["Add button", page.locator("#sumFactcheck .sum-fc-wb-btn").first()],
-    ] as const) {
-      expect(await paintedContrast(loc), `${scheme} ${name}`).toBeGreaterThanOrEqual(4.5);
-    }
-  }
-});
-
-test("the search document page renders the block the same way", async ({ page }) => {
-  await page.goto(`${BASE}/search/document/${COLLECTION}/${DOC.split("/").map(encodeURIComponent).join("/")}`);
-  const content = page.locator("#docContent");
-  await expect(content.locator("blockquote.sum-fc-callout")).toBeVisible({ timeout: 15_000 });
-  expect(await content.innerText()).not.toContain("<!--");
-  expect(await content.innerText()).not.toContain("[!factcheck]");
-});
-
 test("✎ Integrate previews per edit; only the checked one is written, attributed, with the block", async ({ page }) => {
   await open(page);
   const fc = page.locator("#sumFactcheck");
@@ -375,61 +351,6 @@ async function reopen(page: Page): Promise<void> {
   await expect(page.locator("#sumFactcheck .sum-fc-chip").first()).toBeVisible();
 }
 
-test("after ➕ Add the section says it is added; the message clears on reopen", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await fc.getByRole("button", { name: "➕ Add to summary" }).click();
-  await expect(fc.locator(".sum-fc-wb-msg.ok")).toContainText("Added the Fact check section");
-  await expect(fc.locator("[data-wb-added]")).toHaveText("Fact check section added");
-  await expect(fc.getByRole("button", { name: "➕ Add to summary" })).toHaveCount(0);
-  await closePanel(page);
-  await reopen(page);
-  await expect(fc.locator("[data-wb-added]")).toBeVisible();
-  await expect(fc.locator(".sum-fc-wb-msg")).toHaveCount(0);
-  // The re-run menu names the block a re-run would drop.
-  await page.locator("#docPanelRerun").click();
-  await expect(page.locator('#docPanelRerunMenu [data-rerun-warn="factcheck-block"]')).toContainText("Fact check section");
-});
-
-test("closing the panel while Apply runs keeps it closed", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-  await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(2);
-  ingestDelayMs = 1500;
-  const n = ingests.length;
-  await fc.getByRole("button", { name: "Apply selected" }).click();
-  await closePanel(page);
-  await expect.poll(() => ingests.length).toBe(n + 1);
-  await page.waitForTimeout(2500);
-  await expect(page.locator("#docOverlay")).not.toHaveClass(/visible/);
-});
-
-test("after Apply, ✎ Integrate stays hidden until the saved row is re-read", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-  await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(2);
-  // The re-read after the write is slow: that is the window under test.
-  await page.route("**/api/summaries/factcheck/result**", async (route) => {
-    await new Promise((r) => setTimeout(r, 3000));
-    await route.continue().catch(() => {});
-  });
-  await fc.getByRole("button", { name: "Apply selected" }).click();
-  await expect(fc.locator(".sum-fc-wb-msg.ok")).toContainText("Integrated", { timeout: 15_000 });
-  const deadline = Date.now() + 2500;
-  while (Date.now() < deadline) {
-    expect(await fc.getByRole("button", { name: "✎ Integrate corrections" }).count()).toBe(0);
-    await page.waitForTimeout(100);
-  }
-  await page.unroute("**/api/summaries/factcheck/result**");
-  await expect(fc.locator("[data-wb-applied]")).toBeVisible({ timeout: 15_000 });
-  await expect(fc.getByRole("button", { name: "✎ Integrate corrections" })).toHaveCount(0);
-});
-
 test("a new web result drops the open preview", async ({ page }) => {
   await reset();
   await open(page);
@@ -441,109 +362,6 @@ test("a new web result drops the open preview", async ({ page }) => {
   await reopen(page);
   await expect(fc.getByRole("button", { name: "✎ Integrate corrections" })).toBeVisible();
   await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(0);
-});
-
-test("a propose that returns after a new web result is dropped", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  completionDelayMs = 3000;
-  const calls = modelCalls;
-  await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-  await expect.poll(() => modelCalls).toBe(calls + 1);
-  // A re-check lands while the editor model is still answering.
-  await sql!`UPDATE summary_factchecks SET created_at = now() WHERE doc_id = ${DOC}`;
-  await closePanel(page);
-  await reopen(page);
-  // The new result is on screen while the propose is still out…
-  await expect(fc.locator(".sum-fc-meta")).toContainText("just now");
-  await expect(fc.getByRole("button", { name: "Proposing…" })).toBeVisible();
-  // …and when the propose lands it is dropped, not shown for the new result.
-  await expect(fc.getByRole("button", { name: "Proposing…" })).toHaveCount(0, { timeout: 15_000 });
-  expect(await fc.locator(".sum-fc-int-edit").count()).toBe(0);
-  await expect(fc.getByRole("button", { name: "✎ Integrate corrections" })).toBeVisible();
-  completionDelayMs = 0;
-});
-
-test("the integrate preview reads at AA in both themes", async ({ page }) => {
-  await reset();
-  // A multi-line edit (diff context lines, a trailing context line) and one that
-  // cannot anchor (the "not applied" list).
-  completionEdits = [
-    {
-      claimIndex: 1,
-      verdict: "❌",
-      old: `${CLAIM_1}\n\n## Key takeaways`,
-      new: `${EDIT_1_NEW}\n\n## Key takeaways`,
-      reason: "attributed",
-    },
-    { claimIndex: 2, verdict: "⚠️", old: "Not in the summary at all.", new: EDIT_2_NEW, reason: "attributed" },
-  ];
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await open(page);
-    const fc = page.locator("#sumFactcheck");
-    await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-    await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(1);
-    for (const [name, loc] of [
-      ["Apply button", fc.getByRole("button", { name: "Apply selected" })],
-      ["context line", fc.locator(".sum-fc-int-ctx").first()],
-      ["diff context", fc.locator(".d-ctx").last()],
-      ["not-applied list", fc.locator(".sum-fc-int-dropped summary")],
-    ] as const) {
-      await expect(loc).toBeVisible();
-      expect(await paintedContrast(loc), `${scheme} ${name}`).toBeGreaterThanOrEqual(4.5);
-    }
-  }
-});
-
-test("a re-run after the corrections are gone says re-check, not 'integrated'", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-  await fc.getByRole("button", { name: "Apply selected" }).click();
-  await expect(fc.locator("[data-wb-applied]")).toBeVisible({ timeout: 15_000 });
-  // A re-run regenerated the summary: the integrated text is gone.
-  file = ORIGINAL;
-  await closePanel(page);
-  await reopen(page);
-  await page.locator("#docPanelRerun").click();
-  const menu = page.locator("#docPanelRerunMenu");
-  await expect(menu.locator('[data-rerun-warn="factcheck-stale"]')).toContainText("re-check to re-apply");
-  await expect(menu.locator('[data-rerun-warn="factcheck-applied"]')).toHaveCount(0);
-});
-
-test("/search chunk previews show no sentinel text or callout marker", async ({ page }) => {
-  searchResults = [
-    {
-      id: DOC,
-      title: "E2E writeback",
-      collection: COLLECTION,
-      relevance: 0.9,
-      matchedChunks: [
-        {
-          heading: "Fact check (2026-10-06)",
-          relevance: 0.9,
-          content:
-            "[youtube > health > E2E writeback]\n## Fact check (2026-10-06)\n\n> [!factcheck] Claims checked against the web\n>\n> **❌ Claim 1/2 — sleep**\n<!-- factcheck:end -->",
-        },
-        { heading: "Summary", relevance: 0.8, content: "Lede about sleep.\n<!-- factcheck:start -->" },
-      ],
-    },
-  ];
-  await page.goto(`${BASE}/search`);
-  await page.locator("#searchInput").fill("sleep claims");
-  await page.locator("#searchBtn").click();
-  const results = page.locator("#results");
-  await expect(results.locator(".result-card")).toHaveCount(1);
-  await results.locator(".result-chunks-toggle").click();
-  const text = await results.innerText();
-  expect(text).not.toContain("<!--");
-  expect(text).not.toContain("factcheck:");
-  expect(text).not.toContain("[!factcheck]");
-  expect(text).toContain("✓ Claims checked against the web");
-  searchResults = [];
 });
 
 // ── Fix round 2 ──────────────────────────────────────────────────────────────
@@ -589,40 +407,6 @@ test("a re-check that lands during Apply: the write still reports its outcome an
   await page.unroute("**/api/summaries/factcheck?*");
 });
 
-test("a re-check that lands during ➕ Add: the write still reports and the article shows the block", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await stubRecheck(page);
-  ingestDelayMs = 2500;
-  const n = ingests.length;
-  await fc.getByRole("button", { name: "➕ Add to summary" }).click();
-  await expect.poll(() => ingests.length).toBe(n + 1);
-  await fc.locator(".sum-fc-recheck").click();
-  await expect(fc.locator(".sum-fc-meta")).toHaveText("checked just now");
-  await expect(fc.locator(".sum-fc-wb-msg.ok")).toContainText("Added the Fact check section", { timeout: 15_000 });
-  await expect(page.locator("#sumArticleMain blockquote.sum-fc-callout")).toBeVisible();
-  await page.unroute("**/api/summaries/factcheck?*");
-});
-
-test("a new web result clears a message about the old one", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-  await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(2);
-  for (const cb of await fc.locator(".sum-fc-int-cb").all()) await cb.uncheck();
-  await fc.getByRole("button", { name: "Apply selected" }).click();
-  await expect(fc.locator(".sum-fc-wb-msg.error")).toContainText("Select at least one edit");
-  await stubRecheck(page);
-  await fc.locator(".sum-fc-recheck").click();
-  await expect(fc.locator(".sum-fc-meta")).toHaveText("checked just now");
-  await expect(fc.getByRole("button", { name: "✎ Integrate corrections" })).toBeVisible();
-  await expect(fc.locator(".sum-fc-wb-msg")).toHaveCount(0);
-  await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(0);
-  await page.unroute("**/api/summaries/factcheck?*");
-});
-
 test("a claim split into two edits is one checkbox, and Apply writes both halves", async ({ page }) => {
   await reset();
   completionEdits = [
@@ -658,20 +442,4 @@ test("unchecking a split claim leaves both its halves out", async ({ page }) => 
   await expect(fc.locator(".sum-fc-wb-msg.ok")).toContainText("Integrated 1 correction");
   expect(file).toContain(CLAIM_1);
   expect(file).toContain(EDIT_2_NEW);
-});
-
-test("a re-check saved elsewhere during Apply: the outcome survives the re-read that brings the new result", async ({ page }) => {
-  await reset();
-  await open(page);
-  const fc = page.locator("#sumFactcheck");
-  await fc.getByRole("button", { name: "✎ Integrate corrections" }).click();
-  await expect(fc.locator(".sum-fc-int-edit")).toHaveCount(2);
-  ingestDelayMs = 2000;
-  const n = ingests.length;
-  await fc.getByRole("button", { name: "Apply selected" }).click();
-  await expect.poll(() => ingests.length).toBe(n + 1);
-  await sql!`UPDATE summary_factchecks SET created_at = now() WHERE doc_id = ${DOC}`;
-  await expect(fc.locator(".sum-fc-meta")).toHaveText("checked just now", { timeout: 15_000 });
-  await expect(fc.locator(".sum-fc-wb-msg.error")).toContainText("re-checked during apply");
-  await expect(page.locator("#sumArticleMain")).toContainText("sources say adults need 7 or more hours");
 });

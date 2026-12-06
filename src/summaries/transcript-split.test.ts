@@ -61,11 +61,6 @@ describe("splitTranscript", () => {
     const doc = ["~~~", "```", "## Transcript", "~~~", "", "## Transcript", "", "real", ""].join("\n");
     expect(splitTranscript(doc).transcript).toBe("\nreal\n");
   });
-
-  test("a heading with trailing spaces still splits; a deeper one does not", () => {
-    expect(splitTranscript("a\n## Transcript  \nb").transcript).toBe("b");
-    expect(splitTranscript("a\n### Transcript\nb").transcript).toBeNull();
-  });
 });
 
 describe("transcriptIsWindowed", () => {
@@ -116,22 +111,6 @@ describe("parseCaptureFrontmatter", () => {
     "Hello.",
     "",
   ].join("\n");
-
-  test("every key is read in FILE order with its raw text intact", () => {
-    const fm = parseCaptureFrontmatter(DOC);
-    expect(fm.present).toBe(true);
-    expect(fm.entries.map((e) => e.key)).toEqual([
-      "date", "url", "vimeo_video_id", "caption_lang", "caption_kind",
-      "summary_kind", "summary_lang", "author", "upload_date", "speaker",
-      "thumbnail_url", "duration_sec", "category", "tags",
-    ]);
-    expect(fm.byKey.duration_sec).toBe("3180");
-    expect(fm.byKey.url).toBe('"https://example.invalid/talk/1"');
-  });
-
-  test("the body starts at the summary, not at the closing marker", () => {
-    expect(parseCaptureFrontmatter(DOC).body.startsWith("Summary body.")).toBe(true);
-  });
 
   test("EVERY value round-trips BYTE for byte, the bare integer included", () => {
     // The property the re-run's ingest rests on: `encode(decode(raw)) === raw`

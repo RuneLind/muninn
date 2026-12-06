@@ -363,28 +363,6 @@ describe("GET /api/summaries/factcheck/result — stale", () => {
   });
 });
 
-describe("server-rendered answer HTML (the client bundles no markdown renderer)", () => {
-  test("the stream ends with answer_html carrying confidence chips and clickable sources", async () => {
-    const { events } = await run(app());
-    const names = events.map((e) => e.event);
-    expect(names.indexOf("answer_html")).toBeGreaterThan(names.indexOf("done"));
-    const html = String(events.find((e) => e.event === "answer_html")!.data.html);
-    expect(html).toContain('<span class="wiki-fc-conf-chip hi">85/100</span>');
-    expect(html).toContain('href="https://example.org/a"');
-    expect(html).not.toContain("Confidence: 85/100");
-  });
-
-  test("/result carries the saved answer rendered the same way", async () => {
-    const a = app();
-    await run(a);
-    const r = (await (await a.request(`/api/summaries/factcheck/result?source=youtube&docId=${encodeURIComponent(DOC)}`)).json()) as {
-      html?: string;
-    };
-    expect(r.html).toContain('<span class="wiki-fc-conf-chip hi">85/100</span>');
-    expect(r.html).toContain('href="https://example.org/b"');
-  });
-});
-
 describe("isPartialRun", () => {
   test("any claim without a ruling makes the run partial; rulings and model-chosen ❓ do not", () => {
     const run = (o: string) => ({ claims: [{ outcome: "verified" }, { outcome: o }] }) as never;

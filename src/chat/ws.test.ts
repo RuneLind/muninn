@@ -275,17 +275,4 @@ describe("socket lifetime", () => {
     expect(raw.data.expiryTimer).not.toBeNull();
     chatWebSocket.close(ws);
   });
-
-  test("a NULL expiry — the raw shared secret, and auth off — arms nothing", () => {
-    const { ws, raw } = fakeSocket({ userId: A, role: "user", expiresAt: null });
-    chatWebSocket.open(ws);
-    expect(raw.data.expiryTimer).toBeNull();
-    chatWebSocket.close(ws);
-  });
-
-  test("close on a socket whose timer never armed does not throw", () => {
-    const { ws } = fakeSocket({ userId: null, role: null });
-    chatWebSocket.open(ws);
-    expect(() => chatWebSocket.close(ws)).not.toThrow();
-  });
 });

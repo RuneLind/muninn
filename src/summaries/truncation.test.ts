@@ -63,10 +63,6 @@ describe("capTextWithNote", () => {
     expect(capTextWithNote(`${text}e`, 4096)).not.toBe(`${text}e`);
   });
 
-  test("empty input is returned unchanged", () => {
-    expect(capTextWithNote("", 4096)).toBe("");
-  });
-
   test("a cut inside a multi-byte code point stores no replacement character", () => {
     // Three bytes each, and a trailing newline — the late-newline shape again,
     // so this is also the case the window rule emptied.

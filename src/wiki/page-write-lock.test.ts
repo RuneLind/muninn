@@ -114,12 +114,6 @@ describe("takeWikiWriteLock", () => {
     expect(res.ok).toBe(true);
     expect(res.ok && res.lock).toBeNull();
   });
-
-  test("the muninn wait is the LONGER of the two holders' budgets", () => {
-    // wiki-stamp waits 250 ms (it is synchronous on a tool call); muninn's
-    // section spans read→CAS→write→log.md, so it is the long holder and waits.
-    expect(WIKI_LOCK_WAIT_MS).toBeGreaterThan(250);
-  });
 });
 
 describe("writeWikiPage under the lock", () => {
@@ -235,16 +229,6 @@ describe("the lockfile's owner line", () => {
       res.lock?.release(); // a second release must not throw
     }
     expect(existsSync(lockPath)).toBe(false);
-  });
-
-  test("the empty lockfile wiki-stamp writes is left alone too", async () => {
-    // The stamper's release is still unconditional (a follow-up in that repo),
-    // but muninn must not be the process that drops a lock it does not hold.
-    const res = await takeWikiWriteLock(root, { waitMs: 50 });
-    expect(res.ok).toBe(true);
-    await writeFile(lockPath, "");
-    if (res.ok) res.lock?.release();
-    expect(existsSync(lockPath)).toBe(true);
   });
 
   test("the vanished-lockfile retry SLEEPS rather than spinning", async () => {

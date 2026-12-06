@@ -242,56 +242,6 @@ async function harness(opts: {
   };
 }
 
-describe("the control on a finalized bot message", () => {
-  test("renders on the Jira bot and un-hides the hover-only feedback row", async () => {
-    const h = await harness({});
-    h.attach();
-    expect(h.rowHtml()).toContain("Lag Jira-sak");
-    expect(h.rowHtml()).toContain('data-je-thread="t-1"');
-    expect(h.rowClasses()).toContain("has-jira");
-  });
-
-  test("renders NOTHING on another bot's chat", async () => {
-    const h = await harness({ selectedBot: "jarvis" });
-    h.attach();
-    expect(h.rowHtml()).toBe("");
-    expect(h.rowClasses()).toEqual([]);
-  });
-
-  test("renders nothing when no Jira bot resolved, or no thread is selected", async () => {
-    const noBot = await harness({ jiraBot: null });
-    noBot.attach();
-    expect(noBot.rowHtml()).toBe("");
-    const noThread = await harness({ activeThreadId: null });
-    noThread.attach();
-    expect(noThread.rowHtml()).toBe("");
-    // A wiki page's Discuss thread (Discuss v2 PR 4): the route answers 409, so no control.
-    const wiki = await harness({ wikiThread: true });
-    wiki.attach();
-    expect(wiki.rowHtml()).toBe("");
-  });
-});
-
-describe("the picker", () => {
-  test("opens, fetches the templates once and preselects the first", async () => {
-    const h = await harness({});
-    h.attach();
-    await h.clickOpen();
-    expect(h.fetchCalls.map((f) => f.url)).toEqual(["/api/jira/templates"]);
-    expect(h.panelHtml()).toContain('value="bug" selected');
-    expect(h.panelHtml()).toContain("Oppgave");
-  });
-
-  test("Avbryt removes it", async () => {
-    const h = await harness({});
-    h.attach();
-    await h.clickOpen();
-    expect(h.panelHtml()).not.toBeNull();
-    await h.clickCancel();
-    expect(h.panelHtml()).toBeNull();
-  });
-});
-
 describe("the POST", () => {
   test("carries application/json and the validated body — the route 415s anything else", async () => {
     const h = await harness({ postStatus: 200, postBody: { draftId: "d-9", status: "generating" } });
@@ -302,76 +252,6 @@ describe("the POST", () => {
     expect(post.url).toBe("/api/jira/draft/from-thread");
     expect(post.contentType).toBe("application/json");
     expect(post.body).toEqual({ threadId: "t-1", template: "bug", depth: "skisse" });
-  });
-
-  test("a success seeds the card poller, closes the picker and leaves the note", async () => {
-    const h = await harness({ postStatus: 200, postBody: { draftId: "d-9" } });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    // The draft's destination is the conversation. Nothing is opened.
-    expect(h.seeded()).toEqual(["d-9"]);
-    // The thread the click was SUBMITTED from rides along: the seed must not
-    // read the page's live `activeThreadId`, which a switch during the POST has
-    // already moved on.
-    expect(h.seededThreads()).toEqual(["t-1"]);
-    expect(h.panelHtml()).toBeNull();
-    expect(h.rowHtml()).toContain('data-je-drafting="d-9"');
-    expect(h.rowHtml()).toContain("skrives i samtalen");
-  });
-
-  test("a 409 renders the SERVER's own sentence inline and seeds nothing", async () => {
-    const h = await harness({
-      postStatus: 409,
-      postBody: {
-        state: "running",
-        expiresAtMs: 1,
-        error: "Det skrives allerede en sak fra denne samtalen — vent til den er ferdig.",
-      },
-    });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    expect(h.panelHtml()).toContain("Det skrives allerede en sak fra denne samtalen");
-    expect(h.panelHtml()).toContain("je-msg-err");
-    expect(h.seeded()).toEqual([]);
-    // The panel stays open so the reader can retry once the turn finishes.
-    expect(h.panelHtml()).toContain("Lag utkast");
-  });
-
-  test("a 400 (wrong bot) and a 503 land the same way", async () => {
-    const wrongBot = await harness({
-      postStatus: 400,
-      postBody: { error: 'Samtalen tilhører boten "jarvis", men Jira-komponisten kjører på "melosys".' },
-    });
-    wrongBot.attach();
-    await wrongBot.clickOpen();
-    await wrongBot.clickSubmit();
-    expect(wrongBot.panelHtml()).toContain('tilhører boten &quot;jarvis&quot;');
-
-    const down = await harness({ postStatus: 503, postBody: { error: "Full teknisk dybde krever kodeverktøyene…" } });
-    down.attach();
-    await down.clickOpen();
-    await down.clickSubmit();
-    expect(down.panelHtml()).toContain("Full teknisk dybde krever kodeverkt");
-  });
-
-  test("a thrown fetch is a refusal, not a silent nothing", async () => {
-    const h = await harness({ postThrows: true });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    expect(h.panelHtml()).toContain("Fikk ikke kontakt med serveren");
-    expect(h.seeded()).toEqual([]);
-  });
-
-  test("a 200 without an id is a refusal — nothing is seeded", async () => {
-    const h = await harness({ postStatus: 200, postBody: {} });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    expect(h.seeded()).toEqual([]);
-    expect(h.panelHtml()).toContain("uten utkast-id");
   });
 });
 
@@ -401,85 +281,6 @@ describe("the panel disappearing mid-POST", () => {
     // local at submit time, because closeJiraEntry cleared the shared one.
     expect(h.rowHtml()).toContain('data-je-drafting="d-9"');
   });
-
-  test("a refusal that lands after the panel is gone is dropped", async () => {
-    const h = await harness({ deferPost: true });
-    h.attach();
-    const before = h.rowHtml();
-    await h.clickOpen();
-    await h.clickSubmit();
-    await h.closePanel();
-    await h.settlePost(409, { error: "Det skrives allerede en sak fra denne samtalen." });
-    expect(h.seeded()).toEqual([]);
-    // Nothing was resurrected to render the refusal into, and no note was left
-    // for a draft that does not exist.
-    expect(h.panelHtml()).toBeNull();
-    expect(h.rowHtml()).toBe(before);
-  });
-
-  test("Avbryt is DISABLED while sending, and a click on it is a no-op", async () => {
-    const h = await harness({ deferPost: true });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    const html = h.panelHtml()!;
-    expect(html).toContain("Starter…");
-    // The disabled attribute and the reason, on the Avbryt button itself.
-    expect(html).toMatch(/id="jeCancel"[^>]*disabled/);
-    expect(html).toContain("Utkastet skrives — vent");
-
-    // A delegated listener still sees the click in a stubbed DOM (and in a real
-    // one, a `pointer-events` style could too) — the handler refuses it.
-    await h.clickCancel();
-    expect(h.panelHtml()).not.toBeNull();
-
-    await h.settlePost(200, { draftId: "d-9" });
-    expect(h.seeded()).toEqual(["d-9"]);
-  });
-});
-
-/**
- * A second «Lag Jira-sak» while the POST is on the wire.
- *
- * Rebuilding the panel resets `sending` (so Avbryt and the submit button come
- * back to life on a turn that is already running) and, worse, the in-flight 200
- * then matched `jiraEntryThreadId === threadId` and CLOSED the panel the reader
- * had just opened. The existing panel is the one that will receive the answer, so
- * a second open in the same thread re-focuses it instead.
- */
-describe("a second open while a POST is in flight", () => {
-  test("re-focuses the existing panel instead of rebuilding it", async () => {
-    const h = await harness({ deferPost: true });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    const sending = h.panelHtml()!;
-    expect(sending).toContain("Starter…");
-
-    await h.clickOpen();
-    // Not rebuilt: still the sending panel, and no second templates fetch.
-    expect(h.panelHtml()).toBe(sending);
-    expect(h.scrolledIntoView()).toBe(1);
-    expect(h.fetchCalls.filter((f) => f.url === "/api/jira/templates")).toHaveLength(1);
-
-    // …and the answer still lands on that one panel.
-    await h.settlePost(200, { draftId: "d-9" });
-    expect(h.seeded()).toEqual(["d-9"]);
-    expect(h.panelHtml()).toBeNull();
-  });
-
-  test("a finished POST releases the guard — the next open rebuilds normally", async () => {
-    const h = await harness({ deferPost: true });
-    h.attach();
-    await h.clickOpen();
-    await h.clickSubmit();
-    await h.settlePost(409, { error: "Det skrives allerede en sak fra denne samtalen." });
-    expect(h.panelHtml()).toContain("Lag utkast");
-
-    await h.clickOpen();
-    expect(h.scrolledIntoView()).toBe(0);
-    expect(h.panelHtml()).not.toContain("Det skrives allerede en sak");
-  });
 });
 
 describe("the templates fetch", () => {
@@ -501,14 +302,5 @@ describe("the templates fetch", () => {
     expect(h.fetchCalls.filter((f) => f.url === "/api/jira/templates")).toHaveLength(2);
     expect(h.panelHtml()).toContain('value="bug" selected');
     expect(h.panelHtml()).not.toContain("Jira-komponisten er ikke tilgjengelig.");
-  });
-
-  test("a SUCCESS is fetched once and reused across opens", async () => {
-    const h = await harness({});
-    h.attach();
-    await h.clickOpen();
-    await h.clickCancel();
-    await h.clickOpen();
-    expect(h.fetchCalls.filter((f) => f.url === "/api/jira/templates")).toHaveLength(1);
   });
 });

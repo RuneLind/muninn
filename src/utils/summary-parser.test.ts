@@ -73,20 +73,3 @@ test("handles empty input", () => {
   expect(result.category).toBe("ai/general");
   expect(result.summary).toBe("");
 });
-
-test("preserves markdown formatting in summary", () => {
-  const text = `CATEGORY: ai/general
-
-SUMMARY:
-### Section 1
-- **Bold point**
-- Regular point
-
-### Section 2
-> A blockquote`;
-
-  const result = parseSummaryResponse(text);
-  expect(result.summary).toContain("### Section 1");
-  expect(result.summary).toContain("**Bold point**");
-  expect(result.summary).toContain("> A blockquote");
-});

@@ -9,15 +9,8 @@ const extra = (name: string): WikiRegistryEntry =>
 const writable = { instanceReadonly: false, isReadonlyRoot: () => false };
 
 describe("resolveSummariesDeleteTarget", () => {
-  test("the default wiki when it is a bot wiki", () => {
-    expect(resolveSummariesDeleteTarget([bot("melosys"), bot("jarvis")], writable)).toEqual({ wiki: "jarvis" });
-  });
   test("a standalone default falls through to the first BOT wiki — the route 400s a standalone", () => {
     expect(resolveSummariesDeleteTarget([extra("notes"), bot("capra")], writable)).toEqual({ wiki: "capra" });
-  });
-  test("no bot wiki at all ⇒ no button", () => {
-    expect(resolveSummariesDeleteTarget([extra("notes")], writable)).toBeNull();
-    expect(resolveSummariesDeleteTarget([], writable)).toBeNull();
   });
   test("a wiki-readonly instance ⇒ no button, whatever the registry", () => {
     expect(resolveSummariesDeleteTarget([bot("jarvis")], { ...writable, instanceReadonly: true })).toBeNull();

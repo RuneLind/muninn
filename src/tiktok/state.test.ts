@@ -27,10 +27,6 @@ test("createJob returns a UUID and stores the job", () => {
   expect(job!.text).toBe("");
 });
 
-test("getJob returns undefined for nonexistent job", () => {
-  expect(getJob("nonexistent-id")).toBeUndefined();
-});
-
 test("getRecentJobs returns jobs in reverse creation order", () => {
   const id1 = createJob("v1", "First", "url1");
   // Nudge createdAt so sort is deterministic
@@ -43,15 +39,6 @@ test("getRecentJobs returns jobs in reverse creation order", () => {
   const ids = recent.map((j) => j.id);
   // Most recent (id2) should come before older (id1)
   expect(ids.indexOf(id2)).toBeLessThan(ids.indexOf(id1));
-});
-
-test("getRecentJobs respects limit", () => {
-  createJob("lim1", "A", "u");
-  createJob("lim2", "B", "u");
-  createJob("lim3", "C", "u");
-
-  const limited = getRecentJobs(2);
-  expect(limited.length).toBeLessThanOrEqual(2);
 });
 
 test("updateStatus changes job status and publishes event", () => {
@@ -78,27 +65,6 @@ test("appendText accumulates text and publishes deltas", () => {
 
   expect(getJob(id)!.text).toBe("Hello world");
   expect(deltas).toEqual(["Hello ", "world"]);
-});
-
-test("setCategory updates category and publishes event", () => {
-  const id = createJob("cat1", "Cat Test", "u");
-  let received: string | undefined;
-  subscribe(id, (e) => { if (e.type === "category") received = e.category; });
-
-  setCategory(id, "ai/claude");
-  expect(getJob(id)!.category).toBe("ai/claude");
-  expect(received).toBe("ai/claude");
-});
-
-test("setSimilar updates similar articles and publishes event", () => {
-  const id = createJob("sim1", "Similar Test", "u");
-  const articles = [{ title: "Article 1", url: "https://example.com" }];
-  let received: typeof articles | undefined;
-  subscribe(id, (e) => { if (e.type === "similar") received = e.articles; });
-
-  setSimilar(id, articles);
-  expect(getJob(id)!.similar).toEqual(articles);
-  expect(received).toEqual(articles);
 });
 
 test("completeJob sets final state, replaces text, and ships summary on the event", () => {

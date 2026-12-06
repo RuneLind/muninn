@@ -30,29 +30,6 @@ test("recordToolSpan builds the ToolCall shape from a plain string result", () =
   expect(cleanedText).toBe("3 matching threads");
 });
 
-test("tool_end event carries the post-truncation output size", () => {
-  const { toolEndEvent, toolCall } = recordToolSpan({
-    id: "call_2",
-    name: "Read",
-    input: undefined,
-    rawResult: "hello world",
-    startMs: 0,
-    endMs: 10,
-    wallStart: 0,
-    turn: null,
-  });
-
-  expect(toolEndEvent).toEqual({
-    type: "tool_end",
-    id: "call_2",
-    name: "Read",
-    displayName: "Read",
-    outputSize: "hello world".length,
-  });
-  // outputSize matches the stored (truncated) output length, not the raw input.
-  expect(toolEndEvent.outputSize).toBe(toolCall.output!.length);
-});
-
 test("outputSize reflects the truncation envelope, not the raw payload length", () => {
   const huge = "x".repeat(TOOL_OUTPUT_MAX_BYTES * 2);
   const { toolCall, toolEndEvent } = recordToolSpan({

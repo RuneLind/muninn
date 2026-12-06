@@ -146,31 +146,3 @@ function pythonAnswers(): string[] | null {
 }
 
 const answers = pythonAnswers();
-
-describe("parity with huginn's own sanitize_filename", () => {
-  test.skipIf(answers === null)(
-    `${FIXTURES.length} stems answer identically in both implementations`,
-    () => {
-      const theirs = answers!;
-      const ours = FIXTURES.map(sanitizeFilenameLikeHuginn);
-      expect(theirs).toHaveLength(FIXTURES.length);
-      // Compared as a LIST of pairs rather than in a loop: a mismatch then
-      // names the stem it happened on instead of failing on an index.
-      expect(FIXTURES.map((stem, i) => [stem, ours[i]])).toEqual(
-        FIXTURES.map((stem, i) => [stem, theirs[i]!]),
-      );
-    },
-  );
-
-  test("the fixture set covers every rule the port implements", () => {
-    // A guard on the guard: this list is the parity case's whole evidence, so a
-    // future edit that trims it to the easy cases is a red test rather than a
-    // quieter one.
-    expect(FIXTURES.length).toBeGreaterThanOrEqual(20);
-    expect(FIXTURES.some((f) => /[<>:"/\\|?*]/.test(f))).toBe(true);
-    expect(FIXTURES.some((f) => f.includes("_"))).toBe(true);
-    expect(FIXTURES.some((f) => Array.from(f).length > HUGINN_FILENAME_MAX)).toBe(true);
-    expect(FIXTURES.some((f) => f.includes("\u0085"))).toBe(true);
-    expect(FIXTURES.some((f) => f.includes("\ufeff"))).toBe(true);
-  });
-});

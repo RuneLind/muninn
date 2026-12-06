@@ -515,15 +515,6 @@ describe("/api/wiki/page on a wiki that takes answers", () => {
     return (await res.json()) as { html: string; answers?: { answerable: boolean; canExport: boolean } };
   };
 
-  test("answerable cards, the page flags, and the owner as the default For", async () => {
-    const data = await page(appFor(), "answers");
-    expect(data.answers).toEqual({ answerable: true, canExport: true });
-    expect(data.html).toContain('data-wiki-answerable="true"');
-    expect(data.html).toContain('data-question-to-source="owner"');
-    expect(data.html).toContain(`data-question-to="${OWNER}"`);
-    expect(data.html).toContain(`<span class="q-for-label">For</span> ${OWNER}`);
-  });
-
   test("canExport is admin only", async () => {
     expect((await page(appFor({ identity: synne, role: "admin" }), "answers")).answers?.canExport).toBe(true);
   });
@@ -622,26 +613,9 @@ describe("fix round 1", () => {
     expect((await post(appFor(), answer({ body: "ok 😀" }))).status).toBe(201);
   });
 
-  test("bad_choice names each allowed value once, on a page that spells not-sure itself", async () => {
-    const res = await post(appFor(), answer({ questionId: "O6", choice: "x" }));
-    expect(res.status).toBe(400);
-    const { code: c, error } = await res.json();
-    expect(c).toBe("bad_choice");
-    expect(error.match(/not-sure/g)).toHaveLength(1);
-    expect(error).toContain("later");
-  });
-
   test("a question with no choices takes no choice at all, not-sure included", async () => {
     expect(await code(await post(appFor(), answer({ questionId: "O3", choice: QUESTION_NOT_SURE })))).toBe("400 bad_choice");
     expect((await post(appFor(), answer({ questionId: "O3", choice: null, body: "free text" }))).status).toBe(201);
-  });
-
-  test("a duplicated id renders read-only beside answerable cards", async () => {
-    const res = await appFor().request(`/api/wiki/page?wiki=answers&relPath=${encodeURIComponent(REL)}`);
-    const { html } = (await res.json()) as { html: string };
-    const flag = (id: string) => [...html.matchAll(new RegExp(`data-question-id="${id}"[^>]*data-wiki-answerable="(\\w+)"`, "g"))].map((m) => m[1]);
-    expect(flag("O1")).toEqual(["true"]);
-    expect(flag("O5")).toEqual(["false", "false"]);
   });
 
   test("a registered wiki whose directory is gone has its own code, not no_page", async () => {

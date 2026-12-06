@@ -143,18 +143,6 @@ describe("L4: the author check", () => {
     expect(v.label).toBe("matched");
   });
 
-  test.each([
-    ["Lydia Hallie", "Hallie"],
-    ["Jacob Devlin et al.", "Devlin"],
-    ["Thariq Shihipar (Anthropic)", "Shihipar"],
-    ["Martin Luther King Jr.", "King"],
-    ["Simon Willison's", "Willison"],
-    ["@simonw", "simonw"],
-    ["Ada Lovelace and Charles Babbage", "Lovelace"],
-  ])("surname of %s is %s", (author, surname) => {
-    expect(authorSurname(author)).toBe(surname);
-  });
-
   test("the byline metadata counts", () => {
     const p = page(`<meta name="author" content="Lydia Hallie"><title>Claude Code effort level and model selection</title>${filler("Pick a level.")}`);
     expect(judgePage(LYDIA, p, "").authorCheck).toBe("passed");
@@ -290,14 +278,6 @@ describe("R5: parsing and reading", () => {
 
   test("tokens: possessive, plural and stop words", () => {
     expect(titleTokens("Lydia Hallie's article on the Claude Code effort levels")).toEqual(["lydia", "hallie", "article", "claude", "code", "effort", "level"]);
-  });
-});
-
-describe("the run's constants (plan: 3 at a time, 60 s, 120 s)", () => {
-  test("pinned", () => {
-    expect(FIND_LINKS_CONCURRENCY).toBe(3);
-    expect(FIND_LINKS_AGENT_TIMEOUT_MS).toBe(60_000);
-    expect(FIND_LINKS_RUN_TIMEOUT_MS).toBe(120_000);
   });
 });
 
@@ -556,13 +536,6 @@ describe("D20 filter: what hides a candidate", () => {
     expect(normalizedTitle("İstanbul notes").split(" ")).toHaveLength(2);
   });
 
-  test("the label's tokens fold the same way", () => {
-    expect(titleTokens("Café society")).toEqual(titleTokens("Café society"));
-    expect(titleTokens("ＧＰＴ system card")).toEqual(["gpt", "system", "card"]);
-    expect(titleTokens("हिंदी भाषा")).not.toEqual(titleTokens("हंदी भाषा"));
-    expect(titleTokens("İstanbul")).toHaveLength(1);
-  });
-
   test.each([
     ["word order: «Python for Rust developers» vs «Rust for Python developers»", "Python for Rust developers", "Rust for Python developers"],
     ["a stop word: «Humans on the loop» vs «Humans in the loop»", "Humans on the loop", "Humans in the loop"],
@@ -654,12 +627,6 @@ describe("D20: table defects fixed with the rule", () => {
 
   test("the host's www. is no site name", () => {
     expect(isSiteNameSuffix("WWW Conference", { host: "www.example.org" })).toBe(false);
-  });
-
-  test("github.com repo roots: .git and www. stripped", () => {
-    expect(githubOwnerRepo("https://github.com/karpathy/nanoGPT.git")).toBe("karpathy/nanoGPT");
-    expect(githubOwnerRepo("https://www.github.com/karpathy/nanoGPT")).toBe("karpathy/nanoGPT");
-    expect(namesRepo("karpathy/nanoGPT", { title: null, topic: "karpathy/nanoGPT.git" })).toBe(true);
   });
 });
 

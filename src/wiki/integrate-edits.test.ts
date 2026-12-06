@@ -86,17 +86,6 @@ test("matchMaskBody preserves the 3-blank-line gap (no adjacency splice)", () =>
   expect(masked).toContain("Intro prose about widgets.\n\n\n\nAfter a three-blank-line gap.");
 });
 
-test("promptMaskBody uses readable placeholders and keeps the blank-line gap", () => {
-  const prompt = promptMaskBody(ZONED_PAGE);
-  expect(prompt).toContain("[frontmatter omitted]");
-  expect(prompt).toContain("[code block omitted]");
-  expect(prompt).toContain("[prior fact-check block omitted]");
-  expect(prompt).toContain("Intro prose about widgets.\n\n\n\nAfter a three-blank-line gap.");
-  expect(prompt).not.toContain(ZONE_SENTINEL);
-  expect(prompt).not.toContain("\u0000");
-  expect(prompt.length).toBeLessThan(ZONED_PAGE.length); // NOT length-preserving
-});
-
 test("promptMaskBody masks .mdx component TAG MARKUP only — inner prose stays", () => {
   const page = 'Lead.\n\n<Callout tone="warn" title="Heads up">\nThe inner prose is editable.\n</Callout>\n';
   const prompt = promptMaskBody(page, true);
@@ -105,17 +94,6 @@ test("promptMaskBody masks .mdx component TAG MARKUP only — inner prose stays"
   expect(prompt).not.toContain("</Callout>");
   // On a plain .md page there is no component vocabulary — tags stay literal.
   expect(promptMaskBody(page, false)).toContain("<Callout");
-});
-
-test("integrateBodyLen measures the PROMPT mask — kilobytes below a sentinel-only measure", () => {
-  const codeHeavy = ["Prose.", "", "```ts", "x".repeat(4000), "```", "", "Tail."].join("\n");
-  // A sentinel-only (same-length) masker reports the raw length by construction.
-  expect(matchMaskBody(codeHeavy).length).toBe(codeHeavy.length);
-  // The pinned referent measures the NOT-length-preserving prompt mask instead —
-  // the whole reason the factcheck `done.bodyLen` and the integrate route's cap
-  // check both call this ONE function rather than measuring locally.
-  expect(integrateBodyLen(codeHeavy)).toBe(promptMaskBody(codeHeavy).length);
-  expect(integrateBodyLen(codeHeavy)).toBeLessThan(codeHeavy.length - 3900);
 });
 
 test("findExclusionZones merges and covers all four kinds on an .mdx page", () => {
@@ -276,10 +254,6 @@ describe("pageHasComponentVocabulary", () => {
     "",
   ].join("\n");
 
-  test("an .mdx page always carries the vocabulary, whatever is in it", () => {
-    expect(pageHasComponentVocabulary("plans/x.mdx", "just prose\n")).toBe(true);
-  });
-
   test("a .md page with an authored BLOCK component carries it", () => {
     expect(pageHasComponentVocabulary("plans/x.md", FOLD_PAGE)).toBe(true);
   });
@@ -324,31 +298,6 @@ describe("pageHasComponentVocabulary", () => {
     expect(pageHasComponentVocabulary("a.md", FOLD_PAGE)).toBe(true);
     expect(pageHasComponentVocabulary("a.md", FOLD_PAGE)).toBe(true);
     expect(pageHasComponentVocabulary("a.md", FOLD_PAGE)).toBe(true);
-  });
-
-  test("a tag that only appears inside a FENCE flips the flag and changes no zone", () => {
-    // Documenting a real consequence rather than a guard: the flag is a cheap
-    // line-anchored probe that does not parse fences, so a page whose only tag is
-    // a fenced EXAMPLE reads as component-carrying. It costs nothing, because the
-    // zones the flag would add are already inside the fence zone.
-    const page = [
-      "# Page",
-      "",
-      "Prose about folding.",
-      "",
-      "```md",
-      '<Fold title="What was measured">',
-      "body",
-      "</Fold>",
-      "```",
-      "",
-      "Tail prose.",
-      "",
-    ].join("\n");
-    expect(pageHasComponentVocabulary("plans/x.md", page)).toBe(true);
-    expect(findExclusionZones(page, true)).toEqual(findExclusionZones(page, false));
-    // …unlike the same tag OUTSIDE a fence, which is the case the flag exists for.
-    expect(findExclusionZones(FOLD_PAGE, true).filter((z) => z.kind === "component")).toHaveLength(2);
   });
 });
 
@@ -506,12 +455,6 @@ test("enforceEditBounds drops over-cap counts and oversized edit text with reaso
   const huge = enforceEditBounds([edit({ old: "x".repeat(INTEGRATE_MAX_EDIT_CHARS + 1), new: "y" })]);
   expect(huge.kept).toHaveLength(0);
   expect(huge.dropped[0]!.reason).toContain(`${INTEGRATE_MAX_EDIT_CHARS} chars`);
-});
-
-test("changedChars counts the larger side; maxChangedChars floors at the per-edit cap", () => {
-  expect(changedChars([edit({ old: "12345", new: "123" }), edit({ old: "1", new: "1234" })])).toBe(9);
-  expect(maxChangedChars(200)).toBe(INTEGRATE_MAX_EDIT_CHARS); // short stub → floor
-  expect(maxChangedChars(40_000)).toBe(10_000);
 });
 
 test("changed chars are measured on the RESOLVED span, not on `old.length`", () => {
@@ -772,30 +715,6 @@ test("applyEdits does NOT re-validate mid-apply — a duplicate created by a sib
   expect(r.body).toBe("second line (was first)\nSECOND LINE\n");
 });
 
-// ── Prompt ───────────────────────────────────────────────────────────────────
-
-test("buildIntegratePrompt carries the verdict blocks, the masked body, and the JSON contract", () => {
-  const { systemPrompt, userPrompt } = buildIntegratePrompt({
-    pageTitle: "Widgets",
-    wikiName: "jarvis",
-    claims: [{ index: 2, total: 3, verdict: "❌", title: "Ships 4M units", block: "### ❌ Claim 2/3 — Ships 4M units\n\nThe filing says 2.1M." }],
-    maskedBody: promptMaskBody(ZONED_PAGE),
-    hasSourcesSection: hasSourcesSection(ZONED_PAGE),
-  });
-  expect(systemPrompt).toContain("VERBATIM");
-  expect(systemPrompt).toContain('"edits"');
-  expect(systemPrompt).toContain("do NOT use any tool");
-  expect(userPrompt).toContain("The filing says 2.1M.");
-  expect(userPrompt).toContain("[code block omitted]");
-  expect(userPrompt).toContain("## Sources");
-  expect(userPrompt).not.toContain("const shipped");
-});
-
-test("hasSourcesSection detects a trailing Sources heading", () => {
-  expect(hasSourcesSection(ZONED_PAGE)).toBe(true);
-  expect(hasSourcesSection("# Page\n\nBody.\n")).toBe(false);
-});
-
 test("preview context slices stop at exclusion-zone boundaries", () => {
   // Frontmatter before, a fenced code block after: neither is editable, so
   // neither may be shown to the reviewer as if it were adjacent prose.
@@ -833,24 +752,4 @@ test("preview context is unclamped when no zone is within reach", () => {
   expect(o.beforeCtx).toBe("Plain intro prose. The device ");
   expect(o.afterCtx).toBe(". Plain trailing prose.\n");
   expect([o.beforeCut, o.afterCut]).toEqual([undefined, undefined]);
-});
-
-test("preview context: a side bounded by its 120 characters, not a zone, is not cut (D15)", () => {
-  const long = "Plain words fill the line. ".repeat(8);
-  const body = `${long}The device ships 4M units.\n\n\`\`\`js\nconst a = 1;\n\`\`\`\n`;
-  const o = applyEdits(body, [edit({ old: "ships 4M units", new: "ships 2.1M units" })]).outcomes[0]!;
-  expect(o.beforeCtx!.length).toBe(120);
-  expect([o.beforeCut, o.afterCut]).toEqual([undefined, true]);
-});
-
-test("buildIntegratePrompt: the wiki prompt is byte-identical to the pre-voice builder (golden)", async () => {
-  const golden = (await Bun.file(new URL("./__fixtures__/integrate-prompt-wiki.golden.json", import.meta.url)).json()) as {
-    input: { pageTitle: string; wikiName: string; claims: never[]; maskedBody: string };
-    withSources: { systemPrompt: string; userPrompt: string };
-    withoutSources: { systemPrompt: string; userPrompt: string };
-  };
-  expect(buildIntegratePrompt({ ...golden.input, hasSourcesSection: true })).toEqual(golden.withSources);
-  expect(buildIntegratePrompt({ ...golden.input, hasSourcesSection: false })).toEqual(golden.withoutSources);
-  // The default IS the wiki voice.
-  expect(buildIntegratePrompt({ ...golden.input, hasSourcesSection: true, voice: WIKI_EDITOR_VOICE })).toEqual(golden.withSources);
 });

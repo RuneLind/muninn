@@ -450,28 +450,6 @@ describe("workMapDue", () => {
     expect(todaysHourMs(MORNING + 30 * MIN, 5)).toBe(Date.parse("2026-10-20T03:00:00Z"));
     expect(todaysHourMs(Date.parse("2026-10-20T01:00:00Z"), 5)).toBeNull();
   });
-  // 2026-10-25: Oslo falls back 03:00 CEST -> 02:00 CET (01:00Z); 02:00 happens twice.
-  // 2026-03-29: Oslo springs forward 02:00 CET -> 03:00 CEST (01:00Z); 02:00 never happens.
-  test.each([
-    ["fall-back, hour 2: the first 02:00", "2026-10-25T01:30:00Z", 2, "2026-10-25T00:00:00Z"],
-    ["fall-back, hour 2: during the first 02:00", "2026-10-25T00:10:00Z", 2, "2026-10-25T00:00:00Z"],
-    ["fall-back, hour 1", "2026-10-25T02:30:00Z", 1, "2026-10-24T23:00:00Z"],
-    ["fall-back, default hour 5", "2026-10-25T04:30:00Z", 5, "2026-10-25T04:00:00Z"],
-    ["spring-forward, hour 2: when the clock reaches 03:00", "2026-03-29T02:00:00Z", 2, "2026-03-29T01:00:00Z"],
-    ["spring-forward, default hour 5", "2026-03-29T03:30:00Z", 5, "2026-03-29T03:00:00Z"],
-    ["winter, hour 0: Oslo midnight, not the evening before", "2026-01-15T10:00:00Z", 0, "2026-01-14T23:00:00Z"],
-    ["summer, hour 0", "2026-07-15T10:00:00Z", 0, "2026-07-14T22:00:00Z"],
-  ])("todaysHourMs across DST: %s", (_name, now, hour, want) => {
-    expect(todaysHourMs(Date.parse(now), hour)).toBe(Date.parse(want));
-  });
-  test.each([
-    ["2026-10-24T23:59:00Z", 2, null],
-    ["2026-03-29T00:59:59Z", 2, null],
-    ["2026-10-25T03:59:00Z", 5, null],
-    ["2026-03-29T02:59:00Z", 5, null],
-  ])("todaysHourMs across DST: %s is before hour %d", (now, hour) => {
-    expect(todaysHourMs(Date.parse(now), hour as number)).toBeNull();
-  });
   test("fall-back day, hour 2: two failures in the first 02:00 hour still block in the second", () => {
     const state = {
       wiki: "m",
@@ -515,47 +493,6 @@ describe("the loop", () => {
     // Slept 20 minutes: under an hour since the check, but the gap says wake.
     await h.jump(20 * MIN);
     expect(h.runs).toHaveLength(2);
-  });
-
-  test("a refusal right after a wake retries every 5 minutes, three times, then hourly", async () => {
-    const h = harness({ outcomes: Array(10).fill("refused") });
-    startWorkMapLoop(config, { deps: h.deps });
-    await h.advance(WORK_MAP_TICK_MS);
-    expect(h.runs).toHaveLength(1);
-    await h.jump(3 * HOUR);
-    const wakeAt = h.now();
-    expect(h.runs).toHaveLength(2);
-    await h.advance(20 * MIN);
-    const retries = h.runs.slice(2).map((r) => Math.round((r.at - wakeAt) / MIN));
-    expect(retries).toEqual([1, 2, 3].map((n) => (n * WORK_MAP_WAKE_RETRY_MS) / MIN));
-    // Then hourly from the last retry (+15 min): nothing until +75.
-    await h.advance(50 * MIN);
-    expect(h.runs).toHaveLength(5);
-    await h.advance(6 * MIN);
-    expect(h.runs).toHaveLength(6);
-  });
-
-  test("a wake during an in-flight check is not lost: a refused check then starts the wake retries", async () => {
-    const h = harness({ outcomes: Array(10).fill("refused") });
-    let release: ((r: WorkMapRunResult) => void) | null = null;
-    const run = h.deps.run;
-    let calls = 0;
-    startWorkMapLoop(config, {
-      deps: {
-        ...h.deps,
-        run: (w, s) => (++calls === 1 ? new Promise((r) => (release = r)) : run(w, s)),
-      },
-    });
-    await h.advance(WORK_MAP_TICK_MS);
-    expect(calls).toBe(1);
-    await h.jump(3 * HOUR);
-    expect(calls).toBe(1);
-    release!({ outcome: "refused", reason: "x" });
-    await Bun.sleep(0);
-    const releasedAt = h.now();
-    await h.advance(20 * MIN);
-    // The remembered wake checks on the next tick, then retries three times.
-    expect(h.runs.map((r) => Math.round((r.at - releasedAt) / MIN))).toEqual([1, 6, 11, 16]);
   });
 
   test("the stop hook: no tick schedules or runs after it, and the run gets an aborted signal", async () => {

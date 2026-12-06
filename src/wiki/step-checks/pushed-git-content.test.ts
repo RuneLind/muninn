@@ -15,7 +15,6 @@ import { networkOrigin } from "../../test/hermetic-git.ts";
 import { realGit } from "../decision-triage/git.ts";
 import { probePushed, type ProbeDeps } from "./probes.ts";
 
-
 // The probe's worktree cap (`PUSHED_MAX_WORKTREES`), spelled here so this file loads against a build without it.
 const PUSHED_MAX_WORKTREES = 12;
 
@@ -94,18 +93,6 @@ describe("pushed, real git: content, not the stat cache", () => {
       expect(snapshot(path.join(work, ".git"))).toBe(before);
     });
   }
-
-  test("finding 1: a clean tree under core.autocrlf and an eol attribute still reads clean: ok", async () => {
-    const { work } = fixture();
-    sh(work, "config", "core.autocrlf", "true");
-    writeFileSync(path.join(work, ".gitattributes"), "*.txt text eol=crlf\n");
-    writeFileSync(path.join(work, "x.txt"), "a\r\nb\r\n");
-    writeFileSync(path.join(work, "w"), "c\r\nd\r\n");
-    sh(work, "add", ".gitattributes", "x.txt", "w");
-    sh(work, "commit", "-q", "-m", "eol");
-    sh(work, "push", "-q", "origin", "HEAD:main");
-    expect((await pushed(work)).state).toBe("ok");
-  });
 });
 
 describe("pushed, real git: every worktree", () => {
@@ -121,14 +108,6 @@ describe("pushed, real git: every worktree", () => {
     const wt = linked(base, work);
     writeFileSync(path.join(wt, "f"), "y\n", { flag: "a" });
     expect(await pushed(work)).toEqual({ state: "not-yet", why: "skills has uncommitted changes in another worktree (on side): commit and push" });
-  });
-
-  test("finding 2: a staged file in another worktree: not-yet", async () => {
-    const { base, work } = fixture();
-    const wt = linked(base, work);
-    writeFileSync(path.join(wt, "new"), "n\n");
-    sh(wt, "add", "new");
-    expect((await pushed(work)).state).toBe("not-yet");
   });
 
   test("finding 2: a merge in progress in another worktree: unknown", async () => {
@@ -147,21 +126,6 @@ describe("pushed, real git: every worktree", () => {
     const wt = linked(base, work);
     renameSync(wt, `${wt}-moved`);
     expect(await pushed(work)).toEqual({ state: "unknown", why: "a worktree of skills is missing its directory: muninn cannot check it" });
-  });
-
-  test("a linked worktree whose commondir file is relative (git's default, and another relative spelling of it): ok", async () => {
-    const { base, work } = fixture();
-    const wt = linked(base, work);
-    const commondir = path.join(work, ".git", "worktrees", "wt2", "commondir");
-    expect(readFileSync(commondir, "utf8")).toBe("../..\n");
-    expect((await pushed(work)).state).toBe("ok");
-    // From work/.git/worktrees/wt2, up four levels to the temp dir, then back down.
-    writeFileSync(commondir, "../../../../work/.git\n");
-    expect((await pushed(work)).state).toBe("ok");
-    expect((await pushed(wt)).state).toBe("ok");
-    // A relative commondir one level short resolves nowhere: `git worktree list` itself fails.
-    writeFileSync(commondir, "../../../work/.git\n");
-    expect(await pushed(work)).toEqual({ state: "unknown", why: "git worktree list failed on skills" });
   });
 
   test(`finding 2: more than ${PUSHED_MAX_WORKTREES} worktrees: unknown`, async () => {

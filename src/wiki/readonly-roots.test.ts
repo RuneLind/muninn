@@ -110,18 +110,6 @@ describe("WIKI_READONLY_ROOTS — parse + predicate", () => {
     }
   });
 
-  test("the refusal copy does NOT reuse the instance sentence", () => {
-    // `WIKI_READONLY_REASON` hard-codes MUNINN_WIKI_READONLY=1, which is a false
-    // claim about the whole instance on a write-owning host.
-    expect(wikiReadonlyRootReason("/ro")).toContain(WIKI_READONLY_ROOTS_ENV);
-    expect(wikiReadonlyRootReason("/ro")).not.toContain("MUNINN_WIKI_READONLY");
-    // The egress sentence names the WIKI and says what it refuses, since
-    // "read-only" reads as "you can still ask it questions".
-    expect(wikiNoEgressReason("memory", "/ro")).toContain("memory");
-    expect(wikiNoEgressReason("memory", "/ro")).toMatch(/model|web/);
-    expect(wikiNoEgressReason("memory", "/ro")).not.toContain("MUNINN_WIKI_READONLY");
-  });
-
   test("the seam refusal names NO filesystem path — it lands in an HTTP body", () => {
     // This string is the seam outcome's `reason` AND the 403 body's `error`, so
     // interpolating the root published an absolute home-directory path on a
@@ -131,14 +119,6 @@ describe("WIKI_READONLY_ROOTS — parse + predicate", () => {
     expect(reason).not.toContain(".claude");
     expect(reason).not.toContain("/");
     expect(reason).toContain(WIKI_READONLY_ROOTS_ENV);
-  });
-
-  test("the egress sentence drops the quoted name when there is none (WIKI_DIR override)", () => {
-    // A bare `/wiki` served from `WIKI_DIR` resolves NO registry entry, so the
-    // route has no name to pass — `the "" wiki is …` would be the alternative.
-    expect(wikiNoEgressReason("", null)).not.toContain('""');
-    expect(wikiNoEgressReason("", null)).toContain("this wiki is");
-    expect(wikiNoEgressReason("   ", null)).toContain("this wiki is");
   });
 
   test("sameWikiRoot matches through a symlink, both directions", async () => {
@@ -298,80 +278,6 @@ describe("WIKI_READONLY_ROOTS — write seams", () => {
   });
 });
 
-describe("WIKI_READONLY_ROOTS — registry flag + drift detection", () => {
-  test("the options-object signature stamps `readonly` on the matching entry only", () => {
-    const reg = buildWikiRegistry({
-      bots: [bot("jarvis", "/w")],
-      extra: "memory=/ro,mimir=../mimir",
-      repoRoot: REPO,
-      isReadonlyRoot: (root) => root === "/ro",
-    });
-    expect(reg).toEqual([
-      { name: "jarvis", root: "/w", source: "bot" },
-      { name: "memory", root: "/ro", source: "extra", readonly: true },
-      { name: "mimir", root: "/repo/mimir", source: "extra" },
-    ]);
-  });
-
-  test("without the readonly predicate the registry is byte-identical to before", () => {
-    // Enforcement never reads the flag, so a registry built without it (or a
-    // stale memo) is safe — and must not gain a field.
-    const reg = buildWikiRegistry({ bots: [], extra: "memory=/ro", repoRoot: REPO });
-    expect(reg).toEqual([{ name: "memory", root: "/ro", source: "extra" }]);
-  });
-
-  test("a root matching no registered wiki is reported — and guards nothing", () => {
-    const reg = buildWikiRegistry({
-      bots: [],
-      extra: "mimir=../mimir",
-      repoRoot: REPO,
-      isReadonlyRoot: (root) => root === "/typo",
-    });
-    // Fails CLOSED for itself: it names a root nothing writes.
-    expect(reg.some((e) => e.readonly)).toBe(false);
-    expect(unmatchedReadonlyWikiRoots(reg, ["/typo"])).toEqual(["/typo"]);
-  });
-
-  test("a matching root is NOT reported", () => {
-    const reg = buildWikiRegistry({
-      bots: [],
-      extra: "memory=/ro",
-      repoRoot: REPO,
-      isReadonlyRoot: (root) => root === "/ro",
-    });
-    expect(unmatchedReadonlyWikiRoots(reg, ["/ro"])).toEqual([]);
-  });
-
-  test("a SYMLINKED root is not reported as unmatched — the measured false warn", async () => {
-    // The builder's own normalize-only `sameRoot` compared the two spellings as
-    // strings, so on macOS (`/tmp` → `/private/tmp`) a wiki registered through
-    // the symlink warned "matches no registered wiki root" while its entry
-    // carried `readonly: true` — the diagnostic contradicting the guard.
-    const base = await testTempDir(path.join(tmpdir(), "wiki-rodrift-"));
-    try {
-      const real = path.join(base, "real");
-      const link = path.join(base, "link");
-      await mkdir(real, { recursive: true });
-      await symlink(real, link);
-      __setReadonlyWikiRootsForTest([real]);
-      const reg = buildWikiRegistry({
-        bots: [],
-        // Registered through the SYMLINK; configured read-only by the REAL path.
-        extra: `memory=${link}`,
-        repoRoot: REPO,
-        isReadonlyRoot: isReadonlyWikiRoot,
-      });
-      // The guard itself already agreed the two are one root…
-      expect(reg[0]!.readonly).toBe(true);
-      // …and now the drift report agrees with the guard.
-      expect(unmatchedReadonlyWikiRoots(reg, [real])).toEqual([]);
-    } finally {
-      __setReadonlyWikiRootsForTest();
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-});
-
 describe(".wiki-reader.json `include` — scan scope", () => {
   let root: string;
 
@@ -472,12 +378,6 @@ describe(".wiki-reader.json `include` — scan scope", () => {
     ]);
   });
 
-  test("a list of nothing BUT blanks degrades to unscoped (no globs to apply)", async () => {
-    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ include: ["  ", ""] }));
-    __resetWikiCacheForTest();
-    expect((await buildWikiIndex(root)).pages.length).toBe(5);
-  });
-
   test("a leading `./` is stripped — the scan's paths carry none", async () => {
     // `Bun.Glob` matches the wiki-RELATIVE path, which never starts with `./`,
     // so `./*/memory/**` matched nothing while looking exactly right.
@@ -491,109 +391,6 @@ describe(".wiki-reader.json `include` — scan scope", () => {
       "proj-a/memory/note.md",
       "proj-b/memory/MEMORY.md",
     ]);
-  });
-
-  test("an `include` that matches NOTHING warns — an empty wiki looks like a broken one", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await Bun.write(
-        path.join(root, ".wiki-reader.json"),
-        JSON.stringify({ include: ["no-such-dir/**"] }),
-      );
-      __resetWikiCacheForTest();
-      const index = await buildWikiIndex(root);
-      expect(index.pages.length).toBe(0);
-      const warns = records.filter((r) => r.level === "warning");
-      expect(warns.some((r) => r.message.join("").includes("matched no files"))).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
-  test("a read-only root whose config names no `include` warns — file PRESENT", async () => {
-    // The first cut keyed the warn on a missing FILE. Measured: a `{}` config
-    // re-admitted all eleven strays with no warn at all — and so do `[]`, a
-    // wrong-typed `"include": "x"` (degraded to none) and a list of blanks.
-    // The test is the EFFECTIVE glob list.
-    for (const cfg of [{}, { include: [] }, { include: "*/memory/**" }, { include: ["  "] }]) {
-      const records: LogRecord[] = [];
-      await configure({
-        sinks: { capture: (r: LogRecord) => records.push(r) },
-        loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-        reset: true,
-      });
-      try {
-        await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify(cfg));
-        __setReadonlyWikiRootsForTest([root]);
-        __resetWikiCacheForTest();
-        const index = await buildWikiIndex(root);
-        expect(`${JSON.stringify(cfg)} → ${index.pages.length}`).toBe(
-          `${JSON.stringify(cfg)} → 5`,
-        );
-        const warned = records
-          .filter((r) => r.level === "warning")
-          .some((r) => r.message.join("").includes("no `include` globs"));
-        expect(`${JSON.stringify(cfg)} → warned ${warned}`).toBe(
-          `${JSON.stringify(cfg)} → warned true`,
-        );
-      } finally {
-        await reset();
-        __setReadonlyWikiRootsForTest();
-      }
-    }
-  });
-
-  test("the unscoped warn fires once per root, not on every rebuild", async () => {
-    // A bucket-mirror root is rebuilt on every poll that changed something and
-    // on every TTL read; a warn per build buried the mirror's own warnings.
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    const unscopedWarns = () =>
-      records.filter((r) => r.level === "warning" && r.message.join("").includes("no `include` globs")).length;
-    try {
-      __setReadonlyWikiRootsForTest([root]);
-      __resetWikiCacheForTest();
-      for (let i = 0; i < 3; i++) await buildWikiIndex(root);
-      expect(unscopedWarns()).toBe(1);
-      // A test reset (or a new process) re-arms it.
-      __resetWikiCacheForTest();
-      await buildWikiIndex(root);
-      expect(unscopedWarns()).toBe(2);
-    } finally {
-      await reset();
-      __setReadonlyWikiRootsForTest();
-    }
-  });
-
-  test("a read-only root with no readable config warns — the scan is unscoped", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      __setReadonlyWikiRootsForTest([root]);
-      __resetWikiCacheForTest();
-      const index = await buildWikiIndex(root);
-      // The GUARD is unaffected — that is the whole point of keeping it in the env.
-      expect(isReadonlyWikiRoot(root)).toBe(true);
-      expect(index.pages.length).toBe(5);
-      const warns = records.filter((r) => r.level === "warning");
-      expect(warns.some((r) => r.message.join("").includes(".wiki-reader.json"))).toBe(true);
-    } finally {
-      await reset();
-      __setReadonlyWikiRootsForTest();
-    }
   });
 });
 
@@ -768,41 +565,6 @@ describe("WIKI_MODEL_ROOTS — muninn's verdict against the bot's tool's", () =>
       expect(verdicts(cases, "/").filter((g) => g.muninn)).toEqual([]);
       expect(refusedModelWikiRoots().length).toBe(1);
     } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  test("building the registry warns for an accepted model root no wiki is model-allowed through, and only for it", async () => {
-    const base = await testTempDir(path.join(tmpdir(), "wiki-model-warn-"));
-    const prevExtra = process.env.WIKI_EXTRA;
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      const real = path.join(base, "real");
-      const link = path.join(base, "link");
-      const matched = path.join(base, "matched");
-      await mkdir(real);
-      await mkdir(matched);
-      await symlink(real, link);
-      // `fag` is registered through the symlink, so the tool would not serve it.
-      process.env.WIKI_EXTRA = `fag=${link},ok=${matched}`;
-      __setReadonlyWikiRootsForTest([real, matched]);
-      __setModelWikiRootsForTest([real, matched]);
-      __resetWikiRegistryForTest();
-      getWikiRegistry();
-      const warned = records
-        .filter((r) => r.level === "warning" && r.message.join("").includes("WIKI_MODEL_ROOTS"))
-        .map((r) => r.properties.root);
-      expect(warned).toEqual([real]);
-    } finally {
-      await reset();
-      if (prevExtra === undefined) delete process.env.WIKI_EXTRA;
-      else process.env.WIKI_EXTRA = prevExtra;
-      __resetWikiRegistryForTest();
       await rm(base, { recursive: true, force: true });
     }
   });

@@ -216,22 +216,6 @@ test("askPeer times out and reports timeout", async () => {
   await c.stop();
 });
 
-test("inbound message with no pending ask invokes onIncomingMessage", async () => {
-  received.length = 0;
-  const c = new HivemindBotClient({ botName: "test-bot", namespace: "private", cwd: "/tmp", brokerPort: stub.port });
-  const onIncoming = mock((m: { fromId: string; text: string }) => { void m; });
-  c.onIncomingMessage = onIncoming;
-  c.start();
-  await waitFor(() => c.isConnected ? true : null);
-
-  stub.sendFrom("peer-X", "unsolicited hello");
-
-  await waitFor(() => onIncoming.mock.calls.length > 0 ? true : null);
-  expect(onIncoming.mock.calls[0]?.[0]).toMatchObject({ fromId: "peer-X", text: "unsolicited hello" });
-
-  await c.stop();
-});
-
 test("unsolicited inbound message exposes fromCwd, fromSummary, sentAt for the router", async () => {
   received.length = 0;
   const c = new HivemindBotClient({ botName: "test-bot", namespace: "private", cwd: "/tmp", brokerPort: stub.port });

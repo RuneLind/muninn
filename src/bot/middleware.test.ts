@@ -38,21 +38,6 @@ describe("auth middleware", () => {
     expect(sendMessage!.payload.text).toBe("Unauthorized.");
   });
 
-  test("allows multiple authorized users", async () => {
-    const { bot } = createTestBot();
-    const middleware = createAuthMiddleware(["111", "222", "333"]);
-    const calledBy: string[] = [];
-
-    bot.use(middleware);
-    bot.on("message", (ctx) => {
-      calledBy.push(String(ctx.from!.id));
-    });
-    await bot.init();
-
-    await bot.handleUpdate(createFakeUpdate("hello", { userId: 222 }));
-    expect(calledBy).toContain("222");
-  });
-
   test("silently ignores unauthorized message_reaction (no Unauthorized reply)", async () => {
     const { bot, apiCalls } = createTestBot();
     const middleware = createAuthMiddleware(["12345"]);

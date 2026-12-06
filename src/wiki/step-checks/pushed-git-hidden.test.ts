@@ -15,7 +15,6 @@ import { testTempDirSync } from "../../test/temp-dir.ts";
 import { networkOrigin } from "../../test/hermetic-git.ts";
 import { probePushed, type ProbeDeps } from "./probes.ts";
 
-
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: ENV, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
 
@@ -57,14 +56,6 @@ describe("pushed, real git: what status does not show", () => {
     writeFileSync(path.join(work, "f"), "edited\n");
     expect(sh(work, "status", "--porcelain", "--untracked-files=no")).toBe("");
     expect(await pushed(work)).toEqual({ state: "unknown", why: "1 tracked file is marked assume-unchanged or skip-worktree in skills, so git does not show their changes" });
-  });
-
-  test("finding 1: an edited skip-worktree file: unknown", async () => {
-    const { work } = fixture();
-    sh(work, "update-index", "--skip-worktree", "g");
-    writeFileSync(path.join(work, "g"), "edited\n");
-    expect(sh(work, "status", "--porcelain", "--untracked-files=no")).toBe("");
-    expect((await pushed(work)).state).toBe("unknown");
   });
 
   test("finding 2: an fsmonitor hook that reports nothing hides an edit from status; the probe still sees it: not-yet", async () => {

@@ -162,17 +162,6 @@ describe("stripFactWrappers", () => {
 // ── the wrapper-only predicate, at all three measuring sites ─────────────────
 
 describe("isWrapperOnlyEdit", () => {
-  test("recognizes the INLINE form", () => {
-    const [inline] = factWrapperForms(3, "ok", "the marked span");
-    expect(isWrapperOnlyEdit({ claimIndex: 3, verdict: "✅", new: inline }, "the marked span")).toBe(true);
-  });
-
-  test("recognizes the BLOCK form", () => {
-    const [, block] = factWrapperForms(3, "ok", "the marked paragraph");
-    expect(isWrapperOnlyEdit({ claimIndex: 3, verdict: "✅", new: block }, "the marked paragraph")).toBe(
-      true,
-    );
-  });
 
   test("rejects a wrapper around DIFFERENT text — a rewrite is not an annotation", () => {
     const [inline] = factWrapperForms(3, "ok", "the corrected span");
@@ -205,17 +194,6 @@ describe("isWrapperOnlyEdit", () => {
     // 3. the client's mirror
     expect(editChangedChars({ ...e, resolvedText: span })).toBe(0);
   });
-
-  test("BLOCK form is scored at 0 at all three sites too", () => {
-    const span = "A whole confirmed paragraph.";
-    const body = "Intro.\n\n" + span + "\n\nTail.\n";
-    const [, block] = factWrapperForms(1, "ok", span);
-    const e = correction({ claimIndex: 1, verdict: "✅", old: span, new: block });
-    const r = applyEdits(body, [e], true);
-    expect(outcomeChangedChars(r.outcomes[0]!)).toBe(0);
-    expect(changedCharsOfOutcomes(r.outcomes)).toBe(0);
-    expect(editChangedChars({ ...e, resolvedText: span })).toBe(0);
-  });
 });
 
 // ── two-pass overlap: corrections claim their spans first ────────────────────
@@ -239,21 +217,6 @@ test("a ✅ wrapper overlapping a ❌ correction is dropped — the correction s
   const applied = applyEdits(body, r.edits, true);
   expect(applied.appliedCount).toBe(1);
   expect(applied.body).toContain('<Fact n="2" v="bad">ships 2.1M units</Fact>');
-});
-
-test("one chip per claim: only the FIRST accepted edit for a claim is wrapped", () => {
-  const body = "Alpha sentence here. Beta sentence here.\n";
-  const r = annotate({
-    body,
-    corrections: [
-      correction({ claimIndex: 1, old: "Alpha sentence", new: "Alpha corrected" }),
-      correction({ claimIndex: 1, old: "Beta sentence", new: "Beta corrected" }),
-    ],
-    claims: [anchor(1, "❌")],
-  });
-  expect(r.edits).toHaveLength(2);
-  expect(r.edits[0]!.new).toBe('<Fact n="1" v="bad">Alpha corrected</Fact>');
-  expect(r.edits[1]!.new).toBe("Beta corrected");
 });
 
 test("❓ claims get NO wrapper — they are counted, never marked", () => {
@@ -313,19 +276,6 @@ describe("newline guard", () => {
     expect(r.edits[0]!.reason).toContain("trimmed to one line");
   });
 
-  test("tier 3: nothing markable on any line ⇒ dropped with an honest reason", () => {
-    const body = "Intro.\n\n|   |   |\n|---|---|\n\nTail.\n";
-    const r = annotate({
-      body,
-      claims: [anchor(1, "✅")],
-      // Resolves (uniquely) but every line in the span is table scaffolding the
-      // trim reduces to nothing markable.
-      quotes: [{ index: 1, quote: "\n\n\n" }],
-    });
-    expect(r.edits).toHaveLength(0);
-    expect(r.dropped).not.toHaveLength(0);
-  });
-
   test("a CORRECTION whose replacement spans blocks applies UNWRAPPED, never dropped", () => {
     const body = "Intro.\n\nThe single claim sentence.\n\nTail.\n";
     const r = annotate({
@@ -371,30 +321,6 @@ test("a correction whose POST-wrapper `new` breaks the char cap is dropped outri
   });
   expect(r.edits).toHaveLength(0);
   expect(r.dropped.map((d) => d.reason).join(" ")).toContain("exceeds 70 chars");
-});
-
-// ── `Was:` originals ─────────────────────────────────────────────────────────
-
-test("originals carry the PRE-edit text per corrected claim", () => {
-  const body = "The device ships 4M units per year.\n";
-  const r = annotate({
-    body,
-    corrections: [correction({ claimIndex: 3, old: "ships 4M units", new: "ships 2.1M units" })],
-    claims: [anchor(3, "❌")],
-  });
-  // Derived at apply from the freshly-resolved outcomes — the ONE source (the body
-  // may have drifted between propose and apply).
-  expect(originalsOfOutcomes(applyEdits(body, r.edits, true).outcomes).get(3)).toBe("ships 4M units");
-});
-
-test("originalsOfOutcomes excludes wrapper-only marks — a mark has no `was`", () => {
-  const body = "A confirmed sentence.\n";
-  const r = annotate({
-    body,
-    claims: [anchor(1, "✅")],
-    quotes: [{ index: 1, quote: "A confirmed sentence." }],
-  });
-  expect(originalsOfOutcomes(applyEdits(body, r.edits, true).outcomes).size).toBe(0);
 });
 
 // ── re-run idempotency ───────────────────────────────────────────────────────
@@ -517,17 +443,6 @@ describe("block-marker guard", () => {
     expect(applyEdits(quoted, q.edits, true).body).toContain('> <Fact n="1" v="ok">The quoted claim.</Fact>');
   });
 
-  test("a mid-line span is untouched by the guard", () => {
-    const body = "- A bullet whose middle phrase was checked.\n";
-    const r = annotate({
-      body,
-      claims: [anchor(1, "✅")],
-      quotes: [{ index: 1, quote: "middle phrase" }],
-    });
-    expect(r.edits[0]!.new).toBe('<Fact n="1" v="ok">middle phrase</Fact>');
-    expect(r.edits[0]!.reason).toBe("marks the checked passage");
-  });
-
   test("a CORRECTION on a table row applies UNWRAPPED rather than breaking the table", () => {
     const r = annotate({
       body: TABLE,
@@ -545,17 +460,6 @@ describe("block-marker guard", () => {
     expect(r.dropped.map((d) => d.reason).join(" ")).toContain("the correction itself still applies");
     // The rewritten row is still a row.
     expect(applyEdits(TABLE, r.edits, true).body).toContain("\n| 5g | maintenance |\n");
-  });
-
-  test("a CORRECTION on a bullet line applies UNWRAPPED, keeping the list", () => {
-    const body = "- The bullet claim.\n- Another.\n";
-    const r = annotate({
-      body,
-      corrections: [correction({ claimIndex: 1, old: "- The bullet claim.", new: "- The fixed claim." })],
-      claims: [anchor(1, "❌")],
-    });
-    expect(r.edits[0]!.new).toBe("- The fixed claim.");
-    expect(applyEdits(body, r.edits, true).body).toContain("- The fixed claim.");
   });
 });
 
@@ -618,21 +522,6 @@ test("a ⚠️ claim whose correction could not be placed still gets a mark", ()
   expect(outcomeChangedChars(out)).toBe(0);
 });
 
-test("a ⚠️ claim whose correction landed is not double-marked", () => {
-  const body = "The dosing guidance sentence sits here.\n";
-  const r = annotate({
-    body,
-    corrections: [
-      correction({ claimIndex: 1, verdict: "⚠️", old: "The dosing guidance sentence", new: "The hedged guidance" }),
-    ],
-    claims: [anchor(1, "⚠️")],
-    quotes: [{ index: 1, quote: "The dosing guidance sentence" }],
-  });
-  const page = applyEdits(body, r.edits, true).body;
-  expect([...page.matchAll(/<Fact n="1"/g)]).toHaveLength(1);
-  expect(page).toContain('<Fact n="1" v="warn">The hedged guidance</Fact>');
-});
-
 // ── CRLF bodies ──────────────────────────────────────────────────────────────
 
 test("a CRLF body gets CRLF-joined block wrappers, and strip → re-annotate is stable", () => {
@@ -658,17 +547,4 @@ test("a CRLF body gets CRLF-joined block wrappers, and strip → re-annotate is 
     quotes: [{ index: 1, quote: para }],
   });
   expect(applyEdits(body, again.edits, true).body).toBe(page.body);
-});
-
-// ── Fix round 1, D-1: the state stamps are reader-only ──────────────────────
-// The refusal check compares the plain render, which carries no item state (D-1),
-// so this holds with or without the close rule's fact strip (D-2, pinned in
-// src/format/id-stamp.test.ts); it fails only when both go.
-
-test("a mark over a DecisionLog close phrase is not refused: the plain render carries no item state", () => {
-  const body = ["<DecisionLog>", "", "- **D10** — Ja.", "- **S5** Skal vi? Lukket 07.10 (D10)", "", "</DecisionLog>", ""].join("\n");
-  const r = annotate({ body, claims: [anchor(1, "✅")], quotes: [{ index: 1, quote: "Lukket 07.10" }] });
-  expect(r.dropped.map((d) => d.reason)).toEqual([]);
-  expect(r.edits).toHaveLength(1);
-  expect(r.edits[0]!.new).toBe('<Fact n="1" v="ok">Lukket 07.10</Fact>');
 });

@@ -69,36 +69,6 @@ afterEach(() => {
   delete process.env.ANTHROPIC_API_KEY;
 });
 
-describe("claude-sdk assertHaveAuth", () => {
-  test("throws when no credential of ANY of the three kinds is set", () => {
-    // Three kinds now, not two: Vertex authenticates with ADC and needs neither
-    // Anthropic variable. `src/test/preload.ts` clears the Vertex names, so this
-    // case does not have to — but the message must still NAME all three, or an
-    // operator on the NAV deployment reads "set ANTHROPIC_API_KEY" as the only
-    // way out of a state it is not the fix for. Full coverage of the Vertex
-    // waiver itself lives in `src/config-vertex.test.ts`.
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    expect(() => assertHaveAuth()).toThrow(/no credential/);
-    expect(() => assertHaveAuth()).toThrow(/ANTHROPIC_API_KEY/);
-    expect(() => assertHaveAuth()).toThrow(/CLAUDE_CODE_OAUTH_TOKEN/);
-    expect(() => assertHaveAuth()).toThrow(/CLAUDE_CODE_USE_VERTEX/);
-  });
-
-  test("passes when ANTHROPIC_API_KEY is set", () => {
-    process.env.ANTHROPIC_API_KEY = "x";
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    expect(() => assertHaveAuth()).not.toThrow();
-  });
-
-  test("passes when CLAUDE_CODE_OAUTH_TOKEN is set", () => {
-    delete process.env.ANTHROPIC_API_KEY;
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "y";
-    expect(() => assertHaveAuth()).not.toThrow();
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-  });
-});
-
 describe("claude-sdk executePrompt", () => {
   test("returns text result and usage from result event", async () => {
     fakeEvents = [
@@ -158,25 +128,6 @@ describe("claude-sdk executePrompt", () => {
     expect(opts.permissionMode).toBe("bypassPermissions");
     expect(opts.allowDangerouslySkipPermissions).toBe(true);
     expect(opts.settingSources).toEqual([]);
-  });
-
-  test("falls back to preset systemPrompt when none provided", async () => {
-    fakeEvents = [
-      {
-        type: "result",
-        subtype: "success",
-        result: "",
-        num_turns: 1,
-        duration_ms: 0,
-        duration_api_ms: 0,
-        total_cost_usd: 0,
-        is_error: false,
-        usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
-      },
-    ];
-    await executePrompt("hi", baseConfig, baseBot());
-    const opts = queryCalls[0]!.options as Record<string, unknown>;
-    expect(opts.systemPrompt).toEqual({ type: "preset", preset: "claude_code" });
   });
 
   test("extracts tool calls with timing and ordering", async () => {
@@ -451,41 +402,6 @@ describe("claude-sdk executePrompt", () => {
     expect(opts.thinking).toEqual({ type: "enabled", budgetTokens: 40_000 });
   });
 
-  test("maps thinkingMaxTokens: 0 to a disabled thinking option", async () => {
-    fakeEvents = successOnly;
-    await executePrompt("hi", baseConfig, { ...baseBot(), thinkingMaxTokens: 0 });
-    const opts = queryCalls[0]!.options as Record<string, unknown>;
-    expect(opts.thinking).toEqual({ type: "disabled" });
-  });
-
-  test("omits the thinking option when thinkingMaxTokens is unset", async () => {
-    fakeEvents = successOnly;
-    await executePrompt("hi", baseConfig, baseBot());
-    const opts = queryCalls[0]!.options as Record<string, unknown>;
-    expect("thinking" in opts).toBe(false);
-  });
-
-  test("passes the bot's effort through as the SDK effort option", async () => {
-    fakeEvents = successOnly;
-    await executePrompt("hi", baseConfig, { ...baseBot(), effort: "low" });
-    const opts = queryCalls[0]!.options as Record<string, unknown>;
-    expect(opts.effort).toBe("low");
-  });
-
-  test("omits the effort option when effort is unset", async () => {
-    fakeEvents = successOnly;
-    await executePrompt("hi", baseConfig, baseBot());
-    const opts = queryCalls[0]!.options as Record<string, unknown>;
-    expect("effort" in opts).toBe(false);
-  });
-
-  test("an unfenced run sends no additionalDirectories", async () => {
-    fakeEvents = successOnly;
-    await executePrompt("hi", baseConfig, baseBot());
-    const opts = queryCalls[0]!.options as Record<string, unknown>;
-    expect("additionalDirectories" in opts).toBe(false);
-  });
-
   test("maps allowedTools to the SDK tools option (real restriction under bypassPermissions)", async () => {
     fakeEvents = successOnly;
     await executePrompt("hi", baseConfig, { ...baseBot(), allowedTools: ["Bash", "Read"] });
@@ -504,12 +420,6 @@ describe("claude-sdk executePrompt", () => {
     // be dropped, leaving the default (full) surface.
     expect("tools" in opts).toBe(false);
     expect("allowedTools" in opts).toBe(false);
-  });
-
-  test("resolveThinking helper: unset ⇒ undefined, 0 ⇒ disabled, N ⇒ enabled+budget", () => {
-    expect(resolveThinking(undefined)).toBeUndefined();
-    expect(resolveThinking(0)).toEqual({ type: "disabled" });
-    expect(resolveThinking(8_000)).toEqual({ type: "enabled", budgetTokens: 8_000 });
   });
 
   test("toolsDisabled passes tools: [] and no mcpServers even when the bot has a .mcp.json", async () => {

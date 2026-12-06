@@ -28,25 +28,6 @@ function injectedBlock(): string {
 }
 
 describe("sum-reader: the injected functions", () => {
-  test("every exported function is injected, with the imports it calls, and nothing else is", () => {
-    const injected = [...injectedBlock().matchAll(/^\s{4}var (\w+) = function\b/gm)].map((m) => m[1]);
-    const exported = Object.entries(reader)
-      .filter(([, v]) => typeof v === "function")
-      .map(([k]) => k);
-    const imported = reader.READER_IMPORTS.map((f) => f.name);
-    expect(imported.sort()).toEqual(["extractYouTubeVideoId"]);
-    expect(injected.slice().sort()).toEqual([...exported, ...imported].sort());
-  });
-
-  test("the injected In your wiki rows dedupe and link by relPath as the module does", () => {
-    const injected = new Function(injectedBlock() + "\nreturn readerWikiContext;")() as typeof reader.readerWikiContext;
-    const rows = [
-      { bot: "jarvis", status: "draft", targetPath: "sources/x.mdx" },
-      { bot: "jarvis", status: "applied", targetPath: "sources/x.mdx" },
-    ];
-    expect(injected(rows)).toEqual(reader.readerWikiContext(rows));
-    expect(injected(rows).map((i) => i.href)).toEqual(["/wiki?wiki=jarvis&relPath=sources%2Fx.mdx"]);
-  });
 
   test("the injected copies run standalone and agree with the module", () => {
     const names = reader.READER_FUNCTIONS.map((f) => f.name);

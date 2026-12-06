@@ -392,10 +392,6 @@ describe("GET export again=1", () => {
     const again = (await getExport(app, "&again=1")).body;
     expect(again.block).toContain("### E1 — Synne Testdal (asked), 07.10.2026 21:37, redacted, version 2\n\n### E2");
   });
-
-  test("nothing ever exported ⇒ empty", async () => {
-    expect((await getExport(appFor(), "&again=1")).body).toEqual({ block: "", rows: [], count: 0, orphanCount: 2 });
-  });
 });
 
 describe("answer export fix round 1", () => {

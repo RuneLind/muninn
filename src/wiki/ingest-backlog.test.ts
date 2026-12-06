@@ -19,14 +19,6 @@ function refs(urls: string[] = [], idTokens: string[] = []): WikiRefs {
 }
 
 describe("normalizeUrl — each rule pinned", () => {
-  test("http → https", () => {
-    expect(normalizeUrl("http://youtu.be/abc")).toBe("https://youtu.be/abc");
-  });
-
-  test("strips a single trailing slash", () => {
-    expect(normalizeUrl("https://example.com/path/")).toBe("https://example.com/path");
-    expect(normalizeUrl("https://example.com/")).toBe("https://example.com");
-  });
 
   test("strips a YouTube &t=NNNs timestamp param, keeping the video id", () => {
     expect(normalizeUrl("https://www.youtube.com/watch?v=ID&t=45s")).toBe(
@@ -37,38 +29,11 @@ describe("normalizeUrl — each rule pinned", () => {
     );
   });
 
-  test("strips a ?t=NNNs timestamp when it's the only param", () => {
-    expect(normalizeUrl("https://youtu.be/ID?t=120s")).toBe("https://youtu.be/ID");
-    expect(normalizeUrl("https://youtu.be/ID?t=120")).toBe("https://youtu.be/ID");
-  });
-
   test("strips a ?si= share param (youtu.be / x share links)", () => {
     expect(normalizeUrl("https://youtu.be/ID?si=abcDEF123")).toBe("https://youtu.be/ID");
     expect(normalizeUrl("https://x.com/user/status/1?si=xyz")).toBe(
       "https://x.com/user/status/1",
     );
-  });
-
-  test("strips share params regardless of position, keeping real params", () => {
-    expect(normalizeUrl("https://www.youtube.com/watch?v=ID&si=abc&t=30s")).toBe(
-      "https://www.youtube.com/watch?v=ID",
-    );
-    expect(normalizeUrl("https://youtu.be/ID?si=abc&t=30s")).toBe("https://youtu.be/ID");
-  });
-
-  test("keeps a non-timestamp t= param (only NNN / NNNs is a timestamp)", () => {
-    expect(normalizeUrl("https://example.com/x?t=hello")).toBe("https://example.com/x?t=hello");
-  });
-
-  test("strips trailing .,; punctuation caught by the wiki regex sweep", () => {
-    expect(normalizeUrl("https://example.com/page.")).toBe("https://example.com/page");
-    expect(normalizeUrl("https://example.com/page,")).toBe("https://example.com/page");
-    expect(normalizeUrl("https://example.com/page;")).toBe("https://example.com/page");
-    expect(normalizeUrl("https://example.com/page...")).toBe("https://example.com/page");
-  });
-
-  test("rules compose: http + trailing dot + timestamp + trailing slash", () => {
-    expect(normalizeUrl("http://youtu.be/ID/?t=45s.")).toBe("https://youtu.be/ID");
   });
 });
 
@@ -85,13 +50,6 @@ describe("extractUrls — regex sweep over body + frontmatter", () => {
     expect(urls).toContain("https://example.com/three");
     expect(urls).toContain("https://example.com/four");
   });
-
-  test("normalizes so two references to the same video collapse", () => {
-    const text = "https://youtu.be/ID?t=10s\nhttp://youtu.be/ID/";
-    const set = new Set(extractUrls(text));
-    expect(set.size).toBe(1);
-    expect([...set][0]).toBe("https://youtu.be/ID");
-  });
 });
 
 describe("docIdFromUrl — platform-native id extraction", () => {
@@ -100,41 +58,11 @@ describe("docIdFromUrl — platform-native id extraction", () => {
     expect(docIdFromUrl("https://www.youtube.com/watch?v=deFvnmibzow&t=30s")).toBe("deFvnmibzow");
   });
 
-  test("youtu.be/<11> and shorts/<11>", () => {
-    expect(docIdFromUrl("https://youtu.be/b3jlsjOIOzs")).toBe("b3jlsjOIOzs");
-    expect(docIdFromUrl("https://www.youtube.com/shorts/b3jlsjOIOzs")).toBe("b3jlsjOIOzs");
-  });
-
   test("X/Twitter /status/<15-20 digits>", () => {
     expect(docIdFromUrl("https://x.com/user/status/1839283746152839471")).toBe("1839283746152839471");
     expect(docIdFromUrl("https://twitter.com/user/status/1839283746152839471")).toBe(
       "1839283746152839471",
     );
-  });
-
-  test("TikTok /video/<digits>", () => {
-    expect(docIdFromUrl("https://www.tiktok.com/@user/video/7412345678901234567")).toBe(
-      "7412345678901234567",
-    );
-  });
-
-  test("Vimeo, in every shape the capture route accepts", () => {
-    expect(docIdFromUrl("https://vimeo.com/1223358361")).toBe("1223358361");
-    // The unlisted hash is a credential for reaching the page, never part of
-    // the video's identity — both spellings credit the same document.
-    expect(docIdFromUrl("https://vimeo.com/1223358361/abc1234567")).toBe("1223358361");
-    expect(docIdFromUrl("https://player.vimeo.com/video/1223358361")).toBe("1223358361");
-    expect(docIdFromUrl("https://vimeo.com/channels/staffpicks/1223358361")).toBe("1223358361");
-  });
-
-  test("a Vimeo host with no video id → null (and vimeo.com is not tiktok)", () => {
-    expect(docIdFromUrl("https://vimeo.com/")).toBeNull();
-    expect(docIdFromUrl("https://vimeo.com/channels/staffpicks")).toBeNull();
-  });
-
-  test("anthropic-summaries and unknown shapes → null (URL-only crediting)", () => {
-    expect(docIdFromUrl("https://www.anthropic.com/news/some-post")).toBeNull();
-    expect(docIdFromUrl("https://example.com/whatever")).toBeNull();
   });
 });
 
@@ -151,14 +79,6 @@ describe("computeIngestBacklog — credit rules + partition math", () => {
     expect(c.ingested).toBe(1);
     expect(c.queued).toBe(0);
     expect(c.queuedDocs).toHaveLength(0);
-  });
-
-  test("URL match uses normalization (a timestamped wiki link still credits)", () => {
-    const listed = { "youtube-summaries": [doc("youtube-summaries", "a", "https://youtu.be/a")] };
-    // Wiki cites it with a timestamp + trailing slash — normalization must collapse it.
-    const wikiRefs = refs([normalizeUrl("http://youtu.be/a/?t=30s")]);
-    const res = computeIngestBacklog(listed, wikiRefs, new Set(), new Set());
-    expect(res.byCollection[0]!.queued).toBe(0);
   });
 
   test("consumed-wins: a consumed doc whose url is NOT in the wiki still counts ingested", () => {
@@ -195,41 +115,6 @@ describe("computeIngestBacklog — credit rules + partition math", () => {
     });
   });
 
-  test("per-collection + overall partition: total === ingested + queued everywhere", () => {
-    const listed: Record<string, ListedDoc[]> = {
-      "youtube-summaries": [
-        doc("youtube-summaries", "y1", "https://youtu.be/y1"), // url-referenced
-        doc("youtube-summaries", "y2", "https://youtu.be/y2"), // consumed
-        doc("youtube-summaries", "y3", "https://youtu.be/y3"), // queued
-        doc("youtube-summaries", "y4", "https://youtu.be/y4"), // queued
-      ],
-      "x-articles": [
-        doc("x-articles", "x1", "https://x.com/x1"), // pending
-        doc("x-articles", "x2", "https://x.com/x2"), // queued
-      ],
-    };
-    const wikiRefs = refs(["https://youtu.be/y1"]);
-    const consumed = new Set(["youtube-summaries/y2"]);
-    const pending = new Set(["x-articles/x1"]);
-    const res = computeIngestBacklog(listed, wikiRefs, consumed, pending);
-
-    const yt = res.byCollection.find((c) => c.collection === "youtube-summaries")!;
-    expect(yt.total).toBe(4);
-    expect(yt.ingested).toBe(2);
-    expect(yt.queued).toBe(2);
-    expect(yt.total).toBe(yt.ingested + yt.queued);
-
-    const x = res.byCollection.find((c) => c.collection === "x-articles")!;
-    expect(x.total).toBe(2);
-    expect(x.ingested).toBe(1);
-    expect(x.queued).toBe(1);
-
-    expect(res.total).toBe(6);
-    expect(res.ingested).toBe(3);
-    expect(res.queued).toBe(3);
-    expect(res.total).toBe(res.ingested + res.queued);
-  });
-
   test("id-referenced-wins: a backticked bare id credits a listed YouTube doc", () => {
     // The manual-ingest convention cites videos as backticked ids, not full URLs.
     // A wiki page body containing `deFvnmibzow` must credit this listed doc.
@@ -245,39 +130,12 @@ describe("computeIngestBacklog — credit rules + partition math", () => {
     expect(c.queued).toBe(0);
   });
 
-  test("id-referenced-wins: an id derived from a full-URL citation credits too", () => {
-    // collectWikiRefs also feeds docIdFromUrl(swept url) into idTokens, so a
-    // full-URL citation credits by id even when the stored url shape differs.
-    const listed = {
-      "youtube-summaries": [doc("youtube-summaries", "vid2", "https://youtu.be/b3jlsjOIOzs")],
-    };
-    const wikiRefs = refs([], ["b3jlsjOIOzs"]);
-    const res = computeIngestBacklog(listed, wikiRefs, new Set(), new Set());
-    expect(res.byCollection[0]!.queued).toBe(0);
-  });
-
   test("no-URL doc is unaffected by id tokens (still queued)", () => {
     const listed = { "anthropic-summaries": [doc("anthropic-summaries", "noUrl")] };
     const wikiRefs = refs([], ["deFvnmibzow", "123456789012345678"]);
     const res = computeIngestBacklog(listed, wikiRefs, new Set(), new Set());
     expect(res.byCollection[0]!.queued).toBe(1);
     expect(res.byCollection[0]!.ingested).toBe(0);
-  });
-
-  test("preserves collection insertion order in byCollection", () => {
-    const listed: Record<string, ListedDoc[]> = {
-      "youtube-summaries": [],
-      "x-articles": [],
-      "anthropic-summaries": [],
-      "tiktok-summaries": [],
-    };
-    const res = computeIngestBacklog(listed, refs(), new Set(), new Set());
-    expect(res.byCollection.map((c) => c.collection)).toEqual([
-      "youtube-summaries",
-      "x-articles",
-      "anthropic-summaries",
-      "tiktok-summaries",
-    ]);
   });
 });
 

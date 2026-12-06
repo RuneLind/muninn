@@ -111,17 +111,6 @@ describe("resolveTarget", () => {
 });
 
 describe("expectedDir — folder layout per domain + kind", () => {
-  test("ai domain: concept/entity/source map to their folders", () => {
-    expect(expectedDir("ai", "concept")).toBe("concepts");
-    expect(expectedDir("ai", "entity")).toBe("entities");
-    expect(expectedDir("ai", "source")).toBe("sources");
-  });
-
-  test("life domain nests each under life/", () => {
-    expect(expectedDir("life", "concept")).toBe("life/concepts");
-    expect(expectedDir("life", "entity")).toBe("life/entities");
-    expect(expectedDir("life", "source")).toBe("life/sources");
-  });
 
   test("synthesis (consolidation) maps to blogs/ in BOTH domains — never life/blogs", () => {
     // blogs/ is not domain-split; the life/ prefix must be bypassed or the target

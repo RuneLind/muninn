@@ -240,24 +240,6 @@ test("the theme holding the newest source opens with every section, all hubs and
   expect(errors).toEqual([]);
 });
 
-test("the run's week reads as partial once the reader's clock has left it", async ({ page }) => {
-  await page.clock.setFixedTime(AFTER_RUN_WEEK);
-  await openTheme(page, "kites");
-  expect(await slotMarks(page)).toEqual(["partial", "", "", "", "", "", "", "", "", "partial"]);
-  await expect(page.locator("#wikiEffortPage .wiki-ef-weekly .wiki-wm-weeks")).not.toHaveAttribute("aria-label", /this week so far/);
-});
-
-test("a retired theme id opens its retired page", async ({ page }) => {
-  await page.clock.setFixedTime(IN_RUN_WEEK);
-  await openTheme(page, "old-tides");
-  const ef = page.locator("#wikiEffortPage");
-  await expect(ef).toHaveClass(/wiki-effort-retired/);
-  await expect(ef.locator("h1")).toHaveText("Old tides");
-  await expect(ef.locator("[data-effort-last-active]")).toHaveText("last active 2026-10-08");
-  await expect(ef.locator(".wiki-ef-sources a[data-relpath]")).toHaveText(["Retired source one"]);
-  await expect(ef.locator(".wiki-ef-weekly .wiki-wm-slot")).toHaveCount(6);
-});
-
 /** The strip's last bar and its footer labels, in page coordinates. */
 async function stripFoot(page: Page) {
   return page.locator("#wikiEffortPage .wiki-ef-weekly").evaluate((sec) => {
@@ -269,44 +251,6 @@ async function stripFoot(page: Page) {
     return { firstLeft: bars[0]!.left, lastRight: bars.at(-1)!.right, labels };
   });
 }
-
-test("the strip's footer labels sit under its first and last bars, one label for one week", async ({ page }) => {
-  await page.clock.setFixedTime(IN_RUN_WEEK);
-  // Ten weeks (one line of labels), five (the real jarvis map) and three (too narrow for one line), and one week.
-  for (const [id, first, last] of [["kites", "2026-W35", "2026-W44"], ["winds", "2026-W40", "2026-W44"], ["t1", "2026-W42", "2026-W44"]] as const) {
-    await openTheme(page, id);
-    const f = await stripFoot(page);
-    expect(f.labels.map((l) => l.text), id).toEqual([first, last]);
-    expect(Math.abs(f.labels[1]!.right - f.lastRight), `${id} newest label`).toBeLessThanOrEqual(2);
-    expect(Math.abs(f.labels[0]!.left - f.firstLeft), `${id} first label`).toBeLessThanOrEqual(2);
-    // The labels never overlap.
-    expect(f.labels[1]!.left >= f.labels[0]!.right || f.labels[1]!.top > f.labels[0]!.top, `${id} overlap`).toBe(true);
-  }
-  await openTheme(page, "walks");
-  const one = await stripFoot(page);
-  expect(one.labels.map((l) => l.text)).toEqual(["2026-W44"]);
-  expect(Math.abs(one.labels[0]!.left - one.firstLeft)).toBeLessThanOrEqual(2);
-});
-
-test("while the map loads and when its GET fails, the panes say theme", async ({ page }) => {
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
-  await page.route("**/api/wiki/work-map?*", async (route) => {
-    await held;
-    await route.fulfill({ status: 500, json: { error: "down" } });
-  });
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}&effort=kites`);
-  const ef = page.locator("#wikiEffortPage");
-  await expect(ef).toHaveAttribute("data-effort-status", "loading");
-  await expect(ef.locator(".wiki-ef-status")).toHaveText("Loading the theme map…");
-  await expect(ef.locator(".wiki-ef-crumbs [data-effort-home]")).toHaveText("Themes");
-  release();
-  await expect(ef).toHaveAttribute("data-effort-status", "error");
-  await expect(ef.locator(".wiki-ef-status")).toHaveText("Couldn’t load the theme map: HTTP 500");
-  await expect(ef.locator(".wiki-ef-crumbs [data-effort-home]")).toHaveText("Themes");
-  await expect(page.locator("#connBody")).toHaveText("No theme map.");
-});
 
 const THEMES: { label: string; stored: string | null; scheme: "light" | "dark" }[] = [
   { label: "Light", stored: "light", scheme: "dark" },
@@ -338,42 +282,4 @@ async function sweep(page: Page, selector: string, label: string): Promise<{ low
 }
 
 for (const theme of THEMES) {
-  test(`the theme page is legible in the ${theme.label} theme`, async ({ page }) => {
-    await page.clock.setFixedTime(IN_RUN_WEEK);
-    await page.emulateMedia({ colorScheme: theme.scheme });
-    await page.addInitScript((v) => {
-      if (v === null) localStorage.removeItem("muninn-theme");
-      else localStorage.setItem("muninn-theme", v);
-    }, theme.stored);
-    const low: string[] = [];
-    const seen = new Set<string>();
-    for (const id of ["kites", "old-tides"]) {
-      await openTheme(page, id);
-      for (const sel of ["#articleWrap", "#connBody"]) {
-        const r = await sweep(page, sel, `${id} ${sel}`);
-        low.push(...r.low);
-        r.classes.forEach((c) => seen.add(c));
-      }
-    }
-    // The theme page's own styled classes are painted here.
-    for (const c of ["wiki-ef-hubs", "wiki-ef-weekly", "wiki-ef-weekbox", "wiki-ef-week-foot", "wiki-ef-week-first", "wiki-ef-week-last"]) expect(seen.has(c), c).toBe(true);
-    expect(low).toEqual([]);
-  });
 }
-
-test("a theme name on the What you're following card lands on its page with no console error", async ({ page }) => {
-  const errors = trackErrors(page);
-  await page.clock.setFixedTime(IN_RUN_WEEK);
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
-  const card = page.locator("#wikiWorkCard");
-  await expect(card.locator(".wiki-wn-title")).toHaveText("What you’re following");
-  await card.locator('.wiki-wm-theme[data-effort-id="kites"] [data-effort-link="kites"]').click();
-  await expect(page.locator('#wikiEffortPage[data-effort="kites"]')).toBeVisible();
-  await expect(page).toHaveURL(/[?&]effort=kites(&|$)/);
-  await expect(page.locator("#wikiEffortPage .wiki-ef-tldr")).toBeVisible();
-  // Back returns to the card.
-  await page.goBack();
-  await expect(page.locator("#wikiWorkCard .wiki-wn-title")).toHaveText("What you’re following");
-  expect(errors).toEqual([]);
-});

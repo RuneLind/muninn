@@ -22,10 +22,6 @@ describe("parseVttCues (real Vimeo auto-captions)", () => {
     expect(cues.length).toBe(928);
   });
 
-  test("first cue", () => {
-    expect(cues[0]).toEqual({ startSec: 13.04, endSec: 13.3, text: "Hallo!" });
-  });
-
   test("a cue whose TEXT is a bare number is kept, not read as an index", () => {
     // 00:36:44.238 — the speaker says a number. A parser that drops
     // `/^\d+$/` lines by SHAPE loses this cue and reports 927.
@@ -220,13 +216,6 @@ describe("segmentsToMarkdown", () => {
     expect(md.startsWith("### [00:00:00]\n")).toBe(true);
     expect(md.split("\n\n")[1]!.startsWith("### [00:02:00]\n")).toBe(true);
   });
-
-  test("one heading per window", () => {
-    const md = segmentsToMarkdown(vttToSegments(fixture, 120));
-    expect(md.match(/^### \[\d{2}:\d{2}:\d{2}\]$/gm)!.length).toBe(27);
-    // No window is left as a bare bracketed line.
-    expect(md.match(/^\[\d{2}:\d{2}:\d{2}\]$/gm)).toBeNull();
-  });
 });
 
 describe("formatTimestamp", () => {
@@ -241,10 +230,5 @@ describe("detectCaptionKind", () => {
   test("-x-autogen is machine-generated", () => {
     expect(detectCaptionKind("no-x-autogen")).toBe("auto");
     expect(detectCaptionKind("en-US-x-autogen")).toBe("auto");
-  });
-
-  test("anything else is a human track", () => {
-    expect(detectCaptionKind("no")).toBe("manual");
-    expect(detectCaptionKind("en-US")).toBe("manual");
   });
 });

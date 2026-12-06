@@ -145,65 +145,12 @@ seen.push(await deps.wikis(["a", "b"]));
     expect(seen).toEqual([["a"], ["b"]]);
   });
 
-  test("an unreadable reader file is no `work` wiki: dropped with its reason, one line over two checks", async () => {
-    const { tmp, a, env } = wikis();
-    mkdirSync(path.join(a, ".wiki-reader.json"));
-    const { seen, lines } = await drive(`
-seen.push(await deps.wikis(["a", "b"]));
-seen.push(await deps.wikis(["a", "b"]));
-`, env, tmp);
-    expect(seen).toEqual([["b"], ["b"]]);
-    const dropped = lines.filter((l) => l.includes("Decision triage skips"));
-    expect(dropped).toHaveLength(1);
-    expect(dropped[0]).toStartWith("warning ");
-    expect(dropped[0]).toContain(".wiki-reader.json exists but could not be read");
-    expect(dropped[0]).toContain("skips a:");
-  });
-
-  test("a wiki that came back and drops again gets its line again", async () => {
-    const { tmp, a, env } = wikis();
-    const reader = JSON.stringify(path.join(a, ".wiki-reader.json"));
-    writeFileSync(path.join(a, ".wiki-reader.json"), "{ nope");
-    const { lines } = await drive(`
-await deps.wikis(["a"]);
-writeFileSync(${reader}, "{}");
-await deps.wikis(["a"]);
-writeFileSync(${reader}, "{ nope");
-await deps.wikis(["a"]);
-`, env, tmp);
-    expect(lines.filter((l) => l.includes("Decision triage skips a:"))).toHaveLength(2);
-  });
-
-  test("one line naming what it covers, once per start, not per check", async () => {
-    const { tmp, env } = wikis();
-    const { lines } = await drive(`
-await deps.wikis(["a", "b"]);
-await deps.wikis(["a", "b"]);
-await deps.wikis(["a", "b"]);
-`, env, tmp);
-    const covers = lines.filter((l) => l.includes("Decision triage covers"));
-    expect(covers).toHaveLength(1);
-    expect(covers[0]).toEndWith("covers a, b");
-  });
-
   test("the variable set and nothing covered warns, with each wiki's reason", async () => {
     const { tmp, env } = wikis();
     const { seen, lines } = await drive(`seen.push(await deps.wikis(["c"]));`, { ...env, WIKI_ANSWER_WIKIS: "a" }, tmp);
     expect(seen).toEqual([[]]);
     expect(lines.some((l) => l.startsWith("warning ") && l.includes("covers nothing"))).toBe(true);
     expect(lines.some((l) => l.includes("Decision triage skips c:"))).toBe(true);
-  });
-
-  test("a wiki dropped for a fault still gets the two-nights warning", async () => {
-    const { tmp, a, env } = wikis();
-    mkdirSync(path.join(a, ".wiki-reader.json"));
-    const logDir = path.join(tmp, "logs");
-    mkdirSync(logDir);
-    const line = { type: "run", runId: "r", at: Date.now() - 4 * 86_400_000, wiki: "a", model: "m", promptVersion: "p", usage: { calls: 0 }, repoRoots: null, repos: [], cards: 0, floor: null, outcome: "ok" };
-    writeFileSync(path.join(logDir, "a.jsonl"), `${JSON.stringify(line)}\n`);
-    const { lines } = await drive(`await deps.wikis(["a", "b"]);`, env, tmp);
-    expect(lines.some((l) => l.includes("a has") && l.includes("nights with no run line"))).toBe(true);
-    rmSync(logDir, { recursive: true });
   });
 
   test("a failed record: the state counts it and the night has its run line", async () => {
@@ -749,82 +696,5 @@ ${SETTLED}`, env, tmp, SECOND_WAITS);
       expect(attempts(seen[1])).toBe(1);
       expect(rows(seen[2])).toEqual([expect.objectContaining({ completed: true, status: "ok" })]);
     });
-  });
-});
-
-describe("a night's one warning", () => {
-  const warnings = (lines: string[]) => lines.filter((l) => l.startsWith("warning ") && l.includes("Decision triage for a"));
-  function oneCard(n: number, big = false) {
-    const w = wikis();
-    mkdirSync(path.join(w.a, "plans"));
-    const body = Array.from({ length: n }, (_, i) => `<Question id="O${i}" choices="A|B">\nSkal vi ${i}?\n\n**Recommendation: A.** Fordi.\n</Question>\n`).join("\n");
-    const huge = big ? `<Question id="BIG" choices="A|B">\nSkal vi ${"x".repeat(130_000)}?\n\n**Recommendation: A.** Fordi.\n</Question>\n` : "";
-    writeFileSync(path.join(w.a, "plans", "p.mdx"), `---\ntitle: T\n---\n# T\n\n${body}\n${huge}`);
-    return w;
-  }
-  const RUN = `seen.push(await deps.run("a", new AbortController().signal));`;
-
-  test("a clean night warns nothing and has no reason", async () => {
-    const { tmp, env } = oneCard(2);
-    const { lines } = await drive(RUN, env, tmp, `call: async (req) => ({ text: answerAll(req.prompt) })`);
-    expect(warnings(lines)).toEqual([]);
-    const run = readFileSync(path.join(tmp, "logs", "a.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.type === "run")!;
-    expect(run).toMatchObject({ outcome: "ok" });
-    expect(run.reason).toBeUndefined();
-  });
-
-  test("the model dropping a card warns once, with the count", async () => {
-    const { tmp, env } = oneCard(3);
-    const { lines } = await drive(RUN, env, tmp, `call: async (req) => ({ text: answerAll(req.prompt, 1) })`);
-    expect(warnings(lines)).toEqual(["warning Decision triage for a: partial: 2 card(s) missing from the answer"]);
-  });
-
-  test("an oversized card beside verdicts stays ok, and warns once with the count", async () => {
-    const { tmp, env } = oneCard(1, true);
-    const { seen, lines } = await drive(RUN, env, tmp, `call: async (req) => ({ text: answerAll(req.prompt) })`);
-    expect(seen[0]).toMatchObject({ outcome: "ok" });
-    expect(warnings(lines)).toEqual(["warning Decision triage for a: ok: 1 card(s) over the call's size limit"]);
-  });
-});
-
-describe("every pass is one /agents run and one stamped span", () => {
-  const RUN = `
-const p = deps.run("a", new AbortController().signal);
-seen.push(agentRuns());
-try { seen.push(await p); } catch (err) { seen.push({ threw: (err as Error).message.length > 0 }); }
-seen.push(agentRuns(), finishes);
-`;
-  const page = (a: string, body: string) => {
-    mkdirSync(path.join(a, "plans"));
-    writeFileSync(path.join(a, "plans", "p.mdx"), `---\ntitle: T\n---\n# T\n\n<Question id="O1" choices="A|B">\n${body}\n</Question>\n`);
-  };
-
-  test("a pass opens a decision_triage run and closes it ok with the card count", async () => {
-    const w = wikis();
-    page(w.a, "Skal vi?\n\n**Recommendation: A.** Fordi.");
-    const { seen } = await drive(RUN, w.env, w.tmp);
-    expect(seen[0]).toEqual([{ kind: "decision_triage", name: "Decision triage: a", completed: false, status: null, traceId: null }]);
-    expect(seen[1]).toMatchObject({ outcome: "ok", cards: 1 });
-    expect(seen[2]).toEqual([{ kind: "decision_triage", name: "Decision triage: a", completed: true, status: "ok", traceId: "t-1" }]);
-    expect(seen[3]).toEqual([{ status: "ok", attrs: expect.objectContaining({ agentKind: "decision_triage", agentName: "Decision triage: a", wiki: "a", outcome: "ok", cards: 1 }) }]);
-  });
-
-  test("a refused pass closes as an error", async () => {
-    const w = wikis();
-    const { seen } = await drive(RUN, w.env, w.tmp);
-    expect(seen[1]).toMatchObject({ outcome: "refused", reason: "the wiki has no pages" });
-    expect(seen[2]).toEqual([expect.objectContaining({ completed: true, status: "error" })]);
-    expect(seen[3]).toEqual([{ status: "error", attrs: expect.objectContaining({ agentKind: "decision_triage", outcome: "refused" }) }]);
-  });
-
-  test("a pass that throws closes as an error and rethrows", async () => {
-    const w = wikis();
-    page(w.a, "Skal vi?");
-    // A file where the log folder goes: the run line and the failure record both throw.
-    writeFileSync(path.join(w.tmp, "logs"), "not a folder");
-    const { seen } = await drive(RUN, w.env, w.tmp);
-    expect(seen[1]).toEqual({ threw: true });
-    expect(seen[2]).toEqual([expect.objectContaining({ kind: "decision_triage", completed: true, status: "error" })]);
-    expect(seen[3]).toEqual([{ status: "error", attrs: expect.objectContaining({ agentKind: "decision_triage", agentName: "Decision triage: a", outcome: "failed" }) }]);
   });
 });

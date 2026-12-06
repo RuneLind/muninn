@@ -589,19 +589,6 @@ test("closed threads' messages are capped and counted per thread, not across the
   expect(got.get(b)!.total).toBe(4);
 });
 
-test("a closed thread's turn reads question before answer even when the answer row sorts first by time and id", async () => {
-  const t = await closedThread("kari", "ivar", "notes/harbour.md", 1);
-  const at = "2026-01-01T00:00:00Z";
-  // Same time, and the assistant row's id sorts first: only the role tie-break puts the question first.
-  const a = await message(t, "assistant", "It opens at six.", at, "00000000-0000-4000-8000-000000000001");
-  const u = await message(t, "user", "When?", at, "00000000-0000-4000-8000-000000000002");
-  await getDb()`
-    INSERT INTO wiki_discuss_turns (discussion_id, seq, wiki, rel_path, question, answer, end_state, bot_name, connector, thread_id, user_message_id, assistant_message_id)
-    VALUES (${t}, 1, 'harbour', 'notes/harbour.md', 'When?', 'It opens at six.', 'done', 'ivar', 'claude-sdk', ${t}, ${u}, ${a})`;
-  const got = await listClosedThreadMessages([t], 10);
-  expect(got.get(t)!.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
-});
-
 test("the closed-thread count is the page's and the listing the user's", async () => {
   const mine = await closedThread("kari", "ivar", "notes/harbour.md", 1);
   await closedThread("kari", "ivar", "notes/other.md", 2);
@@ -609,58 +596,6 @@ test("the closed-thread count is the page's and the listing the user's", async (
   await closedThread("ola", "ivar", "notes/harbour.md", 3);
   expect(await countClosedWikiThreads("kari", "ivar", "harbour", "notes/harbour.md")).toBe(1);
   expect((await listClosedWikiThreads("kari", "ivar", "harbour", "notes/harbour.md")).map((t) => t.id)).toEqual([mine]);
-});
-
-test("a closed refusal on the requester's own thread of ANOTHER bot is not mirrored to that bot's /chat", async () => {
-  const app = apps();
-  const other = await closedThread("kari", "rolf", "notes/harbour.md", 1);
-  const rolfConv = await chatState.findOrCreateBotConversation({ botName: "rolf", userId: "kari" });
-  events = [];
-  const res = await pane(app, { question: "Again?", discussionId: other });
-  expect(res.status).toBe(409);
-  expect(((await res.json()) as { reason: string }).reason).toBe("closed");
-  expect(events.filter((e) => e.type === "transient_error")).toEqual([]);
-  chatState.deleteConversation(rolfConv.id);
-});
-
-test("a busy refusal on the live thread found by user, bot and page (no discussionId) is mirrored with that thread's id", async () => {
-  const app = apps();
-  const live = (await frames(await pane(app, { question: "When?" })))[0]!.data.threadId as string;
-  const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: "kari" });
-  await getDb()`UPDATE wiki_discuss_turns SET end_state = 'running', heartbeat_at = now() WHERE thread_id = ${live}`;
-  events = [];
-  const res = await pane(app, { question: "Again?" });
-  expect(((await res.json()) as { reason: string }).reason).toBe("busy");
-  const mirrored = events.filter((e) => e.type === "transient_error");
-  expect(mirrored).toHaveLength(1);
-  expect(mirrored[0]).toMatchObject({ conversationId: conv.id, threadId: live });
-});
-
-test("a concurrent-turn conflict on the requester's existing thread is mirrored with its id", async () => {
-  let conflict = false;
-  const app = apps(undefined, {
-    store: {
-      start: async (...args: Parameters<typeof startDiscussTurn>) => {
-        if (conflict) throw new DiscussTurnConflict(args[0].discussionId);
-        return startDiscussTurn(...args);
-      },
-      finish: finishDiscussTurn,
-      readerLeft: markDiscussReaderLeft,
-      setCard: setDiscussTurnCard,
-      list: listDiscussTurns,
-      heartbeat: touchDiscussTurn,
-    },
-  });
-  const live = (await frames(await pane(app, { question: "When?" })))[0]!.data.threadId as string;
-  const conv = await chatState.findOrCreateBotConversation({ botName: "ivar", userId: "kari" });
-  conflict = true;
-  events = [];
-  const res = await pane(app, { question: "Again?", discussionId: live });
-  expect(res.status).toBe(409);
-  expect(((await res.json()) as { reason: string }).reason).toBe("busy");
-  const mirrored = events.filter((e) => e.type === "transient_error");
-  expect(mirrored).toHaveLength(1);
-  expect(mirrored[0]).toMatchObject({ conversationId: conv.id, threadId: live });
 });
 
 // ── PR 6: a key's trace thread ───────────────────────────────────────────

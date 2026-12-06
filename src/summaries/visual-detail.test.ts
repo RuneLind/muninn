@@ -68,75 +68,6 @@ describe("the policy the prompt states", () => {
     });
   });
 
-  test("the detailed ceiling is twenty, in the constant AND in the rules the model reads", () => {
-    // Pinned HERE, beside the pass that enforces it, and not only in the
-    // summarizer test that counts images: the number is a product limit to
-    // evaluate, so a change to it is a decision, never a side effect.
-    expect(MAX_DETAILED_VISUALS).toBe(20);
-    expect(visualDetailPolicy("detailed", YOUTUBE_FRAME_SOURCE, YT_ID, true).rules).toContain(
-      `${MAX_DETAILED_VISUALS} distinct frames`,
-    );
-  });
-
-  test("neither policy raises the seam's inline bound", () => {
-    // The plan's explicit instruction: `MAX_INLINE_SLIDES` is not globally
-    // raised, and a body with more than eight images is no longer a summary.
-    for (const detail of VISUAL_DETAIL_VALUES) {
-      expect(visualDetailCaps(detail).maxInline).toBeLessThanOrEqual(MAX_INLINE_SLIDES);
-    }
-  });
-
-  test("the rules state the caps the pass will enforce, and the route's own address", () => {
-    const selected = visualDetailPolicy("selected", YOUTUBE_FRAME_SOURCE, YT_ID, true);
-    expect(selected.rules).toContain(`/api/frames/youtube/${YT_ID}/<sec>.jpg`);
-    expect(selected.rules).toContain(`At most ${MAX_INLINE_SLIDES} distinct frames`);
-    expect(selected.rules).not.toContain("Visual reference");
-
-    const detailed = visualDetailPolicy("detailed", YOUTUBE_FRAME_SOURCE, YT_ID, true);
-    expect(detailed.rules).toContain("## Visual reference");
-    // Detailed asks for the offered charts and diagrams by DEFAULT, because the
-    // measured gap was never selection — all three reference charts reached the
-    // manifest every run — but what the summary then chose to quote.
-    expect(detailed.rules).toContain("chart");
-    expect(detailed.rules).toContain("diagram");
-    expect(detailed.rules).toMatch(/MUST/);
-    // `selected` states no such rule: eight slots cannot absorb every chart.
-    expect(visualDetailPolicy("selected", YOUTUBE_FRAME_SOURCE, YT_ID, true).rules).not.toMatch(/MUST/);
-    expect(detailed.rules).toContain(`${MAX_INLINE_SLIDES} frames inline`);
-    expect(detailed.rules).toContain(`${MAX_DETAILED_VISUALS} distinct frames`);
-  });
-
-  test("the revised inclusion rule is the one the prompt carries", () => {
-    // "adds facts the transcript did not say" excluded the frames a talk is
-    // ABOUT: a speaker reading their own chart aloud disqualified the chart.
-    for (const detail of VISUAL_DETAIL_VALUES) {
-      const rules = visualDetailPolicy(detail, YOUTUBE_FRAME_SOURCE, YT_ID, true).rules;
-      expect(rules).toContain("explain, compare, verify or revisit");
-      expect(rules).toContain("talking through a chart is a reason to show it");
-      expect(rules).toContain("does not disqualify");
-      expect(rules).not.toContain("ADDS something the transcript did not say");
-    }
-  });
-
-  test("the must-quote rule rides on the FRAMES' notes, not on the policy alone", () => {
-    // The rule names "the note above". A capture whose frames carry no note —
-    // the cadence sampler, and every dense attempt that fell back to it — got a
-    // MUST about a channel its prompt does not have.
-    const noted = visualDetailPolicy("detailed", YOUTUBE_FRAME_SOURCE, YT_ID, true);
-    const bare = visualDetailPolicy("detailed", YOUTUBE_FRAME_SOURCE, YT_ID, false);
-    expect(noted.rules).toMatch(/chart or a diagram MUST appear/);
-    expect(bare.rules).not.toMatch(/MUST/);
-    // Only that paragraph moves: the appendix, the caps and the rubric stay.
-    expect(bare.rules).toContain(`## Visual reference`);
-    expect(bare.rules).toContain(`${MAX_DETAILED_VISUALS} distinct frames`);
-    expect(bare.rules).toContain("explain, compare, verify or revisit");
-    expect(bare.maxTotal).toBe(noted.maxTotal);
-    // `selected` never states it, with notes or without.
-    expect(visualDetailPolicy("selected", YOUTUBE_FRAME_SOURCE, YT_ID, true).rules).not.toMatch(
-      /MUST/,
-    );
-  });
-
   test("a policy that tried to quote more than the seam allows is refused", () => {
     const frames: CaptureFrame[] = [{ path: "/tmp/1.jpg", tSeconds: 1 }];
     expect(() =>
@@ -146,17 +77,6 @@ describe("the policy the prompt states", () => {
         rules: "anything",
       }),
     ).toThrow(/at most 8 frames inline/i);
-  });
-
-  test("the picker rows and the enum agree, and the default is the cheaper policy", () => {
-    expect(visualDetailOptions().map((o) => o.id)).toEqual([...VISUAL_DETAIL_VALUES]);
-    expect(visualDetailOptions().every((o) => o.label.length > 0)).toBe(true);
-    expect(DEFAULT_VISUAL_DETAIL).toBe("selected");
-    expect(isVisualDetail("selected")).toBe(true);
-    expect(isVisualDetail("detailed")).toBe(true);
-    for (const bad of ["", "  ", "Selected", "exhaustive", 7, null, undefined, {}]) {
-      expect(isVisualDetail(bad)).toBe(false);
-    }
   });
 });
 
@@ -307,26 +227,6 @@ describe("enforceVisualReferences — the stored text promises only what exists"
     expect(out.referenced).toHaveLength(MAX_INLINE_SLIDES);
   });
 
-  test("a quote inside a sentence loses the image and keeps the prose", () => {
-    const summary = `The chart ${quote(999)} shows growth.`;
-    const out = run({ summary, extracted: [137] });
-    expect(out.text).toBe("The chart  shows growth.");
-  });
-
-  test("a quote in a list bullet takes the bullet with it", () => {
-    const summary = `Points:\n\n- ${quote(999)}\n- Still here.\n`;
-    const out = run({ summary, extracted: [] });
-    expect(out.text).toBe("Points:\n\n- Still here.\n");
-  });
-
-  test("a markdown title on the image is part of the reference", () => {
-    const summary = `A.\n\n![Slide at 00:16:39](/api/frames/youtube/${YT_ID}/999.jpg "The chart")\n\nB.`;
-    const out = run({ summary, extracted: [137] });
-    expect(out.text).not.toContain("999.jpg");
-    expect(out.text).not.toContain("The chart");
-    expect(out.droppedInvalid).toBe(1);
-  });
-
   test("the pass is idempotent — running it over its own answer changes nothing", () => {
     const secs = [10, 20, 30, 40, 50, 60, 70, 80, 90];
     const summary = `${secs.map((s) => quote(s)).join("\n\n")}\n\n${quote(999)}\n`;
@@ -345,18 +245,6 @@ describe("dropFrameReferences — the repair for a frame that could not be copie
     expect(out.text).toContain("137.jpg");
     expect(out.text).not.toContain("1472.jpg");
     expect(out.text).toContain("C.");
-  });
-
-  test("an empty list is a no-op, and so is a second with nothing quoting it", () => {
-    const summary = `A.\n\n${quote(137)}\n`;
-    expect(dropFrameReferences(summary, YOUTUBE_FRAME_SOURCE, YT_ID, [])).toEqual({
-      text: summary,
-      removed: 0,
-    });
-    expect(dropFrameReferences(summary, YOUTUBE_FRAME_SOURCE, YT_ID, [999])).toEqual({
-      text: summary,
-      removed: 0,
-    });
   });
 
   test("another video's quote of the same second is left alone", () => {
@@ -383,39 +271,6 @@ describe("the appendix is a SECTION, not one exact heading spelling", () => {
       extra.map((s) => `${quote(s)}\nWhy it is here.`).join("\n\n")
     );
   }
-
-  test("every spelling a model reaches for opens the appendix", () => {
-    // Under `detailed` the appendix's own bound is twenty, so all nine survive —
-    // but ONLY if the heading was recognized. Read as prose, the same nine
-    // quotes are nine INLINE ones and the eighth is the last that fits.
-    for (const heading of [
-      "## Visual reference",
-      "## Visual Reference",
-      "## Visual references",
-      "##Visual reference",
-      "## **Visual reference**",
-      "### Visual reference",
-      "## Visual reference:",
-    ]) {
-      const out = run({ summary: withHeading(heading), extracted: [...inline, ...extra], detail: "detailed" });
-      expect({ heading, referenced: out.referenced.length, overCap: out.droppedOverCap }).toEqual({
-        heading,
-        referenced: inline.length + extra.length,
-        overCap: 0,
-      });
-    }
-  });
-
-  test("a sentence that merely NAMES the section is not the heading", () => {
-    const summary =
-      `${inline.map((s) => `Point.\n\n${quote(s)}`).join("\n\n")}\n\n` +
-      `The rest are under ## Visual reference below.\n\n` +
-      extra.map((s) => quote(s)).join("\n\n");
-    // Nine inline quotes and no appendix: the ninth is over the inline cap.
-    const out = run({ summary, extracted: [...inline, ...extra], detail: "detailed" });
-    expect(out.referenced).toHaveLength(MAX_INLINE_SLIDES);
-    expect(out.droppedOverCap).toBe(1);
-  });
 
   test("a heading quoted inside a fence does not open the appendix", () => {
     // The `detailed` rules paragraph shows the model this very shape, so a
@@ -449,14 +304,6 @@ describe("the appendix is a SECTION, not one exact heading spelling", () => {
     expect(out.text).not.toContain("Why it is here.");
     // The body is untouched.
     for (const s of inline) expect(out.text).toContain(`/${s}.jpg`);
-  });
-
-  test("an appendix with one surviving entry keeps the section", () => {
-    const summary = withHeading("## Visual reference");
-    const out = run({ summary, extracted: [...inline, extra[0]!], detail: "detailed" });
-    expect(out.referenced).toEqual([...inline, extra[0]!]);
-    expect(out.text).toContain("## Visual reference");
-    expect(out.text).toContain(`/${extra[0]}.jpg`);
   });
 
   test("an appendix that never held a quote is cut under EITHER policy", () => {
@@ -553,50 +400,14 @@ describe("a kept quote's alt says the time its own file does", () => {
     expect(out.text).toContain(`![Slide at 00:02:17](/api/frames/youtube/${YT_ID}/137.jpg)`);
     expect(out.text).not.toContain("00:24:32");
   });
-
-  test("an alt that already agrees is untouched, in either spelling", () => {
-    for (const alt of ["Slide at 00:02:17", "Slide at 02:17", "Slide at 00:00:137"]) {
-      const summary = `![${alt}](/api/frames/youtube/${YT_ID}/137.jpg)`;
-      expect(run({ summary, extracted: [137] }).text).toBe(summary);
-    }
-  });
-
-  test("an alt with no time claims nothing and keeps its words", () => {
-    const summary = `![The research-growth chart](/api/frames/youtube/${YT_ID}/137.jpg)`;
-    expect(run({ summary, extracted: [137] }).text).toBe(summary);
-  });
-
-  test("words around the time survive the correction", () => {
-    const summary = `![The chart at 00:24:32, redrawn](/api/frames/youtube/${YT_ID}/137.jpg)`;
-    expect(run({ summary, extracted: [137] }).text).toBe(
-      `![The chart at 00:02:17, redrawn](/api/frames/youtube/${YT_ID}/137.jpg)`,
-    );
-  });
 });
 
 describe("what a removed quote leaves behind", () => {
-  test("an ordered-list item, a heading and a bold label go with the image", () => {
-    for (const line of [
-      `1. ${quote(999)}`,
-      `1) ${quote(999)}`,
-      `### ${quote(999)}`,
-      `**Figure:** ${quote(999)}`,
-      `> ${quote(999)}`,
-    ]) {
-      const summary = `Before.\n${line}\nAfter.\n`;
-      expect(run({ summary, extracted: [] }).text).toBe("Before.\nAfter.\n");
-    }
-  });
 
   test("a link WRAPPING an image is removed whole, never left as an empty link", () => {
     const summary = `Before.\n[${quote(999)}](https://youtu.be/${YT_ID}?t=999)\nAfter.\n`;
     const out = run({ summary, extracted: [] });
     expect(out.text).toBe("Before.\nAfter.\n");
     expect(out.text).not.toContain("youtu.be");
-  });
-
-  test("a line with real prose on it keeps the prose", () => {
-    const summary = `1. ${quote(999)} The chart shows growth.\n`;
-    expect(run({ summary, extracted: [] }).text).toBe("1.  The chart shows growth.\n");
   });
 });

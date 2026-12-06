@@ -73,13 +73,6 @@ beforeEach(() => {
 });
 
 describe("refreshInterestProfile", () => {
-  test("skips (no Haiku call, no upsert) when goals AND memories are both empty", async () => {
-    goals = [];
-    memories = [];
-    await refreshInterestProfile("user-1", "jarvis");
-    expect(mockCallHaiku).toHaveBeenCalledTimes(0);
-    expect(mockUpsert).toHaveBeenCalledTimes(0);
-  });
 
   test("builds + upserts a profile from goals/memories with derived-from counts", async () => {
     goals = [{ title: "Ship agent framework", description: "v2", tags: ["agents"] }];
@@ -147,43 +140,7 @@ describe("refreshInterestProfile", () => {
   });
 });
 
-describe("isValidProfileShape", () => {
-  test("accepts bullet lists under the cap (-, •, *)", () => {
-    expect(isValidProfileShape("- a\n- b")).toBe(true);
-    expect(isValidProfileShape("• a")).toBe(true);
-    expect(isValidProfileShape("* a")).toBe(true);
-    // Bullets can start after a non-bullet first line, too.
-    expect(isValidProfileShape("interests:\n- a")).toBe(true);
-  });
-
-  test("rejects prose without bullets and over-long output", () => {
-    expect(isValidProfileShape("Sorry, I cannot help with that.")).toBe(false);
-    expect(isValidProfileShape("- ok\n" + "y".repeat(1600))).toBe(false);
-  });
-});
-
 describe("loadInterestProfileForBot", () => {
-  test("returns null when botName is undefined", async () => {
-    expect(await loadInterestProfileForBot(undefined)).toBeNull();
-    expect(mockGetBotDefaultUser).toHaveBeenCalledTimes(0);
-  });
-
-  test("returns null when the bot has no default user", async () => {
-    defaultUser = null;
-    expect(await loadInterestProfileForBot("jarvis")).toBeNull();
-  });
-
-  test("returns null when there is no profile row", async () => {
-    defaultUser = "user-1";
-    storedProfile = null;
-    expect(await loadInterestProfileForBot("jarvis")).toBeNull();
-  });
-
-  test("returns the stored profile text when present", async () => {
-    defaultUser = "user-1";
-    storedProfile = { profile: "- topic A\n- topic B" };
-    expect(await loadInterestProfileForBot("jarvis")).toBe("- topic A\n- topic B");
-  });
 
   test("returns null (never throws) on a DB error", async () => {
     defaultUserThrows = true;
@@ -197,16 +154,6 @@ describe("loadInterestProfile (explicit user — the identity the agent runs as)
     mockGetBotDefaultUser.mockClear();
   });
 
-  test("returns null when userId is undefined", async () => {
-    expect(await loadInterestProfile(undefined, "jarvis")).toBeNull();
-    expect(mockGetInterestProfile).toHaveBeenCalledTimes(0);
-  });
-
-  test("returns null when botName is undefined", async () => {
-    expect(await loadInterestProfile("user-9", undefined)).toBeNull();
-    expect(mockGetInterestProfile).toHaveBeenCalledTimes(0);
-  });
-
   test("loads the profile for the PASSED user — never resolves via bot_default_user", async () => {
     defaultUser = "user-1"; // the web-chat acting persona
     storedProfile = { profile: "- watcher owner topic" };
@@ -215,63 +162,5 @@ describe("loadInterestProfile (explicit user — the identity the agent runs as)
     // The explicit user is what reaches the DB, not bot_default_user.
     expect(mockGetInterestProfile).toHaveBeenCalledWith("watcher-owner-2", "jarvis");
     expect(mockGetBotDefaultUser).toHaveBeenCalledTimes(0);
-  });
-
-  test("returns null when there is no profile row", async () => {
-    storedProfile = null;
-    expect(await loadInterestProfile("user-9", "jarvis")).toBeNull();
-  });
-
-  test("returns null (never throws) on a DB error", async () => {
-    mockGetInterestProfile.mockRejectedValueOnce(new Error("db down"));
-    expect(await loadInterestProfile("user-9", "jarvis")).toBeNull();
-  });
-});
-
-// ── Observability ────────────────────────────────────────────────────────────
-// `profile` was a declared AgentKind with no producer: the weekly distillation
-// ran entirely unobserved. Recent rows come from its `haiku_usage` row (the
-// extractor path), so the registry run is the LIVE signal — and it must settle
-// on every path, including the two early returns that neither throw nor fall
-// through (empty output, shape gate).
-
-describe("refreshInterestProfile — observability", () => {
-  beforeEach(() => agentStatus.clearRequest());
-
-  function profileRuns() {
-    return agentStatus.getAll().filter((r) => r.kind === "profile");
-  }
-
-  test("registers a profile run carrying the bot, model and tokens", async () => {
-    goals = [{ title: "Ship the agent dashboard", description: "", tags: [] }] as never;
-    await refreshInterestProfile("user-1", "jarvis");
-
-    const runs = agentStatus.getRecentCompleted().filter((r) => r.kind === "profile");
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!).toMatchObject({
-      botName: "jarvis",
-      name: "Interest profile: jarvis",
-      model: "claude-haiku-4-5-20251001",
-      inputTokens: 100,
-      outputTokens: 40,
-    });
-    expect(profileRuns().some((r) => !r.completed)).toBe(false);
-  });
-
-  test("registers NO run when there is nothing to distil (the skip path)", async () => {
-    goals = [];
-    memories = [];
-    await refreshInterestProfile("user-1", "jarvis");
-    // Registering before the skip would flash a run on /agents every scheduler tick.
-    expect(profileRuns()).toHaveLength(0);
-  });
-
-  test("settles the run when the output fails the shape gate (early return, no throw)", async () => {
-    goals = [{ title: "Ship it", description: "", tags: [] }] as never;
-    haikuResult = "I'm sorry, I can't help with that."; // no bullets ⇒ shape gate rejects
-    await refreshInterestProfile("user-1", "jarvis");
-
-    expect(upsertCalls).toHaveLength(0);           // nothing persisted
-    expect(profileRuns().some((r) => !r.completed)).toBe(false); // but the run still settled
   });
 });

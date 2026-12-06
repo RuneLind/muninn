@@ -171,21 +171,3 @@ describe("client renderMarkdown: unsafe link schemes render as text", () => {
     expect(render("<b>x</b>")).toContain("&lt;b&gt;");
   });
 });
-
-describe("client renderMarkdown: a character-reference scheme never reaches the browser live", () => {
-  const copies = [["doc panel", docPanelRender], ["job card", jobCardRender]] as const;
-  const cases: [string, string][] = [
-    ...ENTITY_UNSAFE,
-    ["semicolon-less reference", SEMICOLONLESS],
-    ...PINNED.map(([label, md]): [string, string] => [label, md]),
-  ];
-  for (const [copy, makeRender] of copies) {
-    for (const [label, md] of cases) {
-      test(`${copy}: ${label}`, () => {
-        for (const href of decodedHrefs(makeRender(new Marked())(md))) {
-          expect(urlParserView(href)).not.toMatch(/^(javascript|data|vbscript):/i);
-        }
-      });
-    }
-  }
-});

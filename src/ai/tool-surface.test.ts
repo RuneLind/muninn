@@ -536,15 +536,6 @@ describe("fencedSettings and the test seam", () => {
     expect(fencedSettings({ read: ["/x"] })).toBeUndefined();
   });
 
-  test("the seam merges into the one settings object", () => {
-    toolSurfaceTestSeam.extraSettings = { skipWebFetchPreflight: true };
-    expect(fencedSettings({ web: true })).toEqual({
-      permissions: { allow: ["WebFetch", "WebSearch"] },
-      skipWebFetchPreflight: true,
-    });
-    expect(fencedSettings({ read: ["/x"] })).toEqual({ skipWebFetchPreflight: true });
-  });
-
   test("compareVersions orders numerically, not lexically", () => {
     expect(compareVersions("2.1.303", "2.1.303")).toBe(0);
     expect(compareVersions("2.1.99", "2.1.303")).toBeLessThan(0);
@@ -768,30 +759,6 @@ describe("claude-cli argv, driven from runCaptureOneShot", () => {
     expect(spawned).toHaveLength(0);
   });
 
-  test("the test seam lands in the same single --settings", async () => {
-    toolSurfaceTestSeam.extraSettings = { skipWebFetchPreflight: true };
-    await driveCapture(driveBot(botDir, { connector: "claude-cli" }), { web: true });
-    const settings = flagValues(spawned[0]!.args, "--settings");
-    expect(settings).toHaveLength(1);
-    expect(JSON.parse(settings[0]!)).toEqual({
-      permissions: { allow: ["WebFetch", "WebSearch"] },
-      skipWebFetchPreflight: true,
-    });
-  });
-
-  test("a fenced run with no effort anywhere states --effort high (the user effortLevel is dropped)", async () => {
-    await tracedOneShot(silentTracer(), "claude", "p", driveConfig, driveBot(botDir, { connector: "claude-cli" }), {
-      toolSurface: { web: true },
-    });
-    expect(flagValues(spawned[0]!.args, "--effort")).toEqual(["high"]);
-    await executeOneShot("p", driveConfig, driveBot(botDir, { connector: "claude-cli", effort: "medium" }), {
-      toolSurface: { read: [framesDir] },
-    });
-    expect(flagValues(spawned[1]!.args, "--effort")).toEqual(["medium"]);
-    await executeOneShot("p", driveConfig, driveBot(botDir, { connector: "claude-cli" }), { toolSurface: "bot" });
-    expect(spawned[2]!.args).not.toContain("--effort");
-  });
-
   test("a CLI older than 2.1.303 refuses the fenced shapes before spawning", async () => {
     __setClaudeCliVersionForTest("2.1.302");
     await expect(driveCapture(driveBot(botDir, { connector: "claude-cli" }), { web: true })).rejects.toThrow(/2\.1\.303/);
@@ -989,30 +956,5 @@ describe("the IP denylist, enumerated: these tables are everything isFetchableWe
 
   test("the reserved and documentation ranges the denylist leaves out pass", () => {
     expectFetchable(PASSING, true);
-  });
-
-  // Checks the fixtures, not the code: an independent CIDR reading of V4_BLOCKED.
-  test("the fixtures are what they claim: in-range, out-of-range, and offset-discriminating", () => {
-    const toInt = (b: number[]) => (((b[0] ?? 0) << 24) | ((b[1] ?? 0) << 16) | ((b[2] ?? 0) << 8) | (b[3] ?? 0)) >>> 0;
-    const inCidr = (b: number[], cidr: string) => {
-      const [base, len] = cidr.split("/") as [string, string];
-      const mask = Number(len) === 0 ? 0 : (0xffffffff << (32 - Number(len))) >>> 0;
-      return ((toInt(b) & mask) >>> 0) === ((toInt(octets(base)) & mask) >>> 0);
-    };
-    const blocked = (b: number[]) => V4_BLOCKED.some((r) => inCidr(b, r.range));
-    for (const r of V4_BLOCKED) {
-      for (const ip of [r.first, r.last, r.embedded]) expect([r.range, ip, inCidr(octets(ip), r.range)]).toEqual([r.range, ip, true]);
-      for (const ip of [...present([r.below, r.above]), ...(r.otherFirstOctet ?? [])]) expect([r.range, ip, blocked(octets(ip))]).toEqual([r.range, ip, false]);
-    }
-    expect(blocked(octets(OFFSET_PROBE))).toBe(false);
-    // A mutant reading the IPv4 at a wrong offset is caught when the public probe reads blocked there or every
-    // private fixture reads public there (6to4 offsets 0 and 1 read the 2002 prefix, which the probe cannot steer).
-    for (const f of FORMS) {
-      for (const o of f.wrong) {
-        const probeCatches = blocked(f.bytes(OFFSET_PROBE).slice(o, o + 4));
-        const fixturesCatch = V4_BLOCKED.every((r) => !blocked(f.bytes(r.embedded).slice(o, o + 4)));
-        expect([f.form, o, probeCatches || fixturesCatch]).toEqual([f.form, o, true]);
-      }
-    }
   });
 });

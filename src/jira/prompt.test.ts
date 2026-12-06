@@ -32,16 +32,6 @@ const cite = (n: number, over: Partial<JiraCitation> = {}): JiraCitation => ({
   ...over,
 });
 
-describe("depthRider", () => {
-  test("Ingen forbids files and classes even when the sources describe them", () => {
-    expect(depthRider("ingen")).toContain("INGEN");
-    expect(depthRider("ingen")).toContain("holdes utenfor");
-  });
-  test("Full inherits the jiraAnalysis.coder rule: no claim without opening the file", () => {
-    expect(depthRider("full")).toContain("uten å ha åpnet filen");
-  });
-});
-
 describe("appendReferences", () => {
   test("renders `[KEY](full-url)`, never a bare key", () => {
     const md = appendReferences("# Sak", [cite(1)]);

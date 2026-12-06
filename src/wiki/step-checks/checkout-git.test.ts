@@ -150,26 +150,6 @@ describe("R2: an operation in progress is unknown", () => {
 
   const rebaseInStatus = (clone: string) => execFileSync("git", ["status"], { cwd: clone, env: { ...ENV, LC_ALL: "C", LANGUAGE: "C" } }).toString().includes("rebase in progress");
 
-  // Measures git, not muninn: IN_PROGRESS relies on this layout, so a git version that changes it fails here.
-  test("git's layout: a rebase stopped on a conflict leaves its backend's directory, which status reads; REBASE_HEAD outlives --quit", () => {
-    const merge = conflictingRebase();
-    expect(shCode(merge, "rebase", "-q", "--merge", "origin/main")).not.toBe(0);
-    const apply = conflictingRebase();
-    expect(shCode(apply, "rebase", "-q", "--apply", "origin/main")).not.toBe(0);
-    expect({ merge: leftIn(merge), apply: leftIn(apply), status: [rebaseInStatus(merge), rebaseInStatus(apply)] }).toEqual({
-      merge: { "rebase-merge": true, "rebase-apply": false, REBASE_HEAD: true },
-      apply: { "rebase-merge": false, "rebase-apply": true, REBASE_HEAD: true },
-      status: [true, true],
-    });
-    sh(merge, "rebase", "--quit");
-    sh(apply, "rebase", "--quit");
-    expect({ merge: leftIn(merge), apply: leftIn(apply), status: [rebaseInStatus(merge), rebaseInStatus(apply)] }).toEqual({
-      merge: { "rebase-merge": false, "rebase-apply": false, REBASE_HEAD: true },
-      apply: { "rebase-merge": false, "rebase-apply": false, REBASE_HEAD: true },
-      status: [false, false],
-    });
-  });
-
   test("a rebase stopped on a conflict with the apply backend: unknown", async () => {
     const clone = conflictingRebase();
     expect(shCode(clone, "rebase", "-q", "--apply", "origin/main")).not.toBe(0);

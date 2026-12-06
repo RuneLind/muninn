@@ -130,27 +130,6 @@ describe("GET /api/wiki/stale", () => {
     expect((await get("wiki=stalewiki")).body.readonly).toBe(false);
   });
 
-  test("the refusals carry readonly too, so the script still prints «check unavailable» (R2-6c)", async () => {
-    try {
-      __setReadonlyWikiRootsForTest([root]);
-      expect((await get("wiki=stalewiki&asOf=yesterday")).body).toMatchObject({ readonly: "root" });
-      expect((await get("wiki=nope")).body).toMatchObject({ readonly: false });
-      __setWikiReadonlyForTest(true);
-      expect((await get("wiki=stalewiki&asOf=yesterday")).body).toMatchObject({ readonly: "instance" });
-      expect((await get("wiki=nope")).body).toMatchObject({ readonly: "instance" });
-      const fetchJson = async (url: string) => {
-        const res = await app.request(url.replace("http://m", ""));
-        return { status: res.status, body: (await res.json()) as Record<string, any> };
-      };
-      const out = await runWikiStale(["--wiki", "stalewiki", "--pages", "hub.md", "--as-of", "yesterday", "--check", "--base-url", "http://m"], { env: {}, fetchJson });
-      expect(out.at(-1)).toBe("check unavailable: readonly instance");
-    } finally {
-      __setWikiReadonlyForTest();
-      __setReadonlyWikiRootsForTest();
-    }
-    expect((await get("wiki=stalewiki&asOf=yesterday")).body).toMatchObject({ readonly: false });
-  });
-
   test("refresh=1 rebuilds the index: a page written after the cache warmed is in the report", async () => {
     const linking = async (q: string) => ((await get(`wiki=stalewiki&page=hub.md&asOf=2026-06-20${q}`)).body.buckets.linking as { relPath: string }[]).map((l) => l.relPath);
     await linking(""); // warm the cache

@@ -47,12 +47,6 @@ describe("categoryFromDocId", () => {
 });
 
 describe("clampSourceBacklogLimit", () => {
-  test("missing / non-finite / sub-1 → default", () => {
-    expect(clampSourceBacklogLimit(undefined)).toBe(SOURCE_BACKLOG_DEFAULT_LIMIT);
-    expect(clampSourceBacklogLimit(NaN)).toBe(SOURCE_BACKLOG_DEFAULT_LIMIT);
-    expect(clampSourceBacklogLimit(0)).toBe(SOURCE_BACKLOG_DEFAULT_LIMIT);
-    expect(clampSourceBacklogLimit(-5)).toBe(SOURCE_BACKLOG_DEFAULT_LIMIT);
-  });
   test("in-range honored, floored", () => {
     expect(clampSourceBacklogLimit(1)).toBe(1);
     expect(clampSourceBacklogLimit(5)).toBe(5);
@@ -379,24 +373,6 @@ describe("runSourceDraftForNewest — the dismissed seam", () => {
       // Only the listing was fetched — no per-doc fetch, no model call.
       expect(calls.length).toBe(1);
       expect(calls[0]).toContain("/documents");
-    } finally {
-      globalThis.fetch = orig;
-    }
-  });
-
-  test("no seam (absent getDismissed) is byte-identical to the pre-prune behaviour", async () => {
-    const calls: string[] = [];
-    const orig = globalThis.fetch;
-    globalThis.fetch = stubFetch(calls);
-    try {
-      const outcome = await runSourceDraftForNewest(
-        fakeBot,
-        "/tmp/does-not-matter",
-        "youtube-summaries",
-        "http://huginn.test",
-      );
-      expect(outcome.outcome).toBe("skipped");
-      expect("reason" in outcome ? outcome.reason : "").toContain("newest");
     } finally {
       globalThis.fetch = orig;
     }

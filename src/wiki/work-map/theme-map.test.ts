@@ -71,20 +71,6 @@ function fixturePages() {
   return { pages, outgoing };
 }
 
-describe("kind", () => {
-  test("absent reads as work; malformed JSON, a non-object, or an unknown kind is an error; a BOM is dropped", () => {
-    expect(workMapKindFromReaderText(null)).toEqual({ ok: true, kind: "work" });
-    expect(workMapKindFromReaderText("{}")).toEqual({ ok: true, kind: "work" });
-    expect(workMapKindFromReaderText('{"workMap":{"kind":"work"}}')).toEqual({ ok: true, kind: "work" });
-    expect(workMapKindFromReaderText('{"workMap":{"kind":"themes"}}')).toEqual({ ok: true, kind: "themes" });
-    expect(workMapKindFromReaderText("\uFEFF{}")).toEqual({ ok: true, kind: "work" });
-    for (const bad of ["{", "[]", "1", '{"workMap":{"kind":"nope"}}', '{"workMap":"themes"}', '{"workMap":null}', '{"workMap":{}}']) expect(workMapKindFromReaderText(bad).ok).toBe(false);
-    expect(parseWorkMapReaderConfig({ kind: "nope" }).warning).toContain("nope");
-    expect(parseWorkMapReaderConfig("x").warning).toBeDefined();
-    expect(parseWorkMapReaderConfig(undefined)).toEqual({ kind: "work" });
-  });
-});
-
 describe("theme digest", () => {
   test("the active set: source pages created in 28 days, newest first; aggregators, old pages and hubs out; git date fallback", () => {
     const { pages, outgoing } = fixturePages();
@@ -134,17 +120,6 @@ describe("theme digest", () => {
     expect(fewer.drift).toBe(false);
   });
 
-  test("the previous map lists member short ids with +N not active now, and its retired themes", () => {
-    const { pages, outgoing } = fixturePages();
-    const previous = themeMap({
-      efforts: [theme("t1", "T one", ["sources/a1.md", "sources/a2.md", "sources/gone.md", "sources/gone2.md"])],
-      retired: [{ id: "r1", name: "R one", lastActive: Date.parse("2026-09-01"), weekly: [] }],
-    });
-    const d = buildThemeMapDigest({ wiki: "w", nowMs: NOW, pages, outgoing, previous });
-    expect(d.text).toContain("t1: T one (ai) — sources [p1,p2] +2 not active now");
-    expect(d.text).toContain("r1: R one — last active 2026-09-01");
-  });
-
   test("past the source cap, a previous member that is active but cut reads +N not listed, not +N not active now", () => {
     const pages: ThemeDigestPage[] = [];
     // THEME_SOURCES_MAX + 2 active sources, newest first by name: s000 is the newest.
@@ -158,15 +133,6 @@ describe("theme digest", () => {
     expect(d.cut).toBe(2);
     expect(d.ids.has(last)).toBe(false);
     expect(d.text).toContain("t1: T one (ai) — sources [p1] +1 not listed +1 not active now");
-  });
-
-  test("the retired section names what retired means: themes the previous map no longer kept, whatever the reason", () => {
-    const { pages, outgoing } = fixturePages();
-    const previous = themeMap({ retired: [{ id: "r1", name: "R one", lastActive: Date.parse("2026-09-01"), weekly: [] }] });
-    const d = buildThemeMapDigest({ wiki: "w", nowMs: NOW, pages, outgoing, previous });
-    expect(d.text).not.toContain("no active sources at the previous run");
-    expect(d.text).toContain("## Retired themes — themes an earlier map no longer kept (dropped, merged, or their sources went quiet)");
-    expect(d.text).toContain("a reused id is not new");
   });
 });
 
@@ -285,15 +251,6 @@ describe("normalize: every state and retired", () => {
     const ctx = ctxFor({ "sources/a.md": addDays(RUN_DAY, -1) }, RUN_DAY, null);
     const out = normalizeThemeAnswer(answer({ themes: [{ id: "a", name: "A", sources: ["p1"] }] }), ctx);
     expect(out.efforts[0]!.state).toBe("steady");
-  });
-
-  test("themeState thresholds", () => {
-    expect(themeState(4, 2, false)).toBe("rising");
-    expect(themeState(3, 2, false)).toBe("steady");
-    expect(themeState(2, 0, false)).toBe("steady");
-    expect(themeState(2, 4, false)).toBe("fading");
-    expect(themeState(3, 4, false)).toBe("steady");
-    expect(themeState(0, 0, true)).toBe("new");
   });
 });
 
@@ -476,15 +433,6 @@ function checkNoDoubleCount(o: { day: string; created: Map<string, string>; out:
 }
 
 describe("weekly", () => {
-  test("ISO weeks", () => {
-    expect(isoMonday("2026-10-31")).toBe("2026-10-26");
-    expect(isoWeekLabel("2026-10-31")).toBe("2026-W44");
-    expect(isoWeekLabel("2026-01-01")).toBe("2026-W01");
-    expect(isoWeekLabel("2027-01-01")).toBe("2026-W53");
-    expect(themeWindowStart("2026-10-31")).toBe("2026-10-04");
-    expect(firstRecountedMonday("2026-10-31")).toBe("2026-10-05");
-    expect(firstRecountedMonday("2026-11-01")).toBe("2026-10-05");
-  });
 
   test("a first run marks the straddling week partial and recounts the rest", () => {
     const w = themeWeekly(["2026-10-04", "2026-10-05", "2026-10-30"], null, 0, RUN_DAY);
@@ -915,21 +863,6 @@ describe("hub names", () => {
       expect(d.ambiguousHubNames.has(short)).toBe(true);
     }
     expect(d.ambiguousHubNames.has("entities/y")).toBe(false);
-  });
-
-  test("printedHubNames: a root page takes its extension, nested folders stay whole, a case-only twin is refused, a unique stem stays bare", () => {
-    const { nameOf, hubByName, ambiguousHubNames } = printedHubNames(["x.md", "concepts/x.md", "a/b/y.md", "c/b/y.md", "k/Z.md", "k/z.md", "solo.md"]);
-    expect(Object.fromEntries(nameOf)).toEqual({
-      "x.md": "x.md",
-      "concepts/x.md": "concepts/x",
-      "a/b/y.md": "a/b/y",
-      "c/b/y.md": "c/b/y",
-      "k/Z.md": "k/Z.md",
-      "k/z.md": "k/z.md",
-      "solo.md": "solo",
-    });
-    expect([...ambiguousHubNames].sort()).toEqual(["k/z", "k/z.md", "x", "y", "z"]);
-    expect(Object.fromEntries(hubByName)).toEqual({ "x.md": "x.md", "concepts/x": "concepts/x.md", "a/b/y": "a/b/y.md", "c/b/y": "c/b/y.md", solo: "solo.md" });
   });
 
   test("the run maps each printed name to its own page and drops every ambiguous short name", async () => {

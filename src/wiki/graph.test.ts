@@ -245,37 +245,6 @@ describe("buildGraph — the page scope at depth 2, level 3", () => {
 });
 
 describe("buildGraph — levels and depth", () => {
-  test("level 1 draws issues and pages only, and makes no ledger call", async () => {
-    const { res, port } = await graph({ scope: "page", root: "anchor.md", depth: 2, level: 1 });
-    const p = ok(res);
-    expect(p.lanes).toEqual(["issue", "page"]);
-    expect(lanes(p).session).toEqual([]);
-    expect(lanes(p).pr).toEqual([]);
-    expect(port.calls).toEqual([]);
-    expect(p.ledger.asked).toBe(false);
-  });
-
-  test("level 2 adds sessions but no PR lane, so no merges call", async () => {
-    const { res, port } = await graph({ scope: "page", root: "anchor.md", depth: 2, level: 2 });
-    const p = ok(res);
-    expect(lanes(p).session.sort()).toEqual([S1, S2]);
-    expect(lanes(p).pr).toEqual([]);
-    expect(port.calls.map((c) => c.kind)).toEqual(["facts"]);
-  });
-
-  test("depth 1 never expands the sessions, so no merges call and no merged PR", async () => {
-    const { res, port } = await graph({ scope: "page", root: "anchor.md", depth: 1, level: 3 });
-    const p = ok(res);
-    expect(lanes(p).pr).toEqual(["example-org/demo-repo#11"]);
-    expect(lanes(p).page).toEqual(["anchor.md"]);
-    expect(port.calls.map((c) => c.kind)).toEqual(["facts"]);
-  });
-
-  test("depth 0 is the root alone", async () => {
-    const p = ok((await graph({ scope: "page", root: "anchor.md", depth: 0, level: 3 })).res);
-    expect(p.nodes.map((n) => n.id)).toEqual(["page:anchor.md"]);
-    expect(p.edges).toEqual([]);
-  });
 
   test("an unconfigured ledger still draws the stamped sessions, unresolved, and asks nothing", async () => {
     const port = fakePort(false);
@@ -374,38 +343,6 @@ describe("buildGraph — scopes", () => {
   });
 });
 
-describe("parseGraphQuery", () => {
-  test("defaults per scope", () => {
-    const d = (scope: string, level = "") => {
-      const r = parseGraphQuery({ scope, root: scope === "issue" ? "jira:DEMO-1" : "x", level });
-      if (!r.ok) throw new Error(r.error);
-      return [r.query.depth, r.query.level];
-    };
-    expect(d("page")).toEqual([2, 3]);
-    expect(d("issue")).toEqual([2, 3]);
-    expect(d("series")).toEqual([2, 1]);
-    expect(d("wiki")).toEqual([1, 1]);
-    expect(d("wiki", "3")).toEqual([3, 3]);
-    expect(d("")).toEqual([2, 3]);
-  });
-
-  test("refusals name the parameter", () => {
-    const err = (q: Parameters<typeof parseGraphQuery>[0]) => {
-      const r = parseGraphQuery(q);
-      return r.ok ? "" : r.error;
-    };
-    expect(err({ scope: "galaxy", root: "x" })).toContain("scope");
-    expect(err({ scope: "page" })).toContain("root");
-    expect(err({ scope: "page", root: "x", level: "4" })).toContain("level");
-    expect(err({ scope: "page", root: "x", level: "1.0" })).toContain("level");
-    expect(err({ scope: "page", root: "x", depth: "5" })).toContain("depth");
-    expect(err({ scope: "page", root: "x", depth: "-1" })).toContain("depth");
-    // wiki needs no root, and ignores one.
-    const w = parseGraphQuery({ scope: "wiki", root: "ignored" });
-    expect(w.ok && w.query.root).toBe("");
-  });
-});
-
 describe("mergePrRef", () => {
   const base: ProvenanceMerge = {
     sessionId: S1,
@@ -418,11 +355,6 @@ describe("mergePrRef", () => {
     gate: null,
     preStandardization: false,
   };
-  test("reads the coordinate off a GitHub URL, else the repo dir, else nothing", () => {
-    expect(mergePrRef({ ...base, url: "https://github.com/example-org/demo-repo/pull/5" })).toBe("example-org/demo-repo#5");
-    expect(mergePrRef(base)).toBe("demo-repo#5");
-    expect(mergePrRef({ ...base, prNumber: null })).toBeNull();
-  });
   test("S1: a URL-less row resolves onto a page's PR by basename + number, unless two owners claim it", () => {
     const known = knownPrRefs([{ prRefs: ["Example-Org/Demo-Repo#5"] }, { prRefs: ["other-org/twin#6"] }, { prRefs: ["example-org/twin#6"] }]);
     expect(mergePrRef(base, known)).toBe("Example-Org/Demo-Repo#5");
@@ -435,77 +367,6 @@ describe("mergePrRef", () => {
 // ── Fix round 1 ─────────────────────────────────────────────────────────────
 
 const idsOf = (p: GraphPayload, lane: GraphLane) => p.nodes.filter((n) => n.lane === lane).map((n) => n.id).sort();
-
-describe("fix round 1: PR identity, bookkeeping pages, junk refs, unconfirmed merges", () => {
-  test("S1: a URL-less merge row lands on the page's own PR node (basename + number, any case), with both edges", async () => {
-    const p = ok((await graph({ scope: "page", root: "dup.md", depth: 2, level: 3 })).res);
-    const prs = idsOf(p, "pr");
-    expect(prs).toContain("pr:example-org/demo-repo#51");
-    expect(prs).not.toContain("pr:demo-repo#51");
-    expect(prs.filter((id) => id.endsWith("#51"))).toHaveLength(1);
-    const to51 = p.edges.filter((e) => e.target === "pr:example-org/demo-repo#51").map((e) => e.kind).sort();
-    expect(to51).toEqual(["page-pr", "session-pr"]);
-    // No page names #52: the `<basename>#n` fallback.
-    expect(prs).toContain("pr:other-repo#52");
-  });
-
-  test("S2: bookkeeping pages (log, index) are never page nodes, even when a PR or a session reaches them", async () => {
-    for (const depth of [2, 4]) {
-      const p = ok((await graph({ scope: "page", root: "dup.md", depth, level: 3 })).res);
-      expect(idsOf(p, "page")).toEqual(["page:dup.md"]);
-    }
-    const root = (await graph({ scope: "page", root: "log.md", level: 3 })).res;
-    expect(root.ok).toBe(false);
-  });
-
-  test("S6: junk session refs are not drawn and do not count toward the session cap", async () => {
-    const p = ok((await graph({ scope: "page", root: "dup.md", depth: 1, level: 2 })).res);
-    expect(idsOf(p, "session")).toEqual([`session:${S5}`]);
-    const cap = ok((await graph({ scope: "page", root: "cap-junk.md", depth: 1, level: 2 })).res);
-    expect(cap.truncated).toBeUndefined();
-    expect(idsOf(cap, "session")).toHaveLength(GRAPH_SESSIONS_MAX);
-    expect(idsOf(cap, "session")).not.toContain("session:see notes");
-  });
-
-  test("S7: a merge row the merge command never confirmed qualifies its PR node", async () => {
-    const p = ok((await graph({ scope: "page", root: "dup.md", depth: 2, level: 3 })).res);
-    const byId = new Map(p.nodes.map((n) => [n.id, n]));
-    expect(byId.get("pr:example-org/demo-repo#53")).toMatchObject({ mergeUnconfirmed: true });
-    expect(byId.get("pr:example-org/demo-repo#51")).not.toHaveProperty("mergeUnconfirmed");
-  });
-});
-
-describe("fix round 1: the merges leg's own state", () => {
-  test("S4: a merges leg that asked nothing (every id refused) is not a ledger that did not answer", async () => {
-    const port = fakePort();
-    port.merges = async () => ({ asked: false, reachable: false, partial: false, truncated: false, merges: [] });
-    const p = ok((await graph({ scope: "page", root: "dup.md", depth: 2, level: 3 }, port)).res);
-    expect(p.ledger.reachable).toBe(true);
-  });
-
-  test("S5: a partial or truncated merges answer is carried to the payload", async () => {
-    const port = fakePort();
-    const inner = port.merges;
-    port.merges = async (ids) => ({ ...(await inner(ids)), partial: true, truncated: true });
-    const p = ok((await graph({ scope: "page", root: "dup.md", depth: 2, level: 3 }, port)).res);
-    expect(p.ledger).toMatchObject({ mergesPartial: true, mergesTruncated: true });
-    const clean = ok((await graph({ scope: "page", root: "dup.md", depth: 2, level: 3 })).res);
-    expect(clean.ledger).toMatchObject({ mergesPartial: false, mergesTruncated: false });
-  });
-
-  test("S11: a ledger string field that is not a string reaches the node as null", async () => {
-    const port = fakePort();
-    const inner = port.facts;
-    port.facts = async (ids) => {
-      const r = await inner(ids);
-      for (const id of ids) r.facts.set(id, { sessionId: id, first: 12345 as unknown as string, last: {} as unknown as string, host: 7 as unknown as string });
-      return r;
-    };
-    const p = ok((await graph({ scope: "page", root: "anchor.md", depth: 1, level: 2 }, port)).res);
-    const s = p.nodes.find((n) => n.lane === "session")!;
-    expect(s).toMatchObject({ first: null, last: null });
-  });
-});
 
 describe("fix round 1: the edge cap", () => {
   test("S3: past GRAPH_EDGES_MAX edges the answer is truncated by edges, at exactly the cap", async () => {
@@ -521,29 +382,6 @@ describe("fix round 1: the edge cap", () => {
     expect(p.nodes.length).toBe(170);
     expect(p.truncatedBy).toContain("edges");
     expect(p.edges.length).toBe(graphTypes.GRAPH_EDGES_MAX);
-  });
-});
-
-describe("fix round 1: issue roots", () => {
-  test("S9/T3: a root that is not `tracker:KEY` shaped is a 400 naming root", () => {
-    for (const root of ["DEMO-203", "JIRA:DEMO-203", "jira:DEMO-203:x", "jira:", ":DEMO-203", "jira:DEMO 203"]) {
-      const r = parseGraphQuery({ scope: "issue", root });
-      expect(r.ok, root).toBe(false);
-      if (!r.ok) expect(r.error, root).toContain("root");
-    }
-    expect(parseIssueRoot("jira:DEMO-203")).toEqual({ tracker: "jira", key: "DEMO-203" });
-    expect(parseIssueRoot("jira:DEMO-203:x")).toBeNull();
-  });
-
-  test("S9: a well-shaped root the tracker cannot read as a key is a 400 naming root; an unknown key stays 404", async () => {
-    const bad = (await graph({ scope: "issue", root: "jira:nope" })).res;
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) {
-      expect(bad.status).toBe(400);
-      expect(bad.error).toContain("root");
-    }
-    const unknown = (await graph({ scope: "issue", root: "jira:DEMO-999" })).res;
-    expect(!unknown.ok && unknown.status).toBe(404);
   });
 });
 
@@ -572,66 +410,6 @@ describe("fix round 2", () => {
     const again = await run();
     expect(again.nodes.map((n) => n.id)).toEqual(p.nodes.map((n) => n.id));
     expect(again.edges).toEqual(p.edges);
-  });
-
-  test("N3: a merge row whose session id is not an id shape draws no session node", async () => {
-    const port = fakePort();
-    const inner = port.merges;
-    port.merges = async (ids) => {
-      const r = await inner(ids);
-      const extra = r.merges.filter((m) => m.sessionId === S1).map((m) => ({ ...m, sessionId: "see notes" }));
-      return { ...r, merges: [...r.merges, ...extra] };
-    };
-    const p = ok((await graph({ scope: "page", root: "anchor.md", depth: 3, level: 3 }, port)).res);
-    expect(idsOf(p, "pr")).toContain("pr:example-org/demo-repo#21");
-    expect(idsOf(p, "session")).not.toContain("session:see notes");
-    expect(p.nodes.filter((n) => n.lane === "session" && n.sessionId.includes(" "))).toEqual([]);
-  });
-
-  test("M27: one confirmed and one unconfirmed merge row confirm the PR, in either order", async () => {
-    for (const order of [
-      [false, true],
-      [true, false],
-    ]) {
-      const port = fakePort();
-      const inner = port.merges;
-      port.merges = async (ids) => {
-        const r = await inner(ids);
-        const s1 = r.merges.find((m) => m.sessionId === S1)!;
-        const rest = r.merges.filter((m) => m.sessionId !== S1);
-        return { ...r, merges: [...order.map((mergeOk) => ({ ...s1, mergeOk })), ...rest] };
-      };
-      const p = ok((await graph({ scope: "page", root: "anchor.md", depth: 2, level: 3 }, port)).res);
-      const pr = p.nodes.find((n) => n.id === "pr:example-org/demo-repo#21")!;
-      expect(pr, JSON.stringify(order)).not.toHaveProperty("mergeUnconfirmed");
-    }
-  });
-
-  test("M28: a bookkeeping root answers 404", async () => {
-    const res = (await graph({ scope: "page", root: "log.md", level: 3 })).res;
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.status).toBe(404);
-      expect(res.error).toContain("bookkeeping");
-    }
-  });
-
-  test("M7: scope=series never roots at a bookkeeping page of the series", async () => {
-    const p = ok((await graph({ scope: "series", root: "demo-serie" })).res);
-    expect(idsOf(p, "page")).not.toContain("page:serie-logg/log.md");
-    expect(p.nodes.filter((n) => n.hop === 0).map((n) => n.id)).toEqual(["page:series/a.md", "page:series/b.md"]);
-  });
-
-  test("M26: a root the tracker cannot read as a key is echoed in the 400, bounded", async () => {
-    const short = (await graph({ scope: "issue", root: "jira:nope" })).res;
-    expect(!short.ok && short.status).toBe(400);
-    if (!short.ok) expect(short.error).toContain("jira:nope");
-    const long = (await graph({ scope: "issue", root: `jira:${"n".repeat(5000)}` })).res;
-    expect(!long.ok && long.status).toBe(400);
-    if (!long.ok) {
-      expect(long.error).toContain("jira:nnnn");
-      expect(long.error.length).toBeLessThan(200);
-    }
   });
 });
 

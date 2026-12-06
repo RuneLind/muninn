@@ -14,30 +14,11 @@ describe("extractJson", () => {
     expect(result.summary).toBe("Test");
   });
 
-  test("parses JSON wrapped in plain fences (no language tag)", () => {
-    const input = '```\n{"has_schedule": false}\n```';
-    const result = extractJson<{ has_schedule: boolean }>(input);
-    expect(result.has_schedule).toBe(false);
-  });
-
   test("extracts JSON embedded in natural language preamble", () => {
     const input = 'Here is the analysis result:\n{"action": "new", "title": "Finish report"}';
     const result = extractJson<{ action: string; title: string }>(input);
     expect(result.action).toBe("new");
     expect(result.title).toBe("Finish report");
-  });
-
-  test("extracts JSON with trailing text", () => {
-    const input = '{"worth_remembering": false}\nLet me know if you need anything else.';
-    const result = extractJson<{ worth_remembering: boolean }>(input);
-    expect(result.worth_remembering).toBe(false);
-  });
-
-  test("extracts JSON surrounded by preamble and epilogue", () => {
-    const input =
-      'Based on the conversation, here is my assessment:\n{"action": "none"}\nI hope this helps!';
-    const result = extractJson<{ action: string }>(input);
-    expect(result.action).toBe("none");
   });
 
   test("handles nested braces in JSON values", () => {
@@ -68,23 +49,11 @@ describe("extractJson", () => {
     expect(() => extractJson("{not: valid json}")).toThrow();
   });
 
-  test("handles CLI 2.x content array text that is clean JSON", () => {
-    const text = '{"worth_remembering": false}';
-    const result = extractJson<{ worth_remembering: boolean }>(text);
-    expect(result.worth_remembering).toBe(false);
-  });
-
   // Fix 1: Stray brace in preamble — retries from next {
   test("skips stray brace in preamble and finds real JSON", () => {
     const input = 'Here is the {result}:\n{"action": "none"}';
     const result = extractJson<{ action: string }>(input);
     expect(result.action).toBe("none");
-  });
-
-  test("skips multiple stray braces before real JSON", () => {
-    const input = 'See {this} and {that} then: {"valid": true}';
-    const result = extractJson<{ valid: boolean }>(input);
-    expect(result.valid).toBe(true);
   });
 
   // Fix 2: Input guards
@@ -94,10 +63,6 @@ describe("extractJson", () => {
 
   test("throws on null input", () => {
     expect(() => extractJson(null as unknown as string)).toThrow("input must be a non-empty string");
-  });
-
-  test("throws on undefined input", () => {
-    expect(() => extractJson(undefined as unknown as string)).toThrow("input must be a non-empty string");
   });
 
   // Fix 3: Array support

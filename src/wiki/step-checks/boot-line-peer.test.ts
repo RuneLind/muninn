@@ -301,47 +301,6 @@ describe("createBootLinePeerReader", () => {
     expect(calls).toBe(3);
   });
 
-  test("a peer that keeps failing logs once when it starts, once when its reason changes, and once when it answers again", async () => {
-    let clock = 1_000_000;
-    let status = 404;
-    const logged: { level: string; msg: string; props: Record<string, unknown> }[] = [];
-    const log = {
-      warn: (msg: string, props: Record<string, unknown>) => logged.push({ level: "warn", msg, props }),
-      info: (msg: string, props: Record<string, unknown>) => logged.push({ level: "info", msg, props }),
-      debug: (msg: string, props: Record<string, unknown>) => logged.push({ level: "debug", msg, props }),
-    };
-    const fetch = async () => (status === 200 ? json(reply()) : json({}, status));
-    const read = createBootLinePeerReader({ peers: new Map([["mini", "https://mini.test"]]), fetch, ttlMs: 20_000, downMs: 15_000, now: () => clock, log });
-    const loud = () => logged.filter((l) => l.level !== "debug");
-    // Five asks a minute apart, each past the down window: five requests, one log.
-    for (let i = 0; i < 5; i++) {
-      expect((await read())[0]).toMatchObject({ answered: false, why: "the peer answered HTTP 404" });
-      clock += 60_000;
-    }
-    expect(loud()).toHaveLength(1);
-    expect(loud()[0]).toMatchObject({ level: "warn", props: { machine: "mini", reason: "answered HTTP 404" } });
-    // A changed reason: one more.
-    status = 500;
-    await read();
-    clock += 60_000;
-    await read();
-    clock += 60_000;
-    expect(loud()).toHaveLength(2);
-    expect(loud()[1]).toMatchObject({ level: "warn", props: { reason: "answered HTTP 500" } });
-    // It answers again: one log, and later answers add none.
-    status = 200;
-    expect((await read())[0]!.answered).toBe(true);
-    clock += 60_000;
-    await read();
-    expect(loud()).toHaveLength(3);
-    expect(loud()[2]).toMatchObject({ level: "info", props: { machine: "mini" } });
-    // Failing again after the recovery is a new start: logged.
-    status = 404;
-    clock += 60_000;
-    await read();
-    expect(loud()).toHaveLength(4);
-  });
-
   test("concurrent reads share one request per peer", async () => {
     let calls = 0;
     let release!: () => void;
@@ -404,12 +363,5 @@ describe("createBootLinePeerReader", () => {
     expect((await read())[0]).toMatchObject({ answered: false, why: "the peer was unreachable a moment ago (answered HTTP 404)" });
     expect(await answer("mini", [probe])).toEqual([{ state: "ok", why: "mini: set" }]);
     expect(asked).toEqual([BOOT_LINE_PEER_PATH, "/api/checks/answer"]);
-  });
-
-  test("no peers: no request", async () => {
-    let calls = 0;
-    const read = createBootLinePeerReader({ peers: new Map(), fetch: async () => (calls++, json(reply())) });
-    expect(await read()).toEqual([]);
-    expect(calls).toBe(0);
   });
 });

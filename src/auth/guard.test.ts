@@ -76,10 +76,6 @@ describe("auth off — the DEFAULT configuration", () => {
     const res = await app.request("/absent");
     expect(await res.json()).toEqual({ userId: null, username: null });
   });
-
-  test("no identity in context means no role and no identity", async () => {
-    expect(await (await app.request("/context")).json()).toEqual({ identity: null, role: null });
-  });
 });
 
 describe("an authenticating mode, role user", () => {

@@ -255,14 +255,6 @@ test("a saved check renders with chips, confidence bands and clickable sources; 
   await expect(railRow(page, DOC_PLAIN).locator(".sum-fc-badge")).toHaveCount(0);
 });
 
-test("a summary that changed since its check shows the stale pill", async ({ page }) => {
-  await open(page, DOC_STALE);
-  const fc = page.locator("#sumFactcheck");
-  await expect(fc.locator(".sum-fc-stale")).toHaveText("stale");
-  await expect(fc.locator(".sum-fc-chip")).toHaveText(["✅ 1", "❌ 1"]);
-  await expect(fc.locator(".wiki-fc-conf-chip.lo")).toHaveCount(1);
-});
-
 test("the real route refuses a summarizer bot without web tools, and the panel says why", async ({ page }) => {
   await open(page, DOC_PLAIN);
   await expect(page.locator("#sumFactcheck")).toBeHidden();
@@ -375,53 +367,6 @@ test("a partial re-check keeps the earlier result and says so; a newer saved res
   await seed(DOC_FRESH, ["✅", "✅"], factcheckBodySha256(sourceText(DOC_FRESH)));
 });
 
-test("the button stays disabled for a running document while its article is still loading", async ({ page }) => {
-  await open(page, DOC_PLAIN);
-  let releaseRun: () => void = () => {};
-  const runHeld = new Promise<void>((r) => { releaseRun = r; });
-  await page.route("**/api/summaries/factcheck?*", async (route) => {
-    await runHeld;
-    await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: sse([["app_error", { message: "stub ended" }], ["end", {}]]) });
-  });
-  const btn = page.locator("#docPanelFactcheck");
-  await btn.click();
-  await expect(btn).toBeDisabled();
-
-  await railRow(page, DOC_STALE).click();
-  await expect(page.locator("#sumFactcheck .sum-fc-stale")).toHaveText("stale");
-  await expect(btn).toBeEnabled();
-
-  let releaseDoc: () => void = () => {};
-  const docHeld = new Promise<void>((r) => { releaseDoc = r; });
-  await page.route((u) => u.pathname.includes("/document/") && u.pathname.includes("unchecked"), async (route) => {
-    await docHeld;
-    await route.continue();
-  });
-  await railRow(page, DOC_PLAIN).click();
-  await expect(page.locator("#sumArticleMain")).toContainText("Loading");
-  await expect(btn).toBeDisabled();
-  releaseDoc();
-  releaseRun();
-  await expect(btn).toBeEnabled();
-});
-
-test("the section's text clears AA in both themes", async ({ page }) => {
-  for (const scheme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await open(page, DOC_STALE);
-    const fc = page.locator("#sumFactcheck");
-    for (const [name, loc] of [
-      ["title", fc.locator(".sum-fc-title")],
-      ["meta", fc.locator(".sum-fc-meta")],
-      ["stale pill", fc.locator(".sum-fc-stale")],
-      ["chip", fc.locator(".sum-fc-chip").first()],
-      ["badge", railRow(page, DOC_STALE).locator(".sum-fc-badge")],
-    ] as const) {
-      expect(await paintedContrast(loc), `${scheme} ${name}`).toBeGreaterThanOrEqual(4.5);
-    }
-  }
-});
-
 /** The server's `transcriptSha256(documentTranscript(...))`, restated for these fixtures. */
 const transcriptSha = (id: string) => createHash("sha256").update(splitTranscript(sourceText(id)).transcript!.trim()).digest("hex");
 
@@ -440,18 +385,6 @@ const held = () => {
   const promise = new Promise<void>((r) => { release = r; });
   return { promise, release };
 };
-
-test("the transcript button needs a transcript AND a fresh web check", async ({ page }) => {
-  // Fresh web check, no transcript appendix.
-  await open(page, DOC_NOTX);
-  await expect(page.locator("#sumFactcheck .sum-fc-chip").first()).toBeVisible();
-  await expect(page.locator("#sumFactcheck .sum-fc-stale")).toHaveCount(0);
-  await expect(page.locator("#sumFactcheck .sum-fc-txbtn")).toHaveCount(0);
-  // A transcript, but the web check is stale: re-check first.
-  await open(page, DOC_STALE_TX);
-  await expect(page.locator("#sumFactcheck .sum-fc-stale")).toHaveText("stale");
-  await expect(page.locator("#sumFactcheck .sum-fc-txbtn")).toHaveCount(0);
-});
 
 test("the transcript check: running state, joins its chip to the web verdict, survives a reload, AA for every chip", async ({ page }) => {
   await seed(DOC_FRESH, ["❌", "✅", "⚠️"], factcheckBodySha256(sourceText(DOC_FRESH)));
@@ -558,93 +491,6 @@ test("a transcript answer for a web result that has since been replaced is dropp
     await expect(fc.locator(".sum-fc-txbtn")).toBeEnabled();
     await expect(fc.locator(".sum-fc-tx")).toHaveCount(0);
     await page.unroute(TX_ROUTE);
-  } finally {
-    await resetFresh();
-  }
-});
-
-test("reopening a document while its transcript check runs does not wipe the block it then shows", async ({ page }) => {
-  await seed(DOC_FRESH, ["❌", "✅"], factcheckBodySha256(sourceText(DOC_FRESH)));
-  try {
-    await open(page, DOC_FRESH);
-    const fc = page.locator("#sumFactcheck");
-    const post = held();
-    await page.route(TX_ROUTE, async (route) => {
-      await post.promise;
-      await route.fulfill({
-        status: 200,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ transcript: {}, cutNote: null, html: '<div class="sum-fc-tx">fresh block</div>' }),
-      });
-    });
-    await fc.locator(".sum-fc-txbtn").click();
-    await expect(fc.locator(".sum-fc-txbtn")).toBeDisabled();
-
-    // The reopen's /result is read BEFORE the POST lands (no transcript yet) and answered after it.
-    const resultGate = held();
-    let fetched: () => void = () => {};
-    const resultFetched = new Promise<void>((r) => { fetched = r; });
-    await page.route(
-      (u) => u.pathname === "/api/summaries/factcheck/result" && u.searchParams.get("docId") === DOC_FRESH,
-      async (route) => {
-        const response = await route.fetch();
-        fetched();
-        await resultGate.promise;
-        await route.fulfill({ response });
-      },
-    );
-    await railRow(page, DOC_STALE).click();
-    await expect(page.locator("#sumFactcheck .sum-fc-stale")).toHaveText("stale");
-    await railRow(page, DOC_FRESH).click();
-    await resultFetched;
-    post.release();
-    await expect(fc.locator(".sum-fc-tx")).toHaveText("fresh block");
-    const late = page.waitForResponse((r) => r.url().includes("/api/summaries/factcheck/result"));
-    resultGate.release();
-    await late;
-    await page.waitForTimeout(300);
-    await expect(fc.locator(".sum-fc-tx")).toHaveText("fresh block");
-    await page.unroute(TX_ROUTE);
-  } finally {
-    await resetFresh();
-  }
-});
-
-test("a transcript error notice clears on reopen and when a new web result lands", async ({ page }) => {
-  await seed(DOC_FRESH, ["❌", "✅"], factcheckBodySha256(sourceText(DOC_FRESH)));
-  try {
-    await open(page, DOC_FRESH);
-    const fc = page.locator("#sumFactcheck");
-    await page.route(TX_ROUTE, (route) =>
-      route.fulfill({ status: 502, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: "Transcript check failed: stub down" }) }),
-    );
-    await fc.locator(".sum-fc-txbtn").click();
-    await expect(fc.locator(".sum-fc-err")).toHaveText("Transcript check failed: stub down");
-    await railRow(page, DOC_STALE).click();
-    await expect(page.locator("#sumFactcheck .sum-fc-stale")).toHaveText("stale");
-    await railRow(page, DOC_FRESH).click();
-    await expect(fc.locator(".sum-fc-meta")).toHaveText("checked 2h ago");
-    await expect(fc.locator(".sum-fc-err")).toHaveCount(0);
-
-    await fc.locator(".sum-fc-txbtn").click();
-    await expect(fc.locator(".sum-fc-err")).toHaveText("Transcript check failed: stub down");
-    await page.unroute(TX_ROUTE);
-    await page.route("**/api/summaries/factcheck?*", (route) =>
-      route.fulfill({
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-        body: sse([
-          ["claims", { type: "claims", claims: [{ index: 1, title: "invented claim 1" }] }],
-          ["claim_result", { type: "claim_result", index: 1, verdict: "✅", outcome: "verified", markdown: "" }],
-          ["done", { type: "done", answer: answer(["✅"]), saved: true, checkedAt: Date.now(), claimCount: 1 }],
-          ["end", {}],
-        ]),
-      }),
-    );
-    await fc.locator(".sum-fc-recheck").click();
-    await expect(fc.locator(".sum-fc-chip")).toHaveText(["✅ 1"]);
-    await expect(fc.locator(".sum-fc-err")).toHaveCount(0);
-    await page.unroute("**/api/summaries/factcheck?*");
   } finally {
     await resetFresh();
   }

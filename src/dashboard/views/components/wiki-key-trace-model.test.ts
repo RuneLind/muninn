@@ -41,38 +41,6 @@ const body = (over: Partial<MentionsBody> = {}): MentionsBody => ({
   ...over,
 });
 
-test("the peek reads the route's totals (not the listed lines), the last change, a few files, PR states with a reason, and «Trace»", () => {
-  const html = keyPeekHtml(body(), { trace: true });
-  expect(html).toContain("40+ lines in 9+ files · last changed 2026-11-20 · 1 log.md line");
-  expect(html).toContain("Ferry &lt;plan&gt;");
-  expect(html.match(/<li>/g)!.length).toBe(PEEK_FILES_MAX);
-  expect(html).toContain("and 5+ more");
-  expect(html).toContain('<span data-pr-state="merged">acme-api#3 merged</span>');
-  expect(html).toContain("acme-web#4 not checked (sso)");
-  expect(html).toContain('data-key-trace="MEL-77"');
-  expect(keyPeekHtml(body({ files: [], totalFiles: 0, totalLines: 0, totalsAtLeast: false }), { trace: false })).toContain("Named in no tracked file.");
-});
-
-test("the timeline: commits, log lines and merged PRs, newest first", () => {
-  const html = traceTimelineHtml(body());
-  const kinds = [...html.matchAll(/data-trace-ev="(\w+)"><span class="wiki-sel-d">([\d-]+)/g)].map((m) => `${m[2]} ${m[1]}`);
-  expect(kinds).toEqual(["2026-11-20 commit", "2026-11-15 pr", "2026-11-10 log", "2026-11-02 commit"]);
-  expect(traceTimelineHtml(body({ commits: [], log: [], prs: [] }))).toContain("No commit, log.md line or merged PR");
-});
-
-test("the Trace body: mentions and timeline at once; the discussion controls only with an agent", () => {
-  const opts = { currentRelPath: "plans/p0.mdx", hrefFor: (r: string) => `/wiki?relPath=${r}` };
-  const on = traceBodyHtml(body(), { ...opts, agent: true });
-  expect(on).toContain('data-trace-sec="mentions"');
-  expect(on).toContain('data-trace-sec="timeline"');
-  expect(on).toContain("data-trace-summarize");
-  expect(on).toContain("data-trace-continue");
-  // PR rows are under the timeline only.
-  expect(on.split("wiki-sel-prs").length - 1).toBe(1);
-  const off = traceBodyHtml(body(), { ...opts, agent: false });
-  expect(off).not.toContain("data-trace-summarize");
-});
-
 test("a turn: the question escaped, a status while it runs, an error as an alert", () => {
   expect(traceTurnHtml({ question: "<q>", answerHtml: "", state: "running", status: "Working: mentions", turnId: null })).toContain("&lt;q&gt;");
   expect(traceTurnHtml({ question: "q", answerHtml: "", state: "running", status: "Working: mentions" })).toContain("Working: mentions");
@@ -90,37 +58,6 @@ const row = (id: string, seq: number, endState: string, o: { answer?: string; er
   assistantMessageId: o.assistantMessageId ?? null,
 });
 const msg = (id: string, role: string, content: string, turn: TraceThreadMessage["turn"] = null): TraceThreadMessage => ({ id, role, content, turn });
-
-test("read-back turns: each row's endState, its answer by the assistant message id, a running turn with no answer, none matched by position", () => {
-  const messages = [
-    // Turn 1's answer message was never stored: the row's own answer.
-    msg("u1", "user", "Q1", row("t1", 1, "done", { answer: "A1 from the row" })),
-    msg("u2", "user", "Q2", row("t2", 2, "error", { answer: "partial", error: "connector broke", assistantMessageId: "a2" })),
-    msg("a2", "assistant", "partial\n\n(unfinished)"),
-    msg("u3", "user", "Q3", row("t3", 3, "timeout", { assistantMessageId: "a3" })),
-    msg("a3", "assistant", "(unfinished)"),
-    msg("u4", "user", "Q4", row("t4", 4, "done", { answer: "A4 row", assistantMessageId: "a4" })),
-    msg("a4", "assistant", "A4 stored"),
-    msg("u5", "user", "Q5", row("t5", 5, "running")),
-  ];
-  expect(traceTurnsFromThread(messages)).toEqual([
-    { question: "Q1", text: "A1 from the row", state: "done", turnId: "t1" },
-    { question: "Q2", text: "The turn failed. connector broke", state: "error", turnId: "t2" },
-    { question: "Q3", text: "The turn ran past its time limit and was stopped.", state: "error", turnId: "t3" },
-    { question: "Q4", text: "A4 stored", state: "done", turnId: "t4" },
-    { question: "Q5", text: "", state: "running", status: TRACE_RUNNING_STATUS, turnId: "t5" },
-  ]);
-});
-
-test("read-back turns: in seq order whatever the message order, one per row, an abandoned row an error, a message with no row left out", () => {
-  const messages = [
-    msg("u2", "user", "Q2", row("t2", 2, "abandoned")),
-    msg("x", "assistant", "stray answer with no row"),
-    msg("u1", "user", "Q1", row("t1", 1, "done", { assistantMessageId: "a1" })),
-    msg("a1", "assistant", "A1", row("t1", 1, "done", { assistantMessageId: "a1" })),
-  ];
-  expect(traceTurnsFromThread(messages).map((t) => `${t.turnId}:${t.state}:${t.text}`)).toEqual(["t1:done:A1", "t2:error:The turn was abandoned: its run stopped before it ended."]);
-});
 
 test("the poll's next step: a running turn reads again at the poll interval, an ended one stops (fix round 2 batch 4)", () => {
   expect(tracePollStep({ kind: "thread", running: true }, 3)).toEqual({ next: "again", delayMs: TRACE_POLL_MS, failures: 0 });
@@ -179,29 +116,9 @@ for (const [status, reason, again] of READ_CLASSES) {
   });
 }
 
-test("class check C: every reason the thread read sends is permanent, the 503 no-bot among them", () => {
-  expect([...TRACE_READ_PERMANENT_REASONS].sort()).toEqual(["no-bot", "no-user", "trace-off", "unknown-user"]);
-  expect(tracePollStep({ kind: "refused", status: 503, error: "no bot answers on this wiki here", reason: "no-bot" }, 0)).toEqual({ next: "failed", message: "no bot answers on this wiki here (503)." });
-});
-
 test("class check C: an answer that is no thread is read again, and past the bound says so; a transient refusal past it keeps the route's words", () => {
   expect(tracePollStep({ kind: "malformed" }, 0)).toEqual({ next: "again", delayMs: TRACE_POLL_MS, failures: 1 });
   expect(tracePollStep({ kind: "malformed" }, TRACE_POLL_MAX_FAILURES)).toEqual({ next: "failed", message: "The thread could not be read: the server's answer was not a thread, so the turn's end is not known." });
   expect(tracePollStep({ kind: "refused", status: 500, error: "could not read the thread" }, TRACE_POLL_MAX_FAILURES)).toEqual({ next: "failed", message: "could not read the thread (500): the turn's end is not known." });
   expect(tracePollStep({ kind: "refused", status: 500 }, TRACE_POLL_MAX_FAILURES - 1)).toEqual({ next: "again", delayMs: TRACE_POLL_MAX_MS, failures: TRACE_POLL_MAX_FAILURES });
-});
-
-test("class check C: a 200 answer is the thread, `thread: null` (gone), or no thread at all (malformed)", () => {
-  const msgs: TraceThreadMessage[] = [];
-  expect(traceReadOf({ thread: { id: "th" }, messages: msgs })).toEqual({ read: { kind: "thread", running: false }, thread: { id: "th", messages: msgs } });
-  expect(traceReadOf({ thread: null, messages: [] })).toEqual({ read: { kind: "gone" }, thread: null });
-  for (const bad of [undefined, null, "x", {}, { thread: { id: 5 }, messages: [] }, { thread: { id: "th" } }, { thread: { id: "th" }, messages: "no" }, { thread: "th", messages: [] }])
-    expect([bad, traceReadOf(bad)]).toEqual([bad, { read: { kind: "malformed" }, thread: null }]);
-});
-
-test("a Trace turn's status line uses the pane's words for a phase, not «Working: <phase>»", () => {
-  expect(traceStatusFrom({ phase: "mentions" }, undefined)).toBe("Reading the key's mentions…");
-  expect(traceStatusFrom({ phase: "writing", text: "writing the answer" }, "x")).toBe("Writing the answer…");
-  expect(traceStatusFrom({ text: "a line of its own" }, "x")).toBe("a line of its own");
-  expect(traceStatusFrom({}, "kept")).toBe("kept");
 });

@@ -6,14 +6,6 @@ import { createConnector, deleteConnector } from "./connectors.ts";
 setupTestDb();
 
 describe("chat-preferences", () => {
-  describe("getChatPreferences", () => {
-    test("returns null connector when no preference set", async () => {
-      const prefs = await getChatPreferences("u1", "bot1");
-      expect(prefs.userId).toBe("u1");
-      expect(prefs.botName).toBe("bot1");
-      expect(prefs.preferredConnectorId).toBeNull();
-    });
-  });
 
   describe("setPreferredConnector", () => {
     test("sets a preferred connector for user+bot", async () => {

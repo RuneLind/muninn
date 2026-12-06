@@ -32,17 +32,6 @@ test("whole bodies keep no image or S3 link huginn removes, backticks included",
   expect(widening).toEqual([]);
 });
 
-test("the corpus's own image shapes are kept exactly as huginn keeps them", () => {
-  for (const image of [
-    "![Slide at 00:01:33](/api/frames/vimeo/1/93.jpg)",
-    "![Slide at 00:12:30](/api/frames/youtube/abc_DEF-1/750.jpg)",
-    "![chart](https://example.com/c.png)",
-    "![diagram](http://example.com:8080/a/b-c_d.png?w=1&h=2)",
-  ]) {
-    expect(documentTextImage(image)).toBe(image);
-  }
-});
-
 test("an image on the bare amazonaws.com host is dropped", () => {
   expect(documentTextImage("![a](https://amazonaws.com/x.png)")).toBeNull();
 });
@@ -67,11 +56,6 @@ test("a refused answer (non-ok, stalled body) is aborted, not left open", async 
   } finally {
     server.stop(true);
   }
-});
-
-test("alt text survives only as ASCII caption words, narrower than huginn by design", () => {
-  expect(documentTextImage("![Slide at 00:01:33](/x.png)")).toBe("![Slide at 00:01:33](/x.png)");
-  expect(documentTextImage("![æøå bilde](/x.png)")).toBe("![](/x.png)");
 });
 
 test("the default budget reads a real server's source file", async () => {

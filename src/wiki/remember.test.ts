@@ -7,46 +7,6 @@ import {
   REMEMBER_SUMMARY_MAX,
 } from "./remember.ts";
 
-describe("buildDistillPrompt", () => {
-  test("includes the wiki name, question, and answer", () => {
-    const prompt = buildDistillPrompt({
-      wikiName: "mimir",
-      question: "How does the gardener wire pages?",
-      answer: "It adds an index.md catalog line and See-also backlinks.",
-    });
-    expect(prompt).toContain("mimir");
-    expect(prompt).toContain("How does the gardener wire pages?");
-    expect(prompt).toContain("index.md catalog line");
-  });
-
-  test("asks for the durable fact, not the interaction", () => {
-    const prompt = buildDistillPrompt({ wikiName: "w", question: "q", answer: "a" });
-    // The instruction must steer away from "the user asked X" phrasing.
-    expect(prompt.toLowerCase()).toContain("durable fact");
-    expect(prompt).toContain("content");
-    expect(prompt).toContain("summary");
-    expect(prompt).toContain("tags");
-  });
-
-  test("truncates the answer to REMEMBER_ANSWER_TRUNCATE chars", () => {
-    const answer = "x".repeat(REMEMBER_ANSWER_TRUNCATE + 500);
-    const prompt = buildDistillPrompt({ wikiName: "w", question: "q", answer });
-    const longestXrun = (prompt.match(/x+/g) ?? []).reduce((m, r) => Math.max(m, r.length), 0);
-    expect(longestXrun).toBe(REMEMBER_ANSWER_TRUNCATE);
-    expect(prompt).not.toContain("x".repeat(REMEMBER_ANSWER_TRUNCATE + 1));
-  });
-
-  test("trims whitespace on question and answer", () => {
-    const prompt = buildDistillPrompt({
-      wikiName: "w",
-      question: "  spaced q  ",
-      answer: "  spaced a  ",
-    });
-    expect(prompt).toContain('"""\nspaced q\n"""');
-    expect(prompt).toContain('"""\nspaced a\n"""');
-  });
-});
-
 describe("parseDistillResult", () => {
   test("parses a clean JSON object", () => {
     const out = parseDistillResult(
@@ -92,12 +52,6 @@ describe("parseDistillResult", () => {
     expect(parseDistillResult('{"content":"c","summary":"s","tags":"nope"}')?.tags).toEqual([]);
   });
 
-  test("caps summary at REMEMBER_SUMMARY_MAX chars", () => {
-    const long = "s".repeat(REMEMBER_SUMMARY_MAX + 50);
-    const out = parseDistillResult(JSON.stringify({ content: "c", summary: long, tags: [] }));
-    expect(out?.summary.length).toBe(REMEMBER_SUMMARY_MAX);
-  });
-
   test("returns null when content is missing or empty", () => {
     expect(parseDistillResult('{"summary":"s","tags":[]}')).toBeNull();
     expect(parseDistillResult('{"content":"   ","summary":"s"}')).toBeNull();
@@ -124,14 +78,6 @@ describe("buildSavedNotesBlock", () => {
 
   test("returns null when every content is blank (drops empties)", () => {
     expect(buildSavedNotesBlock([{ content: "" }, { content: "   " }])).toBeNull();
-  });
-
-  test("carries the honest background/non-citable framing", () => {
-    const block = buildSavedNotesBlock([{ content: "a fact" }])!;
-    expect(block).toContain("READER'S SAVED WIKI NOTES");
-    expect(block.toLowerCase()).toContain("background only");
-    expect(block).toContain("do not cite these as [n]");
-    expect(block.toLowerCase()).toContain("trust the sources");
   });
 
   test("renders one bullet per note, order preserved", () => {

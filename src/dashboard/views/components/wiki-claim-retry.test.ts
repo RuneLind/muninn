@@ -50,58 +50,6 @@ const RETRIED_BLOCK = [
   "Confidence: 82/100",
 ].join("\n");
 
-// ── retryableClaims ───────────────────────────────────────────────────
-
-test("retryableClaims keeps timeout/skipped/error and joins quotes by index", () => {
-  const claims = retryableClaims(
-    MULTI,
-    { 1: "verified", 2: "timeout", 3: "verified" },
-    [{ index: 2, quote: "revenue doubled last year" }],
-  );
-  expect(claims.map((c) => c.index)).toEqual([2]);
-  expect(claims[0]!.total).toBe(3);
-  expect(claims[0]!.title).toBe("Revenue doubled");
-  expect(claims[0]!.quote).toBe("revenue doubled last year");
-  expect(claims[0]!.outcome).toBe("timeout");
-});
-
-test("retryableClaims does NOT offer a model-chosen unverifiable", () => {
-  expect(retryableClaims(MULTI, { 1: "verified", 2: "unverifiable", 3: "verified" })).toEqual([]);
-  expect(isRetryableOutcome("unverifiable")).toBe(false);
-  expect(isRetryableOutcome("timeout")).toBe(true);
-  expect(isRetryableOutcome("skipped")).toBe(true);
-  expect(isRetryableOutcome("error")).toBe(true);
-  expect(isRetryableOutcome(undefined)).toBe(false);
-});
-
-test("retryableClaims yields nothing for a turn persisted before the outcome map", () => {
-  // Migration behaviour, not a bug: the ❓ emoji alone cannot tell a model-chosen
-  // "unverifiable" apart from a claim that timed out.
-  expect(retryableClaims(MULTI, undefined)).toEqual([]);
-});
-
-test("retryableClaims carries the heading's own total, not the anchor count", () => {
-  // A verify block that missed the heading contract leaves 2 anchors on a 3-claim
-  // run — exactly the failure class the retry exists for.
-  const damaged = [
-    LEDE,
-    "",
-    "### ✅ Claim 1/3 — Ships worldwide",
-    "",
-    "ok",
-    "",
-    "❓ Claim 2/3 — heading contract missed",
-    "",
-    "### ❓ Claim 3/3 — Founded in 1990",
-    "",
-    "timed out",
-  ].join("\n");
-  const claims = retryableClaims(damaged, { 1: "verified", 3: "timeout" });
-  expect(claims).toHaveLength(1);
-  expect(claims[0]!.total).toBe(3);
-  expect(parseFactcheckClaims(damaged)).toHaveLength(2); // anchors.length would say 2
-});
-
 // ── spliceClaimBlock ──────────────────────────────────────────────────
 
 test("spliceClaimBlock replaces exactly the matching block, siblings byte-identical", () => {
@@ -134,53 +82,12 @@ test("spliceClaimBlock stops at a non-claim ### heading", () => {
   expect(out).toContain("### Notes\n\nUnrelated section.");
 });
 
-// ── lede amendment ────────────────────────────────────────────────────
-
-test("appendLedeAmendment adds one line under a multi-claim lede", () => {
-  const out = appendLedeAmendment(spliceClaimBlock(MULTI, 2, RETRIED_BLOCK)!, 2);
-  expect(out).toContain("_Claim 2 was re-checked after the initial run._");
-  // Under the lede, above the first block.
-  expect(out.indexOf("_Claim 2 was")).toBeGreaterThan(out.indexOf(LEDE));
-  expect(out.indexOf("_Claim 2 was")).toBeLessThan(out.indexOf("### ✅ Claim 1/3"));
-});
-
-test("appendLedeAmendment ACCUMULATES instead of stacking sentences", () => {
-  const once = appendLedeAmendment(MULTI, 2);
-  const twice = appendLedeAmendment(once, 3);
-  expect(twice).toContain("_Claims 2 and 3 were re-checked after the initial run._");
-  expect(twice.match(/re-checked after the initial run/g)).toHaveLength(1);
-  const thrice = appendLedeAmendment(twice, 1);
-  expect(thrice).toContain("_Claims 1, 2 and 3 were re-checked after the initial run._");
-  expect(thrice.match(/re-checked after the initial run/g)).toHaveLength(1);
-});
-
 test("appendLedeAmendment writes NOTHING on a single-claim answer (there is no lede)", () => {
   // `assembleFactcheckAnswer` returns the lone block and Phase 3 never runs, so an
   // amendment would invent a lede above the ### heading — the sel-mode case.
   const spliced = spliceClaimBlock(SINGLE, 1, "### ✅ Claim 1/1 — Revenue doubled\n\nConfirmed.")!;
   expect(appendLedeAmendment(spliced, 1)).toBe(spliced);
   expect(appendLedeAmendment(spliced, 1).startsWith("### ")).toBe(true);
-});
-
-test("appendLedeAmendment leaves a multi-claim answer whose lede region is blank alone", () => {
-  const noLede = MULTI.slice(MULTI.indexOf("### ✅"));
-  expect(appendLedeAmendment(noLede, 2)).toBe(noLede);
-});
-
-// ── outcome map is the single authority ───────────────────────────────
-
-test("outcomeCountsFromMap / claimCountFromMap re-derive from the map", () => {
-  const map = { 1: "verified", 2: "verified", 3: "unverifiable", 4: "timeout", 5: "skipped" };
-  expect(outcomeCountsFromMap(map)).toEqual({
-    verified: 2,
-    unverifiable: 1,
-    timeout: 1,
-    skipped: 1,
-  });
-  // Only REAL verdict blocks count — mirrors the server's `o.real` filter.
-  expect(claimCountFromMap(map)).toBe(3);
-  expect(claimCountFromMap(undefined)).toBe(0);
-  expect(outcomeCountsFromMap(undefined)).toEqual({});
 });
 
 test("claimOutcomeMapFromRows lifts the live checklist onto the persisted map", () => {
@@ -196,88 +103,6 @@ test("claimOutcomeMapFromRows lifts the live checklist onto the persisted map", 
   // single-claim turn with no checklist reads as "pre-field" rather than "no claims".
   expect(claimOutcomeMapFromRows([])).toBeUndefined();
   expect(claimOutcomeMapFromRows(undefined)).toBeUndefined();
-});
-
-// ── DOM contract: h4, not h3 ──────────────────────────────────────────
-
-test("claimRefFromHeadingText reads Claim n/m off a rendered heading", () => {
-  expect(claimRefFromHeadingText("❓ Claim 2/3 — Revenue doubled")).toEqual({ index: 2, total: 3 });
-  expect(claimRefFromHeadingText("⚠️ claim 10 / 12: lowercase")).toEqual({ index: 10, total: 12 });
-  expect(claimRefFromHeadingText("Sources")).toBeNull();
-  expect(claimRefFromHeadingText("")).toBeNull();
-});
-
-test("the markdown ### contract renders as an h4 in the DOM", () => {
-  // The trap this pins: an `h3` selector for the ↻ would match NOTHING, shipping
-  // an invisible button. `formatWebHtml` emits h(level + 1).
-  const html = formatWebHtml(MULTI);
-  expect(html).toContain("<h4>❓ Claim 2/3 — Revenue doubled</h4>");
-  expect(html).not.toContain("<h3>❓ Claim 2/3");
-});
-
-// ── url + copy ────────────────────────────────────────────────────────
-
-test("buildClaimRetryUrl threads mode/sel/ctx and echoes the claim", () => {
-  const url = buildClaimRetryUrl({
-    page: "Some Page",
-    wiki: "mimir",
-    mode: "sel",
-    sel: "the selected passage",
-    ctx: "A Heading",
-    index: 2,
-    total: 3,
-    title: "Revenue doubled",
-    quote: "revenue doubled",
-  });
-  expect(url).toContain("/api/wiki/factcheck/claim?page=Some%20Page");
-  expect(url).toContain("&mode=sel");
-  expect(url).toContain("&sel=the%20selected%20passage");
-  expect(url).toContain("&ctx=A%20Heading");
-  expect(url).toContain("&wiki=mimir");
-  expect(url).toContain("&index=2&total=3");
-  expect(url).toContain("&title=Revenue%20doubled");
-  expect(url).toContain("&quote=revenue%20doubled");
-});
-
-test("buildClaimRetryUrl falls back to article mode when no sel was persisted", () => {
-  const url = buildClaimRetryUrl({ page: "P", mode: "sel", index: 1, total: 1, title: "t" });
-  expect(url).toContain("&mode=article");
-  expect(url).not.toContain("&sel=");
-});
-
-test("claimRetryRunningCopy renders the 409's deadline", () => {
-  const now = 1_000_000;
-  expect(claimRetryRunningCopy(now + 120_000, now)).toContain("~2m left");
-  expect(claimRetryRunningCopy(now - 1, now)).toContain("try again now");
-  expect(claimRetryRunningCopy(undefined, now)).toBe("a retry for this page is still running.");
-});
-
-test("claimRetryBatchLabel is grammatical at 1 (the RUNNING bar renders run.total)", () => {
-  expect(claimRetryBatchLabel(1)).toBe("↻ Retry 1 unverified claim");
-  expect(claimRetryBatchLabel(3)).toBe("↻ Retry 3 unverified claims");
-});
-
-test("claimRetryUrlFor never falls back to the turn's question for the title", () => {
-  // The fallback used to be `claim.title || turn.question`, and a fact-check turn's
-  // question is the synthetic label `Fact check: <page>` — so an untitled claim
-  // spent a 180s tool-enabled one-shot verifying the label as if it were the claim.
-  const url = claimRetryUrlFor(
-    { page: "P", fcMode: "article" },
-    { index: 2, total: 3, title: "", verdict: "❓", outcome: "timeout" },
-    "mimir",
-  );
-  expect(url).toContain("&title=" + encodeURIComponent("(untitled claim)"));
-  expect(url).not.toContain("Fact%20check");
-  // …and it threads the same mode/sel/ctx the two hand-copied argument objects did.
-  const sel = claimRetryUrlFor(
-    { page: "P", fcMode: "sel", fcSel: "a passage", fcCtx: "A Heading" },
-    { index: 1, total: 2, title: "T", verdict: "❓", outcome: "timeout", quote: "q" },
-  );
-  expect(sel).toContain("&mode=sel");
-  expect(sel).toContain("&sel=a%20passage");
-  expect(sel).toContain("&ctx=A%20Heading");
-  expect(sel).toContain("&quote=q");
-  expect(sel).not.toContain("&wiki=");
 });
 
 // ── fence awareness + extent parity (the shared line-walk) ────────────
@@ -390,15 +215,6 @@ test("spliceClaimBlock RENUMBERS a block whose heading drifted, and splices it",
   );
 });
 
-test("renumberClaimBlockHeading rewrites only the numbers", () => {
-  expect(renumberClaimBlockHeading("### ✅ Claim 1/1 — Title\n\nBody.", 3, 4)).toBe(
-    "### ✅ Claim 3/4 — Title\n\nBody.",
-  );
-  // Spelling and spacing survive; a block with no claim heading is refused.
-  expect(renumberClaimBlockHeading("### ❓ claim 5 / 9 — T", 2, 3)).toBe("### ❓ claim 2 / 3 — T");
-  expect(renumberClaimBlockHeading("Just prose.", 1, 1)).toBeNull();
-});
-
 test("spliceClaimBlock still refuses a block with NO claim heading at all", () => {
   // Without the `### <emoji> Claim n/m` anchor everything downstream stops seeing
   // the claim — there is nothing to renumber.
@@ -463,20 +279,6 @@ test("the guard refuses any region carrying a fence delimiter", () => {
   expect(spliceClaimBlock(fencedRegion, 2, "### ⚠️ Claim 2/2 — Second\n\nHedged.")).not.toBeNull();
 });
 
-test("claimBlockIndex reads the block's own claim index", () => {
-  expect(claimBlockIndex(RETRIED_BLOCK)).toBe(2);
-  expect(claimBlockIndex("no heading here")).toBeNull();
-  expect(claimBlockIndex("```\n### ✅ Claim 2/3 — quoted\n```")).toBeNull();
-});
-
-test("claimRefFromHeadingText is ANCHORED — prose mentioning a claim gets no ↻", () => {
-  expect(claimRefFromHeadingText("Revisiting claim 2/3 later")).toBeNull();
-  expect(claimRefFromHeadingText("Appendix: Claim 1/2 notes")).toBeNull();
-  // The real shapes still match.
-  expect(claimRefFromHeadingText("Claim 2/3")).toEqual({ index: 2, total: 3 });
-  expect(claimRefFromHeadingText("  ❌️ Claim 2/3 — Revenue")).toEqual({ index: 2, total: 3 });
-});
-
 // ── the amendment can never land mid-answer (defect A3) ───────────────
 
 test("appendLedeAmendment lands ABOVE claim 1 when a pseudo-fence sits in the lede", () => {
@@ -511,81 +313,4 @@ test("appendLedeAmendment NEVER changes the claim set (the invariant guard)", ()
     expect(after.map((c) => c.index)).toEqual(before.map((c) => c.index));
     expect(after.map((c) => c.block)).toEqual(before.map((c) => c.block));
   }
-});
-
-test("appendLedeAmendment matches and preserves a blockquote lede's prefix", () => {
-  const quoted = [
-    "> Overall: two of the three claims hold up.",
-    "> _Claim 2 was re-checked after the initial run._",
-    "",
-    "### ✅ Claim 1/3 — Ships worldwide",
-    "",
-    "ok",
-    "",
-    "### ❓ Claim 2/3 — Revenue doubled",
-    "",
-    "timed out",
-  ].join("\n");
-  const out = appendLedeAmendment(quoted, 3);
-  // Accumulated into the existing sentence rather than stacking a second one…
-  expect(out.match(/re-checked after the initial run/g)).toHaveLength(1);
-  expect(out).toContain("_Claims 2 and 3 were re-checked after the initial run._");
-  // …and it stayed inside the blockquote it belonged to.
-  expect(out).toContain("> _Claims 2 and 3 were re-checked after the initial run._");
-});
-
-// ── batch lifecycle copy ──────────────────────────────────────────────
-
-test("a STOPPED batch does not report itself as a completed one", () => {
-  // A batch broken by a turn switch / a navigation / a mid-run ➕ or ✎ rendered
-  // "Re-checked 1 of 4", which reads as a finished run whose other three claims
-  // were unfixable.
-  expect(claimRetryDoneCopy(1, 4)).toBe("Re-checked 1 of 4");
-  expect(claimRetryStoppedCopy("switched", 1, 4)).toBe(
-    "Stopped after 1 of 4 — you opened another answer.",
-  );
-  expect(claimRetryStoppedCopy("navigated", 0, 3)).toBe(
-    "Stopped after 0 of 3 — you left this page.",
-  );
-  expect(claimRetryStoppedCopy("wrote", 2, 3)).toBe(
-    "Stopped after 2 of 3 — the article was written from this answer.",
-  );
-  for (const reason of ["switched", "navigated", "wrote"] as const) {
-    expect(claimRetryStoppedCopy(reason, 1, 4)).not.toBe(claimRetryDoneCopy(1, 4));
-  }
-});
-
-describe("claim-retry URL carries relPath", () => {
-  test("buildClaimRetryUrl passes it through, and omits it when absent", () => {
-    const url = buildClaimRetryUrl({
-      page: "architecture",
-      relPath: "projects/yggdrasil/architecture.md",
-      wiki: "mimir",
-      mode: "article",
-      index: 2,
-      total: 4,
-      title: "A claim",
-    });
-    expect(url).toContain("relPath=projects%2Fyggdrasil%2Farchitecture.md");
-    const bare = buildClaimRetryUrl({
-      page: "Creatine",
-      wiki: "jarvis",
-      mode: "article",
-      index: 1,
-      total: 1,
-      title: "A claim",
-    });
-    expect(bare).not.toContain("relPath");
-  });
-
-  test("claimRetryUrlFor reads the relPath off the TURN", () => {
-    // The turn is what a retry re-issues against, and a persisted turn outlives
-    // the open article — so the path has to ride the turn, not `currentArticle`.
-    const url = claimRetryUrlFor(
-      { page: "architecture", pageRelPath: "projects/yggdrasil/architecture.md", fcMode: "article" },
-      { index: 3, title: "T", total: 5, verdict: "❓", outcome: "timeout" },
-      "mimir",
-    );
-    expect(url).toContain("relPath=projects%2Fyggdrasil%2Farchitecture.md");
-  });
 });

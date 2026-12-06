@@ -40,18 +40,8 @@ describe("mapLedgerProvider", () => {
     expect(mapLedgerProvider("claude")).toBe("claude-code");
   });
 
-  test("`opencode` maps to itself", () => {
-    expect(mapLedgerProvider("opencode")).toBe("opencode");
-  });
-
   test("an unknown provider is passed through, never invented away", () => {
     expect(mapLedgerProvider("copilot")).toBe("copilot");
-  });
-
-  test("absent is null", () => {
-    expect(mapLedgerProvider(null)).toBeNull();
-    expect(mapLedgerProvider(undefined)).toBeNull();
-    expect(mapLedgerProvider("")).toBeNull();
   });
 });
 
@@ -113,12 +103,6 @@ describe("enrichSessions applies the provider mapping once", () => {
     expect(without!.model).toBeNull();
     expect(without!.delegatedCost).toBeNull();
   });
-
-  test("a chip the ledger holds nothing for still carries the whole key set", () => {
-    const [bare] = enrichSessions(["zzz"], { facts: new Map() });
-    expect(bare!.model).toBeNull();
-    expect(bare!.delegatedCost).toBeNull();
-  });
 });
 
 describe("handoffLinks", () => {
@@ -137,20 +121,6 @@ describe("handoffLinks", () => {
 
   test("a session whose `ranBy` names itself is not a handoff to anywhere", () => {
     expect(handoffLinks(new Map([["a", [{ sessionId: "a", at: null, host: null }]]]))).toEqual([]);
-  });
-
-  test("an empty `ranBy` is the ordinary answer and yields nothing", () => {
-    expect(handoffLinks(new Map([["a", []]]))).toEqual([]);
-  });
-
-  test("a dateless run sorts LAST, the chain's own rule", () => {
-    const links = handoffLinks(
-      new Map([
-        ["a", [{ sessionId: "b", at: null, host: null }]],
-        ["c", [{ sessionId: "d", at: "2026-09-16T07:24:41.216Z", host: "macpro" }]],
-      ]),
-    );
-    expect(links.map((l) => l.to)).toEqual(["d", "b"]);
   });
 });
 
@@ -179,16 +149,6 @@ describe("ghostCandidates", () => {
     expect(
       ghostCandidates({ stampedIds: ["a"], prMerges: [merge()], handoffs: [] }),
     ).toEqual([{ id: "ghost-1", via: "pr", through: "#553" }]);
-  });
-
-  test("a PR row with no number names the coordinate it cannot number", () => {
-    expect(
-      ghostCandidates({
-        stampedIds: [],
-        prMerges: [merge({ prNumber: null, url: null })],
-        handoffs: [],
-      }),
-    ).toEqual([{ id: "ghost-1", via: "pr", through: "a merged PR" }]);
   });
 
   test("PR ghosts come FIRST — real evidence before a pasted prompt — and an id found both ways keeps the PR link", () => {

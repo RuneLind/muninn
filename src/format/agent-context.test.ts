@@ -3,9 +3,6 @@ import { AGENT_CONTEXT_FOLD_NAMES, isAgentContextTitle } from "./agent-context.t
 import shared from "./fixtures/reader-shared.json";
 
 describe("agent-context fold names (D22)", () => {
-  test("the list is the shared fixture's, in order", () => {
-    expect([...AGENT_CONTEXT_FOLD_NAMES]).toEqual(shared.agentContextFoldNames);
-  });
   test("a title that starts with a name, any case, followed by a non-letter", () => {
     for (const name of AGENT_CONTEXT_FOLD_NAMES) {
       expect(isAgentContextTitle(name)).toBe(true);

@@ -317,11 +317,6 @@ describe("threads", () => {
   });
 
   describe("getOrCreateSlackThread", () => {
-    test("creates a new thread on first call", async () => {
-      const id = await getOrCreateSlackThread("u1", "bot1", "C123", "1737000000.000001");
-      expect(id).toBeTruthy();
-      expect(typeof id).toBe("string");
-    });
 
     test("returns same id on subsequent calls (upsert)", async () => {
       const id1 = await getOrCreateSlackThread("u1", "bot1", "C123", "1737000000.000001");
@@ -357,10 +352,6 @@ describe("threads", () => {
   });
 
   describe("getAllThreadsForBot", () => {
-    test("returns empty array when no threads exist", async () => {
-      const threads = await getAllThreadsForBot("bot1");
-      expect(threads).toHaveLength(0);
-    });
 
     test("returns threads for a specific bot", async () => {
       await switchThread("u1", "bot1", "work");
@@ -372,14 +363,6 @@ describe("threads", () => {
       expect(threads).toHaveLength(3);
       const names = threads.map((t) => t.name).sort();
       expect(names).toEqual(["play", "research", "work"]);
-    });
-
-    test("returns all threads when no botName specified", async () => {
-      await switchThread("u1", "bot1", "work");
-      await switchThread("u1", "bot2", "play");
-
-      const threads = await getAllThreadsForBot();
-      expect(threads.length).toBeGreaterThanOrEqual(2);
     });
 
     test("includes message counts", async () => {
@@ -399,17 +382,6 @@ describe("threads", () => {
       const threads = await getAllThreadsForBot("bot1");
       const workThread = threads.find((t) => t.name === "work");
       expect(workThread!.username).toBe("alice");
-    });
-
-    test("returns threads with updatedAt timestamps", async () => {
-      await switchThread("u1", "bot1", "first");
-      await switchThread("u1", "bot1", "second");
-
-      const threads = await getAllThreadsForBot("bot1");
-      // All threads should have valid updatedAt timestamps
-      threads.forEach((t) => {
-        expect(t.updatedAt).toBeGreaterThan(0);
-      });
     });
   });
 

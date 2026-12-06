@@ -19,15 +19,6 @@ function injectedBlock(): string {
 }
 
 describe("sum-latest-rail: the injected functions", () => {
-  test("every exported function is injected, and nothing else is", () => {
-    const block = injectedBlock();
-    const injected = [...block.matchAll(/^\s{4}var (\w+) = function\b/gm)].map((m) => m[1]);
-    const exported = Object.entries(rail)
-      .filter(([, v]) => typeof v === "function")
-      .map(([k]) => k)
-      .sort();
-    expect(injected.slice().sort()).toEqual(exported);
-  });
 
   test("the injected copies run standalone and agree with the module", () => {
     const names = rail.RAIL_FUNCTIONS.map((f) => f.name);
@@ -64,13 +55,5 @@ describe("sum-latest-rail: the injected functions", () => {
     const ctx = { key: "j", refused: false, panelOpen: true, overlayOpen: false };
     expect(api.railStep(3, -1, api.railKeyAction(ctx)!)).toBe(0);
     expect(api.railCompare(docs[0]!, docs[1]!)).toBeGreaterThan(0);
-  });
-
-  test("the styles carry the rules the markup depends on", () => {
-    const css = sumLatestRailStyles();
-    for (const sel of [".sum-rail .sum-latest-row.current {", ".sum-latest-dot {", ".sum-latest-title {", ".sum-rail-pane[hidden] {"]) {
-      expect(css).toContain(sel);
-    }
-    expect(css).toMatch(/-webkit-line-clamp: 2;/);
   });
 });

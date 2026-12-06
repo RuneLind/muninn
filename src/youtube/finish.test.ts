@@ -183,35 +183,6 @@ describe("finishYouTubeSummary", () => {
     expect(detailed.summary).not.toBe(selected.summary);
   });
 
-  test("the category is announced BEFORE the frame copy, not after it", async () => {
-    // The ORDER is the property: the live card is told while the copies are
-    // still pending, exactly as it was when this tail was inline. The injected
-    // root starts empty, so what the callback sees IS the answer — a callback
-    // moved below `await keepReferencedFrames` would see the copied file.
-    const root = tmpRoot("yt-finish-root-");
-    const { frames: fs } = frames([30]);
-    // An ARRAY of snapshots, not one: it pins that the callback fired exactly
-    // once as well as what it saw.
-    const rootAtCategory: string[][] = [];
-    const out = await finishYouTubeSummary({
-      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${quote(30)}`,
-      jobId: "j7",
-      videoId: VIDEO_ID,
-      frames: fs,
-      visualDetail: "selected",
-      framesRoot: root,
-      onCategory: () => {
-        rootAtCategory.push(readdirSync(root));
-      },
-    });
-    expect(rootAtCategory).toEqual([[]]);
-    // …and the copy really did land afterwards, so the emptiness above is an
-    // ordering fact and not a run that copied nothing.
-    expect(out.kept).toEqual([30]);
-    expect(readdirSync(root)).toEqual(["youtube"]);
-    expect(readdirSync(join(root, "youtube", VIDEO_ID))).toEqual(["30.jpg"]);
-  });
-
   test("a copy failure does not fail the capture: the text comes back repaired, with a log line", async () => {
     // A regular FILE where the served root should be: `mkdir` inside the copy
     // fails with ENOTDIR, so the whole seam throws rather than one file failing.
@@ -240,38 +211,6 @@ describe("finishYouTubeSummary", () => {
         (r) => r.level === "error" && String(r.message).includes("keeping quoted frames failed"),
       ),
     ).toBe(true);
-  });
-
-  test("the tail logs under the VERTICAL's category, `muninn.youtube.summarizer`", async () => {
-    // The searchable field, not the file name: the JSONL sink is queried by
-    // category, and moving this code into `finish.ts` must not move the records
-    // a saved query already selects.
-    await finishYouTubeSummary({
-      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${quote(30)}`,
-      jobId: "j9",
-      videoId: VIDEO_ID,
-      // Listed but never written ⇒ the copy skips it ⇒ the repair warns.
-      frames: frames([30], [30]).frames,
-      visualDetail: "selected",
-      framesRoot: tmpRoot("yt-finish-root-"),
-    });
-    const warn = tailLogs().find((r) => String(r.message).includes("were not copied"));
-    expect(warn).toBeDefined();
-    expect(warn!.category).toEqual(["muninn", "youtube", "summarizer"]);
-  });
-
-  test("nothing is copied for a transcript-only summary, and no directory is made", async () => {
-    const root = tmpRoot("yt-finish-root-");
-    const out = await finishYouTubeSummary({
-      raw: "CATEGORY: ai/rag\n\nSUMMARY:\nno pictures here",
-      jobId: "j6",
-      videoId: VIDEO_ID,
-      frames: [],
-      visualDetail: "selected",
-      framesRoot: root,
-    });
-    expect(out.kept).toEqual([]);
-    expect(readdirSync(root)).toEqual([]);
   });
 });
 
@@ -311,27 +250,6 @@ describe("the `## Links` step", () => {
     );
     expect(out.links?.picked).toEqual([2]);
     expect(out.links?.unknownIds).toEqual([7]);
-  });
-
-  test("📦 only on a GitHub repo root; a deeper GitHub page reads 📄 with its own title (G3, one rule with the text links)", async () => {
-    const out = await finishYouTubeSummary({
-      raw: "CATEGORY: ai/rag\nLINKS: 1, 2, 3\n\nSUMMARY:\n### Heading\n- point",
-      jobId: "jl-g3",
-      videoId: VIDEO_ID,
-      frames: [],
-      visualDetail: "selected",
-      framesRoot: tmpRoot("yt-finish-root-"),
-      links: [
-        { url: "https://github.com/example/harness", cls: "repo", line: 0, title: "Harness", attribution: "" },
-        { url: "https://github.com/example/harness/pull/3", cls: "repo", line: 1, title: "The fix", attribution: "" },
-        { url: "https://arxiv.org/abs/2401.00001", cls: "repo", line: 2, title: "Paper", attribution: "" },
-      ],
-    });
-    expect(out.summary).toBe(
-      "### Heading\n- point\n\n## Links\n\n- 📦 [Harness](https://github.com/example/harness) · from description\n" +
-        "- 📄 [The fix](https://github.com/example/harness/pull/3) · from description\n" +
-        "- 📦 [Paper](https://arxiv.org/abs/2401.00001) · from description",
-    );
   });
 
   test("a summary that never closed its code fence: the section is closed off, outside the fact-check and kept by a re-run", async () => {

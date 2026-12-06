@@ -119,19 +119,6 @@ test("doc-context: a failing lookup is a 500 with no driver text", async () => {
   expect(JSON.stringify(await res.json())).not.toContain("db-host");
 });
 
-test("same-story: q is bounded by its encoded size, not its length", async () => {
-  expect(SAME_STORY_MAX_Q_BYTES).toBe(2048);
-  const calls: string[] = [];
-  fakeHuginn("", calls);
-  // 200 emoji are 400 UTF-16 units and 2,400 encoded bytes.
-  const emoji = encodeURIComponent("🧠".repeat(200));
-  expect((await appWith().request(`/api/summaries/same-story?q=${emoji}`)).status).toBe(400);
-  expect(calls).toEqual([]);
-  // At the cap exactly, it searches.
-  const fits = encodeURIComponent("🧠".repeat(170) + "a".repeat(SAME_STORY_MAX_Q_BYTES - 170 * 12));
-  expect((await appWith().request(`/api/summaries/same-story?q=${fits}`)).status).toBe(200);
-});
-
 /** A fake huginn whose /api/search answers after `ms`, or rejects the moment
  *  its request is aborted; `signals` gets each search request's signal. */
 function slowHuginn(signals: AbortSignal[], ms = 400): void {

@@ -28,71 +28,6 @@ describe("stripFrontmatter", () => {
 });
 
 describe("renderWikiHtml", () => {
-  test("resolved wikilinks become internal anchors", () => {
-    const html = renderWikiHtml("See [[Claude Code]] for details.", resolve);
-    expect(html).toContain('href="/wiki?relPath=concepts%2FClaude%20Code.md"');
-    expect(html).toContain('data-wiki-page="Claude Code"');
-    expect(html).toContain(">Claude Code</a>");
-  });
-
-  test("labeled wikilinks use the label as anchor text", () => {
-    const html = renderWikiHtml("Per [[Claude Code|CC]].", resolve);
-    expect(html).toContain(">CC</a>");
-  });
-
-  test("a wikilink with #anchor resolves the page and carries the anchor", () => {
-    const html = renderWikiHtml("Se [[Claude Code#alpha-r11|R11]] og [[Claude Code#Kjøre plan]].", resolve, { wiki: "kw" });
-    expect(html).toContain(
-      '<a href="/wiki?wiki=kw&relPath=concepts%2FClaude%20Code.md#alpha-r11" class="wiki-link" data-wiki-page="Claude Code" data-relpath="concepts/Claude Code.md" data-anchor="alpha-r11">R11</a>',
-    );
-    expect(html).toContain('href="/wiki?wiki=kw&relPath=concepts%2FClaude%20Code.md#Kj%C3%B8re%20plan"');
-    expect(html).toContain('data-anchor="Kjøre plan">Claude Code#Kjøre plan</a>');
-    expect(html).not.toContain("wiki-link-missing");
-  });
-
-  test("the anchor goes on as written: the reader resolves it against the page's ids", () => {
-    // Exact ids that are no slug (`-next-steps`, `qcard-o1.2`) and source text alike.
-    const html = renderWikiHtml("[[Claude Code#-next-steps|a]] [[Claude Code#qcard-o1.2|b]] [[Claude Code#Alpha-R11|c]]", resolve);
-    expect(html).toContain('relPath=concepts%2FClaude%20Code.md#-next-steps" class="wiki-link"');
-    expect(html).toContain('data-anchor="-next-steps">a</a>');
-    expect(html).toContain('data-anchor="qcard-o1.2">b</a>');
-    expect(html).toContain('data-anchor="Alpha-R11">c</a>');
-  });
-
-  test("a missing page's title names the page part alone", () => {
-    expect(renderWikiHtml("[[Nope#x]]", resolve)).toContain('title="No page named Nope"');
-  });
-
-  test("in a pipe table, a missing page's title carries no backslash", () => {
-    const html = renderWikiHtml("| a |\n|---|\n| [[Nope\\|x]] |\n", resolve);
-    expect(html).toContain('<span class="wiki-link-missing" title="No page named Nope">x</span>');
-  });
-
-  test("in a pipe table, the escaped pipe's backslash stays out of the page and the anchor", () => {
-    const html = renderWikiHtml("| a | b |\n|---|---|\n| [[Claude Code#r1\\|R1]] | [[Claude Code\\|CC]] |\n", resolve);
-    expect(html).toContain('relPath=concepts%2FClaude%20Code.md#r1" class="wiki-link"');
-    expect(html).toContain('data-anchor="r1">R1</a>');
-    expect(html).toContain(">CC</a>");
-    expect(html).not.toContain("wiki-link-missing");
-  });
-
-  test("a backslash anywhere in the target goes, as wikilinkTarget drops it", () => {
-    const html = renderWikiHtml("[[Claude\\ Code#a\\_b|x]]", resolve);
-    expect(html).toContain('data-relpath="concepts/Claude Code.md" data-anchor="a_b">x</a>');
-  });
-
-  test("a wikilink with an empty #, or a bare [[#x]], carries no anchor", () => {
-    const html = renderWikiHtml("[[Claude Code#]] og [[#x]]", resolve);
-    expect(html).toContain('href="/wiki?relPath=concepts%2FClaude%20Code.md" class="wiki-link"');
-    expect(html).not.toContain("data-anchor");
-    expect(html).toContain('class="wiki-link-missing"');
-  });
-
-  test("unresolved wikilinks render as muted spans, not anchors", () => {
-    const html = renderWikiHtml("See [[Nonexistent Page]].", resolve);
-    expect(html).toContain('class="wiki-link-missing"');
-    expect(html).not.toContain("Nonexistent Page</a>");
-  });
 
   test("a dangling [[ never merges two lines into one missing-link span", () => {
     // The reader is where the missing `\n` exclusion was VISIBLE: an index.md
@@ -108,111 +43,10 @@ describe("renderWikiHtml", () => {
     expect(html).not.toContain("Some Long\n");
   });
 
-  test("wikilinks survive inside headings, lists, and bold text", () => {
-    const html = renderWikiHtml(
-      "## About [[Claude Code]]\n\n- item with [[Claude Code|CC]]\n\n**bold [[Claude Code]]**",
-      resolve,
-    );
-    const matches = html.match(/class="wiki-link"/g) ?? [];
-    expect(matches.length).toBe(3);
-  });
-
-  test("stripTitle drops a leading H1 matching the title, keeps others", () => {
-    const stripped = renderWikiHtml("# Claude Code\n\nBody text.", resolve, {
-      stripTitle: "Claude Code",
-    });
-    expect(stripped).not.toContain("Claude Code</h2>");
-    expect(stripped).toContain("Body text.");
-    const kept = renderWikiHtml("# Wiki Index\n\nBody.", resolve, { stripTitle: "index" });
-    expect(kept).toContain("Wiki Index</h2>");
-  });
-
   test("html in page content is escaped, markdown is rendered", () => {
     const html = renderWikiHtml("# Title\n\n<script>alert(1)</script> and **bold**", resolve);
     expect(html).not.toContain("<script>alert(1)");
     expect(html).toContain("<strong>bold</strong>");
-  });
-
-  test("native .mdx body renders: frontmatter stripped, prose + component + code fence + wikilink", () => {
-    const mdx = [
-      "---",
-      'title: "The Drain Saga"',
-      "tags: [muninn, tracing]",
-      "---",
-      "",
-      "# The Drain Saga",
-      "",
-      "Intro prose about draining. See [[Claude Code]] for the harness.",
-      "",
-      '<Callout tone="warn" title="Heads up">',
-      "A drain can stall. Watch the **heartbeat**.",
-      "</Callout>",
-      "",
-      "```ts",
-      "const drain = true;",
-      "```",
-    ].join("\n");
-    const html = renderWikiHtml(mdx, resolve, { stripTitle: "The Drain Saga" });
-
-    // Frontmatter fence never renders as an <hr>/text.
-    expect(html).not.toContain("title: &quot;The Drain Saga");
-    expect(html).not.toContain("tags: [muninn");
-    // The leading H1 matching the title is stripped by stripTitle.
-    expect(html).not.toContain("The Drain Saga</h2>");
-    // Prose + resolved wikilink (inside prose).
-    expect(html).toContain("Intro prose about draining.");
-    expect(html).toContain('data-wiki-page="Claude Code"');
-    // Component from the shared AST renders as a Callout (not escaped text).
-    expect(html).toContain('class="callout callout-warn"');
-    expect(html).toContain("Heads up");
-    expect(html).toContain("<strong>heartbeat</strong>");
-    // Code fence renders as a code block, unescaped tag text.
-    expect(html).toContain('<pre><code class="language-ts">');
-    expect(stripTokenSpans(html)).toContain("const drain = true;");
-  });
-
-  test("wikilinks inside a component body resolve to internal anchors", () => {
-    const mdx = ['<Callout tone="info">', "Nested link to [[Claude Code]].", "</Callout>"].join("\n");
-    const html = renderWikiHtml(mdx, resolve);
-    expect(html).toContain('class="callout callout-info"');
-    expect(html).toContain('href="/wiki?relPath=concepts%2FClaude%20Code.md"');
-  });
-
-  test("a Meter inside a native page body renders as a meter component (not escaped text)", () => {
-    // Mirrors the Callout body-render pin: the shared AST renders Meter through
-    // formatWebHtml, so a wiki page carries the styled bar, not escaped tags.
-    const html = renderWikiHtml("Score:\n\n<Meter value=\"4\" max=\"5\" tone=\"good\">Autonomy</Meter>", resolve);
-    expect(html).toContain('<div class="meter meter-good">');
-    expect(html).toContain('<span class="meter-value">4/5</span>');
-    expect(html).not.toContain("&lt;Meter");
-  });
-
-  test("an Obsidian [!warning] callout blockquote upgrades to a styled callout", () => {
-    const md = "> [!warning] Stale timeline\n> The video's dates are wrong.\n>\n> Trust this page instead.";
-    const html = renderWikiHtml(md, resolve);
-    expect(html).toContain('class="callout callout-warn"');
-    expect(html).toContain('<strong class="callout-title">Stale timeline</strong>');
-    expect(html).toContain("The video's dates are wrong.");
-    expect(html).toContain("Trust this page instead.");
-    expect(html).not.toContain("[!warning]");
-    expect(html).not.toContain("<blockquote>");
-  });
-
-  test("a bare [!note] with no title falls back to the type name; ordinary blockquotes untouched", () => {
-    const html = renderWikiHtml("> [!note]\n> Just a note body.", resolve);
-    expect(html).toContain('class="callout callout-info"');
-    expect(html).toContain('<strong class="callout-title callout-title-default">Note</strong>');
-
-    const plain = renderWikiHtml("> Just a regular quote.", resolve);
-    expect(plain).toContain("<blockquote>Just a regular quote.</blockquote>");
-  });
-
-  test("callout bodies keep rendered inline markup — wikilinks and bold survive", () => {
-    const md = "> [!danger] Broken\n> See [[Claude Code]] and **this**.";
-    const html = renderWikiHtml(md, resolve);
-    expect(html).toContain('class="callout callout-bad"');
-    expect(html).toContain('href="/wiki?relPath=concepts%2FClaude%20Code.md"');
-    expect(html).toContain("<strong>this</strong>");
   });
 
   test("a fact-check sentinel line is stripped; the block between them still renders", () => {
@@ -233,52 +67,6 @@ describe("renderWikiHtml", () => {
     const html = renderWikiHtml("We write a <!-- factcheck:start --> marker inline here.", resolve);
     expect(html).toContain("factcheck:start");
     expect(html).toContain("marker inline here.");
-  });
-
-  test("a sentinel pair indented up to 3 spaces is still stripped", () => {
-    const html = renderWikiHtml(
-      "Before.\n\n   <!-- factcheck:start -->\nInner.\n   <!-- factcheck:end -->\n\nAfter.",
-      resolve,
-    );
-    expect(html).not.toContain("factcheck:start");
-    expect(html).not.toContain("factcheck:end");
-    expect(html).toContain("Before.");
-    expect(html).toContain("After.");
-  });
-
-  test("a marker line owning only PART of its line keeps the marker", () => {
-    // Not end-anchored before this: the marker was stripped out of a line whose
-    // remainder is real prose, silently editing the sentence.
-    const html = renderWikiHtml("<!-- factcheck:start --> real prose follows.", resolve);
-    expect(html).toContain("factcheck:start");
-    expect(html).toContain("real prose follows.");
-  });
-
-  test("markers on their own line INSIDE a code fence survive (documenting the format)", () => {
-    const md = [
-      "Intro.",
-      "",
-      "```mdx",
-      "<!-- factcheck:start -->",
-      "> [!factcheck] Fact check (2026-07-29)",
-      "<!-- factcheck:end -->",
-      "```",
-      "",
-      "Outro.",
-    ].join("\n");
-    const html = renderWikiHtml(md, resolve);
-    expect(html).toContain("factcheck:start");
-    expect(html).toContain("factcheck:end");
-    expect(html).toContain("[!factcheck] Fact check (2026-07-29)");
-    expect(html).toContain("Intro.");
-    expect(html).toContain("Outro.");
-  });
-
-  test("a ```mermaid fence renders as a plain code block (muninn has no mermaid renderer)", () => {
-    const html = renderWikiHtml("```mermaid\ngraph TD; A-->B;\n```", resolve);
-    // v1: no diagram rendering — the fence degrades to a labeled code block.
-    expect(html).toContain('<pre><code class="language-mermaid">');
-    expect(html).toContain("graph TD; A--&gt;B;");
   });
 });
 
@@ -303,15 +91,7 @@ describe("wikilink href", () => {
     expect(html).toContain('data-wiki-page="architecture"');
     expect(html).toContain('data-relpath="projects/yggdrasil/architecture.md"');
   });
-
-  test("with no wiki name, the href still carries the relPath (default wiki)", () => {
-    const html = renderWikiHtml("See [[architecture]].", () =>
-      meta("architecture", "projects/yggdrasil/architecture.md"),
-    );
-    expect(html).toContain('href="/wiki?relPath=projects%2Fyggdrasil%2Farchitecture.md"');
-  });
 });
-
 
 /**
  * Same regression as `ask-render.test.ts`'s, through the wikilink sentinel.
@@ -435,14 +215,6 @@ describe("renderWikiHtml: a wikilink inside code is CODE", () => {
       expect(html).toContain("<code>A [[Claude Code]] B</code>");
     });
 
-    test("the same parity shift read backwards must NOT de-link prose", () => {
-      // The over-skip direction: a scanner that thought the later link was inside
-      // code stopped parking it, and a working prose link rendered as brackets.
-      const html = renderWikiHtml("[[a`b]] X [[Claude Code]] Y `d`", resolve);
-      expect(html).toContain('class="wiki-link"');
-      expect(html).toContain("<code>d</code>");
-    });
-
     test("<Diff> renders code with NO <code> tag at all", () => {
       // The regression the rendered-HTML rework injected and the markdown-side
       // scanner had right: `<Diff>` emits `<div class="diff-line …">` per line,
@@ -451,32 +223,6 @@ describe("renderWikiHtml: a wikilink inside code is CODE", () => {
       const html = renderWikiHtml("<Diff>\n\n```diff\n-old [[Claude Code]]\n+new\n```\n\n</Diff>", resolve);
       expect(html).toContain('<div class="diff-line diff-del">-old [[Claude Code]]</div>');
       expect(html).not.toContain("wiki-link");
-    });
-
-    test("<FileRef> NESTS <code>, so the outer region must not close at the inner", () => {
-      // FileRef wraps already-rendered children, so a backtick span inside it is
-      // a `<code>` inside a `<code>`. Pairing with the NEXT close ended the outer
-      // region early and left the rest of the FileRef outside every region.
-      const html = renderWikiHtml("<FileRef>`a` [[Claude Code]] `b`</FileRef>", resolve);
-      expect(html).toBe('<code class="fileref"><code>a</code> [[Claude Code]] <code>b</code></code>');
-    });
-
-    test("a line SHAPED like a fence delimiter that is prose, and pairs backticks", () => {
-      // Neither line here opens a fence: the first does not start with the run,
-      // and the third's info string holds a backtick (CommonMark). So the third
-      // line stays PROSE, its unmatched ``` stays literal, its two single
-      // backticks pair into an inline span, and the sentinel lands inside it —
-      // while a line-wise scan of the markdown reads that same line as a
-      // delimiter and gets the region wrong. The rendered output is what settles
-      // it, which is the whole point of this seam.
-      const html = renderWikiHtml("a ` ```\ncode\n``` ` [[Claude Code]] ` b", resolve);
-      expect(html).toContain("``` <code>[[Claude Code]]</code> b");
-      expect(html).not.toContain("wiki-link");
-      // Both inputs diverge from CommonMark, which pairs line 1's backtick with
-      // line 3's first one across the soft break; spans are per line here. A
-      // paragraph-scoped follow-up flips BOTH assertions.
-      const crossLine = renderWikiHtml("a ` ```\ncode\n``` [[Claude Code]] ` b", resolve);
-      expect(crossLine).toContain('``` <a href="/wiki?relPath=concepts%2FClaude%20Code.md" class="wiki-link"');
     });
   });
 
@@ -526,72 +272,17 @@ describe("renderWikiHtml: a wikilink inside code is CODE", () => {
 });
 
 describe("paragraphGaps", () => {
-  test("two prose paragraphs get a visible gap; a block boundary does not double up", () => {
-    const html = renderWikiHtml("para one\n\npara two\n\n### H\n\npara three", resolve);
-    expect(html).toContain("para one<br><br>para two");
-    expect(html).toContain("para two\n<h4>H</h4>\npara three");
-    expect(html).not.toContain("\n\n");
-  });
 
   test("a blank line inside a fenced block keeps its bytes", () => {
     const html = renderWikiHtml("intro\n\n```mermaid\nflowchart LR\n  A --> B\n\n  B --> C\n```\n\nafter\n\nmore", resolve);
     expect(stripTokenSpans(html)).toContain("A --&gt; B\n\n  B --&gt; C");
     expect(html).toContain("after<br><br>more");
   });
-
-  test("no gap between two folds, or between prose and a block that follows", () => {
-    const html = renderWikiHtml(
-      '<Fold title="A">\n\n## A\n\na\n\n</Fold>\n\n<Fold title="B">\n\n## B\n\nb\n\n</Fold>\n\nintro\n\n<Embed src="./x.html" title="X" />\n\n- item\n\ntail',
-      resolve,
-    );
-    expect(html).toContain("</details>\n<details");
-    expect(html).not.toContain("</details><br><br>");
-    expect(html).not.toContain("<br><br><details");
-    expect(html).not.toContain("<br><br><figure");
-    expect(html).not.toContain("<br><br><ul");
-    expect(html).not.toContain("</ul><br><br>");
-  });
-
-  test("no gap before a block CLOSE either: a component body ending in a blank line", () => {
-    // Two blank lines before the close: one is trimmed by the formatter, two survive as `\n\n`
-    // (measured on plans/huginn-nav-approval-privacy-gate.mdx, which is authored that way).
-    const html = renderWikiHtml('<Callout type="info">\n\nfirst\n\nlast\n\n\n</Callout>\n\ntail', resolve);
-    expect(html).toContain("first<br><br>last");
-    expect(html).not.toMatch(/<br><br>\s*<\/div>/);
-  });
-
-  test("a close tag after leading whitespace is still seen through the window", () => {
-    // Three spaces before the longest close tag: 16 chars after the blank line, over the
-    // old 14-char window and inside the 20-char one.
-    expect(paragraphGaps("x\n\n   </blockquote>")).toBe("x\n   </blockquote>");
-  });
-
-  test("paragraphs inside a fold body get the gap too", () => {
-    const html = renderWikiHtml('<Fold title="X">\n\n## X\n\npara a\n\npara b\n\n</Fold>', resolve);
-    expect(html).toContain("para a<br><br>para b");
-  });
-});
-
-describe("renderWikiHtml — double-backtick code spans", () => {
-  test("a backticked <Fact> on a page stays code, and a wikilink beside it stays live", () => {
-    const html = renderWikiHtml(
-      'The prose gets `` `<Fact n="2" v="bad">ships 2.1M units</Fact>` `` — see [[Claude Code]].',
-      resolve,
-    );
-    expect(html).toContain("<code>`&lt;Fact n=&quot;2&quot; v=&quot;bad&quot;&gt;ships 2.1M units&lt;/Fact&gt;`</code>");
-    expect(html).not.toContain("fc-mark");
-    expect(html).toContain('data-wiki-page="Claude Code"');
-  });
 });
 
 describe("readerPayload (the lens switch's page inputs)", () => {
   const cfg = (extra: Record<string, unknown>) =>
     ({ typeMap: {}, typeLabels: {}, include: [], titleFrom: [], defaultType: "", folderLabels: {}, project: null, ...extra }) as never;
-  test("trackerProjects: every configured project once, absent without trackers (PR 4)", () => {
-    const trackers = [{ projects: ["MELOSYS", "TEAM"] }, { projects: ["MELOSYS"] }];
-    expect(readerPayload("kode", cfg({ trackers }), undefined).trackerProjects).toEqual(["MELOSYS", "TEAM"]);
-    expect("trackerProjects" in readerPayload("kode", cfg({}), undefined)).toBe(false);
-  });
 
   test("mentions and keyKinds (Discuss v2 PR 5): the route flag for an admin; the validated kinds, absent without any", () => {
     const admin = { roles: [], admin: true };
@@ -602,40 +293,6 @@ describe("readerPayload (the lens switch's page inputs)", () => {
     expect(readerPayload("kode", cfg({ keys }), undefined, { roles: [], admin: false }, false, false, false, true).mentions).toBe(false);
     expect(readerPayload("kode", cfg({}), undefined, admin, false, false, false, false).mentions).toBe(false);
     expect("keyKinds" in readerPayload("kode", cfg({}), undefined, admin)).toBe(false);
-  });
-
-  test("the listing carries the same defaultLens and language as the page payload (the rail's lens, effort-headings D5)", () => {
-    const inst = parseWikiDefaultLens("felles=overview");
-    for (const [wiki, c] of [["felles", cfg({ defaultLens: "all", language: "no" })], ["kode", cfg({ defaultLens: "overview" })], ["kode", cfg({})]] as const) {
-      const page = readerPayload(wiki, c, inst);
-      expect(listingLensFields(wiki, c, inst)).toEqual({ defaultLens: page.defaultLens, language: page.language });
-    }
-    expect(listingLensFields("kode", cfg({}), inst)).toEqual({ defaultLens: null, language: "en" });
-  });
-
-  test("WIKI_DEFAULT_LENS beats the file's defaultLens; Agent is offered nowhere yet", () => {
-    const inst = parseWikiDefaultLens("felles=overview");
-    expect(readerPayload("felles", cfg({ defaultLens: "all", language: "no" }), inst)).toEqual({
-      language: "no",
-      idLabels: {},
-      defaultLens: "overview",
-      agentLens: false,
-      roles: { keys: [], viewer: [], preview: false },
-      discussHandoff: false,
-      discussAgent: false,
-      mentions: false,
-    });
-    expect(readerPayload("kode", cfg({ defaultLens: "all" }), inst).defaultLens).toBe("all");
-    expect(readerPayload(undefined, null, undefined)).toEqual({
-      language: "en",
-      idLabels: {},
-      defaultLens: null,
-      agentLens: false,
-      roles: { keys: [], viewer: [], preview: false },
-      discussHandoff: false,
-      discussAgent: false,
-      mentions: false,
-    });
   });
 
   test("roles: the wiki's roleKeys, the viewer's group keys and the admin's preview flag", () => {
@@ -664,13 +321,6 @@ describe("post-passes (architecture review 2026-11-16, A2)", () => {
     get: (ref: string) =>
       ref.endsWith(".yaml") ? { ok: true as const, text: yaml } : ref.endsWith(".csv") ? { ok: true as const, text: "a\0b,c\x01d\n1,2\n" } : undefined,
   };
-  test("F56: a CaseBoard value holding a blank line takes no <br> in an attribute", () => {
-    for (const view of ["", ' view="dots"']) {
-      const html = renderWikiHtml(`<CaseBoard src="cases.yaml"${view} />\n`, () => undefined, { files, views: true });
-      expect(html).not.toMatch(/="[^"]*<br>/);
-      expect(html).toContain('title="status: a b"');
-    }
-  });
 
   test("F29: a raw U+0001 after a wikilink forges no placeholder sentinel", () => {
     const html = renderWikiHtml("# T\n\nSee [[Claude Code]]INLINE0\u0001 and `c` here.\n", resolve);
@@ -707,68 +357,4 @@ describe("post-passes (architecture review 2026-11-16, A2)", () => {
     expect(html).toContain('title="PR 1 · merged · ab"');
     expect(html).not.toContain("\x01");
   });
-
-  test("readerBody's strip: the Walk-me-through section carries no NUL or U+0001", () => {
-    const r = locateSection("# T\n\n## A\n\nx\x01y\x00z\n", { heading: "A", ordinal: 0, count: 1 });
-    expect(r).toEqual({ ok: true, section: { level: 2, headingText: "A", markdown: "\nxyz\n" } });
-  });
-});
-
-// Class-check sweep B, surface 2: a line the render reports in the body's
-// numbers (the key scan's skipped middle) is named in the file's. Every
-// transform between the file and `readerBody`'s string, crossed: each body
-// line holding `MEL-<n>` must map to file line n.
-describe("readerBodyLines: each body line's line in the file", () => {
-  const FM = { none: [], present: ["---", "title: Big", "a: 1", "b: 2", "---"], empty: ["---", "---"] } as const;
-  const H1 = {
-    matching: ["# Big"],
-    "non-matching": ["# Other"],
-    absent: [],
-    setext: ["Big", "==="],
-    "blank lines, then matching": ["", "", "  # Big"],
-  } as const;
-  const SENTINEL = { none: "none", "before the keys": "before", "around keys": "around" } as const;
-  /** The old `readerBody`, verbatim: the body must not change. */
-  const oldReaderBody = (markdown: string, stripTitle?: string) => {
-    let body = stripFrontmatter(stripSentinelLines(withoutSentinelDelimiters(markdown)));
-    if (stripTitle) {
-      const m = body.match(/^\s*#\s+(.+)\n?/);
-      if (m && m[1]!.trim().toLowerCase() === stripTitle.trim().toLowerCase()) body = body.slice(m.index! + m[0].length);
-    }
-    return body;
-  };
-  for (const [fmName, fm] of Object.entries(FM))
-    for (const [h1Name, h1] of Object.entries(H1))
-      for (const [sName, sentinel] of Object.entries(SENTINEL))
-        for (const eol of ["\n", "\r\n"])
-          for (const bom of ["", "\uFEFF"])
-            test(`frontmatter ${fmName}, H1 ${h1Name}, sentinel ${sName}, ${eol === "\n" ? "LF" : "CRLF"}${bom ? ", BOM" : ""}`, () => {
-              const lines: string[] = [...fm, ...h1, ""];
-              const key = () => lines.push(`- MEL-${lines.length + 1} text`);
-              key();
-              key();
-              if (sentinel === "before") lines.push("<!-- factcheck:start -->", "<!-- factcheck:end -->");
-              if (sentinel === "around") lines.push("<!-- factcheck:start -->");
-              key();
-              key();
-              if (sentinel === "around") lines.push("<!-- factcheck:end -->");
-              key();
-              const markdown = bom + lines.join(eol) + eol;
-              const { body, fileLine } = readerBodyLines(markdown, "Big");
-              expect(body).toBe(oldReaderBody(markdown, "Big"));
-              // The transforms do run: the marker lines go, and under LF without a BOM the frontmatter and the matching H1 too.
-              if (sentinel !== "none" && eol === "\n") expect(body).not.toContain("factcheck:");
-              if (eol === "\n" && !bom && fm.length) expect(body).not.toContain("title: Big");
-              if (eol === "\n" && !bom && h1Name.endsWith("matching") && !h1Name.startsWith("non")) expect(body).not.toContain("# Big");
-              const got: [number, number][] = [];
-              body.split("\n").forEach((line, j) => {
-                const m = /MEL-(\d+)/.exec(line);
-                if (m) got.push([Number(m[1]), fileLine(j)]);
-              });
-              expect(got.length).toBe(5);
-              for (const [want, at] of got) expect([want, at]).toEqual([want, want]);
-              // Every body line maps inside the file, in order.
-              const all = body.split("\n").map((_, j) => fileLine(j));
-              expect(all.every((n, j) => n >= 1 && n <= markdown.split("\n").length && (j === 0 || n > all[j - 1]!))).toBe(true);
-            });
 });

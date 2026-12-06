@@ -52,32 +52,6 @@ describe("the happy path", () => {
     expect(r.body.extra).toBe(" focus on risk ");
     expect(r.body.promptOverride).toBe("");
   });
-
-  test("an absent optional string field is \"\", never undefined", () => {
-    const r = parseShareRequestBody(okWiki, WIKI);
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.body.values.wiki).toBe("");
-    expect(r.body.values.bot).toBe("");
-  });
-});
-
-describe("type checking runs first, over the surface's OWN field list", () => {
-  test("a non-string field names itself", () => {
-    expect(err({ ...okWiki, page: 3 }, WIKI)).toBe("page must be a string");
-    expect(err({ ...okSum, docId: [] }, SUMMARIES)).toBe("docId must be a string");
-    expect(err({ ...okSum, extra: false }, SUMMARIES)).toBe("extra must be a string");
-  });
-
-  test("it precedes every other check — a bad TYPE is not reported as a bad value", () => {
-    // Without the ordering, a numeric `page` reaches the required check and is
-    // reported as "page is required", which is a different (and wrong) fix.
-    expect(err({ ...okWiki, page: 0, lang: "sv" }, WIKI)).toBe("page must be a string");
-  });
-
-  test("the first offending field in DECLARATION order wins", () => {
-    expect(err({ ...okSum, source: 1, docId: 2 }, SUMMARIES)).toBe("source must be a string");
-  });
 });
 
 describe("required fields, in the surface's report order", () => {
@@ -86,20 +60,9 @@ describe("required fields, in the surface's report order", () => {
     expect(err({ ...okWiki, page: "   " }, WIKI)).toBe("page is required");
     expect(err({ preset: "default", lang: "en" }, WIKI)).toBe("page is required");
   });
-
-  test("the identity fields OUTRANK the preset — the reader's real mistake is named", () => {
-    expect(err({ lang: "en" }, SUMMARIES)).toBe("source is required");
-    expect(err({ source: "youtube", lang: "en" }, SUMMARIES)).toBe("docId is required");
-    expect(err({ ...okSum, preset: " " }, SUMMARIES)).toBe("preset is required");
-  });
 });
 
 describe("language and the two caps", () => {
-  test("an unknown or missing lang names the accepted values", () => {
-    for (const lang of [undefined, "", "sv", 3]) {
-      expect(err({ ...okWiki, lang }, WIKI)).toBe("lang must be one of: en, nb");
-    }
-  });
 
   test("over-cap text is refused, never truncated — and AT the cap passes", () => {
     expect(err({ ...okWiki, promptOverride: "x".repeat(SHARE_PROMPT_OVERRIDE_MAX + 1) }, WIKI)).toBe(

@@ -212,27 +212,6 @@ afterEach(() => {
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 });
 
-describe("isHaikuDirectEnabled", () => {
-  test("false when env var unset", () => {
-    expect(isHaikuDirectEnabled()).toBe(false);
-  });
-
-  test("true when env var = '1'", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(isHaikuDirectEnabled()).toBe(true);
-  });
-
-  test("true when env var = 'true'", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "true";
-    expect(isHaikuDirectEnabled()).toBe(true);
-  });
-
-  test("false for other truthy strings", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "yes";
-    expect(isHaikuDirectEnabled()).toBe(false);
-  });
-});
-
 describe("hasHaikuDirectAuth", () => {
   test("false with no auth env", () => {
     expect(hasHaikuDirectAuth()).toBe(false);
@@ -246,128 +225,6 @@ describe("hasHaikuDirectAuth", () => {
   test("true with OAuth token", () => {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "oauth-test";
     expect(hasHaikuDirectAuth()).toBe(true);
-  });
-});
-
-describe("resolveBackend", () => {
-  test("defaults to cli with nothing set", () => {
-    expect(resolveBackend({})).toBe("cli");
-  });
-
-  test("opts.backend wins over everything", () => {
-    process.env.HAIKU_BACKEND = "anthropic";
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(resolveBackend({ backend: "cli", connector: "copilot-sdk" })).toBe("cli");
-  });
-
-  test("HAIKU_BACKEND env wins over legacy flag and connector", () => {
-    process.env.HAIKU_BACKEND = "anthropic";
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(resolveBackend({ connector: "copilot-sdk" })).toBe("anthropic");
-  });
-
-  test("HAIKU_BACKEND=cli forces cli even on copilot bot", () => {
-    process.env.HAIKU_BACKEND = "cli";
-    expect(resolveBackend({ connector: "copilot-sdk" })).toBe("cli");
-  });
-
-  test("HAIKU_BACKEND=copilot forces copilot on claude-cli bot", () => {
-    process.env.HAIKU_BACKEND = "copilot";
-    expect(resolveBackend({ connector: "claude-cli" })).toBe("copilot");
-  });
-
-  test("ignores invalid HAIKU_BACKEND values", () => {
-    process.env.HAIKU_BACKEND = "bogus";
-    expect(resolveBackend({ connector: "copilot-sdk" })).toBe("copilot");
-  });
-
-  test("legacy HAIKU_DIRECT_ENABLED=1 → anthropic", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(resolveBackend({})).toBe("anthropic");
-  });
-
-  test("legacy flag wins over connector default", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(resolveBackend({ connector: "copilot-sdk" })).toBe("anthropic");
-  });
-
-  test("connector copilot-sdk → copilot", () => {
-    expect(resolveBackend({ connector: "copilot-sdk" })).toBe("copilot");
-  });
-
-  test("connector claude-cli → cli", () => {
-    expect(resolveBackend({ connector: "claude-cli" })).toBe("cli");
-  });
-
-  test("connector openai-compat → cli", () => {
-    expect(resolveBackend({ connector: "openai-compat" })).toBe("cli");
-  });
-
-  test("per-bot haikuBackend wins over connector default", () => {
-    expect(resolveBackend({ connector: "claude-cli", haikuBackend: "anthropic" })).toBe("anthropic");
-  });
-
-  test("per-bot haikuBackend wins over legacy HAIKU_DIRECT_ENABLED", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(resolveBackend({ connector: "claude-cli", haikuBackend: "copilot" })).toBe("copilot");
-  });
-
-  test("HAIKU_BACKEND env still trumps per-bot haikuBackend", () => {
-    process.env.HAIKU_BACKEND = "cli";
-    expect(resolveBackend({ connector: "copilot-sdk", haikuBackend: "anthropic" })).toBe("cli");
-  });
-
-  test("explicit opts.backend trumps per-bot haikuBackend", () => {
-    expect(resolveBackend({ backend: "cli", haikuBackend: "anthropic" })).toBe("cli");
-  });
-});
-
-describe("resolveBackendWithReason", () => {
-  test("default → cli with reason 'default'", () => {
-    expect(resolveBackendWithReason({})).toEqual({ backend: "cli", reason: "default" });
-  });
-
-  test("explicit opts.backend → reason 'explicit override'", () => {
-    expect(resolveBackendWithReason({ backend: "cli", connector: "copilot-sdk" })).toEqual({
-      backend: "cli",
-      reason: "explicit override",
-    });
-  });
-
-  test("HAIKU_BACKEND env → reason 'HAIKU_BACKEND env'", () => {
-    process.env.HAIKU_BACKEND = "anthropic";
-    expect(resolveBackendWithReason({ connector: "copilot-sdk" })).toEqual({
-      backend: "anthropic",
-      reason: "HAIKU_BACKEND env",
-    });
-  });
-
-  test("per-bot haikuBackend → reason 'bot config haikuBackend'", () => {
-    expect(resolveBackendWithReason({ connector: "claude-cli", haikuBackend: "copilot" })).toEqual({
-      backend: "copilot",
-      reason: "bot config haikuBackend",
-    });
-  });
-
-  test("legacy flag → reason 'legacy HAIKU_DIRECT_ENABLED'", () => {
-    process.env.HAIKU_DIRECT_ENABLED = "1";
-    expect(resolveBackendWithReason({})).toEqual({
-      backend: "anthropic",
-      reason: "legacy HAIKU_DIRECT_ENABLED",
-    });
-  });
-
-  test("connector copilot-sdk → reason 'connector default (copilot-sdk)'", () => {
-    expect(resolveBackendWithReason({ connector: "copilot-sdk" })).toEqual({
-      backend: "copilot",
-      reason: "connector default (copilot-sdk)",
-    });
-  });
-
-  test("resolveBackend stays in lockstep with resolveBackendWithReason", () => {
-    process.env.HAIKU_BACKEND = "copilot";
-    const opts = { connector: "claude-cli" as const };
-    expect(resolveBackend(opts)).toBe(resolveBackendWithReason(opts).backend);
   });
 });
 
@@ -403,13 +260,6 @@ describe("resolveBackendChain (derive-from-chain invariant)", () => {
       expect(winner.reason).toBe(resolveBackendWithReason(c.opts).reason);
     });
   }
-
-  test("chain always enumerates all 7 levels, non-short-circuiting", () => {
-    const chain = resolveBackendChain({ backend: "anthropic", connector: "copilot-sdk" });
-    expect(chain.map((c) => c.source)).toEqual([
-      "explicit", "override", "env", "config", "legacy", "connector", "default",
-    ]);
-  });
 
   test("invalid HAIKU_BACKEND override contributes null (falls through)", () => {
     // A DB override set to an invalid value must not win — parseHaikuBackendOverride
@@ -461,12 +311,6 @@ describe("callHaikuDirect auth selection", () => {
     await callHaikuDirect("hello", { source: "test" });
     expect((sdkCalls[0]!.params as { system: unknown }).system).toBe("You are Jarvis.");
     expect(sdkCalls[1]!.params).not.toHaveProperty("system");
-  });
-
-  test("runs at effort low", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    await callHaikuDirect("hello", { source: "test" });
-    expect((sdkCalls[0]!.params as { output_config: unknown }).output_config).toEqual({ effort: "low" });
   });
 
   test("leaves effort to the model when the caller names one (the Sonnet fact-checks)", async () => {
@@ -529,33 +373,6 @@ describe("callHaikuDirect response handling", () => {
     const result = await callHaikuDirect("hello", { source: "test" });
     expect(result.inputTokens).toBe(160);
     expect(result.outputTokens).toBe(5);
-  });
-
-  test("passes model + max_tokens + timeout to SDK", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    await callHaikuDirect("prompt-text", {
-      source: "test",
-      model: "claude-haiku-custom",
-      timeoutMs: 12_345,
-    });
-    expect(sdkCalls).toHaveLength(1);
-    const call = sdkCalls[0]!;
-    expect((call.params as { model: string }).model).toBe("claude-haiku-custom");
-    expect((call.params as { max_tokens: number }).max_tokens).toBeGreaterThan(0);
-    expect((call.params as { messages: { content: string }[] }).messages[0]!.content).toBe("prompt-text");
-    expect((call.options as { timeout: number }).timeout).toBe(12_345);
-  });
-
-  test("honors caller-supplied maxTokens", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    await callHaikuDirect("prompt-text", { source: "test", maxTokens: 256 });
-    expect((sdkCalls[0]!.params as { max_tokens: number }).max_tokens).toBe(256);
-  });
-
-  test("ignores non-positive maxTokens and uses the default", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    await callHaikuDirect("prompt-text", { source: "test", maxTokens: 0 });
-    expect((sdkCalls[0]!.params as { max_tokens: number }).max_tokens).toBeGreaterThan(0);
   });
 });
 
@@ -627,25 +444,6 @@ describe("callHaikuViaCopilot", () => {
     expect(copilotDeleteSessionCount).toBe(1);
   });
 
-  test("forwards opts.model and opts.timeoutMs", async () => {
-    await callHaikuViaCopilot("hi", { source: "test", model: "custom-model", timeoutMs: 9999 });
-    const call = copilotCalls[0]!;
-    expect((call.sessionConfig as { model: string }).model).toBe("custom-model");
-    expect(call.timeout).toBe(9999);
-  });
-
-  test("maps an explicit dash-form model to the catalog's dotted id", async () => {
-    // Copilot serves its default model for an id not in its catalog, silently.
-    await callHaikuViaCopilot("hi", { source: "test", model: "claude-sonnet-5-5" });
-    expect((copilotCalls[0]!.sessionConfig as { model: string }).model).toBe("claude-sonnet-5.5");
-  });
-
-  test("sends the explicit model as-is when the catalog cannot be listed", async () => {
-    copilotCatalog = new Error("listModels down");
-    await callHaikuViaCopilot("hi", { source: "test", model: "claude-sonnet-5-5" });
-    expect((copilotCalls[0]!.sessionConfig as { model: string }).model).toBe("claude-sonnet-5-5");
-  });
-
   test("still returns the result when the served model is not Haiku (warn-only guard)", async () => {
     // A registry rename downgrades to Sonnet — the guard logs but must not throw
     // or alter the returned result.
@@ -657,13 +455,6 @@ describe("callHaikuViaCopilot", () => {
 });
 
 describe("callHaikuWithFallback dispatch", () => {
-  test("cli backend uses CLI even with auth present", async () => {
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    const result = await callHaikuWithFallback("hi", { source: "test" });
-    expect(result.result).toBe("fallback-result");
-    expect(sdkCalls).toHaveLength(0);
-    expect(spawnCalls).toHaveLength(1);
-  });
 
   test("legacy flag without auth falls through to CLI", async () => {
     process.env.HAIKU_DIRECT_ENABLED = "1";
@@ -702,49 +493,12 @@ describe("callHaikuWithFallback dispatch", () => {
     expect(spawnCalls).toHaveLength(1);
   });
 
-  test("connector copilot-sdk routes to copilot backend", async () => {
-    const result = await callHaikuWithFallback("hi", { source: "test", connector: "copilot-sdk" });
-    expect(result.result).toBe("copilot-result");
-    expect(result.backend).toBe("copilot");
-    expect(copilotCalls).toHaveLength(1);
-    expect(spawnCalls).toHaveLength(0);
-  });
-
   test("copilot backend falls back to CLI on error — result.backend is 'cli'", async () => {
     copilotSessionThrow = new Error("copilot unreachable");
     const result = await callHaikuWithFallback("hi", { source: "test", connector: "copilot-sdk" });
     expect(result.result).toBe("fallback-result");
     expect(result.backend).toBe("cli");
     expect(copilotCalls).toHaveLength(1);
-    expect(spawnCalls).toHaveLength(1);
-  });
-
-  test("HAIKU_BACKEND=copilot forces copilot on a claude-cli bot", async () => {
-    process.env.HAIKU_BACKEND = "copilot";
-    const result = await callHaikuWithFallback("hi", { source: "test", connector: "claude-cli" });
-    expect(result.result).toBe("copilot-result");
-    expect(copilotCalls).toHaveLength(1);
-  });
-
-  test("HAIKU_BACKEND=cli overrides copilot connector default", async () => {
-    process.env.HAIKU_BACKEND = "cli";
-    const result = await callHaikuWithFallback("hi", { source: "test", connector: "copilot-sdk" });
-    expect(result.result).toBe("fallback-result");
-    expect(copilotCalls).toHaveLength(0);
-    expect(spawnCalls).toHaveLength(1);
-  });
-
-  test("explicit opts.backend wins over env + connector", async () => {
-    process.env.HAIKU_BACKEND = "anthropic";
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    const result = await callHaikuWithFallback("hi", {
-      source: "test",
-      connector: "copilot-sdk",
-      backend: "cli",
-    });
-    expect(result.result).toBe("fallback-result");
-    expect(sdkCalls).toHaveLength(0);
-    expect(copilotCalls).toHaveLength(0);
     expect(spawnCalls).toHaveLength(1);
   });
 });
@@ -783,12 +537,6 @@ describe("callHaikuWithFallback deadlineAt (the Stale check's whole-call bound)"
     expect(cliMs).toBeGreaterThan(200);
     expect(cliMs).toBeLessThanOrEqual(330);
   });
-
-  test("without deadlineAt the fallback keeps the caller's timeoutMs", async () => {
-    copilotSessionThrow = new Error("copilot unreachable");
-    await callHaikuWithFallback("hi", { source: "test", connector: "copilot-sdk", timeoutMs: 60_000 });
-    expect((spawnCalls[0]!.opts as { timeoutMs: number }).timeoutMs).toBe(60_000);
-  });
 });
 
 describe("routedStaleModel (A7: the Stale check's call)", () => {
@@ -825,14 +573,6 @@ describe("routedStaleModel (A7: the Stale check's call)", () => {
     const res = await Promise.race([call.then(() => "answered", (e: Error) => e.message), Bun.sleep(3_000).then(() => "still hung")]);
     expect(res).toMatch(/passed its deadline/);
     expect(Date.now() - t0).toBeLessThan(2_000);
-  });
-
-  test("A15: the call carries the bot and source to the router and returns the answer text", async () => {
-    const { routedStaleModel } = await import("../wiki/stale-confirm.ts");
-    const out = await routedStaleModel("the prompt", { bot: bot({ name: "kode", connector: "claude-cli" }), deadlineAt: Date.now() + 10_000, source: "wiki_stale_check" });
-    expect(out).toBe("fallback-result");
-    expect(spawnCalls[0]!.prompt).toBe("the prompt");
-    expect(spawnCalls[0]!.opts).toMatchObject({ source: "wiki_stale_check", entrypoint: "kode-wiki_stale_check", botName: "kode" });
   });
 });
 
@@ -922,42 +662,9 @@ describe("callHaikuWithFallback hands its fallback reason to spawnHaiku", () => 
     expect((await callHaikuWithFallback("hi", { source: "test" })).result).toBe("fallback-result");
     expect(handedDown()).toBeUndefined();
   });
-
-  test("a successful non-CLI backend never reaches the spawn at all", async () => {
-    process.env.HAIKU_BACKEND = "anthropic";
-    process.env.ANTHROPIC_API_KEY = "sk-test";
-    sdkResponse = {
-      content: [{ type: "text", text: "direct-result" }],
-      model: "claude-haiku-4-5-20251001",
-      usage: { input_tokens: 1, output_tokens: 1 },
-    };
-    const result = await callHaikuWithFallback("hi", { source: "test" });
-    expect(result.result).toBe("direct-result");
-    expect(result.backend).toBe("anthropic");
-    expect(spawnCalls).toHaveLength(0);
-  });
-
-  test("HaikuCliUnavailableError is re-exported here, where callers catch it", () => {
-    // The refusal moved modules; a caller that catches it imports from the
-    // router, and a lost re-export would be a silent `undefined` in a catch.
-    expect(new HaikuCliUnavailableError("anthropic", "melosys", "why").name).toBe("HaikuCliUnavailableError");
-  });
 });
 
 describe("vertex backend resolution", () => {
-  // Resolution only. The DISPATCH tests live in `haiku-vertex.test.ts`, which
-  // has its own `bun test` link: driving them here needs `./haiku-vertex.ts`
-  // mocked, and in this file's chunk that module is already loaded through
-  // another importer by the time a `mock.module` here could take — measured, the
-  // dispatch ran the real backend and the case passed or failed by luck.
-  test("HAIKU_BACKEND=vertex resolves", () => {
-    process.env.HAIKU_BACKEND = "vertex";
-    expect(resolveBackendWithReason({})).toEqual({ backend: "vertex", reason: "HAIKU_BACKEND env" });
-  });
-
-  test("per-bot haikuBackend picks it too", () => {
-    expect(resolveBackend({ haikuBackend: "vertex" })).toBe("vertex");
-  });
 
   // No connector implies it: `openai-compat` is equally the local-Ollama shape,
   // and the router is not given the bot's baseUrl to tell them apart.

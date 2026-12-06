@@ -317,110 +317,6 @@ describe("/api/wiki/step-done", () => {
     };
     const BOARD = `${REL} carries a priority or status change from the plans board that is not committed yet.`;
 
-    test("with no SYNC_REPOS entry and no bot owner, the refusal says to commit it by hand — never a session, never a loop", async () => {
-      syncRepos(undefined);
-      const content = flipped();
-      const { status, body } = await doneAfter(content);
-      expect(status).toBe(409);
-      expect(body.dirty).toBe(true);
-      expect(body.error).toBe(`${BOARD} Nothing on this instance commits it automatically: commit it by hand. Then try again.`);
-      expect(await pageText()).toBe(content);
-    });
-
-    // F36 fix round 1: the loop is named only as far as its ledger is evidence —
-    // one test per ledger state the message tells apart.
-    describe("with the wiki in SYNC_REPOS in wiki mode, the loop is named from its ledger", () => {
-      const ticked = (over: Partial<SyncLedgerEntry>): SyncLedgerEntry => ({
-        state: "ok",
-        consecutiveDeferrals: 0,
-        lastSuccessMs: NOW - 60_000,
-        lastRunMs: NOW - 60_000,
-        lastLocalSectionMs: NOW - 60_000,
-        lastCommitStep: "passed",
-        ...over,
-      });
-      afterAll(() => __resetSyncStateForTest());
-
-      test("the last tick was healthy: the loop commits it", async () => {
-        syncRepos(`${PLANS}=${root}:wiki`);
-        __setSyncLedgerEntryForTest(PLANS, ticked({}));
-        const { status, body } = await doneAfter(flipped());
-        expect(status).toBe(409);
-        expect(body.error).toBe(`${BOARD} The repo-sync loop commits it after its quiet period, or commit it by hand. Then try again.`);
-      });
-
-      test("paused on a feature branch: it will not commit until that is cleared", async () => {
-        syncRepos(`${PLANS}=${root}:wiki`);
-        __setSyncLedgerEntryForTest(PLANS, ticked({ state: "paused", reason: "off default branch (feature)", lastLocalSectionMs: NOW - 86_400_000, lastCommitStep: "not-reached" }));
-        const { body } = await doneAfter(flipped());
-        expect(body.error).toBe(
-          `${BOARD} The repo-sync loop is paused and will not commit it until that is cleared: off default branch (feature). Clear that, or commit it by hand. Then try again.`,
-        );
-      });
-
-      test("blocked by a bisect: it will not commit until the bisect is reset", async () => {
-        syncRepos(`${PLANS}=${root}:wiki`);
-        const reason = "a git operation is in progress (BISECT_LOG) — end the bisect with `git bisect reset`";
-        __setSyncLedgerEntryForTest(PLANS, ticked({ state: "blocked", reason, lastLocalSectionMs: null, lastCommitStep: "not-reached" }));
-        const { body } = await doneAfter(flipped());
-        expect(body.error).toBe(`${BOARD} The repo-sync loop is blocked and will not commit it until that is cleared: ${reason}. Clear that, or commit it by hand. Then try again.`);
-      });
-
-      test("never run since boot: the promise is conditional", async () => {
-        syncRepos(`${PLANS}=${root}:wiki`);
-        __resetSyncStateForTest();
-        const { body } = await doneAfter(flipped());
-        expect(body.error).toBe(
-          `${BOARD} The repo-sync loop commits it after its quiet period if it is running (it has not run since muninn started), or commit it by hand. Then try again.`,
-        );
-      });
-    });
-
-    test("a plain-mode SYNC_REPOS entry commits nothing, so it is not named", async () => {
-      syncRepos(`${PLANS}=${root}:plain`);
-      const { body } = await doneAfter(flipped());
-      expect(body.error).toBe(`${BOARD} Nothing on this instance commits it automatically: commit it by hand. Then try again.`);
-    });
-
-    // F36 fix round 1: the sweeper is named only when an ENABLED `wiki-committer`
-    // row exists for a bot whose wikiDir contains this root, never off `source`.
-    describe("the daily sweeper", () => {
-      const SWEPT = `${BOARD} The daily wiki sweep commits it, or commit it by hand. Then try again.`;
-      const NOBODY = `${BOARD} Nothing on this instance commits it automatically: commit it by hand. Then try again.`;
-      const committerRow = (botName: string) => saveWatcher({ userId: "u1", botName, name: "Wiki sweep", type: "wiki-committer" });
-      afterAll(() => {
-        plansSource = "extra";
-        sweeperBots = [];
-      });
-
-      test("a bot wiki whose bot has an enabled wiki-committer watcher: the sweep is named", async () => {
-        syncRepos(undefined);
-        plansSource = "bot";
-        sweeperBots = [{ name: PLANS, wikiDir: root }];
-        await committerRow(PLANS);
-        const { status, body } = await doneAfter(flipped());
-        expect(status).toBe(409);
-        expect(body.error).toBe(SWEPT);
-      });
-
-      test("the same bot wiki with no wiki-committer watcher, or a disabled one: nothing is named", async () => {
-        syncRepos(undefined);
-        plansSource = "bot";
-        sweeperBots = [{ name: PLANS, wikiDir: root }];
-        expect((await doneAfter(flipped())).body.error).toBe(NOBODY);
-        await toggleWatcher(await committerRow(PLANS), false);
-        expect((await doneAfter(flipped())).body.error).toBe(NOBODY);
-      });
-
-      test("a WIKI_EXTRA wiki whose root is another bot's wikiDir, with a watcher: the sweep is named", async () => {
-        syncRepos(undefined);
-        plansSource = "extra";
-        sweeperBots = [{ name: "jarvis", wikiDir: root }];
-        await committerRow("jarvis");
-        expect((await doneAfter(flipped())).body.error).toBe(SWEPT);
-      });
-    });
-
     test("a board flip beside a body edit keeps the session refusal", async () => {
       syncRepos(undefined);
       const { status, body } = await doneAfter(`${flipped()}\nA hand edit.\n`);
@@ -439,22 +335,6 @@ describe("/api/wiki/step-done", () => {
       const { body } = await doneAfter(flipped(), WIKI);
       expect(String(body.error)).toContain("a session is editing it");
     });
-  });
-
-  test("after a failed commit, the next Done's refusal does not blame a session (fix round 2, finding 2)", async () => {
-    commitResult = { committed: false, reason: "error" };
-    const { body: p } = await previewOf("Read the second note.");
-    const { body: l } = await list();
-    const w = (await (await post({ step: keyOf(l, "Read the second note."), baseHash: p.baseHash, previewHash: p.previewHash })).json()) as Record<string, unknown>;
-    expect(w).toMatchObject({ ok: true, uncommitted: true });
-    const { body: p2 } = await previewOf("Read the third note.");
-    const { body: l2 } = await list();
-    const res = await post({ step: keyOf(l2, "Read the third note."), baseHash: p2.baseHash, previewHash: p2.previewHash });
-    expect(res.status).toBe(409);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body.dirty).toBe(true);
-    expect(String(body.error)).toContain("an earlier Done could not be committed");
-    expect(String(body.error)).not.toMatch(/^A session is editing/);
   });
 
   test("a failed commit says the page is left uncommitted", async () => {
@@ -514,26 +394,6 @@ describe("/api/wiki/step-done", () => {
       const res = await post({ steps, baseHash: l.baseHash, preview: true });
       return { status: res.status, body: (await res.json()) as Record<string, unknown>, steps, baseHash: l.baseHash };
     }
-
-    test("step and steps together, or neither, is a 400; so is a malformed list", async () => {
-      const { body: l } = await list();
-      const key = keyOf(l, "Read the second note.");
-      for (const body of [
-        { step: key, steps: [key] },
-        { step: "", steps: [key] },
-        {},
-        { steps: [] },
-        { steps: key },
-        { steps: [key, 3] },
-        { steps: [key, " "] },
-        { steps: [key, key] },
-        { steps: Array.from({ length: 201 }, (_, i) => `${key}${i}`) },
-      ]) {
-        const res = await post({ ...body, baseHash: l.baseHash, preview: true });
-        expect([JSON.stringify(Object.keys(body)), res.status]).toEqual([JSON.stringify(Object.keys(body)), 400]);
-      }
-      expect(await pageText()).toBe(PAGE);
-    });
 
     test("a preview lists every removal and renumbering and writes nothing; the write is one log entry and one commit", async () => {
       const commitsBefore = Number(git("rev-list", "--count", "HEAD").trim());

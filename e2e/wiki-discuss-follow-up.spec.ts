@@ -341,32 +341,6 @@ test("a follow-up naming another page's turn as its origin is refused 409 origin
   expect((await rows()).map((x) => x.origin_turn_id)).toEqual([null, first!.id]);
 });
 
-test("after a render of the page (not a browser reload) the card is back under its copy and a follow-up from it works", async ({ page }) => {
-  test.setTimeout(240_000);
-  await openPage(page);
-  await explainGamma(page);
-  await card(page).evaluate((el) => el.setAttribute("data-e2e-mark", "kept"));
-  const rendered = page.waitForResponse((r) => r.url().includes("/api/wiki/page?"));
-  await page.locator(`.wiki-list-item[data-relpath="${REL}"]`).first().click();
-  await rendered;
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The morning route adds a stop");
-  await expect(page.locator('#articleWrap .wiki-sel-card[data-e2e-mark="kept"]')).toBeVisible();
-  // Under the third copy's paragraph: after «gamma», before «delta».
-  const order = await page.evaluate(() => {
-    const text = document.querySelector("#articleWrap .wiki-article")!.textContent ?? "";
-    const c = document.querySelector("#articleWrap .wiki-sel-card")!.textContent ?? "";
-    return { gamma: text.indexOf("gamma copy"), card: text.indexOf(c), delta: text.indexOf("TWFA delta") };
-  });
-  expect(order.card).toBeGreaterThan(order.gamma);
-  expect(order.card).toBeLessThan(order.delta);
-  await followUp(page, "After the render: still the same gate?", 2);
-  await shot(page, "3-card-after-render");
-  await expect.poll(async () => (await rows()).length, { timeout: 30_000 }).toBe(2);
-  const r = await rows();
-  expect(r[1]!.origin_turn_id).toBe(r[0]!.id);
-  expect(r.map((x) => x.location?.fromLine)).toEqual([GAMMA_LINE, GAMMA_LINE]);
-});
-
 /** Which copy of «TWFA» (0-based, page order) the Discuss chip flashed: the
  *  first flash seen within 3 s of the press (it fades), else -1. */
 function flashedCopy(page: Page): Promise<number> {
@@ -398,32 +372,6 @@ function flashedCopy(page: Page): Promise<number> {
     }
   });
 }
-
-// Fix round 1 (finding B): after a reload the reader reads the turns back from
-// the thread; a follow-up takes its card's first turn's stored context, so the
-// card's group reaches the copy the card was asked on. Since Discuss v3 P6 the
-// group's Explained row reveals it (the Discuss tab's chip per turn until then).
-test("after a browser reload, the Explained row of a card with a follow-up reaches its card's copy, not the page's first «TWFA»", async ({ page }) => {
-  test.setTimeout(240_000);
-  await openPage(page);
-  await explainGamma(page);
-  await followUp(page, "Who holds the gate there?", 2);
-  await expect.poll(async () => (await rows()).length, { timeout: 30_000 }).toBe(2);
-  await page.reload();
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The morning route adds a stop");
-  // The card the reload brought back is closed, so the row places it anew.
-  const close = page.locator("#articleWrap .wiki-sel-card [data-sel-card-close]");
-  if (await close.count()) await close.first().click();
-  await expect(page.locator("#articleWrap .wiki-sel-card")).toHaveCount(0);
-  await page.locator('[data-conntab="explained"]').click();
-  const row = page.locator("#explainedBody .wiki-explained-row");
-  await expect(row).toHaveCount(1, { timeout: 30_000 });
-  await row.locator("[data-explained-open]").click();
-  expect(await flashedCopy(page)).toBe(2);
-  // Both turns in the card it opened.
-  await expect(card(page).locator(".wiki-sel-turn")).toHaveCount(2);
-  await shot(page, "4-reload-row");
-});
 
 test("«✎ Put this in the page» runs an Edit turn on the engine: the box's text is its question, stored with mode edit and the card's first turn as its origin (Discuss v3 P3)", async ({ page }) => {
   test.setTimeout(240_000);

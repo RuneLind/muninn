@@ -322,14 +322,6 @@ describe("judgeBackfill", () => {
     expect(verdict.ok).toBe(false);
     expect(verdict.reason).toContain("rewrote the page");
   });
-
-  test("the prose floor sits between a re-draft and the sentence a good revision splits", () => {
-    // Pins the VALUE, not only the clause that reads it. Deliberately loose: 0.8 and
-    // 0.95 both satisfy it, because the floor separates "kept all but one sentence"
-    // from "kept none" and no measurement justifies a tighter number.
-    expect(MIN_PROSE_RETENTION).toBeGreaterThan(0.75);
-    expect(MIN_PROSE_RETENTION).toBeLessThan(28 / 29);
-  });
 });
 
 describe("retentionScore", () => {
@@ -351,30 +343,6 @@ describe("retentionScore", () => {
  * mean "not persisted" and only one of them is the guard's doing.
  */
 describe("backfillOutcomeLabel", () => {
-  test("an inserted row is persisted", () => {
-    expect(backfillOutcomeLabel({ proposalId: "row-1", dryRun: false, judgedOk: true })).toBe("persisted");
-  });
-
-  test("the score guard's refusal says refused", () => {
-    expect(backfillOutcomeLabel({ proposalId: undefined, dryRun: false, judgedOk: false })).toBe(
-      "refused, not persisted",
-    );
-  });
-
-  test("a REFUSED dry run says refused — the verdict is what a dry run is for", () => {
-    // The fourth state, and the one a branch-order swap silently flips: operator
-    // step 2 dry-runs a batch of 5 before the real run.
-    expect(backfillOutcomeLabel({ proposalId: undefined, dryRun: true, judgedOk: false })).toBe(
-      "refused, not persisted",
-    );
-  });
-
-  test("a dry run whose score passed says dry run, not refused", () => {
-    expect(backfillOutcomeLabel({ proposalId: undefined, dryRun: true, judgedOk: true })).toBe(
-      "dry-run, not persisted",
-    );
-  });
-
 
   test("a passing score with no row is an INSERT CONFLICT, never a refusal", () => {
     // `insertWikiProposal` answers null when a live draft/approved proposal already

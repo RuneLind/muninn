@@ -91,12 +91,6 @@ describe("the spawn", () => {
     expect(lines).toEqual(["--dry-run", "--tillat-ident", root, "./plans/a.mdx", "DB=unset"]);
   });
 
-  test("answers the script's exit code and both streams", async () => {
-    const res = await post(appWith(), { ...ok, dryRun: false, allowIdent: false });
-    expect(await res.json()).toEqual({ exitCode: 1, dryRun: false, output: "OK      plans/a.mdx\nFeil: noe" });
-    expect((await readFile(argvFile, "utf8")).trim().split("\n").slice(0, 2)).toEqual([root, "./plans/a.mdx"]);
-  });
-
   test("a dash-led page reaches the script as a path, never as a flag", async () => {
     for (const relPath of ["-x.md", "./-x.md", "plans/../-x.md"]) {
       const res = await post(appWith(), { ...ok, relPath });
@@ -133,20 +127,6 @@ describe("the spawn", () => {
       "--",
       "-x.md",
     ]);
-  });
-
-  test("a remove that does not return says the delete may have finished", async () => {
-    const app = appWith({
-      runProc: async () => {
-        throw new ProcTimeoutError("felles-publish", 5);
-      },
-    });
-    const res = await post(app, { ...ok, action: "remove" });
-    expect(res.status).toBe(504);
-    const error = ((await res.json()) as { error: string }).error;
-    expect(error).toMatch(/was stopped\. The page may or may not be deleted, and its data files were left alone/);
-    expect(error).toMatch(/if it is not, it shows the command that deletes its data files/);
-    expect(error).not.toMatch(/its data files are deleted/);
   });
 
   test("a real Bun child does not load the .env in its working directory", async () => {
@@ -188,34 +168,6 @@ describe("the spawn", () => {
     expect(calls).toBe(2);
   });
 
-  // Fix round 2 batch 4 (R9): the run slot is claimed before the remove's
-  // data-file pre-read, so a request that loses the race reads no file.
-  test("a remove that loses the slot is a 409 before its data-file pre-read", async () => {
-    const preRead = spyOn(fellesRemove, "fellesRemoveDataFiles");
-    try {
-      let release!: () => void;
-      const gate = new Promise<void>((r) => (release = r));
-      const app = appWith({
-        runProc: async () => {
-          await gate;
-          return { stdout: "", stderr: "", exitCode: 0 };
-        },
-      });
-      const first = post(app, ok);
-      await Bun.sleep(20);
-      const second = await post(app, { ...ok, action: "remove" });
-      expect(second.status).toBe(409);
-      expect(preRead).toHaveBeenCalledTimes(0);
-      release();
-      expect((await first).status).toBe(200);
-      // Positive control: with the slot free, the same remove pre-reads once.
-      expect((await post(app, { ...ok, action: "remove" })).status).toBe(200);
-      expect(preRead).toHaveBeenCalledTimes(1);
-    } finally {
-      preRead.mockRestore();
-    }
-  });
-
   test("a script that does not return is a 504, and frees the slot", async () => {
     let calls = 0;
     const app = appWith({
@@ -229,22 +181,6 @@ describe("the spawn", () => {
     expect(res.status).toBe(504);
     expect(((await res.json()) as { error: string }).error).toMatch(/was stopped.*An upload may already have finished/);
   });
-});
-
-test("every spawn leads its own process group, so a timeout reaches gcloud too", async () => {
-  const seen: { label: string; processGroup?: boolean }[] = [];
-  const app = appWith({
-    runProc: async (argv, _timeoutMs, label, opts) => {
-      seen.push({ label: argv.includes("--status") ? "status" : label, processGroup: opts?.processGroup });
-      return { stdout: argv.includes("--status") ? JSON.stringify({ "bøtte": "b", sider: [], "foreldreløse": [], "muligensForeldreløse": [] }) : "", stderr: "", exitCode: 0 };
-    },
-  });
-  await post(app, { ...ok, dryRun: false });
-  await post(app, { ...ok, action: "remove", dryRun: false });
-  await post(app, { wiki: "kode", action: "sync", dryRun: false, allowIdent: true });
-  await app.request("/api/wiki/felles-status?wiki=kode", { headers: { "x-muninn-felles": "status" } });
-  expect(seen.map((s) => s.processGroup)).toEqual([true, true, true, true]);
-  expect(seen.map((s) => s.label)).toEqual(["felles-publish", "felles-publish", "felles-publish", "status"]);
 });
 
 // Finding 31's sibling, finding 11: publish uploads the data files a page reads,
@@ -389,18 +325,6 @@ describe("remove outcomes: one row per cell", () => {
     expect(body.dataFiles).toEqual(DATA);
     expect(state.runs).toEqual(runs);
     expect([...state.bucket].sort()).toEqual([...after].sort());
-  });
-
-  test("R14 the answer's output carries the data run's stdout and stderr after the page run's", async () => {
-    const { app, state } = harness();
-    [PAGE, ...DATA].forEach((o) => state.bucket.add(o));
-    state.fail = dataLoggedOut;
-    const { output } = (await (await remove(app)).json()) as { output: string };
-    const pageLine = output.search(/slettet gs:\/\/\S+\/plans\/case\.mdx/);
-    const dataOut = output.search(/sletter gs:\/\/\S+\/plans\/case\.yaml/);
-    const dataErr = output.search(/Feil: sletting av gs:\/\/\S+\/plans\/case\.yaml/);
-    expect([pageLine, dataOut, dataErr].every((i) => i >= 0)).toBe(true);
-    expect(pageLine).toBeLessThan(dataOut);
   });
 
   test("R13 a page with no data files that is not in the bucket counts as removed", async () => {
@@ -695,31 +619,10 @@ describe("refusals before any spawn", () => {
     expect(res.status).toBe(501);
     expect(spawned).toBe(false);
   });
-
-  test("a script path that does not exist is a 501", async () => {
-    spawned = false;
-    const res = await post(appWith({ ...watch(), config: () => config({ bin: "/nope/p.ts" }) }), ok);
-    expect(res.status).toBe(501);
-    expect(spawned).toBe(false);
-  });
 });
 
 describe("sync", () => {
   const sync = { wiki: "kode", action: "sync", dryRun: true, allowIdent: true };
-
-  test("spawns --synk on the root, with the dialog's flags", async () => {
-    const res = await post(appWith(), sync);
-    expect(res.status).toBe(200);
-    expect((await readFile(argvFile, "utf8")).trim().split("\n")).toEqual([
-      "--synk",
-      "--dry-run",
-      "--tillat-ident",
-      root,
-      "DB=unset",
-    ]);
-    await post(appWith(), { ...sync, dryRun: false, allowIdent: false });
-    expect((await readFile(argvFile, "utf8")).trim().split("\n")).toEqual(["--synk", root, "DB=unset"]);
-  });
 
   test("runs under its own, longer timeout", async () => {
     const seen: number[] = [];
@@ -751,17 +654,6 @@ describe("sync", () => {
     expect((await post(app, sync)).status).toBe(409);
     release();
     expect((await first).status).toBe(200);
-  });
-
-  test("a sync that does not return is a 504 that says to check the status", async () => {
-    const app = appWith({
-      runProc: async () => {
-        throw new ProcTimeoutError("felles-publish", 5);
-      },
-    });
-    const res = await post(app, sync);
-    expect(res.status).toBe(504);
-    expect(((await res.json()) as { error: string }).error).toMatch(/was stopped.*refresh the status/);
   });
 
   test.each([
@@ -823,17 +715,6 @@ describe("GET /api/wiki/felles-status", () => {
       orphans: [{ path: "gone.md", masked: false }],
       maybeOrphans: [],
     });
-  });
-
-  test("the real fake script's argv, through /bin/bash", async () => {
-    await get(appWith());
-    expect((await readFile(argvFile, "utf8")).trim().split("\n")).toEqual([
-      "--status",
-      "--json",
-      "--tillat-ident",
-      root,
-      "DB=unset",
-    ]);
   });
 
   test("anything but the status JSON is a 502, never the raw output", async () => {

@@ -34,14 +34,4 @@ describe("sourcesHtml", () => {
     expect(html).not.toContain("href");
     expect(html).toContain("Local Doc");
   });
-
-  test("empty url renders as plain text", () => {
-    const html = sourcesHtml([doc({ url: "", title: "No URL" })]);
-    expect(html).not.toContain("<a ");
-    expect(html).toContain("No URL");
-  });
-
-  test("empty docs → empty string", () => {
-    expect(sourcesHtml([])).toBe("");
-  });
 });

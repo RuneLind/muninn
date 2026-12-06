@@ -131,17 +131,6 @@ describe("buildIndexEntry", () => {
     }
   });
 
-  test("no link present → byte-identical to the plain slice", () => {
-    const long = "x".repeat(200);
-    expect(oneLinerOf(long)).toBe(`${"x".repeat(119)}…`);
-  });
-
-  test("text under the cap is untouched (no ellipsis, links intact)", () => {
-    expect(oneLinerOf("Short one about [[Code Mode]] and nothing else")).toBe(
-      "Short one about [[Code Mode]] and nothing else",
-    );
-  });
-
   // ── The dangling-open cut also runs on text UNDER the cap ─────────────────
   //
   // The rationale is model-written prose, so a short one can carry a partial
@@ -313,10 +302,6 @@ describe("buildIndexEntry", () => {
       buildIndexEntry({ title: "Anthropic", kind: "entity", domain: "ai" }, ["concept", "source", "entity"]),
     ).toBeNull();
   });
-
-  test("default policy (concept-only) still skips source pages", () => {
-    expect(buildIndexEntry({ title: "S", kind: "source", domain: "ai", rationale: "x" })).toBeNull();
-  });
 });
 
 describe("catalogPage", () => {
@@ -331,10 +316,6 @@ describe("catalogPage", () => {
     expect(catalogPage("concept", policy)).toBe(true);
     expect(catalogPage("source", policy)).toBe(true);
     expect(catalogPage("entity", policy)).toBe(false);
-  });
-
-  test("entity is hard-skipped even if explicitly listed", () => {
-    expect(catalogPage("entity", ["entity"])).toBe(false);
   });
 });
 

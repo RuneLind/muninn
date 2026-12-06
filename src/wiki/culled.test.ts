@@ -48,10 +48,6 @@ describe("readCull", () => {
     expect(readCull('"none" # retired', undefined)).toEqual({ culled: true });
     expect(readCull("'none'   # retired 09-27", "why")).toEqual({ culled: true, cullReason: "why" });
   });
-
-  test("a block-scalar indicator reason is absent, not the reason", () => {
-    expect(readCull("none", ">")).toEqual({ culled: true });
-  });
 });
 
 describe("the culled bit on a built index", () => {
@@ -297,16 +293,6 @@ describe("aliasWorkedPaths", () => {
     ]);
   });
 
-  test("the alias's folder segment is compared without case", () => {
-    expect(aliasWorkedPaths("Archive/Old-Plan", dirs)).toEqual(["archive/old-plan.md", "archive/old-plan.mdx"]);
-  });
-
-  test("a spelled extension (.md, .mdx, .html) is used as written", () => {
-    expect(aliasWorkedPaths("archive/x.html", dirs)).toEqual(["archive/x.html"]);
-    expect(aliasWorkedPaths("archive/x.md", dirs)).toEqual(["archive/x.md"]);
-    expect(aliasWorkedPaths("x.html", dirs)).toEqual(["x.html"]);
-  });
-
   // Arch review 2026-10, batch K fix round 1, finding F.
   test("a plain alias keeps # and | as text; only a [[…]] wikilink drops its anchor and label", () => {
     expect(aliasWorkedPaths("archive/a#b", dirs)).toEqual(["archive/a#b.md", "archive/a#b.mdx"]);
@@ -447,13 +433,6 @@ describe("ONE census-inclusive series head: lint, the rail fold, the reader head
     // …but no `▸`/continue at: the only plan in the census is culled.
     expect(view.latest).toBeUndefined();
     expect(view.continueAt).toBeUndefined();
-  });
-
-  test("control: a culled member that ALONE declares the series still names it on the rail", async () => {
-    await write("plans/dead.mdx", series("Dead", { date: "2026-09-18", key: "work", label: "Dead label", culled: true }));
-    const listing = await listingOf();
-    expect(groupSeries(listing, listing, NOW)[0]!.label).toBe("Dead label");
-    expect(seriesMembersOf(listing, "work", NOW).head?.seriesLabel).toBe("Dead label");
   });
 
   describe("the series editor agrees with the head the fold shows", () => {

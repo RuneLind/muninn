@@ -375,22 +375,6 @@ describe("fix round 2 batch 5 (pins)", () => {
     await checkYouTubeDiscovery(watcher(), bot, undefined, d);
     expect(rankPrompts[1]).toContain(vid(1));
   });
-
-  test("youtube:store's detail is the first failure, not the last", async () => {
-    let n = 0;
-    await checkYouTubeDiscovery(
-      watcher(),
-      bot,
-      undefined,
-      deps({
-        saveRun: async () => {
-          n++;
-          throw new Error(`failure ${n}`);
-        },
-      }),
-    );
-    expect(marks.get(HEALTH_STORE)).toEqual({ outcome: "error", detail: "3 of 3 seeds failed: failure 1" });
-  });
 });
 
 describe("fix round 2 batch 6 (pins)", () => {

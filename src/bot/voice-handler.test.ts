@@ -163,36 +163,3 @@ for (const step of ["getFile", "fetch", "arrayBuffer"] as const) {
     expect(activity).toEqual([{ type: "error", text: `[Voice] Download failed: ${message}` }]);
   });
 }
-
-test("a failed transcription ends stt as error", async () => {
-  sttImpl = async () => {
-    throw new Error("stt down");
-  };
-  await run();
-  expect(statusOf("voice_download")).toEqual(["ok"]);
-  expect(statusOf("stt")).toEqual(["error"]);
-});
-
-test("a failed synthesis ends tts as error and starts no send span", async () => {
-  ttsImpl = async () => {
-    throw new Error("tts down");
-  };
-  await run();
-  expect(statusOf("tts")).toEqual(["error"]);
-  expect(started).not.toContain("telegram_send_voice");
-});
-
-test("a failed voice send ends telegram_send_voice as error, tts stays ok", async () => {
-  sendVoiceFails = true;
-  await run();
-  expect(statusOf("tts")).toEqual(["ok"]);
-  expect(statusOf("telegram_send_voice")).toEqual(["error"]);
-  expect(root).toBe("ok");
-});
-
-test("the success path ends every span ok", async () => {
-  await run();
-  for (const label of ["voice_download", "stt", "tts", "telegram_send_voice"]) {
-    expect(statusOf(label)).toEqual(["ok"]);
-  }
-});

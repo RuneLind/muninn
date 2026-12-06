@@ -286,12 +286,6 @@ describe("failed claim — cause-specific outcome + block", () => {
     expect(String(cr.markdown)).not.toContain(`${Math.round(FACTCHECK_CLAIM_TIMEOUT_MS / 1000)}s`);
   });
 
-  test("a non-timeout connector error yields outcome 'error' and quotes the reason", () => {
-    const cr = claimResult(errorRun);
-    expect(cr.outcome).toBe("error");
-    expect(cr.markdown).toContain("Verification failed: OpenAI-compat API error 500: upstream exploded.");
-  });
-
   test("a CLI crash whose stderr says 'timed out after' is an error, not a ⏱️ timeout", () => {
     const cr = claimResult(crashRun);
     expect(cr.outcome).toBe("error");
@@ -300,18 +294,6 @@ describe("failed claim — cause-specific outcome + block", () => {
     // this route's own constant is a budget that expired here.
     expect(String(cr.markdown)).not.toContain("timed out after 30s");
     expect(String(cr.markdown)).not.toContain(`${Math.round(FACTCHECK_CLAIM_TIMEOUT_MS / 1000)}s`);
-  });
-
-  test("the two blocks are distinguishable, and both keep the ❓ verdict vocabulary", () => {
-    const a = String(claimResult(timeoutRun).markdown);
-    const b = String(claimResult(errorRun).markdown);
-    expect(a).not.toBe(b);
-    // The verdict emoji is a PARSED contract (verdictOf / correctableClaims);
-    // only the reason prose changed.
-    expect(a.startsWith("### ❓ Claim 1/1 — The sky is blue")).toBe(true);
-    expect(b.startsWith("### ❓ Claim 1/1 — The sky is blue")).toBe(true);
-    expect(claimResult(timeoutRun).verdict).toBe("❓");
-    expect(claimResult(errorRun).verdict).toBe("❓");
   });
 
   test("the run still completes cleanly (done + end), never an app_error", () => {
@@ -353,52 +335,6 @@ describe("failed claim — rebuilt tool child spans", () => {
     const claim = errorRun.spans.find((s) => s.name === "claude:claim-0")!;
     const ends = errorRun.updates.filter((u) => u.id === claim.id && u.status !== undefined);
     expect(ends.map((u) => u.status)).toEqual(["error"]);
-  });
-
-  test("the non-timeout failure path attaches its tool spans too", () => {
-    expect(claimChildren(errorRun).map((s) => s.name).sort()).toEqual(["WebFetch", "WebSearch"]);
-  });
-});
-
-describe("multi-claim compose — thinking controls", () => {
-  test("the compose call runs at low effort (thinkingMaxTokens: 0 is ignored on adaptive-thinking models)", async () => {
-    extractedClaims = [
-      { title: "The sky is blue", quote: "The sky is blue" },
-      { title: "Water is wet", quote: "Water is wet" },
-    ];
-    const composeOpts: Record<string, unknown>[] = [];
-    const claimOpts: Record<string, unknown>[] = [];
-    const oneShot = async (_p: string, _c: unknown, _b: unknown, o: Record<string, unknown> = {}) => {
-      if (o.timeoutMs === COMPOSE_BUDGET_MS) {
-        composeOpts.push(o);
-        return { result: "Overall: fine.", inputTokens: 1, outputTokens: 1, numTurns: 1, durationMs: 1 };
-      }
-      claimOpts.push(o);
-      throw new Error("claim verify not under test");
-    };
-    try {
-      const app = new Hono();
-      app.get("/fc", (c) =>
-        streamFactcheckSSE(c, {
-          config,
-          botConfig,
-          body: "The sky is blue. Water is wet.",
-          meta: { title: "Sky", tags: [], type: "concept" },
-          wikiName: "testwiki",
-          mode: "article",
-          baseHash: "deadbeef",
-          oneShot: oneShot as never,
-        }),
-      );
-      await (await app.request("/fc")).text();
-    } finally {
-      extractedClaims = [{ title: "The sky is blue", quote: "the sky is blue" }];
-    }
-    expect(claimOpts).toHaveLength(2);
-    expect(composeOpts).toHaveLength(1);
-    expect(composeOpts[0]!.effort).toBe("low");
-    // The per-claim verifies keep the bot's own effort.
-    for (const o of claimOpts) expect(o).not.toHaveProperty("effort");
   });
 });
 

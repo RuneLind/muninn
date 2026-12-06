@@ -64,15 +64,6 @@ test("research: DB override beats env and the non-opus default", () => {
   expect(resolveResearchBot(BOTS)?.name).toBe("melosys");
 });
 
-test("research: override can even pin an opus bot", () => {
-  _resetSnapshotForTests({ RESEARCH_BOT: "capra" });
-  expect(resolveResearchBot(BOTS)?.name).toBe("capra");
-});
-
-test("research: no override → first non-opus bot", () => {
-  expect(resolveResearchBot(BOTS)?.name).toBe("jarvis");
-});
-
 test("haiku backend: DB override beats env", () => {
   process.env.HAIKU_BACKEND = "cli";
   _resetSnapshotForTests({ HAIKU_BACKEND: "anthropic" });

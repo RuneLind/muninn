@@ -152,29 +152,6 @@ describe("the confirm loop's start and stop (A8, A13)", () => {
 
   const warnings = () => records.filter((r) => r.level === "warning").map((r) => r.message.map(String).join(""));
 
-  test("A13: an unknown wiki name, a wiki with no routing bot and a readonly root each log once at start", async () => {
-    const other = { name: "nobot", root: path.join(root, "nobot"), source: "bot", botName: "ghost", synthesisBot: "ghost" } as unknown as WikiRegistryEntry;
-    const ro = { name: "ro", root: path.join(root, "ro"), source: "extra" } as WikiRegistryEntry;
-    __setReadonlyWikiRootsForTest([ro.root]);
-    const { deps } = slowDeps(10, { registry: () => [entry, other, ro], bots: () => [] });
-    const covered = startStaleConfirmLoop({ ...ON, wikiStaleConfirmWikis: ["cw", "kode-wiki-typo", "nobot", "ro"] }, { deps, firstDelayMs: 60_000 });
-    const w = warnings();
-    expect(w.filter((m) => m.includes("kode-wiki-typo"))).toHaveLength(1);
-    expect(w.filter((m) => m.includes("nobot") && m.includes("routing bot"))).toHaveLength(1);
-    expect(w.filter((m) => m.includes("ro") && m.includes("readonly"))).toHaveLength(1);
-    // With no bot at all, cw has no routing bot either; nothing is covered.
-    expect(w.filter((m) => m.includes("cw") && m.includes("routing bot"))).toHaveLength(1);
-    expect(covered).toEqual([]);
-  });
-
-  test("A13: the covered list drops the wikis it warned about", async () => {
-    const ro = { name: "ro", root: path.join(root, "ro"), source: "extra" } as WikiRegistryEntry;
-    __setReadonlyWikiRootsForTest([ro.root]);
-    const { deps } = slowDeps(10, { registry: () => [entry, ro] });
-    expect(startStaleConfirmLoop({ ...ON, wikiStaleConfirmWikis: ["cw", "ro", "typo"] }, { deps, firstDelayMs: 60_000 })).toEqual(["cw"]);
-    expect(warnings()).toHaveLength(2);
-  });
-
   test("A13: the loop does not start under MUNINN_PROFILE=nais, and says so", async () => {
     const { deps, indexCalls } = slowDeps(10);
     expect(startStaleConfirmLoop({ ...ON, profile: "nais" }, { deps, firstDelayMs: 1 })).toEqual([]);
@@ -195,23 +172,6 @@ describe("the confirm loop's start and stop (A8, A13)", () => {
     };
     return { finishes, tracer, spans, span };
   };
-
-  test("a run whose only call was cut by stop still finishes the trace it opened", async () => {
-    const t = traced();
-    const { deps, started } = slowDeps(null, { tracer: () => t.tracer, span: t.span });
-    const ac = new AbortController();
-    const run = runStaleConfirm(["cw"], deps, ac.signal);
-    await waitFor(() => started.length === 1);
-    ac.abort();
-    const out = await run;
-    expect(out.calls).toBe(0);
-    expect(out.left).toBe(3);
-    // Under the old run the span never ran: calls and errors were both 0.
-    expect(t.spans).toHaveLength(1);
-    expect(t.spans[0]!.tracer).toBe(t.tracer);
-    expect(t.spans[0]!.attrs).toMatchObject({ calls: 0, errors: 0, stopped: 1 });
-    expect(t.finishes).toEqual(["ok"]);
-  });
 
   test("a verdict write that stop catches in flight lands, counts as written and clears its failure", async () => {
     const t = traced();

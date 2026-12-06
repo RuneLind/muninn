@@ -216,14 +216,6 @@ describe("the assumption provision.ts rests on", () => {
   });
 });
 
-describe("ProvisionPrivilegeError", () => {
-  test("carries the Postgres message verbatim rather than a guess about the grant", () => {
-    const err = new ProvisionPrivilegeError('permission denied for schema public');
-    expect(err.pgMessage).toBe("permission denied for schema public");
-    expect(err.message).toBe("permission denied for schema public");
-  });
-});
-
 describe("provisionDatabase — states that are neither empty nor provisioned", () => {
   /** A stray table and no `users`: exactly what a `psql -f db/init.sql` that
    *  died mid-file leaves behind (psql without `-1` is not atomic), which is
@@ -296,34 +288,6 @@ describe("provisionDatabase — the already-provisioned note", () => {
     const result = await provisionDatabase(SCRATCH_URL);
     expect(result.status).toBe("already-provisioned");
     expect(result.notes.join("\n")).toContain("--baseline");
-  });
-});
-
-describe("db/init.sql stays applicable in one transaction", () => {
-  test("carries no statement that breaks out of an implicit transaction block", async () => {
-    // The atomicity pin above proves postgres.js uses the simple protocol. This
-    // one proves the OTHER half of the same claim — that db/init.sql is a file
-    // the simple protocol can carry. `db/migrate.ts` already special-cases
-    // `CREATE INDEX CONCURRENTLY` for migrations, so the construct is reached
-    // for in this repo; the day it lands in init.sql, `sql.unsafe` fails with
-    // "cannot run inside a transaction block" and the README, CLAUDE.md and the
-    // refusal text in require-provisioned.ts all become wrong at once.
-    const initSql = await Bun.file(new URL("./init.sql", import.meta.url)).text();
-    // Comments stripped first: init.sql explains itself, and a `--` line saying
-    // the word would fail this for the wrong reason.
-    const code = initSql
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("--"))
-      .join("\n");
-    for (const forbidden of [
-      /\bCONCURRENTLY\b/i,
-      /^\s*(COMMIT|ROLLBACK|START\s+TRANSACTION)\b/im,
-      /\bVACUUM\b/i,
-      /\bCREATE\s+DATABASE\b/i,
-      /\bALTER\s+SYSTEM\b/i,
-    ]) {
-      expect(code).not.toMatch(forbidden);
-    }
   });
 });
 

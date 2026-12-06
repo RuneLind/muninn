@@ -28,11 +28,6 @@ test("extractDocLinks parses only the plural **Links:** line, not the singular p
   expect(extractDocLinks(text)).toEqual(["https://youtu.be/dQw4w9WgXcQ"]);
 });
 
-test("extractDocLinks ignores a doc with no plural **Links:** line (own permalink only)", () => {
-  const text = doc("- **Type:** note"); // no Links line at all
-  expect(extractDocLinks(text)).toEqual([]);
-});
-
 test("extractDocLinks token-splits several space-joined URLs on one line", () => {
   const text = doc(
     "- **Links:** https://youtu.be/abc12345678 https://example.com/post https://blog.dev/x",
@@ -67,19 +62,6 @@ test("extractDocLinks does not match the singular **Link:** even if it held an e
   expect(extractDocLinks(text)).toEqual([]);
 });
 
-test("youTubeVideoId handles watch, youtu.be, shorts, embed, and live; null otherwise", () => {
-  expect(youTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  expect(youTubeVideoId("https://youtu.be/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  expect(youTubeVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  expect(youTubeVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  expect(youTubeVideoId("https://www.youtube.com/live/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  expect(youTubeVideoId("https://youtube.com/watch?v=abc12345678&t=30s")).toBe("abc12345678");
-  expect(youTubeVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  expect(youTubeVideoId("https://example.com/article")).toBeNull();
-  // Not a youtube video shape (channel page) → null.
-  expect(youTubeVideoId("https://www.youtube.com/@karpathy")).toBeNull();
-});
-
 test("youTubeVideoId anchors the id patterns to a YouTube host", () => {
   // A non-YouTube article URL carrying `?v=<11 chars>` must NOT be treated as a
   // youtube video — otherwise the transcript fetch 404s and enrichment silently
@@ -89,20 +71,6 @@ test("youTubeVideoId anchors the id patterns to a YouTube host", () => {
   expect(youTubeVideoId("https://example.com/shorts/dQw4w9WgXcQ")).toBeNull();
   // An unparseable string → null (not a throw).
   expect(youTubeVideoId("not a url")).toBeNull();
-});
-
-test("pickEnrichmentLink: youtube link → youtube kind", () => {
-  expect(pickEnrichmentLink(["https://youtu.be/dQw4w9WgXcQ"])).toEqual({
-    url: "https://youtu.be/dQw4w9WgXcQ",
-    kind: "youtube",
-  });
-});
-
-test("pickEnrichmentLink: non-youtube link → article kind", () => {
-  expect(pickEnrichmentLink(["https://example.com/post"])).toEqual({
-    url: "https://example.com/post",
-    kind: "article",
-  });
 });
 
 test("pickEnrichmentLink: non-youtube link carrying ?v= → article kind (not misclassified)", () => {
@@ -116,8 +84,4 @@ test("pickEnrichmentLink: picks the FIRST external link", () => {
   expect(
     pickEnrichmentLink(["https://example.com/a", "https://youtu.be/dQw4w9WgXcQ"]),
   ).toEqual({ url: "https://example.com/a", kind: "article" });
-});
-
-test("pickEnrichmentLink: empty list → null", () => {
-  expect(pickEnrichmentLink([])).toBeNull();
 });

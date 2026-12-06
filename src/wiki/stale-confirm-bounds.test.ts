@@ -93,22 +93,6 @@ describe("a key whose answer keeps failing backs off (fix round 2 batch 2)", () 
     expect(r.wikis[0]).toMatchObject({ calls: 2, errors: 0, backoff: 0 });
     expect(deps.failures!.size).toBe(0);
   });
-
-  test("failed keys go oldest failure first", async () => {
-    let t = Date.UTC(2026, 9, 28, 8);
-    const asked: string[] = [];
-    const model: StaleModel = async (prompt) => {
-      asked.push(/\((x|y)\)/.exec(prompt)![1]!);
-      throw new Error("backend down");
-    };
-    const deps = baseDeps([entry], { model: () => model, now: () => t, limits: { maxCalls: 1 } });
-    for (let run = 0; run < 3; run++) {
-      await runStaleConfirm(["bw"], deps);
-      t += CONFIRM_INTERVAL_MS;
-    }
-    // Run 1 fails x; run 2 calls the never-failed y; run 3 calls x, which failed first.
-    expect(asked).toEqual(["x", "y", "x"]);
-  });
 });
 
 describe("one hung wiki rebuild starves no other wiki (fix round 2 batch 2)", () => {

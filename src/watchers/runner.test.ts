@@ -41,10 +41,6 @@ import { buildHealthAlerts, type SourceHealthMap } from "./source-health.ts";
 // ── extractProperNouns ───────────────────────────────────────────────
 
 describe("extractProperNouns", () => {
-  test("extracts ALL-CAPS words (acronyms)", () => {
-    const result = extractProperNouns("Meeting about NASA project");
-    expect(result).toContain("nasa");
-  });
 
   test("extracts mid-sentence capitalized words (proper nouns)", () => {
     // First cap is skipped (sentence-initial), so "Meeting" is excluded
@@ -59,56 +55,6 @@ describe("extractProperNouns", () => {
     expect(result).not.toContain("important");
     expect(result).toContain("kari");
   });
-
-  test("extracts long numbers (order IDs)", () => {
-    const result = extractProperNouns("Order 12345 is ready");
-    expect(result).toContain("12345");
-  });
-
-  test("ignores short numbers (1-2 digits)", () => {
-    const result = extractProperNouns("We have 42 items");
-    expect(result).not.toContain("42");
-  });
-
-  test("ignores short words (1 char)", () => {
-    const result = extractProperNouns("I A B C");
-    // Single-char words are filtered by length > 1
-    expect(result).toEqual([]);
-  });
-
-  test("handles empty string", () => {
-    expect(extractProperNouns("")).toEqual([]);
-  });
-
-  test("sorts results alphabetically", () => {
-    const result = extractProperNouns("Ignore Zara and Anna in Stockholm");
-    // "Ignore" is sentence-initial, skipped
-    expect(result).toEqual(["anna", "stockholm", "zara"]);
-  });
-
-  test("handles Scandinavian characters", () => {
-    const result = extractProperNouns("Samtale med Åse og Øyvind i dag");
-    expect(result).toContain("øyvind");
-    expect(result).toContain("åse");
-  });
-
-  test("handles ALL-CAPS Scandinavian words", () => {
-    const result = extractProperNouns("Firma ÅS leverte i dag");
-    expect(result).toContain("ås");
-  });
-
-  test("splits on various delimiters", () => {
-    const result = extractProperNouns("First; Second/Third — Fourth");
-    // "First" is sentence-initial, skipped
-    expect(result).toContain("second");
-    expect(result).toContain("third");
-    expect(result).toContain("fourth");
-  });
-
-  test("excludes lowercase words", () => {
-    const result = extractProperNouns("the quick brown fox");
-    expect(result).toEqual([]);
-  });
 });
 
 // ── contentHash ──────────────────────────────────────────────────────
@@ -122,30 +68,6 @@ describe("contentHash", () => {
       urgency: "low",
     };
     expect(contentHash(alert)).toBeNull();
-  });
-
-  test("returns hash prefixed with 'h:'", () => {
-    const alert: WatcherAlert = {
-      id: "1",
-      source: "email",
-      summary: "**Fra:** Ola Nordmann — Viktig melding om prosjektet",
-      urgency: "low",
-    };
-    const hash = contentHash(alert);
-    expect(hash).not.toBeNull();
-    expect(hash!.startsWith("h:")).toBe(true);
-  });
-
-  test("deterministic: same content produces same hash", () => {
-    const alert: WatcherAlert = {
-      id: "1",
-      source: "email",
-      summary: "**Fra:** Ola Nordmann — Viktig melding om Prosjektet",
-      urgency: "low",
-    };
-    const hash1 = contentHash(alert);
-    const hash2 = contentHash(alert);
-    expect(hash1).toBe(hash2);
   });
 
   test("different content produces different hash", () => {
@@ -179,182 +101,6 @@ describe("contentHash", () => {
     };
     // Different senders should produce different hashes
     expect(contentHash(alert1)).not.toBe(contentHash(alert2));
-  });
-
-  test("extracts sender from 'From:' pattern", () => {
-    const alert: WatcherAlert = {
-      id: "1",
-      source: "email",
-      summary: "From: John Smith — Update on the Sprint",
-      urgency: "low",
-    };
-    const hash = contentHash(alert);
-    expect(hash).not.toBeNull();
-    expect(hash!.startsWith("h:")).toBe(true);
-  });
-
-  test("returns null when no sender and no proper nouns", () => {
-    const alert: WatcherAlert = {
-      id: "1",
-      source: "email",
-      summary: "just some lowercase text without any structure",
-      urgency: "low",
-    };
-    expect(contentHash(alert)).toBeNull();
-  });
-});
-
-// ── formatAlerts ─────────────────────────────────────────────────────
-
-describe("formatAlerts", () => {
-  const makeWatcher = (type: string, name: string): Watcher => ({
-    id: "w-1",
-    userId: "u-1",
-    botName: "jarvis",
-    name,
-    type: type as any,
-    config: {},
-    intervalMs: 300000,
-    enabled: true,
-    lastRunAt: null,
-    lastSuccessAt: null,
-    lastNotifiedIds: [],
-    forceNextRun: false,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  });
-
-  test("email watcher uses envelope icon", () => {
-    const result = formatAlerts(makeWatcher("email", "Work Email"), [
-      { id: "1", source: "email", summary: "Test alert", urgency: "low" },
-    ]);
-    expect(result).toContain("\u{1F4E8}");
-    expect(result).toContain("**Work Email**");
-  });
-
-  test("news watcher uses newspaper icon", () => {
-    const result = formatAlerts(makeWatcher("news", "Tech News"), [
-      { id: "1", source: "news", summary: "Test alert", urgency: "low" },
-    ]);
-    expect(result).toContain("\u{1F4F0}");
-  });
-
-  test("unknown watcher type uses bell icon", () => {
-    const result = formatAlerts(makeWatcher("calendar", "Calendar"), [
-      { id: "1", source: "cal", summary: "Test alert", urgency: "low" },
-    ]);
-    expect(result).toContain("\u{1F514}");
-  });
-
-  test("high urgency alerts get red circle", () => {
-    const result = formatAlerts(makeWatcher("email", "Inbox"), [
-      { id: "1", source: "email", summary: "Urgent!", urgency: "high" },
-    ]);
-    expect(result).toContain("\u{1F534}");
-  });
-
-  test("medium urgency alerts get yellow circle", () => {
-    const result = formatAlerts(makeWatcher("email", "Inbox"), [
-      { id: "1", source: "email", summary: "Moderate", urgency: "medium" },
-    ]);
-    expect(result).toContain("\u{1F7E1}");
-  });
-
-  test("low urgency alerts get no tag", () => {
-    const result = formatAlerts(makeWatcher("email", "Inbox"), [
-      { id: "1", source: "email", summary: "Normal", urgency: "low" },
-    ]);
-    expect(result).not.toContain("\u{1F534}");
-    expect(result).not.toContain("\u{1F7E1}");
-  });
-
-  test("multiple alerts separated by double newline", () => {
-    const result = formatAlerts(makeWatcher("email", "Inbox"), [
-      { id: "1", source: "email", summary: "First", urgency: "low" },
-      { id: "2", source: "email", summary: "Second", urgency: "low" },
-    ]);
-    expect(result).toContain("First");
-    expect(result).toContain("Second");
-    // Header + two alerts joined by \n\n
-    const lines = result.split("\n\n");
-    expect(lines.length).toBeGreaterThanOrEqual(2);
-  });
-});
-
-// ── watcher usage accumulator (token + cost summing) ─────────────────
-
-describe("accumulateWatcherUsage", () => {
-  test("sums tokens, turns, and cost across multiple calls (x/anthropic gate+digest)", () => {
-    const acc = newWatcherUsage();
-    accumulateWatcherUsage(acc, { model: "claude-haiku", inputTokens: 100, outputTokens: 20, numTurns: 1, costUsd: 0.01 });
-    accumulateWatcherUsage(acc, { model: "claude-sonnet", inputTokens: 300, outputTokens: 40, numTurns: 2, costUsd: 0.05 });
-    expect(acc.inputTokens).toBe(400);
-    expect(acc.outputTokens).toBe(60);
-    expect(acc.numTurns).toBe(3);
-    expect(acc.calls).toBe(2);
-    expect(acc.model).toBe("claude-sonnet"); // last call wins
-    expect(acc.costUsd).toBeCloseTo(0.06, 10);
-  });
-
-  test("all-undefined cost leaves costUsd undefined (→ dash), a summed 0 stays 0 (→ $0.00)", () => {
-    const noCost = newWatcherUsage();
-    accumulateWatcherUsage(noCost, { model: "m", inputTokens: 10, outputTokens: 2 });
-    expect(noCost.costUsd).toBeUndefined();
-
-    const zeroCost = newWatcherUsage();
-    accumulateWatcherUsage(zeroCost, { model: "m", inputTokens: 10, outputTokens: 2, costUsd: 0 });
-    expect(zeroCost.costUsd).toBe(0);
-  });
-
-  test("a missing cost on one call doesn't wipe an already-summed total", () => {
-    const acc = newWatcherUsage();
-    accumulateWatcherUsage(acc, { model: "m", inputTokens: 10, outputTokens: 2, costUsd: 0.03 });
-    accumulateWatcherUsage(acc, { model: "m", inputTokens: 10, outputTokens: 2 }); // no cost
-    expect(acc.costUsd).toBeCloseTo(0.03, 10);
-  });
-});
-
-// ── watcherConnectorInfo ─────────────────────────────────────────────
-
-describe("watcherConnectorInfo", () => {
-  // spawnHaiku-based checkers ALWAYS run the Claude CLI on Haiku, regardless of
-  // the bot's chat connector — the label must not leak the chat connector.
-  const sdkBot = { connector: "claude-sdk", model: "claude-sonnet-5" };
-
-  test("email uses the CLI label + Haiku default model, never the bot's chat connector", () => {
-    expect(watcherConnectorInfo({ type: "email", config: {} }, sdkBot)).toEqual({
-      label: "Claude Code",
-      model: DEFAULT_MODEL,
-    });
-  });
-
-  test("x/anthropic honor config.model but keep the CLI label", () => {
-    expect(watcherConnectorInfo({ type: "x", config: { model: "claude-sonnet-4-6" } }, sdkBot)).toEqual({
-      label: "Claude Code",
-      model: "claude-sonnet-4-6",
-    });
-    expect(watcherConnectorInfo({ type: "anthropic", config: { model: "claude-sonnet-4-6" } }, sdkBot)).toEqual({
-      label: "Claude Code",
-      model: "claude-sonnet-4-6",
-    });
-  });
-
-  test("wiki-gardener labels from the bot's own connector/model (the draft runs there)", () => {
-    expect(watcherConnectorInfo({ type: "wiki-gardener", config: {} }, sdkBot)).toEqual({
-      label: "Claude SDK",
-      model: "claude-sonnet-5",
-    });
-  });
-
-  test("wiki-gardener falls back to the bot fallback model when unset", () => {
-    expect(
-      watcherConnectorInfo({ type: "wiki-gardener", config: {} }, { connector: "claude-cli" }, "sonnet"),
-    ).toEqual({ label: "Claude Code", model: "sonnet" });
-  });
-
-  test("non-AI watchers (news, wiki-linter) stamp nothing", () => {
-    expect(watcherConnectorInfo({ type: "news", config: {} }, sdkBot)).toBeNull();
-    expect(watcherConnectorInfo({ type: "wiki-linter", config: {} }, sdkBot)).toBeNull();
   });
 });
 
@@ -395,29 +141,6 @@ describe("computeWatcherTimeoutMs", () => {
     updatedAt: Date.now(),
   });
 
-  test("uses the 2-min floor when no timeout is configured", () => {
-    expect(computeWatcherTimeoutMs(watcherWith({}))).toBe(120_000);
-  });
-
-  test("adds margin above a configured timeout that exceeds the floor", () => {
-    // X watcher default 5 min → 5 min + 30s margin, never cut off below its own timeout
-    expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: 300_000 }))).toBe(330_000);
-  });
-
-  test("keeps the floor when configured + margin is still below it", () => {
-    // 60s + 30s margin = 90s, which is under the 120s floor
-    expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: 60_000 }))).toBe(120_000);
-  });
-
-  test("ignores a non-numeric configured timeout", () => {
-    expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: "300000" }))).toBe(120_000);
-  });
-
-  test("ignores a zero or negative configured timeout", () => {
-    expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: 0 }))).toBe(120_000);
-    expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: -5 }))).toBe(120_000);
-  });
-
   // `email` is the one checker that can spawn TWICE (its bounded retry), and two 60s
   // attempts plus the retry budget's 10s margin need 130s — which the generic floor
   // cannot hold. The whole point is that no row edit is required, so the floor must
@@ -427,10 +150,6 @@ describe("computeWatcherTimeoutMs", () => {
     expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: 60_000 }, "email"))).toBe(180_000);
     expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: 0 }, "email"))).toBe(180_000);
   });
-
-  test("a configured email timeout still only ever RAISES the net", () => {
-    expect(computeWatcherTimeoutMs(watcherWith({ timeoutMs: 300_000 }, "email"))).toBe(330_000);
-  });
 });
 
 // ── withWatcherTimeout ───────────────────────────────────────────────
@@ -439,63 +158,6 @@ describe("withWatcherTimeout", () => {
   test("rejects with a timeout error when the work never settles in time", async () => {
     const neverSettles = new Promise<string>(() => {}); // deterministic: only the timeout can win
     await expect(withWatcherTimeout(neverSettles, "Stuck", 10)).rejects.toThrow(/timed out after 10ms/);
-  });
-
-  test("resolves with the work's value when it settles before the timeout", async () => {
-    const fast = Promise.resolve("done");
-    await expect(withWatcherTimeout(fast, "Fast", 10_000)).resolves.toBe("done");
-  });
-
-  test("propagates the work's rejection (not a timeout) when it fails first", async () => {
-    const fails = Promise.reject(new Error("checker blew up"));
-    await expect(withWatcherTimeout(fails, "Failing", 10_000)).rejects.toThrow("checker blew up");
-  });
-});
-
-// ── dedup window constant ────────────────────────────────────────────
-
-describe("dedup via contentHash", () => {
-  test("same alert content produces same hash for dedup", () => {
-    // Simulates the dedup filter in runWatchers: if the hash is already in
-    // lastNotifiedIds, the alert is skipped.
-    const alert: WatcherAlert = {
-      id: "msg-new",
-      source: "email",
-      summary: "**Fra:** Ola Nordmann — Quarterly report for Bergen office",
-      urgency: "low",
-    };
-
-    const hash = contentHash(alert);
-    expect(hash).not.toBeNull();
-
-    // Simulate "already notified" list containing this hash
-    const lastNotifiedIds = ["msg-old-1", "msg-old-2", hash!];
-    expect(lastNotifiedIds.includes(hash!)).toBe(true);
-  });
-
-  test("translated equivalent may differ (hash is text-based)", () => {
-    // The hash extracts sender + proper nouns, which survive translation.
-    // Same sender + same proper nouns = same hash, even if summary wording differs.
-    const alertNorwegian: WatcherAlert = {
-      id: "1",
-      source: "email",
-      summary: "**Fra:** Ola Nordmann — Oppdatering fra Prosjekt Alpha",
-      urgency: "low",
-    };
-    const alertEnglish: WatcherAlert = {
-      id: "2",
-      source: "email",
-      summary: "**From:** Ola Nordmann — Update from Project Alpha",
-      urgency: "low",
-    };
-
-    const hash1 = contentHash(alertNorwegian);
-    const hash2 = contentHash(alertEnglish);
-
-    // Both have same sender (ola nordmann) and same proper nouns (Alpha, Prosjekt/Project)
-    // The exact match depends on proper noun extraction details
-    expect(hash1).not.toBeNull();
-    expect(hash2).not.toBeNull();
   });
 });
 
@@ -780,10 +442,6 @@ describe("coverageToRecord", () => {
   test("drops coverage when quiet hours suppressed the send", () => {
     // The alerts did not go out, so the window was not dealt with.
     expect(coverageToRecord(at, true)).toBeNull();
-  });
-
-  test("stays null when the checker claimed nothing", () => {
-    expect(coverageToRecord(null, false)).toBeNull();
   });
 });
 

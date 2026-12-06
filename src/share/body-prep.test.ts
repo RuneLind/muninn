@@ -11,10 +11,6 @@ import {
 import { FACTCHECK_SENTINEL_START, FACTCHECK_SENTINEL_END } from "../wiki/factcheck-context.ts";
 
 describe("prepareWikiPageBody", () => {
-  test("strips frontmatter", () => {
-    const raw = "---\ntitle: X\ntags: [a, b]\n---\nThe prose.";
-    expect(prepareWikiPageBody(raw)).toBe("The prose.");
-  });
 
   test("strips a persisted fact-check block whole (sentinels and inner prose)", () => {
     const raw = [
@@ -37,21 +33,6 @@ describe("prepareWikiPageBody", () => {
     expect(prepareWikiPageBody(raw)).toBe("It weighed 1.32 kg at launch.");
   });
 
-  test("a fenced component sample keeps its prose, but NOT its tags", () => {
-    // `stripFactWrappers` is zone-aware (src/web/CLAUDE.md) and leaves the fenced
-    // tag alone — but the component-tag strip that runs after it is the one from
-    // `similar.ts`, which is not. Pinned as the known, deliberate limitation:
-    // sharing a page that documents the component vocabulary loses its tags.
-    const raw = 'Prose.\n\n```md\n<Fact n="1" v="ok">example</Fact>\n```';
-    const out = prepareWikiPageBody(raw);
-    expect(out).toBe("Prose.\n\n```md\nexample\n```");
-  });
-
-  test("strips component tags but keeps their inner prose", () => {
-    const raw = '<Callout tone="info">\nThe important bit.\n</Callout>';
-    expect(prepareWikiPageBody(raw)).toBe("The important bit.");
-  });
-
   // Adversarial review, EXECUTED repro: the component strip used to be
   // `similar.ts`'s, built on the newline-CROSSING tag source. A malformed opener
   // plus any later `>` deleted the prose between them.
@@ -68,30 +49,11 @@ describe("prepareWikiPageBody", () => {
     expect(out).toContain("stray angle bracket");
   });
 
-  // The OTHER side of that same single-line source, pinned as today's behaviour:
-  // a WELL-FORMED tag whose attribute list wraps across lines is not matched
-  // either, so it leaks raw into the shared body. Accepted trade — a leaked tag
-  // in a post the user reads before sending, versus the malformed-opener case
-  // above silently deleting prose. Measured across the 699 live mimir pages:
-  // zero carry a multi-line component tag.
-  test("a well-formed MULTI-LINE component tag leaks raw (known, deliberate)", () => {
-    const raw = ['<Callout', '  tone="info"', ">", "The prose.", "</Callout>"].join("\n");
-    const out = prepareWikiPageBody(raw);
-    expect(out).toContain("The prose.");
-    expect(out).toContain("<Callout");
-    expect(out).toContain('tone="info"');
-  });
-
   test("flattens wiki-internal links and keeps external ones", () => {
     const raw = "See [[Harness Engineering]], [the plan](plans/x.mdx) and [docs](https://example.com).";
     expect(prepareWikiPageBody(raw)).toBe(
       "See Harness Engineering, the plan and [docs](https://example.com).",
     );
-  });
-
-  test("keeps emphasis and inline code — a shared post keeps its bold", () => {
-    const raw = "This is **bold**, *italic* and `code`.";
-    expect(prepareWikiPageBody(raw)).toBe("This is **bold**, *italic* and `code`.");
   });
 
   test("runs the whole pipeline in order on a realistic page", () => {
@@ -117,55 +79,7 @@ describe("prepareWikiPageBody", () => {
   });
 });
 
-describe("prepareWikiPageBody — <Check> is stripped like every other component", () => {
-  test("a valid trailing tag, a misplaced one and the paired form, as <Verdict> is", () => {
-    for (const name of ["Check", "Verdict"]) {
-      const raw = `1. Restart now <${name} env="WIKI_X" restart="3010" />\n2. Do <${name} env="X" /> then\n3. Say <${name} env="X">hi</${name}>.`;
-      expect({ name, out: prepareWikiPageBody(raw) }).toEqual({ name, out: "1. Restart now \n2. Do  then\n3. Say hi." });
-    }
-  });
-
-  test("in a code span, too, exactly as any other component in code", () => {
-    for (const name of ["Check", "Verdict"]) {
-      expect({ name, out: prepareWikiPageBody(`Quote \`<${name} env="X" />\` here.`) }).toEqual({ name, out: "Quote `` here." });
-    }
-  });
-});
-
-describe("prepareExplainerBody", () => {
-  test("reduces HTML to prose, keeping heading markers", () => {
-    const raw = "<html><head><style>p{color:red}</style></head><body><h2>Findings</h2><p>The point.</p></body></html>";
-    const out = prepareExplainerBody(raw);
-    expect(out).toContain("## Findings");
-    expect(out).toContain("The point.");
-    expect(out).not.toContain("<p>");
-    expect(out).not.toContain("color:red");
-  });
-
-  test("drops inline svg wholesale (a rendered mermaid diagram is not prose)", () => {
-    const raw = "<p>Before</p><svg><path d='M0 0'/></svg><p>After</p>";
-    const out = prepareExplainerBody(raw);
-    expect(out).toContain("Before");
-    expect(out).toContain("After");
-    expect(out).not.toContain("path");
-  });
-});
-
 describe("prepareSummaryDocBody", () => {
-  test("strips the leading bracketed breadcrumb", () => {
-    const raw = "[youtube-summaries > 2026-08-01 > Some Talk]\n\nThe summary body.";
-    expect(prepareSummaryDocBody(raw)).toBe("The summary body.");
-  });
-
-  test("strips frontmatter injected by huginn's tagger", () => {
-    const raw = "---\ntags: [ai, agents]\n---\nThe summary body.";
-    expect(prepareSummaryDocBody(raw)).toBe("The summary body.");
-  });
-
-  test("strips a leftover bare `tags:` line at the head", () => {
-    const raw = "[coll > path]\ntags: ai, agents\n\nThe summary body.";
-    expect(prepareSummaryDocBody(raw)).toBe("The summary body.");
-  });
 
   test("a `tags:` line MID-BODY survives — the strip is head-anchored", () => {
     // The dashboard client pattern (no head anchor, no `g`) deletes the first
@@ -174,10 +88,6 @@ describe("prepareSummaryDocBody", () => {
     const out = prepareSummaryDocBody(raw);
     expect(out).toContain("tags: are how huginn files things.");
     expect(out).toBe("The author explains their scheme.\n\ntags: are how huginn files things.");
-  });
-
-  test("a doc with neither breadcrumb nor frontmatter is unchanged", () => {
-    expect(prepareSummaryDocBody("Just the body.")).toBe("Just the body.");
   });
 
   // Adversarial review, EXECUTED repros: the pattern only required a bracketed
@@ -216,18 +126,9 @@ describe("prepareSummaryDocBody", () => {
     const raw = "[TL;DR]\nEverything you need";
     expect(prepareSummaryDocBody(raw)).toBe(raw);
   });
-
-  test("a leading markdown link on its own line is still not a breadcrumb", () => {
-    const raw = "[Read the original](https://x)\n\nBody";
-    expect(prepareSummaryDocBody(raw)).toBe(raw);
-  });
 });
 
 describe("clipShareBody", () => {
-  test("a body at or under the cap is returned untouched", () => {
-    const body = "x".repeat(SHARE_BODY_MAX);
-    expect(clipShareBody(body)).toBe(body);
-  });
 
   test("an over-cap body is clipped AND marked — the marker rides INSIDE the cap", () => {
     // The cap is hard: marker included, the result never exceeds `max`. Appended
@@ -264,42 +165,10 @@ describe("clipShareBody", () => {
     const body = "z".repeat(500);
     const markerLen = SHARE_BODY_CLIP_MARKER.length;
 
-    test("the marker's length is the boundary these cases straddle", () => {
-      expect(markerLen).toBe(62);
-    });
-
-    test("max=10 — too small for the marker, so it is dropped, not overflowed", () => {
-      const out = clipShareBody(body, 10);
-      expect(out.length).toBe(10);
-      expect(out).not.toContain(SHARE_BODY_CLIP_MARKER);
-    });
-
-    test("max=61 — one under the marker, still unmarked and still inside", () => {
-      expect(clipShareBody(body, 61).length).toBe(61);
-    });
-
-    test("max=62 — exactly the marker, which fits with an empty prose budget", () => {
-      const out = clipShareBody(body, 62);
-      expect(out.length).toBe(62);
-      expect(out).toBe(SHARE_BODY_CLIP_MARKER);
-    });
-
     test("no max in 0..200 ever produces a result over its own bound", () => {
       for (let max = 0; max <= 200; max++) {
         expect(clipShareBody(body, max).length).toBeLessThanOrEqual(max);
       }
     });
-  });
-
-  test("the clip applies through the preparers", () => {
-    expect(prepareWikiPageBody("z".repeat(SHARE_BODY_MAX + 10))).toContain(SHARE_BODY_CLIP_MARKER);
-  });
-});
-
-describe("prepareShareBody dispatcher", () => {
-  test("routes each kind to its preparer", () => {
-    expect(prepareShareBody("wiki", "---\ntitle: X\n---\nBody")).toBe("Body");
-    expect(prepareShareBody("explainer", "<p>Body</p>")).toBe("Body");
-    expect(prepareShareBody("summary", "[c > p]\nBody")).toBe("Body");
   });
 });

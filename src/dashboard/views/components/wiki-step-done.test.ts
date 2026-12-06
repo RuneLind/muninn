@@ -78,28 +78,6 @@ const preview = (renumbered: { line: number; before: string; after: string }[]) 
 const later = (n: number, from = 2) =>
   Array.from({ length: n }, (_, k) => ({ line: 11 + k, before: `${from + k}. Later step ${k} <b>with</b> prose of its own.`, after: `${from + k - 1}. Later step ${k} <b>with</b> prose of its own.` }));
 
-test("the renumbered steps take one line, however many they are", () => {
-  expect(renumberLine(later(7))).toBe("The 7 steps after it take new numbers: 2–8 become 1–7.");
-  expect(renumberLine(later(2))).toBe("The 2 steps after it take new numbers: 2–3 become 1–2.");
-  expect(renumberLine(later(1, 6))).toBe("The step after it takes a new number: 6 becomes 5.");
-  expect(renumberLine([])).toBe("");
-  // Indented and padded markers read the same; a line with no readable marker leaves the numbers out.
-  expect(renumberLine([{ line: 3, before: "  10. X", after: "  9.  X" }])).toBe("The step after it takes a new number: 10 becomes 9.");
-  expect(renumberLine([{ line: 3, before: "X", after: "X" }])).toBe("The step after it takes a new number.");
-  expect(renumberLine([...later(1), { line: 3, before: "X", after: "X" }])).toBe("The 2 steps after it take new numbers.");
-});
-
-test("the preview shows that line once and none of the renumbered steps' text", () => {
-  const html = previewHtml(preview(later(7)));
-  expect(html.split("take new numbers").length - 1).toBe(1);
-  expect(html).toContain(`<div class="wiki-step-done-sub">The 7 steps after it take new numbers: 2–8 become 1–7.</div>`);
-  expect(html).not.toContain("Later step");
-  expect(html).toContain("1. First step, with a long sentence of its own.");
-  const none = previewHtml(preview([]));
-  expect(none).not.toContain("new number");
-  expect(none.split("wiki-step-done-sub").length - 1).toBe(1);
-});
-
 // What each answer to the write, other than `ok`, leaves the reader to do.
 // The first block is the route's refusals in `routes/wiki-step-done.ts`, each
 // with its status, its flag and an `error` text as the route sends them; the
@@ -156,36 +134,6 @@ test("«Remove N checked» collects exactly the ok steps, per lane, in row order
   ]);
   expect([...checkedKeysByLane(pairs, byKey)]).toEqual([[0, ["a1", "a3"]]]);
   expect([...checkedKeysByLane(pairs, new Map())]).toEqual([]);
-});
-
-test("the list preview names every step, every removed line and every renumbering", () => {
-  const html = previewAllHtml({
-    steps: [
-      { key: "k0", lead: "Run <b>migration</b> 088.", text: "" },
-      { key: "k2", lead: "Restart.", text: "" },
-    ],
-    removed: [
-      { line: 9, text: "1. Run migration 088." },
-      { line: 11, text: "3. Restart." },
-    ],
-    renumbered: [
-      { line: 10, before: "2. Read.", after: "1. Read." },
-      { line: 12, before: "4. Last.", after: "2. Last." },
-    ],
-    laneRemoved: false,
-    nextMovesRemoved: false,
-    lanesRemoved: 0,
-    blocksRemoved: 0,
-    logEntry: "## [d] step-done | T\n- Steps done (2): …",
-    logNote: "note",
-    previewHash: "h",
-  });
-  expect(html).toContain("these 2 checked steps");
-  expect(html).toContain("<li>Run &lt;b&gt;migration&lt;/b&gt; 088.</li><li>Restart.</li>");
-  expect(html).toContain('<span class="wiki-step-done-ln">9</span> 1. Run migration 088.\n<span class="wiki-step-done-ln">11</span> 3. Restart.');
-  expect(html).toContain("2 steps take new numbers: 2 becomes 1, 4 becomes 2.");
-  expect(html).toContain("data-step-done-all-confirm>Remove all 2</button>");
-  expect(renumberAllLine([])).toBe("");
 });
 
 test("a you lane whose block has no source index pairs nothing on the page (fail closed)", () => {

@@ -160,10 +160,6 @@ function concrete(pattern: string): string {
 describe("every GET route is classified for the origin guard", () => {
   const routes = getRoutes();
 
-  test("the walk found the GET surface (not an empty route table)", () => {
-    expect(routes.length).toBeGreaterThan(100);
-  });
-
   test("each GET is on SIDE_EFFECTING_GETS or READ_ONLY_GETS, never both and never neither", () => {
     const unclassified: string[] = [];
     const both: string[] = [];

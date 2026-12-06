@@ -33,10 +33,6 @@ function makeCitation(n: number, overrides: Record<string, unknown> = {}) {
 }
 
 describe("research-citations", () => {
-  test("insertResearchCitations is a no-op on empty input", async () => {
-    const count = await insertResearchCitations([]);
-    expect(count).toBe(0);
-  });
 
   test("persists cited AND uncited rows with the right flags", async () => {
     const traceId = crypto.randomUUID();

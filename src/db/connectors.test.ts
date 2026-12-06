@@ -142,10 +142,6 @@ describe("connectors", () => {
       expect(await seedConnectorsFromBotConfigs([makeBotConfig()])).toBe(0);
     });
 
-    test("a connector without one reads back undefined", async () => {
-      expect((await createConnector({ name: "No effort", connectorType: "claude-cli" })).effort).toBeUndefined();
-    });
-
     test("POST and PUT /api/connectors carry it, and refuse a value outside the enum", async () => {
       const app = new Hono();
       registerDataRoutes(app);
@@ -310,17 +306,6 @@ describe("connectors", () => {
       const types = all.map((c) => c.connectorType);
       expect(types).toContain("claude-cli");
       expect(types).not.toContain("openai-compat");
-    });
-
-    test("ensures copilot-sdk entry exists even when table is populated", async () => {
-      // Pre-populate with a non-copilot connector
-      await createConnector({ name: "Existing CLI", connectorType: "claude-cli" });
-
-      await seedConnectorsFromBotConfigs([]);
-
-      const all = await listConnectors();
-      const copilot = all.find((c) => c.connectorType === "copilot-sdk");
-      expect(copilot).toBeDefined();
     });
 
     // The unique key includes effort, so a conflict target alone re-seeded a

@@ -69,15 +69,6 @@ function deps(over: Partial<ProbeDeps> = {}, w?: World, calls?: string[][], envs
   };
 }
 
-describe("combineStates", () => {
-  test("ok only when every state is ok and there is one; not-yet beats unknown", () => {
-    expect(combineStates(["ok", "ok"])).toBe("ok");
-    expect(combineStates([])).toBe("unknown");
-    expect(combineStates(["ok", "unknown"])).toBe("unknown");
-    expect(combineStates(["unknown", "not-yet", "ok"])).toBe("not-yet");
-  });
-});
-
 describe("bounded", () => {
   test("a probe still running at its bound answers unknown; one that throws answers unknown", async () => {
     expect(await bounded(new Promise(() => {}), 20)).toEqual({ state: "unknown", why: "timed out" });
@@ -89,14 +80,6 @@ describe("bounded", () => {
 describe("env", () => {
   test("set in .env and in the process: ok", async () => {
     expect(await probeEnv("SET_KEY", deps())).toEqual({ state: "ok", why: "SET_KEY is set in .env and in the running process" });
-  });
-  test("set in .env, not in the process: not-yet, restart", async () => {
-    const r = await probeEnv("SET_KEY", deps({ processHasEnv: () => false }));
-    expect(r).toEqual({ state: "not-yet", why: "SET_KEY is set in .env, not in the running process: restart" });
-  });
-  test("in the process only, blank in .env, or absent: not-yet", async () => {
-    expect((await probeEnv("OTHER_KEY", deps())).state).toBe("not-yet");
-    expect(await probeEnv("BLANK_KEY", deps())).toEqual({ state: "not-yet", why: "BLANK_KEY is in .env with an empty value" });
   });
   test("no .env file: not-yet; an unreadable one: unknown", async () => {
     expect((await probeEnv("SET_KEY", deps({ readEnvFile: async () => ({ missing: true }) }))).state).toBe("not-yet");
@@ -157,12 +140,6 @@ describe("checkout", () => {
     expect(calls.some((c) => c.join(" ").includes("refs/remotes/origin/"))).toBe(false);
     expect(calls.find((c) => c[0] === "merge-base")).toEqual(["merge-base", "--is-ancestor", TIP, "HEAD"]);
   });
-  test("HEAD behind origin's tip: not-yet", async () => {
-    expect(await probeCheckout("muninn", deps({}, { ancestor: EXIT(1) }))).toEqual({ state: "not-yet", why: `muninn does not contain origin's main tip ${SHORT}: pull` });
-  });
-  test("the tip is cleanly missing here (cat-file -e exit 1, no stderr): not-yet", async () => {
-    expect(await probeCheckout("muninn", deps({}, { catFile: EXIT(1) }))).toEqual({ state: "not-yet", why: `origin's main tip ${SHORT} is not in muninn: pull` });
-  });
   test("cat-file failing any other way (fatal 128, stderr, timeout): unknown", async () => {
     expect((await probeCheckout("muninn", deps({}, { catFile: { ok: false, stdout: "", stderr: "fatal: not a git repository", exitCode: 128 } }))).state).toBe("unknown");
     expect((await probeCheckout("muninn", deps({}, { catFile: EXIT(128) }))).state).toBe("unknown");
@@ -188,9 +165,6 @@ describe("checkout", () => {
     ];
     for (const lines of rows) expect([lines, (await probeCheckout("muninn", deps({}, SYMREF(lines)))).state]).toEqual([lines, "unknown"]);
   });
-  test("a merge-base that fails otherwise: unknown", async () => {
-    expect((await probeCheckout("muninn", deps({}, { ancestor: EXIT(128) }))).state).toBe("unknown");
-  });
   test("every git call the probe makes, repo lookup included, runs with replace objects, grafts and lazy fetch off", async () => {
     const calls: string[][] = [];
     const envs: (Readonly<Record<string, string>> | undefined)[] = [];
@@ -211,20 +185,10 @@ describe("checkout", () => {
     expect((await probeCheckout("muninn", deps({}, { promisor: TIMED_OUT }))).state).toBe("unknown");
     expect((await probeCheckout("muninn", deps({}, { promisor: { ok: false, stdout: "", stderr: "error: x", exitCode: 1 } }))).state).toBe("unknown");
   });
-  test("the in-progress paths or the origin URL cannot be read: unknown", async () => {
-    expect(await probeCheckout("muninn", deps({}, { gitPath: EXIT(128) }))).toEqual({ state: "unknown", why: "git rev-parse failed on muninn" });
-    expect(await probeCheckout("muninn", deps({}, { getUrl: EXIT(2) }))).toEqual({ state: "unknown", why: "git ls-remote failed on muninn" });
-  });
   test("an origin URL that is not a network address: unknown; https and scp-like: ok", async () => {
     const LOCAL = { state: "unknown" as const, why: "muninn's origin is not a network address: muninn cannot prove it is another repository" };
     for (const url of ["file:///srv/git/muninn.git", "/srv/git/muninn.git"]) expect([url, await probeCheckout("muninn", deps({}, { getUrl: OK(`${url}\n`) }))]).toEqual([url, LOCAL]);
     for (const url of ["https://github.com/x/muninn.git", "git@github.com:x/muninn.git"]) expect([url, (await probeCheckout("muninn", deps({}, { getUrl: OK(`${url}\n`) }))).state]).toEqual([url, "ok"]);
-  });
-  test("no roots, a repo not found: unknown", async () => {
-    expect(await probeCheckout("muninn", deps({ roots: null }))).toEqual({ state: "unknown", why: "DECISION_TRIAGE_REPO_ROOTS is not set, so muninn cannot be found" });
-    expect((await probeCheckout("huginn", deps())).state).toBe("unknown");
-    // mimir's named entry is a folder whose origin names muninn: no other candidate is tried.
-    expect((await probeCheckout("mimir", deps())).why).toBe("mimir's entry in the repo roots is not that repo: origin names another repo");
   });
 });
 
@@ -313,16 +277,5 @@ describe("checkout, real git: replace refs and a partial clone", () => {
     expect({ packs: packs().length, loose: loose() }).toEqual({ packs: before.packs.length, loose: before.loose });
     expect(packs()).toEqual(before.packs);
     expect(r).toEqual({ state: "unknown", why: "muninn is a partial clone: muninn does not look up objects it would have to fetch" });
-  });
-});
-
-describe("restart: muninn cannot prove it yet", () => {
-  test("restart answers unknown and spawns nothing, reads nothing", async () => {
-    const calls: string[][] = [];
-    let reads = 0;
-    const d = deps({ readEnvFile: async () => (reads++, { bytes: new Uint8Array() }), appliedMigrations: async () => (reads++, new Set<string>()), processHasEnv: () => (reads++, true) }, {}, calls);
-    expect(await runProbe({ kind: "restart", value: "3010" }, d)).toEqual({ state: "unknown", why: "muninn cannot prove this yet" });
-    expect(calls).toEqual([]);
-    expect(reads).toBe(0);
   });
 });

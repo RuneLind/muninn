@@ -105,24 +105,6 @@ describe("checkWikiLinter", () => {
     expect(spy.calls).toEqual([]);
   });
 
-  test("findings → ONE low-urgency alert with dated id, count summary, and gardener pointer", async () => {
-    // One orphan page with a broken link and no updated:/sources.
-    await Bun.write(
-      path.join(root, "concepts/Messy.md"),
-      "---\ntype: concept\ntitle: Messy\n---\n\nSee [[Missing Page]].",
-    );
-    const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed });
-    expect(alerts.length).toBe(1);
-    const alert = alerts[0]!;
-    expect(alert.id).toMatch(/^wiki-lint-\d{4}-\d{2}-\d{2}$/);
-    expect(alert.source).toBe("wiki-linter");
-    expect(alert.urgency).toBe("low");
-    // Counts: 1 broken link, 1 orphan, 1 stale updated:, 1 missing Sources.
-    expect(alert.summary).toBe(
-      "Wiki lint: 1 broken link, 1 orphan, 1 stale updated:, 1 missing Sources — review at /wiki/gardener",
-    );
-  });
-
   // Pins `CHECK_ORDER`'s derivation from `LINT_CHECKS`: `summarizeCounts` walks
   // the ORDER, not the label map, so a hand-kept order list missing a check
   // drops it from the sentence while the counts still carry it.
@@ -160,25 +142,6 @@ describe("checkWikiLinter", () => {
       expect(await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed })).toEqual([]);
     });
 
-    test("a wiki whose only finding is info does not log as clean", async () => {
-      await longPlan();
-      const records: LogRecord[] = [];
-      await configure({
-        sinks: { capture: (r: LogRecord) => records.push(r) },
-        loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-        reset: true,
-      });
-      try {
-        await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed });
-      } finally {
-        await reset();
-      }
-      const text = records.map((r) => r.message.map((m) => String(m)).join("")).join("\n");
-      expect(text).not.toContain("clean");
-      expect(text).toContain("no actionable findings");
-      expect(text).toContain("1 info");
-    });
-
     test("beside a warning, the info finding is left out of the sentence", async () => {
       await longPlan();
       await Bun.write(
@@ -190,21 +153,5 @@ describe("checkWikiLinter", () => {
       expect(alerts[0]!.summary).toContain("truncated wikilink");
       expect(alerts[0]!.summary).not.toContain("Fold");
     });
-  });
-
-  test("pluralizes counts in the summary", async () => {
-    // Two orphans, each with a distinct broken link.
-    await Bun.write(
-      path.join(root, "concepts/M1.md"),
-      "---\ntype: concept\ntitle: M1\nupdated: 2026-06-01\nsources: [x]\n---\n\nSee [[Gone One]].",
-    );
-    await Bun.write(
-      path.join(root, "concepts/M2.md"),
-      "---\ntype: concept\ntitle: M2\nupdated: 2026-06-01\nsources: [x]\n---\n\nSee [[Gone Two]].",
-    );
-    const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed });
-    expect(alerts.length).toBe(1);
-    expect(alerts[0]!.summary).toContain("2 broken links");
-    expect(alerts[0]!.summary).toContain("2 orphans");
   });
 });

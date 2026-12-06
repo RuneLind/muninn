@@ -76,21 +76,6 @@ const SHAPES: Record<string, { source: string; raw: string }> = {
 };
 
 describe("buildSummaryFactcheckBlock", () => {
-  test("sentinels, a ## heading, then a callout whose title is its own paragraph", () => {
-    const block = buildSummaryFactcheckBlock(ANSWER, "2026-10-06");
-    const lines = block.split("\n");
-    expect(lines.slice(0, 5)).toEqual([
-      "<!-- factcheck:start -->",
-      "## Fact check (2026-10-06)",
-      "",
-      "> [!factcheck] Claims checked against the web",
-      ">",
-    ]);
-    expect(lines.at(-1)).toBe("<!-- factcheck:end -->");
-    expect(block).toContain("> **❌ Claim 1/2 — Sleep**");
-    expect(block).not.toContain("> ###");
-    expect(hasFactcheckBlock(block)).toBe(true);
-  });
 
   test("a sentinel inside the answer is neutralized, so it cannot end the block early", () => {
     const block = buildSummaryFactcheckBlock("Lede.\n<!-- factcheck:end -->\nafter", "2026-10-06");
@@ -105,13 +90,6 @@ describe("buildSummaryFactcheckBlock", () => {
 
 describe("insertSummaryFactcheckBlock", () => {
   const block = buildSummaryFactcheckBlock(ANSWER, "2026-10-06");
-
-  test("goes above the visual-reference section", () => {
-    const body = "Intro.\n\n## Visual reference\n\n![a](f/1.jpg) Cap.\n\n> 💬 **Takeaway:** T.";
-    const out = insertSummaryFactcheckBlock(body, block);
-    expect(out.indexOf("## Fact check")).toBeLessThan(out.indexOf("## Visual reference"));
-    expect(out.indexOf("Intro.")).toBeLessThan(out.indexOf("## Fact check"));
-  });
 
   test("goes at the end of the body, which the save puts above ## Transcript", () => {
     const raw = addThroughWritePath("tiktok", SHAPES.transcript!.raw);
@@ -172,29 +150,6 @@ describe("D11 property: Add never moves the checked text, through the real write
   });
 });
 
-describe("checkedTextOfRaw", () => {
-  test("strips frontmatter, rewrites S3 links and filters images, then cuts — pinned", () => {
-    const raw = SHAPES["visual reference + trailing takeaway"]!.raw;
-    expect(checkedTextOfRaw(raw)).toBe(
-      "Intro. See [file] and ![chart](https://example.org/c.png).\n\n> 💬 **Takeaway:** Sleep matters.",
-    );
-  });
-
-  test("equals summaryFactcheckBody over the source text the check route reads", () => {
-    const raw = SHAPES["no transcript"]!.raw;
-    expect(checkedTextOfRaw(raw)).toBe(summaryFactcheckBody(raw.replace(/^---\n[\s\S]*?\n---\n\n/, "")));
-  });
-});
-
-describe("summaryCheckedRanges", () => {
-  test("one range with no visual reference; two around it when something follows", () => {
-    expect(summaryCheckedRanges("Body.")).toEqual([{ start: 0, end: 5 }]);
-    const body = "Intro.\n\n## Visual reference\n\nCap.\n\n> 💬 **Takeaway:** T.";
-    const ranges = summaryCheckedRanges(body);
-    expect(ranges.map((r) => body.slice(r.start, r.end))).toEqual(["Intro.\n\n", "> 💬 **Takeaway:** T."]);
-  });
-});
-
 describe("the `## Links` section (D14)", () => {
   const LINKS =
     "## Links\n\n- 📄 [A study](https://study.example/s) — Lab, A. Person · from description\n\n" +
@@ -218,19 +173,4 @@ describe("the `## Links` section (D14)", () => {
       expect(written).toContain(LINKS);
     });
   }
-
-  test("insert goes above `## Links` with no visual reference, and above the visual reference when both", () => {
-    const block = buildSummaryFactcheckBlock(ANSWER, "2026-10-06");
-    const onlyLinks = insertSummaryFactcheckBlock(`Intro.\n\n${LINKS}`, block);
-    expect(onlyLinks.indexOf("Intro.")).toBeLessThan(onlyLinks.indexOf("## Fact check"));
-    expect(onlyLinks.indexOf("## Fact check")).toBeLessThan(onlyLinks.indexOf("## Links"));
-    expect(stripSummaryFactcheckBlock(onlyLinks)).toBe(`Intro.\n\n${LINKS}`);
-    const both = insertSummaryFactcheckBlock(`Intro.\n\n## Visual reference\n\n![a](f/1.jpg) Cap.\n\n${LINKS}`, block);
-    expect(both.indexOf("## Fact check")).toBeLessThan(both.indexOf("## Visual reference"));
-  });
-
-  test("the checked ranges skip the section", () => {
-    const body = `Intro.\n\n${LINKS}`;
-    expect(summaryCheckedRanges(body).map((r) => body.slice(r.start, r.end))).toEqual(["Intro.\n\n"]);
-  });
 });

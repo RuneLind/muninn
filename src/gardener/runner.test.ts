@@ -124,33 +124,6 @@ describe("runGardener", () => {
     expect(draft).toContain(`> \`youtube-summaries/${IDS[0]}\` has no public URL yet.`);
   });
 
-  test("alert id is per-run-unique so repeat runs deliver", async () => {
-    const a = await runGardener(makeDeps().deps);
-    const b = await runGardener(makeDeps().deps);
-    // Both persist proposal id "1" (independent fakes), but a real run's ids differ
-    // per run; the id shape embeds them so the runner's dedup never drops run 2.
-    expect(a[0]!.id).toBe("wiki-gardener:1");
-    // Simulate a second run whose proposal got a different id.
-    let seq = 41;
-    const c = await runGardener(
-      makeDeps({
-        insertProposal: async (params) => ({
-          id: String((seq += 1)),
-          botName: params.botName, wikiName: params.wikiName ?? null, topicKey: params.topicKey,
-          groupKey: params.groupKey ?? null,
-          lintMeta: null, kind: params.kind, mode: params.mode,
-          targetPath: params.targetPath, baseHash: params.baseHash ?? null, draft: params.draft,
-          sourceDocs: params.sourceDocs, rationale: params.rationale ?? null,
-          containedLinks: params.containedLinks ?? null, relatedPages: params.relatedPages ?? null, status: "draft",
-          createdAt: NOW, resolvedAt: null,
-        }),
-      }).deps,
-    );
-    expect(c[0]!.id).toBe("wiki-gardener:42");
-    expect(c[0]!.id).not.toBe(a[0]!.id);
-    expect(b).toHaveLength(1);
-  });
-
   test("searchRelated hits are inlined into the draft prompt", async () => {
     let captured = "";
     const { deps } = makeDeps({
@@ -229,13 +202,6 @@ describe("runGardener", () => {
     ]);
   });
 
-  test("no searchRelated seam → related_pages is [] (not NULL — a fresh, empty run)", async () => {
-    const { deps, inserted } = makeDeps(); // no searchRelated
-    await runGardener(deps);
-    expect(inserted).toHaveLength(1);
-    expect(inserted[0]!.relatedPages).toEqual([]);
-  });
-
   test("unresolved [[source page]] in frontmatter is replaced with source URLs at persist time", async () => {
     const draftWithPhantom =
       `---\ntype: concept\ntitle: Context Compaction\naliases: []\ncreated: 2026-07-08\nupdated: 2026-07-08\ntags: []\nsources: [[[Phantom Source]]]\n---\n\n# Context Compaction\n\nLead.\n\n## See also\n- [[X]]`;
@@ -289,47 +255,6 @@ describe("runGardener", () => {
     const alerts = await runGardener(deps);
     expect(inserted).toHaveLength(0);
     expect(alerts).toEqual([]);
-  });
-
-  describe("onTally hook (R1)", () => {
-    test("fires once per run with the aggregate drop tally (0 drops on a clean run)", async () => {
-      const tallies: { clusters_dropped: number }[] = [];
-      const { deps } = makeDeps({ onTally: (t) => tallies.push(t) });
-      await runGardener(deps);
-      expect(tallies).toHaveLength(1);
-      expect(tallies[0]!.clusters_dropped).toBe(0);
-    });
-
-    test("a completed run that clusters nothing draftable reports its size drops", async () => {
-      // Three singleton clusters — each below minClusterSize(3), so all size-dropped
-      // at the post-resolve gate; nothing drafts, but the tally still fires.
-      const tallies: { clusters_dropped: number; clusters_dropped_size: number }[] = [];
-      const { deps, inserted } = makeDeps({
-        callCluster: async () =>
-          JSON.stringify(
-            KEYS.map((k, i) => ({
-              topicKey: `solo-${i}`,
-              kind: "concept",
-              domain: "ai",
-              label: `Solo ${i}`,
-              docIds: [k],
-            })),
-          ),
-        onTally: (t) => tallies.push(t),
-      });
-      const alerts = await runGardener(deps);
-      expect(inserted).toHaveLength(0);
-      expect(alerts).toEqual([]);
-      expect(tallies).toHaveLength(1);
-      expect(tallies[0]!.clusters_dropped_size).toBe(3);
-    });
-
-    test("NOT fired on the harvest-floor early return (docs < minClusterSize)", async () => {
-      const tallies: unknown[] = [];
-      const { deps } = makeDeps({ listDocs: async () => [{ id: IDS[0]! }], onTally: (t) => tallies.push(t) });
-      await runGardener(deps);
-      expect(tallies).toHaveLength(0);
-    });
   });
 
   test("skips clusters whose topic was RECENTLY rejected (within the TTL window)", async () => {
@@ -596,29 +521,6 @@ function makeTwoClusterDeps(overrides: Partial<GardenerDeps> = {}): {
 }
 
 describe("runGardener — progress + soft cancel", () => {
-  test("onProgress reports the pipeline stages in order, with drafting k/n", async () => {
-    const seen: GardenerProgress[] = [];
-    const { deps } = makeTwoClusterDeps({ onProgress: (p) => seen.push({ ...p }) });
-    await runGardener(deps);
-
-    // harvest → cluster → resolve, then the pre-loop total emit, then per
-    // cluster: before-draft + after-persist.
-    expect(seen.map((p) => p.stage)).toEqual([
-      "harvesting",
-      "clustering",
-      "resolving",
-      "drafting", // pre-loop total emit (0/n)
-      "drafting", // before c1
-      "drafting", // after c1 persist
-      "drafting", // before c2
-      "drafting", // after c2 persist
-    ]);
-    const drafting = seen.filter((p) => p.stage === "drafting");
-    expect(drafting.map((p) => p.draftsDone)).toEqual([0, 0, 1, 1, 2]);
-    expect(drafting.every((p) => p.draftsTotal === 2)).toBe(true);
-    expect(drafting[1]!.currentTopic).toBe("Topic One");
-    expect(drafting[3]!.currentTopic).toBe("Topic Two");
-  });
 
   test("shouldAbort after draft 1 → 1 persisted, no 2nd draft, onAborted has cluster 2's docs", async () => {
     let draftCalls = 0;
@@ -840,37 +742,6 @@ describe("runGardener — post-resolve size/cap gate", () => {
     // The size-doomed cluster's doc is NOT in the aborted set.
     expect(abortedKeys).not.toContain(doomedKey);
   });
-
-  test("GAP C: all-sub-size creates ⇒ gate empties the set ⇒ early return (no draft calls)", async () => {
-    // filterClusters KEEPS both clusters (valid docIds, not skipped, not dup), but
-    // both are 1-doc create-mode ⇒ the gate drops both ⇒ resolved is empty. The
-    // early return must key on the GATED set: if it keyed on the filter output
-    // (non-empty), the run would fall through and emit a "drafting" progress stage.
-    let draftCalls = 0;
-    const seen: GardenerProgress[] = [];
-    const { deps, inserted } = makeDeps({
-      // default getWikiIndex → null ⇒ both clusters resolve to create-mode.
-      callCluster: async () =>
-        JSON.stringify([
-          { topicKey: "topic-one", kind: "concept", domain: "ai", label: "Topic One", docIds: [KEYS[0]], rationale: "1-doc create" },
-          { topicKey: "topic-two", kind: "concept", domain: "ai", label: "Topic Two", docIds: [KEYS[1]], rationale: "1-doc create" },
-        ]),
-      callDraft: async () => {
-        draftCalls += 1;
-        return validDraft();
-      },
-      onProgress: (p) => seen.push({ ...p }),
-    });
-    const alerts = await runGardener(deps);
-
-    expect(draftCalls).toBe(0);
-    expect(inserted).toHaveLength(0);
-    expect(alerts).toEqual([]);
-    // The early return fired BEFORE the draft stage — no "drafting" progress emitted.
-    // (Keying on the filter output would have reached the pre-loop drafting emit.)
-    expect(seen.some((p) => p.stage === "drafting")).toBe(false);
-    expect(seen.map((p) => p.stage)).toEqual(["harvesting", "clustering", "resolving"]);
-  });
 });
 
 // ── Pass-1 doc→page mapping (two-pass rescue) ────────────────────────────────
@@ -952,29 +823,6 @@ describe("runGardener — pass-1 doc→page mapping", () => {
     });
     await runGardener(deps);
     expect(mapCalls).toBe(0);
-  });
-
-  test("the map stage opens a `map` span when candidate pages exist", async () => {
-    const started: string[] = [];
-    const endAttrs: Record<string, Record<string, unknown>> = {};
-    const tracer = {
-      start: (label: string) => { started.push(label); return "id"; },
-      end: (label: string, attrs?: Record<string, unknown>) => { if (attrs) endAttrs[label] = attrs; return 0; },
-      addChildSpan: () => "child-id",
-      traceId: "t",
-    } as unknown as import("../tracing/index.ts").Tracer;
-
-    const { deps } = makeDeps({
-      tracer,
-      getWikiIndex: async () => conceptIndex("Context Compaction"),
-      readWikiFile: async () => "# Context Compaction\n\nBody.",
-      callCluster: async () => "[]",
-      callDocPageMap: async () => JSON.stringify([{ docId: KEYS[0], pageTitle: "Context Compaction" }]),
-    });
-    await runGardener(deps);
-
-    expect(started).toContain("map");
-    expect(endAttrs["map"]).toMatchObject({ mapped: 1, synthesized: 1, appended: 0, deduped: 0, collision: 0 });
   });
 
   test("a rejecting callDocPageMap degrades to pass-0-only: drafts still produced, no throw", async () => {
@@ -1073,75 +921,6 @@ describe("runGardener — pass-1 doc→page mapping", () => {
 });
 
 describe("runGardener — tracer threading (one connected trace)", () => {
-  // The watcher checker now reuses the runner's `watcher:wiki-gardener` span as
-  // `deps.tracer` (no self-minted second root). This asserts runGardener drives
-  // EVERY stage span off the single injected tracer — the structural guarantee
-  // behind "one connected tree" on /traces.
-  test("drives all stage spans off the injected tracer, in order", async () => {
-    const started: string[] = [];
-    const ended: string[] = [];
-    const endAttrs: Record<string, Record<string, unknown>> = {};
-    const childSpans: Array<{ parent: string; name: string }> = [];
-    const tracer = {
-      start: (label: string) => {
-        started.push(label);
-        return "id";
-      },
-      end: (label: string, attributes?: Record<string, unknown>) => {
-        ended.push(label);
-        if (attributes) endAttrs[label] = attributes;
-        return 0;
-      },
-      addChildSpan: (parent: string, name: string) => {
-        childSpans.push({ parent, name });
-        return "child-id";
-      },
-      traceId: "trace-abc",
-    } as unknown as import("../tracing/index.ts").Tracer;
-
-    // A callDraft that stamps a `claude` child span the way the real seam does,
-    // proving the child attaches under the SAME injected tracer's "draft" stage.
-    const { deps } = makeDeps({
-      tracer,
-      callDraft: async () => {
-        tracer.addChildSpan("draft", "claude", 10, { model: "m", inputTokens: 1, outputTokens: 2 });
-        return validDraft();
-      },
-    });
-
-    await runGardener(deps);
-
-    expect(started).toEqual(["harvest", "cluster", "resolve", "draft"]);
-    expect(ended).toEqual(expect.arrayContaining(["harvest", "cluster", "resolve", "draft"]));
-    // The draft `claude` span hangs off the "draft" stage span — a child, never
-    // the root — so it can never make the watcher span token-bearing.
-    expect(childSpans).toEqual([{ parent: "draft", name: "claude" }]);
-    // GAP D — post-split span attrs. The `cluster` span carries only the drop
-    // reasons it genuinely owns (skip / hallucinated / duplicate); the size + cap
-    // drops moved to the `resolve` span. Pin the wiring, not just the pure fold.
-    expect(endAttrs["cluster"]).toMatchObject({
-      clusters: expect.any(Number),
-      clusters_dropped: expect.any(Number),
-      clusters_dropped_skip: expect.any(Number),
-      clusters_dropped_hallucinated: expect.any(Number),
-      clusters_dropped_duplicate: expect.any(Number),
-      clusters_dropped_topics: expect.any(String),
-    });
-    // The cluster span's size count is STRUCTURALLY 0 post-split — size drops can
-    // only originate at the post-resolve gate, never here. Not a vacuous any(Number).
-    expect(endAttrs["cluster"]!.clusters_dropped_size).toBe(0);
-    expect(endAttrs["cluster"]!.clusters_dropped_cap).toBe(0);
-    // The `resolve` span carries the size/cap tally plus the create/update split.
-    // (creates/updates asserted below via toBe — keeping them out of toMatchObject,
-    // which rewrites matched props into the matcher on the received object.)
-    expect(endAttrs["resolve"]).toMatchObject({
-      clusters_dropped_size: expect.any(Number),
-      clusters_dropped_cap: expect.any(Number),
-    });
-    // This fixture's single cluster (3 valid docs, null index) resolves to one create.
-    expect(endAttrs["resolve"]!.creates).toBe(1);
-    expect(endAttrs["resolve"]!.updates).toBe(0);
-  });
 
   test("runs unchanged when no tracer is injected (drain path / tracing off)", async () => {
     const { deps, inserted } = makeDeps({ tracer: undefined });

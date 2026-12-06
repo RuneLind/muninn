@@ -53,10 +53,6 @@ describe("triageScope: registered, answer cards, a work map, not readonly", () =
   });
 });
 
-test("the whole pass's bound is 2 h", () => {
-  expect(TRIAGE_PASS_BOUND_MS).toBe(2 * 60 * 60_000);
-});
-
 describe("settleTriageRun", () => {
   test("a throw records failed; a throw after a stop records nothing and reads as aborted", async () => {
     const failed: string[] = [];

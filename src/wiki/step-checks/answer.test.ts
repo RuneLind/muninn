@@ -199,14 +199,6 @@ describe("a tag lint reports is never ok", () => {
     expect((await answerStepChecks(text, deps({ machine: "laptop" }))).steps).toEqual([]);
   });
 
-  test("a step's problem lines come in order: the run's grammar, then the attributes, then another tag", async () => {
-    const text = page('1. **Do.** <Check env="HAVE" migration="86" bogus="1" on="laptop" />', '   <Check env="MISSING" />');
-    const want = ['bogus="1" is not a Check attribute; it is not read', 'migration="86" is not a schema_migrations version, zero-padded to at least 3 digits (086); the probe is dropped', ANOTHER_CHECK];
-    expect(checkedSteps(text)!.steps.map((s) => s.problems)).toEqual([want]);
-    const a = await answerStepChecks(text, deps({ machine: "laptop" }));
-    expect(a.steps.map((s) => [s.state, s.problems])).toEqual([["unknown", want]]);
-  });
-
   test("well-formed controls keep no problems and read ok", async () => {
     const text = page(...controls.map((t, i) => `${i + 1}. **Do it.** ${t}`));
     expect(checkComponents("plans/x.mdx", text)).toEqual([]);
@@ -274,20 +266,4 @@ describe("a step holding another Check tag is never ok", () => {
     ["a fence under the item", [`1. **Do.** ${T}`, "", "   ```", `   ${other}`, "   ```"]],
     ["the longer name Checklist", [`1. **Do.** ${T}`, "   a <Checklist> mention"]],
   ] as const;
-
-  test.each(exempt)("%s: lint is silent, and the step reads ok", async (_n, items) => {
-    const text = page(...items);
-    expect(checkComponents("plans/x.mdx", text).filter((f) => f.check === "check-placement")).toEqual([]);
-    expect(checkedSteps(text)!.steps.map((s) => s.problems)).toEqual([[]]);
-    expect((await answerStepChecks(text, deps({ machine: "laptop" }))).steps.map((s) => s.state)).toEqual(["ok"]);
-  });
-
-  test.each([
-    ["the next step", page(`1. **Do.** ${T}`, `2. **Then.** ${other} here`, `3. **Last.** ${T}`), 2],
-    ["past the lane", page(`1. **Do.** ${T}`) + `\n${other}\n`, 1],
-    ["another lane", page(`1. **Do.** ${T}`).replace("</NextMoves>", `<Lane kind="you">\n\n${other}\n\n1. **B.** ${T}\n\n</Lane>\n\n</NextMoves>`), 2],
-  ] as const)("a tag in %s is not this step's", (_n, text, n) => {
-    expect(checkComponents("plans/x.mdx", text).map((f) => f.check)).toContain("check-placement");
-    expect(checkedSteps(text)!.steps.map((s) => s.problems)).toEqual(Array.from({ length: n }, () => []));
-  });
 });

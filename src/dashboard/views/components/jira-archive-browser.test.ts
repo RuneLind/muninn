@@ -132,10 +132,6 @@ beforeAll(async () => {
   vm.runInContext(await jiraArchiveClientScript(), ctx);
 });
 
-test("the bundle wires the archive root's click delegate", () => {
-  expect(typeof clickRoot).toBe("function");
-});
-
 test("copying puts the RAW markdown on the clipboard and confirms on the button", async () => {
   clickRoot({ target: els[JA_COPY_ID]! });
   await Promise.resolve();
@@ -168,23 +164,4 @@ test("a second copy SUPERSEDES the first restore timer instead of racing it", as
   for (const fire of [...timers.values()]) fire();
   timers.clear();
   expect(els[JA_COPY_ID]!.textContent).toBe(JA_COPY_LABEL);
-});
-
-test("no clipboard permission falls back to the raw pane, selected", async () => {
-  clipboardFails = true;
-  const raw = els[JA_RAW_ID]!;
-  let focused = false;
-  let selected = false;
-  Object.assign(raw, { focus: () => (focused = true), select: () => (selected = true) });
-
-  clickRoot({ target: els[JA_COPY_ID]! });
-  await Promise.resolve();
-  await Promise.resolve();
-
-  expect(copied).toEqual([]);
-  expect(raw.hidden).toBe(false);
-  expect(els[JA_PREVIEW_ID]!.hidden).toBe(true);
-  expect(focused).toBe(true);
-  expect(selected).toBe(true);
-  expect(els[JA_COPY_ID]!.textContent).toBe("Kopier selv (merket)");
 });

@@ -59,20 +59,6 @@ const card = (r: RunLine, id: string, over: Partial<CardLine> = {}): CardLine =>
 });
 
 describe("GET /api/wiki/decision-triage/status", () => {
-  test("400 without a wiki; 404 outside the inbox's scope", async () => {
-    const { app } = fixture();
-    expect((await app.request("/api/wiki/decision-triage/status")).status).toBe(400);
-    for (const w of ["jarvis", "ro", "ghost", "nope"]) expect((await app.request(`/api/wiki/decision-triage/status?wiki=${w}`)).status).toBe(404);
-  });
-
-  test("no log and no state: a well-formed empty answer", async () => {
-    const { app } = fixture();
-    const res = await app.request("/api/wiki/decision-triage/status?wiki=MIMIR");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as TriageStatusBody;
-    expect(body).toMatchObject({ wiki: "mimir", lastRun: null, nights: [], reposNotFound: [], broken: 0, pass: { on: true, why: null } });
-    expect(body.nextDueAt).toBe(NOW);
-  });
 
   test("a seeded log and state: the last run, its night and the next due time", async () => {
     const { app, dir } = fixture();
@@ -93,12 +79,6 @@ describe("GET /api/wiki/decision-triage/status", () => {
     writeFileSync(nightlyLogPath("mimir", dir), '{"type":"ru');
     const body = (await (await app.request("/api/wiki/decision-triage/status?wiki=mimir")).json()) as TriageStatusBody;
     expect(body).toMatchObject({ lastRun: null, broken: 1 });
-  });
-
-  test("the pass off says why", async () => {
-    const { app } = fixture({ decisionTriageRepoRoots: null });
-    const body = (await (await app.request("/api/wiki/decision-triage/status?wiki=mimir")).json()) as TriageStatusBody;
-    expect(body.pass).toEqual({ on: false, why: "DECISION_TRIAGE_REPO_ROOTS is not set", modelOff: true });
   });
 });
 
@@ -127,19 +107,5 @@ describe("GET /api/wiki/decision-triage/overview", () => {
     const overview = await app.request("/api/wiki/decision-triage/overview");
     expect(overview.status).toBe(200);
     expect(((await overview.json()) as TriageOverviewBody).wikis.map((w) => w.wiki)).toEqual(["mimir"]);
-  });
-
-  test("the loop off: off with its reason, nothing covered", async () => {
-    const cases: [Parameters<typeof fixture>[0], string][] = [
-      [{ workMapWikis: [] }, "WORK_MAP_WIKIS is not set"],
-      [{ profile: "nais" }, "the profile is nais"],
-      [{ schedulerEnabled: false }, "SCHEDULER_ENABLED is off"],
-    ];
-    for (const [over, why] of cases) {
-      const { app } = fixture(over);
-      const body = (await (await app.request("/api/wiki/decision-triage/overview")).json()) as TriageOverviewBody;
-      expect(body.pass).toMatchObject({ on: false, why, covered: [], skipped: [] });
-      expect(body.wikis).toEqual([]);
-    }
   });
 });

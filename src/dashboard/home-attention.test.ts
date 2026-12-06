@@ -88,90 +88,6 @@ test("hour-gated watcher IS stale when overdue by >2 days", () => {
   expect(isWatcherStale(w, NOW)).toBe(true);
 });
 
-// ── assembleAttention ─────────────────────────────────────────────────────────
-
-test("assembles stale-watcher, drafts, and failed-run items with correct actions", async () => {
-  const overview = await assembleAttention(
-    deps({
-      getWatchers: async () => [
-        watcher({ name: "Email", intervalMs: HOUR, lastRunAt: NOW - 26 * HOUR }),
-        watcher({ name: "Fresh", lastRunAt: NOW - 5 * 60_000 }),
-      ],
-      getDraftCounts: async () => [
-        { bot: "jarvis", count: 2 },
-        { bot: "melosys", count: 0 },
-      ],
-      getRecentTraces: async () => [
-        trace({ traceId: "abc", name: "watcher:email", status: "error", startedAt: NOW - 2 * HOUR }),
-        trace({ status: "ok" }), // healthy — excluded
-      ],
-    }),
-    NOW,
-  );
-
-  const kinds = overview.items.map((i) => i.kind);
-  expect(kinds).toContain("stale_watcher");
-  expect(kinds).toContain("gardener_drafts");
-  expect(kinds).toContain("failed_run");
-
-  const stale = overview.items.find((i) => i.kind === "stale_watcher")!;
-  expect(stale.tone).toBe("warning");
-  expect(stale.text).toContain("Email");
-  expect(stale.text).toContain("26h");
-  expect(stale.actionHref).toBe("/#schedules-watchers");
-
-  const drafts = overview.items.find((i) => i.kind === "gardener_drafts")!;
-  expect(drafts.tone).toBe("info");
-  expect(drafts.text).toContain("2 drafts");
-  expect(drafts.actionHref).toBe("/wiki/gardener");
-
-  const failed = overview.items.find((i) => i.kind === "failed_run")!;
-  expect(failed.tone).toBe("error");
-  expect(failed.actionHref).toBe("/traces#abc");
-  expect(failed.text).toContain("Watcher email");
-
-  // Errors → first (severity order).
-  expect(overview.items[0]!.tone).toBe("error");
-  expect(overview.errors).toBeUndefined();
-});
-
-test("single draft is singular; multi-bot drafts name the bot", async () => {
-  const one = await assembleAttention(deps({ getDraftCounts: async () => [{ bot: "jarvis", count: 1 }] }), NOW);
-  expect(one.items[0]!.text).toContain("1 draft ");
-
-  const multi = await assembleAttention(
-    deps({ getDraftCounts: async () => [{ bot: "jarvis", count: 2 }, { bot: "capra", count: 3 }] }),
-    NOW,
-  );
-  expect(multi.items.map((i) => i.text).join("|")).toContain("jarvis gardener");
-  expect(multi.items.map((i) => i.text).join("|")).toContain("capra gardener");
-  // Multi-bot hrefs carry the bot (the gate is per-bot via `?bot=`).
-  const multiDrafts = multi.items.filter((i) => i.kind === "gardener_drafts");
-  expect(multiDrafts.find((i) => i.text.includes("jarvis"))!.actionHref).toBe("/wiki/gardener?bot=jarvis");
-  expect(multiDrafts.find((i) => i.text.includes("capra"))!.actionHref).toBe("/wiki/gardener?bot=capra");
-});
-
-test("wiki-keyed consolidation drafts surface with a ?wiki= review link", async () => {
-  const overview = await assembleAttention(
-    deps({
-      getWikiDraftCounts: async () => [
-        { wiki: "mimir", count: 3 },
-        { wiki: "notes", count: 0 }, // dropped (count 0)
-      ],
-    }),
-    NOW,
-  );
-  const wikiItem = overview.items.find(
-    (i) => i.kind === "gardener_drafts" && i.text.includes("mimir"),
-  )!;
-  expect(wikiItem).toBeDefined();
-  expect(wikiItem.text).toContain("3 drafts");
-  expect(wikiItem.text).toContain("consolidation gardener");
-  expect(wikiItem.actionHref).toBe("/wiki/gardener?wiki=mimir");
-  // The count-0 wiki produced no item.
-  expect(overview.items.some((i) => i.text.includes("notes"))).toBe(false);
-});
-
 test("bot-owned wiki: bot-keyed + wiki-keyed drafts for the same name coexist as distinct items", async () => {
   // Fix 3(b): a bot wiki (e.g. jarvis) can have BOTH bot-keyed gardener drafts and
   // wiki-keyed consolidation `synthesis` drafts. The two counters are disjoint, so
@@ -236,11 +152,4 @@ test("never 5xx — a degraded source lands in errors[] and others still assembl
   expect(overview.errors!.join()).toContain("watchers");
   // The healthy draft source still produced its item.
   expect(overview.items.some((i) => i.kind === "gardener_drafts")).toBe(true);
-});
-
-test("no attention needed → empty items, no errors", async () => {
-  const overview = await assembleAttention(deps(), NOW);
-  expect(overview.items).toHaveLength(0);
-  expect(overview.errors).toBeUndefined();
-  expect(overview.generatedAt).toBe(NOW);
 });

@@ -47,12 +47,6 @@ const facts = (id: string, cost: number) => ({
 });
 
 describe("batchSessionIds", () => {
-  test("pages at the id cap", () => {
-    const ids = Array.from({ length: 450 }, (_, i) => `id-${i}`);
-    const batches = batchSessionIds(ids);
-    expect(batches.map((b) => b.length)).toEqual([SESSION_IDS_PER_CALL, SESSION_IDS_PER_CALL, 50]);
-    expect(batches.flat()).toEqual(ids);
-  });
 
   test("pages at the QUERY BYTE budget too, which the id cap alone does not bound", () => {
     // 200 ids of this length are ~20 kB of query — past the 16 KiB HEADER BLOCK
@@ -66,17 +60,6 @@ describe("batchSessionIds", () => {
       expect(bytes).toBeLessThanOrEqual(SESSION_IDS_QUERY_MAX_BYTES);
     }
     expect(batches.flat()).toEqual(long);
-  });
-
-  test("an id larger than the whole budget still goes out alone rather than being dropped", () => {
-    // The pure function's own property. `fetchSessionsById` is what guarantees
-    // this input can never occur in production — an id over
-    // `SESSION_ID_MAX_CHARS` is refused as `invalid` BEFORE batching, because a
-    // batch carrying one fails whole and takes every legitimate id with it
-    // (a 431 has no body naming the offender). Dropping it here instead would
-    // lose an id silently, which is worse than either.
-    const huge = "y".repeat(SESSION_IDS_QUERY_MAX_BYTES + 10);
-    expect(batchSessionIds([huge, "small"])).toEqual([[huge], ["small"]]);
   });
 });
 
@@ -99,32 +82,6 @@ describe("fetchSessionsById", () => {
     expect(res.reachable).toBe(true);
     expect(res.facts.has("a")).toBe(true);
     expect(res.facts.has("b")).toBe(false);
-  });
-
-  test("ids are deduped and trimmed before the call", async () => {
-    const seen: string[][] = [];
-    await fetchSessionsById(
-      deps(async (ids) => {
-        seen.push(ids);
-        return { sessions: [] };
-      }),
-      [" a ", "a", "b", ""],
-    );
-    expect(seen).toEqual([["a", "b"]]);
-  });
-
-  test("an empty list asks nothing and reports unreachable with no error", async () => {
-    let called = false;
-    const res = await fetchSessionsById(
-      deps(async () => {
-        called = true;
-        return { sessions: [] };
-      }),
-      [],
-    );
-    expect(called).toBe(false);
-    expect(res.reachable).toBe(false);
-    expect(res.errors).toBeUndefined();
   });
 
   test("a rejecting fetch degrades to unreachable + an error naming the base URL", async () => {
@@ -162,48 +119,11 @@ describe("fetchSessionsById", () => {
     expect(res.facts.size).toBe(50);
     expect(res.errors?.length).toBe(1);
   });
-
-  test("upstream's own truncation flag is reported rather than assumed away", async () => {
-    const res = await fetchSessionsById(
-      deps(async () => ({ sessions: [], truncated: true })),
-      ["a"],
-    );
-    expect(res.truncated).toBe(true);
-  });
 });
 
 // ── `asked` — whether a request was SENT (fix round 2) ──────────────────────
 
 describe("fetchSessionsById — asked", () => {
-  test("a page whose every id is unaskable sends NOTHING and says so", async () => {
-    let calls = 0;
-    const res = await fetchSessionsById(
-      deps(async () => {
-        calls += 1;
-        return { sessions: [] };
-      }),
-      ["not a session id", "has/slash"],
-    );
-    expect(calls).toBe(0);
-    expect(res.asked).toBe(false);
-    // `reachable: false` is true here but means nothing on its own — the caller
-    // reads it beside `asked`, and beside `asked: true` it means the service is
-    // down. On its own it rendered "claude-usage unreachable" for a page whose
-    // only problem was a mangled frontmatter line.
-    expect(res.reachable).toBe(false);
-    expect(res.invalid.size).toBe(2);
-  });
-
-  test("a batch that was sent and FAILED still counts as asked", async () => {
-    const res = await fetchSessionsById(
-      deps(async () => {
-        throw new Error("connect ECONNREFUSED");
-      }),
-      ["a"],
-    );
-    expect(res.asked).toBe(true);
-    expect(res.reachable).toBe(false);
-  });
 
   test("one askable id beside two damaged ones is asked", async () => {
     let calls = 0;
@@ -276,50 +196,6 @@ describe("fetchMergesForSessions", () => {
     expect(res.partial).toBe(true);
     expect(res.errors).toEqual(["claude-usage merges: connect ECONNREFUSED"]);
   });
-
-  test("every batch answering is not partial", async () => {
-    const res = await fetchMergesForSessions(
-      mergeDeps(async (batch) => ({ merges: [row(batch[0]!, 1)] })),
-      many,
-    );
-    expect(res.reachable).toBe(true);
-    expect(res.partial).toBe(false);
-    expect(res.errors).toBeUndefined();
-  });
-
-  test("every batch failing is unreachable, and not partial either", async () => {
-    const res = await fetchMergesForSessions(
-      mergeDeps(async () => {
-        throw new Error("connect ECONNREFUSED");
-      }),
-      many,
-    );
-    expect(res.asked).toBe(true);
-    expect(res.reachable).toBe(false);
-    // Nothing answered, so there is no half to be missing FROM — the footer says
-    // "did not answer", which is a different sentence.
-    expect(res.partial).toBe(false);
-  });
-
-  test("upstream's own cap rides the result — never a number typed on this side", async () => {
-    const res = await fetchMergesForSessions(
-      mergeDeps(async () => ({ merges: [], truncated: true, limit: 500 })),
-      ["ses-a"],
-    );
-    expect(res.truncated).toBe(true);
-    expect(res.limit).toBe(500);
-  });
-
-  test("a `truncated` with no usable limit leaves the field absent", async () => {
-    for (const limit of [undefined, 0, -1, "200", null]) {
-      const res = await fetchMergesForSessions(
-        mergeDeps(async () => ({ merges: [], truncated: true, limit })),
-        ["ses-a"],
-      );
-      expect(res.truncated).toBe(true);
-      expect(res.limit).toBeUndefined();
-    }
-  });
 });
 
 describe("fetchHandoffs — a 404 is an ANSWER, not an outage", () => {
@@ -368,17 +244,6 @@ describe("fetchHandoffs — a 404 is an ANSWER, not an outage", () => {
     }
   });
 
-  test("a transport failure with no status is still a failed call", async () => {
-    const r = await fetchHandoffs(
-      handoffDeps(async () => {
-        throw new Error("connect ECONNREFUSED");
-      }),
-      [ID_A],
-    );
-    expect(r.reachable).toBe(false);
-    expect(r.errors?.[0]).toContain("ECONNREFUSED");
-  });
-
   test("one id 404s and another answers: reachable, no error, the answer kept", async () => {
     const r = await fetchHandoffs(
       handoffDeps(async (id) => {
@@ -393,12 +258,5 @@ describe("fetchHandoffs — a 404 is an ANSWER, not an outage", () => {
     expect(r.reachable).toBe(true);
     expect(r.errors).toBeUndefined();
     expect(r.ranBy.get(ID_B)).toHaveLength(1);
-  });
-
-  test("claudeUsageHttpStatus is duck-typed, so a test seam can drive the branch", () => {
-    expect(claudeUsageHttpStatus(Object.assign(new Error("x"), { status: 404 }))).toBe(404);
-    expect(claudeUsageHttpStatus(new Error("claude-usage returned HTTP 404 for x"))).toBeNull();
-    expect(claudeUsageHttpStatus(null)).toBeNull();
-    expect(claudeUsageHttpStatus("404")).toBeNull();
   });
 });

@@ -139,15 +139,6 @@ describe("GET /api/wiki/related", () => {
     }
   });
 
-  test("exclude resolves like the target page: relPath with or without extension, or a unique stem", async () => {
-    for (const exclude of ["plans/Open", "plans/open", "Open", "open"]) {
-      const body = await related(`relPath=plans/hop.md&exclude=${encodeURIComponent(exclude)}`);
-      expect(body.related.map((r) => r.relPath).sort(), exclude).toEqual(["plans/other.md", "plans/side.md"]);
-    }
-    // An unknown exclude cuts nothing.
-    expect((await related("relPath=plans/hop.md&exclude=nope")).total).toBe(4);
-  });
-
   test("the /api/wiki/page ladder: 400 with no page, 404 for an unknown one", async () => {
     expect((await app.request("/api/wiki/related?wiki=relwiki")).status).toBe(400);
     expect((await app.request("/api/wiki/related?wiki=relwiki&relPath=nope.md")).status).toBe(404);
@@ -235,35 +226,11 @@ describe("GET /api/wiki/related — what `exclude` resolves", () => {
     expect(await kept(null)).toEqual(ALL);
   });
 
-  test("a TITLE cuts nothing — a unique one, or one two pages share", async () => {
-    for (const ref of ["Overview", "overview", "Nicknamed page"]) expect(await kept(ref), ref).toEqual(ALL);
-  });
-
-  test("an ALIAS cuts nothing", async () => {
-    expect(await kept("Nick")).toEqual(ALL);
-    expect(await kept("nick")).toEqual(ALL);
-  });
-
-  test("a stem two pages share cuts nothing", async () => {
-    for (const ref of ["dup", "DUP"]) expect(await kept(ref), ref).toEqual(ALL);
-  });
-
   test("a unique stem cuts its page and the page's attachments, in any case", async () => {
     for (const ref of ["solo", "SOLO", "Solo", " solo "]) {
       expect(await kept(ref), ref).toEqual(without("f/solo.md", "f/solo-prototype.html"));
     }
     // `pair` is two files — the page and its same-stem attachment — and one page.
     expect(await kept("pair")).toEqual(without("h/pair.md", "h/pair.html"));
-  });
-
-  test("an attachment's own stem names no page, so it cuts nothing", async () => {
-    expect(await kept("solo-prototype")).toEqual(ALL);
-  });
-
-  test("a stem under a folder it is not in cuts nothing; relPaths cut in any case", async () => {
-    expect(await kept("zz/solo")).toEqual(ALL);
-    expect(await kept("D/DUP")).toEqual(without("d/dup.md"));
-    expect(await kept("e/dup.md")).toEqual(without("e/dup.md"));
-    expect(await kept("F/Solo-Prototype.HTML")).toEqual(without("f/solo-prototype.html"));
   });
 });

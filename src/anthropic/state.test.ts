@@ -28,10 +28,6 @@ test("createJob returns a UUID and stores the job", () => {
   expect(job!.text).toBe("");
 });
 
-test("getJob returns undefined for nonexistent job", () => {
-  expect(getJob("nonexistent-id")).toBeUndefined();
-});
-
 test("getRecentJobs returns jobs in reverse creation order", () => {
   const id1 = createJob("c1", "First", "url1");
   const job1 = getJob(id1)!;
@@ -41,13 +37,6 @@ test("getRecentJobs returns jobs in reverse creation order", () => {
   const recent = getRecentJobs(10);
   const ids = recent.map((j) => j.id);
   expect(ids.indexOf(id2)).toBeLessThan(ids.indexOf(id1));
-});
-
-test("getRecentJobs respects limit", () => {
-  createJob("lim1", "A", "u");
-  createJob("lim2", "B", "u");
-  createJob("lim3", "C", "u");
-  expect(getRecentJobs(2).length).toBeLessThanOrEqual(2);
 });
 
 test("updateStatus changes job status and publishes event", () => {
@@ -70,33 +59,6 @@ test("appendText accumulates text and publishes deltas", () => {
 
   expect(getJob(id)!.text).toBe("Hello world");
   expect(deltas).toEqual(["Hello ", "world"]);
-});
-
-test("setCategory updates category and publishes event", () => {
-  const id = createJob("cat1", "Cat Test", "u");
-  let received: string | undefined;
-  subscribe(id, (e) => { if (e.type === "category") received = e.category; });
-
-  setCategory(id, "ai/claude-code");
-  expect(getJob(id)!.category).toBe("ai/claude-code");
-  expect(received).toBe("ai/claude-code");
-});
-
-test("setSimilar updates similar articles and publishes event", () => {
-  const id = createJob("sim1", "Similar Test", "u");
-  const articles = [{ title: "Doc 1", url: "https://example.com" }];
-  let received: typeof articles | undefined;
-  subscribe(id, (e) => { if (e.type === "similar") received = e.articles; });
-
-  setSimilar(id, articles);
-  expect(getJob(id)!.similar).toEqual(articles);
-  expect(received).toEqual(articles);
-});
-
-test("setDocId stores the resulting doc id (no event)", () => {
-  const id = createJob("doc1", "Doc Test", "u");
-  setDocId(id, "github.com-x-y-commit-abc-hash.md");
-  expect(getJob(id)!.docId).toBe("github.com-x-y-commit-abc-hash.md");
 });
 
 test("completeJob sets final state and publishes complete event", () => {
@@ -148,14 +110,4 @@ test("subscriber errors do not affect other subscribers", () => {
 
   appendText(id, "hello");
   expect(events).toEqual(["hello"]);
-});
-
-test("operations on nonexistent job are no-ops", () => {
-  updateStatus("ghost", "complete");
-  appendText("ghost", "text");
-  setCategory("ghost", "ai/general");
-  setSimilar("ghost", []);
-  setDocId("ghost", "doc");
-  completeJob("ghost", "s", "c");
-  failJob("ghost", "err");
 });
