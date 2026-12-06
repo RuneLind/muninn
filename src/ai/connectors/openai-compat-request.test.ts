@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executePrompt } from "./openai-compat.ts";
+import { disconnectAll } from "../mcp-tool-caller.ts";
 import type { Config } from "../../config.ts";
 import type { BotConfig } from "../../bots/config.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
@@ -31,12 +32,16 @@ let server: ReturnType<typeof Bun.serve>;
 let base: string;
 
 /** Per-request script the current case wants the fake endpoint to follow. */
-type Mode = "ok" | "unauthorized-once" | "unauthorized-always" | "forbidden" | "empty-then-ok";
+type Mode = "ok" | "unauthorized-once" | "unauthorized-always" | "forbidden" | "empty-then-ok" | "call-ping";
 let mode: Mode = "ok";
 /** Every request the server saw, in order. */
 let seen: { authorization: string | null; contentType: string | null }[] = [];
 /** Whether each request body carried a `tools` key, in order. */
 let sentTools: boolean[] = [];
+/** The system message of each request body, in order (`null` when there is none). */
+let sentSystem: (string | null)[] = [];
+/** The content of each request's last `tool` message, in order (`null` when there is none). */
+let sentToolResult: (string | null)[] = [];
 
 function sse(...chunks: unknown[]): Response {
   const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -54,7 +59,10 @@ beforeAll(() => {
   server = Bun.serve({
     port: 0,
     async fetch(req) {
-      sentTools.push("tools" in ((await req.json()) as Record<string, unknown>));
+      const body = (await req.json()) as { messages?: { role: string; content: string }[] };
+      sentTools.push("tools" in body);
+      sentSystem.push(body.messages?.find((m) => m.role === "system")?.content ?? null);
+      sentToolResult.push(body.messages?.findLast((m) => m.role === "tool")?.content ?? null);
       seen.push({
         authorization: req.headers.get("authorization"),
         contentType: req.headers.get("content-type"),
@@ -67,6 +75,11 @@ beforeAll(() => {
           return new Response("UNAUTHENTICATED", { status: 401 });
         case "forbidden":
           return new Response("PERMISSION_DENIED", { status: 403 });
+        case "call-ping":
+          // Ask for `ping` on the user's message, answer once the result is back.
+          return body.messages?.at(-1)?.role === "user"
+            ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "ping", arguments: "{}" } }] }, finish_reason: "tool_calls" }] })
+            : answer("done");
         case "empty-then-ok":
           return n === 1 ? sse({ model: "served-model", choices: [{ delta: {} }] }) : answer("second try");
         default:
@@ -77,8 +90,20 @@ beforeAll(() => {
   base = `http://127.0.0.1:${server.port}/v1`;
 });
 
-afterAll(() => server.stop(true));
-afterEach(() => { seen = []; sentTools = []; });
+afterAll(async () => {
+  server.stop(true);
+  await disconnectAll(); // the MCP children the tool cases spawned
+});
+afterEach(() => { seen = []; sentTools = []; sentSystem = []; sentToolResult = []; });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** A distinct bot NAME per case: `loadToolsForBot` caches on it. */
 let botCounter = 0;
@@ -267,4 +292,106 @@ describe("the declared tool surface, driven from runCaptureOneShot", () => {
       .rejects.toThrow(/openai-compat: the \{ web \} tool surface is not supported/);
     expect(seen).toHaveLength(2);
   }, 20_000);
+});
+
+describe("executePrompt — a configured MCP server that fails to load", () => {
+  test("the system message names it; a healthy server keeps its tools; toolsDisabled and all-healthy get no notice", async () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-failed-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+      mcpServers: {
+        t: { command: process.execPath, args: [join(dir, "server.ts")] },
+        "wiki-sok": { command: process.execPath, args: [join(dir, "finnes-ikke.ts")] },
+      },
+    }));
+    const healthyDir = testTempDirSync(join(tmpdir(), "muninn-oc-healthy-"));
+    writeFileSync(join(healthyDir, ".mcp.json"), JSON.stringify({
+      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
+    }));
+    mode = "ok";
+
+    const broken = bot({ dir });
+    await run(broken); // fresh failure
+    await run(broken); // cached failure
+    await run(bot({ dir, toolsDisabled: true }));
+    await run(bot({ dir: healthyDir }));
+
+    expect(sentTools).toEqual([true, true, false, true]);
+    for (const system of sentSystem.slice(0, 2)) {
+      expect(system).toStartWith("du er en assistent\n\n[Tool status] ");
+      expect(system).toContain('"wiki-sok" failed to load');
+      expect(system).not.toContain('"t"');
+    }
+    expect(sentSystem.slice(2)).toEqual(["du er en assistent", "du er en assistent"]);
+  }, 20_000);
+});
+
+describe("executePrompt — a loaded MCP server whose child dies between turns", () => {
+  test("inside the retry interval of its load it is failed with the notice; after it, the next turn reconnects; a failed reconnect keeps the notice", async () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-killed-"));
+    const pidFile = join(dir, "pids");
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { appendFileSync } from "node:fs";`,
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `appendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
+    }));
+    const pids = () => readFileSync(pidFile, "utf8").trim().split("\n").map(Number);
+    const killLast = async () => {
+      const pid = pids().at(-1)!;
+      process.kill(pid, "SIGKILL");
+      while (alive(pid)) await Bun.sleep(10);
+      await Bun.sleep(200); // let the client see its stdio close
+    };
+    mode = "call-ping";
+    const b = bot({ dir });
+    // A tool result goes through the Huginn trace parser, which calls loadConfig.
+    const prevDb = process.env.DATABASE_URL;
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    process.env.MCP_FAILED_SERVER_RETRY_MS = "2000";
+    try {
+      await run(b);
+      expect(sentToolResult).toEqual([null, expect.stringContaining("pong")]);
+
+      // Died well inside 2 s of its load: no respawn, no tools, the notice.
+      await killLast();
+      let n = sentSystem.length;
+      await run(b);
+      expect(pids()).toHaveLength(1);
+      expect(sentTools[n]).toBe(false);
+      expect(sentSystem[n]).toContain('"t" failed to load');
+
+      await Bun.sleep(2000);
+      n = sentSystem.length;
+      await run(b);
+      expect(pids()).toHaveLength(2);
+      expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
+      expect(sentSystem[n]).toBe("du er en assistent");
+
+      await killLast();
+      writeFileSync(join(dir, "server.ts"), "process.exit(1);\n");
+      await Bun.sleep(2000);
+      n = sentSystem.length;
+      await run(b);
+      expect(sentTools[n]).toBe(false);
+      expect(sentSystem[n]).toContain('"t" failed to load');
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+      delete process.env.MCP_FAILED_SERVER_RETRY_MS;
+    }
+  }, 30_000);
 });

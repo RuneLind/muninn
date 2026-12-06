@@ -2,6 +2,9 @@ import type { BotConfig } from "../../bots/config.ts";
 import {
   loadMcpConfig,
   connectToServer,
+  disconnectServer,
+  isConnected as isServerConnected,
+  type McpServerConfig,
   type ToolInfo,
 } from "../mcp-tool-caller.ts";
 import { getLog } from "../../logging.ts";
@@ -13,59 +16,257 @@ export interface OpenAITool {
   function: { name: string; description?: string; parameters: Record<string, unknown> };
 }
 
-// Cache: botName → { tools in OpenAI format, tool→server mapping }
-const toolCache = new Map<
-  string,
-  { openaiTools: OpenAITool[]; toolServerMap: Map<string, string> }
->();
+export interface LoadedTools {
+  openaiTools: OpenAITool[];
+  toolServerMap: Map<string, string>;
+  /** Configured `.mcp.json` servers whose tools are NOT in this turn's list:
+   *  a fresh failure, or a cached one still inside its retry interval. */
+  failedServers: string[];
+}
 
-export async function loadToolsForBot(
-  botConfig: BotConfig,
-): Promise<{ openaiTools: OpenAITool[]; toolServerMap: Map<string, string> }> {
-  const cached = toolCache.get(botConfig.name);
-  if (cached) return cached;
+/** How long a failed server stays failed before the next spawn: one 30 s
+ *  connect timeout per interval at most. */
+const DEFAULT_FAILED_RETRY_MS = 5 * 60_000;
+/** Floor for `MCP_FAILED_SERVER_RETRY_MS`: `0` would respawn a failing server
+ *  every turn, the storm the interval exists to stop. */
+const MIN_FAILED_RETRY_MS = 1000;
 
-  const mcpConfig = await loadMcpConfig(botConfig.dir);
-  if (!mcpConfig?.mcpServers) {
-    const empty = { openaiTools: [], toolServerMap: new Map<string, string>() };
-    toolCache.set(botConfig.name, empty);
-    return empty;
+/**
+ * Per bot and server; the state × event table is in PR #939's body. A server
+ * is usable only when `loaded` AND its connection is held: one whose connection
+ * is gone counts as failed until `loadedAt` + the retry interval, so a server
+ * that dies right after loading is spawned at most once per interval.
+ */
+type ServerState =
+  | { kind: "loaded"; tools: ToolInfo[]; loadedAt: number }
+  | { kind: "failed"; failedAt: number };
+
+interface BotEntry {
+  /** Server names in `.mcp.json` order, from the last config read. */
+  servers: string[];
+  state: Map<string, ServerState>;
+}
+
+type ConnectFn = (
+  botName: string,
+  serverName: string,
+  serverConfig: McpServerConfig,
+  botDir: string,
+) => Promise<{ tools: ToolInfo[] }>;
+
+const botCache = new Map<string, BotEntry>();
+/** One refresh per bot at a time: a concurrent turn awaits the running one
+ *  instead of spawning the same servers again. */
+const refreshing = new Map<string, Promise<void>>();
+/** Bumped by {@link retryFailedServersNow}. A refresh that started under an
+ *  older value writes its failures as due at once, so a retry asked for while a
+ *  connect is in flight is not overwritten by that connect's failure. */
+const generation = new Map<string, number>();
+
+let now: () => number = () => Date.now();
+let connect: ConnectFn = connectToServer;
+let isConnected: (botName: string, serverName: string) => boolean = isServerConnected;
+
+/** Test hooks: an injectable clock, connect and connection check, and a reset. */
+export const __testing = {
+  setClock(fn: () => number) { now = fn; },
+  setConnect(fn: ConnectFn) { connect = fn; },
+  setIsConnected(fn: (botName: string, serverName: string) => boolean) { isConnected = fn; },
+  reset() {
+    botCache.clear();
+    refreshing.clear();
+    generation.clear();
+    retryParsed = null;
+    now = () => Date.now();
+    connect = connectToServer;
+    isConnected = isServerConnected;
+  },
+};
+
+/** Digits only, at least {@link MIN_FAILED_RETRY_MS}; anything else is the
+ *  default plus a warning. Never throws: this runs on a turn's failure path. */
+export function parseFailedRetryMs(raw: string | undefined): { ms: number; warning: string | null } {
+  const value = raw?.trim() ?? "";
+  if (!value) return { ms: DEFAULT_FAILED_RETRY_MS, warning: null };
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) {
+    return {
+      ms: DEFAULT_FAILED_RETRY_MS,
+      warning: `MCP_FAILED_SERVER_RETRY_MS="${raw}" is not a whole number of milliseconds; using ${DEFAULT_FAILED_RETRY_MS}`,
+    };
   }
+  if (n < MIN_FAILED_RETRY_MS) {
+    return {
+      ms: MIN_FAILED_RETRY_MS,
+      warning: `MCP_FAILED_SERVER_RETRY_MS="${raw}" is below ${MIN_FAILED_RETRY_MS}; using ${MIN_FAILED_RETRY_MS}`,
+    };
+  }
+  return { ms: n, warning: null };
+}
+
+/** Parsed once per distinct env value, so an invalid value warns once. */
+let retryParsed: { raw: string | undefined; ms: number } | null = null;
+
+function retryMs(): number {
+  const raw = process.env.MCP_FAILED_SERVER_RETRY_MS;
+  if (retryParsed && retryParsed.raw === raw) return retryParsed.ms;
+  const { ms, warning } = parseFailedRetryMs(raw);
+  if (warning) log.warn(warning);
+  retryParsed = { raw, ms };
+  return ms;
+}
+
+/** Its tools can be offered: loaded, and the connection is still held. */
+function isUsable(botName: string, serverName: string, state: ServerState | undefined): boolean {
+  return state?.kind === "loaded" && isConnected(botName, serverName);
+}
+
+/** Never loaded, failed past its interval, or loaded but its connection gone
+ *  (child exit, dashboard disconnect) and its last load an interval old. */
+function isDue(botName: string, serverName: string, state: ServerState | undefined): boolean {
+  if (!state) return true;
+  if (isUsable(botName, serverName, state)) return false;
+  const since = state.kind === "loaded" ? state.loadedAt : state.failedAt;
+  return now() - since >= retryMs();
+}
+
+export async function loadToolsForBot(botConfig: BotConfig): Promise<LoadedTools> {
+  const cached = botCache.get(botConfig.name);
+  if (!cached || cached.servers.some((s) => isDue(botConfig.name, s, cached.state.get(s)))) {
+    let pending = refreshing.get(botConfig.name);
+    if (!pending) {
+      pending = refresh(botConfig, cached).finally(() => refreshing.delete(botConfig.name));
+      refreshing.set(botConfig.name, pending);
+    }
+    await pending;
+  }
+  const entry = botCache.get(botConfig.name)!;
 
   const openaiTools: OpenAITool[] = [];
   const toolServerMap = new Map<string, string>();
-
-  let failedServers = 0;
-  const serverEntries = Object.entries(mcpConfig.mcpServers);
-
-  for (const [serverName, serverConfig] of serverEntries) {
-    try {
-      const { tools } = await connectToServer(botConfig.name, serverName, serverConfig, botConfig.dir);
-      for (const tool of tools) {
-        openaiTools.push(mcpToolToOpenAI(tool));
-        toolServerMap.set(tool.name, serverName);
-      }
-      log.info("Loaded {count} tools from MCP server {server}", {
-        botName: botConfig.name,
-        count: tools.length,
-        server: serverName,
-      });
-    } catch (e) {
-      failedServers++;
-      log.warn("Failed to connect to MCP server {server}: {error}", {
-        botName: botConfig.name,
-        server: serverName,
-        error: e instanceof Error ? e.message : String(e),
-      });
+  const failedServers: string[] = [];
+  for (const name of entry.servers) {
+    const state = entry.state.get(name);
+    if (state?.kind !== "loaded" || !isConnected(botConfig.name, name)) {
+      failedServers.push(name);
+      continue;
+    }
+    for (const tool of state.tools) {
+      openaiTools.push(mcpToolToOpenAI(tool));
+      toolServerMap.set(tool.name, name);
     }
   }
+  return { openaiTools, toolServerMap, failedServers };
+}
 
-  const result = { openaiTools, toolServerMap };
-  // Only cache if all servers connected — failed servers may come online later
-  if (failedServers === 0) {
-    toolCache.set(botConfig.name, result);
+/** Make a bot's unusable servers (failed, or loaded with the connection gone)
+ *  due now, so its next turn spawns them instead of waiting out the retry
+ *  interval. Also wins over a refresh in flight, the bot's first load included.
+ *  For the MCP status refresh and the dashboard connect, which can show a
+ *  server healthy while the bot still holds it failed. Returns the servers it
+ *  cleared from the cache. */
+export function retryFailedServersNow(botName: string): string[] {
+  generation.set(botName, (generation.get(botName) ?? 0) + 1);
+  const entry = botCache.get(botName);
+  if (!entry) return [];
+  const cleared: string[] = [];
+  for (const [name, state] of entry.state) {
+    if (isUsable(botName, name, state)) continue;
+    entry.state.delete(name);
+    cleared.push(name);
   }
-  return result;
+  return cleared;
+}
+
+/** Re-read `.mcp.json` and connect every server that is new or due; loaded
+ *  servers keep their cached tools. Reading the config here rather than once
+ *  means a fixed `.mcp.json` is picked up at the next retry. */
+async function refresh(botConfig: BotConfig, previous: BotEntry | undefined): Promise<void> {
+  const startGeneration = generation.get(botConfig.name) ?? 0;
+  // A retry asked for since this refresh started makes its failures due at once.
+  const failedNow = (): ServerState => ({
+    kind: "failed",
+    failedAt: (generation.get(botConfig.name) ?? 0) === startGeneration ? now() : Number.NEGATIVE_INFINITY,
+  });
+  const mcpConfig = await loadMcpConfig(botConfig.dir);
+  const state = previous?.state ?? new Map<string, ServerState>();
+  if (!mcpConfig && previous && previous.servers.length > 0) {
+    // A missing or half-written `.mcp.json` must not wipe a known server list:
+    // keep it, and fail only the due servers, so they stay in the notice and
+    // the config is read again at their next retry.
+    const due = previous.servers.filter((name) => isDue(botConfig.name, name, state.get(name)));
+    log.warn("Could not read .mcp.json; keeping the last server list, {servers} stay failed (next attempt in {retryMs}ms)", {
+      botName: botConfig.name,
+      servers: due.join(", "),
+      retryMs: retryMs(),
+    });
+    for (const name of due) state.set(name, failedNow());
+    return;
+  }
+  const servers = mcpConfig?.mcpServers ?? {};
+  const names = Object.keys(servers);
+  // A server gone from a config that parsed: drop its state and close its
+  // child, or a removed or renamed server keeps a process for the life of muninn.
+  for (const name of new Set([...(previous?.servers ?? []), ...state.keys()])) {
+    if (name in servers) continue;
+    state.delete(name);
+    disconnectServer(botConfig.name, name).catch((e) => {
+      log.warn("Failed to disconnect removed MCP server {server}: {error}", {
+        botName: botConfig.name,
+        server: name,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    });
+  }
+  await Promise.all(
+    names
+      .filter((name) => isDue(botConfig.name, name, state.get(name)))
+      .map(async (name) => {
+        state.set(name, (await connectServer(botConfig, name, servers[name]!)) ?? failedNow());
+      }),
+  );
+  botCache.set(botConfig.name, { servers: names, state });
+}
+
+async function connectServer(
+  botConfig: BotConfig,
+  serverName: string,
+  serverConfig: McpServerConfig,
+): Promise<ServerState | null> {
+  try {
+    const { tools } = await connect(botConfig.name, serverName, serverConfig, botConfig.dir);
+    log.info("Loaded {count} tools from MCP server {server}", {
+      botName: botConfig.name,
+      count: tools.length,
+      server: serverName,
+    });
+    return { kind: "loaded", tools, loadedAt: now() };
+  } catch (e) {
+    log.warn("Failed to connect to MCP server {server}: {error} (next attempt in {retryMs}ms)", {
+      botName: botConfig.name,
+      server: serverName,
+      error: e instanceof Error ? e.message : String(e),
+      retryMs: retryMs(),
+    });
+    return null;
+  }
+}
+
+/**
+ * The line appended to the system message when configured tool servers did not
+ * load. Without it the model sees only a shorter tool list, and Gemini 2.5 Flash
+ * called, printed or invented the missing tools in 2 of 3 measured runs.
+ */
+export function failedServersNotice(failedServers: string[]): string | null {
+  if (failedServers.length === 0) return null;
+  const names = failedServers.map((s) => `"${s}"`).join(", ");
+  const subject = failedServers.length === 1
+    ? `The tool server ${names} failed to load, so its tools are`
+    : `The tool servers ${names} failed to load, so their tools are`;
+  return `[Tool status] ${subject} unavailable in this turn. ` +
+    "Do not call, imitate or invent those tools or their results: write no tool-call text " +
+    "and no made-up search results, pages or links. If the user's request needs them, " +
+    "tell the user that this capability is unavailable right now.";
 }
 
 function mcpToolToOpenAI(tool: ToolInfo): OpenAITool {

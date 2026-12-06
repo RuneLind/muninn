@@ -5,6 +5,7 @@ import { renderSerenaPage } from "../views/serena-page.ts";
 import { loadMcpConfig, connectToServer, callTool, disconnectServer } from "../../ai/mcp-tool-caller.ts";
 import { serenaManager } from "../../serena/manager.ts";
 import { discoverAllBots } from "../../bots/config.ts";
+import { retryFailedServersNow } from "../../ai/connectors/openai-compat-tools.ts";
 
 const log = getLog("dashboard");
 
@@ -56,6 +57,8 @@ export function registerToolsRoutes(app: Hono): void {
       }
 
       const result = await connectToServer(botName, serverName, mcpConfig.mcpServers[serverName], bot.dir);
+      // The bot's next turn picks up this connection instead of waiting out a cached failure.
+      retryFailedServersNow(botName);
       return c.json(result);
     } catch (err) {
       log.error("MCP connect failed: {error}", { error: err instanceof Error ? err.message : String(err) });

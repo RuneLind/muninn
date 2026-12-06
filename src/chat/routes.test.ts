@@ -1,5 +1,5 @@
 import { test, expect, describe, afterAll } from "bun:test";
-import { rm, readFile } from "node:fs/promises";
+import { mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BotConfig } from "../bots/config.ts";
@@ -7,6 +7,10 @@ import type { Config } from "../config.ts";
 import { createChatRoutes, researchStageForPrompt } from "./routes.ts";
 import { chatState } from "./state.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { loadToolsForBot, __testing } from "../ai/connectors/openai-compat-tools.ts";
+import { Hono } from "hono";
+import { registerToolsRoutes } from "../dashboard/routes/tools-routes.ts";
+import { disconnectAll } from "../ai/mcp-tool-caller.ts";
 
 // The /specs endpoints persist the domain layer of a spec as a first-class
 // artifact (Phase 0). They mirror /reports and share the path-traversal guards.
@@ -205,4 +209,85 @@ describe("POST /conversations — web conversations get the deterministic id", (
 
     expect(a.conversation.id).not.toBe(b.conversation.id);
   });
+});
+
+describe("POST /mcp-status/:botName/refresh and the openai-compat failed-server cache", () => {
+  afterAll(() => __testing.reset());
+
+  test("a refresh makes a server that failed to load due, so the next turn loads it with no notice", async () => {
+    const { app, dir } = await appWithBot();
+    // A port nothing listens on, so the route's own status probe fails fast.
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { "wiki-sok": { type: "http", url: "http://127.0.0.1:9/mcp" } } }));
+    const bot = { name: "testbot", dir } as unknown as BotConfig;
+    let failing = true;
+    __testing.reset();
+    __testing.setClock(() => 1_000_000); // inside the retry interval for the whole test
+    __testing.setIsConnected(() => !failing);
+    __testing.setConnect(async () => {
+      if (failing) throw new Error("Connection closed");
+      return { tools: [{ name: "search", inputSchema: { type: "object" } }] };
+    });
+
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["wiki-sok"]);
+    failing = false; // the server is fixed
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["wiki-sok"]);
+
+    const res = await app.request("/mcp-status/testbot/refresh", { method: "POST" });
+    expect(res.status).toBe(200);
+    const r = await loadToolsForBot(bot);
+    expect(r.failedServers).toEqual([]);
+    expect(r.openaiTools.map((t) => t.function.name)).toEqual(["search"]);
+  });
+});
+
+describe("POST /api/mcp/connect (dashboard) and the openai-compat failed-server cache", () => {
+  const savedBotsDir = process.env.MUNINN_BOTS_DIR;
+  afterAll(async () => {
+    __testing.reset();
+    await disconnectAll();
+    if (savedBotsDir === undefined) delete process.env.MUNINN_BOTS_DIR;
+    else process.env.MUNINN_BOTS_DIR = savedBotsDir;
+  });
+
+  test("a successful connect makes the bot's cached failure due, so its next turn has the tools", async () => {
+    const botsDir = await testTempDir(join(tmpdir(), "muninn-tools-route-"));
+    tmpDirs.push(botsDir);
+    const name = `toolsroute${crypto.randomUUID().slice(0, 8)}`;
+    const dir = join(botsDir, name);
+    await mkdir(dir);
+    await writeFile(join(dir, "CLAUDE.md"), "test bot");
+    const sdk = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    await writeFile(join(dir, "server.ts"), [
+      `import { McpServer } from ${sdk("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${sdk("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { srv: { command: process.execPath, args: [join(dir, "server.ts")] } } }));
+    process.env.MUNINN_BOTS_DIR = botsDir;
+    const bot = { name, dir } as unknown as BotConfig;
+
+    __testing.reset(); // the real connection check: only the route's connect makes "srv" connected
+    __testing.setClock(() => 1_000_000); // inside the retry interval for the whole test
+    let failing = true;
+    __testing.setConnect(async () => {
+      if (failing) throw new Error("Connection closed");
+      return { tools: [{ name: "ping", inputSchema: { type: "object" } }] };
+    });
+    expect((await loadToolsForBot(bot)).failedServers).toEqual(["srv"]);
+    failing = false;
+
+    const app = new Hono();
+    registerToolsRoutes(app);
+    const res = await app.request("/api/mcp/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bot: name, server: "srv" }),
+    });
+    expect(res.status).toBe(200);
+    const r = await loadToolsForBot(bot);
+    expect(r.failedServers).toEqual([]);
+    expect(r.openaiTools.map((t) => t.function.name)).toEqual(["ping"]);
+  }, 20_000);
 });

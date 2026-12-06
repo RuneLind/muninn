@@ -8,7 +8,7 @@ import { getLog } from "../logging.ts";
 
 const log = getLog("ai", "mcp");
 
-interface McpServerConfig {
+export interface McpServerConfig {
   type?: string;
   command?: string;
   args?: string[];
@@ -73,6 +73,7 @@ export async function connectToServer(
   serverName: string,
   serverConfig: McpServerConfig,
   botDir?: string,
+  opts?: { connectTimeoutMs?: number },
 ): Promise<{ tools: ToolInfo[]; serverInfo?: { name: string; version: string } }> {
   const key = connectionKey(botName, serverName);
 
@@ -118,9 +119,28 @@ export async function connectToServer(
     { capabilities: {} },
   );
 
-  await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, "MCP connect");
+  // A child that dies, or a dashboard disconnect, closes the transport: drop the
+  // entry so `isConnected` says so and the next turn reconnects. Only this
+  // client's entry: a newer connection may already hold the key.
+  client.onclose = () => {
+    if (connections.get(key)?.client === client) connections.delete(key);
+  };
 
-  const { tools: rawTools } = await withTimeout(client.listTools(), CONNECT_TIMEOUT_MS, "MCP listTools");
+  const timeoutMs = opts?.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+  let rawTools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+  try {
+    await withTimeout(client.connect(transport), timeoutMs, "MCP connect");
+    ({ tools: rawTools } = await withTimeout(client.listTools(), timeoutMs, "MCP listTools"));
+  } catch (e) {
+    // A timed-out connect or a failed listTools leaves the child running:
+    // close it, or every retry adds another orphan process.
+    try {
+      await client.close();
+    } catch {
+      // the child may already be gone
+    }
+    throw e;
+  }
   const tools: ToolInfo[] = rawTools.map((t) => ({
     name: t.name,
     description: t.description,
@@ -143,6 +163,11 @@ export async function connectToServer(
       ? { name: serverVersion.name, version: serverVersion.version }
       : undefined,
   };
+}
+
+/** Whether a live connection for this bot and server is held. */
+export function isConnected(botName: string, serverName: string): boolean {
+  return connections.has(connectionKey(botName, serverName));
 }
 
 export async function callTool(
@@ -178,6 +203,9 @@ export async function disconnectServer(botName: string, serverName: string): Pro
 
   log.info("Disconnecting from {server}", { botName, server: serverName });
 
+  // Drop the entry before awaiting close: a stdio close can take up to 4 s, and
+  // a connect for the same key meanwhile must spawn fresh, not reuse the dying client.
+  connections.delete(key);
   try {
     await conn.client.close();
   } catch (e) {
@@ -186,8 +214,6 @@ export async function disconnectServer(botName: string, serverName: string): Pro
       error: String(e),
     });
   }
-
-  connections.delete(key);
 }
 
 export async function disconnectAll(): Promise<void> {
