@@ -39,6 +39,7 @@ const WIKI = "e2e-section-bar";
 const filler = (n: number, word: string) =>
   Array.from({ length: n }, (_, k) => `${word} paragraph ${k + 1}: the reader scrolls through this text to reach the next section of the page.`).join("\n\n");
 
+const MANY = ["---", "title: Many sections", "---", "", ...Array.from({ length: 25 }, (_, k) => [`## Part ${k + 1}`, "", "Text.", ""]).flat()].join("\n");
 const LONG = [
   "---",
   "title: Long plan",
@@ -146,6 +147,8 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, "plans/short.mdx"), SHORT, "utf8");
   await writeFile(path.join(root, "plans/quotes.mdx"), QUOTES, "utf8");
   await writeFile(path.join(root, "plans/foot.mdx"), FOOT, "utf8");
+  // Past the tick cap (D5): the continuous fill.
+  await writeFile(path.join(root, "plans/many.mdx"), MANY, "utf8");
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
     env: {
@@ -487,7 +490,9 @@ test.describe("section bar", () => {
     await openLong(page);
     await expect(n(page)).toHaveText("1/5");
     await expect(title(page)).toHaveText("Brief");
-    expect(parseFloat(await page.locator("#wikiSectionBar .wiki-sec-bar i").evaluate((i) => (i as HTMLElement).style.width))).toBe(0);
+    // One tick per section (D5), filled up to the current one.
+    await expect(page.locator("#wikiSectionBar .wiki-sec-tick")).toHaveCount(5);
+    await expect(page.locator("#wikiSectionBar .wiki-sec-tick.on")).toHaveCount(1);
     // Just above the reading line (140 px): the closed folds after it sit below.
     await scrollTo(page, ".wiki-article > details.fold:nth-of-type(1) > summary", 130);
     await expect(n(page)).toHaveText("2/5");
@@ -499,7 +504,7 @@ test.describe("section bar", () => {
     });
     await expect(n(page)).toHaveText("5/5");
     await expect(title(page)).toHaveText("Sources");
-    expect(parseFloat(await page.locator("#wikiSectionBar .wiki-sec-bar i").evaluate((i) => (i as HTMLElement).style.width))).toBeGreaterThan(99);
+    await expect(page.locator("#wikiSectionBar .wiki-sec-tick.on")).toHaveCount(5);
     // A fold opened by the reader moves the sections after it: re-derived.
     await page.evaluate(() => {
       const w = document.getElementById("articleWrap")!;
@@ -725,8 +730,8 @@ test.describe("section bar", () => {
           return {
             n: cs("#wikiSectionBar .wiki-sec-n", "color"),
             t: cs("#wikiSectionBar .wiki-sec-t", "color"),
-            track: cs("#wikiSectionBar .wiki-sec-bar", "background-color"),
-            fill: cs("#wikiSectionBar .wiki-sec-bar i", "background-color"),
+            track: getComputedStyle(document.querySelector("#wikiSectionBar .wiki-sec-tick:not(.on)")!, "::before").getPropertyValue("background-color"),
+            fill: getComputedStyle(document.querySelector("#wikiSectionBar .wiki-sec-tick.on")!, "::before").getPropertyValue("background-color"),
             menu: cs("#wikiSectionMenu", "background-color"),
             menuBorder: cs("#wikiSectionMenu", "border-top-color"),
             chip: cs(".wiki-article .ba-chip", "background-color"),
@@ -740,5 +745,32 @@ test.describe("section bar", () => {
       }
     }
     expect(failures).toEqual([]);
+  });
+});
+
+test.describe("section bar ticks (D5)", () => {
+  test("a tick is a jump to its section, titled with it; the menu stays the keyboard's way", async ({ page }) => {
+    await openLong(page);
+    const tick = page.locator("#wikiSectionBar .wiki-sec-tick").nth(4);
+    await expect(tick).toHaveAttribute("title", "5. Sources");
+    await expect(tick).toHaveAttribute("tabindex", "-1");
+    await tick.click();
+    await expect(n(page)).toHaveText("5/5");
+    await expect(page.locator("#wikiSectionBar .wiki-sec-tick.on")).toHaveCount(5);
+    await expect(page.locator("#wikiSectionBar .wiki-sec-bar")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  test("past 24 sections the track is the continuous fill", async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent("plans/many.mdx")}&lens=all`);
+    await expect(n(page)).toHaveText("1/25");
+    await expect(page.locator("#wikiSectionBar .wiki-sec-tick")).toHaveCount(0);
+    await expect(page.locator("#wikiSectionBar .wiki-sec-bar i")).toHaveCount(1);
+    await page.evaluate(() => {
+      const w = document.getElementById("articleWrap")!;
+      w.scrollTop = w.scrollHeight;
+    });
+    await expect(n(page)).toHaveText("25/25");
+    await expect.poll(() => page.locator("#wikiSectionBar .wiki-sec-bar i").evaluate((i) => parseFloat((i as HTMLElement).style.width))).toBeGreaterThan(99);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SL_UPDATED_CLASS, barMoreHtml, quietHeaderCss, statusLineHtml } from "./wiki-quiet-header.ts";
+import { SL_UPDATED_CLASS, barMarksHtml, barMoreHtml, quietHeaderCss, statusLineHtml } from "./wiki-quiet-header.ts";
 import { barDatesHtml, barOneDateHtml } from "./wiki-bar-dates.ts";
 import { headerKeyAction, keySheetTemplateHtml } from "./wiki-key-sheet.ts";
 
@@ -22,8 +22,8 @@ describe("statusLineHtml's date", () => {
 describe("barMoreHtml's titles", () => {
   // Titled for no lens (All's, the legend); the lens picks from the two data attributes.
   test.each([
-    ["no", "Forklaring av merkene", "Flere verktøy og forklaring av merkene"],
-    ["en", "What the marks mean", "More tools, and what the marks mean"],
+    ["no", "Hva som er på siden", "Flere verktøy, og hva som er på siden"],
+    ["en", "What is on this page", "More tools, and what is on this page"],
   ] as const)("%s", (lang, legend, tools) => {
     const html = barMoreHtml(lang);
     // Each title names the key that opens it (D3, plans/muninn-wiki-page-header-more).
@@ -133,5 +133,59 @@ describe("the header's keys (D3)", () => {
     expect(html.startsWith('<template id="wikiKeySheetTpl">')).toBe(true);
     expect(html).toContain("<kbd>⇧M</kbd>");
     expect(html).toContain('class="wiki-legend"');
+  });
+});
+
+describe("the status line's age and reason (D6)", () => {
+  const NOW = new Date(2026, 11, 6, 12);
+  test("a blocked plan: the word, then «· 81 dager · on ROS approval» in one element of the state span", () => {
+    const html = statusLineHtml(
+      { plan_status: "blocked", status_date: "2026-09-16", status_note: "BLOCKED 2026-09-16 on ROS approval: PRs 1-2 landed." },
+      "no",
+      NOW,
+    );
+    expect(html).toContain('<span class="wiki-sl-since"><span class="wiki-sl-age" data-age-days="81">· 81 dager</span><span class="wiki-sl-reason">· on ROS approval</span></span></span>');
+    // The note the chips row's status chip carried, now the state's hover.
+    expect(html).toContain('title="2026-09-16 — BLOCKED 2026-09-16 on ROS approval: PRs 1-2 landed."');
+  });
+  test("in flight: the age, no reason, even with a note that reads like one", () => {
+    const html = statusLineHtml({ plan_status: "in-flight", status_date: "2026-11-24", status_note: "Blocked on nothing" }, "en", NOW);
+    expect(html).toContain('<span class="wiki-sl-age" data-age-days="12">· 12 days</span>');
+    expect(html).not.toContain("wiki-sl-reason");
+  });
+  test("no status_date, or proposed: no age; no state: neither", () => {
+    expect(statusLineHtml({ plan_status: "blocked", status_note: "Blocked on ROS" }, "en", NOW)).not.toContain("wiki-sl-age");
+    expect(statusLineHtml({ plan_status: "blocked", status_note: "Blocked on ROS" }, "en", NOW)).toContain("· on ROS</span>");
+    expect(statusLineHtml({ plan_status: "proposed", status_date: "2026-09-16" }, "en", NOW)).not.toContain("wiki-sl-since");
+    expect(statusLineHtml({ status_date: "2026-09-16", status_note: "Blocked on ROS" }, "en", NOW)).not.toContain("wiki-sl-since");
+  });
+  test("the reason is escaped", () => {
+    expect(statusLineHtml({ plan_status: "blocked", status_note: "Blocked on <b>x</b>" }, "en", NOW)).toContain("· on &lt;b&gt;x&lt;/b&gt;");
+  });
+  test("the age hides while a late status-date line is lifted onto the line, by CSS, not the renderer", () => {
+    const css = quietHeaderCss().replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toContain('.wiki-status-line:has(> .wiki-sl-flags [data-status-date="late"]) .wiki-sl-age { display: none; }');
+  });
+  test("«Om siden» is not floated right (D9)", () => {
+    const css = quietHeaderCss().replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = /\.wiki-about-btn \{([^}]*)\}/.exec(css)![1]!;
+    expect(rule).not.toContain("margin-left: auto");
+  });
+});
+
+describe("«Mer»'s row (D4)", () => {
+  test("«On this page» with the wiki's idLabels and a link to the ? sheet, no legend", () => {
+    const html = barMarksHtml("no", { D: { one: "Beslutning", other: "Beslutninger" } });
+    expect(html).toContain('<div class="wiki-page-marks" data-lang="no" data-id-labels="{&quot;D&quot;:{&quot;one&quot;:&quot;Beslutning&quot;,&quot;other&quot;:&quot;Beslutninger&quot;}}">');
+    expect(html).toContain('<span class="wiki-pm-head">På siden</span><span class="wiki-pm-chips"></span>');
+    expect(html).toContain('aria-keyshortcuts="?"');
+    expect(html).not.toContain("wiki-legend");
+    expect(barMarksHtml("en")).not.toContain("data-id-labels");
+  });
+});
+
+describe("the reason on any casing of blocked (fix round 1 batch 3)", () => {
+  test("plan_status «Blocked» reads its reason too", () => {
+    expect(statusLineHtml({ plan_status: "Blocked", status_note: "BLOCKED on ROS" }, "en", new Date(2026, 11, 6))).toContain('<span class="wiki-sl-reason">· on ROS</span>');
   });
 });

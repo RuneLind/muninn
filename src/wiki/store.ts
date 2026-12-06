@@ -20,6 +20,7 @@ import { resolveServingProfile, resolveWikiAnswerConfig } from "../config.ts";
 import type { AnswerGroups } from "../format/question.ts";
 import { wikiToolsRegistered } from "../dashboard/route-groups.ts";
 import {
+  folderTypeOf,
   isMetaStem,
   pageStemOf,
   sanitizeColorToken,
@@ -2474,17 +2475,10 @@ function typeFromFrontmatter(
 ): WikiPageType {
   const declared = acceptDeclaredType(fm.type, config) ?? acceptDeclaredType(fm["metadata.type"], config);
   if (declared) return declared;
-  // Fall back to the folder the page lives in — first the wiki's own typeMap…
-  const folder = relPath.replace(/^life\//, "").split("/")[0] ?? "";
-  // Own-key guard: a folder named e.g. `constructor` must not read the prototype.
-  if (config && Object.prototype.hasOwnProperty.call(config.typeMap, folder) && config.typeMap[folder]) {
-    return config.typeMap[folder]!;
-  }
-  // …then the built-in standard folder names.
-  if (folder === "sources") return "source";
-  if (folder === "concepts") return "concept";
-  if (folder === "entities") return "entity";
-  if (folder === "analyses") return "analysis";
+  // Fall back to the folder the page lives in: the wiki's own typeMap, then
+  // the built-in standard folder names.
+  const byFolder = folderTypeOf(relPath, config?.typeMap);
+  if (byFolder) return byFolder;
   // Last: the wiki's own `defaultType`, if it declares one. Deliberately the very
   // last link — it is the "nothing typed this page" answer, so anything that DOES
   // type a page (authored key, typeMap, standard folder) still wins — and absent,

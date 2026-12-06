@@ -1628,6 +1628,9 @@ export function registerWikiReadRoutes(
       // pages themselves, so the labels have to travel with them; `{}` for every
       // wiki that needs neither, which is all five besides `memory`.
       folderLabels: index.folderLabels ?? {},
+      // The folder → type map, so the article head can drop a type badge that
+      // only repeats the folder (`folderTypeOf`, the store's own typing rule).
+      typeMap: index.readerConfig?.typeMap ?? {},
       // Project → page count, over the SAME page array the listing ships, so the
       // facet's counts can never disagree with the rows it filters. `{}` for
       // every wiki whose `.wiki-reader.json` declares no `project` rule — which

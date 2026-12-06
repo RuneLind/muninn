@@ -1,15 +1,15 @@
 /// <reference lib="dom" />
 /**
- * The page list's and the article header's shared row markers: the
- * `plan_status` pill and the open-follow-ups flag. A leaf both the shell
- * (`wiki-browser.ts`) and the rail (`wiki-rail-controller.ts`) import; importing
- * it runs nothing.
+ * The page list's row markers: the `plan_status` pill (the rail and the effort
+ * page) and the open-follow-ups flag (the rail and the article head's chips
+ * row, `wiki-meta-chips.ts`). Importing it runs nothing.
  */
 import { escHtml as esc } from "./escape.ts";
 import { pageFollowups, type WikiListing } from "./wiki-filter.ts";
 
-/** A colored `plan_status` pill — the ONE spelling shared by the page list and the
- *  article header's meta row (under «Om siden»). Empty string for a page without one. */
+/** A colored `plan_status` pill — the ONE spelling for the page list. The article
+ *  head shows the state on its status line instead (header PR 2, D10). Empty
+ *  string for a page without one. */
 export function statusPillHtml(p: WikiListing): string {
   if (!p.plan_status) return "";
   // `status_note` arrives UNESCAPED from the server (free prose, no validator) —

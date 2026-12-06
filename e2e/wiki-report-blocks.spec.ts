@@ -250,8 +250,8 @@ test.describe("Wiki reader: report blocks", () => {
 
     const pill = page.locator(`.wiki-article-head .wiki-meta-row .${HISTORIC_PILL_CLASS}`);
     await expect(pill).toHaveText("↻ 2 historic");
-    // Beside the status chip: its immediate previous sibling is the chip.
-    expect(await pill.evaluate((el) => el.previousElementSibling?.className)).toContain("wiki-status");
+    // Right after the badge: the status chip left the row (header PR 2 D10).
+    expect(await pill.evaluate((el) => el.previousElementSibling?.className)).toContain("wiki-badge");
     await pill.click();
     await expect
       .poll(() =>

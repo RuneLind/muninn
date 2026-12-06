@@ -41,6 +41,9 @@ export interface WikiPagesResponse {
   /** Effective display label per first-path-segment folder (see the store's
    *  `deriveFolderLabels`). Absent on an older server ⇒ raw folder names. */
   folderLabels?: Record<string, string>;
+  /** The wiki's `.wiki-reader.json` `typeMap` (folder → type): the article
+   *  head drops a type badge equal to its folder's (`wiki-meta-chips.ts`). */
+  typeMap?: Record<string, string>;
   /** The trackers the wiki's `.wiki-reader.json` configures, id and label.
    *  Absent on a wiki with none. */
   trackers?: ListingTracker[];

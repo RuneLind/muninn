@@ -8,10 +8,12 @@
  *   the lens switch and «Mer ▾», pinned right. A break, then row 2: Overview's
  *   one date (`wiki-bar-dates.ts`), the secondary tools (dates, copy path,
  *   locate, Fact check, Ask Claude Code, Share, Felles, the answer export) in
- *   one container, `#wikiBcTools`, 💬 Discuss, and the legend row; no node
- *   moves. «Mer» is a disclosure toggled by its button or `m`
- *   ({@link toggleBarMore}): open, it displays the legend as an in-flow row of
- *   the bar and, in Overview, the tools. Closed at each lens change and bar
+ *   one container, `#wikiBcTools`, 💬 Discuss, and «Mer»'s row («On this
+ *   page», D4, painted by `wiki-page-marks.ts`); no node moves. «Mer» is a
+ *   disclosure toggled by its button or `m` ({@link toggleBarMore}): open, it
+ *   displays its row in flow in the bar and, in Overview, the tools. The
+ *   trail's leaf shows in Overview only once the title has scrolled out
+ *   ({@link watchTitleLeaf}, D7). Closed at each lens change and bar
  *   render (a new page, and an in-place reload of the same page, as after a
  *   fact check is appended), left as it is when the same lens is applied
  *   again. The Explained crumb is not in the bar (PR 940); the answer export's
@@ -22,7 +24,8 @@
  *   («Mer» closed in Overview, or a lens change to Overview) and then closing
  *   the panel can leave focus on `<body>`: it returns focus to a hidden opener.
  * - **Status line** (`.wiki-status-line`, first row under the title): the
- *   state dot and word, the updated date, the viewer's lane control
+ *   state dot and word with the state's age and a blocked plan's reason (D6),
+ *   the updated date, the viewer's lane control
  *   (`wiki-report-blocks.ts` places it), the stale pill and the status-date
  *   line only while they flag something ({@link placeHeadFlags}), and «Om
  *   siden ▾».
@@ -32,15 +35,20 @@
  *   the button flips it for this view only.
  *
  * Nothing runs at import. No document or window listener, no timer, no
- * module state: the open state is the button's `aria-expanded`.
+ * module state: the open state is the button's `aria-expanded`, and the
+ * observers a page starts are held on the bar element ({@link holdOnBar}).
  */
 
 import { escHtml as esc } from "./escape.ts";
 import {
   HEAD_WORDS,
+  PAGE_MARK_WORDS,
   PLAN_STATE_WORDS,
+  blockedReason,
+  dayCountWords,
   legendIds,
   planStateWord,
+  statusAgeDays,
   updatedWords,
 } from "../../../format/quiet-header.ts";
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
@@ -52,6 +60,10 @@ type Lang = QuestionLanguage;
 export const STATUS_LINE_CLASS = "wiki-status-line";
 export const SL_STATE_CLASS = "wiki-sl-state";
 export const SL_UPDATED_CLASS = "wiki-sl-updated";
+/** D6: the state's age and a blocked plan's reason, one element in the state span. */
+export const SL_SINCE_CLASS = "wiki-sl-since";
+export const SL_AGE_CLASS = "wiki-sl-age";
+export const SL_REASON_CLASS = "wiki-sl-reason";
 /** The slot the viewer's lane control goes in (`display: contents`). */
 export const SL_LANE_SLOT_CLASS = "wiki-sl-lane";
 /** The slot a flagging stale pill or status-date line moves to. */
@@ -64,10 +76,12 @@ export const ABOUT_BTN_CLASS = "wiki-about-btn";
 export const BAR_TOOLS_ID = "wikiBcTools";
 export const MORE_BTN_ID = "wikiMoreBtn";
 export const MORE_POP_ID = "wikiMorePop";
+/** «Mer»'s «On this page» row (D4). */
+export const PAGE_MARKS_CLASS = "wiki-page-marks";
 
 /** The status line, without the lane control and the flags (placed later). */
 export function statusLineHtml(
-  m: { plan_status?: string; updated?: string },
+  m: { plan_status?: string; updated?: string; status_date?: string; status_note?: string },
   lang: Lang,
   now: Date = new Date(),
 ): string {
@@ -75,10 +89,21 @@ export function statusLineHtml(
   // `updated` only: a creation date is no update.
   const updated = updatedWords(m.updated, lang, now);
   const w = HEAD_WORDS[lang];
+  // D6: the state's age and, on a blocked plan, its reason, after the word.
+  // The age carries the day count for «On this page»'s status chip.
+  const age = word ? statusAgeDays(m.plan_status, m.status_date, now) : null;
+  const reason = word && m.plan_status?.trim().toLowerCase() === "blocked" ? blockedReason(m.status_note) : null;
+  const since =
+    (age !== null ? `<span class="${SL_AGE_CLASS}" data-age-days="${age}">· ${esc(dayCountWords(age, lang))}</span>` : "") +
+    (reason ? `<span class="${SL_REASON_CLASS}">· ${esc(reason)}</span>` : "");
+  // The note the chips row's status chip carried in its title (D10 drops that chip).
+  const note = [m.status_date?.trim(), m.status_note?.trim()].filter(Boolean).join(" — ");
   return (
     `<div class="${STATUS_LINE_CLASS}">` +
     (word
-      ? `<span class="${SL_STATE_CLASS}" data-plan-status="${esc(m.plan_status!)}"><span class="wiki-sl-dot plan-${esc(m.plan_status!)}" aria-hidden="true"></span>${esc(word)}</span>`
+      ? `<span class="${SL_STATE_CLASS}" data-plan-status="${esc(m.plan_status!)}"${note ? ` title="${esc(note)}"` : ""}><span class="wiki-sl-dot plan-${esc(m.plan_status!)}" aria-hidden="true"></span>${esc(word)}` +
+        (since ? `<span class="${SL_SINCE_CLASS}">${since}</span>` : "") +
+        `</span>`
       : "") +
     (updated ? `<span class="${SL_UPDATED_CLASS}" title="${esc(m.updated!)}">${esc(updated)}</span>` : "") +
     `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span>` +
@@ -131,12 +156,14 @@ export function wireAbout(root: ParentNode): void {
 
 // ── The top bar's «Mer» ───────────────────────────────────────────────────
 
-/** What the marks mean: «Mer»'s row, and the `?` sheet's second half. */
+/** What the marks mean: the `?` sheet's second half. Its last row holds the
+ *  legend line of each «On this page» chip, each its chip's `title` (D4). */
 export function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
   const w = HEAD_WORDS[lang];
   const states = Object.entries(PLAN_STATE_WORDS[lang])
     .map(([s, word]) => `<span class="wiki-legend-state"><span class="wiki-sl-dot plan-${esc(s)}" aria-hidden="true"></span>${esc(word)}</span>`)
     .join("");
+  const pm = PAGE_MARK_WORDS[lang];
   const ids = legendIds(idLabels, lang)
     .map((x) => `<span class="wiki-legend-pair"><span class="wiki-legend-id">${esc(x.id)}</span>${esc(x.noun)}</span>`)
     .join("");
@@ -144,7 +171,11 @@ export function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
     `<div class="wiki-legend"><div class="wiki-legend-title">${esc(w.legend)}</div>` +
     `<div class="wiki-legend-row">✋ ${esc(w.waiting)}</div>` +
     `<div class="wiki-legend-row wiki-legend-states">${states}</div>` +
-    `<div class="wiki-legend-row">${ids}</div></div>`
+    `<div class="wiki-legend-row">${ids}</div>` +
+    // One line each: as spans in a wrapping row they ran together (fix round 2).
+    `<ul class="wiki-legend-marks">` +
+    [pm.statusTitle, ...Object.values(pm.titles), pm.youLane].map((t) => `<li>${esc(t)}</li>`).join("") +
+    `</ul></div>`
   );
 }
 
@@ -160,10 +191,19 @@ export function barMoreHtml(lang: Lang): string {
   );
 }
 
-/** The closed legend row: the bar's last child, a full-width row in flow
- *  under the others. */
-export function barLegendHtml(lang: Lang, idLabels?: IdLabels): string {
-  return `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>${legendHtml(lang, idLabels)}</div>`;
+/** «Mer»'s row, closed: the bar's last child, a full-width row in flow under
+ *  the others. It holds «On this page» (D4), whose chips
+ *  `wiki-page-marks.ts` paints, and the link to the `?` sheet, which keeps
+ *  the full legend. The wiki's `idLabels` ride on the row for the counted chips' nouns. */
+export function barMarksHtml(lang: Lang, idLabels?: IdLabels): string {
+  const w = PAGE_MARK_WORDS[lang];
+  return (
+    `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>` +
+    `<div class="${PAGE_MARKS_CLASS}" data-lang="${lang}"${idLabels ? ` data-id-labels="${esc(JSON.stringify(idLabels))}"` : ""}>` +
+    `<span class="wiki-pm-head">${esc(w.head)}</span><span class="wiki-pm-chips"></span>` +
+    `<button type="button" class="wiki-pm-help" aria-keyshortcuts="?" title="${esc(w.help)} (?)">${esc(w.help)} <kbd class="wiki-bc-kbd" aria-hidden="true">?</kbd></button>` +
+    `</div></div>`
+  );
 }
 
 /** Set «Mer» open or closed in `bar` for its lens (`data-lens`; none, as on an
@@ -195,9 +235,64 @@ export function toggleBarMore(bar: HTMLElement | null): boolean {
   return true;
 }
 
+// ── What a bar holds while its page is open ───────────────────────────────
+
+/** Observers a bar's page started (D4's marks row, D7's title watch), kept on
+ *  the element itself, so this module holds no state. `#wikiBreadcrumb` is
+ *  never replaced, so they are stopped by its next render ({@link wireBarMore})
+ *  and by `hideBreadcrumb` ({@link releaseBar}). */
+type HeldBar = HTMLElement & { wikiBarHeld?: Map<string, () => void> };
+
+/** Hold `stop` on `bar` under `key`, stopping what was held there before. */
+export function holdOnBar(bar: HTMLElement, key: string, stop: () => void): void {
+  const held = ((bar as HeldBar).wikiBarHeld ??= new Map());
+  held.get(key)?.();
+  held.set(key, stop);
+}
+
+/** Stop everything `bar` holds. */
+export function releaseBar(bar: HTMLElement | null): void {
+  const held = (bar as HeldBar | null)?.wikiBarHeld;
+  held?.forEach((stop) => stop());
+  held?.clear();
+}
+
+/** On the bar while the page's title (its H1) has scrolled up out of the pane. */
+export const TITLE_OUT_ATTR = "data-title-out";
+
+/** D7 (mimir `plans/muninn-wiki-page-header-more`): Overview's trail ends at
+ *  the folder, and the page title joins it as its leaf once the H1 has
+ *  scrolled up out of `wrap` (`#articleWrap`, the scroll container; the bar
+ *  sits above it). Watches in every lens and writes {@link TITLE_OUT_ATTR};
+ *  the CSS keys on it with `data-lens`, so a lens change needs nothing here.
+ *  Call after the article head paints. An entry whose H1 left the document (a
+ *  failed load replaces the pane without a bar render) is ignored. */
+export function watchTitleLeaf(bar: HTMLElement | null, wrap: HTMLElement): void {
+  if (!bar) return;
+  const h1 = wrap.querySelector(":scope > .wiki-article-head > h1");
+  if (!h1 || typeof IntersectionObserver === "undefined") return;
+  const io = new IntersectionObserver(
+    (entries) => {
+      const e = entries[entries.length - 1];
+      if (!e?.target.isConnected) return;
+      const out = !e.isIntersecting && e.boundingClientRect.bottom <= (e.rootBounds?.top ?? 0);
+      bar.toggleAttribute(TITLE_OUT_ATTR, out);
+    },
+    { root: wrap },
+  );
+  io.observe(h1);
+  holdOnBar(bar, "title", () => {
+    io.disconnect();
+    bar.removeAttribute(TITLE_OUT_ATTR);
+  });
+}
+
 /** Wire «Mer»'s button in a freshly drawn bar (`m` reaches it through
- *  {@link toggleBarMore}). The bar has no lens until one is applied. */
+ *  {@link toggleBarMore}). The bar has no lens until one is applied, and holds
+ *  nothing from the page before. */
 export function wireBarMore(bar: HTMLElement): void {
+  releaseBar(bar);
+  bar.removeAttribute(TITLE_OUT_ATTR);
   delete bar.dataset.lens;
   const btn = bar.querySelector<HTMLButtonElement>(`#${MORE_BTN_ID}`);
   btn?.addEventListener("click", () => setBarMore(bar, btn.getAttribute("aria-expanded") !== "true"));
@@ -308,6 +403,10 @@ export function quietHeaderCss(): string {
     .wiki-breadcrumb:not([data-lens="overview"]) > .wiki-bc-date-one { display: none; }
     .wiki-breadcrumb[data-lens="overview"] .wiki-bc-tools .wiki-bc-date { display: none; }
     .wiki-bc-date-one { flex-shrink: 0; }
+    /* D7: Overview's trail ends at the folder until the title has scrolled out
+       of the pane (data-title-out, watchTitleLeaf); All keeps the leaf. */
+    .wiki-breadcrumb[data-lens="overview"]:not([${TITLE_OUT_ATTR}]) .wiki-bc-cur,
+    .wiki-breadcrumb[data-lens="overview"]:not([${TITLE_OUT_ATTR}]) .wiki-bc-sep:has(+ .wiki-bc-cur) { display: none; }
     /* --text-muted: --text-dim measured 3.9:1 at 12px, under 4.5. */
     .wiki-bc-date-one:not(.wiki-bc-worked) { color: var(--text-muted); }
     /* A touched-only page's date (D15): the rail's dotted mark. */
@@ -320,6 +419,7 @@ export function quietHeaderCss(): string {
     .wiki-legend-title { font-weight: 600; color: var(--text-primary); }
     .wiki-legend-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
     .wiki-legend-state, .wiki-legend-pair { display: inline-flex; align-items: center; gap: 5px; }
+    .wiki-legend-marks { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
     .wiki-legend-id {
       font-family: var(--font-mono, monospace); font-size: 11px; padding: 0 5px; border-radius: 4px;
       background: var(--tint-neutral); color: var(--text-primary);
@@ -337,9 +437,21 @@ export function quietHeaderCss(): string {
     }
     .${SL_STATE_CLASS} { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
     .${SL_UPDATED_CLASS} { color: var(--text-muted); }
+    /* D6: the age and reason read as the state's own words, in muted ink, and
+       wrap as text after the word: the state's items sit at its first line's
+       top, the dot centred on that line (a long reason at 390 px centred the
+       word between its lines, PR 941 fix round 1 batch 4). */
+    .${SL_STATE_CLASS}:has(> .${SL_SINCE_CLASS}) { align-items: flex-start; }
+    .${SL_STATE_CLASS}:has(> .${SL_SINCE_CLASS}) > .wiki-sl-dot { margin-top: calc(0.5lh - 4px); }
+    .${SL_SINCE_CLASS} { display: inline; font-weight: 400; color: var(--text-muted); }
+    .${SL_SINCE_CLASS} > * + * { margin-left: 6px; }
+    /* A lifted late-status-date line already says the date is old: no age beside it. */
+    .${STATUS_LINE_CLASS}:has(> .${SL_FLAGS_CLASS} [data-status-date="late"]) .${SL_AGE_CLASS} { display: none; }
+    /* …and the reason, then first, takes no margin: the state's gap is its space. */
+    .${STATUS_LINE_CLASS}:has(> .${SL_FLAGS_CLASS} [data-status-date="late"]) .${SL_REASON_CLASS} { margin-left: 0; }
     .${SL_LANE_SLOT_CLASS}, .${SL_FLAGS_CLASS}, .${FLAG_HOME_CLASS} { display: contents; }
     .${ABOUT_BTN_CLASS} {
-      margin-left: auto; padding: 3px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
+      padding: 3px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
       background: transparent; color: var(--text-secondary); border: 1px solid var(--border-secondary);
       font: inherit; font-size: 12px;
     }

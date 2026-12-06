@@ -1,6 +1,6 @@
 /**
  * The words of the reader's quiet header ("A — quiet header"): the status
- * line under the title, «Om siden», «Mer» and its legend. Pure and
+ * line under the title, «Om siden», «Mer» and its «On this page» row, the `?` sheet. Pure and
  * browser-safe; the DOM half is `views/components/wiki-quiet-header.ts`.
  */
 
@@ -57,6 +57,46 @@ export function updatedWords(date: string | null | undefined, lang: Lang, now: D
   return `oppdatert ${m[3]}.${m[2]}${Number(m[1]) === now.getFullYear() ? "" : `.${m[1]}`}`;
 }
 
+/** How many days a plan has been in its state (D6 in mimir
+ *  `plans/muninn-wiki-page-header-more`): from `status_date`, on any status
+ *  but `proposed`. Null with no status, no or unreadable date, or a future one. */
+export function statusAgeDays(
+  status: string | null | undefined,
+  statusDate: string | null | undefined,
+  now: Date,
+): number | null {
+  const s = status?.trim();
+  if (!s || s === "proposed") return null;
+  const hit = ISO_DAY_RE.exec(statusDate?.trim() ?? "");
+  return hit ? daysSince(`${hit[1]}-${hit[2]}-${hit[3]}`, now) : null;
+}
+
+/** «81 dager», «1 dag»; «81 days», «1 day». */
+export function dayCountWords(n: number, lang: Lang): string {
+  if (lang === "no") return `${n} ${n === 1 ? "dag" : "dager"}`;
+  return `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+const REASON_MAX = 60;
+
+/** A blocked plan's reason, read off its `status_note` (D6): the note starts
+ *  with «blocked» (any case) and an optional ISO date, and what follows starts
+ *  with «on», «pending», «waiting» or «venter». Cut at the first `:`, `;`,
+ *  `. ` or ` — `, trailing punctuation stripped, then at a word boundary to at
+ *  most 60 characters with «…». Anything else gives null. Not escaped. */
+export function blockedReason(note: string | null | undefined): string | null {
+  const hit = /^\s*blocked(?:\s+\d{4}-\d{2}-\d{2})?\s+((?:on|pending|waiting|venter)\b[\s\S]*)$/i.exec(note ?? "");
+  if (!hit) return null;
+  let text = hit[1]!.split(/:|;|\. | — /)[0]!.replace(/\s+/g, " ").trim().replace(/[\s.,!?…–—-]+$/, "");
+  if (text.length > REASON_MAX) {
+    const cut = text.slice(0, REASON_MAX);
+    // A space right after the cut ends a whole word there (fix round 1 batch 3).
+    const space = text[REASON_MAX] === " " ? REASON_MAX : cut.lastIndexOf(" ");
+    text = `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s.,!?…–—-]+$/, "")}…`;
+  }
+  return text || null;
+}
+
 /** The status line's lane control on the viewer's own lane. */
 export function waitingForYouLabel(n: number, lang: Lang): string {
   return lang === "no" ? `✋ ${n} venter på deg` : `✋ ${n} waiting for you`;
@@ -82,8 +122,8 @@ export const HEAD_WORDS: Record<
 > = {
   no: {
     more: "Mer",
-    moreTitle: "Flere verktøy og forklaring av merkene",
-    moreTitleLegend: "Forklaring av merkene",
+    moreTitle: "Flere verktøy, og hva som er på siden",
+    moreTitleLegend: "Hva som er på siden",
     about: "Om siden",
     aboutTitle: "Vis eller skjul fakta om siden: type, merkelapper, tellinger og Jira",
     legend: "Merkene",
@@ -92,8 +132,8 @@ export const HEAD_WORDS: Record<
   },
   en: {
     more: "More",
-    moreTitle: "More tools, and what the marks mean",
-    moreTitleLegend: "What the marks mean",
+    moreTitle: "More tools, and what is on this page",
+    moreTitleLegend: "What is on this page",
     about: "About this page",
     aboutTitle: "Show or hide the facts about this page: type, tags, counts and Jira",
     legend: "Marks",
@@ -130,6 +170,63 @@ export function relativeDayWords(day: string, lang: Lang, now: Date): string {
 export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; created: string }> = {
   no: { worked: "jobbet med", updated: "oppdatert", created: "opprettet" },
   en: { worked: "worked", updated: "updated", created: "created" },
+};
+
+/** «On this page»'s chips (D4), in the order they show, after the status chip. */
+export const PAGE_MARK_KINDS = ["you", "decisions", "open", "queries", "cases", "checklists", "folds"] as const;
+export type PageMarkKind = (typeof PAGE_MARK_KINDS)[number];
+
+/** «On this page»'s words: the row's head, the link to the `?` sheet, and the
+ *  legend line of each mark, which is both a chip's `title` and a line of the
+ *  `?` sheet's legend (D4). `youLane` is ✋'s line when not every step its
+ *  count holds is the reader's (`youForViewer` in `wiki-page-marks.ts`). The counted chips' nouns are the All pills' (`countPillLabel`);
+ *  checklists and folds have their own, one and many. */
+export const PAGE_MARK_WORDS: Record<
+  Lang,
+  {
+    head: string;
+    help: string;
+    statusTitle: string;
+    ageUnit: string;
+    youLane: string;
+    titles: Record<PageMarkKind, string>;
+    nouns: Record<"checklists" | "folds", { glyph: string; one: string; other: string }>;
+  }
+> = {
+  no: {
+    head: "På siden",
+    help: "Alle merker og taster",
+    statusTitle: "Planens status, og hvor mange dager den har hatt den",
+    ageUnit: "d",
+    youLane: "✋ Steg i sidens baner, for dem banen nevner",
+    titles: {
+      you: "✋ Steg som venter på deg",
+      decisions: "D1, D2 … er beslutninger siden har tatt",
+      open: "Spørsmål som ennå ikke er besvart",
+      queries: "Spørringer med resultatet sitt",
+      cases: "Saker på sidens saksoversikt",
+      checklists: "☑ Sjekklister: steg som krysses av i rekkefølge",
+      folds: "▸ Deler som åpnes og lukkes",
+    },
+    nouns: { checklists: { glyph: "☑", one: "sjekkliste", other: "sjekklister" }, folds: { glyph: "▸", one: "folding", other: "foldinger" } },
+  },
+  en: {
+    head: "On this page",
+    help: "All marks and keys",
+    statusTitle: "The plan's status, and how many days it has had it",
+    ageUnit: "d",
+    youLane: "✋ Steps in the page's lanes, for whoever the lane names",
+    titles: {
+      you: "✋ Steps that wait for you",
+      decisions: "D1, D2 … are decisions this page records",
+      open: "Questions not answered yet",
+      queries: "Queries with their results",
+      cases: "Cases on the page's case board",
+      checklists: "☑ Run checklists: steps to tick in order",
+      folds: "▸ Sections that open and close",
+    },
+    nouns: { checklists: { glyph: "☑", one: "checklist", other: "checklists" }, folds: { glyph: "▸", one: "fold", other: "folds" } },
+  },
 };
 
 /** The reader's keys, as the `?` sheet lists them, in this order. `m` and

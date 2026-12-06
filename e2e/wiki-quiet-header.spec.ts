@@ -142,6 +142,68 @@ const LONG_TITLE_PAGE = [
   "",
 ].join("\n");
 
+// «On this page» (D4), the status line's age and reason (D6), the chips row (D10):
+// a blocked plan holding decisions, a query, a checklist and folds.
+const MARKS_REL = "plans/merker.mdx";
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const BLOCKED_SINCE = localDay(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - 81));
+const MARKS_PAGE = [
+  "---",
+  "title: Merker i parken",
+  "type: plan",
+  "plan_status: blocked",
+  `status_date: ${BLOCKED_SINCE}`,
+  `status_note: "BLOCKED ${BLOCKED_SINCE} on ROS approval: PRs 1-2 landed."`,
+  "tags: [plan, park]",
+  "---",
+  "",
+  "Parken venter på godkjenning.",
+  "",
+  "<DecisionLog>",
+  "",
+  "- **D1** — Vi bruker LED.",
+  "- **D2** — Stolpene er grønne.",
+  "",
+  "</DecisionLog>",
+  "",
+  '<Query id="Q-1" question="Hvor mange stolper?">',
+  "",
+  "Tolv.",
+  "",
+  "</Query>",
+  "",
+  "<RunChecklist>",
+  "",
+  "- [ ] Grav.",
+  "",
+  "</RunChecklist>",
+  "",
+  '<Fold title="Første fold">',
+  "",
+  "Innhold.",
+  "",
+  '<Fold title="Inni">',
+  "",
+  "Dypt.",
+  "",
+  "</Fold>",
+  "",
+  "</Fold>",
+  "",
+  '<Fold title="Andre fold">',
+  "",
+  "Mer innhold.",
+  "",
+  "</Fold>",
+  "",
+].join("\n");
+
+// A blocked plan whose reason is cut at 60 characters: the status line at phone width.
+const LONG_REASON_REL = "plans/lang-grunn.mdx";
+const LONG_REASON_PAGE = ["---", "title: Lang grunn", "type: plan", "plan_status: blocked", `status_date: ${BLOCKED_SINCE}`, '"status_note": x', "---", "", "Venter.", ""]
+  .join("\n")
+  .replace('"status_note": x', 'status_note: "BLOCKED on the security review of the new nais application manifest for the pod and its secrets"');
+
 const ID_LABELS = {
   S: { one: "Spørsmål", other: "spørsmål" },
   D: { one: "Beslutning", other: "beslutninger" },
@@ -157,12 +219,16 @@ test.beforeAll(async () => {
     await writeFile(path.join(root, dir, REL), PAGE(lang), "utf8");
     await writeFile(path.join(root, dir, LANES_REL), LANES_PAGE, "utf8");
     await writeFile(path.join(root, dir, DONE_LANES_REL), DONE_LANES_PAGE, "utf8");
+    await writeFile(path.join(root, dir, MARKS_REL), MARKS_PAGE, "utf8");
+    await writeFile(path.join(root, dir, LONG_REASON_REL), LONG_REASON_PAGE, "utf8");
     await writeFile(
       path.join(root, dir, ".wiki-reader.json"),
       JSON.stringify({
         language: lang,
         idLabels: lang === "no" ? ID_LABELS : undefined,
         roleKeys: ["fag", "utvikler"],
+        // `plans/` gives `plan` on the Norwegian wiki only: the head drops a PLAN badge there (D10).
+        typeMap: lang === "no" ? { plans: "plan" } : undefined,
         // ⌘ Ask Claude Code in the tools.
         discuss: lang === "no" ? { handoff: true } : undefined,
       }),
@@ -247,8 +313,8 @@ async function clickCheck(page: Page): Promise<void> {
   await page.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
 }
 
-async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "overview" | "all"; width?: number; stale?: StaleFlag } = {}) {
-  await page.setViewportSize({ width: opts.width ?? 1500, height: 950 });
+async function open(page: Page, opts: { wiki?: string; rel?: string; lens?: "overview" | "all"; width?: number; height?: number; stale?: StaleFlag } = {}) {
+  await page.setViewportSize({ width: opts.width ?? 1500, height: opts.height ?? 950 });
   await stubStale(page, opts.stale ?? "none");
   await page.goto(`${BASE}/wiki?wiki=${opts.wiki ?? WIKI}`);
   await page.evaluate((k) => localStorage.removeItem(k), LENS_KEY);
@@ -371,9 +437,10 @@ test.describe("Wiki reader: the quiet header", () => {
     await more(page).click();
     await expect(pop(page)).toBeVisible();
     await expect(more(page)).toHaveAttribute("aria-expanded", "true");
-    await expect(pop(page).locator(".wiki-legend")).toContainText("venter på deg");
-    await expect(pop(page).locator(".wiki-legend-pair")).toHaveText(["D7Beslutning", "S4Spørsmål"]);
-    await expect(pop(page).locator(".wiki-legend-state")).toContainText(["Pågår"]);
+    // «On this page» (D4): this page's marks, not the static legend.
+    await expect(pop(page).locator(".wiki-pm-head")).toHaveText("På siden");
+    await expect(pop(page).locator(".wiki-pm-chip")).toHaveText(["Pågår", "✋ 2 venter på deg", "1 beslutning", "1 åpent"]);
+    await expect(pop(page).locator(".wiki-legend")).toHaveCount(0);
     await more(page).click();
     await expect(pop(page)).toBeHidden();
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
@@ -759,8 +826,8 @@ test.describe("Wiki reader: the quiet header", () => {
 
   // PR 930 fix round 1 batch 8, finding 3: «Mer»'s title names the tools only where it shows them.
   test("«Mer»'s title follows the lens: Overview, v, v, a page opened in All, another page", async ({ page }) => {
-    const TOOLS = "Flere verktøy og forklaring av merkene (m)";
-    const LEGEND = "Forklaring av merkene (m)";
+    const TOOLS = "Flere verktøy, og hva som er på siden (m)";
+    const LEGEND = "Hva som er på siden (m)";
     const titleFor = async () => ((await lensOf(page)) === "overview" ? TOOLS : LEGEND);
     await open(page);
     await expect(more(page)).toHaveAttribute("title", TOOLS);
@@ -806,7 +873,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(more(page)).toHaveAttribute("aria-expanded", "false");
     await expect(pop(page)).toBeHidden();
     // No lens, so the legend only, as drawn and after «Mer» is used (an explainer's bar is in English).
-    await expect(more(page)).toHaveAttribute("title", "What the marks mean (m)");
+    await expect(more(page)).toHaveAttribute("title", "What is on this page (m)");
     const fc = page.locator("#wikiFactcheckArticleBtn");
     await expect(fc).toBeVisible();
     await more(page).click();
@@ -815,7 +882,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(pop(page)).toBeHidden();
     await expect(fc).toBeVisible();
     await expect(more(page)).toHaveAttribute("aria-controls", "wikiMorePop");
-    await expect(more(page)).toHaveAttribute("title", "What the marks mean (m)");
+    await expect(more(page)).toHaveAttribute("title", "What is on this page (m)");
   });
 
   test("with «Mer» open the scroller under the bar still lands an in-page jump in view", async ({ page }) => {
@@ -1363,12 +1430,13 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(line.locator(".wiki-sl-waiting")).toHaveText("✋ 2 waiting for you");
     await expect(aboutBtn(page)).toHaveText(/^About this page/);
     await expect(more(page)).toHaveText(/^More/);
-    await expect(more(page)).toHaveAttribute("title", "More tools, and what the marks mean (m)");
+    await expect(more(page)).toHaveAttribute("title", "More tools, and what is on this page (m)");
     await page.keyboard.press("v");
-    await expect(more(page)).toHaveAttribute("title", "What the marks mean (m)");
+    await expect(more(page)).toHaveAttribute("title", "What is on this page (m)");
     await page.keyboard.press("v");
     await more(page).click();
-    await expect(pop(page).locator(".wiki-legend-pair")).toHaveText(["D7Decision", "S4Question"]);
+    await expect(pop(page).locator(".wiki-pm-head")).toHaveText("On this page");
+    await expect(pop(page).locator(".wiki-pm-chip")).toHaveText(["In flight", "✋ 2 waiting for you", "1 decision", "1 open"]);
   });
 
   test("the head at most 92ch wide: the title, the status line and «Om siden», in focus mode at 1500 px", async ({ page }) => {
@@ -1439,26 +1507,26 @@ test.describe("Wiki reader: the quiet header", () => {
   }
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`theme tokens in ${scheme}: the legend row and the status line`, async ({ page }) => {
+    test(`theme tokens in ${scheme}: «On this page» and the status line`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await open(page);
       await more(page).click();
       const got = await page.evaluate(() => {
         const cs = (sel: string) => getComputedStyle(document.querySelector(sel)!);
         return {
-          legend: cs("#wikiMorePop .wiki-legend").color,
-          title: cs("#wikiMorePop .wiki-legend-title").color,
-          idBg: cs("#wikiMorePop .wiki-legend-id").backgroundColor,
-          idInk: cs("#wikiMorePop .wiki-legend-id").color,
+          head: cs("#wikiMorePop .wiki-pm-head").color,
+          chip: cs("#wikiMorePop .wiki-pm-chip").color,
+          chipBorder: cs("#wikiMorePop .wiki-pm-chip").borderTopColor,
+          help: cs("#wikiMorePop .wiki-pm-help").color,
           state: cs(".wiki-sl-state").color,
           updated: cs(".wiki-sl-updated").color,
           dot: cs(".wiki-status-line .wiki-sl-dot").backgroundColor,
         };
       });
-      expect(got.legend).toBe(await token(page, "--text-secondary"));
-      expect(got.title).toBe(await token(page, "--text-primary"));
-      expect(got.idBg).toBe(await token(page, "--tint-neutral", "backgroundColor"));
-      expect(got.idInk).toBe(await token(page, "--text-primary"));
+      expect(got.head).toBe(await token(page, "--text-muted"));
+      expect(got.chip).toBe(await token(page, "--text-primary"));
+      expect(got.chipBorder).toBe(await token(page, "--border-secondary"));
+      expect(got.help).toBe(await token(page, "--text-muted"));
       expect(got.state).toBe(await token(page, "--text-primary"));
       expect(got.updated).toBe(await token(page, "--text-muted"));
       expect(got.dot).toBe(await token(page, "--accent", "backgroundColor"));
@@ -1518,4 +1586,230 @@ test.describe("Wiki reader: the quiet header", () => {
       expect(errors).toEqual([]);
     });
   }
+});
+
+// ── Page header PR 2 (mimir plans/muninn-wiki-page-header-more D4–D7, D9, D10) ──
+test.describe("Wiki reader: «On this page», the status line's age, the title leaf", () => {
+  const chips = (page: Page) => pop(page).locator(".wiki-pm-chip");
+  const moreLeft = (page: Page) => more(page).evaluate((b) => Math.round(b.getBoundingClientRect().left));
+
+  for (const lens of ["overview", "all"] as const) {
+    test(`«On this page» in ${lens}: a chip per mark the page holds, its legend line as title, More pinned`, async ({ page }) => {
+      await open(page, { rel: MARKS_REL, lens });
+      const left = await moreLeft(page);
+      await page.keyboard.press("m");
+      await expect(chips(page)).toHaveText(["Blokkert 81 d", "2 beslutninger", "1 spørring", "☑ 1 sjekkliste", "▸ 2 foldinger"]);
+      await expect(pop(page).locator('[data-mark="folds"]')).toHaveAttribute("title", /Deler som åpnes og lukkes/);
+      await expect(pop(page).locator(".wiki-pm-status")).toHaveAttribute("title", /Planens status/);
+      expect(await moreLeft(page)).toBe(left);
+    });
+  }
+
+  test("a chip reveals its target: the folds open around it", async ({ page }) => {
+    await open(page, { rel: MARKS_REL, lens: "all" });
+    const first = page.locator(".wiki-article details.fold").first();
+    await first.evaluate((d) => ((d as HTMLDetailsElement).open = false));
+    await more(page).click();
+    await pop(page).locator('[data-mark="folds"]').click();
+    await expect(first).toHaveAttribute("open", "");
+    await expect(first).toBeInViewport();
+  });
+
+  test("the row's last control opens the ? sheet, and closing it returns there", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    await more(page).click();
+    const help = pop(page).locator(".wiki-pm-help");
+    await help.click();
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#wikiKeySheet")).toHaveCount(0);
+    await expect(help).toBeFocused();
+  });
+
+  test("a page holding no mark and no status: no chip", async ({ page }) => {
+    await open(page, { rel: CREATED_REL });
+    await more(page).click();
+    await expect(chips(page)).toHaveCount(0);
+    await expect(pop(page).locator(".wiki-pm-help")).toBeVisible();
+  });
+
+  test("the ✋ chip equals the status line's «✋ N», in the viewer's view and «Se som rolle»", async ({ page }) => {
+    await open(page, { rel: LANES_REL, lens: "all" });
+    const ctl = page.locator(".wiki-status-line .wiki-sl-waiting");
+    // The chip reads as the status line's own control (fix round 1 batch 2).
+    const youChip = pop(page).locator('[data-mark="you"]');
+    await more(page).click();
+    await expect(ctl).toHaveText("✋ 2 venter på deg");
+    await expect(youChip).toHaveText("✋ 2 venter på deg");
+    await about(page).locator(".wiki-role-view select").selectOption("fag");
+    await expect(ctl).toHaveText("✋ 3 venter på deg");
+    await expect(youChip).toHaveText("✋ 3 venter på deg");
+  });
+
+  test("the status line: «Blokkert · 81 dager · on ROS approval», «Om siden» right after it (D6, D9)", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    const line = page.locator(".wiki-status-line");
+    await expect(line.locator(".wiki-sl-state")).toHaveAttribute("title", new RegExp(`^${BLOCKED_SINCE} — BLOCKED`));
+    await expect(line.locator(".wiki-sl-age")).toHaveText("· 81 dager");
+    await expect(line.locator(".wiki-sl-reason")).toHaveText("· on ROS approval");
+    // Not floated to the far right: «Om siden» follows the line's last item.
+    const gap = await line.evaluate((l) => {
+      const btn = l.querySelector(".wiki-about-btn")!;
+      const prev = btn.previousElementSibling!;
+      const last = [prev, ...prev.querySelectorAll("*")].filter((e) => e.getClientRects().length).pop() ?? prev;
+      return btn.getBoundingClientRect().left - Math.max(...[...l.children].filter((c) => c !== btn && c.getClientRects().length).map((c) => c.getBoundingClientRect().right), last.getBoundingClientRect().right);
+    });
+    expect(gap).toBeLessThan(30);
+  });
+
+  test("a lifted late status-date line hides the age, never the reason (D6)", async ({ page }) => {
+    await page.route(
+      (u) => u.pathname === "/api/wiki/claim-check",
+      (route) => route.fulfill({ status: 200, json: { verdict: "late", statusDate: BLOCKED_SINCE, newest: { pr: "RuneLind/muninn#802", repo: "RuneLind/muninn", n: 802, mergedDay: localDay(new Date()) } } }),
+    );
+    await open(page, { rel: MARKS_REL });
+    const line = page.locator(".wiki-status-line");
+    await expect(line.locator('.wiki-sl-flags [data-status-date="late"]')).toBeVisible();
+    await expect(line.locator(".wiki-sl-age")).toBeHidden();
+    await expect(line.locator(".wiki-sl-reason")).toBeVisible();
+  });
+
+  test("Overview's trail ends at the folder; the title joins it once the H1 scrolls out, More does not move (D7)", async ({ page }) => {
+    await open(page, { rel: MARKS_REL, width: 1100, height: 500 });
+    const leaf = page.locator("#wikiBreadcrumb .wiki-bc-cur");
+    await expect(page.locator("#wikiBreadcrumb .wiki-bc-folder")).toBeVisible();
+    await expect(leaf).toBeHidden();
+    const left = await moreLeft(page);
+    await page.evaluate(() => {
+      const w = document.getElementById("articleWrap")!;
+      w.scrollTop = w.scrollHeight;
+    });
+    await expect(leaf).toBeVisible();
+    await expect(leaf).toHaveText("Merker i parken");
+    expect(await moreLeft(page)).toBe(left);
+    await page.evaluate(() => (document.getElementById("articleWrap")!.scrollTop = 0));
+    await expect(leaf).toBeHidden();
+    // All keeps the leaf at the top; the lens change re-renders nothing.
+    await page.keyboard.press("v");
+    await expect(leaf).toBeVisible();
+    await page.keyboard.press("v");
+    await expect(leaf).toBeHidden();
+  });
+
+  test("All's chips row drops the type badge its folder says, the status chip and a tag equal to the type (D10)", async ({ page }) => {
+    await open(page, { rel: MARKS_REL, lens: "all" });
+    const row = page.locator(".wiki-meta-row");
+    await expect(row.locator(".wiki-badge")).toHaveCount(0);
+    await expect(row.locator(".wiki-status")).toHaveCount(0);
+    await expect(row.locator(".wiki-tag")).toHaveText(["park"]);
+    // The stale pill stays: it is the STALE tab's entry point.
+    await expect(row.locator("#wikiStalePill")).toHaveCount(1);
+    // A wiki whose folders give no type keeps the badge (there, with no typeMap, `plan` is no known type: `note`).
+    await open(page, { wiki: WIKI_EN, rel: MARKS_REL, lens: "all" });
+    await expect(page.locator(".wiki-meta-row .wiki-badge")).toHaveText(["note"]);
+  });
+});
+
+test.describe("Wiki reader: «On this page» on an explainer (PR 941 fix round 1 batch 1)", () => {
+  test("«Mer» on an explainer: the ? link opens the sheet", async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent("plans/forklaring.html")}`);
+    await expect(page.locator(".wiki-explainer-frame")).toBeVisible();
+    await more(page).click();
+    await pop(page).locator(".wiki-pm-help").click();
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+});
+
+test.describe("Wiki reader: the status line at phone width (PR 941 fix round 1 batch 4)", () => {
+  test("a long blocked reason wraps as text after the word: the age starts on the word's line, the dot centred on it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(LONG_REASON_REL)}&lens=overview`);
+    await expect(page.locator(".wiki-status-line .wiki-sl-reason")).toBeVisible();
+    const g = await page.locator(".wiki-status-line .wiki-sl-state").evaluate((st) => {
+      const word = Array.from(st.childNodes).find((n) => n.nodeType === 3 && n.textContent!.trim())!;
+      const r = document.createRange();
+      r.selectNodeContents(word);
+      const w = r.getBoundingClientRect();
+      const age = st.querySelector(".wiki-sl-age")!.getClientRects()[0]!;
+      const dot = st.querySelector(".wiki-sl-dot")!.getBoundingClientRect();
+      return { wordTop: w.top, wordMid: (w.top + w.bottom) / 2, ageTop: age.top, dotMid: (dot.top + dot.bottom) / 2, lines: st.getClientRects().length, h: st.getBoundingClientRect().height };
+    });
+    expect(Math.abs(g.ageTop - g.wordTop), JSON.stringify(g)).toBeLessThan(2);
+    expect(Math.abs(g.dotMid - g.wordMid), JSON.stringify(g)).toBeLessThan(2);
+  });
+});
+
+
+test.describe("Wiki reader: an empty «On this page» (PR 941 fix round 1 batch 5)", () => {
+  test("a page holding no mark and no status: no «On this page» head, only the ? link", async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(CREATED_REL)}&lens=all`);
+    await expect(page.locator(".wiki-article")).toBeVisible();
+    await page.locator("#wikiMoreBtn").click();
+    await expect(page.locator("#wikiMorePop .wiki-pm-help")).toBeVisible();
+    await expect(page.locator("#wikiMorePop .wiki-pm-head")).toBeHidden();
+  });
+});
+
+test.describe("Wiki reader: page header PR 941 fix round 2", () => {
+  const routeLate = (page: Page) =>
+    page.route(
+      (u) => u.pathname === "/api/wiki/claim-check",
+      (route) => route.fulfill({ status: 200, json: { verdict: "late", statusDate: BLOCKED_SINCE, newest: { pr: "RuneLind/muninn#802", repo: "RuneLind/muninn", n: 802, mergedDay: localDay(new Date()) } } }),
+    );
+  const reasonGap = (page: Page) =>
+    page.locator(".wiki-status-line .wiki-sl-state").evaluate((st) => {
+      const word = Array.from(st.childNodes).find((n) => n.nodeType === 3 && n.textContent!.trim())!;
+      const r = document.createRange();
+      r.selectNodeContents(word);
+      const reason = st.querySelector(".wiki-sl-reason")!.getClientRects()[0]!;
+      return { gap: reason.left - r.getBoundingClientRect().right, top: reason.top - r.getBoundingClientRect().top };
+    });
+
+  test("with the age hidden under a late line, the reason sits 6 px after the word", async ({ page }) => {
+    await routeLate(page);
+    await open(page, { rel: MARKS_REL });
+    await expect(page.locator(".wiki-status-line .wiki-sl-age")).toBeHidden();
+    const g = await reasonGap(page);
+    expect(Math.abs(g.gap - 6), JSON.stringify(g)).toBeLessThan(1.5);
+  });
+
+  test("with the age shown, the reason sits 6 px after it (class check, round 3)", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    const gap = await page.locator(".wiki-status-line .wiki-sl-state").evaluate((st) => {
+      const age = st.querySelector(".wiki-sl-age")!.getBoundingClientRect();
+      return st.querySelector(".wiki-sl-reason")!.getClientRects()[0]!.left - age.right;
+    });
+    expect(Math.abs(gap - 6), String(gap)).toBeLessThan(1.5);
+  });
+
+  test("at 390 px a long reason's first line starts on the word's line", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await stubStale(page, "none");
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(LONG_REASON_REL)}&lens=overview`);
+    await expect(page.locator(".wiki-status-line .wiki-sl-reason")).toBeVisible();
+    const g = await reasonGap(page);
+    expect(Math.abs(g.top), JSON.stringify(g)).toBeLessThan(2);
+  });
+
+  test("the «On this page» head shows when the row holds chips, the status chip alone included", async ({ page }) => {
+    for (const rel of [MARKS_REL, LONG_REASON_REL]) {
+      await open(page, { rel });
+      await page.locator("#wikiMoreBtn").click();
+      await expect(page.locator("#wikiMorePop .wiki-pm-head"), rel).toBeVisible();
+      await page.unrouteAll();
+    }
+  });
+
+  test("the ? sheet lists each mark's line on a line of its own", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    await page.keyboard.press("?");
+    const tops = await page.locator("#wikiKeySheet .wiki-legend-marks li").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(tops.length).toBe(9);
+    expect(new Set(tops).size).toBe(9);
+  });
 });

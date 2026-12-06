@@ -119,7 +119,8 @@ interface MovesTally {
  *  (`countedNextMovesLanes`) never descends into a block either. */
 export function countedLanes(article: HTMLElement): HTMLElement[] {
   return Array.from(article.querySelectorAll<HTMLElement>(".next-moves"))
-    .filter((block) => !block.parentElement?.closest(".next-moves") && !block.closest(SETTLED_SECTION_SELECTOR))
+    // Not a ref-link peek's clone either (`PEEK_CLASS`): «On this page» recounts while one is open.
+    .filter((block) => !block.parentElement?.closest(".next-moves") && !block.closest(SETTLED_SECTION_SELECTOR) && !block.closest(`.${PEEK_CLASS}`))
     .flatMap((block) =>
       Array.from(
         block.querySelectorAll<HTMLElement>(
@@ -147,6 +148,22 @@ function readMoves(article: HTMLElement, now: Date): Record<PillKind | "blocked"
     if (age !== null && n > 0) t.oldestAgeDays = Math.max(t.oldestAgeDays ?? 0, age);
   }
   return out;
+}
+
+/** The ✋ count the status line shows, and «On this page»'s ✋ chip (D4 in
+ *  mimir `plans/muninn-wiki-page-header-more`), so the two never differ: the
+ *  steps in the viewer's own `you` lanes when the first counted `you` lane is
+ *  the viewer's (`mine`), else every counted `you` lane's steps (`mine` null).
+ *  `first` is that first lane, where both jump; 0 and null with none. */
+export function waitingForYou(article: HTMLElement, now: Date = new Date()): { count: number; mine: number | null; first: HTMLElement | null } {
+  const you = readMoves(article, now).you;
+  if (you.count === 0 || !you.first) return { count: 0, mine: null, first: null };
+  const mine = you.first.classList.contains(LANE_MINE_CLASS)
+    ? countedLanes(article)
+        .filter((l) => l.dataset.kind === "you" && l.classList.contains(LANE_MINE_CLASS))
+        .reduce((n, l) => n + (Number(l.dataset.count) || 0), 0)
+    : null;
+  return { count: mine !== null && mine > 0 ? mine : you.count, mine, first: you.first };
 }
 
 /** `07.10` for a day in `now`'s year, `07.10.2025` otherwise. Null for a bad date. */
@@ -420,7 +437,8 @@ export function readCounts(article: ParentNode): Record<CountKind, CountTally> {
   };
   const seen: Record<CountKind, Set<string>> = { decisions: new Set(), open: new Set(), queries: new Set(), cases: new Set() };
   const add = (kind: CountKind, key: string, el: HTMLElement) => {
-    if (seen[kind].has(key)) return;
+    // A ref-link peek's clone is no item of the page («On this page» recounts while one is open).
+    if (seen[kind].has(key) || el.closest(`.${PEEK_CLASS}`)) return;
     seen[kind].add(key);
     out[kind].count++;
     out[kind].first ??= el;
@@ -434,7 +452,7 @@ export function readCounts(article: ParentNode): Record<CountKind, CountTally> {
   article.querySelectorAll<HTMLElement>("section.query").forEach((card) => {
     const id = card.querySelector(".query-id")?.textContent?.trim();
     if (id) add("queries", id, card);
-    else {
+    else if (!card.closest(`.${PEEK_CLASS}`)) {
       out.queries.count++;
       out.queries.first ??= card;
     }
@@ -528,18 +546,14 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
         m.first,
       );
     }
-    return liftToStatusLine(pills.splice(start), moves.you.first);
+    return liftToStatusLine(pills.splice(start));
   };
   /** The quiet header's lane control: the first `you` pill goes to the status
    *  line, reading «✋ N venter på deg» when its lane is the viewer's; the
    *  rest stay in the chip row. Without the slot every pill stays. */
-  const liftToStatusLine = (fresh: HTMLButtonElement[], first: HTMLElement | null): HTMLButtonElement[] => {
+  const liftToStatusLine = (fresh: HTMLButtonElement[]): HTMLButtonElement[] => {
     if (!slot) return fresh;
-    const mine = first?.classList.contains(LANE_MINE_CLASS)
-      ? countedLanes(article)
-          .filter((l) => l.dataset.kind === "you" && l.classList.contains(LANE_MINE_CLASS))
-          .reduce((n, l) => n + (Number(l.dataset.count) || 0), 0)
-      : null;
+    const { mine } = waitingForYou(article, now);
     const pick = statusLinePill(
       fresh.map((el) => ({ el, kind: el.classList.contains(`${MOVES_PILL_CLASS}-you`) ? "you" : "other", label: el.textContent ?? "" })),
       mine,
@@ -570,7 +584,7 @@ export function enhanceReportBlocks(wrap: ParentNode, opts: ReportBlockOptions =
     );
   }
 
-  // Beside the status chip: after the last badge/status/flag in the row.
+  // After the last badge/status/flag in the row (the head has no status chip since header PR 2, D10).
   const anchors = row.querySelectorAll(".wiki-badge, .wiki-status, .wiki-followup-flag");
   let after: Element | undefined = anchors[anchors.length - 1];
   for (const pill of pills) {
