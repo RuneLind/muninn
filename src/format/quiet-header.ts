@@ -175,41 +175,56 @@ export const BAR_DATE_WORDS: Record<Lang, { worked: string; updated: string; cre
 export const PAGE_MARK_KINDS = ["you", "decisions", "open", "queries", "cases", "checklists", "folds"] as const;
 export type PageMarkKind = (typeof PAGE_MARK_KINDS)[number];
 
-/** «On this page»'s words: the row's head, the link to the `?` sheet, and per
- *  chip its glyph, word and `title` (the legend line for that mark). */
+/** «On this page»'s words: the row's head, the link to the `?` sheet, and the
+ *  legend line of each mark, which is both a chip's `title` and a line of the
+ *  `?` sheet's legend (D4). `youLane` is ✋'s line when the steps are not the
+ *  viewer's. The counted chips' nouns are the All pills' (`countPillLabel`);
+ *  checklists and folds have their own, one and many. */
 export const PAGE_MARK_WORDS: Record<
   Lang,
-  { head: string; help: string; statusTitle: string; ageUnit: string; kinds: Record<PageMarkKind, { glyph: string; word: string; title: string }> }
+  {
+    head: string;
+    help: string;
+    statusTitle: string;
+    ageUnit: string;
+    youLane: string;
+    titles: Record<PageMarkKind, string>;
+    nouns: Record<"checklists" | "folds", { glyph: string; one: string; other: string }>;
+  }
 > = {
   no: {
     head: "På siden",
     help: "Alle merker og taster",
     statusTitle: "Planens status, og hvor mange dager den har hatt den",
     ageUnit: "d",
-    kinds: {
-      you: { glyph: "✋", word: "venter på deg", title: "✋ Steg som venter på deg. Klikk: gå til det første" },
-      decisions: { glyph: "", word: "beslutninger", title: "D1, D2 … er beslutninger siden har tatt. Klikk: gå til den nyeste" },
-      open: { glyph: "", word: "åpne spørsmål", title: "Spørsmål som ennå ikke er besvart. Klikk: gå til det første" },
-      queries: { glyph: "", word: "spørringer", title: "Spørringer med resultatet sitt. Klikk: gå til den første" },
-      cases: { glyph: "", word: "saker", title: "Saker på sidens saksoversikt. Klikk: gå til den første" },
-      checklists: { glyph: "☑", word: "sjekklister", title: "☑ Sjekklister: steg som krysses av i rekkefølge. Klikk: gå til den første" },
-      folds: { glyph: "▸", word: "foldinger", title: "▸ Deler som åpnes og lukkes. Klikk: gå til den første" },
+    youLane: "✋ Steg i sidens baner, for dem banen nevner",
+    titles: {
+      you: "✋ Steg som venter på deg",
+      decisions: "D1, D2 … er beslutninger siden har tatt",
+      open: "Spørsmål som ennå ikke er besvart",
+      queries: "Spørringer med resultatet sitt",
+      cases: "Saker på sidens saksoversikt",
+      checklists: "☑ Sjekklister: steg som krysses av i rekkefølge",
+      folds: "▸ Deler som åpnes og lukkes",
     },
+    nouns: { checklists: { glyph: "☑", one: "sjekkliste", other: "sjekklister" }, folds: { glyph: "▸", one: "folding", other: "foldinger" } },
   },
   en: {
     head: "On this page",
     help: "All marks and keys",
     statusTitle: "The plan's status, and how many days it has had it",
     ageUnit: "d",
-    kinds: {
-      you: { glyph: "✋", word: "waiting for you", title: "✋ Steps that wait for you. Click: go to the first" },
-      decisions: { glyph: "", word: "decisions", title: "D1, D2 … are decisions this page records. Click: go to the newest" },
-      open: { glyph: "", word: "open questions", title: "Questions not answered yet. Click: go to the first" },
-      queries: { glyph: "", word: "queries", title: "Queries with their results. Click: go to the first" },
-      cases: { glyph: "", word: "cases", title: "Cases on the page's case board. Click: go to the first" },
-      checklists: { glyph: "☑", word: "checklists", title: "☑ Run checklists: steps to tick in order. Click: go to the first" },
-      folds: { glyph: "▸", word: "folds", title: "▸ Sections that open and close. Click: go to the first" },
+    youLane: "✋ Steps in the page's lanes, for whoever the lane names",
+    titles: {
+      you: "✋ Steps that wait for you",
+      decisions: "D1, D2 … are decisions this page records",
+      open: "Questions not answered yet",
+      queries: "Queries with their results",
+      cases: "Cases on the page's case board",
+      checklists: "☑ Run checklists: steps to tick in order",
+      folds: "▸ Sections that open and close",
     },
+    nouns: { checklists: { glyph: "☑", one: "checklist", other: "checklists" }, folds: { glyph: "▸", one: "fold", other: "folds" } },
   },
 };
 

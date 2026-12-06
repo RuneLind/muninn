@@ -226,13 +226,10 @@ describe("statusAgeDays and dayCountWords (D6: the state's age)", () => {
 });
 
 describe("«On this page»'s words (D4)", () => {
-  test("every chip kind has a word and a title in both languages, in one order", () => {
+  test("every chip kind has a legend line in both languages, in one order", () => {
     expect([...PAGE_MARK_KINDS]).toEqual(["you", "decisions", "open", "queries", "cases", "checklists", "folds"]);
     for (const lang of ["no", "en"] as const) {
-      for (const k of PAGE_MARK_KINDS) {
-        expect(PAGE_MARK_WORDS[lang].kinds[k].word.length).toBeGreaterThan(0);
-        expect(PAGE_MARK_WORDS[lang].kinds[k].title.length).toBeGreaterThan(0);
-      }
+      for (const k of PAGE_MARK_KINDS) expect(PAGE_MARK_WORDS[lang].titles[k].length).toBeGreaterThan(0);
     }
   });
 });

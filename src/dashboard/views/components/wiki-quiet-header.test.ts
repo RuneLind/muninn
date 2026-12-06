@@ -174,12 +174,12 @@ describe("the status line's age and reason (D6)", () => {
 });
 
 describe("«Mer»'s row (D4)", () => {
-  test("«On this page» with the wiki's decision noun and a link to the ? sheet, no legend", () => {
+  test("«On this page» with the wiki's idLabels and a link to the ? sheet, no legend", () => {
     const html = barMarksHtml("no", { D: { one: "Beslutning", other: "Beslutninger" } });
-    expect(html).toContain('<div class="wiki-page-marks" data-lang="no" data-d-noun="beslutninger">');
+    expect(html).toContain('<div class="wiki-page-marks" data-lang="no" data-id-labels="{&quot;D&quot;:{&quot;one&quot;:&quot;Beslutning&quot;,&quot;other&quot;:&quot;Beslutninger&quot;}}">');
     expect(html).toContain('<span class="wiki-pm-head">På siden</span><span class="wiki-pm-chips"></span>');
     expect(html).toContain('aria-keyshortcuts="?"');
     expect(html).not.toContain("wiki-legend");
-    expect(barMarksHtml("en")).not.toContain("data-d-noun");
+    expect(barMarksHtml("en")).not.toContain("data-id-labels");
   });
 });

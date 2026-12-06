@@ -12,7 +12,8 @@ import { GlobalWindow } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
 import { readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
 import { applyLaneRoles, enhanceReportBlocks, readCounts, waitingForYou } from "../components/wiki-report-blocks.ts";
-import { barMarksHtml, statusLineHtml } from "../components/wiki-quiet-header.ts";
+import { barMarksHtml, legendHtml, statusLineHtml } from "../components/wiki-quiet-header.ts";
+import { escHtml } from "../components/escape.ts";
 import type { PageFileResult } from "../../../format/query-block.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -199,16 +200,8 @@ describe("mountPageMarks paints «Mer»'s row", () => {
 
   test("the status chip with its age, then the marks, each with its legend line as title", () => {
     const { bar } = mount(FULL, { plan_status: "blocked", status_date: "2026-09-16" });
-    expect(chipText(bar)).toEqual([
-      "Blocked 81 d",
-      "✋ waiting for you 2",
-      "decisions 2",
-      "open questions 1",
-      "queries 1",
-      "cases 2",
-      "☑ checklists 1",
-      "▸ folds 2",
-    ]);
+    // No lane control drawn here (no enhanceReportBlocks), so ✋ shows its count alone.
+    expect(chipText(bar)).toEqual(["Blocked 81 d", "✋ 2", "2 decisions", "1 open", "1 query", "2 cases", "☑ 1 checklist", "▸ 2 folds"]);
     expect(bar.querySelector('[data-mark="folds"]')?.getAttribute("title")).toContain("Sections that open and close");
   });
 
@@ -270,5 +263,63 @@ describe("the row's lifecycle (fix round 1 batch 1)", () => {
     mountPageMarks(bar, wrap);
     expect(bar.querySelector(".wiki-pm-status")?.textContent?.trim()).toBe("Shipped");
     expect(bar.querySelector<HTMLButtonElement>(".wiki-pm-help")!.onclick !== null).toBe(true);
+  });
+});
+
+describe("the chips' words (fix round 1 batch 2)", () => {
+  const LANES_TWO_ROLES = [
+    "<NextMoves>",
+    "",
+    '<Lane kind="you" role="fag">',
+    "",
+    "- Velg farge.",
+    "- Velg høyde.",
+    "",
+    "</Lane>",
+    "",
+    "</NextMoves>",
+    "",
+  ].join("\n");
+  function mountWith(md: string, lang: "no" | "en", idLabels?: Record<string, { one: string; other: string }>, roles: string[] = []) {
+    const wrap = render(md, {}, CASES);
+    enhanceReportBlocks(wrap, { language: lang, idLabels, roles: { viewer: roles, keys: ["fag", "utvikler"], preview: false } });
+    const bar = document.createElement("div");
+    bar.innerHTML = barMarksHtml(lang, idLabels);
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap);
+    return { wrap, bar };
+  }
+  const text = (el: Element | null) => el?.textContent?.replace(/\s+/g, " ").trim();
+
+  test("the ✋ chip reads as the status line does: a lane that is not the viewer's never says «for you»", () => {
+    const { wrap, bar } = mountWith(LANES_TWO_ROLES, "en", undefined, []);
+    const line = text(wrap.querySelector(".wiki-status-line .wiki-sl-waiting"));
+    expect(line).toBe("✋ Fag · 2");
+    expect(text(bar.querySelector('[data-mark="you"]'))).toBe(line);
+    expect(bar.querySelector('[data-mark="you"]')!.getAttribute("title")).not.toContain("for you");
+  });
+
+  test("the viewer's own lane: the chip reads «✋ 2 waiting for you», as the status line", () => {
+    const { wrap, bar } = mountWith(LANES_TWO_ROLES, "en", undefined, ["fag"]);
+    const line = text(wrap.querySelector(".wiki-status-line .wiki-sl-waiting"));
+    expect(line).toBe("✋ 2 waiting for you");
+    expect(text(bar.querySelector('[data-mark="you"]'))).toBe(line);
+  });
+
+  test("a counted chip reads exactly as the All row's pill: the wiki's nouns, one and many", () => {
+    const LABELS = { D: { one: "Beslutning", other: "Beslutninger" }, Q: { one: "Spørring", other: "Spørringer" } };
+    const { wrap, bar } = mountWith(FULL, "no", LABELS);
+    for (const k of ["decisions", "open", "queries", "cases"]) {
+      const pill = text(wrap.querySelector(`.wiki-meta-row .wiki-count-pill-${k}`));
+      expect(`${k}: ${text(bar.querySelector(`[data-mark="${k}"]`))}`).toBe(`${k}: ${pill}`);
+    }
+  });
+
+  test("every chip's title is a line of the ? sheet's legend", () => {
+    const { bar } = mountWith(FULL, "en", undefined, ["utvikler"]);
+    const sheet = legendHtml("en", undefined);
+    const titles = Array.from(bar.querySelectorAll(".wiki-pm-chip")).map((c) => c.getAttribute("title") ?? "");
+    expect(titles.length).toBeGreaterThan(4);
+    for (const t of titles) expect(`${t} in legend: ${sheet.includes(escHtml(t))}`).toBe(`${t} in legend: true`);
   });
 });

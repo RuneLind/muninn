@@ -156,12 +156,14 @@ export function wireAbout(root: ParentNode): void {
 
 // ── The top bar's «Mer» ───────────────────────────────────────────────────
 
-/** What the marks mean: «Mer»'s row, and the `?` sheet's second half. */
+/** What the marks mean: the `?` sheet's second half. Its last row holds the
+ *  legend line of each «On this page» chip, each its chip's `title` (D4). */
 export function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
   const w = HEAD_WORDS[lang];
   const states = Object.entries(PLAN_STATE_WORDS[lang])
     .map(([s, word]) => `<span class="wiki-legend-state"><span class="wiki-sl-dot plan-${esc(s)}" aria-hidden="true"></span>${esc(word)}</span>`)
     .join("");
+  const pm = PAGE_MARK_WORDS[lang];
   const ids = legendIds(idLabels, lang)
     .map((x) => `<span class="wiki-legend-pair"><span class="wiki-legend-id">${esc(x.id)}</span>${esc(x.noun)}</span>`)
     .join("");
@@ -169,7 +171,10 @@ export function legendHtml(lang: Lang, idLabels: IdLabels | undefined): string {
     `<div class="wiki-legend"><div class="wiki-legend-title">${esc(w.legend)}</div>` +
     `<div class="wiki-legend-row">✋ ${esc(w.waiting)}</div>` +
     `<div class="wiki-legend-row wiki-legend-states">${states}</div>` +
-    `<div class="wiki-legend-row">${ids}</div></div>`
+    `<div class="wiki-legend-row">${ids}</div>` +
+    `<div class="wiki-legend-row wiki-legend-marks">` +
+    [pm.statusTitle, ...Object.values(pm.titles), pm.youLane].map((t) => `<span>${esc(t)}</span>`).join("") +
+    `</div></div>`
   );
 }
 
@@ -188,13 +193,12 @@ export function barMoreHtml(lang: Lang): string {
 /** «Mer»'s row, closed: the bar's last child, a full-width row in flow under
  *  the others. It holds «On this page» (D4), whose chips
  *  `wiki-page-marks.ts` paints, and the link to the `?` sheet, which keeps
- *  the full legend. The wiki's decision noun rides on the row for the chip. */
+ *  the full legend. The wiki's `idLabels` ride on the row for the counted chips' nouns. */
 export function barMarksHtml(lang: Lang, idLabels?: IdLabels): string {
   const w = PAGE_MARK_WORDS[lang];
-  const dNoun = idLabels?.D?.other?.toLocaleLowerCase();
   return (
     `<div class="wiki-bc-pop" id="${MORE_POP_ID}" hidden>` +
-    `<div class="${PAGE_MARKS_CLASS}" data-lang="${lang}"${dNoun ? ` data-d-noun="${esc(dNoun)}"` : ""}>` +
+    `<div class="${PAGE_MARKS_CLASS}" data-lang="${lang}"${idLabels ? ` data-id-labels="${esc(JSON.stringify(idLabels))}"` : ""}>` +
     `<span class="wiki-pm-head">${esc(w.head)}</span><span class="wiki-pm-chips"></span>` +
     `<button type="button" class="wiki-pm-help" aria-keyshortcuts="?" title="${esc(w.help)} (?)">${esc(w.help)} <kbd class="wiki-bc-kbd" aria-hidden="true">?</kbd></button>` +
     `</div></div>`

@@ -22,7 +22,8 @@
 import { escHtml as esc } from "./escape.ts";
 import { PAGE_MARK_KINDS, PAGE_MARK_WORDS, planStateWord, type PageMarkKind } from "../../../format/quiet-header.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
-import { decisionPillTarget, readCounts, waitingForYou } from "./wiki-report-blocks.ts";
+import type { IdLabels } from "../../../format/reader-lens.ts";
+import { countPillLabel, decisionPillTarget, readCounts, STATUS_LANE_CLASS, waitingForYou } from "./wiki-report-blocks.ts";
 import { revealElement } from "./wiki-hash-target.ts";
 import { openKeySheet } from "./wiki-key-sheet.ts";
 import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_LANE_SLOT_CLASS, SL_STATE_CLASS, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
@@ -30,6 +31,8 @@ import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_LANE_SLOT_CLASS, SL_STATE
 export interface PageMark {
   kind: PageMarkKind;
   count: number;
+  /** ✋ only: the steps are the viewer's own (`waitingForYou`'s `mine`). */
+  mine?: boolean;
   /** Where a click goes, read at click time. */
   target: () => HTMLElement;
 }
@@ -57,7 +60,7 @@ export function readPageMarks(article: HTMLElement, now: Date = new Date()): Pag
   for (const kind of PAGE_MARK_KINDS) {
     const { count, first } = found[kind];
     if (count === 0 || !first) continue;
-    out.push({ kind, count, target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
+    out.push({ kind, count, ...(kind === "you" ? { mine: you.mine !== null } : {}), target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
   }
   return out;
 }
@@ -76,6 +79,15 @@ function statusChipHtml(wrap: ParentNode, lang: QuestionLanguage): string {
     (age ? ` <span class="wiki-pm-n">${esc(age)} ${esc(w.ageUnit)}</span>` : "") +
     `</span>`
   );
+}
+
+/** The wiki's `idLabels` the row carries (`barMarksHtml`); none when unreadable. */
+function idLabelsOf(row: HTMLElement): IdLabels | undefined {
+  try {
+    return row.dataset.idLabels ? (JSON.parse(row.dataset.idLabels) as IdLabels) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The markup last written into a row's chips, held on the element. */
@@ -98,17 +110,23 @@ function paint(row: HTMLElement, wrap: HTMLElement): void {
   const w = PAGE_MARK_WORDS[lang];
   const article = wrap.querySelector<HTMLElement>(":scope > .wiki-article");
   const marks = article ? readPageMarks(article) : [];
+  const labels = idLabelsOf(row);
+  // ✋ reads as the status line's own control, which says «for you» only on the viewer's lane.
+  const lane = wrap.querySelector(`.${STATUS_LINE_CLASS} .${STATUS_LANE_CLASS}`)?.textContent?.trim();
+  const label = (m: PageMark): string => {
+    if (m.kind === "you") return lane || `✋ ${m.count}`;
+    if (m.kind === "checklists" || m.kind === "folds") {
+      const n = w.nouns[m.kind];
+      return `${n.glyph} ${m.count} ${m.count === 1 ? n.one : n.other}`;
+    }
+    return countPillLabel(m.kind, m.count, lang, labels);
+  };
   const html =
     statusChipHtml(wrap, lang) +
     marks
       .map((m) => {
-        const k = w.kinds[m.kind];
-        const word = m.kind === "decisions" ? (row.dataset.dNoun ?? k.word) : k.word;
-        return (
-          `<button type="button" class="wiki-pm-chip wiki-pm-${m.kind}" data-mark="${m.kind}" title="${esc(k.title)}">` +
-          (k.glyph ? `<span aria-hidden="true">${k.glyph}</span> ` : "") +
-          `${esc(word)} <span class="wiki-pm-n">${m.count}</span></button>`
-        );
+        const title = m.kind === "you" && !m.mine ? w.youLane : w.titles[m.kind];
+        return `<button type="button" class="wiki-pm-chip wiki-pm-${m.kind}" data-mark="${m.kind}" title="${esc(title)}">${esc(label(m))}</button>`;
       })
       .join("");
   // Written only on a change, compared with what was written: `innerHTML`

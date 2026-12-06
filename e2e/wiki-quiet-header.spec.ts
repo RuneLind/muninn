@@ -432,7 +432,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(more(page)).toHaveAttribute("aria-expanded", "true");
     // «On this page» (D4): this page's marks, not the static legend.
     await expect(pop(page).locator(".wiki-pm-head")).toHaveText("På siden");
-    await expect(pop(page).locator(".wiki-pm-chip")).toHaveText(["Pågår", "✋ venter på deg 2", "beslutninger 1", "åpne spørsmål 1"]);
+    await expect(pop(page).locator(".wiki-pm-chip")).toHaveText(["Pågår", "✋ 2 venter på deg", "1 beslutning", "1 åpent"]);
     await expect(pop(page).locator(".wiki-legend")).toHaveCount(0);
     await more(page).click();
     await expect(pop(page)).toBeHidden();
@@ -1429,7 +1429,7 @@ test.describe("Wiki reader: the quiet header", () => {
     await page.keyboard.press("v");
     await more(page).click();
     await expect(pop(page).locator(".wiki-pm-head")).toHaveText("On this page");
-    await expect(pop(page).locator(".wiki-pm-chip")).toHaveText(["In flight", "✋ waiting for you 2", "decisions 1", "open questions 1"]);
+    await expect(pop(page).locator(".wiki-pm-chip")).toHaveText(["In flight", "✋ 2 waiting for you", "1 decision", "1 open"]);
   });
 
   test("the head at most 92ch wide: the title, the status line and «Om siden», in focus mode at 1500 px", async ({ page }) => {
@@ -1510,7 +1510,6 @@ test.describe("Wiki reader: the quiet header", () => {
           head: cs("#wikiMorePop .wiki-pm-head").color,
           chip: cs("#wikiMorePop .wiki-pm-chip").color,
           chipBorder: cs("#wikiMorePop .wiki-pm-chip").borderTopColor,
-          n: cs("#wikiMorePop .wiki-pm-n").color,
           help: cs("#wikiMorePop .wiki-pm-help").color,
           state: cs(".wiki-sl-state").color,
           updated: cs(".wiki-sl-updated").color,
@@ -1520,7 +1519,6 @@ test.describe("Wiki reader: the quiet header", () => {
       expect(got.head).toBe(await token(page, "--text-muted"));
       expect(got.chip).toBe(await token(page, "--text-primary"));
       expect(got.chipBorder).toBe(await token(page, "--border-secondary"));
-      expect(got.n).toBe(await token(page, "--text-muted"));
       expect(got.help).toBe(await token(page, "--text-muted"));
       expect(got.state).toBe(await token(page, "--text-primary"));
       expect(got.updated).toBe(await token(page, "--text-muted"));
@@ -1593,7 +1591,7 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
       await open(page, { rel: MARKS_REL, lens });
       const left = await moreLeft(page);
       await page.keyboard.press("m");
-      await expect(chips(page)).toHaveText(["Blokkert 81 d", "beslutninger 2", "spørringer 1", "☑ sjekklister 1", "▸ foldinger 2"]);
+      await expect(chips(page)).toHaveText(["Blokkert 81 d", "2 beslutninger", "1 spørring", "☑ 1 sjekkliste", "▸ 2 foldinger"]);
       await expect(pop(page).locator('[data-mark="folds"]')).toHaveAttribute("title", /Deler som åpnes og lukkes/);
       await expect(pop(page).locator(".wiki-pm-status")).toHaveAttribute("title", /Planens status/);
       expect(await moreLeft(page)).toBe(left);
@@ -1631,14 +1629,14 @@ test.describe("Wiki reader: «On this page», the status line's age, the title l
   test("the ✋ chip equals the status line's «✋ N», in the viewer's view and «Se som rolle»", async ({ page }) => {
     await open(page, { rel: LANES_REL, lens: "all" });
     const ctl = page.locator(".wiki-status-line .wiki-sl-waiting");
-    const num = async (s: string) => Number(/(\d+)/.exec(s)![1]);
-    const youChip = pop(page).locator('[data-mark="you"] .wiki-pm-n');
+    // The chip reads as the status line's own control (fix round 1 batch 2).
+    const youChip = pop(page).locator('[data-mark="you"]');
     await more(page).click();
     await expect(ctl).toHaveText("✋ 2 venter på deg");
-    await expect(youChip).toHaveText(String(await num((await ctl.textContent())!)));
+    await expect(youChip).toHaveText("✋ 2 venter på deg");
     await about(page).locator(".wiki-role-view select").selectOption("fag");
     await expect(ctl).toHaveText("✋ 3 venter på deg");
-    await expect(youChip).toHaveText(String(await num((await ctl.textContent())!)));
+    await expect(youChip).toHaveText("✋ 3 venter på deg");
   });
 
   test("the status line: «Blokkert · 81 dager · on ROS approval», «Om siden» right after it (D6, D9)", async ({ page }) => {
