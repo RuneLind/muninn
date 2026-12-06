@@ -324,7 +324,8 @@ test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
 // 2026-12-05, «Earlier work» PR 2 (a series one effort fold holds 40% of drawn at that fold's foot; the shelf's census line names the folds): +2,261 bytes from f8500eac (1,070,214) to 1,072,475 (362,950 gzipped), so the pin moves to 1,072,600.
 // 2026-12-06, WIKI_MODEL_ROOTS (PR 938: a listed root's own blocked-click toast and "Asking here is off" placeholder, and the `__WIKI_MODEL_ALLOWED__` flag reader): +342 bytes from 1,072,475 to 1,072,817 at 16efef52 (363,130 gzipped), so the pin moves to 1,072,900.
 // 2026-12-06, page header PR 1 (one two-row header in both lenses, Overview's one bar date, `m` for «Mer» and the `?` keys sheet, `wiki-bar-dates.ts` and `wiki-key-sheet.ts`): +3,898 bytes from 829da60d (1,072,817) to 1,076,715 (364,459 gzipped), so the pin moves to 1,076,800.
-const WIKI_CLIENT_MAX_BYTES = 1_076_800;
+// Its fix round 1 batch 1 (the keys sheet opaque, closed on a page change, a drag out of it no outside click): +167 bytes to 1,076,882 (364,502 gzipped), so the pin moves to 1,076,900.
+const WIKI_CLIENT_MAX_BYTES = 1_076_900;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -387,7 +388,8 @@ test("wikiClientScript stays under its size pin", async () => {
 // `wiki-rail-lens.ts`), and `chooseReaderLens` in `RailDeps`: 3,423.
 // 2026-12-06, page header PR 1: the bar's date slots moved to
 // `wiki-bar-dates.ts`, the `m`/`?` keys live in `wiki-key-sheet.ts`: 3,391.
-const WIKI_BROWSER_MAX_LINES = 3_391;
+// Its fix round 1 batch 1: the keys sheet closes on a page render and on the start view: 3,393.
+const WIKI_BROWSER_MAX_LINES = 3_393;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {

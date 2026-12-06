@@ -7,9 +7,12 @@
  * The sheet is a modal dialog: it takes focus, keeps it, and stops every key
  * at its own root, as the find palette does, so no document-level shortcut
  * (`f`, `t`, `v`, `g`, `]`) fires under it. Escape, its Close button or a
- * click outside closes it, and focus goes back to what had it. Its content is
- * the bar's inert `<template>` ({@link keySheetTemplateHtml}), drawn with the
- * page's language, so this module keeps no state between pages.
+ * click outside closes it (a press that starts inside it and ends outside is
+ * a drag, not that click), and focus goes back to what had it, or to «Mer»
+ * when that is gone. A page change closes it ({@link closeKeySheet}, called
+ * by `renderBreadcrumb` and `hideBreadcrumb`). Its content is the bar's inert
+ * `<template>` ({@link keySheetTemplateHtml}), drawn with the page's
+ * language; the open sheet is found in the DOM, so this module keeps no state.
  *
  * Nothing runs at import; the one document listener is `boot()`'s.
  */
@@ -24,6 +27,11 @@ import { legendHtml, toggleBarMore } from "./wiki-quiet-header.ts";
 export const KEY_SHEET_ID = "wikiKeySheet";
 export const KEY_SHEET_TPL_ID = "wikiKeySheetTpl";
 const SCRIM_CLASS = "wiki-key-sheet-scrim";
+
+/** Close an open sheet without moving focus: the page under it is changing. */
+export function closeKeySheet(): void {
+  document.querySelector(`.${SCRIM_CLASS}`)?.remove();
+}
 
 /** The sheet's content, as an inert template the bar carries. */
 export function keySheetTemplateHtml(lang: QuestionLanguage, idLabels?: IdLabels): string {
@@ -81,12 +89,20 @@ export function openKeySheet(bar: HTMLElement): boolean {
   scrim.appendChild(sheet);
   const close = () => {
     scrim.remove();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    const to = opener?.isConnected ? opener : bar.querySelector<HTMLElement>("#wikiMoreBtn");
+    to?.focus({ preventScroll: true });
   };
   const closeBtn = sheet.querySelector<HTMLButtonElement>(".wiki-key-sheet-close");
   closeBtn?.addEventListener("click", close);
+  // An outside click is a press AND a release on the scrim: a drag that
+  // starts in the sheet (selecting its text) and ends outside it lands its
+  // click on the scrim too, their common ancestor.
+  let pressedOnScrim = false;
+  scrim.addEventListener("mousedown", (e) => {
+    pressedOnScrim = e.target === scrim;
+  });
   scrim.addEventListener("click", (e) => {
-    if (e.target === scrim) close();
+    if (e.target === scrim && pressedOnScrim) close();
   });
   scrim.addEventListener("keydown", (e) => {
     // Every key stops here, so nothing bound on the document fires under the sheet.
@@ -110,11 +126,11 @@ export function keySheetCss(): string {
   return `
     .${SCRIM_CLASS} {
       position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
-      background: color-mix(in srgb, var(--bg-primary, #000) 60%, transparent);
+      background: rgba(5, 5, 10, 0.55);
     }
     .wiki-key-sheet {
       width: min(620px, 92vw); max-height: 86vh; overflow: auto; padding: 18px 22px;
-      background: var(--bg-secondary, var(--bg-primary)); color: var(--text-primary);
+      background: var(--bg-surface); color: var(--text-primary); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
       border: 1px solid var(--border-primary); border-radius: 12px; font-size: 13px;
     }
     .wiki-key-sheet-title { margin: 0 0 10px; font-size: 16px; }

@@ -157,7 +157,7 @@ import { enhanceFactCheck } from "./wiki-factcheck-reader.ts";
 import { enhanceAnswerCards } from "./wiki-answer-cards.ts";
 import { mountAnswerExport, unmountAnswerExport } from "./wiki-answer-export.ts";
 import { barDatesHtml, barOneDateHtml } from "./wiki-bar-dates.ts";
-import { keySheetTemplateHtml, onHeaderKey } from "./wiki-key-sheet.ts";
+import { closeKeySheet, keySheetTemplateHtml, onHeaderKey } from "./wiki-key-sheet.ts";
 import {
   aboutOpenTag,
   applyHeaderLens,
@@ -920,6 +920,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   closeShareDialogOnNavigate(m.relPath || m.name);
   // A walkthrough panel belongs to the page it was opened on.
   closeWalkthroughOnNavigate(m.relPath || null);
+  closeKeySheet(); // the keys sheet: its words are this page's language
   // The answer export belongs to the page that mounted it; the markdown path
   // mounts it again after this render, an explainer never does.
   unmountAnswerExport();
@@ -1009,6 +1010,7 @@ function hideBreadcrumb(): void {
   if (el) el.style.display = "none";
   unmountAnswerExport(); // an Ask answer, the start view or an issue graph: no page
   closeWalkthroughOnNavigate(null);
+  closeKeySheet();
   // No page is open any more, so there is nothing for the Discuss button to act
   // on. Leaving the last page stamped here is the stale-state trap: the button is
   // hidden with the breadcrumb, but every other path that reads `currentArticle`

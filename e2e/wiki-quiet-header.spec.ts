@@ -1231,6 +1231,54 @@ test.describe("Wiki reader: the quiet header", () => {
     await expect(sheet).toHaveCount(0);
   });
 
+  // PR 940 fix round 1 batch 1: the sheet is opaque on a token the page defines,
+  // in both themes, compared to that token resolved on a probe (not a literal).
+  test("the keys sheet has an opaque background, the page's surface token, in light and dark", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page);
+      await page.keyboard.press("?");
+      const c = await page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.background = "var(--bg-surface)";
+        document.body.appendChild(probe);
+        const want = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return { got: getComputedStyle(document.getElementById("wikiKeySheet")!).backgroundColor, want };
+      });
+      expect(c.want, `${scheme}: the token resolves`).not.toMatch(/^rgba\(0, 0, 0, 0\)$|^transparent$/);
+      expect(c.got, scheme).toBe(c.want);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+  // PR 940 fix round 1 batch 1: a page change closes the sheet, like the Share dialog.
+  test("the keys sheet closes when the page changes (Back), and opens again on the new page", async ({ page }) => {
+    await open(page);
+    await page.locator(`#wikiList .wiki-list-item[data-relpath="${ANSWERS_REL}"]`).click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Svar om lyktene");
+    await page.keyboard.press("?");
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+    await page.evaluate(() => history.back());
+    await expect(page.locator(".wiki-article .tldr")).toBeVisible();
+    await expect(page.locator("#wikiKeySheet")).toHaveCount(0);
+    await expect(page.locator(".wiki-key-sheet-scrim")).toHaveCount(0);
+    await page.keyboard.press("?");
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+
+  // PR 940 fix round 1 batch 1: a press inside the sheet that ends outside it is a drag, not an outside click.
+  test("a drag from inside the keys sheet to the scrim leaves it open", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("?");
+    const title = (await page.locator(".wiki-key-sheet-title").boundingBox())!;
+    await page.mouse.move(title.x + 4, title.y + title.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(5, 5, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+  });
+
   test("English words", async ({ page }) => {
     await open(page, { wiki: WIKI_EN });
     const line = page.locator(".wiki-status-line");
