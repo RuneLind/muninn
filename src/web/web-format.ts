@@ -470,7 +470,7 @@ export function formatWebHtml(
       // D7: «Hva som er bestemt» directly above the chain, its sentences
       // rendered from the page's own items (links and emphasis kept).
       const decided = decidedViewHtml(
-        decidedRows(decisionLogEntries(blocks), decisionFirstSentence).map((r) => ({ ...r, html: withoutComponentTags(() => itemHtml(r.text)) })),
+        decidedRows(decisionLogEntries(blocks), decisionFirstSentence).map((r) => ({ ...r, html: r.text ? withoutComponentTags(() => itemHtml(r.text)) : "" })),
         currentLanguage,
       );
       const view = decided + chainViewHtml(data.analysis, currentLanguage) + prStripHtml(data.ledgers, currentLanguage, data.analysis) + lanes;

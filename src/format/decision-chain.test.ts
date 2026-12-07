@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseBlocks } from "./markdown-ast.ts";
-import { analyzeDecisionChains, lineageLine, reversedRuling, type ChainAnalysis } from "./decision-chain.ts";
+import { analyzeDecisionChains, lineageLine, reversedItem, reversedRuling, type ChainAnalysis } from "./decision-chain.ts";
 import { pageLedgers } from "./pr-ledger.ts";
 import { splitFirstSentence, visibleText } from "./report-top.ts";
 
@@ -118,5 +118,131 @@ describe("reversedRuling", () => {
     expect(reversedRuling("~~Hele punktet er strøket.~~")).toBeNull();
     // A reversal word with nothing after it gives no ruling.
     expect(reversedRuling("~~Gammel regel.~~ Snudd.")).toBeNull();
+  });
+});
+
+// Fix round 1 (PR #962): every reversal shape the follower admits, read the
+// same way. The output is the new ruling's first sentence as written, with no
+// leading punctuation, never a «Står fast:»/«Kept:» sentence or the struck
+// lead, and a short first sentence stays alone. Synthetic text.
+describe("reversedItem: the enumerated reversal shapes", () => {
+  const LEAD = "~~Lampene skal ha skjerm.~~";
+  // The word with what may sit before it (every char REVERSAL_FOLLOWER_RE
+  // admits) and the closer that pairs with an opener.
+  const WORDS: { pre: string; word: string; close: string }[] = [];
+  for (const word of ["Snudd", "snudd", "Reversed", "reversed", "Superseded", "Erstattet", "SNUDD"])
+    for (const [pre, close] of [
+      [" ", ""], [" — ", ""], [" – ", ""], [" - ", ""], [". ", ""], [", ", ""], [": ", ""], ["; ", ""], ["! ", ""], ["? ", ""],
+      [" (", ")"], [" **", "**"], [" _", "_"], [" *", "*"], [" [", "]"], [" «", "»"], [' "', '"'], [" “", "”"], ["", ""],
+    ] as const)
+      WORDS.push({ pre, word, close });
+  // A clause between the word and the ruling; `free` ones only before a colon.
+  const CLAUSES: { text: string; free: boolean }[] = [
+    { text: "", free: false },
+    { text: " i runde 6", free: false },
+    { text: " in round 2", free: false },
+    { text: " i runde 5 og 6", free: false },
+    { text: " in round 2 and 3", free: false },
+    { text: " i runde 4–6", free: false },
+    { text: " i fiksrunde 2", free: false },
+    { text: " in fix round 2 batch 1", free: false },
+    { text: " (runde 6)", free: false },
+    { text: " (round 2)", free: false },
+    { text: " 07.10", free: false },
+    { text: " 07.10.2026", free: false },
+    { text: " 2026-10-07", free: false },
+    { text: " i runde 6, 07.10", free: false },
+    { text: ", i runde 6", free: false },
+    { text: " etter plan-review runde 1", free: true },
+    { text: " by the class check (round 3)", free: true },
+    { text: " av D5", free: true },
+    { text: " after review", free: true },
+  ];
+  const POSTS = [": ", ". ", " — ", " – ", " - ", "; ", ", ", " "];
+  // Each ruling: as written, what follows it, and the expected output.
+  const RULINGS: { text: string; next: string; want: string }[] = [
+    { text: "Ingen skjerm.", next: " Står fast: Lampe L-2 beholder sin.", want: "Ingen skjerm." },
+    { text: "Nei.", next: " Mer om det.", want: "Nei." },
+    { text: "Se [[plans/a|A]].", next: " Mer.", want: "Se [[plans/a|A]]." },
+    { text: "No queue.", next: " Kept: the rest.", want: "No queue." },
+    { text: "Bruk **bare** pære, f.eks. L-1.", next: " Mer.", want: "Bruk **bare** pære, f.eks. L-1." },
+    { text: "Grensen er 2.5 kW, se [regel 4.2](https://example.test/a.b) nå.", next: " Mer.", want: "Grensen er 2.5 kW, se [regel 4.2](https://example.test/a.b) nå." },
+    { text: "_Kun_ store jobber går via kø!", next: "", want: "_Kun_ store jobber går via kø!" },
+    { text: "Ingen skjerm", next: "", want: "Ingen skjerm" },
+  ];
+  const TAILS = ["", " Fag, 07.10.", " Fag, 07.10 (runde 6)."];
+
+  const cells: { item: string; want: string | null }[] = [];
+  // Axis 1: the word and its surroundings, one clause and one ruling.
+  for (const w of WORDS)
+    for (const post of [": ", ". ", " — "])
+      cells.push({ item: `${LEAD}${w.pre}${w.word}${w.close}${post}Ingen skjerm. Står fast: L-2.`, want: "Ingen skjerm." });
+  // Axis 2: clause × separator × ruling × tail, under «Snudd» and «Reversed».
+  for (const word of ["Snudd", "Reversed"])
+    for (const c of CLAUSES)
+      for (const post of POSTS) {
+        if (c.free && post !== ": ") continue;
+        // No separator at all reads only straight after the word.
+        if (post === " " && c.text !== "") continue;
+        for (const r of RULINGS)
+          for (const tail of TAILS) {
+            // A sentence with no end mark can only close the item.
+            if (!/[.!?]$/.test(r.text) && tail) continue;
+            cells.push({ item: `${LEAD} ${word}${c.text}${post}${r.text}${r.next}${tail}`, want: r.want });
+          }
+      }
+  // Axis 3: the word inside emphasis that holds the clause and colon too.
+  for (const c of CLAUSES)
+    cells.push({ item: `${LEAD} **Snudd${c.text}:** Ingen skjerm. Står fast: L-2.`, want: "Ingen skjerm." });
+  // Axis 4: no ruling text, only a tail, a kept sentence or sub-bullets.
+  for (const c of CLAUSES)
+    for (const post of [": ", ". ", " — ", ""])
+      for (const after of ["", " Fag, 07.10.", " Fag, 07.10 (runde 6).", " Står fast: L-2 beholder sin.", " Kept: the rest. Fag, 07.10."]) {
+        if (c.free && post !== ": ") continue;
+        // A clause run straight into the tail is no shape a page writes.
+        if (post === "" && c.text && after) continue;
+        cells.push({ item: `${LEAD} Snudd${c.text}${post}${after}`.trimEnd(), want: null });
+      }
+
+  test(`every cell gives the new ruling's first sentence (${cells.length} cells)`, () => {
+    console.log(`reversal ruling cells: ${cells.length}`);
+    const failed: string[] = [];
+    for (const c of cells) {
+      const got = reversedItem(c.item);
+      if (got === null) failed.push(`${JSON.stringify(c.item)}: not read as reversed`);
+      else if (got.ruling !== c.want) failed.push(`${JSON.stringify(c.item)}: want ${JSON.stringify(c.want)} got ${JSON.stringify(got.ruling)}`);
+    }
+    if (failed.length) console.log(`FAILED CELLS ${failed.length}/${cells.length}\n${failed.slice(0, 60).join("\n")}`);
+    expect(failed).toEqual([]);
+  });
+
+  test("the reported shapes, one by one", () => {
+    const ruling = (s: string) => reversedItem(s)?.ruling;
+    expect(ruling("~~Lampene skal ha skjerm.~~ Snudd i runde 6: Ingen skjerm. Står fast: Lampe L-2 beholder sin. Fag, 07.10.")).toBe("Ingen skjerm.");
+    expect(ruling("~~Alt går via kø.~~ Snudd: No queue. Kept: the rest.")).toBe("No queue.");
+    expect(ruling("~~Gammel regel.~~ Snudd i runde 6, 07.10: ny regel gjelder.")).toBe("ny regel gjelder.");
+    expect(ruling("~~Gammel regel.~~ Snudd. Ny regel.")).toBe("Ny regel.");
+    expect(ruling("~~Gammel regel.~~ Snudd — ny regel")).toBe("ny regel");
+    expect(ruling("~~Gammel regel.~~ Snudd, i runde 6: X.")).toBe("X.");
+    expect(ruling("~~Gammel regel.~~ Snudd i runde 6. X.")).toBe("X.");
+    expect(ruling("~~Old rule.~~ Reversed in round 2; X.")).toBe("X.");
+    expect(ruling("~~Gammel regel.~~ (Snudd): X.")).toBe("X.");
+    expect(ruling("~~Gammel regel.~~ Snudd (runde 6): X.")).toBe("X.");
+    expect(ruling("~~Gammel regel.~~ Snudd 12.10. Y.")).toBe("Y.");
+    expect(ruling("~~Gammel regel.~~ Snudd etter plan-review runde 1: Y.")).toBe("Y.");
+    expect(ruling("~~Gammel regel.~~ Erstattet i fiksrunde 2: Y")).toBe("Y");
+    expect(ruling("~~Old rule.~~ Superseded by the class check (round 3): Y.")).toBe("Y.");
+    expect(ruling("~~Old rule.~~ Reversed in fix round 2 batch 1: Y.")).toBe("Y.");
+    // A clause word that starts a ruling with no colon is the ruling.
+    expect(ruling("~~Gammel regel.~~ Snudd — ny regel: alle må X.")).toBe("ny regel: alle må X.");
+  });
+
+  test("only a tail: reversed with no ruling, and the tail is the item's who and when", () => {
+    const r = reversedItem("~~Gammel regel.~~ Snudd: Ann, 03.04.");
+    expect(r).toEqual({ ruling: null, when: expect.objectContaining({ who: "Ann", date: "03.04" }) });
+    expect(reversedItem("~~Gammel regel.~~ Snudd i runde 2: Ola, 05.06 (runde 2).")?.when?.round).toBe("runde 2");
+    // Not reversed (no struck lead, or no reversal word): null, as reversalOf reads it.
+    expect(reversedItem("~~Gammel regel gjelder.~~ Ann, 03.04.")).toBeNull();
+    expect(reversedItem("Snudd: ingen strek foran.")).toBeNull();
   });
 });

@@ -18,7 +18,7 @@
  */
 
 import type { Block } from "./markdown-ast.ts";
-import { parseDecisionWhen, wholeStrike, supersededById } from "./genre-lists.ts";
+import { parseDecisionWhen, wholeStrike, supersededById, type DecisionWhen } from "./genre-lists.ts";
 import {
   DECISION_ID_RE,
   QUESTION_ID_RE,
@@ -28,7 +28,7 @@ import {
   type DecisionLogEntry,
 } from "./question.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
-import { splitFirstSentence, visibleText } from "./report-top.ts";
+import { sentenceBreaks, splitFirstSentence, visibleText } from "./report-top.ts";
 import { prStateMap, type Ledger, type PrState } from "./pr-ledger.ts";
 
 /** «Lukker S3», «Closes O2, O4 and O5»: present tense only. */
@@ -116,7 +116,7 @@ const SENTENCE_END_RE = /[.!?…][»"”’')\]]?$/u;
  *  first `~~` after the opener closes it, found with one `indexOf` so an
  *  unclosed `~~` costs one scan; a `~~` inside a code span closes it too (an
  *  accepted limitation). */
-function struckLead(text: string): { struck: string; end: number } | null {
+export function struckLead(text: string): { struck: string; end: number } | null {
   if (!text.startsWith("~~")) return null;
   const close = text.indexOf("~~", 2);
   if (close < 0) return null;
@@ -133,30 +133,91 @@ function reversalLead(text: string): { struck: string; after: string } | null {
   return m ? { struck: lead.struck, after: text.slice(lead.end + m[0].length) } : null;
 }
 
-/** What may sit between the reversal word and the new ruling: emphasis
- *  markers, an optional round clause («i runde 6», «in round 2 og 3») and a
- *  colon. */
-const RULING_LEAD_RE =
-  /^[*_]*(?:[ \t\u00a0]+(?:i|in)[ \t\u00a0]+(?:runde|round)[ \t\u00a0]+\d{1,3}(?:(?: og | and |, ?|[–/-])\d{1,3})*)?[*_]*[ \t\u00a0]*:?[*_]*\s*/iu;
+/** Emphasis or a bracket that closes around the reversal word (`**Snudd**`,
+ *  `(Snudd)`, `«Snudd»`): a `*`/`_` run is a closer only before space or
+ *  punctuation, so a ruling that opens with emphasis keeps it. */
+const CLOSER_RUN_RE = /^(?:[*_]+(?=[\s\p{P}]|$)|[)\]»"”’])+/u;
+/** A clause that sits before a colon: nothing, or a preposition, a round
+ *  word, a date or a bracket first («i runde 6», «etter plan-review runde 1»,
+ *  «by the class check (round 3)», «, 07.10»). A short clause only, with no
+ *  dash or semicolon in it: one there ends the clause before the colon. */
+const COLON_CLAUSE_RE =
+  /^(?:|(?:i|in|etter|after|by|av|ved|per|på|on|at|from|fra|med|with|under|during|runde|round|fiksrunde|fix)(?![\p{L}\p{N}])[^\n`[\];—–]*|[(\d][^\n`[\];—–]*)$/iu;
+const COLON_CLAUSE_MAX = 80;
+/** A sentence end inside a clause: a mark, closers, then white space. */
+const CLAUSE_BREAK_RE = /[.!?…][*_)»"”’]*\s/u;
+/** One clause or separator before a ruling with no colon: a round («i runde 6»,
+ *  «in fix round 2 batch 1», «i fiksrunde 2», «4–6»), a date (`07.10`,
+ *  `07.10.2026`, `2026-10-07`), a bracket, or the punctuation between them.
+ *  A round or a date counts only where a separator or the end follows. */
+const LEAD_CLAUSE_RES: readonly RegExp[] = [
+  /^[\s,;:.!?—–-]+/u,
+  CLOSER_RUN_RE,
+  /^\([^()\n]*\)/u,
+  /^(?:(?:i|in)\s+)?(?:fiks|fix\s+)?(?:runde|round)\s+\d{1,3}(?:(?:\s+og\s+|\s+and\s+|\s*[–/-]\s*|,\s?)\d{1,3}(?!\d|\.\d))*(?:\s+batch\s+\d{1,3})?(?=\s*(?:[.,;:—–(-]|$))/iu,
+  /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}(?:\.\d{4})?)(?![\d])(?=\s*(?:[.,;:—–(-]|$))/u,
+];
+/** A sentence that keeps the rest of the old ruling, not a new one. */
+const KEPT_RE = /^(?:[*_]+)?(?:står fast|kept|unchanged|uendret|beholdt)(?![\p{L}\p{N}])/iu;
+
+/** The new ruling of a reversed item, when it has one, and the item's
+ *  «<who>, DD.MM (runde N).» tail read where the ruling's text starts. */
+export interface ReversedItem {
+  ruling: string | null;
+  when: DecisionWhen | null;
+}
+
+/** `after` (the text after the reversal word) with what sits before the new
+ *  ruling taken off: a closer, then a short clause and its colon, else a run of
+ *  round and date clauses and separators. */
+function rulingStart(after: string): string {
+  let s = after.replace(CLOSER_RUN_RE, "");
+  const colon = s.indexOf(":");
+  if (colon >= 0) {
+    const clause = s.slice(0, colon).replace(/^[\s,;—–-]+/u, "").replace(CLOSER_RUN_RE, "").trim().replace(/[*_]+$/u, "").trim();
+    if (clause.length <= COLON_CLAUSE_MAX && !CLAUSE_BREAK_RE.test(s.slice(0, colon)) && COLON_CLAUSE_RE.test(clause) && !/\s-\s/u.test(clause))
+      return s.slice(colon + 1).replace(/^\s*/u, "").replace(CLOSER_RUN_RE, "").trimStart();
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const re of LEAD_CLAUSE_RES) {
+      const m = re.exec(s);
+      if (m && m[0]) {
+        s = s.slice(m[0].length);
+        changed = true;
+      }
+    }
+  }
+  return s;
+}
 
 /**
- * The new ruling of a reversed item (a struck first sentence, then a reversal
- * word, the rule {@link reversalOf} reads): after the word, an optional round
- * clause and a colon are skipped, and the first sentence of what is left is
- * taken, stopped at the item's «<who>, DD.MM (runde N).» tail
- * (`parseDecisionWhen`). Null when the item is not reversed that way or no
- * text is left. `~~Old.~~ Snudd i runde 6: X. Står fast: Y. Fag, 07.10.` → `X.`
+ * A reversed item (a struck first sentence, then a reversal word, the rule
+ * {@link reversalOf} reads): its new ruling and its date tail; null when the
+ * item is not reversed that way. After the word a closer, then either a short
+ * clause and a colon or a run of round and date clauses and separators are
+ * skipped; the ruling is the first sentence of what is left as written, a
+ * short one alone (no `FIRST_SENTENCE_MIN` join), stopped at the tail
+ * (`parseDecisionWhen`). No ruling (`null`) when nothing is left, or only the
+ * tail, or a «Står fast:»/«Kept:» sentence.
+ * `~~Old.~~ Snudd i runde 6: X. Står fast: Y. Fag, 07.10.` → `X.`
  */
-export function reversedRuling(itemText: string): string | null {
+export function reversedItem(itemText: string): ReversedItem | null {
   const r = reversalLead(itemText);
   if (!r) return null;
-  let rest = r.after.replace(RULING_LEAD_RE, "");
-  const when = parseDecisionWhen(rest);
-  if (when) rest = rest.slice(0, when.start);
-  rest = rest.trim();
-  const split = splitFirstSentence(rest);
-  const ruling = (split ? split.first : rest).trim();
-  return /[\p{L}\p{N}]/u.test(ruling) ? ruling : null;
+  let rest = rulingStart(r.after).trim();
+  const tail = parseDecisionWhen(rest);
+  const when = tail ?? parseDecisionWhen(itemText);
+  if (tail) rest = rest.slice(0, tail.start).trim();
+  if (KEPT_RE.test(rest)) return { ruling: null, when };
+  const cut = sentenceBreaks(rest, 1)[0];
+  const ruling = (cut === undefined ? rest : rest.slice(0, cut)).trim();
+  return { ruling: /[\p{L}\p{N}]/u.test(ruling) ? ruling : null, when };
+}
+
+/** {@link reversedItem}'s ruling alone; null when there is none. */
+export function reversedRuling(itemText: string): string | null {
+  return reversedItem(itemText)?.ruling ?? null;
 }
 
 /** A reversed decision: struck whole, dimmed by the log («superseded by Dn»,

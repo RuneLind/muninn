@@ -492,6 +492,35 @@ describe("«Hva som er bestemt»: the newest decisions in force as sentences", (
     expect(v.shown[0]).toEqual({ id: "D3", text: "Ny regel gjelder nå.", when: "Kari, 03.10" });
   });
 
+  // Fix round 1 (PR #962).
+  test("a reversed item with no ruling text reads «Snudd» alone, never its struck lead; the tail is its who and when", () => {
+    const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel.~~ Snudd: Ann, 03.04.", "**D4** — ~~Gammel regel.~~ Snudd i runde 2:"]))))!;
+    expect(v.shown.slice(0, 2)).toEqual([
+      { id: "D4", text: "Snudd", when: null },
+      { id: "D3", text: "Snudd", when: "Ann, 03.04" },
+    ]);
+    expect(view(render(page(logOf([d(1), d(2), "**D3** — ~~Old rule.~~ Reversed: Ann, 03.04."])), "en"))!.shown[0]!.text).toBe("Reversed");
+  });
+
+  test("a short ruling stays alone: «Snudd: Ingen skjerm.», never the «Står fast:» sentence", () => {
+    const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Lampene skal ha skjerm.~~ Snudd i runde 6: Ingen skjerm. Står fast: Lampe L-2 beholder sin. Fag, 07.10."]))))!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Snudd: Ingen skjerm.", when: "Fag, 07.10" });
+  });
+
+  test("a struck lead with no reversal word and only a tail: the struck sentence, unstruck, and the tail as who and when", () => {
+    const html = render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel gjelder.~~ Ann, 03.04."])));
+    const v = view(html)!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Gammel regel gjelder.", when: "Ann, 03.04" });
+    const at = html.indexOf("dw-view");
+    expect(html.slice(at, html.indexOf("</section>", at))).not.toMatch(/<(?:s|del)>/);
+  });
+
+  test("the first LIVE item per id counts: a dimmed D1 then a restated live D1 keeps D1", () => {
+    const v = view(render(page(logOf(["~~**D1** — Gammel D1.~~", "**D1** — Ny D1 gjelder.", d(2), d(3)]))))!;
+    expect(v.shown.map((r) => r.id)).toEqual(["D3", "D2", "D1"]);
+    expect(v.shown[2]!.text).toBe("Ny D1 gjelder.");
+  });
+
   test("a row with no who and when shows the sentence alone", () => {
     const v = view(render(page(logOf([d(1), d(2), d(3)]))))!;
     expect(v.shown[0]).toEqual({ id: "D3", text: "Valg nummer 3 er tatt.", when: null });

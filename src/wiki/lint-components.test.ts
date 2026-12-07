@@ -207,6 +207,19 @@ describe("page-chain: a <PageChain> body that is not a list of page links", () =
     ]);
   });
 
+  // Fix round 1 (PR #962): lint accepts what the painter draws, no more and no less.
+  test("an empty path or label is a finding; a link the graph does not read is one; a bold-wrapped link is clean", () => {
+    expect(messages(page("1. [A](./)", "2. [A](/)", "3. [[plans/a|]]", "4. [A](plans/a)", "5. [A](/plans/a.mdx)", "6. [A](../../x.mdx)"))).toEqual([
+      "7: <PageChain> item 1 is not one page link: «[A](./)»",
+      "7: <PageChain> item 2 is not one page link: «[A](/)»",
+      "7: <PageChain> item 3 is not one page link: «[[plans/a|]]»",
+      "7: <PageChain> item 4 is not one page link: «[A](plans/a)»",
+      "7: <PageChain> item 5 is not one page link: «[A](/plans/a.mdx)»",
+      "7: <PageChain> item 6 is not one page link: «[A](../../x.mdx)»",
+    ]);
+    expect(messages(page("1. **[[plans/a|A]]**", "2. _[B](b.mdx)_", "3. [C](../plans/c.md)"))).toEqual([]);
+  });
+
   test("lint runs it on an .mdx page as check `page-chain`, and a page with no chain costs nothing", async () => {
     expect(checkPageChains("plans/t.mdx", "# T\n\nNo chain.\n")).toEqual([]);
     const { checkPageText, PAGE_TEXT_LINT_CHECKS } = await import("./lint.ts");

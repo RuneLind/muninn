@@ -15,8 +15,8 @@ import { escapeHtml } from "./markdown-core.ts";
 import { anchorSlug } from "./query-block.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
 import { DC_VIEW_CLASS, DL_COMPACT_SHOWN, DW_VIEW_CLASS, newestFirstOrder, READER_ONLY_ATTR } from "./reader-lens.ts";
-import { analyzeDecisionChains, CHAIN_LABELS, reversedRuling, type ChainAnalysis, type DecisionChain } from "./decision-chain.ts";
-import { decisionWhenLabel, parseDecisionWhen } from "./genre-lists.ts";
+import { analyzeDecisionChains, CHAIN_LABELS, reversedItem, struckLead, type ChainAnalysis, type DecisionChain } from "./decision-chain.ts";
+import { decisionWhenLabel, parseDecisionWhen, wholeStrike, type DecisionWhen } from "./genre-lists.ts";
 import { DECISION_ID_RE, type DecisionLogEntry } from "./question.ts";
 import { firstRowPerPr, pageLedgers, type Ledger, type LedgerRow, type PrState } from "./pr-ledger.ts";
 import { visibleText } from "./report-top.ts";
@@ -223,7 +223,8 @@ export const DECIDED_WORDS: Record<QuestionLanguage, { title: string; showAll: (
 };
 
 /** One decision in force, newest first. `text` is markdown: the new ruling
- *  of a reversed item, else the item's first sentence (`dl-first`). */
+ *  of a reversed item ("" when it has none: the row reads «Snudd» alone), else
+ *  the item's first sentence (`dl-first`). */
 export interface DecidedRow {
   id: string;
   text: string;
@@ -232,33 +233,51 @@ export interface DecidedRow {
   when: string | null;
 }
 
+/** The item's date tail: where `parseDecisionWhen` finds it, else right after
+ *  a struck lead (`~~Old.~~ Ann, 03.04.`), which its own rule does not split. */
+function itemWhen(itemText: string): DecisionWhen | null {
+  const when = parseDecisionWhen(itemText);
+  if (when) return when;
+  const lead = struckLead(itemText);
+  if (!lead) return null;
+  const after = itemText.slice(lead.end);
+  const at = lead.end + after.length - after.trimStart().length;
+  const tail = parseDecisionWhen(itemText.slice(at));
+  return tail ? { ...tail, start: at + tail.start, end: at + tail.end } : null;
+}
+
 /**
  * The page's decisions in force, newest first: every `D` item of every
- * DecisionLog (the first item per id, as the chain reads them), less the ones
- * `parseLogItem` dims, in authored order reversed over all of them joined
- * ({@link newestFirstOrder}). `firstSentence` is the log's own split
- * (`decisionFirstSentence`), given the item's text without its date tail.
+ * DecisionLog less the ones `parseLogItem` dims (the first LIVE item per id),
+ * in authored order reversed over all of them joined ({@link newestFirstOrder}).
+ * A reversed item shows its new ruling ({@link reversedItem}); any other its
+ * first sentence by `firstSentence`, the log's own split
+ * (`decisionFirstSentence`), given the item's text without its date tail. A
+ * struck lead with nothing after it but the tail is the item's sentence, shown
+ * unstruck: `reversalOf` reads such an item as in force.
  */
 export function decidedRows(
   entries: readonly DecisionLogEntry[],
   firstSentence: (text: string, id: string) => string,
 ): DecidedRow[] {
   const seen = new Set<string>();
-  const first = entries.filter((e) => DECISION_ID_RE.test(e.id) && !seen.has(e.id) && (seen.add(e.id), true));
-  const live = first.filter((e) => !e.dim);
+  const live = entries.filter((e) => DECISION_ID_RE.test(e.id) && !e.dim && !seen.has(e.id) && (seen.add(e.id), true));
   return newestFirstOrder(live.map(() => true)).map((k) => {
     const e = live[k]!;
-    const when = parseDecisionWhen(e.itemText);
-    const ruling = reversedRuling(e.itemText);
+    const rev = reversedItem(e.itemText);
+    if (rev) return { id: e.id, text: rev.ruling ?? "", reversed: true, when: rev.when ? decisionWhenLabel(rev.when) : null };
+    const when = itemWhen(e.itemText);
     const body = when ? e.itemText.slice(0, when.start).trimEnd() : e.itemText;
-    return { id: e.id, text: ruling ?? firstSentence(body, e.id), reversed: ruling !== null, when: when ? decisionWhenLabel(when) : null };
+    const text = wholeStrike(body.trim()) ?? firstSentence(body, e.id);
+    return { id: e.id, text, reversed: false, when: when ? decisionWhenLabel(when) : null };
   });
 }
 
 /** One row: the id (a go-to link the caller retargets, as the chain's), the
  *  sentence (`html`, rendered by the caller), and who and when. */
 function decidedRowHtml(r: DecidedRow & { html: string }, language: QuestionLanguage): string {
-  const snudd = r.reversed ? `<span class="dw-snudd">${escapeHtml(CHAIN_LABELS[language].reversed)}:</span> ` : "";
+  // A reversal with no ruling text reads the word alone, never the struck lead.
+  const snudd = r.reversed ? `<span class="dw-snudd">${escapeHtml(CHAIN_LABELS[language].reversed)}${r.html ? ":" : ""}</span>${r.html ? " " : ""}` : "";
   return (
     `<div class="dw-row" role="listitem"><span class="dw-id">${dcGoLink(r.id, escapeHtml(r.id))}</span>` +
     `<span class="dw-text">${snudd}${r.html}</span>` +

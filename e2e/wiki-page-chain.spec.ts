@@ -32,7 +32,7 @@ const CHAIN = [
   "",
   "1. [[plans/p1|Kartet, 22.09]]",
   "2. [[plans/p2|Ruta, 29.09]]",
-  "3. [Teltet, 02.10](plans/p3.mdx)",
+  "3. [Teltet, 02.10](p3.mdx)", // relative to the page, as the graph reads it
   "4. [[plans/p4|Hjemturen, 13.10]]",
   "",
   "</PageChain>",

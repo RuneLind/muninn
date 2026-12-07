@@ -9,6 +9,8 @@
  * Pure and browser-safe: the words, the label split and the path's HTML.
  */
 
+import { maskLineCodeSpans } from "./code-spans.ts";
+import { readerFencedLines } from "./markdown-ast.ts";
 import { escapeHtml } from "./markdown-core.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
 import { HEAD_CARD_WORDS, planStateWord } from "./quiet-header.ts";
@@ -108,25 +110,49 @@ export function pageChainPathHtml(stops: readonly ChainStop[], lang: QuestionLan
   );
 }
 
-const PAGE_CHAIN_BLOCK_RE = /(<PageChain\b[^>]*>)([\s\S]*?)(<\/PageChain>)/g;
-/** A markdown link to a path: no scheme, not a bare `#fragment`, no image. */
-const PATH_LINK_RE = /(?<!!)\[([^\]\n|]+)\]\(\s*([^()\s]+)\s*\)/g;
+/** A `<PageChain>` opener or closer that owns its line, as a block component's does. */
+const PAGE_CHAIN_OPEN_RE = /^[ \t]*<PageChain(?:[ \t]+(?:[^>"']|"[^"\n]*"|'[^'\n]*')*)?>[ \t]*\r?$/;
+const PAGE_CHAIN_CLOSE_RE = /^[ \t]*<\/PageChain>[ \t]*\r?$/;
+/** A markdown link, not an image: its label and its target as written. */
+const PATH_LINK_RE = /(?<!!)\[([^\]\n|]+)\]\(([^()\n]*)\)/g;
+
+/** One `[label](href)` inside a `<PageChain>` block: where it sits in the text. */
+export interface ChainLinkSpan {
+  start: number;
+  end: number;
+  label: string;
+  href: string;
+}
 
 /**
- * Each `[label](path)` inside a `<PageChain>` as the wikilink `[[path|label]]`,
- * so the reader resolves it as it resolves `[[…]]` (a page link, or the
- * missing-link span). The path is read from the wiki root, a leading `./` or
- * `/` dropped; a link with a scheme (`https:`) or a bare `#fragment` is left as
- * written. Outside the block nothing changes. `renderWikiHtml` runs it.
+ * Every `[label](href)` on the lines of a real `<PageChain>` block: the opener
+ * and closer each own a line outside a code fence (the reader's fences,
+ * `readerFencedLines`), and a link inside an inline code span or a fenced line
+ * is none. `renderWikiHtml` resolves each relative to the page, as the index
+ * graph reads every markdown link; the link's source stays the literal, so code
+ * shows the bytes on disk.
  */
-export function pageChainLinksAsWikilinks(markdown: string): string {
-  if (!markdown.includes("<PageChain")) return markdown;
-  return markdown.replace(PAGE_CHAIN_BLOCK_RE, (_w, open: string, body: string, close: string) => {
-    const linked = body.replace(PATH_LINK_RE, (whole, label: string, href: string) => {
-      if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("#")) return whole;
-      const target = href.replace(/^(?:\.\/|\/)+/, "");
-      return target ? `[[${target}|${label}]]` : whole;
-    });
-    return open + linked + close;
-  });
+export function pageChainLinkSpans(markdown: string): ChainLinkSpan[] {
+  if (!markdown.includes("<PageChain")) return [];
+  const lines = markdown.split("\n");
+  const fenced = readerFencedLines(markdown);
+  const out: ChainLinkSpan[] = [];
+  let inBlock = false;
+  let offset = 0;
+  for (const [k, line] of lines.entries()) {
+    const at = offset;
+    offset += line.length + 1;
+    if (fenced[k]) continue;
+    if (!inBlock) {
+      inBlock = PAGE_CHAIN_OPEN_RE.test(line);
+      continue;
+    }
+    if (PAGE_CHAIN_CLOSE_RE.test(line)) {
+      inBlock = false;
+      continue;
+    }
+    for (const m of maskLineCodeSpans(line).matchAll(PATH_LINK_RE))
+      out.push({ start: at + m.index, end: at + m.index + m[0].length, label: m[1]!, href: m[2]!.trim() });
+  }
+  return out;
 }

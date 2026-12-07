@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatWebHtml } from "../web/web-format.ts";
 import { renderWikiHtml } from "../wiki/render.ts";
 import type { WikiPageMeta } from "../wiki/store.ts";
-import { pageChainHead, pageChainLinksAsWikilinks, pageChainPathHtml, splitChainLabel, type ChainStop } from "./page-chain.ts";
+import { pageChainHead, pageChainLinkSpans, pageChainPathHtml, splitChainLabel, type ChainStop } from "./page-chain.ts";
 
 // D5 (mimir plan muninn-wiki-effort-line-and-page-chain). Synthetic pages only.
 
@@ -68,28 +68,27 @@ describe("pageChainPathHtml", () => {
   });
 });
 
-describe("pageChainLinksAsWikilinks", () => {
-  test("a path link inside the block becomes a wikilink; outside, a URL or a #fragment it is left", () => {
+describe("pageChainLinkSpans", () => {
+  const spans = (md: string) => pageChainLinkSpans(md).map((x) => `${md.slice(x.start, x.end)} → ${x.label} | ${x.href}`);
+  test("the path links of a real block's lines only: not outside it, not in code, not in a fenced example", () => {
     const md = [
-      "[Ute](plans/ute.mdx)",
+      "[Ute](plans/ute.mdx) and `<PageChain>` in prose, then [Mellom](plans/m.mdx).",
+      "<PageChain> written bare in prose is no block either: [Prosa](plans/p.mdx).",
+      "Nor is the line after it: [Etter](plans/e.mdx).",
       '<PageChain title="T">',
       "1. [Alfa, 22.09](./plans/a.mdx)",
-      "2. [Beta](/plans/b.mdx)",
+      "2. `[Kode](plans/k.mdx)`",
       "3. [Web](https://example.test/x)",
-      "4. [Her](#her)",
-      "5. [[plans/c|Gamma]]",
+      "4. ![Bilde](plans/i.png)",
       "</PageChain>",
+      "",
+      "```mdx",
+      '<PageChain title="Eksempel">',
+      "1. [Eks](plans/e.mdx)",
+      "</PageChain>",
+      "```",
     ].join("\n");
-    expect(pageChainLinksAsWikilinks(md).split("\n")).toEqual([
-      "[Ute](plans/ute.mdx)",
-      '<PageChain title="T">',
-      "1. [[plans/a.mdx|Alfa, 22.09]]",
-      "2. [[plans/b.mdx|Beta]]",
-      "3. [Web](https://example.test/x)",
-      "4. [Her](#her)",
-      "5. [[plans/c|Gamma]]",
-      "</PageChain>",
-    ]);
+    expect(spans(md)).toEqual(["[Alfa, 22.09](./plans/a.mdx) → Alfa, 22.09 | ./plans/a.mdx", "[Web](https://example.test/x) → Web | https://example.test/x"]);
   });
 });
 
@@ -108,6 +107,22 @@ describe("the server render", () => {
     expect(html).toContain('data-relpath="plans/b.mdx">Beta, 23.09</a>');
     expect(html).toContain('<span class="wiki-link-missing" title="No page named plans/borte">Borte</span>');
   });
+  // Fix round 1 (PR #962): code shows the bytes on disk, and prose is no block.
+  test("a fenced and an inline-code <PageChain> example keep their bytes; prose after an inline-code mention is not rewritten", () => {
+    const fenced = ["Eksempel:", "", "```mdx", '<PageChain title="T">', "1. [Beta](plans/b.mdx)", "</PageChain>", "```"].join("\n");
+    const html = renderWikiHtml(fenced, resolve, { relPath: "x.mdx" });
+    expect(html).toContain("1. [Beta](plans/b.mdx)");
+    expect(html).not.toContain("[[plans/b.mdx|Beta]]");
+    const inline = 'Skriv `<PageChain title="T">1. [Beta](plans/b.mdx)</PageChain>` slik.';
+    const h2 = renderWikiHtml(inline, resolve, { relPath: "x.mdx" });
+    expect(h2).toContain("1. [Beta](plans/b.mdx)&lt;/PageChain&gt;");
+    expect(h2).not.toContain("[[");
+    const prose = ["Bruk `<PageChain>` slik: se [Beta](plans/b.mdx) først.", "", '<PageChain title="T">', "", "1. [[plans/a|A]]", "", "</PageChain>"].join("\n");
+    const h3 = renderWikiHtml(prose, resolve, { relPath: "x.mdx" });
+    expect(h3).toContain("se Beta først.");
+    expect(h3).not.toMatch(/data-relpath="plans\/b\.mdx">Beta</);
+  });
+
   test("an unordered list is drawn ordered too; chat's render gets the same titled list", () => {
     const html = formatWebHtml('<PageChain title="T">\n\n- [[plans/a|A]]\n- [[plans/b|B]]\n\n</PageChain>');
     expect(html).toMatch(/^<section class="page-chain"><div class="pc-title">T<\/div><ol class="pc-list"><li class="pc-item">/);

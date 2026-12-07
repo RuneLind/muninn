@@ -77,6 +77,7 @@ import { youListStepLines } from "../format/step-done.ts";
 import { lineCodeSpanRanges } from "../format/code-spans.ts";
 import { renderWikiHtml } from "./render.ts";
 import { splitFrontmatter } from "./page-text.ts";
+import { extractMarkdownLinks, resolveMarkdownTargets } from "./store.ts";
 import { parkLinksThenCodeSpans } from "./park-links.ts";
 import type { PageFileResult, PageFiles } from "../format/query-block.ts";
 import type { LintFinding } from "./lint.ts";
@@ -611,9 +612,26 @@ function placementKinds(content: string, paired: () => ReadonlySet<number | unde
 
 // ── page-chain ──────────────────────────────────────────────────────────────
 
-/** One page link and nothing else: a parked wikilink, or `[label](path)` with
- *  no scheme (the reader resolves both, `pageChainLinksAsWikilinks`). */
-const CHAIN_ITEM_RE = /^(?:\x00L\d+\x00|\[[^\]\n|]+\]\(\s*(?![a-z][a-z0-9+.-]*:|#)[^()\s]+\s*\))$/i;
+/** An item wrapped whole in emphasis (`**[[a|A]]**`): the painter reads the
+ *  link inside, so lint does too. */
+const EMPHASIS_WRAP_RE = /^(\*\*|__|\*|_)([\s\S]+)\1$/;
+const PATH_ITEM_RE = /^\[([^\]\n|]+)\]\(([^()\n]*)\)$/;
+
+/** One page link and nothing else, as the painter draws it: a parked wikilink
+ *  with a target and a label, or `[label](path)` whose path the index graph
+ *  reads as a page (a relative `.md`/`.mdx` path inside the wiki, resolved
+ *  from the page by `resolveMarkdownTargets`, as `renderWikiHtml` resolves it). */
+function isChainItem(item: string, relPath: string): boolean {
+  let t = item.trim();
+  const wrapped = EMPHASIS_WRAP_RE.exec(t);
+  if (wrapped) t = wrapped[2]!.trim();
+  if (/^\x00L\d+\x00$/.test(t)) return true;
+  const m = PATH_ITEM_RE.exec(t);
+  if (!m || !m[1]!.trim()) return false;
+  const target = extractMarkdownLinks(t)[0];
+  if (!target || /\.html$/i.test(target)) return false;
+  return resolveMarkdownTargets(relPath, [target]).length > 0;
+}
 
 /**
  * What a `<PageChain>` cannot draw as a path. Warnings, one per item or block,
@@ -623,7 +641,8 @@ export function checkPageChains(relPath: string, rawContent: string): LintFindin
   if (!rawContent.includes("<PageChain")) return [];
   const { body } = splitFrontmatter(rawContent);
   const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
-  const parked = body.replace(WIKILINK_WITH_LABEL_RE, () => "\x00L0\x00");
+  // A wikilink with an empty target or label stays as written: no page link.
+  const parked = body.replace(WIKILINK_WITH_LABEL_RE, (w: string, t: string, l?: string) => (t.trim() && (l === undefined || l.trim()) ? "\x00L0\x00" : w));
   const findings: LintFinding[] = [];
   for (const block of componentBlocks(parseBlocks(parked), "PageChain")) {
     const at = block.line === undefined ? {} : { line: bodyAt + block.line + 1 };
@@ -640,7 +659,7 @@ export function checkPageChains(relPath: string, rawContent: string): LintFindin
       list.items.forEach((item, k) => {
         n++;
         const nested = (list.nested?.[k] ?? []).length > 0;
-        if (CHAIN_ITEM_RE.test(item.trim()) && !nested) return;
+        if (isChainItem(item, relPath) && !nested) return;
         const shown = item.replace(/\x00L\d+\x00/g, "[[…]]").replace(/\s+/g, " ").trim().slice(0, 60);
         say(`item ${n} is not one page link${nested ? " (something is nested under it)" : ""}: «${shown}»`);
       });
