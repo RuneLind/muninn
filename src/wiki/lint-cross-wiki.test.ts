@@ -71,6 +71,9 @@ beforeAll(() => {
       "",
       "```",
       "huginn-nav/wiki/concepts/IFence.md",
+      "```",
+      "",
+      "```",
       "`huginn-nav/wiki/concepts/IFence2.md`",
       "```",
       "",
@@ -88,7 +91,7 @@ describe("cross-wiki-dead-path", () => {
     const dead = (await lint(kode)).filter((f) => f.check === "cross-wiki-dead-path" && f.detail === "span");
     expect(dead.map((f) => [f.relPath, f.line, f.message])).toEqual([
       ["plans/p.md", 6, "`huginn-nav/wiki/concepts/Mangler.md` names no page in fag (concepts/Mangler.md)"],
-      ["plans/p.md", 15, "`c/mim/notes/borte.md § Del` names no page in mim (notes/borte.md)"],
+      ["plans/p.md", 18, "`c/mim/notes/borte.md § Del` names no page in mim (notes/borte.md)"],
     ]);
   });
 
