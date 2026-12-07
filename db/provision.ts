@@ -60,11 +60,13 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveCliDatabaseUrl, DATABASE_URL_ENV_NAMES } from "./database-url.ts";
 import { openPostgres, parsePostgresUrl } from "./postgres-connection.ts";
-import type { PendingMigrationCreator, SchemaState } from "./schema-state.ts";
+import type { BehindEvidence, PendingMigrationCreator, SchemaState } from "./schema-state.ts";
 import {
   classifySchemaState,
   LEDGER_TABLE,
+  NO_BEHIND_EVIDENCE,
   pendingMigrationCreators,
+  pendingMigrationTablesPresent,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
@@ -221,7 +223,11 @@ export function describeUnusableState(
       `${plural(state.missing.length, "table")} missing (${state.missing.slice(0, 5).join(", ")}` +
       `${state.missing.length > 5 ? ", …" : ""}).`,
     remedy: state.present.includes(LEDGER_TABLE)
-      ? [...doNotBaseline, ...behindImageRemedy(state.missing, pending), ...lastResortDrop("Last resort, only if")]
+      ? [
+          ...doNotBaseline,
+          ...(pending.length > 0 ? behindImageRemedy(state.missing, pending) : []),
+          ...lastResortDrop("Last resort, only if"),
+        ]
       : [
           ...doNotBaseline,
           "  `schema_migrations` is missing too, and a database that is merely behind a newer",
@@ -274,31 +280,39 @@ function lastResortDrop(lead: "Most likely" | "Last resort, only if"): string[] 
     "  On a throwaway database, drop it and provision again:",
     "  `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` — this DESTROYS EVERY ROW in the",
     "  database, so never run it on one that holds data. Or provision a fresh database.",
-    "  Nothing has been written to it.",
+    "  This check has written nothing.",
   ];
 }
 
 /**
- * The missing tables a not-yet-applied migration creates, for the `incomplete`
- * remedy. Only with the ledger present — without it every migration reads as
- * unapplied. Best effort: any failure is no hint, never a failed check.
+ * What the ledger and `db/migrations/` say about an `incomplete` database: the
+ * missing tables a not-yet-applied migration creates, the ledger's row count,
+ * and the present tables a pending migration would create again. Only with the
+ * ledger present and holding rows: without rows every migration reads as
+ * unapplied, which says nothing about being behind. Best effort: any failure
+ * (an unreadable ledger included) is no evidence, never a failed check.
  */
-export async function findPendingMigrationCreators(
+export async function readBehindEvidence(
   sql: ReturnType<typeof openPostgres>["sql"],
   state: SchemaState,
   migrationsDir = join(import.meta.dir, "migrations"),
-): Promise<PendingMigrationCreator[]> {
-  if (state.kind !== "incomplete" || !state.present.includes(LEDGER_TABLE)) return [];
+): Promise<BehindEvidence> {
+  if (state.kind !== "incomplete" || !state.present.includes(LEDGER_TABLE)) return NO_BEHIND_EVIDENCE;
   try {
     const applied = new Set((await sql`SELECT version FROM schema_migrations`).map((r) => String(r.version)));
+    if (applied.size === 0) return NO_BEHIND_EVIDENCE;
     const migrations = [];
     for (const filename of (await readdir(migrationsDir)).sort()) {
       const m = /^(\d{3})-.+\.sql$/.exec(filename);
       if (m) migrations.push({ version: m[1]!, filename, sql: await Bun.file(join(migrationsDir, filename)).text() });
     }
-    return pendingMigrationCreators(state.missing, migrations, applied);
+    return {
+      pending: pendingMigrationCreators(state.missing, migrations, applied),
+      recorded: applied.size,
+      pendingCreatesPresent: pendingMigrationTablesPresent(state.present, migrations, applied),
+    };
   } catch {
-    return [];
+    return NO_BEHIND_EVIDENCE;
   }
 }
 
@@ -436,7 +450,7 @@ export async function provisionDatabase(
     }
 
     if (state.kind !== "empty") {
-      const { summary, remedy } = describeUnusableState(state, await findPendingMigrationCreators(sql, state));
+      const { summary, remedy } = describeUnusableState(state, (await readBehindEvidence(sql, state)).pending);
       if (opts?.dryRun) {
         notes.push(summary, ...remedy.map((l) => l.trim()).filter(Boolean));
         notes.push("Dry run: would refuse. Nothing here can be provisioned as-is.");

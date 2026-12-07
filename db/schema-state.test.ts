@@ -14,6 +14,7 @@ import {
   LEDGER_TABLE,
   pendingMigrationCreators,
   isOnlyBehindImage,
+  pendingMigrationTablesPresent,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
@@ -481,22 +482,42 @@ describe("isOnlyBehindImage — the one incomplete state the boot gate lets thro
   const declared = ["users", "wiki_answers", LEDGER_TABLE];
   const behind = classifySchemaState(declared, new Set(["users", LEDGER_TABLE]));
   const creator = [{ table: "wiki_answers", migration: "082-wiki-answers.sql" }];
+  const evidence = { pending: creator, recorded: 81, pendingCreatesPresent: [] };
 
   test("every missing table has a pending creator and the ledger has rows: behind", () => {
-    expect(isOnlyBehindImage(behind, creator, 81)).toBe(true);
+    expect(isOnlyBehindImage(behind, evidence)).toBe(true);
   });
 
   test("an empty ledger is never behind: every migration would re-run onto init.sql's tables", () => {
-    expect(isOnlyBehindImage(behind, creator, 0)).toBe(false);
+    expect(isOnlyBehindImage(behind, { ...evidence, recorded: 0 })).toBe(false);
   });
 
   test("one missing table with no creator is enough to refuse", () => {
     const twoMissing = classifySchemaState([...declared, "orphan"], new Set(["users", LEDGER_TABLE]));
-    expect(isOnlyBehindImage(twoMissing, creator, 81)).toBe(false);
+    expect(isOnlyBehindImage(twoMissing, evidence)).toBe(false);
+  });
+
+  test("a pending migration that creates a present table means the ledger lags its schema", () => {
+    expect(isOnlyBehindImage(behind, { ...evidence, pendingCreatesPresent: ["users"] })).toBe(false);
   });
 
   test("states other than incomplete are not behind", () => {
-    expect(isOnlyBehindImage(classifySchemaState(declared, new Set()), [], 0)).toBe(false);
-    expect(isOnlyBehindImage(classifySchemaState(declared, new Set(declared)), [], 81)).toBe(false);
+    expect(isOnlyBehindImage(classifySchemaState(declared, new Set()), { ...evidence, pending: [] })).toBe(false);
+    expect(isOnlyBehindImage(classifySchemaState(declared, new Set(declared)), { ...evidence, pending: [] })).toBe(false);
+  });
+});
+
+describe("pendingMigrationTablesPresent — a ledger behind its own schema", () => {
+  const migrations = [
+    { version: "081", sql: "CREATE TABLE old_one (id int);" },
+    { version: "082", sql: "CREATE TABLE IF NOT EXISTS new_one (id int);" },
+  ];
+
+  test("names a present table that an unapplied migration would create again", () => {
+    expect(pendingMigrationTablesPresent(["old_one", "users"], migrations, new Set(["082"]))).toEqual(["old_one"]);
+  });
+
+  test("a truly behind database has none", () => {
+    expect(pendingMigrationTablesPresent(["old_one", "users"], migrations, new Set(["081"]))).toEqual([]);
   });
 });

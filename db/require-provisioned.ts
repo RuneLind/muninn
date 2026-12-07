@@ -64,7 +64,7 @@ import { join } from "node:path";
 import { resolveCliDatabaseUrl, DATABASE_URL_ENV_NAMES } from "./database-url.ts";
 import { openPostgres } from "./postgres-connection.ts";
 import { classifySchemaState, isOnlyBehindImage, LEDGER_TABLE, tablesDeclaredByInitSql } from "./schema-state.ts";
-import { describeUnusableState, findPendingMigrationCreators } from "./provision.ts";
+import { describeUnusableState, readBehindEvidence } from "./provision.ts";
 
 /** How long to keep retrying a CONNECTION failure. Under docker-compose the app
  *  waits on a `service_healthy` postgres, and on nais the sidecar proxy is up
@@ -269,24 +269,20 @@ async function main(): Promise<number> {
       // as "provisioned but not baselined", with the baseline command printed
       // beside it — the one action that makes it unrepairable.
       if (state.kind !== "complete") {
-        const pending = await findPendingMigrationCreators(sql, state);
+        const evidence = await readBehindEvidence(sql, state);
         // One release behind the image: the migrator, which the entrypoint
         // runs next, creates every missing table. The entrypoint runs this
         // check again after it, so a migration that did not create its table
         // still stops the boot.
-        const recorded =
-          state.kind === "incomplete" && state.present.includes(LEDGER_TABLE)
-            ? Number((await sql`SELECT count(*)::int AS n FROM schema_migrations`)[0]?.n ?? 0)
-            : 0;
-        if (isOnlyBehindImage(state, pending, recorded)) {
+        if (isOnlyBehindImage(state, evidence)) {
           console.log(
-            `[require-provisioned] schema is behind this image; db/migrate.ts creates: ${pending
+            `[require-provisioned] schema is behind this image; db/migrate.ts creates: ${evidence.pending
               .map((p) => `${p.table} (${p.migration})`)
               .join(", ")}`,
           );
           return 0;
         }
-        const { summary, remedy } = describeUnusableState(state, pending);
+        const { summary, remedy } = describeUnusableState(state, evidence.pending);
         console.error(["", `  ${summary}`, "", ...remedy, ""].join("\n"));
         return 1;
       }

@@ -836,6 +836,82 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
   });
 });
 
+describe("the boot gate's behind pass, and what it says when it refuses", () => {
+  async function runGate(url = SCRATCH_URL): Promise<{ code: number; stdout: string; stderr: string; ms: number }> {
+    const started = Date.now();
+    const proc = Bun.spawn(["bun", "db/require-provisioned.ts"], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, DATABASE_URL: url },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    return { code: await proc.exited, stdout, stderr, ms: Date.now() - started };
+  }
+
+  test("a ledger that lags its schema is not behind: a pending migration would re-run onto a table it made", async () => {
+    // Rows 082 onwards deleted, so 082-085 read as pending although their
+    // tables exist; one table dropped, so the schema is incomplete. Every
+    // missing table has a pending creator, and the migrator would still replay
+    // 082-085 and die at 086.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) =>
+      sql.unsafe(`DELETE FROM schema_migrations WHERE version >= '082'; DROP TABLE wiki_discuss_turns`),
+    );
+    const { code } = await runGate();
+    expect(code).toBe(1);
+  });
+
+  test("an empty ledger with a missing table is not told to run the migrator", async () => {
+    // The migrator would replay 001 onwards onto init.sql's tables, so the
+    // remedy must not lead there.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers; DELETE FROM schema_migrations`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).not.toContain("Run the migrations");
+    expect(stderr).not.toContain("may be behind a newer image");
+  });
+
+  test("a missing table no migration will create gets no behind-the-image remedy", async () => {
+    // What the entrypoint's second run meets when a migration ran but did not
+    // create its table: nothing is pending, so "behind" is not a cause.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).not.toContain("may be behind a newer image");
+    expect(stderr).not.toContain("Nothing has been written");
+  });
+
+  test("a ledger the role cannot read is refused as not ready, not reported as unreachable", async () => {
+    const ROLE = "muninn_gate_test_noledger";
+    await withAdmin(async (sql) => {
+      await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      await sql.unsafe(`CREATE ROLE ${ROLE} LOGIN PASSWORD 'gate-test-only' NOSUPERUSER`);
+    });
+    try {
+      await provisionDatabase(SCRATCH_URL);
+      await withScratch((sql) =>
+        sql.unsafe(
+          `DROP TABLE wiki_answers; DELETE FROM schema_migrations WHERE version = '082';
+           GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${ROLE};
+           REVOKE SELECT ON schema_migrations FROM ${ROLE};
+           GRANT INSERT ON schema_migrations TO ${ROLE};`,
+        ),
+      );
+      const { code, ms } = await runGate(SCRATCH_URL.replace("//muninn:muninn@", `//${ROLE}:gate-test-only@`));
+      expect(code).toBe(1);
+      expect(ms).toBeLessThan(15_000);
+    } finally {
+      await withAdmin(async (sql) => {
+        await sql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+        await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      });
+    }
+  });
+});
+
 describe("the remedy forks with the state", () => {
   test("someone else's database is not diagnosed as our own half-applied one", async () => {
     await withScratch((sql) => sql.unsafe(`CREATE TABLE customers (id int); CREATE TABLE orders (id int)`));
