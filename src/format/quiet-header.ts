@@ -117,7 +117,7 @@ export const HEAD_WORDS: Record<
   Lang,
   // «Mer»'s title: `moreTitle` in Overview (it shows the tools), `moreTitleLegend` otherwise.
   // `toTop`: the trail's title leaf's title, once it is the way back to the top.
-  { more: string; moreTitle: string; moreTitleLegend: string; about: string; aboutTitle: string; legend: string; waiting: string; states: string; toTop: string }
+  { more: string; moreTitle: string; moreTitleLegend: string; about: string; aboutTitle: string; legend: string; waiting: string; states: string; toTop: string; twin: string; twinMore: string }
 > = {
   no: {
     more: "Mer",
@@ -129,6 +129,8 @@ export const HEAD_WORDS: Record<
     waiting: "venter på deg",
     states: "Status",
     toTop: "Tilbake til toppen",
+    twin: "Tvillingside i",
+    twinMore: "Flere tvillingsider",
   },
   en: {
     more: "More",
@@ -140,6 +142,8 @@ export const HEAD_WORDS: Record<
     waiting: "waiting for you",
     states: "Status",
     toTop: "Back to the top",
+    twin: "Twin page in",
+    twinMore: "More twin pages",
   },
 };
 

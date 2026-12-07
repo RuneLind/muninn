@@ -1,14 +1,15 @@
 /**
- * Two frontmatter list readers with no IO: `owns:` (lint check 14's homes) and
+ * Three frontmatter list readers with no IO: `owns:` (lint check 14's homes),
  * `related:` (work-thread grouping, plan `muninn-wiki-work-thread-grouping`
- * D18), plus the resolver that turns `related:` entries into pages. The
+ * D18) and a key of plain strings ({@link readStringList}, for cross-wiki
+ * `sister:`), plus the resolver that turns `related:` entries into pages. The
  * `related:` reader also reads another key of wikilinks ({@link readLinkList},
  * for lint check 28's `folded_into:`).
  *
  * Its own module so `store.ts` and `lint-state.ts` both import it and
  * `store.ts → lint-state.ts → lint-drift.ts → store.ts` never becomes a cycle.
  *
- * Both readers parse the frontmatter with `Bun.YAML`. When the whole
+ * All three parse the frontmatter with `Bun.YAML`. When the whole
  * frontmatter does not parse (a hand-written page may break it anywhere), they
  * parse their own entry alone: the key's line and its continuation lines up to
  * the next top-level key.
@@ -112,6 +113,27 @@ function ownsFrom(fm: Frontmatter): OwnsRead {
   if (at < 0) return NO_OWNS;
   const part = yamlMap(entry.join("\n"));
   return { present: true, keys: part ? ownsKeys(part.owns) : [], raw, line };
+}
+
+/**
+ * A top-level key holding strings (`sister:`), read as YAML reads it: a scalar
+ * is one entry, a list's strings are its entries, anything else is ignored.
+ * When the whole frontmatter does not parse, the key's entry is parsed alone,
+ * as {@link readOwns} does; `lineRe` finds the key's line for that.
+ */
+export function readStringList(content: string, key: string, lineRe: RegExp): string[] {
+  const fm = Frontmatter.of(content);
+  if (!fm) return [];
+  let value: unknown;
+  const whole = fm.whole();
+  if (whole) value = whole[key];
+  else {
+    const { at, lines } = fm.entry(lineRe);
+    if (at < 0) return [];
+    value = yamlMap(lines.join("\n"))?.[key];
+  }
+  const items: unknown[] = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+  return items.flatMap((v) => (typeof v === "string" && v.trim() ? [v.trim()] : []));
 }
 
 /**

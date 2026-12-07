@@ -42,6 +42,7 @@ import { renderedCodeRegions, inRenderedCode, restoreParkedSentinels } from "../
 import { parseFrontmatter, readStatusDate, stripFrontmatter, type WikiPageMeta, type WikiReaderConfig } from "./store.ts";
 import { decisionText, liveSentinelLines, WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
 import { chipLineRefs, codeAtFromPage } from "./code-refs.ts";
+import { linkCrossWikiPaths, type CrossWikiTarget } from "./cross-wiki.ts";
 import { applyChipsAndMarks, chipPassCollected, keyMarkHtml, planKeyMarks, planLiveChips, type ChipInsertion, type KeyMarksInput, type LiveFactsInput } from "./live-facts.ts";
 import { itemDateReference, renderDay } from "../format/item-dates.ts";
 import type { PageFiles } from "../format/query-block.ts";
@@ -181,6 +182,11 @@ export function renderWikiHtml(
      *  (`planKeyMarks`). Set by `GET /api/wiki/page` alone, where the mentions
      *  route answers for the viewer. */
     keyMarks?: KeyMarksInput;
+    /** The other wikis a path on this page may lead into (`cross-wiki.ts`):
+     *  a code span that is such a path becomes a link to that page. Set by
+     *  `GET /api/wiki/page` and `GET /api/wiki/ref`, from the request's read
+     *  scope. Absent ⇒ a path stays code. */
+    crossWiki?: readonly CrossWikiTarget[];
   },
 ): string {
   // The fact-check sentinels are internal write markers, never content — but
@@ -296,7 +302,10 @@ export function renderWikiHtml(
   // first `</div>` after it. Restored last, and only where it was parked.
   const parked: ParkedPicture[] = [];
   const guarded = parkDiagramPictures(html, parked);
-  const finished = paragraphGaps(upgradeObsidianCallouts(chipLineRefs(guarded, codeAtFromPage(markdown))));
+  // Cross-wiki paths first: `chipLineRefs` takes only a bare `<code>`, so a
+  // `…/X.md:69` span is linked here and chipped inside that link.
+  const linked = opts?.crossWiki?.length ? linkCrossWikiPaths(guarded, opts.crossWiki) : guarded;
+  const finished = paragraphGaps(upgradeObsidianCallouts(chipLineRefs(linked, codeAtFromPage(markdown))));
   const glossed = opts?.views && body.includes("<Glossary") ? markGlossaryTerms(finished, glossaryTerms(pageGlossaries(body))) : finished;
   // Backstop: every sentinel is restored by now, and the body and the parsed
   // file values carry no NUL; one left (a source not yet covered) is never served.

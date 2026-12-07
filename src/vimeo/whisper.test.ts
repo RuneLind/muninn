@@ -3,8 +3,8 @@
  * `fetchImpl` against the committed manifest fixture, the two spawns through
  * the `run` seam, and whisper's `.vtt` through `readVtt`.
  */
-import { test, expect, describe, beforeAll } from "bun:test";
-import { configure, type LogRecord } from "@logtape/logtape";
+import { test, expect, describe, beforeAll, afterAll } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +41,10 @@ beforeAll(async () => {
     ],
     reset: true,
   });
+});
+// Leave LogTape unconfigured, or a later file's `configure()` without `reset: true` throws.
+afterAll(async () => {
+  await reset();
 });
 
 /** A `fetch` answering every segment with `size` bytes (the fixture's declared size + the CDN's extra byte). */

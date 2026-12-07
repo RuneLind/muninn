@@ -12,6 +12,7 @@ import {
   readFrontmatterLists,
   readOwns,
   readRelated,
+  readStringList,
   resolveRelatedEntries,
   type RelatedRead,
   type RelatedResolveContext,
@@ -587,5 +588,23 @@ describe("class check — resolver step 4's order, and the gate's skip", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+// Fix round 2 batch 2: `readStringList` reads the whole frontmatter when it
+// parses, and the key's entry alone only when it does not.
+describe("readStringList — the whole-frontmatter parse, and blank entries", () => {
+  const SISTER = /^sister\s*:/;
+  test("an alias resolves through the whole frontmatter: the entry alone cannot see its anchor", () => {
+    const md = "---\nbase: &b /a/one.md\nsister: *b\n---\n\nBody.\n";
+    expect(readStringList(md, "sister", SISTER)).toEqual(["/a/one.md"]);
+  });
+  test("a frontmatter that does not parse falls back to the entry alone", () => {
+    const md = "---\ntitle: [unclosed\nsister: /a/one.md\n---\n\nBody.\n";
+    expect(readStringList(md, "sister", SISTER)).toEqual(["/a/one.md"]);
+  });
+  test("a quoted whitespace-only entry is dropped, a padded one trimmed", () => {
+    expect(readStringList('---\nsister: "   "\n---\n', "sister", SISTER)).toEqual([]);
+    expect(readStringList('---\nsister:\n  - "  "\n  - " /a/one.md "\n---\n', "sister", SISTER)).toEqual(["/a/one.md"]);
   });
 });

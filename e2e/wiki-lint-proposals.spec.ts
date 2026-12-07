@@ -247,8 +247,8 @@ test.describe("wiki lint fixes", () => {
     // by the action — no manual Refresh, no reload.
     await expect(pairCount).toHaveText("2");
 
-    // Byte-exact: the page's own content plus the wire stage's own bullet shape.
-    expect(await read(STRIP)).toBe(`${before.replace(/\s+$/, "")}\n\n## See also\n- [[Summary code]]\n`);
+    // Byte-exact: the page's own content plus one path-form bullet.
+    expect(await read(STRIP)).toBe(`${before.replace(/\s+$/, "")}\n\n## See also\n- [[plans/summary-code]]\n`);
     // Nothing on the older page — the fix is one-sided by design.
     expect(await read(CODE)).toBe(otherBefore);
   });
@@ -320,7 +320,7 @@ test.describe("wiki lint fixes", () => {
     const pair = page.locator(`.gard-card[data-group]`).filter({ hasText: "Heal c" }).first();
     await pair.locator('[data-group-action="approve"]').click();
     await expect(pair.locator(".gard-badge.chip-applied")).toHaveCount(1);
-    expect(await read(HEAL_C)).toContain("- [[Heal a]]");
+    expect(await read(HEAL_C)).toContain("- [[plans/heal-a]]");
 
     const { body } = await api(`/api/wiki/lint-proposals?wiki=${WIKI}`, JSON_POST);
     expect(body.staled).toBe(2);

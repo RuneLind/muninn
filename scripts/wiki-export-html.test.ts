@@ -7,7 +7,9 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.ts";
+import { twinsHtml } from "../src/dashboard/views/components/wiki-quiet-header.ts";
 import type { WikiListing } from "../src/wiki/core/wiki-filter.ts";
+import { linkCrossWikiPaths } from "../src/wiki/cross-wiki.ts";
 import * as lib from "./wiki-export-html-lib.ts";
 import { buildStandaloneHtml, cleanExport, linkFate, selfCheck, sheetSources, type SheetLike } from "./wiki-export-html-lib.ts";
 
@@ -71,6 +73,30 @@ describe("cleanExport: reader chrome", () => {
     const { articleHtml } = cleanExport({ ...captured(), articleHtml: `<div class="wiki-article lens-all"><p>passage${mark} after</p></div>` });
     expect(articleHtml).not.toContain("explained");
     expect(articleHtml).toContain("passage after");
+  });
+});
+
+describe("cleanExport: cross-wiki links (fix round 1, finding 2)", () => {
+  test("drops the twins slot and reads a cross-wiki path as plain code", () => {
+    const twins = twinsHtml(
+      [
+        { wiki: "fag", title: "Lovvalg", href: "/wiki?wiki=fag&relPath=concepts%2FLovvalg.md" },
+        { wiki: "kode", title: "Plan", href: "/wiki?wiki=kode&relPath=plans%2Fp.md" },
+      ],
+      "no",
+    );
+    expect(head).toContain('<span class="wiki-sl-twins"></span>');
+    const headHtml0 = head.replace('<span class="wiki-sl-twins"></span>', `<span class="wiki-sl-twins">${twins}</span>`);
+    const target = { wiki: "fag", spellings: ["huginn-nav/wiki"], page: (rel: string) => (rel === "concepts/Lovvalg.md" ? { relPath: rel, title: "Lovvalg" } : undefined) };
+    const body = linkCrossWikiPaths("<p>Se <code>huginn-nav/wiki/concepts/Lovvalg.md</code> nå.</p>", [target]);
+    expect(body).toContain('class="wiki-xlink"');
+    const { headHtml, articleHtml } = cleanExport({ ...captured(), headHtml: headHtml0, articleHtml: `<div class="wiki-article lens-all">${body}</div>` });
+    expect(headHtml).not.toContain("wiki-sl-twin");
+    expect(headHtml).not.toContain("Lovvalg");
+    expect(headHtml).toContain("<h1>T</h1>");
+    expect(articleHtml).not.toContain("wiki-xlink");
+    expect(articleHtml).not.toContain("data-xwiki");
+    expect(articleHtml).toContain("<p>Se <code>huginn-nav/wiki/concepts/Lovvalg.md</code> nå.</p>");
   });
 });
 

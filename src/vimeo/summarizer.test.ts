@@ -11,7 +11,7 @@
  * first chunk.
  */
 import { test, expect, beforeEach, beforeAll, afterAll, afterEach, mock } from "bun:test";
-import { configure, type LogRecord } from "@logtape/logtape";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -209,6 +209,10 @@ beforeAll(async () => {
     ],
     reset: true,
   });
+});
+// Leave LogTape unconfigured, or a later file's `configure()` without `reset: true` throws.
+afterAll(async () => {
+  await reset();
 });
 
 beforeEach(() => {

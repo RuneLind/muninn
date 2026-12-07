@@ -15,7 +15,7 @@
  * downloads or decodes anything.
  */
 import { test, expect, describe, beforeEach, beforeAll, afterAll, mock } from "bun:test";
-import { configure, type LogRecord } from "@logtape/logtape";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -435,6 +435,10 @@ beforeAll(async () => {
     loggers: [{ category: ["muninn"], lowestLevel: "debug", sinks: ["capture"] }],
     reset: true,
   });
+});
+// Leave LogTape unconfigured, or a later file's `configure()` without `reset: true` throws.
+afterAll(async () => {
+  await reset();
 });
 function logged(level: LogRecord["level"], needle: string): boolean {
   return logs.some((r) => r.level === level && String(r.message.join("")).includes(needle));
