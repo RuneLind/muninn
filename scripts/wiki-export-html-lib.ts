@@ -325,7 +325,8 @@ export function restoreMermaid(html: string, svgs: readonly string[], render: (i
  *    link-local (fe80::/10) and site-local (fec0::/10), and an address whose
  *    embedded IPv4 is one of the above: IPv4-mapped (`::ffff:0:0/96`),
  *    IPv4-translated (`::ffff:0:0:0/96`), NAT64 (`64:ff9b::/96`), local-use NAT64
- *    (`64:ff9b:1::/48`, its last 32 bits) and 6to4 (`2002::/16`, bits 16-47);
+ *    (`64:ff9b:1::/48`, read at each RFC 6052 position it allows: /48 to /96)
+ *    and 6to4 (`2002::/16`, bits 16-47);
  *  - `localhost`, any dotless name, and `.local`, `.localdomain`, `.lan`,
  *    `.internal`, `.intranet`, `.corp`, `.home`, `.home.arpa`, `.test` and
  *    `.ts.net` names, trailing dots stripped.
@@ -363,7 +364,12 @@ export function isReaderUrl(href: string, readerOrigin: string): boolean {
     if (!h0 && !h1 && !h2 && !h3 && !h4 && h5 === 0xffff) return embedded();
     if (!h0 && !h1 && !h2 && !h3 && h4 === 0xffff && !h5) return embedded();
     if (h0 === 0x64 && h1 === 0xff9b && !h2 && !h3 && !h4 && !h5) return embedded();
-    if (h0 === 0x64 && h1 === 0xff9b && h2 === 1) return embedded();
+    // Local-use NAT64 may embed at any RFC 6052 prefix length the operator picked,
+    // which the address does not carry: dead if the IPv4 read at any position is
+    // private. /48, /56, /64 and /96 (the u octet, bits 64-71, skipped); /32 and /40
+    // would read the 64:ff9b:1 prefix itself. Zero padding reads as 0/8, so dead too.
+    if (h0 === 0x64 && h1 === 0xff9b && h2 === 1)
+      return [[h3 >> 8, h3 & 0xff], [h3 & 0xff, h4 & 0xff], [h4 & 0xff, h5 >> 8], [h6 >> 8, h6 & 0xff]].some(([a = 0, b = 0]) => privateV4(a, b));
     if (h0 === 0x2002) return privateV4(h1 >> 8, h1 & 0xff);
     return (h0 & 0xfe00) === 0xfc00 || (h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0;
   }
@@ -729,28 +735,55 @@ export function exportScript(labels: ExportLabels): string {
 
 
 /**
+ * The attributes whose value a browser may load or navigate to, checked by
+ * {@link selfCheck}; no other attribute is read as a URL. A name is checked on every
+ * element, whichever elements the standards give it to: over-approximating the
+ * element costs nothing, since the reader emits none of these on the wrong element.
+ *  - `whole`: the value is one URL. HTML Living Standard's attribute index (every
+ *    URL-valued attribute: `action`, `cite`, `data`, `formaction`, `href`, `itemid`,
+ *    `itemtype`, `manifest`, `ping`, `poster`, `src`), its obsolete features
+ *    (`archive`, `background`, `classid`, `codebase`, `dynsrc`, `icon`, `longdesc`,
+ *    `lowsrc`, `profile`, `datasrc`, `pluginspage`, `pluginurl`), SVG 2 (`href` and
+ *    `xlink:href` on `a`, `image`, `use`, `feImage`, `script`, `pattern`,
+ *    `textPath`, `mpath`, the gradients and `filter`), XML's `xml:base`, MathML's
+ *    `href`, and Chromium's `attributionsrc`;
+ *  - `srcset`: a candidate list (`srcset`, `imagesrcset`), each URL checked;
+ *  - `css`: CSS whose `url()`, `image-set()` and `@import` targets load: `style`,
+ *    the SVG 2 presentation attributes that take a `<url>` or an `<image>`, and the
+ *    SMIL value attributes (`from`, `to`, `by`, `values`) that can set them.
+ * `wiki-export-html.browser.test.ts` puts a loopback URL into 270 attribute names
+ * on 55 elements, opens the file in Chromium from `file://`, loads and clicks it,
+ * and fails if any attribute that sent a request is missing here.
+ */
+export const URL_ATTRIBUTES = {
+  whole: [
+    "href", "xlink:href", "src", "action", "formaction", "cite", "data", "poster", "manifest", "itemid", "itemtype", "ping",
+    "archive", "background", "classid", "codebase", "dynsrc", "icon", "longdesc", "lowsrc", "profile", "datasrc", "pluginspage", "pluginurl",
+    "xml:base", "attributionsrc",
+  ],
+  srcset: ["srcset", "imagesrcset"],
+  css: ["style", "fill", "stroke", "filter", "clip-path", "mask", "marker-start", "marker-mid", "marker-end", "cursor", "from", "to", "by", "values"],
+} as const;
+
+/**
  * What in the written file would not work from disk or could load, navigate or run
- * something. Elements and attribute values, not text, so prose that quotes markup
- * never counts. Each problem as `<tag attr="value">`, `<tag attr>` or `<tag>`.
+ * something. Elements and the attributes on {@link URL_ATTRIBUTES}, not text and
+ * not free-text attributes (`title`, `alt`, `aria-*`, `data-*`, `content` on
+ * `meta[name]`, `placeholder`, `value`, `label`, a made-up name), which no browser
+ * loads, so prose that quotes a URL never counts. Each problem as
+ * `<tag attr="value">`, `<tag attr>` or `<tag>`.
  *
  * A URL is fine when it is in-page (`#…`), `mailto:`, `tel:`, an http(s) URL with
  * {@link isReaderUrl} false, or a png, jpeg, gif or webp `data:` image on
  * `img`/`source`. Reported:
- *  - every attribute, whatever its name (`data-*`, `style`, `attributionsrc`, a
- *    made-up one), holding a URL-looking token that is not fine: a `scheme:` from a
- *    fixed list (http(s), ftp(s), ws(s), file, data, javascript, vbscript, blob,
- *    filesystem and a few more) with no space after the colon, so prose such as
- *    `data: none` is not one, or any `scheme://`, a protocol-relative `//host`
- *    (or `\\host`) at a token start, read as `http:`, and the inside of any
- *    `url(…)`. Tabs and newlines are dropped first and CSS escapes decoded too, as
- *    the browser would. The tokens over-approximate: one cut wrong only matters if
- *    it is not fine;
- *  - the whole value of a URL attribute (`href`, `xlink:href`, `src`, `poster`,
- *    `action`, `formaction`, `data`, `manifest`, `icon`, `lowsrc`, `dynsrc`,
- *    `longdesc`) that is not fine, relative paths included, and any `<link>` with
- *    an `href` or `<script>` with a `src`;
+ *  - the whole value of a `whole` attribute that is not fine, relative paths
+ *    included, read as the URL parser does (outer spaces and control characters
+ *    trimmed, tabs and newlines dropped), and any `<link>` or `<script>` with one;
  *  - each `srcset`/`imagesrcset` candidate that is not fine, split as Chromium does
  *    (a trailing comma ends the URL; one in-parens state, not a depth);
+ *  - each `url()`, `src()`, `image-set()` string and `@import` target in a `css`
+ *    attribute that is not fine, after CSS escapes are decoded and whitespace and
+ *    tabs and newlines stripped;
  *  - any inline `<script>` but the exporter's own (`data-export-script`, the body's
  *    last element), and any `on*` event-handler attribute;
  *  - `iframe`, `object`, `embed`, `noscript`, `base`, `meta[http-equiv]`, a
@@ -758,13 +791,17 @@ export function exportScript(labels: ExportLabels): string {
  *    that targets `href`, and the `srcdoc`, `ping`, `attributionsrc`, `background`
  *    and `codebase` attributes, whatever their value. The reader's article emits
  *    none of these (an embedded reader page becomes a note).
- * Not covered: CSS text inside a kept `<style>` element, and a relative path
- * outside a URL attribute (from disk it resolves to `file:`, no network).
- * `isReader` is {@link isReaderUrl}, passed in because this runs in the page
- * (`page.evaluate` of its source) and must be self-contained.
+ * Not covered: CSS text inside a kept `<style>` element.
+ * `isReader` is {@link isReaderUrl} and `attrs` is {@link URL_ATTRIBUTES}, passed in
+ * because this runs in the page (`page.evaluate` of its source) and must be
+ * self-contained.
  */
-export function selfCheck(doc: Document, isReader: (href: string, readerOrigin: string) => boolean, readerOrigin: string): string[] {
-  const URL_ATTRS = ["href", "xlink:href", "src", "poster", "action", "formaction", "data", "manifest", "icon", "lowsrc", "dynsrc", "longdesc"];
+export function selfCheck(
+  doc: Document,
+  isReader: (href: string, readerOrigin: string) => boolean,
+  readerOrigin: string,
+  attrs: { readonly whole: readonly string[]; readonly srcset: readonly string[]; readonly css: readonly string[] },
+): string[] {
   const FLAG_ATTRS = ["srcdoc", "ping", "attributionsrc", "background", "codebase"];
   // `frame` is unreachable today: the parser drops it outside a frameset, and an
   // export always has a body. Kept in case the file is ever parsed another way.
@@ -773,24 +810,24 @@ export function selfCheck(doc: Document, isReader: (href: string, readerOrigin: 
     /^(#|mailto:|tel:)/i.test(v) ||
     (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(v) && (tag === "img" || tag === "source")) ||
     (/^https?:\/\//i.test(v) && !isReader(v, readerOrigin));
-  // Every URL-looking token in an attribute value, its CSS-unescaped form included.
-  const tokens = (raw: string) => {
-    const found: string[] = [];
-    const v = raw.replace(/[\t\n\r]/g, "");
-    const css = v.replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?|\\([^\n])/gi, (_m, hex: string | undefined, ch: string | undefined) =>
+  // As the URL parser reads a value: outer C0 controls and spaces go, tabs and newlines anywhere.
+  const asUrl = (v: string) => v.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "").replace(/[\t\n\r]/g, "");
+  // The URLs a CSS value loads: url(), src(), the strings of image-set() and @import.
+  const cssTargets = (raw: string) => {
+    const s = raw.replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?|\\([^\n])/gi, (_m, hex: string | undefined, ch: string | undefined) =>
       hex ? String.fromCodePoint(Math.min(parseInt(hex, 16) || 0xfffd, 0x10ffff)) : (ch ?? ""),
     );
-    const cut = (s: string, i: number) => {
-      let j = i;
-      while (j < s.length && !/[\s"'`()<>]/.test(s.charAt(j))) j++;
-      return s.slice(i, j);
-    };
-    for (const s of css === v ? [v] : [v, css]) {
-      for (const m of s.matchAll(/(?<![a-z0-9+.-])(?:(?:https?|ftps?|wss?|file|data|javascript|vbscript|livescript|blob|filesystem|jar|view-source|mhtml|smb|sftp|gopher):(?=[^\s"'`()<>])|[a-z][a-z0-9+.-]*:(?=[/\\]{2}))/gi)) found.push(cut(s, m.index ?? 0));
-      for (const m of s.matchAll(/(?<=^|[\s"'`(),=;])[/\\]{2}(?![/\\])/g)) found.push("http:" + cut(s, m.index ?? 0));
-      for (const m of s.matchAll(/url\(\s*(["']?)([^"')]*)/gi)) found.push((m[2] ?? "").trim());
+    const found: string[] = [];
+    for (const m of s.matchAll(/(?<![\w-])(?:url|src)\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))/gi)) found.push(m[1] ?? m[2] ?? m[3] ?? "");
+    for (const m of s.matchAll(/image-set\(/gi)) {
+      let depth = 1;
+      let i = (m.index ?? 0) + m[0].length;
+      const from = i;
+      for (; i < s.length && depth > 0; i++) depth += s.charAt(i) === "(" ? 1 : s.charAt(i) === ")" ? -1 : 0;
+      for (const q of s.slice(from, i).matchAll(/"([^"]*)"|'([^']*)'/g)) found.push(q[1] ?? q[2] ?? "");
     }
-    return found;
+    for (const m of s.matchAll(/@import\s*(?:"([^"]*)"|'([^']*)')/gi)) found.push(m[1] ?? m[2] ?? "");
+    return found.map((t) => t.replace(/[\t\n\r\f]/g, "").trim());
   };
   // A srcset's URLs as Chromium splits them (HTML's "parse a srcset attribute"): a
   // URL is a whitespace-free run, and trailing commas end it with no descriptors;
@@ -839,10 +876,12 @@ export function selfCheck(doc: Document, isReader: (href: string, readerOrigin: 
       const name = a.name.toLowerCase();
       if (/^on/.test(name)) out.push(`<${tag} ${a.name}>`);
       const bad = new Set<string>();
-      const v = a.value.trim();
-      if (URL_ATTRS.includes(name) && (tag === "link" || (tag === "script" && name === "src") || !fine(v, tag))) bad.add(a.value);
-      if (name === "srcset" || name === "imagesrcset") for (const u of srcsetUrls(a.value)) if (!fine(u, tag)) bad.add(u);
-      for (const t of tokens(a.value)) if (!fine(t, tag)) bad.add(t);
+      if (attrs.whole.includes(name)) {
+        const v = asUrl(a.value);
+        if (tag === "link" || tag === "script" || !fine(v, tag)) bad.add(v);
+      }
+      if (attrs.srcset.includes(name)) for (const u of srcsetUrls(a.value)) if (!fine(asUrl(u), tag)) bad.add(u);
+      if (attrs.css.includes(name)) for (const t of cssTargets(a.value)) if (!fine(t, tag)) bad.add(t);
       for (const b of bad) out.push(`<${tag} ${a.name}="${b}">`);
     }
     if (tag === "script" && !el.hasAttribute("src") && !(el.hasAttribute("data-export-script") && el === doc.body?.lastElementChild)) out.push("<script> (inline, not the exporter's)");
@@ -866,7 +905,7 @@ export async function checkExport(browser: Browser, html: string, readerOrigin: 
     await page.route("**/*", (r) => (r.request().url() === url ? r.fulfill({ body: "<!DOCTYPE html><title>check</title>", contentType: "text/html; charset=utf-8" }) : r.abort()));
     await page.goto(url);
     return await page.evaluate<string[]>(
-      `(${selfCheck.toString()})(new DOMParser().parseFromString(${JSON.stringify(html)}, "text/html"), ${isReaderUrl.toString()}, ${JSON.stringify(readerOrigin)})`,
+      `(${selfCheck.toString()})(new DOMParser().parseFromString(${JSON.stringify(html)}, "text/html"), ${isReaderUrl.toString()}, ${JSON.stringify(readerOrigin)}, ${JSON.stringify(URL_ATTRIBUTES)})`,
     );
   } finally {
     await ctx.close();

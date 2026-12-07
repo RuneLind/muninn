@@ -204,7 +204,19 @@ describe("cleanExport: links into the reader", () => {
     ["http://[::ffff:0:7f00:1]/x", "dead"],
     ["http://[::ffff:0:808:808]/x", "external"],
     ["http://[64:ff9b:1::a00:1]/x", "dead"],
-    ["http://[64:ff9b:1::808:808]/x", "external"],
+    // Local-use NAT64 at the /64 position (RFC 6052: the IPv4 sits in bits 72-103,
+    // past the u octet), which the last 32 bits do not hold.
+    ["http://[64:ff9b:1:0:a:0:800:0]/x", "dead"],
+    ["http://[64:ff9b:1:0:c0:a800:100:0]/x", "dead"],
+    // Private only at one position each (/48, /56, /64, /96), public at the others;
+    // then public at every position; then zero padding, which reads as 0/8.
+    ["http://[64:ff9b:1:a08:808:808:808:808]/x", "dead"],
+    ["http://[64:ff9b:1:80a:8:808:808:808]/x", "dead"],
+    ["http://[64:ff9b:1:808:a:808:808:808]/x", "dead"],
+    ["http://[64:ff9b:1:808:8:808:a08:808]/x", "dead"],
+    ["http://[64:ff9b:1:808:8:808:808:808]/x", "external"],
+    ["http://[64:ff9b:1::808:808]/x", "dead"],
+    ["http://[64:ff9b::808:808]/x", "external"],
     ["http://[2002:c0a8:101::1]/x", "dead"],
     ["http://[2002:7f00:1::1]/x", "dead"],
     ["http://[2002:808:808::1]/x", "external"],
@@ -225,7 +237,7 @@ describe("cleanExport: links into the reader", () => {
 });
 
 describe("selfCheck", () => {
-  const check = (doc: Document, origin = READER) => selfCheck(doc, lib.isReaderUrl, origin);
+  const check = (doc: Document, origin = READER) => selfCheck(doc, lib.isReaderUrl, origin, lib.URL_ATTRIBUTES);
 
   test("reports stylesheet links, external scripts and references into the reader, not prose or data attributes", () => {
     const doc = docOf(
@@ -302,14 +314,16 @@ describe("selfCheck", () => {
     '<img src="https://example.com/a.png" attributionsrc="http://10.0.0.1/r">',
     '<a href="https://example.com/" attributionsrc="http://10.0.0.1/r">a</a>',
     '<div style="background:url(http://10.0.0.1/b.png)">x</div>',
-    // A made-up attribute name: the scan reads every attribute's value.
-    '<div x-made-up="see http://10.0.0.1/a">x</div>',
     // The same splits with a relative candidate, which no token scan sees: they pin the splitter.
     '<img srcset="https://example.com/a.png 1x ((x), /wiki/b.png 2x">',
     '<img srcset="https://example.com/a.png, /wiki/b.png 2x">',
     '<img src="https://example.com/a.png" attributionsrc="">',
     "<div style=\"background:url('/wiki/b.png')\">x</div>",
-    '<div x-made-up="//10.0.0.1/a">x</div>',
+    '<a href="//10.0.0.1/a">a</a>',
+    '<blockquote cite="http://10.0.0.1/c">q</blockquote>',
+    '<svg><rect width="9" height="9" filter="url(http://10.0.0.1/f.svg#f)"></rect></svg>',
+    '<div style="background-image:image-set(&quot;http://10.0.0.1/a.png&quot; 1x)">x</div>',
+    '<div style="background-image:-webkit-image-set(\'/wiki/a.png\' 1x)">x</div>',
     // CSS escapes in a style attribute, decoded as the browser does.
     '<div style="background:\\75 rl(\\68 ttp://10.0.0.1/b)">x</div>',
     '<div style="background:\\75 rl(\\68\\74\\74\\70:\\2f\\2f 10.0.0.1/b)">x</div>',
@@ -319,7 +333,22 @@ describe("selfCheck", () => {
   });
 
   test("reads a URL as the browser does: tabs and newlines in it are dropped", () => {
-    expect(check(docOf('<div x-made-up="ht&#9;tp://10.0.0.1/a">x</div>'))).toEqual(['<div x-made-up="http://10.0.0.1/a">']);
+    expect(check(docOf('<a href=" ht&#9;tp://10.0.0.1/a">x</a>'))).toEqual(['<a href="http://10.0.0.1/a">']);
+  });
+
+  // Free text a browser never loads: a page description, titles, alt text, aria labels
+  // and data attributes that mention URLs, slashes or schemes in prose.
+  test("raises no alarm on prose in attributes a browser does not load, a made-up attribute name included", () => {
+    const doc = docOf(
+      '<a href="#x" title="a // b">1</a><span title="use url(x) in CSS">2</span><span title="see file:scripts/x.ts">3</span>' +
+        '<img src="data:image/png;base64,AA==" alt="Data:Overview"><span title="//TODO later">4</span>' +
+        '<span title="the reader at http://localhost:3010/wiki?wiki=mimir" aria-label="open http://10.0.0.1/x" data-note="http://192.168.1.2/y">5</span>' +
+        '<div data-question-choices="Keep http://localhost:3010 | //drop it | url(none)" data-question-id="q1">6</div>' +
+        '<input placeholder="http://10.0.0.1" value="//10.0.0.1/a"><option label="http://10.0.0.1">o</option>' +
+        '<div x-made-up="see http://10.0.0.1/a">7</div><div x-made-up="//10.0.0.1/a">8</div>',
+    );
+    doc.head.innerHTML = '<meta name="description" content="Agent-native plan: the /visual-plan // /visual-recap skills">';
+    expect(check(doc)).toEqual([]);
   });
 
   test("the scan of every attribute raises no alarm on public URLs, fragments, image data or prose", () => {
