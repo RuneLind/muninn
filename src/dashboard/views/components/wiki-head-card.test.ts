@@ -109,8 +109,11 @@ describe("the ARBEIDET line (D2)", () => {
     expect(no).not.toMatch(/Needs you|this page|Work map from|Activity, last/);
   });
 });
-/** Every reachable state of the fold's storage, one case per cell (class
- *  check, fix round 3). A fold reads as two digits, Overview then All, 1 open
+/** The fold's storage states, one case per cell (class check, fix round 3).
+ *  Not pinned: a clicked lens that ends equal to storage while writes fail
+ *  (a double toggle, or another tab writing the click's own value) keeps
+ *  overriding other tabs until the next good write, as the rule allows; and a
+ *  one-key stored record, which no writer here produces. A fold reads as two digits, Overview then All, 1 open
  *  and 0 folded; the defaults are `01`. Each case runs:
  *   1. click the lenses in `clicks` (All, then Overview), each from the card
  *      a repaint drew;
@@ -146,8 +149,8 @@ describe("the ARBEIDET line (D2)", () => {
  *     read cannot be written either.
  *   - read throws, another tab writes: this tab cannot see it, so the cell is
  *     the `-` row.
- *   - both lenses clicked, another tab writes only one: `oa` covers it, since
- *     a lens this tab clicked keeps its click either way.
+ *   - both lenses clicked, another tab writes only one: not built; lenses are
+ *     read and written independently, so `o`/`a` with one click cover it.
  *   - storage unavailable, then available in the same page: a browser fixes
  *     that for the page's life. */
 type FoldRow = { read: "full" | "empty" | "throws"; write: "works" | "throws"; other: "" | "o" | "a" | "oa"; clicks: "a" | "ao"; e2: string; e4: string; next: "o" | "a"; w5: string };
