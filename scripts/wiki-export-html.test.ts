@@ -497,6 +497,10 @@ describe("export: the painted <PageChain> path", () => {
       ".wiki-article .pc-stop.pc-s-shipped > .pc-dot { background: var(--status-success); }",
       ".wiki-article .pc-stop.here > .pc-dot { outline: 2px solid var(--text-primary); outline-offset: 2px; }",
       ".wiki-article .pc-stop.pc-missing > .pc-label { color: var(--text-muted); }",
+      // The narrow layout (390 px): the dot in its own column, the date below it.
+      "@container pc-path (max-width: 34rem) {",
+      ".wiki-article .pc-stop > .pc-dot { grid-column: 1; grid-row: 1; justify-self: center; margin: 0.2rem 0 0; }",
+      ".wiki-article .pc-stop:first-child::before { top: 0.6rem; left: calc(0.5rem - 1px); }",
     ])
       expect(css.replace(/\s+/g, " ")).toContain(rule);
   });

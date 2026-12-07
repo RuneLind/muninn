@@ -178,6 +178,47 @@ test.describe("<PageChain>: the path (D5)", () => {
     expect(await dotColour(page, 4)).toBe(await token(page, "--text-muted"));
   });
 
+  test("at 390 px the path turns vertical: each date under its dot's bottom, beside it; the connector unbroken and readable on the dark panel", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent("plans/p2.mdx")}&lens=all`);
+    await expect(stops(page)).toHaveCount(4);
+    const geo = await chain(page).evaluate((sec) =>
+      Array.from(sec.querySelectorAll(".pc-stop"), (s) => {
+        const r = s.getBoundingClientRect();
+        const dot = s.querySelector(".pc-dot")!.getBoundingClientRect();
+        const date = s.querySelector(".pc-date")!.getBoundingClientRect();
+        const b = getComputedStyle(s, "::before");
+        const top = r.top + parseFloat(b.top);
+        const x = r.left + parseFloat(b.left) + parseFloat(b.width) / 2;
+        return { dot: { top: dot.top, bottom: dot.bottom, right: dot.right, x: (dot.left + dot.right) / 2 }, date: { top: date.top, left: date.left }, seg: { top, bottom: top + parseFloat(b.height), x } };
+      }),
+    );
+    // Vertical: the stops stack.
+    expect(geo[1]!.dot.top).toBeGreaterThan(geo[0]!.dot.bottom);
+    for (const g of geo) {
+      expect.soft(g.date.top).toBeGreaterThanOrEqual(g.dot.bottom - 0.5);
+      expect.soft(g.date.left).toBeGreaterThanOrEqual(g.dot.right);
+    }
+    // One line through the dots' centres: each segment starts where the last ended.
+    for (const g of geo) expect.soft(Math.abs(g.seg.x - g.dot.x)).toBeLessThanOrEqual(1);
+    for (let i = 1; i < geo.length; i++) expect.soft(Math.abs(geo[i]!.seg.top - geo[i - 1]!.seg.bottom)).toBeLessThanOrEqual(0.5);
+    // ≥ 3:1 against the panel (WCAG 1.4.11, a graphic).
+    const [line, panel] = await chain(page).evaluate((sec) => [
+      getComputedStyle(sec.querySelector(".pc-stop")!, "::before").backgroundColor,
+      getComputedStyle(sec).backgroundColor,
+    ]);
+    const lum = (c: string) => {
+      const [r, g, b] = c.match(/[\d.]+/g)!.slice(0, 3).map((v) => {
+        const x = Number(v) / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const [hi, lo] = [lum(line), lum(panel)].sort((a, b) => b - a);
+    expect.soft((hi! + 0.05) / (lo! + 0.05)).toBeGreaterThanOrEqual(3);
+  });
+
   test("Overview shows the path too", async ({ page }) => {
     await open(page, "plans/p2.mdx", "overview");
     await expect(page.locator(".wiki-article.lens-overview")).toBeAttached();

@@ -23,15 +23,21 @@ export const PC_ITEM_CLASS = "pc-item";
  *  (the CSS hides the list behind it). */
 export const PC_PATH_CLASS = "pc-path";
 export const PC_PAINTED_CLASS = "pc-painted";
+/** The painter's chrome: a peek drops it and shows the list as written
+ *  (`PEEK_PAGE_CHAIN_CHROME` in wiki-ref-links.ts, pinned equal by a test). */
+export const PAGE_CHAIN_CHROME_CLASSES = [PC_PATH_CLASS] as const;
 
 /** A trailing «, dd.mm» (or «, dd.mm.yyyy») on a link's text. */
 const DATE_TAIL_RE = /,\s*(\d{1,2}\.\d{1,2}(?:\.\d{4})?)\s*$/;
+/** A trailing «(denne siden)» / «(this page)»: how an author marks the page
+ *  itself in a plain-text item. */
+const THIS_PAGE_TAIL_RE = /\s*\((?:denne siden|this page)\)\s*$/i;
 
-/** A link's text split at a trailing «, dd.mm»: «Jira-oppgavene, 29.09» →
- *  «Jira-oppgavene» and «29.09». No tail (or nothing before it) ⇒ the whole
- *  text and no date. */
+/** An item's text split at a trailing «, dd.mm»: «Jira-oppgavene, 29.09» →
+ *  «Jira-oppgavene» and «29.09», a trailing «(denne siden)» dropped first. No
+ *  tail (or nothing before it) ⇒ the whole text and no date. */
 export function splitChainLabel(text: string): { label: string; date: string | null } {
-  const t = text.replace(/\s+/g, " ").trim();
+  const t = text.replace(/\s+/g, " ").trim().replace(THIS_PAGE_TAIL_RE, "");
   const m = DATE_TAIL_RE.exec(t);
   const label = m ? t.slice(0, m.index).trim() : "";
   return m && label ? { label, date: m[1]! } : { label: t, date: null };
@@ -55,15 +61,22 @@ export const PAGE_CHAIN_WORDS: Record<
   },
 };
 
-/** One page of the chain as the reader reads it off the rendered list. */
+/** What an item holds: a page of this wiki, a page of another wiki (a
+ *  cross-wiki path, `wiki-xlink`), a link that does not resolve (the missing
+ *  span), or text with no link. */
+export type ChainStopKind = "page" | "cross" | "missing" | "text";
+
+/** One stop of the chain as the reader reads it off the rendered list. */
 export interface ChainStop {
-  /** The link's text with its date tail split off. */
+  kind: ChainStopKind;
+  /** The item's text with its date tail split off. */
   label: string;
   date: string | null;
-  /** The link, or null when the item's link does not resolve (the missing
-   *  span) or the item holds no link: a grey dot and no link. */
-  link: { href: string; page: string; relPath: string } | null;
-  /** The page's `plan_status` from the listing; null when it has none. */
+  /** `page`: the link into this wiki. `cross`: the link out (`page` is the
+   *  other wiki's name, `relPath` empty). Null for `missing` and `text`. */
+  link: { href: string; page: string; relPath: string; title?: string } | null;
+  /** The page's `plan_status` from the listing; null when it has none, and
+   *  always for a stop that is no page of this wiki. */
   status: string | null;
   /** The open page, by relPath. */
   here: boolean;
@@ -80,20 +93,30 @@ export function pageChainHead(stops: readonly ChainStop[], lang: QuestionLanguag
   return w.at(k + 1, stops.length, stops[k + 1]!.label);
 }
 
+/** The class each kind adds to its stop; a page adds none. */
+const KIND_CLASS: Record<ChainStopKind, string> = { page: "", cross: " pc-cross", missing: " pc-missing", text: " pc-text" };
+
 function stopHtml(s: ChainStop, lang: QuestionLanguage): string {
   const hc = HEAD_CARD_WORDS[lang];
-  const word = s.link ? (planStateWord(s.status, lang) ?? hc.noStatus) : PAGE_CHAIN_WORDS[lang].missing;
-  const state = s.link ? s.status?.trim() || "none" : "none";
+  const page = s.kind === "page" && s.link ? s.link : null;
+  // «ingen side» is the missing link's word alone; a stop that is no page of
+  // this wiki has a neutral dot and no status.
+  const word = page ? (planStateWord(s.status, lang) ?? hc.noStatus) : s.kind === "missing" ? PAGE_CHAIN_WORDS[lang].missing : hc.noStatus;
+  const state = page ? s.status?.trim() || "none" : "none";
   const label = escapeHtml(s.label);
+  let name: string;
+  if (page && !s.here)
+    name = `<a class="wiki-link pc-label" href="${escapeHtml(page.href)}" data-wiki-page="${escapeHtml(page.page)}" data-relpath="${escapeHtml(page.relPath)}">${label}</a>`;
   // The open page is no link: a link back to it is the one useless answer.
-  const name =
-    s.link && !s.here
-      ? `<a class="wiki-link pc-label" href="${escapeHtml(s.link.href)}" data-wiki-page="${escapeHtml(s.link.page)}" data-relpath="${escapeHtml(s.link.relPath)}">${label}</a>`
-      : s.link
-        ? `<span class="pc-label" aria-current="page">${label}</span>`
-        : `<span class="pc-label wiki-link-missing">${label}</span>`;
+  else if (page) name = `<span class="pc-label" aria-current="page">${label}</span>`;
+  // Out to the other wiki as the item linked, never a `wiki-link`: the shell
+  // reads those as pages of the wiki on screen (cross-wiki.ts).
+  else if (s.kind === "cross" && s.link)
+    name = `<a class="wiki-xlink pc-label" href="${escapeHtml(s.link.href)}" data-xwiki="${escapeHtml(s.link.page)}"${s.link.title ? ` title="${escapeHtml(s.link.title)}"` : ""}>${label}</a>`;
+  else if (s.kind === "missing") name = `<span class="pc-label wiki-link-missing">${label}</span>`;
+  else name = `<span class="pc-label">${label}</span>`;
   return (
-    `<li class="pc-stop pc-s-${escapeHtml(state)}${s.here ? " here" : ""}${s.link ? "" : " pc-missing"}">` +
+    `<li class="pc-stop pc-s-${escapeHtml(state)}${s.here ? " here" : ""}${KIND_CLASS[s.kind]}">` +
     `<span class="pc-dot" role="img" aria-label="${escapeHtml(word)}" title="${escapeHtml(`${s.label} — ${word}`)}"></span>` +
     name +
     (s.date ? `<span class="pc-date">${escapeHtml(s.date)}</span>` : "") +

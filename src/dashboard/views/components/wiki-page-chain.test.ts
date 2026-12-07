@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { renderWikiHtml } from "../../../wiki/render.ts";
 import type { WikiPageMeta } from "../../../wiki/store.ts";
+import type { CrossWikiTarget } from "../../../wiki/cross-wiki.ts";
 import { paintPageChains } from "./wiki-page-chain.ts";
 
 const META: Record<string, WikiPageMeta> = Object.fromEntries(
@@ -90,5 +91,48 @@ describe("paintPageChains", () => {
     paintPageChains(el, { pages: LISTING, currentRelPath: "plans/a.mdx", lang: "no" });
     expect(el.querySelectorAll(".pc-path")).toHaveLength(1);
     expect(peek.querySelector(".pc-path")).toBeNull();
+  });
+
+  test("only the missing-link span reads «ingen side»: a cross-wiki link keeps its link, other text is a neutral stop", () => {
+    const md = [
+      '<PageChain title="Blandet">',
+      "",
+      "1. [[plans/a|Alfa, 22.09]]",
+      "2. `wiki-b/plans/x.mdx`, 25.09",
+      "3. **Beta, 23.09**",
+      "4. Gamma, 29.09 (denne siden)",
+      "5. **Delta** (this page)",
+      "6. [[plans/borte|Borte, 01.10]]",
+      "",
+      "</PageChain>",
+    ].join("\n");
+    const other: CrossWikiTarget = { wiki: "b", spellings: ["wiki-b"], page: (rel) => (rel === "plans/x.mdx" ? { relPath: rel, title: "X" } : undefined) };
+    const doc = new Window().document;
+    doc.body.innerHTML = `<div class="wiki-article">${renderWikiHtml(md, (t) => META[t.replace(/\.mdx?$/, "")], { wiki: "w", crossWiki: [other] })}</div>`;
+    const el = doc.querySelector(".wiki-article") as unknown as HTMLElement;
+    paintPageChains(el, { pages: LISTING, currentRelPath: "plans/b.mdx", lang: "no" });
+    const got = Array.from(el.querySelectorAll(".pc-stop"), (s) => ({
+      cls: s.className,
+      label: s.querySelector(".pc-label")?.textContent,
+      href: s.querySelector("a.pc-label")?.getAttribute("href") ?? null,
+      date: s.querySelector(".pc-date")?.textContent ?? null,
+      dot: s.querySelector(".pc-dot")?.getAttribute("aria-label"),
+    }));
+    expect(got).toEqual([
+      { cls: "pc-stop pc-s-shipped", label: "Alfa", href: "/wiki?wiki=w&relPath=plans%2Fa.mdx", date: "22.09", dot: "Levert" },
+      { cls: "pc-stop pc-s-none pc-cross", label: "wiki-b/plans/x.mdx", href: "/wiki?wiki=b&relPath=plans%2Fx.mdx", date: "25.09", dot: "ingen status" },
+      { cls: "pc-stop pc-s-none pc-text", label: "Beta", href: null, date: "23.09", dot: "ingen status" },
+      { cls: "pc-stop pc-s-none pc-text", label: "Gamma", href: null, date: "29.09", dot: "ingen status" },
+      { cls: "pc-stop pc-s-none pc-text", label: "Delta", href: null, date: null, dot: "ingen status" },
+      { cls: "pc-stop pc-s-none pc-missing", label: "Borte", href: null, date: "01.10", dot: "ingen side" },
+    ]);
+    // The cross-wiki stop links out as the item did: no `wiki-link`, no `data-relpath`.
+    const x = el.querySelector(".pc-cross a.pc-label")!;
+    expect(x.classList.contains("wiki-xlink")).toBe(true);
+    expect(x.classList.contains("wiki-link")).toBe(false);
+    expect(x.hasAttribute("data-relpath")).toBe(false);
+    expect(x.getAttribute("data-xwiki")).toBe("b");
+    // «ingen side» is the missing span's word alone.
+    expect((el.querySelector(".pc-path")!.innerHTML.match(/ingen side/g) ?? []).length).toBe(2);
   });
 });

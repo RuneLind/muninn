@@ -20,6 +20,7 @@ describe("splitChainLabel", () => {
 });
 
 const stop = (label: string, over: Partial<ChainStop> = {}): ChainStop => ({
+  kind: "page",
   label,
   date: null,
   link: { href: `/wiki?relPath=${label}`, page: label, relPath: `plans/${label}.mdx` },
@@ -49,7 +50,7 @@ describe("pageChainPathHtml", () => {
         stop("A", { status: "shipped", date: "22.09" }),
         stop("B", { status: "in-flight", here: true }),
         stop("C", { status: "blocked" }),
-        stop("D", { link: null }),
+        stop("D", { kind: "missing", link: null }),
       ],
       "no",
     );

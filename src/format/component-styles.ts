@@ -1478,7 +1478,8 @@ export function pageChainCss(scope: string): string {
       text-align: center; padding: 0 0.2rem; font-size: 0.85em; line-height: 1.3; margin: 0;
     }
     ${s} .pc-stop::before {
-      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--border-secondary);
+      /* --text-dim, not --border-secondary: that drew 1.34:1 on the dark panel; dim clears 3:1 in both themes. */
+      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--text-dim);
     }
     ${s} .pc-stop:first-child::before { left: 50%; }
     ${s} .pc-stop:last-child::before { right: 50%; }
@@ -1497,12 +1498,22 @@ export function pageChainCss(scope: string): string {
     ${s} .pc-date { color: var(--text-muted); font-size: 0.9em; }
     ${s} .pc-here { color: var(--text-secondary); font-size: 0.85em; font-style: italic; }
     @container pc-path (max-width: 34rem) {
-      ${s} .pc-track { flex-direction: column; gap: 0.25rem; }
-      ${s} .pc-stop { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 0.4rem; text-align: left; padding: 0 0 0 0.1rem; }
+      ${s} .pc-track { flex-direction: column; }
+      /* Vertical: the dot alone in column 1, label, date and «denne siden»
+         stacked in column 2. The dot sits in row 1, so row 1 is at least its
+         height and the date (row 2) starts below the dot's bottom. Stops
+         abut (padding, no gap), so the connector is one unbroken line. */
+      ${s} .pc-stop {
+        display: grid; grid-template-columns: 1rem minmax(0, 1fr); column-gap: 0.4rem; align-items: start;
+        text-align: left; padding: 0 0 0.35rem 0;
+      }
+      ${s} .pc-stop:last-child { padding-bottom: 0; }
+      ${s} .pc-stop > * { grid-column: 2; }
+      ${s} .pc-stop > .pc-label { grid-row: 1; }
+      ${s} .pc-stop > .pc-dot { grid-column: 1; grid-row: 1; justify-self: center; margin: 0.2rem 0 0; }
       ${s} .pc-stop::before { top: 0; bottom: 0; left: calc(0.5rem - 1px); right: auto; width: 2px; height: auto; }
-      ${s} .pc-stop:first-child::before { top: 0.5rem; left: calc(0.5rem - 1px); }
-      ${s} .pc-stop:last-child::before { bottom: auto; height: 0.5rem; right: auto; }
-      ${s} .pc-dot { margin: 0 0.1rem 0 0; align-self: center; }
+      ${s} .pc-stop:first-child::before { top: 0.6rem; left: calc(0.5rem - 1px); }
+      ${s} .pc-stop:last-child::before { bottom: auto; height: 0.6rem; right: auto; }
     }
   `;
 }
