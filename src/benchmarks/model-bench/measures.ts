@@ -99,24 +99,28 @@ export function measureRun(args: {
   const byName: Record<string, number> = {};
   const read = new Set<string>();
   const found = new Set<string>();
+  /** Every page wiki-sok served this turn, the index included: what links and MELOSYS keys may rest on. */
+  const served = new Set<string>();
   let indexReads = 0;
+  const isIndex = (rel: string) => rel.toLowerCase() === INDEX_PAGE;
   for (const call of args.toolCalls) {
     const name = normaliseToolName(call.name);
     byName[name] = (byName[name] ?? 0) + 1;
     if (name === "fagwiki_les") {
       const rel = pageReadInOutput(call.output);
-      if (rel === INDEX_PAGE) indexReads++;
+      if (rel) served.add(rel);
+      if (rel && isIndex(rel)) indexReads++;
       else if (rel) read.add(rel);
     } else if (name === "fagwiki_sok") {
-      for (const p of pagesInSearchOutput(call.output)) if (p !== INDEX_PAGE) found.add(p);
+      for (const p of pagesInSearchOutput(call.output)) if (!isIndex(p)) found.add(p);
     }
   }
   const links = linkedPages(args.answer);
-  const linksReadThisTurn = links.filter((l) => read.has(l)).length;
+  const linksReadThisTurn = links.filter((l) => served.has(l)).length;
   const linksResolving = links.filter((l) => pageFile(args.stagingRoot, l) !== null).length;
 
   const sourced = new Set<string>(args.question.match(MELOSYS_KEY) ?? []);
-  for (const rel of read) {
+  for (const rel of served) {
     const file = pageFile(args.stagingRoot, rel);
     if (!file) continue;
     for (const key of readFileSync(file, "utf8").match(MELOSYS_KEY) ?? []) sourced.add(key);

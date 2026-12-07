@@ -99,6 +99,24 @@ describe("measureRun on the synthetic fixture", () => {
     expect(m.noPageRead).toBe(true);
   });
 
+  test("the index read this turn still sources its MELOSYS keys and its own link", () => {
+    const indexRoot = stagingCopy();
+    writeFileSync(join(indexRoot, "index.md"), "# Indeks\n\n- [[begreper/Trekkspillregelen]] (MELOSYS-4004)\n");
+    const calls: CapturedToolCall[] = [{ name: "fagwiki_les", input: '{"relPath":"index.md"}', output: readOutput("index.md", 1), durationMs: 1 }];
+    const m = measureRun({ question: "", answer: `Se MELOSYS-4004 i [indeksen](${link("index.md")}).`, toolCalls: calls, stagingRoot: indexRoot });
+    expect(m.unsourcedMelosysKeys).toEqual([]);
+    expect(m.linksReadThisTurn).toBe(1);
+    expect(m.linksNotRead).toBe(0);
+    expect(m.pagesRead).toEqual([]);
+  });
+
+  test("the index in another case is still the index", () => {
+    const calls: CapturedToolCall[] = [{ name: "fagwiki_les", input: '{"relPath":"INDEX.md"}', output: readOutput("INDEX.md", 1), durationMs: 1 }];
+    const m = measureRun({ question: "", answer: "", toolCalls: calls, stagingRoot: root });
+    expect(m.indexReads).toBe(1);
+    expect(m.pagesRead).toEqual([]);
+  });
+
   test("a refused read is not a page read (P3), on either connector's error shape", () => {
     const refused = [
       { name: "fagwiki_les", input: '{"relPath":"index.md"}', output: AVVIST_ROT, durationMs: 1 },
