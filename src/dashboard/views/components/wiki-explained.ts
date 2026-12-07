@@ -213,13 +213,19 @@ let others: { page: string; links: OtherPageLink[] } | null = null;
 let othersLoading = "";
 
 const pageKey = () => (deps ? `${deps.wiki()}\n${deps.relPath() ?? ""}` : "");
+/** «On other pages»'s key: the page and the user and bot its read was for, so a
+ *  «Runs as» pick drops the previous user's links and reads again (F10). */
+function othersKey(): string {
+  const d = discussionHere();
+  return `${pageKey()}\n${d?.userId ?? ""}\n${d?.bot ?? ""}`;
+}
 
 /** /chat's thread list for the thread's user and bot: this wiki's other open
  *  page threads (a Trace thread has a key and no path), each linked to open
  *  at its current card. Read when the tab is shown, once per page shown. */
 async function loadOthers(): Promise<void> {
   const d = discussionHere();
-  const page = pageKey();
+  const page = othersKey();
   if (!deps || !d?.userId || !d.bot || othersLoading === page || others?.page === page) return;
   othersLoading = page;
   const wiki = deps.wiki();
@@ -234,7 +240,7 @@ async function loadOthers(): Promise<void> {
   } finally {
     if (othersLoading === page) othersLoading = "";
   }
-  if (pageKey() !== page) return;
+  if (othersKey() !== page) return;
   others = { page, links };
   schedule();
 }
@@ -265,7 +271,7 @@ function paintList(groups: ExplainedGroup[]): void {
   if (!body) return;
   const d = discussionHere();
   const html =
-    explainedListHtml(groups, { placed, chatHref: discussPopOutHrefHere(), others: others?.page === pageKey() ? others.links : null, now: Date.now(), read: explainedRead(d), outcomes: outcomesFor(groups) }) +
+    explainedListHtml(groups, { placed, chatHref: discussPopOutHrefHere(), others: others?.page === othersKey() ? others.links : null, now: Date.now(), read: explainedRead(d), outcomes: outcomesFor(groups) }) +
     beforeThreadsHtml(d?.oneShot);
   if (body.dataset.drawn !== html) {
     // «Before threads» stays open across a repaint the reader opened it for.

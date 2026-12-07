@@ -58,6 +58,13 @@ export function viewIsLive(t: number): boolean {
   return t === token && leaving !== token;
 }
 
+/** A write's follow-up reload, run only while the view `t` (taken when the
+ *  write started) is still live: a reader who has since opened another page or
+ *  view is not pulled back to the written one (2026-12-07 review, F9). */
+export function reloadIfLive(t: number, reload: () => void): void {
+  if (viewIsLive(t)) reload();
+}
+
 /** A page fetch's hold on the pane, from its start to its response. */
 export interface PageEntry {
   /** May the response no longer paint: a later page fetch started, or a view was entered? */

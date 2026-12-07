@@ -114,6 +114,8 @@ export function createJobFollower(deps: JobFollowerDeps, pollMs = DSC_JOB_POLL_M
     followed.delete(jobId);
   };
   const schedule = () => {
+    // A stopped loop keeps no failures: the next capture starts with a full allowance (F13).
+    if (followed.size === 0) fails = 0;
     if (scheduled || followed.size === 0) return;
     scheduled = true;
     deps.setTimer(() => void tick(), pollMs);
@@ -127,7 +129,11 @@ export function createJobFollower(deps: JobFollowerDeps, pollMs = DSC_JOB_POLL_M
       jobs = await deps.fetchJobs();
       fails = 0;
     } catch {
-      if (++fails >= DSC_JOB_POLL_MAX_FAILS) for (const id of judged()) settle(id, { end: "lost" });
+      if (++fails >= DSC_JOB_POLL_MAX_FAILS) {
+        for (const id of judged()) settle(id, { end: "lost" });
+        // The give-up is spent on the jobs it settled; one followed during the last poll starts afresh.
+        fails = 0;
+      }
       return schedule();
     }
     const byId = new Map(jobs.map((j) => [j.id, j]));

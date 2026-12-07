@@ -98,6 +98,8 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: unknow
     body = { meta: LISTING.pages.find((p) => p.relPath === rel) ?? LISTING.pages[0], html: `<h1>${rel}</h1><p>Body.</p>`, outgoing: [], backlinks: [], hash: "h-" + rel };
   } else if (url.pathname === "/api/wiki/graph") body = { nodes: [], edges: [] };
   else if (url.pathname === "/api/wiki/factcheck/append") body = { written: true };
+  else if (url.pathname === "/api/wiki/factcheck/integrate") body = { edits: [{ claimIndex: 1, verdict: "❌", old: "Body.", new: "Body, corrected.", reason: "the check" }], dropped: [], hasSentinelBlock: false };
+  else if (url.pathname === "/api/wiki/factcheck/integrate/apply") body = { applied: 1, committed: true };
   else if (url.pathname === "/api/wiki/remember" && init?.method === "POST") {
     rememberPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
     body = { saved: true, summary: "sum:" + String(rememberPosts.at(-1)!.question) };
@@ -590,5 +592,60 @@ describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell"
     histItem("Kept after reload?").click();
     expect(doc().getElementById("wikiRememberBar")!.textContent).toBe("✓ Remembered: sum:Kept after reload?");
     expect(doc().getElementById("wikiRememberBtn")).toBe(null);
+  });
+  // Architecture review 2026-12-07 (the 11-16 review's open defect, F9's class):
+  // a fact-check write's reload of the checked page runs only while the view it
+  // was pressed in is live. Here the reader clicks another page (its fetch held,
+  // so the relPath has not moved) while the write's POST is held.
+  const factCheckK = async (): Promise<void> => {
+    popTo("/wiki?wiki=w&relPath=k.md");
+    await until(() => !!doc().querySelector("#articleWrap .wiki-article h1#kmd"), "k.md to render");
+    const ME = g.MouseEvent as typeof MouseEvent;
+    doc().getElementById("wikiFactcheckArticleBtn")!.dispatchEvent(new ME("mousedown", { bubbles: true, cancelable: true }));
+    FakeEventSource.all.at(-1)!.emit("done", { answer: "### ❌ Claim 1/1 — claim\n\nWrong.\n", cited: [], baseHash: "h-k.md" });
+  };
+  /** Click p.md in the rail with its page fetch held; resolves once that fetch started. */
+  const leaveForP = async (): Promise<() => void> => {
+    const releaseP = hold("/api/wiki/page?relPath=p.md");
+    fetched.length = 0;
+    doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="p.md"]')!.click();
+    await until(() => fetched.some((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=p.md")), "the p.md fetch");
+    return releaseP;
+  };
+  const landsOnP = async (): Promise<void> => {
+    await until(() => !!doc().querySelector("#articleWrap h1#pmd"), "p.md to render");
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+    expect(doc().querySelector("#articleWrap h1#pmd")).not.toBe(null);
+    expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md"))).toEqual([]);
+  };
+
+  test("a fact-check append that lands after the reader clicked another page does not reload the checked page over it", async () => {
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    const releaseP = await leaveForP();
+    releaseAppend();
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 20));
+    releaseP();
+    await landsOnP();
+  });
+
+  test("an integrate Apply that lands after the reader clicked another page does not reload the checked page over it", async () => {
+    const ctl = await import("../components/wiki-ask-controller.ts");
+    await factCheckK();
+    await until(() => !!doc().getElementById("wikiFactcheckIntegrateBtn") && !(doc().getElementById("wikiFactcheckIntegrateBtn") as HTMLButtonElement).disabled, "the integrate button to enable");
+    await ctl.submitFactcheckIntegrate();
+    const releaseApply = hold("/api/wiki/factcheck/integrate/apply?relPath=null");
+    fetched.length = 0;
+    const applying = ctl.acceptFactcheckIntegrate();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/integrate/apply")), "the apply POST");
+    const releaseP = await leaveForP();
+    releaseApply();
+    await applying;
+    releaseP();
+    await landsOnP();
   });
 });

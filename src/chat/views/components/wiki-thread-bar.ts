@@ -205,7 +205,12 @@ export function wikiThreadBarScript(): string {
       btn.onclick = async function() {
         var id = btn.getAttribute('data-wiki-earlier');
         if (!id || id === activeThreadId) return;
+        // Selected only where the click was made: a newer thread pick or a
+        // user switch while the look-up runs wins (F11).
+        var fromThread = activeThreadId;
+        var fromConv = activeConvId;
         await lookUpLinkedThread(id);
+        if (activeThreadId !== fromThread || activeConvId !== fromConv) return;
         if (findThread(id)) selectThread(id);
       };
     });
@@ -254,7 +259,8 @@ export function wikiThreadBarScript(): string {
     // A thread closed elsewhere is just as closed here.
     if (error && !/no live wiki thread/.test(error)) {
       if (btn) btn.disabled = false;
-      wikiBarError('Start over failed: ' + error + '.');
+      // The bar shown is another thread's once the reader moved on (F12).
+      if (activeThreadId === threadId) wikiBarError('Start over failed: ' + error + '.');
       return;
     }
     wikiThreadClosedHere(threadId, null);

@@ -260,7 +260,8 @@
       "src/video/short-video.test.ts",
       "src/watchers/email.test.ts",
       "src/youtube/summarizer.test.ts",
-      "src/vimeo/captions.test.ts"
+      "src/vimeo/captions.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts"
     ],
     [
       "unit-3",
