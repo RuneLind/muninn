@@ -17,6 +17,12 @@
  * ({@link rootTails}). The alias is what makes a path written on one machine
  * resolve on another, where the root lies elsewhere.
  *
+ * Only an alias takes ANY prefix. On a tail match the written text up to and
+ * including the tail must be a whole-segment suffix of the registered root,
+ * after a leading `~/` and any run of `./` and `../` (D8, {@link namesRoot}):
+ * with two wikis registered a root `…/x/wiki` has the tail `wiki`, and
+ * `src/wiki/CLAUDE.md` in a code repo linked to that wiki's `CLAUDE.md`.
+ *
  * Pure: no I/O. `cross-wiki-targets.ts` builds the targets from the registry.
  */
 
@@ -38,6 +44,9 @@ export interface CrossWikiTarget {
   wiki: string;
   /** Root spellings: `/`-separated, no leading or trailing `/`. */
   spellings: readonly string[];
+  /** Set when the registered root's tail is one of `spellings` and no alias:
+   *  a match on `tail` must then name `root` ({@link namesRoot}). */
+  rootTail?: { tail: string; root: string };
   /** The page at a wiki-relative path, or undefined. */
   page: (rel: string) => CrossWikiPage | undefined;
 }
@@ -82,6 +91,22 @@ export function splitPathSpan(text: string): { path: string; anchor?: string } |
   return { path: m[1]!, ...(anchor ? { anchor } : {}) };
 }
 
+/**
+ * Does `written` (a path's text up to and including a root tail) name `root`:
+ * after a leading `~/` and any run of `./` and `../`, is it a suffix of the
+ * root in whole segments? A leading `/` and doubled slashes are dropped, so an
+ * absolute path is held to the same suffix rule. NFC on both sides.
+ */
+export function namesRoot(written: string, root: string): boolean {
+  const segs = written.normalize("NFC").replace(/\\/g, "/").split("/").filter(Boolean);
+  if (segs[0] === "~") segs.shift();
+  while (segs[0] === "." || segs[0] === "..") segs.shift();
+  const rootSegs = normalizeSpelling(root).split("/").filter(Boolean);
+  if (segs.length === 0 || segs.length > rootSegs.length) return false;
+  const off = rootSegs.length - segs.length;
+  return segs.every((s, i) => s === rootSegs[off + i]);
+}
+
 /** Is `rel` a plain forward path: no empty, `.` or `..` segment. */
 function plainRel(rel: string): boolean {
   return rel !== "" && rel.split("/").every((s) => s !== "" && s !== "." && s !== "..");
@@ -92,19 +117,21 @@ function plainRel(rel: string): boolean {
  * occurrence first, whose page exists. With no page anywhere, the first
  * candidate is reported `dead` (the lint's finding; the renderer draws
  * nothing). Null when the path carries no target's spelling at a segment
- * boundary.
+ * boundary (a root tail only where the text before it names the root).
  */
 export function resolveCrossWikiPath(path: string, targets: readonly CrossWikiTarget[]): CrossWikiHit | null {
   const p = path.normalize("NFC").replace(/\\/g, "/");
   if (!/\.mdx?$/.test(p)) return null;
   const candidates: { wiki: string; rel: string; len: number; at: number; page: CrossWikiTarget["page"] }[] = [];
   for (const t of targets) {
+    const tail = t.rootTail ? normalizeSpelling(t.rootTail.tail) : null;
     for (const raw of t.spellings) {
       const s = normalizeSpelling(raw);
       if (!s) continue;
       const needle = `${s}/`;
       for (let at = p.indexOf(needle); at !== -1; at = p.indexOf(needle, at + 1)) {
         if (at > 0 && p[at - 1] !== "/") continue;
+        if (s === tail && !namesRoot(p.slice(0, at + s.length), t.rootTail!.root)) continue;
         const rel = p.slice(at + needle.length);
         if (plainRel(rel)) candidates.push({ wiki: t.wiki, rel, len: s.length, at, page: t.page });
       }

@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDirSync } from "../test/temp-dir.ts";
-import { resolveCrossWikiPath } from "./cross-wiki.ts";
+import { resolveCrossWikiPath, resolveCrossWikiSpan } from "./cross-wiki.ts";
 import { clearCrossWikiAliasMemo, crossWikiSpellings, crossWikiTargets } from "./cross-wiki-targets.ts";
 import { readWikiReaderConfig, type WikiIndex } from "./store.ts";
 
@@ -93,5 +93,69 @@ describe("crossWikiTargets", () => {
   test("a registry without the other wiki gives no target: the read scope decides", async () => {
     const targets = await crossWikiTargets({ registry: [{ name: "kode", root: kode }], ownRoot: kode, text: "`huginn-nav/wiki/concepts/Lovvalg.md`", getIndex: getIndex([]) });
     expect(targets).toEqual([]);
+  });
+});
+
+// D8: a root-tail match must be a whole-segment suffix of the registered root.
+// With two wikis the one at `…/x/wiki` gets the tail `wiki`, and a code-repo
+// path such as `src/wiki/CLAUDE.md` linked to that wiki's CLAUDE.md.
+describe("a root tail names the registered root (D8)", () => {
+  const xwiki = "/tmp/a/x/wiki";
+  const kodeRoot = "/tmp/a/kode";
+  const registry = [
+    { name: "x", root: xwiki },
+    { name: "kode", root: kodeRoot },
+  ];
+  const getIndex = async (root: string) => (root === xwiki ? fakeIndex({ "CLAUDE.md": "X claude", "page.md": "Page" }) : fakeIndex({}));
+  const from = async (ownRoot: string) => crossWikiTargets({ registry, ownRoot, text: null, getIndex });
+
+  test("the tail is `wiki`, and a code-repo path ending in it does not link", async () => {
+    const targets = await from(kodeRoot);
+    expect(targets.map((t) => t.spellings)).toEqual([["wiki"]]);
+    expect(resolveCrossWikiSpan("src/wiki/CLAUDE.md", targets)).toBeNull();
+  });
+
+  test("the full absolute root still links", async () => {
+    const targets = await from(kodeRoot);
+    expect(resolveCrossWikiSpan("/tmp/a/x/wiki/CLAUDE.md", targets)).toMatchObject({ kind: "page", wiki: "x", page: { relPath: "CLAUDE.md" } });
+    expect(resolveCrossWikiSpan("wiki/CLAUDE.md:3", targets)).toMatchObject({ kind: "page", wiki: "x" });
+  });
+
+  test("a `~/`, `./` or any run of `../` before a real suffix links", async () => {
+    const targets = await from(kodeRoot);
+    for (const path of ["~/a/x/wiki/page.md", "./x/wiki/page.md", "../x/wiki/page.md", "../../../a/x/wiki/page.md", "../tmp/a/x/wiki/page.md"]) {
+      expect([path, resolveCrossWikiSpan(path, targets)?.kind]).toEqual([path, "page"]);
+    }
+  });
+
+  test("a prefix that is not a suffix of the root does not link", async () => {
+    const targets = await from(kodeRoot);
+    expect(resolveCrossWikiSpan("other/x/wiki/page.md", targets)).toBeNull();
+    expect(resolveCrossWikiSpan("~/other/x/wiki/page.md", targets)).toBeNull();
+    expect(resolveCrossWikiSpan("/srv/a/x/wiki/page.md", targets)).toBeNull();
+  });
+
+  test("whole segments, not characters", async () => {
+    const targets = await from(kodeRoot);
+    expect(resolveCrossWikiSpan("xwiki/page.md", targets)).toBeNull();
+    // `p/a/x/wiki` is a character suffix of `tmp/a/x/wiki`, not a segment suffix.
+    expect(resolveCrossWikiSpan("p/a/x/wiki/page.md", targets)).toBeNull();
+  });
+
+  test("a rootAliases spelling takes any prefix, also one equal to the tail", async () => {
+    const aliased = path.join(base, "c", "wiki");
+    mkdirSync(aliased, { recursive: true });
+    writeFileSync(path.join(aliased, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["wiki", "huginn-nav/wiki"] }));
+    const targets = await crossWikiTargets({
+      registry: [
+        { name: "x", root: aliased },
+        { name: "kode", root: kodeRoot },
+      ],
+      ownRoot: kodeRoot,
+      text: null,
+      getIndex: async () => fakeIndex({ "page.md": "Page" }),
+    });
+    expect(resolveCrossWikiSpan("anything/at/all/huginn-nav/wiki/page.md", targets)).toMatchObject({ kind: "page", wiki: "x" });
+    expect(resolveCrossWikiSpan("src/wiki/page.md", targets)).toMatchObject({ kind: "page", wiki: "x" });
   });
 });

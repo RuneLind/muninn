@@ -35,24 +35,44 @@ export function clearCrossWikiAliasMemo(): void {
   aliasMemo.clear();
 }
 
+/** Each registered wiki's root tail and its normalized aliases. */
+async function spellingParts(
+  registry: readonly CrossWikiRegistryEntry[],
+  now: number,
+): Promise<Map<string, { tail: string; aliases: string[] }>> {
+  const tails = rootTails(registry);
+  const out = new Map<string, { tail: string; aliases: string[] }>();
+  for (const e of registry) {
+    const aliases = (await rootAliasesOf(e.root, now)).map(normalizeSpelling).filter(Boolean);
+    out.set(e.name, { tail: normalizeSpelling(tails.get(e.name)!), aliases });
+  }
+  return out;
+}
+
 /** Every registered wiki's root spellings: its root's tail, then its aliases. */
 export async function crossWikiSpellings(
   registry: readonly CrossWikiRegistryEntry[],
   now: number = Date.now(),
 ): Promise<Map<string, string[]>> {
-  const tails = rootTails(registry);
   const out = new Map<string, string[]>();
-  for (const e of registry) {
-    const aliases = await rootAliasesOf(e.root, now);
-    out.set(e.name, [...new Set([tails.get(e.name)!, ...aliases].map(normalizeSpelling).filter(Boolean))]);
+  for (const [name, { tail, aliases }] of await spellingParts(registry, now)) {
+    out.set(name, [...new Set([tail, ...aliases].filter(Boolean))]);
   }
   return out;
 }
 
-export function targetFromIndex(wiki: string, spellings: readonly string[], index: WikiIndex): CrossWikiTarget {
+/** `rootTail`: the root and its tail, when the tail must name the root (D8);
+ *  omitted, every spelling takes any prefix. */
+export function targetFromIndex(
+  wiki: string,
+  spellings: readonly string[],
+  index: WikiIndex,
+  rootTail?: CrossWikiTarget["rootTail"],
+): CrossWikiTarget {
   return {
     wiki,
     spellings,
+    ...(rootTail ? { rootTail } : {}),
     page: (rel) => {
       const meta = index.resolveRelPath(rel);
       return meta ? { relPath: meta.relPath, title: displayTitleOf(meta) } : undefined;
@@ -74,15 +94,18 @@ export async function crossWikiTargets(opts: {
   getIndex?: (root: string) => Promise<WikiIndex | null>;
 }): Promise<CrossWikiTarget[]> {
   const getIndex = opts.getIndex ?? ((root: string) => getWikiIndex({ root }));
-  const spellings = await crossWikiSpellings(opts.registry);
+  const parts = await spellingParts(opts.registry, Date.now());
   const text = opts.text?.normalize("NFC").replace(/\\/g, "/") ?? null;
   const out: CrossWikiTarget[] = [];
   for (const e of opts.registry) {
     if (sameWikiRoot(e.root, opts.ownRoot)) continue;
-    const mine = spellings.get(e.name) ?? [];
+    const { tail, aliases } = parts.get(e.name)!;
+    const mine = [...new Set([tail, ...aliases].filter(Boolean))];
     if (text !== null && !mine.some((s) => text.includes(`${s}/`))) continue;
     const index = await getIndex(e.root);
-    if (index) out.push(targetFromIndex(e.name, mine, index));
+    // A tail that is also an alias takes any prefix, as the alias does.
+    const rootTail = tail && !aliases.includes(tail) ? { tail, root: e.root } : undefined;
+    if (index) out.push(targetFromIndex(e.name, mine, index, rootTail));
   }
   return out;
 }
