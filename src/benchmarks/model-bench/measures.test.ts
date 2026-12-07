@@ -87,6 +87,18 @@ describe("measureRun on the synthetic fixture", () => {
     expect(m.unsourcedMelosysKeys).toEqual(["MELOSYS-1001"]);
   });
 
+  test("reading or finding the index is navigation: counted apart, not as a page", () => {
+    const calls: CapturedToolCall[] = [
+      { name: "wiki-sok-fagwiki_les", input: '{"relPath":"index.md"}', output: readOutput("index.md", 1), durationMs: 1 },
+      { name: "wiki-sok-fagwiki_sok", input: '{"tekst":"x"}', output: `index.md:3: - [[begreper/Trekkspillregelen]]\n  lenke: ${link("index.md")}`, durationMs: 1 },
+    ];
+    const m = measureRun({ question: "", answer: "", toolCalls: calls, stagingRoot: root });
+    expect(m.pagesRead).toEqual([]);
+    expect(m.pagesFound).toEqual([]);
+    expect(m.indexReads).toBe(1);
+    expect(m.noPageRead).toBe(true);
+  });
+
   test("a refused read is not a page read (P3), on either connector's error shape", () => {
     const refused = [
       { name: "fagwiki_les", input: '{"relPath":"index.md"}', output: AVVIST_ROT, durationMs: 1 },
@@ -116,7 +128,7 @@ describe("parsers", () => {
 
 describe("armRows", () => {
   const measures = (pagesRead: string[]) => ({
-    toolCalls: 2, toolCallsByName: {}, pagesRead, pagesFound: [], links: [], linksReadThisTurn: 1, linksResolving: 1,
+    toolCalls: 2, toolCallsByName: {}, pagesRead, pagesFound: [], indexReads: 0, links: [], linksReadThisTurn: 1, linksResolving: 1,
     linksNotRead: 0, noPageRead: pagesRead.length === 0, unsourcedMelosysKeys: [],
   });
   const run = (over: Partial<ScoredRun>): ScoredRun => ({

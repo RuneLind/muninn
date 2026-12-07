@@ -8,6 +8,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
 export const FAGWIKI_NAME = "melosys-fagwiki";
+/** The wiki's index: reading it is navigation, so it is counted apart from pages (Copilot models read it every run, Flash never). */
+export const INDEX_PAGE = "index.md";
 
 export interface CapturedToolCall {
   /** The name as the connector reported it: `fagwiki_les` on openai-compat, `wiki-sok-fagwiki_les` on Copilot. */
@@ -22,8 +24,10 @@ export interface CapturedToolCall {
 export interface RunMeasures {
   toolCalls: number;
   toolCallsByName: Record<string, number>;
+  /** Content pages read this turn; the index is in `indexReads`. */
   pagesRead: string[];
   pagesFound: string[];
+  indexReads: number;
   links: string[];
   linksReadThisTurn: number;
   linksResolving: number;
@@ -95,14 +99,16 @@ export function measureRun(args: {
   const byName: Record<string, number> = {};
   const read = new Set<string>();
   const found = new Set<string>();
+  let indexReads = 0;
   for (const call of args.toolCalls) {
     const name = normaliseToolName(call.name);
     byName[name] = (byName[name] ?? 0) + 1;
     if (name === "fagwiki_les") {
       const rel = pageReadInOutput(call.output);
-      if (rel) read.add(rel);
+      if (rel === INDEX_PAGE) indexReads++;
+      else if (rel) read.add(rel);
     } else if (name === "fagwiki_sok") {
-      for (const p of pagesInSearchOutput(call.output)) found.add(p);
+      for (const p of pagesInSearchOutput(call.output)) if (p !== INDEX_PAGE) found.add(p);
     }
   }
   const links = linkedPages(args.answer);
@@ -122,6 +128,7 @@ export function measureRun(args: {
     toolCallsByName: byName,
     pagesRead: [...read],
     pagesFound: [...found],
+    indexReads,
     links,
     linksReadThisTurn,
     linksResolving,
@@ -160,6 +167,7 @@ export interface ArmRow {
   toolCalls: number;
   pagesRead: number;
   pagesFound: number;
+  indexReads: number;
   linksReadThisTurn: number;
   linksResolving: number;
   linksNotRead: number;
@@ -209,6 +217,7 @@ export function armRows(runs: ScoredRun[]): ArmRow[] {
         toolCalls: sum(m.map((x) => x.toolCalls)),
         pagesRead: sum(m.map((x) => x.pagesRead.length)),
         pagesFound: sum(m.map((x) => x.pagesFound.length)),
+        indexReads: sum(m.map((x) => x.indexReads)),
         linksReadThisTurn: sum(m.map((x) => x.linksReadThisTurn)),
         linksResolving: sum(m.map((x) => x.linksResolving)),
         linksNotRead: sum(m.map((x) => x.linksNotRead)),
@@ -227,14 +236,14 @@ export function armRows(runs: ScoredRun[]): ArmRow[] {
 export function armTable(rows: ArmRow[]): string {
   const head = [
     "Arm", "Scope", "Runs", "Failed", "Median s", "Slowest s", "Median setup s", "Median model s",
-    "Tool calls", "Pages read", "Pages found", "Links read this turn", "Links resolving", "Links not read",
+    "Tool calls", "Pages read", "Pages found", "Index reads", "Links read this turn", "Links resolving", "Links not read",
     "Runs with no page read", "Cut off", "Input tokens", "Output tokens", "Unsourced MELOSYS keys", "USD",
   ];
   const lines = [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`];
   for (const r of rows) {
     lines.push(`| ${[
       r.arm, r.scope, r.runs, r.failed, r.medianS, r.slowestS, r.medianSetupS, r.medianModelS,
-      r.toolCalls, r.pagesRead, r.pagesFound, r.linksReadThisTurn, r.linksResolving, r.linksNotRead,
+      r.toolCalls, r.pagesRead, r.pagesFound, r.indexReads, r.linksReadThisTurn, r.linksResolving, r.linksNotRead,
       r.runsNoPageRead, r.cutOff, r.inputTokens, r.outputTokens, r.unsourcedMelosysKeys,
       r.costUsd === null ? "—" : r.costUsd.toFixed(2),
     ].join(" | ")} |`);
