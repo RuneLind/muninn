@@ -60,7 +60,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveCliDatabaseUrl, DATABASE_URL_ENV_NAMES } from "./database-url.ts";
 import { openPostgres, parsePostgresUrl } from "./postgres-connection.ts";
-import type { BehindEvidence, PendingMigrationCreator, SchemaState } from "./schema-state.ts";
+import type { BehindEvidence, SchemaState } from "./schema-state.ts";
 import {
   classifySchemaState,
   LEDGER_TABLE,
@@ -73,7 +73,7 @@ import {
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
-import { DatabaseUrlError, runMigrations } from "./migrate.ts";
+import { DatabaseUrlError, isMigrationFilename, runMigrations } from "./migrate.ts";
 
 /** Same budget and reason as ./require-provisioned.ts: under `kubectl debug
  *  --copy-to` the Cloud SQL proxy sidecar starts alongside this process, so a
@@ -245,64 +245,25 @@ export function describeUnusableState(
     };
   }
 
-  const named = (rows: readonly PendingMigrationCreator[]) => rows.map((p) => `    ${p.table} (${p.migration})`);
-  const doNotMigrate = [
-    "  Do NOT run `bun db/migrate.ts` either: it would re-run migrations this schema already",
-    "  carries, and a migration that is not idempotent fails or changes data twice.",
-  ];
-
   switch (classifyIncomplete(state, evidence)) {
-    case "no-ledger":
+    case "failed-provisioning":
       return {
         summary,
         remedy: [
           ...doNotBaseline,
-          "  `schema_migrations` is missing too, and a database that is merely behind a newer",
-          "  image always has it — so the migrator is not the fix here.",
-          "",
+          "  `schema_migrations` is missing too. It is db/init.sql's last table, so this is what a",
+          "  `psql -f db/init.sql` that died mid-file leaves (psql without `-1` is not atomic).",
           ...lastResortDrop(),
         ],
       };
-    case "empty-ledger":
+    case "ledger-missing":
       return {
         summary,
         remedy: [
-          ...doNotBaseline,
-          "  `schema_migrations` is empty, so nothing records which migrations this schema carries.",
-          ...doNotMigrate,
-          "  Restore `schema_migrations` from a backup, or provision a fresh database.",
-        ],
-      };
-    case "ledger-lags":
-      return {
-        summary,
-        remedy: [
-          "  `schema_migrations` records fewer migrations than this schema carries:",
-          ...(evidence.pendingBelowRecorded.length > 0
-            ? [`    unrecorded below the highest recorded version: ${evidence.pendingBelowRecorded.join(", ")}`]
-            : []),
-          ...(evidence.pendingCreatesPresent.length > 0
-            ? [`    unrecorded migrations create tables that exist: ${evidence.pendingCreatesPresent.join(", ")}`]
-            : []),
-          ...doNotMigrate,
-          "  Compare each unrecorded migration with the schema, and record the ones it carries:",
-          "    INSERT INTO schema_migrations (version, name) VALUES ('<NNN>', '<name>');",
-          "",
-          ...doNotBaseline,
-        ],
-      };
-    case "applied-but-missing":
-      return {
-        summary,
-        remedy: [
-          "  These tables are missing although the migration that creates each is recorded as applied:",
-          ...named(evidence.appliedCreatesMissing),
-          "  That migration did not create the table, or the table was dropped by hand. An applied",
-          "  migration never runs again, editing it included: add a NEW migration that creates the",
-          "  table (`CREATE TABLE IF NOT EXISTS …`), or restore it from a backup.",
-          "  Do NOT drop the schema: the rest of it is intact.",
-          "",
-          ...doNotBaseline,
+          "  Only `schema_migrations` is missing; every other table db/init.sql declares is here.",
+          "  It was dropped, or this role has no privilege on it (a table a role cannot see reads",
+          "  as missing). Check the role's grants, or restore `schema_migrations` from a backup.",
+          ...doNotRepair,
         ],
       };
     case "behind":
@@ -313,7 +274,7 @@ export function describeUnusableState(
         remedy: [
           "  The schema is behind this image: every missing table is created by a migration",
           "  this database has not applied:",
-          ...named(evidence.pending),
+          ...evidence.pending.map((p) => `    ${p.table} (${p.migration})`),
           "  Run the migrations:",
           "",
           "    bun db/migrate.ts",
@@ -321,24 +282,49 @@ export function describeUnusableState(
           "  The container's entrypoint does this by itself on its next start.",
         ],
       };
-    case "half-applied":
-      return {
-        summary,
-        remedy: [
-          ...doNotBaseline,
-          ...(evidence.pending.length > 0
-            ? [
-                "  Unapplied migrations create some of the missing tables, but not all of them:",
-                ...named(evidence.pending),
-                "",
-              ]
-            : []),
-          "  The other missing tables come only from db/init.sql, which no migration recreates.",
-          ...lastResortDrop(),
-        ],
-      };
+    case "needs-repair":
+      return { summary, remedy: [...whatWasFound(state, evidence), ...doNotRepair] };
   }
 }
+
+/** What the ledger and db/migrations/ say about each missing table, as facts. */
+function whatWasFound(
+  state: Extract<SchemaState, { kind: "incomplete" }>,
+  evidence: BehindEvidence,
+): string[] {
+  const pending = new Map(evidence.pending.map((p) => [p.table, p.migration]));
+  const recorded = new Map(evidence.appliedCreatesMissing.map((p) => [p.table, p.migration]));
+  const lines = ["  What was found:"];
+  if (evidence.recorded === 0) lines.push("    `schema_migrations` has no rows, so nothing records which migrations ran.");
+  for (const table of state.missing) {
+    const origin = pending.has(table)
+      ? `created by ${pending.get(table)}, not yet applied`
+      : recorded.has(table)
+        ? `created by ${recorded.get(table)}, recorded as applied`
+        : "created only by db/init.sql, by no migration";
+    lines.push(`    ${table}: ${origin}`);
+  }
+  if (evidence.pendingBelowRecorded.length > 0) {
+    lines.push(`    unrecorded migrations below the highest recorded one: ${evidence.pendingBelowRecorded.join(", ")}`);
+  }
+  if (evidence.pendingCreatesPresent.length > 0) {
+    lines.push(`    unrecorded migrations create tables that exist: ${evidence.pendingCreatesPresent.join(", ")}`);
+  }
+  lines.push("    (a table this role has no privilege on reads as missing)", "");
+  return lines;
+}
+
+/** The refusal for every state a person has to look at. It names no command
+ *  that can destroy data or replay migrations on a database that holds data. */
+const doNotRepair = [
+  "",
+  "  Repair it by hand: compare the schema with db/init.sql and db/migrations/. A missing",
+  "  table can be created from its CREATE TABLE there; a migration the schema already",
+  "  carries can be recorded in `schema_migrations`, and one it lacks applied by hand and",
+  "  then recorded; data comes back only from a backup.",
+  "  Do NOT run `bun db/migrate.ts`, `--baseline` or a schema drop until the cause is known:",
+  "  each can replay migrations, record ones that never ran, or destroy every row.",
+];
 
 /** The schema drop, said as what it is. */
 function lastResortDrop(): string[] {
@@ -363,9 +349,8 @@ export async function readShippedMigrations(
 ): Promise<ShippedMigrations> {
   const versions: string[] = [];
   const sqlFiles: ShippedMigrations["sqlFiles"] = [];
-  // The same filter as db/migrate.ts's discoverMigrations.
   for (const filename of (await readdir(migrationsDir)).sort()) {
-    if (!/^\d{3}-/.test(filename) || filename.includes(".test.") || !/\.(sql|ts)$/.test(filename)) continue;
+    if (!isMigrationFilename(filename)) continue;
     const version = filename.slice(0, 3);
     versions.push(version);
     if (filename.endsWith(".sql")) {
@@ -534,8 +519,9 @@ export async function provisionDatabase(
     if (state.kind !== "empty") {
       let evidence = NO_BEHIND_EVIDENCE;
       let ledgerError: string | undefined;
+      const shipped = await readShippedMigrations();
       try {
-        evidence = await readBehindEvidence(sql, state, await readShippedMigrations());
+        evidence = await readBehindEvidence(sql, state, shipped);
       } catch (err) {
         ledgerError = describePgError(err);
       }

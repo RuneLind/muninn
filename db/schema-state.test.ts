@@ -554,31 +554,21 @@ describe("classifyIncomplete — one cause per state, in order", () => {
     appliedCreatesMissing: [],
   };
 
-  test("no ledger", () => {
-    expect(classifyIncomplete(incomplete(["users"]), base)).toBe("no-ledger");
+  test("the ledger and other tables missing: a failed first provisioning", () => {
+    expect(classifyIncomplete(incomplete(["users"]), base)).toBe("failed-provisioning");
   });
-  test("empty ledger", () => {
-    expect(classifyIncomplete(withLedger, { ...base, recorded: 0 })).toBe("empty-ledger");
+  test("only the ledger missing", () => {
+    expect(classifyIncomplete(incomplete(["users", "a", "b"]), base)).toBe("ledger-missing");
   });
-  test("a gap, or a pending migration that creates a present table: the ledger lags", () => {
-    expect(classifyIncomplete(withLedger, { ...base, pendingBelowRecorded: ["086"] })).toBe("ledger-lags");
-    expect(classifyIncomplete(withLedger, { ...base, pendingCreatesPresent: ["users"] })).toBe("ledger-lags");
-  });
-  test("a recorded migration's table is missing", () => {
-    expect(
-      classifyIncomplete(withLedger, {
-        ...base,
-        pending: [{ table: "a", migration: "090-a.sql" }],
-        appliedCreatesMissing: [{ table: "b", migration: "080-b.sql" }],
-      }),
-    ).toBe("applied-but-missing");
-  });
-  test("every missing table from a pending migration: behind", () => {
+  test("every missing table from a pending migration, rows, no gap, no re-create: behind", () => {
     expect(classifyIncomplete(withLedger, base)).toBe("behind");
   });
-  test("a missing table only init.sql creates: half-applied", () => {
+  test("every other state needs repair", () => {
+    expect(classifyIncomplete(withLedger, { ...base, recorded: 0 })).toBe("needs-repair");
+    expect(classifyIncomplete(withLedger, { ...base, pendingBelowRecorded: ["086"] })).toBe("needs-repair");
+    expect(classifyIncomplete(withLedger, { ...base, pendingCreatesPresent: ["users"] })).toBe("needs-repair");
     expect(classifyIncomplete(withLedger, { ...base, pending: [{ table: "a", migration: "090-a.sql" }] })).toBe(
-      "half-applied",
+      "needs-repair",
     );
   });
 });

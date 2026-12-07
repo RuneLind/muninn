@@ -41,12 +41,13 @@
  * migration would apply onto columns that do not exist. Which command to run is
  * the operator's call; naming it is ours.
  *
- * An `incomplete` database is classified by cause (`classifyIncomplete` in
- * ./schema-state.ts), one remedy each. One cause passes: `behind`, where the
- * ledger has rows with no gap, every missing table is created by a migration it
- * has not recorded, and none of those creates a table that is already there.
- * The migrator creates the tables, and the entrypoint runs this check again
- * after it.
+ * An `incomplete` database is classified (`classifyIncomplete` in
+ * ./schema-state.ts). One cause passes: `behind`, where the ledger has rows with
+ * no gap, every missing table is created by a migration it has not recorded,
+ * and none of those creates a table that is already there. The migrator creates
+ * the tables, and the entrypoint runs this check again after it. A refusal
+ * offers the schema drop only for a failed first provisioning; every other one
+ * lists what was found and says to repair it by hand.
  *
  * Exit codes: 0 ready (or only behind), 1 not ready (with the operator
  * instruction), 2 could not ASK. The distinction that matters is 1 "the answer

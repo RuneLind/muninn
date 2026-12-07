@@ -352,7 +352,7 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** A missing table and the not-yet-applied migration that creates it. */
+/** A missing table and a migration that creates it (pending or recorded, by context). */
 export interface PendingMigrationCreator {
   table: string;
   migration: string;
@@ -445,40 +445,42 @@ export function appliedMigrationCreators(
 }
 
 /**
- * Why an `incomplete` database is incomplete, one cause per state, checked in
- * this order. Only `behind` passes the boot gate; every other cause has one
- * remedy (`describeUnusableState` in db/provision.ts).
+ * Why an `incomplete` database is incomplete, checked in this order. Only
+ * `behind` passes the boot gate. The refusals name what was found and never
+ * prescribe a step that can destroy or replay anything on a database that
+ * holds data (`describeUnusableState` in db/provision.ts).
  *
- * - `no-ledger`: `schema_migrations` is missing too: a `db/init.sql` that died
- *   before its last table.
- * - `empty-ledger`: the ledger has no rows, so nothing says which migrations
- *   the schema carries; the migrator would replay 001 onwards.
- * - `ledger-lags`: the ledger records fewer migrations than the schema
- *   carries (a gap below its highest version, or a pending migration that
- *   creates a present table); the migrator would replay them.
- * - `applied-but-missing`: a recorded migration creates a missing table: it
- *   did not create it, or the table was dropped by hand.
- * - `behind`: every missing table comes from a pending migration.
- * - `half-applied`: a missing table only `db/init.sql` creates.
+ * - `failed-provisioning`: `schema_migrations` is missing and so are other
+ *   tables. It is init.sql's last table, so a `psql -f db/init.sql` that died
+ *   mid-file leaves exactly this; the one state the schema drop is offered for.
+ * - `ledger-missing`: only `schema_migrations` is missing (dropped by hand, or
+ *   invisible to a role with no privilege on it).
+ * - `behind`: the ledger has rows with no gap, every missing table is created
+ *   by a migration it has not recorded, and none of those creates a present
+ *   table.
+ * - `needs-repair`: everything else: an empty ledger, a gap, a pending
+ *   migration that creates a present table, a recorded migration's table
+ *   missing, a table only init.sql creates missing. A person compares the
+ *   schema with db/init.sql and db/migrations/.
  */
-export type IncompleteCause =
-  | "no-ledger"
-  | "empty-ledger"
-  | "ledger-lags"
-  | "applied-but-missing"
-  | "behind"
-  | "half-applied";
+export type IncompleteCause = "failed-provisioning" | "ledger-missing" | "behind" | "needs-repair";
 
 export function classifyIncomplete(
   state: Extract<SchemaState, { kind: "incomplete" }>,
   evidence: BehindEvidence,
 ): IncompleteCause {
-  if (!state.present.includes(LEDGER_TABLE)) return "no-ledger";
-  if (evidence.recorded === 0) return "empty-ledger";
-  if (evidence.pendingBelowRecorded.length > 0 || evidence.pendingCreatesPresent.length > 0) return "ledger-lags";
-  if (evidence.appliedCreatesMissing.length > 0) return "applied-but-missing";
-  if (evidence.pending.length === state.missing.length) return "behind";
-  return "half-applied";
+  if (!state.present.includes(LEDGER_TABLE)) {
+    return state.missing.length === 1 ? "ledger-missing" : "failed-provisioning";
+  }
+  if (
+    evidence.recorded > 0 &&
+    evidence.pendingBelowRecorded.length === 0 &&
+    evidence.pendingCreatesPresent.length === 0 &&
+    evidence.pending.length === state.missing.length
+  ) {
+    return "behind";
+  }
+  return "needs-repair";
 }
 
 /** The one `incomplete` state the boot gate lets through. */
