@@ -109,77 +109,159 @@ describe("the ARBEIDET line (D2)", () => {
     expect(no).not.toMatch(/Needs you|this page|Work map from|Activity, last/);
   });
 });
+/** Every reachable state of the fold's storage, one case per cell (class
+ *  check, fix round 3). A fold reads as two digits, Overview then All, 1 open
+ *  and 0 folded; the defaults are `01`. Each case runs:
+ *   1. click the lenses in `clicks` (All, then Overview), each from the card
+ *      a repaint drew;
+ *   2. repaint → `e2`;
+ *   3. another tab, which reads storage first, writes the lenses in `other`
+ *      opposite to this tab's clicks (`o` Overview, `a` All);
+ *   4. repaint (an in-app navigation redraws the same way) → `e4`;
+ *   5. storage starts taking writes, unless it is unavailable; click `next`
+ *      → `w5`, what storage holds after that write, or with no storage the
+ *      repaint;
+ *   6. with storage, another tab flips both lenses; a repaint shows its
+ *      record: memory went with the good write.
+ *
+ *   read     write   other  clicks  e2  e4  next  w5
+ *   full     works   -      a       00  00  o     10
+ *   full     works   o      a       00  10  a     11
+ *   full     works   a      a       00  01  o     11
+ *   full     works   -      ao      10  10  a     11
+ *   full     works   oa     ao      10  01  a     00
+ *   full     throws  -      a       00  00  o     10   ← quota: bb62517f fails
+ *   full     throws  o      a       00  10  a     11
+ *   full     throws  a      a       00  00  o     10
+ *   full     throws  -      ao      10  10  a     11
+ *   full     throws  oa     ao      10  10  a     11
+ *   empty    (each row as full, once per empty form: missing, not JSON,
+ *            not an object, no boolean key)
+ *   throws   throws  -      a       00  00  o     10
+ *   throws   throws  -      ao      10  10  a     11
+ *
+ *  `full` storage holds the defaults `01`, so an empty read and a full one
+ *  land the same. Unreachable cells:
+ *   - read throws, write works: one Storage object; storage that cannot be
+ *     read cannot be written either.
+ *   - read throws, another tab writes: this tab cannot see it, so the cell is
+ *     the `-` row.
+ *   - both lenses clicked, another tab writes only one: `oa` covers it, since
+ *     a lens this tab clicked keeps its click either way.
+ *   - storage unavailable, then available in the same page: a browser fixes
+ *     that for the page's life. */
+type FoldRow = { read: "full" | "empty" | "throws"; write: "works" | "throws"; other: "" | "o" | "a" | "oa"; clicks: "a" | "ao"; e2: string; e4: string; next: "o" | "a"; w5: string };
+const FOLD_TABLE: FoldRow[] = (
+  [
+    ["full", "works", "", "a", "00", "00", "o", "10"],
+    ["full", "works", "o", "a", "00", "10", "a", "11"],
+    ["full", "works", "a", "a", "00", "01", "o", "11"],
+    ["full", "works", "", "ao", "10", "10", "a", "11"],
+    ["full", "works", "oa", "ao", "10", "01", "a", "00"],
+    ["full", "throws", "", "a", "00", "00", "o", "10"],
+    ["full", "throws", "o", "a", "00", "10", "a", "11"],
+    ["full", "throws", "a", "a", "00", "00", "o", "10"],
+    ["full", "throws", "", "ao", "10", "10", "a", "11"],
+    ["full", "throws", "oa", "ao", "10", "10", "a", "11"],
+    ["throws", "throws", "", "a", "00", "00", "o", "10"],
+    ["throws", "throws", "", "ao", "10", "10", "a", "11"],
+  ] as const
+).flatMap(([read, write, other, clicks, e2, e4, next, w5]) => {
+  const row = { read, write, other, clicks, e2, e4, next, w5 } as FoldRow;
+  return read === "full" ? [row, { ...row, read: "empty" as const }] : [row];
+});
+const EMPTY_FORMS = [null, "not json", "[1]", JSON.stringify({ x: 1 })];
 
-/** A card with its ARBEIDET line, as much DOM as `toggleHeadCardFold` reads. */
-function fakeCard(): { card: Element; line: HTMLElement } {
-  const attrs = new Map<string, string>([["data-fold-overview", "folded"], ["data-fold-all", "open"]]);
+const KEY = "muninn.wiki.effort-fold.v1";
+const digits = (f: { overview: boolean; all: boolean }) => `${+f.overview}${+f.all}`;
+const record = (d: string) => ({ overview: d[0] === "1", all: d[1] === "1" });
+
+/** A card beside an article in `lens`, its fold attributes drawn from what
+ *  `storedHeadFold` gives: as much DOM as `toggleHeadCardFold` reads. */
+function fakeCard(lens: "overview" | "all"): { card: Element; line: HTMLElement } {
+  const fold = storedHeadFold();
+  const attrs = new Map<string, string>([
+    ["data-fold-overview", fold.overview ? "open" : "folded"],
+    ["data-fold-all", fold.all ? "open" : "folded"],
+  ]);
+  const article = { classList: { contains: (c: string) => c === `lens-${lens}` } };
+  const head = { parentElement: { querySelector: () => article } };
   const card = {
     getAttribute: (n: string) => attrs.get(n) ?? null,
     setAttribute: (n: string, v: string) => void attrs.set(n, v),
-    closest: () => null,
+    closest: () => head,
   } as unknown as Element;
   const line = { closest: () => card, setAttribute: () => {} } as unknown as HTMLElement;
   return { card, line };
 }
+const click = (lens: "o" | "a") => toggleHeadCardFold(fakeCard(lens === "o" ? "overview" : "all").line);
 
-describe("the fold with no storage to keep it", () => {
+describe("the fold's storage, every state", () => {
   const g = globalThis as { window?: unknown };
   const had = g.window;
+  /** Storage that works, and one good write: memory starts each case empty. */
+  function freshPage(): void {
+    g.window = { localStorage: { getItem: () => null, setItem: () => {} } };
+    click("a");
+  }
   afterEach(() => {
+    freshPage();
     if (had === undefined) delete g.window;
     else g.window = had;
   });
 
-  for (const [name, win] of [
-    ["no localStorage", { get localStorage(): Storage { throw new Error("blocked"); } }],
-    ["a setItem that throws", { localStorage: { getItem: () => null, setItem: () => { throw new Error("quota"); } } }],
-  ] as const) {
-    test(`${name}: a click survives the next rebuild`, () => {
-      g.window = win;
-      const { line: btn } = fakeCard();
-      toggleHeadCardFold(btn); // All: open → folded
-      const html = headCardHtml(input({ fold: storedHeadFold() }));
-      expect(/data-fold-all="(\w+)"/.exec(html)?.[1]).toBe("folded");
-      expect(line(html)).toContain('aria-expanded="false"');
-      toggleHeadCardFold(btn); // and back, for the next test
-      expect(storedHeadFold()).toEqual({ overview: false, all: true });
-    });
+  for (const row of FOLD_TABLE) {
+    const forms = row.read === "empty" ? EMPTY_FORMS : [JSON.stringify({ overview: false, all: true })];
+    for (const start of forms) {
+      const name = `read ${row.read}${row.read === "empty" ? ` (${start})` : ""}, write ${row.write}, other tab ${row.other || "-"}, clicks ${row.clicks}`;
+      test(name, () => {
+        freshPage();
+        const data = new Map<string, string>();
+        if (row.read !== "throws" && start != null) data.set(KEY, start);
+        let writes = row.write === "works";
+        g.window =
+          row.read === "throws"
+            ? { get localStorage(): Storage { throw new Error("blocked"); } }
+            : {
+                localStorage: {
+                  getItem: (k: string) => data.get(k) ?? null,
+                  setItem: (k: string, v: string) => {
+                    if (!writes) throw new Error("quota");
+                    data.set(k, v);
+                  },
+                },
+              };
+        /** Another tab: reads what storage holds, sets `lenses`, writes it all. */
+        const otherTab = (set: Partial<Record<"overview" | "all", boolean>>) => {
+          let held: unknown = null;
+          try { held = JSON.parse(data.get(KEY) ?? "null"); } catch { /* junk reads as nothing */ }
+          const base = held && typeof held === "object" && !Array.isArray(held) ? held : {};
+          data.set(KEY, JSON.stringify({ overview: false, all: true, ...base, ...set }));
+        };
+
+        for (const lens of row.clicks) click(lens as "o" | "a");
+        expect(digits(storedHeadFold())).toBe(row.e2);
+
+        const mine = record(row.e2);
+        const set: Partial<Record<"overview" | "all", boolean>> = {};
+        if (row.other.includes("o")) set.overview = !mine.overview;
+        if (row.other.includes("a")) set.all = !mine.all;
+        if (row.other) otherTab(set);
+        expect(digits(storedHeadFold())).toBe(row.e4);
+
+        if (row.read === "throws") {
+          click(row.next);
+          expect(digits(storedHeadFold())).toBe(row.w5);
+          expect(digits(storedHeadFold())).toBe(row.w5); // and on the repaint after
+          return;
+        }
+        writes = true;
+        click(row.next);
+        expect(digits(JSON.parse(data.get(KEY)!))).toBe(row.w5);
+        const flipped = record(row.w5);
+        otherTab({ overview: !flipped.overview, all: !flipped.all });
+        expect(digits(storedHeadFold())).toBe(digits({ overview: !flipped.overview, all: !flipped.all }));
+      });
+    }
   }
-
-  /** Storage whose first `setItem` throws (quota), and works after. */
-  function flakyStorage(): Map<string, string> {
-    const data = new Map<string, string>();
-    let fails = 1;
-    g.window = {
-      localStorage: {
-        getItem: (k: string) => data.get(k) ?? null,
-        setItem: (k: string, v: string) => {
-          if (fails-- > 0) throw new Error("quota");
-          data.set(k, v);
-        },
-      },
-    };
-    return data;
-  }
-  const KEY = "muninn.wiki.effort-fold.v1";
-
-  test("a write after a failed one keeps the lens another tab stored", () => {
-    const data = flakyStorage();
-    const { line: btn } = fakeCard();
-    toggleHeadCardFold(btn); // All: open → folded; the write fails
-    data.set(KEY, JSON.stringify({ overview: true, all: true })); // another tab: Overview open
-    toggleHeadCardFold(btn); // All: folded → open; the write works
-    expect(JSON.parse(data.get(KEY)!)).toEqual({ overview: true, all: true });
-  });
-
-  test("storage that works again wins over memory, and memory goes once a write works", () => {
-    const data = flakyStorage();
-    const { line: btn } = fakeCard();
-    toggleHeadCardFold(btn); // All: open → folded; the write fails
-    data.set(KEY, JSON.stringify({ overview: true, all: true })); // another tab
-    expect(storedHeadFold()).toEqual({ overview: true, all: true });
-    toggleHeadCardFold(btn); // the write works
-    data.delete(KEY); // storage emptied reads as the defaults, not the click kept in memory
-    expect(storedHeadFold()).toEqual({ overview: false, all: true });
-  });
 });

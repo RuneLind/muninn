@@ -414,14 +414,17 @@ const HEAD_FOLD_KEY = "muninn.wiki.effort-fold.v1";
 /** The lens group whose fold state a lens shows: Agent shows All's head. */
 const foldLens = (lens: Lens | null | undefined): keyof HeadFold => (lens === "overview" ? "overview" : "all");
 
-/** The reader's last click where storage could not keep it (no localStorage,
- *  a `setItem` that throws): read only while storage has no usable value, so
- *  a repaint does not undo the click. Cleared once a write succeeds. */
-let unstoredFold: HeadFold | null = null;
+/** The lenses the reader clicked since this tab's last good write, where
+ *  storage could not keep them (no localStorage, a `setItem` that throws):
+ *  they beat storage, so a repaint never undoes a click, while every lens not
+ *  in here reads what storage holds, another tab's write included. Emptied by
+ *  a good write, after which storage is the truth again. */
+let unstoredFold: Partial<HeadFold> = {};
+
+const HEAD_FOLD_DEFAULTS: HeadFold = { overview: false, all: true };
 
 /** The stored record's lens values, or null when the read throws or holds
- *  neither: storage that works wins over {@link unstoredFold}, since another
- *  tab may have written it since. */
+ *  neither. */
 function readHeadFold(): Partial<HeadFold> | null {
   try {
     const raw = localStore()?.getItem(HEAD_FOLD_KEY);
@@ -438,21 +441,23 @@ function readHeadFold(): Partial<HeadFold> | null {
 }
 
 /** The open state per lens: All open and Overview folded unless the reader
- *  left them otherwise. A click reads this just before it writes, so the write
- *  changes only its own lens's value in what storage holds now. */
+ *  left them otherwise, here or in another tab. */
 export function storedHeadFold(): HeadFold {
-  return { overview: false, all: true, ...(readHeadFold() ?? unstoredFold) };
+  return { ...HEAD_FOLD_DEFAULTS, ...(readHeadFold() ?? {}), ...unstoredFold };
 }
 
-function storeHeadFold(fold: HeadFold): void {
+/** Store the reader's click on `lens`: the write carries what storage holds
+ *  now for every other lens, so it never writes back a value another tab has
+ *  replaced, except a lens this tab clicked while storage refused it. */
+function storeHeadFold(lens: keyof HeadFold, open: boolean): void {
   try {
     const store = localStore();
     if (!store) throw new Error("no localStorage");
-    store.setItem(HEAD_FOLD_KEY, JSON.stringify(fold));
-    unstoredFold = null;
+    store.setItem(HEAD_FOLD_KEY, JSON.stringify({ ...storedHeadFold(), [lens]: open }));
+    unstoredFold = {};
   } catch {
     // Private mode, quota: kept for this page's life instead.
-    unstoredFold = { ...fold };
+    unstoredFold = { ...unstoredFold, [lens]: open };
   }
 }
 
@@ -470,12 +475,11 @@ export function toggleHeadCardFold(line: HTMLElement): void {
   const card = line.closest(`.${EFFORT_CARD_CLASS}`);
   if (!card) return;
   const key = foldLens(lensBeside(card));
-  const fold = storedHeadFold();
   // From the card's own state for this lens: what the reader sees.
-  fold[key] = card.getAttribute(`data-fold-${key}`) === "folded";
-  storeHeadFold(fold);
-  card.setAttribute(`data-fold-${key}`, foldWord(fold[key]));
-  line.setAttribute("aria-expanded", String(fold[key]));
+  const open = card.getAttribute(`data-fold-${key}`) === "folded";
+  storeHeadFold(key, open);
+  card.setAttribute(`data-fold-${key}`, foldWord(open));
+  line.setAttribute("aria-expanded", String(open));
 }
 
 /** The line's `aria-expanded` follows the state the card carries for `lens`
