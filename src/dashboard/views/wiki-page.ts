@@ -2896,6 +2896,13 @@ function buildWikiPageCss(): string {
     .wiki-link { color: var(--accent-light); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
     .wiki-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
     .wiki-link-missing { color: var(--text-muted); border-bottom: 1px dashed var(--text-disabled); cursor: default; }
+    /* A path to a page in another wiki (cross-wiki.ts): the code keeps its
+       look, and the link shows as a wikilink's underline with an arrow out. */
+    .wiki-xlink { text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+    .wiki-article .wiki-xlink > code { color: var(--accent-light); }
+    .wiki-xlink::after { content: " ⇄"; font-size: 0.85em; color: var(--text-muted); }
+    .wiki-xlink:hover { border-bottom-color: var(--accent); }
+    .wiki-article .wiki-xlink:hover > code { color: var(--accent); }
 
     /* Start view (no page selected) */
     .wiki-start h2 { font-size: 16px; color: var(--text-primary); margin: 18px 0 10px; }

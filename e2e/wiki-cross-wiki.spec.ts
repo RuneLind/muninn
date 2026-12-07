@@ -1,0 +1,269 @@
+/**
+ * Cross-wiki links (`src/wiki/cross-wiki.ts`): a path to a page in another
+ * registered wiki is a link, and a page's `sister:` is a chip in its header.
+ *
+ * What the unit tests cannot reach: the page route building its targets from
+ * the registry and the other wiki's index, the link being an ordinary
+ * navigation that lands on the other wiki's page (the shell's click delegate
+ * reads `wiki-link` anchors as pages of the wiki on screen, and must not take
+ * this one), the chip painted from the `twins` field in both lenses, the way
+ * back through the twin's own chip, and the read scope: on the pod's read
+ * slice a path into a wiki that slice does not serve stays code.
+ *
+ * Three muninns over two fixture wikis in OS temp dirs, registered via
+ * `WIKI_EXTRA`. The roots are temp paths no page could spell, so every path on
+ * a page uses the other wiki's `rootAliases` (`e2e-fag/wiki`, `e2e-kode`),
+ * which is what makes a path written on one machine resolve on another. One
+ * muninn on the full surface; two on the nais profile at role `user`, with one
+ * and with both roots in `WIKI_READONLY_ROOTS`.
+ */
+
+import { test, expect } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { e2eEnv } from "./e2e-env.ts";
+import { e2ePort } from "./ports.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const BASE = `http://127.0.0.1:${e2ePort("wiki-cross-wiki")}`;
+const SLICE_ONE = `http://127.0.0.1:${e2ePort("wiki-cross-wiki/slice-one")}`;
+const SLICE_BOTH = `http://127.0.0.1:${e2ePort("wiki-cross-wiki/slice-both")}`;
+const SECRET = "e2e-cross-wiki-secret-0123456789";
+const VIA_PROXY = { "x-forwarded-for": "203.0.113.9", "x-muninn-token": SECRET };
+
+const KODE = "e2e-xw-kode";
+const FAG = "e2e-xw-fag";
+const KODE_PAGE = "concepts/arsavregning.md";
+const KODE_TWO = "plans/to-tvillinger.md";
+const FAG_PAGE = "concepts/Årsavregning.md";
+const FAG_OTHER = "concepts/Vedtak og vedtaksdato.md";
+
+const KODE_MD = [
+  "---",
+  "title: Årsavregning i koden",
+  "sister: /Users/someone/elsewhere/e2e-fag/wiki/concepts/Årsavregning.md",
+  "---",
+  "",
+  "# Årsavregning i koden",
+  "",
+  "Regelen står i `e2e-fag/wiki/concepts/Årsavregning.md`, og vedtaket i",
+  "`e2e-fag/wiki/concepts/Vedtak og vedtaksdato.md § Klagefrist`.",
+  "",
+  "Denne finnes ikke: `e2e-fag/wiki/concepts/Borte.md`.",
+  "",
+  "```",
+  "e2e-fag/wiki/concepts/Årsavregning.md",
+  "```",
+  "",
+].join("\n");
+const KODE_TWO_MD = [
+  "---",
+  "title: To tvillinger",
+  "sister:",
+  "  - /x/e2e-fag/wiki/concepts/Årsavregning.md",
+  "  - /x/e2e-fag/wiki/concepts/Vedtak og vedtaksdato.md",
+  "---",
+  "",
+  "# To tvillinger",
+  "",
+  "Tekst.",
+  "",
+].join("\n");
+const FAG_MD = [
+  "---",
+  "title: Årsavregning",
+  "sister: /Users/other/code/e2e-kode/concepts/arsavregning.md",
+  "---",
+  "",
+  "# Årsavregning",
+  "",
+  "Fagregelen. Koden: `e2e-kode/concepts/arsavregning.md`.",
+  "",
+].join("\n");
+const FAG_OTHER_MD = ["---", "title: Vedtak og vedtaksdato", "---", "", "# Vedtak og vedtaksdato", "", "## Klagefrist", "", "Seks uker.", ""].join("\n");
+
+const servers: ChildProcess[] = [];
+let kodeRoot = "";
+let fagRoot = "";
+let botsDir = "";
+
+function boot(port: number, env: Record<string, string>): void {
+  servers.push(
+    spawn("bun", ["run", "src/index.ts"], {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        ...e2eEnv(),
+        DASHBOARD_PORT: String(port),
+        DASHBOARD_HOST: "127.0.0.1",
+        SCHEDULER_ENABLED: "false",
+        DATABASE_URL: TEST_DB,
+        WIKI_EXTRA: `${KODE}=${kodeRoot},${FAG}=${fagRoot}`,
+        MUNINN_BOTS_DIR: botsDir,
+        ...env,
+      },
+      stdio: "ignore",
+      detached: true,
+    }),
+  );
+}
+
+async function waitUp(base: string): Promise<void> {
+  const deadline = Date.now() + 40_000;
+  for (;;) {
+    try {
+      if ((await fetch(`${base}/api/live`)).ok) return;
+    } catch {
+      /* not up yet */
+    }
+    if (Date.now() > deadline) throw new Error("muninn did not start on " + base);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+}
+
+test.beforeAll(async ({}, info) => {
+  info.setTimeout(120_000);
+  kodeRoot = realpathSync(await mkdtemp(path.join(tmpdir(), "muninn-e2e-xw-kode-")));
+  fagRoot = realpathSync(await mkdtemp(path.join(tmpdir(), "muninn-e2e-xw-fag-")));
+  await mkdir(path.join(kodeRoot, "concepts"), { recursive: true });
+  await mkdir(path.join(kodeRoot, "plans"), { recursive: true });
+  await mkdir(path.join(fagRoot, "concepts"), { recursive: true });
+  await writeFile(path.join(kodeRoot, KODE_PAGE), KODE_MD, "utf8");
+  await writeFile(path.join(kodeRoot, KODE_TWO), KODE_TWO_MD, "utf8");
+  await writeFile(path.join(kodeRoot, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["e2e-kode"] }), "utf8");
+  await writeFile(path.join(fagRoot, FAG_PAGE), FAG_MD, "utf8");
+  await writeFile(path.join(fagRoot, FAG_OTHER), FAG_OTHER_MD, "utf8");
+  await writeFile(path.join(fagRoot, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["e2e-fag/wiki"] }), "utf8");
+  botsDir = await mkdtemp(path.join(tmpdir(), "muninn-e2e-xw-bots-"));
+  await mkdir(path.join(botsDir, "e2e-xw-bot"));
+  await writeFile(path.join(botsDir, "e2e-xw-bot", "CLAUDE.md"), "# throwaway e2e bot, no wiki\n", "utf8");
+
+  boot(e2ePort("wiki-cross-wiki"), {});
+  const slice = (port: number, roots: string) =>
+    boot(port, {
+      MUNINN_PROFILE: "nais",
+      MUNINN_AUTH: "local",
+      MUNINN_LOCAL_TOKEN: SECRET,
+      MUNINN_LOCAL_USER: "e2e-xw-reader",
+      MUNINN_LOCAL_ROLE: "user",
+      MUNINN_ADMIN_IDENTS: "A123456",
+      MUNINN_ALLOWED_ORIGINS: `http://127.0.0.1:${port}`,
+      WIKI_READONLY_ROOTS: roots,
+    });
+  slice(e2ePort("wiki-cross-wiki/slice-one"), kodeRoot);
+  slice(e2ePort("wiki-cross-wiki/slice-both"), `${kodeRoot},${fagRoot}`);
+  await Promise.all([BASE, SLICE_ONE, SLICE_BOTH].map(waitUp));
+});
+
+test.afterAll(async () => {
+  for (const s of servers) {
+    try {
+      if (s.pid) process.kill(-s.pid, "SIGTERM");
+    } catch {
+      s.kill("SIGTERM");
+    }
+  }
+  for (const d of [kodeRoot, fagRoot, botsDir]) if (d) await rm(d, { recursive: true, force: true });
+});
+
+const pageUrl = (wiki: string, rel: string) => `${BASE}/wiki?wiki=${wiki}&relPath=${encodeURIComponent(rel)}`;
+const apiPage = (base: string, wiki: string, rel: string) =>
+  fetch(`${base}/api/wiki/page?wiki=${wiki}&relPath=${encodeURIComponent(rel)}`, { headers: VIA_PROXY });
+
+test.describe("Wiki reader: cross-wiki links", () => {
+  test("a path to a page in the other wiki is a link that lands on it, and back undoes it", async ({ page }) => {
+    await page.goto(pageUrl(KODE, KODE_PAGE));
+    const links = page.locator(".wiki-article a.wiki-xlink");
+    // Two pages named; the dead path and the fenced one stay as written.
+    await expect(links).toHaveCount(2);
+    await expect(page.locator(".wiki-article code", { hasText: "Borte.md" })).toHaveCount(1);
+    await expect(page.locator(".wiki-article a.wiki-xlink", { hasText: "Borte.md" })).toHaveCount(0);
+    await expect(page.locator(".wiki-article pre a")).toHaveCount(0);
+    await expect(links.first()).toHaveAttribute("href", `/wiki?wiki=${FAG}&relPath=${encodeURIComponent(FAG_PAGE)}`);
+    await expect(links.first()).toHaveAttribute("title", `${FAG} · Årsavregning`);
+    // Not a same-wiki link: nothing the shell's click delegate keys on.
+    expect(await links.first().evaluate((a) => a.classList.contains("wiki-link") || a.hasAttribute("data-relpath") || a.hasAttribute("data-wiki-page"))).toBe(false);
+
+    await links.first().click();
+    await expect(page).toHaveURL(new RegExp(`wiki=${FAG}&relPath=${encodeURIComponent(FAG_PAGE).replace(/%/g, "%")}`));
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Årsavregning");
+    await expect(page.locator(".wiki-article")).toContainText("Fagregelen.");
+
+    await page.goBack();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Årsavregning i koden");
+  });
+
+  test("a § tail opens the other page at that heading", async ({ page }) => {
+    await page.goto(pageUrl(KODE, KODE_PAGE));
+    const link = page.locator(".wiki-article a.wiki-xlink").nth(1);
+    await expect(link).toHaveAttribute("href", `/wiki?wiki=${FAG}&relPath=${encodeURIComponent(FAG_OTHER)}#Klagefrist`);
+    await link.click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Vedtak og vedtaksdato");
+    await expect(page).toHaveURL(/#Klagefrist$/);
+  });
+
+  test("the twin chip sits in the status line in both lenses and leads there and back", async ({ page }) => {
+    await page.goto(pageUrl(KODE, KODE_PAGE));
+    const chip = page.locator(".wiki-article-head .wiki-status-line > .wiki-sl-twins > a.wiki-sl-twin");
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toContainText(FAG);
+    await expect(chip).toContainText("Årsavregning");
+    await expect(page.locator(".wiki-sl-twin-more")).toHaveCount(0);
+    for (const lens of ["overview", "all"]) {
+      await page.locator(`.wiki-lens-switch button[data-lens="${lens}"]`).evaluate((b: HTMLElement) => b.click());
+      await expect(chip).toBeVisible();
+    }
+    await chip.click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Årsavregning");
+    // The fag page names the kode page back: its chip is the way home.
+    const back = page.locator(".wiki-status-line a.wiki-sl-twin");
+    await expect(back).toContainText("Årsavregning i koden");
+    await back.click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Årsavregning i koden");
+    await expect(page).toHaveURL(new RegExp(`wiki=${KODE}&`));
+  });
+
+  test("a page with two twins shows the first and +1, and the rest in the list", async ({ page }) => {
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    await expect(page.locator(".wiki-status-line a.wiki-sl-twin")).toContainText("Årsavregning");
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    await expect(more.locator("summary")).toHaveText("+1");
+    const item = more.locator("a.wiki-sl-twin-item");
+    await expect(item).toBeHidden();
+    await more.locator("summary").click();
+    await expect(item).toBeVisible();
+    await item.click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Vedtak og vedtaksdato");
+  });
+
+  test("a page with no sister has an empty slot, and navigating to it clears the chip", async ({ page }) => {
+    await page.goto(pageUrl(FAG, FAG_OTHER));
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Vedtak og vedtaksdato");
+    await expect(page.locator(".wiki-status-line > .wiki-sl-twins")).toBeEmpty();
+    await expect(page.locator(".wiki-status-line > .wiki-sl-twins")).toBeHidden();
+  });
+
+  test("the read slice links only into a wiki it serves", async () => {
+    // Only the kode wiki is served: the fag wiki is not readable, so no link and no twin.
+    const one = await apiPage(SLICE_ONE, KODE, KODE_PAGE);
+    expect(one.status).toBe(200);
+    const oneBody = (await one.json()) as { html: string; twins?: unknown };
+    expect(oneBody.html).not.toContain("wiki-xlink");
+    expect(oneBody.html).toContain("<code>e2e-fag/wiki/concepts/Årsavregning.md</code>");
+    expect(oneBody.twins).toBeUndefined();
+    expect((await apiPage(SLICE_ONE, FAG, FAG_PAGE)).status).toBe(404);
+
+    // Both served: the same page links and names its twin.
+    const both = await apiPage(SLICE_BOTH, KODE, KODE_PAGE);
+    expect(both.status).toBe(200);
+    const bothBody = (await both.json()) as { html: string; twins?: { wiki: string; relPath: string; title: string; href: string }[] };
+    expect(bothBody.html.match(/class="wiki-xlink"/g)?.length).toBe(2);
+    expect(bothBody.twins).toEqual([
+      { wiki: FAG, relPath: FAG_PAGE, title: "Årsavregning", href: `/wiki?wiki=${FAG}&relPath=${encodeURIComponent(FAG_PAGE)}` },
+    ]);
+  });
+});

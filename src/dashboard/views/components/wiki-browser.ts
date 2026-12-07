@@ -156,6 +156,7 @@ import { closeKeySheet, keySheetTemplateHtml, onHeaderKey } from "./wiki-key-she
 import {
   aboutOpenTag,
   applyHeaderLens,
+  placeTwins,
   setAboutForLens,
   BAR_TOOLS_ID,
   barMoreHtml, barMarksHtml, releaseBar, watchTitleLeaf,
@@ -1598,6 +1599,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE) +
         `<div class="${articleClass}">${data.html}</div>`;
       document.getElementById("articleWrap")!.scrollTop = 0;
+      placeTwins(document.getElementById("articleWrap")!, data.twins, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE);
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.
       if (data.provenancePending && currentRelPath) void loadProvStrip(currentRelPath);

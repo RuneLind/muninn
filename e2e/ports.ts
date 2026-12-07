@@ -446,6 +446,10 @@ export const E2E_PORTS = {
   "wiki-discuss-follow-up": 3419,
   // Discuss v3 P5: the Explained tab, ✨ marks and an open card back after a browser reload.
   "wiki-discuss-explained": 3420,
+  // Cross-wiki links: a path to another wiki's page and the twin chip, on the full surface and on the pod's read slice.
+  "wiki-cross-wiki": 3421,
+  "wiki-cross-wiki/slice-one": 3422,
+  "wiki-cross-wiki/slice-both": 3423,
   // F26: a hostile <Question id> in the reader, with a glossary term after it.
   "wiki-reader-html-gate": 3255,
   // Architecture review B6: an Ask stream (a stubbed EventSource) while the reader opens a stored turn.

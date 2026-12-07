@@ -7,7 +7,9 @@ import { compress } from "hono/compress";
 import { resolveServingProfile, resolveWikiAnswerConfig, resolveWikiDefaultLens, wikiTakesAnswers, type Config, type WikiAnswerConfig } from "../../config.ts";
 import { viewerMayUseAnswers } from "./wiki-answers.ts";
 import { servesWikiReadSliceOnly, wikiToolsRegistered } from "../route-groups.ts";
-import { resolveReadRequest, resolveScopedPage, type ScopedPageLookup } from "./wiki-read-scope.ts";
+import { readScopeRegistry, resolveReadRequest, resolveScopedPage, type ScopedPageLookup } from "./wiki-read-scope.ts";
+import { crossWikiTargets } from "../../wiki/cross-wiki-targets.ts";
+import { resolveTwins } from "../../wiki/cross-wiki.ts";
 import { renderWikiPage, getWikiAssets, WIKI_ASSET_PREFIX } from "../views/wiki-page.ts";
 import { waitOwnerFrom } from "../../wiki/next-moves.ts";
 import { getWikiIndex, normalizeRelPath, parseFrontmatter, readWikiPage, resolveWikiRoot, stemKey, type WikiIndex, type WikiPageMeta } from "../../wiki/store.ts";
@@ -1755,8 +1757,14 @@ export function registerWikiReadRoutes(
       readerShapes: true,
       ...(liveFacts ? { liveFacts } : {}),
       ...(keyMarks ? { keyMarks } : {}),
+      crossWiki: await pageCrossWiki(index, markdown),
     });
   }
+
+  /** The other wikis this page's paths may lead into, from the request's read
+   *  scope: a wiki this instance does not serve to the viewer never links. */
+  const pageCrossWiki = (index: WikiIndex, markdown: string) =>
+    crossWikiTargets({ registry: readScopeRegistry(readSliceOnly), ownRoot: index.root, text: markdown });
 
   app.get("/api/wiki/page", async (c) => {
     const resolved = await resolvePageRequest(c);
@@ -1862,6 +1870,8 @@ export function registerWikiReadRoutes(
         .filter((m): m is WikiPageMeta => m !== undefined)
         .map((m) => toListing(index, m));
 
+    const twins = resolveTwins(markdown, await pageCrossWiki(index, markdown));
+
     // The provenance strip's data is NOT joined here. `pageProvenance` fans out
     // to claude-usage and huginn under a 10 s budget, and awaiting it made every
     // stamped page open wait for the slowest leg (measured: a plan page with
@@ -1893,6 +1903,10 @@ export function registerWikiReadRoutes(
       // No network join, so the section renders with the page.
       ...issueRowsField(index, meta, () => ctxStampable(provenanceCtx, resolveWikiRoot(entry?.root))),
       html,
+      // The page's `sister:` entries that lead to a page in a wiki this
+      // request may read (`cross-wiki.ts`). Resolved here, never stored on the
+      // index: the raw value is an absolute path on the author's machine.
+      ...(twins.length ? { twins } : {}),
       ...(liveFacts ? { facts: liveFacts } : {}),
       // The lens switch's inputs: language, id nouns, the page's default lens
       // (`WIKI_DEFAULT_LENS`, else the file's) and the Agent flag (D2, D24).
