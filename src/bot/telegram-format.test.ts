@@ -221,11 +221,14 @@ test("F20: comparison prose that starts like an allowed tag is escaped", () => {
   expect(formatTelegramHtml("if a<b and c>d then call `f()`")).toBe("if a&lt;b and c&gt;d then call <code>f()</code>");
 });
 
-test("F20 guard: every tag shape the renderer emits, and the raw extras, pass byte-identically", () => {
+// The inline tags reach the raw-tag filter; code blocks bypass it but do reach the
+// whole-render balance pass, including the `language-c#` class the filter would refuse.
+test("F20 guard: the renderer's inline tags and code blocks, and the raw extras, pass byte-identically", () => {
   expect(formatTelegramHtml("see [docs](https://x.test/a?b=1&c=\"q\") and **bold**")).toBe(
     'see <a href="https://x.test/a?b=1&amp;c=&quot;q&quot;">docs</a> and <b>bold</b>',
   );
   expect(formatTelegramHtml("```ts\nconst a = 1;\n```")).toBe('<pre><code class="language-ts">const a = 1;</code></pre>');
+  expect(formatTelegramHtml("```c#\nint a;\n```")).toBe('<pre><code class="language-c#">int a;</code></pre>');
   const raw = '<tg-spoiler>s</tg-spoiler> <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji> <blockquote expandable>q</blockquote> <pre>p</pre> <code class="language-c++">c</code>';
   expect(formatTelegramHtml(raw)).toBe(raw);
 });
@@ -250,4 +253,94 @@ test("F22: an over-long code line keeps a literal &lt; as text", () => {
   const chunks = formatTelegramHtmlChunks("```\n" + "x".repeat(200) + " &lt; " + "y".repeat(200) + "\n```", 300);
   expect(chunks.length).toBeGreaterThan(1);
   expect(chunks.join("")).toContain("&amp;lt;");
+});
+
+// --- Fix round 2 of #949: raw tags balanced by construction ---
+
+/** Telegram's parse: only allowed tags, every `<` opens one, closes match the open on top. */
+function balancedTelegramHtml(html: string): boolean {
+  const stack: string[] = [];
+  for (let i = html.indexOf("<"); i >= 0; i = html.indexOf("<", i + 1)) {
+    const m = /^<(\/?)(b|i|u|s|code|pre|a|tg-spoiler|tg-emoji|blockquote)(?:\s[^<>]*)?>/.exec(html.slice(i));
+    if (!m) return false;
+    if (!m[1]) stack.push(m[2]!);
+    else if (stack.pop() !== m[2]) return false;
+  }
+  return stack.length === 0;
+}
+/** Every word appears in `plain`, in order. */
+function keepsWords(plain: string, words: string[]): boolean {
+  let at = 0;
+  for (const w of words) {
+    const k = plain.indexOf(w, at);
+    if (k < 0) return false;
+    at = k + w.length;
+  }
+  return true;
+}
+
+test("round 2: an escaped-open shape no longer leaves its close as an orphan; the link is kept", () => {
+  const md = "**Morning briefing**\n\n- See <a href='https://x.test'>the doc</a> for **details** and `code`";
+  const html = formatTelegramHtml(md);
+  expect(html).toBe('<b>Morning briefing</b>\n\n- See <a href="https://x.test">the doc</a> for <b>details</b> and <code>code</code>');
+  expect(balancedTelegramHtml(html)).toBe(true);
+});
+
+const RAW_TAG_TABLE: { md: string; words: string[] }[] = [
+  { md: "<a href='https://x.test'>the doc</a>", words: ["the", "doc"] },
+  { md: '<a href="x" >the doc</a>', words: ["the", "doc"] },
+  { md: '<a  href="x">the doc</a>', words: ["the", "doc"] },
+  { md: '<a href="x" target="_blank">the doc</a>', words: ["the", "doc"] },
+  { md: "<b >bold</b> rest", words: ["bold", "rest"] },
+  { md: "<tg-emoji emoji-id='5368'>👍</tg-emoji> ok", words: ["👍", "ok"] },
+  { md: '<blockquote expandable="true">quoted</blockquote>', words: ["quoted"] },
+  { md: "<b>unclosed text", words: ["unclosed", "text"] },
+  { md: "<i>mis</b> nested", words: ["mis", "nested"] },
+  { md: "<b><i>crossed</b></i> tags", words: ["crossed", "tags"] },
+  { md: "**a <i>b** c</i> d", words: ["a", "b", "c", "d"] },
+  { md: "<i>x **y</i> z** w", words: ["x", "y", "z", "w"] },
+  { md: "[see <b>this](https://x.test) then</b> more", words: ["see", "this", "then", "more"] },
+  { md: '<a href="x<y">t</a> after', words: ["t", "after"] },
+  { md: "</b> stray close", words: ["stray", "close"] },
+  { md: "<blockquote>\nline one\nline two\n</blockquote>", words: ["line", "one", "line", "two"] },
+  { md: "<b>open on one line\nclosed on the next</b>", words: ["open", "next"] },
+];
+
+test("round 2: every raw-tag variant renders, and chunks, as balanced Telegram HTML whose plain fallback keeps every word", () => {
+  for (const { md, words } of RAW_TAG_TABLE) {
+    const html = formatTelegramHtml(md);
+    expect({ md, html, balanced: balancedTelegramHtml(html) }).toEqual({ md, html, balanced: true });
+    expect({ md, kept: keepsWords(stripHtml(html), words) }).toEqual({ md, kept: true });
+    // Inside a long message cut into several chunks: each chunk balanced on its own.
+    const long = [...Array.from({ length: 6 }, (_, i) => `filler line ${i} with enough words to fill`), md, "tail line with **bold** end"].join("\n");
+    const chunks = formatTelegramHtmlChunks(long, 80);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect({ md, c, balanced: balancedTelegramHtml(c) }).toEqual({ md, c, balanced: true });
+    expect({ md, kept: keepsWords(chunks.map(stripHtml).join("\n"), [...words, "tail", "bold", "end"]) }).toEqual({ md, kept: true });
+  }
+});
+
+test("round 2: common attribute variants are kept in the canonical form", () => {
+  expect(formatTelegramHtml("<a href='x\"y' >t</a>")).toBe('<a href="x&quot;y">t</a>');
+  expect(formatTelegramHtml('<A HREF = "x">t</A>')).toBe('<a href="x">t</a>');
+  expect(formatTelegramHtml("<b >x</b >")).toBe("<b>x</b>");
+  expect(formatTelegramHtml("<tg-emoji emoji-id='5368'>👍</tg-emoji>")).toBe('<tg-emoji emoji-id="5368">👍</tg-emoji>');
+  expect(formatTelegramHtml("<blockquote expandable='true'>q</blockquote>")).toBe("<blockquote expandable>q</blockquote>");
+  expect(formatTelegramHtml("<blockquote expandable=true>q</blockquote>")).toBe("<blockquote expandable>q</blockquote>");
+  expect(formatTelegramHtml("<code class='language-ts'>c</code>")).toBe('<code class="language-ts">c</code>');
+  expect(formatTelegramHtml("<B>x</B>")).toBe("<b>x</b>");
+});
+
+test("round 2: unbalanced raw tags are escaped, well-nested multi-line ones are kept", () => {
+  expect(formatTelegramHtml("<b>unclosed")).toBe("&lt;b&gt;unclosed");
+  expect(formatTelegramHtml("<i>a</b>")).toBe("&lt;i&gt;a&lt;/b&gt;");
+  // `</b>` does not close the `<i>` on top, so it goes; `</i>` closes; `<b>` is left open.
+  expect(formatTelegramHtml("<b><i>x</b></i>")).toBe("&lt;b&gt;<i>x&lt;/b&gt;</i>");
+  expect(formatTelegramHtml("<blockquote>\none\ntwo\n</blockquote>")).toBe("<blockquote>\none\ntwo\n</blockquote>");
+});
+
+test("round 2: a tag with another attribute or name is escaped whole, with its close", () => {
+  expect(formatTelegramHtml('<a href="x" target="y">t</a>')).toBe('&lt;a href="x" target="y"&gt;t&lt;/a&gt;');
+  expect(formatTelegramHtml("<foo b>x</b>")).toBe("&lt;foo b&gt;x&lt;/b&gt;");
+  expect(formatTelegramHtml('<span a href="x">t</a>')).toBe('&lt;span a href="x"&gt;t&lt;/a&gt;');
 });

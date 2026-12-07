@@ -31,21 +31,69 @@ import { splitMessage } from "../utils/split-message.ts";
  * HTML subset and inline content runs through `renderInline`.
  */
 export function formatTelegramHtml(text: string): string {
-  const rendered = renderBlocks(parseBlocks(text), telegramRenderer);
+  const rendered = balanceTags(renderBlocks(parseBlocks(text), telegramRenderer));
   return rendered.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** A tag body (between `<` and `>`) kept as a tag: only the exact shapes the renderer
- *  emits plus Telegram's raw extras. A name prefix alone kept `a<b and c>d` as `<b …>`. */
-const TG_ALLOWED_TAG = new RegExp(
-  "^(?:/(?:b|i|u|s|a|code|pre|tg-spoiler|tg-emoji|blockquote)" +
-    "|(?:b|i|u|s|code|pre|tg-spoiler|blockquote)" +
-    '|a href="[^"]*"' +
-    '|code class="language-[\\w+-]+"' +
-    '|tg-emoji emoji-id="\\d+"' +
-    "|blockquote expandable)$",
+/** A model-written tag body (between `<` and `>`) kept as a tag: a close, a bare open,
+ *  or one of Telegram's attribute forms (`a href`, `code class="language-…"`,
+ *  `tg-emoji emoji-id`, `blockquote expandable`) with either quote and optional spaces
+ *  around `=` and before `>`. Anything else — another attribute, another name,
+ *  comparison prose like `a<b and c>d` — is escaped. Code blocks never pass through it
+ *  (the renderer writes `<code class="language-c#">`, which this would refuse). */
+const TG_RAW_TAG = new RegExp(
+  "^(?:/(b|i|u|s|a|code|pre|tg-spoiler|tg-emoji|blockquote)" +
+    "|(b|i|u|s|code|pre|tg-spoiler|blockquote)" +
+    `|a\\s+href\\s*=\\s*(?:"([^"]*)"|'([^']*)')` +
+    `|code\\s+class\\s*=\\s*(?:"language-([\\w+-]+)"|'language-([\\w+-]+)')` +
+    `|tg-emoji\\s+emoji-id\\s*=\\s*(?:"(\\d+)"|'(\\d+)')` +
+    `|(blockquote)\\s+expandable(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[\\w-]+))?` +
+    ")\\s*$",
   "i",
 );
+
+/** A raw tag body in the renderer's canonical form (`<A HREF='x' >` → `<a href="x">`),
+ *  or null when it is not a tag Telegram should see. */
+function canonicalRawTag(inner: string): string | null {
+  const m = TG_RAW_TAG.exec(inner);
+  if (!m) return null;
+  const [, close, bare, hrefDq, hrefSq, langDq, langSq, emojiDq, emojiSq, expandable] = m;
+  if (close) return `</${close.toLowerCase()}>`;
+  if (bare) return `<${bare.toLowerCase()}>`;
+  const href = hrefDq ?? hrefSq;
+  if (href !== undefined) return `<a href="${href.replace(/"/g, "&quot;")}">`;
+  const lang = langDq ?? langSq;
+  if (lang) return `<code class="language-${lang}">`;
+  const emoji = emojiDq ?? emojiSq;
+  if (emoji) return `<tg-emoji emoji-id="${emoji}">`;
+  return expandable ? "<blockquote expandable>" : null;
+}
+
+/** Every tag in a render, by name. After `renderInline` each `<` left in the text opens one. */
+const TG_TAG_TOKEN = /<(\/?)(b|i|u|s|code|pre|a|tg-spoiler|tg-emoji|blockquote)(?=[\s>])[^<>]*>/gi;
+
+/**
+ * Balance by construction, over the whole render (a raw span may cross lines): a close
+ * is kept only when it closes the open on top of the stack, and an open still on the
+ * stack at the end is escaped. A model-written `<b>unclosed`, `<i>a</b>`, or a raw tag
+ * crossing a markdown one (`**a <i>b** c</i>`) becomes text instead of an orphan
+ * Telegram refuses the whole message for. Well-nested output passes byte-identically.
+ */
+function balanceTags(html: string): string {
+  const escaped = new Set<number>();
+  const stack: { name: string; at: number }[] = [];
+  for (const m of html.matchAll(TG_TAG_TOKEN)) {
+    const name = m[2]!.toLowerCase();
+    if (!m[1]) stack.push({ name, at: m.index });
+    else if (stack.at(-1)?.name === name) stack.pop();
+    else escaped.add(m.index);
+  }
+  for (const open of stack) escaped.add(open.at);
+  if (escaped.size === 0) return html;
+  return html.replace(TG_TAG_TOKEN, (tag, _c, _n, at: number) =>
+    escaped.has(at) ? tag.replace(/</g, "&lt;").replace(/>/g, "&gt;") : tag,
+  );
+}
 
 /** Checklist rows as `☑`/`☐` lines, nested lists indented two spaces per level;
  *  a nested row without a task marker is a `◦` (or its number), not a `☐`. An
@@ -299,9 +347,10 @@ function renderInline(text: string): string {
   // stray `x<y` never swallows the next real tag; every `<` left over afterwards
   // opens nothing and is escaped too (a raw one makes Telegram refuse the message).
   const tags = new Placeholders();
-  result = replaceTagShapes(result, (match, inner) => {
-    if (TG_ALLOWED_TAG.test(inner)) return tags.add("TAG", match);
-    return `&lt;${inner}&gt;`;
+  // Kept tags go out in canonical form; `balanceTags` then pairs them over the whole render.
+  result = replaceTagShapes(result, (_match, inner) => {
+    const tag = canonicalRawTag(inner);
+    return tag ? tags.add("TAG", tag) : `&lt;${inner}&gt;`;
   });
 
   return tags.restore(result.replace(/</g, "&lt;"));
