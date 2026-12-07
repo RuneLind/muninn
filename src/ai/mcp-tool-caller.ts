@@ -255,7 +255,8 @@ function reconnect(key: string, dead: ActiveConnection): Promise<ActiveConnectio
       await closeQuietly(fresh.client);
       throw new Error(`MCP server ${dead.serverName} was disconnected during reconnect`);
     }
-    // A connection that replaced the dead one meanwhile wins over ours.
+    // A connection that replaced the dead one meanwhile wins over ours. No path
+    // does that today (only a disconnect empties the key); a guard against a leak.
     const winner = now && now.client !== dead.client ? now : fresh;
     if (winner === fresh) connections.set(key, fresh);
     else await closeQuietly(fresh.client);
@@ -295,11 +296,7 @@ function isDeadHttpSession(conn: ActiveConnection, e: unknown): boolean {
 
 /** A call cut off because another call's reconnect closed this client on purpose. */
 function wasReplaced(conn: ActiveConnection, e: unknown): boolean {
-  if (!replacedClients.has(conn.client)) return false;
-  return (
-    (e instanceof McpError && e.code === ErrorCode.ConnectionClosed) ||
-    (e instanceof Error && e.message === "Not connected")
-  );
+  return replacedClients.has(conn.client) && e instanceof McpError && e.code === ErrorCode.ConnectionClosed;
 }
 
 export async function disconnectServer(botName: string, serverName: string): Promise<void> {
@@ -324,15 +321,12 @@ export async function disconnectServer(botName: string, serverName: string): Pro
 }
 
 export async function disconnectAll(): Promise<void> {
+  // Bump every epoch and drop every entry before the first close: a stdio close
+  // can take up to 4 s, and a reconnect started meanwhile must find no entry to replace.
   for (const key of new Set([...connections.keys(), ...reconnects.keys()])) {
     disconnectEpochs.set(key, (disconnectEpochs.get(key) ?? 0) + 1);
   }
-  for (const [key, conn] of connections) {
-    try {
-      await conn.client.close();
-    } catch {
-      // ignore cleanup errors
-    }
-    connections.delete(key);
-  }
+  const closing = [...connections.values()];
+  connections.clear();
+  for (const conn of closing) await closeQuietly(conn.client);
 }

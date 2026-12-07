@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callTool, connectToServer, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
+import { callTool, connectToServer, disconnectAll, disconnectServer, isConnected } from "./mcp-tool-caller.ts";
 import { testTempDirSync } from "../test/temp-dir.ts";
 
 function alive(pid: number): boolean {
@@ -365,3 +365,71 @@ test("a disconnect during a reconnect wins: the call fails and the server stays 
     await second.server.stop(true);
   }
 }, 15_000);
+
+test("a call that loses a connection this module did not replace is not retried", async () => {
+  // The tool kills its own server mid-call: "Connection closed", but not from a reconnect.
+  const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
+  const pidFile = join(dir, "pids");
+  const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+  writeFileSync(join(dir, "server.ts"), [
+    `import { appendFileSync } from "node:fs";`,
+    `import { McpServer } from ${mcp("server/mcp.js")};`,
+    `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+    `appendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");`,
+    `const s = new McpServer({ name: "t", version: "1" });`,
+    `s.tool("die", async () => process.kill(process.pid, "SIGKILL"));`,
+    `await s.connect(new StdioServerTransport());`,
+  ].join("\n"));
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  await connectToServer(bot, "t", { command: process.execPath, args: [join(dir, "server.ts")] }, dir);
+  await expect(callTool(bot, "t", "die", {})).rejects.toThrow(/^MCP error -32000: Connection closed$/);
+  expect(readFileSync(pidFile, "utf8").trim().split("\n")).toHaveLength(1);
+  expect(isConnected(bot, "t")).toBe(false);
+}, 10_000);
+
+test("a reconnect started while disconnectAll is closing a slow child does not survive it", async () => {
+  // A stdio child that outlives stdin EOF, so its close waits 2 s for SIGTERM. The
+  // http server's reconnect takes 3 s: before the fix it stored its connection after
+  // disconnectAll had closed the http key.
+  const dir = testTempDirSync(join(tmpdir(), "muninn-mcp-caller-"));
+  const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+  writeFileSync(join(dir, "server.ts"), [
+    `import { McpServer } from ${mcp("server/mcp.js")};`,
+    `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+    `setInterval(() => {}, 1000);`,
+    `const s = new McpServer({ name: "slow", version: "1" });`,
+    `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+    `await s.connect(new StdioServerTransport());`,
+  ].join("\n"));
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  await connectToServer(bot, "slow", { command: process.execPath, args: [join(dir, "server.ts")] }, dir);
+  const second = await connectThenRestart(bot, { unknownStatus: 404, initDelayMs: 3_000 });
+  try {
+    const all = disconnectAll();
+    const call = Promise.allSettled([callTool(bot, "t", "ping", {})]);
+    await all;
+    expect(isConnected(bot, "t")).toBe(false);
+    await call;
+    expect(isConnected(bot, "t")).toBe(false);
+    expect(isConnected(bot, "slow")).toBe(false);
+  } finally {
+    await disconnectServer(bot, "t");
+    await second.server.stop(true);
+  }
+}, 15_000);
+
+test("a reconnect already in flight when disconnectAll starts does not store its connection", async () => {
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  const second = await connectThenRestart(bot, { unknownStatus: 404, initDelayMs: 300 });
+  try {
+    const call = Promise.allSettled([callTool(bot, "t", "ping", {})]);
+    while (second.stats.initializes === 0) await Bun.sleep(1);
+    await disconnectAll();
+    const [result] = await call;
+    expect(result.status === "rejected" && String(result.reason)).toMatch(/disconnected during reconnect/);
+    expect(isConnected(bot, "t")).toBe(false);
+  } finally {
+    await disconnectServer(bot, "t");
+    await second.server.stop(true);
+  }
+}, 10_000);
