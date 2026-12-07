@@ -138,6 +138,7 @@
       "src/ai/yggdrasil-trace-pointer.test.ts",
       "src/anthropic/link-enrichment.test.ts",
       "src/benchmarks/runner.test.ts",
+      "src/benchmarks/model-bench/",
       "src/chat/pending-messages.test.ts",
       "src/test/no-raw-nul.test.ts",
       "src/dashboard/dashboard-build-hash.test.ts",
