@@ -290,4 +290,12 @@ describe("post-passes, fix round 1 batch 2 (A2)", () => {
     // A plain one still links.
     expect(formatWebHtml("<https://e.com/x>")).toBe('<a href="https://e.com/x" target="_blank" rel="noopener">https://e.com/x</a>');
   });
+
+  // Restored after #948: the only pin on the `#fragment` branch's parking. The
+  // https case above has no `_x_` the emphasis regex can reach after `#`.
+  test("F53: a #fragment href is parked from the emphasis pass", () => {
+    const html = formatWebHtml("[l](#_x_) and [m](#**y**)");
+    const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]!);
+    expect(hrefs).toEqual(["#_x_", "#**y**"]);
+  });
 });

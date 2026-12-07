@@ -8,6 +8,8 @@
 import { describe, expect, test } from "bun:test";
 import { sumArticleLibraryScript } from "./sum-article-library.ts";
 import { appendTranscriptSection } from "../../../youtube/frames.ts";
+import { escHtml } from "./escape.ts";
+import { parseHtml } from "../../../test/parsed-html.ts";
 
 interface FakeAnchor {
   attrs: Record<string, string>;
@@ -533,5 +535,138 @@ describe("deleteSummaryDoc — a 200 carrying `warning`", () => {
     expect(h.notice.classes.has("warn")).toBe(false);
     expect(h.notice.textContent).toBe(`Delete failed: that doc is not in that collection. ${warning}`);
     expect(h.notice.children).toHaveLength(0);
+  });
+});
+
+/**
+ * The A3 href gates (architecture review 2026-11-16, #887) on the "Open
+ * original" links had no test (2026-12-07 review, F3). A summary's `url` is
+ * stored data of any scheme, read from the shelf's listing or from the
+ * document itself, and every sink writes it into an `href` by `innerHTML`.
+ * The real script runs against a stub DOM in which every element takes any
+ * property and call, so the test drives the sinks, not a copy of the gate.
+ */
+describe("the doc panel's source links gate the url's scheme (F3)", () => {
+  const BAD = "javascript:alert(1)";
+  // An https url passes the gate, so its `"` reaches the attribute: only the
+  // escape keeps it from ending the href and opening a handler.
+  const GOOD = 'https://example.com/talk?q=x" onmouseover="alert(1)';
+  const GOOD_ATTR = 'href="https://example.com/talk?q=x&quot; onmouseover=&quot;alert(1)"';
+
+  /** Anything: any property is another one (kept), any call returns undefined. */
+  function anything(own: Record<string, unknown> = {}): Record<string, unknown> {
+    const target = Object.assign(function () {}, own) as unknown as Record<string | symbol, unknown>;
+    return new Proxy(target, {
+      get: (t, k) => (k in t ? t[k] : typeof k === "string" ? (t[k] = anything()) : undefined),
+      set: (t, k, v) => ((t[k] = v), true),
+      apply: () => undefined,
+    }) as Record<string, unknown>;
+  }
+  /** An element: its innerHTML is recorded, and it holds no `<a>` yet. */
+  const element = () => anything({ innerHTML: "", textContent: "", hidden: false, querySelector: () => null, querySelectorAll: () => [] });
+
+  function load(fetchDoc: () => Promise<unknown>) {
+    const nodes: Record<string, Record<string, unknown>> = {};
+    const ctx = {
+      document: {
+        addEventListener() {},
+        body: element(),
+        getElementById: (id: string) => (nodes[id] ??= element()),
+        querySelectorAll: () => [],
+        createElement: () => element(),
+      },
+      fetch: fetchDoc,
+      // The page's `esc` is the helpers bundle's (`helpers-browser.ts`), this function.
+      esc: escHtml,
+      // x-article labels per document (`docLinkLabels`): after the read, its
+      // header link may be rewritten from the listing's url.
+      SOURCES: {
+        youtube: { apiBase: "/api/youtube", collection: "youtube-summaries", linkLabel: "Watch ↗" },
+        "x-article": {
+          apiBase: "/api/x-articles",
+          collection: "x-articles",
+          linkLabel: "View on X ↗",
+          docLinkLabels: { transcript: "Watch on X ↗", text: "Read on X ↗" },
+        },
+      },
+    };
+    const api = new Function(
+      "ctx",
+      `var document = ctx.document;
+       var fetch = ctx.fetch;
+       var setTimeout = function() { return 0; };
+       var clearTimeout = function() {};
+       var esc = ctx.esc;
+       var renderMarkdown = function(t) { return t; };
+       var railOnOpen = function() {};
+       var SOURCES = ctx.SOURCES;
+       ${sumArticleLibraryScript()}
+       return { sourceLink: sourceLink, openSummaryDoc: openSummaryDoc };`,
+    )(ctx) as {
+      sourceLink: (doc: { url: string; source: string }, cls?: string) => string;
+      openSummaryDoc: (docId: string, url: string, source: string) => Promise<void>;
+    };
+    const links = () => String(nodes.docPanelLinks?.innerHTML ?? "");
+    return { ...api, links };
+  }
+
+  /** Read as the browser reads it: the one href is GOOD whole, no handler but
+   *  the markup's own, and the quotes written as `&quot;`. */
+  function expectGood(html: string, ownHandlers: string[] = []) {
+    const parsed = parseHtml(html);
+    expect(parsed.handlers).toEqual(ownHandlers);
+    expect(parsed.attr("href")).toEqual([GOOD]);
+    expect(html).toContain(GOOD_ATTR);
+  }
+  const docOk = (url: string) => async () => ({ ok: true, json: async () => ({ text: "Body.", url, textSource: "file" }) });
+  const docFails = async () => {
+    throw new Error("offline");
+  };
+
+  test("a shelf row's «Open original» link", () => {
+    const { sourceLink } = load(docFails);
+    expect(sourceLink({ url: BAD, source: "youtube" })).toBe("");
+    expectGood(sourceLink({ url: GOOD, source: "youtube" }), ["a[onclick]=event.stopPropagation()"]);
+  });
+
+  test("the header link drawn from the url the panel was opened with", async () => {
+    // Opened with the url, the document then read with no url of its own: the
+    // link written before the fetch is the one that stays.
+    const bad = load(docOk(""));
+    await bad.openSummaryDoc("ai/a.md", BAD, "youtube");
+    expect(bad.links()).not.toContain("href=");
+    const good = load(docOk(""));
+    await good.openSummaryDoc("ai/a.md", GOOD, "youtube");
+    expectGood(good.links());
+  });
+
+  test("the header link drawn from the document's own url (a ?doc= deep link)", async () => {
+    const bad = load(docOk(BAD));
+    await bad.openSummaryDoc("ai/a.md", "", "youtube");
+    expect(bad.links()).not.toContain("href=");
+    const good = load(docOk(GOOD));
+    await good.openSummaryDoc("ai/a.md", "", "youtube");
+    expectGood(good.links());
+  });
+
+  test("a per-document-label source: a javascript: listing url beside an https document url", async () => {
+    // The rewrite after the read writes the LISTING url when there is one, so
+    // that is the url the gate must judge, not the document's.
+    const bad = load(docOk("https://example.com/post"));
+    await bad.openSummaryDoc("ai/a.md", BAD, "x-article");
+    expect(bad.links()).not.toContain("javascript:");
+    expect(parseHtml(bad.links()).attr("href")).toEqual([]);
+    const good = load(docOk("https://example.com/post"));
+    await good.openSummaryDoc("ai/a.md", GOOD, "x-article");
+    expectGood(good.links());
+  });
+
+  test("the header link written when the document read fails", async () => {
+    const bad = load(docFails);
+    await bad.openSummaryDoc("ai/a.md", BAD, "youtube");
+    expect(bad.links()).not.toContain("href=");
+    const good = load(docFails);
+    await good.openSummaryDoc("ai/a.md", GOOD, "youtube");
+    expectGood(good.links());
   });
 });

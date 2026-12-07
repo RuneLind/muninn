@@ -92,6 +92,7 @@ export function replaceScan(
 const BRACKET_CLOSE = 0x5d; // ]
 const PAREN_CLOSE = 0x29; // )
 const GT = 0x3e; // >
+const LT = 0x3c; // <
 const PIPE = 0x7c; // |
 
 /** `/\[([^\]]+)\]\(([^)]+)\)/g` — a markdown link, label and target each non-empty. */
@@ -159,15 +160,16 @@ export function replaceAngleLinks(text: string, replace: (whole: string, url: st
   );
 }
 
-/** `/<([^>]+)>/g` — anything tag-shaped, its inner text non-empty. */
+/** `/<([^<>]+)>/g` — anything tag-shaped, its inner text non-empty. A `<` before the
+ *  `>` means the first `<` opens nothing: `x<y <code>` holds one tag, not `<y <code>`. */
 export function replaceTagShapes(text: string, replace: (whole: string, inner: string) => string): string {
-  const nextGt = nextIndexer(text, (c) => c === GT);
+  const nextAngle = nextIndexer(text, (c) => c === GT || c === LT);
   return replaceScan(
     text,
     "<",
     (i) => {
-      const k = nextGt(i + 1);
-      if (k <= i + 1) return null;
+      const k = nextAngle(i + 1);
+      if (k <= i + 1 || text.charCodeAt(k) !== GT) return null;
       return { end: k + 1, groups: [text.slice(i + 1, k)] };
     },
     replace as (whole: string, ...groups: string[]) => string,

@@ -8,7 +8,7 @@
  */
 
 /** The markers formatters pass to `Placeholders.add`. */
-export const PLACEHOLDER_MARKERS = ["INLINECMP", "INLINE", "LINKOPEN", "LINKCLOSE", "LINK", "SLINK", "STARRUN"] as const;
+export const PLACEHOLDER_MARKERS = ["INLINECMP", "INLINE", "LINKOPEN", "LINKCLOSE", "LINK", "SLINK", "STARRUN", "TAG"] as const;
 export type PlaceholderMarker = (typeof PLACEHOLDER_MARKERS)[number];
 
 /** A caller's own `\x00<NAME><n>\x00` sentinels: fenced code (`CB`), the

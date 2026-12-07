@@ -28,7 +28,7 @@ import { DEFAULT_MODEL, type HaikuTelemetry, type HaikuUsage } from "../schedule
 import { loadConfig } from "../config.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
-import { formatTelegramHtmlChunks, stripHtml } from "../bot/telegram-format.ts";
+import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { getSlackApp } from "../slack/registry.ts";
 import { makePostToChannel } from "../slack/cache.ts";
@@ -492,39 +492,11 @@ export function watcherConnectorInfo(
 
 /**
  * Send an alert as one or more Telegram messages (a weekly X digest outgrew the
- * 4096-char cap, 2026-11-24), each falling back to plain text if its HTML is
- * rejected. A failure on the FIRST message throws: nothing arrived, so the run's
- * catch retries cleanly. A later failure is logged and ends the send without
- * throwing, so the alert counts as delivered and no retry repeats what arrived.
+ * 4096-char cap, 2026-11-24). A first-message failure throws, so the run's catch
+ * retries cleanly; a later one ends the send and the alert counts as delivered.
+ * The sender is shared with scheduled tasks and goal reminders.
  */
-export async function sendAlertToTelegram(
-  api: Pick<Api, "sendMessage">,
-  chatId: string,
-  markdown: string,
-  ctx: { botName: string; name: string },
-): Promise<void> {
-  const send = async (html: string) => {
-    try {
-      await api.sendMessage(chatId, html, { parse_mode: "HTML" });
-    } catch (sendErr) {
-      if (!(sendErr instanceof Error && sendErr.message.includes("can't parse entities"))) throw sendErr;
-      log.warn("Telegram rejected HTML, falling back to plain text", ctx);
-      await api.sendMessage(chatId, stripHtml(html));
-    }
-  };
-  const chunks = formatTelegramHtmlChunks(markdown);
-  for (const [i, html] of chunks.entries()) {
-    try {
-      await send(html);
-    } catch (err) {
-      if (i === 0) throw err;
-      log.error("Watcher \"{name}\" alert cut short: message {part} of {parts} failed, the rest not sent: {error}", {
-        ...ctx, part: i + 1, parts: chunks.length, error: err instanceof Error ? err.message : String(err),
-      });
-      return;
-    }
-  }
-}
+export const sendAlertToTelegram = sendTelegramMarkdown;
 
 export async function runWatchers(api: Api, botConfig: BotConfig, traceContext?: TraceContext, prefetchedDue?: Watcher[]): Promise<void> {
   const tag = botConfig.name;

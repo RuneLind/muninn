@@ -53,7 +53,7 @@ const CASES: { name: string; alphabet: string[]; regex: RegExp; linear: (s: stri
   {
     name: "tag shape",
     alphabet: ["<", ">", "a", "/", " ", "\n"],
-    regex: /<([^>]+)>/g,
+    regex: /<([^<>]+)>/g,
     linear: (s) => replaceTagShapes(s, (_w, a) => show(a)),
   },
   {
