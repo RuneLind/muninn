@@ -27,6 +27,9 @@ export async function sendTelegramMarkdown(
     }
   };
   const chunks = formatTelegramHtmlChunks(markdown);
+  // Nothing rendered ("", "   ", "---"): no call is made, so returning would read as
+  // sent. Throw so the caller's error path runs (goal stays unsent, nothing is saved).
+  if (chunks.length === 0) throw new Error("nothing to send: markdown rendered empty");
   for (const [i, html] of chunks.entries()) {
     try {
       await send(html);

@@ -32,9 +32,10 @@ mock.module("../ai/haiku-direct.ts", () => ({
   callHaikuMessageWithFallback: async () => ({ text: haikuText, usage }),
   backendConnector: (b: string) => b,
 }));
+let marked = 0;
 mock.module("../db/goals.ts", () => ({
-  updateGoalReminderSentAt: async () => {},
-  updateGoalCheckedAt: async () => {},
+  updateGoalReminderSentAt: async () => { marked++; },
+  updateGoalCheckedAt: async () => { marked++; },
 }));
 const saved: Array<{ content: string }> = [];
 mock.module("../db/messages.ts", () => ({ saveMessage: async (m: { content: string }) => { saved.push(m); return "m"; } }));
@@ -90,6 +91,7 @@ describe.each(paths)("goal %s", (_label, run, name) => {
     saved.length = 0;
     sendThrows = false;
     haikuText = "reminder text";
+    marked = 0;
   });
 
   test("the finished root carries the run's identity and spend", async () => {
@@ -139,5 +141,17 @@ describe.each(paths)("goal %s", (_label, run, name) => {
     await run(a, config, bot, [goal]);
     expect(calls.map((c) => c.text)).toEqual(["<b>Ship</b> it <code>now</code>", "Ship it now"]);
     expect(saved).toHaveLength(1);
+  });
+
+  // Fix round 1 of #949: a text that renders to nothing made no API call and read as
+  // sent, so the goal was marked and never retried. On main Telegram 400'd the empty text.
+  test.each(["", "   ", "---"])("a model text that renders empty (%p) is not marked sent", async (text) => {
+    haikuText = text;
+    const { a, calls } = recordingApi();
+    await run(a, config, bot, [goal]);
+    expect(calls).toHaveLength(0);
+    expect(marked).toBe(0);
+    expect(saved).toHaveLength(0);
+    expect(FakeTracer.instances[0]!.finished[0]).toMatchObject({ status: "error", attrs: { error: expect.stringContaining("nothing to send") } });
   });
 });

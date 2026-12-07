@@ -35,7 +35,17 @@ export function formatTelegramHtml(text: string): string {
   return rendered.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-const TG_ALLOWED_TAG = /^\/?(b|i|u|s|code|pre|a|tg-spoiler|tg-emoji|blockquote)(\s|>|$)/i;
+/** A tag body (between `<` and `>`) kept as a tag: only the exact shapes the renderer
+ *  emits plus Telegram's raw extras. A name prefix alone kept `a<b and c>d` as `<b …>`. */
+const TG_ALLOWED_TAG = new RegExp(
+  "^(?:/(?:b|i|u|s|a|code|pre|tg-spoiler|tg-emoji|blockquote)" +
+    "|(?:b|i|u|s|code|pre|tg-spoiler|blockquote)" +
+    '|a href="[^"]*"' +
+    '|code class="language-[\\w+-]+"' +
+    '|tg-emoji emoji-id="\\d+"' +
+    "|blockquote expandable)$",
+  "i",
+);
 
 /** Checklist rows as `☑`/`☐` lines, nested lists indented two spaces per level;
  *  a nested row without a task marker is a `◦` (or its number), not a `☐`. An

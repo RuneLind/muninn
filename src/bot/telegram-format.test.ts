@@ -214,6 +214,30 @@ test("F20 guard: allowed tags pass byte-identically and a tag-shaped run stays e
   expect(formatTelegramHtml("<b>x</b> <i>y</i> <u>z</u> <s>w</s>")).toBe("<b>x</b> <i>y</i> <u>z</u> <s>w</s>");
 });
 
+// Fix round 1 of #949: a name-prefix test kept comparison prose as an open `<b …>` or `<a …>`.
+test("F20: comparison prose that starts like an allowed tag is escaped", () => {
+  expect(formatTelegramHtml("if a<b and c>d")).toBe("if a&lt;b and c&gt;d");
+  expect(formatTelegramHtml("x<a and y>b")).toBe("x&lt;a and y&gt;b");
+  expect(formatTelegramHtml("if a<b and c>d then call `f()`")).toBe("if a&lt;b and c&gt;d then call <code>f()</code>");
+});
+
+test("F20 guard: every tag shape the renderer emits, and the raw extras, pass byte-identically", () => {
+  expect(formatTelegramHtml("see [docs](https://x.test/a?b=1&c=\"q\") and **bold**")).toBe(
+    'see <a href="https://x.test/a?b=1&amp;c=&quot;q&quot;">docs</a> and <b>bold</b>',
+  );
+  expect(formatTelegramHtml("```ts\nconst a = 1;\n```")).toBe('<pre><code class="language-ts">const a = 1;</code></pre>');
+  const raw = '<tg-spoiler>s</tg-spoiler> <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji> <blockquote expandable>q</blockquote> <pre>p</pre> <code class="language-c++">c</code>';
+  expect(formatTelegramHtml(raw)).toBe(raw);
+});
+
+test("F20: a later bold span survives its chunk after a comparison line", () => {
+  const md = ["- if a<b and c>d we win", ...Array.from({ length: 12 }, (_, i) => `- line ${i} with **Later${i}** words in it`)].join("\n");
+  const chunks = formatTelegramHtmlChunks(md, 120);
+  expect(chunks.length).toBeGreaterThan(1);
+  expect(chunks.at(-1)).toContain("<b>Later11</b>");
+  expect(chunks.join("\n")).toContain("if a&lt;b and c&gt;d we win");
+});
+
 test("F20: stripHtml drops only real tags, so text after a stray < survives", () => {
   expect(stripHtml("a <y then <code>foo()</code> now")).toBe("a <y then foo() now");
 });
