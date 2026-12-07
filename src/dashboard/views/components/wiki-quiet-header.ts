@@ -124,16 +124,18 @@ export function aboutOpenTag(): string {
 const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
 
 /** Where focus goes when what had it (`had`, read before the hide) is no
- *  longer displayed: the effort card's ARBEIDET line when it was in the card's
- *  folded body and the line shows, «Om siden»'s button when it was in «Om
- *  siden» (in `root`), else «Mer» (in `bar`). A displayed element (body
- *  included) is left alone. */
+ *  longer displayed: the effort card's ARBEIDET line when it was anywhere in
+ *  the card (the folded body, or a control a lens hides, such as «rediger
+ *  serie» in Overview), «Om siden»'s button when it was in «Om siden» (in
+ *  `root`), else «Mer» (in `bar`). A displayed element (body included) is left
+ *  alone. The line itself is always displayed: no lens or fold hides it or
+ *  its card, and `had` is read in the same task as the hide. */
 function refocus(had: Element | null, root: ParentNode | null, bar: HTMLElement | null): void {
   if (!had || displayed(had)) return;
   const line = had.closest(`.${EFFORT_CARD_CLASS}`)?.querySelector<HTMLElement>(`:scope > .${LINE_CLASS}`);
   const inAbout = root?.querySelector(`.${ABOUT_CLASS}`)?.contains(had);
   const to =
-    line && displayed(line) ? line
+    line ? line
     : inAbout ? root!.querySelector<HTMLElement>(`.${ABOUT_BTN_CLASS}`)
     : bar?.querySelector<HTMLElement>(`#${MORE_BTN_ID}`);
   to?.focus({ preventScroll: true });

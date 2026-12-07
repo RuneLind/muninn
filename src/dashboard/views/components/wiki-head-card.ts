@@ -2,7 +2,8 @@
 /**
  * The card under the article head (D11–D13 in mimir
  * `plans/muninn-wiki-page-header-more`), in place of the series timeline. In
- * Overview the series card hides and the effort card shows folded (D3).
+ * Overview the series card hides and the effort card shows folded unless the
+ * reader opened it (D3).
  *
  * - **Effort card** (`.wiki-effort-card`): the page is in an effort of a
  *   `work` map. It opens with the ARBEIDET line (D2 in mimir
@@ -414,26 +415,33 @@ const HEAD_FOLD_KEY = "muninn.wiki.effort-fold.v1";
 const foldLens = (lens: Lens | null | undefined): keyof HeadFold => (lens === "overview" ? "overview" : "all");
 
 /** The reader's last click where storage could not keep it (no localStorage,
- *  a `setItem` that throws): what the next repaint builds from, so it does
- *  not undo the click. Cleared once a write succeeds. */
+ *  a `setItem` that throws): read only while storage has no usable value, so
+ *  a repaint does not undo the click. Cleared once a write succeeds. */
 let unstoredFold: HeadFold | null = null;
 
-/** The stored open state per lens: All open and Overview folded unless the
- *  reader left them otherwise. */
-export function storedHeadFold(): HeadFold {
-  if (unstoredFold) return { ...unstoredFold };
-  const fold: HeadFold = { overview: false, all: true };
+/** The stored record's lens values, or null when the read throws or holds
+ *  neither: storage that works wins over {@link unstoredFold}, since another
+ *  tab may have written it since. */
+function readHeadFold(): Partial<HeadFold> | null {
   try {
-    const all: unknown = JSON.parse(localStore()?.getItem(HEAD_FOLD_KEY) ?? "{}");
-    if (all && typeof all === "object" && !Array.isArray(all)) {
-      const rec = all as Record<string, unknown>;
-      if (typeof rec.overview === "boolean") fold.overview = rec.overview;
-      if (typeof rec.all === "boolean") fold.all = rec.all;
-    }
+    const raw = localStore()?.getItem(HEAD_FOLD_KEY);
+    const all: unknown = raw == null ? null : JSON.parse(raw);
+    if (!all || typeof all !== "object" || Array.isArray(all)) return null;
+    const rec = all as Record<string, unknown>;
+    const fold: Partial<HeadFold> = {};
+    if (typeof rec.overview === "boolean") fold.overview = rec.overview;
+    if (typeof rec.all === "boolean") fold.all = rec.all;
+    return Object.keys(fold).length ? fold : null;
   } catch {
-    /* a bad value reads as the defaults */
+    return null;
   }
-  return fold;
+}
+
+/** The open state per lens: All open and Overview folded unless the reader
+ *  left them otherwise. A click reads this just before it writes, so the write
+ *  changes only its own lens's value in what storage holds now. */
+export function storedHeadFold(): HeadFold {
+  return { overview: false, all: true, ...(readHeadFold() ?? unstoredFold) };
 }
 
 function storeHeadFold(fold: HeadFold): void {

@@ -145,4 +145,41 @@ describe("the fold with no storage to keep it", () => {
       expect(storedHeadFold()).toEqual({ overview: false, all: true });
     });
   }
+
+  /** Storage whose first `setItem` throws (quota), and works after. */
+  function flakyStorage(): Map<string, string> {
+    const data = new Map<string, string>();
+    let fails = 1;
+    g.window = {
+      localStorage: {
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          if (fails-- > 0) throw new Error("quota");
+          data.set(k, v);
+        },
+      },
+    };
+    return data;
+  }
+  const KEY = "muninn.wiki.effort-fold.v1";
+
+  test("a write after a failed one keeps the lens another tab stored", () => {
+    const data = flakyStorage();
+    const { line: btn } = fakeCard();
+    toggleHeadCardFold(btn); // All: open → folded; the write fails
+    data.set(KEY, JSON.stringify({ overview: true, all: true })); // another tab: Overview open
+    toggleHeadCardFold(btn); // All: folded → open; the write works
+    expect(JSON.parse(data.get(KEY)!)).toEqual({ overview: true, all: true });
+  });
+
+  test("storage that works again wins over memory, and memory goes once a write works", () => {
+    const data = flakyStorage();
+    const { line: btn } = fakeCard();
+    toggleHeadCardFold(btn); // All: open → folded; the write fails
+    data.set(KEY, JSON.stringify({ overview: true, all: true })); // another tab
+    expect(storedHeadFold()).toEqual({ overview: true, all: true });
+    toggleHeadCardFold(btn); // the write works
+    data.delete(KEY); // storage emptied reads as the defaults, not the click kept in memory
+    expect(storedHeadFold()).toEqual({ overview: false, all: true });
+  });
 });
