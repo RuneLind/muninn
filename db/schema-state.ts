@@ -401,16 +401,18 @@ export function pendingMigrationTablesPresent(
 }
 
 /** What the boot gate reads from the ledger and `db/migrations/` to decide
- *  whether an `incomplete` database is only behind its image. */
+ *  what an `incomplete` database is. */
 export interface BehindEvidence {
   /** Missing tables a pending migration creates. Empty when the ledger has no rows. */
   pending: PendingMigrationCreator[];
-  /** Rows in `schema_migrations`; 0 when it is absent or unreadable. */
+  /** Rows in `schema_migrations`; 0 when it is absent or empty. */
   recorded: number;
   /** Present tables a pending migration creates: a ledger behind its own schema. */
   pendingCreatesPresent: string[];
   /** Pending migrations numbered below the highest recorded one: a gap in the ledger. */
   pendingBelowRecorded: string[];
+  /** Missing tables a RECORDED migration creates: it did not, or the table was dropped. */
+  appliedCreatesMissing: PendingMigrationCreator[];
 }
 
 export const NO_BEHIND_EVIDENCE: BehindEvidence = {
@@ -418,6 +420,7 @@ export const NO_BEHIND_EVIDENCE: BehindEvidence = {
   recorded: 0,
   pendingCreatesPresent: [],
   pendingBelowRecorded: [],
+  appliedCreatesMissing: [],
 };
 
 /** Unrecorded migration versions numbered below the highest recorded one. A
@@ -431,22 +434,54 @@ export function pendingVersionsBelowRecorded(
   return versions.filter((v) => !applied.has(v) && v < highest);
 }
 
+/** Which of the `missing` tables a RECORDED `.sql` migration creates. */
+export function appliedMigrationCreators(
+  missing: readonly string[],
+  migrations: readonly { version: string; filename: string; sql: string }[],
+  applied: ReadonlySet<string>,
+): PendingMigrationCreator[] {
+  const unrecorded = new Set(migrations.map((m) => m.version).filter((v) => !applied.has(v)));
+  return pendingMigrationCreators(missing, migrations, unrecorded);
+}
+
 /**
- * The one `incomplete` state the boot gate lets through: the ledger has rows
- * with no gap below its highest version, every missing table is created by a
- * migration it has not recorded, and no such migration creates a table that
- * is already there. That is a database
- * one release behind its image, and the migrator that runs next fixes it. An
- * empty ledger is excluded because it makes EVERY migration pending, so the
- * migrator would replay 001 onwards onto tables init.sql already made.
+ * Why an `incomplete` database is incomplete, one cause per state, checked in
+ * this order. Only `behind` passes the boot gate; every other cause has one
+ * remedy (`describeUnusableState` in db/provision.ts).
+ *
+ * - `no-ledger`: `schema_migrations` is missing too: a `db/init.sql` that died
+ *   before its last table.
+ * - `empty-ledger`: the ledger has no rows, so nothing says which migrations
+ *   the schema carries; the migrator would replay 001 onwards.
+ * - `ledger-lags`: the ledger records fewer migrations than the schema
+ *   carries (a gap below its highest version, or a pending migration that
+ *   creates a present table); the migrator would replay them.
+ * - `applied-but-missing`: a recorded migration creates a missing table: it
+ *   did not create it, or the table was dropped by hand.
+ * - `behind`: every missing table comes from a pending migration.
+ * - `half-applied`: a missing table only `db/init.sql` creates.
  */
+export type IncompleteCause =
+  | "no-ledger"
+  | "empty-ledger"
+  | "ledger-lags"
+  | "applied-but-missing"
+  | "behind"
+  | "half-applied";
+
+export function classifyIncomplete(
+  state: Extract<SchemaState, { kind: "incomplete" }>,
+  evidence: BehindEvidence,
+): IncompleteCause {
+  if (!state.present.includes(LEDGER_TABLE)) return "no-ledger";
+  if (evidence.recorded === 0) return "empty-ledger";
+  if (evidence.pendingBelowRecorded.length > 0 || evidence.pendingCreatesPresent.length > 0) return "ledger-lags";
+  if (evidence.appliedCreatesMissing.length > 0) return "applied-but-missing";
+  if (evidence.pending.length === state.missing.length) return "behind";
+  return "half-applied";
+}
+
+/** The one `incomplete` state the boot gate lets through. */
 export function isOnlyBehindImage(state: SchemaState, evidence: BehindEvidence): boolean {
-  return (
-    state.kind === "incomplete" &&
-    evidence.recorded > 0 &&
-    state.missing.length > 0 &&
-    evidence.pending.length === state.missing.length &&
-    evidence.pendingCreatesPresent.length === 0 &&
-    evidence.pendingBelowRecorded.length === 0
-  );
+  return state.kind === "incomplete" && classifyIncomplete(state, evidence) === "behind";
 }

@@ -809,8 +809,8 @@ with no manual step.
 So five states, and only one of them writes: **complete** (refused, and told to
 baseline only when `schema_migrations` is genuinely empty), **incomplete**
 (passes the boot check when it is only behind its image, above; otherwise
-refused by name, listing what is present and what is missing, and explicitly
-told *not* to baseline), **lone ledger** (only `schema_migrations` — what
+refused by name, listing what is present and what is missing, with one remedy
+per cause, and explicitly told *not* to baseline), **lone ledger** (only `schema_migrations` — what
 `db:migrate` or `db:migrate:baseline` against an empty database leaves, with or
 without rows; the remedy is `DROP TABLE schema_migrations`, never a schema
 drop), **foreign** (tables present, none of them init.sql's — which gets neither
@@ -904,14 +904,14 @@ The image is built from one `Dockerfile` with three build args. Two are **on** b
 
 ### Database provisioning (the container will not do it for you)
 
-The container's entrypoint runs, in order: adopt `DB_URL` as `DATABASE_URL` if only the former is set, refuse an unready database, apply pending migrations (serialised across replicas by an advisory lock), then `exec` the CMD. Both scripts it calls resolve the same pair themselves (`DATABASE_URL` → `DB_URL`, then — for the migration runner only — the dev default; `db/database-url.ts`), so the remedies below still find nais's credentials when they replace the entrypoint.
+The container's entrypoint runs, in order: adopt `DB_URL` as `DATABASE_URL` if only the former is set, refuse an unready database, apply pending migrations (serialised across replicas by an advisory lock), check the schema again (it must now be complete), then `exec` the CMD. Both scripts it calls resolve the same pair themselves (`DATABASE_URL` → `DB_URL`, then — for the migration runner only — the dev default; `db/database-url.ts`), so the remedies below still find nais's credentials when they replace the entrypoint.
 
 "Unready" is three distinct states, each answered with the command that fixes it rather than a raw SQL error. The predicate is the whole table set (see above), so a *partly* applied schema is its own answer rather than being mistaken for the second row:
 
 | State | What the entrypoint says |
 |---|---|
 | No tables at all — never provisioned | Run `bun db/provision.ts --yes` (`bun run db:provision -- --yes`) — it applies `db/init.sql` **and** records the shipped migrations, from the image itself. No psql, no checkout, no file transport (see the one-off forms below). `psql -f db/init.sql` still works from a machine that has psql *and* can reach the database — but a private-IP Cloud SQL instance has no such machine, which is why this is not the leading answer |
-| Partly applied — some of `db/init.sql`'s tables, not all | Refused by name, listing what is present and what is missing, and told explicitly **not** to baseline. `--baseline` here succeeds, satisfies this very check, and boots the pod on a stump of a schema with every migration recorded — so nothing could repair it afterwards. (A lone `schema_migrations`, with or without rows, gets `DROP TABLE schema_migrations` instead of a schema drop; tables that never came from `init.sql` get neither.) |
+| Partly applied — some of `db/init.sql`'s tables, not all | Passes when it is only behind the image (every missing table comes from a migration still to run, and the ledger has rows with no gap); the migrations then create the tables. Otherwise refused by name, listing what is present and what is missing, with one remedy per cause (`classifyIncomplete` in `db/schema-state.ts`: no ledger, an empty ledger, a ledger that records fewer migrations than the schema carries, a recorded migration whose table is missing, a table only `init.sql` creates), and told explicitly **not** to baseline. `--baseline` here succeeds, satisfies this very check, and boots the pod on a stump of a schema with every migration recorded — so nothing could repair it afterwards. (A lone `schema_migrations`, with or without rows, gets `DROP TABLE schema_migrations` instead of a schema drop; tables that never came from `init.sql` get neither.) |
 | Complete schema, `schema_migrations` empty — provisioned but never baselined | Run `bun db/migrate.ts --baseline` (`bun run db:migrate:baseline`) — from the image itself, no psql and no checkout needed (see the one-off forms below) |
 
 **The baseline command cannot be an `exec`.** The refusal makes the entrypoint exit, so under `restart: unless-stopped` (or a Deployment) there is no running process to exec into — `docker compose exec app …` answers `service "app" is not running`. Run it as a one-off container instead:
