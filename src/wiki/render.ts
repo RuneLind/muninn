@@ -42,7 +42,7 @@ import { renderedCodeRegions, inRenderedCode, restoreParkedSentinels } from "../
 import { parseFrontmatter, readStatusDate, stripFrontmatter, type WikiPageMeta, type WikiReaderConfig } from "./store.ts";
 import { decisionText, liveSentinelLines, WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
 import { chipLineRefs, codeAtFromPage } from "./code-refs.ts";
-import { linkCrossWikiPaths, type CrossWikiTarget } from "./cross-wiki.ts";
+import { linkCrossWikiPaths, type CrossWikiSpan, type CrossWikiTarget } from "./cross-wiki.ts";
 import { applyChipsAndMarks, chipPassCollected, keyMarkHtml, planKeyMarks, planLiveChips, type ChipInsertion, type KeyMarksInput, type LiveFactsInput } from "./live-facts.ts";
 import { itemDateReference, renderDay } from "../format/item-dates.ts";
 import type { PageFiles } from "../format/query-block.ts";
@@ -187,6 +187,10 @@ export function renderWikiHtml(
      *  `GET /api/wiki/page` and `GET /api/wiki/ref`, from the request's read
      *  scope. Absent ⇒ a path stays code. */
     crossWiki?: readonly CrossWikiTarget[];
+    /** With `crossWiki`: receives every code span the pass read as a path,
+     *  linked and dead, in document order. The lint's reading of a page
+     *  (`lint-cross-wiki.ts`), so it reports what the reader shows. */
+    onCrossWikiSpans?: (spans: CrossWikiSpan[]) => void;
   },
 ): string {
   // The fact-check sentinels are internal write markers, never content — but
@@ -304,7 +308,7 @@ export function renderWikiHtml(
   const guarded = parkDiagramPictures(html, parked);
   // Cross-wiki paths first: `chipLineRefs` takes only a bare `<code>`, so a
   // `…/X.md:69` span is linked here and chipped inside that link.
-  const linked = opts?.crossWiki?.length ? linkCrossWikiPaths(guarded, opts.crossWiki) : guarded;
+  const linked = opts?.crossWiki?.length ? linkCrossWikiPaths(guarded, opts.crossWiki, opts.onCrossWikiSpans) : guarded;
   const finished = paragraphGaps(upgradeObsidianCallouts(chipLineRefs(linked, codeAtFromPage(markdown))));
   const glossed = opts?.views && body.includes("<Glossary") ? markGlossaryTerms(finished, glossaryTerms(pageGlossaries(body))) : finished;
   // Backstop: every sentinel is restored by now, and the body and the parsed

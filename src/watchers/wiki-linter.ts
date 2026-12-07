@@ -15,6 +15,7 @@
 import type { Watcher, WatcherAlert } from "../types.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { getWikiIndex } from "../wiki/store.ts";
+import { getWikiRegistry } from "../wiki/registry-memo.ts";
 import { lintWiki, LINT_CHECKS, type LintCheck } from "../wiki/lint.ts";
 import { todayOslo } from "../utils/date-hash.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../wiki/readonly.ts";
@@ -48,6 +49,8 @@ const CHECK_SUMMARY: Record<LintCheck, { one: string; many: string }> = {
   "plan-not-folded": { one: "shipped plan that names no durable page", many: "shipped plans that name no durable page" },
   "cross-page-id-unlinked": { one: "id from another page with no link to it", many: "ids from another page with no link to them" },
   "step-query-missing-case": { one: "step whose query lacks a case it names", many: "steps whose query lacks a case they name" },
+  "cross-wiki-dead-path": { one: "dead path into another wiki", many: "dead paths into another wiki" },
+  "sister-one-way": { one: "one-way sister: twin", many: "one-way sister: twins" },
   "ledger-row-state": { one: "PR ledger row with no readable state", many: "PR ledger rows with no readable state" },
   "plan-no-ledger": { one: "plan with two or more PRs and no PR ledger", many: "plans with two or more PRs and no PR ledger" },
   "chain-close-conflict": { one: "contradicted «Lukker» close", many: "contradicted «Lukker» closes" },
@@ -124,7 +127,7 @@ export async function checkWikiLinter(
     return [];
   }
 
-  const { findings, counts } = await lintWiki(index);
+  const { findings, counts } = await lintWiki(index, { crossWiki: { registry: getWikiRegistry() } });
 
   // Check 8's findings carry a FIX, so the weekly pass also seeds the review
   // gate with them — the one thing this watcher writes, and only to the DB.

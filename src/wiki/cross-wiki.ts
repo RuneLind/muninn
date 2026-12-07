@@ -226,28 +226,70 @@ function unescapeCodeText(text: string): string {
   return text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 }
 
+/** An inline code span of rendered HTML that is a cross-wiki path, as the
+ *  render pass reads it: where it stands, its source text and where it leads. */
+export interface CrossWikiSpan {
+  /** Offset of the `<code>` in the HTML the pass read. */
+  at: number;
+  /** The `<code>…</code>` as rendered. */
+  html: string;
+  /** The span's source text (escaping undone). */
+  text: string;
+  hit: CrossWikiHit;
+}
+
+/**
+ * Every inline code span in rendered `html` that is a path into one of
+ * `targets`, linked or dead, in document order. Skipped, as the render pass
+ * skips them: a span inside a fence or other rendered code, and one inside the
+ * author's own link. The one reading of which spans count: the render pass
+ * links the `page` hits, and the lint (`lint-cross-wiki.ts`) reports the
+ * `dead` ones off the same list, collected through `renderWikiHtml`'s
+ * `onCrossWikiSpans`.
+ */
+export function crossWikiSpans(html: string, targets: readonly CrossWikiTarget[]): CrossWikiSpan[] {
+  if (targets.length === 0 || html.indexOf("<code>") === -1) return [];
+  const regions = renderedCodeRegions(html);
+  const anchors = anchorRegions(html);
+  const out: CrossWikiSpan[] = [];
+  for (const m of html.matchAll(CODE_RE)) {
+    const at = m.index;
+    if (html.slice(Math.max(0, at - 5), at) === "<pre>" || inRenderedCode(regions, at)) continue;
+    if (anchors.some((r) => at >= r.start && at < r.end)) continue;
+    const text = unescapeCodeText(m[1]!);
+    const hit = resolveCrossWikiSpan(text, targets);
+    if (hit) out.push({ at, html: m[0], text, hit });
+  }
+  return out;
+}
+
 /**
  * Wrap each inline code span that is a path to a page in another wiki in a
- * link to that page. Runs before `chipLineRefs`, whose pattern takes only a
- * bare `<code>`: a `…/X.md:69` span is then chipped inside this link.
+ * link to that page ({@link crossWikiSpans} picks the spans). Runs before
+ * `chipLineRefs`, whose pattern takes only a bare `<code>`: a `…/X.md:69`
+ * span is then chipped inside this link.
  *
  * The link is NOT a `wiki-link` and carries no `data-relpath`: the shell's
  * click delegate, cross-refs and the stale marks read those as a page of the
  * wiki on screen. A click is an ordinary navigation to the other wiki.
- * Skipped: a span inside a fence or other rendered code, and one inside the
- * author's own link.
+ * `onSpans` receives every span read, dead ones included.
  */
-export function linkCrossWikiPaths(html: string, targets: readonly CrossWikiTarget[]): string {
-  if (targets.length === 0 || html.indexOf("<code>") === -1) return html;
-  const regions = renderedCodeRegions(html);
-  const anchors = anchorRegions(html);
-  return html.replace(CODE_RE, (whole, text: string, at: number) => {
-    if (html.slice(Math.max(0, at - 5), at) === "<pre>" || inRenderedCode(regions, at)) return whole;
-    if (anchors.some((r) => at >= r.start && at < r.end)) return whole;
-    const hit = resolveCrossWikiSpan(unescapeCodeText(text), targets);
-    if (hit?.kind !== "page") return whole;
-    const href = escapeHtml(crossWikiHref(hit.wiki, hit.page.relPath, hit.anchor));
-    const title = escapeHtml(`${hit.wiki} · ${hit.page.title}`);
-    return `<a class="${CROSS_WIKI_LINK_CLASS}" href="${href}" data-xwiki="${escapeHtml(hit.wiki)}" title="${title}">${whole}</a>`;
-  });
+export function linkCrossWikiPaths(
+  html: string,
+  targets: readonly CrossWikiTarget[],
+  onSpans?: (spans: CrossWikiSpan[]) => void,
+): string {
+  const spans = crossWikiSpans(html, targets);
+  onSpans?.(spans);
+  let out = "";
+  let from = 0;
+  for (const s of spans) {
+    if (s.hit.kind !== "page") continue;
+    const href = escapeHtml(crossWikiHref(s.hit.wiki, s.hit.page.relPath, s.hit.anchor));
+    const title = escapeHtml(`${s.hit.wiki} · ${s.hit.page.title}`);
+    out += html.slice(from, s.at);
+    out += `<a class="${CROSS_WIKI_LINK_CLASS}" href="${href}" data-xwiki="${escapeHtml(s.hit.wiki)}" title="${title}">${s.html}</a>`;
+    from = s.at + s.html.length;
+  }
+  return from === 0 ? html : out + html.slice(from);
 }

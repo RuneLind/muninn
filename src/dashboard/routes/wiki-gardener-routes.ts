@@ -1668,7 +1668,8 @@ export function registerWikiGardenerRoutes(
       const index = await getWikiIndex({ root });
       if (!index) return c.json({ ...empty, error: "wiki directory is not readable" });
 
-      const report = await lintWiki(index);
+      // Checks 31 and 32 read the whole registry: the lint is the owner's view, not a read slice.
+      const report = await lintWiki(index, { crossWiki: { registry: getWikiRegistry() } });
       return c.json(report);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -3077,7 +3078,7 @@ export function registerWikiGardenerRoutes(
     try {
       const index = await getWikiIndex({ root: entry.root });
       if (!index) return c.json({ error: "wiki directory is not readable" }, 404);
-      const { findings } = await lintWiki(index);
+      const { findings } = await lintWiki(index, { crossWiki: { registry: getWikiRegistry() } });
       const result: SeedLintProposalsResult = await backlogDeps.seedLintProposals(findings, {
         ...DEFAULT_LINT_PROPOSAL_DEPS,
         wikiDir: entry.root,
