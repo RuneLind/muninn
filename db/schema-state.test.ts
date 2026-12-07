@@ -13,6 +13,10 @@ import {
   classifySchemaState,
   LEDGER_TABLE,
   pendingMigrationCreators,
+  isOnlyBehindImage,
+  classifyIncomplete,
+  pendingMigrationTablesPresent,
+  pendingVersionsBelowRecorded,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
@@ -473,5 +477,98 @@ describe("pendingMigrationCreators — which missing tables a not-yet-applied mi
 
   test("an applied migration is never the explanation", () => {
     expect(pendingMigrationCreators(["new_one"], migrations, new Set(["081", "082", "083"]))).toEqual([]);
+  });
+});
+
+describe("isOnlyBehindImage — the one incomplete state the boot gate lets through", () => {
+  const declared = ["users", "wiki_answers", LEDGER_TABLE];
+  const behind = classifySchemaState(declared, new Set(["users", LEDGER_TABLE]));
+  const creator = [{ table: "wiki_answers", migration: "082-wiki-answers.sql" }];
+  const evidence = { pending: creator, recorded: 81, pendingCreatesPresent: [], pendingBelowRecorded: [], appliedCreatesMissing: [] };
+
+  test("every missing table has a pending creator and the ledger has rows: behind", () => {
+    expect(isOnlyBehindImage(behind, evidence)).toBe(true);
+  });
+
+  test("an empty ledger is never behind: every migration would re-run onto init.sql's tables", () => {
+    expect(isOnlyBehindImage(behind, { ...evidence, recorded: 0 })).toBe(false);
+  });
+
+  test("one missing table with no creator is enough to refuse", () => {
+    const twoMissing = classifySchemaState([...declared, "orphan"], new Set(["users", LEDGER_TABLE]));
+    expect(isOnlyBehindImage(twoMissing, evidence)).toBe(false);
+  });
+
+  test("a pending migration that creates a present table means the ledger lags its schema", () => {
+    expect(isOnlyBehindImage(behind, { ...evidence, pendingCreatesPresent: ["users"] })).toBe(false);
+  });
+
+  test("states other than incomplete are not behind", () => {
+    expect(isOnlyBehindImage(classifySchemaState(declared, new Set()), { ...evidence, pending: [] })).toBe(false);
+    expect(isOnlyBehindImage(classifySchemaState(declared, new Set(declared)), { ...evidence, pending: [] })).toBe(false);
+  });
+});
+
+describe("pendingMigrationTablesPresent — a ledger behind its own schema", () => {
+  const migrations = [
+    { version: "081", sql: "CREATE TABLE old_one (id int);" },
+    { version: "082", sql: "CREATE TABLE IF NOT EXISTS new_one (id int);" },
+  ];
+
+  test("names a present table that an unapplied migration would create again", () => {
+    expect(pendingMigrationTablesPresent(["old_one", "users"], migrations, new Set(["082"]))).toEqual(["old_one"]);
+  });
+
+  test("a truly behind database has none", () => {
+    expect(pendingMigrationTablesPresent(["old_one", "users"], migrations, new Set(["081"]))).toEqual([]);
+  });
+});
+
+describe("pendingVersionsBelowRecorded — a gap in the ledger", () => {
+  test("an unrecorded version below the highest recorded one is a gap", () => {
+    expect(pendingVersionsBelowRecorded(["085", "086", "087", "089"], new Set(["085", "087"]))).toEqual(["086"]);
+  });
+
+  test("unrecorded versions above the highest recorded one are what a release adds", () => {
+    expect(pendingVersionsBelowRecorded(["091", "092", "093"], new Set(["091", "092"]))).toEqual([]);
+    expect(pendingVersionsBelowRecorded(["001"], new Set())).toEqual([]);
+  });
+});
+
+describe("classifyIncomplete — one cause per state, in order", () => {
+  const declared = ["users", "a", "b", LEDGER_TABLE];
+  const incomplete = (present: string[]) => {
+    const state = classifySchemaState(declared, new Set(present));
+    if (state.kind !== "incomplete") throw new Error("fixture is not incomplete");
+    return state;
+  };
+  const withLedger = incomplete(["users", LEDGER_TABLE]);
+  const base = {
+    pending: [
+      { table: "a", migration: "090-a.sql" },
+      { table: "b", migration: "091-b.sql" },
+    ],
+    recorded: 89,
+    pendingCreatesPresent: [],
+    pendingBelowRecorded: [],
+    appliedCreatesMissing: [],
+  };
+
+  test("the ledger and other tables missing: a failed first provisioning", () => {
+    expect(classifyIncomplete(incomplete(["users"]), base)).toBe("failed-provisioning");
+  });
+  test("only the ledger missing", () => {
+    expect(classifyIncomplete(incomplete(["users", "a", "b"]), base)).toBe("ledger-missing");
+  });
+  test("every missing table from a pending migration, rows, no gap, no re-create: behind", () => {
+    expect(classifyIncomplete(withLedger, base)).toBe("behind");
+  });
+  test("every other state needs repair", () => {
+    expect(classifyIncomplete(withLedger, { ...base, recorded: 0 })).toBe("needs-repair");
+    expect(classifyIncomplete(withLedger, { ...base, pendingBelowRecorded: ["086"] })).toBe("needs-repair");
+    expect(classifyIncomplete(withLedger, { ...base, pendingCreatesPresent: ["users"] })).toBe("needs-repair");
+    expect(classifyIncomplete(withLedger, { ...base, pending: [{ table: "a", migration: "090-a.sql" }] })).toBe(
+      "needs-repair",
+    );
   });
 });

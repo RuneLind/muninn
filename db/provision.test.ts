@@ -713,15 +713,15 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     await withScratch((sql) => sql.unsafe(initSql.slice(0, second)));
   }
 
-  async function runRequireProvisioned(): Promise<{ code: number; stderr: string }> {
+  async function runRequireProvisioned(): Promise<{ code: number; stdout: string; stderr: string }> {
     const proc = Bun.spawn(["bun", "db/require-provisioned.ts"], {
       cwd: REPO_ROOT,
       env: { ...process.env, DATABASE_URL: SCRATCH_URL },
       stdout: "pipe",
       stderr: "pipe",
     });
-    const stderr = await new Response(proc.stderr).text();
-    return { code: await proc.exited, stderr };
+    const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    return { code: await proc.exited, stdout, stderr };
   }
 
   test("does NOT prescribe --baseline for a half-applied schema", async () => {
@@ -741,26 +741,22 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     expect(stderr).toContain("INCOMPLETE");
   });
 
-  test("a schema one migration behind a newer image: the migrator first, by name, and it works", async () => {
-    // Fix round 1 on the answer-cards PR: the entrypoint runs this check BEFORE
-    // db/migrate.ts, so a production database at 081 meeting an image that ships
-    // 082 classifies incomplete — and the remedy it printed led with "a psql that
-    // died mid-file" and `DROP SCHEMA public CASCADE`.
+  test("a schema one migration behind a newer image passes, and the migrator then creates the table", async () => {
+    // The entrypoint runs this check BEFORE db/migrate.ts, so a production
+    // database at 092 meeting an image that ships 093-095 lacks 093's table.
+    // That used to be a refusal, and on nais a hand-run Naisjob (melosys-muninn's
+    // nais/migrate-job.yaml). Every missing table comes from a pending
+    // migration and the ledger has rows, so the check lets the migrator run.
+    // 093-095 replay cleanly onto the current schema (IF NOT EXISTS, DROP
+    // CONSTRAINT IF EXISTS), so deleting their rows is a faithful "behind".
     await provisionDatabase(SCRATCH_URL);
-    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers; DELETE FROM schema_migrations WHERE version = '082'`));
-    const { code, stderr } = await runRequireProvisioned();
-    expect(code).toBe(1);
-    expect(stderr).toContain("wiki_answers (082-wiki-answers.sql)");
-    expect(stderr).toContain("bun db/migrate.ts");
-    expect(stderr).toContain("naisjob");
-    // A nais `command` is a list of strings, so the hint spells one.
-    expect(stderr).toContain('command: ["bun", "db/migrate.ts"]');
-    expect(stderr).not.toContain("command: bun db/migrate.ts");
-    expect(stderr.indexOf("bun db/migrate.ts")).toBeLessThan(stderr.indexOf("DROP SCHEMA"));
-    expect(stderr).toContain("DESTROYS EVERY ROW");
-    expect(stderr).not.toContain("Most likely a `psql");
+    await withScratch((sql) =>
+      sql.unsafe(`DROP TABLE wiki_proposal_group_leases; DELETE FROM schema_migrations WHERE version >= '093'`),
+    );
+    const { code, stdout } = await runRequireProvisioned();
+    expect(code).toBe(0);
+    expect(stdout).toContain("wiki_proposal_group_leases (093-wiki-proposal-group-leases.sql)");
 
-    // The remedy it names, run: the check passes afterwards.
     const migrate = Bun.spawn(["bun", "db/migrate.ts"], {
       cwd: REPO_ROOT,
       env: { ...process.env, DATABASE_URL: SCRATCH_URL },
@@ -768,7 +764,36 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
       stderr: "pipe",
     });
     expect(await migrate.exited).toBe(0);
-    expect((await runRequireProvisioned()).code).toBe(0);
+    const after = await runRequireProvisioned();
+    expect(after.code).toBe(0);
+    expect(after.stdout).not.toContain("behind");
+  });
+
+  test("behind AND missing a table a recorded migration created: refused, both tables explained", async () => {
+    // The pass is all-or-nothing. wiki_stale_verdicts comes from 085, which is
+    // recorded, so the migrator will not create it again: a release bug or a
+    // table dropped by hand, and never a reason to drop the schema.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) =>
+      sql.unsafe(
+        `DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_stale_verdicts; DELETE FROM schema_migrations WHERE version >= '093'`,
+      ),
+    );
+    const { code, stderr } = await runRequireProvisioned();
+    expect(code).toBe(1);
+    expect(stderr).toContain("wiki_stale_verdicts: created by 085-wiki-stale-verdicts.sql, recorded as applied");
+    expect(stderr).toContain("wiki_proposal_group_leases: created by 093-wiki-proposal-group-leases.sql, not yet applied");
+    expect(stderr).toContain("Repair it by hand");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+  test("a missing table with an EMPTY ledger is not behind: refused", async () => {
+    // An empty ledger makes every migration pending, so every missing table
+    // has a "creator" — and the migrator would replay 001 onwards onto
+    // init.sql's tables. Rows in the ledger are what make "behind" true.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers; DELETE FROM schema_migrations`));
+    const { code } = await runRequireProvisioned();
+    expect(code).toBe(1);
   });
 
   test("a stump with no ledger is not told to migrate, and the drop says it destroys data", async () => {
@@ -812,6 +837,263 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     expect(code).toBe(1);
     expect(stderr).toContain("--baseline");
     expect(stderr).not.toContain("Do NOT baseline");
+  });
+});
+
+describe("the boot gate's behind pass, and what it says when it refuses", () => {
+  async function runGate(url = SCRATCH_URL): Promise<{ code: number; stdout: string; stderr: string; ms: number }> {
+    const started = Date.now();
+    const proc = Bun.spawn(["bun", "db/require-provisioned.ts"], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, DATABASE_URL: url },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    return { code: await proc.exited, stdout, stderr, ms: Date.now() - started };
+  }
+
+  test("a ledger that lags its schema is not behind: a pending migration would re-run onto a table it made", async () => {
+    // Rows 082 onwards deleted, so 082-085 read as pending although their
+    // tables exist; one table dropped, so the schema is incomplete. Every
+    // missing table has a pending creator, and the migrator would still replay
+    // 082-085 and die at 086.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) =>
+      sql.unsafe(`DELETE FROM schema_migrations WHERE version >= '082'; DROP TABLE wiki_discuss_turns`),
+    );
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).toContain("unrecorded migrations create tables that exist");
+    expect(stderr).toContain("Do NOT run `bun db/migrate.ts`");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+
+  test("an empty ledger with a missing table is not told to run the migrator", async () => {
+    // The migrator would replay 001 onwards onto init.sql's tables, so the
+    // remedy must not lead there.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers; DELETE FROM schema_migrations`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).not.toContain("Run the migrations");
+    expect(stderr).not.toContain("may be behind a newer image");
+    expect(stderr).toContain("`schema_migrations` has no rows");
+    expect(stderr).toContain("Do NOT run `bun db/migrate.ts`");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+
+  test("a missing table no migration will create gets no behind-the-image remedy", async () => {
+    // What the entrypoint's second run meets when a migration ran but did not
+    // create its table: nothing is pending, so "behind" is not a cause.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).not.toContain("may be behind a newer image");
+    expect(stderr).not.toContain("Nothing has been written");
+    expect(stderr).toContain("wiki_answers: created by 082-wiki-answers.sql, recorded as applied");
+    expect(stderr).toContain("Repair it by hand");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+
+  test("a gap in the ledger is not behind: the migrator would re-run the migrations in the gap", async () => {
+    // 086-088 unrecorded, 089 onwards recorded, and the two tables 088 creates
+    // dropped: every missing table has a pending creator, no pending migration
+    // creates a present table, and 086's ALTER would still fail on replay.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) =>
+      sql.unsafe(
+        `DELETE FROM schema_migrations WHERE version IN ('086','087','088');
+         DROP TABLE youtube_discover_hits; DROP TABLE youtube_discover_runs`,
+      ),
+    );
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).toContain("unrecorded migrations below the highest recorded one: 086, 087, 088");
+    expect(stderr).toContain("applied by hand and");
+    expect(stderr).toContain("Do NOT run `bun db/migrate.ts`");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+
+  test("a missing table only init.sql creates, with the ledger intact: repair by hand, never the drop", async () => {
+    // A ledger with rows means init.sql completed (schema_migrations is its
+    // last table), so this is a release or a hand-drop, not a half-applied file.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE haiku_usage`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).toContain("haiku_usage: created only by db/init.sql, by no migration");
+    expect(stderr).toContain("Repair it by hand");
+    expect(stderr).not.toContain("DROP SCHEMA");
+    expect(stderr).not.toContain("died mid-file");
+  });
+
+  test("a mix of causes lists every missing table, and claims nothing is intact", async () => {
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE haiku_usage; DROP TABLE wiki_answers`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).toContain("haiku_usage: created only by db/init.sql");
+    expect(stderr).toContain("wiki_answers: created by 082-wiki-answers.sql, recorded as applied");
+    expect(stderr).not.toContain("intact");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+
+  test("only the ledger missing on an otherwise complete schema: no drop", async () => {
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE schema_migrations`));
+    const { code, stderr } = await runGate();
+    expect(code).toBe(1);
+    expect(stderr).toContain("Only `schema_migrations` is missing");
+    expect(stderr).not.toContain("DROP SCHEMA");
+  });
+
+  test("a ledger the role has no privilege on at all reads as missing, and gets no drop", async () => {
+    const ROLE = "muninn_gate_test_invisible_ledger";
+    await withAdmin(async (sql) => {
+      await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      await sql.unsafe(`CREATE ROLE ${ROLE} LOGIN PASSWORD 'gate-test-only' NOSUPERUSER`);
+    });
+    try {
+      await provisionDatabase(SCRATCH_URL);
+      await withScratch((sql) =>
+        sql.unsafe(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${ROLE}; REVOKE ALL ON schema_migrations FROM ${ROLE};`),
+      );
+      const url = SCRATCH_URL.replace("//muninn:muninn@", `//${ROLE}:gate-test-only@`);
+      const { code, stderr } = await runGate(url);
+      expect(code).toBe(1);
+      expect(stderr).toContain("no privilege on it");
+      expect(stderr).not.toContain("DROP SCHEMA");
+      const dry = await provisionDatabase(url, { dryRun: true });
+      expect(dry.notes.join("\n")).not.toContain("DROP SCHEMA");
+    } finally {
+      await withAdmin(async (sql) => {
+        await sql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+        await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      });
+    }
+  });
+
+  test("a role without CONNECT is answered at once, not retried", async () => {
+    const ROLE = "muninn_gate_test_noconnect";
+    await withAdmin(async (sql) => {
+      await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      await sql.unsafe(`CREATE ROLE ${ROLE} LOGIN PASSWORD 'gate-test-only' NOSUPERUSER`);
+      await sql.unsafe(`REVOKE CONNECT ON DATABASE ${SCRATCH_DB} FROM PUBLIC`);
+    });
+    try {
+      const { code, ms, stderr } = await runGate(SCRATCH_URL.replace("//muninn:muninn@", `//${ROLE}:gate-test-only@`));
+      expect(code).toBe(2);
+      expect(ms).toBeLessThan(15_000);
+      expect(stderr).toContain("permission denied for database");
+    } finally {
+      await withAdmin(async (sql) => {
+        await sql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+        await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      });
+    }
+  });
+  test("a ledger the database cannot query is reported at once with its error, not retried", async () => {
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) =>
+      sql.unsafe(`DROP TABLE wiki_answers; ALTER TABLE schema_migrations RENAME COLUMN version TO v`),
+    );
+    const { code, ms, stderr } = await runGate();
+    expect(code).toBe(2);
+    expect(ms).toBeLessThan(15_000);
+    expect(stderr).toContain("Cannot read schema_migrations");
+    expect(stderr).not.toContain("Could not reach");
+  });
+
+  test("the applier names an unreadable ledger too, instead of the schema drop", async () => {
+    const ROLE = "muninn_gate_test_noledger_provision";
+    await withAdmin(async (sql) => {
+      await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      await sql.unsafe(`CREATE ROLE ${ROLE} LOGIN PASSWORD 'gate-test-only' NOSUPERUSER`);
+    });
+    try {
+      await provisionDatabase(SCRATCH_URL);
+      await withScratch((sql) =>
+        sql.unsafe(
+          `DROP TABLE wiki_answers;
+           GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${ROLE};
+           REVOKE SELECT ON schema_migrations FROM ${ROLE};
+           GRANT INSERT ON schema_migrations TO ${ROLE};`,
+        ),
+      );
+      const result = await provisionDatabase(SCRATCH_URL.replace("//muninn:muninn@", `//${ROLE}:gate-test-only@`), {
+        dryRun: true,
+      });
+      const text = result.notes.join("\n");
+      expect(text).toContain("could not be read");
+      expect(text).toContain("permission denied for table schema_migrations");
+      expect(text).not.toContain("DROP SCHEMA");
+    } finally {
+      await withAdmin(async (sql) => {
+        await sql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+        await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      });
+    }
+  });
+
+  test("a complete schema whose ledger the role cannot read is named at once too", async () => {
+    const ROLE = "muninn_gate_test_noledger_complete";
+    await withAdmin(async (sql) => {
+      await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      await sql.unsafe(`CREATE ROLE ${ROLE} LOGIN PASSWORD 'gate-test-only' NOSUPERUSER`);
+    });
+    try {
+      await provisionDatabase(SCRATCH_URL);
+      await withScratch((sql) =>
+        sql.unsafe(
+          `GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${ROLE};
+           REVOKE SELECT ON schema_migrations FROM ${ROLE};
+           GRANT INSERT ON schema_migrations TO ${ROLE};`,
+        ),
+      );
+      const { code, ms, stderr } = await runGate(SCRATCH_URL.replace("//muninn:muninn@", `//${ROLE}:gate-test-only@`));
+      expect(code).toBe(2);
+      expect(ms).toBeLessThan(15_000);
+      expect(stderr).toContain("permission denied for table schema_migrations");
+    } finally {
+      await withAdmin(async (sql) => {
+        await sql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+        await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      });
+    }
+  });
+
+  test("a ledger the role cannot read is named as the cause at once, not retried as unreachable", async () => {
+    const ROLE = "muninn_gate_test_noledger";
+    await withAdmin(async (sql) => {
+      await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      await sql.unsafe(`CREATE ROLE ${ROLE} LOGIN PASSWORD 'gate-test-only' NOSUPERUSER`);
+    });
+    try {
+      await provisionDatabase(SCRATCH_URL);
+      await withScratch((sql) =>
+        sql.unsafe(
+          `DROP TABLE wiki_answers; DELETE FROM schema_migrations WHERE version = '082';
+           GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${ROLE};
+           REVOKE SELECT ON schema_migrations FROM ${ROLE};
+           GRANT INSERT ON schema_migrations TO ${ROLE};`,
+        ),
+      );
+      const { code, ms, stderr } = await runGate(SCRATCH_URL.replace("//muninn:muninn@", `//${ROLE}:gate-test-only@`));
+      // It could not ASK, so 2, at once, with the Postgres message: a missing
+      // GRANT is not a half-applied schema, and must not be answered with one's
+      // remedy (the schema drop).
+      expect(code).toBe(2);
+      expect(ms).toBeLessThan(15_000);
+      expect(stderr).toContain("permission denied for table schema_migrations");
+      expect(stderr).not.toContain("DROP SCHEMA");
+    } finally {
+      await withAdmin(async (sql) => {
+        await sql.unsafe(`DROP DATABASE IF EXISTS ${SCRATCH_DB} WITH (FORCE)`);
+        await sql.unsafe(`DROP ROLE IF EXISTS ${ROLE}`);
+      });
+    }
   });
 });
 

@@ -303,22 +303,23 @@ export function insertIndexLine(indexContent: string, entry: IndexEntry): Insert
  * returning the edited page content — or null when nothing should change:
  *  - the page already links `[[newTitle]]` anywhere (idempotent), or
  *  - `newTitle` is blank.
- * When the page has no `## See also` section, one is created at the end (207/207
- * concept+entity pages carry it today, so this is the rare path). Plain
+ * An existing `## See also` or `## Se også` section takes the link. When the
+ * page has neither, a `## <heading>` section is created at the end (207/207
+ * concept+entity pages carry one today, so this is the rare path). Plain
  * line-scanning; frontmatter and body bytes outside the edit are preserved.
  */
-export function buildSeeAlsoEdit(pageContent: string, newTitle: string): string | null {
+export function buildSeeAlsoEdit(pageContent: string, newTitle: string, heading = "See also"): string | null {
   const title = newTitle.trim();
   if (!title) return null;
   if (pageContent.includes(`[[${title}]]`)) return null; // already linked
 
   const bullet = `- [[${title}]]`;
   const lines = pageContent.split("\n");
-  const headingIdx = lines.findIndex((l) => /^##\s+See also\s*$/i.test(l.trimEnd()));
+  const headingIdx = lines.findIndex((l) => /^##\s+(See also|Se også)\s*$/i.test(l.trimEnd()));
 
   if (headingIdx === -1) {
     const trimmed = pageContent.replace(/\s+$/, "");
-    return `${trimmed}\n\n## See also\n${bullet}\n`;
+    return `${trimmed}\n\n## ${heading}\n${bullet}\n`;
   }
 
   // Insert after the last bullet in the See-also block (to the next heading / EOF).

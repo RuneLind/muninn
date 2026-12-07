@@ -69,11 +69,16 @@ async function getAppliedMigrations(sql: postgres.Sql): Promise<Set<string>> {
   return new Set(rows.map((r) => r.version));
 }
 
+/** Which files in db/migrations/ are migrations. Shared with db/provision.ts,
+ *  whose boot-gate evidence must see the same list this runner applies. */
+export function isMigrationFilename(f: string): boolean {
+  return /^\d{3}-/.test(f) && !f.includes(".test.") && (f.endsWith(".sql") || f.endsWith(".ts"));
+}
+
 async function discoverMigrations(): Promise<MigrationFile[]> {
   const files = await readdir(MIGRATIONS_DIR);
   const migrations = files
-    .filter((f) => /^\d{3}-/.test(f) && !f.includes(".test."))
-    .filter((f) => f.endsWith(".sql") || f.endsWith(".ts"))
+    .filter(isMigrationFilename)
     .sort()
     .map((f) => {
       const match = f.match(/^(\d{3})-(.+)\.(sql|ts)$/);

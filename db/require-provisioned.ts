@@ -41,14 +41,21 @@
  * migration would apply onto columns that do not exist. Which command to run is
  * the operator's call; naming it is ours.
  *
- * Exit codes: 0 ready, 1 not ready (with the operator instruction), 2 could not
- * ASK. The distinction that matters is 1 "the answer is no" versus 2 "there was
- * no answer" — and 2 has four doors: an unresolved database URL, a URL whose
- * TLS material this process cannot use, a database that never answered within
- * the connect budget OR answered with a fatal code (`FATAL_PG_CODES` — no such
- * catalog, bad credentials; it DID answer, but not about the schema), and a
- * `db/init.sql` this process cannot read or parse, which is what the predicate
- * is built from.
+ * An `incomplete` database is classified (`classifyIncomplete` in
+ * ./schema-state.ts). One cause passes: `behind`, where the ledger has rows with
+ * no gap, every missing table is created by a migration it has not recorded,
+ * and none of those creates a table that is already there. The migrator creates
+ * the tables, and the entrypoint runs this check again after it. A refusal
+ * offers the schema drop only for a failed first provisioning; every other one
+ * lists what was found and says to repair it by hand.
+ *
+ * Exit codes: 0 ready (or only behind), 1 not ready (with the operator
+ * instruction), 2 could not ASK. The distinction that matters is 1 "the answer
+ * is no" versus 2 "there was no answer": an unresolved database URL, a URL
+ * whose TLS material this process cannot use, a database that never answered
+ * within the connect budget or answered with a fatal code (`FATAL_PG_CODES` in
+ * ./provision.ts), an error the database raised on `schema_migrations`, and a
+ * `db/init.sql` or `db/migrations/` this process cannot read or parse.
  *
  * Usage: `DATABASE_URL=… bun db/require-provisioned.ts` (or `DB_URL=…`, nais's
  * envVarPrefix form — see ./database-url.ts; this script is normally run BY the
@@ -58,8 +65,16 @@
 import { join } from "node:path";
 import { resolveCliDatabaseUrl, DATABASE_URL_ENV_NAMES } from "./database-url.ts";
 import { openPostgres } from "./postgres-connection.ts";
-import { classifySchemaState, LEDGER_TABLE, tablesDeclaredByInitSql } from "./schema-state.ts";
-import { describeUnusableState, findPendingMigrationCreators } from "./provision.ts";
+import { classifySchemaState, isOnlyBehindImage, LEDGER_TABLE, tablesDeclaredByInitSql } from "./schema-state.ts";
+import {
+  describePgError,
+  describeUnusableState,
+  FATAL_PG_CODES,
+  isPostgresError,
+  readBehindEvidence,
+  readShippedMigrations,
+  type ShippedMigrations,
+} from "./provision.ts";
 
 /** How long to keep retrying a CONNECTION failure. Under docker-compose the app
  *  waits on a `service_healthy` postgres, and on nais the sidecar proxy is up
@@ -70,17 +85,6 @@ import { describeUnusableState, findPendingMigrationCreators } from "./provision
 const CONNECT_BUDGET_MS = 30_000;
 const RETRY_DELAY_MS = 1_000;
 
-/**
- * Postgres error codes that will NOT resolve by waiting — the database does not
- * exist, or the credentials are wrong. Retrying those for the full budget turns
- * a config mistake into 30 seconds of silence before the message that names it,
- * on every restart of a crash-looping pod.
- */
-const FATAL_PG_CODES = new Set([
-  "3D000", // invalid_catalog_name — no such database
-  "28P01", // invalid_password
-  "28000", // invalid_authorization_specification
-]);
 
 const UNPROVISIONED_INSTRUCTION = [
   "",
@@ -208,14 +212,16 @@ async function main(): Promise<number> {
   // problem diagnosed as a connectivity problem, on a crash-looping boot gate.
   // Neither the read nor the parse depends on the database.
   let declared: string[];
+  let shipped: ShippedMigrations;
   try {
     declared = tablesDeclaredByInitSql(await Bun.file(join(import.meta.dir, "init.sql")).text());
     if (declared.length === 0) {
       throw new Error("no CREATE TABLE statements found — is the file truncated?");
     }
+    shipped = await readShippedMigrations();
   } catch (err) {
     console.error(
-      `Cannot build the schema predicate from db/init.sql, so this check cannot tell a ` +
+      `Cannot build the schema predicate from db/init.sql and db/migrations/, so this check cannot tell a ` +
         `provisioned database from an empty one: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 2;
@@ -264,7 +270,29 @@ async function main(): Promise<number> {
       // as "provisioned but not baselined", with the baseline command printed
       // beside it — the one action that makes it unrepairable.
       if (state.kind !== "complete") {
-        const { summary, remedy } = describeUnusableState(state, await findPendingMigrationCreators(sql, state));
+        let evidence;
+        try {
+          evidence = await readBehindEvidence(sql, state, shipped);
+        } catch (err) {
+          // The database answered: an error it raised on the ledger is not a
+          // connection that will come up, so no retry. Exit 2: no answer.
+          if (!isPostgresError(err)) throw err;
+          console.error(`Cannot read schema_migrations: ${describePgError(err)}`);
+          return 2;
+        }
+        // One release behind the image: the migrator, which the entrypoint
+        // runs next, creates every missing table. The entrypoint runs this
+        // check again after it, so a migration that did not create its table
+        // still stops the boot.
+        if (isOnlyBehindImage(state, evidence)) {
+          console.log(
+            `[require-provisioned] schema is behind this image; db/migrate.ts creates: ${evidence.pending
+              .map((p) => `${p.table} (${p.migration})`)
+              .join(", ")}`,
+          );
+          return 0;
+        }
+        const { summary, remedy } = describeUnusableState(state, evidence);
         console.error(["", `  ${summary}`, "", ...remedy, ""].join("\n"));
         return 1;
       }
@@ -275,9 +303,16 @@ async function main(): Promise<number> {
       // is missing. It cannot be missing in the `complete` branch — the ledger
       // is one of init.sql's declared tables — but the shape is kept so the
       // reasoning survives a future branch that is less sure.
-      const recorded = present.has(LEDGER_TABLE)
-        ? Number((await sql`SELECT count(*)::int AS n FROM schema_migrations`)[0]?.n ?? 0)
-        : 0;
+      let recorded = 0;
+      if (present.has(LEDGER_TABLE)) {
+        try {
+          recorded = Number((await sql`SELECT count(*)::int AS n FROM schema_migrations`)[0]?.n ?? 0);
+        } catch (err) {
+          if (!isPostgresError(err)) throw err;
+          console.error(`Cannot read schema_migrations: ${describePgError(err)}`);
+          return 2;
+        }
+      }
       if (recorded === 0) {
         console.error(UNBASELINED_INSTRUCTION);
         return 1;

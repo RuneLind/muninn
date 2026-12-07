@@ -27,8 +27,12 @@ fi
 bun db/require-provisioned.ts
 
 # (3) Pending migrations. Serialised across replicas by the runner's own
-#     advisory lock, so a two-pod rollout applies each migration once.
+#     advisory lock, so a two-pod rollout applies each migration once. Step 2
+#     lets through a database one release behind the image (every missing
+#     table comes from a pending migration), so the check runs again here: it
+#     passes only on a complete schema.
 bun db/migrate.ts
+bun db/require-provisioned.ts
 
 # (4) Hand over to the image's CMD (`bun run start`) — `exec`, so the server
 #     becomes PID 1 and receives SIGTERM directly; without it the shell would sit

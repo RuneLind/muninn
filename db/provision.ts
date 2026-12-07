@@ -60,15 +60,20 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveCliDatabaseUrl, DATABASE_URL_ENV_NAMES } from "./database-url.ts";
 import { openPostgres, parsePostgresUrl } from "./postgres-connection.ts";
-import type { PendingMigrationCreator, SchemaState } from "./schema-state.ts";
+import type { BehindEvidence, SchemaState } from "./schema-state.ts";
 import {
   classifySchemaState,
   LEDGER_TABLE,
+  NO_BEHIND_EVIDENCE,
   pendingMigrationCreators,
+  pendingMigrationTablesPresent,
+  pendingVersionsBelowRecorded,
+  appliedMigrationCreators,
+  classifyIncomplete,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
-import { DatabaseUrlError, runMigrations } from "./migrate.ts";
+import { DatabaseUrlError, isMigrationFilename, runMigrations } from "./migrate.ts";
 
 /** Same budget and reason as ./require-provisioned.ts: under `kubectl debug
  *  --copy-to` the Cloud SQL proxy sidecar starts alongside this process, so a
@@ -85,15 +90,21 @@ import { DatabaseUrlError, runMigrations } from "./migrate.ts";
 const CONNECT_BUDGET_MS = 30_000;
 const RETRY_DELAY_MS = 1_000;
 
-/** Postgres codes that will not resolve by waiting — the same set
- *  ./require-provisioned.ts refuses fast on, for the same reason: retrying a
- *  config mistake for the full budget buys 30 seconds of silence in front of
- *  the message that names it. */
-const FATAL_PG_CODES = new Set([
+/** Postgres codes that will not resolve by waiting, shared with
+ *  ./require-provisioned.ts: retrying a config mistake for the full budget buys
+ *  30 seconds of silence in front of the message that names it. */
+export const FATAL_PG_CODES: ReadonlySet<string> = new Set([
   "3D000", // invalid_catalog_name — no such database
   "28P01", // invalid_password
   "28000", // invalid_authorization_specification
+  "42501", // insufficient_privilege — e.g. CONNECT revoked: a GRANT, not a schema state
 ]);
+
+/** An error the database itself raised (it answered), as opposed to a socket
+ *  or driver error. postgres.js names these `PostgresError`. */
+export function isPostgresError(err: unknown): boolean {
+  return err instanceof Error && err.name === "PostgresError";
+}
 
 /**
  * The role running this may not do something `db/init.sql` asks for. Its own
@@ -157,7 +168,8 @@ export class ProvisionBaselineError extends Error {
  */
 export function describeUnusableState(
   state: Exclude<SchemaState, { kind: "empty" | "complete" }>,
-  pending: readonly PendingMigrationCreator[] = [],
+  evidence: BehindEvidence = NO_BEHIND_EVIDENCE,
+  ledgerError?: string,
 ): {
   summary: string;
   remedy: string[];
@@ -212,94 +224,163 @@ export function describeUnusableState(
     };
   }
 
-  return {
-    summary:
-      `This database has an INCOMPLETE muninn schema: ` +
-      `${plural(state.present.length, "table")} of ${plural(state.missing.length + state.present.length, "table")} ` +
-      `db/init.sql declares are present (${state.present.slice(0, 5).join(", ")}` +
-      `${state.present.length > 5 ? ", …" : ""}), and ` +
-      `${plural(state.missing.length, "table")} missing (${state.missing.slice(0, 5).join(", ")}` +
-      `${state.missing.length > 5 ? ", …" : ""}).`,
-    remedy: state.present.includes(LEDGER_TABLE)
-      ? [...doNotBaseline, ...behindImageRemedy(state.missing, pending), ...lastResortDrop("Last resort, only if")]
-      : [
+  const summary =
+    `This database has an INCOMPLETE muninn schema: ` +
+    `${plural(state.present.length, "table")} of ${plural(state.missing.length + state.present.length, "table")} ` +
+    `db/init.sql declares are present (${state.present.slice(0, 5).join(", ")}` +
+    `${state.present.length > 5 ? ", …" : ""}), and ` +
+    `${plural(state.missing.length, "table")} missing (${state.missing.slice(0, 5).join(", ")}` +
+    `${state.missing.length > 5 ? ", …" : ""}).`;
+
+  if (ledgerError !== undefined) {
+    return {
+      summary,
+      remedy: [
+        `  \`schema_migrations\` could not be read: ${ledgerError}`,
+        "  Without it the cause of the missing tables cannot be told. Fix that first (for a",
+        "  permission error, grant the role SELECT on schema_migrations), then run this again.",
+        "",
+        ...doNotBaseline,
+      ],
+    };
+  }
+
+  switch (classifyIncomplete(state, evidence)) {
+    case "failed-provisioning":
+      return {
+        summary,
+        remedy: [
           ...doNotBaseline,
-          "  `schema_migrations` is missing too, and a database that is merely behind a newer",
-          "  image always has it — so the migrator is not the fix here.",
-          "",
-          ...lastResortDrop("Most likely"),
+          "  `schema_migrations` is missing too. It is db/init.sql's last table, so this is what a",
+          "  `psql -f db/init.sql` that died mid-file leaves (psql without `-1` is not atomic).",
+          ...lastResortDrop(),
         ],
-  };
+      };
+    case "ledger-missing":
+      return {
+        summary,
+        remedy: [
+          "  Only `schema_migrations` is missing; every other table db/init.sql declares is here.",
+          "  It was dropped, or this role has no privilege on it (a table a role cannot see reads",
+          "  as missing). Check the role's grants, or restore `schema_migrations` from a backup.",
+          ...doNotRepair,
+        ],
+      };
+    case "behind":
+      // The boot gate passes this state; db/provision.ts, which only writes into
+      // an empty database, reaches it.
+      return {
+        summary,
+        remedy: [
+          "  The schema is behind this image: every missing table is created by a migration",
+          "  this database has not applied:",
+          ...evidence.pending.map((p) => `    ${p.table} (${p.migration})`),
+          "  Run the migrations:",
+          "",
+          "    bun db/migrate.ts",
+          "",
+          "  The container's entrypoint does this by itself on its next start.",
+        ],
+      };
+    case "needs-repair":
+      return { summary, remedy: [...whatWasFound(state, evidence), ...doNotRepair] };
+  }
 }
 
-/** The harmless cause of `incomplete`, first: the boot gate runs before
- *  `db/migrate.ts`, so a database one release behind the image lacks the tables
- *  that release's migrations add. */
-function behindImageRemedy(missing: readonly string[], pending: readonly PendingMigrationCreator[]): string[] {
-  const named =
-    pending.length === 0
-      ? []
-      : [
-          pending.length === missing.length
-            ? "  Every missing table is created by a migration this database has not applied:"
-            : "  These missing tables are created by migrations this database has not applied:",
-          ...pending.map((p) => `    ${p.table} (${p.migration})`),
-        ];
-  return [
-    "  First, the non-destructive cause: the schema may be behind a newer image. A table a",
-    "  migration adds is missing until the migrator runs, and this check runs before it.",
-    ...named,
-    "  Run the migrations before anything else:",
-    "",
-    "    bun db/migrate.ts",
-    "",
-    '  (on nais: a naisjob from the new image with `command: ["bun", "db/migrate.ts"]` — a',
-    "  nais command is a list of strings), then run",
-    "  this check again.",
-    "",
-  ];
+/** What the ledger and db/migrations/ say about each missing table, as facts. */
+function whatWasFound(
+  state: Extract<SchemaState, { kind: "incomplete" }>,
+  evidence: BehindEvidence,
+): string[] {
+  const pending = new Map(evidence.pending.map((p) => [p.table, p.migration]));
+  const recorded = new Map(evidence.appliedCreatesMissing.map((p) => [p.table, p.migration]));
+  const lines = ["  What was found:"];
+  if (evidence.recorded === 0) lines.push("    `schema_migrations` has no rows, so nothing records which migrations ran.");
+  for (const table of state.missing) {
+    const origin = pending.has(table)
+      ? `created by ${pending.get(table)}, not yet applied`
+      : recorded.has(table)
+        ? `created by ${recorded.get(table)}, recorded as applied`
+        : "created only by db/init.sql, by no migration";
+    lines.push(`    ${table}: ${origin}`);
+  }
+  if (evidence.pendingBelowRecorded.length > 0) {
+    lines.push(`    unrecorded migrations below the highest recorded one: ${evidence.pendingBelowRecorded.join(", ")}`);
+  }
+  if (evidence.pendingCreatesPresent.length > 0) {
+    lines.push(`    unrecorded migrations create tables that exist: ${evidence.pendingCreatesPresent.join(", ")}`);
+  }
+  lines.push("    (a table this role has no privilege on reads as missing)", "");
+  return lines;
 }
+
+/** The refusal for every state a person has to look at. It names no command
+ *  that can destroy data or replay migrations on a database that holds data. */
+const doNotRepair = [
+  "",
+  "  Repair it by hand: compare the schema with db/init.sql and db/migrations/. A missing",
+  "  table can be created from its CREATE TABLE there; a migration the schema already",
+  "  carries can be recorded in `schema_migrations`, and one it lacks applied by hand and",
+  "  then recorded; data comes back only from a backup.",
+  "  Do NOT run `bun db/migrate.ts`, `--baseline` or a schema drop until the cause is known:",
+  "  each can replay migrations, record ones that never ran, or destroy every row.",
+];
 
 /** The schema drop, said as what it is. */
-function lastResortDrop(lead: "Most likely" | "Last resort, only if"): string[] {
-  const cause =
-    lead === "Most likely"
-      ? ["  Most likely a `psql -f db/init.sql` that died mid-file — psql without `-1` is not atomic."]
-      : [
-          "  Last resort, only if the migrations do not create the missing tables: a `psql -f db/init.sql`",
-          "  that died mid-file (psql without `-1` is not atomic).",
-        ];
+function lastResortDrop(): string[] {
   return [
-    ...cause,
+    "  Most likely a `psql -f db/init.sql` that died mid-file — psql without `-1` is not atomic.",
     "  On a throwaway database, drop it and provision again:",
     "  `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` — this DESTROYS EVERY ROW in the",
     "  database, so never run it on one that holds data. Or provision a fresh database.",
-    "  Nothing has been written to it.",
   ];
 }
 
+/** The shipped migrations, read once: every version `db/migrate.ts` would
+ *  apply, and the `.sql` files' text. Read before any connection, so a file
+ *  problem is reported as one. */
+export interface ShippedMigrations {
+  versions: string[];
+  sqlFiles: { version: string; filename: string; sql: string }[];
+}
+
+export async function readShippedMigrations(
+  migrationsDir = join(import.meta.dir, "migrations"),
+): Promise<ShippedMigrations> {
+  const versions: string[] = [];
+  const sqlFiles: ShippedMigrations["sqlFiles"] = [];
+  for (const filename of (await readdir(migrationsDir)).sort()) {
+    if (!isMigrationFilename(filename)) continue;
+    const version = filename.slice(0, 3);
+    versions.push(version);
+    if (filename.endsWith(".sql")) {
+      sqlFiles.push({ version, filename, sql: await Bun.file(join(migrationsDir, filename)).text() });
+    }
+  }
+  return { versions, sqlFiles };
+}
+
 /**
- * The missing tables a not-yet-applied migration creates, for the `incomplete`
- * remedy. Only with the ledger present — without it every migration reads as
- * unapplied. Best effort: any failure is no hint, never a failed check.
+ * What the ledger says about an `incomplete` database, for `classifyIncomplete`.
+ * Only with the ledger present and holding rows: without rows every migration
+ * reads as unapplied, which says nothing. The ledger query is not caught: the
+ * caller reports an error the database raised with Postgres's own message.
  */
-export async function findPendingMigrationCreators(
+export async function readBehindEvidence(
   sql: ReturnType<typeof openPostgres>["sql"],
   state: SchemaState,
-  migrationsDir = join(import.meta.dir, "migrations"),
-): Promise<PendingMigrationCreator[]> {
-  if (state.kind !== "incomplete" || !state.present.includes(LEDGER_TABLE)) return [];
-  try {
-    const applied = new Set((await sql`SELECT version FROM schema_migrations`).map((r) => String(r.version)));
-    const migrations = [];
-    for (const filename of (await readdir(migrationsDir)).sort()) {
-      const m = /^(\d{3})-.+\.sql$/.exec(filename);
-      if (m) migrations.push({ version: m[1]!, filename, sql: await Bun.file(join(migrationsDir, filename)).text() });
-    }
-    return pendingMigrationCreators(state.missing, migrations, applied);
-  } catch {
-    return [];
-  }
+  shipped: ShippedMigrations,
+): Promise<BehindEvidence> {
+  if (state.kind !== "incomplete" || !state.present.includes(LEDGER_TABLE)) return NO_BEHIND_EVIDENCE;
+  const applied = new Set((await sql`SELECT version FROM schema_migrations`).map((r) => String(r.version)));
+  if (applied.size === 0) return NO_BEHIND_EVIDENCE;
+  return {
+    pending: pendingMigrationCreators(state.missing, shipped.sqlFiles, applied),
+    recorded: applied.size,
+    pendingCreatesPresent: pendingMigrationTablesPresent(state.present, shipped.sqlFiles, applied),
+    pendingBelowRecorded: pendingVersionsBelowRecorded(shipped.versions, applied),
+    appliedCreatesMissing: appliedMigrationCreators(state.missing, shipped.sqlFiles, applied),
+  };
 }
 
 /** The "could not reach it" message. A function so the elapsed number can be
@@ -436,7 +517,15 @@ export async function provisionDatabase(
     }
 
     if (state.kind !== "empty") {
-      const { summary, remedy } = describeUnusableState(state, await findPendingMigrationCreators(sql, state));
+      let evidence = NO_BEHIND_EVIDENCE;
+      let ledgerError: string | undefined;
+      const shipped = await readShippedMigrations();
+      try {
+        evidence = await readBehindEvidence(sql, state, shipped);
+      } catch (err) {
+        ledgerError = describePgError(err);
+      }
+      const { summary, remedy } = describeUnusableState(state, evidence, ledgerError);
       if (opts?.dryRun) {
         notes.push(summary, ...remedy.map((l) => l.trim()).filter(Boolean));
         notes.push("Dry run: would refuse. Nothing here can be provisioned as-is.");
