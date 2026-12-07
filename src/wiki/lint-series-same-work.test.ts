@@ -92,6 +92,19 @@ describe("same-work-no-link — sessions and heading", () => {
     expect(f!.fix).toBeUndefined();
   });
 
+  test("every form x every outcome: only a form that resolves back is written", async () => {
+    // Path claimed by an alias, title holding `#`, stem resolving elsewhere:
+    // no form links back, so no fix — never a link to another page.
+    await write("archive/claimant.mdx", ["---", "title: Claimant", "aliases: [\"plans/older\"]", "---", "", "Body.", ""].join("\n"));
+    await write("archive/older.mdx", page("Archived older", "2026-07-01", []));
+    await write("plans/newer.mdx", page("Newer", "2026-09-10", ["claude-code:narrow"]));
+    await write("plans/older.mdx", page("Older #2", "2026-09-01", ["claude-code:narrow"]));
+    const [f, ...rest] = await findings();
+    expect(rest).toHaveLength(0);
+    expect(f!.relPath).toBe("plans/newer.mdx");
+    expect(f!.fix).toBeUndefined();
+  });
+
   test("a path another page claims as an alias falls back to the title", async () => {
     await write("archive/claimant.mdx", ["---", "title: Claimant", "aliases: [\"plans/older\"]", "---", "", "Body.", ""].join("\n"));
     await write("plans/newer.mdx", page("Newer", "2026-09-10", ["claude-code:narrow"]));

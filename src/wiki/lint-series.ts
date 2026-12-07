@@ -200,12 +200,11 @@ function wikilinkTargetFor(index: WikiIndex, page: WikiPageMeta): string | null 
     const resolved = index.resolve(candidate);
     if (resolved && normalizeRelPath(resolved.relPath) === selfKey) return candidate.trim();
   }
-  const pathForm = page.relPath.replace(/\.mdx?$/i, "");
-  return LINK_SYNTAX.test(pathForm) ? null : pathForm;
+  return null;
 }
 
-/** `#`, `|` and `]` are wikilink syntax to muninn's parser; `[` and `^` are
- *  characters Obsidian refuses in a link target. */
+/** `#`, `|`, `[` and `]` are wikilink syntax to muninn's parser; `^` is a
+ *  character Obsidian refuses in a link target. */
 const LINK_SYNTAX = /[#|[\]^]/;
 
 /** The `See also` heading in the wiki's own language. */
