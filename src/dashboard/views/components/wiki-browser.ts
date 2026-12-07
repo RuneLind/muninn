@@ -27,7 +27,6 @@ import {
 // `wiki-series-controller.ts`; the shell keeps the header opener's markup.
 import {
   canEditSeriesPage,
-  seriesEditBtnHtml,
   SERIES_EDIT_ATTR,
   SERIES_MENU_ATTR,
   SERIES_MENU_ID,
@@ -328,8 +327,8 @@ import {
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
 import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { headCardHtml } from "./wiki-head-card.ts";
-import { workMapDoneSet } from "./wiki-start-cards.ts";
+import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
+import { headCardInput } from "./wiki-head-card-input.ts";
 import {
   initMenus,
   openThreadRowMenu,
@@ -1259,15 +1258,7 @@ function seriesStripHtml(m: WikiListing): string {
   const map = headCardMap(withWiki, () => {
     if (viewIsLive(view) && currentRelPath && normalizeRel(currentRelPath) === rel) repaintHeadCard();
   });
-  return headCardHtml({
-    page: m,
-    pages: allPages,
-    now: recencyNow(),
-    map,
-    doneFor: workMapDoneSet,
-    hrefFor: pageUrlByRelPath,
-    editHtml: seriesEditable() && canEditSeriesPage(m.relPath) ? seriesEditBtnHtml(m.relPath) : "",
-  });
+  return headCardHtml(headCardInput({ page: m, pages: allPages, now: recencyNow(), map, hrefFor: pageUrlByRelPath, editable: seriesEditable() && canEditSeriesPage(m.relPath) }));
 }
 
 /** The open page as loaded, the snapshot both series writers compare its
@@ -2594,6 +2585,7 @@ function articleDeps(): ArticlePort {
     trackerLabels: () => trackerLabels,
     withWiki,
     recencyNow,
+    repaintHeadCard,
   };
 }
 
@@ -2877,6 +2869,9 @@ export function boot(): { dispose(): void } {
     // The series strip's `continue at:` link. Delegated for the hub chip's reason
     // — `#articleWrap`'s innerHTML is replaced on every page load — and by relPath
     // rather than by name, since two pages of one series can share a stem.
+    // The effort card's ARBEIDET line folds the card (D2).
+    const hcLine = target.closest?.<HTMLElement>(`.${LINE_CLASS}`);
+    if (hcLine) return toggleHeadCardFold(hcLine);
     const seriesGo = target.closest ? target.closest("[data-series-go]") : null;
     if (seriesGo) {
       e.preventDefault();

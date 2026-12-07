@@ -14,6 +14,8 @@ import { declaredEffortOf, EFFORT_ID_RE, osloDay, slugifyEffortId } from "../../
 import type { WorkMap, WorkMapDaily, WorkMapRetired } from "../../../wiki/work-map/schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { escHtml as esc } from "./escape.ts";
+import { ACTIVITY_WORDS, cardDay, countOf } from "../../../format/quiet-header.ts";
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { effortNeedItems, isNestedEffort, lastActiveDays, openNeeds, proseHtml, type CardPage } from "./wiki-work-card.ts";
 
 /** The URL parameter that names an effort. */
@@ -188,15 +190,52 @@ export function sessionsFromDay(
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 /** One day's tooltip: no "0 sessions" — a day with commits and no session
- *  reported says only what it has. */
-export function stripDayLabel(d: StripDay): string {
+ *  reported says only what it has. In the wiki's language (D4). */
+export function stripDayLabel(d: StripDay, lang: QuestionLanguage = "en"): string {
+  const w = ACTIVITY_WORDS[lang];
   const parts: string[] = [];
-  if (d.commits) parts.push(plural(d.commits, "commit"));
-  if (d.sessions) parts.push(plural(d.sessions, "session"));
-  return `${d.day}: ${parts.length ? parts.join(", ") : "no activity"}`;
+  if (d.commits) parts.push(countOf(d.commits, w.commit));
+  if (d.sessions) parts.push(countOf(d.sessions, w.session));
+  return `${cardDay(d.day, lang)}: ${parts.length ? parts.join(", ") : w.noActivity}`;
 }
 
-export function activityStripHtml(daily: readonly WorkMapDaily[], runAtMs: number, sessionsSinceMs?: number, headTag: "h2" | "div" = "h2"): string {
+/** A day's shade, 0 (no commit) to 4 (the strip's busiest day). */
+export function stripLevel(commits: number, maxCommits: number): number {
+  return commits === 0 ? 0 : Math.max(1, Math.ceil((commits / Math.max(1, maxCommits)) * 4));
+}
+
+/** The strip's days with their shade and session mark, and the commits and
+ *  sessions summed over them: what the head card's ARBEIDET line draws (D2). */
+export function stripTotals(
+  daily: readonly WorkMapDaily[],
+  runAtMs: number,
+  sessionsSinceMs?: number,
+  lang: QuestionLanguage = "en",
+): { days: { day: string; level: number; session: boolean; label: string }[]; commits: number; sessions: number } {
+  const days = activityStrip(daily, runAtMs, sessionsSinceMs);
+  const max = Math.max(1, ...days.map((d) => d.commits));
+  return {
+    days: days.map((d) => ({ day: d.day, level: stripLevel(d.commits, max), session: (d.sessions ?? 0) > 0, label: stripDayLabel(d, lang) })),
+    commits: days.reduce((n, d) => n + d.commits, 0),
+    sessions: days.reduce((n, d) => n + (d.sessions ?? 0), 0),
+  };
+}
+
+/**
+ * The effort's last 28 days as one strip of cells: a cell per Oslo
+ * day, darker for more commits, a dot on a day with a session, and the days
+ * before the sessions window in a run of their own. `lang` sets its words and,
+ * on `no`, its dates (D4 in mimir `plans/muninn-wiki-effort-line-and-page-chain`);
+ * the effort page passes none.
+ */
+export function activityStripHtml(
+  daily: readonly WorkMapDaily[],
+  runAtMs: number,
+  sessionsSinceMs?: number,
+  headTag: "h2" | "div" = "h2",
+  lang: QuestionLanguage = "en",
+): string {
+  const w = ACTIVITY_WORDS[lang];
   const days = activityStrip(daily, runAtMs, sessionsSinceMs);
   const from = sessionsFromDay(daily, runAtMs, sessionsSinceMs);
   const maxCommits = Math.max(1, ...days.map((d) => d.commits));
@@ -204,8 +243,8 @@ export function activityStripHtml(daily: readonly WorkMapDaily[], runAtMs: numbe
   const activeDays = days.filter((d) => d.commits > 0 || (d.sessions ?? 0) > 0).length;
   const sessions = days.reduce((n, d) => n + (d.sessions ?? 0), 0);
   const cell = (d: StripDay) => {
-    const level = d.commits === 0 ? 0 : Math.max(1, Math.ceil((d.commits / maxCommits) * 4));
-    const label = stripDayLabel(d);
+    const level = stripLevel(d.commits, maxCommits);
+    const label = stripDayLabel(d, lang);
     return (
       `<span class="wiki-ef-day lvl-${level}${d.sessions === null ? " old" : ""}" title="${esc(label)}">` +
       (d.sessions ? `<span class="wiki-ef-sess" aria-hidden="true"></span>` : "") +
@@ -217,24 +256,24 @@ export function activityStripHtml(daily: readonly WorkMapDaily[], runAtMs: numbe
   const recent = days.slice(split);
   // The text names the session run's first CELL, which a memo older than the
   // strip would otherwise put before the strip's first day.
-  const since = recent[0]!.day;
+  const since = cardDay(recent[0]!.day, lang);
   const run = (cls: string, label: string, ds: StripDay[]) =>
     ds.length === 0
       ? ""
       : `<div class="wiki-ef-run${cls}" style="--ef-cells:${ds.length}"><div class="wiki-ef-run-label">${label}</div><div class="wiki-ef-cells">${ds.map(cell).join("")}</div></div>`;
   const summary =
     activeDays === 0
-      ? "No commits or sessions in the last 28 days"
-      : `${plural(commits, "commit")} on ${plural(activeDays, "day")}` + (sessions ? ` · ${plural(sessions, "session")} since ${since}` : "");
+      ? w.none
+      : w.commitsOn(countOf(commits, w.commit), countOf(activeDays, w.day)) + (sessions ? ` · ${w.sessionsSince(countOf(sessions, w.session), since)}` : "");
   return (
     // The head card under an article passes "div": its strip is no section of the article.
-    `<section class="wiki-ef-section wiki-ef-activity"><${headTag} class="wiki-ef-h">Activity, last 28 days</${headTag}>` +
-    `<div class="wiki-ef-strip" role="img" tabindex="0" aria-label="${esc(`${summary}.${old.length ? ` Days before ${since} count commits only.` : ""}`)}">` +
-    run(" old", "earlier · commits only", old) +
-    run("", `since ${esc(since)} · commits and sessions`, recent) +
+    `<section class="wiki-ef-section wiki-ef-activity"><${headTag} class="wiki-ef-h">${esc(w.heading)}</${headTag}>` +
+    `<div class="wiki-ef-strip" role="img" tabindex="0" aria-label="${esc(`${summary}.${old.length ? ` ${w.before(since)}` : ""}`)}">` +
+    run(" old", esc(w.earlier), old) +
+    run("", esc(w.since(since)), recent) +
     "</div>" +
-    `<div class="wiki-ef-strip-foot"><span>${esc(days[0]!.day)}</span><span class="wiki-ef-strip-sum">${esc(activeDays === 0 ? summary + "." : summary)}</span><span>${esc(days[days.length - 1]!.day)}</span></div>` +
-    `<div class="wiki-ef-legend">Darker means more commits; a dot marks a day with a session. Sessions are counted from ${esc(since)} on.</div>` +
+    `<div class="wiki-ef-strip-foot"><span>${esc(cardDay(days[0]!.day, lang))}</span><span class="wiki-ef-strip-sum">${esc(activeDays === 0 ? summary + "." : summary)}</span><span>${esc(cardDay(days[days.length - 1]!.day, lang))}</span></div>` +
+    `<div class="wiki-ef-legend">${esc(w.legend(since))}</div>` +
     "</section>"
   );
 }

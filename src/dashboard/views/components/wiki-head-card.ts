@@ -4,8 +4,9 @@
  * `plans/muninn-wiki-page-header-more`), in place of the series timeline:
  *
  * - **Effort card** (`.wiki-effort-card`): the page is in an effort of a
- *   `work` map. Head «EFFORT <name> ● <state> · last worked <day> · N pages»,
- *   then the effort's one line, what it needs from you (less the items marked
+ *   `work` map. It opens with the ARBEIDET line (D2 in mimir
+ *   `plans/muninn-wiki-effort-line-and-page-chain`), a button that sums up the
+ *   work and folds the rest of the card, per lens; then the effort's one line, what it needs from you (less the items marked
  *   done), its next step, its pages as a tree by `derivedFrom` with this page
  *   marked, its activity, the series bar and «continue at» when the page is in
  *   a series, and a foot with «edit series» and the map's run time.
@@ -22,23 +23,39 @@
  * repaints the card when the map lands (`headCardMap`). Tree buttons and
  * «continue at» are `data-series-go` controls; prose links keep their href and
  * `data-relpath`; the article's click delegate opens both in place.
+ *
+ * Both cards speak the wiki's language (`HEAD_CARD_WORDS`, D4).
  */
 
 import { escHtml as esc } from "./escape.ts";
 import { isThemeMap, joinWorkMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import type { WorkMapEffort } from "../../../wiki/work-map/schema.ts";
 import { railEffortIndex } from "./wiki-effort-rail.ts";
-import { activityStripHtml, lineageOrder } from "./wiki-effort-page.ts";
+import { activityStripHtml, lineageOrder, stripTotals } from "./wiki-effort-page.ts";
 import { effortNeedItems, openNeeds, proseHtml, type CardPage } from "./wiki-work-card.ts";
 import { displayTitleOf, type WikiListing } from "./wiki-filter.ts";
 import { clipSeriesTitle, seriesContinuePlan, seriesKeyOf, seriesMembersOf, seriesStripOrder } from "./wiki-groups.ts";
 import { normalizeRel } from "./wiki-nav.ts";
-import { planStateWord } from "../../../format/quiet-header.ts";
+import { cardDay, countOf, EFFORT_STATE_WORDS, HEAD_CARD_WORDS, planStateWord } from "../../../format/quiet-header.ts";
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import { LENS_CLASS_PREFIX, type Lens } from "../../../format/reader-lens.ts";
+import type { ProvenancePayload } from "../../../wiki/provenance.ts";
+import { headCostText } from "./wiki-provenance-view.ts";
+import { localStore } from "./wiki-local-store.ts";
 
 export const EFFORT_CARD_CLASS = "wiki-effort-card";
 export const SERIES_CARD_CLASS = "wiki-series-head";
 /** Either card: what a repaint replaces and Overview hides. */
 export const HEAD_CARD_SELECTOR = `.${SERIES_CARD_CLASS}, .${EFFORT_CARD_CLASS}`;
+
+/** The ARBEIDET line's class: a `<button aria-expanded>` that folds the card. */
+export const LINE_CLASS = "wiki-hc-line";
+const BODY_CLASS = "wiki-hc-body";
+const COST_CLASS = "wiki-hc-cost";
+const FOOT_EDIT_CLASS = "wiki-hc-foot-edit";
+/** What Overview hides inside the effort card (D2): the page's session cost,
+ *  the series bar and the foot's «edit series», so `SWITCH_TITLE` stays true. */
+export const EFFORT_CARD_OVERVIEW_HIDDEN: readonly string[] = [`.${COST_CLASS}`, `.${EFFORT_CARD_CLASS} .wiki-hc-series`, `.${FOOT_EDIT_CLASS}`];
 
 export interface HeadCardInput {
   page: WikiListing;
@@ -54,13 +71,27 @@ export interface HeadCardInput {
   hrefFor: (rel: string) => string;
   /** «edit series» for this page, or "" where the write is refused. */
   editHtml: string;
+  /** The wiki's language: every word of both cards (D4). */
+  lang: QuestionLanguage;
+  /** The open page's provenance answer, or null (none yet, another page's, a failed load). */
+  cost: ProvenancePayload | null;
+  /** The ARBEIDET line's open state per lens, as stored ({@link storedHeadFold}). */
+  fold: HeadFold;
+  /** The lens on screen, or null before one is applied (All's state then). */
+  lens: Lens | null;
+}
+
+/** Whether the effort card is open, per lens group: Overview, and All (Agent
+ *  shows All's head). */
+export interface HeadFold {
+  overview: boolean;
+  all: boolean;
 }
 
 const sep = `<span class="wiki-series-sep" aria-hidden="true">·</span>`;
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** A page link the article's delegate opens in place (`data-series-go`). */
-const goHtml = (p: WikiListing, cls: string, text = displayTitleOf(p)) =>
-  `<button type="button" class="${cls}" data-series-go="${esc(p.relPath)}" title="${esc("Open " + displayTitleOf(p))}">${esc(text)}</button>`;
+const goHtml = (p: WikiListing, cls: string, lang: QuestionLanguage, text = displayTitleOf(p)) =>
+  `<button type="button" class="${cls}" data-series-go="${esc(p.relPath)}" title="${esc(`${HEAD_CARD_WORDS[lang].open} ${displayTitleOf(p)}`)}">${esc(text)}</button>`;
 
 /** The card for `i.page`, or "" when it is in no effort and no series. */
 export function headCardHtml(i: HeadCardInput): string {
@@ -98,26 +129,27 @@ function seriesOf(i: HeadCardInput): SeriesView | null {
 }
 
 /** The members' states as one bar, oldest to newest, the open page marked. */
-function seriesBarHtml(s: SeriesView, open: string): string {
+function seriesBarHtml(s: SeriesView, open: string, lang: QuestionLanguage): string {
+  const w = HEAD_CARD_WORDS[lang];
   const ordered = seriesStripOrder(s.members);
   const spoken = ordered
-    .map((p) => `${displayTitleOf(p)}${normalizeRel(p.relPath) === open ? " (this page)" : ""} — ${planStateWord(p.plan_status, "en") ?? "no status"}`)
+    .map((p) => `${displayTitleOf(p)}${normalizeRel(p.relPath) === open ? ` (${w.thisPage})` : ""} — ${planStateWord(p.plan_status, lang) ?? w.noStatus}`)
     .join("; ");
   const cells = ordered
     .map((p) => {
       const state = p.plan_status?.trim() || "none";
-      const word = planStateWord(p.plan_status, "en") ?? "no status";
+      const word = planStateWord(p.plan_status, lang) ?? w.noStatus;
       const here = normalizeRel(p.relPath) === open;
       return `<span class="wiki-hc-cell plan-${esc(state)}${here ? " here" : ""}" title="${esc(`${displayTitleOf(p)} — ${word}`)}"></span>`;
     })
     .join("");
-  return `<div class="wiki-hc-bar" role="img" aria-label="${esc(`States of the ${s.members.length} pages, oldest first: ${spoken}`)}">${cells}</div>`;
+  return `<div class="wiki-hc-bar" role="img" aria-label="${esc(w.statesOf(s.members.length, spoken))}">${cells}</div>`;
 }
 
-function continueHtml(s: SeriesView): string {
+function continueHtml(s: SeriesView, lang: QuestionLanguage): string {
   if (!s.continueAt) return "";
   const full = displayTitleOf(s.continueAt);
-  return `<span class="wiki-series-continue">continue at: ${goHtml(s.continueAt, "wiki-series-go", clipSeriesTitle(full))}</span>`;
+  return `<span class="wiki-series-continue">${esc(HEAD_CARD_WORDS[lang].continueAt)}: ${goHtml(s.continueAt, "wiki-series-go", lang, clipSeriesTitle(full))}</span>`;
 }
 
 /** D12: the series card. `efforts` is the work map's index, or null when none
@@ -129,23 +161,29 @@ function seriesCardHtml(
   mapOrder: ReadonlyMap<string, number> | null,
 ): string {
   const open = normalizeRel(i.page.relPath);
+  const w = HEAD_CARD_WORDS[i.lang];
   let head =
     `<div class="wiki-series-strip">` +
-    `<span class="wiki-series-lbl">Series</span>` +
+    `<span class="wiki-series-lbl">${esc(w.series)}</span>` +
     `<span class="wiki-series-name">${esc(s.label)}</span>` +
     sep +
-    `<span class="wiki-series-count">${plural(s.members.length, "page")}</span>` +
-    (efforts ? sep + `<span class="wiki-hc-note">not part of an effort</span>` : "");
-  if (s.continueAt) head += sep + continueHtml(s);
+    `<span class="wiki-series-count">${esc(countOf(s.members.length, w.page))}</span>` +
+    (efforts ? sep + `<span class="wiki-hc-note">${esc(w.notInEffort)}</span>` : "");
+  if (s.continueAt) head += sep + continueHtml(s, i.lang);
   if (i.editHtml) head += sep + i.editHtml;
   head += `</div>`;
-  return `<div class="${SERIES_CARD_CLASS}">${head}${seriesBarHtml(s, open)}${livePartHtml(s, efforts, mapOrder)}</div>`;
+  return `<div class="${SERIES_CARD_CLASS}">${head}${seriesBarHtml(s, open, i.lang)}${livePartHtml(s, efforts, mapOrder, i.lang)}</div>`;
 }
 
 /** «Live part: K of N pages are in «<effort>»» for the effort holding most
  *  members (each counted once, its first effort in map order), the effort the
  *  map lists first on a tie; "" for none. */
-function livePartHtml(s: SeriesView, efforts: Map<string, { id: string; name: string }> | null, mapOrder: ReadonlyMap<string, number> | null): string {
+function livePartHtml(
+  s: SeriesView,
+  efforts: Map<string, { id: string; name: string }> | null,
+  mapOrder: ReadonlyMap<string, number> | null,
+  lang: QuestionLanguage,
+): string {
   if (!efforts) return "";
   const counts = new Map<string, { name: string; n: number }>();
   for (const p of s.members) {
@@ -159,7 +197,8 @@ function livePartHtml(s: SeriesView, efforts: Map<string, { id: string; name: st
   const rank = (id: string) => mapOrder?.get(id) ?? Infinity;
   for (const [id, c] of counts) if (!best || c.n > best.n || (c.n === best.n && rank(id) < rank(best.id))) best = { id, ...c };
   if (!best) return "";
-  return `<div class="wiki-hc-live">Live part: ${best.n} of ${plural(s.members.length, "page")} ${best.n === 1 ? "is" : "are"} in «${esc(best.name)}»</div>`;
+  const w = HEAD_CARD_WORDS[lang];
+  return `<div class="wiki-hc-live">${esc(w.livePartOf(best.n, countOf(s.members.length, w.page), best.name))}</div>`;
 }
 
 /** The newest day in the effort's activity with any commit or session, or null. */
@@ -169,15 +208,13 @@ export function lastWorkedDay(daily: readonly { day: string; commits: number; se
   return best;
 }
 
-/** An effort state in the status line's casing («Active», «Cooling»); an
- *  unknown state reads as itself. Own keys only: a state such as
- *  `constructor` never reads an Object.prototype member. */
-export function effortStateWord(state: string): string {
-  return Object.hasOwn(EFFORT_STATE_WORDS, state) ? EFFORT_STATE_WORDS[state]! : state;
+/** An effort state in the status line's casing («Active», «Hviler»), in the
+ *  wiki's language; an unknown state reads as itself. Own keys only: a state
+ *  such as `constructor` never reads an Object.prototype member. */
+export function effortStateWord(state: string, lang: QuestionLanguage = "en"): string {
+  const words = EFFORT_STATE_WORDS[lang];
+  return Object.hasOwn(words, state) ? words[state]! : state;
 }
-const EFFORT_STATE_WORDS: Record<string, string> = {
-  active: "Active", cooling: "Cooling", quiet: "Quiet", shipped: "Shipped", blocked: "Blocked", proposed: "Proposed",
-};
 
 /** The map's run as «YYYY-MM-DD HH:MM» on the Oslo clock, the clock the
  *  activity strip's days are counted on (`osloDay`), so the foot's day is the
@@ -185,14 +222,18 @@ const EFFORT_STATE_WORDS: Record<string, string> = {
 const OSLO_RUN_TIME = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Oslo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
-export function runTimeLabel(ms: number): string {
-  return OSLO_RUN_TIME.format(new Date(ms));
+export function runTimeLabel(ms: number, lang: QuestionLanguage = "en"): string {
+  const t = OSLO_RUN_TIME.format(new Date(ms));
+  // «07.12 14:30» on a `no` wiki (D4): the day as the card prints days.
+  return lang === "no" ? `${cardDay(t.slice(0, 10), lang)} ${t.slice(11)}` : t;
 }
 
-/** The card's focusable controls, by kind (PR 942 class check): «edit
- *  series» and «continue at» (one each), a tree button (one per page), a prose
- *  link (a page may be linked more than once), the activity strip (one). */
+/** The card's focusable controls, by kind (PR 942 class check): the ARBEIDET
+ *  line, «edit series» and «continue at» (one each), a tree button (one per
+ *  page), a prose link (a page may be linked more than once), the activity
+ *  strip (one). */
 const FOCUS_KINDS: readonly { sel: string; key?: string }[] = [
+  { sel: `.${LINE_CLASS}` },
   { sel: "[data-series-edit]" },
   { sel: ".wiki-hc-go", key: "data-series-go" },
   { sel: ".wiki-series-go", key: "data-series-go" },
@@ -265,64 +306,166 @@ export function focusSpotIn(card: Element, spot: FocusSpot): HTMLElement | null 
   return (same[Math.min(n, same.length - 1)] as HTMLElement | undefined) ?? (sec ? focusSpotIn(card, { ...spot, section: null, n: Infinity }) : null);
 }
 
-/** D11: the effort card. */
+/** D11: the effort card, opening with the ARBEIDET line (D2). */
 function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: SeriesView | null): string {
   const raw = (map.efforts as readonly WorkMapEffort[]).find((e) => e.id === id);
   // A work map's efforts (the caller passes no themes map).
   const joined = (joinWorkMap(map, i.pages, i.now).efforts as readonly { id: string; pages: Parameters<typeof lineageOrder<WikiListing>>[0] }[]).find((e) => e.id === id);
   if (!raw || !joined) return series ? seriesCardHtml(i, series, null, null) : "";
+  const w = HEAD_CARD_WORDS[i.lang];
   const byKey = new Map<string, CardPage>(i.pages.map((p) => [normalizeRel(p.relPath), p as unknown as CardPage]));
   // A prose link keeps its real href; the article's delegate opens its `data-relpath` in place.
   const prose = (s: string) => proseHtml(s, byKey, i.hrefFor);
   const open = normalizeRel(i.page.relPath);
-  const state = effortStateWord(raw.state);
-  const worked = lastWorkedDay(raw.daily);
-  const head =
-    `<div class="wiki-hc-head">` +
-    `<span class="wiki-series-lbl">Effort</span>` +
-    `<span class="wiki-series-name">${esc(raw.name)}</span>` +
-    `<span class="wiki-hc-state effort-${esc(raw.state)}"><span class="wiki-sl-dot" aria-hidden="true"></span>${esc(state)}</span>` +
-    (worked ? sep + `<span class="wiki-hc-meta">last worked ${esc(worked)}</span>` : "") +
-    sep +
-    `<span class="wiki-hc-meta">${plural(joined.pages.length, "page")}</span>` +
-    `</div>`;
-  const needs = openNeeds(effortNeedItems(map.needsYou, id), i.doneFor(map.runAtMs))
-    .flatMap((n) => {
-      const need = map.needsYou[n.i];
-      return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}</li>`] : [];
-    })
-    .join("");
+  const sessionsSince = "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined;
+  const needs = openNeeds(effortNeedItems(map.needsYou, id), i.doneFor(map.runAtMs)).flatMap((n) => {
+    const need = map.needsYou[n.i];
+    return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}</li>`] : [];
+  });
   const tree = lineageOrder(joined.pages)
     .map((r) => {
       const p = r.page.page as unknown as WikiListing;
       const here = normalizeRel(p.relPath) === open;
       return (
         `<li class="wiki-hc-page${here ? " here" : ""}" style="--hc-depth:${r.depth}">` +
-        (here ? `<span class="wiki-hc-here" aria-current="page">${esc(displayTitleOf(p))}</span><span class="wiki-hc-you">this page</span>` : goHtml(p, "wiki-hc-go")) +
+        (here ? `<span class="wiki-hc-here" aria-current="page">${esc(displayTitleOf(p))}</span><span class="wiki-hc-you">${esc(w.thisPage)}</span>` : goHtml(p, "wiki-hc-go", i.lang)) +
         `</li>`
       );
     })
     .join("");
   const seriesPart = series
-    ? `<div class="wiki-hc-series"><span class="wiki-hc-label">Series ${esc(series.label)}</span>${seriesBarHtml(series, open)}${continueHtml(series)}</div>`
+    ? `<div class="wiki-hc-series"><span class="wiki-hc-label">${esc(w.series)} ${esc(series.label)}</span>${seriesBarHtml(series, open, i.lang)}${continueHtml(series, i.lang)}</div>`
     : "";
   const foot =
     `<div class="wiki-hc-foot">` +
-    (series && i.editHtml ? i.editHtml + sep : "") +
-    `<span>Work map from ${esc(runTimeLabel(map.runAtMs))}</span>` +
+    // Its own span, so Overview hides it with its separator (D2).
+    (series && i.editHtml ? `<span class="${FOOT_EDIT_CLASS}">${i.editHtml}${sep}</span>` : "") +
+    `<span>${esc(w.workMapFrom)} ${esc(runTimeLabel(map.runAtMs, i.lang))}</span>` +
     `</div>`;
+  const bodyId = `wikiHcBody-${id}`;
+  const shown = i.lens === "overview" ? i.fold.overview : i.fold.all;
   return (
-    `<div class="${EFFORT_CARD_CLASS}" data-effort="${esc(id)}">` +
-    head +
+    `<div class="${EFFORT_CARD_CLASS}" data-effort="${esc(id)}" data-fold-overview="${foldWord(i.fold.overview)}" data-fold-all="${foldWord(i.fold.all)}">` +
+    effortLineHtml(i, raw, map.runAtMs, joined.pages.length, needs.length, sessionsSince, shown, bodyId) +
+    `<div class="${BODY_CLASS}" id="${esc(bodyId)}">` +
     (raw.oneLine ? `<p class="wiki-hc-oneline">${prose(raw.oneLine)}</p>` : "") +
-    (needs ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ Needs you</span><ul>${needs}</ul></div>` : "") +
-    (raw.next ? `<p class="wiki-hc-next"><span class="wiki-hc-label">Next</span> ${prose(raw.next)}</p>` : "") +
+    (needs.length ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ ${esc(w.needsYou)}</span><ul>${needs.join("")}</ul></div>` : "") +
+    (raw.next ? `<p class="wiki-hc-next"><span class="wiki-hc-label">${esc(w.next)}</span> ${prose(raw.next)}</p>` : "") +
     `<ul class="wiki-hc-tree">${tree}</ul>` +
-    activityStripHtml(raw.daily, map.runAtMs, "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined, "div") +
+    activityStripHtml(raw.daily, map.runAtMs, sessionsSince, "div", i.lang) +
     seriesPart +
     foot +
-    `</div>`
+    `</div></div>`
   );
+}
+
+const foldWord = (open: boolean) => (open ? "open" : "folded");
+
+/**
+ * The ARBEIDET line (D2): the label, the effort's name and state, the newest
+ * day it was worked, its page count, a sparkline of the activity strip's days
+ * with session days marked, the commits and sessions over those days, the
+ * open Needs-you count, and the page's session cost. Each count names its
+ * scope: the needs are the effort's, the cost the sessions that wrote this
+ * page. The cost sits in its own span, which Overview hides.
+ */
+function effortLineHtml(
+  i: HeadCardInput,
+  raw: WorkMapEffort,
+  runAtMs: number,
+  pages: number,
+  needs: number,
+  sessionsSince: number | undefined,
+  shown: boolean,
+  bodyId: string,
+): string {
+  const w = HEAD_CARD_WORDS[i.lang];
+  const worked = lastWorkedDay(raw.daily);
+  const totals = stripTotals(raw.daily, runAtMs, sessionsSince, i.lang);
+  const spark = totals.days.map((d) => `<i class="lvl-${d.level}${d.session ? " sess" : ""}"></i>`).join("");
+  const cost = i.cost ? headCostText(i.cost, i.lang) : null;
+  return (
+    `<button type="button" class="${LINE_CLASS}" aria-expanded="${shown}" aria-controls="${esc(bodyId)}" aria-label="${esc(`${w.effort}: ${raw.name}`)}">` +
+    `<span class="wiki-hc-k">${esc(w.line)}</span>` +
+    `<span class="wiki-series-name">${esc(raw.name)}</span>` +
+    sep +
+    `<span class="wiki-hc-state effort-${esc(raw.state)}"><span class="wiki-sl-dot" aria-hidden="true"></span>${esc(effortStateWord(raw.state, i.lang).toLocaleLowerCase(i.lang === "no" ? "nb" : "en"))}</span>` +
+    (worked ? sep + `<span class="wiki-hc-meta">${esc(w.lastWorked)} ${esc(cardDay(worked, i.lang))}</span>` : "") +
+    sep +
+    `<span class="wiki-hc-meta">${esc(countOf(pages, w.page))}</span>` +
+    sep +
+    `<span class="wiki-hc-spark" title="${esc(w.spark)}">${spark}</span>` +
+    `<span class="wiki-hc-meta">${esc(countOf(totals.commits, w.commit))} · ${esc(countOf(totals.sessions, w.session))}</span>` +
+    (needs ? sep + `<span class="wiki-hc-need">✋ ${needs} ${esc(w.inEffort)}</span>` : "") +
+    (cost ? `<span class="${COST_CLASS}">${sep}<span class="wiki-hc-cost-text" title="${esc(cost.title)}">${esc(cost.text)}</span></span>` : "") +
+    `<span class="wiki-hc-caret" aria-hidden="true"><span class="wiki-hc-caret-open">${esc(w.hide)} ▴</span><span class="wiki-hc-caret-shut">${esc(w.show)} ▾</span></span>` +
+    `</button>`
+  );
+}
+
+// ── The fold (D2, D3) ─────────────────────────────────────────────────
+
+/** localStorage key for the effort card's open state, one value per lens
+ *  group, as «Mer»'s (header-more D16). */
+export const HEAD_FOLD_KEY = "muninn.wiki.effort-fold.v1";
+
+/** The lens group whose fold state a lens shows: Agent shows All's head. */
+const foldLens = (lens: Lens | null | undefined): keyof HeadFold => (lens === "overview" ? "overview" : "all");
+
+/** The stored open state per lens: All open and Overview folded unless the
+ *  reader left them otherwise. */
+export function storedHeadFold(): HeadFold {
+  const fold: HeadFold = { overview: false, all: true };
+  try {
+    const all = JSON.parse(localStore()?.getItem(HEAD_FOLD_KEY) ?? "{}") as Record<string, unknown>;
+    if (typeof all.overview === "boolean") fold.overview = all.overview;
+    if (typeof all.all === "boolean") fold.all = all.all;
+  } catch {
+    /* a bad value reads as the defaults */
+  }
+  return fold;
+}
+
+function storeHeadFold(fold: HeadFold): void {
+  try {
+    localStore()?.setItem(HEAD_FOLD_KEY, JSON.stringify(fold));
+  } catch {
+    /* private mode, quota */
+  }
+}
+
+/** The lens on screen beside an article head, read off the article's class. */
+function lensBeside(card: Element): Lens | null {
+  const article = card.closest(".wiki-article-head")?.parentElement?.querySelector(":scope > .wiki-article");
+  if (article?.classList.contains(`${LENS_CLASS_PREFIX}overview`)) return "overview";
+  if (article?.classList.contains(`${LENS_CLASS_PREFIX}agent`)) return "agent";
+  return article?.classList.contains(`${LENS_CLASS_PREFIX}all`) ? "all" : null;
+}
+
+/** A click on the ARBEIDET line: fold or open the card in the lens on screen,
+ *  and remember it for that lens. */
+export function toggleHeadCardFold(line: HTMLElement): void {
+  const card = line.closest(`.${EFFORT_CARD_CLASS}`);
+  if (!card) return;
+  const key = foldLens(lensBeside(card));
+  const fold = storedHeadFold();
+  // From the card's own state for this lens: what the reader sees.
+  fold[key] = card.getAttribute(`data-fold-${key}`) === "folded";
+  storeHeadFold(fold);
+  card.setAttribute(`data-fold-${key}`, foldWord(fold[key]));
+  line.setAttribute("aria-expanded", String(fold[key]));
+}
+
+/** The line's `aria-expanded` follows the state the card carries for `lens`
+ *  (the CSS hides the body): on a lens applied (`applyHeaderLens`), and, with
+ *  no lens, when a head is drawn (`wireAbout`), for the lens beside it, which
+ *  is All's on an explainer and on an article the lens has not reached yet. */
+export function syncHeadCardFold(root: ParentNode, lens?: Lens): void {
+  const card = root.querySelector(`.wiki-article-head .${EFFORT_CARD_CLASS}`);
+  const line = card?.querySelector(`:scope > .${LINE_CLASS}`);
+  if (!card || !line) return;
+  const key = foldLens(lens === undefined ? lensBeside(card) : lens);
+  line.setAttribute("aria-expanded", String(card.getAttribute(`data-fold-${key}`) !== "folded"));
 }
 
 /** Both cards' CSS: tokens only, so a theme or palette flip restyles them. */
@@ -332,7 +475,29 @@ export function headCardCss(): string {
       margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border-primary); border-radius: 10px;
       max-width: var(--wiki-measure-wide); font-size: 13px; color: var(--text-secondary);
     }
-    .wiki-hc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .${LINE_CLASS} {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%;
+      font: inherit; color: inherit; text-align: left; background: none; border: none; padding: 0; cursor: pointer;
+    }
+    .${LINE_CLASS}:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    .wiki-hc-k { font-size: 11px; letter-spacing: 0.08em; font-weight: 700; color: var(--accent-light); }
+    .${LINE_CLASS} .wiki-series-name { font-weight: 600; color: var(--text-primary); }
+    .wiki-hc-need { font-weight: 600; color: var(--text-primary); }
+    .wiki-hc-caret { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+    .${LINE_CLASS}[aria-expanded="true"] .wiki-hc-caret-shut, .${LINE_CLASS}[aria-expanded="false"] .wiki-hc-caret-open { display: none; }
+    .wiki-hc-spark { display: inline-flex; align-items: flex-end; gap: 1px; height: 14px; }
+    /* Heights by shade; a session day carries an underline in the accent. */
+    .wiki-hc-spark i { display: block; width: 3px; border-radius: 1px; background: var(--accent-light); }
+    .wiki-hc-spark i.lvl-0 { height: 2px; background: var(--text-muted); }
+    .wiki-hc-spark i.lvl-1 { height: 4px; } .wiki-hc-spark i.lvl-2 { height: 7px; }
+    .wiki-hc-spark i.lvl-3 { height: 10px; } .wiki-hc-spark i.lvl-4 { height: 14px; }
+    .wiki-hc-spark i.sess { box-shadow: 0 2px 0 var(--accent); }
+    /* The cost and «edit series» hold their separator, so Overview hides both
+       together; their children stay flex items, spaced like the rest. */
+    .${COST_CLASS}, .${FOOT_EDIT_CLASS} { display: contents; }
+    .${BODY_CLASS} { margin-top: 8px; }
+    .wiki-article-head:not(:has(~ .wiki-article.${LENS_CLASS_PREFIX}overview)) .${EFFORT_CARD_CLASS}[data-fold-all="folded"] > .${BODY_CLASS},
+    .wiki-article-head:has(~ .wiki-article.${LENS_CLASS_PREFIX}overview) .${EFFORT_CARD_CLASS}[data-fold-overview="folded"] > .${BODY_CLASS} { display: none; }
     .wiki-hc-state { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--text-primary); }
     .wiki-hc-state.effort-active .wiki-sl-dot { background: var(--accent); }
     .wiki-hc-state.effort-blocked .wiki-sl-dot { background: var(--status-warning); }
@@ -340,6 +505,7 @@ export function headCardCss(): string {
     .wiki-hc-meta, .wiki-hc-note, .wiki-hc-foot { color: var(--text-muted); }
     .wiki-hc-label { font-weight: 600; color: var(--text-primary); margin-right: 6px; }
     .wiki-hc-oneline, .wiki-hc-next { margin: 8px 0 0; }
+    .${BODY_CLASS} > :first-child { margin-top: 0; }
     .wiki-hc-needs { margin-top: 8px; }
     .wiki-hc-needs ul { margin: 4px 0 0; padding-left: 18px; }
     .wiki-hc-tree { list-style: none; margin: 8px 0 0; padding: 0; }

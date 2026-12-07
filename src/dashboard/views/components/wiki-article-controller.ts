@@ -45,6 +45,8 @@ import { adoptLiveFactIssues, type LiveFactsPayload } from "./wiki-live-facts.ts
 import type { RelatedOrder } from "./wiki-recents.ts";
 import type { WorkedGate } from "./wiki-activity-rank.ts";
 import { discussPageOn } from "./wiki-discuss-tab.ts";
+import { holdHeadCost } from "./wiki-head-card-input.ts";
+import { railLanguage } from "./wiki-rail-lens.ts";
 
 /** What the article controller reads and calls on the shell, read live through
  *  a function so a value the shell reassigns is never a stale copy. Every
@@ -76,6 +78,8 @@ export interface ArticlePort {
   withWiki(url: string): string;
   /** The shell's `recencyNow()`: Related work's recency. */
   recencyNow(): number;
+  /** The series controller's `repaintHeadCard()`: the effort line's cost (D2). */
+  repaintHeadCard(): void;
 }
 
 let deps!: ArticlePort;
@@ -460,7 +464,7 @@ export async function loadProvStrip(relPath: string): Promise<void> {
     if (res.ok) {
       const data = (await res.json()) as WikiPageProvenance | null;
       prov = data?.provenance;
-      next = prov ? provStripHtml(prov, deps.jiraKeys()) : "";
+      next = prov ? provStripHtml(prov, deps.jiraKeys(), {}, railLanguage()) : "";
     }
   } catch {
     /* falls through to the unavailable line */
@@ -469,19 +473,18 @@ export async function loadProvStrip(relPath: string): Promise<void> {
   if (ctl.signal.aborted) return;
   if (provLoadAbort === ctl) provLoadAbort = null;
   if (deps.currentRelPath() !== relPath || seq !== provLoadSeq) return;
-  // Connections is the fetch's second consumer, under the same guard.
+  // Connections and the effort line's cost (D2) are the fetch's other
+  // consumers, under the same guard; the card repaints after the strip.
   if (prov) adoptIssueRows(prov);
-  if (next) {
-    placeProvStrip(next);
-    return;
-  }
+  holdHeadCost(relPath, prov ?? null);
+  if (next) placeProvStrip(next);
   // Nothing to show, or nothing came back. Either one may only replace a
   // PLACEHOLDER: a real strip stays (the Stamp refetch re-reads a page that
   // just resolved to no keys — the same state that answered its POST with no
   // block — and a successful write must not make the strip, the chain and the
   // Stamp button vanish), and a bare head stays bare.
-  if (!document.querySelector(".wiki-prov-strip.wiki-prov-pending")) return;
-  placeProvStrip(next === null ? provUnavailableHtml() : "");
+  else if (document.querySelector(".wiki-prov-strip.wiki-prov-pending")) placeProvStrip(next === null ? provUnavailableHtml() : "");
+  deps.repaintHeadCard();
 }
 
 /** The retry on a failed load: back to the placeholder, then the fetch again. */
@@ -497,8 +500,10 @@ export function retryProvStrip(): void {
 function redrawProvStrip(provenance: ProvenancePayload): void {
   provLoadSeq += 1;
   abortProvLoad();
-  placeProvStrip(provStripHtml(provenance, deps.jiraKeys()));
+  placeProvStrip(provStripHtml(provenance, deps.jiraKeys(), {}, railLanguage()));
   adoptIssueRows(provenance);
+  holdHeadCost(deps.currentRelPath() ?? "", provenance);
+  deps.repaintHeadCard();
 }
 
 /** Take a provenance block's whole issue rows (and its `stampable`) into

@@ -45,6 +45,8 @@ import { escHtml as esc } from "./escape.ts";
 import { fmtCost } from "./fmt-cost.ts";
 import { relationsCount } from "../../../wiki/trackers/types.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
+import { COST_WORDS, countOf } from "../../../format/quiet-header.ts";
+import type { QuestionLanguage as Lang } from "../../../format/question-labels.ts";
 
 /**
  * `$X.XX` for the STRIP's `totalCost` and nothing else.
@@ -91,10 +93,14 @@ function plural(n: number, noun: string): string {
  * `backfilled` appends `· inferred from history YYYY-MM-DD` to whichever line
  * was built: it qualifies the LIST, not the money, so it rides every state
  * including the unreachable ones.
+ *
+ * The words follow the wiki's language (`COST_WORDS`, D4 in mimir
+ * `plans/muninn-wiki-effort-line-and-page-chain`); `en` is the default.
  */
-export function costLine(p: ProvenancePayload): string | null {
+export function costLine(p: ProvenancePayload, lang: Lang = "en"): string | null {
+  const w = COST_WORDS[lang];
   const n = p.sessions.length;
-  const tail = p.backfilled ? ` · inferred from history ${p.backfilled}` : "";
+  const tail = p.backfilled ? w.backfilled(p.backfilled) : "";
   const with_ = (line: string): string => line + tail;
 
   // THE NINTH STATE: no session on the page, but the ledger links one. A
@@ -110,41 +116,51 @@ export function costLine(p: ProvenancePayload): string | null {
     // "this page's `sessions:` line was inferred from history" — and this is the
     // one state where that list is EMPTY, which makes the marker MORE relevant,
     // not less: it is why the page names no session of its own.
-    return with_(`the ledger links ${plural(ghosts.length, "session")}${ghostLinkTail(p)}`);
+    return with_(w.ghost(countOf(ghosts.length, w.session), ghostLinkTail(p, lang)));
   }
 
   if (!p.ledger.asked) {
     if (n === 0) return null;
-    if (!p.ledger.configured) {
-      return with_(`${plural(n, "session")} wrote this page — no claude-usage on this host`);
-    }
+    if (!p.ledger.configured) return with_(w.unconfigured(countOf(n, w.session)));
     // Configured, sessions named, and still nobody asked: every id on the page
     // was refused before batching (`invalid`). Saying "unreachable" here blames
     // a service that was never called.
-    return with_(`${plural(n, "session ref")} — none could be looked up`);
+    return with_(w.damaged(countOf(n, w.sessionRef)));
   }
 
-  if (!p.ledger.reachable) {
-    return with_(`${plural(n, "session")} wrote this page — claude-usage unreachable, cost unknown`);
-  }
+  if (!p.ledger.reachable) return with_(w.unreachable(countOf(n, w.session)));
 
   const m = p.costedSessions;
-  if (p.ledger.partial) {
-    return with_(`the ${plural(n, "session")} that wrote this page cost at least ${money(p.totalCost)} — the ledger answered for ${m} of ${n}`);
-  }
+  if (p.ledger.partial) return with_(w.partial(n, money(p.totalCost), m));
   // Asked, reachable, every batch answered — and NOT ONE of the sessions was
   // priced. The `m < n` line below would spell that `cost $0.00 in total over 0
   // of 1`, i.e. "we don't know" rendered as "it was free", which is the one
   // reading a money figure must never carry. Deliberately below the `partial`
   // branch: there a batch FAILED, so "the ledger holds none of them" would be a
   // claim about an answer nobody got.
-  if (m === 0 && n > 0) {
-    return with_(`${plural(n, "session")} wrote this page — the ledger holds none of them`);
-  }
-  if (m < n) {
-    return with_(`the ${plural(n, "session")} that wrote this page cost ${money(p.totalCost)} in total over ${m} of ${n}`);
-  }
-  return with_(`the ${plural(n, "session")} that wrote this page cost ${money(p.totalCost)} in total`);
+  if (m === 0 && n > 0) return with_(w.nonePriced(n));
+  if (m < n) return with_(w.over(n, money(p.totalCost), m));
+  return with_(w.complete(n, money(p.totalCost)));
+}
+
+/**
+ * The effort line's cost (D2 in mimir `plans/muninn-wiki-effort-line-and-page-chain`):
+ * the figure {@link costLine} prints, with the sessions it is over, so it never
+ * reads as the cost of the effort's sessions beside it. Three of `costLine`'s
+ * nine states carry a figure; the other six give null: the PR-ghost state (those
+ * sessions did not write the page), nothing priced, unreachable, unconfigured,
+ * every id damaged, and no sessions. `title` is the whole cost line.
+ */
+export function headCostText(p: ProvenancePayload, lang: Lang = "en"): { text: string; title: string } | null {
+  const w = COST_WORDS[lang];
+  const n = p.sessions.length;
+  const m = p.costedSessions;
+  if (n === 0 || !p.ledger.asked || !p.ledger.reachable) return null;
+  const usd = money(p.totalCost);
+  const title = costLine(p, lang) ?? "";
+  if (p.ledger.partial) return { text: w.headPartial(usd, m, n), title };
+  if (m === 0) return null;
+  return { text: m < n ? w.headOver(usd, m, n) : w.headComplete(usd, n), title };
 }
 
 /**
@@ -171,7 +187,8 @@ export function costLine(p: ProvenancePayload): string | null {
  * a number about to be rounded — inert, and exactly the kind of duplicate that
  * survives a change to the first one.
  */
-function ghostLinkTail(p: ProvenancePayload): string {
+function ghostLinkTail(p: ProvenancePayload, lang: Lang = "en"): string {
+  const w = COST_WORDS[lang];
   const ghosts = p.ghosts ?? [];
   const prs: string[] = [];
   let handoffs = 0;
@@ -192,14 +209,13 @@ function ghostLinkTail(p: ProvenancePayload): string {
 
   const parts: string[] = [];
   if (prs.length === 1) parts.push(prs[0]!);
-  else if (prs.length > 1) parts.push(plural(prs.length, "PR"));
-  if (handoffs === 1) parts.push("a handoff");
-  else if (handoffs > 1) parts.push(plural(handoffs, "handoff"));
-  const through = parts.length ? ` through ${parts.join(" and ")}` : "";
+  else if (prs.length > 1) parts.push(countOf(prs.length, w.pr));
+  if (handoffs === 1) parts.push(w.aHandoff);
+  else if (handoffs > 1) parts.push(countOf(handoffs, w.handoff));
+  const through = parts.length ? ` ${w.through} ${parts.join(w.and)}` : "";
 
   if (priced === 0) return through;
-  const over = priced < ghosts.length ? ` over ${priced} of ${ghosts.length}` : "";
-  return `${through} — ${money(total)}${over}`;
+  return `${through} — ${w.ghostMoney(money(total), priced, ghosts.length)}`;
 }
 
 /**
@@ -212,10 +228,10 @@ function ghostLinkTail(p: ProvenancePayload): string {
  * session at all — there the ninth `costLine` state says it instead, and two
  * sentences saying the same thing on one line is worse than either.
  */
-export function ghostHint(p: ProvenancePayload): string | null {
+export function ghostHint(p: ProvenancePayload, lang: Lang = "en"): string | null {
   const ghosts = p.ghosts ?? [];
   if (!ghosts.length || !p.sessions.length) return null;
-  return `the ledger links ${plural(ghosts.length, "more session")}${ghostLinkTail(p)}`;
+  return COST_WORDS[lang].more(ghosts.length, ghostLinkTail(p, lang));
 }
 
 /**
@@ -539,11 +555,12 @@ export function provStripHtml(
   p: ProvenancePayload,
   known?: Record<string, number> | null,
   opts: ChainRenderOptions = {},
+  lang: Lang = "en",
 ): string {
   // `opts` reaches BOTH halves: the marks' hovers carry the same stamps the
   // chain rows do, and a zone passed to one and not the other renders a session
   // at two different hours on one page.
-  const line = provLineHtml(p, opts);
+  const line = provLineHtml(p, opts, lang);
   const chips = stripChipViews(p);
   if (!chips.length && !line) return "";
   let html = `<div class="wiki-prov-strip">`;
@@ -934,10 +951,10 @@ export const CHAIN_ID = "wikiProvChain";
  * by anything that asks. `""` when there is no sentence — a page carrying only a
  * Jira key has nothing to open.
  */
-export function provLineHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}): string {
-  const sentence = costLine(p);
+export function provLineHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}, lang: Lang = "en"): string {
+  const sentence = costLine(p, lang);
   if (!sentence) return "";
-  const hint = ghostHint(p);
+  const hint = ghostHint(p, lang);
   return (
     `<button type="button" class="wiki-prov-line" data-prov-toggle` +
     ` aria-expanded="false" aria-controls="${CHAIN_ID}">` +

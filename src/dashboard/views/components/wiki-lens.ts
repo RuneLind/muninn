@@ -7,8 +7,8 @@
  *
  * - **Overview hides technical clutter only** (2026-12-01, amends D5, D41,
  *   D47): line-ref groups in the article, and in the article head the series
- *   strip and timeline and the provenance cost line with its chain, keeping
- *   the strip's Jira row ({@link OVERVIEW_HIDDEN_HEAD}). Every section, fold,
+ *   card, the effort card's cost and series parts, and the provenance cost
+ *   line with its chain, keeping the strip's Jira row ({@link OVERVIEW_HIDDEN_HEAD}). Every section, fold,
  *   number, query and case shows as in All: a closed fold is already short.
  * - **Folds.** No lens opens or closes a fold: a page opens with the folds the
  *   author left open, and a switch leaves them as the reader set them.
@@ -82,6 +82,7 @@ import { SEL_CARD_CLASS } from "./wiki-selection-menu-model.ts";
 import { agentPaneCss, setAgentPane, type AgentPaneOptions } from "./wiki-agent-pane.ts";
 import { ABOUT_ID, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
 import { HEAD_WORDS } from "../../../format/quiet-header.ts";
+import { EFFORT_CARD_OVERVIEW_HIDDEN } from "./wiki-head-card.ts";
 
 export const LENS_SWITCH_CLASS = "wiki-lens-switch";
 export { LENS_CLASS_PREFIX };
@@ -95,13 +96,16 @@ const HIDDEN_SELECTOR = OVERVIEW_HIDDEN.join(", ");
 
 /** What Overview hides in `.wiki-article-head`, the article's preceding
  *  sibling, which the article's lens class cannot reach by descent: the series
- *  strip and timeline, and the provenance cost line with the chain it opens
- *  (whose notes sit inside it). The strip's Jira row stays, so a strip holding
- *  only a cost line goes whole, border and all. The placeholder and the failed
- *  line stay: they stand for the Jira row too. */
+ *  card, the effort card's session cost, series bar and «edit series» (the
+ *  card itself shows, folded to its ARBEIDET line: D3 in mimir
+ *  `plans/muninn-wiki-effort-line-and-page-chain`, amending header-more D12),
+ *  and the provenance cost line with the chain it opens (whose notes sit
+ *  inside it). The strip's Jira row stays, so a strip holding only a cost line
+ *  goes whole, border and all. The placeholder and the failed line stay: they
+ *  stand for the Jira row too. */
 export const OVERVIEW_HIDDEN_HEAD: readonly string[] = [
   ".wiki-series-head",
-  ".wiki-effort-card",
+  ...EFFORT_CARD_OVERVIEW_HIDDEN,
   ".wiki-prov-line",
   ".wiki-prov-chain",
   ".wiki-prov-strip:has(> .wiki-prov-line):not(:has(> .wiki-prov-jira-row))",

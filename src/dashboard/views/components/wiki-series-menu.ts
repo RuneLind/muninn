@@ -30,6 +30,8 @@ import {
   seriesMembersOf,
 } from "./wiki-groups.ts";
 import { normalizeRel } from "./wiki-nav.ts";
+import { HEAD_CARD_WORDS } from "../../../format/quiet-header.ts";
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 /**
  * How many existing series the menu offers before it stops listing them.
@@ -267,10 +269,11 @@ export function seriesMenuBtnHtml(relPath: string, inSeries: boolean, page = fal
 }
 
 /** The reader header's `edit series` opener. */
-export function seriesEditBtnHtml(relPath: string): string {
+export function seriesEditBtnHtml(relPath: string, lang: QuestionLanguage = "en"): string {
+  const w = HEAD_CARD_WORDS[lang];
   return (
     `<button type="button" class="wiki-series-edit" ${SERIES_EDIT_ATTR}="${esc(relPath)}"` +
-    ` title="Edit this series" aria-haspopup="menu">edit series</button>`
+    ` title="${esc(w.editSeriesTitle)}" aria-haspopup="menu">${esc(w.editSeries)}</button>`
   );
 }
 

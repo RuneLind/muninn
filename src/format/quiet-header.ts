@@ -260,3 +260,159 @@ export const KEY_SHEET_WORDS: Record<Lang, { title: string; keys: string; close:
   no: { title: "Taster og merker", keys: "Taster", close: "Lukk" },
   en: { title: "Keys and marks", keys: "Keys", close: "Close" },
 };
+
+/** A `YYYY-MM-DD` day as the head card prints it: «30.11» on a `no` wiki
+ *  (D4 in mimir `plans/muninn-wiki-effort-line-and-page-chain`), the day as
+ *  written on `en`. Anything else prints as written. */
+export function cardDay(day: string, lang: Lang): string {
+  const hit = ISO_DAY_RE.exec(day.trim());
+  return lang === "no" && hit ? `${hit[3]}.${hit[2]}` : day;
+}
+
+/** `n` and its noun, one or many. */
+export function countOf(n: number, noun: readonly [one: string, many: string]): string {
+  return `${n} ${n === 1 ? noun[0] : noun[1]}`;
+}
+
+/** The effort card's and the series card's words (D2, D4): the ARBEIDET line,
+ *  the card's sections, the series bar and the foot. The «Om siden» chips keep
+ *  their own words (D4). */
+export const HEAD_CARD_WORDS: Record<
+  Lang,
+  {
+    line: string; effort: string; series: string; needsYou: string; next: string; continueAt: string;
+    editSeries: string; editSeriesTitle: string; workMapFrom: string; notInEffort: string; livePart: string;
+    thisPage: string; noStatus: string; open: string; lastWorked: string; inEffort: string; hide: string; show: string;
+    page: readonly [string, string]; commit: readonly [string, string]; session: readonly [string, string];
+    /** «Live part: K of N pages are in «X»». */
+    livePartOf: (k: number, pages: string, name: string) => string;
+    /** The series bar's spoken label. */
+    statesOf: (n: number, spoken: string) => string;
+    /** The sparkline's title. */
+    spark: string;
+  }
+> = {
+  no: {
+    line: "ARBEIDET", effort: "Innsats", series: "Serie", needsYou: "Trenger deg", next: "Neste", continueAt: "fortsett på",
+    editSeries: "rediger serie", editSeriesTitle: "Rediger denne serien", workMapFrom: "Arbeidskart fra",
+    notInEffort: "ikke del av en innsats", livePart: "Levende del", thisPage: "denne siden", noStatus: "ingen status", open: "Åpne",
+    lastWorked: "sist jobbet", inEffort: "i innsatsen", hide: "skjul", show: "vis innsatsen",
+    page: ["side", "sider"], commit: ["commit", "commits"], session: ["økt", "økter"],
+    livePartOf: (k, pages, name) => `Levende del: ${k} av ${pages} er i «${name}»`,
+    statesOf: (n, spoken) => `Tilstanden til de ${n} sidene, eldst først: ${spoken}`,
+    spark: "Aktivitet de siste 28 dagene; en prikk markerer en dag med en økt",
+  },
+  en: {
+    line: "EFFORT", effort: "Effort", series: "Series", needsYou: "Needs you", next: "Next", continueAt: "continue at",
+    editSeries: "edit series", editSeriesTitle: "Edit this series", workMapFrom: "Work map from",
+    notInEffort: "not part of an effort", livePart: "Live part", thisPage: "this page", noStatus: "no status", open: "Open",
+    lastWorked: "last worked", inEffort: "in this effort", hide: "hide", show: "show the effort",
+    page: ["page", "pages"], commit: ["commit", "commits"], session: ["session", "sessions"],
+    livePartOf: (k, pages, name) => `Live part: ${k} of ${pages} ${k === 1 ? "is" : "are"} in «${name}»`,
+    statesOf: (n, spoken) => `States of the ${n} pages, oldest first: ${spoken}`,
+    spark: "Activity, last 28 days; a dot marks a day with a session",
+  },
+};
+
+/** An effort's state in the card's casing («Active», «Hviler»), D4. */
+export const EFFORT_STATE_WORDS: Record<Lang, Record<string, string>> = {
+  no: { active: "Aktiv", quiet: "Stille", cooling: "Hviler", shipped: "Levert", blocked: "Blokkert", proposed: "Foreslått" },
+  en: { active: "Active", quiet: "Quiet", cooling: "Cooling", shipped: "Shipped", blocked: "Blocked", proposed: "Proposed" },
+};
+
+/** The activity strip's words (D4): its heading, run labels, aria summary,
+ *  legend and day tooltips. `day` arguments arrive formatted. */
+export const ACTIVITY_WORDS: Record<
+  Lang,
+  {
+    heading: string; earlier: string; since: (day: string) => string; none: string; noActivity: string;
+    day: readonly [string, string]; commit: readonly [string, string]; session: readonly [string, string];
+    /** «3 commits on 2 days». */
+    commitsOn: (commits: string, days: string) => string;
+    sessionsSince: (sessions: string, day: string) => string;
+    before: (day: string) => string;
+    legend: (day: string) => string;
+  }
+> = {
+  no: {
+    heading: "Aktivitet, siste 28 dager", earlier: "tidligere · bare commits", since: (d) => `fra ${d} · commits og økter`,
+    none: "Ingen commits eller økter de siste 28 dagene", noActivity: "ingen aktivitet",
+    day: ["dag", "dager"], commit: ["commit", "commits"], session: ["økt", "økter"],
+    commitsOn: (c, d) => `${c} på ${d}`, sessionsSince: (s, d) => `${s} fra ${d}`,
+    before: (d) => `Dager før ${d} teller bare commits.`,
+    legend: (d) => `Mørkere betyr flere commits; en prikk markerer en dag med en økt. Økter telles fra ${d}.`,
+  },
+  en: {
+    heading: "Activity, last 28 days", earlier: "earlier · commits only", since: (d) => `since ${d} · commits and sessions`,
+    none: "No commits or sessions in the last 28 days", noActivity: "no activity",
+    day: ["day", "days"], commit: ["commit", "commits"], session: ["session", "sessions"],
+    commitsOn: (c, d) => `${c} on ${d}`, sessionsSince: (s, d) => `${s} since ${d}`,
+    before: (d) => `Days before ${d} count commits only.`,
+    legend: (d) => `Darker means more commits; a dot marks a day with a session. Sessions are counted from ${d} on.`,
+  },
+};
+
+/** The provenance cost line's nine forms (`costLine`), the ghost tail and
+ *  hint, and the effort line's three cost forms (D2, D4). `usd` arrives
+ *  formatted. */
+export const COST_WORDS: Record<
+  Lang,
+  {
+    session: readonly [string, string]; sessionRef: readonly [string, string]; pr: readonly [string, string]; handoff: readonly [string, string];
+    aHandoff: string; and: string; through: string;
+    ghost: (sessions: string, tail: string) => string;
+    /** The hint after the marks: `n` sessions beyond the page's own. */
+    more: (n: number, tail: string) => string;
+    /** The ghost tail's money: `$X`, or `$X over M of N`. */
+    ghostMoney: (usd: string, m: number, n: number) => string;
+    unconfigured: (sessions: string) => string;
+    damaged: (refs: string) => string;
+    unreachable: (sessions: string) => string;
+    partial: (n: number, usd: string, m: number) => string;
+    nonePriced: (n: number) => string;
+    over: (n: number, usd: string, m: number) => string;
+    complete: (n: number, usd: string) => string;
+    backfilled: (day: string) => string;
+    /** The effort line's cost: the provenance line's figure with its sessions. */
+    headComplete: (usd: string, n: number) => string;
+    headOver: (usd: string, m: number, n: number) => string;
+    headPartial: (usd: string, m: number, n: number) => string;
+  }
+> = {
+  no: {
+    session: ["økt", "økter"], sessionRef: ["øktreferanse", "øktreferanser"], pr: ["PR", "PR-er"], handoff: ["handoff", "handoffer"],
+    aHandoff: "en handoff", and: " og ", through: "via",
+    ghost: (s, tail) => `ledgeren knytter ${s} til siden${tail}`,
+    more: (n, tail) => `ledgeren knytter ytterligere ${n} ${n === 1 ? "økt" : "økter"} til siden${tail}`,
+    ghostMoney: (usd, m, n) => (m < n ? `${usd} for ${m} av ${n}` : usd),
+    unconfigured: (s) => `${s} skrev siden — ingen claude-usage på denne maskinen`,
+    damaged: (r) => `${r} — ingen kunne slås opp`,
+    unreachable: (s) => `${s} skrev siden — claude-usage svarer ikke, kostnaden er ukjent`,
+    partial: (n, usd, m) => `${n === 1 ? "økten" : `de ${n} øktene`} som skrev siden kostet minst ${usd} — ledgeren svarte for ${m} av ${n}`,
+    nonePriced: (n) => (n === 1 ? "1 økt skrev siden — ledgeren har den ikke" : `${n} økter skrev siden — ledgeren har ingen av dem`),
+    over: (n, usd, m) => `${n === 1 ? "økten" : `de ${n} øktene`} som skrev siden kostet ${usd} til sammen for ${m} av ${n}`,
+    complete: (n, usd) => `${n === 1 ? "økten" : `de ${n} øktene`} som skrev siden kostet ${usd} til sammen`,
+    backfilled: (d) => ` · utledet fra historikken ${d}`,
+    headComplete: (usd, n) => `${usd} · ${n} ${n === 1 ? "økt" : "økter"} skrev siden`,
+    headOver: (usd, m, n) => `${usd} · ${m} av ${n} økter priset`,
+    headPartial: (usd, m, n) => `≥ ${usd} · ${m} av ${n} økter`,
+  },
+  en: {
+    session: ["session", "sessions"], sessionRef: ["session ref", "session refs"], pr: ["PR", "PRs"], handoff: ["handoff", "handoffs"],
+    aHandoff: "a handoff", and: " and ", through: "through",
+    ghost: (s, tail) => `the ledger links ${s}${tail}`,
+    more: (n, tail) => `the ledger links ${n} more ${n === 1 ? "session" : "sessions"}${tail}`,
+    ghostMoney: (usd, m, n) => (m < n ? `${usd} over ${m} of ${n}` : usd),
+    unconfigured: (s) => `${s} wrote this page — no claude-usage on this host`,
+    damaged: (r) => `${r} — none could be looked up`,
+    unreachable: (s) => `${s} wrote this page — claude-usage unreachable, cost unknown`,
+    partial: (n, usd, m) => `the ${n} ${n === 1 ? "session" : "sessions"} that wrote this page cost at least ${usd} — the ledger answered for ${m} of ${n}`,
+    nonePriced: (n) => `${n} ${n === 1 ? "session" : "sessions"} wrote this page — the ledger holds none of them`,
+    over: (n, usd, m) => `the ${n} ${n === 1 ? "session" : "sessions"} that wrote this page cost ${usd} in total over ${m} of ${n}`,
+    complete: (n, usd) => `the ${n} ${n === 1 ? "session" : "sessions"} that wrote this page cost ${usd} in total`,
+    backfilled: (d) => ` · inferred from history ${d}`,
+    headComplete: (usd, n) => `${usd} · the ${n === 1 ? "session" : `${n} sessions`} that wrote this page`,
+    headOver: (usd, m, n) => `${usd} · ${m} of ${n} sessions priced`,
+    headPartial: (usd, m, n) => `≥ ${usd} · ${m} of ${n} sessions`,
+  },
+};

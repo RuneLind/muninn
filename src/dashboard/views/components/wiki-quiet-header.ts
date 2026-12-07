@@ -58,6 +58,7 @@ import {
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { localStore } from "./wiki-local-store.ts";
+import { syncHeadCardFold } from "./wiki-head-card.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 type Lang = QuestionLanguage;
@@ -155,6 +156,8 @@ export function setAboutForLens(articleRoot: ParentNode, lens: Lens | null, focu
 export function wireAbout(root: ParentNode): void {
   const btn = root.querySelector<HTMLButtonElement>(`.${ABOUT_BTN_CLASS}`);
   btn?.addEventListener("click", () => setAboutOpen(root, btn.getAttribute("aria-expanded") !== "true"));
+  // The effort card was built before this head's lens was known (D3).
+  syncHeadCardFold(root);
 }
 
 // ── The top bar's «Mer» ───────────────────────────────────────────────────
@@ -434,7 +437,8 @@ export function wireBarMore(bar: HTMLElement): void {
 /** The header follows the lens: «Om siden» closed in Overview and open
  *  otherwise (open in graph mode), on every apply; «Mer» as the reader last
  *  left it in that lens ({@link storedMore}) when the lens changes
- *  (`data-lens`, gone on a new bar), left as it is on a re-apply. */
+ *  (`data-lens`, gone on a new bar), left as it is on a re-apply; the effort
+ *  card's ARBEIDET line says whether the card is open in that lens (D3). */
 export function applyHeaderLens(
   articleRoot: ParentNode,
   bar: HTMLElement | null,
@@ -444,6 +448,7 @@ export function applyHeaderLens(
   // `had`: what had focus before the lens hid anything (`applyLens` reads it).
   // Placed once, after both halves.
   setAboutForLens(articleRoot, lens, false);
+  syncHeadCardFold(articleRoot, lens);
   if (bar && bar.dataset.lens !== lens) {
     bar.dataset.lens = lens;
     setBarMore(bar, storedMore(lens), lens, false);
