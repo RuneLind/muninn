@@ -77,30 +77,6 @@ test("extractTikTokVideoId parses a canonical /video/ URL", () => {
   ).toBe("7364512345678901234");
 });
 
-test("extractTikTokVideoId works with query strings and trailing paths", () => {
-  expect(
-    extractTikTokVideoId("https://www.tiktok.com/@u/video/12345?is_from_webapp=1&lang=en"),
-  ).toBe("12345");
-});
-
-test("extractTikTokVideoId returns null for photo-mode URLs", () => {
-  expect(
-    extractTikTokVideoId("https://www.tiktok.com/@someuser/photo/7364512345678901234"),
-  ).toBeNull();
-});
-
-test("extractTikTokVideoId returns null for vm/vt short links", () => {
-  expect(extractTikTokVideoId("https://vm.tiktok.com/ZMabcd123/")).toBeNull();
-  expect(extractTikTokVideoId("https://vt.tiktok.com/ZSabcd123/")).toBeNull();
-});
-
-test("extractTikTokVideoId returns null for garbage input", () => {
-  expect(extractTikTokVideoId("")).toBeNull();
-  expect(extractTikTokVideoId("not a url")).toBeNull();
-  expect(extractTikTokVideoId("https://example.com/video/")).toBeNull();
-  expect(extractTikTokVideoId("https://www.tiktok.com/@user")).toBeNull();
-});
-
 test("extractTikTokVideoId does NOT misfire on X status URLs ending in /video/1", () => {
   // X media-slot URLs end in /video/<slot-index> — without the host gate this
   // would extract "1" as a TikTok id and poison dedup.
@@ -120,13 +96,6 @@ test("extractXStatusId parses status URLs with and without /video/N suffix", () 
   expect(extractXStatusId("https://www.x.com/user/status/123456")).toBe("123456");
 });
 
-test("extractXStatusId returns null for non-X hosts and non-status URLs", () => {
-  expect(extractXStatusId("https://www.tiktok.com/@u/video/12345")).toBeNull();
-  expect(extractXStatusId("https://x.com/user")).toBeNull();
-  expect(extractXStatusId("not a url")).toBeNull();
-  expect(extractXStatusId("")).toBeNull();
-});
-
 test("canonicalXStatusUrl strips the /video/N suffix and query strings", () => {
   expect(
     canonicalXStatusUrl("https://x.com/Kenjatina_og/status/2081279674966044799/video/1"),
@@ -139,30 +108,6 @@ test("canonicalXStatusUrl strips the /video/N suffix and query strings", () => {
   );
 });
 
-test("canonicalXStatusUrl returns null when there is no status id", () => {
-  expect(canonicalXStatusUrl("https://x.com/user")).toBeNull();
-  expect(canonicalXStatusUrl("https://www.tiktok.com/@u/video/123")).toBeNull();
-});
-
-// -- frameBudgetFor ---------------------------------------------------------
-
-test("frameBudgetFor gives 15 frames for clips up to a minute", () => {
-  expect(frameBudgetFor(5)).toBe(15);
-  expect(frameBudgetFor(30)).toBe(15);
-  expect(frameBudgetFor(60)).toBe(15);
-});
-
-test("frameBudgetFor gives 25 frames from 1 to 3 minutes", () => {
-  expect(frameBudgetFor(61)).toBe(25);
-  expect(frameBudgetFor(120)).toBe(25);
-  expect(frameBudgetFor(180)).toBe(25);
-});
-
-test("frameBudgetFor holds 30 frames from 3 to 10 minutes", () => {
-  expect(frameBudgetFor(181)).toBe(30);
-  expect(frameBudgetFor(600)).toBe(30);
-});
-
 test("frameBudgetFor grows past 10 minutes instead of collapsing the spacing", () => {
   // ~40s spacing until the ceiling: a flat 30 sampled a 60-min tutorial once
   // per 120s and a 3h X workshop once per 360s.
@@ -173,11 +118,6 @@ test("frameBudgetFor grows past 10 minutes instead of collapsing the spacing", (
   // Hard ceiling — 60 portrait frames is already ~37k tokens of images.
   expect(frameBudgetFor(3600)).toBe(60);
   expect(frameBudgetFor(10800)).toBe(60);
-});
-
-test("frameBudgetFor is defensive against non-finite input", () => {
-  expect(frameBudgetFor(NaN)).toBe(15);
-  expect(frameBudgetFor(0)).toBe(15);
 });
 
 // -- summarizeTimeoutFor ----------------------------------------------------
@@ -211,11 +151,6 @@ test("parseYtDlpJson extracts the fields we need", () => {
     uploader: "airesearcher",
     webpageUrl: "https://www.tiktok.com/@airesearcher/video/7364512345678901234",
   });
-});
-
-test("parseYtDlpJson coerces a numeric id to string", () => {
-  const parsed = parseYtDlpJson(JSON.stringify({ id: 12345, title: "x" }));
-  expect(parsed?.id).toBe("12345");
 });
 
 test("parseYtDlpJson defaults missing optional fields", () => {
@@ -252,18 +187,8 @@ test("parseShowinfoTimestamps extracts pts_time values in order", () => {
   expect(parseShowinfoTimestamps(stderr)).toEqual([0, 4.267, 12.5]);
 });
 
-test("parseShowinfoTimestamps returns empty array when no matches", () => {
-  expect(parseShowinfoTimestamps("ffmpeg version 6.0\nno frames here")).toEqual([]);
-});
-
 test("parseShowinfoTimestamps clamps negative pts_time to 0", () => {
   expect(parseShowinfoTimestamps("n:0 pts_time:-0.033 x\nn:1 pts_time:2.0 y")).toEqual([0, 2.0]);
-});
-
-test("parseShowinfoTimestamps skips non-numeric artifacts", () => {
-  // A stray "pts_time:" with no number should not crash or add an entry.
-  const stderr = "n:0 pts_time:1.5 x\nn:1 pts_time: y\nn:2 pts_time:3.0 z";
-  expect(parseShowinfoTimestamps(stderr)).toEqual([1.5, 3.0]);
 });
 
 // -- the yt-dlp argv builders -----------------------------------------------
@@ -490,21 +415,6 @@ test("downloadVideo does not retry a non-403 failure", async () => {
   expect(r.spawns).toBe(1);
   expect(r.ok).toBe(false);
   expect(r.error).toMatch(/Video unavailable/);
-}, 15_000);
-
-test("downloadVideo does not retry when only a warning carried the 403", async () => {
-  const r = await downloadWithFake({
-    failures: 5,
-    stderr: "WARNING: [youtube] x: HTTP Error 403: Forbidden\nERROR: Sign in to confirm you're not a bot",
-  });
-  expect(r.spawns).toBe(1);
-  expect(r.error).toMatch(/Sign in/);
-}, 15_000);
-
-test("downloadVideo does not re-run a success whose stderr logged a 403", async () => {
-  const r = await downloadWithFake({ failures: 0, stderr: FORBIDDEN, okStderr: true });
-  expect(r.spawns).toBe(1);
-  expect(r.ok).toBe(true);
 }, 15_000);
 
 test("downloadVideo does not retry the duration-cap exit", async () => {

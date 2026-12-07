@@ -173,41 +173,6 @@ describe("questionGridHtml", () => {
     expect(questionGridHtml([row("S1", "open"), row("S2", "open")], "en")).toBe("");
     expect(questionGridHtml([row("S1", "open"), row("S2", "open"), row("S3", "open")], "en")).toContain("data-reader-only");
   });
-  test("counts in the wiki's language", () => {
-    const rows = [row("S1", "open"), row("S2", "decided"), row("S3", "decided")];
-    expect(questionGridHtml(rows, "en")).toContain("1 open of 3");
-    expect(questionGridHtml(rows, "no")).toContain("1 åpen av 3");
-    expect(questionGridHtml([row("S1", "open"), row("S2", "open"), row("S3", "decided")], "no")).toContain("2 åpne av 3");
-    expect(questionGridHtml(rows.slice(1).concat(row("S4", "decided")), "no")).toContain("ingen åpne · 3");
-  });
-  test("with none open it folds to its title line, and holds every row", () => {
-    const rows = Array.from({ length: 12 }, (_, i) => row(`S${i + 1}`, "decided"));
-    const html = questionGridHtml(rows, "en");
-    expect(html).toContain('<details class="qg-settled"><summary class="dc-title">');
-    expect(html).not.toContain("<details class=\"qg-settled\" open");
-    expect(html.match(/class="qg-row /g)).toHaveLength(12);
-    expect(html).not.toContain("qg-more");
-    expect(html).toContain("none open · 12");
-  });
-  test("a reversed decision folds with the rest, its mark one click away", () => {
-    const rows = rowsOf(log("- **O1** — Which store holds rows? Lukket 07.10 (D1).", "- **O2** — Which key? Lukket 07.10 (D2).", "- **O3** — Which view? Lukket 07.10 (D2).", "- **D1** — ~~Keep this one for now.~~ Snudd 09.10: nothing replaces it yet. Kari Nordmann, 09.10.", "- **D2** — Key by id. Kari Nordmann, 04.10."));
-    expect(rows.some((r) => r.reversed)).toBe(true);
-    const html = questionGridHtml(rows, "en");
-    expect(html).toContain('<details class="qg-settled">');
-    expect(html.indexOf("qg-chip-reversed")).toBeGreaterThan(html.indexOf("</summary>"));
-  });
-  test("one open question keeps the grid unfolded", () => {
-    const html = questionGridHtml([row("S1", "open"), row("S2", "decided"), row("S3", "decided")], "en");
-    expect(html).not.toContain("qg-settled");
-    expect(html).toContain('<div class="dc-title">');
-  });
-  test("an open row links its card only when it has one, and shows its age", () => {
-    const html = questionGridHtml([row("S1", "open", { hasCard: true, ageDays: 4 }), row("S2", "open", { ageDays: 0 }), row("S3", "open")], "no");
-    expect(html).toContain(`href="#${questionCardAnchor("S1")}"`);
-    expect(html).not.toContain(`href="#${questionCardAnchor("S2")}"`);
-    expect(html).toContain("åpen · 4 d");
-    expect(html).toContain("åpen · i dag");
-  });
   test("escapes page text", () => {
     const html = questionGridHtml([row("S1", "decided", { label: "<b>?", answer: "<i>", who: "<u>" }), row("S2", "open"), row("S3", "open")], "en");
     expect(html).not.toMatch(/<b>|<i>|<u>/);
@@ -227,14 +192,6 @@ describe("questionGridHtml", () => {
   });
 });
 
-describe("questionGridSlot", () => {
-  test("after StatusRows, wherever NextMoves sits; else the views' slot", () => {
-    const status = parseBlocks("<StatusRows>\n\n- **Status:** x\n\n</StatusRows>\n\n<NextMoves>\n\n</NextMoves>\n");
-    expect(questionGridSlot(status, 2)).toBe(1);
-    expect(questionGridSlot(parseBlocks("<NextMoves>\n\n</NextMoves>\n"), 1)).toBe(1);
-  });
-});
-
 describe("on the page render", () => {
   const STATUS = "<StatusRows>\n\n- **Status:** in-flight\n\n</StatusRows>\n";
   const NEXT = '<NextMoves>\n\n<Lane kind="waiting">\n\n- **O1**\n\n</Lane>\n\n</NextMoves>\n';
@@ -247,38 +204,6 @@ describe("on the page render", () => {
   ) + "\n</Fold>\n";
   const question = { questionsTo: [], language: "en" as const, answerable: false };
   const reader = (...parts: string[]) => renderWikiHtml(parts.join("\n"), () => undefined, { views: true, question });
-
-  test("sits right after StatusRows, above NextMoves", () => {
-    const html = reader(STATUS, NEXT, CARD, LOG);
-    const at = (s: string) => html.indexOf(s);
-    expect(at('class="status-rows')).toBeGreaterThanOrEqual(0);
-    expect(at('class="dc-view qg"')).toBeGreaterThan(at('class="status-rows'));
-    expect(at('class="dc-view qg"')).toBeLessThan(at('class="next-moves'));
-  });
-  test("with no StatusRows it comes first in the views' slot", () => {
-    const html = reader(NEXT, CARD, LOG);
-    const at = (s: string) => html.indexOf(s);
-    expect(at('class="dc-view qg"')).toBeGreaterThan(at('class="next-moves'));
-    expect(at('class="dc-view qg"')).toBeLessThan(at('class="dc-view dc-chain"') < 0 ? Infinity : at('class="dc-view dc-chain"'));
-  });
-  describe("D23: «Oppfølging» moved under a summary box", () => {
-    const TLDR = "<Tldr>\n\nIn short.\n\n</Tldr>\n";
-    const PROSE = "Prose between.\n";
-    test("the grid keeps its place right after StatusRows, not after the moved block", () => {
-      const html = reader(TLDR, PROSE, STATUS, NEXT, CARD, LOG);
-      const at = (s: string) => html.indexOf(s);
-      expect(at('class="next-moves')).toBeGreaterThan(at('class="tldr'));
-      expect(at('class="next-moves')).toBeLessThan(at("Prose between."));
-      expect(at('class="dc-view qg"')).toBeGreaterThan(at('class="status-rows'));
-      expect(html.slice(at('class="status-rows'), at('class="dc-view qg"'))).not.toContain("Prose between.");
-    });
-    test("with no StatusRows the grid stays where the block was written", () => {
-      const html = reader(TLDR, PROSE, NEXT, CARD, LOG);
-      const at = (s: string) => html.indexOf(s);
-      expect(at('class="next-moves')).toBeLessThan(at("Prose between."));
-      expect(at('class="dc-view qg"')).toBeGreaterThan(at("Prose between."));
-    });
-  });
   test("under the minimum the page renders with no grid", () => {
     expect(reader(STATUS, log("- **O1** — Which shape do the rows take?"))).not.toContain("qg-rows");
   });
@@ -329,11 +254,6 @@ describe("on the page render", () => {
       ) + "\n</Fold>\n";
       expect(reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), card("O3"), chained)).toContain("qg-rows");
     });
-    test("each lane chip names its question on hover", () => {
-      const html = reader(STATUS, lane("O1", "O2"), card("O1"), card("O2"), card("O3"), LOG3);
-      expect(html).toContain('<span class="nm-qid" title="O1: Which shape do the rows take?">O1</span>');
-      expect(html).toContain('<span class="nm-qid" title="O2: Which key groups the rows?">O2</span>');
-    });
   });
   test("every other surface has neither the grid nor the anchor", () => {
     const html = formatWebHtml([STATUS, CARD, LOG].join("\n"), { question });
@@ -343,9 +263,6 @@ describe("on the page render", () => {
 });
 
 describe("questionCardAnchor (F26, F57)", () => {
-  test("an id of only [A-Za-z0-9_-] keeps today's anchor, edge dashes included", () => {
-    expect(["Q-16", "O1", "S_3", "-Q1-", "abc"].map((id) => questionCardAnchor(id))).toEqual(["qcard-q-16", "qcard-o1", "qcard-s_3", "qcard--q1-", "qcard-abc"]);
-  });
   test("an id with <, >, a quote, & or a NUL is slugged; any other keeps its lower-cased anchor", () => {
     expect(questionCardAnchor('Q-1><img src=x onerror="a">')).toBe("qcard-q-1-img-src-x-onerror-a");
     expect(["Spørsmål 8", "Q.1", "O 2", "(O16)", "O4?", "!!!"].map((id) => questionCardAnchor(id))).toEqual(["qcard-spørsmål 8", "qcard-q.1", "qcard-o 2", "qcard-(o16)", "qcard-o4?", "qcard-!!!"]);

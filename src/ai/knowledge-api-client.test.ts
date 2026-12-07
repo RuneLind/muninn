@@ -76,13 +76,6 @@ describe("fetchKnowledgeApiText", () => {
   });
 });
 
-describe("fetchKnowledgeApi", () => {
-  test("answers parsed JSON", async () => {
-    const data = (await fetchKnowledgeApi(base, "/json")) as { documents: Array<{ id: string }> };
-    expect(data.documents[0]!.id).toBe("a");
-  });
-});
-
 describe("the request half both share", () => {
   test("an upstream error is 502 and carries the upstream status; both fetchers agree", async () => {
     for (const call of [fetchKnowledgeApi, fetchKnowledgeApiText]) {

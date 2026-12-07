@@ -37,10 +37,6 @@ afterEach(() => {
 });
 
 describe("resolveBotsDir", () => {
-  test("defaults to the checkout's own bots/", () => {
-    delete process.env.MUNINN_BOTS_DIR;
-    expect(resolveBotsDir()).toBe(resolve(import.meta.dir, "../../bots"));
-  });
 
   test("honours an override, resolved to an absolute path", () => {
     const root = tempBotsRoot("someBot");

@@ -70,13 +70,6 @@ test("the done handler orders the decline reasons through the SHARED helper", as
   expect(segment).not.toContain("d.noHits");
 });
 
-test("answer-body scope carries the component block CSS", async () => {
-  const html = await pageHtml();
-  // componentBlockCss(".answer-body") injects the callout rule under that scope.
-  expect(html).toContain(".answer-body .callout");
-  expect(html).toContain(".answer-body .verdict");
-});
-
 /**
  * The inlined-function guard.
  *

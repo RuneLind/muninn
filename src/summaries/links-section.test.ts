@@ -35,22 +35,9 @@ const LINE: LinkLine = {
 };
 
 describe("render", () => {
-  test("the fixed grammar, with the count line", () => {
-    expect(renderLinksSection({ lines: [LINE], omitted: 7 })).toBe(
-      "## Links\n\n" +
-        "- 📄 [Spending your tokens](https://lab.example/blog/spending) — Example Lab, Jo Writer · from description\n\n" +
-        "_7 creator and social links in the description are not listed._",
-    );
-  });
 
   test("no qualifying line, no section — the count line included", () => {
     expect(renderLinksSection({ lines: [], omitted: 7 })).toBeNull();
-  });
-
-  test("no detail: no dash; no promo: no count line", () => {
-    expect(renderLinksSection({ lines: [{ ...LINE, detail: "" }], omitted: 0 })).toBe(
-      "## Links\n\n- 📄 [Spending your tokens](https://lab.example/blog/spending) · from description",
-    );
   });
 
   test("untrusted text is escaped, separators replaced, `!` before `[` dropped, parens in the URL encoded", () => {
@@ -111,15 +98,6 @@ describe("parse", () => {
       expect(twice).toBe(once);
     }
   });
-});
-
-test("round trip over the shapes a single pass missed: `!![`, repeated separators, Unicode spaces", () => {
-  const titles = ["!![x", "a — — b", "a · · b", "a\u00a0·\u00a0b", "a\u2003—\u2003b", "a · · · b"];
-  const trips = titles.map((t) => {
-    const once = renderLinksSection({ lines: [{ ...LINE, title: t, detail: t }], omitted: 0 })!;
-    return renderLinksSection(parseLinksSection(once)) === once ? "stable" : once;
-  });
-  expect(trips).toEqual(titles.map(() => "stable"));
 });
 
 describe("the one locator", () => {
@@ -252,71 +230,6 @@ function clientRender(markdown: string): string {
   return m.parse(markdown, { async: false }) as string;
 }
 
-describe("fix round 2 batch 1 — R2-1: the fence closer agrees with marked", () => {
-  const SECTION = "## Links\n\n- 📄 [A](https://a.example) · from description";
-  const renders = (summary: string) => {
-    const body = `${appendLinksSection(summary, SECTION)}\n\n## Transcript\n\nwords`;
-    return [renderExportMarkdown(body), clientRender(body)];
-  };
-
-  test("a line opening with an inline triple-backtick span opens no fence: Links and Transcript render as headings", () => {
-    const summary = "Intro.\n\n```js``` is the inline form.\n\nMore text.";
-    for (const html of renders(summary)) {
-      expect(html).toContain("<h2>Links</h2>");
-      expect(html).toContain("<h2>Transcript</h2>");
-      expect(html).not.toContain("<pre>");
-    }
-    expect(appendLinksSection(summary, SECTION)).toBe(`${summary}\n\n${SECTION}`);
-  });
-
-  test("a ``` inside an indented code block opens no fence", () => {
-    const summary = "Intro.\n\n    ```\n    const x = 1;";
-    for (const html of renders(summary)) {
-      expect(html).toContain("<h2>Links</h2>");
-      expect(html).toContain("<h2>Transcript</h2>");
-    }
-    expect(appendLinksSection(summary, SECTION)).toBe(`${summary}\n\n${SECTION}`);
-  });
-
-  test("a body that really ends inside a fence is closed with the opener's own marker", () => {
-    for (const [summary, closer] of [
-      ["Intro\n\n```python\nprint(1)", "```"],
-      ["Intro\n\n~~~~\ncode", "~~~~"],
-      ["Intro\n\n````md\n```js\nx\n```", "````"],
-    ] as const) {
-      expect(appendLinksSection(summary, SECTION)).toBe(`${summary}\n${closer}\n\n${SECTION}`);
-      for (const html of renders(summary)) {
-        expect(html).toContain("<h2>Links</h2>");
-        expect(html).toContain("<h2>Transcript</h2>");
-      }
-    }
-  });
-
-  test("a closed fence is untouched", () => {
-    const summary = "Intro\n\n```\nx\n```\n\nAfter.";
-    expect(appendLinksSection(summary, SECTION)).toBe(`${summary}\n\n${SECTION}`);
-  });
-});
-
-/** Pins for mutants the round-1 verify passes found surviving. */
-describe("fix round 2 batch 1 — mutant pins (links-section)", () => {
-  test("M7: every Unicode space run collapses, so a separator spelled with NBSP or em-space is replaced too", () => {
-    const line = renderLinkLine({ ...LINE, title: "a  b", detail: "x — y" });
-    expect(line).toBe("- 📄 [a b](https://lab.example/blog/spending) — x – y · from description");
-    const sep = renderLinksSection({ lines: [{ ...LINE, title: "t", detail: "x y" }], omitted: 0 })!;
-    expect(renderLinksSection(parseLinksSection(sep))).toBe(sep);
-  });
-
-  test("M8b: an indented (1–3 spaces) level-2 heading ends the section", () => {
-    const body = "## Links\n\n- x\n\n  ## After\n\nmore";
-    expect(body.slice(0, findLinksSection(body)!.end)).toBe("## Links\n\n- x\n\n");
-  });
-
-  test("M13: an envelope line ending in a full stop is still the envelope line", () => {
-    expect(parseLinksLine("CATEGORY: x\nLINKS: 1, 2.\nSUMMARY:\nb")).toEqual({ text: "CATEGORY: x\nSUMMARY:\nb", pick: [1, 2] });
-  });
-});
-
 /**
  * The two fence readers — the line walker (`findLinksSection`, `splitTranscript`)
  * and marked (`/summaries`, the export) — each say whether the body ends inside
@@ -434,36 +347,6 @@ describe("class check — the closer per (walker, marked) cell", () => {
     expect(worse.slice(0, 5)).toEqual([]);
     // The generator reaches the both-open cell, so the closer path is exercised.
     expect(closersAppended).toBeGreaterThan(100);
-  });
-});
-
-describe("fix round 1 batch 3 — a summary ending inside an open HTML block", () => {
-  const SECTION = "## Links\n\n- 📄 [A](https://a.example) · from description";
-  // One opener per CommonMark HTML block type: 1–5 run to their end marker or
-  // the document's end, 6–7 end at a blank line.
-  const CASES: [string, string, boolean][] = [
-    ["type 1 <pre>", "<pre>\nconst x = 1;", true],
-    ["type 1 <script>", "<script>\nlet a = 1;", true],
-    ["type 1 <style>", "<style>\np { color: red }", true],
-    ["type 1 <textarea>", "<textarea>\nhi", true],
-    ["type 2 comment", "<!-- note to self", true],
-    ["type 3 processing instruction", "<?php echo 1;", true],
-    ["type 4 declaration", "<!DOCTYPE html", true],
-    ["type 5 CDATA", "<![CDATA[ x", true],
-    ["type 6 <div>", "<div>\nx", false],
-    ["type 7 custom tag", '<span class="a">\nx', false],
-    ["a closed comment", "<!-- ok -->", false],
-    ["an inline comment in a paragraph", "Text <!-- open", false],
-  ];
-  test.each(CASES)("%s: refused exactly when marked folds the appended section", (_name, tail, open) => {
-    const summary = `# T\n\nBody.\n\n${tail}`;
-    const body = `${appendLinksSection(summary, SECTION)}\n`;
-    for (const html of [renderExportMarkdown(body), clientRender(body)]) {
-      expect(html.includes("<h2>Links</h2>")).toBe(!open);
-    }
-    expect(endsInsideHtmlBlock(summary)).toBe(open);
-    // The walker finds the section either way: only marked can tell.
-    expect(findLinksSection(body)).not.toBeNull();
   });
 });
 

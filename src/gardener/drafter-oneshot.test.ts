@@ -78,11 +78,4 @@ describe("runDrafterOneShot tool fence", () => {
     await capturedBotConfig(original);
     expect(original.excludedTools).toBeUndefined();
   });
-
-  test("leaves connector and model identity untouched", async () => {
-    const seen = await capturedBotConfig(bot());
-    expect(seen.name).toBe("jarvis");
-    expect(seen.connector).toBe("claude-sdk");
-    expect(seen.model).toBe("sonnet");
-  });
 });

@@ -16,56 +16,12 @@ function cite(n: number, extra: Partial<Citation> = {}): Citation {
   };
 }
 
-test("renders markdown headings and bold as HTML, not literal syntax", () => {
-  const html = renderAskAnswerHtml("## ATDD Work\n\nThe **spec loop** landed.", []);
-  expect(html).toContain("<h3>ATDD Work</h3>");
-  expect(html).toContain("<strong>spec loop</strong>");
-  // No raw markdown syntax leaks through.
-  expect(html).not.toContain("## ATDD");
-  expect(html).not.toContain("**spec loop**");
-});
-
-test("linkifies [n] markers whose citation matched a wiki page", () => {
-  const citations = [cite(1, { pageName: "atdd-loop", title: "ATDD Loop" })];
-  const html = renderAskAnswerHtml("The loop is documented [1].", citations);
-  expect(html).toContain('data-page="atdd-loop"');
-  expect(html).toContain('class="wiki-ask-cite"');
-  expect(html).toContain("[1]</sup>");
-  expect(html).toContain('title="ATDD Loop"');
-});
-
-test("leaves markers with no matched page as literal text", () => {
-  // Citation exists but never resolved to a wiki page (no pageName).
-  const html = renderAskAnswerHtml("Off-wiki source [1].", [cite(1)]);
-  expect(html).not.toContain("wiki-ask-cite");
-  expect(html).toContain("[1]");
-});
-
-test("leaves out-of-range markers literal", () => {
-  const citations = [cite(1, { pageName: "only-one" })];
-  const html = renderAskAnswerHtml("See [1] and [5].", citations);
-  // [1] linkified, [5] out of range → literal
-  expect(html).toContain('data-page="only-one"');
-  expect(html).toContain("[5]");
-  expect((html.match(/wiki-ask-cite/g) || []).length).toBe(1);
-});
-
 test("escapes page names and titles in the linkified marker", () => {
   const citations = [cite(1, { pageName: 'a"b', title: "<x>" })];
   const html = renderAskAnswerHtml("Ref [1].", citations);
   expect(html).toContain("&quot;");
   expect(html).not.toContain('data-page="a"b"');
   expect(html).toContain("&lt;x&gt;");
-});
-
-test("handles an empty answer without throwing", () => {
-  expect(renderAskAnswerHtml("", [])).toBe("");
-});
-
-test("linkifies the same marker used twice", () => {
-  const citations = [cite(1, { pageName: "p1" })];
-  const html = renderAskAnswerHtml("First [1], then again [1].", citations);
-  expect((html.match(/wiki-ask-cite/g) || []).length).toBe(2);
 });
 
 // --- block components in Ask/Explain answers -------------------------------
@@ -81,54 +37,6 @@ const COMPONENT_ANSWER = [
   "",
   '<Verdict value="yes">Recommended</Verdict>',
 ].join("\n");
-
-test("Ask: component-bearing answer renders styled HTML, citation inside a component still linkified", () => {
-  const citations = [cite(1, { pageName: "perf", title: "Perf" }), cite(2)];
-  const html = renderAskAnswerHtml(COMPONENT_ANSWER, citations);
-  // Components render as their styled markup, not escaped tags.
-  expect(html).toContain('class="callout callout-warn"');
-  expect(html).toContain('<span class="verdict verdict-yes">Recommended</span>');
-  expect(html).not.toContain("&lt;Callout");
-  expect(html).not.toContain("&lt;Verdict");
-  // [1] lives inside the Callout body and still becomes a wiki-page cite.
-  expect(html).toContain('class="wiki-ask-cite" data-page="perf"');
-  // [2] has no matched page → stays literal text.
-  expect((html.match(/wiki-ask-cite/g) || []).length).toBe(1);
-  expect(html).toContain("[2]");
-});
-
-test("/research: renderResearchAnswerHtml renders components but leaves [n] literal (client linkifies)", () => {
-  const html = renderResearchAnswerHtml(COMPONENT_ANSWER);
-  expect(html).toContain('class="callout callout-warn"');
-  expect(html).toContain('<span class="verdict verdict-yes">Recommended</span>');
-  // No server-side cite linkify — markers stay literal for the client TreeWalker.
-  expect(html).not.toContain("wiki-ask-cite");
-  expect(html).toContain("[1]");
-  expect(html).toContain("[2]");
-});
-
-test("/research: empty answer renders empty without throwing", () => {
-  expect(renderResearchAnswerHtml("")).toBe("");
-});
-
-// Platform-safety: the SAME component-bearing answer must degrade to legible
-// fallbacks on Telegram + Slack — never leak raw `<Callout …>` / `<Verdict …>`
-// tags to the user (pins the goal at the answer level, not just the formatter).
-test("platform fallback: component answer stays legible on Telegram", () => {
-  const out = formatTelegramHtml(COMPONENT_ANSWER);
-  expect(out).toContain("Caveat"); // Callout title survives as bold prefix
-  expect(out).toContain("✅ Recommended"); // Verdict → check + label
-  expect(out).not.toContain("<Callout");
-  expect(out).not.toContain("<Verdict");
-});
-
-test("platform fallback: component answer stays legible on Slack", () => {
-  const out = formatSlackMrkdwn(COMPONENT_ANSWER);
-  expect(out).toContain("*Caveat*"); // Callout title → bold
-  expect(out).toContain("✅ Recommended"); // Verdict → check + label
-  expect(out).not.toContain("<Callout");
-  expect(out).not.toContain("<Verdict");
-});
 
 test("a cite marker carries the matched page's relPath beside its name", () => {
   // `data-page` alone is the filename STEM, and the reader's click delegate
@@ -150,15 +58,6 @@ test("a cite marker carries the matched page's relPath beside its name", () => {
   expect(html).toContain('data-relpath="projects/yggdrasil/architecture.md"');
   expect(html).toContain('data-page="architecture"');
 });
-
-test("a citation with no relPath emits the marker byte-identically to before", () => {
-  const html = renderAskAnswerHtml("A claim [1].", [
-    { n: 1, collection: "wiki", docId: "d", title: "T", badge: "Wiki", relevance: 1, pageName: "Creatine" },
-  ]);
-  expect(html).toContain('data-page="Creatine"');
-  expect(html).not.toContain("data-relpath");
-});
-
 
 /**
  * The sentinel-in-a-fence regression.

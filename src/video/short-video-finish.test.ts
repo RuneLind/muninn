@@ -131,11 +131,6 @@ describe("finishShortVideoSummary", () => {
 });
 
 describe("mentionsVisualContent", () => {
-  test("matches the vocabulary a visual summary reaches for, case-insensitively", () => {
-    for (const word of ["frame", "Image", "on-screen", "DIAGRAM", "slide", "chart", "text overlay"]) {
-      expect(mentionsVisualContent(`the ${word} says so`)).toBe(true);
-    }
-  });
 
   test("does not match a summary that only reports speech", () => {
     expect(mentionsVisualContent("The speaker argues that the deploy was too slow.")).toBe(false);

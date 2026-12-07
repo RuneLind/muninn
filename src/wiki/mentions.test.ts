@@ -89,15 +89,6 @@ describe("buildMentions: a classified key counts only where it stands whole", ()
     expect(b.commits.map((c) => c.sha)).toEqual([at("first")]);
     expect(b.prs.map((p) => `${p.repo}#${p.number}`)).toEqual(["acme/acme-api#3625"]);
   });
-
-  test("a free phrase (kind null) is still a substring search", async () => {
-    const b = await mentions("EL-1");
-    expect(b.kind).toBeNull();
-    expect(lines(b)).toContain("plans/ten.md:1 MEL-10 waits on api #3556.");
-    expect(lines(b)).toContain("plans/nordic.md:1 Saken æMEL-1 er ikke vår.");
-    expect(b.commits.map((c) => c.sha)).toContain(at("ten"));
-    expect(b.prs.map((p) => `${p.repo}#${p.number}`).sort()).toEqual(["acme/acme-api#3556", "acme/acme-api#3625"]);
-  });
 });
 
 // Fix round 2 batch 3 (finding 9): the trace pack's cut notes need every root

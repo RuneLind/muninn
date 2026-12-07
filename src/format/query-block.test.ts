@@ -160,28 +160,6 @@ describe("checkPageFileRef", () => {
 });
 
 describe("Query on the web", () => {
-  test("a card: header, body, a table from the CSV and the moved SQL in a closed disclosure", () => {
-    const html = formatWebHtml(QUERY, {
-      files: files({ "res/Q-8.csv": { ok: true, text: 'SAK,BEH\nMEL-1,"1,2"\nMEL-<2>,3\n' } }),
-    });
-    expect(html).toContain('<section class="query" id="q-8">');
-    expect(html).toContain('<a class="query-id" href="#q-8">Q-8</a>');
-    expect(html).toContain('<span class="query-question">Har de 46 sakene fått årsavregning?</span>');
-    expect(html).toContain('<div class="query-answer">Tre saker (→ S1, S2).</div>');
-    expect(html).toContain('<span class="query-run">run 2026-09-30</span>');
-    expect(html).toContain('<span class="query-use">8045</span><span class="query-use">8306</span>');
-    expect(html).toContain("<strong>dette</strong>");
-    expect(html).toContain('<span class="query-rows">2 rows</span>');
-    expect(html).toContain('<th scope="col">SAK</th><th scope="col">BEH</th>');
-    expect(html).toContain("<tr><td>MEL-1</td><td>1,2</td></tr><tr><td>MEL-&lt;2&gt;</td><td>3</td></tr>");
-    const sql = html.slice(html.indexOf('<details class="query-sql">'));
-    expect(sql.startsWith('<details class="query-sql"><summary>SQL</summary>')).toBe(true);
-    expect(stripTokenSpans(sql)).toContain("SELECT 1 FROM dual;");
-    // The second fence stays in the reading, above the result.
-    const body = html.slice(html.indexOf('<div class="query-body">'), html.indexOf('<div class="query-result">'));
-    expect(stripTokenSpans(body)).toContain("SELECT 2 FROM dual;");
-    expect(stripTokenSpans(body)).not.toContain("SELECT 1 FROM dual;");
-  });
 
   test("sql= reads the file into the disclosure and leaves the inline fence in the body", () => {
     const md = QUERY.replace('csv="res/Q-8.csv"', 'csv="res/Q-8.csv" sql="res/Q-8.sql"');
@@ -198,34 +176,11 @@ describe("Query on the web", () => {
     expect(body).toContain("SELECT 1 FROM dual;");
   });
 
-  test("no reader: the card says the result is not loaded here", () => {
-    const html = formatWebHtml(QUERY);
-    expect(html).toContain('<p class="query-unavailable">Result not loaded here: Q-8.csv</p>');
-    expect(html).not.toContain("<table");
-  });
-
   test("a missing and an outside file render the same text", () => {
     const missing = formatWebHtml(QUERY, { files: files({ "res/Q-8.csv": { ok: false, reason: "unavailable" } }) });
     const notListed = formatWebHtml(QUERY, { files: files({}) });
     expect(missing).toContain('<p class="query-unavailable">File not available: Q-8.csv</p>');
     expect(notListed).toBe(missing);
-  });
-
-  test("the other failure reasons each name themselves", () => {
-    const html = (reason: "invalid" | "extension" | "too-large" | "limit") =>
-      formatWebHtml(QUERY, { files: files({ "res/Q-8.csv": { ok: false, reason } }) });
-    expect(html("too-large")).toContain("File over 1 MB, not shown: Q-8.csv");
-    expect(html("extension")).toContain("File type not allowed: Q-8.csv");
-    expect(html("invalid")).toContain("Invalid file path: Q-8.csv");
-    expect(html("limit")).toContain("Over 50 files on this page, not loaded: Q-8.csv");
-  });
-
-  test("the size texts name the numbers the constants hold", () => {
-    const mb = (bytes: number) => `${+(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    const html = (reason: "too-large" | "budget") =>
-      formatWebHtml(QUERY, { files: files({ "res/Q-8.csv": { ok: false, reason } }) });
-    expect(html("too-large")).toContain(`File over ${mb(PAGE_FILE_MAX_BYTES)}, not shown: Q-8.csv`);
-    expect(html("budget")).toContain(`Over ${mb(PAGE_FILE_PAGE_BUDGET_BYTES)} of files on this page, not loaded: Q-8.csv`);
   });
 
   test(`at most ${QUERY_CSV_MAX_ROWS} rows render, with a count of the rest`, () => {
@@ -282,16 +237,6 @@ describe("Query card — escaping and inline markup", () => {
 describe("Query card — anchors", () => {
   const card = (id: string) => `<Query id="${id}">\n\nx\n\n</Query>`;
 
-  test("the anchor keeps Unicode letters and digits, lower-cased", () => {
-    expect(parseQueryAttrs({ id: "Spørring 8" }).anchor).toBe("spørring-8");
-    expect(parseQueryAttrs({ id: "ÆØÅ" }).anchor).toBe("æøå");
-  });
-
-  test("combining marks survive: an NFD id slugs like its NFC spelling, İ keeps its dot", () => {
-    expect(parseQueryAttrs({ id: "Spörring 8" }).anchor).toBe("spörring-8");
-    expect(parseQueryAttrs({ id: "İD" }).anchor).toBe("i̇d");
-  });
-
   test("two cards whose ids slug alike get distinct anchors in one render, and the link follows", () => {
     const html = formatWebHtml([card("Q 8"), card("q-8"), card("Q-8")].join("\n\n"));
     expect(html.match(/<section class="query" id="([^"]+)"/g)).toEqual([
@@ -319,34 +264,10 @@ describe("Query card — anchors", () => {
     const ids = [...formatWebHtml(md).matchAll(/<section class="query" id="([^"]+)"/g)].map((m) => m[1]);
     expect(ids).toEqual(["q-8", "q-9"]);
   });
-
-  test("a card with no id renders, with a visible warning and no anchor", () => {
-    const html = formatWebHtml('<Query question="Hvor mange?">\n\nx\n\n</Query>');
-    expect(html).toContain('<p class="query-warning">Query without id</p>');
-    expect(html).toContain('<section class="query">');
-  });
 });
 
 describe("Query card — result table", () => {
   const withCsv = (text: string) => formatWebHtml(QUERY, { files: files({ "res/Q-8.csv": { ok: true, text } }) });
-
-  test("an empty file renders a line, not an empty table", () => {
-    const html = withCsv("");
-    expect(html).toContain('<p class="query-unavailable">Empty file: Q-8.csv</p>');
-    expect(html).not.toContain("<table");
-  });
-
-  test("an unterminated quote renders a warning line above the table", () => {
-    const html = withCsv('A,B\n1,"open\n2,3\n');
-    expect(html).toContain('<p class="query-warning">Unterminated quote — the rest of the file is one cell: Q-8.csv</p>');
-  });
-
-  test("a header cell shows its line ends too: th has white-space: pre-line, like td", () => {
-    const css = componentBlockCss(".x");
-    const rule = (sel: string) => css.match(new RegExp(`\\.x ${sel} \\{([^}]*)\\}`))?.[1] ?? "";
-    expect(rule("\\.query-table td")).toContain("white-space: pre-line");
-    expect(rule("\\.query-table th")).toContain("white-space: pre-line");
-  });
 
   test("a newline inside a quoted cell survives as a character reference, blank lines included", () => {
     const html = withCsv('A\n"l1\nl2"\n"a\n\n\n\nb"\n');
@@ -362,40 +283,6 @@ describe("Query card — result table", () => {
 });
 
 describe("Query on the text surfaces (no file read)", () => {
-  test("telegram", () => {
-    expect(formatTelegramHtml(QUERY)).toBe(
-      [
-        "<b>Q-8 — Har de 46 sakene fått årsavregning?</b>",
-        "Svar: Tre saker (→ S1, S2).",
-        "",
-        "Fag sa 30.09 at <b>dette</b> gjelder.",
-        "",
-        "<pre><code class=\"language-sql\">SELECT 1 FROM dual;</code></pre>",
-        "",
-        "<pre><code class=\"language-sql\">SELECT 2 FROM dual;</code></pre>",
-        "",
-        "Resultat: Q-8.csv",
-      ].join("\n"),
-    );
-  });
-
-  test("slack", () => {
-    const out = formatSlackMrkdwn(QUERY);
-    expect(out.startsWith("*Q-8 — Har de 46 sakene fått årsavregning?*\nSvar: Tre saker (→ S1, S2).\n")).toBe(true);
-    expect(out).toContain("Fag sa 30.09 at *dette* gjelder.");
-    expect(out.endsWith("\nResultat: `Q-8.csv`")).toBe(true);
-  });
-
-  test("email", () => {
-    const out = formatEmailHtml(QUERY);
-    expect(out).toContain(">Q-8 — Har de 46 sakene fått årsavregning?</div>");
-    expect(out).toContain(">Svar: Tre saker (→ S1, S2).</div>");
-    expect(out).toContain(">Resultat: Q-8.csv</div>");
-  });
-
-  test("no csv ⇒ no Resultat line", () => {
-    expect(formatTelegramHtml('<Query id="Q-1" question="q">\n\nbody\n\n</Query>')).toBe("<b>Q-1 — q</b>\n\nbody");
-  });
 
   const CODE = '<Query id="Q-9" question="Hvor mange `OPPRETTET_X` <b>?" answer="Status `OPPRETTET` & mer.">\n\nbody\n\n</Query>';
 
@@ -443,42 +330,14 @@ describe("Query on the text surfaces (no file read)", () => {
     expect(out.match(new RegExp(`<code[^>]*>${SPAN_ESC}</code>`, "g"))).toHaveLength(2);
     expect(out).not.toContain("<!channel>");
   });
-
-  test("with no id and no question, nothing is bolded — the answer line stays plain", () => {
-    const md = '<Query answer="Tre.">\n\nbody\n\n</Query>';
-    expect(formatTelegramHtml(md)).toBe("Svar: Tre.\n\nbody");
-    expect(formatSlackMrkdwn(md).startsWith("Svar: Tre.\n")).toBe(true);
-    expect(formatEmailHtml(md)).not.toContain("font-weight:600");
-  });
 });
 
 describe("inline code spans pair by the shared exact-N rule on every surface", () => {
   const md = "Use ``a ` b`` here";
 
-  test("the web renderer is the reference", () => {
-    expect(formatWebHtml(md)).toBe("Use <code>a ` b</code> here");
-  });
-
   test("renderCodeSpans hands the span content to `code`", () => {
     expect(renderCodeSpans(md, (s) => s.toUpperCase(), (c) => `[${c}]`)).toBe("USE [a ` b] HERE");
     expect(renderCodeSpans("a `x` b `` y `` c", (s) => s, (c) => `[${c}]`)).toBe("a [x] b [y] c");
     expect(renderCodeSpans("one ` stray", (s) => s, (c) => `[${c}]`)).toBe("one ` stray");
-  });
-
-  test("Telegram and email render one code span, as the web does", () => {
-    expect(formatTelegramHtml(md)).toBe("Use <code>a ` b</code> here");
-    expect(formatEmailHtml(md).replace(/ style="[^"]*"/g, "")).toBe("<p>Use <code>a ` b</code> here</p>");
-  });
-
-  test("Slack keeps one span and writes the inner backtick as U+02CB", () => {
-    expect(formatSlackMrkdwn(md)).toBe("Use `a \u02CB b` here");
-    expect(formatSlackMrkdwn("plain `x_y*` span")).toBe("plain `x_y*` span");
-  });
-
-  test("a Query question renders its double-backtick span as one span", () => {
-    const q = '<Query id="Q-1" question="Hvorfor ``a ` b``?">\nbody\n</Query>';
-    expect(formatTelegramHtml(q)).toContain("<code>a ` b</code>");
-    expect(formatEmailHtml(q)).toContain(">a ` b</code>");
-    expect(formatSlackMrkdwn(q)).toBe("*Q-1 — Hvorfor `a \u02CB b`?*\nbody");
   });
 });

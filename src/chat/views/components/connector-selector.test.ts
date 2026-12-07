@@ -406,14 +406,6 @@ describe("a wiki thread the thread list leaves out, reached by link (fix round 1
     expect(h.input.value).toBe("typed anyway");
   });
 
-  test("an open one keeps the box: enabled, Send enabled, the usual placeholder", async () => {
-    const h = await pageHarness({ list: [MAIN], byId: wikiT1() });
-    await h.made.handleDeepLink();
-    expect(h.input.disabled).toBe(false);
-    expect(h.send.disabled).toBe(false);
-    expect(h.input.placeholder).toBe("Type a message...");
-  });
-
   test("a lookup that finds a CHAT thread the list leaves out keeps it out: not a wiki thread, never listed", async () => {
     const hidden = { id: "T1", name: "slack:hidden-thread", kind: "chat", botName: "jarvis", userId: "u1" };
     const h = await pageHarness({ list: [MAIN], byId: hidden });

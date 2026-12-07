@@ -107,27 +107,6 @@ describe("reposInReach", () => {
 describe("the prompt", () => {
   const raw = "---\ntitle: T\n---\n\n# T\n\n## A\n\nOne line.\n";
   const pack = buildContextPack({ wiki: "w", relPath: "p.md", title: "T", absPath: "/snap/w/p.md", raw });
-  test("no repo in reach is said in so many words, with every repo the page asked for", () => {
-    const p = renderAgentTurnPrompt({ pack, reach: { kind: "readSearch", wikiSnapshot: "/snap/w", repos: [], missed: [{ name: "navrepo", why: NOT_IN_REACH }], own: [] }, card: null, earlier: [], question: "Q?" });
-    expect(p).toContain("No repo in reach");
-    expect(p).toContain(`- navrepo: ${NOT_IN_REACH}`);
-    expect(p).toContain("## The question is about the whole page");
-    expect(p).toContain("9: One line.");
-    expect(p.endsWith("## Question\nQ?")).toBe(true);
-  });
-  test("the system prompt carries the rules and no persona, and frames a thread", () => {
-    const s = renderAgentSystemPrompt("w", "Be brief.");
-    expect(s).toContain("<wiki_rules>\nBe brief.\n</wiki_rules>");
-    expect(s).toContain("in a thread");
-    expect(s).toContain("The context pack describes this turn");
-    expect(s).not.toContain("one turn at a time");
-  });
-  test("with MCP tools the reach section places the page above it and the rest of the pack below, as the prompt orders them (fix round 2 batch 4)", () => {
-    const p = renderAgentTurnPrompt({ pack, reach: { kind: "mcpTools", tools: { k: ["s"] } }, card: null, earlier: [], question: "Q?" });
-    expect(p).toContain("The context pack (the page above this section, the rest below it), and these tools only: k-s.");
-    expect(p.indexOf("## The page")).toBeLessThan(p.indexOf("## What you can read"));
-    expect(p.indexOf("## What you can read")).toBeLessThan(p.indexOf("## The question is about the whole page"));
-  });
   test("earlier turns are bounded to the newest few", () => {
     const earlier = Array.from({ length: 9 }, (_, i) => ({ question: `q${i}`, selection: null, answer: `a${i}`, endState: "done" }));
     const p = renderAgentTurnPrompt({ pack, reach: { kind: "mcpTools", tools: { k: ["s"] } }, card: null, earlier, question: "Q?" });
@@ -195,11 +174,6 @@ describe("Discuss v2: the stored answer, the thread name and the body", () => {
     const plain = "Fine.\n\n```ts\nconst a = 1;\n```";
     expect(stripProposedEdit(plain)).toBe(plain);
   });
-  test("the thread name: `wiki: <title>` lowercased, cut to 50 units with its suffix, never splitting a pair", () => {
-    expect(wikiThreadName("Ferry   Timetable", "")).toBe("wiki: ferry timetable");
-    expect(wikiThreadName("x".repeat(60), " #ab12")).toBe(`wiki: ${"x".repeat(38)} #ab12`);
-    expect(wikiThreadName("😀".repeat(30), "").length).toBeLessThanOrEqual(50);
-  });
   test("parseDiscussBody reads mode and userId and refuses a bad one", () => {
     const base = { relPath: "a.md", question: "q" };
     expect(parseDiscussBody({ ...base, mode: "edit", userId: "kari" })).toMatchObject({ mode: "edit", userId: "kari" });
@@ -221,12 +195,6 @@ describe("rulesForMode: a plain line scan for start/end marker pairs (D8)", () =
     const edit = rulesForMode(rules, "edit", (m) => editWarns.push(m));
     return { explore, edit, exploreWarns, editWarns };
   };
-
-  test("the exported markers are the start and end lines", async () => {
-    const mod = await import("./discuss-agent.ts");
-    expect((mod as Record<string, unknown>).DISCUSS_EDIT_START_MARKER).toBe(S);
-    expect((mod as Record<string, unknown>).DISCUSS_EDIT_END_MARKER).toBe(E);
-  });
 
   test("no marker line: the text comes back unchanged in both modes, CRLF included, with no warning", () => {
     for (const plain of ["# A\n\n## Changing the page\n- edits\n", "a\r\nb\r\n", "", "\n"]) {

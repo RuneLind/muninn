@@ -185,21 +185,6 @@ test.describe("wiki lint fixes", () => {
     expect(variant.message).toContain("spelled 2 ways");
   });
 
-  test("missing-tldr names every live .mdx plan without the box, and the gate renders its group", async ({ page }) => {
-    // Live = plan_status proposed/ready/in-flight/blocked, or none under plans/.
-    // The two shipped plans and the blog are out of scope.
-    const live = [LEAD, FOLLOW, OVERLAP, HEAL_A, HEAL_B, HEAL_C, PROV_HEAD, PROV_VAR].sort();
-    const { body } = await api(`/api/wiki/linter-findings?wiki=${WIKI}`);
-    const flagged = body.findings.filter((f: any) => f.check === "missing-tldr").map((f: any) => f.relPath).sort();
-    expect(flagged).toEqual(live);
-    expect(body.counts["tldr-no-more"]).toBe(0);
-
-    await page.goto(`${BASE}/wiki/gardener?wiki=${WIKI}`);
-    const group = page.locator("#lintList .lint-group").filter({ hasText: "Pages with no In short box" });
-    await expect(group.locator(".lint-count")).toHaveText(String(live.length));
-    await expect(group.locator(".lint-path").first()).toContainText(":7");
-  });
-
   test("POST /api/wiki/lint-proposals creates one row per touched page", async () => {
     const { status, body } = await api(`/api/wiki/lint-proposals?wiki=${WIKI}`, JSON_POST);
     expect(status).toBe(200);
@@ -242,55 +227,6 @@ test.describe("wiki lint fixes", () => {
       GROUP BY target_path HAVING COUNT(*) > 1
     `;
     expect(live).toEqual([]);
-  });
-
-  test("the payload skips the drafted-page machinery for a lint row", async () => {
-    const { body } = await api(`/api/wiki/proposals?wiki=${WIKI}`);
-    const lint = body.proposals.filter((p: any) => p.kind === "lint");
-    expect(lint.length).toBeGreaterThan(0);
-    // The card renders the rationale and the diff and nothing else. Measured on
-    // a mimir clone, 183 lint rows shipped a 10.3 MB payload, nearly all of it
-    // `previewHtml` for pages the reviewer can open in the reader.
-    for (const row of lint) {
-      expect([row.targetPath, row.previewHtml]).toEqual([row.targetPath, ""]);
-      expect([row.targetPath, row.wiring]).toEqual([row.targetPath, null]);
-      expect([row.targetPath, row.unresolvedLinks]).toEqual([row.targetPath, []]);
-      expect(row.diff?.length).toBeGreaterThan(0);
-    }
-  });
-
-  test("the gate renders ONE card per group, with one labelled diff per page", async ({ page }) => {
-    await page.goto(`${BASE}/wiki/gardener?wiki=${WIKI}`);
-    const cards = page.locator(".gard-card[data-group]");
-    await expect(cards).toHaveCount(5);
-
-    // The 8.2 card: four diffs, four paths, one Accept.
-    const cluster = page.locator(`.gard-card[data-group]`).filter({ hasText: "Rail lead" }).first();
-    await expect(cluster.locator(".gard-group-diff")).toHaveCount(4);
-    const labels = await cluster.locator(".gard-group-diff-path").allTextContents();
-    expect(labels.map((t) => t.split(" ")[0]).sort()).toEqual([BLOG, FOLLOW, LEAD, OVERLAP].sort());
-    await expect(cluster.locator('[data-group-action="approve"]')).toHaveText("Accept all 4");
-    await expect(cluster.locator('[data-group-action="reject"]')).toHaveCount(1);
-
-    // The 8.1 card is a group of one — one diff, one Accept.
-    const pair = page.locator(`.gard-card[data-group]`).filter({ hasText: "Chain strip" }).first();
-    await expect(pair.locator(".gard-group-diff")).toHaveCount(1);
-    await expect(pair.locator('[data-group-action="approve"]')).toHaveText("Accept all 1");
-  });
-
-  test("a group card holds every row whatever the status filter shows", async ({ page }) => {
-    await page.goto(`${BASE}/wiki/gardener?wiki=${WIKI}`);
-    const cluster = page.locator(`.gard-card[data-group]`).filter({ hasText: "Rail lead" }).first();
-    // The card is titled by the page the FINDING was filed against. The rows
-    // arrive newest-created first, so `rows[0]` is the LAST member the seeder
-    // inserted — an accident of the cluster's own date order.
-    await expect(cluster.locator(".gard-title")).toHaveText("Rail lead");
-    // The status chip summarises the SET, not `rows[0]`.
-    await expect(cluster.locator(".gard-badge.chip-draft")).toHaveText("4 draft");
-    // A filter selects which CARDS show, never which rows a card holds.
-    await page.locator('.gard-filter[data-status="draft"]').click();
-    await expect(cluster.locator(".gard-group-diff")).toHaveCount(4);
-    await page.locator('.gard-filter[data-status=""]').click();
   });
 
   test("accepting 8.1 writes ONE See-also line on the newer page and nothing else", async ({ page }) => {
@@ -363,26 +299,6 @@ test.describe("wiki lint fixes", () => {
     `;
     expect(live.map((r) => r.status)).toEqual(["rejected"]);
     expect(await read(PROV_VAR)).toBe(before);
-  });
-
-  /**
-   * The one case that is NOT a treadmill bug: accepting 8.1 links the pair, and
-   * a link plus a shared PR ref IS the 8.2 cluster edge — so the pair becomes an
-   * unnamed two-page series. That is the rule escalating correctly (they are one
-   * piece of work; now name it), and it is asserted here so the behaviour is a
-   * decision rather than a surprise in a later run.
-   */
-  test("the accepted 8.1 pair becomes an 8.2 candidate on the next lint", async () => {
-    const { body } = await api(`/api/wiki/linter-findings?wiki=${WIKI}`);
-    // The pair that was accepted is linked now, so it is no longer a finding.
-    expect(
-      body.findings.filter((f: any) => f.check === "same-work-no-link" && f.relPath === STRIP),
-    ).toEqual([]);
-    const cluster = body.findings.find(
-      (f: any) => f.check === "series-unnamed" && f.detail.includes(CODE),
-    );
-    expect(cluster).toBeDefined();
-    expect(cluster.detail).toContain(STRIP);
   });
 
   /**

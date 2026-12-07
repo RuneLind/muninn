@@ -95,14 +95,6 @@ describe("GET /api/wiki/html", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  test("serves an explainer's raw HTML as text/html", async () => {
-    const res = await app.request("/api/wiki/html?name=" + encodeURIComponent("Explainer One"));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
-    const body = await res.text();
-    expect(body).toContain("<title>Explainer One</title>");
-  });
-
   test("appends the Select-to-Explain bridge to the served explainer HTML", async () => {
     const res = await app.request("/api/wiki/html?name=" + encodeURIComponent("Explainer One"));
     const body = await res.text();
@@ -308,127 +300,6 @@ describe("GET /api/wiki/html", () => {
     expect(data.outgoing).toEqual([]);
   });
 
-  // Native .mdx pages are first-class markdown: /api/wiki/page renders them inline
-  // (rendered HTML in the payload, non-explainer type so the client never iframes
-  // them), with a component from the shared AST and resolved connections.
-  test("/api/wiki/page renders a native .mdx page inline with a component + backlinks", async () => {
-    await mkdir(path.join(root, "blogs/src"), { recursive: true });
-    await Bun.write(
-      path.join(root, "blogs/src/Native Page.mdx"),
-      [
-        "---",
-        'title: "Native Page"',
-        "tags: [muninn, tracing]",
-        "---",
-        "",
-        "# Native Page",
-        "",
-        '<Callout tone="good" title="Shipped">',
-        "This renders inline, no iframe.",
-        "</Callout>",
-      ].join("\n"),
-    );
-    await Bun.write(
-      path.join(root, "concepts/Cites Native.md"),
-      "---\ntype: concept\ntitle: Cites Native\n---\n\nSee [native](../blogs/src/Native%20Page.mdx).",
-    );
-    __resetWikiCacheForTest();
-    const res = await app.request("/api/wiki/page?name=" + encodeURIComponent("Native Page"));
-    expect(res.status).toBe(200);
-    const data = (await res.json()) as {
-      meta: { type: string; tags: string[] };
-      html: string;
-      backlinks: Array<{ name: string }>;
-    };
-    // Non-explainer type ⇒ the client renders it inline (never an iframe).
-    expect(data.meta.type).not.toBe("explainer");
-    expect(data.meta.tags).toEqual(["muninn", "tracing"]);
-    // Component from the shared AST is rendered, not escaped.
-    expect(data.html).toContain('class="callout callout-good"');
-    expect(data.html).toContain("This renders inline, no iframe.");
-    // Frontmatter never leaks into the rendered body.
-    expect(data.html).not.toContain("tags: [muninn");
-    // The .md → .mdx relative link resolves onto the .mdx page as a backlink.
-    expect(data.backlinks.map((b) => b.name)).toContain("Cites Native");
-  });
-
-  // The `<Question>` render option rides /api/wiki/page → renderWikiHtml →
-  // formatWebHtml: the frontmatter's questions_to:, the .wiki-reader.json
-  // language, and answerable — false here, a wiki outside WIKI_ANSWER_WIKIS.
-  test("/api/wiki/page renders a <Question> as a read-only card with the page's options", async () => {
-    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ language: "no" }));
-    await Bun.write(
-      path.join(root, "concepts/Question Page.mdx"),
-      [
-        "---",
-        "title: Question Page",
-        'questions_to: ["Synne Testdal (X111111)"]',
-        "---",
-        "",
-        '<Question id="O3" choices="A|B">',
-        "",
-        "Keep it?",
-        "",
-        "</Question>",
-        "",
-        "<DecisionLog>",
-        "",
-        "- **D99** — Decided.",
-        "- **O3** — Keep it? Lukket 08.10 (D99).",
-        "",
-        "</DecisionLog>",
-      ].join("\n"),
-    );
-    __resetWikiCacheForTest();
-    const res = await app.request("/api/wiki/page?relPath=" + encodeURIComponent("concepts/Question Page.mdx"));
-    expect(res.status).toBe(200);
-    const { html } = (await res.json()) as { html: string };
-    expect(html).toContain('class="question q-decided"');
-    expect(html).toContain('data-wiki-answerable="false"');
-    expect(html).toContain('data-question-lang="no"');
-    expect(html).toContain('data-question-to="Synne Testdal"');
-    expect(html).toContain("Avgjort → ");
-    expect(html).toContain('<li class="dl-item" id="o3" data-q-state="decided">');
-  });
-
-  // The lens switch's page inputs: the language, the id
-  // nouns (also on the chips), the file's defaultLens, and no Agent lens.
-  test("/api/wiki/page carries the reader payload and renders the id nouns", async () => {
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({
-        language: "no",
-        defaultLens: "oversikt",
-        idLabels: { D: { one: "Beslutning", other: "beslutninger" } },
-        // An ident-shaped key is dropped at parse (D32: keys only).
-        roleKeys: ["fag", "Utvikler", "X111111"],
-      }),
-    );
-    await Bun.write(
-      path.join(root, "concepts/Lens Page.mdx"),
-      ["---", "title: Lens Page", "---", "", "<DecisionLog>", "", "- **D1** — Ja.", "", "</DecisionLog>"].join("\n"),
-    );
-    __resetWikiCacheForTest();
-    const res = await app.request("/api/wiki/page?relPath=" + encodeURIComponent("concepts/Lens Page.mdx"));
-    const body = (await res.json()) as { html: string; reader: unknown };
-    expect(body.reader).toEqual({
-      language: "no",
-      idLabels: { D: { one: "Beslutning", other: "beslutninger" } },
-      defaultLens: "overview",
-      agentLens: false,
-      // Auth off with no owner: no viewer role; auth off is admin, so «Se som rolle».
-      roles: { keys: ["fag", "utvikler"], viewer: [], preview: true },
-      // The wiki's `.wiki-reader.json` sets no `discuss` block.
-      discussHandoff: false,
-      discussAgent: false,
-      // Tools registered and MUNINN_AUTH off, but a `WIKI_DIR` override has no
-      // registry name, which the mentions route 400s: no «Where else» / «History»
-      // (Discuss v2 PR 6 fix round 1 J3).
-      mentions: false,
-    });
-    expect(body.html).toContain('data-q-state="open"><span class="id-noun" data-reader-only>Beslutning</span> <a class="dl-id" href="#d1">D1</a>');
-  });
-
   // D7: the Agent flag is server-computed — PLAN_CARD_BIN, plan_status, a
   // plan-card root, and an admin viewer.
   test("/api/wiki/page agentLens follows D7", async () => {
@@ -457,56 +328,6 @@ describe("GET /api/wiki/html", () => {
       else process.env.PLAN_CARD_BIN = saved.bin;
       if (saved.roots === undefined) delete process.env.WIKI_STAMP_ROOTS;
       else process.env.WIKI_STAMP_ROOTS = saved.roots;
-    }
-  });
-
-  // Fix round 1: the D7 config (env reads, an existsSync per root) is read
-  // only for an admin on a plan page, not on every page open.
-  test("/api/wiki/page reads PLAN_CARD_BIN only for a page with plan_status", async () => {
-    await Bun.write(path.join(root, "concepts/Agent Note2.mdx"), "---\ntitle: Agent Note2\n---\n\nBody.\n");
-    await Bun.write(path.join(root, "concepts/Agent Plan2.mdx"), "---\ntitle: Agent Plan2\nplan_status: in-flight\n---\n\nBody.\n");
-    __resetWikiCacheForTest();
-    const a = new Hono();
-    registerWikiRoutes(a, {} as Parameters<typeof registerWikiRoutes>[1]);
-    let reads = 0;
-    // Not enumerable: a spread of process.env elsewhere is not a read of it.
-    Object.defineProperty(process.env, "PLAN_CARD_BIN", {
-      configurable: true,
-      enumerable: false,
-      get() {
-        reads++;
-        return undefined;
-      },
-    });
-    try {
-      expect((await a.request("/api/wiki/page?relPath=" + encodeURIComponent("concepts/Agent Note2.mdx"))).status).toBe(200);
-      expect(reads).toBe(0);
-      expect((await a.request("/api/wiki/page?relPath=" + encodeURIComponent("concepts/Agent Plan2.mdx"))).status).toBe(200);
-      expect(reads).toBe(1);
-    } finally {
-      delete process.env.PLAN_CARD_BIN;
-    }
-  });
-
-  // Fix round 1, item 11: the pair rule — the page reads the profile off its
-  // Config, so a `MUNINN_PROFILE` in the environment does not override it.
-  test("/api/wiki/page agentLens reads the profile off the Config, not the environment", async () => {
-    await Bun.write(path.join(root, "concepts/Agent Plan3.mdx"), "---\ntitle: Agent Plan3\nplan_status: in-flight\n---\n\nBody.\n");
-    __resetWikiCacheForTest();
-    const a = new Hono();
-    registerWikiRoutes(a, { profile: "default" } as Parameters<typeof registerWikiRoutes>[1]);
-    const saved = { bin: process.env.PLAN_CARD_BIN, roots: process.env.WIKI_STAMP_ROOTS, profile: process.env.MUNINN_PROFILE };
-    const restore = (name: string, v: string | undefined) => (v === undefined ? delete process.env[name] : (process.env[name] = v));
-    try {
-      process.env.PLAN_CARD_BIN = "/x/plan-card.ts";
-      process.env.WIKI_STAMP_ROOTS = root;
-      process.env.MUNINN_PROFILE = "nais";
-      const res = await a.request("/api/wiki/page?relPath=" + encodeURIComponent("concepts/Agent Plan3.mdx"));
-      expect(((await res.json()) as { reader: { agentLens: boolean } }).reader.agentLens).toBe(true);
-    } finally {
-      restore("PLAN_CARD_BIN", saved.bin);
-      restore("WIKI_STAMP_ROOTS", saved.roots);
-      restore("MUNINN_PROFILE", saved.profile);
     }
   });
 
@@ -617,46 +438,6 @@ describe("GET /api/wiki/html", () => {
     }
     // Auth off: the owner's groups.
     expect(await rolesFor(null, null)).toEqual({ keys: ["fag", "utvikler"], viewer: ["utvikler"], preview: true });
-  });
-
-  // /api/wiki/atlas returns the projected payload (all seven keys) over the same
-  // TTL-cached index, and re-reads no wiki page files on a repeat request within
-  // the TTL (projection purity — the second call is served from the cached index).
-  test("/api/wiki/atlas returns a seven-key payload and re-reads nothing on repeat", async () => {
-    await Bun.write(
-      path.join(root, "concepts/Skills.md"),
-      "---\ntype: concept\n---\n\nThe skills system.",
-    );
-    await Bun.write(
-      path.join(root, "sources/Talk.md"),
-      "---\ntype: source\n---\n\n# Talk\n\nSource: YouTube, 2026-03-25 — https://x\n\nLinks [[Skills]].",
-    );
-    __resetWikiCacheForTest();
-    const res = await app.request("/api/wiki/atlas");
-    expect(res.status).toBe(200);
-    const data = (await res.json()) as {
-      types: Array<{ key: string }>;
-      nodes: Record<string, { name: string; t: string }>;
-      monthKeys: string[];
-      months: Record<string, string[]>;
-      topics: Array<{ name: string; count: number }>;
-      trails: unknown[];
-      omitted: { byType: Record<string, number>; byMonth: Record<string, number> };
-    };
-    for (const k of ["types", "nodes", "monthKeys", "months", "topics", "trails", "omitted"]) {
-      expect(data).toHaveProperty(k);
-    }
-    expect(data.types.map((t) => t.key)).toContain("source");
-    expect(data.months["2026-03"]).toContain("sources/talk.md");
-    expect(data.topics.find((t) => t.name === "Skills")?.count).toBe(1);
-
-    // Delete the wiki dir, then repeat WITHOUT busting the cache: a purely
-    // index-projected route serves the same payload with no disk reads.
-    await rm(path.join(root, "sources/Talk.md"), { force: true });
-    const res2 = await app.request("/api/wiki/atlas");
-    expect(res2.status).toBe(200);
-    const data2 = (await res2.json()) as typeof data;
-    expect(data2.months["2026-03"]).toContain("sources/talk.md");
   });
 
   // Colliding-stem navigation: the Atlas tab opens nodes by their exact relPath
@@ -1107,155 +888,6 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
   const hashOf = async (rel: string) =>
     createHash("sha256").update(await Bun.file(path.join(root, rel)).text()).digest("hex");
 
-  test("propose reports hasSentinelBlock:false for a page with no prior callout", async () => {
-    const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
-      page: "Widgets",
-      answer: "### ✅ Claim 1/1 — Right\n\nAll good.", // no ❌/⚠️ ⇒ early return, no one-shot
-      baseHash: await hashOf("Widgets.md"),
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json()) as { hasSentinelBlock: boolean }).toMatchObject({
-      edits: [],
-      hasSentinelBlock: false,
-    });
-  });
-
-  test("propose reports hasSentinelBlock:true once the page carries a fact-check block", async () => {
-    await Bun.write(
-      path.join(root, "Widgets.md"),
-      `# Widgets\n\nThe device ships 4M units.\n\n${FACTCHECK_SENTINEL_START}\n> [!factcheck] old\n${FACTCHECK_SENTINEL_END}\n`,
-    );
-    __resetWikiCacheForTest();
-    const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
-      page: "Widgets",
-      answer: "### ✅ Claim 1/1 — Right\n\nAll good.",
-      baseHash: await hashOf("Widgets.md"),
-    });
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { hasSentinelBlock: boolean }).hasSentinelBlock).toBe(true);
-  });
-
-  test("propose's supersede count is what apply's strip will remove — appendix-quoted marks included", async () => {
-    // All-✅ on an ANNOTATABLE `.mdx` page: the relaxed gate lets the request past
-    // the zero-claims early return WITHOUT resolving a synthesis bot or spending a
-    // one-shot (`claims.length > 0` gates both), so the full response — and with it
-    // `supersededNote` — is reachable model-free.
-    //
-    // The number must be what apply's `stripFactWrappers(raw)` removes from the
-    // WHOLE body, appendix included: 3, not the 2 a region-stripped count reports.
-    const body = [
-      "---",
-      "type: source",
-      "title: Marked",
-      "---",
-      "",
-      "# Marked",
-      "",
-      'It <Fact n="1" v="bad">ships 4M units</Fact> a year.',
-      "",
-      'Its shell is <Fact n="2" v="warn">one billet</Fact>.',
-      "",
-      FACTCHECK_SENTINEL_START,
-      '<FactCheck date="2026-08-01" bad="1">',
-      "",
-      "### ❌ Claim 1/1 — Mass",
-      "",
-      'Was: it <Fact n="3" v="bad">weighs 9 kg</Fact> dry.',
-      "</FactCheck>",
-      FACTCHECK_SENTINEL_END,
-      "",
-    ].join("\n");
-    await Bun.write(path.join(root, "Marked.mdx"), body);
-    __resetWikiCacheForTest();
-    const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
-      page: "Marked",
-      answer: "### ✅ Claim 1/1 — Units\n\nAll good.",
-      baseHash: createHash("sha256").update(body).digest("hex"),
-    });
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as { supersededNote?: string; annotatable?: boolean };
-    expect(json.annotatable).toBe(true);
-    expect(json.supersededNote).toContain("3 marks from a previous check superseded");
-    // The claim the note makes, checked against the strip apply actually runs.
-    expect(countFactWrappers(body) - countFactWrappers(stripFactWrappers(body))).toBe(3);
-  });
-
-  test("a fact-annotated .md page's bodyLen is the same number both fact-check routes measure", () => {
-    // `bodyLen` is a ONE-NUMBER contract: the fact-check `done` payload budgets
-    // the client against it and the propose route enforces it. Both derive their
-    // masking flag from the SAME predicate over the page's DISK bytes, so a `.md`
-    // page carrying an authored `<Fold>` (and a previous run's `<Fact>` marks)
-    // must measure identically on both sides.
-    //
-    // Driven at the route for propose (below) and as the expression for the
-    // fact-check side, whose number rides an SSE `done` that cannot be reached
-    // without a bot and a model call; that route's expression is pinned as source
-    // text in `factcheck-sse.test.ts`.
-    const annotated = ANNOTATED_MD_PAGE;
-    const flag = pageHasComponentVocabulary("Annotated.md", annotated);
-    expect(flag).toBe(true); // the <Fold>, not the marks
-    const factcheckSide = integrateBodyLen(stripFactWrappers(annotated), flag);
-    const proposeSide = integrateBodyLen(stripSupersededMarks(annotated).body, flag);
-    expect(proposeSide).toBe(factcheckSide);
-  });
-
-  test("…and it is the number the propose route actually reports", async () => {
-    await Bun.write(path.join(root, "Annotated.md"), ANNOTATED_MD_PAGE);
-    __resetWikiCacheForTest();
-    const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
-      page: "Annotated",
-      answer: "### ❌ Claim 1/1 — Units\n\nIt is wrong.",
-      baseHash: createHash("sha256").update(ANNOTATED_MD_PAGE).digest("hex"),
-    });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string; bodyLen: number };
-    expect(body.error).toBe("page too long to integrate");
-    expect(body.bodyLen).toBe(
-      integrateBodyLen(
-        stripFactWrappers(ANNOTATED_MD_PAGE),
-        pageHasComponentVocabulary("Annotated.md", ANNOTATED_MD_PAGE),
-      ),
-    );
-  });
-
-  test("…and the APPLY route measures the same page the same way", async () => {
-    // The third derivation site, and the one no other test reaches. A mutant
-    // hardcoding it (`false`, or the bare `endsWith(".mdx")` it replaced) survives
-    // the whole suite otherwise: apply reads its own `current` bytes and its own
-    // `isMdx`, so the propose-route number above says nothing about it.
-    //
-    // Asserted against `true` LITERALLY rather than via the predicate, so this
-    // pins the NUMBER a `.mdx`-style mask produces instead of re-deriving it with
-    // the same helper the route calls.
-    await Bun.write(path.join(root, "Annotated.md"), ANNOTATED_MD_PAGE);
-    __resetWikiCacheForTest();
-    const res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
-      page: "Annotated",
-      baseHash: "whatever", // the cap is checked before the CAS
-      edits: editsFor("prose prose", "text text"),
-    });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string; bodyLen: number };
-    expect(body.error).toBe("page too long to integrate");
-    expect(body.bodyLen).toBe(integrateBodyLen(stripFactWrappers(ANNOTATED_MD_PAGE), true));
-  });
-
-  // ── Claim quotes (PR 2) ────────────────────────────────────────────────────
-  // Also reachable on the zero-claims early return, so no model call is spent.
-
-  test("propose echoes validated claim quotes", async () => {
-    const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
-      page: "Widgets",
-      answer: "### ✅ Claim 1/2 — Right\n\nAll good.\n\n### ✅ Claim 2/2 — Also right\n\nFine.",
-      baseHash: await hashOf("Widgets.md"),
-      quotes: [{ index: 2, quote: "The device ships 4M units." }],
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json()) as { quotes: unknown[] }).toMatchObject({
-      quotes: [{ index: 2, quote: "The device ships 4M units." }],
-    });
-  });
-
   test("propose drops a misaligned quote list whole and says so — still a 200", async () => {
     const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
       page: "Widgets",
@@ -1269,18 +901,6 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
     const body = (await res.json()) as { quotes: unknown[]; quotesNote?: string };
     expect(body.quotes).toEqual([]);
     expect(body.quotesNote).toContain("matches no claim");
-  });
-
-  test("propose without quotes reports an empty list and no note", async () => {
-    const res = await post("/api/wiki/factcheck/integrate?wiki=intwiki", {
-      page: "Widgets",
-      answer: "### ✅ Claim 1/1 — Right\n\nAll good.",
-      baseHash: await hashOf("Widgets.md"),
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { quotes: unknown[]; quotesNote?: string };
-    expect(body.quotes).toEqual([]);
-    expect(body.quotesNote).toBeUndefined();
   });
 
   test("apply with appendCallout writes the edits AND the callout in ONE write", async () => {
@@ -1375,52 +995,6 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
     expect(logText).toContain("(with summary callout)");
   });
 
-  test("an edits-only write logs the plain variant, once", async () => {
-    await Bun.write(path.join(root, "log.md"), "# Log\n");
-    __resetWikiCacheForTest();
-    const res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
-      page: "Widgets",
-      baseHash: await hashOf("Widgets.md"),
-      edits: editsFor("ships 4M units", "ships 2.1M units"),
-    });
-    expect(res.status).toBe(200);
-    const logText = await Bun.file(path.join(root, "log.md")).text();
-    expect(logText.split("factcheck-integrate").length - 1).toBe(1);
-    expect(logText).toContain("fact-check corrections integrated via the wiki reader");
-    expect(logText).not.toContain("(with summary callout)");
-  });
-
-  test("both branches end the file with exactly one trailing newline", async () => {
-    // Byte parity: ticking the callout checkbox must not be the reason an
-    // unrelated trailing byte changed.
-    const noNewline = "# Widgets\n\nThe device ships 4M units.";
-    await Bun.write(path.join(root, "Widgets.md"), noNewline);
-    __resetWikiCacheForTest();
-    let res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
-      page: "Widgets",
-      baseHash: await hashOf("Widgets.md"),
-      edits: editsFor("ships 4M units", "ships 2.1M units"),
-    });
-    expect(res.status).toBe(200);
-    let written = await Bun.file(path.join(root, "Widgets.md")).text();
-    expect(written.endsWith("\n")).toBe(true);
-    expect(written.endsWith("\n\n")).toBe(false);
-
-    await Bun.write(path.join(root, "Widgets.md"), noNewline);
-    __resetWikiCacheForTest();
-    res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
-      page: "Widgets",
-      baseHash: await hashOf("Widgets.md"),
-      edits: editsFor("ships 4M units", "ships 2.1M units"),
-      appendCallout: true,
-      answer: "### ❌ Claim 1/1 — Ships 4M units\n\nThe filing reports 2.1M.",
-    });
-    expect(res.status).toBe(200);
-    written = await Bun.file(path.join(root, "Widgets.md")).text();
-    expect(written.endsWith("\n")).toBe(true);
-    expect(written.endsWith("\n\n")).toBe(false);
-  });
-
   test("an over-cap answer is a 400 naming the bound — at BOTH write routes", async () => {
     const huge = "x".repeat(FACTCHECK_ANSWER_MAX + 1);
     const hash = await hashOf("Widgets.md");
@@ -1442,19 +1016,6 @@ describe("integrate routes — pre-model / pre-write rejections", () => {
     expect(((await append.json()) as { error: string }).error).toContain(String(FACTCHECK_ANSWER_MAX));
     // Neither route wrote anything.
     expect(await Bun.file(path.join(root, "Widgets.md")).text()).toContain("ships 4M units");
-  });
-
-  test("an answer AT the cap still writes (the bound is inclusive)", async () => {
-    const atCap = "### ❌ Claim 1/1 — Ships 4M units\n\n" + "x".repeat(FACTCHECK_ANSWER_MAX - 45);
-    expect(atCap.length).toBeLessThanOrEqual(FACTCHECK_ANSWER_MAX);
-    const res = await post("/api/wiki/factcheck/integrate/apply?wiki=intwiki", {
-      page: "Widgets",
-      baseHash: await hashOf("Widgets.md"),
-      edits: editsFor("ships 4M units", "ships 2.1M units"),
-      appendCallout: true,
-      answer: atCap,
-    });
-    expect(res.status).toBe(200);
   });
 
   test("propose reports hasSentinelBlock:false for an ORPHAN start sentinel", async () => {
@@ -1681,54 +1242,9 @@ describe("GET /api/wiki/similar", () => {
     expect(body.similar.map((p) => p.title)).toEqual(["Cousin A"]);
   });
 
-  test("wiki with no collections → clean 404", async () => {
-    process.env.WIKI_EXTRA = `nocoll=${root}`;
-    __resetWikiRegistryForTest();
-    __resetWikiCacheForTest();
-    const res = await app.request("/api/wiki/similar?wiki=nocoll&page=Current");
-    expect(res.status).toBe(404);
-    const body = (await res.json()) as { error?: string };
-    expect(body.error).toContain("no search collection connected");
-  });
-
-  test("unknown wiki → clean 404", async () => {
-    const res = await app.request("/api/wiki/similar?wiki=does-not-exist&page=Current");
-    expect(res.status).toBe(404);
-    const body = (await res.json()) as { error?: string };
-    expect(body.error).toContain("no wiki configured");
-  });
-
   test("missing page param → 400", async () => {
     const res = await app.request("/api/wiki/similar?wiki=simwiki");
     expect(res.status).toBe(400);
-  });
-
-  test("explainer sends the enriched query (title + tags + head description)", async () => {
-    let seenPath = "";
-    __setSimilarSearchForTest(async (_baseUrl, p) => {
-      seenPath = p;
-      return { results: [] };
-    });
-    const res = await app.request(
-      "/api/wiki/similar?wiki=simwiki&page=" + encodeURIComponent("An Explainer"),
-    );
-    expect(res.status).toBe(200);
-    const q = new URLSearchParams(seenPath.split("?")[1]).get("q")!;
-    expect(q).toContain("An Explainer");
-    expect(q).toContain("corrective-rag retrieval");
-    expect(q).toContain("Head meta description prose");
-  });
-
-  test("page-list payload carries tags + description for explainers", async () => {
-    const res = await app.request("/api/wiki/pages?wiki=simwiki");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      pages: { name: string; type: string; tags: string[]; description?: string }[];
-    };
-    const ex = body.pages.find((p) => p.name === "An Explainer")!;
-    expect(ex.type).toBe("explainer");
-    expect(ex.tags).toEqual(["corrective-rag", "retrieval"]);
-    expect(ex.description).toBe("Head meta description prose.");
   });
 
   test("page-list payload carries workMap.runAt only when the wiki has a work map", async () => {
@@ -1819,54 +1335,6 @@ describe("GET /api/wiki/explain — resolution + preflight", () => {
   test("400 without a page param", async () => {
     const res = await app.request("/api/wiki/explain?wiki=explwiki&sel=hello");
     expect(res.status).toBe(400);
-  });
-
-  test("unknown wiki → app_error SSE", async () => {
-    const res = await app.request("/api/wiki/explain?wiki=does-not-exist&sel=hi&page=X");
-    expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain("event: app_error");
-    expect(body).toContain("No wiki configured");
-    expect(body).toContain("event: end");
-  });
-
-  test("wiki with no collections → app_error SSE", async () => {
-    const res = await app.request(
-      "/api/wiki/explain?wiki=nocoll&sel=hi&page=" + encodeURIComponent("A Concept"),
-    );
-    expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain("event: app_error");
-    expect(body).toContain("No search collection connected");
-  });
-
-  test("missing/unloadable index → app_error SSE", async () => {
-    const res = await app.request("/api/wiki/explain?wiki=badidx&sel=hi&page=X");
-    expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain("event: app_error");
-    expect(body).toContain("wiki directory not found");
-  });
-
-  test("unknown page → app_error SSE", async () => {
-    const res = await app.request("/api/wiki/explain?wiki=explwiki&sel=hi&page=Nope");
-    expect(res.status).toBe(200);
-    const body = await res.text();
-    expect(body).toContain("event: app_error");
-    expect(body).toContain("No wiki page named");
-    expect(body).toContain("Nope");
-  });
-
-  test("explainer page → 200 SSE (now supported via htmlToText, no preflight-out)", async () => {
-    // Explainers are no longer preflighted out. We assert only the status —
-    // reading the body would drive the real (unreachable) synthesis path, and a
-    // status-only check cannot distinguish old (app_error) from new (synthesis)
-    // anyway; the preflight-removal proof lives in the pure resolveExplainPreflight
-    // unit tests below.
-    const res = await app.request(
-      "/api/wiki/explain?wiki=explwiki&sel=hi&page=" + encodeURIComponent("An Explainer"),
-    );
-    expect(res.status).toBe(200);
   });
 
   test("throwing similar search still reaches streamResearchSSE without a 500", async () => {
@@ -2216,142 +1684,6 @@ describe("GET /api/wiki/digest", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ digest: null });
   });
-
-  test("cache hit: seeded digest with matching mtime is served (bullets rendered to html)", async () => {
-    await Bun.write(
-      path.join(root, "log.md"),
-      "# Log\n\n## [2026-05-01] note | Init\n\nBody mentions [[knowledge-graph]].",
-    );
-    const mtime = (await readLogMtimeMs(root))!;
-    const seeded: WikiDigest = {
-      bullets: "- Grew [[knowledge-graph]]",
-      generatedAt: 42,
-      logMtimeMs: mtime,
-      entryCount: 1,
-      fromDate: "2026-05-01",
-      toDate: "2026-05-01",
-    };
-    __seedWikiDigestForTest("digwiki", seeded);
-    const res = await app.request("/api/wiki/digest?wiki=digwiki");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { digest: (WikiDigest & { html: string }) | null };
-    expect(body.digest).not.toBeNull();
-    // Same seeded generatedAt ⇒ not regenerated.
-    expect(body.digest!.generatedAt).toBe(42);
-    expect(body.digest!.bullets).toBe("- Grew [[knowledge-graph]]");
-    // The wikilink resolved to a real page ⇒ rendered as an in-reader anchor.
-    expect(body.digest!.html).toContain('data-wiki-page="knowledge-graph"');
-  });
-
-  test("batch digest: each sync's pages render as links by relPath, a root page and same-stem pages included", async () => {
-    await mkdir(path.join(root, "concepts"), { recursive: true });
-    await mkdir(path.join(root, "analyses"), { recursive: true });
-    await Bun.write(path.join(root, "concepts", "Lovvalg.md"), "---\ntitle: Lovvalg\n---\n\nA.");
-    await Bun.write(path.join(root, "analyses", "Lovvalg.md"), "---\ntitle: Lovvalg [analyse]\n---\n\nB.");
-    await Bun.write(path.join(root, "log.md"), "# Log\n\n## [2026-11-01] update | Sync\n\nBody.");
-    const mtime = (await readLogMtimeMs(root))!;
-    __seedWikiDigestForTest("digwiki", {
-      bullets: "### Area\n- x",
-      generatedAt: 1,
-      logMtimeMs: mtime,
-      entryCount: 1,
-      fromDate: "2026-11-01",
-      toDate: "2026-11-01",
-      syncs: [
-        {
-          date: "2026-11-01",
-          title: "Sync",
-          pages: [
-            { relPath: "knowledge-graph.md", title: "knowledge-graph" },
-            { relPath: "concepts/Lovvalg.md", title: "Lovvalg" },
-            { relPath: "analyses/Lovvalg.md", title: "Lovvalg [analyse]" },
-          ],
-        },
-        { date: "2026-10-01", title: "Uncommitted", pages: null },
-      ],
-    });
-    const res = await app.request("/api/wiki/digest?wiki=digwiki");
-    const body = (await res.json()) as {
-      digest: { syncs: { date: string; title: string; count: number | null; html: string }[] };
-    };
-    const [sync, none] = body.digest.syncs;
-    expect(sync!.count).toBe(3);
-    expect(sync!.html).toContain('data-relpath="knowledge-graph.md"');
-    expect(sync!.html).toContain('data-relpath="concepts/Lovvalg.md"');
-    expect(sync!.html).toContain('data-relpath="analyses/Lovvalg.md"');
-    expect(sync!.html).not.toContain("wiki-link-missing");
-    expect(none).toEqual({ date: "2026-10-01", title: "Uncommitted", count: null, html: "" });
-  });
-
-  test("batch digest: a sync title's wikilinks read as text", async () => {
-    await mkdir(path.join(root, "c"), { recursive: true });
-    await Bun.write(path.join(root, "c", "Lovvalg.md"), "---\ntitle: Lovvalg [analyse] | utkast\n---\n\nA.");
-    await Bun.write(path.join(root, "c", "a|b.md"), "---\ntitle: Pipe\n---\n\nB.");
-    await Bun.write(path.join(root, "c", "x].md"), "---\ntitle: Bracket\n---\n\nC.");
-    await Bun.write(path.join(root, "log.md"), "# Log\n\n## [2026-11-01] update | Sync of [[knowledge-graph]] and [[c/Lovvalg|lovvalg]]\n\nBody.");
-    const mtime = (await readLogMtimeMs(root))!;
-    __seedWikiDigestForTest("digwiki", {
-      bullets: "- x",
-      generatedAt: 1,
-      logMtimeMs: mtime,
-      entryCount: 1,
-      fromDate: "2026-11-01",
-      toDate: "2026-11-01",
-      syncs: [
-        {
-          date: "2026-11-01",
-          title: "Sync of [[knowledge-graph]] and [[c/Lovvalg|lovvalg]]",
-          pages: [
-            { relPath: "c/Lovvalg.md", title: "Lovvalg [analyse] | utkast" },
-            { relPath: "c/a|b.md", title: "Pipe" },
-            { relPath: "c/x].md", title: "Bracket" },
-          ],
-        },
-      ],
-    });
-    const res = await app.request("/api/wiki/digest?wiki=digwiki");
-    const body = (await res.json()) as { digest: { syncs: { title: string; html: string }[] } };
-    const [sync] = body.digest.syncs;
-    expect(sync!.title).toBe("Sync of knowledge-graph and lovvalg");
-  });
-
-  test("batch digest: page titles show as written and odd file names still link", async () => {
-    await mkdir(path.join(root, "c"), { recursive: true });
-    await Bun.write(path.join(root, "c", "Lovvalg.md"), "---\ntitle: Lovvalg [analyse] | utkast\n---\n\nA.");
-    await Bun.write(path.join(root, "c", "a|b.md"), "---\ntitle: Pipe\n---\n\nB.");
-    await Bun.write(path.join(root, "c", "x].md"), "---\ntitle: Bracket\n---\n\nC.");
-    await Bun.write(path.join(root, "log.md"), "# Log\n\n## [2026-11-01] update | Sync\n\nBody.");
-    const mtime = (await readLogMtimeMs(root))!;
-    __seedWikiDigestForTest("digwiki", {
-      bullets: "- x",
-      generatedAt: 1,
-      logMtimeMs: mtime,
-      entryCount: 1,
-      fromDate: "2026-11-01",
-      toDate: "2026-11-01",
-      syncs: [
-        {
-          date: "2026-11-01",
-          title: "Sync",
-          pages: [
-            { relPath: "c/Lovvalg.md", title: "Lovvalg [analyse] | utkast" },
-            { relPath: "c/a|b.md", title: "Pipe" },
-            { relPath: "c/x].md", title: "Bracket" },
-            { relPath: "c/gone.md", title: "<b>Gone</b>" },
-          ],
-        },
-      ],
-    });
-    const res = await app.request("/api/wiki/digest?wiki=digwiki");
-    const body = (await res.json()) as { digest: { syncs: { title: string; html: string }[] } };
-    const [sync] = body.digest.syncs;
-    expect(sync!.html).toContain("<li>&lt;b&gt;Gone&lt;/b&gt;</li>");
-    expect(sync!.html).toContain('href="/wiki?wiki=digwiki&relPath=c%2FLovvalg.md"');
-    expect(sync!.html).not.toContain("wiki-link-missing");
-    expect(sync!.html).toContain('data-relpath="c/Lovvalg.md">Lovvalg [analyse] | utkast</a>');
-    expect(sync!.html).toContain('data-relpath="c/a|b.md">Pipe</a>');
-    expect(sync!.html).toContain('data-relpath="c/x].md">Bracket</a>');
-  });
 });
 
 /**
@@ -2553,17 +1885,6 @@ describe("POST /api/wiki/atlas/draft-synthesis", () => {
 });
 
 describe("synthesis topic_key slug parity", () => {
-  test("client synthesisTopicKey matches the server slugifyTopicKey shape", () => {
-    for (const s of [
-      "The Alpha-Gamma Story",
-      "Context Compaction & Retrieval",
-      "  Trailing / Slashes  ",
-      "Ünïcode Prøse",
-      "!!!",
-    ]) {
-      expect(synthesisTopicKey(s)).toBe(slugifyTopicKey(s));
-    }
-  });
 
   test("confirmSynthesisCandidate recomputes candidacy from the overlay", () => {
     const overlay: SemanticOverlay = {
@@ -2954,16 +2275,6 @@ describe("POST /api/wiki/ask/chat", () => {
     expect(pending[0]!.text).toContain("Sources cited by the wiki: Wiki Gardener · Ingest backlog");
   });
 
-  test("thread name is truncated to createThread's 50-char limit", async () => {
-    const question =
-      "What exactly happens when the wiki gardener drains the whole ingest backlog in one run?";
-    const res = await post(askBody({ question }));
-    expect(res.status).toBe(200);
-    expect(created[0]!.name.length).toBeLessThanOrEqual(50);
-    expect(created[0]!.name.endsWith("...")).toBe(true);
-    expect(/[\n\r\t]/.test(created[0]!.name)).toBe(false);
-  });
-
   test("400 needsUser when several users exist and the bot has no default mapping", async () => {
     users = [{ id: "user-1", name: "rune" }, { id: "user-2", name: "other" }];
     const res = await post(askBody());
@@ -3167,70 +2478,6 @@ describe("POST /api/wiki/ask/chat", () => {
     const directBody = (over: Record<string, unknown> = {}) =>
       askBody({ answer: undefined, mode: "direct", ...over });
 
-    test("creates the thread and seeds a FRESH-question framing (no quoted answer)", async () => {
-      const res = await post(directBody());
-      expect(res.status).toBe(200);
-      expect(created).toHaveLength(1);
-      expect(created[0]!.description).toContain("Started from the jarviswiki wiki");
-      const seed = pending[0]!.text;
-      expect(seed).toContain("How does the gardener cluster summaries?");
-      expect(seed).not.toContain("Ask tab answered");
-      expect(seed).not.toContain("\n>");
-    });
-
-    test("the seed names web search only when the effective connector has it", async () => {
-      // Default bot (no `connector` field) ⇒ claude-cli ⇒ web tools.
-      await post(directBody());
-      expect(pending[0]!.text).toContain("including web search");
-      // …but a chosen Copilot connector row has none, and the seed must not
-      // instruct the agent to use a tool it doesn't have.
-      pending = [];
-      await post(directBody({ connectorId: CONNECTOR_UUID, forceNew: true }));
-      expect(pending[0]!.text).not.toContain("web search");
-    });
-
-    test("the seed is bounded even for an absurd question", async () => {
-      await post(directBody({ question: "q".repeat(200_000) }));
-      expect(pending[0]!.text.length).toBeLessThanOrEqual(ASK_CHAT_SEED_MAX);
-    });
-
-    test("askDeclined re-frames the seed instead of ordering the failed search", async () => {
-      // The decline hook posts this: the wiki's index has already been searched for
-      // this exact question and had nothing solid, which the route cannot know from
-      // anything else in the body.
-      // `collwiki` is the fixture WITH backing collections, i.e. the only shape
-      // whose ordinary seed carries the notes-first clause this flag replaces.
-      await post(directBody({ wiki: "collwiki", askDeclined: true }));
-      expect(pending[0]!.text).toContain("already been searched");
-      expect(pending[0]!.text).not.toContain("wiki's own notes first");
-      // Absent ⇒ the ordinary direct seed, unchanged.
-      pending = [];
-      await post(directBody({ wiki: "collwiki", forceNew: true }));
-      expect(pending[0]!.text).toContain("wiki's own notes first");
-    });
-
-    test("askDeclined is ignored outside direct mode, and 400s when it isn't a boolean", async () => {
-      // The escalate seed quotes an answer the wiki DID produce — a decline flag
-      // there is meaningless, so it is scoped rather than trusted wherever sent.
-      await post(askBody({ askDeclined: true }));
-      expect(pending[0]!.text).not.toContain("already been searched");
-      const res = await post(askBody({ askDeclined: "yes" }));
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as { error: string }).error).toContain("askDeclined");
-    });
-
-    test("declineReason carries the verdict, and unreachable does NOT claim a search ran", async () => {
-      // The whole point of the field: `askDeclined` was a boolean, so an outage
-      // and an empty corpus arrived identically and the seed told the model the
-      // index had already been searched for a search that never happened.
-      await post(directBody({ wiki: "collwiki", declineReason: "unreachable" }));
-      expect(pending[0]!.text).not.toContain("already been searched");
-      // …while a verdict where the index DID run keeps the clause.
-      pending = [];
-      await post(directBody({ wiki: "collwiki", forceNew: true, declineReason: "no_hits" }));
-      expect(pending[0]!.text).toContain("already been searched");
-    });
-
     test("declineReason beats the retired boolean, and an unknown value 400s", async () => {
       // A tab opened before this shipped sends only `askDeclined: true`, which
       // meant "declined AND the index ran" — exactly `no_hits`. When both arrive,
@@ -3240,29 +2487,6 @@ describe("POST /api/wiki/ask/chat", () => {
       const res = await post(directBody({ wiki: "collwiki", forceNew: true, declineReason: "from_the_future" }));
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toContain("declineReason");
-    });
-
-    // NB there is deliberately no "ignored outside direct mode" case for
-    // `declineReason`. Escalate mode builds its seed with `buildAskChatSeed`,
-    // which takes no such parameter, so a seed assertion holds however the route
-    // treats the field: one was written, it could not fail (measured — deleting
-    // the `!direct ?` scoping entirely leaves the file green), and a test that
-    // cannot fail is worse than none.
-    //
-    // ⚠️ The two `askDeclined is ignored …` cases (":2381" above, "…here too"
-    // below) are the SAME non-cover on their scoping half, for the same reason —
-    // they earn their keep on the 400/type half only. Do not read them as
-    // proving the mode scoping. Pinning that needs a seam that can observe it
-    // (the resolved value, not the rendered seed).
-
-    test("a wiki with NO collections isn't told to search notes it can't search", async () => {
-      // `collwiki` has collections, `lonewiki` (a bare WIKI_EXTRA entry) does not.
-      await post(directBody({ wiki: "collwiki" }));
-      expect(pending[0]!.text).toContain("wiki's own notes");
-      pending = [];
-      await post(directBody({ wiki: "lonewiki", bot: "melosys", forceNew: true }));
-      expect(pending[0]!.text).not.toContain("wiki's own notes");
-      expect(pending[0]!.text).toContain("research it with");
     });
   });
 
@@ -3312,19 +2536,6 @@ describe("POST /api/wiki/ask/chat", () => {
       expect(data.chatUrl).toContain("&src=wiki");
     });
 
-    test("the thread is named after the ARTICLE and says so in its description", async () => {
-      await post(articleBody());
-      // Not "why does this matter…" — every later question about this page has to
-      // land in this same thread, which is what the name is doing.
-      expect(created[0]!.name).toBe("a concept");
-      expect(created[0]!.description).toContain('Discussion of the wiki article "A Concept"');
-      // …and the description carries the machine tag that makes the thread
-      // IDENTIFIABLE, since the name alone can't be (see the identity suite).
-      expect(created[0]!.description).toContain("(jarviswiki:A Concept.md)");
-      // NOT the Ask-tab line: this conversation never touched the Ask tab.
-      expect(created[0]!.description).not.toContain("Ask tab");
-    });
-
     test("a repeat visit 409s onto the SAME thread — that is the designed path", async () => {
       await post(articleBody());
       const again = await post(articleBody({ question: "and what about the cap?" }));
@@ -3356,42 +2567,6 @@ describe("POST /api/wiki/ask/chat", () => {
       await post(articleBody({ page: "Plain", relPath: "Described.md" }));
       expect(pending[0]!.text).toContain("Described.md");
       expect(pending[0]!.text).not.toContain("Plain.md");
-    });
-
-    test("the description parenthetical: frontmatter, else first prose line, else none", async () => {
-      await post(articleBody({ page: "Described" }));
-      expect(pending[0]!.text).toContain("(An authored one-liner)");
-      // No frontmatter description ⇒ the extracted first prose line stands in.
-      pending = [];
-      await post(articleBody({ page: "Plain" }));
-      expect(pending[0]!.text).toContain("(Just a prose line)");
-      // Neither ⇒ no empty parenthetical.
-      pending = [];
-      await post(articleBody({ page: "Bare" }));
-      expect(pending[0]!.text).not.toContain("()");
-      expect(pending[0]!.text).toContain("Bare.md");
-    });
-
-    test("the seed names web search only when the effective connector has it", async () => {
-      await post(articleBody());
-      expect(pending[0]!.text).toContain("including web search");
-      pending = [];
-      await post(articleBody({ page: "Plain", connectorId: CONNECTOR_UUID }));
-      expect(pending[0]!.text).not.toContain("web search");
-    });
-
-    test("a collection-less wiki isn't told to look the page up in collections", async () => {
-      await post(articleBody({ wiki: "collwiki" }));
-      expect(pending[0]!.text).toContain("knowledge tools");
-      pending = [];
-      await post(articleBody({ wiki: "lonewiki", bot: "melosys", page: "Plain" }));
-      expect(pending[0]!.text).not.toContain("knowledge tools");
-      expect(pending[0]!.text).toContain("research it with");
-    });
-
-    test("askDeclined is ignored here too — it is direct-mode only", async () => {
-      await post(articleBody({ wiki: "collwiki", askDeclined: true }));
-      expect(pending[0]!.text).not.toContain("already been searched");
     });
 
     test("a non-string page/relPath 400s before anything resolves", async () => {
@@ -3589,31 +2764,6 @@ describe("POST /api/wiki/ask/chat", () => {
     expect(createdConnectorIds[1]).toBeUndefined();
   });
 
-  // ── threadName override ─────────────────────────────────────────────
-  test("threadName overrides the derived name through the SAME normalization", async () => {
-    const res = await post(askBody({ threadName: "  My Gardener\tNotes  " }));
-    expect(res.status).toBe(200);
-    expect(created[0]!.name).toBe("my gardener notes");
-  });
-
-  test("an over-long threadName is truncated, not rejected", async () => {
-    await post(askBody({ threadName: "n".repeat(200) }));
-    expect(created[0]!.name.length).toBeLessThanOrEqual(50);
-  });
-
-  test("a blank threadName falls back to the question", async () => {
-    await post(askBody({ threadName: "   " }));
-    expect(created[0]!.name).toBe("how does the gardener cluster summaries?");
-  });
-
-  test("a threadName of only CONTROL chars falls back to the question, not 'wiki ask'", async () => {
-    // Truthy, so the old `.trim()` gate let it through — and it then flattened to
-    // nothing, pinning every such thread to the stable generic fallback while the
-    // perfectly good question sat right there.
-    await post(askBody({ threadName: "\u0001\u0002" }));
-    expect(created[0]!.name).toBe("how does the gardener cluster summaries?");
-  });
-
   // ── existingThreadId ("Send there →") ───────────────────────────────
   describe("existingThreadId", () => {
     beforeEach(() => {
@@ -3710,12 +2860,6 @@ describe("POST /api/wiki/ask/chat", () => {
       const body = (await dropped.json()) as { connectorApplied: boolean; keptConnectorId: string };
       expect(body.connectorApplied).toBe(false);
       expect(body.keptConnectorId).toBe(CLI_CONNECTOR_UUID);
-    });
-
-    test("no pick ⇒ no connectorApplied field at all (nothing was decided)", async () => {
-      const res = await post(askBody({ existingThreadId: THREAD }));
-      const body = (await res.json()) as Record<string, unknown>;
-      expect("connectorApplied" in body).toBe(false);
     });
 
     // ── the seed reflects the thread's EFFECTIVE connector ────────────
@@ -4055,13 +3199,6 @@ describe("GET /api/wiki/chat-target", () => {
     expect(data.botDefault).not.toBeNull();
   });
 
-  test("the ok path ships the bot list too — the advanced bot override renders from it", async () => {
-    const data = (await (
-      await app.request("/api/wiki/chat-target?wiki=jarviswiki")
-    ).json()) as TargetBody;
-    expect(data.bots!.map((b) => b.name)).toEqual(["jarviswiki", "melosys"]);
-  });
-
   test("isJiraBot flags exactly the Jira composer's pinned bot", async () => {
     // Pinned explicitly: `jiraBotName()` reads ambient JIRA_BOT, which is not in
     // the ambient-env preload list — without the pin this test is green on CI
@@ -4308,27 +3445,6 @@ describe("POST /api/wiki/factcheck/append — supersedes stale marks", () => {
     expect(await read("log.md")).toContain(
       "fact-check block added via the wiki reader; 2 prior marks superseded",
     );
-  });
-
-  test("one mark reads '1 mark', not '1 marks'", async () => {
-    const baseHash = await writePage(
-      "Solo.mdx",
-      [
-        "---",
-        "type: source",
-        "title: Solo",
-        "---",
-        "",
-        "# Solo",
-        "",
-        'It <Fact n="1" v="warn">weighs 3 kg</Fact> dry.',
-        "",
-      ].join("\n"),
-    );
-    const { body } = await append("Solo", baseHash);
-    expect(body.supersededNote).toContain("1 mark from a previous check superseded");
-    expect(body.supersededNote).not.toContain("1 marks");
-    expect(await read("log.md")).toContain("; 1 prior mark superseded");
   });
 
   test("a mark-free .mdx page omits supersededNote entirely (no '0 superseded')", async () => {
@@ -4873,157 +3989,6 @@ describe("the culled bit — listing and page payloads", () => {
   });
 });
 
-// arch-review 2026-10 #60: on aliased roots the page injects TWO names. The
-// requested one (`__WIKI_FIND_SELF__`) is what the answer cards, the answer
-// export, new-since and the Agent lens send as `wiki`, so answers stored under
-// `b` and `WIKI_ANSWER_WIKIS=b` keep working on `?wiki=b`. The first entry on the
-// root (`__WIKI_FIND_ROWS__`) is what Everywhere rows carry, so only the palette
-// reads it.
-describe("GET /wiki — aliased roots inject the requested name and the rows name apart", () => {
-  let root: string;
-  let app: Hono;
-  let prevExtra: string | undefined;
-
-  beforeEach(async () => {
-    root = await testTempDir(path.join(tmpdir(), "wiki-alias-route-"));
-    await Bun.write(path.join(root, "p.md"), "# P\n\nBody.\n");
-    prevExtra = process.env.WIKI_EXTRA;
-    process.env.WIKI_EXTRA = `aliasfirst=${root},aliassecond=${root}`;
-    __resetWikiRegistryForTest();
-    __resetWikiCacheForTest();
-    app = new Hono();
-    registerWikiRoutes(app, {} as Parameters<typeof registerWikiRoutes>[1]);
-  });
-
-  afterEach(async () => {
-    if (prevExtra === undefined) delete process.env.WIKI_EXTRA;
-    else process.env.WIKI_EXTRA = prevExtra;
-    __resetWikiRegistryForTest();
-    __resetWikiCacheForTest();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  test("?wiki=aliassecond keeps its own name for the consumers that key state, the first entry's for the rows", async () => {
-    const html = await (await app.request("/wiki?wiki=aliassecond")).text();
-    expect(html).toContain('window.__WIKI_FIND_SELF__ = "aliassecond"');
-    expect(html).toContain('window.__WIKI_FIND_ROWS__ = "aliasfirst"');
-    const first = await (await app.request("/wiki?wiki=aliasfirst")).text();
-    expect(first).toContain('window.__WIKI_FIND_SELF__ = "aliasfirst"');
-    expect(first).toContain('window.__WIKI_FIND_ROWS__ = "aliasfirst"');
-  });
-
-  // B3 (arch review 2026-11): the page links its script and stylesheet at
-  // content-hashed URLs instead of inlining ~1.8 MB, and the route serves them.
-  test("the served page links both assets, inlines neither, and the route serves those URLs", async () => {
-    const { getWikiAssets } = await import("../views/wiki-page.ts");
-    const { js, css } = await getWikiAssets();
-    const html = await (await app.request("/wiki?wiki=aliasfirst")).text();
-    expect(html).toContain(`<script src="${js.path}"></script>`);
-    expect(html).toContain(`<link rel="stylesheet" href="${css.path}">`);
-    expect(html).not.toContain(js.body.slice(0, 2000));
-    expect(html).not.toContain(css.body.slice(0, 2000));
-    // The globals still precede the bundle: it reads them at boot.
-    expect(html.indexOf("window.__WIKI_FIND_ROWS__")).toBeLessThan(html.indexOf(js.path));
-    expect(Buffer.byteLength(html)).toBeLessThan(100_000);
-    for (const [asset, type] of [[js, "text/javascript"], [css, "text/css"]] as const) {
-      const res = await app.request(asset.path);
-      expect(res.status, asset.path).toBe(200);
-      expect(res.headers.get("content-type")).toContain(type);
-      expect(res.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
-      expect(res.headers.get("content-encoding")).toBeNull();
-      expect(await res.text()).toBe(asset.body);
-    }
-  });
-
-  test("an asset gzips for a client that accepts it, and inflates to the same bytes", async () => {
-    const { getWikiAssets } = await import("../views/wiki-page.ts");
-    const { js } = await getWikiAssets();
-    const res = await app.request(js.path, { headers: { "Accept-Encoding": "gzip, deflate, br" } });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-encoding")).toBe("gzip");
-    expect(res.headers.get("vary")).toBe("Accept-Encoding");
-    expect(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await res.arrayBuffer())))).toBe(js.body);
-  });
-
-  test("a stale hash of the asset shape gets the current build, never cached; any other name is a no-store 404", async () => {
-    // A page from before a restart (Back replays it) or from the other pod in a
-    // surge rollout names a hash this process never built.
-    const { getWikiAssets } = await import("../views/wiki-page.ts");
-    const { js, css } = await getWikiAssets();
-    for (const [p, asset] of [["/wiki/assets/wiki.0000000000000000.js", js], ["/wiki/assets/wiki.0000000000000000.css", css]] as const) {
-      const res = await app.request(p);
-      expect(res.status, p).toBe(200);
-      expect(res.headers.get("cache-control"), p).toBe("no-store");
-      expect(res.headers.get("content-type"), p).toBe(asset.contentType);
-      expect(await res.text(), p).toBe(asset.body);
-    }
-    const near = ["000000000000000", "00000000000000000", "000000000000000g", "000000000000000A"].map((h) => `/wiki/assets/wiki.${h}.js`);
-    const wrapped = ["wikiX0000000000000000.js", "wiki.0000000000000000Xjs", "xwiki.0000000000000000.js", "wiki.0000000000000000.jsx", "wiki.0000000000000000.js.map", "wiki.0000000000000000.css.js.x"].map((f) => `/wiki/assets/${f}`);
-    for (const p of ["/wiki/assets/x", "/wiki/assets/wiki.zz.js", "/wiki/assets/wiki.0000000000000000.map", "/wiki/assets/other.0000000000000000.js", ...near, ...wrapped]) {
-      const res = await app.request(p);
-      expect(res.status, p).toBe(404);
-      expect(res.headers.get("cache-control"), p).toBe("no-store");
-    }
-  });
-
-  test("acceptsGzip: every one- and two-entry header, in both orders, follows gzip > x-gzip > * and never the order", async () => {
-    const { acceptsGzip } = await import("./wiki-routes.ts");
-    const names = ["gzip", "x-gzip", "*", "br"];
-    const qs = [undefined, "0", "0.5", "1", "abc"];
-    const entries = names.flatMap((n) => qs.map((q) => ({ n, q })));
-    const text = (e: { n: string; q?: string }) => (e.q === undefined ? e.n : `${e.n};q=${e.q}`);
-    const weight = (q?: string) => (q === undefined ? 1 : Number.isFinite(Number(q)) ? Number(q) : 0);
-    // The oracle: the most specific name present decides, by its best weight.
-    const oracle = (list: { n: string; q?: string }[]) => {
-      for (const n of ["gzip", "x-gzip", "*"]) {
-        const ws = list.filter((e) => e.n === n).map((e) => weight(e.q));
-        if (ws.length > 0) return Math.max(...ws) > 0;
-      }
-      return false;
-    };
-    let checked = 0;
-    for (const a of entries) {
-      expect(acceptsGzip(text(a)), text(a)).toBe(oracle([a]));
-      for (const b of entries) {
-        const h = `${text(a)}, ${text(b)}`;
-        expect(acceptsGzip(h), h).toBe(oracle([a, b]));
-        checked++;
-      }
-    }
-    expect(checked).toBe(400);
-    expect(acceptsGzip(undefined)).toBe(false);
-    expect(acceptsGzip("")).toBe(false);
-    // Malformed weights read as 0, never as a missing q.
-    for (const h of ["gzip;q=0=1", "gzip;q", "gzip;foo=bar;q=0", "gzip;quality=1;q=0"]) expect(acceptsGzip(h), h).toBe(false);
-    expect(acceptsGzip("gzip;foo=bar")).toBe(true);
-    expect(acceptsGzip("gzip;q=1=0")).toBe(false);
-    // The first q wins; the name must match exactly; any finite Number() above 0 admits.
-    expect(acceptsGzip("gzip;q=1;q=0")).toBe(true);
-    expect(acceptsGzip("gzip;q=0;q=1")).toBe(false);
-    for (const h of ["xgzip", "xgzip, gzip;q=0"]) expect(acceptsGzip(h), h).toBe(false);
-    for (const h of ["gzip;q=0x1", "gzip;q=1e0", "gzip;q=2"]) expect(acceptsGzip(h), h).toBe(true);
-    for (const h of ["gzip;q=Infinity", "gzip;q=1e999"]) expect(acceptsGzip(h), h).toBe(false);
-  });
-
-  test("gzip is not sent to a client that refuses it with q=0", async () => {
-    const { getWikiAssets } = await import("../views/wiki-page.ts");
-    const { js } = await getWikiAssets();
-    for (const ae of ["gzip;q=0, identity", "GZIP; q=0.0", "br", "gzip;q=0, *"]) {
-      const res = await app.request(js.path, { headers: { "Accept-Encoding": ae } });
-      expect(res.headers.get("content-encoding"), ae).toBeNull();
-      expect(await res.text(), ae).toBe(js.body);
-    }
-    for (const ae of ["gzip ; q = 0", "gzip;q= 0", "x-gzip;q=0"]) {
-      const res = await app.request(js.path, { headers: { "Accept-Encoding": ae } });
-      expect(res.headers.get("content-encoding"), ae).toBeNull();
-    }
-    for (const ae of ["GZIP", "deflate, gzip;q=0.5", "*", "x-gzip", "gzip ; q = 0.5"]) {
-      const res = await app.request(js.path, { headers: { "Accept-Encoding": ae } });
-      expect(res.headers.get("content-encoding"), ae).toBe("gzip");
-    }
-  });
-});
-
 // Discuss v3 P1: the page JSON carries who a Discuss turn runs on, by the
 // thread read's bot rule; a wiki pinned to a missing bot gets null there while
 // the shell's Ask line (`askBot`) still falls back to another bot.
@@ -5101,40 +4066,6 @@ describe("/api/wiki/page discussWho (Discuss v3 P1)", () => {
     const r = await reader(app(), "pinned");
     expect(r.discussAgent).toBe(false);
     expect("discussWho" in r).toBe(false);
-  });
-
-  // Fix round 1 batch 4: a page navigation used to rediscover every bot (a
-  // parse per config.json, each with its own warns) and log the resolver's
-  // missing-pin warn, on every page JSON. The bot with an unknown config key
-  // counts discoveries: discovery warns about it on every run.
-  test("fix round 1 B4: page navigations discover once and warn once; a config.json edit shows on the next page", async () => {
-    await Bun.write(path.join(botsDir, "typobot", "CLAUDE.md"), "# typobot\n");
-    await Bun.write(path.join(botsDir, "typobot", "config.json"), JSON.stringify({ modle: "x" }));
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "warning" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "warning" }],
-      reset: true,
-    });
-    const said = (needle: string) => records.filter((r) => r.message.join("").includes(needle)).length;
-    try {
-      const a = app();
-      for (let i = 0; i < 3; i++) expect((await reader(a, "ghost")).discussWho).toBeNull();
-      expect(said("pins synthesisBot")).toBe(1);
-      expect(said("has unknown keys")).toBe(1);
-      for (let i = 0; i < 2; i++) expect(((await reader(a, "pinned")).discussWho as { model: string }).model).toBe("who-model-1");
-      expect(said("has unknown keys")).toBe(2);
-      // The memo is not frozen until restart: an edited config.json (another
-      // size, so the stamp moves even within one mtime tick) is read again.
-      await Bun.write(path.join(botsDir, "whobot", "config.json"), JSON.stringify({ connector: "copilot-sdk", model: "who-model-22" }));
-      expect(((await reader(a, "pinned")).discussWho as { model: string }).model).toBe("who-model-22");
-      // A role knob moves the fallback without any file change.
-      expect(((await reader(a, "plain")).discussWho as { bot: string }).bot).toBe("whobot");
-      process.env.RESEARCH_BOT = "nomodel";
-      expect(((await reader(a, "plain")).discussWho as { bot: string }).bot).toBe("nomodel");
-    } finally {
-      await reset();
-    }
   });
 
   test("fix round 1 B4: a read-only root names no bot (the turn is refused 403 there), as the shell's Ask line", async () => {

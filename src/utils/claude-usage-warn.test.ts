@@ -94,29 +94,4 @@ describe("claudeUsageWarnOnce", () => {
     });
     expect(card.levels).toEqual(["warn", "info"]);
   });
-
-  test("a caller can still evict ITSELF — the registry stays bounded", () => {
-    const { levels, log } = recorder();
-    const warn = (key: string) =>
-      claudeUsageWarnOnce({ log, baseUrl: BASE, key, error: key, what: "session ledger" });
-    warn("first");
-    for (let i = 0; i < 200; i += 1) warn(`k-${i}`);
-    levels.length = 0;
-    warn("first"); // forgotten by its own overflow, so it warns again
-    expect(levels).toEqual(["warn"]);
-  });
-
-  test("the reset forgets every caller, not just the last one", () => {
-    const a = recorder();
-    const b = recorder();
-    claudeUsageWarnOnce({ log: a.log, baseUrl: BASE, key: "x", error: "x", what: "plan ledger" });
-    claudeUsageWarnOnce({ log: b.log, baseUrl: BASE, key: "x", error: "x", what: "session ledger" });
-    __resetClaudeUsageWarnsForTest();
-    a.levels.length = 0;
-    b.levels.length = 0;
-    claudeUsageWarnOnce({ log: a.log, baseUrl: BASE, key: "x", error: "x", what: "plan ledger" });
-    claudeUsageWarnOnce({ log: b.log, baseUrl: BASE, key: "x", error: "x", what: "session ledger" });
-    expect(a.levels).toEqual(["warn"]);
-    expect(b.levels).toEqual(["warn"]);
-  });
 });

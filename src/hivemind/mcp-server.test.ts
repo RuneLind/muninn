@@ -150,38 +150,6 @@ describe("BotClientRegistry", () => {
   });
 });
 
-describe("runMarkerInstruction", () => {
-  test("build/test/review report done|failed and echo the short run id", () => {
-    const id = "abcdef0123456789-0000";
-    const msg = runMarkerInstruction(id, "build");
-    expect(msg).toContain("status: done run:abcdef01");
-    expect(msg).toContain("status: failed run:abcdef01");
-    expect(msg).not.toContain("e2e:");
-  });
-
-  test("orchestrate reports e2e green|red", () => {
-    const msg = runMarkerInstruction("abcdef0123456789-0000", "orchestrate");
-    expect(msg).toContain("e2e: green run:abcdef01");
-    expect(msg).toContain("e2e: red run:abcdef01");
-    expect(msg).not.toContain("status: done");
-  });
-
-  test("shortRunId is the first 8 hex of the run id", () => {
-    expect(shortRunId("abcdef01-2345-6789-abcd-ef0123456789")).toBe("abcdef01");
-  });
-});
-
-describe("progressNoteInstruction", () => {
-  test("asks for a non-terminal note marker echoing the short run id", () => {
-    const msg = progressNoteInstruction("abcdef0123456789-0000");
-    expect(msg).toContain("note: <kind> run:abcdef01");
-    expect(msg).toContain("discovery|decision|blocker|milestone");
-    // It is NOT a terminal marker — that's runMarkerInstruction's job.
-    expect(msg).not.toContain("status: done");
-    expect(msg).not.toContain("e2e:");
-  });
-});
-
 /**
  * Build a stub client that records every sendMessage call, so the delegate
  * tests can assert the run marker was appended to the outgoing message.

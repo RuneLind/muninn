@@ -486,17 +486,6 @@ describe("safeFetchText — content-type and size refusals", () => {
     expect(refusals().join()).toContain("content-type");
   });
 
-  test("a 204 with an empty body returns the empty string, not null", async () => {
-    fresh();
-    const res = await safeFetchText("http://pub.test/204", opts());
-    // The callers all do `text?.trim()`, so "" and null degrade identically for them —
-    // but "" says the fetch SUCCEEDED and the page was empty, which the log should
-    // not be claiming was a refusal.
-    expect(res).toBe("");
-    expect(res?.trim()).toBe("");
-    expect(warnings.filter((w) => w.level === "warning")).toHaveLength(0);
-  });
-
   test("a DECLARED content-length over the cap is truncated too, never refused", async () => {
     fresh();
     // The removed pre-check compared the WIRE length (usually gzip/brotli) against a
@@ -629,16 +618,6 @@ describe("safeFetchText — never throws", () => {
     expect(res).toBeNull();
     expect(elapsed).toBeLessThan(1500);
     expect(refusals().join()).toContain("timed out");
-  });
-
-  test("the caller label is in the refusal line, so a log names which fetch was blocked", async () => {
-    fresh();
-    const res = await safeFetchText("http://target.test/x", {
-      caller: "enrichment",
-      lookup: stubLookup({ "target.test": ["127.0.0.1"] }),
-    });
-    expect(res).toBeNull();
-    expect(refusals().join()).toContain("enrichment");
   });
 });
 

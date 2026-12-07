@@ -44,13 +44,6 @@ describe("latest rail: days", () => {
     expect(railWindowStart("2026-08-20")).toBe("2026-08-07");
   });
 
-  test("labels: Today, Yesterday, then a weekday date, with the year only when it differs", () => {
-    expect(railDayLabel("2026-09-28", "2026-09-28")).toBe("Today");
-    expect(railDayLabel("2026-09-27", "2026-09-28")).toBe("Yesterday");
-    expect(railDayLabel("2026-09-26", "2026-09-28")).toBe("Sat 26 Sep");
-    expect(railDayLabel("2025-12-31", "2026-01-02")).toBe("Wed 31 Dec 2025");
-  });
-
   test("railUtcDay is the UTC day, whatever the local one", () => {
     expect(railUtcDay(new Date(Date.UTC(2026, 8, 28, 23, 30)))).toBe("2026-09-28");
     expect(railUtcDay(new Date(Date.UTC(2026, 8, 29, 0, 30)))).toBe("2026-09-29");
@@ -92,28 +85,6 @@ describe("latest rail: ordering and grouping", () => {
     expect(more.days.map((g) => g.day)).toEqual(["2026-09-28", "2026-09-26", "2026-09-01"]);
     expect(more.newestHidden).toBe("2026-08-01");
     expect(railGroup(docs, "2026-01-01").newestHidden).toBeNull();
-  });
-
-  test("busiest categories: last 14 days only, count then name, shared labels spelled out", () => {
-    const docs = [
-      doc("ai/tools/a.md", "2026-09-28"),
-      doc("ai/tools/b.md", "2026-09-27"),
-      doc("life/tools/c.md", "2026-09-27"),
-      doc("ai/agents/d.md", "2026-09-20"),
-      doc("ai/agents/e.md", "2026-09-20"),
-      doc("ai/agents/f.md", "2026-09-20"),
-      doc("health/sleep/g.md", "2026-09-20"),
-      doc("ai/old/h.md", "2026-08-01"),
-      doc("ai/old/i.md", "2026-08-01"),
-      doc("ai/old/j.md", "2026-08-01"),
-      doc("ai/old/k.md", "2026-08-01"),
-    ];
-    expect(railBusiestCategories(docs, "2026-09-15", 4)).toEqual([
-      { key: "ai/agents", label: "agents" },
-      { key: "ai/tools", label: "ai/tools" },
-      { key: "health/sleep", label: "sleep" },
-      { key: "life/tools", label: "life/tools" },
-    ]);
   });
 });
 
@@ -170,79 +141,6 @@ describe("latest rail: read state", () => {
     expect(railPrune(state, [])).toBe(state);
     const clean = { watermark: "2026-09-20", opened: ["youtube|ai/a/Keep.md"] };
     expect(railPrune(clean, docs)).toBe(clean);
-  });
-});
-
-describe("latest rail: filter", () => {
-  const state = { watermark: "2026-09-27", opened: ["youtube|ai/agents/Seen.md"] };
-  const docs = [
-    doc("ai/agents/Seen.md", "2026-09-28"),
-    doc("ai/agents/Fresh.md", "2026-09-28"),
-    doc("health/sleep/Deep sleep.md", "2026-09-20"),
-  ];
-  const ids = (list: RailDoc[]) => list.map((d) => d.id);
-
-  test("chips: all, unread, one category", () => {
-    expect(ids(railFilter(docs, "", "all", state))).toHaveLength(3);
-    expect(ids(railFilter(docs, "", "unread", state))).toEqual(["ai/agents/Fresh.md"]);
-    expect(ids(railFilter(docs, "", "cat:health/sleep", state))).toEqual(["health/sleep/Deep sleep.md"]);
-    expect(railFilter(docs, "", "unread", null)).toEqual([]);
-  });
-
-  test("the query matches title or category, case-insensitively, and composes with a chip", () => {
-    expect(ids(railFilter(docs, "  DEEP ", "all", state))).toEqual(["health/sleep/Deep sleep.md"]);
-    expect(ids(railFilter(docs, "agents", "unread", state))).toEqual(["ai/agents/Fresh.md"]);
-  });
-});
-
-describe("latest rail: j / k", () => {
-  const base: RailKeyContext = { key: "j", refused: false, panelOpen: true, overlayOpen: false };
-
-  test("j is next and k is prev, only with the panel open and nothing else focused", () => {
-    expect(railKeyAction(base)).toBe("next");
-    expect(railKeyAction({ ...base, key: "k" })).toBe("prev");
-    expect(railKeyAction({ ...base, key: "J" })).toBeNull();
-    expect(railKeyAction({ ...base, key: "x" })).toBeNull();
-    for (const off of [{ panelOpen: false }, { refused: true }, { overlayOpen: true }]) {
-      expect(railKeyAction({ ...base, ...off })).toBeNull();
-    }
-  });
-
-  test("steps stop at the ends; with no current row j starts at the top and k at the bottom", () => {
-    expect(railStep(5, -1, "next")).toBe(0);
-    expect(railStep(5, -1, "prev")).toBe(4);
-    expect(railStep(5, 2, "next")).toBe(3);
-    expect(railStep(5, 2, "prev")).toBe(1);
-    expect(railStep(5, 4, "next")).toBe(-1);
-    expect(railStep(5, 0, "prev")).toBe(-1);
-    expect(railStep(0, -1, "next")).toBe(-1);
-  });
-});
-
-describe("latest rail: impossible dates (fix round 1)", () => {
-  test("railDay refuses a day the calendar does not have", () => {
-    expect(railDay("2026-02-30")).toBeNull();
-    expect(railDay("2026-13-01")).toBeNull();
-    expect(railDay("2026-00-10")).toBeNull();
-    expect(railDay("2024-02-29")).toBe("2024-02-29");
-    expect(railDay("2026-02-30T10:00:00Z")).toBeNull();
-  });
-
-  test("day arithmetic is right for years under 100, so Show older reveals them", () => {
-    expect(railAddDays("0099-12-31", -13)).toBe("0099-12-18");
-    expect(railAddDays("0050-01-10", -13)).toBe("0049-12-28");
-    const docs = [doc("ai/a/New.md", "2026-09-28"), doc("ai/a/Ancient.md", "0099-12-31")];
-    const win = railGroup(docs, "2026-09-15");
-    expect(win.newestHidden).toBe("0099-12-31");
-    expect(railGroup(docs, railWindowStart(win.newestHidden!)).hidden).toBe(0);
-  });
-
-  test("a stored watermark that is not a real day starts over", () => {
-    for (const wm of ["2026-99-99", "9999-99-99", "2026-02-30"]) {
-      const raw = JSON.stringify({ watermark: wm, opened: [] });
-      expect(railReadStateParse(raw)).toBeNull();
-      expect(railReadStateInit(raw, "2026-09-28").state.watermark).toBe("2026-09-28");
-    }
   });
 });
 

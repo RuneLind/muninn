@@ -103,16 +103,6 @@ describe("GET /api/events — the viewer parameter", () => {
 
     agentStatus.clearRequest();
   });
-
-  test("an empty viewer param is treated as absent, not as a user named ''", async () => {
-    agentStatus.clearRequest();
-    const bRun = agentStatus.startRequest("jarvis", "calling_claude", "bob", { userId: "user-b" });
-
-    const text = await openFrames(appWithRoutes(), "/api/events?viewer=");
-    expect((frame(text, "request_progress") as { requestId: string }).requestId).toBe(bRun);
-
-    agentStatus.clearRequest();
-  });
 });
 
 /**

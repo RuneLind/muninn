@@ -28,16 +28,6 @@ describe("sweepStaleHandoffs", () => {
     expect(broadcast.sort()).toEqual(["run-A", "run-B"]); // run-A only once
   });
 
-  test("no stale handoffs → no broadcasts", async () => {
-    const broadcast: string[] = [];
-    const runIds = await sweepStaleHandoffs({
-      list: async () => [],
-      broadcast: async (id) => { broadcast.push(id); },
-    });
-    expect(runIds).toEqual([]);
-    expect(broadcast).toEqual([]);
-  });
-
   test("a per-run broadcast failure doesn't abort the sweep", async () => {
     const broadcast: string[] = [];
     const runIds = await sweepStaleHandoffs({

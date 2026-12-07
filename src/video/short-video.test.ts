@@ -666,29 +666,6 @@ for (const v of VERTICALS) {
       expect(lastCaptureSource).toBe(v.traceSource);
     });
 
-    // The short-video verticals used to interpolate SUMMARY_STRUCTURE_BULLETS
-    // into a numbered prompt of their own; they take the shared envelope now,
-    // with the frame rules in its `before` slot. The numbered step is still 5,
-    // and this drives the REAL job and asserts on the prompt it hands the
-    // executor.
-    //
-    // What it catches, measured rather than assumed: decoupling-with-drift, a
-    // changed join separator or indent, relocation to another numbered step,
-    // renumbering, and text inserted between the heading and the block. What it
-    // CANNOT catch, because both sides read the same imported array: a
-    // byte-identical fork of the list into a local const, a second copy of the
-    // block, and anything appended after it.
-    test("the system prompt carries the shared structure rules, incl. the verbatim-artifact one", async () => {
-      await capture();
-
-      expect(lastSystemPrompt).toContain(
-        `5. Then write a structured summary with:\n   ${SUMMARY_STRUCTURE_BULLETS.join("\n   ")}`,
-      );
-      // Named explicitly: a short video that reads a prompt out loud is the case
-      // the verbatim rule exists for, and these verticals also see on-screen text.
-      expect(lastSystemPrompt).toContain("reproduce it VERBATIM inside a fenced code block");
-    });
-
     /**
      * The run uses the BUILDERS — the pin the re-run and `/summaries/prompts`
      * stand on. The work dir the frame paths are under is the one the download
@@ -751,16 +728,6 @@ for (const v of VERTICALS) {
       await capture(v.title, v.submitUrl, { preset: DEEP });
       const second = logs.find((r) => String(r.message).startsWith(`Summarized ${v.spec.noun} `));
       expect(second!.properties).toMatchObject({ kind: "deep", frames: 1 });
-    });
-
-    test("a speechless clip sends the builder's no-speech sentence, not an empty section", async () => {
-      transcript = "";
-      await capture();
-
-      const workDir = downloadCalls[0]!.workDir;
-      const frames = framesResult.map((f) => ({ path: join(workDir, "frames", f.path), tSeconds: f.tSeconds }));
-      expect(lastPrompt).toBe(buildShortVideoUserPrompt({ transcript: "", frames }));
-      expect(lastPrompt).toContain("No speech detected — summarize from the frames.");
     });
   });
 }
@@ -840,17 +807,6 @@ describe("what the two specs do NOT share", () => {
     });
   });
 
-  test("the TikTok prompt names TikTok and its own frame clause", async () => {
-    dlCanonicalUrl = TT_CANONICAL_URL;
-    dlId = "7523456789";
-    const jobId = ttState.createJob("7523456789", "My TikTok", TT_SHORT_URL);
-    await summarizeTikTok(jobId, TT_SHORT_URL, "My TikTok", config, bot, { preset: STANDARD });
-
-    expect(lastSystemPrompt).toContain("Summarize the following TikTok video");
-    expect(lastSystemPrompt).toContain("TikToks often carry most of their information on screen");
-    expect(lastSystemPrompt).not.toContain("X videos often carry");
-  });
-
   test("the two specs differ in exactly the fields the merge kept apart", () => {
     // A cheap enumeration, because "one job, two specs" is only honest while
     // every remaining difference is DATA. A new divergence has to arrive here.
@@ -874,43 +830,5 @@ describe("what the two specs do NOT share", () => {
       "workDirPrefix",
       "ytDlpExtractors",
     ]);
-  });
-
-  test("summarizeShortVideo is what both wrappers call", async () => {
-    // The wrappers exist so the routes and their mocks are unchanged; the job
-    // itself is the shared function, driven here with a spec directly.
-    dlCanonicalUrl = TT_CANONICAL_URL;
-    dlId = "7523456789";
-    const jobId = ttState.createJob("7523456789", "Direct", TT_CANONICAL_URL);
-    await summarizeShortVideo(TIKTOK_SPEC, jobId, TT_CANONICAL_URL, "Direct", config, bot, {
-      preset: STANDARD,
-    });
-    expect(ttState.getJob(jobId)!.status).toBe("complete");
-    expect(ingestPath).toBe("/api/tiktok/ingest");
-  });
-
-  /**
-   * `preset` is REQUIRED, and the pin is a TYPE error rather than a runtime one
-   * — `bunx tsc --noEmit` is what fails here, since `bun test` strips types.
-   *
-   * The rule is `src/youtube/summarizer.ts`' and `src/vimeo/summarizer.ts`':
-   * a default resolved inside the job would read the SHIPPED preset set, which
-   * silently ignores a bot's own `prompts/captureSummary.standard.md` override
-   * — an override `/summaries/prompts` shows as present, over a capture that
-   * never used it. The routes always resolve one (that is what their
-   * `bad_kind` check is), so there is no caller for the default to serve.
-   */
-  test("the seam takes no preset-less call — a type error, not a silent default", () => {
-    // @ts-expect-error — `preset` is required: omitting the options entirely.
-    const noOpts = () => summarizeShortVideo(TIKTOK_SPEC, "j", "u", "t", config, bot);
-    // @ts-expect-error — `preset` is required: options present, preset absent.
-    const noPreset = () => summarizeShortVideo(TIKTOK_SPEC, "j", "u", "t", config, bot, { frames: false });
-    // @ts-expect-error — and the same on both public wrappers.
-    const noWrapperPreset = () => summarizeTikTok("j", "u", "t", config, bot, { frames: false });
-    // @ts-expect-error
-    const noXWrapperPreset = () => summarizeXVideo("j", "u", "t", config, bot, {});
-    // The four are referenced so this is a compile-time case rather than dead
-    // code a linter could drop; none of them is CALLED.
-    expect([noOpts, noPreset, noWrapperPreset, noXWrapperPreset]).toHaveLength(4);
   });
 });

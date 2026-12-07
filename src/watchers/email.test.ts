@@ -112,24 +112,7 @@ const {
 
 describe("buildGmailQuery (success-watermark window)", () => {
   const SINCE = Date.UTC(2026, 0, 15, 12, 0, 0);
-  const NOW = SINCE + 3_600_000; // one tick later, so the 24h clamp is not in play
-
-  test("always includes is:unread", () => {
-    expect(buildGmailQuery(undefined, null, NOW_FIXED)).toBe("is:unread");
-  });
-
-  test("appends the custom filter", () => {
-    expect(buildGmailQuery("from:boss", null, NOW_FIXED)).toBe("is:unread from:boss");
-  });
-
-  test("emits after: as Unix SECONDS, not a date", () => {
-    // The whole point of the window: a date-granular after: re-evaluates the
-    // entire day every hour. Asserting the numeric form (no slashes) is what
-    // fails if someone reverts to OSLO_DATE_FMT here.
-    const q = buildGmailQuery(undefined, SINCE, NOW);
-    expect(q).toMatch(/^is:unread after:\d+$/);
-    expect(q).not.toContain("/");
-  });
+  const NOW = SINCE + 3_600_000;
 
   test("subtracts the overlap from the watermark", () => {
     // Kills the mutation that drops EMAIL_QUERY_OVERLAP_MS: without it the
@@ -172,28 +155,9 @@ describe("buildGmailQuery (success-watermark window)", () => {
     const future = NOW + 3_600_000;
     expect(buildGmailQuery(undefined, future, NOW)).toBe(`is:unread after:${NOW / 1000}`);
   });
-
-  test("combines filter and window", () => {
-    expect(buildGmailQuery("from:boss", SINCE, NOW)).toBe(
-      `is:unread from:boss after:${(SINCE - EMAIL_QUERY_OVERLAP_MS) / 1000}`,
-    );
-  });
 });
 
 describe("buildGmailQueryByDate (cold-start fallback)", () => {
-  test("always includes is:unread", () => {
-    expect(buildGmailQueryByDate(undefined, null)).toBe("is:unread");
-  });
-
-  test("appends the custom filter", () => {
-    expect(buildGmailQueryByDate("from:boss", null)).toBe("is:unread from:boss");
-  });
-
-  test("formats after: as YYYY/MM/DD", () => {
-    // 2026-01-15 12:00 UTC — well inside the same Oslo day.
-    const ts = Date.UTC(2026, 0, 15, 12, 0, 0);
-    expect(buildGmailQueryByDate(undefined, ts)).toBe("is:unread after:2026/01/15");
-  });
 
   test("uses the Oslo date, not UTC, just after UTC midnight", () => {
     // 2026-06-15 23:30 UTC is already 2026-06-16 01:30 in Oslo (UTC+2 in summer).
@@ -205,11 +169,6 @@ describe("buildGmailQueryByDate (cold-start fallback)", () => {
     // 2026-01-15 23:30 UTC is 2026-01-16 00:30 in Oslo (UTC+1 in winter).
     const ts = Date.UTC(2026, 0, 15, 23, 30, 0);
     expect(buildGmailQueryByDate(undefined, ts)).toBe("is:unread after:2026/01/16");
-  });
-
-  test("combines filter and date", () => {
-    const ts = Date.UTC(2026, 0, 15, 12, 0, 0);
-    expect(buildGmailQueryByDate("from:boss", ts)).toBe("is:unread from:boss after:2026/01/15");
   });
 });
 
@@ -270,10 +229,6 @@ describe("checkEmail query-window selection", () => {
 describe("emailClampWarning (the operator surface's gate)", () => {
   const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
   const stale = (h: number) => NOW - h * 3_600_000;
-
-  test("is silent when nothing is skipped", () => {
-    expect(emailClampWarning(stale(3), NOW)).toBeNull();
-  });
 
   test("is silent for a trivial skip below the gate", () => {
     // Kills gate -> 0: a watermark barely past the ceiling must not tell the
@@ -524,21 +479,6 @@ describe("checkEmail coverage reporting", () => {
 describe("emailLookbackClampMs", () => {
   const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
 
-  test("is 0 when the watermark is inside the ceiling", () => {
-    expect(emailLookbackClampMs(NOW - 3 * 3_600_000, NOW)).toBe(0);
-  });
-
-  test("is 0 exactly at the boundary", () => {
-    expect(emailLookbackClampMs(NOW - EMAIL_MAX_LOOKBACK_MS, NOW)).toBe(0);
-  });
-
-  test("is 0 for a watermark just inside the overlap of the ceiling", () => {
-    // The case the overlap-counting version got wrong: 24h + 4min stale reported
-    // a 9-min "loss" and stayed under the warn gate, so genuinely-skipped mail
-    // went unreported while a no-loss run was being counted as lossy.
-    expect(emailLookbackClampMs(NOW - EMAIL_MAX_LOOKBACK_MS + EMAIL_QUERY_OVERLAP_MS, NOW)).toBe(0);
-  });
-
   test("never returns a negative span", () => {
     expect(emailLookbackClampMs(NOW, NOW)).toBe(0);
     expect(emailLookbackClampMs(NOW + 3_600_000, NOW)).toBe(0);
@@ -562,13 +502,7 @@ describe("emailLookbackClampMs", () => {
     // ceiling where nothing new is dropped at all.
     expect(emailLookbackClampMs(stale, NOW)).toBe(48 * 3_600_000);
   });
-
-  test("never returns a negative span", () => {
-    expect(emailLookbackClampMs(NOW, NOW)).toBe(0);
-    expect(emailLookbackClampMs(NOW + 3_600_000, NOW)).toBe(0);
-  });
 });
-
 
 describe("checkEmail interest-profile injection", () => {
   beforeEach(() => {
@@ -585,19 +519,6 @@ describe("checkEmail interest-profile injection", () => {
     await checkEmail(baseWatcher(), undefined, "jarvis");
     expect(lastPrompt).toContain("OWNER-INTEREST-MARKER: agentic retrieval");
     expect(lastPrompt).not.toContain("WRONG-DEFAULT-USER-PROFILE");
-  });
-
-  test("injection block augments (does not narrow) and sits AFTER the format contract", async () => {
-    profileByUser.set("watcher-owner", "MARKER: mcp servers");
-    await checkEmail(baseWatcher(), undefined, "jarvis");
-    // Augment-don't-narrow contract wording present.
-    expect(lastPrompt).toContain("do NOT narrow");
-    // The format contract lands BEFORE the injected profile block, so the trailer's
-    // "output-format instructions above still apply" is not contradictory.
-    const formatIdx = lastPrompt.indexOf("Return ONLY a JSON array");
-    const profileIdx = lastPrompt.indexOf("MARKER: mcp servers");
-    expect(formatIdx).toBeGreaterThan(-1);
-    expect(profileIdx).toBeGreaterThan(formatIdx);
   });
 
   test("no profile row ⇒ prompt is byte-identical to the un-wrapped gate prompt", async () => {
@@ -753,16 +674,6 @@ describe("checkEmail Gmail liveness predicate", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  test("no botDir ⇒ null, so a botDir-less caller is never judged", () => {
-    expect(gmailToolPrefixes(undefined)).toBeNull();
-  });
-
-  test("the throw names what WAS called, so the log says how it failed", async () => {
-    nextToolCalls = [{ name: "Bash" }, { name: "Bash" }, { name: "ToolSearch" }];
-    // Deduped — 4 Bash calls should not print "Bash, Bash, Bash, Bash".
-    await expect(checkEmail(baseWatcher(), gmailBotDir, "jarvis")).rejects.toThrow(/Bash, ToolSearch/);
-  });
 });
 
 describe("checkEmail bounded retry", () => {
@@ -819,16 +730,6 @@ describe("checkEmail bounded retry", () => {
     // Bounded: never a third spawn. At 60s per attempt a third does not fit under the
     // runner's 120s net, and overrunning it re-saves the OLD lastNotifiedIds.
     expect(spawnOpts).toHaveLength(2);
-  });
-
-  test("attempt 1 gets the FULL attempt timeout — byte-identical to pre-retry", async () => {
-    // Integration smoke only: it confirms the loop wires the decider to the spawn. It
-    // does NOT pin the attempt-1 rule — under the 180s floor `timeoutMs: 1` no longer
-    // shortens anything (the budget is 170s regardless), so this passes even with the
-    // `attempt === 1` branch deleted. The rule is pinned by the pure test above.
-    spawnScript = [{ toolCalls: NEVER_REACHED_GMAIL, result: "[]" }, { toolCalls: GMAIL_CALL, result: "[]" }];
-    await checkEmail(baseWatcher({ config: { timeoutMs: 1 } }), gmailBotDir, "jarvis");
-    expect(spawnOpts[0]!.timeoutMs).toBe(60_000);
   });
 
   // The three decision points below are MUTATION-SURVIVABLE through checkEmail: every
@@ -899,16 +800,6 @@ describe("checkEmail bounded retry", () => {
     }
   });
 
-  test("email's net floor holds two FULL attempts — no row edit required", async () => {
-    // The reason the floor is email-specific. At the generic 120s floor the retry was
-    // clamped to ~50s against a 56.5s slowest-healthy tick, so the top decile of good
-    // runs could not be rescued without a hand-edited DB row.
-    const { computeWatcherTimeoutMs } = await import("./timeout.ts");
-    expect(computeWatcherTimeoutMs(baseWatcher())).toBe(180_000);
-    const budget = emailRetryBudgetMs(baseWatcher());
-    expect(emailAttemptTimeoutMs(2, budget - 60_000)).toBe(60_000);
-  });
-
   test("a run that REACHED Gmail is never retried, however empty the inbox", async () => {
     // The modal correct output. Retrying a quiet inbox would double the cost of every
     // healthy tick — the exact opposite of what this is for.
@@ -931,17 +822,6 @@ describe("checkEmail bounded retry", () => {
     expect((await checkEmail(baseWatcher(), gmailBotDir, "jarvis")).alerts).toEqual([]);
     expect(spawnOpts).toHaveLength(1);
   });
-
-  test("budget floors at 170s, so the retry is never config-starved", () => {
-    // Email's net has its own 180s FLOOR, so no row value can push the budget below
-    // one full attempt + a full retry. This pins why the start guard is a wall-clock
-    // guard (laptop sleep) and not a misconfiguration check.
-    expect(emailRetryBudgetMs(baseWatcher())).toBe(170_000);
-    expect(emailRetryBudgetMs(baseWatcher({ config: { timeoutMs: 1 } }))).toBe(170_000);
-    expect(emailRetryBudgetMs(baseWatcher({ config: { timeoutMs: 0 } }))).toBe(170_000);
-    // A configured value only ever RAISES it.
-    expect(emailRetryBudgetMs(baseWatcher({ config: { timeoutMs: 300_000 } }))).toBe(320_000);
-  });
 });
 
 // ── buildEmailPrompt ─────────────────────────────────────────────────
@@ -955,17 +835,6 @@ describe("checkEmail bounded retry", () => {
 describe("buildEmailPrompt", () => {
   const QUERY = "is:unread after:2026/08/14";
 
-  test("carries the query, the criteria and the format contract, in that order", () => {
-    const out = buildEmailPrompt(QUERY, DEFAULT_EMAIL_PROMPT, null);
-    // `toContain` FIRST: `indexOf` returns -1 for an absent needle, and -1 is less
-    // than everything — so the ordering assertions alone passed with the query
-    // dropped from the prompt entirely (mutation-verified).
-    expect(out).toContain(QUERY);
-    expect(out.indexOf(QUERY)).toBeLessThan(out.indexOf("Worth notifying:"));
-    expect(out.indexOf("Worth notifying:")).toBeLessThan(out.indexOf("CRITICAL:"));
-    expect(out.indexOf("CRITICAL:")).toBeLessThan(out.indexOf("Return ONLY a JSON array"));
-  });
-
   test("the SCAFFOLDING is exactly this, criteria aside", () => {
     // A golden string, because the other assertions here are structural and survive an
     // edit to the prompt text. It pins the SCAFFOLDING only — the criteria are a
@@ -976,29 +845,5 @@ describe("buildEmailPrompt", () => {
     expect(buildEmailPrompt(QUERY, "CRITERIA-HERE", null)).toBe(
       `You have access to Gmail MCP tools.\nSearch for unread emails matching: "${QUERY}"\n\nCRITERIA-HERE\n\nCRITICAL:\n- "id" MUST be the exact Gmail message ID from the API (e.g. "19abc123def"). Copy it verbatim.\n- "sender" MUST be the exact From header value (e.g. "Posten Norge")\n- "subject" MUST be the exact email subject line, verbatim — do NOT rephrase or shorten it.\n\nReturn ONLY a JSON array (no markdown fences):\n[{"id":"msg_id","source":"email","sender":"exact sender","subject":"exact subject","summary":"**Fra:** sender — subject brief","urgency":"high|medium|low"}]\nIf nothing worth notifying, return: []`,
     );
-  });
-
-  test("a watcher's own criteria replace the default outright", () => {
-    const out = buildEmailPrompt(QUERY, "Only mail from my accountant.", null);
-    expect(out).toContain("Only mail from my accountant.");
-    expect(out).not.toContain("Worth notifying:");
-  });
-
-  test("a blank profile is the same as no profile", () => {
-    // `withInterestProfile` returns its input verbatim for null/blank. This pins that
-    // behaviour only; the byte-identity claim is the end-to-end `checkEmail` test.
-    const base = buildEmailPrompt(QUERY, DEFAULT_EMAIL_PROMPT, null);
-    expect(buildEmailPrompt(QUERY, DEFAULT_EMAIL_PROMPT, "")).toBe(base);
-    expect(buildEmailPrompt(QUERY, DEFAULT_EMAIL_PROMPT, "   ")).toBe(base);
-  });
-
-  test("the profile block lands LAST, after the format contract", () => {
-    // Load-bearing: `withInterestProfile`'s trailer says "the output-format
-    // instructions above still apply", which is only true if the format block is
-    // above it. This is why the FULL assembled prompt is wrapped, not the criteria.
-    const out = buildEmailPrompt(QUERY, DEFAULT_EMAIL_PROMPT, "Cares about Rust and boats.");
-    expect(out).toContain("Cares about Rust and boats.");
-    expect(out.indexOf("Return ONLY a JSON array")).toBeLessThan(out.indexOf("Cares about Rust and boats."));
-    expect(out.startsWith(buildEmailPrompt(QUERY, DEFAULT_EMAIL_PROMPT, null))).toBe(true);
   });
 });

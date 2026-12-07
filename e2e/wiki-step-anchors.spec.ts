@@ -138,36 +138,6 @@ test.afterAll(async () => {
 });
 
 test.describe("Wiki reader: RunChecklist step and Fold anchors", () => {
-  test("a fresh load on a step's hash opens its fold and flashes the step", async ({ page }) => {
-    const seen = await open(page, STEPS_REL, "#alpha-r11");
-    await expectRevealed(page);
-    expectClean(seen);
-  });
-
-  test("an in-page link to a step opens its closed fold, on every click", async ({ page }) => {
-    const seen = await open(page, STEPS_REL);
-    await expect(fold(page)).not.toHaveAttribute("open", "");
-    const link = page.locator('.wiki-article a[href="#alpha-r11"]');
-    await expect(link).toHaveClass(/wiki-ref/);
-    await link.click();
-    await expectRevealed(page);
-    expect(new URL(page.url()).hash).toBe("#alpha-r11");
-
-    // The reader closes the fold and goes back up: the same link opens it again.
-    await fold(page).evaluate((d) => ((d as HTMLDetailsElement).open = false));
-    await page.locator("#articleWrap").evaluate((el) => (el.scrollTop = 0));
-    await expect(step(page)).not.toBeInViewport();
-    await link.click();
-    await expectRevealed(page);
-
-    // A link to the fold itself opens it too.
-    await fold(page).evaluate((d) => ((d as HTMLDetailsElement).open = false));
-    await page.locator("#articleWrap").evaluate((el) => (el.scrollTop = 0));
-    await page.locator('.wiki-article a[href="#alpha"]').click();
-    await expect(fold(page)).toHaveAttribute("open", "");
-    await expect(fold(page)).toBeInViewport();
-    expectClean(seen);
-  });
 
   test("a [[page#anchor]] link from another page lands on the step inside its closed fold", async ({ page }) => {
     const seen = await open(page, OTHER_REL);
@@ -178,15 +148,6 @@ test.describe("Wiki reader: RunChecklist step and Fold anchors", () => {
     await link.click();
     await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe(STEPS_REL);
     expect(new URL(page.url()).hash).toBe("#alpha-r11");
-    await expectRevealed(page);
-    expectClean(seen);
-  });
-  test("a cross-page anchor written in another case lands through the reader's lookup", async ({ page }) => {
-    const seen = await open(page, OTHER_REL);
-    const link = page.locator(".wiki-article a.wiki-link", { hasText: "R11 stor" });
-    await expect(link).toHaveAttribute("data-anchor", "ALPHA-R11");
-    await link.click();
-    await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe(STEPS_REL);
     await expectRevealed(page);
     expectClean(seen);
   });

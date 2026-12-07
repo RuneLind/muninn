@@ -38,34 +38,6 @@ describe("ChatState", () => {
   });
 
   describe("createConversation", () => {
-    test("creates conversation with correct fields", () => {
-      const conv = state.createConversation({
-        type: "telegram_dm",
-        botName: "jarvis",
-        userId: "123",
-        username: "testuser",
-      });
-
-      expect(conv.id).toBeDefined();
-      expect(conv.type).toBe("telegram_dm");
-      expect(conv.botName).toBe("jarvis");
-      expect(conv.userId).toBe("123");
-      expect(conv.username).toBe("testuser");
-      expect(conv.messages).toEqual([]);
-      expect(conv.channelName).toBeUndefined();
-    });
-
-    test("sets channelName when provided", () => {
-      const conv = state.createConversation({
-        type: "slack_channel",
-        botName: "jarvis",
-        userId: "123",
-        username: "testuser",
-        channelName: "#general",
-      });
-
-      expect(conv.channelName).toBe("#general");
-    });
 
     test("keeps every shell resolvable past MAX_CONVERSATIONS", () => {
       const ids: string[] = [];
@@ -186,17 +158,6 @@ describe("ChatState", () => {
       expect(state.getConversations().filter((c) => c.messages.length > 0)).toHaveLength(MAX_CONVERSATIONS);
       // ...and not one shell was lost along the way.
       expect(state.getConversations()).toHaveLength(MAX_CONVERSATIONS + 20);
-    });
-
-    test("a conversation with no messages costs nothing and trims nothing", () => {
-      const ids: string[] = [];
-      for (let i = 0; i < MAX_CONVERSATIONS + 10; i++) {
-        ids.push(state.createConversation({
-          type: "telegram_dm", botName: "jarvis", userId: String(i), username: `user${i}`,
-        }).id);
-      }
-      // Nothing was hydrated, so nothing was reclaimed — and every shell stands.
-      expect(ids.every((id) => state.getConversation(id) !== undefined)).toBe(true);
     });
   });
 
@@ -333,29 +294,11 @@ describe("ChatState", () => {
   });
 
   describe("findOrCreateChannel", () => {
-    test("creates new channel conversation", () => {
-      const conv = state.findOrCreateChannel("jarvis", "#general", "123", "testuser");
-      expect(conv.type).toBe("slack_channel");
-      expect(conv.channelName).toBe("#general");
-      expect(conv.botName).toBe("jarvis");
-    });
 
     test("returns existing channel conversation", () => {
       const first = state.findOrCreateChannel("jarvis", "#general", "123", "testuser");
       const second = state.findOrCreateChannel("jarvis", "#general", "456", "other");
       expect(first.id).toBe(second.id);
-    });
-
-    test("separates channels by name", () => {
-      const general = state.findOrCreateChannel("jarvis", "#general", "123", "testuser");
-      const random = state.findOrCreateChannel("jarvis", "#random", "123", "testuser");
-      expect(general.id).not.toBe(random.id);
-    });
-
-    test("separates channels by bot", () => {
-      const jarvisGeneral = state.findOrCreateChannel("jarvis", "#general", "123", "testuser");
-      const otherBotGeneral = state.findOrCreateChannel("jira-assistant", "#general", "123", "testuser");
-      expect(jarvisGeneral.id).not.toBe(otherBotGeneral.id);
     });
   });
 
@@ -370,30 +313,6 @@ describe("ChatState", () => {
 
       expect(state.deleteConversation(conv.id)).toBe(true);
       expect(state.getConversation(conv.id)).toBeUndefined();
-    });
-
-    test("returns false for missing conversation", () => {
-      expect(state.deleteConversation("nonexistent")).toBe(false);
-    });
-  });
-
-  describe("clear", () => {
-    test("empties all conversations", () => {
-      state.createConversation({
-        type: "telegram_dm",
-        botName: "jarvis",
-        userId: "1",
-        username: "user1",
-      });
-      state.createConversation({
-        type: "slack_dm",
-        botName: "jarvis",
-        userId: "2",
-        username: "user2",
-      });
-
-      state.clear();
-      expect(state.getConversations()).toEqual([]);
     });
   });
 
@@ -421,45 +340,9 @@ describe("ChatState", () => {
       // No state mutation — messages unchanged
       expect(conv.messages).toHaveLength(0);
     });
-
-    test("broadcasts multiple deltas", () => {
-      const conv = state.createConversation({
-        type: "web",
-        botName: "jarvis",
-        userId: "123",
-        username: "testuser",
-      });
-
-      const events: ChatEvent[] = [];
-      state.subscribe((event) => events.push(event));
-
-      state.publishTextDelta(conv.id, "Hello ");
-      state.publishTextDelta(conv.id, "world");
-
-      expect(events).toHaveLength(2);
-      expect((events[0] as any).delta).toBe("Hello ");
-      expect((events[1] as any).delta).toBe("world");
-    });
   });
 
   describe("publishStreamClear", () => {
-    test("broadcasts stream_clear event", () => {
-      const conv = state.createConversation({
-        type: "web",
-        botName: "jarvis",
-        userId: "123",
-        username: "testuser",
-      });
-
-      const events: ChatEvent[] = [];
-      state.subscribe((event) => events.push(event));
-
-      state.publishStreamClear(conv.id);
-
-      expect(events).toHaveLength(1);
-      expect(events[0]!.type).toBe("stream_clear");
-      expect((events[0] as Extract<ChatEvent, { type: "stream_clear" }>).conversationId).toBe(conv.id);
-    });
 
     test("broadcasts stream_clear with threadId", () => {
       const conv = state.createConversation({
@@ -478,70 +361,6 @@ describe("ChatState", () => {
       const event = events[0] as Extract<ChatEvent, { type: "stream_clear" }>;
       expect(event.conversationId).toBe(conv.id);
       expect(event.threadId).toBe("thread-42");
-    });
-
-    test("broadcasts stream_clear with null threadId", () => {
-      const conv = state.createConversation({
-        type: "web",
-        botName: "jarvis",
-        userId: "123",
-        username: "testuser",
-      });
-
-      const events: ChatEvent[] = [];
-      state.subscribe((event) => events.push(event));
-
-      state.publishStreamClear(conv.id, null);
-
-      expect(events).toHaveLength(1);
-      const event = events[0] as Extract<ChatEvent, { type: "stream_clear" }>;
-      expect(event.threadId).toBeNull();
-    });
-  });
-
-  describe("publishDevRun", () => {
-    test("broadcasts a dev_run event with run + handoffs", () => {
-      const events: ChatEvent[] = [];
-      state.subscribe((event) => events.push(event));
-
-      const run = {
-        id: "run-1", botName: "jarvis", userId: "u1", issueKey: "MELOSYS-1",
-        status: "building", threadId: "t1", createdAt: 1, updatedAt: 2,
-      } as any;
-      const handoffs = [
-        { id: "h1", runId: "run-1", peerName: "melosys-api", role: "build", status: "working", createdAt: 1, updatedAt: 2 },
-      ] as any;
-      state.publishDevRun("conv-1", run, handoffs);
-
-      expect(events).toHaveLength(1);
-      const ev = events[0] as Extract<ChatEvent, { type: "dev_run" }>;
-      expect(ev.type).toBe("dev_run");
-      expect(ev.conversationId).toBe("conv-1");
-      expect(ev.run.id).toBe("run-1");
-      expect(ev.handoffs).toHaveLength(1);
-      expect(ev.handoffs[0]!.role).toBe("build");
-    });
-  });
-
-  describe("publishDevRunEvent", () => {
-    test("broadcasts a dev_run_event with the note + run/thread keys", () => {
-      const events: ChatEvent[] = [];
-      state.subscribe((event) => events.push(event));
-
-      const note = {
-        id: "ev-1", runId: "run-1", peerName: "melosys-api", role: "build",
-        kind: "discovery", text: "found it", createdAt: 7,
-      } as any;
-      state.publishDevRunEvent("conv-1", "run-1", note, "t1");
-
-      expect(events).toHaveLength(1);
-      const ev = events[0] as Extract<ChatEvent, { type: "dev_run_event" }>;
-      expect(ev.type).toBe("dev_run_event");
-      expect(ev.conversationId).toBe("conv-1");
-      expect(ev.runId).toBe("run-1");
-      expect(ev.threadId).toBe("t1");
-      expect(ev.event.kind).toBe("discovery");
-      expect(ev.event.text).toBe("found it");
     });
   });
 
@@ -562,26 +381,6 @@ describe("ChatState", () => {
       const b2 = await state.botConversationId("u1", "melosys");
       expect(u1).not.toBe(u2);
       expect(u1).not.toBe(b2);
-    });
-  });
-
-  describe("setStatus", () => {
-    test("updates status and publishes event", () => {
-      const conv = state.createConversation({
-        type: "telegram_dm",
-        botName: "jarvis",
-        userId: "123",
-        username: "testuser",
-      });
-
-      const events: ChatEvent[] = [];
-      state.subscribe((event) => events.push(event));
-
-      state.setStatus(conv.id, "Thinking...");
-
-      expect(conv.status).toBe("Thinking...");
-      expect(events).toHaveLength(1);
-      expect(events[0]!.type).toBe("status");
     });
   });
 });

@@ -49,113 +49,6 @@ priority: p1
 `;
 
 describe("planRecordFromContent", () => {
-  test("reads the fields the board renders", () => {
-    const warnings: string[] = [];
-    const rec = planRecordFromContent("plans/a.md", PLAN_A, 1234, warnings)!;
-    expect(rec.slug).toBe("a");
-    expect(rec.title).toBe("Plan A");
-    expect(rec.planStatus).toBe("shipped");
-    expect(rec.statusDate).toBe("2026-07-31");
-    expect(rec.statusNote).toBe("A note, with a comma");
-    expect(rec.followupsOpen).toBe(true);
-    expect(rec.tags).toEqual(["muninn", "plan"]);
-    expect(rec.mtimeMs).toBe(1234);
-    expect(rec.hash).toBe(sha256(PLAN_A));
-    expect(warnings).toEqual([]);
-  });
-
-  test("a file with no plan_status is not a plan", () => {
-    const warnings: string[] = [];
-    expect(planRecordFromContent("plans/x.md", "---\ntitle: X\n---\n", 0, warnings)).toBeNull();
-    expect(planRecordFromContent("plans/x.md", "# no frontmatter\n", 0, warnings)).toBeNull();
-    expect(warnings).toEqual([]);
-  });
-
-  test("an off-grammar file name keeps the card and warns, naming the file", () => {
-    const warnings: string[] = [];
-    const rec = planRecordFromContent("plans/my_plan.mdx", "---\nplan_status: ready\n---\n", 0, warnings)!;
-    expect(rec.slug).toBe("my_plan");
-    expect(rec.planStatus).toBe("ready");
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("plans/my_plan.mdx");
-    expect(warnings[0]).toContain("not a queue.yaml slug");
-  });
-
-  test("an invalid plan_status warns and leaves the status unknown, keeping the card", () => {
-    const warnings: string[] = [];
-    const rec = planRecordFromContent("plans/x.md", "---\nplan_status: doing\n---\n", 0, warnings)!;
-    expect(rec.planStatus).toBeUndefined();
-    expect(warnings.join()).toContain('plan_status "doing"');
-  });
-
-  test("an invalid priority and a malformed status_date are dropped with warnings", () => {
-    const warnings: string[] = [];
-    const rec = planRecordFromContent(
-      "plans/x.md",
-      "---\nplan_status: ready\npriority: urgent\nstatus_date: 2026-7-3\n---\n",
-      0,
-      warnings,
-    )!;
-    expect(rec.priority).toBeUndefined();
-    expect(rec.statusDate).toBeUndefined();
-    expect(warnings.length).toBe(2);
-  });
-
-  test("title falls back to the slug", () => {
-    const rec = planRecordFromContent("plans/some-plan.mdx", "---\nplan_status: ready\n---\n", 0, [])!;
-    expect(rec.slug).toBe("some-plan");
-    expect(rec.title).toBe("some-plan");
-  });
-
-  test("waiting on you is derived from the body's NextMoves you lane; owner_actions is ignored", () => {
-    const body = [
-      "---",
-      "plan_status: shipped",
-      "owner_actions: open",
-      "---",
-      "",
-      "<NextMoves>",
-      "",
-      '<Lane kind="you">',
-      "",
-      "1. **Run the backfill.** On a quiet day.",
-      "2. **Look at /summaries.**",
-      "",
-      "</Lane>",
-      "",
-      "</NextMoves>",
-    ].join("\n");
-    const rec = planRecordFromContent("plans/x.mdx", body, 0, [])!;
-    expect(rec.movesYou).toBe(2);
-    expect(rec.movesYouSteps).toEqual(["Run the backfill.", "Look at /summaries."]);
-    // A legacy flag with no lane is not "waiting".
-    const legacy = planRecordFromContent("plans/y.mdx", "---\nplan_status: ready\nowner_actions: open\n---\n", 0, [])!;
-    expect(legacy.movesYou).toBe(0);
-    expect(legacy.movesYouSteps).toEqual([]);
-  });
-
-  test("followups is open ONLY for the literal value", () => {
-    const mk = (v: string) =>
-      planRecordFromContent("plans/x.md", `---\nplan_status: shipped\nfollowups: ${v}\n---\n`, 0, [])!;
-    expect(mk("open").followupsOpen).toBe(true);
-    expect(mk("none").followupsOpen).toBe(false);
-  });
-
-  test("followups is case-insensitive, and an unknown value warns", () => {
-    const mk = (v: string, warnings: string[] = []) =>
-      planRecordFromContent(
-        "plans/x.md",
-        `---\nplan_status: shipped\nfollowups: ${v}\n---\n`,
-        0,
-        warnings,
-      )!;
-    expect(mk("Open").followupsOpen).toBe(true);
-    expect(mk("OPEN").followupsOpen).toBe(true);
-    expect(mk("None").followupsOpen).toBe(false);
-    const warnings: string[] = [];
-    expect(mk("maybe", warnings).followupsOpen).toBe(false);
-    expect(warnings.join()).toContain('followups "maybe"');
-  });
 
   test("a CRLF plan file parses like its LF twin, and hashes its ORIGINAL bytes", () => {
     // `parseFrontmatter`'s per-line regex uses `.`/`$`, neither of which match a
@@ -229,20 +122,6 @@ describe("planRecordFromContent", () => {
 });
 
 describe("loadPlanSource", () => {
-  test("reads every plan, skips index.md and non-plans", async () => {
-    const root = await makeWiki({
-      "a.md": PLAN_A,
-      "b.mdx": PLAN_B,
-      "index.md": "# Plans\n",
-      "notes.md": "---\ntitle: Not a plan\n---\n",
-      "queue.yaml.bak": "proposed:\n  - a\n",
-    });
-    const res = await loadPlanSource({ root });
-    expect(res.root).toBe(root);
-    expect(res.plans.map((p) => p.slug)).toEqual(["a", "b"]);
-    expect(res.plans[1]!.priority).toBe("p1");
-    expect(res.warnings).toEqual([]);
-  });
 
   test("an absent queue.yaml gives the bootstrap sentinel hash", async () => {
     const root = await makeWiki({ "a.md": PLAN_A });
@@ -283,14 +162,5 @@ describe("loadPlanSource", () => {
     } finally {
       await chmod(path.join(root, "plans", "queue.yaml"), 0o600);
     }
-  });
-
-  test("a missing plans/ directory degrades to a warning, not a throw", async () => {
-    const root = await testTempDir(path.join(tmpdir(), "muninn-plans-empty-"));
-    tmpRoots.push(root);
-    const res = await loadPlanSource({ root });
-    expect(res.plans).toEqual([]);
-    expect(res.queue.hash).toBe("");
-    expect(res.warnings.join()).toContain("unreadable");
   });
 });

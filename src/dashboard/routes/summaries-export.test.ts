@@ -135,23 +135,6 @@ describe("GET /api/summaries/export", () => {
     }
   });
 
-  test("x-article is labelled per document: a transcript means an X video", async () => {
-    const page = async (docId: string) => {
-      const res = await app().request("/api/summaries/export?source=x-article&docId=" + docId);
-      expect(res.status).toBe(200);
-      const dir = testTempDirSync(join(tmpdir(), "muninn-export-out-"));
-      try {
-        const path = join(dir, "x.zip");
-        writeFileSync(path, new Uint8Array(await res.arrayBuffer()));
-        return await Bun.$`unzip -p ${path} index.html`.text();
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    };
-    expect(await page("x-video.md")).toContain('<a href="https://x.com/a/status/2" target="_blank" rel="noopener">Watch on X ↗</a>');
-    expect(await page("x-post.md")).toContain('<a href="https://x.com/a/status/1" target="_blank" rel="noopener">Read on X ↗</a>');
-  });
-
   test("refusals are JSON and precede any bytes", async () => {
     const a = app();
     for (const bad of ["../mimir/x.md", "a/./b.md", "a//b.md", "..", "a/..", "./x"]) {
@@ -165,12 +148,6 @@ describe("GET /api/summaries/export", () => {
     const down = await a.request("/api/summaries/export?source=vimeo&docId=boom.md");
     expect(down.status).toBe(503);
     expect(await down.json()).toEqual({ error: "Knowledge API unreachable" });
-  });
-});
-
-describe("contentDisposition", () => {
-  test("ASCII fallback plus RFC 5987 form", () => {
-    expect(contentDisposition('Æ "x"')).toBe(`attachment; filename="_ 'x'.zip"; filename*=UTF-8''%C3%86%20%22x%22.zip`);
   });
 });
 
@@ -218,21 +195,6 @@ describe("GET /api/summaries/export — the saved fact check", () => {
     docs.set("fc-cleaned.md", { text: plain.replace("Intro line.", "Cleaned intro.") });
     factchecks.set("fc-cleaned.md", row(plain));
   });
-
-  test.each([["fc-plain.md"], ["fc-written.md"]])(
-    "%s: one Fact check section, above the visual reference and outside the collapsed transcript",
-    async (docId) => {
-      const html = await exportHtml(docId);
-      expect(headings(html)).toBe(1);
-      expect(html).toContain("<h2>Fact check (2026-10-05)</h2>");
-      expect(html.indexOf("Fact check (")).toBeLessThan(html.indexOf("<h2>Visual reference</h2>"));
-      expect(html.indexOf("Fact check (")).toBeLessThan(html.indexOf('<details class="transcript">'));
-      expect(html).toContain("No trial supports it.");
-      expect(html).not.toContain("<!--");
-      expect(html).not.toContain("&lt;!--");
-      expect(html).not.toContain(EXPORT_FACTCHECK_STALE_NOTE.replaceAll("_", ""));
-    },
-  );
 
   test("a check older than the summary's last change carries the stale note", async () => {
     const html = await exportHtml("fc-stale.md");

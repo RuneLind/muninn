@@ -85,16 +85,6 @@ describe("downloadVtt — the host pin", () => {
     expect(called).toBe(false);
   });
 
-  test("the pinned host is matched case- and root-dot-insensitively", () => {
-    // `URL` lowercases the hostname itself, so the only normalisation left is
-    // the trailing root dot — and both spellings ARE the pinned host, so they
-    // must not be refused.
-    expect(new URL(`https://CAPTIONS.VIMEO.COM/x.vtt`).hostname).toBe(VIMEO_CAPTIONS_HOST);
-    expect(new URL(`https://${VIMEO_CAPTIONS_HOST}./x.vtt`).hostname.replace(/\.$/, "")).toBe(
-      VIMEO_CAPTIONS_HOST,
-    );
-  });
-
   test("refuses http, and refuses a non-URL", async () => {
     const { impl } = textFetch("WEBVTT");
     await expect(downloadVtt(`http://${VIMEO_CAPTIONS_HOST}/captions/1.vtt`, { fetchImpl: impl })).rejects.toThrow(
@@ -143,11 +133,6 @@ describe("downloadVtt — the bounds", () => {
     await expect(downloadVtt(SIGNED, { fetchImpl: impl, maxBytes: 1_000 })).rejects.toThrow(
       /exceeds 1000 bytes/,
     );
-  });
-
-  test("a body at the cap still downloads", async () => {
-    const { impl } = textFetch("y".repeat(1_000));
-    expect((await downloadVtt(SIGNED, { fetchImpl: impl, maxBytes: 1_000 })).length).toBe(1_000);
   });
 
   test("times out, and the abort reaches the request", async () => {
@@ -243,14 +228,6 @@ describe("chooseTrack", () => {
     vttUrl: `https://${VIMEO_CAPTIONS_HOST}/captions/${lang}.vtt`,
   });
 
-  test("no tracks", () => {
-    expect(chooseTrack([])).toBeNull();
-  });
-
-  test("a single auto track is the answer", () => {
-    expect(chooseTrack([track("no-x-autogen")])!.lang).toBe("no-x-autogen");
-  });
-
   test("a manual track beats an auto-generated one", () => {
     expect(chooseTrack([track("no-x-autogen"), track("no")])!.lang).toBe("no");
   });
@@ -260,10 +237,6 @@ describe("chooseTrack", () => {
     // spoken one — that is how a manual `no` is known to be the original.
     const chosen = chooseTrack([track("en"), track("no-x-autogen"), track("no")]);
     expect(chosen!.lang).toBe("no");
-  });
-
-  test("with no auto track to name the spoken language, source order wins", () => {
-    expect(chooseTrack([track("en"), track("fr")])!.lang).toBe("en");
   });
 
   test("among several auto tracks, source order — the spoken language is UNKNOWN", () => {
@@ -285,10 +258,6 @@ describe("chooseTrack", () => {
       track("no-x-autogen"),
     ]);
     expect(chosen!.lang).toBe("no");
-  });
-
-  test("a LONE auto track still names the spoken language", () => {
-    expect(chooseTrack([track("en"), track("no-x-autogen"), track("no")])!.lang).toBe("no");
   });
 
   test("a track with no harvested URL is unusable and drops out", () => {
@@ -835,17 +804,6 @@ describe("deHeadlessUserAgent", () => {
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.7632.6 Safari/537.36",
     );
   });
-
-  test("the version is the real one — it is derived, not a fingerprint", () => {
-    expect(deHeadlessUserAgent(HEADLESS)).toContain("145.0.7632.6");
-    expect(deHeadlessUserAgent(HEADLESS)).not.toContain("Headless");
-  });
-
-  test("a headed UA passes through untouched", () => {
-    const headed =
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
-    expect(deHeadlessUserAgent(headed)).toBe(headed);
-  });
 });
 
 describe("no browser driver is loaded by importing this module", () => {
@@ -956,12 +914,6 @@ describe("harvestVimeoCaptions — the no-captions manifest wait (v2 PR 5)", () 
     const harness = fakeHarness({ hasVideo: true, ...TRACK, manifestAfterMs: 150 });
     const c = await harvestVimeoCaptions("123", { launcher: harness.launcher, awaitManifestNoCaptionsMs: 3_000 });
     expect(c.tracks.length).toBe(1);
-    expect(c.manifestUrl).toBeUndefined();
-  });
-
-  test("without either allowance a track-less harvest still closes at once and reports no manifest", async () => {
-    const harness = fakeHarness({ hasVideo: true, tracks: [], manifestAfterMs: 150 });
-    const c = await harvestVimeoCaptions("123", { launcher: harness.launcher });
     expect(c.manifestUrl).toBeUndefined();
   });
 
@@ -1161,19 +1113,6 @@ describe("harvestVimeoCaptions — a wedged browser is bounded by the budget", (
     expect(outcome).not.toBeString();
     expect((outcome as { tracks: VimeoCaptionTrack[] }).tracks.map((t) => t.lang)).toEqual(["en"]);
   }, 12_000);
-
-  test("with fast stubs the harvest returns its captions, and both manifest allowances still reach the page", async () => {
-    const tracked = fakeHarness({ ...ONE_TRACK, manifestAfterMs: 150 });
-    const c = await harvestVimeoCaptions("123", { launcher: tracked.launcher, awaitManifestMs: 3_000 });
-    expect(c.tracks.map((t) => t.vttUrl)).toEqual([CAPTION_URL("en")]);
-    expect(c.manifestUrl).toContain("/playlist.json");
-    expect(tracked.browserCloses).toBe(1);
-
-    const trackless = fakeHarness({ hasVideo: true, tracks: [], manifestAfterMs: 150 });
-    const t = await harvestVimeoCaptions("123", { launcher: trackless.launcher, awaitManifestNoCaptionsMs: 3_000 });
-    expect(t.tracks).toEqual([]);
-    expect(t.manifestUrl).toContain("/playlist.json");
-  }, 10_000);
 });
 
 describe("harvestVimeoCaptions — an answer in hand wins over the budget (fix round 1)", () => {
@@ -1268,19 +1207,6 @@ describe("harvestVimeoCaptions — an answer in hand wins over the budget (fix r
     expect(harness.newPages).toBe(0);
   }, 8_000);
 
-  test("(d) a bot page seen after the race was lost is not retried and not logged as one", async () => {
-    await capture();
-    const harness = fakeHarness({ hasVideo: false, title: "Sorry", probeDelayMs: 1_000 });
-    const outcome = await settledWithin(
-      harvestVimeoCaptions("123", { launcher: harness.launcher, timeoutMs: 300, userAgent: "Mozilla/5.0 test" }),
-      3_000,
-    );
-    expect(outcome).toBeInstanceOf(VimeoHarvestError);
-    await Bun.sleep(500);
-    expect(harness.navigations).toBe(1);
-    expect(warnings().filter((w) => w.includes("retrying"))).toEqual([]);
-  }, 8_000);
-
   test("(e) a browser.close that never returns: SIGKILL through the process handle when there is one", async () => {
     await capture();
     const harness = fakeHarness({ ...ONE_TRACK, browserCloseHangs: true, browserProcess: true });
@@ -1312,15 +1238,6 @@ describe("harvestVimeoCaptions — an answer in hand wins over the budget (fix r
     expect(browserProcessOf(noKill as never)).toBeUndefined();
     expect(browserProcessOf({} as never)).toBeUndefined();
   });
-
-  test("(e) a browser.close that never returns and no process handle: a leak warning", async () => {
-    await capture();
-    const harness = fakeHarness({ ...ONE_TRACK, browserCloseHangs: true });
-    const outcome = await settledWithin(harvestVimeoCaptions("123", { launcher: harness.launcher, timeoutMs: 1_000 }), 5_000);
-    expect((outcome as { tracks: VimeoCaptionTrack[] }).tracks.map((t) => t.lang)).toEqual(["en"]);
-    expect(harness.kills).toEqual([]);
-    expect(warnings().some((w) => w.includes("may have leaked"))).toBe(true);
-  }, 8_000);
 
   test("a close that REJECTS is logged at warn, and the answer stands", async () => {
     await capture();

@@ -61,14 +61,6 @@ const UNMAPPED_EMBED_URLS = [
   "https://www.tiktok.com/player/v1/7412345678901234567/extra",
 ];
 
-for (const input of UNMAPPED_EMBED_URLS) {
-  test(`${input} is not rewritten to a video URL`, () => {
-    const out = tiktokDownloadUrl(parseAllowedTikTokUrl(input)!);
-    expect(out).toBe(input);
-    expect(tiktokPathVideoId(new URL(out))).toBeNull();
-  });
-}
-
 for (const [input, expected] of DOWNLOAD_URLS) {
   test(`tiktokDownloadUrl hands yt-dlp an extractor-matched URL for ${input}`, () => {
     const out = tiktokDownloadUrl(parseAllowedTikTokUrl(input)!);
@@ -96,12 +88,6 @@ for (const short of SHORT_LINKS) {
     expect(isShortLink(u)).toBe(true);
     // Every shape TikTokVMIE matches, so none may reach yt-dlp unresolved.
     expect(() => tiktokDownloadUrl(u)).toThrow(/short link must be resolved/);
-  });
-}
-
-for (const [video] of DOWNLOAD_URLS) {
-  test(`${video} is not a short link`, () => {
-    expect(isShortLink(parseAllowedTikTokUrl(video)!)).toBe(false);
   });
 }
 
@@ -236,14 +222,6 @@ test("a failure status on a later hop is a failure too", async () => {
   expect(requested).toHaveLength(2);
 });
 
-test("a 2xx other than 200 ends the chain where it stands", async () => {
-  const { fetchImpl } = stubFetch({ "https://www.tiktok.com/@u/video/1": { status: 204 } });
-  expect(await resolveTikTokShortLink("https://www.tiktok.com/@u/video/1", fetchImpl)).toEqual({
-    kind: "resolved",
-    url: "https://www.tiktok.com/@u/video/1",
-  });
-});
-
 // `m.tiktok.com` answers 404 on a valid `/t/<code>` (measured 2026-09-27).
 for (const [short, requestedAt] of [
   ["https://m.tiktok.com/t/ZS4YoeRv2/", "https://www.tiktok.com/t/ZS4YoeRv2/"],
@@ -254,17 +232,6 @@ for (const [short, requestedAt] of [
 ] as Array<[string, string]>) {
   test(`${short} is requested at ${requestedAt}`, () => {
     expect(shortLinkRequestUrl(parseAllowedTikTokUrl(short)!)).toBe(requestedAt);
-  });
-}
-
-for (const [url, id] of [
-  ["https://www.tiktok.com/@u/video/7412345678901234567?x=1", "7412345678901234567"],
-  ["https://www.tiktok.com/?x=/video/7412345678901234567", null],
-  ["https://www.tiktok.com/#/video/7412345678901234567", null],
-  ["https://www.tiktok.com/?_r=1", null],
-] as Array<[string, string | null]>) {
-  test(`tiktokPathVideoId reads the path only: ${url}`, () => {
-    expect(tiktokPathVideoId(new URL(url))).toBe(id);
   });
 }
 

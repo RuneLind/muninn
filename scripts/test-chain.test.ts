@@ -72,7 +72,7 @@ describe("the live chain", () => {
     }
   });
 
-  test("the pinned links are the 25 kept from the hand-written chain, one A2 found and the DB suites added since, each with a reason", () => {
+  test("the pinned links are the ones kept from the hand-written chain, one A2 found and the DB suites added since, each with a reason", () => {
     expect(PINNED.map(linkKey)).toEqual([
       "src/ai/connectors/openai-compat-request.test.ts",
       "src/ai/connectors/copilot-sdk.test.ts",
@@ -99,7 +99,6 @@ describe("the live chain", () => {
       "src/dashboard/views/components/",
       "views-pages",
       "src/tracing/agent-run-trace.test.ts",
-      "src/profile/inject.test.ts",
       "src/chat/routes-owner-guard.test.ts",
       "src/ai/tool-surface-fence.test.ts",
       "src/scheduler/haiku-fence.test.ts",
@@ -107,7 +106,7 @@ describe("the live chain", () => {
       "src/vimeo/captions.test.ts",
     ]);
     expect(PINNED.find((p) => p.name === "watchers")!.args).toHaveLength(9);
-    expect(PINNED.find((p) => p.name === "views-pages")!.args).toHaveLength(4);
+    expect(PINNED.find((p) => p.name === "views-pages")!.args).toHaveLength(3);
     for (const p of PINNED) expect(p.reason.trim(), linkKey(p)).not.toBe("");
   });
 
@@ -118,7 +117,6 @@ describe("the live chain", () => {
       "src/dashboard/views/discover-boot/discover-page-summarize.test.ts",
       "src/dashboard/views/wiki-boot/wiki-article-series-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-ask-boot.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-controllers-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-cases.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-light-full.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-parity.test.ts",
@@ -153,7 +151,7 @@ describe("the live chain", () => {
   });
 
   test("the exclude list starts with the live-bot integration test", () => {
-    expect(EXCLUDED.map((e) => e.file)).toEqual(["src/chat/integration.test.ts", "scripts/wiki-export-html.browser.test.ts"]);
+    expect(EXCLUDED.map((e) => e.file)).toEqual(["src/chat/integration.test.ts"]);
     const { links } = generate(readTree(), readTable());
     expect(chainScript(links)).not.toContain("src/chat/integration.test.ts");
     expect(chainScript(links)).not.toContain("scripts/wiki-export-html.browser.test.ts");

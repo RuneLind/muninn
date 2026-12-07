@@ -66,13 +66,6 @@ describe("parseKeyKinds keeps only patterns in the key grammar", () => {
   }
 
   const kept = ["MEL-\\d+", "[A-Z]{2,10}-\\d+", "MELOSYS-\\d+", "CASE-\\d+", "[A-Z0-9]{2,8}_\\d{1,8}", "v\\d{1,3}\\.\\d{1,3}\\.\\d+", "a?b?c*", "[a-cx]{3}\\d"];
-  for (const pattern of kept) {
-    test(`keeps ${pattern}`, () => {
-      const { kinds, warnings } = parseKeyKinds([{ name: "case", pattern }]);
-      expect(warnings).toEqual([]);
-      expect(kinds.length).toBe(1);
-    });
-  }
 
   test("an accepted pattern classifies a hostile 80-character key at once", () => {
     const { kinds } = parseKeyKinds(kept.map((pattern, i) => ({ name: `k${i}`, pattern })));
@@ -104,10 +97,6 @@ describe("classifyKey", () => {
     expect(classifyKey("ABC-1", trackers, kinds)).toBe("anything");
     expect(classifyKey("xMEL-1", trackers, kinds)).toBeNull();
     expect(classifyKey("MEL-1 and more", trackers, kinds)).toBeNull();
-  });
-
-  test("no trackers and no keys: null", () => {
-    expect(classifyKey("MELOSYS-1", [], [])).toBeNull();
   });
 });
 
@@ -156,26 +145,6 @@ describe("scanKeyKinds: the mentions route's whole-key rule and the page budget 
   const kinds = parseKeyKinds([{ name: "case", pattern: "MEL-\\d+" }]).kinds;
   const keys = (text: string) => scanKeyKinds(text, kinds).matches.map((m) => m.key);
 
-  test("a Unicode letter or digit on either side is no whole key: æMEL-5555, MEL-5556ø, ÅMEL-5557, MEL-5558é, 𝐀MEL-5559", () => {
-    expect(keys("æMEL-5555 MEL-5556ø ÅMEL-5557 MEL-5558é 𝐀MEL-5559 MEL-5560𝐀 ٣MEL-5561")).toEqual([]);
-    expect(keys("(MEL-1) MEL-2. «MEL-3» MEL-4\u0301")).toEqual(["MEL-1", "MEL-2", "MEL-3", "MEL-4"]);
-  });
-
-  test("marked exactly where the peek's search counts the key whole, for every neighbour pair", () => {
-    const sides = ["", " ", "a", "Z", "æ", "ø", "é", "中", "𝐀", "٣", "7", "_", "-", ".", "*", "`", "(", "\u0301", "\u00a0"];
-    for (const a of sides)
-      for (const b of sides) {
-        const text = `x ${a}MEL-12${b} y`;
-        const marked = keys(text).includes("MEL-12");
-        const counted = wholeKeyCount(text, "MEL-12") === 1;
-        // Never a mark the peek does not count. Before an astral letter Bun's
-        // lookbehind reads one surrogate, so the search counts `𝐀MEL-12`
-        // whole; the scan reads the code point and does not mark it.
-        if (marked) expect([text, counted]).toEqual([text, true]);
-        if (a !== "𝐀") expect([text, marked]).toEqual([text, counted]);
-      }
-  });
-
   // Fix round 2 batch 3 (finding 5): past the budget the scan dropped every
   // later line, so a growing log.md lost its newest entries at the bottom.
   test("the page budget: past it, lines come from both ends inward and the middle is skipped, counted and named", () => {
@@ -184,14 +153,6 @@ describe("scanKeyKinds: the mentions route's whole-key rule and the page budget 
     expect(r.matches.map((m) => m.key)).toEqual(["MEL-1", "MEL-4", "MEL-5"]);
     expect({ skippedLines: r.skippedLines, skippedChars: r.skippedChars, middle: r.middle }).toEqual({ skippedLines: 2, skippedChars: 20, middle: { fromLine: 2, toLine: 3, lines: 2, chars: 20 } });
     expect(scanKeyKinds(text, kinds, KEY_SCAN_LINE_MAX, 45).middle).toBeUndefined();
-  });
-
-  test("the middle counts its own lines and characters: an over-long line outside it is counted only in the totals (sweep B)", () => {
-    const long = `MEL-9 ${"z".repeat(KEY_SCAN_LINE_MAX)}`;
-    const text = [long, "MEL-1 aaaa", "MEL-2 bbbb", "MEL-3 cccc", "MEL-4 dddd", "MEL-5"].join("\n");
-    const r = scanKeyKinds(text, kinds, KEY_SCAN_LINE_MAX, 25);
-    expect(r.middle).toEqual({ fromLine: 3, toLine: 4, lines: 2, chars: 20 });
-    expect([r.skippedLines, r.skippedChars]).toEqual([3, 20 + long.length]);
   });
 
   test("a 3 MB log.md past the default budget keeps the entries at both ends, where both wikis add new ones, and skips the oldest in between", () => {

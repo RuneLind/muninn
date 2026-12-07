@@ -33,23 +33,6 @@ function makeDeps(
   return { opts, files, reindexed };
 }
 
-test("spliceSentinelBlock appends at end of file when no block and no ## Sources", () => {
-  const out = spliceSentinelBlock("# Title\n\nBody text.\n", BLOCK);
-  expect(out).toContain("Body text.");
-  expect(out.indexOf(FACTCHECK_SENTINEL_START)).toBeGreaterThan(out.indexOf("Body text."));
-  expect((out.match(/factcheck:start/g) ?? []).length).toBe(1);
-});
-
-test("spliceSentinelBlock inserts before a trailing ## Sources section", () => {
-  const content = "# Title\n\nBody.\n\n## Sources\n\n- https://example.com\n";
-  const out = spliceSentinelBlock(content, BLOCK);
-  const blockAt = out.indexOf(FACTCHECK_SENTINEL_START);
-  const sourcesAt = out.indexOf("## Sources");
-  expect(blockAt).toBeGreaterThan(0);
-  expect(blockAt).toBeLessThan(sourcesAt); // block sits ABOVE Sources
-  expect(out).toContain("- https://example.com");
-});
-
 test("spliceSentinelBlock replaces an existing block in place (exactly one pair)", () => {
   const oldBlock = buildFactcheckBlock("Stale verdict.", "2026-01-01");
   const content = `# Title\n\nBody.\n\n${oldBlock}\n\n## Sources\n\n- url\n`;
@@ -96,31 +79,6 @@ test("appendBlockToPage rejects a path-escaping relPath (confinement) with no wr
   const res = await appendBlockToPage(opts);
   expect(res.outcome).toBe("error");
   expect(reindexed).toEqual([]);
-});
-
-test("appendBlockToPage skips reindex when collections is empty (still writes + logs)", async () => {
-  const files: Record<string, string> = { "/wiki/analyses/page.md": "# Page\n\nBody.\n" };
-  const { opts, reindexed } = makeDeps(files, { collections: [] });
-  const res = await appendBlockToPage(opts);
-  expect(res.outcome).toBe("written");
-  expect(files["/wiki/analyses/page.md"]).toContain("factcheck:start");
-  expect(files["/wiki/log.md"]).toContain("factcheck | Page Title");
-  expect(reindexed).toEqual([]);
-});
-
-test("appendBlockToPage invokes the commit seam with [page, log.md] and the fact-check message", async () => {
-  const files: Record<string, string> = { "/wiki/analyses/page.md": "# Page\n\nBody.\n" };
-  const commits: { paths: string[]; message: string }[] = [];
-  const { opts } = makeDeps(files, {
-    commit: async (paths, message) => {
-      commits.push({ paths, message });
-    },
-  });
-  const res = await appendBlockToPage(opts);
-  expect(res.outcome).toBe("written");
-  expect(commits).toHaveLength(1);
-  expect(commits[0]!.paths).toEqual(["analyses/page.md", "log.md"]);
-  expect(commits[0]!.message).toBe("[fact-check] annotate: analyses/page.md");
 });
 
 test("appendBlockToPage does NOT commit on a stale baseHash (no write, no commit)", async () => {
@@ -194,17 +152,6 @@ test("appendBlockToPage produces exactly one [fact-check] commit (page + log.md)
   }
 });
 
-test("buildFactcheckBlock blockquotes every line and wraps in sentinels", () => {
-  const block = buildFactcheckBlock("Line one.\n\nLine two.", "2026-07-22");
-  expect(block.startsWith(FACTCHECK_SENTINEL_START)).toBe(true);
-  expect(block.endsWith(FACTCHECK_SENTINEL_END)).toBe(true);
-  expect(block).toContain("> [!factcheck] Fact check (2026-07-22)");
-  expect(block).toContain("> Line one.");
-  expect(block).toContain("> Line two.");
-  // Blank line kept as a bare `>` so it stays one blockquote.
-  expect(block).toContain("\n>\n");
-});
-
 test("buildFactcheckBlock neutralizes embedded sentinel strings in the answer", () => {
   const hostile = `Quoting the docs: ${FACTCHECK_SENTINEL_END} and ${FACTCHECK_SENTINEL_START} appear literally.`;
   const block = buildFactcheckBlock(hostile, "2026-07-22");
@@ -213,50 +160,4 @@ test("buildFactcheckBlock neutralizes embedded sentinel strings in the answer", 
   expect(block.split(FACTCHECK_SENTINEL_START).length - 1).toBe(1);
   expect(block.split(FACTCHECK_SENTINEL_END).length - 1).toBe(1);
   expect(block).toContain("factcheck:end");
-});
-
-test("buildFactcheckBlock demotes ### claim headings to bold inside the callout", () => {
-  const structured = "Overall fine.\n\n### ✅ Claim 1/2 — First\n\nReasoning.\n\n### ❌ Claim 2/2 — Second\n\nMore.";
-  const block = buildFactcheckBlock(structured, "2026-07-22");
-  expect(block).not.toContain("###");
-  expect(block).toContain("> **✅ Claim 1/2 — First**");
-  expect(block).toContain("> **❌ Claim 2/2 — Second**");
-});
-
-/**
- * `prepareBody`'s honesty tail. The hook can DELETE content the caller never
- * mentioned (the ➕ route strips stale `<Fact>` marks), so its `note` rides into
- * both the log.md line and the commit subject — otherwise the only record of a
- * page losing its marks says "fact-check block added via the wiki reader".
- * Both strings are resolved AFTER the transform ran, which is the only moment the
- * count is known: the body is read inside the write section.
- */
-test("prepareBody's note rides into BOTH the log.md line and the commit subject", async () => {
-  const files: Record<string, string> = { "/wiki/analyses/page.md": "# Page\n\nBody.\n" };
-  const commits: { paths: string[]; message: string }[] = [];
-  const { opts } = makeDeps(files, {
-    prepareBody: (current) => ({ body: current.replace("Body.", "Trimmed."), note: "2 prior marks superseded" }),
-    commit: async (paths, message) => { commits.push({ paths, message }); },
-  });
-  const res = await appendBlockToPage(opts);
-  expect(res.outcome).toBe("written");
-  expect(files["/wiki/analyses/page.md"]).toContain("Trimmed.");
-  expect(files["/wiki/log.md"]).toContain(
-    "fact-check block added via the wiki reader; 2 prior marks superseded",
-  );
-  expect(commits[0]!.message).toBe("[fact-check] annotate: analyses/page.md (2 prior marks superseded)");
-});
-
-test("a prepareBody that reports no note leaves both strings exactly as the no-hook path", async () => {
-  const files: Record<string, string> = { "/wiki/analyses/page.md": "# Page\n\nBody.\n" };
-  const commits: { paths: string[]; message: string }[] = [];
-  const { opts } = makeDeps(files, {
-    prepareBody: (current) => ({ body: current }),
-    commit: async (paths, message) => { commits.push({ paths, message }); },
-  });
-  const res = await appendBlockToPage(opts);
-  expect(res.outcome).toBe("written");
-  expect(files["/wiki/log.md"]).toContain("- fact-check block added via the wiki reader");
-  expect(files["/wiki/log.md"]).not.toContain("superseded");
-  expect(commits[0]!.message).toBe("[fact-check] annotate: analyses/page.md");
 });

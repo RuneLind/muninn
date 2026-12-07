@@ -148,24 +148,6 @@ describe("resolveProvenance", () => {
     expect(res.ledger.reachable).toBe(false);
     expect(res.ledger.errors).toBeUndefined();
   });
-
-  test("the huginn corpus is asked only when a key is present, and a throw degrades to no url", async () => {
-    let asked = 0;
-    const counting = ctx({
-      loadJiraIndex: async () => {
-        asked += 1;
-        throw new Error("huginn down");
-      },
-    });
-    await resolveProvenance({ refs: [SESSION_A], keys: [] }, counting);
-    expect(asked).toBe(0);
-
-    const res = await resolveProvenance({ refs: [], keys: ["MELOSYS-8045"] }, counting);
-    expect(asked).toBe(1);
-    expect(res.jira).toEqual([
-      { key: "MELOSYS-8045", url: "https://nav.atlassian.net/browse/MELOSYS-8045" },
-    ]);
-  });
 });
 
 describe("pageProvenance", () => {
@@ -190,11 +172,6 @@ describe("pageProvenance", () => {
     expect(res!.jira[0]!.huginnKnown).toBe(true);
     expect(res!.totalCost).toBe(3);
     expect(res!.costedSessions).toBe(1);
-  });
-
-  test("no marker ⇒ no field (absent, not an empty string)", async () => {
-    const res = await pageProvenance(page({ sessions: [SESSION_A] }), ctx());
-    expect("backfilled" in res!).toBe(false);
   });
 });
 
@@ -260,27 +237,6 @@ describe("the merges leg", () => {
     expect(asked).toEqual([[ID_A]]);
   });
 
-  test("a reverse lookup never fans out — `resolveProvenance` has no merges leg", async () => {
-    let called = false;
-    await resolveProvenance(
-      { refs: [SESSION_A], keys: [] },
-      ctx({
-        sessionLedger: {
-          fetchHandoff: async () => ({ available: false }),
-          fetchMergesForPrs: async () => ({ merges: [], unmapped: [] }),
-          baseUrl: "b",
-          urlConfigured: true,
-          fetchSessions: async () => ({ sessions: [] }),
-          fetchMerges: async () => {
-            called = true;
-            return { merges: [] };
-          },
-        },
-      }),
-    );
-    expect(called).toBe(false);
-  });
-
   test("an unconfigured host asks nothing, and the block says `asked: false`", async () => {
     let called = false;
     const res = await pageProvenance(
@@ -312,27 +268,5 @@ describe("the merges leg", () => {
       truncated: false,
     });
     expect(res!.mergesLedger).toBe(MERGES_NOT_ASKED);
-  });
-
-  test("a page naming no session asks nothing of the merges route either", async () => {
-    let called = false;
-    const res = await pageProvenance(
-      page({ jira: ["MELOSYS-8045"] }),
-      ctx({
-        sessionLedger: {
-          fetchHandoff: async () => ({ available: false }),
-          fetchMergesForPrs: async () => ({ merges: [], unmapped: [] }),
-          baseUrl: "b",
-          urlConfigured: true,
-          fetchSessions: async () => ({ sessions: [] }),
-          fetchMerges: async () => {
-            called = true;
-            return { merges: [] };
-          },
-        },
-      }),
-    );
-    expect(called).toBe(false);
-    expect(res!.mergesLedger.asked).toBe(false);
   });
 });

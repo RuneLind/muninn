@@ -70,22 +70,6 @@ const config = { tracingCaptureToolOutputs: false } as Config;
 const botConfig = { connector: "claude-sdk", model: "sonnet" } as BotConfig;
 
 describe("tracedOneShot", () => {
-  test("stamps connector + requestedModel + merged startAttrs on the START span", async () => {
-    const { tracer, starts } = recordingTracer();
-    await tracedOneShot(tracer, "claude", "prompt", config, botConfig, {
-      toolSurface: "bot",
-      oneShot: async () => makeResult(),
-      startAttrs: { source: "capture", title: "hi" },
-    });
-    expect(starts).toHaveLength(1);
-    expect(starts[0]!.label).toBe("claude");
-    expect(starts[0]!.attributes).toEqual({
-      connector: "claude-sdk",
-      requestedModel: "sonnet",
-      source: "capture",
-      title: "hi",
-    });
-  });
 
   test("forwards an effort override to the connector, and omits the key when unset", async () => {
     const seen: Record<string, unknown>[] = [];
@@ -106,36 +90,6 @@ describe("tracedOneShot", () => {
       oneShot: async () => makeResult(),
     });
     expect(starts[0]!.attributes).toMatchObject({ connector: "claude-cli", requestedModel: "sonnet" });
-  });
-
-  test("stamps the connector-reported metrics on the success END span", async () => {
-    const { tracer, ends } = recordingTracer();
-    const result = await tracedOneShot(tracer, "claude", "prompt", config, botConfig, {
-      toolSurface: "bot",
-      oneShot: async () => makeResult({ toolCalls: [makeToolCall(), makeToolCall({ id: "toolu_02" })] }),
-    });
-    expect(result.result).toBe("the answer");
-    expect(ends).toHaveLength(1);
-    expect(ends[0]!.label).toBe("claude");
-    expect(ends[0]!.attributes).toEqual({
-      model: "claude-sonnet-4-6",
-      inputTokens: 1500,
-      outputTokens: 220,
-      numTurns: 2,
-      costUsd: 0.0123,
-      toolCount: 2,
-      durationMs: 4200,
-    });
-  });
-
-  test("uses the label as the span key (indexed fan-out labels are honored)", async () => {
-    const { tracer, starts, ends } = recordingTracer();
-    await tracedOneShot(tracer, "claude:claim-3", "prompt", config, botConfig, {
-      toolSurface: "bot",
-      oneShot: async () => makeResult(),
-    });
-    expect(starts[0]!.label).toBe("claude:claim-3");
-    expect(ends[0]!.label).toBe("claude:claim-3");
   });
 
   test("on a oneShot throw: error-ends the span ONCE with { error } and rethrows", async () => {

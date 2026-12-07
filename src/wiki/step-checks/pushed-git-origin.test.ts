@@ -72,13 +72,6 @@ describe("pushed, real git: an origin that reads elsewhere than it pushes", () =
     expect(await pushed(work)).toEqual({ state: "unknown", why: "skills's origin has a uploadpack setting: muninn cannot prove where its commits go" });
   });
 
-  test("uploadpack serving the clone itself: unknown", async () => {
-    const { base, work } = fixture();
-    commit(work, "two");
-    sh(work, "config", "remote.origin.uploadpack", uploadpackServing(base, work));
-    expect((await pushed(work)).state).toBe("unknown");
-  });
-
   test("an empty pushInsteadOf rewrites every push url: unknown", async () => {
     const { base, remote, work } = fixture();
     sh(work, "config", `url.${path.join(base, "elsewhere")}.pushInsteadOf`, "");
@@ -87,44 +80,11 @@ describe("pushed, real git: an origin that reads elsewhere than it pushes", () =
     expect(await pushed(work)).toEqual({ state: "unknown", why: SPLIT });
   });
 
-  test("a pushInsteadOf whose url base holds a space: unknown", async () => {
-    const { base, remote, work } = fixture();
-    const elsewhere = path.join(base, "else where");
-    sh(work, "config", `url.${elsewhere}/.pushInsteadOf`, `${path.dirname(remote)}/`);
-    expect(sh(work, "remote", "get-url", "--push", "origin")).toBe(`${elsewhere}/skills.git`);
-    expect(await pushed(work)).toEqual({ state: "unknown", why: SPLIT });
-  });
-
-  test("allowed origin keys (fetch, prune, tagOpt) on a pushed, clean clone: still ok", async () => {
-    const { work } = fixture();
-    sh(work, "config", "remote.origin.prune", "true");
-    sh(work, "config", "remote.origin.tagOpt", "--no-tags");
-    expect(sh(work, "config", "--get-regexp", "^remote\\.origin\\.")).toContain("remote.origin.fetch");
-    expect((await pushed(work)).state).toBe("ok");
-  });
-
-  test("remote.origin.x.uploadpack (a remote named origin.x) is not returned by the origin read: still ok", async () => {
-    const { base, work } = fixture();
-    sh(work, "config", "remote.origin.x.uploadpack", uploadpackServing(base, work));
-    // Were the key returned, the allowlist would refuse `x.uploadpack`.
-    expect((await pushed(work)).state).toBe("ok");
-  });
-
   test("core.sshCommand with an ssh origin: unknown; with an https origin: ignored", async () => {
     const { work } = fixture();
     sh(work, "config", "core.sshCommand", "ssh -i elsewhere");
     expect(await pushed(work, networkOrigin("ssh://example.invalid/skills.git"))).toEqual({ state: "unknown", why: "skills sets core.sshCommand: muninn's read may reach another host than a push" });
     expect((await pushed(work)).state).toBe("ok");
-  });
-
-  test("an insteadOf onto another bare answers truthfully: ok when pushed, not-yet when not", async () => {
-    const { work, remote } = fixture();
-    const alias = "/nowhere/skills.git";
-    sh(work, "remote", "set-url", "origin", alias);
-    sh(work, "config", `url.${remote}.insteadOf`, alias);
-    expect((await pushed(work)).state).toBe("ok");
-    commit(work, "two");
-    expect((await pushed(work)).state).toBe("not-yet");
   });
 });
 

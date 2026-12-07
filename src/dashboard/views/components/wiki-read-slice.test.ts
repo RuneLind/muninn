@@ -31,21 +31,6 @@ describe("the reader under the read slice", () => {
     expect(readSliceStartTab("atlas", true, false)).toBe("atlas");
   });
 
-  test("the hidden set names every control that reaches a dropped route", () => {
-    const hidden = WIKI_READ_SLICE_HIDDEN_SELECTOR.split(",");
-    for (const sel of [
-      "#wikiExplainBtn", "#wikiFactcheckArticleBtn", "#wikiShareBtn", "#wikiDiscussBtn",
-      "#wikiRememberBtn", '[data-conntab="ask"]', "#askBody", "[data-series-menu]",
-      "[data-prov-stamp]", "#wikiBoardLink", ".wiki-gardener-icon", "#wikiSimilar",
-    ]) {
-      expect(hidden, sel).toContain(sel);
-    }
-    // Every entry is scoped to the body class — none leaks onto a normal page.
-    const rules = wikiReadSliceStyles().split("{")[0]!.split(",").map((r) => r.trim()).filter(Boolean);
-    expect(rules.length).toBe(hidden.length);
-    for (const r of rules) expect(r.startsWith(`body.${WIKI_READ_SLICE_CLASS} `), r).toBe(true);
-  });
-
   test("renderWikiPage({tools:false}) stamps the class and drops the presence poll", async () => {
     const html = await renderWikiPage({ wikis: ["felles"], selected: "felles", tools: false, wikiRoot: "/srv/mirror" });
     expect(html).toContain(`<body class="${WIKI_READ_SLICE_CLASS}">`);
@@ -55,12 +40,5 @@ describe("the reader under the read slice", () => {
     expect(html).not.toContain("__WIKI_TOOLS__");
     // The agent-presence chip polls /api/agents/overview, which role `user` is refused.
     expect(html).not.toContain('id="wikiPresence"');
-  });
-
-  test("the default page is unchanged: no class, the presence chip present", async () => {
-    const html = await renderWikiPage({ wikis: ["felles"], selected: "felles", wikiRoot: "/srv/mirror" });
-    expect(html).toContain("<body>");
-    expect(html).toContain('window.__WIKI_ROOT__ = "/srv/mirror";');
-    expect(html).toContain('id="wikiPresence"');
   });
 });

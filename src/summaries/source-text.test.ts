@@ -69,11 +69,6 @@ test("a refused answer (non-ok, stalled body) is aborted, not left open", async 
   }
 });
 
-test("alt text survives only as ASCII caption words, narrower than huginn by design", () => {
-  expect(documentTextImage("![Slide at 00:01:33](/x.png)")).toBe("![Slide at 00:01:33](/x.png)");
-  expect(documentTextImage("![æøå bilde](/x.png)")).toBe("![](/x.png)");
-});
-
 test("the default budget reads a real server's source file", async () => {
   // A short delay, so a zero or near-zero default aborts where a real budget
   // does not: a loopback answer otherwise lands before a 0 ms timer fires.

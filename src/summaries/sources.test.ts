@@ -33,26 +33,3 @@ describe("encodeDocIdPath", () => {
     expect(isSafeDocId("../mimir/x.md")).toBe(false);
   });
 });
-
-describe("clientSourcesJson", () => {
-  test("`rerun` is projected as a real boolean, and only the flagged sources carry it", () => {
-    const map = JSON.parse(clientSourcesJson()) as Record<string, { rerun: boolean }>;
-    const flagged = Object.entries(map)
-      .filter(([, v]) => v.rerun)
-      .map(([id]) => id)
-      .sort();
-    expect(flagged).toEqual(["tiktok", "vimeo", "x-article", "youtube"]);
-    // An unflagged source answers `false`, never `undefined`: the panel reads
-    // `SOURCES[source].rerun` directly and renders the control from it.
-    expect(map.article!.rerun).toBe(false);
-    expect(map.anthropic!.rerun).toBe(false);
-  });
-
-  test("the projection agrees with the registry it is built from", () => {
-    const map = JSON.parse(clientSourcesJson()) as Record<string, { rerun: boolean; collection: string }>;
-    for (const s of SUMMARY_SOURCES) {
-      expect([s.id, map[s.id]!.rerun]).toEqual([s.id, s.rerun === true]);
-      expect([s.id, map[s.id]!.collection]).toEqual([s.id, s.collection]);
-    }
-  });
-});

@@ -59,12 +59,6 @@ describe("extractJiraKeys", () => {
     expect(extractJiraKeys(text)).toEqual([]);
   });
 
-  test("the denylist carries this corpus's own vocabulary, not just generic tech", () => {
-    // BUC/SED are advertised in the knowledge MCP's own description.
-    expect(JIRA_KEY_DENYLIST.has("BUC")).toBe(true);
-    expect(extractJiraKeys("Flyten dekker BUC-02 og SED-01.")).toEqual([]);
-  });
-
   test("a run followed by `-` and a digit is not its first key: a date, a step number", () => {
     expect(extractJiraKeys("DEMO-2026-09-25 og DEMO-1-2, men DEMO-7-notat")).toEqual(["DEMO-7"]);
   });

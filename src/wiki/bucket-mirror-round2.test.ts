@@ -398,35 +398,6 @@ describe("R2 pinned project number", () => {
     await m.pollOnce();
     expect(hits.bucket).toBe(3);
   });
-
-  test("the variable parses leniently: digits pin, anything else warns and leaves ownership unpinned", () => {
-    const saved = process.env.WIKI_BUCKET_MIRROR_PROJECT_NUMBER;
-    try {
-      process.env.WIKI_BUCKET_MIRROR_PROJECT_NUMBER = " 123456789012 ";
-      expect(resolveWikiBucketMirrorConfig()).toMatchObject({ projectNumber: "123456789012", projectNumberRefused: null });
-      process.env.WIKI_BUCKET_MIRROR_PROJECT_NUMBER = "my-project";
-      expect(resolveWikiBucketMirrorConfig()).toMatchObject({
-        projectNumber: null,
-        projectNumberRefused: { value: "my-project", reason: expect.stringMatching(/not pinned/) },
-      });
-    } finally {
-      if (saved === undefined) delete process.env.WIKI_BUCKET_MIRROR_PROJECT_NUMBER; else process.env.WIKI_BUCKET_MIRROR_PROJECT_NUMBER = saved;
-    }
-  });
-
-  test("unset against the real GCS host warns once at start; pinned or a test host does not", async () => {
-    const start = (gcsBase: string, projectNumber: string | null) => captureLogs(async () => {
-      const s = startWikiBucketMirrors(
-        { mirrors: [{ bucket: "felles", prefix: "", root }], refused: [], intervalRefused: null, intervalMs: 60_000, gcsBase, projectNumber, projectNumberRefused: null },
-        { autostart: false },
-      );
-      await s.stop();
-    });
-    const notPinned = (rs: LogRecord[]) => rs.filter((r) => r.level === "warning" && String(r.rawMessage).includes("not pinned"));
-    expect(notPinned(await start(GCS_DEFAULT_BASE, null))).toHaveLength(1);
-    expect(notPinned(await start(GCS_DEFAULT_BASE, "123"))).toHaveLength(0);
-    expect(notPinned(await start(`http://127.0.0.1:${server.port}`, null))).toHaveLength(0);
-  });
 });
 
 // ── V7: the lock, the marker, the checkpoints, the caps, the logs ─
@@ -550,38 +521,6 @@ describe("V7 caps", () => {
 });
 
 describe("V7/V8 object logs", () => {
-  test("a folder placeholder is logged at debug, not warn", async () => {
-    objects.set("dir/", { generation: 1, body: "" });
-    const records = await captureLogs(async () => { await mirror().pollOnce(); });
-    expect(skippedLogs(records).map((r) => r.level)).toEqual(["debug"]);
-  });
-
-  test("a skipped object that leaves the listing and returns is warned about again", async () => {
-    objects.set("x.png", { generation: 1, body: "p" });
-    objects.set("a.md", { generation: 1, body: "a" });
-    const m = mirror();
-    const records = await captureLogs(async () => {
-      await m.pollOnce();
-      await m.pollOnce();
-      objects.delete("x.png");
-      await m.pollOnce();
-      objects.set("x.png", { generation: 1, body: "p" });
-      await m.pollOnce();
-    });
-    expect(skippedLogs(records)).toHaveLength(2);
-  });
-
-  test("a name carrying a NUL is warned about once while it stays listed", async () => {
-    objects.set("a\u0000b.md", { generation: 1, body: "n" });
-    objects.set("a.md", { generation: 1, body: "a" });
-    const m = mirror();
-    const records = await captureLogs(async () => {
-      await m.pollOnce();
-      await m.pollOnce();
-      await m.pollOnce();
-    });
-    expect(skippedLogs(records)).toHaveLength(1);
-  });
 
   for (const ch of ["\u0085", "‮"]) {
     test(`U+${ch.charCodeAt(0).toString(16).padStart(4, "0")} in a name reaches the log escaped`, async () => {

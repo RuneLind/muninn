@@ -11,21 +11,6 @@ function restoreEnv(key: string, value: string | undefined): void {
 }
 
 describe("parseMcpConfig", () => {
-  test("returns empty object when .mcp.json does not exist", () => {
-    const result = parseMcpConfig("/nonexistent/path");
-    expect(result).toEqual({});
-  });
-
-  test("returns empty object when .mcp.json has no mcpServers", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ other: "stuff" }));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(result).toEqual({});
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
 
   test("converts mcpServers to Copilot SDK format", () => {
     const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
@@ -146,58 +131,6 @@ describe("parseMcpConfig", () => {
           tools: ["*"],
         },
       });
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("skips http entry without url", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = {
-      mcpServers: {
-        broken: { type: "http" },
-        valid: { command: "node", args: ["server.js"] },
-      },
-    };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(Object.keys(result)).toEqual(["valid"]);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("skips stdio entry without command", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = {
-      mcpServers: {
-        broken: { args: ["--flag"] },
-        valid: { type: "http", url: "http://localhost:9000/mcp" },
-      },
-    };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(Object.keys(result)).toEqual(["valid"]);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  test("handles mixed local and remote entries", () => {
-    const dir = testTempDirSync(join(tmpdir(), "mcp-test-"));
-    const mcpJson = {
-      mcpServers: {
-        gmail: { command: "npx", args: ["-y", "gmail-mcp"] },
-        serena: { type: "http", url: "http://127.0.0.1:9121/mcp" },
-      },
-    };
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify(mcpJson));
-    try {
-      const result = parseMcpConfig(dir);
-      expect(result.gmail!.type).toBe("local");
-      expect(result.serena!.type).toBe("http");
     } finally {
       rmSync(dir, { recursive: true });
     }

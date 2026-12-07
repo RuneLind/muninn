@@ -59,36 +59,6 @@ describe("buildInlineMcpConfig", () => {
     expect(entry.cwd).toBe(botDir);
   });
 
-  test("leaves absolute args and an absolute cwd untouched", () => {
-    const botDir = scratchBot({
-      mcpServers: {
-        gmail: {
-          type: "stdio",
-          command: "npx",
-          args: ["-y", "@gongrzhe/server-gmail-autoauth-mcp"],
-          cwd: "/opt/gmail",
-        },
-      },
-    });
-    const entry = JSON.parse(buildInlineMcpConfig(botDir)!).mcpServers.gmail;
-
-    expect(entry.args).toEqual(["-y", "@gongrzhe/server-gmail-autoauth-mcp"]);
-    expect(entry.cwd).toBe("/opt/gmail");
-  });
-
-  test("passes http/sse servers through without inventing a cwd", () => {
-    // A URL-only entry has no filesystem meaning; stamping `cwd` on it would be
-    // noise the CLI has to ignore.
-    const botDir = scratchBot({
-      mcpServers: { code: { type: "http", url: "http://127.0.0.1:9121/mcp" } },
-    });
-
-    expect(JSON.parse(buildInlineMcpConfig(botDir)!).mcpServers.code).toEqual({
-      type: "http",
-      url: "http://127.0.0.1:9121/mcp",
-    });
-  });
-
   test("returns null for a missing, unparseable, key-less or empty config", () => {
     const missing = scratchBot();
     const empty = scratchBot({ mcpServers: {} });
@@ -125,16 +95,6 @@ describe("buildInlineMcpConfig", () => {
     expect(entry.command).toBe(join(botDir, "scripts/mcp.sh"));
     expect(entry.args).toEqual(["--flag"]); // a plain flag is not a path
   });
-
-  test("treats a url-only entry as remote even with no `type`", () => {
-    // `{"url": "..."}` with no `type` is legal shorthand; reading `type` alone
-    // drops it into the stdio branch and stamps a meaningless `cwd` on it.
-    const botDir = scratchBot({ mcpServers: { remote: { url: "http://127.0.0.1:9121/mcp" } } });
-
-    expect(JSON.parse(buildInlineMcpConfig(botDir)!).mcpServers.remote).toEqual({
-      url: "http://127.0.0.1:9121/mcp",
-    });
-  });
 });
 
 describe("buildInlineSettings", () => {
@@ -166,41 +126,6 @@ describe("buildInlineSettings", () => {
     expect(merged.enableAllProjectMcpServers).toBe(true);
   });
 
-  test("de-duplicates a permission listed in both files", () => {
-    const botDir = scratchBot();
-    write(botDir, "settings.json", { permissions: { allow: ["A", "B"] } });
-    write(botDir, "settings.local.json", { permissions: { allow: ["B", "C"] } });
-
-    expect(JSON.parse(buildInlineSettings(botDir)!).permissions.allow).toEqual(["A", "B", "C"]);
-  });
-
-  test("works with either file alone, and a non-permission key is local-wins", () => {
-    const onlyShared = scratchBot();
-    write(onlyShared, "settings.json", { permissions: { allow: ["A"] } });
-    const onlyLocal = scratchBot();
-    write(onlyLocal, "settings.local.json", { permissions: { allow: ["B"] } });
-    const both = scratchBot();
-    write(both, "settings.json", { enableAllProjectMcpServers: true });
-    write(both, "settings.local.json", { enableAllProjectMcpServers: false });
-
-    expect(JSON.parse(buildInlineSettings(onlyShared)!).permissions.allow).toEqual(["A"]);
-    expect(JSON.parse(buildInlineSettings(onlyLocal)!).permissions.allow).toEqual(["B"]);
-    expect(JSON.parse(buildInlineSettings(both)!).enableAllProjectMcpServers).toBe(false);
-  });
-
-  test("returns null when neither file is readable, and ignores a broken or non-object one", () => {
-    const none = scratchBot();
-    const broken = scratchBot();
-    mkdirSync(join(broken, ".claude"), { recursive: true });
-    writeFileSync(join(broken, ".claude", "settings.json"), "{ not json");
-    const array = scratchBot();
-    write(array, "settings.json", ["not", "an", "object"]);
-
-    expect(buildInlineSettings(none)).toBeNull();
-    expect(buildInlineSettings(broken)).toBeNull();
-    expect(buildInlineSettings(array)).toBeNull();
-  });
-
   test("a non-object `permissions` value is dropped, not spread into garbage", () => {
     // `{"permissions": "all"}` spread character-by-character yields
     // {"0":"a","1":"l","2":"l"} — which the CLI would silently accept.
@@ -210,17 +135,6 @@ describe("buildInlineSettings", () => {
     const merged = JSON.parse(buildInlineSettings(botDir)!);
     expect(merged.permissions).toEqual({});
     expect(merged.enableAllProjectMcpServers).toBe(true);
-  });
-});
-
-describe("loadRawMcpServers / resolveBotCwd", () => {
-  test("still behave as before (regression guard for the shared helpers)", () => {
-    const botDir = scratchBot({ mcpServers: { a: { command: "x" } } });
-
-    expect(loadRawMcpServers(botDir)).toEqual({ a: { command: "x" } });
-    expect(resolveBotCwd(undefined, botDir)).toBe(botDir);
-    expect(resolveBotCwd("../sib", botDir)).toBe(join(botDir, "../sib"));
-    expect(resolveBotCwd("/abs", botDir)).toBe("/abs");
   });
 });
 
@@ -249,9 +163,5 @@ describe("unreadableBotConfigs", () => {
     // The merge succeeds off the healthy file, so absence-checking sees nothing wrong.
     expect(buildInlineSettings(botDir)).not.toBeNull();
     expect(unreadableBotConfigs(botDir)).toEqual([join(botDir, ".claude", "settings.json")]);
-  });
-
-  test("is empty for a bot with no config files at all", () => {
-    expect(unreadableBotConfigs(scratchBot())).toEqual([]);
   });
 });

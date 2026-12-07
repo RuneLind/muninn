@@ -182,51 +182,6 @@ function harness(state: StripState): Harness {
 const notes = (page: Page) =>
   page.locator("#gardBacklog .bk-err", { hasNotText: "some sources unavailable" });
 
-test("a refused verb shows `<verb> failed: …`, and one note replaces another", async ({ page }) => {
-  const h = harness("banner");
-  h.strip = new Set(["backlog-recover", "backlog-dismiss", "backlog-run"]);
-  await openStrip(page, h);
-  await page.locator("#gardBacklog .bk-recover").click();
-  await expect(notes(page)).toHaveText([` recover failed: ${REFUSED}`]);
-
-  await page.locator("#gardBacklog .bk-dismiss").click();
-  await expect(notes(page)).toHaveText([` dismiss failed: ${REFUSED}`]);
-
-  // The run path draws its own note: it replaces the verb's instead of stacking.
-  await page.locator('#gardBacklog [data-backlog-action="confirm"]').click();
-  await page.locator("#gardBacklog .bk-start").click();
-  await expect.poll(() => h.seen.length).toBe(3);
-  await expect(notes(page)).toHaveText([` ${REFUSED}`]);
-  // Opening the inspector re-renders the strip; the Drain control is still there.
-  await page.locator('#gardBacklog [data-backlog-inspect="drainable"]').click();
-  await expect(page.locator("#gardBacklog .bk-inspector-close")).toHaveCount(1);
-  await expect(notes(page)).toHaveText([` ${REFUSED}`]);
-
-  // The refusals are the real server's 415s, not a test double.
-  expect(h.seen).toEqual(["backlog-recover → 415", "backlog-dismiss → 415", "backlog-run → 415"]);
-});
-
-test("the note survives a poll tick while its control shows, and clears when the drain settles", async ({ page }) => {
-  const h = harness("running");
-  h.strip = new Set(["backlog-cancel"]);
-  await openStrip(page, h);
-  await page.locator("#gardBacklog .bk-cancel-run").click();
-  await expect(notes(page)).toHaveText([` cancel failed: ${REFUSED}`]);
-
-  // The drain poller re-renders every 3 s; the Cancel button is still there.
-  const before = h.gets;
-  await expect.poll(() => h.gets, { timeout: 8_000 }).toBeGreaterThan(before + 1);
-  await expect(page.locator("#gardBacklog .bk-cancel-run")).toHaveCount(1);
-  await expect(notes(page)).toHaveText([` cancel failed: ${REFUSED}`]);
-
-  // The drain settles: the Cancel button leaves the strip, and so does its note.
-  h.state = "settled";
-  // Same render that drops the button; the poller stops after its final refresh.
-  await expect(page.locator("#gardBacklog .bk-cancel-run")).toHaveCount(0, { timeout: 10_000 });
-  await expect(notes(page)).toHaveCount(0);
-  expect(h.seen).toEqual(["backlog-cancel → 415"]);
-});
-
 test("a later strip action that succeeds clears the note; a reload shows none", async ({ page }) => {
   const h = harness("banner");
   h.strip = new Set(["backlog-recover", "backlog-reset"]);

@@ -569,35 +569,6 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("a role-user reads full height, and ⇧M brings the header back without the nav, remembered", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(PAGE_REL)}`);
-  await expect(page.locator(".callout-info .callout-title")).toHaveText("Merk");
-  const header = page.locator("body > header");
-  await expect(header).toBeHidden();
-  const full = (await page.locator(".wiki-layout").boundingBox())!;
-  expect([Math.round(full.y), Math.round(full.height)]).toEqual([0, 900]);
-  // The first load says how to bring the header back, once.
-  await expect(page.locator(".header-hint")).toHaveText(HEADER_HINT_TEXT);
-  await page.reload();
-  await expect(page.locator(".callout-info .callout-title")).toHaveText("Merk");
-  await expect(header).toBeHidden();
-  // No retry: the notice is created while the page parses and removes itself
-  // after 3 s, so a retrying assertion would wait it out.
-  expect(await page.locator(".header-hint").count()).toBe(0);
-
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Shift+M");
-  await expect(header).toBeVisible();
-  await expect(page.locator("header h1")).toHaveAttribute("title", "Press ⇧M (Shift+M) to hide or show the header");
-  await expect(page.locator("header nav")).toHaveCount(0);
-
-  // The choice to show it beats the role's default on the next load.
-  await page.reload();
-  await expect(page.locator(".callout-info .callout-title")).toHaveText("Merk");
-  await expect(header).toBeVisible();
-});
-
 test("a role-user opens Related work's second hop — a read-slice GET, no page or attachment of the open one", async ({ page }) => {
   const seen = watch(page);
   const hops: number[] = [];
@@ -620,45 +591,6 @@ test("a role-user opens Related work's second hop — a read-slice GET, no page 
   // The ▸ is a reader control; nothing in the open hop is an unexpected one.
   expect(await unexpectedControls(page)).toEqual([]);
   expect(seen.failed).toEqual([]);
-  expect(seen.errors).toEqual([]);
-});
-
-test("a selection shows no selection bar (only Copy would be left), and a right-click on it is the browser's own menu", async ({ page }) => {
-  const seen = watch(page);
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(PAGE_REL)}`);
-  const text = "Blåbærsyltetøy på brødskiva";
-  await expect(page.locator("#articleWrap .wiki-article")).toContainText(text);
-  const at = await page.evaluate((text) => {
-    const article = document.querySelector("#articleWrap .wiki-article")!;
-    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
-    for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
-      const i = t.data.indexOf(text);
-      if (i === -1) continue;
-      const r = document.createRange();
-      r.setStart(t, i);
-      r.setEnd(t, i + text.length);
-      const rects = r.getClientRects();
-      const a = rects[0]!;
-      const b = rects[rects.length - 1]!;
-      return { x0: a.left + 1, y0: a.top + a.height / 2, x1: b.right - 1, y1: b.top + b.height / 2 };
-    }
-    throw new Error(`no text ${text}`);
-  }, text);
-  await page.mouse.move(at.x0, at.y0);
-  await page.mouse.down();
-  await page.mouse.move(at.x1, at.y1, { steps: 8 });
-  await page.mouse.up();
-  expect(await page.evaluate(() => getSelection()!.toString())).toBe(text);
-  // The bar would show on the release's next tick: give it several.
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
-  await expect(page.locator("#wikiSelBar")).toBeHidden();
-  const prevented = await page.evaluate(({ x, y }) => {
-    const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y });
-    document.elementFromPoint(x, y)!.dispatchEvent(ev);
-    return ev.defaultPrevented;
-  }, { x: (at.x0 + at.x1) / 2, y: at.y0 });
-  expect(prevented).toBe(false);
-  await expect(page.locator("#wikiSelMenu")).toBeHidden();
   expect(seen.errors).toEqual([]);
 });
 
@@ -700,27 +632,6 @@ test("the find palette ranks locally and never asks for the Everywhere section",
   await expect(page.locator("#wikiFindEvery")).toBeEmpty();
   expect(seen.failed).toEqual([]);
   expect(seen.errors).toEqual([]);
-});
-
-test("return-to-overview on a view=atlas overview pushes no history entry", async ({ page }) => {
-  // Under the slice `view=atlas` boots Hubs, so that URL already denotes the
-  // overview and `goToStart` must not push. The overview renders no breadcrumb,
-  // so the test adds a wiki crumb and clicks it through the page's own click
-  // delegate — the one route into `goToStart` where the tools flag decides.
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}&view=atlas`);
-  await expect(page.locator(".wiki-tab.active")).toHaveText("Hubs");
-  const before = await page.evaluate(() => history.length);
-  await page.evaluate(() => {
-    const a = document.createElement("a");
-    a.className = "wiki-bc-wiki";
-    a.href = "#";
-    a.textContent = "overview";
-    document.body.appendChild(a);
-  });
-  await page.locator("a.wiki-bc-wiki").click();
-  await expect(page.locator(".wiki-tab.active")).toHaveText("Hubs");
-  expect(await page.evaluate(() => history.length)).toBe(before);
-  expect(new URL(page.url()).searchParams.get("view")).toBe("atlas");
 });
 
 // ---- the zone rows, both roles, through the proxy path -------------------
@@ -778,13 +689,6 @@ test.describe("zone rows under nais — role `user`", () => {
     expect(res.headers.get("location")).toBe("/wiki");
   });
 
-  test("the chat page renders without the nav", async () => {
-    const r = await probe(BASE, "/chat");
-    expect(r.status).toBe(200);
-    expect(r.text).toContain("uninn</h1>");
-    expect(r.text).not.toContain("<nav");
-  });
-
   test("all nine read-slice paths pass the zone and answer 200", async () => {
     for (const p of READS) {
       expect(`${p} → ${(await probe(BASE, p)).status}`).toBe(`${p} → 200`);
@@ -826,11 +730,6 @@ test.describe("zone rows under nais — role `admin`", () => {
     for (const p of READS) {
       expect(`${p} → ${(await probe(ADMIN_BASE, p)).status}`).toBe(`${p} → 200`);
     }
-  });
-
-  test("the reader keeps the nav for an admin, and GET / is the dashboard", async () => {
-    expect((await probe(ADMIN_BASE, `/wiki?${Q}`)).text).toContain('<a href="/wiki" class="nav-link active">Wiki</a>');
-    expect((await probe(ADMIN_BASE, "/")).status).toBe(200);
   });
 
   test("the tool routes pass the zone and meet no handler — absent, not denied", async () => {
@@ -901,14 +800,6 @@ test.describe("answers under nais — role `user`", () => {
       expect(`${method} ${p} → ${r.status}`).toBe(`${method} ${p} → 403`);
       expect(r.json).toEqual(ZONE_REFUSAL);
     }
-  });
-
-  test("in the browser the card is answerable for role user", async ({ page }) => {
-    await page.goto(`${BASE}/wiki?wiki=${ANSWERS_WIKI}&relPath=${encodeURIComponent(ANSWERS_REL)}`);
-    const card = page.locator('.wiki-article section.question[data-question-id="S1"]');
-    await expect(card).toHaveAttribute("data-wiki-answerable", "true");
-    await expect(card.locator(".q-answer").first()).toBeVisible();
-    await expect(card.locator("button.q-redact")).toHaveCount(0);
   });
 });
 

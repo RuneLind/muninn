@@ -99,15 +99,13 @@ export const PINNED: readonly PinnedLink[] = [
   {
     name: "views-pages",
     args: [
-      "src/dashboard/views/jira-page.test.ts",
       "src/dashboard/views/models-page.test.ts",
       "src/dashboard/views/summaries-page.test.ts",
       "src/dashboard/views/research-page.test.ts",
     ],
-    reason: "the four page renderers, one process since before A2",
+    reason: "the page renderers, one process since before A2",
   },
   { args: ["src/tracing/agent-run-trace.test.ts"], reason: "own link in `test:unit` before A2; no other reason recorded" },
-  { args: ["src/profile/inject.test.ts"], reason: "`src/profile/` de-globbed beside its mock file `generator.test.ts` (mock-isolation.test.ts)" },
   { args: ["src/chat/routes-owner-guard.test.ts"], reason: "bun panicked at teardown when it shared a process (file header)" },
   { args: ["src/ai/tool-surface-fence.test.ts"], reason: "rewrites `process.env` for the subprocesses it spawns (file header)" },
   { args: ["src/scheduler/haiku-fence.test.ts"], reason: "rewrites `process.env` for the subprocesses it spawns (file header)" },
@@ -121,7 +119,6 @@ export const PINNED: readonly PinnedLink[] = [
 /** Test files no chain link runs. */
 export const EXCLUDED: readonly { file: string; reason: string }[] = [
   { file: "src/chat/integration.test.ts", reason: "sends real messages through a bot on 3010 (`test:integration`)" },
-  { file: "scripts/wiki-export-html.browser.test.ts", reason: "launches headless Chromium through Playwright; run it by hand" },
 ];
 
 /**

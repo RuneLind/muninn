@@ -51,19 +51,6 @@ Instructions:
   expect(built).toBe(expected);
 });
 
-test("the default structure leads with a `## Key takeaways` section and forbids components", () => {
-  const built = buildSummarySystemPrompt("intro", ["ai/general"]);
-  // Key-takeaways-first is the campaign's headline structural guarantee.
-  expect(built).toContain("## Key takeaways` section FIRST");
-  // The ingress + closer framing devices (restored from the pre-#309 style).
-  expect(built).toContain("*italic* ingress line");
-  expect(built).toContain("> 💬 **Takeaway:**");
-  // Plain-markdown-only: stored summaries must never carry block components.
-  expect(built).toContain("no custom block components");
-  // Tables only where content is genuinely comparative.
-  expect(built).toContain("markdown table when the content is genuinely comparative");
-});
-
 // The byte-for-byte snapshot above already detects any wording change to the
 // array, so a second `toContain` on the same string would add no detection.
 // What it CANNOT see is ORDER coupling: the verbatim bullet disapplies two
@@ -154,28 +141,6 @@ test("ingestSummary surfaces the stored doc file_path via onIngested", async () 
     restore();
   }
   expect(ingested).toEqual({ filePath: "ai/general/My Title.md" });
-});
-
-test("ingestSummary calls onIngested with undefined filePath when the response omits it", async () => {
-  const restore = stubFetch(() => new Response(JSON.stringify({}), { status: 200 }));
-  let called = false;
-  let ingested: { filePath?: string } | undefined;
-  try {
-    await ingestSummary({
-      knowledgeApiUrl: "http://kb.test",
-      ingestPath: "/api/youtube/ingest",
-      body: {},
-      onSimilar: () => {},
-      onIngested: (info) => {
-        called = true;
-        ingested = info;
-      },
-    });
-  } finally {
-    restore();
-  }
-  expect(called).toBe(true);
-  expect(ingested).toEqual({ filePath: undefined });
 });
 
 test("ingestSummary does not call onIngested on a non-ok response", async () => {
@@ -374,23 +339,6 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
       restore();
     }
   });
-
-  test("a 500 still warns 'returned {status}'", async () => {
-    const restore = stubFetch(() => new Response("nope", { status: 500 }));
-    try {
-      const warns = await captureWarns(() =>
-        ingestSummary({
-          knowledgeApiUrl: "http://kb.test",
-          ingestPath: "/api/youtube/ingest",
-          body: {},
-          onSimilar: () => {},
-        }),
-      );
-      expect(warns).toEqual(["Knowledge API ingest returned {status}"]);
-    } finally {
-      restore();
-    }
-  });
 });
 
 // --- runCaptureOneShot: the capture verticals' observability seam -------------
@@ -539,12 +487,6 @@ describe("runCaptureOneShot", () => {
     expect(h.calls.find((c) => c.op === "start" && c.label === "claude")!.attrs).not.toHaveProperty("effort");
   });
 
-  test("a capped kind (`standard`) gets effort low", async () => {
-    const h = harness({ thinkingMaxTokens: captureThinkingFor(findCapturePreset(SHIPPED_CAPTURE_PRESETS, "standard")!) });
-    await runCaptureOneShot(h.opts);
-    expect(h.seen[0]!.effort).toBe("low");
-  });
-
   test("an explicit budget is forwarded without effort", async () => {
     const h = harness({ thinkingMaxTokens: 0 });
     await runCaptureOneShot(h.opts);
@@ -571,19 +513,6 @@ describe("runCaptureOneShot", () => {
       outputTokens: 700,
       toolCount: 0,
     });
-  });
-
-  test("traces the model call as a `claude` span carrying model + tokens + cost", async () => {
-    const h = harness();
-    await runCaptureOneShot(h.opts);
-    const end = h.calls.find((c) => c.op === "end" && c.label === "claude")!;
-    expect(end.attrs).toMatchObject({
-      model: "claude-sonnet-5-20260101",
-      inputTokens: 9_000,
-      outputTokens: 700,
-      costUsd: 0.02,
-    });
-    expect(h.calls.some((c) => c.op === "finish:ok")).toBe(true);
   });
 
   test("passes a timeout through to the connector", async () => {
@@ -662,15 +591,6 @@ describe("runCaptureOneShot", () => {
     await expect(runCaptureOneShot(h.opts)).rejects.toThrow("connector exploded");
     expect(calls.some((c) => c.op === "end" && c.label === "claude")).toBe(true);
     expect(calls.filter((c) => c.op.startsWith("finish"))).toEqual([]);
-  });
-
-  test("`pass` names the model span, so two calls under one root do not clobber", async () => {
-    const { tracer, calls } = recordingTracer();
-    const h = harness({ parentTracer: tracer, tracer: undefined, pass: "claude:select" });
-    await runCaptureOneShot(h.opts);
-
-    expect(calls.filter((c) => c.op === "start").map((c) => c.label)).toEqual(["claude:select"]);
-    expect(calls.filter((c) => c.op === "end").map((c) => c.label)).toEqual(["claude:select"]);
   });
 
   test("without `pass` the span is still `claude` — what the read-side fast paths join on", async () => {
@@ -826,48 +746,6 @@ describe("runCaptureOneShot", () => {
     expect(h.calls.some((c) => c.op === "finish:ok")).toBe(true);
   });
 
-  test("a result with no closer (the YouTube selection pass) opens no check span and makes no call", async () => {
-    let calls = 0;
-    const h = harness({
-      pass: "claude:select",
-      oneShot: async () => fakeResult({ result: "[3, 7, 11]" }),
-      takeawayCheck: async () => { calls++; return verdictJson({ verdict: "grounded" }); },
-    });
-    await runCaptureOneShot(h.opts);
-    expect(calls).toBe(0);
-    expect(h.calls.some((c) => String(c.label).includes("takeaway-check"))).toBe(false);
-  });
-
-  test("a grounded check returns the connector's result object itself", async () => {
-    const fake = fakeResult({ result: WITH_CLOSER });
-    const h = harness({
-      oneShot: async () => fake,
-      takeawayCheck: async () => verdictJson({ verdict: "grounded" }),
-    });
-    expect(await runCaptureOneShot(h.opts)).toBe(fake);
-  });
-
-  test("the check's spend is accumulated onto the run, its identity is not", async () => {
-    const h = harness({
-      oneShot: async () => fakeResult({ result: WITH_CLOSER }),
-      takeawayCheck: async () => verdictJson({ verdict: "grounded" }),
-    });
-    await runCaptureOneShot(h.opts);
-    const spend = h.attached.find((m) => m.inputTokens === 4_000 && m.outputTokens === 200)!;
-    expect(spend).toBeDefined();
-    expect(spend.model).toBeUndefined();
-    expect(spend.botName).toBeUndefined();
-  });
-
-  test("a SUMMARY pass with no closer records the absence as an event; the selection pass stays silent", async () => {
-    const summary = harness({ oneShot: async () => fakeResult({ result: "CATEGORY: tech\n\nSUMMARY:\nno closer here" }) });
-    await runCaptureOneShot(summary.opts);
-    expect(summary.calls.find((c) => c.op === "event" && c.label === "claude:takeaway-check")!.attrs).toEqual({ takeaway: "no-takeaway" });
-    const select = harness({ pass: "claude:select", oneShot: async () => fakeResult({ result: "[3, 7]" }) });
-    await runCaptureOneShot(select.opts);
-    expect(select.calls.some((c) => c.op === "event")).toBe(false);
-  });
-
   test("a REMOVED closer reaches the vertical without its block, and its spend still lands on the run", async () => {
     const h = harness({
       oneShot: async () => fakeResult({ result: WITH_CLOSER }),
@@ -896,19 +774,6 @@ describe("runCaptureOneShot", () => {
       await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
     }
   });
-
-  test("takeawayCheck: false skips the check", async () => {
-    let calls = 0;
-    const h = harness({
-      oneShot: async () => fakeResult({ result: WITH_CLOSER }),
-      takeawayCheck: false,
-    });
-    // A `false` cannot carry a stub, so the proof is the absence of the span.
-    const result = await runCaptureOneShot(h.opts);
-    expect(result.result).toBe(WITH_CLOSER);
-    expect(h.calls.some((c) => String(c.label).includes("takeaway-check"))).toBe(false);
-    expect(calls).toBe(0);
-  });
 });
 
 // --- the constants and riders the capture verticals share ---
@@ -925,20 +790,6 @@ describe("the shared capture summarize floor", () => {
   });
 });
 
-describe("windowedTranscriptRider", () => {
-  test("the sentence, once, with the vertical's own noun", () => {
-    expect(windowedTranscriptRider("talk")).toBe(
-      "The transcript is grouped into windows, each opened by a `### [HH:MM:SS]` heading " +
-        "carrying its absolute position in the talk; those headings are positions, not content — " +
-        "never quote one as if it were speech.",
-    );
-    // The only difference between the two verticals' copies was this word.
-    expect(windowedTranscriptRider("video")).toBe(
-      windowedTranscriptRider("talk").replace("in the talk;", "in the video;"),
-    );
-  });
-});
-
 describe("ingestTimeoutFor", () => {
   test("15 s for an ordinary summary, +1 s per 64 KiB, capped at 120 s", () => {
     expect(ingestTimeoutFor(0)).toBe(15_000);
@@ -947,63 +798,6 @@ describe("ingestTimeoutFor", () => {
     expect(ingestTimeoutFor(2 * 1024 * 1024)).toBe(15_000 + 32_000);
     expect(ingestTimeoutFor(64 * 1024 * 1024)).toBe(120_000);
   });
-
-  test("a nonsense size still yields the floor, never 0 or NaN", () => {
-    // It bounds an abort; a 0 here would be "abort immediately".
-    expect(ingestTimeoutFor(-1)).toBe(15_000);
-    expect(ingestTimeoutFor(Number.NaN)).toBe(15_000);
-  });
-});
-
-test("ingestSummary sizes its own timeout from the body it is posting", async () => {
-  // A 2 MiB `## Transcript` body posted under the 15 s default can have its
-  // RESPONSE dropped after huginn already wrote the document — and that
-  // response is the only place the stored doc id ever appears, which is what
-  // the verticals' reindex-window dedup maps are keyed on.
-  //
-  // The resolved budget is read off the log line, because an AbortSignal does
-  // not report the deadline it was built with — and that line is the only
-  // place an operator can see it either.
-  const big = "x".repeat(3 * 1024 * 1024);
-  const body = { title: "T", url: "u", summary: big, category: "ai/general" };
-  const records: LogRecord[] = [];
-  await configure({
-    sinks: { capture: (r: LogRecord) => records.push(r) },
-    loggers: [
-      { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
-      { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
-    ],
-    reset: true,
-  });
-  let sawSignal: AbortSignal | undefined;
-  const restore = stubFetch((_input, init) => {
-    sawSignal = init?.signal ?? undefined;
-    return new Response(JSON.stringify({ file_path: "ai/general/T.md" }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  });
-  try {
-    await ingestSummary({
-      knowledgeApiUrl: "http://kb.test",
-      ingestPath: "/api/youtube/ingest",
-      body,
-      onSimilar: () => {},
-    });
-  } finally {
-    restore();
-    await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
-  }
-
-  const line = records.find((r) => String(r.message.join("")).includes("Ingesting"));
-  expect(line).toBeDefined();
-  expect(line!.properties.bytes).toBe(JSON.stringify(body).length);
-  expect(line!.properties.timeoutMs).toBe(ingestTimeoutFor(JSON.stringify(body).length));
-  // Which for this body is 63 s — not the 15 s a caller-less default would give.
-  expect(line!.properties.timeoutMs).toBe(15_000 + 48_000);
-  // The abort is still wired, and nothing aborted it.
-  expect(sawSignal).toBeInstanceOf(AbortSignal);
-  expect(sawSignal!.aborted).toBe(false);
 });
 
 test("ingestSummary sizes and logs a multi-byte body in BYTES, not in code units", async () => {

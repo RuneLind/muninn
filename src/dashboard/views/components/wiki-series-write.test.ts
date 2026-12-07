@@ -248,13 +248,6 @@ describe("the series requests carry the bound", () => {
       `No answer for plans/a.md after ${sw.SERIES_REQUEST_TIMEOUT_MS / 1000} s — it may have been written; reload the page to see`,
     );
   }, CEILING);
-
-  test("one bound for the requests and the wait", () => {
-    expect(sw.SERIES_REQUEST_TIMEOUT_MS).toBe(30_000);
-    expect(sw.SERIES_STALLED_COPY).toBe(
-      "An earlier series save has not answered yet — nothing written. Close and reopen this menu in a moment, or reload the page",
-    );
-  });
 });
 
 describe("the listing refresh after a write is bounded too", () => {

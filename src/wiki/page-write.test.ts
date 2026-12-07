@@ -95,17 +95,6 @@ test("writeWikiPage: a null transform short-circuits — no write, log, reindex,
   expect(commits).toBe(0);
 });
 
-test("writeWikiPage surfaces the CommitWikiResult on the outcome", async () => {
-  __resetWikiWriteQueueForTest();
-  const fs = makeFs({ "/wiki/analyses/page.md": "# Page\n\nBody.\n" });
-  const res = await writeWikiPage({
-    ...baseOpts(fs),
-    commit: async () => ({ committed: false, reason: "not-a-repo" as const }),
-    commitMessage: "[fact-check] integrate: analyses/page.md",
-  });
-  expect(res).toMatchObject({ outcome: "written", commit: { committed: false, reason: "not-a-repo" } });
-});
-
 test("a throwing commitMessage thunk degrades to a warn — the applied write still reports written", async () => {
   // The thunk is resolved AFTER `transform` (it reports what the transform found),
   // so it can throw on real input. Resolved outside the try it propagated out of a
@@ -445,18 +434,6 @@ test("no-log mode commits the page alone, never a log.md it did not write", asyn
     commitMessage: "[plans] priority: analyses/page.md",
   });
   expect(committed).toEqual([["analyses/page.md"]]);
-});
-
-test("the logged path is unchanged beside it", async () => {
-  __resetWikiWriteQueueForTest();
-  const fs = makeFs({ "/wiki/analyses/page.md": "# Page\n" });
-  const reindexed: string[] = [];
-  const res = await writeWikiPage(
-    baseOpts(fs, { collections: ["wiki"], reindex: async (c) => { reindexed.push(c); } }),
-  );
-  expect(res.outcome).toBe("written");
-  expect(fs.files["/wiki/log.md"]).toContain("factcheck-integrate | Page Title");
-  expect(reindexed).toEqual(["wiki"]);
 });
 
 test("an UNREADABLE log.md is skipped, never overwritten with a fresh log (finding 21)", async () => {

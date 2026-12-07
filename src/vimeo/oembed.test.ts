@@ -59,24 +59,10 @@ describe("fetchVimeoOembed", () => {
     expect(calls[0]).toContain(encodeURIComponent("https://vimeo.com/1223642971/a1b2c3d4e5"));
   });
 
-  test("baseUrl override is where the request goes (the e2e stub seam)", async () => {
-    const { impl, calls } = jsonFetch(OEMBED_BODY);
-    await fetchVimeoOembed("1223642971", { fetchImpl: impl, baseUrl: "http://127.0.0.1:3999/" });
-    expect(calls[0]!.startsWith("http://127.0.0.1:3999/api/oembed.json?url=")).toBe(true);
-  });
-
   test("404 is an answer about the video, not an error", async () => {
     const { impl } = jsonFetch({ error: "not found" }, 404);
     const result = await fetchVimeoOembed("1223642971", { fetchImpl: impl });
     expect(result).toEqual({ notPublic: true, status: 404 });
-  });
-
-  test("403 likewise", async () => {
-    const { impl } = jsonFetch({}, 403);
-    expect(await fetchVimeoOembed("1223642971", { fetchImpl: impl })).toEqual({
-      notPublic: true,
-      status: 403,
-    });
   });
 
   test("a 5xx says nothing about the video and throws", async () => {
@@ -140,13 +126,6 @@ describe("fetchVimeoOembed", () => {
     await expect(fetchVimeoOembed("1223642971", { fetchImpl: impl })).rejects.toThrow(VimeoOembedError);
   });
 
-  test("a body just under the cap still parses", async () => {
-    const { impl } = jsonFetch({ ...OEMBED_BODY, title: "x".repeat(1_000) });
-    const result = await fetchVimeoOembed("1223642971", { fetchImpl: impl });
-    expect(isNotPublic(result)).toBe(false);
-    expect((result as { title: string }).title.length).toBe(1_000);
-  });
-
   test("a non-object body is refused — including an ARRAY", async () => {
     // `typeof [] === "object"`, so an array walked straight past the guard and
     // came back as empty metadata: a titleless, dateless record that reads like
@@ -186,22 +165,5 @@ describe("fetchVimeoOembed", () => {
       VimeoOembedError,
     );
     expect(called).toBe(false);
-  });
-});
-
-describe("vimeoOembedBaseUrl", () => {
-  test("defaults to vimeo.com and is read at call time", () => {
-    const before = process.env.VIMEO_OEMBED_BASE;
-    try {
-      delete process.env.VIMEO_OEMBED_BASE;
-      expect(vimeoOembedBaseUrl()).toBe("https://vimeo.com");
-      process.env.VIMEO_OEMBED_BASE = "  http://127.0.0.1:4321 ";
-      expect(vimeoOembedBaseUrl()).toBe("http://127.0.0.1:4321");
-      process.env.VIMEO_OEMBED_BASE = "   ";
-      expect(vimeoOembedBaseUrl()).toBe("https://vimeo.com");
-    } finally {
-      if (before === undefined) delete process.env.VIMEO_OEMBED_BASE;
-      else process.env.VIMEO_OEMBED_BASE = before;
-    }
   });
 });

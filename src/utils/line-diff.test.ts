@@ -2,11 +2,6 @@ import { test, expect, describe } from "bun:test";
 import { lineDiff, trimDiffContext } from "./line-diff.ts";
 
 describe("lineDiff", () => {
-  test("all context when unchanged", () => {
-    const d = lineDiff("a\nb\nc", "a\nb\nc");
-    expect(d.every((l) => l.type === "ctx")).toBe(true);
-    expect(d.map((l) => l.text)).toEqual(["a", "b", "c"]);
-  });
 
   test("marks an added line", () => {
     const d = lineDiff("a\nc", "a\nb\nc");

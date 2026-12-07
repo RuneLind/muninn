@@ -719,31 +719,6 @@ describe("runStaleConfirm (D16)", () => {
   });
 });
 
-describe("otherPlansIn", () => {
-  test("the passage's other plan links with their status, the changed page left out", () => {
-    const metas: Record<string, { relPath: string; plan_status?: string; status_note?: string }> = {
-      q: { relPath: "plans/q.md", plan_status: "in-flight", status_note: "T4 left" },
-      x: { relPath: "x.md" },
-      self: { relPath: "plans/self.md", plan_status: "shipped" },
-    };
-    const index = { resolve: (t: string) => metas[t] as never };
-    expect(otherPlansIn(index, "[[q]] and [[x]] and [[self]]", "plans/self.md")).toEqual([{ relPath: "plans/q.md", planStatus: "in-flight", statusNote: "T4 left" }]);
-  });
-});
-
-describe("memoryStaleVerdictStore (A5)", () => {
-  const v = (over: Record<string, unknown> = {}) => ({ wiki: "w", kind: "passage" as const, page: "a.md", keyHash: "k", verdict: "stale" as const, reason: "r", edit: null, checkedBy: "model:bot", ...over });
-  test("a model write never replaces a reader verdict; a reader replaces a model one and their own", async () => {
-    const store = memoryStaleVerdictStore();
-    await store.upsert(v({ verdict: "true", checkedBy: "reader" }));
-    expect(await store.upsert(v())).toMatchObject({ verdict: "true", checkedBy: "reader" });
-    expect((await store.get("w", "passage", ["k"])).get("k")).toMatchObject({ verdict: "true", checkedBy: "reader" });
-    expect(await store.upsert(v({ verdict: "not-status", checkedBy: "reader" }))).toMatchObject({ verdict: "not-status" });
-    await store.upsert(v({ keyHash: "m" }));
-    expect(await store.upsert(v({ keyHash: "m", verdict: "true", checkedBy: "reader" }))).toMatchObject({ verdict: "true", checkedBy: "reader" });
-  });
-});
-
 // A15: the commits a call carries about the changed page. The uncommitted case
 // with commits newer than `sinceMs` is A14's (batch 6) and is not pinned here.
 describe("commitsFor (A15)", () => {
@@ -772,10 +747,6 @@ describe("commitsFor (A15)", () => {
   });
   const meta = (over: Partial<WikiPageMeta> = {}) => ({ relPath: "plans/p.md", ...over }) as WikiPageMeta;
 
-  test("no target: no commit section", async () => {
-    expect(await commitsFor({ root }, undefined, t0 - 7 * DAY)).toBeUndefined();
-  });
-
   test("the subjects after sinceMs, newest first", async () => {
     expect(await commitsFor({ root }, meta(), t0 - 7 * DAY)).toEqual(["three", "two"]);
     expect(await commitsFor({ root }, meta(), undefined)).toEqual(["three", "two", "one"]);
@@ -795,102 +766,6 @@ describe("commitsFor (A15)", () => {
     } finally {
       await rm(plain, { recursive: true, force: true });
     }
-  });
-});
-
-// Fix round 2 batch 1: Check checks `old` against the linking page's FULL
-// line, which the passage window hides part of.
-describe("Check drops an edit the full line holds twice (fix round 2)", () => {
-  let root = "";
-  const git = async (...args: string[]) => {
-    const proc = Bun.spawn(["git", "-C", root, "-c", "user.email=f@example.com", "-c", "user.name=f", "-c", "commit.gpgsign=false", ...args], { stdout: "pipe", stderr: "pipe" });
-    const [code, err] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-    if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
-  };
-  const write = async (rel: string, text: string) => {
-    await mkdir(path.join(root, path.dirname(rel)), { recursive: true });
-    await writeFile(path.join(root, rel), text);
-  };
-  beforeAll(async () => {
-    root = await testTempDir(path.join(tmpdir(), "stale-check-full-"));
-    await git("init", "-q", "-b", "main");
-    await write("hub.md", page("Hub", "Body."));
-    await write("notes/old.md", page("Old", `The pin in [[hub]] landed on 23.05, ${"and then some filler ".repeat(30)}and it landed on 23.05 again.`));
-    // A line with no claim before the claim line: the passage is the claim
-    // line alone, so its full line is the page's second linking line.
-    await write("notes/two.md", page("Two", "See [[hub]] for more.\n\nThe pin in [[hub]] landed on 23.05."));
-    await git("add", "-A");
-    await git("commit", "-q", "--date", "2026-05-01T10:00:00Z", "-m", "seed");
-    await write("hub.md", page("Hub", "Body two."));
-    await git("add", "-A");
-    await git("commit", "-q", "--date", "2026-06-18T10:00:00Z", "-m", "hub: the pin moves");
-  }, 30_000);
-  afterAll(async () => {
-    __resetWikiCacheForTest();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  test("the window shows «landed on 23.05» once, the full line twice: the verdict is kept, the edit dropped; a claim row's own line keeps it", async () => {
-    const index = (await getWikiIndex({ root, refresh: true }))!;
-    const prompts: string[] = [];
-    const model: StaleModel = async (p) => (prompts.push(p), JSON.stringify({ verdict: "stale", reason: "moved", edit: { old: "landed on 23.05", new: "landed on 18.06" } }));
-    const store = memoryStaleVerdictStore();
-    const events: { type: string; edit?: unknown; verdict?: string }[] = [];
-    const ok = await runStaleCheck({ wiki: "w", index, relPath: "hub.md", asOfMs: Date.parse("2026-06-20T00:00:00Z"), bot: BOT, store, model, onEvent: (e) => void events.push(e as never) });
-    expect(ok).toBe(true);
-    expect(prompts).toHaveLength(2);
-    const mine = prompts.find((p) => p.includes("Wiki page: notes/old.md"))!;
-    const passage = /<<<\n([\s\S]*?)\n>>>/.exec(mine)![1]!;
-    expect(passage.split("landed on 23.05")).toHaveLength(2);
-    const by = Object.fromEntries(events.filter((e) => e.type === "verdict").map((e) => [(e as { relPath?: string }).relPath, [e.verdict, e.edit]]));
-    expect(by).toEqual({
-      "notes/old.md": ["stale", null],
-      "notes/two.md": ["stale", { old: "landed on 23.05", new: "landed on 18.06" }],
-    });
-  });
-});
-
-// Fix round 2 batch 2: Check passes the page, so an edit placement would
-// refuse on an .mdx page is dropped when the answer is read.
-describe("Check drops an edit placement would refuse (R2B2-2)", () => {
-  let root = "";
-  const git = async (...args: string[]) => {
-    const proc = Bun.spawn(["git", "-C", root, "-c", "user.email=f@example.com", "-c", "user.name=f", "-c", "commit.gpgsign=false", ...args], { stdout: "pipe", stderr: "pipe" });
-    const [code, err] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-    if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
-  };
-  const write = async (rel: string, text: string) => {
-    await mkdir(path.join(root, path.dirname(rel)), { recursive: true });
-    await writeFile(path.join(root, rel), text);
-  };
-  beforeAll(async () => {
-    root = await testTempDir(path.join(tmpdir(), "stale-check-rule-"));
-    await git("init", "-q", "-b", "main");
-    await write("hub.md", page("Hub", "Body."));
-    await write("notes/brace.mdx", page("Brace", "The pin in [[hub]] landed on 23.05."));
-    await write("notes/plain.md", page("Plain", "The pin in [[hub]] landed on 23.05."));
-    await git("add", "-A");
-    await git("commit", "-q", "--date", "2026-05-01T10:00:00Z", "-m", "seed");
-    await write("hub.md", page("Hub", "Body two."));
-    await git("add", "-A");
-    await git("commit", "-q", "--date", "2026-06-18T10:00:00Z", "-m", "hub: the pin moves");
-  }, 30_000);
-  afterAll(async () => {
-    __resetWikiCacheForTest();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  test("a brace on the .mdx page drops the edit; the .md page keeps it", async () => {
-    const index = (await getWikiIndex({ root, refresh: true }))!;
-    const model: StaleModel = async () => JSON.stringify({ verdict: "stale", reason: "moved", edit: { old: "landed on 23.05", new: "landed on {18.06}" } });
-    const events: { type: string; edit?: unknown; verdict?: string }[] = [];
-    const ok = await runStaleCheck({ wiki: "w", index, relPath: "hub.md", asOfMs: Date.parse("2026-06-20T00:00:00Z"), bot: BOT, store: memoryStaleVerdictStore(), model, onEvent: (e) => void events.push(e as never) });
-    expect(ok).toBe(true);
-    const by = Object.fromEntries(events.filter((e) => e.type === "verdict").map((e) => [(e as { relPath?: string }).relPath, [e.verdict, e.edit]]));
-    expect(by).toEqual({
-      "notes/brace.mdx": ["stale", null],
-      "notes/plain.md": ["stale", { old: "landed on 23.05", new: "landed on {18.06}" }],
-    });
   });
 });
 

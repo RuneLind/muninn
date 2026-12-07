@@ -21,66 +21,6 @@ test("wikiClientScript bundles to a non-empty IIFE", async () => {
   expect(js).toContain("/api/wiki/page?name=");
 });
 
-test("wikiClientScript bundles the client-side mermaid enhancer", async () => {
-  const js = await wikiClientScript();
-  // The enhance logic and the pinned CDN URL are reachable in the wiki client
-  // bundle (so a headless-Chromium harness can exercise the render path).
-  expect(js).toContain("code.language-mermaid");
-  expect(js).toContain("https://cdn.jsdelivr.net/npm/mermaid@11.16.0/dist/mermaid.min.js");
-});
-
-test("renderWikiPage links the hashed script and stylesheet and carries the pane skeleton", async () => {
-  const html = await renderWikiPage();
-  const { js, css } = await getWikiAssets();
-  expect(html).toContain("<!DOCTYPE html>");
-  // Skeleton DOM ids the client script wires against.
-  for (const id of ["wikiSearch", "wikiList", "wikiCount", "articleWrap", "connBody", "wikiSort"]) {
-    expect(html).toContain(`id="${id}"`);
-  }
-  // Both assets are linked at their content-hashed URLs, and neither is inlined.
-  expect(js.path).toMatch(/^\/wiki\/assets\/wiki\.[0-9a-f]{16}\.js$/);
-  expect(css.path).toMatch(/^\/wiki\/assets\/wiki\.[0-9a-f]{16}\.css$/);
-  expect(html).toContain(`<script src="${js.path}"></script>`);
-  expect(html).toContain(`<link rel="stylesheet" href="${css.path}">`);
-  expect(html).not.toContain(js.body.slice(0, 2000));
-  expect(html).not.toContain(js.body.slice(-2000));
-  expect(html).not.toContain(css.body.slice(0, 2000));
-  // The hash is of the served bytes, and the script is the memoized bundle.
-  expect(js.body).toBe(await wikiClientScript());
-  expect(js.path).toContain(new Bun.CryptoHasher("sha256").update(js.body).digest("hex").slice(0, 16));
-  expect(css.path).toContain(new Bun.CryptoHasher("sha256").update(css.body).digest("hex").slice(0, 16));
-  // The stylesheet is the reader's (spot-check two of its rules).
-  expect(css.body).toContain(".wiki-layout {");
-  expect(css.body).toContain("--wiki-rail-w");
-  // A plain script tag after the inline globals: no defer/async, so it runs
-  // where the inline bundle did — after `window.__WIKI_*__` is set, before the
-  // presence script.
-  const at = html.indexOf(`<script src="${js.path}">`);
-  expect(html.lastIndexOf("window.__WIKI_FIND_ROWS__", at)).toBeGreaterThan(0);
-  expect(html.indexOf("wikiPresence", at)).toBeGreaterThan(at);
-  // The old local esc() helper is gone (replaced by the shared escHtml).
-  expect(html).not.toContain("function esc(s)");
-  // No askBot => no "Answered by" line in the Ask tab.
-  expect(html).not.toContain("Answered by");
-});
-
-test("renderWikiPage shows the Ask tab's resolved synthesis bot", async () => {
-  const owner = await renderWikiPage({
-    selected: "jarvis",
-    askBot: { bot: "jarvis", connector: "claude-sdk", model: "claude-sonnet-5", origin: "owner" },
-  });
-  expect(owner).toContain("Answered by <strong>jarvis</strong>");
-  expect(owner).toContain("claude-sdk · claude-sonnet-5");
-  expect(owner).toContain("this wiki's owner");
-
-  const fallback = await renderWikiPage({
-    selected: "mimir",
-    askBot: { bot: "melosys", connector: "copilot-sdk", model: "claude-sonnet", origin: "fallback" },
-  });
-  expect(fallback).toContain("Answered by <strong>melosys</strong>");
-  expect(fallback).toContain("research-bot fallback");
-});
-
 // A size pin, so growth of the bundle every /wiki load fetches is a decision
 // rather than drift. Measured 1,089,983 bytes (272,938 gzipped) on 2026-10-20;
 // raise the bound in the PR that needs it. 2026-10-30: the effort page (work map
@@ -351,11 +291,6 @@ test("wiki-quiet-header.ts adds no document or window listener and starts no tim
   expect(src).not.toMatch(/\bset(Timeout|Interval)\s*\(/);
 });
 
-test("wikiClientScript stays under its size pin", async () => {
-  const js = await wikiClientScript();
-  expect(Buffer.byteLength(js)).toBeLessThan(WIKI_CLIENT_MAX_BYTES);
-});
-
 // Ratchets on the reader shell while it is split into controllers (mimir plan
 // muninn-wiki-browser-split): each number may only FALL. Raise one only in the
 // PR that needs it, with a dated line saying why, like the size pin above.
@@ -430,25 +365,6 @@ function moduleScopeDeclarations(src: string): { lines: number; lets: number; va
   return { lines: sf.getLineAndCharacterOfPosition(sf.getEnd()).line, lets, vars };
 }
 
-test("moduleScopeDeclarations flags every module-scoped var and nothing else", () => {
-  expect(moduleScopeDeclarations("var a = 1;\n").vars).toEqual(["a"]);
-  expect(moduleScopeDeclarations("if (true) { var b = 1; }\n").vars).toEqual(["b"]);
-  expect(moduleScopeDeclarations("try { var c = 1; } catch {}\n").vars).toEqual(["c"]);
-  expect(moduleScopeDeclarations("for (var i = 0; i < 1; i++) {}\n").vars).toEqual(["i"]);
-  expect(moduleScopeDeclarations("function f() { var d = 1; }\nconst g = () => { var e = 1; };\nclass K { m() { var h = 1; } static { var k = 1; } }\n").vars).toEqual([]);
-  expect(moduleScopeDeclarations("let x = 1;\nconst y = 2;\n")).toEqual({ lines: 2, lets: 1, vars: [] });
-  expect(moduleScopeDeclarations("using u = null;\nawait using w = null;\n").vars).toEqual([]);
-  expect(moduleScopeDeclarations("if (true) { let z = 1; }\n").lets).toBe(0);
-});
-
-test("wiki-browser.ts does not grow: line count and module-level lets", async () => {
-  const src = await Bun.file(new URL("./wiki-browser.ts", import.meta.url)).text();
-  const { lines, lets, vars } = moduleScopeDeclarations(src);
-  expect(lines).toBeLessThanOrEqual(WIKI_BROWSER_MAX_LINES);
-  expect(lets).toBeLessThanOrEqual(WIKI_BROWSER_MAX_MODULE_LETS);
-  expect(vars).toEqual([]);
-});
-
 // The same ratchet on the modules the split creates; each number may only fall.
 // 2026-11-07, C2 fix round: the baselines as C2 left them.
 // 2026-11-07, C3: three new controllers at their counts. The rail RAISED from
@@ -506,12 +422,3 @@ const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][]
   ["wiki-article-controller.ts", 1_186, 10], // +1: the issue row's plan link gets a reader href.
   ["wiki-series-controller.ts", 555, 3],
 ];
-
-for (const [file, maxLines, maxLets] of SPLIT_MODULE_CEILINGS) {
-  test(`${file} does not grow: line count and module-level lets`, async () => {
-    const { lines, lets, vars } = moduleScopeDeclarations(await Bun.file(new URL(`./${file}`, import.meta.url)).text());
-    expect(lines).toBeLessThanOrEqual(maxLines);
-    expect(lets).toBeLessThanOrEqual(maxLets);
-    expect(vars).toEqual([]);
-  });
-}

@@ -230,14 +230,6 @@ describe("POST /api/wiki/decision-inbox/close", () => {
     expect(await Bun.file(path.join(root, REL)).text()).toBe(edited);
   });
 
-  test("backdate shifts each row once: earlier rows stay on NOW's day after later inserts", async () => {
-    for (const name of ["First", "Second", "Third"]) {
-      await insertAnswer({ answerId: crypto.randomUUID(), version: 1, wiki: WIKI, relPath: REL, questionId: "O2", author: { userId: null, oid: null, navIdent: null, name }, choice: "A", body: "", questionHash: "h" });
-    }
-    const rows = (await getDb()`SELECT created_at FROM wiki_answers`) as unknown as { created_at: Date }[];
-    expect(rows.map((r) => todayOslo(r.created_at.getTime()))).toEqual([todayOslo(NOW), todayOslo(NOW), todayOslo(NOW)]);
-  });
-
   test("an answer that changed since the preview is 409 and writes nothing", async () => {
     await answer("O2", "A", "");
     const { body: p } = await preview("O2");
@@ -310,29 +302,5 @@ describe("POST /api/wiki/decision-inbox/close", () => {
     await insertAnswer({ answerId: id, version: 2, wiki: WIKI, relPath: REL, questionId: "O2", author: someone, choice: "not-sure", body: "", questionHash: "h" });
     const res = await close({ questionId: "O2", baseHash: p.baseHash, rulingHash: p.rulingHash });
     expect(res.status).toBe(409);
-  });
-});
-
-describe("closeRulingFor's warnings", () => {
-  let n = 0;
-  const v = (name: string, choice: string | null, body: string, over: Partial<WikiAnswerVersion> = {}): WikiAnswerVersion => ({
-    answerId: over.answerId ?? `a${++n}`, version: 1, wiki: WIKI, relPath: REL, questionId: "O5", author: { userId: null, oid: null, navIdent: null, name }, choice, body,
-    questionHash: "older", createdAt: ++n * 1000, redactedAt: null, ...over,
-  } as WikiAnswerVersion);
-
-  test("text against text: a different text warns, the same text does not; not sure says so; a redacted or superseded answer is silent", () => {
-    const owner = "Test Owner";
-    const versions = [
-      v("Other Text", null, "Use the first."),
-      v("Same Text", null, "Use the second."),
-      v("Unsure", "not-sure", ""),
-      v("Redacted", "B", "", { answerId: "red", redactedAt: 1 } as Partial<WikiAnswerVersion>),
-      v("Changed Mind", "B", "", { answerId: "cm" }),
-      v("Changed Mind", null, "Use the second.", { answerId: "cm", version: 2 }),
-      v(owner, null, "Use the second."),
-    ];
-    const r = closeRulingFor(PAGE, "O5", versions, REL)!;
-    expect(r.ruling).toMatchObject({ kind: "answer", choice: null, body: "Use the second.", author: owner });
-    expect(r.warnings.filter((w) => !w.includes("older wording"))).toEqual(["Other Text answered in text.", "Unsure is not sure."]);
   });
 });

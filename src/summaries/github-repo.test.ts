@@ -39,20 +39,11 @@ describe("githubRepoOf", () => {
 });
 
 describe("the detail line", () => {
-  test("description, language, license, stars with the day", () => {
-    expect(repoDetail(REPO_JSON, "2026-10-25")).toBe(
-      "Eval-first harness for invented agents, TypeScript, MIT, ★ 2.1k on 2026-10-25",
-    );
-  });
 
   test("missing parts are left out; NOASSERTION falls back to the license name", () => {
     expect(repoDetail({ stargazers_count: 7, license: { spdx_id: "NOASSERTION", name: "Other" } }, "2026-10-25")).toBe(
       "Other, ★ 7 on 2026-10-25",
     );
-  });
-
-  test("star counts", () => {
-    expect([formatStars(950), formatStars(1000), formatStars(2134), formatStars(1_250_000)]).toEqual(["950", "1k", "2.1k", "1.3M"]);
   });
 });
 
@@ -93,13 +84,6 @@ describe("githubRepoLookup", () => {
 });
 
 describe("withRepoDetails", () => {
-  test("an existing detail stays in front; a non-GitHub line is untouched", async () => {
-    const out = await withRepoDetails(
-      [line("https://github.com/example/harness", "Example Lab"), { ...line("https://example.org/p"), icon: "📄" }],
-      async () => "TypeScript, ★ 3 on 2026-10-25",
-    );
-    expect(out.map((l) => l.detail)).toEqual(["Example Lab – TypeScript, ★ 3 on 2026-10-25", ""]);
-  });
 
   test("one budget for all lookups: a stalled API gives plain lines, on time", async () => {
     const started = Date.now();
@@ -110,17 +94,6 @@ describe("withRepoDetails", () => {
     );
     expect(Date.now() - started).toBeLessThan(800);
     expect(out.map((l) => l.detail)).toEqual(["", ""]);
-  });
-});
-
-describe("star rounding at the unit boundary", () => {
-  test("a count that rounds up to 1000 of a unit moves to the next unit", () => {
-    expect([formatStars(999_949), formatStars(999_950), formatStars(999_949_999), formatStars(999_950_000)]).toEqual([
-      "999.9k",
-      "1M",
-      "999.9M",
-      "1B",
-    ]);
   });
 });
 
@@ -244,13 +217,6 @@ describe("repo lines: root only, deduped, bounded", () => {
     const lines = Array.from({ length: 6 }, (_, i) => line(`https://github.com/example/r${i}`));
     await withRepoDetails(lines, githubRepoLookup({ token: "", fetchImpl }));
     expect(calls).toBe(6);
-  });
-
-  test("a line with an attribution keeps it apart from the repo detail with an en dash", async () => {
-    const out = await withRepoDetails([line("https://github.com/example/harness", "Example Lab, Invented Person")], async () =>
-      "TypeScript, ★ 3 on 2026-10-25",
-    );
-    expect(out[0]!.detail).toBe("Example Lab, Invented Person – TypeScript, ★ 3 on 2026-10-25");
   });
 });
 

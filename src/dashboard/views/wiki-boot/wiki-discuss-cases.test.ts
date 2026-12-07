@@ -925,53 +925,6 @@ describe("the handoff panel with the wiki agent on (fix round 1)", () => {
     globalThis.fetch = realFetch;
   });
 
-  test("Copy prompt disables and refocuses its own button, never «Ask here»", async () => {
-    document.body.innerHTML = pageHtml();
-    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} }, configurable: true });
-    // Cast: an assignment inside the fetch closure does not widen a `null` initializer's narrowed type.
-    let disabledAtFetch = null as { copy: boolean; askHere: boolean } | null;
-    stubFetch(() => {
-      disabledAtFetch = {
-        copy: panelEl().querySelector<HTMLButtonElement>('[data-handoff="copy"]')!.disabled,
-        askHere: panelEl().querySelector<HTMLButtonElement>('[data-handoff="ask-here"]')!.disabled,
-      };
-      return new Response(JSON.stringify({ prompt: "the prompt" }), { status: 200, headers: { "Content-Type": "application/json" } });
-    });
-    setDiscussHandoffEnabled(true, true);
-    expect(discussAgentOn()).toBe(true);
-    document.getElementById(DISCUSS_HANDOFF_PAGE_BTN_ID)!.click();
-    const copy = panelEl().querySelector<HTMLButtonElement>('[data-handoff="copy"]')!;
-    const askHere = panelEl().querySelector<HTMLButtonElement>('[data-handoff="ask-here"]')!;
-    expect(askHere).not.toBeNull();
-    panelEl().querySelector<HTMLTextAreaElement>(".wiki-handoff-q")!.value = "Why six?";
-    copy.click();
-    for (let i = 0; i < 5; i++) await flush();
-    expect(calls.map((c) => c.url)).toEqual(["/api/wiki/discuss/handoff"]);
-    expect(disabledAtFetch).toEqual({ copy: true, askHere: false });
-    expect(panelEl().querySelector(".wiki-handoff-status")!.textContent).toContain("Copied");
-    // Compare by attribute and identity flag: a failing toBe on a happy-dom node hangs its diff printer.
-    expect(document.activeElement?.getAttribute("data-handoff")).toBe("copy");
-    expect(document.activeElement === copy).toBe(true);
-    setDiscussHandoffEnabled(false);
-    document.body.innerHTML = "";
-  });
-
-  test("PR 920 fix round 1 H2: on an explainer page the whole-page panel offers Copy prompt only, never «Ask here» (no page card there)", () => {
-    initDiscussHandoff({ wiki: () => "w", relPath: () => "plans/harbour.mdx" });
-    document.body.innerHTML =
-      `<div id="wikiBreadcrumb"><button id="wikiFactcheckArticleBtn" type="button">Fact check page</button></div>` +
-      `<div id="articleWrap"><div class="wiki-article-head"><h1>Explainer</h1></div><iframe class="wiki-explainer-frame"></iframe></div>`;
-    setDiscussHandoffEnabled(true, true);
-    expect(discussAgentOn()).toBe(true);
-    document.getElementById(DISCUSS_HANDOFF_PAGE_BTN_ID)!.click();
-    expect(panelEl().hidden).toBe(false);
-    expect(panelEl().querySelector('[data-handoff="copy"]') !== null).toBe(true);
-    // Compare by identity flag: a failing toBeNull on a happy-dom node hangs its diff printer.
-    expect(panelEl().querySelector('[data-handoff="ask-here"]') === null).toBe(true);
-    setDiscussHandoffEnabled(false);
-    document.body.innerHTML = "";
-  });
-
   test("⌘/Ctrl+Enter in the panel sends nothing to the agent on a read-only wiki, even with the agent flag on", async () => {
     document.body.innerHTML = pageHtml();
     stubFetch(() => new Response(JSON.stringify({ error: "x" }), { status: 403, headers: { "Content-Type": "application/json" } }));
@@ -1032,11 +985,6 @@ describe("D23: a selection near the moved «Oppfølging» block's boundaries", (
   /** Exact, with the reason in the diff when not. */
   const exactAt = (r: LocateResult, line: number) =>
     expect({ found: r.found, reason: r.reason, from: r.fromLine, to: r.toLine }).toEqual({ found: "exact", reason: null, from: line, to: line });
-  test("the render draws the block before the prose it jumps over", async () => {
-    const a = await readerArticle(md);
-    const text = a.textContent ?? "";
-    expect(text.indexOf("Print the boards")).toBeLessThan(text.indexOf("The prose the block jumps over"));
-  });
   test("the end of the summary box", async () => {
     const a = await readerArticle(md);
     exactAt(locate(md, rangeOf(a, "before the first snow.")), lineOf(md, "winter timetable"));

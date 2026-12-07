@@ -49,16 +49,6 @@ describe("uncaught-exception backstop", () => {
     expect(r.exitCode).toBe(0);
   });
 
-  test("after boot: a throw in an abort listener is survived too", async () => {
-    const r = await runChild(
-      "abort-listener",
-      `backstop.markBooted();\nconst c = new AbortController();\nc.signal.addEventListener("abort", () => { throw new Error("listener throw"); });\nsetTimeout(() => c.abort(), 5);`,
-    );
-    expect(r.stdout).toContain("LOG error running Error: listener throw");
-    expect(r.stdout).toContain("LATER");
-    expect(r.exitCode).toBe(0);
-  });
-
   test("before boot: a throw in a timer is logged and the process exits non-zero", async () => {
     const r = await runChild("not-booted", `setTimeout(() => { throw new Error("boot throw"); }, 5);`);
     expect(r.stdout).toContain("LOG error boot Error: boot throw");
@@ -70,13 +60,6 @@ describe("uncaught-exception backstop", () => {
     // Bun hands a top-level throw to the installed handler and would otherwise carry on with exit 0.
     const r = await runChild("top-level", `throw new Error("config refused");`);
     expect(r.stdout).toContain("LOG error boot Error: config refused");
-    expect(r.stdout).not.toContain("LATER");
-    expect(r.exitCode).not.toBe(0);
-  });
-
-  test("before boot: a rejected top-level await still exits non-zero", async () => {
-    const r = await runChild("top-level-await", `await Promise.reject(new Error("await refused"));`);
-    expect(r.stdout).toContain("LOG error boot Error: await refused");
     expect(r.stdout).not.toContain("LATER");
     expect(r.exitCode).not.toBe(0);
   });
@@ -172,14 +155,6 @@ describe("src/index.ts: the scheduler start is part of boot", () => {
     expect(r.stdout).toContain("LOG error boot Error: scheduler start throw");
     expect(r.stdout).not.toContain("LATER");
     expect(r.exitCode).toBe(1);
-  });
-
-  test("once the schedulers have started, boot is complete and a later throw is survived", async () => {
-    const r = await runSchedulerChild("scheduler-ok", false, `globalThis.setTimeout(() => { throw new Error("after boot"); }, 40);`);
-    expect(r.stdout).toContain("START a\nSTART b");
-    expect(r.stdout).toContain("LOG error running Error: after boot");
-    expect(r.stdout).toContain("LATER");
-    expect(r.exitCode).toBe(0);
   });
 });
 

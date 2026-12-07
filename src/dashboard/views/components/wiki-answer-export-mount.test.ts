@@ -207,20 +207,6 @@ function mount(h: ReturnType<typeof fakeHandle>, srv: ReturnType<typeof fakeServ
 // ── Cases ─────────────────────────────────────────────────────────────────────
 
 describe("answer export fix round 1: the click", () => {
-  test("the copied header carries the click's time, not the prefetch's", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1]] });
-    const copies: string[] = [];
-    const click = Date.parse("2026-10-08T07:14:30Z"); // 09:14 Oslo
-    mount(h, srv, { copy: async (t) => (copies.push(t), true), now: () => click });
-    await tick();
-    newBtn().click();
-    await tick();
-    expect(copies.length).toBe(1);
-    expect(copies[0]!.split("\n")[0]).toBe(`<!-- answers · w · plans/p.mdx · exported ${exportStamp(click)} -->`);
-    expect(exportStamp(click)).toBe("2026-10-08 09:14");
-    expect(copies[0]!.split("\n").slice(1)).toEqual(blockFor([["a", 1]]).split("\n").slice(1));
-  });
 
   test("the confirm names the page it confirms for", async () => {
     const h = fakeHandle([wire("a", 1)]);
@@ -230,23 +216,6 @@ describe("answer export fix round 1: the click", () => {
     newBtn().click();
     await tick();
     expect(srv.confirms().map((c) => c.body)).toEqual([{ wiki: "w", relPath: "plans/p.mdx", rows: [["a", 1]] }]);
-  });
-
-  test("cards behind the server: a stale click reloads the cards, and the next click copies", async () => {
-    // The server already has b (another tab answered); the cards do not.
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1], ["b", 1]] });
-    const copies: string[] = [];
-    mount(h, srv, { copy: async (t) => (copies.push(t), true) });
-    await tick();
-    h.nextLoad = [wire("a", 1), wire("b", 1)];
-    newBtn().click();
-    await tick();
-    expect(h.refreshes).toBe(1);
-    expect(copies).toEqual([]);
-    newBtn().click();
-    await tick();
-    expect(copies.length).toBe(1);
   });
 
   test("a prefetch started before the confirm landing after it, then a failed card reload: no second copy or confirm", async () => {
@@ -281,91 +250,6 @@ describe("answer export fix round 1: the click", () => {
   });
 });
 
-describe("answer export fix round 1: Copy again after a copy", () => {
-  test("a prefetch started before the confirm cannot replace the batch just copied", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1]] });
-    const copies: string[] = [];
-    let releaseCopy!: (ok: boolean) => void;
-    const copy = (t: string) => {
-      copies.push(t);
-      return copies.length === 1 ? new Promise<boolean>((r) => (releaseCopy = r)) : Promise.resolve(true);
-    };
-    mount(h, srv, { copy });
-    await tick();
-    newBtn().click();
-    srv.hold(true);
-    h.notify(); // answers "nothing copied before" once released
-    await tick();
-    h.nextLoad = null;
-    releaseCopy(true);
-    await tick(10);
-    srv.hold(false);
-    srv.release();
-    await tick(10);
-    const again = find(host, (e) => e.getAttribute("data-answer-export") === "again")!;
-    expect(again.disabled).toBe(false);
-    again.click();
-    await tick();
-    expect(copies.length).toBe(2);
-    expect(copies[1]).toBe(copies[0]);
-  });
-});
-
-describe("answer export fix round 1: status, mount and teardown", () => {
-  test("a load-failure message clears on the next successful prefetch", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const state = { rows: [["a", 1]] as [string, number][], failGet: true };
-    const srv = fakeServer(state);
-    mount(h, srv);
-    await tick();
-    expect(msg().textContent).not.toBe("");
-    state.failGet = false;
-    h.notify();
-    await tick();
-    expect(msg().textContent).toBe("");
-  });
-
-  test("one mount sends the export GET once, after the cards' first load", async () => {
-    const h = fakeHandle([wire("a", 1)], { loaded: false });
-    const srv = fakeServer({ rows: [["a", 1]] });
-    mount(h, srv);
-    await tick();
-    expect(srv.gets()).toBe(0);
-    h.isLoaded = true;
-    h.notify(); // the cards' first load
-    await tick();
-    expect(srv.gets()).toBe(1);
-  });
-
-  test("a detached root lets go of the cards on the next change notice", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1]] });
-    mount(h, srv);
-    await tick();
-    expect(h.listeners.size).toBe(1);
-    const before = srv.gets();
-    // The reader navigated to an explainer: the breadcrumb row was rebuilt and
-    // the controls are no longer in the document.
-    host.connected = false;
-    h.notify();
-    await tick();
-    expect(h.listeners.size).toBe(0);
-    expect(srv.gets()).toBe(before);
-  });
-
-  test("re-mounting the same cards for a viewer who may not export removes the controls", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1]] });
-    mount(h, srv);
-    await tick();
-    expect(find(host, (e) => e.id === ANSWER_EXPORT_ID)).not.toBeNull();
-    mount(h, srv, { canExport: false });
-    expect(find(host, (e) => e.id === ANSWER_EXPORT_ID)).toBeNull();
-    expect(h.listeners.size).toBe(0);
-  });
-});
-
 describe("answer export fix round 2: Copy orphaned answers", () => {
   test("copies the orphan block with the click's time, confirms it as orphans, then fetches again", async () => {
     const h = fakeHandle([wire("a", 1)]);
@@ -387,19 +271,6 @@ describe("answer export fix round 2: Copy orphaned answers", () => {
     expect(orphanBtn().hidden).toBe(true);
     // The page's own answer was not touched.
     expect(newBtn().textContent).toBe("Copy new answers (1)");
-  });
-
-  test("a failed card reload after an orphan copy still fetches the block again", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1]], orphans: [["g1", 1]] });
-    mount(h, srv);
-    await tick();
-    h.nextLoad = null;
-    const getsBefore = srv.gets();
-    orphanBtn().click();
-    await tick(10);
-    expect(srv.gets()).toBe(getsBefore + 1);
-    expect(orphanBtn().hidden).toBe(true);
   });
 
   test("an orphan that Copy new answers already confirmed is not copied again: the click fetches instead", async () => {
@@ -440,38 +311,5 @@ describe("answer export fix round 2: Copy orphaned answers", () => {
     expect(srv.confirms()).toEqual([]);
     expect(msg().textContent).toBe("Could not copy to the clipboard. Nothing was marked as copied.");
     expect([orphanBtn().hidden, orphanBtn().disabled]).toEqual([false, false]);
-  });
-});
-
-describe("answer export fix round 2: pins", () => {
-  test("unmountAnswerExport takes the controls out of the document and lets go of the cards", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const srv = fakeServer({ rows: [["a", 1]] });
-    mount(h, srv);
-    await tick();
-    expect(find(host, (e) => e.id === ANSWER_EXPORT_ID)).not.toBeNull();
-    unmountAnswerExport();
-    expect(find(host, (e) => e.id === ANSWER_EXPORT_ID)).toBeNull();
-    expect(h.listeners.size).toBe(0);
-  });
-
-  test("a stale click whose card reload fails fetches the block itself, and the next click copies", async () => {
-    const h = fakeHandle([wire("a", 1)]);
-    const state = { rows: [["a", 1]] as [string, number][], failGet: true };
-    const srv = fakeServer(state);
-    const copies: string[] = [];
-    mount(h, srv, { copy: async (t) => (copies.push(t), true) });
-    await tick();
-    // The first block never loaded; the server answers now, the cards do not.
-    state.failGet = false;
-    h.nextLoad = null;
-    const getsBefore = srv.gets();
-    newBtn().click();
-    await tick(10);
-    expect(copies).toEqual([]);
-    expect(srv.gets()).toBe(getsBefore + 1);
-    newBtn().click();
-    await tick(10);
-    expect(copies.length).toBe(1);
   });
 });

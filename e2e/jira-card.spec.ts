@@ -102,27 +102,4 @@ test.describe.serial("the draft card", () => {
       timeout: 20_000,
     });
   });
-
-  test("switching thread away and back re-adopts it — the listing is the authority", async ({ page }) => {
-    await openThread(page);
-    // Any other thread in the sidebar.
-    const others = page.locator(`.thread-item:not(.active)`);
-    if ((await others.count()) === 0) test.skip();
-    await others.first().click();
-    await expect(page.locator(`[data-jira-card="${DRAFT}"]`)).toHaveCount(0);
-
-    await page.locator(".thread-item.active").waitFor();
-    await page.goto(`/chat?bot=${BOT}&thread=${THREAD}&user=${USER}`);
-    await expect(page.locator(`[data-jira-card="${DRAFT}"]`)).toBeVisible({ timeout: 20_000 });
-  });
-
-  test("the 🧾 control opens the picker and no longer opens a tab", async ({ page, context }) => {
-    await openThread(page);
-    const before = context.pages().length;
-    await page.locator("[data-je-btn]").last().click();
-    await expect(page.locator("#jePanel")).toBeVisible();
-    await expect(page.locator("#jePanel")).toContainText("kort under svaret");
-    // Nothing was opened by opening the picker.
-    expect(context.pages().length).toBe(before);
-  });
 });

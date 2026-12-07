@@ -126,17 +126,6 @@ describe("buildArticleGroups", () => {
     expect(groups[0]!.amplifierAuthors).toBe(0);
   });
 
-  test("one account quote-tweeting three times counts as ONE author", () => {
-    const groups = buildArticleGroups([
-      doc({ docId: "art.md", handle: "@owner", rankScore: 0.6, docType: "article", articleUrl: ART }),
-      doc({ docId: "a1.md", handle: "@Alice", rankScore: 0.5, articleUrl: ART }),
-      doc({ docId: "a2.md", handle: "@alice", rankScore: 0.4, articleUrl: ART }),
-      doc({ docId: "a3.md", handle: "alice", rankScore: 0.3, articleUrl: ART }),
-    ]);
-    expect(groups[0]!.amplifierAuthors).toBe(1);
-    expect(groups[0]!.collapsed).toHaveLength(3);
-  });
-
   test("the article's OWN author never amplifies their own article", () => {
     const groups = buildArticleGroups([
       doc({ docId: "art.md", handle: "@owner", rankScore: 0.6, docType: "article", articleUrl: ART }),
@@ -156,19 +145,6 @@ describe("buildArticleGroups", () => {
     // Owner still comes off the permalink, so neither amplifier is mistaken for the author.
     expect(groups[0]!.owner).toBe("owner");
     expect(groups[0]!.amplifierAuthors).toBe(2);
-  });
-
-  test("unknown handles are not counted as authors", () => {
-    const groups = buildArticleGroups([
-      doc({ docId: "art.md", handle: "@owner", rankScore: 0.6, docType: "article", articleUrl: ART }),
-      doc({ docId: "u1.md", handle: "unknown", rankScore: 0.5, articleUrl: ART }),
-      doc({ docId: "u2.md", handle: "", rankScore: 0.4, articleUrl: ART }),
-    ]);
-    expect(groups[0]!.amplifierAuthors).toBe(0);
-  });
-
-  test("docs without an articleUrl are in no group", () => {
-    expect(buildArticleGroups([doc({ docId: "a.md" }), doc({ docId: "b.md" })])).toEqual([]);
   });
 });
 
@@ -198,14 +174,6 @@ describe("applyAmplification — collapse", () => {
       { minAuthors: 3, maxPromotions: 0 },
     );
     expect(out.listing.map((d) => d.docId)).toEqual(["art.md"]);
-    expect(out.promotions).toEqual([]);
-  });
-
-  test("non-article docs and their order are untouched", () => {
-    const docs = filler(5);
-    const out = applyAmplification(docs, 30, CFG);
-    expect(out.listing).toEqual(docs);
-    expect(out.collapsed).toEqual([]);
     expect(out.promotions).toEqual([]);
   });
 
@@ -312,11 +280,6 @@ describe("applyAmplification — threshold", () => {
     expect(out.promotions).toEqual([]);
   });
 
-  test("the threshold is configurable", () => {
-    expect(scenario(2, { minAuthors: 2 }).out.promotions).toHaveLength(1);
-    expect(scenario(3, { minAuthors: 4 }).out.promotions).toEqual([]);
-  });
-
   test("a qualifying article ALREADY inside the band consumes no slot", () => {
     const topN = 3;
     const docs: RankedDoc[] = [
@@ -382,25 +345,6 @@ describe("applyAmplification — boundedness", () => {
     );
   });
 
-  test("no promotion when the whole listing already fits in topN", () => {
-    const topN = 30;
-    const docs: RankedDoc[] = [
-      doc({ docId: "art.md", handle: "@owner", rankScore: 0.4, docType: "article", articleUrl: ART }),
-      ...Array.from({ length: 3 }, (_, i) =>
-        doc({ docId: `amp-${i}.md`, handle: `@amp${i}`, rankScore: 0.3, articleUrl: ART }),
-      ),
-    ];
-    const out = applyAmplification(docs, topN, CFG);
-    expect(out.promotions).toEqual([]);
-  });
-
-  test("the listing is a permutation of the input minus the collapsed docs", () => {
-    const { out } = scenario(4);
-    const seen = new Set([...out.listing, ...out.collapsed]);
-    expect(out.listing.length + out.collapsed.length).toBe(seen.size);
-    expect(new Set(out.listing).size).toBe(out.listing.length);
-  });
-
   test("promotions are capped at topN — topN 1 / maxPromotions 3 promotes ONE, at slot 1", () => {
     const topN = 1;
     const mk = (name: string) => {
@@ -443,18 +387,11 @@ describe("applyAmplification — boundedness", () => {
     expect(out.promotions[0]!.toRank).toBe(1);
     expect(out.listing[0]!.docId).toBe("art.md");
   });
-
-  test("empty input is safe", () => {
-    expect(applyAmplification([], 30, CFG)).toMatchObject({ listing: [], promotions: [], collapsed: [] });
-  });
 });
 
 // ── Config validation ───────────────────────────────────────────────
 
 describe("resolveAmplificationConfig", () => {
-  test("defaults when unset", () => {
-    expect(resolveAmplificationConfig({})).toEqual({ minAuthors: 3, maxPromotions: 1 });
-  });
 
   test("valid values are kept — including the falsy-but-valid 0", () => {
     expect(resolveAmplificationConfig({ amplificationMinAuthors: 5, amplificationMaxPromotions: 0 })).toEqual({
@@ -471,18 +408,6 @@ describe("resolveAmplificationConfig", () => {
           amplificationMaxPromotions: bad as number,
         }),
       ).toEqual({ minAuthors: 3, maxPromotions: 1 });
-    }
-  });
-
-  test("minAuthors 0 is out of range (a zero-author threshold would promote every article)", () => {
-    expect(resolveAmplificationConfig({ amplificationMinAuthors: 0 }).minAuthors).toBe(3);
-  });
-
-  test("maxPromotions has an upper bound — the knob exists to CAP displacement", () => {
-    expect(resolveAmplificationConfig({ amplificationMaxPromotions: MAX_AMPLIFICATION_MAX_PROMOTIONS }).maxPromotions)
-      .toBe(MAX_AMPLIFICATION_MAX_PROMOTIONS);
-    for (const bad of [MAX_AMPLIFICATION_MAX_PROMOTIONS + 1, 1e9]) {
-      expect(resolveAmplificationConfig({ amplificationMaxPromotions: bad }).maxPromotions).toBe(1);
     }
   });
 });

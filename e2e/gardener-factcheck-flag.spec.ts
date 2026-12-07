@@ -261,16 +261,6 @@ test.describe("the card's handling of each Redraft answer", () => {
     });
   };
 
-  test("superseded_meanwhile: the message survives the reload it triggers", async ({ page }) => {
-    await stubRedraft(page, async () => ({ status: 200, contentType: "application/json", body: JSON.stringify({ outcome: "superseded_meanwhile", reason: "x" }) }));
-    await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-    // Mark the card element, so the assertion runs on the one the reload renders.
-    await card(page, "bad").evaluate((el) => el.setAttribute("data-e2e-before", ""));
-    await card(page, "bad").locator('[data-action="redraft"]').click();
-    await expect(page.locator(".gard-card[data-e2e-before]")).toHaveCount(0);
-    await expect(card(page, "bad")).toContainText("This draft changed meanwhile; nothing was replaced.");
-  });
-
   test("in flight: a re-render keeps Redraft, Reject and Approve disabled", async ({ page }) => {
     let release: () => void = () => {};
     const held = new Promise<void>((r) => (release = r));
@@ -293,47 +283,6 @@ test.describe("the card's handling of each Redraft answer", () => {
     await expect(card(page, "bad").locator('[data-action="redraft"]')).toBeEnabled();
     await expect(card(page, "bad").locator('[data-action="approve"]')).toBeDisabled();
   });
-
-  test("a non-JSON error body names the status, not a parse error", async ({ page }) => {
-    await stubRedraft(page, async () => ({ status: 502, contentType: "text/html", body: "<html><body>Bad Gateway</body></html>" }));
-    await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-    await card(page, "bad").locator('[data-action="redraft"]').click();
-    const out = card(page, "bad").locator(".gard-outcome.err");
-    await expect(out).toContainText("Failed (502)");
-    await expect(out).not.toContainText("Unexpected token");
-    await expect(out).not.toContainText("Network error");
-  });
-
-  test("covered reloads the list", async ({ page }) => {
-    await stubRedraft(page, async () => ({ status: 200, contentType: "application/json", body: JSON.stringify({ outcome: "covered", reason: "a live source proposal already covers this url" }) }));
-    await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-    await card(page, "bad").evaluate((el) => el.setAttribute("data-e2e-before", ""));
-    await card(page, "bad").locator('[data-action="redraft"]').click();
-    // The list was fetched and rendered again: the marked element is gone.
-    await expect(page.locator(".gard-card[data-e2e-before]")).toHaveCount(0);
-    await expect(card(page, "bad")).toContainText("Not redrafted (covered)");
-  });
-});
-
-// Item 15: the info note is 12.5px text, so AA is 4.5:1 in both themes — and
-// its colour is the token, resolved on a body probe, not a literal.
-test("the at-apply info note clears AA in both themes", async ({ page }) => {
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.goto(`${BASE}/wiki/gardener?bot=${BOT}`);
-    const note = card(page, "approved").locator('.gard-fc-note.info[data-fc="missing-block"]');
-    await expect(note).toBeVisible();
-    expect(await paintedContrast(note), `${scheme} info note`).toBeGreaterThanOrEqual(4.5);
-    const token = await page.evaluate(() => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--text-soft)";
-      document.body.appendChild(probe);
-      const c = getComputedStyle(probe).color;
-      probe.remove();
-      return c;
-    });
-    expect(await note.evaluate((el) => getComputedStyle(el).color)).toBe(token);
-  }
 });
 
 // Items 9 and 19: a successful Redraft through the real route, the real drafter

@@ -227,7 +227,6 @@ export const E2E_PORTS = {
   // The decision chain view and PR strip: ONE muninn over a synthetic plan wiki.
   "wiki-decision-views": 3157,
   // StatusRows view="tiles": ONE muninn over a synthetic plan wiki.
-  "wiki-status-tiles": 3158,
   // <Chart> views: ONE muninn over a synthetic plan wiki.
   "wiki-chart": 3159,
   // <RuleTree> view: ONE muninn over a synthetic plan wiki.

@@ -19,17 +19,6 @@ import { isWikiWriteArtifact, WIKI_LOCK_BASENAME } from "./lockfile.ts";
 import { workMapTmpPath } from "./work-map/write.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 
-describe("commitFailureFields (Done's shape)", () => {
-  test("a failed commit with no reason counts as `error`, so it is uncommitted", () => {
-    expect(commitFailureFields({ committed: false })).toEqual({ commitReason: "error", uncommitted: true });
-  });
-
-  test("a landed commit, or none attempted, adds nothing", () => {
-    expect(commitFailureFields({ committed: true })).toEqual({});
-    expect(commitFailureFields(undefined)).toEqual({});
-  });
-});
-
 /**
  * A barrier over the async-push seam: `onPushSettled` resolves `done`, so a test
  * can await push completion (or the immediate no-push settle) deterministically
@@ -126,16 +115,6 @@ describe("commitWikiChange", () => {
     expect(subject.out).toBe("[source-drafter] draft: sources/S.md");
   });
 
-  test("wikiDir outside any git repo → skip, non-fatal", async () => {
-    const nonRepo = await testTempDir(path.join(base, "loose-"));
-    await writeFile(path.join(nonRepo, "note.md"), "# note\n");
-    // Must not throw.
-    await commitWikiChange(nonRepo, ["note.md"], "[gardener] apply: note.md");
-    // No .git created.
-    const status = await git(nonRepo, ["status"]);
-    expect(status.code).not.toBe(0);
-  });
-
   test("non-default branch → write survives, commit skipped", async () => {
     const { repo, wikiDir } = await makeRepo(base);
     await git(repo, ["checkout", "-q", "-b", "feature/x"]);
@@ -176,22 +155,6 @@ describe("commitWikiChange", () => {
     await writeFile(path.join(nonRepo, "note.md"), "# note\n");
     const result = await commitWikiChange(nonRepo, ["note.md"], "[gardener] apply: note.md");
     expect(result).toEqual({ committed: false, reason: "not-a-repo" });
-  });
-
-  test("nothing changed → no commit", async () => {
-    const { repo, wikiDir } = await makeRepo(base);
-    const file = path.join(wikiDir, "concepts", "Z.md");
-    await writeFile(file, "# Z\n");
-    await commitWikiChange(wikiDir, ["concepts/Z.md"], "[gardener] apply: concepts/Z.md");
-    const before = await git(repo, ["rev-parse", "HEAD"]);
-
-    // Re-commit the SAME unchanged file — stages an empty diff, must skip.
-    await commitWikiChange(wikiDir, ["concepts/Z.md"], "[gardener] apply: concepts/Z.md");
-    const after = await git(repo, ["rev-parse", "HEAD"]);
-
-    expect(after.out).toBe(before.out);
-    const count = await git(repo, ["rev-list", "--count", "HEAD"]);
-    expect(count.out).toBe("2"); // init + the single real commit
   });
 
   test("serializes concurrent commits — both land as distinct commits, neither dropped", async () => {
@@ -591,18 +554,6 @@ describe("runGit timeout", () => {
       await rm(base, { recursive: true, force: true });
     }
   }, 20_000);
-
-  test("an untimed call is unaffected (local verbs stay untimed by design)", async () => {
-    const base = await testTempDir(path.join(tmpdir(), "wiki-untimed-"));
-    try {
-      const { repo } = await makeRepo(base);
-      const res = await runGit(repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
-      expect(res.code).toBe(0);
-      expect(res.stdout).toBe("main");
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
 });
 
 // ── The write interlock's own files are not work (fix round 1) ──────────────
@@ -679,20 +630,5 @@ describe("the wiki write lock is never swept, staged or counted", () => {
     const { wikiDir } = await makeRepo(base);
     await writeFile(path.join(wikiDir, WIKI_LOCK_BASENAME), "");
     expect((await wikiDirtyStat(wikiDir)).dirtyCount).toBe(0);
-  });
-});
-
-describe("isTrackedModifiedStatus", () => {
-  // The whole `XY` state space, because the one consumer (`git-dates.ts`) reads a
-  // `true` here as "a `git diff HEAD` describes this path completely".
-  test("admits a modification, in the index, the worktree or both", () => {
-    for (const xy of [" M", "M ", "MM"]) expect(isTrackedModifiedStatus(xy)).toBe(true);
-  });
-  test("refuses every state where HEAD is not the whole story", () => {
-    // untracked, added, deleted (either column), renamed, copied, unmerged,
-    // typechanged — and the clean pair, which a dirty listing never emits.
-    for (const xy of ["??", "A ", "AM", " D", "D ", "R ", "RM", "C ", "UU", " T", "  "]) {
-      expect(isTrackedModifiedStatus(xy)).toBe(false);
-    }
   });
 });

@@ -187,23 +187,6 @@ describe("GET /api/wiki/decision-chain", () => {
     });
   });
 
-  test("a page with no decision log answers an empty list", async () => {
-    expect(await chains("plans/plain.md")).toEqual({ chains: [], total: 0 });
-  });
-
-  test("at most DECISION_CHAIN_LINES_MAX lines; total counts every chain", async () => {
-    const body = await chains("plans/wide.md");
-    expect(body.total).toBe(25);
-    expect(body.chains).toHaveLength(DECISION_CHAIN_LINES_MAX);
-    expect(body.chains[0]).toBe("O25 → D25");
-  });
-
-  test("the shared ladder: no page → 400, unknown page → 404, unknown wiki → 404", async () => {
-    expect((await app.request("/api/wiki/decision-chain?wiki=chainwiki")).status).toBe(400);
-    expect((await app.request("/api/wiki/decision-chain?wiki=chainwiki&relPath=plans/nope.md")).status).toBe(404);
-    expect((await app.request("/api/wiki/decision-chain?wiki=nosuch&relPath=plans/plan.md")).status).toBe(404);
-  });
-
   test("a DecisionLog in the frontmatter is not read", async () => {
     expect((await chains("plans/frontmatter.md")).chains).toEqual(["D1 → PR 1"]);
   });

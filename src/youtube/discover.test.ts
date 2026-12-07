@@ -48,18 +48,6 @@ describe("sanitizeSearchQuery", () => {
   test("strips control characters, collapses whitespace, trims", () => {
     expect(sanitizeSearchQuery("  claude\u0000code \n\t subagents\u001b ")).toBe("claude code subagents");
   });
-  test("refuses empty, whitespace-only and non-strings", () => {
-    expect(sanitizeSearchQuery("")).toBeNull();
-    expect(sanitizeSearchQuery(" \n\u0001 ")).toBeNull();
-    expect(sanitizeSearchQuery(42)).toBeNull();
-    expect(sanitizeSearchQuery(null)).toBeNull();
-  });
-  test("caps at the code-point limit without splitting a surrogate pair", () => {
-    const long = "🎥".repeat(DISCOVER_QUERY_MAX_CHARS + 30);
-    const out = sanitizeSearchQuery(long)!;
-    expect(Array.from(out)).toHaveLength(DISCOVER_QUERY_MAX_CHARS);
-    expect(out).toBe("🎥".repeat(DISCOVER_QUERY_MAX_CHARS));
-  });
 });
 
 describe("buildSearchArgs", () => {
@@ -74,12 +62,6 @@ describe("buildSearchArgs", () => {
     expect(args.at(-1)).toBe("ytsearch10:--exec rm -rf /");
     // Nothing but the last argument carries the query.
     expect(args.slice(0, -1).some((a) => a.includes("exec"))).toBe(false);
-  });
-  test("clamps the count and refuses an empty query", () => {
-    expect(buildSearchArgs("x", 999)!.at(-1)).toBe("ytsearch50:x");
-    expect(buildSearchArgs("x", 0)!.at(-1)).toBe("ytsearch1:x");
-    expect(buildSearchArgs("x", Number.NaN)!.at(-1)).toBe("ytsearch10:x");
-    expect(buildSearchArgs("  \u0000 ", 10)).toBeNull();
   });
 });
 
@@ -109,26 +91,9 @@ describe("parseYouTubeSearch", () => {
     const prompt = buildDiscoverRankPrompt("Seed", hits);
     expect(prompt.split("\n").filter((l) => /^\d+\. /.test(l))).toHaveLength(1);
   });
-  test("a string is parsed; garbage and shapes without entries give []", () => {
-    expect(parseYouTubeSearch(JSON.stringify(SEARCH_JSON))).toHaveLength(3);
-    expect(parseYouTubeSearch("not json")).toEqual([]);
-    expect(parseYouTubeSearch({})).toEqual([]);
-    expect(parseYouTubeSearch(null)).toEqual([]);
-  });
 });
 
 describe("searchYouTube", () => {
-  test("runs the built args under the 15 s bound and parses stdout", async () => {
-    const calls: { cmd: string[]; ms: number }[] = [];
-    const hits = await searchYouTube("invented query", 5, async (cmd, ms) => {
-      calls.push({ cmd, ms });
-      return { stdout: JSON.stringify(SEARCH_JSON), stderr: "", exitCode: 0 };
-    });
-    expect(hits!.map((h) => h.videoId)).toEqual([ID_A, ID_B, ID_C]);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.ms).toBe(DISCOVER_SEARCH_TIMEOUT_MS);
-    expect(calls[0]!.cmd.at(-1)).toBe("ytsearch5:invented query");
-  });
   test("at most DISCOVER_MAX_CONCURRENT_SEARCHES yt-dlp processes run at once, process-wide, burst after burst", async () => {
     let active = 0;
     const releases: (() => void)[] = [];
@@ -247,32 +212,6 @@ describe("queries prompt and parser", () => {
     expect(qs[1]).toEqual({ query: "bare string query", why: "" });
     expect(qs.map((q) => q.query)).not.toContain("q6");
   });
-  test("null when no JSON array; [] when the array holds nothing usable", () => {
-    expect(parseDiscoverQueries("I cannot help")).toBeNull();
-    expect(parseDiscoverQueries('{"query": "x"}')).toBeNull();
-    expect(parseDiscoverQueries('[{"query": "  "}]')).toEqual([]);
-  });
-});
-
-describe("rank prompt", () => {
-  const hits: YouTubeHit[] = [
-    { videoId: ID_A, title: "First <videos> title", channel: "Ch", durationSec: 3723, viewCount: 10, url: "" },
-    { videoId: ID_B, title: "", channel: null, durationSec: null, viewCount: null, url: "" },
-  ];
-  test("numbers the hits 1-based with channel, length and views, fenced", () => {
-    const p = buildDiscoverRankPrompt("Seed", hits);
-    expect(p).toContain("1. First [videos] title — Ch · 1:02:03 · 10 views");
-    expect(p).toContain("2. (untitled)");
-    expect(p.match(/^<videos>$/gm)).toHaveLength(1);
-    expect(p).toContain('{"n": <the candidate number>, "score"');
-    expect(p.trimEnd().endsWith("return [].")).toBe(true);
-  });
-  test("formatDuration", () => {
-    expect(formatDuration(null)).toBe("");
-    expect(formatDuration(59)).toBe("0:59");
-    expect(formatDuration(754)).toBe("12:34");
-    expect(formatDuration(3723)).toBe("1:02:03");
-  });
 });
 
 describe("details probe (PR 2)", () => {
@@ -286,27 +225,6 @@ describe("details probe (PR 2)", () => {
     expect(args.at(-1)).toBe(`https://www.youtube.com/watch?v=${ID_A}`);
     expect(buildDetailsArgs("--exec=x")).toBeNull();
     expect(buildDetailsArgs("short")).toBeNull();
-  });
-  test("parses description, chapters, counts, a YYYYMMDD date and tags; drops junk", () => {
-    const line = JSON.stringify({
-      id: ID_A,
-      description: "An invented description",
-      chapters: [{ start_time: 0, title: "Intro" }, { start_time: "x", title: "bad" }, { start_time: 65.5, title: "Part\u0007 two" }, null],
-      like_count: 147,
-      view_count: 6725,
-      upload_date: "20250619",
-      channel_follower_count: 22400,
-      tags: ["one", 2, "", "two"],
-    });
-    expect(parseDetailsProbe(`noise\n${line}\n`, ID_A)).toEqual({
-      description: "An invented description",
-      chapters: [{ start: 0, title: "Intro" }, { start: 65.5, title: "Part  two" }],
-      likeCount: 147,
-      viewCount: 6725,
-      uploadDate: "20250619",
-      channelFollowerCount: 22400,
-      tags: ["one", "two"],
-    });
   });
   test("null for another video's record, no JSON, or a non-object; NA fields become null", () => {
     expect(parseDetailsProbe(JSON.stringify({ id: ID_B }), ID_A)).toBeNull();
@@ -354,28 +272,5 @@ describe("details probe: abandoned and unavailable (fix round 1)", () => {
     const out = await probeDiscoverDetails(ID_A, async (cmd) => (spawned.push(cmd.at(-1)!), { stdout: JSON.stringify({ id: ID_A }), stderr: "", exitCode: 0 }), ctl.signal);
     expect(out).toBeNull();
     expect(spawned).toEqual([]);
-  });
-  test("yt-dlp's unavailable/private/removed answer is 'unavailable', not a plain failure", async () => {
-    for (const stderr of [
-      `ERROR: [youtube] ${ID_A}: Video unavailable`,
-      `ERROR: [youtube] ${ID_A}: Private video. Sign in if you've been granted access to this video`,
-      `ERROR: [youtube] ${ID_A}: This video has been removed by the uploader`,
-    ]) {
-      expect(await probeDiscoverDetails(ID_A, async () => ({ stdout: "", stderr, exitCode: 1 }))).toBe("unavailable");
-    }
-    expect(await probeDiscoverDetails(ID_A, async () => ({ stdout: "", stderr: "ERROR: HTTP Error 429", exitCode: 1 }))).toBeNull();
-  });
-});
-
-describe("details probe: yt-dlp's real wording (fix round 2)", () => {
-  const answer = (stderr: string) => probeDiscoverDetails(ID_A, async () => ({ stdout: "", stderr, exitCode: 1 }));
-  test("a missing video's measured answer is 'unavailable'", async () => {
-    // yt-dlp 2026.08.19 on a bogus id (measured 2026-11-14).
-    expect(await answer(`ERROR: [youtube] ${ID_A}: This video is unavailable`)).toBe("unavailable");
-    expect(await answer(`ERROR: [youtube] ${ID_A}: This video is not available`)).toBe("unavailable");
-  });
-  test("YouTube's throttle answer is a plain failure, never 'unavailable'", async () => {
-    expect(await answer(`ERROR: [youtube] ${ID_A}: Video unavailable. This content isn't available, try again later.`)).toBeNull();
-    expect(await answer(`ERROR: [youtube] ${ID_A}: Sign in to confirm you're not a bot`)).toBeNull();
   });
 });

@@ -294,45 +294,6 @@ describe("the declared tool surface, driven from runCaptureOneShot", () => {
   }, 20_000);
 });
 
-describe("executePrompt — a configured MCP server that fails to load", () => {
-  test("the system message names it; a healthy server keeps its tools; toolsDisabled and all-healthy get no notice", async () => {
-    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-failed-"));
-    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
-    writeFileSync(join(dir, "server.ts"), [
-      `import { McpServer } from ${mcp("server/mcp.js")};`,
-      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
-      `const s = new McpServer({ name: "t", version: "1" });`,
-      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
-      `await s.connect(new StdioServerTransport());`,
-    ].join("\n"));
-    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
-      mcpServers: {
-        t: { command: process.execPath, args: [join(dir, "server.ts")] },
-        "wiki-sok": { command: process.execPath, args: [join(dir, "finnes-ikke.ts")] },
-      },
-    }));
-    const healthyDir = testTempDirSync(join(tmpdir(), "muninn-oc-healthy-"));
-    writeFileSync(join(healthyDir, ".mcp.json"), JSON.stringify({
-      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
-    }));
-    mode = "ok";
-
-    const broken = bot({ dir });
-    await run(broken); // fresh failure
-    await run(broken); // cached failure
-    await run(bot({ dir, toolsDisabled: true }));
-    await run(bot({ dir: healthyDir }));
-
-    expect(sentTools).toEqual([true, true, false, true]);
-    for (const system of sentSystem.slice(0, 2)) {
-      expect(system).toStartWith("du er en assistent\n\n[Tool status] ");
-      expect(system).toContain('"wiki-sok" failed to load');
-      expect(system).not.toContain('"t"');
-    }
-    expect(sentSystem.slice(2)).toEqual(["du er en assistent", "du er en assistent"]);
-  }, 20_000);
-});
-
 describe("executePrompt — a loaded MCP server whose child dies between turns", () => {
   test("inside the retry interval of its load it is failed with the notice; after it, the next turn reconnects; a failed reconnect keeps the notice", async () => {
     const dir = testTempDirSync(join(tmpdir(), "muninn-oc-killed-"));

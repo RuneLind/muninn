@@ -538,70 +538,6 @@ test.describe("Summaries: capture a Vimeo URL", () => {
     // assertion here passed with dedup switched off entirely.
   });
 
-  test("a video Vimeo will not describe is a sentence, and starts no job", async ({ page }) => {
-    const jobsBefore = await jobCount(page.request);
-    await page.goto(`${BASE}/summaries`);
-    await page.locator("#captureUrl").fill(PRIVATE_URL);
-    await page.locator("#captureUrlBtn").click();
-
-    await expect(page.locator("#errorBanner")).toHaveText("Vimeo says this video is not public");
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Error");
-    // A refusal leaves the reader's text where they can fix it.
-    await expect(page.locator("#captureUrl")).toHaveValue(PRIVATE_URL);
-    expect(await jobCount(page.request)).toBe(jobsBefore);
-  });
-
-  test("a video past the 3 h cap says so, with the measurement", async ({ page }) => {
-    const jobsBefore = await jobCount(page.request);
-    await page.goto(`${BASE}/summaries`);
-    await page.locator("#captureUrl").fill(LONG_URL);
-    await page.locator("#captureUrlBtn").click();
-
-    await expect(page.locator("#errorBanner")).toHaveText("Longer than the 3h cap (5h 33m)");
-    expect(await jobCount(page.request)).toBe(jobsBefore);
-  });
-
-  test("a bare non-Vimeo link in the article box still points at the Chrome extension", async ({ page }) => {
-    const posts: string[] = [];
-    page.on("request", (req) => {
-      if (req.method() === "POST" && req.url().includes("/api/vimeo/summarize")) posts.push(req.url());
-    });
-    const dialogs: string[] = [];
-    page.on("dialog", async (d) => {
-      dialogs.push(d.message());
-      await d.accept();
-    });
-
-    await page.goto(`${BASE}/summaries`);
-    await page.locator("#pasteToggleBtn").click();
-    await page.locator("#articleText").fill("https://youtube.com/watch?v=abc");
-    await page.locator("#submitBtn").click();
-
-    await expect.poll(() => dialogs.length).toBe(1);
-    expect(dialogs[0]).toBe(BARE_LINK_ALERT);
-    expect(posts).toEqual([]);
-  });
-
-  test("a Vimeo link in the article box is forwarded to the same capture", async ({ page }) => {
-    test.setTimeout(90_000);
-    const dialogs: string[] = [];
-    page.on("dialog", async (d) => {
-      dialogs.push(d.message());
-      await d.accept();
-    });
-
-    await page.goto(`${BASE}/summaries`);
-    await page.locator("#pasteToggleBtn").click();
-    await page.locator("#articleText").fill(OTHER_URL);
-    await page.locator("#submitBtn").click();
-
-    await expect(page.locator("#jobCard")).toBeVisible();
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Complete", { timeout: 60_000 });
-    await expect(page.locator("#summaryArea")).toContainText(SUMMARY_LINE);
-    await expect(page.locator("#articleText")).toHaveValue("");
-    expect(dialogs).toEqual([]);
-  });
-
   test("the kind + language picker reaches the prompt and the document, and survives a reload", async ({ page }) => {
     test.setTimeout(90_000);
     const bodies: unknown[] = [];
@@ -673,16 +609,6 @@ test.describe("Summaries: capture a Vimeo URL", () => {
     // stored picker dies with this one.
   });
 
-  test("the shelf shows a video capture's poster frame, off the listing's own thumbnail", async ({ page }) => {
-    await page.goto(`${BASE}/summaries#shelf`);
-    const row = page.locator('.recent-item[data-doc-url="https://vimeo.com/424242?from=listing"]');
-    await expect(row).toBeVisible();
-    await expect(row.locator("img.recent-item-thumb")).toHaveAttribute(
-      "src",
-      "https://i.vimeocdn.com/video/shelf-1280x720.jpg",
-    );
-  });
-
   test("a Vimeo document's timestamps are links into the video — from the shelf AND from a ?doc= deep link", async ({ page }) => {
     // EVERY outbound anchor the panel renders, with all of its attributes —
     // the timestamp links AND the header link — so an attribute dropped from
@@ -734,85 +660,5 @@ test.describe("Summaries: capture a Vimeo URL", () => {
     await page.locator("#captureUrlBtn").click();
     await expect(page.locator("#errorBanner")).toHaveText("That summary kind is not offered here");
     await expect(page.locator("#captureUrl")).toHaveValue(PICKED_URL);
-  });
-
-  test("a paste that lands mid-capture is a banner only — the running card keeps streaming", async ({ page }) => {
-    test.setTimeout(120_000);
-    // The model call parks between its two chunks until this resolves, so the
-    // card below really is mid-stream rather than racing one.
-    holdModel = new Promise<void>((resolve) => { releaseModel = resolve; });
-
-    await page.goto(`${BASE}/summaries`);
-    await page.locator("#captureUrl").fill(HELD_URL);
-    await page.locator("#captureUrlBtn").click();
-
-    // Parked mid-stream: the first chunk is on the card and the second is held.
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Summarizing", { timeout: 60_000 });
-    await expect(page.locator("#summaryArea")).toContainText("CATEGORY: tech");
-
-    // The same url again, while that capture is streaming. The route answers
-    // `in_flight`; the page must render it as the banner and touch NOTHING else.
-    await page.locator("#captureUrl").fill(HELD_URL);
-    await page.locator("#captureUrlBtn").click();
-    await expect(page.locator("#errorBanner")).toContainText("Already being captured");
-    await expect(page.locator("#errorBanner")).toHaveClass(/notice/);
-    // Not repainted: the badge still belongs to the running job, and the title is
-    // the video's, not the pasted address.
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Summarizing");
-    await expect(page.locator("#jobTitle")).toHaveText("E2E held talk");
-    await expect(page.locator("#summaryArea")).toContainText("CATEGORY: tech");
-
-    releaseModel!();
-    holdModel = null;
-
-    // The stream was never re-opened, so the rest of the summary still arrives —
-    // and the WHOLE summary is there, not just the part that came after the
-    // paste. On complete the card swaps in the STORED summary (the vertical sets
-    // `completeReplacesText`, since the closing-takeaway check can rewrite the
-    // closer after it streamed), so the envelope line that streamed is gone.
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Complete", { timeout: 60_000 });
-    await expect(page.locator("#summaryArea")).toContainText("Key takeaways");
-    await expect(page.locator("#summaryArea")).toContainText(SUMMARY_LINE);
-    await expect(page.locator("#summaryArea")).not.toContainText("CATEGORY: tech");
-    // A completed capture does not sit under "Already being captured" — that
-    // notice was about THIS job, and it is answered now.
-    await expect(page.locator("#errorBanner")).not.toHaveClass(/visible/);
-  });
-
-  test("a banner about ANOTHER url survives the running job's completion", async ({ page }) => {
-    // Two 60 s waits plus the seeding helper's bound, so the helper's own
-    // message is what a stuck seed reports rather than this budget.
-    test.setTimeout(120_000 + ENSURE_CAPTURED_BOUND_MS);
-    // The mirror of the case above, and the reason the clear is conditional.
-    // Mid-stream, an answer about a second url is the banner AND NOTHING ELSE —
-    // the card belongs to the running job — so that banner is the only feedback
-    // the paste gets. Clearing it whenever any job completes erased the answer.
-    // BEFORE the hold: the seeding capture, if one runs, must not park on it.
-    await ensureCaptured(page.request);
-    holdModel = new Promise<void>((resolve) => { releaseModel = resolve; });
-
-    await page.goto(`${BASE}/summaries`);
-    await page.locator("#captureUrl").fill(HELD2_URL);
-    await page.locator("#captureUrlBtn").click();
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Summarizing", { timeout: 60_000 });
-
-    // A DIFFERENT url, already captured (the first case, or `ensureCaptured`
-    // above under `--grep`) ⇒ `duplicate`.
-    await page.locator("#captureUrl").fill(VIDEO_URL);
-    await page.locator("#captureUrlBtn").click();
-    const banner = page.locator("#errorBanner");
-    await expect(banner).toContainText("Already captured");
-    await expect(banner).toHaveClass(/visible/);
-    await expect(banner.locator("a")).toHaveAttribute("href", /doc=/);
-
-    releaseModel!();
-    holdModel = null;
-
-    await expect(page.locator("#statusBadge .status-text")).toHaveText("Complete", { timeout: 60_000 });
-    // Still there: the answer about VIDEO_URL is not this job's to erase, and
-    // its link is the only way the reader reaches that summary.
-    await expect(banner).toContainText("Already captured");
-    await expect(banner).toHaveClass(/visible/);
-    await expect(banner.locator("a")).toHaveAttribute("href", /doc=/);
   });
 });

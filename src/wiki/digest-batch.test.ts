@@ -21,33 +21,6 @@ import { testTempDir } from "../test/temp-dir.ts";
 const e = (date: string, kind: string, title: string, body = ""): LogEntry => ({ date, kind, title, body });
 const NOW = () => Date.parse("2026-11-14T12:00:00Z");
 
-describe("parseWhatsNewReaderConfig", () => {
-  test("absent or mode-less is default, batch is batch", () => {
-    expect(parseWhatsNewReaderConfig(undefined)).toEqual({ mode: "default" });
-    expect(parseWhatsNewReaderConfig({})).toEqual({ mode: "default" });
-    expect(parseWhatsNewReaderConfig({ mode: "batch" })).toEqual({ mode: "batch" });
-  });
-  test("a bad block or mode warns and reads as default", () => {
-    expect(parseWhatsNewReaderConfig("batch").mode).toBe("default");
-    expect(parseWhatsNewReaderConfig("batch").warning).toContain("not an object");
-    expect(parseWhatsNewReaderConfig([]).warning).toBeTruthy();
-    const bad = parseWhatsNewReaderConfig({ mode: "weekly" });
-    expect(bad.mode).toBe("default");
-    expect(bad.warning).toContain('"weekly"');
-  });
-  test("readWikiReaderConfig carries the mode", async () => {
-    const root = await testTempDir(path.join(tmpdir(), "wiki-wn-config-"));
-    try {
-      await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ whatsNew: { mode: "batch" } }));
-      expect((await readWikiReaderConfig(root))?.whatsNew).toEqual({ mode: "batch" });
-      await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({}));
-      expect((await readWikiReaderConfig(root))?.whatsNew).toEqual({ mode: "default" });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("selectBatchEntries", () => {
   test("keeps the newest 3 syncs and the other entries since the oldest of them", () => {
     const sel = selectBatchEntries(

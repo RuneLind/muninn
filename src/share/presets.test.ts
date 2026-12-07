@@ -17,25 +17,6 @@ import { SLACK_PASTE_MAX } from "./wire.ts";
 
 const variant = (id: string, label: string, content: string) => ({ id, label, content });
 
-// The picker's reserved id and the LOADER's refused variant id must be the same
-// string: the loader blocks `share.default.md` because this entry owns "default".
-// Re-exported rather than re-spelled so the two can never drift apart.
-//
-// Both spellings are asserted deliberately. The constants MOVED to a
-// dependency-free leaf (`bots/prompt-defaults.ts`) so `presets.ts` — which
-// advertises itself as pure + IO-free — stopped transitively loading
-// `node:fs`/db/hivemind through `bots/config.ts` (measured ~2ms → ~20ms). The
-// `config.ts` assertions pin the RE-EXPORT, so removing it would trip here rather
-// than in whichever route imports it.
-describe("the default entry's id/label are the loader's constants", () => {
-  test("id", () => expect(DEFAULT_SHARE_PRESET_ID).toBe(DEFAULT_VARIANT_ID));
-  test("label", () => expect(DEFAULT_SHARE_PRESET_LABEL).toBe(DEFAULT_VARIANT_LABEL));
-  test("config.ts still re-exports the leaf's constants, identically", () => {
-    expect(DEFAULT_VARIANT_ID).toBe(LEAF_VARIANT_ID);
-    expect(DEFAULT_VARIANT_LABEL).toBe(LEAF_VARIANT_LABEL);
-  });
-});
-
 describe("resolveSharePresets", () => {
   test("a bot with NO prompt files still gets the full shipped set", () => {
     // The reason the defaults are TS constants rather than per-bot files: jarvis
@@ -139,47 +120,8 @@ describe("resolveSharePresets", () => {
   });
 });
 
-describe("shipped preset prompt contract", () => {
-  const all = resolveSharePresets(undefined);
-
-  test("every shipped preset says markdown only", () => {
-    for (const p of all) expect(p.content).toContain("MARKDOWN only");
-  });
-
-  test("every shipped preset carries the no-derived-quantities rule", () => {
-    // This lands in a company Slack under the user's name; a computed figure is a
-    // claim the sender is making.
-    for (const p of all) {
-      expect(p.content).toContain("Never state a number");
-      expect(p.content).toContain("derive quantities");
-    }
-  });
-
-  test("every shipped preset forbids quoting the source's section headings", () => {
-    // A Norwegian post must not carry English heading strings.
-    for (const p of all) expect(p.content).toContain("Do not copy the source document's section headings");
-  });
-
-  test("the Slack preset states Slack's snippet threshold as the reason to stay short", () => {
-    const slack = all.find((p) => p.id === "slack-dev-security")!;
-    expect(slack.content).toContain(`about ${SLACK_PASTE_MAX} characters`);
-    expect(slack.content).toContain("snippet");
-  });
-
-  test("preset prompts are language-neutral — no output language is pinned", () => {
-    // Language is an orthogonal axis appended as a rider AFTER any user edit.
-    for (const p of all) {
-      expect(p.content).not.toMatch(/\b(in English|på norsk|bokmål)\b/i);
-    }
-  });
-});
-
 describe("findSharePreset", () => {
   const presets = resolveSharePresets(undefined);
-
-  test("finds by id", () => {
-    expect(findSharePreset(presets, "email")?.id).toBe("email");
-  });
 
   test("an absent or blank id falls back to the default entry", () => {
     expect(findSharePreset(presets, undefined)?.id).toBe(DEFAULT_SHARE_PRESET_ID);

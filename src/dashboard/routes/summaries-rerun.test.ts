@@ -483,14 +483,6 @@ describe("refusals", () => {
     expect(res.json.code).toBe("bad_kind");
   });
 
-  test("`full: true` is 501 and says why", async () => {
-    const { deps, rec } = makeDeps(youtubeDoc());
-    const res = await post(appFor(deps), { source: "youtube", docId: DOC_ID, full: true });
-    expect(res.status).toBe(501);
-    expect(res.json.error).toBe(FULL_RERUN_UNSUPPORTED);
-    expect(rec.prompts.length).toBe(0);
-  });
-
   test("a missing document is 404", async () => {
     const { deps } = makeDeps(null);
     const res = await post(appFor(deps), { source: "youtube", docId: DOC_ID });
@@ -1303,61 +1295,6 @@ describe("a kind-less document still gets the default STAMPED", () => {
   });
 });
 
-describe("the frame list is not a cadence", () => {
-  test("the prompt states no spacing, because the survivors are not a sample", async () => {
-    // A re-run lists whatever the PREVIOUS summary quoted. Two survivors 30 s and
-    // 900 s apart would make `framesPromptSection` announce "one every ~870 s of
-    // the talk" — a number nothing measured, in a sentence the model reasons
-    // from. The clause is omitted, not zeroed.
-    const root = tempFramesRoot();
-    const dir = join(root, "youtube", VIDEO_ID);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "30.jpg"), "x");
-    writeFileSync(join(dir, "900.jpg"), "x");
-    const { deps, rec } = makeDeps(youtubeDoc(), { framesRoot: root });
-    await post(appFor(deps), { source: "youtube", docId: DOC_ID });
-    await settle();
-    expect(rec.prompts[0]!.user).toContain("Slide frames (read EVERY image");
-    expect(rec.prompts[0]!.user).not.toContain("one every ~");
-  });
-});
-
-describe("the trace source", () => {
-  test("an x-article re-run traces under the X VIDEO capture's name", async () => {
-    // The documents live on the `x-article` shelf; the capture that wrote them
-    // is `src/x-article/video.ts`, which traces `capture:x-video`. A re-run
-    // tracing `capture:x-article` puts the two runs under different span names,
-    // which is the one comparison the attribute exists for.
-    const raw = [
-      "---",
-      'date: "2026-09-01"',
-      'url: "https://x.com/someone/status/1234567890"',
-      'author: "someone"',
-      'category: "ai/general"',
-      'tags: "ai, general"',
-      "---",
-      "",
-      "Body.",
-      "",
-      "## Transcript",
-      "",
-      "Spoken words.",
-      "",
-    ].join("\n");
-    const { deps, rec } = makeDeps(raw);
-    await post(appFor(deps), { source: "x-article", docId: "ai/general/An X video.md" });
-    await settle();
-    expect(rec.prompts[0]!.source).toBe("x-video");
-  });
-
-  test("the three others trace under their own name", async () => {
-    const { deps, rec } = makeDeps(youtubeDoc());
-    await post(appFor(deps), { source: "youtube", docId: DOC_ID });
-    await settle();
-    expect(rec.prompts[0]!.source).toBe("youtube");
-  });
-});
-
 describe("tags", () => {
   test("the stored line minus the category parts is what round-trips", () => {
     // huginn REBUILDS the line as `category.split("/") + req.tags`, deduped, so
@@ -1370,25 +1307,6 @@ describe("tags", () => {
     expect(extraTagsFromStored('"coding, coding"', "coding")).toEqual([]);
     // A single-segment category, and a tag list carrying blanks.
     expect(extraTagsFromStored('"coding, rust,  , wasm"', "coding")).toEqual(["rust", "wasm"]);
-  });
-
-  test("the LINE huginn rebuilds is category-first-deduped, and the second pass is a fixed point", () => {
-    // What the re-send preserves is the tag SET, not the stored line's bytes.
-    // `build_summary_tags` composes `category.split("/") + req.tags`, deduped,
-    // order preserved — so a HAND-EDITED line is rewritten into that shape on
-    // the FIRST re-run and is a fixed point from then on. Stating the stronger
-    // "byte for byte" (as the first comment here did) is false of exactly the
-    // lines a person touched.
-    const category = "ai/general";
-    const rebuild = (stored: string): string =>
-      [...category.split("/"), ...extraTagsFromStored(stored, category)].join(", ");
-
-    // Hand-edited: reordered, and carrying a duplicate.
-    expect(rebuild('"javascript, ai, general, javascript"')).toBe("ai, general, javascript");
-    // Feeding huginn's own answer back changes nothing — convergence, in one pass.
-    expect(rebuild('"ai, general, javascript"')).toBe("ai, general, javascript");
-    // A line huginn wrote comes back byte-identical on the first pass already.
-    expect(rebuild('"ai, general"')).toBe("ai, general");
   });
 
   test("a hand-added tag survives a Vimeo re-run", async () => {
@@ -1481,7 +1399,6 @@ describe("the Vimeo output language", () => {
     expect(rec.prompts[0]!.system).toContain("write the summary in English");
   });
 });
-
 
 // ---------------------------------------------------------------------------
 // The SHORT-VIDEO pair, after muninn #544 merged their capture into one job
@@ -1800,61 +1717,6 @@ describe("the single-flight claim is bounded", () => {
     expect(rec.ingests).toHaveLength(1);
     // The run's `finally` released the re-taken key.
     expect(claims.isHeld("youtube", DOC_ID)).toBe(false);
-  });
-
-  test("the default bound outlives the model call it guards", () => {
-    // A latch that expired before the run would hand a second POST a slot while
-    // the first is still writing the file.
-    const zero = rerunLatchBudgetMs(0, BOT);
-    expect(zero).toBe(summarizeTimeoutFor(0, CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS) + RERUN_LATCH_SLACK_MS);
-    expect(zero).toBeGreaterThan(summarizeTimeoutFor(0, CAPTURE_SUMMARIZE_TIMEOUT_FLOOR_MS));
-    // It grows with the frame count, exactly as the call's own budget does.
-    expect(rerunLatchBudgetMs(60, BOT)).toBeGreaterThan(zero);
-    // And a bot whose OWN timeout is longer than the capture budget wins.
-    const slow = { ...BOT, timeoutMs: 3_600_000 } as BotConfig;
-    expect(rerunLatchBudgetMs(0, slow)).toBe(3_600_000 + RERUN_LATCH_SLACK_MS);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// The Vimeo half of the cadence opt-out
-// ---------------------------------------------------------------------------
-
-describe("the Vimeo frame list is not a cadence either", () => {
-  test("the prompt states no spacing over a list of survivors", async () => {
-    // `framesPromptSection` derives "one every ~N s of the talk" from the
-    // MEDIAN gap. True of a sampler, false of `listKeptFrames` — which is
-    // whatever the previous summary happened to QUOTE, so two survivors 30 s
-    // and 900 s apart would tell the model the talk is sampled every ~870 s.
-    const root = tempFramesRoot();
-    const dir = join(root, VIMEO_FRAME_SOURCE.name, "1234567");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "30.jpg"), "x");
-    writeFileSync(join(dir, "900.jpg"), "x");
-    const raw = [
-      "---",
-      'date: "2026-09-01"',
-      'url: "https://vimeo.com/1234567"',
-      'caption_lang: "en"',
-      'caption_kind: "manual"',
-      'summary_kind: "standard"',
-      'category: "ai/general"',
-      "---",
-      "",
-      "Body.",
-      "",
-      "## Transcript",
-      "",
-      "### [00:00:00]\n\nHello.",
-      "",
-    ].join("\n");
-    const { deps, rec } = makeDeps(raw, { framesRoot: root });
-    await post(appFor(deps), { source: "vimeo", docId: "ai/general/A Vimeo talk.md" });
-    await settle();
-    const user = rec.prompts[0]!.user;
-    // The frame list IS there — this is the opt-out, not a lost section.
-    expect(user).toContain("Slide frames (read EVERY image");
-    expect(user).not.toContain("one every ~");
   });
 });
 

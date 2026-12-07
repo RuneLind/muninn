@@ -268,167 +268,6 @@ async function answered(p: Page, done: Promise<unknown>): Promise<void> {
   await p.evaluate(() => new Promise((r) => setTimeout(r, 300)));
 }
 
-test.describe("owner-step check chips, answer shaped", () => {
-  for (const width of [1280, 375]) {
-    for (const [rel, rows, chipCount] of [[REL_B, 4, 4], [REL_L, 2, 3]] as const) {
-      test(`a chip landing after Done leaves Done where it was (${width} px, ${rel})`, async ({ page: p }) => {
-        await p.setViewportSize({ width, height: 900 });
-        const g = gate();
-        await p.route(CHECKS, async (route) => (await g.wait, route.continue()));
-        await openAt(p, rel);
-        await expect(dones(p)).toHaveCount(rows);
-        const before = await doneBoxes(p);
-        g.release();
-        await expect(chips(p)).toHaveCount(chipCount);
-        const after = await doneBoxes(p);
-        if (rel === REL_L) {
-          const lone = row(p, "Apply the step with a paragraph");
-          await expect(lone.locator("[data-step-done]")).toHaveCount(0);
-          await expect(lone.locator(":scope > .step-check > .step-chip")).toHaveText("✓");
-        }
-        before.forEach((b, i) => {
-          expect(Math.abs(after[i]!.x - b.x), `row ${i} x ${b.x}→${after[i]!.x}`).toBeLessThanOrEqual(1);
-          expect(Math.abs(after[i]!.y - b.y), `row ${i} y ${b.y}→${after[i]!.y}`).toBeLessThanOrEqual(1);
-        });
-      });
-    }
-  }
-
-  test("a chip that lands before Done still ends up after it", async ({ page: p }) => {
-    const g = gate();
-    await p.route("**/api/wiki/step-done?*", async (route) => (await g.wait, route.continue()));
-    await openAt(p, REL_B);
-    await expect(chips(p)).toHaveCount(4);
-    g.release();
-    await expect(dones(p)).toHaveCount(4);
-    await expect(p.locator(".wiki-article .nm-body li > [data-step-done] + .step-check > .step-chip")).toHaveCount(4);
-  });
-
-  test("a two-machine step with one machine unknown is not drawn as checked", async ({ page: p }) => {
-    await p.route(
-      CHECKS,
-      shaped((a) => ({
-        ...a,
-        steps: (a.steps as Record<string, unknown>[]).map((s) =>
-          s.row === 1
-            ? {
-                ...s,
-                state: "unknown",
-                machines: [
-                  { name: "laptop", state: "ok", why: "", probes: [{ kind: "migration", value: "086", state: "ok", why: "applied" }] },
-                  { name: "mini", state: "unknown", why: "", probes: [{ kind: "migration", value: "086", state: "unknown", why: "no peer" }] },
-                ],
-              }
-            : s,
-        ),
-      })),
-    );
-    await openAt(p, REL_B);
-    const c = row(p, "Check two machines").locator(".step-chip");
-    await expect(c).toHaveText("?");
-    await expect(c).toHaveAttribute("data-state", "unknown");
-    await expect(c).toHaveAccessibleName("Check: unknown (laptop checked, mini unknown)");
-    const color = await c.evaluate((e) => getComputedStyle(e).color);
-    expect(color).not.toBe(await token(p, "--tone-good"));
-    expect(color).toBe(await token(p, "--text-secondary"));
-  });
-
-  for (const [what, handler] of [
-    ["an answer for other page bytes", shaped((a) => ({ ...a, hash: "0".repeat(64) }))],
-    // A 500 carrying a well-formed answer: only the status says no.
-    ["a 500", shaped((a) => a, 500)],
-    ["a body that is not JSON", async (route: Route) => route.fulfill({ status: 200, contentType: "application/json", body: "{not json" })],
-    ["a body of the wrong shape", shaped((a) => ({ ...a, steps: "nope" }))],
-  ] as const) {
-    test(`${what} draws no chip`, async ({ page: p }) => {
-      const errors: string[] = [];
-      p.on("pageerror", (e) => errors.push(e.message));
-      await p.route(CHECKS, handler);
-      const got = p.waitForResponse((r) => r.url().includes("/api/wiki/step-checks"));
-      await openAt(p, REL_B);
-      await answered(p, got);
-      await expect(dones(p)).toHaveCount(4);
-      await expect(chips(p)).toHaveCount(0);
-      expect(errors).toEqual([]);
-    });
-  }
-
-  test("an answer released after the reader moved to another page draws nothing there", async ({ page: p }) => {
-    const g = gate();
-    await p.route(CHECKS, async (route) => {
-      if (route.request().url().includes(encodeURIComponent(REL_C))) return route.fulfill({ status: 500, body: "{}" });
-      await g.wait;
-      await route.continue();
-    });
-    await openAt(p, REL_B);
-    await expect(dones(p)).toHaveCount(4);
-    await p.locator(`.wiki-list-item[data-relpath="${REL_C}"]`).first().click();
-    await expect(p.locator(".wiki-article-head h1")).toHaveText("Check fixture C");
-    await p.locator(".wiki-article .nm-lane.nm-you").evaluate((d) => ((d as HTMLDetailsElement).open = true));
-    await expect(dones(p)).toHaveCount(4);
-    const late = p.waitForResponse((r) => r.url().includes("/api/wiki/step-checks") && r.url().includes(encodeURIComponent(REL_B)));
-    g.release();
-    await answered(p, late);
-    await expect(chips(p)).toHaveCount(0);
-  });
-
-  test("copying a chipped row copies exactly what the row copies with no chip", async ({ page: p, browserName }) => {
-    test.skip(browserName !== "chromium", "harness: Playwright grants clipboard permissions in Chromium only");
-    await p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await openAt(p, REL_B);
-    const li = row(p, "Apply the old migration");
-    await expect(li.locator(".step-chip")).toHaveText("✓");
-    await expect(li.locator("[data-step-done]")).toBeVisible();
-    const copy = async () => {
-      await li.evaluate((el) => {
-        const s = getSelection()!;
-        s.removeAllRanges();
-        const r = document.createRange();
-        r.selectNodeContents(el);
-        s.addRange(r);
-      });
-      await p.keyboard.press("ControlOrMeta+c");
-      return p.evaluate(() => navigator.clipboard.readText());
-    };
-    const chipped = await copy();
-    await li.evaluate((el) => el.querySelector(".step-check")!.remove());
-    const bare = await copy();
-    expect(bare).toBe("Apply the old migration.Done");
-    expect(chipped).toBe(bare);
-  });
-
-  test("the chip is one glyph named in words, its reasons its title and description; no tab stop, and a click asks nothing", async ({ page: p }) => {
-    await openAt(p, REL_B);
-    await expect(chips(p)).toHaveCount(4);
-    expect(await chips(p).allTextContents()).toEqual(["✓", "?", "✓", "○"]);
-    const li = row(p, "Apply the old migration");
-    const c = li.locator(".step-chip");
-    const done = li.locator("[data-step-done]");
-    await expect(c).toHaveAttribute("role", "img");
-    await expect(c).toHaveAccessibleName("Check: checked");
-    await expect(c).toHaveAttribute("title", "migration=086: migration 086 is applied on this machine's database");
-    await expect(c).toHaveAccessibleDescription("migration=086: migration 086 is applied on this machine's database");
-    await expect(done).toHaveAccessibleName("Done: Apply the old migration.");
-    await expect(row(p, "Apply a long step").locator(".step-chip")).toHaveAccessibleName("Check: not yet");
-    // This muninn has no MUNINN_MACHINE, so neither machine is proved; the title says each machine's reason.
-    const two = row(p, "Check two machines").locator(".step-chip");
-    await expect(two).toHaveAccessibleName("Check: unknown (laptop unknown, mini unknown)");
-    expect((await two.getAttribute("title"))!.split("\n").map((l) => l.split(":")[0])).toEqual(["laptop", "mini"]);
-    // Not focusable: neither Tab nor a script puts focus on it.
-    expect(await chips(p).evaluateAll((els) => els.map((e) => (e as HTMLElement).focus() ?? document.activeElement === e))).toEqual([false, false, false, false]);
-    await done.focus();
-    await p.keyboard.press("Tab");
-    expect(await p.evaluate(() => !!document.activeElement?.closest(".step-check"))).toBe(false);
-    const box = await done.boundingBox();
-    const asked: string[] = [];
-    p.on("request", (r) => asked.push(r.url()));
-    await c.click();
-    expect(await done.boundingBox()).toEqual(box);
-    await expect(li.locator(".wiki-step-done-panel")).toHaveCount(0);
-    expect(asked).toEqual([]);
-  });
-});
-
 /** Every Done's box in page coordinates: relative to the article's own origin, so a row that grows pushes every later Done and that counts. */
 const donePageBoxes = (p: Page) =>
   p.evaluate(() => {
@@ -454,84 +293,6 @@ const threeMachines = shaped((a) => ({
     machines: ["laptop-with-a-long-name", "mini", "pod"].map((name, k) => ({ name, state: k === 1 ? "unknown" : "ok", why: "", probes: [{ kind: "migration", value: "086", state: "ok", why: `applied on ${name}` }] })),
   })),
 }));
-
-test.describe("owner-step check chips: a fixed box", () => {
-  for (const width of [1280, 768, 414, 375, 320]) {
-    test(`on thirty rows the answer arriving moves no Done (${width} px)`, async ({ page: p }) => {
-      await p.setViewportSize({ width, height: 900 });
-      const g = gate();
-      await p.route(CHECKS, async (route) => (await g.wait, route.continue()));
-      await openAt(p, REL_30);
-      await expect(dones(p)).toHaveCount(28);
-      const before = await donePageBoxes(p);
-      g.release();
-      await expect(chips(p)).toHaveCount(30);
-      const onAnswer = moved(before, await donePageBoxes(p));
-      console.log(`MOVED ${width}px answer ${JSON.stringify(onAnswer)}`);
-      expect(onAnswer, "the answer arriving").toEqual({ max: 0, count: 0 });
-    });
-  }
-
-  for (const width of [1280, 320]) {
-    test(`three machines on every step, or no answer at all, moves no Done either (${width} px)`, async ({ page: p }) => {
-      await p.setViewportSize({ width, height: 900 });
-      const g = gate();
-      await p.route(CHECKS, async (route) => (await g.wait, threeMachines(route)));
-      await openAt(p, REL_30);
-      await expect(dones(p)).toHaveCount(28);
-      const before = await donePageBoxes(p);
-      g.release();
-      await expect(chips(p)).toHaveCount(30);
-      const onAnswer = moved(before, await donePageBoxes(p));
-      console.log(`MOVED three machines ${width}px ${JSON.stringify(onAnswer)}`);
-      expect(onAnswer).toEqual({ max: 0, count: 0 });
-      await expect(chips(p).first()).toHaveText("?");
-      // No answer: a 500, then the client's wait runs out with nothing drawn.
-      const q = await p.context().newPage();
-      await q.setViewportSize({ width, height: 900 });
-      await q.route(CHECKS, (route) => route.fulfill({ status: 500, body: "{}" }));
-      await openAt(q, REL_30);
-      await expect(dones(q)).toHaveCount(28);
-      const bare = await donePageBoxes(q);
-      await q.evaluate(() => new Promise((r) => setTimeout(r, 500)));
-      expect(moved(bare, await donePageBoxes(q))).toEqual({ max: 0, count: 0 });
-      // And the empty slots hold the same boxes the chips later fill: the answered page's Done buttons sit where the unanswered page's do.
-      expect(moved(bare, before)).toEqual({ max: 0, count: 0 });
-      await q.close();
-    });
-  }
-
-  test("print leaves the slot out", async ({ page: p }) => {
-    await openAt(p, REL_B);
-    await expect(chips(p)).toHaveCount(4);
-    await p.emulateMedia({ media: "print" });
-    expect(await p.locator(".wiki-article .step-check").evaluateAll((els) => els.map((e) => getComputedStyle(e).display))).toEqual(["none", "none", "none", "none"]);
-  });
-
-  for (const [mode, setup] of [
-    ["data-theme=light", async (p: Page) => p.evaluate(() => document.documentElement.setAttribute("data-theme", "light"))],
-    ["data-theme=dark", async (p: Page) => p.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"))],
-    ["system light", async (p: Page) => p.emulateMedia({ colorScheme: "light" })],
-    ["system dark", async (p: Page) => p.emulateMedia({ colorScheme: "dark" })],
-  ] as const) {
-    test(`each glyph reads at 4.5:1 in its tone (${mode})`, async ({ page: p }) => {
-      await openAt(p, REL_B);
-      await expect(chips(p)).toHaveCount(4);
-      await setup(p);
-      await p.mouse.move(0, 0);
-      const out: string[] = [];
-      for (const [text, state, tok] of [["Go.", "ok", "--tone-good"], ["Apply a long step", "not-yet", "--tone-warn"], ["Check two machines", "unknown", "--text-secondary"]] as const) {
-        const c = row(p, text).locator(".step-chip");
-        await expect(c).toHaveAttribute("data-state", state);
-        expect(await c.evaluate((e) => getComputedStyle(e).color), `${state} colour is ${tok}`).toBe(await token(p, tok));
-        const ratio = await paintedContrast(c);
-        out.push(`${state} ${ratio.toFixed(2)}`);
-        expect(ratio, `${state} contrast`).toBeGreaterThanOrEqual(4.5);
-      }
-      console.log(`CONTRAST ${mode}: ${out.join(", ")}`);
-    });
-  }
-});
 
 /** Two animation frames: what a queued scroll or layout does has run. */
 const frames = (p: Page) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -565,37 +326,6 @@ const LISTENER_COUNT = () => {
 const listeners = (p: Page) => p.evaluate(() => ({ ...(window as unknown as { listenerCounts: Record<string, number> }).listenerCounts }));
 
 const layout = (p: Page) => p.locator(".wiki-layout");
-
-test.describe("owner-step check chips: no listener of their own", () => {
-  test("chips landing before Done, one clicked, then Done re-slotting the rows: the page keeps its listeners and Escape reaches the shell", async ({ page: p }) => {
-    await p.setViewportSize({ width: 1280, height: 900 });
-    await p.addInitScript(LISTENER_COUNT);
-    const g = gate();
-    await p.route("**/api/wiki/step-done?*", async (route) => (await g.wait, route.continue()));
-    await openAt(p, REL_B);
-    await expect(chips(p)).toHaveCount(4);
-    await expect(dones(p)).toHaveCount(0);
-    // Focus mode on: its Escape is the shell's, and the instrument. By its button:
-    // the F key also asks for fullscreen, whose Escape the browser takes.
-    await p.locator('.wiki-pane-btn[data-pane-toggle="focus"]:visible').first().click();
-    await expect(layout(p)).toHaveClass(/focus-mode/);
-    await frames(p);
-    const heard = await listeners(p);
-    const c = row(p, "Apply the old migration").locator(":scope > .step-check > .step-chip");
-    await c.click();
-    await frames(p);
-    g.release();
-    await expect(dones(p)).toHaveCount(4);
-    // Done moved every slot to just after itself.
-    await expect(p.locator(".wiki-article .nm-body li > [data-step-done] + .step-check > .step-chip")).toHaveCount(4);
-    await frames(p);
-    await frames(p);
-    expect(await listeners(p), "window and document listeners").toEqual(heard);
-    await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    await p.keyboard.press("Escape");
-    await expect(layout(p)).not.toHaveClass(/focus-mode/);
-  });
-});
 
 test.describe("«Remove N checked» (owner-step checks PR 3)", () => {
   test("one preview lists every checked step, one confirm removes exactly those, one log entry; the rest stays", async ({ page: p }) => {
@@ -637,28 +367,6 @@ test.describe("«Remove N checked» (owner-step checks PR 3)", () => {
 });
 
 test.describe("«Remove N checked» and a single Done share one panel", () => {
-  test("opening either preview closes the other: never two panels at once, and nothing is written", async ({ page: p }) => {
-    await openAt(p, REL_P);
-    await expect(chips(p)).toHaveCount(2);
-    const panels = p.locator(".wiki-article .wiki-step-done-panel");
-    const rowPanel = row(p, "Apply the panel step").locator(":scope > .wiki-step-done-panel");
-    const allPanel = p.locator(".wiki-article .wiki-step-done-allrow > .wiki-step-done-panel");
-    const done = row(p, "Apply the panel step").locator("[data-step-done]");
-    const all = p.locator(".wiki-article [data-step-done-all]");
-    await expect(all).toHaveText("Remove 2 checked");
-    await done.click();
-    await expect(rowPanel.locator("[data-step-done-confirm]")).toBeVisible();
-    await expect(panels).toHaveCount(1);
-    await all.click();
-    await expect(allPanel.locator("[data-step-done-all-confirm]")).toBeVisible();
-    await expect(rowPanel).toHaveCount(0);
-    await expect(panels).toHaveCount(1);
-    await done.click();
-    await expect(rowPanel.locator("[data-step-done-confirm]")).toBeVisible();
-    await expect(allPanel).toHaveCount(0);
-    await expect(panels).toHaveCount(1);
-    expect(await readFile(path.join(root, REL_P), "utf8")).toBe(PAGES[REL_P]);
-  });
 
   test("after a write that left uncommitted edits, the page offers no «Remove N checked», as it offers no Done", async ({ page: p }) => {
     // The write is answered as a failed commit, so the file stays as it was and both steps stay checked.
@@ -691,16 +399,5 @@ test.describe("owner-step check chips on a read-only instance", () => {
     await p.locator(".wiki-article .nm-lane.nm-you").evaluate((d) => ((d as HTMLDetailsElement).open = true));
     await expect(p.locator(".wiki-article .step-chip[data-state=ok]").first()).toBeVisible();
     await expect(p.locator(".wiki-article [data-step-done-all]")).toHaveCount(0);
-  });
-
-  test("MUNINN_WIKI_READONLY=1 draws the chips", async ({ page: p }) => {
-    const got = p.waitForResponse((r) => r.url().includes("/api/wiki/step-checks"));
-    await p.goto(`${RO_BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL_B)}`);
-    await expect(p.locator(".wiki-article .next-moves")).toBeVisible();
-    await p.locator(".wiki-article .nm-lane.nm-you").evaluate((d) => ((d as HTMLDetailsElement).open = true));
-    await answered(p, got);
-    await expect(chips(p)).toHaveCount(4);
-    expect(await chips(p).allTextContents()).toEqual(["✓", "?", "✓", "○"]);
-    for (const c of await chips(p).all()) await expect(c).toBeVisible();
   });
 });

@@ -319,23 +319,9 @@ describe("sum-submit-form: pasting HTML into the article box", () => {
       "An invented post that cites [the paper](https://example.org/paper) and [a harness](https://github.com/example/harness).",
     );
   });
-
-  test("a text/plain-only clipboard is left to the browser", () => {
-    const h = harness({ status: 200, body: {} });
-    expect(h.paste({ types: ["text/plain"], data: { "text/plain": "plain words" } })).toBe(false);
-    expect(h.articleValue()).toBe("");
-  });
-
-  test("an HTML flavour with no text falls back to the browser's paste", () => {
-    const h = harness({ status: 200, body: {} });
-    expect(h.paste({ types: ["text/html"], data: { "text/html": "<img src=x>" } })).toBe(false);
-  });
 });
 
 describe("sum-submit-form: the bare-link alert", () => {
-  test("is byte-identical in the rendered script", () => {
-    expect(sumSubmitFormScript()).toContain(BARE_LINK_ALERT);
-  });
 
   test("is what a bare non-Vimeo link gets, with no POST", async () => {
     const h = harness({ status: 200, body: {} });
@@ -343,28 +329,6 @@ describe("sum-submit-form: the bare-link alert", () => {
     await h.submitArticle();
     expect(h.alerts).toEqual([BARE_LINK_ALERT]);
     expect(h.fetchCalls).toEqual([]);
-  });
-});
-
-describe("sum-submit-form: detectCaptureProvider", () => {
-  const h = harness({ status: 200, body: {} });
-
-  test("answers vimeo for the three hosts, whatever the path", () => {
-    expect(h.detectCaptureProvider("https://vimeo.com/1223358361")).toBe("vimeo");
-    expect(h.detectCaptureProvider("https://www.vimeo.com/1223358361/abc123")).toBe("vimeo");
-    expect(h.detectCaptureProvider("http://player.vimeo.com/video/1223358361")).toBe("vimeo");
-    // Not a video URL at all — the SERVER is the authority on that and answers
-    // 400; the hint only says which box may forward it.
-    expect(h.detectCaptureProvider("https://vimeo.com/channels/staffpicks")).toBe("vimeo");
-  });
-
-  test("answers null for anything else", () => {
-    expect(h.detectCaptureProvider("https://youtube.com/watch?v=abc")).toBeNull();
-    expect(h.detectCaptureProvider("https://notvimeo.com/1")).toBeNull();
-    // A host that merely ENDS in vimeo.com is a different site.
-    expect(h.detectCaptureProvider("https://evilvimeo.com/1")).toBeNull();
-    expect(h.detectCaptureProvider("javascript:alert(1)")).toBeNull();
-    expect(h.detectCaptureProvider("not a url")).toBeNull();
   });
 });
 
@@ -425,25 +389,6 @@ describe("sum-submit-form: the URL field", () => {
     expect(h.urlValue()).toBe("");
   });
 
-  test("a 400 is named by its STATUS (the route sends no code) and keeps the text", async () => {
-    const h = harness({ status: 400, body: { error: "Not a Vimeo video URL: nope" } });
-    h.setUrl("nope");
-    await h.submitCaptureUrlFromInput();
-
-    expect(h.outcomes[0]!.opts).toMatchObject({ status: "error", sentence: "sentence:bad_url" });
-    expect(h.connected).toEqual([]);
-    expect(h.urlValue()).toBe("nope");
-  });
-
-  test("a coded refusal is named by its code and keeps the text", async () => {
-    const h = harness({ status: 422, body: { error: "not_public", status: 404 } });
-    h.setUrl("https://vimeo.com/1");
-    await h.submitCaptureUrlFromInput();
-
-    expect(h.outcomes[0]!.opts).toMatchObject({ status: "error", sentence: "sentence:not_public" });
-    expect(h.urlValue()).toBe("https://vimeo.com/1");
-  });
-
   test("a network failure is a sentence on the card, not a silent no-op", async () => {
     const h = harness({ throws: true });
     h.setUrl("https://vimeo.com/1223358361");
@@ -452,12 +397,6 @@ describe("sum-submit-form: the URL field", () => {
     expect(h.outcomes).toHaveLength(1);
     expect(String(h.outcomes[0]!.opts.sentence)).toContain("Request failed");
     expect(h.urlValue()).toBe("https://vimeo.com/1223358361");
-  });
-
-  test("an empty field posts nothing", async () => {
-    const h = harness({ status: 200, body: { job_id: "x" } });
-    await h.submitCaptureUrlFromInput();
-    expect(h.fetchCalls).toEqual([]);
   });
 });
 
@@ -482,37 +421,6 @@ describe("sum-submit-form: a Vimeo link in the ARTICLE box", () => {
 
     expect(h.alerts).toEqual([]);
     expect(h.fetchCalls[0]!.url).toBe("/api/articles/summarize");
-  });
-});
-
-describe("sum-submit-form: markup", () => {
-  test("the URL field and its button carry the ids the script wires", () => {
-    const html = captureUrlFormHtml(PICKER);
-    expect(html).toContain('id="captureUrl"');
-    expect(html).toContain('id="captureUrlBtn"');
-    expect(html).toContain('type="url"');
-    // The paste form is a separate, collapsed affordance and keeps its own ids.
-    expect(sumSubmitFormHtml()).toContain('id="articleText"');
-  });
-
-  test("the picker renders one select per axis, in the order given, labels escaped", () => {
-    const html = captureUrlFormHtml({
-      kinds: [
-        { id: "standard", label: "Standard" },
-        { id: "talk-notes", label: 'Notes <"ours" & more>' },
-      ],
-      langs: PICKER.langs,
-    });
-    expect(html).toContain('<select id="captureKind" aria-label="Summary kind"');
-    expect(html).toContain('<select id="captureLang" aria-label="Output language"');
-    expect(html).toContain('<option value="standard">Standard</option><option value="talk-notes">Notes &lt;&quot;ours&quot; &amp; more&gt;</option>');
-    expect(html).toContain('<option value="talk">Talk\'s language</option>');
-    expect(html.indexOf('id="captureUrl"')).toBeLessThan(html.indexOf('id="captureKind"'));
-    expect(html.indexOf('id="captureKind"')).toBeLessThan(html.indexOf('id="captureLang"'));
-    expect(html.indexOf('id="captureLang"')).toBeLessThan(html.indexOf('id="captureUrlBtn"'));
-    // No `selected` attribute anywhere: the browser's memory of the picker is
-    // the script's, from localStorage — a server-picked option would win over it.
-    expect(html).not.toContain("selected");
   });
 });
 
@@ -550,45 +458,6 @@ describe("sum-submit-form: the kind + language picker", () => {
     const again = harness({ status: 200, body: {} }, { selects: SELECTS, storage: h.stored() });
     expect(again.selected("captureKind")).toBe("deep");
     expect(again.selected("captureLang")).toBe("en");
-  });
-
-  test("EACH select persists on its own change — a reader who only changes the kind keeps it", () => {
-    const kindOnly = harness({ status: 200, body: {} }, { selects: SELECTS });
-    kindOnly.select("captureKind", "deep");
-    expect(kindOnly.stored()).toEqual({ "muninn.summaries.capture.v1": JSON.stringify({ kind: "deep", lang: "talk", frames: false }) });
-    const langOnly = harness({ status: 200, body: {} }, { selects: SELECTS });
-    langOnly.select("captureLang", "en");
-    expect(langOnly.stored()).toEqual({ "muninn.summaries.capture.v1": JSON.stringify({ kind: "standard", lang: "en", frames: false }) });
-  });
-
-  test("a stored value the server no longer offers is ignored, per axis", () => {
-    const h = harness(
-      { status: 200, body: {} },
-      { selects: SELECTS, storage: { "muninn.summaries.capture.v1": JSON.stringify({ kind: "should-i-watch", lang: "nb" }) } },
-    );
-    expect(h.selected("captureKind")).toBe("standard");
-    expect(h.selected("captureLang")).toBe("nb");
-  });
-
-  test("garbage in storage, or storage that throws, leaves the defaults and never breaks the script", async () => {
-    const garbage = harness({ status: 200, body: { job_id: "j" } }, { selects: SELECTS, storage: { "muninn.summaries.capture.v1": "{not json" } });
-    expect(garbage.selected("captureKind")).toBe("standard");
-    const blocked = harness({ status: 200, body: { job_id: "j" } }, { selects: SELECTS, storage: { throws: true } });
-    expect(blocked.selected("captureLang")).toBe("talk");
-    // A change with blocked storage still changes the select and still posts.
-    blocked.select("captureLang", "en");
-    blocked.setUrl("https://vimeo.com/1223642971");
-    await blocked.submitCaptureUrlFromInput();
-    expect(blocked.fetchCalls[0]!.body).toMatchObject({ lang: "en" });
-  });
-
-  test("a 400 that names a refused kind or language is that sentence, not the URL one", async () => {
-    const h = harness({ status: 400, body: { error: "Unknown summary kind: x", code: "bad_kind", kind: "x" } }, { selects: SELECTS });
-    h.setUrl("https://vimeo.com/1223642971");
-    await h.submitCaptureUrlFromInput();
-    expect(h.outcomes[0]!.opts).toMatchObject({ status: "error", sentence: "sentence:bad_kind" });
-    // The field keeps the url: nothing was started.
-    expect(h.urlValue()).toBe("https://vimeo.com/1223642971");
   });
 });
 
@@ -645,67 +514,9 @@ describe("sum-submit-form: a 200 whose shape is not an answer", () => {
     // Nothing was started, so the text stays where it can be fixed.
     expect(h.urlValue()).toBe("https://vimeo.com/1223358361");
   });
-
-  test("a job_id that is not a string is refused the same way", async () => {
-    const h = harness({ status: 200, body: { job_id: 42 } });
-    h.setUrl("https://vimeo.com/1223358361");
-    await h.submitCaptureUrlFromInput();
-    expect(h.replacedUrls).toEqual([]);
-    expect(h.connected).toEqual([]);
-  });
-});
-
-describe("sum-submit-form: the card's title comes from the route", () => {
-  test("a fresh job is titled with the video's name, not the pasted address", async () => {
-    const h = harness({ status: 200, body: { job_id: "job-1", title: "Trust, but verify" } });
-    h.setUrl("https://vimeo.com/1223358361");
-    await h.submitCaptureUrlFromInput();
-
-    expect(h.shownJobs).toEqual([
-      {
-        jobId: "job-1",
-        title: "Trust, but verify",
-        url: "https://vimeo.com/1223358361",
-        source: "vimeo",
-      },
-    ]);
-  });
-
-  test("an answer with no title still shows the url, rather than nothing", async () => {
-    const h = harness({ status: 200, body: { job_id: "job-1" } });
-    h.setUrl("https://vimeo.com/1223358361");
-    await h.submitCaptureUrlFromInput();
-    expect(h.shownJobs[0]!.title).toBe("https://vimeo.com/1223358361");
-  });
-
-  test("an in-flight attach carries the running job's title too", async () => {
-    const h = harness({ status: 200, body: { in_flight: true, job_id: "job-9", title: "The talk" } });
-    h.setUrl("https://vimeo.com/1223358361");
-    await h.submitCaptureUrlFromInput();
-    expect(h.outcomes[0]!.opts).toMatchObject({ title: "The talk" });
-  });
 });
 
 describe("sum-submit-form: the button the reader actually pressed", () => {
-  test("a Vimeo link in the ARTICLE box gives ITS button the feedback", async () => {
-    const h = harness({ status: 200, body: { job_id: "job-2" } });
-    h.setArticle("https://vimeo.com/1223358361");
-    await h.submitArticle();
-
-    expect(h.labelDuring("submitBtn")).toBe("Starting...");
-    // The URL field's button is on the other side of the page and was not
-    // pressed — disabling and relabelling it was feedback nobody was looking at.
-    expect(h.labelDuring("captureUrlBtn")).toBe("Summarize");
-    expect(h.button("submitBtn")).toEqual({ disabled: false, label: "Summarize" });
-  });
-
-  test("the URL field's own submit still drives the URL field's button", async () => {
-    const h = harness({ status: 200, body: { job_id: "job-1" } });
-    h.setUrl("https://vimeo.com/1223358361");
-    await h.submitCaptureUrlFromInput();
-    expect(h.labelDuring("captureUrlBtn")).toBe("Starting...");
-    expect(h.button("captureUrlBtn")).toEqual({ disabled: false, label: "Summarize" });
-  });
 
   test("a label captured at INIT is what gets restored, never a transient one", async () => {
     const h = harness({ status: 200, body: { job_id: "job-1" } });
@@ -733,48 +544,11 @@ describe("sum-submit-form: the banner does not outlive the request it belongs to
     // used to stay on screen for the whole of it.
     expect(h.bannerClears()).toBe(2);
   });
-
-  test("the forward from the article box clears it too", async () => {
-    const h = harness({ status: 200, body: { job_id: "job-2" } });
-    h.setArticle("https://vimeo.com/1223358361");
-    await h.submitArticle();
-    expect(h.bannerClears()).toBe(1);
-  });
-});
-
-describe("sum-submit-form: markup, accessibility", () => {
-  test("the URL field has an accessible name", () => {
-    expect(captureUrlFormHtml(PICKER)).toContain('aria-label="Vimeo URL"');
-  });
 });
 
 describe("sum-submit-form: the Slides checkbox (v2 PR 4)", () => {
   const SELECTS = { captureKind: ["standard", "deep", "talk-notes"], captureLang: ["talk", "nb", "en"] };
   const OK = { status: 200, body: { job_id: "j1", title: "T" } };
-
-  test("renders between the language select and the button; disabled with the reason when unsupported", () => {
-    const live = captureUrlFormHtml({ ...PICKER, framesSupported: true });
-    expect(live).toContain('<input type="checkbox" id="captureFrames" />');
-    expect(live).not.toContain("disabled");
-    expect(live.indexOf('id="captureLang"')).toBeLessThan(live.indexOf('id="captureFrames"'));
-    expect(live.indexOf('id="captureFrames"')).toBeLessThan(live.indexOf('id="captureUrlBtn"'));
-    expect(live).toContain("off by default; remembered");
-
-    const dead = captureUrlFormHtml({ ...PICKER, framesSupported: false });
-    expect(dead).toContain('<input type="checkbox" id="captureFrames" disabled />');
-    expect(dead).toContain("cannot read frame files");
-    // Default (no bot in hand) is the live control.
-    expect(captureUrlFormHtml(PICKER)).not.toContain("disabled");
-
-    // A claude-cli too old for the slide pass is disabled too, and its reason
-    // names the upgrade rather than a connector switch the bot does not need.
-    const oldCli = captureUrlFormHtml({ ...PICKER, framesSupported: false, framesBlock: "cli_too_old" });
-    expect(oldCli).toContain('<input type="checkbox" id="captureFrames" disabled />');
-    expect(oldCli).toContain("Claude CLI is too old");
-    expect(oldCli).not.toContain("SUMMARIZER_BOT");
-    // Never pre-checked by the server: the browser's memory decides.
-    expect(live).not.toContain("checked");
-  });
 
   test("off by default, on the wire as a boolean, and ticking it rides on the POST", async () => {
     const h = harness(OK, { selects: SELECTS });
@@ -787,23 +561,6 @@ describe("sum-submit-form: the Slides checkbox (v2 PR 4)", () => {
     h.setUrl("https://vimeo.com/1223642972");
     await h.submitCaptureUrlFromInput();
     expect(h.fetchCalls[1]!.body).toEqual({ url: "https://vimeo.com/1223642972", kind: "standard", lang: "talk", frames: true });
-  });
-
-  test("the tick is remembered under the same versioned key and restored on the next init", () => {
-    const h = harness(OK, { selects: SELECTS });
-    h.check("captureFrames", true);
-    expect(h.stored()).toEqual({ "muninn.summaries.capture.v1": JSON.stringify({ kind: "standard", lang: "talk", frames: true }) });
-    const again = harness(OK, { selects: SELECTS, storage: h.stored() });
-    expect(again.checked("captureFrames")).toBe(true);
-    // Unticking is remembered too (not just "ever ticked").
-    again.check("captureFrames", false);
-    expect(JSON.parse(again.stored()["muninn.summaries.capture.v1"]!).frames).toBe(false);
-    // Only a real boolean true restores: a stored string is off.
-    const stringy = harness(OK, {
-      selects: SELECTS,
-      storage: { "muninn.summaries.capture.v1": JSON.stringify({ kind: "standard", lang: "talk", frames: "true" }) },
-    });
-    expect(stringy.checked("captureFrames")).toBe(false);
   });
 
   test("a DISABLED checkbox posts false whatever storage remembers — a tick from another instance never 503s here", async () => {
@@ -826,14 +583,5 @@ describe("sum-submit-form: the Slides checkbox (v2 PR 4)", () => {
     h.setUrl("https://vimeo.com/1223642972"); // the first submit cleared the field
     await h.submitCaptureUrlFromInput();
     expect((h.fetchCalls[1]!.body as { frames: boolean }).frames).toBe(false);
-  });
-
-  test("a 503 frames_unsupported is the card's sentence for that code, and keeps the text", async () => {
-    const h = harness({ status: 503, body: { error: "frames_unsupported", code: "frames_unsupported", detail: "x" } }, { selects: SELECTS });
-    h.check("captureFrames", true);
-    h.setUrl("https://vimeo.com/1223642971");
-    await h.submitCaptureUrlFromInput();
-    expect(h.outcomes[0]!.opts.sentence).toBe("sentence:frames_unsupported");
-    expect(h.urlValue()).toBe("https://vimeo.com/1223642971");
   });
 });

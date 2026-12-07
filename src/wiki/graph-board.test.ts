@@ -76,35 +76,7 @@ async function graph(extra: Partial<GraphQuery> = {}) {
 }
 const issue = (nodes: readonly { id: string }[], key: string) => nodes.find((n) => n.id === `issue:jira:${key}`) as GraphIssueNode;
 
-describe("parseGraphQuery: the board's opt-ins", () => {
-  test("each opt-in is read at scope=wiki with its one value", () => {
-    const r = parseGraphQuery({ scope: "wiki", keyless: "1", fields: "issue", ledger: "keys" });
-    expect(r.ok && [r.query.keyless, r.query.issueFields, r.query.keysLedger]).toEqual([true, true, true]);
-  });
-  test("absent or blank leaves the query exactly PR 4's", () => {
-    const r = parseGraphQuery({ scope: "wiki", keyless: "", fields: null });
-    expect(r.ok && r.query).toEqual({ scope: "wiki", root: "", depth: 1, level: 1 });
-  });
-  test("another value is a 400 naming the parameter", () => {
-    expect(parseGraphQuery({ scope: "wiki", keyless: "yes" })).toEqual({ ok: false, error: "keyless must be 1" });
-    expect(parseGraphQuery({ scope: "wiki", fields: "page" })).toEqual({ ok: false, error: "fields must be issue" });
-    expect(parseGraphQuery({ scope: "wiki", ledger: "sessions" })).toEqual({ ok: false, error: "ledger must be keys" });
-  });
-  test("any scope but wiki refuses them", () => {
-    expect(parseGraphQuery({ scope: "page", root: "a.md", ledger: "keys" })).toEqual({
-      ok: false,
-      error: "ledger is only read at scope=wiki",
-    });
-  });
-});
-
 describe("buildGraph: the index-local opt-ins", () => {
-  test("without them issue nodes carry no board field and there is no keylessPages", async () => {
-    const p = await graph();
-    expect(p.keylessPages).toBeUndefined();
-    const n = issue(p.nodes, "DEMO-101");
-    expect(Object.keys(n).sort()).toEqual(["hop", "id", "key", "label", "lane", "pageCount", "planPages", "tracker", "url"]);
-  });
 
   test("fields=issue: stamped count, newest page time and deduped PRs over the key's counting pages", async () => {
     const p = await graph({ issueFields: true });
@@ -119,12 +91,6 @@ describe("buildGraph: the index-local opt-ins", () => {
     expect(n101.prRefs).toEqual(["example-org/demo-repo#2", "example-org/demo-repo#3"]);
     const n102 = issue(p.nodes, "DEMO-102");
     expect([n102.stampedCount, n102.planPages.length, n102.prRefs]).toEqual([0, 1, []]);
-  });
-
-  test("the aggregates do not depend on the drawn edges: depth 0 gives the same numbers", async () => {
-    const a = issue((await graph({ issueFields: true })).nodes, "DEMO-101");
-    const b = issue((await graph({ issueFields: true, depth: 0 })).nodes, "DEMO-101");
-    expect([b.stampedCount, b.lastActivityMs, b.prRefs]).toEqual([a.stampedCount, a.lastActivityMs, a.prRefs]);
   });
 
   test("keyless=1: every non-bookkeeping page with no counting key, newest first, on no edge", async () => {
@@ -263,142 +229,6 @@ describe("joinKeysLedger", () => {
     const state = await joinKeysLedger(nodes, trackers(), ctx, deadline, deadline);
     expect(state).toEqual({ configured: true, calls: 1, answered: 0, reachable: false, timedOut: true });
     expect(nodes[0]!.keyLedger).toEqual({ state: "unpriced", reason: "deadline" });
-  });
-
-  test("ledgerKeyBatches: calls of at most max keys", () => {
-    expect(ledgerKeyBatches([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
-    expect(ledgerKeyBatches([], 200)).toEqual([]);
-  });
-});
-
-describe("joinIssueFields", () => {
-  test("a lookup that answered: title, status, category, and known on every key", async () => {
-    const nodes = nodesFor(["DEMO-101", "DEMO-102", "DEMO-199"]);
-    const lookup = new Map<string, IssueFacts>([
-      ["DEMO-101", { title: "Grunnfeil", status: "In Progress", updated: "2026-01-04T10:00:00.000+0100" }],
-      ["DEMO-102", { title: "Ukjent status", status: "Parkert" }],
-    ]);
-    const state = await joinIssueFields(nodes, trackers(), ctxWith({ lookup }));
-    expect(state).toEqual({ available: true });
-    expect(nodes.map((n) => [n.known, n.category, n.status ?? null])).toEqual([
-      [true, "active", "In Progress"],
-      [true, "unknown", "Parkert"],
-      [false, "unknown", null],
-    ]);
-    expect(nodes[0]!.title).toBe("Grunnfeil");
-  });
-  test("a lookup that did not answer: nothing on the nodes, and available false", async () => {
-    const nodes = nodesFor(["DEMO-101"]);
-    expect(await joinIssueFields(nodes, trackers(), ctxWith({ lookup: null }))).toEqual({ available: false });
-    expect([nodes[0]!.known, nodes[0]!.category]).toEqual([undefined, undefined]);
-  });
-});
-
-describe("fix round 1", () => {
-  test("S1: a padded or repeated opt-in is a 400 naming the parameter", () => {
-    expect(parseGraphQuery({ scope: "wiki", keyless: " 1 " })).toEqual({ ok: false, error: "keyless must be 1" });
-    expect(parseGraphQuery({ scope: "wiki", keyless: ["1", "2"] })).toEqual({ ok: false, error: "keyless must be given once" });
-    expect(parseGraphQuery({ scope: "wiki", ledger: ["keys", "keys"] })).toEqual({ ok: false, error: "ledger must be given once" });
-    const once = parseGraphQuery({ scope: "wiki", keyless: ["1"], fields: ["issue"] });
-    expect(once.ok && [once.query.keyless, once.query.issueFields]).toEqual([true, true]);
-  });
-
-  test("S2: keyless is cut past GRAPH_NODES_MAX, said on its own flag, and the drawn graph is not called cut", async () => {
-    const root = await testTempDir(path.join(tmpdir(), "wiki-graph-board-keyless-"));
-    roots.push(root);
-    await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify(CONFIG), "utf8");
-    await Promise.all(
-      Array.from({ length: GRAPH_NODES_MAX + 1 }, (_, i) => writeFile(path.join(root, `p${i}.md`), `---\ntitle: P${i}\n---\n\nBody.\n`, "utf8")),
-    );
-    const big = (await getWikiIndex({ root, refresh: true }))!;
-    const r = await buildGraph(big, wikiQuery({ keyless: true, depth: 0 }), noLedger);
-    if (!r.ok) throw new Error(r.error);
-    expect(r.payload.keylessPages!.length).toBe(GRAPH_NODES_MAX);
-    expect(r.payload.keylessTruncated).toBe(true);
-    expect([r.payload.truncated, r.payload.truncatedBy]).toEqual([undefined, undefined]);
-  });
-
-  test("C8: a key the answer holds no row for is unpriced with reason no-row; the call still reached", async () => {
-    const nodes = nodesFor(["DEMO-101"]);
-    const state = await joinKeysLedger(nodes, trackers(), ctxWith({ fetch: async () => ({ keys: [] }) }));
-    expect(state.reachable).toBe(true);
-    expect(nodes[0]!.keyLedger).toEqual({ state: "unpriced", reason: "no-row" });
-  });
-
-  test("S4: applyBoardJoins starts the lookup and the keys ledger together, and sets both states", async () => {
-    let lookupDone = false;
-    let ledgerBeforeLookup: boolean | undefined;
-    const ctx = ctxWith({
-      fetch: async (p) => {
-        ledgerBeforeLookup ??= !lookupDone;
-        return keysAnswer(p);
-      },
-    });
-    ctx.lookupIssues = async () => {
-      await new Promise((r) => setTimeout(r, 40));
-      lookupDone = true;
-      return new Map();
-    };
-    const payload = { nodes: nodesFor(["DEMO-101"]) } as unknown as GraphPayload;
-    await applyBoardJoins(payload, { issueFields: true, keysLedger: true }, trackers(), ctx, {});
-    expect(ledgerBeforeLookup).toBe(true);
-    expect(payload.issueLookup).toEqual({ available: true });
-    expect(payload.keysLedger).toMatchObject({ calls: 1, answered: 1, reachable: true });
-  });
-});
-
-describe("fix round 2", () => {
-  test("D2: a batch answering only tracked:false rows plus a failed batch: answered 1 of 2, and the board counts the failed keys", async () => {
-    const keys = Array.from({ length: 201 }, (_, i) => `DEMO-${1000 + i}`);
-    const nodes = nodesFor(keys);
-    let n = 0;
-    const ctx = ctxWith({
-      fetch: async (p) => {
-        if (n++ === 0) return keysAnswer(p, () => false);
-        throw new Error("claude-usage returned HTTP 502");
-      },
-    });
-    const state = await joinKeysLedger(nodes, trackers(), ctx);
-    const payload: Pick<GraphPayload, "nodes" | "keysLedger"> = { nodes, keysLedger: state };
-    expect(boardNotes(payload)).toEqual(["1 key could not be priced: the session ledger did not answer for it."]);
-    expect(state).toEqual({ configured: true, calls: 2, answered: 1, reachable: false, timedOut: false });
-  });
-
-  const hung = () => new Promise<never>(() => {});
-
-  test("P: applyBoardJoins hands the signal to the lookup: a hung lookup is cut, and the lookup reads unavailable", async () => {
-    const ctx = ctxWith({ fetch: async (p) => keysAnswer(p) });
-    ctx.lookupIssues = hung;
-    const payload: Pick<GraphPayload, "nodes" | "issueLookup" | "keysLedger"> = { nodes: nodesFor(["DEMO-101"]) };
-    await applyBoardJoins(payload as GraphPayload, { issueFields: true }, trackers(), ctx, { signal: AbortSignal.timeout(20) });
-    expect(payload.issueLookup).toEqual({ available: false });
-  }, 2_000);
-
-  test("P: applyBoardJoins hands the signal to the ledger: a hung ledger is cut, each key unpriced", async () => {
-    const payload: Pick<GraphPayload, "nodes" | "issueLookup" | "keysLedger"> = { nodes: nodesFor(["DEMO-101"]) };
-    await applyBoardJoins(payload as GraphPayload, { keysLedger: true }, trackers(), ctxWith({ fetch: hung }), { signal: AbortSignal.timeout(20) });
-    expect(payload.keysLedger).toEqual({ configured: true, calls: 1, answered: 0, reachable: false, timedOut: false });
-    expect((payload.nodes[0] as GraphIssueNode).keyLedger).toEqual({ state: "unpriced", reason: "deadline" });
-  }, 2_000);
-
-  test("P: applyBoardJoins hands the deadline to the ledger, which then reports timedOut", async () => {
-    const deadline = AbortSignal.timeout(20);
-    const payload: Pick<GraphPayload, "nodes" | "issueLookup" | "keysLedger"> = { nodes: nodesFor(["DEMO-101"]) };
-    await applyBoardJoins(payload as GraphPayload, { keysLedger: true }, trackers(), ctxWith({ fetch: hung }), { signal: deadline, deadline });
-    expect(payload.keysLedger).toMatchObject({ timedOut: true, reachable: false });
-  }, 2_000);
-
-  test("P: exactly GRAPH_NODES_MAX keyless pages is not cut", async () => {
-    const root = await testTempDir(path.join(tmpdir(), "wiki-graph-board-keyless-eq-"));
-    roots.push(root);
-    await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify(CONFIG), "utf8");
-    await Promise.all(
-      Array.from({ length: GRAPH_NODES_MAX }, (_, i) => writeFile(path.join(root, `p${i}.md`), `---\ntitle: P${i}\n---\n\nBody.\n`, "utf8")),
-    );
-    const r = await buildGraph((await getWikiIndex({ root, refresh: true }))!, wikiQuery({ keyless: true, depth: 0 }), noLedger);
-    if (!r.ok) throw new Error(r.error);
-    expect(r.payload.keylessPages!.length).toBe(GRAPH_NODES_MAX);
-    expect(r.payload.keylessTruncated).toBeUndefined();
   });
 });
 

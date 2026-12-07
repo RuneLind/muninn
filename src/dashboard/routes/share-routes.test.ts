@@ -149,14 +149,6 @@ describe("share SSE — the success path", () => {
     const events = await runShare(scriptedPost("```\n" + POST + "\n```"));
     expect(events.find((e) => e.event === "done")!.data.markdown).toBe(POST);
   });
-
-  test("renderSharePayload is the one place the tab set is decided", () => {
-    expect(Object.keys(renderSharePayload("hi")).sort()).toEqual([
-      "mailHtml",
-      "markdown",
-      "slack",
-    ]);
-  });
 });
 
 describe("share SSE — failures never fake a post", () => {

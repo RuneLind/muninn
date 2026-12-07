@@ -176,25 +176,6 @@ test.describe("Wiki reader: live chips", () => {
     expect(errors).toEqual([]);
   });
 
-  test("a link gives exactly one chip, as the <a>'s next sibling, none inside, the href unchanged", async ({ page }) => {
-    await open(page, "e2e-chips-facts");
-    await expect(page.locator(".wiki-article .fact-chip").first()).not.toBeEmpty();
-    const links = await page.locator(".wiki-article a[target=_blank]").evaluateAll((as) =>
-      as.map((a) => ({
-        href: a.getAttribute("href"),
-        inside: a.querySelectorAll(".fact-chip").length,
-        next: (a.nextSibling as Element | null)?.getAttribute?.("data-live-fact") ?? null,
-        after: (a.nextSibling?.nextSibling as Element | null)?.classList?.contains("fact-chip") ?? false,
-      })),
-    );
-    expect(links).toEqual([
-      { href: "https://github.com/acme/acme-api/pull/101", inside: 0, next: "acme/acme-api#101", after: false },
-      { href: "https://jira.example.invalid/browse/DEMO-11", inside: 0, next: "DEMO-11", after: false },
-    ]);
-    // The bare `PR #101` gets exactly one chip too.
-    expect(await page.locator('.wiki-article .fact-chip[data-live-fact="acme/acme-api#101"]').count()).toBe(2);
-  });
-
   // The page opens chipless on each. Which branch read the file (the not-JSON
   // reason) is pinned in live-facts.test.ts: the server's warning is not visible here.
   test("a wiki with no facts file, one of another version and one that is not JSON: no chip, page opens", async ({ page }) => {

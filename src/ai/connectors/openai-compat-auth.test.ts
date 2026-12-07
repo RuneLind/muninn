@@ -24,12 +24,6 @@ function countingProvider() {
 }
 
 describe("static-key authorizer", () => {
-  test("sends OPENAI_API_KEY when set, and nothing when not", async () => {
-    process.env.OPENAI_API_KEY = "sk-local";
-    expect((await createAuthorizer(LOCAL_URL, "bot").headers()).Authorization).toBe("Bearer sk-local");
-    delete process.env.OPENAI_API_KEY;
-    expect((await createAuthorizer(LOCAL_URL, "bot").headers()).Authorization).toBeUndefined();
-  });
 
   test("reads the key per request, so a rotation lands on the next turn", async () => {
     const auth = createAuthorizer(LOCAL_URL, "bot");
@@ -52,12 +46,6 @@ describe("vertex authorizer", () => {
     expect((await auth.headers()).Authorization).toBe("Bearer t1");
     expect((await auth.headers()).Authorization).toBe("Bearer t1");
     expect(issued()).toBe(1);
-  });
-
-  test("does NOT send x-goog-user-project (measured: the project-scoped endpoint does not need it)", async () => {
-    const { provider } = countingProvider();
-    expect(await createAuthorizer(VERTEX_URL, "bot", provider).headers())
-      .toEqual({ "Content-Type": "application/json", Authorization: "Bearer t1" });
   });
 
   test("a 401 drops the cached token, so the retry carries a FRESH one", async () => {

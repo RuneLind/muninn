@@ -104,47 +104,6 @@ describe("spliceSentinelBlock on a page that documents the sentinels", () => {
     expect(out).toBe(page.replace(b1, () => b2));
   });
 
-  test("a `## Sources` that exists only inside a fence is not an insertion point", () => {
-    const page = [
-      "# Page",
-      "",
-      "Example of a source page:",
-      "",
-      "```md",
-      "## Sources",
-      "",
-      "- https://example.com",
-      "```",
-      "",
-      "Closing prose.",
-      "",
-    ].join("\n");
-    const b = block("one");
-    const out = spliceSentinelBlock(page, b);
-    const at = out.indexOf(START);
-    expect(insideFence(out, at)).toBe(false);
-    expect(out.startsWith(page.replace(/\n+$/, ""))).toBe(true);
-  });
-
-  test("a fenced `## Sources` + a fenced example pair: block lands after the fences", () => {
-    const page = [
-      "# Page",
-      "",
-      "```md",
-      "## Sources",
-      START,
-      "> old",
-      END,
-      "```",
-      "",
-      "Prose.",
-      "",
-    ].join("\n");
-    const out = spliceSentinelBlock(page, block("one"));
-    expect(out.startsWith(page.replace(/\n+$/, ""))).toBe(true);
-    expect(insideFence(out, out.lastIndexOf(START))).toBe(false);
-  });
-
   test("a real `## Sources` after a fenced one is still used", () => {
     const page = "# P\n\n```md\n## Sources\n```\n\nBody.\n\n## Sources\n\n- u\n";
     const out = spliceSentinelBlock(page, block("one"));

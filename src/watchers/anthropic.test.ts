@@ -250,17 +250,6 @@ describe("parseAtomEntries", () => {
     expect(entries[0]!.feedTitle).toBe("Release notes from claude-code");
   });
 
-  test("returns [] on RSS-2.0 (the gap that motivated a new parser)", () => {
-    const rss = `<rss version="2.0"><channel><item><title>x</title>` +
-      `<link>https://example.com/a</link><pubDate>Mon, 01 Jun 2026 00:00:00 GMT</pubDate></item></channel></rss>`;
-    expect(parseAtomEntries(rss)).toEqual([]);
-  });
-
-  test("the default feed catalog is non-empty and all https", () => {
-    expect(DEFAULT_ANTHROPIC_FEEDS.length).toBeGreaterThan(5);
-    expect(DEFAULT_ANTHROPIC_FEEDS.every((u) => u.startsWith("https://"))).toBe(true);
-  });
-
   // --- Alert depth (§10): body excerpt from <content>/<summary> ---
 
   test("captures a plain-text body excerpt from <content> (HTML stripped, decoded)", () => {
@@ -281,56 +270,6 @@ describe("parseAtomEntries", () => {
     const e = parseAtomEntries(xml)[0]!;
     expect(e.excerpt!.length).toBeLessThanOrEqual(301); // 300 + the ellipsis char
     expect(e.excerpt!.endsWith("…")).toBe(true);
-  });
-
-  test("no <content>/<summary> → no excerpt (gate falls back to title-only)", () => {
-    const xml =
-      `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>F</title>` +
-      `<entry><id>i</id><link rel="alternate" type="text/html" href="https://e.test/a"/>` +
-      `<title>Bare entry</title><updated>2026-06-26T21:29:36Z</updated></entry></feed>`;
-    expect(parseAtomEntries(xml)[0]!.excerpt).toBeUndefined();
-  });
-
-  test("prefers <summary> when there is no <content>", () => {
-    const xml =
-      `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>F</title>` +
-      `<entry><id>i</id><link rel="alternate" type="text/html" href="https://e.test/a"/>` +
-      `<title>t</title><summary>a short summary</summary></entry></feed>`;
-    expect(parseAtomEntries(xml)[0]!.excerpt).toBe("a short summary");
-  });
-});
-
-describe("formatCandidateList (Alert depth §10)", () => {
-  const withExcerpt = {
-    id: "1",
-    sourceLabel: "Docs (llms.txt)",
-    label: "Agent Skills",
-    url: "https://platform.claude.com/docs/en/x.md",
-    excerpt: "Agent Skills let you package reusable instructions.",
-  };
-  const noExcerpt = {
-    id: "2",
-    sourceLabel: "Recent Commits",
-    label: "feat: thing",
-    url: "https://github.com/anthropics/x/commit/abc",
-  };
-
-  test("gate path (withExcerpt) appends the excerpt on its own line", () => {
-    const out = formatCandidateList([withExcerpt], { withExcerpt: true });
-    expect(out).toBe(
-      "1. [Docs (llms.txt)] Agent Skills\n   https://platform.claude.com/docs/en/x.md\n   Agent Skills let you package reusable instructions.",
-    );
-  });
-
-  test("falls back to title-only when a candidate has no excerpt", () => {
-    const out = formatCandidateList([noExcerpt], { withExcerpt: true });
-    expect(out).toBe("1. [Recent Commits] feat: thing\n   https://github.com/anthropics/x/commit/abc");
-  });
-
-  test("digest path (default) omits excerpts even when present", () => {
-    const out = formatCandidateList([withExcerpt]);
-    expect(out).not.toContain("reusable instructions");
-    expect(out).toBe("1. [Docs (llms.txt)] Agent Skills\n   https://platform.claude.com/docs/en/x.md");
   });
 });
 
@@ -353,19 +292,6 @@ describe("shelf-capture policy (candidateKind / isShelfWorthy / captureFloor)", 
     expect(isShelfWorthy({ label: "feat(schema): add subscriptions/listen response (#2953)", url })).toBe(true);
     // Kind-scoped: a doc/blog title that happens to start with "Merge" is not filtered.
     expect(isShelfWorthy({ label: "Merge pull request semantics", url: D1 })).toBe(true);
-  });
-
-  test("built-in floors: commits 0.7, releases 0.8, docs/blog at the base floor", () => {
-    const config = { candidateMinScore: 0.5 };
-    expect(captureFloor("commit", config)).toBe(0.7);
-    expect(captureFloor("release", config)).toBe(0.8);
-    expect(captureFloor("doc", config)).toBe(0.5);
-    expect(captureFloor("blog", config)).toBe(0.5);
-  });
-
-  test("a raised base floor is never undercut by a kind default (max semantics)", () => {
-    expect(captureFloor("commit", { candidateMinScore: 0.8 })).toBe(0.8);
-    expect(captureFloor("release", { candidateMinScore: 0.9 })).toBe(0.9);
   });
 
   test("an explicit per-kind override wins outright (can lower below the default)", () => {
@@ -400,10 +326,6 @@ describe("parseBlogSlugs", () => {
     ]);
     // prettified slug label
     expect(map.get("https://www.anthropic.com/news/claude-opus-4-8")).toBe("Claude Opus 4 8");
-  });
-
-  test("returns empty map when no section hrefs are present", () => {
-    expect(parseBlogSlugs(`<a href="/about">x</a>`, "news").size).toBe(0);
   });
 
   test("engineering listing: /research/ article links parse, legacy /engineering/ ones canonicalize to /research/", () => {

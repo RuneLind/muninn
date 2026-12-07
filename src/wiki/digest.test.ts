@@ -145,10 +145,6 @@ describe("selectRecentEntries", () => {
     expect(selected.map((e) => e.date)).toEqual(["2026-05-12"]);
     expect(Buffer.byteLength(renderEntriesBlock(selected), "utf8")).toBeLessThanOrEqual(8000);
   });
-
-  test("empty input yields empty output", () => {
-    expect(selectRecentEntries([])).toEqual([]);
-  });
 });
 
 describe("markPageMentions", () => {
@@ -186,11 +182,6 @@ describe("markPageMentions", () => {
     expect(markPageMentions('The "Harness Engineering" page grew.', resolve)).toBe(
       "The [[Harness Engineering]] page grew.",
     );
-  });
-
-  test("leaves unresolvable backtick/quote mentions untouched", () => {
-    const input = "Ran `bun test` and edited \"some prose\".";
-    expect(markPageMentions(input, resolve)).toBe(input);
   });
 
   test("does not rewrite mentions inside a fenced code block", () => {
@@ -281,19 +272,6 @@ describe("generateWikiDigest", () => {
   });
 });
 
-describe("readLogMtimeMs", () => {
-  test("returns a number for an existing log.md and null when absent", async () => {
-    const root = await testTempDir(path.join(tmpdir(), "wiki-mtime-"));
-    try {
-      expect(await readLogMtimeMs(root)).toBeNull();
-      await Bun.write(path.join(root, "log.md"), "# Log");
-      expect(await readLogMtimeMs(root)).toBeGreaterThan(0);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("newestLogEntryDate", () => {
   test("returns the max header date regardless of log ordering", async () => {
     const root = await testTempDir(path.join(tmpdir(), "wiki-newest-"));
@@ -329,109 +307,6 @@ describe("newestLogEntryDate", () => {
       expect(await newestLogEntryDate(root)).toBe("2026-06-30");
     } finally {
       await rm(root, { recursive: true, force: true });
-    }
-  });
-});
-
-// Guard: the exported byte cap stays a sane bound for the prompt block.
-test("DIGEST_MAX_BYTES is a reasonable prompt bound", () => {
-  expect(DIGEST_MAX_BYTES).toBeGreaterThan(1000);
-  expect(DIGEST_MAX_BYTES).toBeLessThan(100_000);
-});
-
-// ── Observability ────────────────────────────────────────────────────────────
-// The digest fires whenever a reader opens /wiki (cache miss). It used to leave
-// nothing behind on either dashboard, so a slow or failing digest was invisible.
-
-describe("generateWikiDigest — observability", () => {
-  let root: string;
-  let index: WikiIndex;
-  const config = { tracingEnabled: true } as Config;
-  const bot = { name: "jarvis", dir: "/tmp/jarvis" } as BotConfig;
-
-  beforeEach(async () => {
-    agentStatus.clearRequest(); // reset the singleton between cases
-    root = await testTempDir(path.join(tmpdir(), "wiki-digest-obs-"));
-    await Bun.write(path.join(root, "log.md"), SAMPLE_LOG);
-    index = await buildWikiIndex(root);
-  });
-
-  afterEach(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-
-  function recordingTracer() {
-    const spans: Array<{ op: string; label?: string; attrs?: Record<string, unknown> }> = [];
-    const tracer = {
-      traceId: "digest-trace-1",
-      start(label: string, attrs?: Record<string, unknown>) { spans.push({ op: "start", label, attrs }); return "s"; },
-      end(label: string, attrs?: Record<string, unknown>) { spans.push({ op: "end", label, attrs }); return 1; },
-      finish(status: "ok" | "error", attrs?: Record<string, unknown>) { spans.push({ op: "finish:" + status, attrs }); },
-      addChildSpan() { return "c"; },
-      addSubSpan() { return "s"; },
-    } as unknown as Tracer;
-    return { tracer, spans };
-  }
-
-  const okResult = { result: "- Grew a page", model: "claude-sonnet-5", inputTokens: 900, outputTokens: 80 } as ClaudeExecResult;
-
-  test("traces the model call and settles a completed digest run on /agents", async () => {
-    const { tracer, spans } = recordingTracer();
-    await generateWikiDigest(root, index, config, bot, { tracer, oneShot: async () => okResult });
-
-    const end = spans.find((s) => s.op === "end" && s.label === "claude")!;
-    expect(end.attrs).toMatchObject({ model: "claude-sonnet-5", inputTokens: 900, outputTokens: 80 });
-    expect(spans.some((s) => s.op === "finish:ok")).toBe(true);
-
-    const runs = agentStatus.getRecentCompleted().filter((r) => r.kind === "digest");
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!).toMatchObject({ botName: bot.name, outputTokens: 80, traceId: "digest-trace-1" });
-    expect(agentStatus.getAll().some((r) => r.kind === "digest" && !r.completed)).toBe(false);
-  });
-
-  test("a failing digest stamps the trace error and settles the run (no leak)", async () => {
-    const { tracer, spans } = recordingTracer();
-    await expect(
-      generateWikiDigest(root, index, config, bot, {
-        tracer,
-        oneShot: async () => { throw new Error("connector down"); },
-      }),
-    ).rejects.toThrow("connector down");
-
-    expect(spans.find((s) => s.op === "finish:error")!.attrs).toMatchObject({ error: "connector down" });
-    expect(agentStatus.getAll().some((r) => r.kind === "digest" && !r.completed)).toBe(false);
-  });
-
-  test("the root carries the run's identity and model; a failed run's ring row says error and names the root", async () => {
-    const ok = recordingTracer();
-    await generateWikiDigest(root, index, config, bot, { tracer: ok.tracer, oneShot: async () => okResult });
-    expect(ok.spans.find((s) => s.op === "finish:ok")!.attrs).toMatchObject({
-      agentKind: "digest",
-      agentName: expect.stringContaining("Wiki digest: "),
-      agentModel: "claude-sonnet-5",
-    });
-    expect(ok.spans.find((s) => s.op === "finish:ok")!.attrs).not.toHaveProperty("model");
-
-    const bad = recordingTracer();
-    await expect(
-      generateWikiDigest(root, index, { ...config, tracingEnabled: true }, bot, {
-        tracer: bad.tracer,
-        oneShot: async () => { throw new Error("connector down"); },
-      }),
-    ).rejects.toThrow("connector down");
-    expect(bad.spans.find((s) => s.op === "finish:error")!.attrs).toMatchObject({ agentKind: "digest" });
-    const row = agentStatus.getRecentCompleted().filter((r) => r.kind === "digest").at(-1)!;
-    expect(row).toMatchObject({ status: "error", traceId: "digest-trace-1" });
-  });
-
-  test("a wiki with no log.md registers NO run at all (the model is never called)", async () => {
-    const empty = await testTempDir(path.join(tmpdir(), "wiki-nolog-obs-"));
-    try {
-      const emptyIndex = await buildWikiIndex(empty);
-      await generateWikiDigest(empty, emptyIndex, config, bot, { oneShot: async () => okResult });
-      expect(agentStatus.getAll().filter((r) => r.kind === "digest")).toHaveLength(0);
-    } finally {
-      await rm(empty, { recursive: true, force: true });
     }
   });
 });

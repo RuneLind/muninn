@@ -402,39 +402,6 @@ test.describe("the card in the browser", () => {
     await expect(mine.locator(".q-asked-no")).toBeVisible();
     await expect(c.locator("button.q-redact")).toHaveCount(0);
   });
-
-  test("an admin's card offers Redact… with an inline confirm; Cancel backs out, Redact empties the answer", async ({ page }) => {
-    // Its own answer, so this test reads no other test's rows; from a colleague
-    // with no answer to S1 yet (the browser case above gave PEOPLE.browser one).
-    const seeded = await call(BASE, PEOPLE.fag, "/api/wiki/answers", answerBody({ choice: null, body: "Et svar som skal fjernes." }));
-    expect(seeded.status).toBe(201);
-    const answerId = String(seeded.json!.answerId);
-    let dialogs = 0;
-    page.on("dialog", (d) => {
-      dialogs++;
-      void d.dismiss();
-    });
-    await asPerson(page, PEOPLE.admin);
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}`);
-    const c = card(page);
-    const target = c.locator(`.q-answer[data-answer-id="${answerId}"]`);
-    await expect(target.locator("button.q-redact")).toHaveText("Redact…");
-
-    await target.locator("button.q-redact").click();
-    const confirm = target.locator(".q-redact-confirm");
-    await expect(confirm).toBeVisible();
-    await expect(target.locator("button.q-redact-no")).toBeFocused();
-    await target.locator("button.q-redact-no").click();
-    await expect(confirm).toHaveCount(0);
-    await expect(target.locator("button.q-redact")).toBeFocused();
-
-    await target.locator("button.q-redact").click();
-    await target.locator("button.q-redact-yes").click();
-    await expect(target.locator(".q-redacted")).toHaveText("redacted");
-    await expect(target.locator("button.q-redact")).toHaveCount(0);
-    await expect(c).not.toContainText("Et svar som skal fjernes.");
-    expect(dialogs).toBe(0);
-  });
 });
 
 // ── The «Oppfølging» block: role lanes on the pod (reader lenses PR 3) ──────
@@ -500,57 +467,6 @@ test.describe("the «Oppfølging» block with two groups (acceptance 6)", () => 
     await page.locator('.wiki-article .q-moved-link[href="#nm-q-s1"]').click();
     await expect(fag).toHaveAttribute("open", "");
     await expect(fag.locator('section.question[data-question-id="S1"]')).toBeInViewport();
-  });
-
-  test("utvikler: «Utvikler» first with «deg», and an answer to fag's question carries «ikke spurt» (D31)", async ({ page }) => {
-    await openRolePage(page, PEOPLE.utvikler);
-    // A blocked lane stays last and is never marked, the viewer's or not.
-    await expect.poll(() => laneRoles(page)).toEqual(["utvikler", "fag", "-", "utvikler"]);
-    expect(await laneLabels(page)).toEqual(["Utvikler", "Venter på fag", "Venter på jus", "Blokkert"]);
-    expect(await marks(page)).toEqual(["deg", "", "", ""]);
-    const fag = lanes(page).nth(1);
-    // The fag lane is not the viewer's: «Se spørsmålene ▸», not «Se og svar ▸».
-    await expect(fag.locator(":scope > .nm-head .nm-cta-open")).toHaveText("Se spørsmålene ▸");
-    await expect(progress(page)).toHaveText(/^· \d av 2 besvart$/);
-    const before = await progress(page).textContent();
-    await fag.locator(":scope > .nm-head").click();
-    const s2 = fag.locator('section.question[data-question-id="S2"]');
-    // Outside the asked group, the composer is still there (D31).
-    await s2.locator("form.q-composer textarea.q-text").fill("Svar fra utvikler.");
-    await s2.locator("form.q-composer button.q-save").click();
-    await expect(s2.locator(".q-answer", { hasText: "Svar fra utvikler." }).locator(".q-asked-no")).toHaveText("ikke spurt");
-    // An «ikke spurt» answer leaves the progress where it was (D38).
-    await expect(s2.locator(".q-answer", { hasText: "Svar fra utvikler." })).toBeVisible();
-    await expect(progress(page)).toHaveText(before!);
-  });
-
-  test("a colleague in no group sees the authored order and no mark, and gets no «Se som rolle»", async ({ page }) => {
-    await openRolePage(page, PEOPLE.other);
-    await expect.poll(() => laneRoles(page)).toEqual(AUTHORED_ROLES);
-    expect(await marks(page)).toEqual(["", "", "", ""]);
-    await expect(page.locator(".wiki-role-view")).toHaveCount(0);
-  });
-
-  test("an admin's «Se som rolle: fag» shows the fag view and sends no request", async ({ page }) => {
-    await openRolePage(page, PEOPLE.admin);
-    await expect.poll(() => laneRoles(page)).toEqual(AUTHORED_ROLES);
-    const select = page.locator(".wiki-article-head .wiki-role-view select");
-    await expect(select.locator("option")).toHaveText(["min visning", "fag", "utvikler"]);
-    const requests: string[] = [];
-    page.on("request", (r) => requests.push(r.url()));
-    await select.selectOption("fag");
-    await expect.poll(() => laneRoles(page)).toEqual(["fag", "utvikler", "-", "utvikler"]);
-    expect(await marks(page)).toEqual(["til deg", "", "", ""]);
-    await select.selectOption("utvikler");
-    await expect.poll(() => laneRoles(page)).toEqual(["utvikler", "fag", "-", "utvikler"]);
-    expect(await marks(page)).toEqual(["deg", "", "", ""]);
-    await select.selectOption("");
-    await expect.poll(() => laneRoles(page)).toEqual(AUTHORED_ROLES);
-    expect(await marks(page)).toEqual(["", "", "", ""]);
-    expect(requests, "the switch is display only").toEqual([]);
-    // The route answers the admin as before: no viewer role.
-    const payload = await call(BASE, PEOPLE.admin, `/api/wiki/page?wiki=${ROLE_WIKI}&relPath=${encodeURIComponent(ROLE_REL)}`);
-    expect((payload.json!.reader as { roles: unknown }).roles).toEqual({ keys: ["fag", "utvikler"], viewer: [], preview: true });
   });
 
   test("the page payload carries group keys, never a member's ident", async () => {

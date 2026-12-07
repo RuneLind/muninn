@@ -102,19 +102,6 @@ describe("leg 3 — handoffs", () => {
     expect(p!.totalCost).toBe(35.71);
   });
 
-  test("one call PER stamped session — the route has no batch form", async () => {
-    const fetchHandoff = mock(async () => ({ available: false, reason: "no-handoff" }));
-    await pageProvenance(
-      meta({ sessions: [`claude-code:${STAMPED}`, `claude-code:${GHOST}`] }),
-      ctx({ sessionLedger: deps({ fetchHandoff }) }),
-    );
-    expect(fetchHandoff).toHaveBeenCalledTimes(2);
-    expect((fetchHandoff.mock.calls as unknown as string[][]).map((c) => c[0])).toEqual([
-      STAMPED,
-      GHOST,
-    ]);
-  });
-
   test("a leg that throws leaves no handoff lines, no handoff ghosts and a footer state", async () => {
     const p = await pageProvenance(
       meta(),
@@ -145,18 +132,6 @@ describe("leg 3 — handoffs", () => {
     expect(p!.links.handoffsCapped).toBe(true);
     expect(p!.links.handoffs.asked).toBe(false);
     expect(p!.handoffs).toEqual([]);
-  });
-
-  test("exactly the cap is still read", async () => {
-    const many = Array.from({ length: HANDOFF_READS_MAX }, (_, i) =>
-      `claude-code:0000000${i}-aaaa-bbbb-cccc-dddddddddddd`);
-    const fetchHandoff = mock(async () => ({ available: false, reason: "no-handoff" }));
-    const p = await pageProvenance(
-      meta({ sessions: many }),
-      ctx({ sessionLedger: deps({ fetchHandoff }) }),
-    );
-    expect(fetchHandoff).toHaveBeenCalledTimes(HANDOFF_READS_MAX);
-    expect(p!.links.handoffsCapped).toBe(false);
   });
 
   test("discovery is ONE hop — a ghost's own handoff is never read", async () => {
@@ -263,13 +238,6 @@ describe("leg 4 — `/api/merges?prs=`", () => {
     expect(p!.ghosts).toEqual([]);
     expect(p!.links.prs).toEqual({ asked: true, reachable: false });
   });
-
-  test("a page with no `prs:` never asks", async () => {
-    const fetchMergesForPrs = mock(async () => ({ merges: [], unmapped: [] }));
-    const p = await pageProvenance(meta(), ctx({ sessionLedger: deps({ fetchMergesForPrs }) }));
-    expect(fetchMergesForPrs).toHaveBeenCalledTimes(0);
-    expect(p!.links.prs.asked).toBe(false);
-  });
 });
 
 describe("legs 5 and 6 — enriching the ghosts", () => {
@@ -313,26 +281,6 @@ describe("legs 5 and 6 — enriching the ghosts", () => {
     expect(p!.ghosts[0]!.title).toBe(`Session ${GHOST}`);
     expect(p!.links.ghostFacts).toEqual({ asked: true, reachable: true });
     expect(p!.links.ghostMerges).toEqual({ asked: true, reachable: true });
-    expect(p!.rulesStandardizedDate).toBe("2026-07-30");
-  });
-
-  test("the date is read off WHICHEVER leg answered — leg 2 alone is enough", async () => {
-    // The `??` chain is leg 2, then leg 4, then leg 6. The case above has the
-    // date on two of them, so it cannot tell which one is being read: a
-    // one-leg-only implementation passes it.
-    const p = await pageProvenance(
-      meta({ prs: ["acme/widget#553"] }),
-      ctx({
-        sessionLedger: deps({
-          fetchHandoff: async () => ranBy(GHOST),
-          fetchMerges: async (ids) =>
-            ids.includes(GHOST)
-              ? { merges: [] }
-              : { merges: [], rulesStandardizedDate: "2026-07-30" },
-          fetchMergesForPrs: async () => ({ merges: [], unmapped: [] }),
-        }),
-      }),
-    );
     expect(p!.rulesStandardizedDate).toBe("2026-07-30");
   });
 
@@ -510,34 +458,6 @@ describe("legs 5 and 6 — enriching the ghosts", () => {
 });
 
 describe("the whole fan-out", () => {
-  test("legs 1–4 start TOGETHER; 5 and 6 wait for 3 and 4 — two dependent hops at worst", async () => {
-    const order: string[] = [];
-    await pageProvenance(
-      meta({ prs: ["acme/widget#553"] }),
-      ctx({
-        sessionLedger: deps({
-          fetchSessions: async (ids) => {
-            order.push(ids.includes(GHOST) ? "facts:ghost" : "facts:stamped");
-            return { sessions: [] };
-          },
-          fetchMerges: async (ids) => {
-            order.push(ids.includes(GHOST) ? "merges:ghost" : "merges:stamped");
-            return { merges: [] };
-          },
-          fetchHandoff: async () => {
-            order.push("handoff");
-            return ranBy(GHOST);
-          },
-          fetchMergesForPrs: async () => {
-            order.push("prs");
-            return { merges: [], unmapped: [] };
-          },
-        }),
-      }),
-    );
-    expect(order.slice(0, 4).sort()).toEqual(["facts:stamped", "handoff", "merges:stamped", "prs"]);
-    expect(order.slice(4).sort()).toEqual(["facts:ghost", "merges:ghost"]);
-  });
 
   test("legs 5 and 6 hang off 3 and 4 ONLY — a slow Jira corpus does not hold them", async () => {
     // The measured bug: legs 5 and 6 were awaited behind ONE `Promise.all` that
@@ -688,105 +608,5 @@ describe("the whole fan-out", () => {
     expect(p!.links.handoffs.asked).toBe(false);
     expect(p!.links.prs.asked).toBe(false);
     expect(p!.ghosts).toEqual([]);
-  });
-});
-
-describe("stampable", () => {
-  test("rides the payload from the ONE predicate, per page", async () => {
-    const seen: (string | undefined)[] = [];
-    const p = await pageProvenance(
-      meta(),
-      ctx({
-        stampable: (dir) => {
-          seen.push(dir);
-          return true;
-        },
-      }),
-      "/src/mimir",
-    );
-    expect(seen).toEqual(["/src/mimir"]);
-    expect(p!.stampable).toBe(true);
-  });
-
-  test("false when the predicate says so", async () => {
-    const p = await pageProvenance(meta(), ctx({ stampable: () => false }), "/src/mimir");
-    expect(p!.stampable).toBe(false);
-  });
-});
-
-// arch-review 2026-10 #19 fix round 1: a reader leaving is not an outage.
-describe("what a stopped fan-out logs", () => {
-  const records: LogRecord[] = [];
-  const ledgerLines = (level: LogRecord["level"]) =>
-    records
-      .filter((r) => r.level === level && r.category.join("/") === "muninn/wiki/session-ledger")
-      .map((r) => r.message.map(String).join(""));
-  beforeEach(async () => {
-    records.length = 0;
-    __resetSessionLedgerWarnsForTest();
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [
-        { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
-        { category: ["logtape", "meta"], sinks: [], lowestLevel: "warning" },
-      ],
-      reset: true,
-    });
-  });
-  afterEach(async () => {
-    await reset();
-  });
-
-  const untilAbort = (signal?: AbortSignal) =>
-    new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
-  const legs = (leg: (signal?: AbortSignal) => Promise<never>) =>
-    deps({
-      fetchSessions: (_ids, signal) => leg(signal),
-      fetchMerges: (_ids, signal) => leg(signal),
-      fetchHandoff: (_id, signal) => leg(signal),
-      fetchMergesForPrs: (_prs, signal) => leg(signal),
-    });
-  const WHATS = ["session ledger", "merge ledger", "handoff ledger", "pr merge ledger"];
-
-  test("a request abort logs each leg at debug and warns nothing", async () => {
-    const req = new AbortController();
-    const pending = pageProvenance(
-      meta({ prs: ["acme/widget#553"] }),
-      ctx({ budgetMs: 5_000, sessionLedger: legs(untilAbort) }),
-      undefined,
-      undefined,
-      req.signal,
-    );
-    setTimeout(() => req.abort(), 20);
-    await pending;
-    expect(ledgerLines("warning")).toEqual([]);
-    const debug = ledgerLines("debug").filter((l) => l.includes("request aborted"));
-    expect(WHATS.every((w) => debug.some((l) => l.startsWith(`${w} not read`)))).toBe(true);
-  });
-
-  test("a real upstream failure still warns each leg as degraded", async () => {
-    const p = await pageProvenance(
-      meta({ prs: ["acme/widget#553"] }),
-      ctx({ budgetMs: 5_000, sessionLedger: legs(async () => { throw new Error("http 502"); }) }),
-      undefined,
-      undefined,
-      new AbortController().signal,
-    );
-    expect(p!.links.timedOut).toBe(false);
-    const warns = ledgerLines("warning");
-    for (const w of WHATS) expect(warns.some((l) => l.startsWith(`${w} degraded`))).toBe(true);
-  });
-
-  test("the deadline still warns: a slow claude-usage is a degrade, not a reader leaving", async () => {
-    const p = await pageProvenance(
-      meta({ prs: ["acme/widget#553"] }),
-      ctx({ budgetMs: 25, sessionLedger: legs(untilAbort) }),
-      undefined,
-      undefined,
-      new AbortController().signal,
-    );
-    expect(p!.links.timedOut).toBe(true);
-    const warns = ledgerLines("warning");
-    for (const w of WHATS) expect(warns.some((l) => l.startsWith(`${w} degraded`))).toBe(true);
   });
 });

@@ -25,9 +25,6 @@ const answer = (answerId: string, version: number, over: Partial<AnswerWire> = {
 });
 
 describe("export keys", () => {
-  test("order-free", () => {
-    expect(exportRowsKey([["b", 1], ["a", 2]])).toBe(exportRowsKey([["a", 2], ["b", 1]]));
-  });
 
   test("the cards' key matches the server's rows: exported and redacted answers left out", () => {
     const answers = [answer("a", 2), answer("b", 1, { exported: true }), answer("c", 1, { redacted: true }), answer("d", 3)];

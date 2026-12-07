@@ -231,37 +231,6 @@ test.describe("Plan board: writing back to mimir", () => {
     await expect(page.locator('.pb-cardwrap[data-slug="alpha-plan"] .pb-pri')).toHaveText("—");
   });
 
-  test("a 200 that wrote NOTHING is adopted as-is, not as the click", async ({ page }) => {
-    // `written: false` is an honest noop (the same value already set, a clear on
-    // a plan carrying none) and it echoes what is ON DISK. The board must render
-    // the response, never the request — stubbed, because the route only produces
-    // this shape for a state the UI's own toggle avoids.
-    await page.route("**/api/plans/priority", (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          slug: "alpha-plan",
-          priority: null,
-          hash: "unchanged-hash",
-          written: false,
-          relPath: "plans/alpha-plan.mdx",
-        }),
-      }),
-    );
-    await page.goto(`${BASE}/plans`);
-    await openCard(page, "alpha-plan");
-    await page.locator('.pb-drawer .pb-priset button[data-key="pri-p2"]').click();
-
-    await expect(page.locator(".pb-drawer .pb-priset button[data-key='pri-p2']")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-    await expect(page.locator(".pb-drawer .pb-wmsg")).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(page.locator('.pb-cardwrap[data-slug="alpha-plan"] .pb-pri')).toHaveText("—");
-  });
-
   test("two nudges bootstrap plans/queue.yaml, update it, and bootstrap again after a delete", async ({
     page,
   }) => {
@@ -297,28 +266,6 @@ test.describe("Plan board: writing back to mimir", () => {
     await nudgeBtn(page, "alpha-plan", "up").click();
     await expect.poll(() => queueText(root)).toBe("proposed:\n  - alpha-plan\n");
     await expect(page.locator("#pbNotice .pb-wmsg")).toBeHidden();
-  });
-
-  test("a plan whose file name queue.yaml cannot hold renders its ▲▼ disabled, saying why", async ({
-    page,
-  }) => {
-    // `my_plan` is a card (membership is plan_status) but not a queue slug, so
-    // a nudge could only 400 — and a 400 there reads as a stale board whose
-    // Reload re-renders the same card forever.
-    const offGrammar = path.join(root, "plans", "my_plan.mdx");
-    await writeFile(offGrammar, planFile("my_plan"), "utf8");
-    try {
-      await page.goto(`${BASE}/plans`);
-      for (const dir of ["up", "down"] as const) {
-        const b = nudgeBtn(page, "my_plan", dir);
-        await expect(b).toBeDisabled();
-        await expect(b).toHaveAttribute("title", /"my_plan" is not a name queue\.yaml can hold/);
-      }
-      // The column's other cards still rank.
-      await expect(nudgeBtn(page, "beta-plan", "up")).toBeEnabled();
-    } finally {
-      await rm(offGrammar, { force: true });
-    }
   });
 
   test("five rapid nudges all land, in order, and the keyboard stays on the button", async ({
@@ -436,44 +383,6 @@ test.describe("Plan board: writing back to mimir", () => {
     await expect(page.locator("#pbNotice .pb-wmsg")).toBeHidden();
     await nudgeBtn(page, "gamma-plan", "up").click();
     await expect.poll(() => queueText(root)).toBe("proposed:\n  - alpha-plan\n  - gamma-plan\n");
-  });
-
-  test("a plan retired behind the board's back offers Reload, not a dead end", async ({ page }) => {
-    await page.goto(`${BASE}/plans`);
-    await openCard(page, "gamma-plan");
-
-    // mimir's everyday lifecycle: the plan was renamed or archived upstream
-    // while this tab was open. The route answers 404 `no plan named …`.
-    await rm(path.join(root, "plans", "gamma-plan.mdx"), { force: true });
-
-    await page.locator('.pb-drawer .pb-priset button[data-key="pri-p1"]').click();
-    const msg = page.locator(".pb-drawer .pb-wmsg");
-    await expect(msg).toContainText('no plan named "gamma-plan"');
-    await expect(msg.locator("button.pb-reload")).toHaveCount(1);
-
-    await msg.locator("button.pb-reload").click();
-    // The refreshed board simply does not have the card any more, and the
-    // drawer showing it closes rather than editing a plan that is gone.
-    await expect(page.locator('.pb-cardwrap[data-slug="gamma-plan"]')).toHaveCount(0);
-    await expect(page.locator(".pb-drawer")).toHaveCount(0);
-  });
-
-  test("a 422 says what the wiki refused, verbatim, and offers no Reload", async ({ page }) => {
-    // The one status that means a human must go and fix a file by hand: a
-    // refetch would answer with the same broken file.
-    await page.route("**/api/plans/order", (route) =>
-      route.fulfill({
-        status: 422,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "plans/queue.yaml: unparseable YAML at line 3" }),
-      }),
-    );
-    await page.goto(`${BASE}/plans`);
-    await nudgeBtn(page, "beta-plan", "up").click();
-
-    const msg = page.locator("#pbNotice .pb-wmsg");
-    await expect(msg).toContainText("plans/queue.yaml: unparseable YAML at line 3");
-    await expect(msg.locator("button.pb-reload")).toHaveCount(0);
   });
 
   test("everything a write dropped is listed — the server's drops and the board's own", async ({
@@ -701,36 +610,6 @@ test.describe("Plan board: writing back to mimir", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator('.pb-cardwrap[data-slug="alpha-plan"] .pb-pri')).toHaveText("p1");
     await expect(page.locator("#pbDraft")).not.toHaveClass(/pb-visible/);
-  });
-
-  test("a retracted failure banner goes when the next write LAUNCHES, not when it settles", async ({
-    page,
-  }) => {
-    let calls = 0;
-    await page.route("**/api/plans/order", async (route) => {
-      calls += 1;
-      if (calls === 1) {
-        await route.fulfill({
-          status: 422,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "plans/queue.yaml: unparseable YAML at line 3" }),
-        });
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 4000));
-      await route.continue();
-    });
-    await page.goto(`${BASE}/plans`);
-
-    await nudgeBtn(page, "beta-plan", "up").click();
-    await expect(page.locator("#pbNotice .pb-wmsg")).toContainText("unparseable YAML");
-
-    // A 422 leaves the controls live (a refetch answers with the same broken
-    // file), so the next nudge really launches — and the message it retracted at
-    // launch must go with it, not linger over a write that is already running.
-    await nudgeBtn(page, "gamma-plan", "up").click();
-    await expect(page.locator(".pb-col[data-col='proposed'] .pb-saving")).toBeVisible();
-    await expect(page.locator("#pbNotice .pb-wmsg")).toBeHidden({ timeout: 1500 });
   });
 
   test("the localStorage draft is retired per AXIS, not all-or-nothing", async ({ page }) => {

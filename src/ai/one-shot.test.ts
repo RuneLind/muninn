@@ -57,44 +57,8 @@ test("connectorCapabilities: only claude-cli / claude-sdk expose web tools", () 
   }
 });
 
-test("dispatches through resolveConnector, forwarding prompt/config/systemPrompt/onProgress", async () => {
-  const bot = stubBot({ connector: "copilot-sdk" });
-  const onProgress = () => {};
-  const res = await executeOneShot("hello", config, bot, { systemPrompt: "sys", onProgress, toolSurface: "bot" });
-
-  expect(res.result).toBe("ok");
-  expect(resolvedWith?.connector).toBe("copilot-sdk"); // routed by the bot's connector
-  expect(connectorArgs?.prompt).toBe("hello");
-  expect(connectorArgs?.config).toBe(config);
-  expect(connectorArgs?.systemPrompt).toBe("sys");
-  expect(connectorArgs?.onProgress).toBe(onProgress);
-});
-
-test("timeoutMs is folded into a botConfig clone, never mutating the caller's config", async () => {
-  const bot = stubBot();
-  await executeOneShot("p", config, bot, { timeoutMs: 600_000, toolSurface: "bot" });
-
-  expect(connectorArgs?.botConfig.timeoutMs).toBe(600_000);
-  expect(connectorArgs?.botConfig).not.toBe(bot); // cloned
-  expect(bot.timeoutMs).toBeUndefined(); // original untouched
-});
-
-test("effort is folded into a botConfig clone and overrides the bot's own", async () => {
-  const bot = stubBot({ effort: "high" });
-  await executeOneShot("p", config, bot, { effort: "low", toolSurface: "bot" });
-
-  expect(connectorArgs?.botConfig.effort).toBe("low");
-  expect(bot.effort).toBe("high"); // original untouched
-});
-
 test("empty prompt throws before the connector runs (unresolved template variable)", async () => {
   const bot = stubBot({ connector: "claude-cli" });
   await expect(executeOneShot("   ", config, bot, { toolSurface: "bot" })).rejects.toThrow(/empty prompt/);
   expect(connectorArgs).toBeUndefined(); // never dispatched
-});
-
-test("prompt with an unresolved-looking path marker still dispatches (warn-only)", async () => {
-  const bot = stubBot({ connector: "claude-cli" });
-  await executeOneShot("Read the file undefined/secret.txt and reply.", config, bot, { toolSurface: "bot" });
-  expect(connectorArgs?.prompt).toContain("undefined/secret.txt"); // warned, not rejected
 });

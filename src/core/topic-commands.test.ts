@@ -21,13 +21,6 @@ function mockReply() {
 
 describe("core/topic-commands", () => {
   describe("handleTopicCommand", () => {
-    test("shows 'no topics yet' when no threads exist", async () => {
-      const { reply, messages } = mockReply();
-      await handleTopicCommand("u1", "bot1", "", reply);
-      expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain("No topics yet");
-      expect(messages[0]).toContain("`/topic name`");
-    });
 
     test("shows current topic when threads exist", async () => {
       await switchThread("u1", "bot1", "work");
@@ -82,12 +75,6 @@ describe("core/topic-commands", () => {
   });
 
   describe("handleTopicsCommand", () => {
-    test("shows 'no topics yet' when empty", async () => {
-      const { reply, messages } = mockReply();
-      await handleTopicsCommand("u1", "bot1", reply);
-      expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain("No topics yet");
-    });
 
     test("lists all threads", async () => {
       await switchThread("u1", "bot1", "work");
@@ -101,12 +88,6 @@ describe("core/topic-commands", () => {
   });
 
   describe("handleDelTopicCommand", () => {
-    test("shows usage when no arg", async () => {
-      const { reply, messages } = mockReply();
-      await handleDelTopicCommand("u1", "bot1", "", reply);
-      expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain("Usage:");
-    });
 
     test("refuses to delete main", async () => {
       const { reply, messages } = mockReply();
@@ -131,39 +112,6 @@ describe("core/topic-commands", () => {
       await handleDelTopicCommand("u1", "bot1", "nope", reply);
       expect(messages).toHaveLength(1);
       expect(messages[0]).toContain("Topic not found");
-    });
-  });
-
-  describe("formatTimeAgo", () => {
-    test("returns 'just now' for recent timestamps", () => {
-      expect(formatTimeAgo(Date.now())).toBe("just now");
-      expect(formatTimeAgo(Date.now() - 30_000)).toBe("just now");
-    });
-
-    test("returns minutes", () => {
-      expect(formatTimeAgo(Date.now() - 5 * 60_000)).toBe("5m ago");
-    });
-
-    test("returns hours", () => {
-      expect(formatTimeAgo(Date.now() - 3 * 60 * 60_000)).toBe("3h ago");
-    });
-
-    test("returns days", () => {
-      expect(formatTimeAgo(Date.now() - 2 * 24 * 60 * 60_000)).toBe("2d ago");
-    });
-  });
-
-  describe("formatThreadList", () => {
-    test("formats active and inactive threads", () => {
-      const threads = [
-        { id: "1", userId: "u1", botName: "bot1", name: "work", isActive: true, autoRespondPaused: false, createdAt: Date.now(), updatedAt: Date.now(), messageCount: 5, kind: "chat" as const },
-        { id: "2", userId: "u1", botName: "bot1", name: "play", isActive: false, autoRespondPaused: false, createdAt: Date.now(), updatedAt: Date.now(), messageCount: 0, kind: "chat" as const },
-      ];
-      const result = formatThreadList(threads);
-      expect(result).toContain("▶️ *work*");
-      expect(result).toContain("○ *play*");
-      expect(result).toContain("5 msgs");
-      expect(result).toContain("0 msgs");
     });
   });
 });

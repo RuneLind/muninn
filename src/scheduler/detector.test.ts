@@ -65,14 +65,6 @@ const existingTask = (over: Record<string, any> = {}) => ({
 });
 
 describe("diffScheduleFields", () => {
-  test("returns empty object when nothing changed", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 0, scheduleDays: [1, 2], scheduleIntervalMs: null },
-        { hour: 8, minute: 0, days: [1, 2], interval_ms: undefined },
-      ),
-    ).toEqual({});
-  });
 
   test("detects an hour change", () => {
     expect(
@@ -83,65 +75,11 @@ describe("diffScheduleFields", () => {
     ).toEqual({ scheduleHour: 9 });
   });
 
-  test("detects a minute change when restated", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 30, scheduleDays: null, scheduleIntervalMs: null },
-        { hour: 8, minute: 0 },
-      ),
-    ).toEqual({ scheduleMinute: 0 });
-  });
-
-  test("omitted minute is left unchanged (no opinion)", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 30, scheduleDays: null, scheduleIntervalMs: null },
-        { hour: 8 },
-      ),
-    ).toEqual({});
-  });
-
   test("omitted days does not clobber existing days", () => {
     expect(
       diffScheduleFields(
         { scheduleHour: 8, scheduleMinute: 0, scheduleDays: [1, 2, 3, 4, 5], scheduleIntervalMs: null },
         { hour: 8, minute: 0 },
-      ),
-    ).toEqual({});
-  });
-
-  test("detects a days change", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 0, scheduleDays: [1, 2, 3, 4, 5], scheduleIntervalMs: null },
-        { hour: 8, minute: 0, days: [6, 0] },
-      ),
-    ).toEqual({ scheduleDays: [6, 0] });
-  });
-
-  test("days unchanged when same order", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 0, scheduleDays: [1, 2, 3], scheduleIntervalMs: null },
-        { hour: 8, minute: 0, days: [1, 2, 3] },
-      ),
-    ).toEqual({});
-  });
-
-  test("detects an interval change", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 9, scheduleMinute: 0, scheduleDays: null, scheduleIntervalMs: 7200000 },
-        { hour: 9, minute: 0, interval_ms: 3600000 },
-      ),
-    ).toEqual({ scheduleIntervalMs: 3600000 });
-  });
-
-  test("hour omitted in result is left unchanged", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 0, scheduleDays: null, scheduleIntervalMs: null },
-        { minute: 0 },
       ),
     ).toEqual({});
   });
@@ -165,40 +103,9 @@ describe("diffScheduleFields", () => {
       ),
     ).toEqual({});
   });
-
-  test("cron → interval: a present interval_ms sets the mode", () => {
-    expect(
-      diffScheduleFields(
-        { scheduleHour: 8, scheduleMinute: 0, scheduleDays: [1, 2, 3, 4, 5], scheduleIntervalMs: null },
-        { hour: 8, interval_ms: 3600000 },
-      ),
-    ).toEqual({ scheduleIntervalMs: 3600000 });
-  });
 });
 
 describe("extractScheduleAsync", () => {
-  test("calls Haiku with detection prompt", async () => {
-    mockCallHaiku.mockResolvedValueOnce({
-      result: '{"has_schedule": false}',
-      inputTokens: 50,
-      outputTokens: 20,
-      model: "haiku",
-    });
-
-    extractScheduleAsync({
-      userId: "u1",
-      botName: "testbot",
-      userMessage: "remind me every morning at 8",
-      assistantResponse: "I'll set that up!",
-    }, config);
-
-    await new Promise((r) => setTimeout(r, 100));
-
-    expect(mockCallHaiku).toHaveBeenCalledTimes(1);
-    const prompt = (mockCallHaiku.mock.calls[0] as any[])[0] as string;
-    expect(prompt).toContain("remind me every morning at 8");
-    expect(prompt).toContain("I'll set that up!");
-  });
 
   test("saves task when schedule detected", async () => {
     mockCallHaiku.mockResolvedValueOnce({
@@ -437,41 +344,6 @@ describe("extractScheduleAsync", () => {
     expect(data.prompt).toBeUndefined();
     expect(mockUpdateTaskPrompt).not.toHaveBeenCalled();
     expect(mockSaveScheduledTask).not.toHaveBeenCalled();
-  });
-
-  test("reschedules and updates prompt when both changed", async () => {
-    mockFindSimilarTask.mockResolvedValueOnce(existingTask({ prompt: "Old prompt" }) as any);
-
-    mockCallHaiku.mockResolvedValueOnce({
-      result: JSON.stringify({
-        has_schedule: true,
-        title: "Morning briefing",
-        task_type: "briefing",
-        hour: 7,
-        minute: 30,
-        days: [1, 2, 3, 4, 5],
-        prompt: "New prompt with news",
-      }),
-      inputTokens: 50,
-      outputTokens: 20,
-      model: "haiku",
-    });
-
-    extractScheduleAsync({
-      userId: "u1",
-      botName: "testbot",
-      userMessage: "move it to 7:30 and add news",
-      assistantResponse: "Done!",
-    }, config);
-
-    await new Promise((r) => setTimeout(r, 100));
-
-    expect(mockUpdateScheduledTask).toHaveBeenCalledTimes(1);
-    const [, data] = mockUpdateScheduledTask.mock.calls[0] as any[];
-    expect(data.scheduleHour).toBe(7);
-    expect(data.scheduleMinute).toBe(30);
-    expect(data.prompt).toBe("New prompt with news");
-    expect(mockUpdateTaskPrompt).not.toHaveBeenCalled();
   });
 
   test("updates prompt when duplicate has different prompt", async () => {

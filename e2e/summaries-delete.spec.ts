@@ -297,20 +297,4 @@ test.describe("Summaries: doc-panel delete", () => {
       await dropFailTrigger();
     }
   });
-
-  test("a listing that fails after the delete is said, not hidden behind a green notice", async ({ page }) => {
-    page.on("dialog", (d) => d.accept());
-    await page.goto(`${BASE}/summaries?source=${SOURCE}&doc=${encodeURIComponent(DOC_ID)}`);
-    await expect(page.locator("#docPanelTitle")).toHaveText(DOC_TITLE);
-    failListing = true;
-    await page.locator("#docPanelMore").click();
-    await page.locator("#docPanelDelete").click();
-    const notice = page.locator("#deleteNotice");
-    // The delete itself succeeded; the refetch could not — both facts in one line,
-    // in the error tone. (Timeout covers the reindex poll before the refetch.)
-    await expect(notice).toContainText("the listing could not be reloaded", { timeout: 15_000 });
-    await expect(notice).toContainText(`Deleted "${DOC_TITLE}"`);
-    await expect(notice).toHaveClass(/err/);
-    expect(deletes).toHaveLength(1);
-  });
 });

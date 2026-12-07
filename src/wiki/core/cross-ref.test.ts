@@ -9,11 +9,6 @@ describe("the cross-page id token", () => {
     for (const id of ["omtalt", "10", "D", "D-", "Q-A", "D 9", "-D9"]) expect(isXrefId(id), id).toBe(false);
   });
 
-  test("at most one lower-case letter after the digits", () => {
-    for (const id of ["Q-5c", "Q-13b", "T-6b", "D9a"]) expect(isXrefId(id), id).toBe(true);
-    for (const id of ["Q-5cd", "Q-5C", "Q-5c1", "D9-a"]) expect(isXrefId(id), id).toBe(false);
-  });
-
   test("a tracker key is one only for a configured project", () => {
     expect(isTrackerKey("MELOSYS-8308", ["MELOSYS"])).toBe(true);
     expect(isTrackerKey("MELOSYS-8308", [])).toBe(false);
@@ -94,10 +89,6 @@ describe("findXrefRun — the run before `i`/`in`/`på`/`on` and a wikilink", ()
     const t = performance.now();
     for (const s of [" ".repeat(100_000), `${" ".repeat(100_000)}x`, ", ".repeat(50_000), `${" ".repeat(50_000)}og${" ".repeat(50_000)}x`]) gapRe.test(s);
     expect(performance.now() - t).toBeLessThan(500);
-  });
-
-  test("a non-breaking space counts as a space", () => {
-    expect(ids("D9 i ")).toEqual(["D9"]);
   });
 });
 

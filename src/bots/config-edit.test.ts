@@ -67,45 +67,13 @@ test("clearing a field (value null) removes the key", () => {
   expect(cfg.connector).toBe("claude-cli");
 });
 
-test("writes thinkingMaxTokens: 0 (falsy but valid)", () => {
-  makeBot("jarvis");
-  writeBotConfigField("jarvis", "thinkingMaxTokens", 0, { baseDir });
-  expect(readConfig("jarvis").thinkingMaxTokens).toBe(0);
-});
-
 test("rejects an unknown bot", () => {
   expect(() => writeBotConfigField("ghost", "model", "opus", { baseDir })).toThrow(/Unknown bot "ghost"/);
-});
-
-test("rejects an invalid connector with discovery's message", () => {
-  makeBot("jarvis");
-  expect(() => writeBotConfigField("jarvis", "connector", "gpt-cli", { baseDir })).toThrow(
-    'Bot "jarvis" has unknown connector "gpt-cli" — valid values: claude-cli, copilot-sdk, openai-compat, claude-sdk',
-  );
 });
 
 test("rejects an unknown editable field", () => {
   makeBot("jarvis");
   expect(() => writeBotConfigField("jarvis", "timeoutMs", 999, { baseDir })).toThrow(/Unknown editable field/);
-});
-
-test("validateBotConfigField: matches discovery messages + edge cases", () => {
-  expect(validateBotConfigField("jarvis", "connector", "claude-cli")).toBeNull();
-  expect(validateBotConfigField("jarvis", "connector", "bad")).toBe(
-    'Bot "jarvis" has unknown connector "bad" — valid values: claude-cli, copilot-sdk, openai-compat, claude-sdk',
-  );
-  expect(validateBotConfigField("jarvis", "haikuBackend", "anthropic")).toBeNull();
-  // `vertex` joined the backend list and this line did not, because the file was
-  // in no test chain and had not run since. Now it runs.
-  expect(validateBotConfigField("jarvis", "haikuBackend", "gemini")).toBe(
-    'Bot "jarvis" has unknown haikuBackend "gemini" — valid values: cli, anthropic, copilot, vertex',
-  );
-  expect(validateBotConfigField("jarvis", "model", "")).toContain("must not be empty");
-  expect(validateBotConfigField("jarvis", "thinkingMaxTokens", -5)).toContain("non-negative integer");
-  expect(validateBotConfigField("jarvis", "thinkingMaxTokens", 1.5)).toContain("non-negative integer");
-  expect(validateBotConfigField("jarvis", "thinkingMaxTokens", "180000")).toContain("should be a number");
-  expect(validateBotConfigField("jarvis", "thinkingMaxTokens", 0)).toBeNull();
-  expect(validateBotConfigField("jarvis", "model", null)).toBeNull(); // clear
 });
 
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0;

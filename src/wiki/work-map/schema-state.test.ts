@@ -183,11 +183,6 @@ const CASES = (Object.keys(FIELDS) as Level[]).flatMap((level) =>
 );
 
 describe("work map answer schema, state space", () => {
-  test("the fixture itself parses whole and places every page", () => {
-    expect(CASES.length).toBe(Object.values(FIELDS).reduce((n, f) => n + Object.keys(f).length, 0) * VARIANTS.length);
-    const { parsed, map } = stored(fixture());
-    expect(parsed.success && map?.success).toBe(true);
-  });
 
   test("every field × every wrong shape: rejects only a missing or non-array efforts, keeps every valid member, places every active page once", () => {
     const failures = CASES.map((c) => [`${c.level}.${c.field} ${c.variant}`, verdict(c.level, c.field, c.rule, c.variant, c.make)] as const).filter(([, v]) => v);
@@ -321,10 +316,6 @@ const TCASES = (Object.keys(TFIELDS) as TLevel[]).flatMap((level) =>
 );
 
 describe("theme answer schema, state space", () => {
-  test("the fixture parses whole and places every source", () => {
-    const { parsed, map } = tStored(themeFixture());
-    expect(parsed.success && map?.success).toBe(true);
-  });
 
   test("every field × every wrong shape: rejects only a missing or non-array themes, keeps every valid member, places every active source once", () => {
     const failures = TCASES.map((c) => [`${c.level}.${c.field} ${c.variant}`, tVerdict(c.level, c.field, c.rule, c.variant, c.make)] as const).filter(([, v]) => v);

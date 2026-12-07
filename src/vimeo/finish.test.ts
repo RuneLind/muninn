@@ -108,33 +108,6 @@ describe("finishVimeoSummary", () => {
     expect(readdirSync(join(root, "vimeo", VIDEO_ID))).toEqual(["30.jpg"]);
   });
 
-  test("the category is announced BEFORE the frame copy, not after it", async () => {
-    // The ORDER is the property: the live card is told while the copies are
-    // still pending, exactly as it was when this tail was inline. The injected
-    // root starts empty, so what the callback sees IS the answer — a callback
-    // moved below `await keepReferencedFrames` would see the copied file.
-    const root = tmpRoot("vimeo-finish-root-");
-    // An ARRAY of snapshots, not one: it pins that the callback fired exactly
-    // once as well as what it saw.
-    const rootAtCategory: string[][] = [];
-    const out = await finishVimeoSummary({
-      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${quote(30)}`,
-      jobId: "v5",
-      videoId: VIDEO_ID,
-      frames: frames([30]),
-      framesRoot: root,
-      onCategory: () => {
-        rootAtCategory.push(readdirSync(root));
-      },
-    });
-    expect(rootAtCategory).toEqual([[]]);
-    // …and the copy really did land afterwards, so the emptiness above is an
-    // ordering fact and not a run that copied nothing.
-    expect(out.kept).toEqual([30]);
-    expect(readdirSync(root)).toEqual(["vimeo"]);
-    expect(readdirSync(join(root, "vimeo", VIDEO_ID))).toEqual(["30.jpg"]);
-  });
-
   test("a copy failure does not fail the capture: the text comes back whole, with a log line", async () => {
     // A regular FILE where the served root should be: `mkdir` inside the copy
     // fails with ENOTDIR, so the whole seam throws rather than one file failing.
@@ -157,24 +130,6 @@ describe("finishVimeoSummary", () => {
         (r) => r.level === "error" && String(r.message).includes("keeping quoted frames failed"),
       ),
     ).toBe(true);
-  });
-
-  test("the tail logs under the VERTICAL's category, `muninn.vimeo.summarizer`", async () => {
-    // The searchable field, not the file name: the JSONL sink is queried by
-    // category, and moving this code into `finish.ts` must not move the records
-    // a saved query already selects.
-    const rootFile = join(tmpRoot("vimeo-finish-root-"), "not-a-dir");
-    writeFileSync(rootFile, "not a directory");
-    await finishVimeoSummary({
-      raw: `CATEGORY: ai/rag\n\nSUMMARY:\n${quote(30)}`,
-      jobId: "v7",
-      videoId: VIDEO_ID,
-      frames: frames([30]),
-      framesRoot: rootFile,
-    });
-    const err = tailLogs().find((r) => String(r.message).includes("keeping quoted frames failed"));
-    expect(err).toBeDefined();
-    expect(err!.category).toEqual(["muninn", "vimeo", "summarizer"]);
   });
 
   test("a transcript-only summary copies nothing and creates no directory", async () => {

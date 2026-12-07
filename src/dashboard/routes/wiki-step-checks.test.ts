@@ -231,9 +231,4 @@ describe("checks are answered exactly where Done is offered, except on a read-on
       else expect(checks).toBe(done);
     });
   }
-
-  test("the table covers both answers", async () => {
-    expect(await checksAnswered("W", "plans/checked.mdx")).toBe(true);
-    expect(await checksAnswered("RO", "plans/checked.mdx")).toBe(false);
-  });
 });

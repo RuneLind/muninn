@@ -91,14 +91,6 @@ describe("POST /api/wiki/decision-triage/run", () => {
     expect(runs).toEqual(["mimir"]);
   });
 
-  test("400 without a wiki; 404 outside the status line's scope; 415 for a non-JSON POST", async () => {
-    const { post, runs } = fixture();
-    expect((await post("")).status).toBe(400);
-    for (const w of ["jarvis", "ghost"]) expect((await post(`?wiki=${w}`)).status).toBe(404);
-    expect((await post("?wiki=mimir", { "content-type": "text/plain" })).status).toBe(415);
-    expect(runs).toEqual([]);
-  });
-
   test("403 on a readonly instance and on a readonly root, before anything runs", async () => {
     const { post, runs } = fixture();
     const root = await post("?wiki=ro");

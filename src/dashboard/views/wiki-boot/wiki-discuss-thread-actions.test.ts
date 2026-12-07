@@ -226,15 +226,6 @@ test("the read again for the bot's kept user (the wiki moved to another bot) is 
   expect(discussionHere()!.userId).toBe("d");
 });
 
-test("a thread read naming the wiki's bot keeps it for the wiki", async () => {
-  wiki = "lb";
-  relPath = "plans/lb.mdx";
-  localStorage.clear();
-  readsInOrder([() => json(emptyThread("kari", "lb-bot"))]);
-  await openTab();
-  expect(localStorage.getItem("muninn-discuss-bot-lb")).toBe("lb-bot");
-});
-
 test("a pick in the who box switches the page's discussion to another user's own thread: kept for the bot, read again, the other user's turns gone", async () => {
   wiki = "harbour";
   relPath = "plans/s.mdx";

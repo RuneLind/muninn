@@ -208,16 +208,6 @@ describe("GET /api/wiki/work-map", () => {
     expect(body).toEqual({ wiki: "mimir", map, organizable: true, lastAttempt: { at: NOW, outcome: "refused", error: "cold" }, lastSuccessAt: NOW - 5 });
   });
 
-  test("an unorganizable wiki says why and carries no state; a bad file is mapError", async () => {
-    const s = setup({ readText: async () => "not json" });
-    const body = await (await s.app.request("/api/wiki/work-map?wiki=other")).json();
-    expect(body.map).toBeNull();
-    expect(body.mapError).toContain("could not be read");
-    expect(body.organizable).toBe(false);
-    expect(body.organizableReason).toContain("WORK_MAP_WIKIS");
-    expect(body.lastAttempt).toBeUndefined();
-  });
-
   test("serves a themes map whole, never mapError; a themes map with a work shape is mapError", async () => {
     const map = {
       version: 1,

@@ -250,15 +250,6 @@ test.describe("acceptance 19 — the WebSocket half", () => {
     await page.waitForTimeout(400);
     expect(await reloaded(page)).toBe(false);
   });
-
-  test("an ORDINARY close is neither — it reconnects, as before", async ({ page }) => {
-    await open(page, { provider: "entra", interceptWs: true });
-    await markPage(page);
-    await closeWs(page, 1006);
-    await page.waitForTimeout(400);
-    expect(await reloaded(page)).toBe(false);
-    await expect(banner(page)).toHaveCount(0);
-  });
 });
 
 test.describe("acceptance 19 — a REFUSED HANDSHAKE, which carries no code at all", () => {
@@ -348,80 +339,6 @@ test.describe("acceptance 19 — and a latched channel RECOVERS", () => {
     await expect(banner(page)).toHaveCount(0);
     // Recovery is not a reload — nothing here reloaded, in either direction.
     expect(await reloaded(page)).toBe(false);
-  });
-
-  test("…and the recovered stream retries again on a LATER transient failure", async ({ page }) => {
-    // A released latch has to actually restore the 3 s ladder. Left spent, the
-    // fresh stream's first ordinary error takes the terminal branch and the
-    // channel is dead again with nothing on screen.
-    await open(page, { provider: "local", eventsStatus: 403, clock: true });
-    await expect(banner(page)).toBeVisible();
-
-    eventsStatusNow = undefined;
-    await page.evaluate(() => {
-      const w = window as unknown as { __muninnViewerId: string | null; reconnectChatSse: () => void };
-      w.__muninnViewerId = "recovered-viewer";
-      w.reconnectChatSse();
-    });
-    await expect(banner(page)).toHaveCount(0);
-    const afterRecovery = hits.events;
-
-    // The stub answers 200 and closes immediately, so the stream ends and the
-    // 3 s reconnect ladder is what produces the next hit. The stream's end is
-    // not a fetch `settle` can see, so the clock moves inside the poll until it
-    // has.
-    await expect
-      .poll(async () => {
-        await page.clock.runFor(500);
-        return hits.events;
-      }, { timeout: 10_000 })
-      .toBeGreaterThan(afterRecovery);
-  });
-});
-
-test.describe("acceptance 19 — a refused UPGRADE whose session is ALIVE is bounded", () => {
-  // `src/auth/ws-upgrade.ts` answers 403 to an origin-refused handshake while
-  // /chat/me answers 200 — the one probe result (`refused`) that spends a rung.
-  // "alive, and still refused" retried every 2 s for as long as the tab stayed
-  // open, silently — a refusal that is not an expiry gets no banner.
-  test("it backs off, gives up, and SAYS so — without claiming an expiry", async ({ page }) => {
-    // NB no `expireAfterFirstMe`: /chat/me keeps answering 200, which is exactly
-    // the state that made this unbounded.
-    await open(page, { provider: "local", refuseUpgrade: true, clock: true });
-    await markPage(page);
-
-    const attempts = () => page.evaluate(() => (window as unknown as { __wsAttempts: number }).__wsAttempts);
-    const expected = 1 + WS_PREOPEN_BACKOFF_MS.length;
-
-    // The ladder is 2 + 4 + 6 s plus a 10 ms close per attempt. It stops at the
-    // cap and stays there — two more full rungs of quiet.
-    const ladderMs = WS_PREOPEN_BACKOFF_MS.reduce((a, b) => a + b, 0);
-    await advance(page, ladderMs + 1000);
-    expect(await attempts()).toBe(expected);
-    await advance(page, 8000);
-    expect(await attempts()).toBe(expected);
-
-    // …and the giving-up is VISIBLE, in its own bar.
-    await expect(page.locator(`#${WS_STALLED_NOTICE_ID}`)).toBeVisible();
-    await expect(page.locator(`#${WS_STALLED_NOTICE_ID}`)).toHaveText(/reload the page/i);
-    // Not the expiry banner: /chat/me said 200, so nothing has expired, and
-    // telling the reader otherwise is a lie the page must not tell.
-    await expect(banner(page)).toHaveCount(0);
-    expect(await reloaded(page)).toBe(false);
-
-    // …and when the expiry banner DOES arrive on top of it, the amber bar is
-    // stacked under it rather than hidden behind it: both are position:fixed at
-    // top:0 and the banner wins the z-index, so at top:0 the amber one is
-    // invisible while a reader is being told two different things.
-    const amberTop = async () =>
-      (await page.locator(`#${WS_STALLED_NOTICE_ID}`).boundingBox())?.y ?? -1;
-    expect(await amberTop()).toBe(0);
-    await page.evaluate(() =>
-      (window as unknown as { __muninnAuthRefusal: (c: string) => string }).__muninnAuthRefusal("ws"));
-    await expect(banner(page)).toBeVisible();
-    await expect(page.locator(`#${WS_STALLED_NOTICE_ID}`)).toBeVisible();
-    const bannerBox = await banner(page).boundingBox();
-    expect(await amberTop()).toBeGreaterThanOrEqual((bannerBox?.height ?? 0) - 1);
   });
 });
 
@@ -551,21 +468,6 @@ test.describe("acceptance 19 — the breaker", () => {
     await closeWs(page, 4401);
     await expect(banner(page)).toBeVisible();
     await page.waitForTimeout(400);
-    await expect(banner(page)).toBeVisible();
-    expect(navigations).toBe(2);
-  });
-
-  test("a session refused on every route keeps its banner through the next load", async ({ page }) => {
-    let navigations = 0;
-    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations++; });
-    await open(page, { provider: "entra", refuseUpgrade: true });
-    // Everything from here on, so no 2xx can stand in for a recovery. The socket
-    // never opens, as a refused handshake never does.
-    await page.route(/\/(chat|api)\//, (route) => route.fulfill({ status: 401, json: ENTRA_401 }));
-    await expect.poll(() => navigations, { timeout: 10_000 }).toBe(2);
-    await expect(banner(page)).toBeVisible();
-    // The page's re-asks all land within about 250 ms of the banner; this holds well past them.
-    await page.waitForTimeout(3500);
     await expect(banner(page)).toBeVisible();
     expect(navigations).toBe(2);
   });

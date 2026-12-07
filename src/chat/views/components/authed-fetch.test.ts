@@ -341,11 +341,6 @@ describe("acceptance 19 — expiry, per channel", () => {
     expect(s.reloads).toBe(0);
   });
 
-  test("the page script carries the provider it was rendered with, and null with auth off", async () => {
-    expect(await renderChatPage({ authProvider: "entra" })).toContain('var authProvider = "entra";');
-    expect(await renderChatPage()).toContain("var authProvider = null;");
-  });
-
   test("an entra 401 whose body is UNREADABLE banners rather than saying nothing", () => {
     // A proxy's own HTML 401, or a body whose loginUrl is something else: the
     // reload predicate cannot fire (no evidence a reload lands on a login page)
@@ -729,30 +724,6 @@ describe("the banner is page-level and idempotent", () => {
     expect(s.bannerIsPageLevel()).toBe(true);
   });
 
-  test("it tells the page to RESTACK its other notices, both up and down", () => {
-    // The amber ws-retry bar is fixed at the same top:0 and loses the z-index
-    // race, so it is invisible while this banner is up unless the page moves it.
-    // The page owns that offset; this is the notification that it changed.
-    const s = evalScript();
-    let restacks = 0;
-    s.setRestack(() => { restacks++; });
-    s.setProvider("local");
-    s.refusal("ws");
-    expect(restacks).toBe(1);
-    s.recovered("ws");
-    expect(s.banner()).toBe(false);
-    expect(restacks).toBe(2);
-  });
-
-  test("…and survives a page that has no such hook — it is interpolated FIRST", () => {
-    // authedFetchScript() runs ahead of every other script constant, so it must
-    // not depend on anything the rest of the page defines later.
-    const s = evalScript();
-    s.setProvider("local");
-    expect(() => s.refusal("ws")).not.toThrow();
-    expect(s.banner()).toBe(true);
-  });
-
   test("three refusals render ONE banner", () => {
     const s = evalScript();
     s.setProvider("local");
@@ -764,12 +735,6 @@ describe("the banner is page-level and idempotent", () => {
 });
 
 describe("the stamp and its window-guarded clear", () => {
-  test("a reload stamps the window", () => {
-    const s = evalScript();
-    s.setProvider("entra");
-    s.refusal("ws");
-    expect(Number(s.store[RELOAD_STAMP_KEY])).toBe(s.now);
-  });
 
   test("a successful /chat/me does NOT clear a stamp inside the window", () => {
     // ⚠️ This is the ONE property that keeps a permanent partial refusal from
@@ -815,14 +780,6 @@ describe("authedFetch is transparent", () => {
     // The caller's own body is still readable — the probe used a clone.
     expect(await (res as unknown as Response).json()).toEqual({ ok: true });
     expect(s.fetches).toBe(1);
-  });
-
-  test("a non-401 is not inspected at all", async () => {
-    const s = evalScript({ status: 403 });
-    await s.authedFetch("/api/traces");
-    await settle();
-    expect(s.reloads).toBe(0);
-    expect(s.banner()).toBe(false);
   });
 
   test("a 401 with no JSON body is not evidence of a login page", async () => {

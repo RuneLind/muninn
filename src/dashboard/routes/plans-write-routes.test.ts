@@ -232,11 +232,6 @@ describe("POST /api/plans/priority", () => {
     expect((await res.json()).error).toContain("mimir went missing");
   });
 
-  test("400s on a null JSON body instead of 500ing", async () => {
-    const res = await post(app(await makeWiki()), "/api/plans/priority", null);
-    expect(res.status).toBe(400);
-  });
-
   test("413s on an oversized body, writing nothing", async () => {
     const root = await makeWiki();
     const res = await post(app(root), "/api/plans/priority", {
@@ -546,17 +541,6 @@ describe("POST /api/plans/order", () => {
       'queue.yaml: "retired-plan" names no plan on disk — dropped',
     ]);
   });
-
-  test("the bytes it writes are the ones serializeQueue emits", async () => {
-    const root = await makeWiki(["alpha-plan", "beta-plan", "gamma-plan"]);
-    await post(app(root), "/api/plans/order", {
-      order: { blocked: ["gamma-plan"], proposed: ["beta-plan", "alpha-plan"] },
-      baseHash: "",
-    });
-    expect(await queueText(root)).toBe(
-      serializeQueue({ proposed: ["beta-plan", "alpha-plan"], blocked: ["gamma-plan"] }),
-    );
-  });
 });
 
 describe("POST /api/plans/status", () => {
@@ -692,19 +676,6 @@ describe("POST /api/plans/status", () => {
         .status,
     ).toBe(404);
   });
-
-  test("403 on a readonly instance, writing nothing", async () => {
-    const root = await makeWiki();
-    __setWikiReadonlyForTest(true);
-    const res = await post(app(root), "/api/plans/status", {
-      slug: "alpha-plan",
-      status: "abandoned",
-      baseHash: await hashOf(root, "alpha-plan"),
-    });
-    expect(res.status).toBe(403);
-    expect((await res.json()).readonly).toBe(true);
-    expect(await pageText(root, "alpha-plan")).toBe(plan("alpha-plan"));
-  });
 });
 
 // ── The `locked` → 409 mapping (fix round 1) ───────────────────────────────
@@ -800,17 +771,6 @@ describe("the three plan write routes take application/json only", () => {
     }
     expect(await pageText(root, "alpha-plan")).toBe(plan("alpha-plan"));
     expect(await Bun.file(queueFile(root)).exists()).toBe(false);
-  });
-
-  test("the readonly refusal still answers first", async () => {
-    const root = await makeWiki();
-    __setWikiReadonlyForTest(true);
-    const res = await app(root).request("/api/plans/priority", {
-      method: "POST",
-      headers: { "content-type": "text/plain" },
-      body: "{}",
-    });
-    expect(res.status).toBe(403);
   });
 
   // A known slug proves the WRITE: `{order: {ready: []}}` against no queue

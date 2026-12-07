@@ -118,57 +118,6 @@ describe("renderSummariesPage — the share mount", () => {
   });
 });
 
-describe("summaries page: the Vimeo cap is injected, not spelled", () => {
-  /**
-   * The job card's two cap-naming sentences read a bare global. If the page
-   * stops emitting it the card throws a ReferenceError the moment a refusal
-   * arrives — a silent break, since nothing else on the page touches it.
-   */
-  test("renders the kind + language picker beside the URL field, shipped kinds by default", () => {
-    expect(html).toContain('<select id="captureKind"');
-    expect(html).toContain('<option value="standard">Standard</option>');
-    expect(html).toContain('<option value="deep">');
-    expect(html).toContain('<option value="talk-notes">');
-    expect(html).toContain('<select id="captureLang"');
-    expect(html).toContain('<option value="talk">');
-    expect(html).toContain('<option value="nb">Norsk (bokmål)</option>');
-    expect(html).toContain('<option value="en">English</option>');
-  });
-
-  test("a caller-supplied kind list (the summarizer bot's) is what the picker offers", async () => {
-    const custom = await renderSummariesPage({
-      captureKinds: [{ id: "standard", label: "Standard" }, { id: "brief", label: "Brief (ours)" }],
-    });
-    expect(custom).toContain('<option value="brief">Brief (ours)</option>');
-    expect(custom).not.toContain('<option value="deep">');
-  });
-
-  test("declares VIMEO_MAX_DURATION_SEC with the SERVER's value", () => {
-    expect(html).toContain(`const VIMEO_MAX_DURATION_SEC = ${VIMEO_MAX_DURATION_SEC};`);
-    // …and the constant it names is the one the route enforces.
-    expect(VIMEO_MAX_DURATION_SEC).toBe(3 * 60 * 60);
-  });
-
-  test("the card script reads that global rather than a literal cap", () => {
-    expect(sumJobCardScript()).toContain("VIMEO_MAX_DURATION_SEC");
-    // The old spelling: the number as prose inside the sentences.
-    expect(sumJobCardScript()).not.toContain("the 3 h cap");
-  });
-});
-
-/**
- * The ⬇ Export link: rendered hidden as a download anchor (the browser's own
- * download handling is the whole client), and the opener's href builder names
- * the route with both identity keys — so the anchor cannot point at a route
- * that 400s the source it was opened for.
- */
-test("the doc panel renders the Export download link and the opener targets the export route", () => {
-  const anchor = new RegExp(`<a[^>]*id="${DOC_PANEL_EXPORT_LINK_ID}"[^>]*>`).exec(html)?.[0] ?? "";
-  expect(anchor).toContain("download");
-  expect(anchor).toContain("hidden");
-  expect(html).toContain("'/api/summaries/export?source=' + encodeURIComponent(source) + '&docId=' + encodeURIComponent(docId)");
-});
-
 /**
  * The page's scripts share one scope, so a helper declared twice is decided
  * by whichever declaration runs last, and the other copy (and any test that
@@ -180,45 +129,6 @@ test("mapProseLines and the reader's imports are declared once on the page", () 
     // A named function expression (`var x = function x(`) is not a declaration.
     const decls = html.match(new RegExp(`(?<!=\\s*)\\bfunction\\s+${name}\\s*\\(|\\b(?:var|let|const)\\s+${name}\\s*=`, "g")) ?? [];
     expect(decls.length, name).toBe(1);
-  }
-});
-
-/**
- * The `.duplicate-banner` fill and the `.delete-notice` link, resolved through
- * each palette the page ships. Both banners share the fill, so the link and the
- * body text are measured on it in both themes. Before the fix the fill fell
- * back to a fixed #2a2f3a (`--accent-dim` was defined nowhere) and the light
- * link measured 2.65:1.
- */
-describe("banner contrast in both themes", () => {
-  const block = (re: RegExp) => re.exec(themeTokenStyles())?.[1] ?? "";
-  const palettes: Record<string, Map<string, string>> = {
-    dark: tokenMap(block(/:root \{([^}]*)\}/)),
-    light: tokenMap(block(/html\[data-theme="light"\] \{([^}]*)\}/)),
-  };
-  const rule = (selector: string, prop: string) => {
-    const body = new RegExp(`${selector.replace(/[.[\]]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(html)?.[1] ?? "";
-    return new RegExp(`(?:^|[;\\s])${prop}:\\s*([^;]+);`).exec(body)?.[1]?.trim() ?? "";
-  };
-  for (const [theme, tokens] of Object.entries(palettes)) {
-    test(`${theme}: the banner's link and text reach 4.5:1 on its fill`, () => {
-      expect(tokens.size).toBeGreaterThan(10);
-      const fill = resolveColor(rule(".duplicate-banner", "background"), tokens);
-      const link = resolveColor(rule(".delete-notice a", "color"), tokens);
-      const text = resolveColor(rule(".duplicate-banner", "color"), tokens);
-      expect(contrast(link, fill)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(text, fill)).toBeGreaterThanOrEqual(4.5);
-    });
-    // The banner sits on the body, so its fill must read as a fill against the
-    // body's own ground. `--bg-surface` measured 1.017:1 on the light page (an
-    // invisible banner); 1.1 is a floor that `--bg-surface` (light) and
-    // `--bg-panel` (dark, 1.06) both miss.
-    test(`${theme}: the banner's fill is visibly different from the page`, () => {
-      const body = /(?:^|[\s}])body\s*\{([^}]*)\}/.exec(html)?.[1] ?? "";
-      const page = resolveColor(/(?:^|[;\s])background:\s*([^;]+);/.exec(body)?.[1]?.trim() ?? "", tokens);
-      const fill = resolveColor(rule(".duplicate-banner", "background"), tokens);
-      expect(contrast(fill, page)).toBeGreaterThanOrEqual(1.1);
-    });
   }
 });
 

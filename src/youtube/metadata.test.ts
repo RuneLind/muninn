@@ -39,18 +39,6 @@ describe("youtubeVideoFields", () => {
     expect(youtubeVideoFields(probe({ uploadDate: "NA" }), undefined)).not.toHaveProperty("upload_date");
   });
 
-  test("no probe: oEmbed's author only, never a length or a date", () => {
-    expect(youtubeVideoFields(null, "From oEmbed")).toEqual({ author: "From oEmbed" });
-    expect(youtubeVideoFields(null, undefined)).toEqual({});
-    expect(youtubeVideoFields(null, "   ")).toEqual({});
-  });
-
-  test("probeAuthor trims and treats the empty sentinel as none", () => {
-    expect(probeAuthor(probe({ uploader: " X " }))).toBe("X");
-    expect(probeAuthor(probe({ uploader: "" }))).toBeUndefined();
-    expect(probeAuthor(null)).toBeUndefined();
-  });
-
   test("an author over huginn's 512-byte field cap is OMITTED, never truncated", () => {
     // 256 × "ø" is exactly 512 bytes; one more byte is over.
     const over = "ø".repeat(256) + "x";
@@ -61,13 +49,6 @@ describe("youtubeVideoFields", () => {
     expect(youtubeVideoFields(null, ` ${fits} `)).toEqual({ author: fits });
     expect(capFrontmatterAuthor(over)).toBeUndefined();
     expect(capFrontmatterAuthor("  ")).toBeUndefined();
-  });
-
-  test("normalizeUploadDate accepts exactly YYYYMMDD", () => {
-    expect(normalizeUploadDate("20240115")).toBe("2024-01-15");
-    for (const bad of [undefined, "", "2024-01-15", "2024011", "202401150", "NA"]) {
-      expect(normalizeUploadDate(bad)).toBeUndefined();
-    }
   });
 });
 

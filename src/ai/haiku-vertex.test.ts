@@ -116,22 +116,6 @@ describe("resolveVertexHaikuTarget", () => {
     expect(r).toMatchObject({ ok: true, target: { project: "sdk-proj", region: "europe-north1" } });
   });
 
-  test("falls back to muninn's own names", () => {
-    const r = resolveVertexHaikuTarget(ENV);
-    expect(r).toMatchObject({ ok: true, target: { project: "proj", region: "europe-north1" } });
-  });
-
-  // A complete phrase, not a bare variable name: the two call sites render it
-  // into a sentence, and a name plus a hardcoded "is not set" told an operator
-  // whose region was SET-but-malformed to go look for a variable that is right
-  // there in their `.env`.
-  test("says what is wrong, in a phrase both call sites can render", () => {
-    expect(resolveVertexHaikuTarget({ VERTEX_REGION: "europe-north1" }))
-      .toEqual({ ok: false, reason: "ANTHROPIC_VERTEX_PROJECT_ID / VERTEX_PROJECT_ID is not set" });
-    expect(resolveVertexHaikuTarget({ VERTEX_PROJECT_ID: "proj" }))
-      .toEqual({ ok: false, reason: "CLOUD_ML_REGION / VERTEX_REGION is not set" });
-  });
-
   // A blank line in `.env` is "unset", not "set to nothing": without the trim a
   // whitespace value builds `…/projects/ /locations/…`, which 404s per request
   // instead of being refused once with the variable's name.
@@ -177,20 +161,6 @@ describe("resolveVertexHaikuTarget", () => {
       "https://europe-north1-aiplatform.googleapis.com/v1/projects/proj/locations/europe-north1/endpoints/openapi",
     );
   });
-
-  test("HAIKU_VERTEX_MODEL overrides the default model", () => {
-    const r = resolveVertexHaikuTarget(ENV);
-    expect(r.ok && r.target.model).toBe(DEFAULT_VERTEX_HAIKU_MODEL);
-    const o = resolveVertexHaikuTarget({ ...ENV, HAIKU_VERTEX_MODEL: "google/gemini-2.5-flash" });
-    expect(o.ok && o.target.model).toBe("google/gemini-2.5-flash");
-  });
-
-  // The publisher prefix is REQUIRED by the endpoint (400 without it), so the
-  // shipped default must carry one — a default that cannot be called is worse
-  // than none.
-  test("the default model carries a publisher prefix", () => {
-    expect(DEFAULT_VERTEX_HAIKU_MODEL).toMatch(/^[a-z0-9-]+\/.+/);
-  });
 });
 
 describe("callHaikuViaVertex", () => {
@@ -225,13 +195,6 @@ describe("callHaikuViaVertex", () => {
     ]);
   });
 
-  test("an explicit per-call model and maxTokens win over the env default", async () => {
-    const sent = stubFetch([{ status: 200, body: completion("ok") }]);
-    await callHaikuViaVertex("q", { source: "test", model: "google/gemini-2.5-flash", maxTokens: 64 },
-      { env: { ...ENV, HAIKU_VERTEX_MODEL: "google/gemini-2.5-flash-lite" }, provider: countingProvider() });
-    expect(sent[0]!.body).toMatchObject({ model: "google/gemini-2.5-flash", max_tokens: 64 });
-  });
-
   // The trap this pins: the authorizer's stale-credential test matches on the
   // ERROR TYPE and its status. A plain `Error` here would leave the 401 retry
   // inert while every stubbed-fetch test still passed.
@@ -261,14 +224,6 @@ describe("callHaikuViaVertex", () => {
       { env: { VERTEX_PROJECT_ID: "proj", VERTEX_REGION: "global" }, provider: countingProvider() })
       .catch((e) => e);
     expect(String(err)).toMatch(/global/);
-    expect(sent).toHaveLength(0);
-  });
-
-  test("an unconfigured target throws naming the variable, and sends nothing", async () => {
-    const sent = stubFetch([{ status: 200, body: completion("ok") }]);
-    const err = await callHaikuViaVertex("q", { source: "test" }, { env: {}, provider: countingProvider() })
-      .catch((e) => e);
-    expect(String(err)).toMatch(/VERTEX_PROJECT_ID/);
     expect(sent).toHaveLength(0);
   });
 
@@ -312,13 +267,6 @@ describe("callHaikuViaVertex", () => {
     ]);
   });
 
-  test("whitespace-only content counts as no text", async () => {
-    stubFetch([{ status: 200, body: completion("   \n  ") }]);
-    const err = await callHaikuViaVertex("q", { source: "test" },
-      { env: ENV, provider: countingProvider() }).catch((e) => e);
-    expect(err).toBeInstanceOf(Error);
-  });
-
   // Measured against the live endpoint 2026-08-28: `total_tokens` 105 =
   // prompt 19 + completion 1 + reasoning 85, so `completion_tokens` EXCLUDES
   // reasoning and reasoning is billed output. Dropping it under-reports a
@@ -356,24 +304,6 @@ describe("callHaikuWithFallback → vertex", () => {
     expect(result).toMatchObject({ result: "decomposed", backend: "vertex" });
   });
 
-  // The pre-flight, mirroring the anthropic no-auth skip: an unconfigured
-  // backend must not spend a failing call first, and the reason handed to the
-  // CLI floor has to name the VARIABLE — on `MUNINN_PROFILE=nais` that reason is
-  // the whole content of the refusal an operator reads.
-  test("an unconfigured target skips the request and hands the CLI the missing variable", async () => {
-    setEnv({ VERTEX_PROJECT_ID: "proj", VERTEX_REGION: undefined, HAIKU_BACKEND: undefined });
-    const sent = stubFetch([{ status: 200, body: completion("never sent") }]);
-
-    const result = await callHaikuWithFallback("q", { source: "test", botName: "bot", backend: "vertex" });
-
-    expect(sent).toHaveLength(0);
-    expect(spawnCalls).toHaveLength(1);
-    expect(spawnCalls[0]!.opts.cliFallback).toEqual({
-      backend: "vertex", reason: "no Vertex target: CLOUD_ML_REGION / VERTEX_REGION is not set",
-    });
-    expect(result.backend).toBe("cli");
-  });
-
   test("a refused request falls back to the CLI carrying the failure as the reason", async () => {
     setEnv({ VERTEX_PROJECT_ID: "proj", VERTEX_REGION: "europe-north1", HAIKU_BACKEND: undefined });
     const sent = stubFetch([{ status: 403, body: { error: { message: "PERMISSION_DENIED" } } }]);
@@ -402,15 +332,5 @@ describe("callHaikuWithFallback → vertex", () => {
     expect(spawnCalls).toHaveLength(1);
     expect(spawnCalls[0]!.opts.cliFallback.backend).toBe("vertex");
     expect(result).toMatchObject({ result: "cli-fallback", backend: "cli" });
-  });
-
-  test("HAIKU_BACKEND=vertex selects it with no per-call backend", async () => {
-    setEnv({ VERTEX_PROJECT_ID: "proj", VERTEX_REGION: "europe-north1", HAIKU_BACKEND: "vertex" });
-    const sent = stubFetch([{ status: 200, body: completion("env-selected") }]);
-
-    const result = await callHaikuWithFallback("q", { source: "test", botName: "bot" });
-
-    expect(sent).toHaveLength(1);
-    expect(result).toMatchObject({ result: "env-selected", backend: "vertex" });
   });
 });

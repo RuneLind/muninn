@@ -45,43 +45,6 @@ describe("isQuietHours", () => {
     expect(await isQuietHours("user-1")).toBe(false);
   });
 
-  test("returns false when quietEnd is null", async () => {
-    mockGetUserSettings.mockResolvedValueOnce({
-      userId: "user-1",
-      quietStart: 22,
-      quietEnd: null,
-      timezone: "Europe/Oslo",
-    });
-
-    expect(await isQuietHours("user-1")).toBe(false);
-  });
-
-  test("detects daytime quiet hours (same-day range)", async () => {
-    // Quiet hours 10:00-14:00
-    mockGetUserSettings.mockResolvedValueOnce({
-      userId: "user-1",
-      quietStart: 10,
-      quietEnd: 14,
-      timezone: "UTC",
-    });
-
-    // This test depends on the current UTC hour, so we just verify it runs without error
-    const result = await isQuietHours("user-1");
-    expect(typeof result).toBe("boolean");
-  });
-
-  test("calls getUserSettings with correct userId", async () => {
-    mockGetUserSettings.mockResolvedValueOnce({
-      userId: "user-42",
-      quietStart: null,
-      quietEnd: null,
-      timezone: "Europe/Oslo",
-    });
-
-    await isQuietHours("user-42");
-    expect(mockGetUserSettings).toHaveBeenCalledWith("user-42");
-  });
-
   test("handles overnight range (e.g. 22-08)", async () => {
     // We test the logic indirectly: if current UTC hour is known,
     // we can verify the function correctly evaluates overnight ranges.

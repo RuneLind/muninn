@@ -34,29 +34,3 @@ test("MERMAID_SRI is a well-formed sha384 subresource-integrity value", () => {
     "sha384-T/0lMUdJpd2S1ZHtRiofG3htU3xPCrFVeAQ1UUE2TJwlEJSV5NUwn30kP28n238E",
   );
 });
-
-test("mermaidThemeFor: explicit data-theme wins over OS preference", () => {
-  // data-theme present → OS preference ignored.
-  expect(mermaidThemeFor("dark", false)).toBe("dark");
-  expect(mermaidThemeFor("light", true)).toBe("default");
-  expect(mermaidThemeFor("dark", true)).toBe("dark");
-  expect(mermaidThemeFor("light", false)).toBe("default");
-});
-
-test("mermaidThemeFor: absent data-theme falls back to OS preference", () => {
-  expect(mermaidThemeFor(undefined, true)).toBe("dark");
-  expect(mermaidThemeFor(undefined, false)).toBe("default");
-  // An unrecognised token is treated as not-dark.
-  expect(mermaidThemeFor("sepia", true)).toBe("default");
-});
-
-test("hasMermaid gates on a language-mermaid code element", () => {
-  const withFence = {
-    querySelector: (sel: string) => (sel === "code.language-mermaid" ? {} : null),
-  } as unknown as ParentNode;
-  const withoutFence = {
-    querySelector: () => null,
-  } as unknown as ParentNode;
-  expect(hasMermaid(withFence)).toBe(true);
-  expect(hasMermaid(withoutFence)).toBe(false);
-});

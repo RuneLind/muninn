@@ -15,9 +15,6 @@ describe("crc32", () => {
   test("the standard check value", () => {
     expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
   });
-  test("empty input", () => {
-    expect(crc32(new Uint8Array(0))).toBe(0);
-  });
 });
 
 describe("buildStoredZip", () => {

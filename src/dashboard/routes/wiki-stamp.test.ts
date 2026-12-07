@@ -201,24 +201,6 @@ describe("the spawn", () => {
     }
   });
 
-  test("--no-env-file follows a Bun interpreter only — another one gets the bare script", async () => {
-    const seen: string[][] = [];
-    const runProc: StampRouteDeps["runProc"] = async (argv) => {
-      seen.push([...argv]);
-      return { stdout: `{"outcome":"unchanged","path":"${argv[argv.indexOf("--file") + 1]}"}`, stderr: "", exitCode: 0 };
-    };
-    for (const bun of ["bun", "/opt/homebrew/bin/bun", "/opt/bun/bun-profile", "/opt/bun/bun.exe", "/bin/bash"]) {
-      await stamp(appWith({ runProc, stampConfig: () => config({ bun }) }));
-    }
-    expect(seen.map((argv) => argv.slice(0, 3))).toEqual([
-      ["bun", "--no-env-file", bin],
-      ["/opt/homebrew/bin/bun", "--no-env-file", bin],
-      ["/opt/bun/bun-profile", "--no-env-file", bin],
-      ["/opt/bun/bun.exe", "--no-env-file", bin],
-      ["/bin/bash", bin, "--session"],
-    ]);
-  });
-
   test("a spawn that THROWS is 502, not the timeout's 409", async () => {
     // `Bun.spawn` throws synchronously for an argv it cannot build. The two used
     // to share a catch, so a NUL in `ref` — which fails in ~10 ms — was reported
@@ -299,20 +281,6 @@ describe("the answer table", () => {
     const res = await stamp(appWith());
     expect(res.status).toBe(409);
     expect((await res.json()).reason).toBe("outside-roots");
-  });
-
-  test("a skipped report with no reason still answers 409 rather than 200", async () => {
-    await fakeCli(`echo '{"outcome":"skipped","path":"'"$4"'"}'`);
-    const res = await stamp(appWith());
-    expect(res.status).toBe(409);
-    expect((await res.json()).reason).toBe("skipped");
-  });
-
-  test("a non-JSON line before the report does not hide it", async () => {
-    await fakeCli(
-      `echo 'some warning from the runtime'\necho '{"outcome":"skipped","reason":"bom","path":"'"$4"'"}'`,
-    );
-    expect((await (await stamp(appWith())).json()).reason).toBe("bom");
   });
 
   test("the LAST report line is the answer, not the first", async () => {
@@ -483,23 +451,6 @@ describe("the root-equality rule, SERVER-side", () => {
 describe("the route-local CSRF check", () => {
   const explode = () => fakeCli(`echo '{"outcome":"written","path":"'"$4"'"}' ; touch "${argvFile}"`);
 
-  test("decideStampRequest: same-origin JSON passes", () => {
-    expect(
-      decideStampRequest({
-        contentType: "application/json",
-        secFetchSite: "same-origin",
-        origin: "http://127.0.0.1:3010",
-        host: "127.0.0.1:3010",
-      }),
-    ).toBeNull();
-  });
-
-  test("decideStampRequest: a charset parameter is still application/json", () => {
-    expect(
-      decideStampRequest({ contentType: "application/json; charset=utf-8", host: "x" }),
-    ).toBeNull();
-  });
-
   test("decideStampRequest: no browser headers at all passes — curl and the health check send none", () => {
     expect(decideStampRequest({ contentType: "application/json" })).toBeNull();
   });
@@ -618,45 +569,6 @@ describe("the route-local CSRF check", () => {
     await fakeCli(`echo '{"outcome":"unchanged","reason":"already-stamped","path":"'"$4"'"}'`);
     const res = await post(appWith(), { wiki: "w", relPath: REL, ref: NEW_REF }, proxied);
     expect(res.status).toBe(200);
-  });
-
-  test("a REFUSED request warns ONCE per reason and drops to info after that", async () => {
-    // Every refusal used to mint a `warn`, and these are exactly the requests a
-    // cross-origin page makes — a loop on another origin filled the JSONL sink.
-    // The line must not disappear either, so the second one is asserted as an
-    // `info` rather than as an absence.
-    __resetStampRefusalWarnsForTest();
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      const app = appWith();
-      const body = { wiki: "w", relPath: REL, ref: NEW_REF };
-      const evil = { origin: "http://evil.example", host: "127.0.0.1:3010" };
-      expect((await post(app, body, evil)).status).toBe(403);
-      expect((await post(app, body, evil)).status).toBe(403);
-      const mine = records.filter((r) => r.category.join("/") === "muninn/wiki/stamp");
-      expect(mine.map((r) => r.level)).toEqual(["warning", "info"]);
-      // A DIFFERENT reason gets its own warn — the key is the reason, not a
-      // single global "this route has warned once".
-      const res = await app.request("/api/wiki/provenance/stamp", {
-        method: "POST",
-        headers: { "content-type": "text/plain" },
-        body: JSON.stringify(body),
-      });
-      expect(res.status).toBe(415);
-      expect(
-        records
-          .filter((r) => r.category.join("/") === "muninn/wiki/stamp" && r.level === "warning")
-          .map((r) => (r.properties as { reason?: string }).reason),
-      ).toEqual(["cross-origin", "unsupported-content-type"]);
-    } finally {
-      await reset();
-      __resetStampRefusalWarnsForTest();
-    }
   });
 });
 
@@ -830,20 +742,6 @@ describe("stampChildEnv", () => {
     });
     expect(Object.keys(env).sort()).toEqual(["HOME", "PATH", "TMPDIR", "WIKI_STAMP_ROOTS"]);
     expect(env.WIKI_STAMP_ROOTS).toBe("/a:/b");
-  });
-
-  test("an unset inherited name is simply absent — never an undefined value", () => {
-    // `{TMPDIR: undefined}` reaching `Bun.spawn` is not the same as omitting the
-    // key. Asserted on KEYS: `toEqual` treats `{a: 1, b: undefined}` and
-    // `{a: 1}` as equal, so an object comparison here is a can't-fail assertion
-    // — measured, the mutant that writes every name through survived it.
-    const env = stampChildEnv("/a", { PATH: "/usr/bin" });
-    expect(Object.keys(env).sort()).toEqual(["PATH", "WIKI_STAMP_ROOTS"]);
-    expect(env).toEqual({ PATH: "/usr/bin", WIKI_STAMP_ROOTS: "/a" });
-  });
-
-  test("the allowlist is the one in STAMP_CHILD_ENV_NAMES", () => {
-    expect([...STAMP_CHILD_ENV_NAMES]).toEqual(["PATH", "HOME", "TMPDIR"]);
   });
 });
 

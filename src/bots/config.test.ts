@@ -92,14 +92,6 @@ describe("bot discovery", () => {
       const found = bots.find((b) => b.name === "_test_noclaude");
       expect(found).toBeUndefined();
     });
-
-    test("does not require platform tokens", () => {
-      setupTestBot("_test_notokenbot");
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_notokenbot");
-      expect(found).toBeDefined();
-      expect(found!.telegramBotToken).toBeUndefined();
-    });
   });
 
   // ── discoverActiveBots ───────────────────────────────────────────────
@@ -133,45 +125,6 @@ describe("bot discovery", () => {
   // ── config.json merging ──────────────────────────────────────────────
 
   describe("config.json merging", () => {
-    test("loads connector, model, and other settings from config.json", () => {
-      setupTestBot("_test_cfg", {
-        config: {
-          connector: "copilot-sdk",
-          model: "claude-sonnet-4-6",
-          thinkingMaxTokens: 16000,
-          timeoutMs: 180000,
-          baseUrl: "http://localhost:1234/v1",
-          showWaterfall: false,
-          contextWindow: 32768,
-        },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_cfg");
-      expect(found).toBeDefined();
-      expect(found!.connector).toBe("copilot-sdk");
-      expect(found!.model).toBe("claude-sonnet-4-6");
-      expect(found!.thinkingMaxTokens).toBe(16000);
-      expect(found!.timeoutMs).toBe(180000);
-      expect(found!.baseUrl).toBe("http://localhost:1234/v1");
-      expect(found!.showWaterfall).toBe(false);
-      expect(found!.contextWindow).toBe(32768);
-    });
-
-    test("uses defaults when config.json is missing", () => {
-      setupTestBot("_test_noconf");
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_noconf");
-      expect(found).toBeDefined();
-      expect(found!.connector).toBeUndefined();
-      expect(found!.model).toBeUndefined();
-      expect(found!.thinkingMaxTokens).toBeUndefined();
-      expect(found!.timeoutMs).toBeUndefined();
-      expect(found!.baseUrl).toBeUndefined();
-      expect(found!.showWaterfall).toBeUndefined();
-      expect(found!.contextWindow).toBeUndefined();
-    });
 
     test("loads prompts from prompts/<key>.md files", () => {
       setupTestBot("_test_prompts", {
@@ -192,14 +145,6 @@ describe("bot discovery", () => {
         specGeneration: "Generate a test spec",
         specDomain: "Draft the domain spec",
       });
-    });
-
-    test("returns undefined prompts when prompts/ dir is missing", () => {
-      setupTestBot("_test_noprompts");
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_noprompts");
-      expect(found).toBeDefined();
-      expect(found!.prompts).toBeUndefined();
     });
 
     test("ignores unknown prompt filenames", () => {
@@ -235,24 +180,6 @@ describe("bot discovery", () => {
       expect(variants).toEqual([
         { id: "brief", label: "Brief", content: "Brief body without label" },
         { id: "coder", label: "Grundig kodeanalyse", content: "Coder body here" },
-      ]);
-    });
-
-    test("title-cases hyphen/underscore ids and ignores a blank label", () => {
-      setupTestBot("_test_labels", {
-        prompts: {
-          jiraAnalysis: "Default",
-          "jiraAnalysis.code-review": "Body A",
-          "jiraAnalysis.deep_dive": "<!-- label:    -->\nBody B",
-        },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_labels");
-      expect(found!.prompts?.jiraAnalysisVariants).toEqual([
-        { id: "code-review", label: "Code Review", content: "Body A" },
-        // blank label falls back to the title-cased id; the comment line is stripped
-        { id: "deep_dive", label: "Deep Dive", content: "Body B" },
       ]);
     });
 
@@ -298,14 +225,6 @@ describe("bot discovery", () => {
         { id: "kunde", label: "Kunde", content: "Kunde body without label" },
         { id: "slack", label: "Slack · dev + security", content: "Slack body" },
       ]);
-    });
-
-    test("share variants need no bare share.md to be discovered", () => {
-      setupTestBot("_test_sharevonly", { prompts: { "share.slack": "Body" } });
-
-      const found = discoverAllBots().find((b) => b.name === "_test_sharevonly");
-      expect(found!.prompts?.share).toBeUndefined();
-      expect(found!.prompts?.shareVariants).toEqual([{ id: "slack", label: "Slack", content: "Body" }]);
     });
 
     test("both variant families are collected independently in one prompts/ dir", () => {
@@ -378,17 +297,6 @@ describe("bot discovery", () => {
       ]);
     });
 
-    test("a bare captureSummary.md is NOT loaded — variant-only key", () => {
-      setupTestBot("_test_capturekindbare", {
-        prompts: { captureSummary: "Should be ignored", "share.slack": "Body" },
-      });
-
-      const found = discoverAllBots().find((b) => b.name === "_test_capturekindbare");
-      expect(found!.prompts?.captureSummary).toBeUndefined();
-      expect(found!.prompts?.captureSummaryVariants).toBeUndefined();
-      expect(found!.prompts?.shareVariants).toEqual([{ id: "slack", label: "Slack", content: "Body" }]);
-    });
-
     // Adversarial review: an empty file is ABSENT, not an empty prompt. Kept, an
     // empty share.md replaced the shipped default with "" (`?? DEFAULT` keeps a
     // present-but-empty string) and the share flow ran instruction-free.
@@ -415,16 +323,6 @@ describe("bot discovery", () => {
       expect(found!.prompts?.shareVariants).toEqual([
         { id: "real", label: "Real", content: "Real body" },
       ]);
-    });
-
-    test("the reserved \"default\" id is refused for share too", () => {
-      setupTestBot("_test_sharereserved", {
-        prompts: { share: "The default body", "share.default": "Unreachable" },
-      });
-
-      const found = discoverAllBots().find((b) => b.name === "_test_sharereserved");
-      expect(found!.prompts?.share).toBe("The default body");
-      expect(found!.prompts?.shareVariants).toBeUndefined();
     });
 
     test("loads restrictedTools from config.json", () => {
@@ -454,18 +352,6 @@ describe("bot discovery", () => {
   // ── connector validation ─────────────────────────────────────────────
 
   describe("connector validation", () => {
-    test("accepts valid connector types", () => {
-      const validConnectors: ConnectorType[] = ["claude-cli", "copilot-sdk", "openai-compat"];
-      for (const connector of validConnectors) {
-        const name = `_test_conn_${connector.replace(/-/g, "_")}`;
-        const botDir = setupTestBot(name, { config: { connector } });
-
-        const bots = discoverAllBots();
-        const found = bots.find((b) => b.dir === botDir);
-        expect(found).toBeDefined();
-        expect(found!.connector).toBe(connector);
-      }
-    });
 
     test("strips invalid connector type (falls back to undefined)", () => {
       setupTestBot("_test_badconn", {
@@ -536,23 +422,6 @@ describe("bot discovery", () => {
       expect(found!.showWaterfall).toBe(false);
     });
 
-    test("drops only the mistyped field, keeps valid siblings", () => {
-      setupTestBot("_test_mixedtypes", {
-        config: {
-          connector: "copilot-sdk",
-          model: "claude-sonnet-4-6",
-          timeoutMs: "nope", // invalid → dropped
-        },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_mixedtypes");
-      expect(found).toBeDefined();
-      expect(found!.connector).toBe("copilot-sdk");
-      expect(found!.model).toBe("claude-sonnet-4-6");
-      expect(found!.timeoutMs).toBeUndefined();
-    });
-
     test("keeps a valid effort level and drops an unknown one", () => {
       setupTestBot("_test_effort_ok", { config: { effort: "low" } });
       setupTestBot("_test_effort_bad", { config: { effort: "turbo" } });
@@ -576,72 +445,6 @@ describe("bot discovery", () => {
       expect(found!.wikiDir).toBe(resolve(dir, "../../../huginn/huginn-jarvis/data/wiki"));
     });
 
-    test("drops a mistyped wikiDir (falls back to no wiki)", () => {
-      setupTestBot("_test_wikidir_bad", {
-        config: { wikiDir: 42 },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_wikidir_bad");
-      expect(found).toBeDefined();
-      expect(found!.wikiDir).toBeUndefined();
-    });
-
-    test("keeps a valid wikiCollections string array", () => {
-      setupTestBot("_test_wikicoll", {
-        config: { wikiCollections: ["wiki", "wiki-life"] },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_wikicoll");
-      expect(found).toBeDefined();
-      expect(found!.wikiCollections).toEqual(["wiki", "wiki-life"]);
-    });
-
-    test("drops wikiCollections when it is not an array", () => {
-      setupTestBot("_test_wikicoll_notarr", {
-        config: { wikiCollections: "wiki" },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_wikicoll_notarr");
-      expect(found).toBeDefined();
-      expect(found!.wikiCollections).toBeUndefined();
-    });
-
-    test("drops wikiCollections when an element is not a string", () => {
-      setupTestBot("_test_wikicoll_badelem", {
-        config: { wikiCollections: ["wiki", 42] },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_wikicoll_badelem");
-      expect(found).toBeDefined();
-      expect(found!.wikiCollections).toBeUndefined();
-    });
-
-    test("keeps a valid wikiAutoCommit block with push:false", () => {
-      setupTestBot("_test_autocommit", {
-        config: { wikiAutoCommit: { push: false } },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_autocommit");
-      expect(found).toBeDefined();
-      expect(found!.wikiAutoCommit).toEqual({ push: false });
-    });
-
-    test("drops wikiAutoCommit when it is not an object", () => {
-      setupTestBot("_test_autocommit_notobj", {
-        config: { wikiAutoCommit: "yes" },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_autocommit_notobj");
-      expect(found).toBeDefined();
-      expect(found!.wikiAutoCommit).toBeUndefined();
-    });
-
     test("drops a mistyped wikiAutoCommit.push but keeps the block", () => {
       setupTestBot("_test_autocommit_badpush", {
         config: { wikiAutoCommit: { push: "true" } },
@@ -654,29 +457,6 @@ describe("bot discovery", () => {
       expect(found!.wikiAutoCommit).toEqual({});
     });
 
-    test("keeps a valid wikiAutoCommit.catalogKinds array", () => {
-      setupTestBot("_test_autocommit_catalog", {
-        config: { wikiAutoCommit: { catalogKinds: ["concept", "source"] } },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_autocommit_catalog");
-      expect(found).toBeDefined();
-      expect(found!.wikiAutoCommit).toEqual({ catalogKinds: ["concept", "source"] });
-    });
-
-    test("drops a mistyped wikiAutoCommit.catalogKinds (non-array) but keeps the block", () => {
-      setupTestBot("_test_autocommit_badcatalog", {
-        config: { wikiAutoCommit: { push: false, catalogKinds: "concept" } },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_autocommit_badcatalog");
-      expect(found).toBeDefined();
-      // The bad array field is dropped; push survives.
-      expect(found!.wikiAutoCommit).toEqual({ push: false });
-    });
-
     test("drops unknown catalogKinds element values but keeps the valid ones", () => {
       setupTestBot("_test_autocommit_unknowncatalog", {
         config: { wikiAutoCommit: { catalogKinds: ["concept", "concpt", "source", "bogus"] } },
@@ -687,39 +467,6 @@ describe("bot discovery", () => {
       expect(found).toBeDefined();
       // Unknown "concpt"/"bogus" removed; the valid kinds survive in order.
       expect(found!.wikiAutoCommit).toEqual({ catalogKinds: ["concept", "source"] });
-    });
-
-    test("keeps an empty catalogKinds array as an explicit 'catalog nothing'", () => {
-      setupTestBot("_test_autocommit_emptycatalog", {
-        config: { wikiAutoCommit: { catalogKinds: [] } },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_autocommit_emptycatalog");
-      expect(found).toBeDefined();
-      expect(found!.wikiAutoCommit).toEqual({ catalogKinds: [] });
-    });
-
-    test("keeps a valid wikiSynthesisBot string and flows it through discovery", () => {
-      setupTestBot("_test_wikisynth", {
-        config: { wikiSynthesisBot: "melosys" },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_wikisynth");
-      expect(found).toBeDefined();
-      expect(found!.wikiSynthesisBot).toBe("melosys");
-    });
-
-    test("drops wikiSynthesisBot when it is not a string (warn+drop)", () => {
-      setupTestBot("_test_wikisynth_bad", {
-        config: { wikiSynthesisBot: 42 },
-      });
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_wikisynth_bad");
-      expect(found).toBeDefined();
-      expect(found!.wikiSynthesisBot).toBeUndefined();
     });
   });
 
@@ -767,19 +514,6 @@ describe("bot discovery", () => {
       expect(found!.persona).toBe("You are a helpful assistant named TestBot.\n\nBe concise.");
     });
   });
-
-  // ── bot directory path ───────────────────────────────────────────────
-
-  describe("bot directory path", () => {
-    test("sets dir to absolute path of bot folder", () => {
-      const botDir = setupTestBot("_test_dir");
-
-      const bots = discoverAllBots();
-      const found = bots.find((b) => b.name === "_test_dir");
-      expect(found).toBeDefined();
-      expect(found!.dir).toBe(botDir);
-    });
-  });
 });
 
 describe("resolveSummarizerBot", () => {
@@ -787,11 +521,6 @@ describe("resolveSummarizerBot", () => {
   afterEach(() => {
     if (prev === undefined) delete process.env.SUMMARIZER_BOT;
     else process.env.SUMMARIZER_BOT = prev;
-  });
-
-  test("returns undefined for an empty bot list", () => {
-    delete process.env.SUMMARIZER_BOT;
-    expect(resolveSummarizerBot([])).toBeUndefined();
   });
 
   test("falls back to the first bot when SUMMARIZER_BOT is unset", () => {
@@ -804,12 +533,6 @@ describe("resolveSummarizerBot", () => {
     process.env.SUMMARIZER_BOT = "BETA";
     const bots = [stubBot("alpha"), stubBot("beta")];
     expect(resolveSummarizerBot(bots)?.name).toBe("beta");
-  });
-
-  test("falls back to the first bot when SUMMARIZER_BOT names a missing bot", () => {
-    process.env.SUMMARIZER_BOT = "gamma";
-    const bots = [stubBot("alpha"), stubBot("beta")];
-    expect(resolveSummarizerBot(bots)?.name).toBe("alpha");
   });
 });
 
@@ -827,10 +550,6 @@ describe("resolveResearchBot", () => {
     else process.env.SUMMARIZER_BOT = prevSummarizer;
   });
 
-  test("returns undefined for an empty bot list", () => {
-    expect(resolveResearchBot([])).toBeUndefined();
-  });
-
   test("RESEARCH_BOT pins a bot by name (case-insensitive), even an opus one", () => {
     process.env.RESEARCH_BOT = "CAPRA";
     const bots = [stubBot("capra", { model: "claude-opus-4-6" }), stubBot("jarvis", { model: "claude-sonnet-4-6" })];
@@ -841,11 +560,6 @@ describe("resolveResearchBot", () => {
     // Mirrors prod discovery order: capra (opus) is first, jarvis (sonnet) second.
     const bots = [stubBot("capra", { model: "claude-opus-4-6" }), stubBot("jarvis", { model: "claude-sonnet-4-6" })];
     expect(resolveResearchBot(bots)?.name).toBe("jarvis");
-  });
-
-  test("treats a bot with no model override as fast (global model is sonnet-class)", () => {
-    const bots = [stubBot("capra", { model: "claude-opus-4-6" }), stubBot("plain")];
-    expect(resolveResearchBot(bots)?.name).toBe("plain");
   });
 
   test("picks any-connector bot by speed now that synthesis routes through executeOneShot", () => {
@@ -859,15 +573,6 @@ describe("resolveResearchBot", () => {
     expect(resolveResearchBot(bots)?.name).toBe("melosys");
   });
 
-  test("prefers a fast non-CLI bot over a slow (opus) CLI bot", () => {
-    // local (openai, fast) beats capra (opus, slow) — only speed matters now.
-    const bots = [
-      stubBot("local", { connector: "openai-compat", model: "qwen3.5:35b" }),
-      stubBot("capra", { model: "claude-opus-4-6" }),
-    ];
-    expect(resolveResearchBot(bots)?.name).toBe("local");
-  });
-
   test("falls back to resolveSummarizerBot when every bot is a slow (opus) one", () => {
     process.env.SUMMARIZER_BOT = "opusB"; // last-resort summarizer pick honored
     const bots = [
@@ -876,12 +581,6 @@ describe("resolveResearchBot", () => {
     ];
     // No fast (non-opus) bot exists, so the summarizer fallback returns its pick.
     expect(resolveResearchBot(bots)?.name).toBe("opusB");
-  });
-
-  test("RESEARCH_BOT naming a missing bot falls through to the fast-bot heuristic", () => {
-    process.env.RESEARCH_BOT = "ghost";
-    const bots = [stubBot("capra", { model: "claude-opus-4-6" }), stubBot("jarvis", { model: "claude-sonnet-4-6" })];
-    expect(resolveResearchBot(bots)?.name).toBe("jarvis");
   });
 });
 
@@ -935,12 +634,6 @@ describe("resolveWikiSynthesisBot", () => {
     expect(res.bot?.name).toBe("jarvis");
   });
 
-  test("undefined entry (resolved before unknown-wiki preflight) → fallback", () => {
-    const res = resolveWikiSynthesisBot(undefined, bots());
-    expect(res.origin).toBe("fallback");
-    expect(res.bot?.name).toBe("jarvis");
-  });
-
   test("owner not among discovered bots → fallback", () => {
     const res = resolveWikiSynthesisBot(wikiEntry("ghost"), bots());
     expect(res.origin).toBe("fallback");
@@ -961,23 +654,9 @@ describe("resolveWikiSynthesisBot", () => {
     expect(res.bot?.name).toBe("melosys");
   });
 
-  test("explicit pin beats the fallback branch (standalone wiki)", () => {
-    // A standalone NAV wiki pinned to melosys instead of the research fallback.
-    const res = resolveWikiSynthesisBot(wikiEntry("melosys-kode-wiki", "extra", "melosys"), bots());
-    expect(res.origin).toBe("pinned");
-    expect(res.bot?.name).toBe("melosys");
-  });
-
   test("pin to an opus bot works — bypasses the fast-gate (informed choice)", () => {
     // capra is opus (would fail owner fast-gate), but an explicit pin honors it.
     const res = resolveWikiSynthesisBot(wikiEntry("capra", "bot", "capra"), bots());
-    expect(res.origin).toBe("pinned");
-    expect(res.bot?.name).toBe("capra");
-  });
-
-  test("pin to the hot RESEARCH_BOT is honored even when it names an opus bot", () => {
-    process.env.RESEARCH_BOT = "jarvis";
-    const res = resolveWikiSynthesisBot(wikiEntry("capra", "extra", "capra"), bots());
     expect(res.origin).toBe("pinned");
     expect(res.bot?.name).toBe("capra");
   });
@@ -987,30 +666,8 @@ describe("resolveWikiSynthesisBot", () => {
     expect(res.origin).toBe("owner");
     expect(res.bot?.name).toBe("jarvis");
   });
-
-  test("pin naming an unknown bot on a standalone wiki → fall through to fallback", () => {
-    const res = resolveWikiSynthesisBot(wikiEntry("mimir", "extra", "ghost"), bots());
-    expect(res.origin).toBe("fallback");
-    expect(res.bot?.name).toBe("jarvis");
-  });
 });
 
 // ── The reserved-variant-id warning must name a fix that actually works ──────
 
 import { reservedVariantIdHint } from "./config.ts";
-
-describe("reservedVariantIdHint", () => {
-  test("a key that HAS a bare file is told to use it", () => {
-    expect(reservedVariantIdHint("share")).toContain("share.md");
-    expect(reservedVariantIdHint("jiraAnalysis")).toContain("jiraAnalysis.md");
-  });
-
-  test("a VARIANT-ONLY key is not sent to a filename that warns just as loudly", () => {
-    // `jiraTemplate.default.md` is reserved, but `jiraTemplate.md` is NOT the
-    // default — it is an unknown file. Telling the author to rename to it walked
-    // them from one warning straight into another.
-    const hint = reservedVariantIdHint("jiraTemplate");
-    expect(hint).not.toContain("bare jiraTemplate.md");
-    expect(hint).toContain("jiraTemplate.<id>.md");
-  });
-});

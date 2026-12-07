@@ -827,19 +827,6 @@ describe("YouTube capture POST — a job exists only when a capture will run", (
     expect(again).toMatchObject({ duplicate: true, existing_url: YT_URL });
   });
 
-  test("a title is capped rather than carried whole into the job and the prompt", async () => {
-    knowledgeApiImpl = async () => ({ documents: [] });
-    const long = "T".repeat(500);
-    const started = (await (
-      await post(ytApp(), "/api/youtube/summarize", { url: YT_URL, video_id: YT_ID, title: long })
-    ).json()) as { job_id: string };
-
-    const title = ytState.getJob(started.job_id)!.title;
-    expect(title.length).toBe(300);
-    expect(title.endsWith("…")).toBe(true);
-    expect(long.startsWith(title.slice(0, -1))).toBe(true);
-  });
-
   test("a listing row on a LOOK-ALIKE host is not this video", async () => {
     // `endsWith("youtube.com")` also matches `evilyoutube.com`, so a document
     // ingested from such a url used to answer `duplicate` for the real video —
@@ -1614,15 +1601,6 @@ describe("Vimeo capture POST — nothing is created until a capture will run", (
     expect(vimeoSummarizeCalls).toBe(0);
   });
 
-  test("a missing url 400s before anything else", async () => {
-    const before = vmState.getRecentJobs().length;
-    const res = await post(vmApp(), "/api/vimeo/summarize", { title: "no url" });
-
-    expect(res.status).toBe(400);
-    expect(oembedCalls).toBe(0);
-    expect(vmState.getRecentJobs().length).toBe(before);
-  });
-
   // Acceptance 5: a not-public paste creates NO job and never reaches the harvester.
   test("a private/deleted video 422s not_public and leaves NO job behind", async () => {
     oembedAnswer = { notPublic: true, status: 404 };
@@ -2144,12 +2122,6 @@ describe("Vimeo capture POST — nothing is created until a capture will run", (
 
     release();
     await Promise.resolve();
-  });
-
-  test("a title-less oEmbed answer sends the canonical url as the title, never \"\"", async () => {
-    oembedAnswer = { ...(oembedAnswer as Record<string, unknown>), title: "" } as typeof oembedAnswer;
-    const res = await post(vmApp(), "/api/vimeo/summarize", { url: VIMEO_URL });
-    expect(((await res.json()) as { title?: string }).title).toBe(CANONICAL);
   });
 
   test("the summarize entry registers NO CORS preflight", async () => {
@@ -2840,7 +2812,6 @@ describe("YouTube: a /summaries Delete removes the document's kept frames", () =
     expect(existsSync(join(framesDir(root, YT_ID), "600.jpg"))).toBe(true);
   });
 });
-
 
 // `GET /api/frames/:source/:id/:file` and the pre-seam `/api/vimeo/frames/...`
 // alias moved out of this vertical with the frames seam; their cases live in

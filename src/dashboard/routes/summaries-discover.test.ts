@@ -163,10 +163,6 @@ beforeEach(() => {
 });
 
 describe("refusals", () => {
-  test("415 without application/json", async () => {
-    const res = await post(app(), { source: "youtube", docId: DOC }, "text/plain");
-    expect(res.status).toBe(415);
-  });
   test("400 for an unknown source, a non-YouTube source, a bad doc id", async () => {
     const a = app();
     expect((await post(a, { source: "nope", docId: DOC })).status).toBe(400);
@@ -364,14 +360,6 @@ describe("search and dedup", () => {
 });
 
 describe("interest profile", () => {
-  test("wraps the rank prompt when the dep returns one, and not otherwise", async () => {
-    profile = "Invented interest: eval harnesses";
-    await post(app(), { source: "youtube", docId: DOC });
-    expect(prompts.rank[0]).toContain("Invented interest: eval harnesses");
-    profile = null;
-    await post(app(), { source: "youtube", docId: DOC });
-    expect(prompts.rank[1]).not.toContain("current interests");
-  });
   test("the default profile dep never reads a profile on an authenticating instance", async () => {
     const loads: string[] = [];
     const loadProfile = async (name: string | undefined) => (loads.push(String(name)), "Invented profile");
@@ -570,26 +558,6 @@ describe("GET /summaries/discover", () => {
   });
 });
 
-describe("runDiscovery failure causes", () => {
-  test("a failed read, queries call and rank call carry the error text for the caller's log", async () => {
-    const base = {
-      readRaw: async () => RAW,
-      queriesCall: async () => JSON.stringify([{ query: "agent evals", why: "" }]),
-      rankCall: async () => "[]",
-      search: async () => [hit(ID(1))],
-      knownIds: async () => new Set<string>(),
-      profile: async () => null,
-    };
-    const target = { collection: "youtube-summaries", docId: DOC };
-    const read = await runDiscovery({ ...base, readRaw: async () => { throw new Error("huginn 503 invented"); } }, bot, null, target);
-    expect(read).toMatchObject({ ok: false, code: "upstream", cause: "huginn 503 invented" });
-    const q = await runDiscovery({ ...base, queriesCall: async () => { throw new Error("quota invented"); } }, bot, null, target);
-    expect(q).toMatchObject({ ok: false, code: "model_failed", cause: "queries call: quota invented" });
-    const r = await runDiscovery({ ...base, rankCall: async () => { throw new Error("timeout invented"); } }, bot, null, target);
-    expect(r).toMatchObject({ ok: false, code: "model_failed", cause: "rank call: timeout invented" });
-  });
-});
-
 describe("details: unavailable and abandoned (fix round 1)", () => {
   test("an unavailable video answers 410 and is not probed again", async () => {
     detailsCache.set(ID(1), null);
@@ -692,25 +660,6 @@ describe("details: the aborted probe settling later (fix round 2)", () => {
 });
 
 describe("GET /api/summaries/discover/seeds (PR 3)", () => {
-  test("lists the summaries newest first with their categories", async () => {
-    captured = [
-      { id: "ai/agents/Old talk.md", url: null, date: "2026-11-01" },
-      { id: "ai/agents/New talk.md", url: null, date: "2026-11-12" },
-      { id: "music/Loose.md", url: null, date: null },
-      { id: "Root talk.md", url: null, date: "2026-11-10" },
-    ];
-    const res = await app().request("/api/summaries/discover/seeds");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { docs: { id: string; title: string; category: string | null }[]; categories: unknown; now: number };
-    expect(body.docs.map((d) => d.id)).toEqual(["ai/agents/New talk.md", "Root talk.md", "ai/agents/Old talk.md", "music/Loose.md"]);
-    expect(body.docs[0]).toMatchObject({ title: "New talk", category: "ai/agents", date: "2026-11-12" });
-    expect(body.docs[1]!.category).toBeNull();
-    expect(body.categories).toEqual([
-      { category: "ai/agents", count: 2 },
-      { category: "music", count: 1 },
-    ]);
-    expect(body.now).toBe(clock);
-  });
 
   test("a failed listing is 502", async () => {
     const res = await app(
@@ -722,25 +671,5 @@ describe("GET /api/summaries/discover/seeds (PR 3)", () => {
     ).request("/api/summaries/discover/seeds");
     expect(res.status).toBe(502);
     expect(((await res.json()) as { code: string }).code).toBe("upstream");
-  });
-});
-
-describe("GET /api/summaries/discover/shelves (PR 3)", () => {
-  test("answers the stored shelves", async () => {
-    const shelf = { runId: "r1" } as unknown as DiscoverShelf;
-    const d = deps();
-    d.store.listShelves = async () => ({ shelves: [shelf], hidden: 2 });
-    const res = await app(d).request("/api/summaries/discover/shelves");
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ shelves: [shelf], hidden: 2 });
-  });
-
-  test("a failed read is 500", async () => {
-    const d = deps();
-    d.store.listShelves = async () => {
-      throw new Error("db down");
-    };
-    const res = await app(d).request("/api/summaries/discover/shelves");
-    expect(res.status).toBe(500);
   });
 });

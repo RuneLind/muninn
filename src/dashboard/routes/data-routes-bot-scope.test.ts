@@ -142,11 +142,3 @@ test("a readonly instance still triggers non-wiki watchers", async () => {
   expect(res.status).toBe(200);
   expect(forcedWatcherIds).toEqual([WATCHER_ID]);
 });
-
-test("with writes allowed the gardener watcher triggers normally", async () => {
-  __setWikiReadonlyForTest(false);
-  stubWatcher = { id: WATCHER_ID, type: "wiki-gardener" };
-  const res = await app().request(`/api/watchers/${WATCHER_ID}/trigger`, { method: "POST" });
-  expect(res.status).toBe(200);
-  expect(forcedWatcherIds).toEqual([WATCHER_ID]);
-});

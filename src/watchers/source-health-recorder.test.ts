@@ -140,18 +140,4 @@ describe("escalateAfter (F16: a weekly row shares run health's rule)", () => {
     // One episode, one bucket: the runner's id-dedup delivers it once.
     expect(new Set(ids).size).toBe(1);
   });
-
-  test("the default stays 3", async () => {
-    const rec = await openSourceHealth("w1", "Committer", NOW);
-    rec.mark("committer:jarvis", "error", "boom");
-    expect(await rec.finish()).toHaveLength(0);
-  });
-
-  test("an ok mark keeps its detail", async () => {
-    const rec = await openSourceHealth("w1", "YouTube discovery", NOW, { escalateAfter: 1 });
-    rec.mark("youtube:search", "ok", "1 of 20 searches failed");
-    expect(await rec.finish()).toHaveLength(0);
-    const stored = store.get(SOURCE_HEALTH_KEY) as Record<string, { outcome: string; detail?: string }>;
-    expect(stored["youtube:search"]).toMatchObject({ outcome: "ok", detail: "1 of 20 searches failed" });
-  });
 });

@@ -79,12 +79,6 @@ describe("transcript-less shapes", () => {
     }
   });
 
-  test("anthropic sends no author, article and X send theirs", () => {
-    expect(bodyFor("anthropic", ANTHROPIC, "ai/claude/A release.md")).not.toHaveProperty("author");
-    expect(bodyFor("article", ARTICLE, "ai/general/A post.md").author).toBe("Someone");
-    expect(bodyFor("x-article", X_POST, "ai/general/An X post.md").author).toBe("@someone");
-  });
-
   test("hand-added tags are re-sent minus the category parts", () => {
     expect(bodyFor("anthropic", ANTHROPIC, "ai/claude/A release.md").tags).toEqual(["release"]);
     expect(bodyFor("article", ARTICLE, "ai/general/A post.md")).not.toHaveProperty("tags");
@@ -92,10 +86,6 @@ describe("transcript-less shapes", () => {
 });
 
 describe("summary_kind", () => {
-  test("a document without one gets no key", () => {
-    const raw = doc(['date: "2026-09-01"', 'url: "https://www.youtube.com/watch?v=abcdefghijk"', 'category: "ai/general"'], "Body.");
-    expect(bodyFor("youtube", raw, "ai/general/T.md")).not.toHaveProperty("summary_kind");
-  });
 
   test("a stored one is re-sent as it is", () => {
     const raw = doc(

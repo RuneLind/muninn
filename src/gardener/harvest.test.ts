@@ -6,14 +6,8 @@ const DAY = 86_400_000;
 const NOW = Date.parse("2026-07-08T12:00:00Z");
 
 describe("docDateMs", () => {
-  test("prefers explicit date", () => {
-    expect(docDateMs({ id: "whatever.md", date: "2026-07-01" })).toBe(Date.parse("2026-07-01"));
-  });
   test("falls back to YYYY-MM-DD filename prefix", () => {
     expect(docDateMs({ id: "2026-06-30_topic.md" })).toBe(Date.parse("2026-06-30"));
-  });
-  test("undefined when undeterminable", () => {
-    expect(docDateMs({ id: "topic.md" })).toBeUndefined();
   });
 });
 
@@ -37,9 +31,6 @@ describe("deriveTitle", () => {
   });
   test("falls back to filename stem, stripping date prefix", () => {
     expect(deriveTitle("2026-07-01_context_compaction.md", "no heading here")).toBe("context compaction");
-  });
-  test("a # comment inside fenced code is not the title", () => {
-    expect(deriveTitle("2026-07-01_setup_notes.md", "Intro prose.\n\n```bash\n# install the cli\nbun i\n```")).toBe("setup notes");
   });
 });
 

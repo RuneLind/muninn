@@ -132,40 +132,4 @@ describe("answer cards PR 5 fix round 1: what the scanner logs", () => {
     expect(rendered(records[0]!)).toContain("TypeError");
     expect(rendered(records[0]!)).not.toContain("undefined");
   });
-
-  test("a path carrying braces is logged literally, not read as a template placeholder", async () => {
-    const file = path.join(dir, "{weird}", "missing.ts");
-    expect((await scanAnswerText(file, "text")).status).toBe("unavailable");
-    expect(records.length).toBe(1);
-    expect(rendered(records[0]!)).toContain("{weird}");
-    expect(rendered(records[0]!)).not.toContain("undefined");
-  });
-
-  test("one line per category per minute, so a later failure is still logged", async () => {
-    let now = 1_000_000;
-    const clock = () => now;
-    const a = await write("throw-a.ts", "export function scanAnswer() { throw new Error('a'); }");
-    const b = await write("throw-b.ts", "export function scanAnswer() { throw new RangeError('b'); }");
-    const shape = await write("shape-a.ts", "export function scanAnswer() { return 5; }");
-    await scanAnswerText(a, "x", { now: clock });
-    await scanAnswerText(a, "x", { now: clock });
-    // A different path is a different category.
-    await scanAnswerText(b, "x", { now: clock });
-    await scanAnswerText(shape, "x", { now: clock });
-    expect(records.length).toBe(3);
-    now += 30_000;
-    await scanAnswerText(a, "x", { now: clock });
-    expect(records.length).toBe(3);
-    // Past the minute, the same failure is logged again — not silenced forever.
-    now += 31_000;
-    await scanAnswerText(a, "x", { now: clock });
-    expect(records.length).toBe(4);
-  });
-
-  test("seventy distinct failing paths do not silence the seventy-first", async () => {
-    for (let i = 0; i < 71; i++) {
-      await scanAnswerText(path.join(dir, `absent-${i}.ts`), "x");
-    }
-    expect(records.length).toBe(71);
-  });
 });

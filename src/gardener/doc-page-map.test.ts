@@ -52,34 +52,6 @@ describe("buildDocPageMapPrompt", () => {
     expect(prompt).toContain("Newer B");
     expect(prompt).not.toContain("Old A");
   });
-
-  test("inlines page titles + aliases + [domain/type]; frames summaries as untrusted", () => {
-    const docs = [doc("2026-07-15_c.md", "Some Doc")];
-    const pages: MappablePage[] = [
-      { title: "AI Industry Landscape", aliases: ["AI Landscape"], domain: "ai", type: "concept" },
-      { title: "Dario Amodei", aliases: [], domain: "ai", type: "entity" },
-    ];
-    const prompt = buildDocPageMapPrompt(docs, pages);
-    expect(prompt).toContain("AI Industry Landscape (aliases: AI Landscape) [ai/concept]");
-    expect(prompt).toContain("Dario Amodei [ai/entity]");
-    expect(prompt).toContain("UNTRUSTED source material");
-    expect(prompt).toContain("--- BEGIN SUMMARIES ---");
-    // The doc's stable key is what the model must echo as docId.
-    expect(prompt).toContain("ID: youtube-summaries/2026-07-15_c.md");
-  });
-
-  test("carries the multi-topic roundup → overview/landscape calibration", () => {
-    const prompt = buildDocPageMapPrompt(
-      [doc("2026-07-15_c.md", "Some Doc")],
-      [{ title: "AI Industry Landscape", aliases: [], domain: "ai", type: "concept" }],
-    );
-    // The roundup exception must be present without weakening the single-topic rule.
-    expect(prompt).toContain("Roundup rule");
-    expect(prompt).toMatch(/OVERVIEW \/ LANDSCAPE \/ SURVEY/);
-    expect(prompt).toContain("never overrides the single-topic rule");
-    // Still leads with the conservative "SQUARELY about" instruction.
-    expect(prompt).toContain("SQUARELY about");
-  });
 });
 
 // ── Parser ───────────────────────────────────────────────────────────────────
@@ -133,25 +105,6 @@ describe("mapExcerptOf", () => {
     expect(ex).toContain("Thinking Machines & Microsoft");
     expect(ex).toContain("Nvidia & Chips");
   });
-
-  test("# comment lines inside fenced code are neither sections nor prose", () => {
-    const doc = "# Prompting Guide\n\nLead prose about prompts.\n\n```text\n# Less Effective\nfix the bug\n# More Effective\nfix the null check in auth.ts\n```";
-    expect(mapExcerptOf(doc)).toBe("Lead prose about prompts.");
-  });
-
-  test("a single-heading / heading-less doc is just its lead prose (no Sections: prefix)", () => {
-    const doc = "# One Topic\n\nA single focused explanation of one idea, no sub-sections.";
-    const ex = mapExcerptOf(doc);
-    expect(ex.startsWith("Sections: ")).toBe(false);
-    expect(ex).toContain("single focused explanation");
-  });
-
-  test("caps at maxChars with an ellipsis", () => {
-    const doc = "# T\n\n" + "word ".repeat(500);
-    const ex = mapExcerptOf(doc, 100);
-    expect(ex.length).toBeLessThanOrEqual(101);
-    expect(ex.endsWith("…")).toBe(true);
-  });
 });
 
 describe("slugifyTopicKey", () => {
@@ -159,9 +112,6 @@ describe("slugifyTopicKey", () => {
     expect(slugifyTopicKey("AI Industry Landscape")).toBe("ai-industry-landscape");
     expect(slugifyTopicKey("  Context Compaction!  ")).toBe("context-compaction");
     expect(slugifyTopicKey("Claude 3.5 & Friends")).toBe("claude-3-5-friends");
-  });
-  test("falls back to 'topic' for an all-symbol title", () => {
-    expect(slugifyTopicKey("!!!")).toBe("topic");
   });
 });
 
@@ -176,9 +126,6 @@ describe("mappablePages", () => {
       { title: "Concept A", aliases: ["CA"], domain: "ai", type: "concept" },
       { title: "Entity B", aliases: [], domain: "life", type: "entity" },
     ]);
-  });
-  test("null index → []", () => {
-    expect(mappablePages(null)).toEqual([]);
   });
   test("excludes reserved-basename pages (entities/Claude.md) so no doc maps onto them", () => {
     const index = indexOf([

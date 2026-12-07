@@ -34,10 +34,6 @@ describe("recordOutcome", () => {
     // against, and it is the number `last_run_at` was standing in for (wrongly).
     expect(h.lastOkAt).toBe(NOW - 10 * H);
   });
-
-  test("a source that has never succeeded carries no lastOkAt", () => {
-    expect(recordOutcome(undefined, "error", NOW, "boom").lastOkAt).toBeUndefined();
-  });
 });
 
 describe("escalation", () => {

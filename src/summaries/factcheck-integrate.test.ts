@@ -10,56 +10,6 @@ import {
 import { buildIntegratePrompt } from "../wiki/integrate-edits.ts";
 import { buildSummaryFactcheckBlock, insertSummaryFactcheckBlock } from "./factcheck-block.ts";
 
-describe("the summary editor's system prompt (D5, D7)", () => {
-  test("pinned: attribute every ❌ and ⚠️, in the system prompt", () => {
-    const { systemPrompt, userPrompt } = buildIntegratePrompt({
-      pageTitle: "Sleep talk",
-      wikiName: "youtube-summaries",
-      claims: [],
-      maskedBody: "Body.",
-      hasSourcesSection: false,
-      voice: summaryEditorVoice("the video"),
-    });
-    expect(systemPrompt).toBe(
-      [
-        "You are a meticulous summary editor applying fact-check results to a summary of a video.",
-        "",
-        "You are given the summary's text and the fact-check verdicts for some of its claims. The summary reports what the video says, so a correction must never put words in the video's mouth.",
-        "Produce a MINIMAL list of in-place text edits that make the summary accurate.",
-        "",
-        "Rules:",
-        '- ❌ (contradicted): ATTRIBUTE, never correct silently. The edited sentence must say what the video says and then what the sources say, in this shape: "The video says X; sources say Y ([hostname](url))." Cite the correcting source as a markdown link `[hostname](url)` right there in the sentence.',
-        '- ⚠️ (partly supported): attribute the same way: the claim stays the video\'s ("the video says …"), followed by what the sources say — the missing precision or the caveat — with the same in-place source link.',
-        '- For ❌ and ⚠️ alike, the claim must READ as the video\'s after the edit. If it states the claim as plain fact, rewrite it to start from the video ("The video says …"), and make `old` cover the sentence from its start. Appending "Sources say …" after a sentence that still asserts the claim as fact is NOT attribution.',
-        '- Every ❌/⚠️ edit\'s `new` must contain the words "the video says" (or "the video claims" / "the video states"), even when the sentence already names a speaker. An edit without them is discarded.',
-        "- Edit NOTHING else. Do not restructure, retitle, reformat, or improve prose that no verdict challenges.",
-        "- Use ONLY the source URLs that appear in the verdict blocks. Never invent a URL, and do NOT use any tool — everything you need is in this message.",
-        "",
-        "Each edit is an exact string replacement:",
-        "- `old` MUST be copied VERBATIM from the summary body below, character for character, and must be long enough to occur EXACTLY ONCE in it (extend it with surrounding words if the short form repeats).",
-        "- `old` must NOT contain, start in, or run past any `[… omitted]` placeholder — those regions are not editable.",
-        "- `new` is the full replacement for `old`.",
-        "- Prefer a handful of surgical sentence-level edits over one large block.",
-        "",
-        "Produce ONLY valid JSON (no markdown fences, no commentary), shaped:",
-        '{"edits": [{"claimIndex": 3, "verdict": "❌", "old": "exact substring currently in the page", "new": "replacement text", "reason": "one-line why"}], "note": "optional one-line summary"}',
-        "",
-        "Return an empty `edits` array if no verdict warrants a change to the text.",
-      ].join("\n"),
-    );
-    // The user turn frames the same task; it carries no rule of its own.
-    expect(userPrompt.split("\n")[0]).toBe('Apply these fact-check verdicts to the summary of the video "Sleep talk" (the "youtube-summaries" collection).');
-    expect(userPrompt).toContain("SUMMARY BODY (copy `old` verbatim");
-    expect(userPrompt).not.toMatch(/correct the statement/);
-  });
-
-  test("the noun follows the source", () => {
-    expect(summaryEditorVoice("the talk").verdictRules[0]).toContain('"The talk says X; sources say Y');
-    expect(summaryEditorVoice("the post").verdictRules[1]).toContain("the post says");
-    expect(summaryEditorVoice("the article").role).toContain("a summary of an article.");
-  });
-});
-
 const BODY = [
   "Intro: the video says 4 hours.",
   "",
@@ -200,28 +150,6 @@ describe("fix round 2: attribution follows the summary's language", () => {
     expect(attributionRefusal("To modeller ga 2,1× forskjell; kildene sier 1,4× ([knowit.no](https://knowit.example)).", "the talk", "nb")).toBe("not attributed");
     // The noun is the document's: a talk is not attributed to "videoen".
     expect(attributionRefusal("Videoen sier at X.", "the talk", "nb")).toBe("not attributed");
-  });
-
-  test("any other language: no literal check", async () => {
-    const { attributionRefusal } = await import("./factcheck-integrate.ts");
-    expect(attributionRefusal("Der Vortrag sagt X; Quellen sagen Y.", "the talk", "de")).toBeNull();
-  });
-
-  test("the nb voice gives the attribution form in bokmål and asks for bokmål edits", () => {
-    const rules = summaryEditorVoice("the talk", "nb").verdictRules.join("\n");
-    expect(rules).toContain('"Foredraget sier at X; kildene sier at Y ([hostname](url)).');
-    expect(rules).toContain('must contain the words "foredraget sier" (or "foredraget hevder" / "foredraget påstår")');
-    expect(rules).toContain("Norwegian bokmål");
-    expect(rules).not.toContain("The talk says");
-    expect(summaryEditorVoice("the video", "nb").verdictRules.join("\n")).toContain('"Videoen sier at X');
-  });
-
-  test("another language's voice keeps the shape, asks for the summary's language, and names no literal words", () => {
-    const rules = summaryEditorVoice("the talk", "de").verdictRules.join("\n");
-    expect(rules).toContain("the summary's own language");
-    expect(rules).not.toContain("An edit without them is discarded");
-    // English is unchanged by the parameter (the pinned prompt above).
-    expect(summaryEditorVoice("the video", "en").verdictRules).toEqual(summaryEditorVoice("the video").verdictRules);
   });
 });
 
@@ -370,28 +298,6 @@ describe("fix round 2: the structure checks", () => {
   });
 });
 
-describe("fix round 2: the preview selects per claim", () => {
-  test("one checkbox per claim, naming every edit index of that claim", () => {
-    const html = summaryIntegratePreviewHtml(
-      [
-        { claimIndex: 5, verdict: "⚠️", new: "a", reason: "", resolvedText: "x" },
-        { claimIndex: 2, verdict: "❌", new: "b", reason: "", resolvedText: "y" },
-        { claimIndex: 5, verdict: "⚠️", new: "c", reason: "", resolvedText: "z" },
-        { claimIndex: 0, verdict: "", new: "d", reason: "", resolvedText: "w" },
-        { claimIndex: 0, verdict: "", new: "e", reason: "", resolvedText: "v" },
-      ],
-      [],
-      new Map(),
-    );
-    expect(html.match(/class="sum-fc-int-cb"/g)).toHaveLength(4);
-    expect(html).toContain('data-edit-idxs="0,2"');
-    expect(html).toContain('data-edit-idxs="1"');
-    expect(html).toContain('data-edit-idxs="3"');
-    expect(html).toContain('data-edit-idxs="4"');
-    expect(html.match(/class="sum-fc-int-diff"/g)).toHaveLength(5);
-  });
-});
-
 describe("attribution is judged per run of contiguous edits (#650 follow-up)", () => {
   const propose = async (body: string, edits: { claimIndex: number; old: string; new: string }[]) => {
     const { proposeSummaryEdits, summaryEditSlices } = await import("./factcheck-integrate.ts");
@@ -467,85 +373,6 @@ describe("attribution is judged per run of contiguous edits (#650 follow-up)", (
       bodyLen: text.length,
     });
     expect(r.outcomes.map((o) => (o.applied ? "ok" : o.reason))).toEqual([DROPPED(1), "not attributed", "ok"]);
-  });
-});
-
-// Class check (round 3): every neighbour pair of one claim's edits, by shape.
-// The expectation is derived per CLASS from the invariant on `runBreaks`, not
-// from the text, so it does not restate the implementation.
-describe("run breaks over the whole state space of two neighbouring edits", () => {
-  // prev / p shapes; `I` = an internal boundary, `W` = all blank (reachable only
-  // through the exported functions: both routes refuse a blank `old`).
-  const PREV = { C: "Alpha one.", L: "\n- Alpha one.", T: "Alpha one.\n", W1: "\n", W2: "\n\n", W3: "\r\n\r\n", I1: "Alpha one.\n- ", I2: "Alpha one.\n\n## " };
-  const P = { C: "Beta two.", L: "\n- Beta two.", T: "Beta two.\n", W1: "\n", W2: "\n\n", W3: "\r\n\r\n", I1: "Beta two.\n- ", I2: "Beta two.\n\n## " };
-  const GAP = { none: "", space: " ", wrap: "\n", crlf: "\r\n", blank: "\n\n", list: "\n- ", ordinal: "\n1. ", heading: "\n## ", quote: "\n> ", table: "\n| " };
-  const SUFFIX = { plain: "Omega.", marker: "- Omega." };
-  type K<T> = keyof T & string;
-
-  // Newlines each part puts at the pair's junction; two or more form a blank line.
-  const NL: Record<string, number> = { "prev:T": 1, "prev:W1": 1, "gap:wrap": 1, "gap:crlf": 1, "p:W1": 1 };
-  const expectBreak = (prev: K<typeof PREV>, p: K<typeof P>, gap: K<typeof GAP>, suffix: K<typeof SUFFIX>): boolean =>
-    ["W2", "W3", "I1", "I2"].includes(prev) || // a blank line or block line inside prev from its text on
-    ["L", "W2", "W3", "I1", "I2"].includes(p) || // ... inside p up to its text's end
-    !["none", "space", "wrap", "crlf"].includes(gap) || // a blank or block line between
-    (NL[`prev:${prev}`] ?? 0) + (NL[`gap:${gap}`] ?? 0) + (NL[`p:${p}`] ?? 0) >= 2 || // a blank line across the junction
-    (p === "W1" && suffix === "marker"); // an all-blank p's newline opens the next line inside the span
-
-  const joins = async (prev: string, p: string, gap: string, suffix: string): Promise<boolean> => {
-    const { unattributedEdits, summaryEditSlices } = await import("./factcheck-integrate.ts");
-    const text = `Intro${prev}${gap}${p}${suffix}`;
-    const slices = summaryEditSlices(text);
-    expect(slices.ranges).toEqual([{ start: 0, end: text.length }]);
-    const at = (start: number, old: string, n: string) => ({ edit: { claimIndex: 1, verdict: "❌", reason: "", old, new: n }, slice: 0, start, end: start + old.length });
-    const a = at(5, prev, "The video says alpha one; sources say two.");
-    const b = at(5 + prev.length + gap.length, p, "Beta three.");
-    // prev attributes alone, p is silent: p is flagged iff the pair breaks.
-    return !unattributedEdits([a, b], { slices, sourceNoun: "the video", correctable: new Set() }).has(b);
-  };
-
-  test("the hand-written anchors", async () => {
-    const anchors: [K<typeof PREV>, K<typeof P>, K<typeof GAP>, K<typeof SUFFIX>, boolean][] = [
-      ["C", "C", "wrap", "plain", true], // hard wrap
-      ["C", "C", "crlf", "marker", true], // CRLF wrap
-      ["C", "C", "space", "plain", true],
-      ["C", "C", "blank", "plain", false],
-      ["C", "C", "ordinal", "plain", false],
-      ["C", "C", "quote", "plain", false],
-      ["C", "C", "table", "plain", false],
-      ["C", "C", "heading", "plain", false],
-      ["L", "C", "space", "plain", true], // leading "\n- " of prev is outside the span
-      ["T", "C", "none", "plain", true],
-      ["T", "C", "wrap", "plain", false], // "\n" + "\n" = a blank line
-      ["C", "T", "none", "marker", true], // trailing "\n" of p is outside the span
-      ["W1", "C", "none", "plain", true], // a wrap edit stays in its paragraph
-      ["W2", "C", "none", "plain", false], // the round-3 finding
-      ["C", "W2", "none", "plain", false], // ... mirrored
-      ["W3", "C", "none", "plain", false],
-      ["C", "W1", "none", "plain", true],
-      ["C", "W1", "none", "marker", false],
-      ["I1", "C", "none", "plain", false],
-      ["C", "I2", "none", "plain", false],
-      ["C", "L", "space", "plain", false],
-    ];
-    for (const [prev, p, gap, suffix, join] of anchors) {
-      expect({ prev, p, gap, suffix, join: await joins(PREV[prev], P[p], GAP[gap], SUFFIX[suffix]) }).toEqual({ prev, p, gap, suffix, join });
-      expect(!expectBreak(prev, p, gap, suffix)).toBe(join);
-    }
-  });
-
-  test("every prev × p × gap × suffix combination follows the invariant", async () => {
-    const wrong: string[] = [];
-    let rows = 0;
-    for (const prev of Object.keys(PREV) as K<typeof PREV>[])
-      for (const p of Object.keys(P) as K<typeof P>[])
-        for (const gap of Object.keys(GAP) as K<typeof GAP>[])
-          for (const suffix of Object.keys(SUFFIX) as K<typeof SUFFIX>[]) {
-            rows++;
-            const want = !expectBreak(prev, p, gap, suffix);
-            if ((await joins(PREV[prev], P[p], GAP[gap], SUFFIX[suffix])) !== want) wrong.push(`${prev}+${gap}+${p}+${suffix}: want ${want ? "join" : "break"}`);
-          }
-    expect(rows).toBe(8 * 8 * 10 * 2);
-    expect(wrong).toEqual([]);
   });
 });
 

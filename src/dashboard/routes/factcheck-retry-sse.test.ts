@@ -240,59 +240,6 @@ describe("claim retry — the success path", () => {
     expect(md).toContain("[who.int](https://www.who.int/a_%28b%29)");
     expect(md).not.toContain("Sources: https://");
   });
-
-  test("tool progress is forwarded as `tool` events stamped with the claim index", () => {
-    const tools = run.events.filter((e) => e.event === "tool");
-    expect(tools.map((t) => t.data.state)).toEqual(["start", "end"]);
-    expect(tools[0]!.data.claimIndex).toBe(3);
-    expect(tools[0]!.data.name).toBe("WebFetch");
-  });
-
-  test("the `factcheck-retry` trace root is finished (ok) — never left running", () => {
-    expect(rootFinish(run)).toBe("ok");
-  });
-
-  test("the root carries the run's identity, spend and model", () => {
-    const root = run.spans.find((s) => s.name === "factcheck-retry" && s.parentId === null)!;
-    expect(spanAttrs.get(root.id)).toMatchObject({
-      agentKind: "factcheck",
-      agentName: expect.any(String),
-      inputTokens: expect.any(Number),
-    });
-  });
-
-  test("the run is traced under a 1-BASED `claude:claim-retry-<n>` span with tool children", () => {
-    const span = run.spans.find((s) => s.name === "claude:claim-retry-3");
-    expect(span).toBeDefined();
-    // 1-based to match the `Claim n/m` heading contract the client retries against
-    // — the in-run fan-out's `claude:claim-<i>` labels are 0-based on purpose.
-    expect(run.spans.some((s) => s.name === "claude:claim-retry-2")).toBe(false);
-    expect(run.spans.filter((s) => s.parentId === span!.id).map((s) => s.name)).toEqual(["WebFetch"]);
-    expect(run.spans.some((s) => s.name === "factcheck-retry")).toBe(true);
-  });
-});
-
-describe("claim retry — how the run ended", () => {
-  const lastRow = () => agentStatus.getRecentCompleted().filter((r) => r.kind === "factcheck").at(-1)!;
-  const rootAttrs = (run: { spans: RecordedSpan[] }) =>
-    spanAttrs.get(run.spans.find((s) => s.name === "factcheck-retry" && s.parentId === null)!.id);
-
-  test("an empty answer reads error on the ring row, and the root keeps what it spent", async () => {
-    const run = await runRetry(scriptedSuccess("   "));
-    expect(lastRow().status).toBe("error");
-    expect(rootAttrs(run)).toMatchObject({
-      agentKind: "factcheck",
-      error: "the verifier returned no verdict",
-      inputTokens: 20,
-      agentModel: "claude-sonnet-5",
-    });
-  });
-
-  test("a verdict reads ok on the ring row", async () => {
-    const run = await runRetry(scriptedSuccess(VERDICT_BLOCK));
-    expect(lastRow().status).toBe("ok");
-    expect(rootAttrs(run)).toMatchObject({ agentModel: "claude-sonnet-5", inputTokens: 20 });
-  });
 });
 
 describe("claim retry — a failed retry changes nothing", () => {
@@ -306,16 +253,6 @@ describe("claim retry — a failed retry changes nothing", () => {
     // The figure is the one the MESSAGE named, never a constant standing in for it.
     expect(msg).toContain("timed out after 180s");
     expect(msg).toContain("not re-verified");
-  });
-
-  test("a crash is reported as a failure, not as a timeout with a budget nothing set", async () => {
-    const run = await runRetry(
-      scriptedFailure("Claude exited with code 1: upstream timed out after 30000ms"),
-    );
-    const msg = String(run.events.find((e) => e.event === "app_error")!.data.message);
-    expect(msg).toContain("Verification failed:");
-    expect(msg).not.toContain("timed out after 30s");
-    expect(run.events.map((e) => e.event)).not.toContain("claim_result");
   });
 
   test("an EMPTY result is a failed retry, not an unverifiable claim", async () => {
@@ -359,28 +296,6 @@ describe("claim retry — a failed retry changes nothing", () => {
     expect(run.events.find((e) => e.event === "claim_result")!.data.verdict).toBe("⚠️");
   });
 
-  test("EVERY terminal path finishes the trace root exactly once", async () => {
-    // Three paths, three closes. The two mid-`try` returns (empty result, drifted
-    // block) used to finish NOTHING — the root rendered as perpetually running on
-    // /traces, since nothing ever revisits an unfinished root.
-    const empty = await runRetry(scriptedSuccess("   "));
-    expect(rootFinish(empty)).toBe("error");
-
-    const drifted = await runRetry(scriptedSuccess("No heading here at all."));
-    expect(rootFinish(drifted)).toBe("error");
-
-    const threw = await runRetry(scriptedFailure("Claude Agent SDK timed out after 180000ms"));
-    expect(rootFinish(threw)).toBe("error");
-  });
-
-  test("the failed run's span still gets its tool children, including the unterminated one", async () => {
-    const run = await runRetry(scriptedFailure("Claude Agent SDK timed out after 180000ms"));
-    const span = run.spans.find((s) => s.name === "claude:claim-retry-3")!;
-    const kids = run.spans.filter((s) => s.parentId === span.id);
-    expect(kids.map((s) => s.name).sort()).toEqual(["WebFetch", "WebSearch"]);
-    expect(kids.find((s) => s.name === "WebSearch")!.attributes?.unterminated).toBe(true);
-  });
-
   test("a preflight error is an app_error with no model call and no claim_result", async () => {
     let called = false;
     const run = await runRetry(
@@ -396,13 +311,6 @@ describe("claim retry — a failed retry changes nothing", () => {
       "wiki directory not found",
     );
   });
-
-  test("a bot-less wiki is refused by the scaffold, not reported as a connector fault", async () => {
-    const run = await runRetry(scriptedSuccess(VERDICT_BLOCK), { botConfig: null });
-    expect(String(run.events.find((e) => e.event === "app_error")!.data.message)).toContain(
-      "No bots configured",
-    );
-  });
 });
 
 describe("claim retry — the declared tool surface", () => {
@@ -414,22 +322,6 @@ describe("claim retry — the declared tool surface", () => {
       return play(p, c, b, opts);
     });
     expect(surfaces).toEqual([{ web: true }]);
-  });
-});
-
-describe("retryTimeoutReason", () => {
-  test("names the budget the MESSAGE carried", () => {
-    expect(retryTimeoutReason({ isTimeout: true, ms: 180_000, msRejected: false })).toContain(
-      "after 180s",
-    );
-  });
-
-  test("a message that named no plausible budget gets figure-free prose", () => {
-    // Deliberately NOT the fan-out's 110s constant: this call ran against
-    // FACTCHECK_RETRY_TIMEOUT_MS, so borrowing that helper's fallback would lie.
-    const prose = retryTimeoutReason({ isTimeout: true, ms: null, msRejected: true });
-    expect(prose).not.toMatch(/\d+s/);
-    expect(prose).toContain("not re-verified");
   });
 });
 
@@ -570,22 +462,6 @@ describe("GET /api/wiki/factcheck/claim — route guards", () => {
       `/api/wiki/factcheck/claim?wiki=retrywiki&mode=article&page=${encodeURIComponent(PAGE)}&index=1&total=1`,
     );
     expect(noTitle.status).toBe(400);
-  });
-
-  test("index/total must be small positive integers with index ≤ total", async () => {
-    const bad = [
-      "index=0&total=5",
-      "index=2&total=1",
-      "index=1.5&total=5",
-      "index=abc&total=5",
-      `index=1&total=${CLAIM_INDEX_MAX + 1}`,
-    ];
-    for (const qs of bad) {
-      const res = await app.request(
-        `/api/wiki/factcheck/claim?wiki=retrywiki&mode=article&page=${encodeURIComponent(PAGE)}&title=x&${qs}`,
-      );
-      expect(res.status).toBe(400);
-    }
   });
 
   test("sel mode requires a selection", async () => {

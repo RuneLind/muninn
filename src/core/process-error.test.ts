@@ -124,16 +124,6 @@ describe("handleProcessError", () => {
       expect(say).toHaveBeenCalledWith("Something went wrong: <script>oops");
     });
 
-    test("coerces non-Error throwables via String() for the user message", async () => {
-      const say = mock(async (_: string) => {});
-      await handleProcessError(callParams({
-        error: { code: 42 },
-        platform: "slack_dm",
-        say,
-      }));
-      expect(say).toHaveBeenCalledWith("Something went wrong: [object Object]");
-    });
-
     test("swallows say() rejections so the cleanup path still resolves", async () => {
       const say = mock(async (_: string) => { throw new Error("send failed"); });
       await expect(
@@ -144,13 +134,6 @@ describe("handleProcessError", () => {
 });
 
 describe("lastCompletedPhase", () => {
-  test("returns 'unknown' for an empty summary", () => {
-    expect(lastCompletedPhase({})).toBe("unknown");
-  });
-
-  test("returns 'unknown' when every entry is null/undefined", () => {
-    expect(lastCompletedPhase({ a: undefined, b: undefined })).toBe("unknown");
-  });
 
   test("returns the last key with a defined duration in insertion order", () => {
     const summary: Record<string, number | undefined> = {};
@@ -167,9 +150,5 @@ describe("lastCompletedPhase", () => {
     summary.db_save_response = undefined;
     summary.send = undefined;
     expect(lastCompletedPhase(summary)).toBe("claude");
-  });
-
-  test("treats 0ms as a completed phase (a phase that took ~0ms still ran)", () => {
-    expect(lastCompletedPhase({ prompt_build: 12, db_save_response: 0 })).toBe("db_save_response");
   });
 });

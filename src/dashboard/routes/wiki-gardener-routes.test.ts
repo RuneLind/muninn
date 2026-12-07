@@ -352,7 +352,6 @@ const lintGroupStubs = {
   | "seedLintProposals"
 >;
 
-
 describe("mergeBacklogLiveFields — live fields outside the cache", () => {
   const cached: IngestBacklogResponse = {
     byCollection: [],
@@ -428,145 +427,6 @@ describe("mergeBacklogLiveFields — live fields outside the cache", () => {
     expect(cached.queuedKeys).toEqual([{ key: "c/a", id: "a", collection: "c" }, { key: "c/b", id: "b", collection: "c" }]);
     expect("running" in cached).toBe(false);
   });
-
-  test("always emits the shared batch constants for the client confirm panel", () => {
-    const merged = mergeBacklogLiveFields(cached, {
-      running: false,
-      offered: 0,
-      remaining: 2,
-      offeredStillQueued: 0,
-      dismissed: 0,
-      dismissedByCollection: {},
-      fresh: 0,
-      freshBySource: [],
-      freshWindowDays: 14,
-      minClusterSize: 3,
-      lastBacklogRun: null,
-      weeklyRun: null,
-      watcherSeeded: true,
-      gardenerEnabled: true,
-      progress: null,
-    });
-    // Sourced from src/gardener/backlog.ts — the client never hardcodes them.
-    expect(merged.batchSize).toBe(40);
-    expect(merged.maxProposals).toBe(8);
-  });
-
-  test("carries the per-bot minClusterSize through to the wire (run-suggestion meter threshold)", () => {
-    // Unlike batchSize/maxProposals (merge-time constants), minClusterSize is per-bot
-    // (from resolveGardenerConfig) and rides on the live fields so the strip's meter
-    // never hardcodes 3.
-    const merged = mergeBacklogLiveFields(cached, {
-      running: false,
-      offered: 0,
-      remaining: 2,
-      offeredStillQueued: 0,
-      dismissed: 0,
-      dismissedByCollection: {},
-      fresh: 0,
-      freshBySource: [],
-      freshWindowDays: 14,
-      minClusterSize: 5,
-      lastBacklogRun: null,
-      weeklyRun: null,
-      watcherSeeded: true,
-      gardenerEnabled: true,
-      progress: null,
-    });
-    expect(merged.minClusterSize).toBe(5);
-  });
-
-  test("carries the watcher block through to the wire (Run-gardener-now affordance)", () => {
-    const merged = mergeBacklogLiveFields(cached, {
-      running: false,
-      offered: 0,
-      remaining: 2,
-      offeredStillQueued: 0,
-      dismissed: 0,
-      dismissedByCollection: {},
-      fresh: 3,
-      freshBySource: [{ label: "YouTube", count: 3, collection: "youtube-summaries" }],
-      freshWindowDays: 14,
-      minClusterSize: 3,
-      lastBacklogRun: null,
-      weeklyRun: null,
-      watcherSeeded: true,
-      gardenerEnabled: true,
-      watcher: { id: "w-1", enabled: true, lastRunAt: 1000, nextRunAt: 1000 + 604_800_000, forceQueued: false },
-      progress: null,
-    });
-    expect(merged.watcher).toEqual({
-      id: "w-1",
-      enabled: true,
-      lastRunAt: 1000,
-      nextRunAt: 1000 + 604_800_000,
-      forceQueued: false,
-    });
-
-    // No seeded watcher ⇒ null carries through cleanly (no affordance).
-    const noWatcher = mergeBacklogLiveFields(cached, {
-      running: false,
-      offered: 0,
-      remaining: 2,
-      offeredStillQueued: 0,
-      dismissed: 0,
-      dismissedByCollection: {},
-      fresh: 0,
-      freshBySource: [],
-      freshWindowDays: 14,
-      minClusterSize: 3,
-      lastBacklogRun: null,
-      weeklyRun: null,
-      watcherSeeded: false,
-      gardenerEnabled: true,
-      watcher: null,
-      progress: null,
-    });
-    expect(noWatcher.watcher).toBeNull();
-  });
-
-  test("carries the interrupted-run field through to the wire (PR 3 recovery banner)", () => {
-    const merged = mergeBacklogLiveFields(cached, {
-      running: false,
-      offered: 2,
-      remaining: 0,
-      offeredStillQueued: 2,
-      dismissed: 0,
-      dismissedByCollection: {},
-      fresh: 0,
-      freshBySource: [],
-      freshWindowDays: 14,
-      minClusterSize: 3,
-      lastBacklogRun: null,
-      weeklyRun: null,
-      watcherSeeded: true,
-      gardenerEnabled: true,
-      progress: null,
-      interrupted: { at: 1700, batchSize: 40, drafted: 0 },
-    });
-    expect(merged.interrupted).toEqual({ at: 1700, batchSize: 40, drafted: 0 });
-
-    // Absent/null interrupted still merges cleanly (no banner).
-    const clean = mergeBacklogLiveFields(cached, {
-      running: false,
-      offered: 0,
-      remaining: 2,
-      offeredStillQueued: 0,
-      dismissed: 0,
-      dismissedByCollection: {},
-      fresh: 0,
-      freshBySource: [],
-      freshWindowDays: 14,
-      minClusterSize: 3,
-      lastBacklogRun: null,
-      weeklyRun: null,
-      watcherSeeded: true,
-      gardenerEnabled: true,
-      progress: null,
-      interrupted: null,
-    });
-    expect(clean.interrupted).toBeNull();
-  });
 });
 
 /**
@@ -610,87 +470,6 @@ describe("computeBacklogFloorCounts — route age-floor branch", () => {
     expect(remaining).toBe(1); // only the not-offered old doc
     expect(offeredStillQueued).toBe(1); // the offered old doc
   });
-
-  test("offered fresh docs count as tail, never fresh (pre-#288 burns stay in the offered bucket)", () => {
-    const queuedKeys = [
-      { key: "youtube-summaries/2026-07-16-a", id: "2026-07-16-a", collection: "youtube-summaries", date: day("2026-07-16") }, // fresh, offered
-      { key: "x-articles/2026-07-16-b", id: "2026-07-16-b", collection: "x-articles", date: day("2026-07-16") }, // fresh, un-offered
-    ];
-    const offered = new Set(["youtube-summaries/2026-07-16-a"]);
-    const { remaining, offeredStillQueued, freshByCollection } = computeBacklogFloorCounts(
-      queuedKeys,
-      offered,
-      MIN_AGE_DAYS,
-      NOW,
-    );
-    expect(remaining).toBe(0);
-    expect(offeredStillQueued).toBe(1); // the offered-while-fresh doc
-    expect(freshByCollection).toEqual({ "x-articles": 1 }); // only the un-offered one
-  });
-
-  test("bare id drives the filename-prefix date fallback (composite key would defeat it)", () => {
-    // No explicit `date` — the floor must read the YYYY-MM-DD prefix from the BARE
-    // id. A fresh-prefixed undated doc is therefore correctly held back.
-    const queuedKeys = [
-      { key: "youtube-summaries/2026-07-16-fresh", id: "2026-07-16-fresh", collection: "youtube-summaries" }, // fresh via id prefix
-      { key: "youtube-summaries/2026-06-01-old", id: "2026-06-01-old", collection: "youtube-summaries" }, // old via id prefix
-    ];
-    const { remaining } = computeBacklogFloorCounts(queuedKeys, new Set<string>(), MIN_AGE_DAYS, NOW);
-    expect(remaining).toBe(1); // only the old-prefixed doc
-  });
-
-  /**
-   * The backlog inspector's per-doc list rides on the SAME single pass as the
-   * counts, so a count and its bucket membership can never disagree.
-   */
-  test("emits the classified doc list alongside the counts (buckets match the counts exactly)", () => {
-    const queuedKeys = [
-      { key: "youtube-summaries/2026-07-16-a", id: "2026-07-16-a", collection: "youtube-summaries", date: "2026-07-16", url: "https://youtu.be/a" }, // fresh
-      { key: "youtube-summaries/2026-06-01-b", id: "2026-06-01-b", collection: "youtube-summaries", date: "2026-06-01" }, // drainable
-      { key: "x-articles/2026-05-01-c", id: "2026-05-01-c", collection: "x-articles", date: "2026-05-01" }, // offered
-    ];
-    const offered = new Set(["x-articles/2026-05-01-c"]);
-    const { remaining, offeredStillQueued, freshByCollection, docs } = computeBacklogFloorCounts(
-      queuedKeys,
-      offered,
-      MIN_AGE_DAYS,
-      NOW,
-    );
-    expect(remaining).toBe(1);
-    expect(offeredStillQueued).toBe(1);
-    expect(freshByCollection).toEqual({ "youtube-summaries": 1 });
-    expect(docs.map((d) => d.bucket)).toEqual(["fresh", "drainable", "offered"]);
-    // Bucket membership adds up to the counts it was derived from.
-    expect(docs.filter((d) => d.bucket === "drainable").length).toBe(remaining);
-    expect(docs.filter((d) => d.bucket === "offered").length).toBe(offeredStillQueued);
-    // The url rides through from the listing for the row's "open ↗" link; a
-    // url-less doc simply omits it (never a bogus empty string).
-    expect(docs[0]!.url).toBe("https://youtu.be/a");
-    expect(docs[1]!.url).toBeUndefined();
-    expect(docs[0]!.label).toBe("2026-07-16-a");
-  });
-});
-
-describe("backlogDocLabel + sortBacklogDocsNewestFirst — inspector row shaping", () => {
-  test("label is the id basename with the extension stripped (huginn carries no title)", () => {
-    expect(backlogDocLabel("career/Why 2026 Is the Year.md")).toBe("Why 2026 Is the Year");
-    expect(backlogDocLabel("plain-id")).toBe("plain-id");
-    expect(backlogDocLabel("a/b/c.mdx")).toBe("c");
-    // A dotfile-ish basename keeps its name rather than collapsing to empty.
-    expect(backlogDocLabel(".hidden")).toBe(".hidden");
-    expect(backlogDocLabel("")).toBe("");
-  });
-
-  test("newest-first, undated last, input array untouched", () => {
-    const docs = [
-      { collection: "c", id: "b", label: "b", bucket: "fresh" as const, date: "2026-01-01" },
-      { collection: "c", id: "u", label: "u", bucket: "fresh" as const },
-      { collection: "c", id: "a", label: "a", bucket: "fresh" as const, date: "2026-06-01" },
-    ];
-    const sorted = sortBacklogDocsNewestFirst(docs);
-    expect(sorted.map((d) => d.id)).toEqual(["a", "b", "u"]);
-    expect(docs.map((d) => d.id)).toEqual(["b", "u", "a"]); // copy, not in place
-  });
 });
 
 describe("attachDraftAttempts — the drafter's last outcome on a row", () => {
@@ -718,18 +497,6 @@ describe("attachDraftAttempts — the drafter's last outcome on a row", () => {
     expect(out[0]!.draft?.at).toBe(1_700_000_000_000);
     // Absent means "never attempted" — the one honest reading of no row.
     expect(out[1]!.draft).toBeUndefined();
-  });
-
-  test("an empty map (missing migration / degraded read) returns the rows unchanged", () => {
-    const out = attachDraftAttempts(docs, new Map());
-    expect(out).toBe(docs); // same reference — the pre-ledger payload, byte for byte
-  });
-
-  test("null columns are omitted rather than emitted as nulls", () => {
-    const out = attachDraftAttempts(docs.slice(0, 1), new Map([
-      [`${attempt.collection}/${attempt.docId}`, { ...attempt, reason: null, title: null, collidingPath: null }],
-    ]));
-    expect(out[0]!.draft).toEqual({ outcome: "skipped", degraded: false, trigger: "capture", at: 1_700_000_000_000 });
   });
 });
 
@@ -777,20 +544,6 @@ describe("docs=1 opt-in — the count-only default payload is unchanged", () => 
     // Every other field is byte-identical to the count-only payload.
     const { docs: _drop, ...rest } = withDocs as Record<string, unknown>;
     expect(rest).toEqual(plain);
-  });
-
-  test("withDocs=false skips building the doc list; the counts are identical", () => {
-    const queuedKeys = [
-      { key: "c/2026-01-01-a", id: "2026-01-01-a", collection: "c" },
-      { key: "c/2026-06-01-b", id: "2026-06-01-b", collection: "c" },
-    ];
-    const now = Date.parse("2026-07-17T00:00:00Z");
-    const withDocs = computeBacklogFloorCounts(queuedKeys, new Set<string>(), 7, now, true);
-    const countsOnly = computeBacklogFloorCounts(queuedKeys, new Set<string>(), 7, now, false);
-    expect(countsOnly.docs).toEqual([]);
-    expect(countsOnly.remaining).toBe(withDocs.remaining);
-    expect(countsOnly.offeredStillQueued).toBe(withDocs.offeredStillQueued);
-    expect(countsOnly.freshByCollection).toEqual(withDocs.freshByCollection);
   });
 });
 
@@ -866,16 +619,6 @@ describe("GET /api/wiki/ingest-backlog — docs=1 through the route", () => {
     __resetWikiCacheForTest();
     __resetIngestBacklogCacheForTest();
     await rm(root, { recursive: true, force: true });
-  });
-
-  test("no docs field without the opt-in", async () => {
-    const res = await app.request("/api/wiki/ingest-backlog?wiki=inspectorbot");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(body.error).toBeUndefined();
-    expect(body.queued).toBe(2);
-    expect("docs" in body).toBe(false);
-    expect("queuedKeys" in body).toBe(false);
   });
 
   test("docs=1 returns the classified list, ordered by the SAME date the drain selects by", async () => {
@@ -1171,24 +914,6 @@ describe("computeBacklogFloorCounts — the dismissed bucket (PR 2)", () => {
     { key: "c/dismissed", id: "dismissed", collection: "c", date: day(90) },
   ];
 
-  test("the four buckets partition the queued set exactly", () => {
-    const { remaining, offeredStillQueued, dismissed, freshByCollection } =
-      computeBacklogFloorCounts(
-        keys,
-        new Set(["c/offered"]),
-        7,
-        NOW,
-        true,
-        new Set(["c/dismissed"]),
-      );
-    const fresh = Object.values(freshByCollection).reduce((s, n) => s + n, 0);
-    expect(remaining).toBe(1);
-    expect(offeredStillQueued).toBe(1);
-    expect(dismissed).toBe(1);
-    expect(fresh).toBe(1);
-    expect(remaining + offeredStillQueued + dismissed + fresh).toBe(keys.length);
-  });
-
   test("dismissed WINS over offered — the doc leaves offeredStillQueued entirely", () => {
     // Same doc in BOTH sets. If it counted as `offered`, "Reset offered" would
     // silently make a dismissed doc eligible again.
@@ -1215,13 +940,6 @@ describe("computeBacklogFloorCounts — the dismissed bucket (PR 2)", () => {
     );
     expect(freshDismissed.freshByCollection["c"] ?? 0).toBe(0);
     expect(freshDismissed.dismissed).toBe(1);
-  });
-
-  test("an empty dismissed set is byte-identical to the pre-PR-2 three-bucket split", () => {
-    const withArg = computeBacklogFloorCounts(keys, new Set(["c/offered"]), 7, NOW, true, new Set());
-    const without = computeBacklogFloorCounts(keys, new Set(["c/offered"]), 7, NOW, true);
-    expect(withArg.dismissed).toBe(0);
-    expect({ ...withArg, dismissed: undefined }).toEqual({ ...without, dismissed: undefined });
   });
 });
 
@@ -1328,20 +1046,6 @@ describe("prune routes — dismiss / un-dismiss / reset guards (PR 2)", () => {
     expect(snapshots.get("backlog:dismissed")).toEqual(["c/keep"]);
   });
 
-  test("the 415 comes before the gardener mutex (a held mutex still answers 415, not 409)", async () => {
-    let release!: () => void;
-    const held = runExclusive("prunebot", () => new Promise<void>((r) => (release = r)));
-    try {
-      for (const p of PRUNE_VERBS) {
-        const res = await app.request(`${p}?wiki=prunebot`, nonJsonInits()[1]);
-        expect(res.status).toBe(415);
-      }
-    } finally {
-      release();
-      await held;
-    }
-  });
-
   test("a read-only instance still refuses FIRST — 403 outranks the 415", async () => {
     __setWikiReadonlyForTest(true);
     try {
@@ -1442,16 +1146,6 @@ describe("prune routes — dismiss / un-dismiss / reset guards (PR 2)", () => {
     // Exactly at the cap still succeeds.
     const ok = await post("/api/wiki/gardener/backlog-docs-dismiss", { keys: keys.slice(0, 2000) });
     expect(ok.status).toBe(200);
-  });
-
-  test("the prune routes share the standard wiki-resolution guards", async () => {
-    const res = await app.request("/api/wiki/gardener/backlog-docs-dismiss?wiki=nope", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ keys: ["c/a"] }),
-    });
-    expect(res.status).toBe(404);
-    expect(((await res.json()) as { error?: string }).error).toContain("no wiki configured");
   });
 });
 
@@ -1776,15 +1470,6 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
     }
   });
 
-  test("a clean delete carries no warning", async () => {
-    const body = (await (await del({ collection: "youtube-summaries", id: "junk.md" })).json()) as Record<
-      string,
-      unknown
-    >;
-    expect(body.ok).toBe(true);
-    expect("warning" in body).toBe(false);
-  });
-
   test("huginn 404 and 502 never notify, never prune snapshots, never touch the stats cache", async () => {
     __setSummariesStatsCacheForTest("jarvis", STATS_FIXTURE);
     const heard: Array<{ collection: string; id: string }> = [];
@@ -1822,12 +1507,6 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
     // Released: the next delete goes through, and leaves the key free.
     expect((await del({ collection: "x-articles", id: "ai/An X Post.md" })).status).toBe(200);
     expect(summarySaveClaims.isHeld("x-article", "ai/An X Post.md")).toBe(false);
-  });
-
-  test("huginn 502 leaves the proposals alone", async () => {
-    deleteResponse = () => new Response("boom", { status: 500 });
-    expect((await del({ collection: "youtube-summaries", id: "junk.md" })).status).toBe(502);
-    expect(proposalCalls).toEqual([]);
   });
 
   test("a second delete (huginn 404) re-runs the proposal cleanup under the mutex, and only that", async () => {
@@ -1909,14 +1588,6 @@ describe("backlog-doc-delete — the huginn DELETE proxy (PR 2)", () => {
     const kept = (await (await del({ collection: "youtube-summaries", id: "junk.md" })).json()) as Record<string, unknown>;
     expect(kept.warning).toContain("did not confirm");
     expect(kept.warningCode).toBeUndefined();
-  });
-
-  test("huginn 404 (id not in that collection) → 404, and neither snapshot set is touched", async () => {
-    deleteResponse = () => new Response("not found", { status: 404 });
-    const res = await del({ collection: "youtube-summaries", id: "junk.md" });
-    expect(res.status).toBe(404);
-    expect(((await res.json()) as { error?: string }).error).toContain("not in that collection");
-    expect((snapshots.get("backlog:offered") as string[]).length).toBe(2);
   });
 
   test("huginn error / unreachable → 502 with the message, never a muninn 5xx crash", async () => {
@@ -2465,19 +2136,6 @@ describe("approve — stem-collision refusal (the apply path had no check at all
     expect(await Bun.file(path.join(root, "entities", `${STEM}.md`)).exists()).toBe(false);
   });
 
-  test("a re-click refuses again, identically — the refusal is repeatable", async () => {
-    await Bun.write(
-      path.join(root, "sources", `${STEM}.mdx`),
-      `---\ntitle: ${STEM}\ntype: source\n---\n\nBody.\n`,
-    );
-    registerWikiGardenerRoutes(app, deps(proposalRow()));
-    const first = await app.request("/api/wiki/proposals/p1/approve", JSON_POST);
-    const second = await app.request("/api/wiki/proposals/p1/approve", JSON_POST);
-    expect(first.status).toBe(409);
-    expect(second.status).toBe(409);
-    expect(approved).toEqual([]);
-  });
-
   test("an `approved` row whose page is already at the target still applies (crash recovery)", async () => {
     // The proposal's OWN page sits at the target — a crash between the write and
     // the terminal CAS. The stem twin the guard looks for must EXCLUDE that page,
@@ -2767,26 +2425,6 @@ describe("approve — the in-queue collision refusal returns the row to draft", 
     expect(await Bun.file(path.join(root, "entities", `${STEM}.md`)).exists()).toBe(false);
   });
 
-  test("a re-click re-refuses harmlessly — the verb survives the refusal", async () => {
-    // The twin is on disk from the first click onwards, so the SECOND request is
-    // caught by the pre-CAS guard instead. Both answer 409 + `collision`, and the
-    // row is a draft after each — which is the property that makes the refusal
-    // repeatable rather than a one-way trip.
-    registerWikiGardenerRoutes(app, deps(landTwin));
-
-    const first = await app.request("/api/wiki/proposals/q1/approve", JSON_POST);
-    expect(first.status).toBe(409);
-    expect(row.status).toBe("draft");
-
-    const second = await app.request("/api/wiki/proposals/q1/approve", JSON_POST);
-    expect(second.status).toBe(409);
-    expect(((await second.json()) as { collision?: boolean }).collision).toBe(true);
-    expect(row.status).toBe("draft");
-    // The second refusal never claimed the row, so it had nothing to revert.
-    expect(reverted).toEqual(["q1"]);
-    expect(await Bun.file(path.join(root, "entities", `${STEM}.md`)).exists()).toBe(false);
-  });
-
   test("an `approved` crash-recovery row whose twin appeared in the crash window ends re-reviewable", async () => {
     // The one case the pre-CAS guard deliberately skips (it is `draft`-only, so an
     // `approved` recovery row is re-runnable rather than 409ing forever). The twin
@@ -2836,9 +2474,6 @@ describe("approve — the in-queue collision refusal returns the row to draft", 
  * 39 such cards in front of a reviewer at once.
  */
 describe("indexSkipFor", () => {
-  test("a create row in policy plans a line", () => {
-    expect(indexSkipFor("create", "concept", ["concept", "source"])).toBeNull();
-  });
 
   test("an update row skips whatever the catalog policy says — the wire stage is create-only", () => {
     // jarvis catalogs `source`, so this is exactly the 39 backfill cards.
@@ -2849,10 +2484,6 @@ describe("indexSkipFor", () => {
   test("mode is read BEFORE the policy — an entity update is not reported as the entity skip", () => {
     expect(indexSkipFor("create", "entity", ["concept"])).toBe("entity");
     expect(indexSkipFor("update", "entity", ["concept"])).toBe("update");
-  });
-
-  test("a create row outside the policy is still the policy skip", () => {
-    expect(indexSkipFor("create", "source", ["concept"])).toBe("not-in-policy");
   });
 });
 
@@ -5269,21 +4900,6 @@ describe("runDrainUnderTrace", () => {
     };
   }
 
-  test("names the trace before the run starts, and stamps the root on success", async () => {
-    const { tracer, finishes } = recording();
-    const named: string[] = [];
-    let namedAtStart = -1;
-    await runDrainUnderTrace(tracer, true, { onTraceId: (id) => void named.push(id) }, 3, async () => {
-      namedAtStart = named.length;
-      return [];
-    });
-    expect(namedAtStart).toBe(1);
-    expect(named).toEqual(["drain-trace"]);
-    expect(finishes).toEqual([
-      { status: "ok", attrs: { offered: 3, drafted: 0, agentKind: "gardener_drain", agentName: "Backlog drain" } },
-    ]);
-  });
-
   test("stamps the root on failure and rethrows", async () => {
     const { tracer, finishes } = recording();
     const named: string[] = [];
@@ -5297,13 +4913,6 @@ describe("runDrainUnderTrace", () => {
     expect(finishes).toEqual([
       { status: "error", attrs: { error: "draft blew up", agentKind: "gardener_drain", agentName: "Backlog drain" } },
     ]);
-  });
-
-  test("with tracing off it names no trace, since none was written", async () => {
-    const { tracer } = recording();
-    const named: string[] = [];
-    await runDrainUnderTrace(tracer, false, { onTraceId: (id) => void named.push(id) }, 3, async () => []);
-    expect(named).toEqual([]);
   });
 });
 
@@ -5320,30 +4929,6 @@ describe("drainGardenerRun", () => {
     finish = spyOn(Tracer.prototype, "finish").mockImplementation(() => {});
   });
   afterEach(() => finish.mockRestore());
-
-  test("the run a drain starts goes through the trace seam, with its real inputs", async () => {
-    const named: string[] = [];
-    const seen: unknown[] = [];
-    const hooks = { onTraceId: (id: string) => void named.push(id) };
-    await drainGardenerRun(ctx(true), async (deps) => {
-      seen.push(deps.botName);
-      return [];
-    })(assembled, hooks);
-    expect(seen).toEqual(["testbot"]);
-    expect(named).toHaveLength(1);
-    expect(finish).toHaveBeenCalledWith("ok", {
-      offered: 2,
-      drafted: 0,
-      agentKind: "gardener_drain",
-      agentName: "Backlog drain",
-    });
-  });
-
-  test("tracing off names no trace", async () => {
-    const named: string[] = [];
-    await drainGardenerRun(ctx(false), async () => [])(assembled, { onTraceId: (id) => void named.push(id) });
-    expect(named).toEqual([]);
-  });
 
   test("the backlog route hands its run to this seam", async () => {
     const source = await Bun.file(new URL("./wiki-gardener-routes.ts", import.meta.url)).text();

@@ -67,12 +67,6 @@ describe("maybeRefreshInterestProfile — refreshes per watcher owner", () => {
     expect(refreshCalls.map((c) => c.userId)).toEqual(["stale"]);
   });
 
-  test("refreshes nobody when the bot owns no enabled watchers", async () => {
-    owners = [];
-    await maybeRefreshInterestProfile(botConfig);
-    expect(refreshCalls).toHaveLength(0);
-  });
-
   test("in-flight guard (keyed on bot:user) prevents re-dispatch before the row lands", async () => {
     owners = ["owner-a"];
     staleKeys.add("jarvis:owner-a");

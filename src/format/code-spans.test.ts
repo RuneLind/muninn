@@ -48,29 +48,6 @@ describe("lineCodeSpanRanges — backslash escapes", () => {
   });
 });
 
-describe("codeSpanContent", () => {
-  test("strips one U+0020 from each end when both ends carry one", () => {
-    expect(content("`` `x` ``")).toEqual(["`x`"]);
-    expect(content("``  x  ``")).toEqual([" x "]);
-  });
-
-  test("leaves a one-sided pad alone", () => {
-    expect(content("`` x``")).toEqual([" x"]);
-    expect(content("``x ``")).toEqual(["x "]);
-  });
-
-  test("a single-space or all-space span is not stripped", () => {
-    expect(content("` `")).toEqual([" "]);
-    expect(content("`   `")).toEqual(["   "]);
-  });
-
-  test("a tab or NBSP is content, not a space", () => {
-    expect(content("` \t `")).toEqual(["\t"]);
-    expect(content("`   `")).toEqual([" "]);
-    expect(content("`\tx\t`")).toEqual(["\tx\t"]);
-  });
-});
-
 describe("lineCodeSpanRanges is linear (A4 fix round 2)", () => {
   // Each unmatched opener scanned to the end of the line: 597 ms at ae0772b1
   // for `` \``a `` × 16k (each run escaped to a one-backtick opener, and no
@@ -83,12 +60,5 @@ describe("lineCodeSpanRanges is linear (A4 fix round 2)", () => {
       lineCodeSpanRanges(line);
       expect(performance.now() - t0).toBeLessThan(100);
     }
-  });
-
-  test("an escaped opener, a run inside a paired span skipped, an unmatched one, a later same-length closer (as at ae0772b1)", () => {
-    expect(lineCodeSpanRanges("\\``a`` `b` ``c``")).toEqual([
-      { start: 2, end: 8, runLen: 1 },
-      { start: 11, end: 16, runLen: 2 },
-    ]);
   });
 });

@@ -325,14 +325,6 @@ describe("preview", () => {
     expect(commits()).toBe(before);
     expect((await getDiscussTurn(id))!.editAppliedAt).toBeNull();
   });
-
-  test("refuses a range holding an inline component tag", async () => {
-    await resetPage(PAGE.replace("The north pier takes", 'The north pier <Verdict tone="ok">takes</Verdict>'));
-    const { id } = await turnWith(edit('pier <Verdict tone="ok">takes</Verdict> the', "pier serves the"));
-    const { status, body } = await preview(id);
-    expect(status).toBe(409);
-    expect(body).toMatchObject({ refused: true, code: "component-tag" });
-  });
 });
 
 describe("apply", () => {

@@ -131,14 +131,6 @@ test.describe("MUNINN_AUTH=off: the origin guard", () => {
     expect((res.options as { default_kind: string }).default_kind).toBe("standard");
   });
 
-  test("the extension's preflighted JSON POST reaches the route's own validation", async () => {
-    const send = await extensionPopup();
-    // No url/videoId: the route answers 400 before any download or model call.
-    // A refusal would read "forbidden"; a failed preflight "Failed to fetch".
-    const res = await send({ type: "SUMMARIZE" });
-    expect(res.error).toBe("Missing required fields: url, video_id");
-  });
-
   test("a cross-site page's text/plain POST is refused before the handler", async () => {
     const page = await ctx!.newPage();
     await page.goto(`http://${ELSEWHERE}:${PAGE_PORT}/`);

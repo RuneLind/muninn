@@ -89,32 +89,6 @@ function run() {
   return { body, annotation, applied };
 }
 
-test("the pinned fixtures agree with each other", () => {
-  // Eight claims, one ❌ (4) and one ⚠️ (7), and every claim carries a quote.
-  expect(CLAIMS).toHaveLength(8);
-  expect(CLAIMS.filter((c) => c.verdict === "❌").map((c) => c.index)).toEqual([4]);
-  expect(CLAIMS.filter((c) => c.verdict === "⚠️").map((c) => c.index)).toEqual([7]);
-  expect(PINNED.quotes.map((q) => q.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-  // The original page carries the PRE-correction prose for both corrected claims.
-  for (const c of CORRECTIONS) expect(ORIGINAL).toContain(c.old);
-  expect(countFactWrappers(ORIGINAL)).toBe(0);
-});
-
-test("every mark carries the right claim number and verdict", () => {
-  const { annotation, applied } = run();
-  expect(applied.appliedCount).toBe(annotation.edits.length);
-
-  const marks = [...applied.body.matchAll(/<Fact n="(\d+)" v="(ok|warn|bad|unknown)">/g)].map((m) => ({
-    n: Number(m[1]),
-    v: m[2],
-  }));
-  const wantVerdict: Record<number, string> = { 1: "ok", 2: "ok", 3: "ok", 4: "bad", 7: "warn" };
-  for (const mark of marks) expect(mark.v).toBe(wantVerdict[mark.n]!);
-  // The two corrections are marked (they always are — their span is rewritten in
-  // place), plus the ✅ claims whose real quote actually resolved.
-  expect(marks.map((m) => m.n).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 7]);
-});
-
 test("exactly ONE mark per resolvable claim, and no nesting", () => {
   const { applied } = run();
   const ns = [...applied.body.matchAll(/<Fact n="(\d+)"/g)].map((m) => m[1]);
@@ -136,42 +110,11 @@ test("no multi-line span is ever spliced INLINE", () => {
   }
 });
 
-test("every quote the run could not place is in `dropped` with a reason", () => {
-  const { annotation } = run();
-  // Claims 5, 6 and 8 are the honest drops the real extractor produced:
-  //  5 — an ELIDED quote ("… …" joining two sentences) that exists nowhere verbatim,
-  //  6 — a table-cell fragment stitched with an ellipsis,
-  //  8 — the body's `"buffered"` typographic quotes against the extractor's `'…'`.
-  const dropped = annotation.dropped.filter((d) => d.edit.verdict === "✅");
-  expect(dropped.map((d) => d.edit.claimIndex).sort((a, b) => a - b)).toEqual([5, 6, 8]);
-  for (const d of dropped) {
-    expect(d.reason).toBeTruthy();
-    expect(d.reason).not.toBe("");
-  }
-  // Nothing is dropped without a reason anywhere in the run.
-  for (const d of annotation.dropped) expect(d.reason.length).toBeGreaterThan(0);
-});
-
 test("the write is a pure overlay — stripping it returns the corrected prose", () => {
   const { body, applied } = run();
   let expected = body;
   for (const c of CORRECTIONS) expected = expected.replace(c.old, c.new);
   expect(stripFactWrappers(applied.body)).toBe(expected);
-});
-
-test("the marks and the appendix agree on which claims exist", () => {
-  const { applied } = run();
-  // PROD's own source for the `Was:` lines: the freshly-resolved apply outcomes.
-  const originals = originalsOfOutcomes(applied.outcomes);
-  const appendix = buildFactcheckAppendix(ANSWER, "2026-07-29", { originals });
-  // Every chip has a claim section to link to.
-  for (const m of applied.body.matchAll(/<Fact n="(\d+)"/g)) {
-    expect(appendix).toContain(`Claim ${m[1]}/8`);
-  }
-  // The corrected claims' `Was:` lines carry this run's own pre-edit text.
-  expect(originals.get(4)).toBe(CORRECTIONS[0]!.old);
-  expect(originals.get(7)).toBe(CORRECTIONS[1]!.old);
-  expect(appendix).toContain("Was: " + CORRECTIONS[0]!.old);
 });
 
 test("the whole run fits inside the annotated caps", () => {

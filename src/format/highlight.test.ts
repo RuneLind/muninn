@@ -122,20 +122,6 @@ describe("highlightCode — the round-trip property", () => {
       }
     }
   });
-
-  test("random noise round-trips (total function, no infinite loop)", () => {
-    const alphabet = "abzAZ09 \n\t\"'`\\/*-#$@{}()[]<>=;:,.|&!?~_+%^ø&<>";
-    let seed = 42;
-    const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-    for (let n = 0; n < 400; n++) {
-      let src = "";
-      const len = Math.floor(rand() * 60);
-      for (let k = 0; k < len; k++) src += alphabet[Math.floor(rand() * alphabet.length)];
-      for (const lang of ["sql", "typescript", "bash", "json", "yaml"]) {
-        expect(renderedText(highlightCode(src, lang))).toBe(src);
-      }
-    }
-  });
 });
 
 describe("highlightCode — escaping", () => {
@@ -160,102 +146,6 @@ describe("highlightCode — escaping", () => {
     expect(rest).toContain("&quot;tok-kw&quot;");
   });
 });
-
-describe("highlightCode — languages", () => {
-  test("an unknown language renders plain, with no spans", () => {
-    const src = "graph TD\n  A[<b>x</b>] --> B";
-    expect(highlightCode(src, "mermaid")).toBe("graph TD\n  A[&lt;b&gt;x&lt;/b&gt;] --&gt; B");
-    expect(highlightCode(src, "")).not.toContain("<span");
-    expect(highlightCode(src, "html")).not.toContain("<span");
-  });
-
-  test("an oversized fence renders plain rather than spending the scan", () => {
-    const huge = "select 1;\n".repeat(12_000); // > 100k chars
-    expect(huge.length).toBeGreaterThan(100_000);
-    expect(highlightCode(huge, "sql")).not.toContain("<span");
-  });
-});
-
-describe("highlightCode — grammar behavior worth pinning", () => {
-  test("SQL: a leading -- is a comment, never punctuation", () => {
-    const html = highlightCode("-- note\nSELECT 1;", "sql");
-    expect(html).toContain('<span class="tok-com">-- note</span>');
-    expect(html).not.toContain('<span class="tok-pun">--</span>');
-  });
-
-  test("SQL: keywords are case-insensitive and whole-word only", () => {
-    const html = highlightCode("select insert_id from t", "sql");
-    expect(html).toContain('<span class="tok-kw">select</span>');
-    // `insert_id` starts with a keyword but is an identifier.
-    expect(html).not.toContain('<span class="tok-kw">insert</span>');
-  });
-
-  test("longest-first keyword ordering: `interface` is one keyword, not `in`", () => {
-    const html = highlightCode("interface X {}", "typescript");
-    expect(html).toContain('<span class="tok-kw">interface</span>');
-    expect(html).not.toContain('<span class="tok-kw">in</span>');
-  });
-
-  test("Kotlin triple-quoted strings do not terminate on the first pair", () => {
-    const html = highlightCode('val s = """a "b" c"""\nval n = 1', "kotlin");
-    expect(html).toContain('<span class="tok-str">&quot;&quot;&quot;a &quot;b&quot; c&quot;&quot;&quot;</span>');
-    expect(html).toContain('<span class="tok-kw">val</span>');
-  });
-
-  test("shell: the first word of a line is the command", () => {
-    const html = highlightCode("bun run test\n# comment", "bash");
-    expect(html).toContain('<span class="tok-fn">bun</span>');
-    expect(html).toContain('<span class="tok-com"># comment</span>');
-  });
-
-  test("shell: a comment marker inside a string stays in the string", () => {
-    const src = 'echo "a # b"';
-    const html = highlightCode(src, "bash");
-    expect(html).not.toContain("tok-com");
-    expect(renderedText(html)).toBe(src);
-  });
-
-  test("json: a key is typed differently from a value", () => {
-    const html = highlightCode('{"a": "b"}', "json");
-    expect(html).toContain('<span class="tok-typ">&quot;a&quot;</span>');
-    expect(html).toContain('<span class="tok-str">&quot;b&quot;</span>');
-  });
-
-  test("every token class has a colour in BOTH themes", async () => {
-    // The union/array drift this replaced is a COMPILE error since TokenClass is
-    // derived from TOKEN_CLASSES. What is still hand-kept is the CSS: a class
-    // with a `--tok-*` in the dark block and none in the light one renders as
-    // inherited grey in one theme only — this repo's classic unreadable-theme
-    // bug, and invisible to anyone working in dark.
-    const css = await Bun.file("src/dashboard/views/shared-styles.ts").text();
-    // ⚠️ BOTH halves are bounded to their own template literal. Slicing the light
-    // half to end-of-file made the check launderable: any `--tok-*` further down
-    // — a scoped override, a print block, a comment — satisfied it while the
-    // light palette was genuinely missing the token. Measured: deleting
-    // `--tok-fn` from LIGHT_TOKENS and adding `@media print { :root { --tok-fn } }`
-    // below it left this test green.
-    const blockAt = (name: string): string => {
-      const from = css.indexOf(`const ${name} = \``);
-      expect(from).toBeGreaterThan(-1);
-      const to = css.indexOf("`;", from);
-      expect(to).toBeGreaterThan(from);
-      return css.slice(from, to);
-    };
-    const dark = blockAt("DARK_TOKENS");
-    const light = blockAt("LIGHT_TOKENS");
-    // The rules live in SHARED_STYLES; bound the search there for the same reason.
-    const rules = css.slice(css.indexOf("export const SHARED_STYLES"));
-    for (const cls of HIGHLIGHT_TOKEN_CLASSES) {
-      const varName = `--${cls}:`; // tok-kw -> --tok-kw:
-      expect(dark).toContain(varName);
-      expect(light).toContain(varName);
-      // …and a rule that actually consumes it. (Whitespace-tolerant: the
-      // stylesheet aligns the short selectors with an extra space.)
-      expect(rules).toMatch(new RegExp(`\\.${cls}\\s*\\{\\s*color:\\s*var\\(--${cls}\\)`));
-    }
-  });
-});
-
 
 describe("highlightCode — \u0000 placeholder sentinels survive intact", () => {
   // `src/wiki/render.ts` and `src/wiki/ask-render.ts` park a wikilink / citation

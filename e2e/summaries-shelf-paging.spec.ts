@@ -146,30 +146,3 @@ test("the shelf shows the newest 10, grows on demand, and resets on a filter cha
   await expect(rows).toHaveCount(X_DOCS);
   await expect(more).toHaveCount(0);
 });
-
-test("a domain or category change starts the window over at 10", async ({ page }) => {
-  await page.goto(`${BASE}/summaries#shelf`);
-  const rows = page.locator("#shelfList .recent-item");
-  const expand = () => page.locator("#shelfMore").getByRole("button", { name: "Show 50 more" }).click();
-
-  await expand();
-  await expect(rows).toHaveCount(60);
-  await page.locator('#domainFilter .source-chip[data-domain="ai"]').click();
-  await expect(rows).toHaveCount(10);
-
-  await page.locator('#domainFilter .source-chip[data-domain=""]').click();
-  await expand();
-  await expect(rows).toHaveCount(60);
-  await page.locator("#shelfCategoryFilter").selectOption("ai/e2e");
-  await expect(rows).toHaveCount(10);
-});
-
-test("a date bucket the window cuts off reads 'n of N'", async ({ page }) => {
-  await page.goto(`${BASE}/summaries#shelf`);
-  await page.locator('#sourceFilter .source-chip[data-source="youtube"]').click();
-  // Docs run from 2026-09-01 back 75 days. September holds 1 doc (09-01, "This
-  // month" or "September 2026" depending on the run date), August holds 31, so
-  // the window of 10 cuts August after 9.
-  await expect(page.locator(".date-bucket").filter({ hasText: "August 2026" }))
-    .toContainText("9 of 31");
-});

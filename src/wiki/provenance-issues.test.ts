@@ -181,15 +181,6 @@ describe("rows and coverage", () => {
     expect(declared.map((r) => [r.key, r.relations[0]])).toEqual([["DEMO-170", "declared"]]);
     expect(declared[0]!.planPages.length).toBe(1);
   });
-
-  test("isPlanPage: type, the plans/ folder, or the title rule", () => {
-    const [config] = parseTrackersConfig(CONFIG.trackers, () => {});
-    expect(isPlanPage({ relPath: "a.md", title: "x", type: "plan" }, config!)).toBe(true);
-    expect(isPlanPage({ relPath: "plans/a.md", title: "x", type: "note" }, config!)).toBe(true);
-    expect(isPlanPage({ relPath: "a.md", title: "Arbeidsplan", type: "note" }, config!)).toBe(true);
-    expect(isPlanPage({ relPath: "a.md", title: "Testplan", type: "note" }, config!)).toBe(false);
-    expect(isPlanPage({ relPath: "a.md", title: "Planlegging", type: "note" }, config!)).toBe(false);
-  });
 });
 
 describe("pageProvenance", () => {

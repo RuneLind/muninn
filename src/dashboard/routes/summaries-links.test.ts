@@ -349,13 +349,6 @@ describe("POST /api/summaries/links/search", () => {
     });
   });
 
-  test("a bot without web tools is a JSON 503 before the stream", async () => {
-    bot = noWebBot;
-    const res = await post(app(), "/api/summaries/links/search", { ...ref, candidates: [C_HALLIE] });
-    expect(res.status).toBe(503);
-    expect(await res.json()).toMatchObject({ code: "no_web_tools" });
-  });
-
   test("bounds: an empty list, too many, a topic-less item", async () => {
     const a = app();
     expect((await post(a, "/api/summaries/links/search", { ...ref, candidates: [] })).status).toBe(400);

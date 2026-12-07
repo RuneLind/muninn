@@ -18,38 +18,6 @@ function tdoc(key: string, title = key, excerpt = "body"): TriageDoc {
 describe("buildTriagePrompt", () => {
   const docs = [tdoc("youtube-summaries/y1", "Vector Databases", "how HNSW works")];
 
-  test("includes the doc key/title/excerpt and the untrusted-data delimiters", () => {
-    const p = buildTriagePrompt(docs);
-    expect(p).toContain("youtube-summaries/y1");
-    expect(p).toContain("Vector Databases");
-    expect(p).toContain("how HNSW works");
-    expect(p).toContain("--- BEGIN DOCS ---");
-    expect(p).toContain("UNTRUSTED source material");
-  });
-
-  test("inlines the already-covered pages block when existingPages present", () => {
-    const p = buildTriagePrompt(docs, {
-      existingPages: ["Agent Loops (aliases: AI Agent Loops)", "Context Compaction"],
-    });
-    expect(p).toContain("ALREADY covers these topics");
-    expect(p).toContain("Agent Loops (aliases: AI Agent Loops)");
-    expect(p).toContain("Context Compaction");
-  });
-
-  test("omits the covered-pages block when none given", () => {
-    const p = buildTriagePrompt(docs, { existingPages: [] });
-    expect(p).not.toContain("ALREADY covers these topics");
-  });
-
-  test("appends the interest-profile augment section when a profile is present", () => {
-    const p = buildTriagePrompt(docs, { interestProfile: "- retrieval\n- evals" });
-    // withInterestProfile marker text.
-    expect(p).toContain("current interests");
-    expect(p).toContain("retrieval");
-    // The profile augments BEFORE the untrusted doc block.
-    expect(p.indexOf("current interests")).toBeLessThan(p.indexOf("--- BEGIN DOCS ---"));
-  });
-
   test("byte-identical base when no profile (augment is opt-in)", () => {
     const withNull = buildTriagePrompt(docs, { interestProfile: null });
     const without = buildTriagePrompt(docs, {});

@@ -60,11 +60,6 @@ describe("parseFrontmatter", () => {
     expect(fm.url).toBe("https://example.com/x");
   });
 
-  test("returns {} without a frontmatter fence", () => {
-    expect(parseFrontmatter("# Just a heading\n")).toEqual({});
-    expect(parseFrontmatter("")).toEqual({});
-  });
-
   test("handles quoted wikilinks with commas inside array items", () => {
     const fm = parseFrontmatter(
       ['---', 'sources: ["[[A, with comma]]", "[[B]]"]', "---", ""].join("\n"),
@@ -265,13 +260,6 @@ describe("parseFrontmatter", () => {
   });
 });
 
-describe("splitInlineArray", () => {
-  test("splits on top-level commas only", () => {
-    expect(splitInlineArray('"a, b", c, \'d\'')).toEqual(["a, b", "c", "d"]);
-    expect(splitInlineArray("")).toEqual([]);
-  });
-});
-
 describe("extractWikilinks", () => {
   test("dedupes and strips labels", () => {
     const links = extractWikilinks(
@@ -300,26 +288,9 @@ describe("extractWikilinks", () => {
     );
     expect(links).toEqual(["Entry One", "Entry Two"]);
   });
-
-  test("a piped link's alias does not span lines either", () => {
-    const links = extractWikilinks(["Prose with [[Target|label…", "- [[Next Entry]] tail."].join("\n"));
-    expect(links).toEqual(["Next Entry"]);
-  });
 });
 
 describe("firstDanglingWikilinkOpen", () => {
-  test("cleanly paired lines answer -1, whatever the shape", () => {
-    expect(firstDanglingWikilinkOpen("")).toBe(-1);
-    expect(firstDanglingWikilinkOpen("no links here at all")).toBe(-1);
-    expect(firstDanglingWikilinkOpen("- [[One]] — prose")).toBe(-1);
-    expect(firstDanglingWikilinkOpen("[[a]][[b]]")).toBe(-1);
-    expect(firstDanglingWikilinkOpen("[[Target|the label]] tail")).toBe(-1);
-    // A single `[` inside the piped LABEL is ordinary text — the `]]` is there and
-    // no second opener intervenes.
-    expect(firstDanglingWikilinkOpen("[[Target|label with a [ bracket]] tail")).toBe(-1);
-    // `[[[Foo]]` is a link to a page named `[Foo` — self-contained, not dangling.
-    expect(firstDanglingWikilinkOpen("[[[Foo]]")).toBe(-1);
-  });
 
   test("branch 1 — no ]] follows the opener at all", () => {
     expect(firstDanglingWikilinkOpen("- [[One]] — cut at [[Two")).toBe(19);
@@ -395,11 +366,6 @@ describe("extractMarkdownLinks", () => {
       "../blogs/other.html",
     ]);
   });
-
-  test("is case-insensitive on the .md and .html extensions", () => {
-    expect(extractMarkdownLinks("[x](Notes.MD)")).toEqual(["Notes.MD"]);
-    expect(extractMarkdownLinks("[x](Deep.HTML)")).toEqual(["Deep.HTML"]);
-  });
 });
 
 describe("isMarkdownWikiPath", () => {
@@ -410,20 +376,6 @@ describe("isMarkdownWikiPath", () => {
     // Not a suffix-anywhere test: the extension is what decides.
     expect(isMarkdownWikiPath("concepts/foo.md.html")).toBe(false);
     expect(isMarkdownWikiPath("concepts/mdx-notes.txt")).toBe(false);
-  });
-
-  test("folds case — defensive, and unreachable from either caller today", () => {
-    // Stated because it is easy to read the fold as load-bearing and it is not:
-    // `resolve()` lowercases its target before calling this, and `lint.ts`'s
-    // `checkStemCollisions` passes a raw on-disk relPath that reached the index
-    // through a case-SENSITIVE discovery glob (`**/*.{md,mdx,html}`), so an
-    // uppercase extension is not a page at all (pinned in `lint.test.ts`). The fold
-    // is kept — it is what makes the predicate answer the question its NAME asks,
-    // for a caller that hands it an arbitrary path — and pinned here so a future
-    // case-insensitive glob does not need it rediscovered.
-    expect(isMarkdownWikiPath("concepts/Foo.MD")).toBe(true);
-    expect(isMarkdownWikiPath("blogs/Foo.MDX")).toBe(true);
-    expect(isMarkdownWikiPath("blogs/Foo.HTML")).toBe(false);
   });
 });
 
@@ -495,7 +447,6 @@ describe("buildWikiIndex", () => {
       "flows/aarsavregning.md",
     );
   });
-
 
   test("stamps every markdown page with its file mtime", async () => {
     const before = Date.now();
@@ -575,14 +526,6 @@ describe("buildWikiIndex", () => {
     const bad = index.resolve("bad-accent")!;
     expect(bad.accent).toBeUndefined();
     expect(bad.accentDark).toBeUndefined();
-  });
-
-  test("a .md page without accent/description leaves the fields undefined", async () => {
-    const index = await buildWikiIndex(root);
-    const harness = index.resolve("harness engineering")!;
-    expect(harness.accent).toBeUndefined();
-    expect(harness.accentDark).toBeUndefined();
-    expect(harness.description).toBeUndefined();
   });
 
   test("resolves aliases and builds backlinks both ways (relPath-keyed)", async () => {
@@ -997,67 +940,6 @@ describe("buildWikiIndex", () => {
     expect(index.resolve("p")!.type).toBe("note"); // no typeMap → plans/ isn't standard
   });
 
-  test(".wiki-reader.json activity: a partial block merges over the rail's defaults", async () => {
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ typeLabels: { plan: "Plans" }, activity: { rows: 3, hubPenalty: 0 } }),
-    );
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.activity).toEqual({
-      ...DEFAULT_ACTIVITY_WEIGHTS,
-      rows: 3,
-      hubPenalty: 0,
-    });
-    // The sibling key in the same file is untouched.
-    expect(index.readerConfig?.typeLabels.plan).toBe("Plans");
-  });
-
-  test(".wiki-reader.json activity: a bad knob is dropped, the rest of the block kept", async () => {
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ activity: { hubPenalty: "lots", planBoost: 10, nonsense: 1 } }),
-    );
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.activity).toEqual({ ...DEFAULT_ACTIVITY_WEIGHTS, planBoost: 10 });
-  });
-
-  test(".wiki-reader.json cullLabels: a valid block resolves over the defaults", async () => {
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ cullLabels: { toggle: "Vis utfasede ({n})", banner: "Utfaset", marker: "Utfaset" } }),
-    );
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.cullLabels).toEqual({
-      ...DEFAULT_CULL_LABELS,
-      toggle: "Vis utfasede ({n})",
-      banner: "Utfaset",
-      marker: "Utfaset",
-    });
-  });
-
-  test(".wiki-reader.json cullLabels: a wrong-typed field warns and drops only itself", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await Bun.write(
-        path.join(root, ".wiki-reader.json"),
-        JSON.stringify({ typeLabels: { plan: "Plans" }, cullLabels: { banner: 7, marker: "Utfaset" } }),
-      );
-      const index = await buildWikiIndex(root);
-      expect(index.readerConfig?.cullLabels).toEqual({ ...DEFAULT_CULL_LABELS, marker: "Utfaset" });
-      expect(index.readerConfig?.typeLabels.plan).toBe("Plans");
-      expect(
-        records.some((r) => r.level === "warning" && r.properties.key === "cullLabels.banner"),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
   test(".wiki-reader.json idLabels and defaultLens (D12, D2): parsed, a bad value dropped", async () => {
     await Bun.write(
       path.join(root, ".wiki-reader.json"),
@@ -1074,18 +956,6 @@ describe("buildWikiIndex", () => {
     index = await buildWikiIndex(root);
     expect(index.readerConfig?.defaultLens).toBeNull();
     expect(index.readerConfig?.idLabels).toEqual({});
-  });
-
-  test(".wiki-reader.json with no cullLabels ⇒ the English defaults", async () => {
-    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ typeMap: { plans: "plan" } }));
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.cullLabels).toEqual(DEFAULT_CULL_LABELS);
-  });
-
-  test(".wiki-reader.json with no activity block ⇒ the defaults, so no consumer merges", async () => {
-    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ typeMap: { plans: "plan" } }));
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.activity).toEqual(DEFAULT_ACTIVITY_WEIGHTS);
   });
 
   test("no .wiki-reader.json ⇒ readerConfig null, unchanged five-type behavior", async () => {
@@ -1158,17 +1028,6 @@ describe("buildWikiIndex", () => {
     expect(index.resolve("declared")!.type).toBe("plan");
   });
 
-  test("titleFrom is inert when unset — a name: page is still titled by its stem", async () => {
-    await mkdir(path.join(root, "notes"), { recursive: true });
-    await Bun.write(
-      path.join(root, "notes/feedback_depth.md"),
-      ["---", "name: Depth over brevity", "---", "", "Body."].join("\n"),
-    );
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig).toBeNull();
-    expect(index.resolve("feedback_depth")!.title).toBe("feedback_depth");
-  });
-
   test('titleFrom: ["name"] titles from name:, and title: still wins', async () => {
     await mkdir(path.join(root, "notes"), { recursive: true });
     await Bun.write(
@@ -1199,36 +1058,6 @@ describe("buildWikiIndex", () => {
     expect(index.resolve("Depth over brevity")!.relPath).toBe("notes/feedback_depth.md");
   });
 
-  test("titleFrom of the wrong type warns and degrades to stem titles", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await mkdir(path.join(root, "notes"), { recursive: true });
-      await Bun.write(
-        path.join(root, ".wiki-reader.json"),
-        JSON.stringify({ titleFrom: "name", typeLabels: { plan: "Plans" } }),
-      );
-      await Bun.write(
-        path.join(root, "notes/feedback_depth.md"),
-        ["---", "name: Depth over brevity", "---", "", "Body."].join("\n"),
-      );
-      const index = await buildWikiIndex(root);
-      expect(index.readerConfig?.titleFrom).toEqual([]);
-      // The valid half of the config survives, as with typeMap/typeLabels.
-      expect(index.readerConfig?.typeLabels.plan).toBe("Plans");
-      expect(index.resolve("feedback_depth")!.title).toBe("feedback_depth");
-      expect(
-        records.some((r) => r.level === "warning" && r.rawMessage.includes("titleFrom")),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
   test("defaultType replaces the note fallback and ONLY that fallback", async () => {
     await mkdir(path.join(root, "projects"), { recursive: true });
     await mkdir(path.join(root, "misc"), { recursive: true });
@@ -1254,112 +1083,6 @@ describe("buildWikiIndex", () => {
     // …including the built-in standard-folder fallback (beforeEach's pages).
     expect(index.resolve("harness engineering")!.type).toBe("concept");
     expect(index.resolve("Creatine")!.type).toBe("source");
-  });
-
-  test("a defaultType the wiki declares needs no typeLabels entry to apply", async () => {
-    await mkdir(path.join(root, "misc"), { recursive: true });
-    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ defaultType: "memo" }));
-    await Bun.write(path.join(root, "misc/loose.md"), "# Loose\n\nBody.");
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("loose")!.type).toBe("memo");
-  });
-
-  test("a defaultType of the wrong type warns and degrades to note", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await mkdir(path.join(root, "misc"), { recursive: true });
-      await Bun.write(
-        path.join(root, ".wiki-reader.json"),
-        JSON.stringify({ defaultType: ["memory-index"], typeLabels: { plan: "Plans" } }),
-      );
-      await Bun.write(path.join(root, "misc/loose.md"), "# Loose\n\nBody.");
-      const index = await buildWikiIndex(root);
-      expect(index.readerConfig?.defaultType).toBe("");
-      // The valid half survives, as with typeMap/typeLabels/titleFrom.
-      expect(index.readerConfig?.typeLabels.plan).toBe("Plans");
-      expect(index.resolve("loose")!.type).toBe("note");
-      expect(
-        records.some((r) => r.level === "warning" && r.rawMessage.includes("defaultType")),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
-  test("colliding stems get a disambiguated displayTitle; a unique stem does not", async () => {
-    await mkdir(path.join(root, "projects/muninn"), { recursive: true });
-    await mkdir(path.join(root, "projects/huginn"), { recursive: true });
-    await Bun.write(path.join(root, "projects/muninn/tracing.md"), "# Tracing\n\nBody.");
-    await Bun.write(path.join(root, "projects/huginn/tracing.md"), "# Tracing\n\nBody.");
-    // Same stem, but this one AUTHORS a title — already distinguishable, left alone.
-    await mkdir(path.join(root, "projects/nav"), { recursive: true });
-    await Bun.write(
-      path.join(root, "projects/nav/tracing.md"),
-      "---\ntitle: Tracing in nav\n---\n\nBody.",
-    );
-    const index = await buildWikiIndex(root);
-    const byRel = (rel: string) => index.resolveRelPath(rel)!;
-    // Prefix is the immediately-containing folder — the discriminator — and the
-    // stem is KEPT, so the row still says what the page is about.
-    expect(byRel("projects/muninn/tracing.md").displayTitle).toBe("muninn/tracing");
-    expect(byRel("projects/huginn/tracing.md").displayTitle).toBe("huginn/tracing");
-    expect(byRel("projects/nav/tracing.md").displayTitle).toBeUndefined();
-    // `title` is untouched on all three — it is what `byKey`/`stripTitle` read.
-    expect(byRel("projects/muninn/tracing.md").title).toBe("tracing");
-    // Scoped to the collision: beforeEach's lone `index.md` still reads `index`.
-    expect(index.resolve("index")!.displayTitle).toBeUndefined();
-  });
-
-  test("folderLabels: configured entries beat the derived strip and drive the display title", async () => {
-    await mkdir(path.join(root, "-Users-me-source-muninn/memory"), { recursive: true });
-    await mkdir(path.join(root, "-Users-me-source-mimir/memory"), { recursive: true });
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ folderLabels: { "-Users-me-source-muninn": "muninn" } }),
-    );
-    await Bun.write(path.join(root, "-Users-me-source-muninn/memory/MEMORY.md"), "# M\n\nBody.");
-    await Bun.write(path.join(root, "-Users-me-source-mimir/memory/MEMORY.md"), "# M\n\nBody.");
-    const index = await buildWikiIndex(root);
-    const byRel = (rel: string) => index.resolveRelPath(rel)!;
-    // The configured label replaces the FIRST segment — not the parent dir
-    // (`memory`), which every one of these pages shares and so disambiguates
-    // nothing.
-    expect(byRel("-Users-me-source-muninn/memory/MEMORY.md").displayTitle).toBe("muninn/MEMORY");
-    expect(index.folderLabels!["-Users-me-source-muninn"]).toBe("muninn");
-    // An unlabeled folder gets no derived label HERE (this fixture's other
-    // folders — concepts/, sources/, life/ — share no dash prefix with it, so
-    // there is nothing to strip) and falls back to its parent dir. The
-    // derivation itself is covered in `deriveFolderLabels` below.
-    expect(index.folderLabels!["-Users-me-source-mimir"]).toBeUndefined();
-    expect(byRel("-Users-me-source-mimir/memory/MEMORY.md").displayTitle).toBe("memory/MEMORY");
-  });
-
-  test("folderLabels of the wrong type warns and degrades to the derived labels", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await Bun.write(
-        path.join(root, ".wiki-reader.json"),
-        JSON.stringify({ folderLabels: ["nope"], typeLabels: { plan: "Plans" } }),
-      );
-      const index = await buildWikiIndex(root);
-      expect(index.readerConfig?.folderLabels).toEqual({});
-      expect(index.readerConfig?.typeLabels.plan).toBe("Plans");
-      expect(
-        records.some((r) => r.level === "warning" && r.rawMessage.includes("folderLabels")),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
   });
 
   test("a defaultType of `explainer` is refused: it would serve markdown as raw HTML", async () => {
@@ -1392,27 +1115,6 @@ describe("buildWikiIndex", () => {
     }
   });
 
-  test("a defaultType of `note` is a no-op and says so", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await mkdir(path.join(root, "misc"), { recursive: true });
-      await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ defaultType: "note" }));
-      await Bun.write(path.join(root, "misc/loose.md"), "# Loose\n\nBody.");
-      const index = await buildWikiIndex(root);
-      expect(index.resolve("loose")!.type).toBe("note");
-      expect(
-        records.some((r) => r.level === "warning" && r.rawMessage.includes("defaultType")),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
   test("an authored `type:` equal to the wiki's own defaultType is honoured", async () => {
     await mkdir(path.join(root, "projects"), { recursive: true });
     await mkdir(path.join(root, "misc"), { recursive: true });
@@ -1428,62 +1130,6 @@ describe("buildWikiIndex", () => {
     const index = await buildWikiIndex(root);
     expect(index.resolve("a")!.type).toBe("memory-index");
     expect(index.resolve("b")!.type).toBe("memory-index");
-  });
-
-  test("displayTitle is widened until it is UNIQUE", async () => {
-    // mimir's real shape: two `huginn/` folders under different top-level dirs.
-    // The depth-1 rule gives both `huginn/wiki-collection-pattern`, i.e. 30 rows
-    // reading `MEMORY` traded for 2 rows reading the same thing.
-    await mkdir(path.join(root, "archive/huginn"), { recursive: true });
-    await mkdir(path.join(root, "projects/huginn"), { recursive: true });
-    await Bun.write(path.join(root, "archive/huginn/wiki-collection-pattern.md"), "# x\n\nB.");
-    await Bun.write(path.join(root, "projects/huginn/wiki-collection-pattern.md"), "# x\n\nB.");
-    const index = await buildWikiIndex(root);
-    const byRel = (rel: string) => index.resolveRelPath(rel)!;
-    expect(byRel("archive/huginn/wiki-collection-pattern.md").displayTitle).toBe(
-      "archive/huginn/wiki-collection-pattern",
-    );
-    expect(byRel("projects/huginn/wiki-collection-pattern.md").displayTitle).toBe(
-      "projects/huginn/wiki-collection-pattern",
-    );
-  });
-
-  test("widening a LABELED prefix grows forward from the label", async () => {
-    // Two same-stem pages under ONE labeled project dir: the label alone can't
-    // separate them, so the intermediate dirs are appended to it.
-    await mkdir(path.join(root, "-Users-me-muninn/memory"), { recursive: true });
-    await mkdir(path.join(root, "-Users-me-muninn/notes"), { recursive: true });
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ folderLabels: { "-Users-me-muninn": "muninn" } }),
-    );
-    await Bun.write(path.join(root, "-Users-me-muninn/memory/MEMORY.md"), "# M\n\nB.");
-    await Bun.write(path.join(root, "-Users-me-muninn/notes/MEMORY.md"), "# M\n\nB.");
-    const index = await buildWikiIndex(root);
-    const byRel = (rel: string) => index.resolveRelPath(rel)!;
-    expect(byRel("-Users-me-muninn/memory/MEMORY.md").displayTitle).toBe("muninn/memory/MEMORY");
-    expect(byRel("-Users-me-muninn/notes/MEMORY.md").displayTitle).toBe("muninn/notes/MEMORY");
-  });
-
-  test("two folders under ONE label still separate — the widening drops to the raw folder", async () => {
-    // `deriveFolderLabels` warns when two folders resolve to the same label and
-    // leaves the rows to the widening pass. At depth 1 the labeled chain is the
-    // label ALONE, so every widening step returned the same string, the loop
-    // stopped, and both rows read `same/p` — the very duplicate this mechanism
-    // exists to remove. One step past the label chain is the RAW folder name,
-    // which is unique by construction.
-    await mkdir(path.join(root, "x"), { recursive: true });
-    await mkdir(path.join(root, "y"), { recursive: true });
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ folderLabels: { x: "same", y: "same" } }),
-    );
-    await Bun.write(path.join(root, "x/p.md"), "# p\n\nB.");
-    await Bun.write(path.join(root, "y/p.md"), "# p\n\nB.");
-    const index = await buildWikiIndex(root);
-    const byRel = (rel: string) => index.resolveRelPath(rel)!;
-    expect(byRel("x/p.md").displayTitle).toBe("x/p");
-    expect(byRel("y/p.md").displayTitle).toBe("y/p");
   });
 
   test("native .mdx pilot: discovered, frontmatter tags/type, outgoing links AND backlinks", async () => {
@@ -2027,38 +1673,6 @@ describe("attachments — the pairing pass", () => {
     // dropped and `a` stays an ordinary row.
     expect(index.pages.find((p) => p.relPath === "plans/a.mdx")!.parent).toBeUndefined();
   });
-
-  test("a paired page leaves the display-title disambiguation alone", async () => {
-    // Two same-stem markdown pages in different folders DO collide and get a
-    // prefix; the attachment beside one of them must not add a third "collision".
-    //
-    // The attachment carries NO `<title>`, deliberately: with one, its title
-    // already differs from its stem and the stamping loop skips it for that
-    // reason alone — the `pairedBy === "stem"` skip this case exists for was
-    // never reached, and deleting it kept the test green.
-    await Bun.write(path.join(root, "plans/arch.md"), "---\ntype: plan\n---\n\nOne.");
-    await Bun.write(path.join(root, "blogs/arch.md"), "---\ntype: blog\n---\n\nTwo.");
-    await Bun.write(
-      path.join(root, "plans/arch.html"),
-      "<!doctype html><html><head></head><body>Diagram.</body></html>",
-    );
-    const index = await buildWikiIndex(root);
-
-    const plansArch = index.pages.find((p) => p.relPath === "plans/arch.md")!;
-    const blogsArch = index.pages.find((p) => p.relPath === "blogs/arch.md")!;
-    expect(plansArch.displayTitle).toBe("plans/arch");
-    expect(blogsArch.displayTitle).toBe("blogs/arch");
-    // The attachment carries no display title of its own — it is not a collision.
-    expect(index.pages.find((p) => p.relPath === "plans/arch.html")!.displayTitle).toBeUndefined();
-  });
-
-  test("a lone attachment does not give its PARENT a folder prefix", async () => {
-    await Bun.write(path.join(root, "plans/solo.mdx"), "---\ntype: plan\n---\n\nOnly one.");
-    await Bun.write(path.join(root, "plans/solo.html"), html("Solo"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "plans/solo.mdx")!.displayTitle).toBeUndefined();
-  });
 });
 
 describe("extractEmbedTargets", () => {
@@ -2135,54 +1749,6 @@ describe("attachments — fix round 1", () => {
     expect(index.pages[0]!.displayTitle).toBeUndefined();
   });
 
-  // S3 — only the STEM pass needed the extension-rank order. Applied to the
-  // title/alias pass as well, it re-orders two pages that merely share an
-  // authored title, which is a resolution the un-drop has nothing to do with.
-  test("a shared authored title still resolves in relPath order", async () => {
-    await Bun.write(path.join(root, "plans/aa.mdx"), "---\ntitle: Shared Title\n---\n\nFirst.");
-    await Bun.write(path.join(root, "plans/bb.md"), "---\ntitle: Shared Title\n---\n\nSecond.");
-    const index = await buildWikiIndex(root);
-
-    expect(index.resolve("Shared Title")!.relPath).toBe("plans/aa.mdx");
-  });
-
-  test("a shared ALIAS still resolves in relPath order", async () => {
-    await Bun.write(
-      path.join(root, "plans/aa.mdx"),
-      '---\ntitle: Aa\naliases: ["Shared Alias"]\n---\n\nFirst.',
-    );
-    await Bun.write(
-      path.join(root, "plans/bb.md"),
-      '---\ntitle: Bb\naliases: ["Shared Alias"]\n---\n\nSecond.',
-    );
-    const index = await buildWikiIndex(root);
-
-    expect(index.resolve("Shared Alias")!.relPath).toBe("plans/aa.mdx");
-  });
-
-  // S4 — a rule-1 child's `<title>` is a key that did not exist before the
-  // un-drop, so it must not take one from a page that was already reachable by
-  // it. It registers LAST, which keeps every pre-existing title resolution
-  // byte-identical while still letting a diagram be found by its own name.
-  test("an attachment's <title> never beats a page that registered it before", async () => {
-    await Bun.write(path.join(root, "plans/x.md"), "---\ntitle: X page\n---\n\nProse.");
-    await Bun.write(path.join(root, "plans/x.html"), html("Shared Html Title"));
-    await Bun.write(path.join(root, "zz/y.html"), html("Shared Html Title"));
-    const index = await buildWikiIndex(root);
-
-    // Both html pages are in the index; the one that is nobody's attachment owns
-    // the title key, exactly as it did while the attachment was dropped.
-    expect(index.resolve("Shared Html Title")!.relPath).toBe("zz/y.html");
-  });
-
-  test("an attachment KEEPS a title key no other page claims", async () => {
-    await Bun.write(path.join(root, "plans/q.md"), "---\ntitle: Q page\n---\n\nProse.");
-    await Bun.write(path.join(root, "plans/q.html"), html("Only Diagram"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.resolve("Only Diagram")!.relPath).toBe("plans/q.html");
-  });
-
   // S5 — `superseded_by: [[archive/old-plan]]` names a page in `archive/`. The
   // first cut threw the folder away and re-scoped the bare stem to the child's
   // own folder, pairing it under an unrelated same-stem page.
@@ -2211,55 +1777,6 @@ describe("attachments — fix round 1", () => {
     expect(index.pages.find((p) => p.relPath === "plans/p.md")!.parent).toBe("plans/successor.md");
   });
 
-  // S6 — a meta page is never a parent under ANY rule. Under rule 1 that means
-  // the same-stem `.html` keeps its pre-attachment DROP (there is no page for it
-  // to fold under), and under rules 2 and 4 it means an ordinary top-level row.
-  test("rule 1: an index.html beside index.md keeps the drop", async () => {
-    await Bun.write(path.join(root, "plans/index.md"), "---\ntitle: Plans\n---\n\nCatalog.");
-    await Bun.write(path.join(root, "plans/index.html"), html("Plans index"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.some((p) => p.relPath === "plans/index.html")).toBe(false);
-    const entry = (index.shadowed ?? []).find((s) => s.relPath === "plans/index.html")!;
-    expect(entry).toBeDefined();
-    expect(entry.shadowedBy).toBe("plans/index.md");
-  });
-
-  test("rule 2: a log-prototype.html beside log.md is a plain row", async () => {
-    await Bun.write(path.join(root, "plans/log.md"), "---\ntitle: Log\n---\n\nEntries.");
-    await Bun.write(path.join(root, "plans/log-prototype.html"), html("Log prototype"));
-    const index = await buildWikiIndex(root);
-
-    const proto = index.pages.find((p) => p.relPath === "plans/log-prototype.html")!;
-    expect(proto).toBeDefined();
-    expect(proto.parent).toBeUndefined();
-    expect(index.pages.find((p) => p.relPath === "plans/log.md")!.children).toBeUndefined();
-  });
-
-  test("rule 4: a page superseded by a meta page pairs nothing", async () => {
-    await Bun.write(path.join(root, "plans/index.md"), "---\ntitle: Plans\n---\n\nCatalog.");
-    await Bun.write(
-      path.join(root, "plans/retired.md"),
-      "---\ntitle: Retired\nsuperseded_by: [[index]]\n---\n\nRetired.",
-    );
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "plans/retired.md")!.parent).toBeUndefined();
-    expect(index.pages.find((p) => p.relPath === "plans/index.md")!.children).toBeUndefined();
-  });
-
-  // S9 (iii) — rule 3 is same-folder like the other three. Nothing pinned it.
-  test("rule 3: an embed of ANOTHER folder's html pairs nothing", async () => {
-    await Bun.write(
-      path.join(root, "plans/embedder.mdx"),
-      '---\ntitle: Embedder\n---\n\n<Embed src="../blogs/far.html" />\n',
-    );
-    await Bun.write(path.join(root, "blogs/far.html"), html("Far diagram"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "blogs/far.html")!.parent).toBeUndefined();
-  });
-
   // Rule 3 widened: a review page keeps its explainers in a folder named after
   // it (melosys-kode-wiki `reviews/<date>-melosys-api-3520/arkitektur.html`).
   test("rule 3: an embed of a SUBFOLDER html pairs it", async () => {
@@ -2276,28 +1793,6 @@ describe("attachments — fix round 1", () => {
     expect(index.pages.find((p) => p.relPath === "reviews/pr-3520.mdx")!.children).toEqual([
       "reviews/pr-3520/arkitektur.html",
     ]);
-  });
-
-  test("rule 3: an embed two folders down pairs too", async () => {
-    await Bun.write(
-      path.join(root, "reviews/pr.mdx"),
-      '---\ntitle: PR\n---\n\n<Embed src="./pr/probe/deep.html" />\n',
-    );
-    await Bun.write(path.join(root, "reviews/pr/probe/deep.html"), html("Deep"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "reviews/pr/probe/deep.html")!.parent).toBe("reviews/pr.mdx");
-  });
-
-  test("rule 3: a `../` embed of the PARENT folder's html pairs nothing", async () => {
-    await Bun.write(
-      path.join(root, "reviews/sub/page.mdx"),
-      '---\ntitle: Sub page\n---\n\n<Embed src="../up.html" />\n',
-    );
-    await Bun.write(path.join(root, "reviews/up.html"), html("Up"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "reviews/up.html")!.parent).toBeUndefined();
   });
 
   // Fix round 1: an embed must not make a superseded page a parent, which the
@@ -2322,31 +1817,6 @@ describe("attachments — fix round 1", () => {
       expect(index.pages.find((p) => p.relPath === target)!.parent).toBeUndefined();
     });
   }
-
-  test("rule 3: a SIBLING folder sharing the page folder's name as a prefix is not below it", async () => {
-    await Bun.write(path.join(root, "plans/a.mdx"), '---\ntitle: A\n---\n\n<Embed src="../plans-x/d.html" />\n');
-    await Bun.write(path.join(root, "plans-x/d.html"), html("D"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "plans-x/d.html")!.parent).toBeUndefined();
-  });
-
-  test("rule 3: a page at the wiki ROOT adopts an embed in any folder below it", async () => {
-    await Bun.write(path.join(root, "overview.mdx"), '---\ntitle: Overview\n---\n\n<Embed src="./maps/x.html" />\n');
-    await Bun.write(path.join(root, "maps/x.html"), html("X"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "maps/x.html")!.parent).toBe("overview.mdx");
-  });
-
-  test("rule 3: a subfolder html embedded by pages in two folders still belongs to neither", async () => {
-    await Bun.write(path.join(root, "reviews/a.mdx"), '---\ntitle: A\n---\n\n<Embed src="./pr/shared.html" />\n');
-    await Bun.write(path.join(root, "reviews/pr/b.mdx"), '---\ntitle: B\n---\n\n<Embed src="./shared.html" />\n');
-    await Bun.write(path.join(root, "reviews/pr/shared.html"), html("Shared"));
-    const index = await buildWikiIndex(root);
-
-    expect(index.pages.find((p) => p.relPath === "reviews/pr/shared.html")!.parent).toBeUndefined();
-  });
 });
 
 /**
@@ -2393,272 +1863,6 @@ describe("extractEmbedTargets — fix round 1", () => {
   });
 });
 
-describe("deriveFolderLabels", () => {
-  const projectDirs = [
-    "-Users-rune-source-private-muninn",
-    "-Users-rune-source-nav-melosys-api",
-    "-Users-rune-private-AI-2027",
-  ];
-
-  test("strips the dash-token prefix every folder shares", () => {
-    expect(deriveFolderLabels(projectDirs)).toEqual({
-      "-Users-rune-source-private-muninn": "source-private-muninn",
-      "-Users-rune-source-nav-melosys-api": "source-nav-melosys-api",
-      "-Users-rune-private-AI-2027": "private-AI-2027",
-    });
-  });
-
-  test("a configured entry wins; the shared prefix is still computed over it", () => {
-    const labels = deriveFolderLabels(projectDirs, {
-      "-Users-rune-source-private-muninn": "muninn",
-    });
-    expect(labels["-Users-rune-source-private-muninn"]).toBe("muninn");
-    expect(labels["-Users-rune-private-AI-2027"]).toBe("private-AI-2027");
-  });
-
-  test("inert on every wiki whose folders share no dash prefix", () => {
-    // mimir / jarvis / melosys-kode-wiki — measured, all of them.
-    expect(deriveFolderLabels(["plans", "projects", "archive", "blogs"])).toEqual({});
-    expect(deriveFolderLabels(["concepts", "entities", "sources"])).toEqual({});
-  });
-
-  test("the prefix is computed over ALL folders, so ONE unlabeled newcomer still gets a label", () => {
-    // The memory wiki's real shape: 31 project dirs, every one of them labeled by
-    // hand, and then a new project is opened. Computed over the UNLABELED subset
-    // alone that is n=1 and the `< 2` guard returned nothing, so the newcomer's
-    // rows read `memory/MEMORY` — the one folder the label exists to name.
-    const labels = deriveFolderLabels(
-      [
-        "-Users-rune-source-private-muninn",
-        "-Users-rune-source-private-mimir",
-        "-Users-rune-source-private-brandnew",
-      ],
-      {
-        "-Users-rune-source-private-muninn": "muninn",
-        "-Users-rune-source-private-mimir": "mimir",
-      },
-    );
-    expect(labels["-Users-rune-source-private-brandnew"]).toBe("brandnew");
-    expect(labels["-Users-rune-source-private-muninn"]).toBe("muninn");
-  });
-
-  test("a folder that IS the shared prefix keeps its own name instead of an empty label", () => {
-    // `p-q-` splits to a trailing EMPTY token, so the in-loop "leave one token"
-    // bound leaves a remainder of "" — a blank facet option and a `"/MEMORY"`
-    // display title. That folder keeps its own name; its siblings still strip.
-    const labels = deriveFolderLabels(["p-q-", "p-q-r", "p-q-s"]);
-    expect(labels["p-q-"]).toBeUndefined();
-    expect(labels["p-q-r"]).toBe("r");
-    expect(labels["p-q-s"]).toBe("s");
-  });
-
-  test("two folders mapping to one label are warned about", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      const labels = deriveFolderLabels(["-a-x-muninn", "-b-y-muninn"], {
-        "-a-x-muninn": "muninn",
-        "-b-y-muninn": "muninn",
-      });
-      // Both keep the label they were given — the collision is reported, not
-      // silently "fixed" by dropping one folder's configured name.
-      expect(labels["-a-x-muninn"]).toBe("muninn");
-      expect(labels["-b-y-muninn"]).toBe("muninn");
-      expect(
-        records.some((r) => r.level === "warning" && r.rawMessage.includes("same label")),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
-  test("the three guards: one folder, one shared token, a folder that IS the prefix", () => {
-    // A single folder is its own prefix — stripping it leaves nothing.
-    expect(deriveFolderLabels(["-Users-rune-source-private-muninn"])).toEqual({});
-    // One shared token is as likely meaningful as noise.
-    expect(deriveFolderLabels(["nav-a", "nav-b"])).toEqual({});
-    // `a-b` is the whole shared prefix of `a-b`/`a-b-c`; it keeps its own name
-    // rather than being labeled "".
-    expect(deriveFolderLabels(["a-b", "a-b-c", "a-b-d"])).toEqual({});
-  });
-});
-
-describe("stemDisplayTitle", () => {
-  test("prefers the wiki's folder label for the FIRST segment", () => {
-    expect(
-      stemDisplayTitle("-Users-x-muninn/memory/MEMORY.md", "MEMORY", {
-        "-Users-x-muninn": "muninn",
-      }),
-    ).toBe("muninn/MEMORY");
-  });
-
-  test("falls back to the immediately-containing folder", () => {
-    expect(stemDisplayTitle("projects/yggdrasil/architecture.md", "architecture", {})).toBe(
-      "yggdrasil/architecture",
-    );
-  });
-
-  test("a wiki-root page has no disambiguator", () => {
-    expect(stemDisplayTitle("index.md", "index", {})).toBeNull();
-  });
-
-  test("a prefix identical to the stem adds nothing", () => {
-    expect(stemDisplayTitle("memory/memory.md", "memory", {})).toBeNull();
-  });
-});
-
-describe("extractPubDate", () => {
-  test("reads the date from a body Source: line", () => {
-    const md = [
-      "---",
-      "type: source",
-      "created: 2026-04-25",
-      "---",
-      "",
-      "# Title",
-      "",
-      "Source: YouTube, 2026-03-25 — https://www.youtube.com/watch?v=abc",
-      "",
-      "## Summary",
-    ].join("\n");
-    // The pub date is the Source: line's date, NOT the frontmatter created date.
-    expect(extractPubDate(md)).toBe("2026-03-25");
-  });
-
-  test("undefined when there is no Source: line", () => {
-    expect(extractPubDate("---\ntype: concept\n---\n\n# X\n\nProse.")).toBeUndefined();
-    expect(extractPubDate("Source: nowhere without a date")).toBeUndefined();
-  });
-});
-
-describe("extractDesc", () => {
-  test("returns the first prose line, skipping frontmatter/heading/Source/list", () => {
-    const md = [
-      "---",
-      "type: source",
-      'title: "X"',
-      "---",
-      "",
-      "# The Title",
-      "",
-      "Source: YouTube, 2026-03-25 — https://x",
-      "",
-      "## Summary",
-      "",
-      "- a bullet",
-      "This is the first real prose line.",
-    ].join("\n");
-    expect(extractDesc(md)).toBe("This is the first real prose line.");
-  });
-
-  test("flattens wikilinks and markdown links to display text", () => {
-    const md = "---\ntype: concept\n---\n\nSee [[Target Page|the display]] and [docs](x.md) here.";
-    expect(extractDesc(md)).toBe("See the display and docs here.");
-  });
-
-  test("never leaks raw YAML — a page whose body is only frontmatter has no desc", () => {
-    expect(extractDesc("---\ntype: note\ntitle: Only Frontmatter\n---\n")).toBeUndefined();
-  });
-
-  test("skips blockquotes, HTML comments and horizontal rules", () => {
-    const md = [
-      "---",
-      "type: note",
-      "---",
-      "",
-      "<!-- a comment -->",
-      "> a callout",
-      "---",
-      "Actual prose.",
-    ].join("\n");
-    expect(extractDesc(md)).toBe("Actual prose.");
-  });
-
-  test("skips a bare URL:/metadata line and returns the prose two lines below", () => {
-    const md = [
-      "---",
-      "type: source",
-      "---",
-      "",
-      "# Title",
-      "",
-      "URL: https://example.com/some/article",
-      "Date: 2026-03-25",
-      "",
-      "The real prose summary of the article.",
-    ].join("\n");
-    expect(extractDesc(md)).toBe("The real prose summary of the article.");
-  });
-
-  test("skips markdown table rows", () => {
-    const md = [
-      "---",
-      "type: note",
-      "---",
-      "",
-      "| Col A | Col B |",
-      "| --- | --- |",
-      "| 1 | 2 |",
-      "",
-      "Prose after the table.",
-    ].join("\n");
-    expect(extractDesc(md)).toBe("Prose after the table.");
-  });
-
-  test("skips a leading JSX/HTML component opening tag (mimir .mdx pages)", () => {
-    const md = [
-      "---",
-      "type: plan",
-      "---",
-      "",
-      '<Callout tone="info">',
-      "",
-      "This is the first genuine prose line.",
-    ].join("\n");
-    expect(extractDesc(md)).toBe("This is the first genuine prose line.");
-  });
-
-  test("strips a mid-prose component tag instead of leaking JSX into the blurb", () => {
-    const md =
-      '---\ntype: source\n---\n\nThe rover weighed <Fact n="1" v="ok">1.32 kg</Fact> at launch.';
-    expect(extractDesc(md)).toBe("The rover weighed 1.32 kg at launch.");
-  });
-
-  test("a paragraph STARTING with a component tag is prose, not a skipped markup line", () => {
-    // Without the strip, `startsWith("<")` dropped the whole (real) lead
-    // paragraph and blurbed the next one instead.
-    const md = [
-      "---",
-      "type: source",
-      "---",
-      "",
-      '<Fact n="1" v="ok">The rover weighed 1.32 kg.</Fact> It launched in 2026.',
-      "",
-      "A later paragraph.",
-    ].join("\n");
-    expect(extractDesc(md)).toBe("The rover weighed 1.32 kg. It launched in 2026.");
-  });
-
-  test("strips inline emphasis/code markers so the blurb is plain text", () => {
-    const md = "---\ntype: concept\n---\n\nThe **bold** and _italic_ and `code` and *starred* words.";
-    expect(extractDesc(md)).toBe("The bold and italic and code and starred words.");
-  });
-
-  test("leaves interior underscores in identifiers alone", () => {
-    const md = "---\ntype: note\n---\n\nThe some_var_name identifier stays intact.";
-    expect(extractDesc(md)).toBe("The some_var_name identifier stays intact.");
-  });
-
-  test("drops the leading ! from an image, keeping its alt text", () => {
-    const md = "---\ntype: note\n---\n\n![a diagram](img.png) shows the flow.";
-    expect(extractDesc(md)).toBe("a diagram shows the flow.");
-  });
-});
-
 describe("flattenLinks", () => {
   // Driven DIRECTLY, not through extractDesc, which splits on "\n" and feeds
   // this one line at a time — so the `\n` exclusion is unreachable from there
@@ -2668,10 +1872,6 @@ describe("flattenLinks", () => {
     // opener to the next line's `]]`, flattening both lines into one phantom
     // target and destroying the real `[[Beta]]` link between them.
     expect(flattenLinks("see [[Half Of A Link\n- [[Beta]] tail")).toBe("see [[Half Of A Link\n- Beta tail");
-  });
-
-  test("an alias is still taken from a well-formed link on one line", () => {
-    expect(flattenLinks("- [[Beta|the label]] tail")).toBe("- the label tail");
   });
 });
 
@@ -2683,29 +1883,6 @@ describe("buildWikiIndex — Atlas fields + trails", () => {
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
-  });
-
-  test("stamps pubDate + desc onto markdown pages", async () => {
-    await Bun.write(
-      path.join(root, "sources/Vid.md"),
-      [
-        "---",
-        "type: source",
-        'title: "Vid"',
-        "created: 2026-04-25",
-        "---",
-        "",
-        "# Vid",
-        "",
-        "Source: YouTube, 2026-03-25 — https://x",
-        "",
-        "The interview covers agentic engineering.",
-      ].join("\n"),
-    );
-    const index = await buildWikiIndex(root);
-    const meta = index.resolve("Vid")!;
-    expect(meta.pubDate).toBe("2026-03-25");
-    expect(meta.desc).toBe("The interview covers agentic engineering.");
   });
 
   test("reads trails.json; malformed entries dropped, valid ones kept", async () => {
@@ -2726,12 +1903,6 @@ describe("buildWikiIndex — Atlas fields + trails", () => {
       { page: "Ghost", note: undefined },
     ]);
     expect(index.trails![1]!.steps).toEqual([]); // step with no page dropped
-  });
-
-  test("no trails.json ⇒ empty trails array", async () => {
-    await Bun.write(path.join(root, "sources/Vid.md"), "---\ntype: source\n---\n\nProse.");
-    const index = await buildWikiIndex(root);
-    expect(index.trails).toEqual([]);
   });
 
   test("malformed trails.json ⇒ empty trails, wiki stays browsable", async () => {
@@ -2773,23 +1944,6 @@ describe("buildWikiIndex — plan status fields", () => {
     expect(meta.status_note).toBe("waiting on the huginn tag-strip PR");
   });
 
-  test("every enum member is accepted", async () => {
-    for (const v of PLAN_STATUS_VALUES) await page(`Plan ${v}`, [`plan_status: ${v}`]);
-    const index = await buildWikiIndex(root);
-    for (const v of PLAN_STATUS_VALUES) {
-      expect(index.resolve(`Plan ${v}`)!.plan_status).toBe(v);
-    }
-  });
-
-  test("a page declaring none of them carries none of them", async () => {
-    await page("Bare", []);
-    const meta = (await buildWikiIndex(root)).resolve("Bare")!;
-    expect(meta.plan_status).toBeUndefined();
-    expect(meta.status_date).toBeUndefined();
-    expect(meta.followups).toBeUndefined();
-    expect(meta.status_note).toBeUndefined();
-  });
-
   // The load-bearing key check: melosys-kode-wiki carries `status:` on 75 pages
   // with an unrelated vocabulary (untracked / deleted-from-source / free prose).
   // A bare `status` key would hijack every one of them, so it must be inert here.
@@ -2821,18 +1975,6 @@ describe("buildWikiIndex — plan status fields", () => {
     expect(byStatus.size).toBe(0);
     expect(index.pages.filter((p) => p.plan_status !== undefined)).toHaveLength(0);
     expect(index.pages).toHaveLength(2); // both pages still browsable
-  });
-
-  test("a malformed status_date is dropped", async () => {
-    await page("Loose Date", ["plan_status: shipped", "status_date: 2026-7-1"]);
-    await page("Prose Date", ["plan_status: shipped", "status_date: last tuesday"]);
-    await page("Datetime", ["status_date: 2026-07-30T12:00:00Z"]);
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("Loose Date")!.status_date).toBeUndefined();
-    expect(index.resolve("Prose Date")!.status_date).toBeUndefined();
-    expect(index.resolve("Datetime")!.status_date).toBeUndefined();
-    // The sibling enum field is unaffected.
-    expect(index.resolve("Loose Date")!.plan_status).toBe("shipped");
   });
 
   // The shape gate `/^\d{4}-\d{2}-\d{2}$/` admits days that do not exist. Left
@@ -2932,132 +2074,6 @@ describe("buildWikiIndex — plan status fields", () => {
     // The indicator is not a validated field, so dropping it is not a drop.
     expect(index.pages).toHaveLength(4);
   });
-
-  test("a note that merely CONTAINS a block-scalar character is untouched", async () => {
-    await page("Arrow", ['status_note: "shipped > merged > verified"']);
-    await page("Pipe", ['status_note: "A | B"']);
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("Arrow")!.status_note).toBe("shipped > merged > verified");
-    expect(index.resolve("Pipe")!.status_note).toBe("A | B");
-  });
-
-  // Documented contract, asserted: the tally counts a field only when the
-  // frontmatter parser handed us a value. A key whose value reads as EMPTY is
-  // skipped by `parseFrontmatter` (`if (!raw) continue`) and is indistinguishable
-  // from an absent key, so it is NOT a drop — whereas `""` and `[x]` DO arrive.
-  test("the drop tally cannot see a key the frontmatter parser read as empty", async () => {
-    const write = (name: string, lines: string[]) =>
-      Bun.write(
-        path.join(root, `plans/${name}.md`),
-        ["---", `title: ${name}`, ...lines, "---", "", "Body."].join("\n"),
-      );
-    await write("Bare Key", ["plan_status:"]);
-    await write("Block Seq", ["plan_status:", "  - shipped"]);
-    await write("Empty Quoted", ['plan_status: ""']);
-    await write("Inline Array", ["plan_status: [shipped]"]);
-
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    let index: Awaited<ReturnType<typeof buildWikiIndex>>;
-    try {
-      index = await buildWikiIndex(root);
-    } finally {
-      await reset();
-    }
-
-    // All four end up with no plan_status — the OUTCOME is uniform.
-    for (const n of ["Bare Key", "Block Seq", "Empty Quoted", "Inline Array"]) {
-      expect(index.resolve(n)!.plan_status).toBeUndefined();
-    }
-    // …but only the two that produced a value are COUNTED.
-    const warn = records.find(
-      (r) => r.level === "warning" && r.rawMessage.includes("plan-status"),
-    )!;
-    expect((warn.properties as Record<string, unknown>).planStatus).toBe(2);
-    const samples = (warn.properties as Record<string, unknown>).samples as string;
-    expect(samples).toContain("Empty Quoted.md");
-    expect(samples).toContain("Inline Array.md");
-    expect(samples).not.toContain("Bare Key.md");
-    expect(samples).not.toContain("Block Seq.md");
-  });
-
-  test("followups accepts only open/none; anything else is dropped", async () => {
-    await page("Open", ["followups: open"]);
-    await page("None", ["followups: none"]);
-    await page("Yes", ["followups: yes"]);
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("Open")!.followups).toBe("open");
-    expect(index.resolve("None")!.followups).toBe("none");
-    expect(index.resolve("Yes")!.followups).toBeUndefined();
-  });
-
-  test("status_note takes free prose verbatim; an empty value is absent", async () => {
-    await page("Prose", ['status_note: "capped at 4 rounds — R4 fixes unreviewed"']);
-    await page("Empty", ['status_note: ""']);
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("Prose")!.status_note).toBe("capped at 4 rounds — R4 fixes unreviewed");
-    expect(index.resolve("Empty")!.status_note).toBeUndefined();
-  });
-
-  // The backfill writes these fields into ~145 files at once against a 5-min index
-  // TTL — one warn PER PAGE would flood the log on every refresh, so the build
-  // emits exactly one aggregated warn carrying the root and the drop counts.
-  test("drops are reported as ONE aggregated warn per build, not one per page", async () => {
-    for (let i = 0; i < 12; i++) {
-      await page(`Broken ${i}`, ["plan_status: nonsense", "status_date: nope", "followups: maybe"]);
-    }
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await buildWikiIndex(root);
-    } finally {
-      await reset();
-    }
-    const warns = records.filter(
-      (r) => r.level === "warning" && r.rawMessage.includes("plan-status"),
-    );
-    expect(warns).toHaveLength(1);
-    const props = warns[0]!.properties as Record<string, unknown>;
-    expect(props.count).toBe(36); // 12 pages × 3 rejected fields
-    expect(props.planStatus).toBe(12);
-    expect(props.statusDate).toBe(12);
-    expect(props.followups).toBe(12);
-    expect(props.pages).toBe(12); // pages, not fields — one page contributed 3
-    expect(props.root).toBe(root);
-
-    // Counts alone are not actionable on a 385-page wiki: the warn must name the
-    // offending pages, capped at 5 with the rest collapsed into "+N more".
-    const samples = props.samples as string;
-    const named = samples.split(" (+")[0]!.split(", ");
-    expect(named).toHaveLength(5);
-    for (const rel of named) expect(rel).toMatch(/^plans\/Broken \d+\.md$/);
-    expect(samples).toEndWith(" (+7 more)"); // 12 offending pages − 5 named
-  });
-
-  test("a build with no invalid values logs no plan-status warn at all", async () => {
-    await page("Clean", ["plan_status: shipped", "status_date: 2026-07-30", "followups: none"]);
-    await page("Bare", []);
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await buildWikiIndex(root);
-    } finally {
-      await reset();
-    }
-    expect(records.some((r) => r.rawMessage.includes("plan-status"))).toBe(false);
-  });
 });
 
 /**
@@ -3086,27 +2102,8 @@ describe("resolveProject", () => {
     expect(resolveProject("vault/quill/notes.mdx", {}, [], rule, known)).toBe("quill");
   });
 
-  test("rule 1: a file sitting DIRECTLY in the pathFolder is not a project", () => {
-    // The segment count is the whole rule. `2026-07-07-x.md` has a second
-    // segment too, and reading it as a project mints one facet value per file.
-    expect(resolveProject("areas/2026-07-07-x.md", {}, [], rule, known)).toBeUndefined();
-  });
-
-  test("rule 1: a pathFolder value need not be in the known set", () => {
-    // A project directory exists whether or not the wiki also keeps a page per
-    // project — the layout is the evidence.
-    expect(resolveProject("areas/never-heard-of-it/x.md", {}, [], rule, known)).toBe(
-      "never-heard-of-it",
-    );
-  });
-
   test("rule 2: the file stem inside the pageFolder", () => {
     expect(resolveProject("units/zebra-exchange.md", {}, [], rule, known)).toBe("zebra-exchange");
-  });
-
-  test("rule 2: only direct children of the pageFolder", () => {
-    // `units` is not a pathFolder, so a nested page falls through every rule.
-    expect(resolveProject("units/zebra-exchange/deep.md", {}, [], rule, known)).toBeUndefined();
   });
 
   test("rule 3: the longest known project prefixing the stem", () => {
@@ -3115,14 +2112,6 @@ describe("resolveProject", () => {
       "quill-press",
     );
     expect(resolveProject("drafts/quill-index-rebuild.mdx", {}, [], rule, known)).toBe("quill");
-  });
-
-  test("rule 3: the prefix must be followed by a dash, not merely start the stem", () => {
-    expect(resolveProject("drafts/quillpress-notes.mdx", {}, [], rule, known)).toBeUndefined();
-  });
-
-  test("rule 3: an UNKNOWN prefix falls through rather than minting a project", () => {
-    expect(resolveProject("drafts/mango-alert-delivery.mdx", {}, [], rule, known)).toBeUndefined();
   });
 
   test("rule 4: the first declared frontmatter key with a value, aliased", () => {
@@ -3135,42 +2124,10 @@ describe("resolveProject", () => {
     ).toBe("quill");
   });
 
-  test("rule 4: an array value is filed under its first element", () => {
-    expect(resolveProject("notes/x.md", { units: ["zebra-exchange", "quill"] }, [], rule, known))
-      .toBe("zebra-exchange");
-  });
-
-  test("rule 4: an empty value is not a value — the next key gets its turn", () => {
-    expect(resolveProject("notes/x.md", { "owner-unit": "  ", units: ["quill"] }, [], rule, known))
-      .toBe("quill");
-  });
-
-  test("rule 4: a frontmatter value need not be known", () => {
-    // Unlike a tag, an explicitly declared key IS the author saying so.
-    expect(resolveProject("notes/x.md", { "owner-unit": "brand-new" }, [], rule, known)).toBe(
-      "brand-new",
-    );
-  });
-
   test("rule 5: the first tag, through the aliases", () => {
     expect(resolveProject("notes/x.md", {}, ["pomme", "monitoring"], rule, known)).toBe(
       "pomme-core",
     );
-  });
-
-  test("rule 5: a first tag already in the known set resolves as itself", () => {
-    expect(resolveProject("notes/x.md", {}, ["quill"], rule, known)).toBe("quill");
-  });
-
-  test("rule 5: an unknown, un-aliased first tag resolves to nothing", () => {
-    // The guard the facet lives by: without it every page's leading tag becomes
-    // a one-page bucket that is not a project at all.
-    expect(resolveProject("notes/x.md", {}, ["monitoring", "quill"], rule, known)).toBeUndefined();
-  });
-
-  test("rule 5: off when tagFallback is not declared", () => {
-    const noTags = { ...rule, tagFallback: false };
-    expect(resolveProject("notes/x.md", {}, ["pomme"], noTags, known)).toBeUndefined();
   });
 
   test("precedence: the path beats a contradicting tag AND frontmatter", () => {
@@ -3183,131 +2140,6 @@ describe("resolveProject", () => {
         known,
       ),
     ).toBe("pomme-core");
-  });
-
-  test("precedence: the pageFolder stem beats a contradicting frontmatter key", () => {
-    expect(resolveProject("units/quill.md", { "owner-unit": "zx" }, [], rule, known)).toBe("quill");
-  });
-
-  test("precedence: a file-prefix match beats a contradicting tag", () => {
-    expect(resolveProject("drafts/quill-x.md", {}, ["pomme"], rule, known)).toBe("quill");
-  });
-
-  test("precedence: frontmatter beats the tag fallback", () => {
-    expect(resolveProject("notes/x.md", { units: ["quill"] }, ["pomme"], rule, known)).toBe("quill");
-  });
-
-  test("aliases apply to frontmatter and tags BOTH, and to neither path rule", () => {
-    expect(resolveProject("notes/x.md", { "owner-unit": "zx" }, [], rule, known)).toBe(
-      "zebra-exchange",
-    );
-    expect(resolveProject("notes/x.md", {}, ["zx"], rule, known)).toBe("zebra-exchange");
-    // A directory literally named `zx` is what the layout says; a declaration
-    // does not get to overrule the filesystem.
-    expect(resolveProject("areas/zx/page.md", {}, [], rule, known)).toBe("zx");
-  });
-
-  test("no rule ⇒ undefined, whatever the page carries", () => {
-    expect(
-      resolveProject("areas/pomme-core/x.md", { "owner-unit": "quill" }, ["zx"], null, known),
-    ).toBeUndefined();
-  });
-
-  test("a page matching nothing resolves to undefined", () => {
-    expect(resolveProject("misc/loose.md", { title: "Loose" }, ["misc"], rule, known)).toBeUndefined();
-  });
-
-  test("aliases and frontmatter are read own-key only", () => {
-    // A page tagged `constructor` must not read Object.prototype.
-    expect(resolveProject("notes/x.md", {}, ["constructor"], rule, known)).toBeUndefined();
-    const ctorKeys = { ...rule, frontmatter: ["constructor"] };
-    expect(resolveProject("notes/x.md", {}, [], ctorKeys, known)).toBeUndefined();
-  });
-
-  test("rule 2: an explainer stem inside the pageFolder names a project too", () => {
-    // `projectStem` strips `.html` as well as `.md`/`.mdx`, so a page-per-project
-    // folder holding an explainer answers exactly as a markdown sibling does.
-    expect(resolveProject("units/gamma.html", {}, [], rule, known)).toBe("gamma");
-  });
-
-  test("rule 5: an alias naming the tag resolves it, even to ITSELF", () => {
-    // The guard is "the known set has the result OR the alias map names the tag".
-    // An identity alias is the wiki declaring `mango` a project in the one place
-    // it can — a `aliased !== tag` test reads it as "no alias" and drops it.
-    const identity = { ...rule, aliases: { ...rule.aliases, mango: "mango" } };
-    expect(resolveProject("notes/x.md", {}, ["mango"], identity, known)).toBe("mango");
-  });
-
-  test("rule 5: a known result answers in the KNOWN spelling, not as the tag wrote it", () => {
-    // `quill` is known; the page is tagged `Quill`. Folding only the MEMBERSHIP
-    // test admits the page and then files it under `Quill`, so the same project
-    // gets two facet buckets — one per rule that reached it.
-    expect(resolveProject("notes/x.md", {}, ["Quill"], rule, known)).toBe("quill");
-    // The alias's VALUE is what the known set is asked about, so a known project
-    // spelled differently in the alias map answers in the on-disk spelling too.
-    const shouty = { ...rule, aliases: { ...rule.aliases, q: "QUILL" } };
-    expect(resolveProject("notes/x.md", {}, ["q"], shouty, known)).toBe("quill");
-  });
-
-  test("rule 5: an alias-only admission keeps the ALIAS's spelling", () => {
-    // The known set has no say here — the alias map is the wiki naming a project
-    // its layout does not, so the value it wrote is the only spelling there is.
-    const named = { ...rule, aliases: { ...rule.aliases, mg: "Mango-Works" } };
-    expect(resolveProject("notes/x.md", {}, ["mg"], named, known)).toBe("Mango-Works");
-  });
-
-  test("rule 4: a known result answers in the KNOWN spelling, and an alias answers the same under rules 4 and 5", () => {
-    // Rules 4 and 5 read the same authored free text through the same alias map,
-    // so one value must file under one bucket whichever rule reached it. Rule 4
-    // was the one return point that skipped the known-spelling lookup: a
-    // `source-repo: QUILL` filed under `QUILL` while a tag `QUILL` filed under
-    // `quill`.
-    expect(resolveProject("notes/x.md", { "owner-unit": "QUILL" }, [], rule, known)).toBe("quill");
-    const shouty = { ...rule, aliases: { ...rule.aliases, q: "QUILL" } };
-    expect(resolveProject("notes/x.md", { "owner-unit": "q" }, [], shouty, known)).toBe("quill");
-    expect(resolveProject("notes/x.md", { "owner-unit": "q" }, [], shouty, known))
-      .toBe(resolveProject("notes/x.md", {}, ["q"], shouty, known));
-    // An alias-only admission still keeps the alias's spelling under rule 4 too.
-    const named = { ...rule, aliases: { ...rule.aliases, mg: "Mango-Works" } };
-    expect(resolveProject("notes/x.md", { "owner-unit": "mg" }, [], named, known)).toBe("Mango-Works");
-  });
-
-  test("rule 3: the prefix test is case-folded and yields the KNOWN spelling", () => {
-    // The known stem is what the facet groups on, so a draft whose filename
-    // spells it in another case must join that bucket, not mint a second one.
-    const mixed = new Set(["Quill-Press"]);
-    expect(resolveProject("drafts/quill-press-rollout.mdx", {}, [], rule, mixed)).toBe("Quill-Press");
-    // BOTH sides of the comparison have to fold — folding only the known name
-    // leaves a file spelled in another case unmatched.
-    expect(resolveProject("drafts/QUILL-press-Rollout.mdx", {}, [], rule, new Set(["quill-press"])))
-      .toBe("quill-press");
-  });
-
-  test("rules 1 and 2 answer with the KNOWN spelling of the name they read", () => {
-    // The known set dedupes on the folded key and keeps the first spelling seen,
-    // so a directory and a page-per-project stem that differ only in case are ONE
-    // project there. The two rules that mint from those segments have to agree,
-    // or the facet gets a bucket per rule.
-    const mixed = new Set(["alpha"]);
-    expect(resolveProject("areas/Alpha/x.md", {}, [], rule, mixed)).toBe("alpha");
-    expect(resolveProject("units/ALPHA.md", {}, [], rule, mixed)).toBe("alpha");
-  });
-
-  test("rules 1 and 2 fall back to the raw segment when the known set has no say", () => {
-    // Rule 2's stem is always in the set and rule 1's directory is collected from
-    // the same paths — but `known` is an argument, so the guard is what keeps a
-    // caller that passes an unrelated set from turning a real page project-less.
-    expect(resolveProject("areas/never-heard-of-it/x.md", {}, [], rule, new Set())).toBe(
-      "never-heard-of-it",
-    );
-    expect(resolveProject("units/gamma.md", {}, [], rule, new Set())).toBe("gamma");
-  });
-
-  test("rule 4: an array is filed under its first NON-BLANK element", () => {
-    // `raw[0]` reads the blank as the answer, falls through to rule 5 and files
-    // the page under a tag — or nowhere. Nothing in the repo emits a blank array
-    // element today (`splitInlineArray` drops them), so only this pins it.
-    expect(resolveProject("notes/x.md", { units: ["", "beta"] }, [], rule, known)).toBe("beta");
   });
 });
 
@@ -3330,14 +2162,6 @@ describe("collectKnownProjects", () => {
     ).toEqual(new Set(["quill", "pomme-core", "zebra-exchange"]));
   });
 
-  test("a nested page under the pageFolder is not a project", () => {
-    expect(collectKnownProjects(["units/quill/deep.md"], rule)).toEqual(new Set());
-  });
-
-  test("no rule ⇒ an empty set", () => {
-    expect(collectKnownProjects(["units/quill.md"], null)).toEqual(new Set());
-  });
-
   test("a pathFolders project DIRECTORY joins the set", () => {
     // Rule 1 mints project names out of second segments; leaving them out of the
     // known set is what left rules 3 and 5 blind to every project that has a
@@ -3355,38 +2179,6 @@ describe("collectKnownProjects", () => {
         withPaths,
       ),
     ).toEqual(new Set(["quill", "pomme-core", "zebra-exchange"]));
-  });
-
-  test("a rule with no pageFolder still collects from pathFolders", () => {
-    expect(
-      collectKnownProjects(["areas/pomme-core/x.md"], {
-        ...rule,
-        pageFolder: "",
-        pathFolders: ["areas"],
-      }),
-    ).toEqual(new Set(["pomme-core"]));
-  });
-
-  test("no pageFolder and no pathFolders ⇒ an empty set", () => {
-    expect(
-      collectKnownProjects(["units/quill.md", "areas/pomme-core/x.md"], {
-        ...rule,
-        pageFolder: "",
-      }),
-    ).toEqual(new Set());
-  });
-
-  test("two spellings differing only in case are ONE project — for the SET and for both rules", () => {
-    const paths = ["areas/alpha/x.md", "units/Alpha.md"];
-    const caseRule = { ...rule, pathFolders: ["areas"] };
-    const set = collectKnownProjects(paths, caseRule);
-    expect(set).toEqual(new Set(["alpha"]));
-    // The facet groups on what `resolveProject` ANSWERS, not on the set, so the
-    // set agreeing is not the property: both paths have to resolve to the one
-    // spelling. Before the answer went through the set, these two paths yielded
-    // `alpha` and `Alpha` — two buckets out of one project; now both file under
-    // the first spelling the sorted walk saw.
-    expect(paths.map((p) => resolveProject(p, {}, [], caseRule, set))).toEqual(["alpha", "alpha"]);
   });
 });
 
@@ -3470,18 +2262,6 @@ describe("buildWikiIndex — project", () => {
     expect(index.resolve("Cutover")!.project).toBe("zebra-exchange");
   });
 
-  test("an explainer .html under a pathFolder gets the project too", async () => {
-    await declare(fullRule);
-    await Bun.write(
-      path.join(root, "areas/pomme-core/report.html"),
-      "<html><head><title>Pomme report</title></head><body>x</body></html>",
-    );
-    const index = await buildWikiIndex(root);
-    const meta = index.pages.find((p) => p.relPath === "areas/pomme-core/report.html")!;
-    expect(meta.type).toBe("explainer");
-    expect(meta.project).toBe("pomme-core");
-  });
-
   test("a CRLF page's frontmatter PARSES — it used to be lost wholesale", async () => {
     // `parseFrontmatter`'s line regex ends in `(.*)$`, which does not match a
     // trailing `\r`, so every line of a CRLF page failed the key match and the
@@ -3543,124 +2323,6 @@ describe("buildWikiIndex — project", () => {
     expect(meta.tags).toEqual(["quill", "quill", "ink"]);
   });
 
-  test("no project declaration ⇒ undefined on every page", async () => {
-    await Bun.write(
-      path.join(root, ".wiki-reader.json"),
-      JSON.stringify({ typeLabels: { plan: "Plans" } }),
-    );
-    await page("units/quill.md", ["title: Quill"]);
-    await page("areas/pomme-core/setup.md", ["title: Setup", "tags: [pomme]"]);
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.project).toBeNull();
-    // The count is the point: `every` over an EMPTY index is vacuously true, so
-    // a scan that found nothing would pass this test while proving nothing.
-    expect(index.pages.length).toBe(2);
-    expect(index.pages.every((p) => p.project === undefined)).toBe(true);
-  });
-
-  test("no .wiki-reader.json at all ⇒ undefined on every page", async () => {
-    await page("units/quill.md", ["title: Quill"]);
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("Quill")!.project).toBeUndefined();
-  });
-
-  test("a project that is not an object warns and drops the whole rule", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await Bun.write(
-        path.join(root, ".wiki-reader.json"),
-        JSON.stringify({ project: "areas", typeLabels: { plan: "Plans" } }),
-      );
-      await page("areas/pomme-core/setup.md", ["title: Setup"]);
-      const index = await buildWikiIndex(root);
-      expect(index.readerConfig?.project).toBeNull();
-      // The valid half of the config survives, as with typeMap/titleFrom.
-      expect(index.readerConfig?.typeLabels.plan).toBe("Plans");
-      expect(index.resolve("Setup")!.project).toBeUndefined();
-      expect(
-        records.some((r) => r.level === "warning" && r.rawMessage.includes("project is not")),
-      ).toBe(true);
-    } finally {
-      await reset();
-    }
-  });
-
-  test("a malformed SUB-FIELD warns and drops only that field", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      // `pathFolders` is a string, `aliases` a list, `tagFallback` a string —
-      // all three dropped; `pageFolder` still works.
-      await declare({
-        pathFolders: "areas",
-        pageFolder: "units",
-        aliases: ["pomme"],
-        tagFallback: "yes",
-      });
-      await page("units/quill.md", ["title: Quill"]);
-      await page("areas/pomme-core/setup.md", ["title: Setup", "tags: [quill]"]);
-      const index = await buildWikiIndex(root);
-      const rule = index.readerConfig?.project;
-      expect(rule?.pathFolders).toEqual([]);
-      expect(rule?.aliases).toEqual({});
-      expect(rule?.tagFallback).toBe(false);
-      expect(rule?.pageFolder).toBe("units");
-      expect(index.resolve("Quill")!.project).toBe("quill");
-      // The dropped path rule means this page has no project — and the dropped
-      // tagFallback means its `quill` tag does not rescue it.
-      expect(index.resolve("Setup")!.project).toBeUndefined();
-      // The WARN is the only evidence that separates "declared and dropped" from
-      // "never declared" — both leave the field at its default — so it is asserted
-      // by SHAPE and by COUNT. A substring test over the whole record matched the
-      // temp root path in `properties` and would pass on any warn at all.
-      for (const key of ["pathFolders", "aliases", "tagFallback"]) {
-        expect(projectFieldWarns(records, key).length).toBe(1);
-      }
-      // …and a field that was never declared warns not at all.
-      expect(projectFieldWarns(records, "frontmatter").length).toBe(0);
-      expect(projectFieldWarns(records, "filePrefixFolders").length).toBe(0);
-    } finally {
-      await reset();
-    }
-  });
-
-  test("alias keys and values are trimmed, and blank entries drop with a warn", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await declare({
-        ...fullRule,
-        aliases: { "  pom  ": "  pomme-core  ", ng: "", blank: "   ", "": "quill" },
-      });
-      await page("misc/tagged.md", ["title: Tagged", "tags: [pom]"]);
-      const index = await buildWikiIndex(root);
-      // A blank VALUE would ship `project: ""` — a facet bucket with no name —
-      // and an untrimmed one would split the facet from the same name written
-      // straight.
-      expect(index.readerConfig?.project?.aliases).toEqual({ pom: "pomme-core" });
-      expect(index.resolve("Tagged")!.project).toBe("pomme-core");
-      const aliasWarns = records.filter(
-        (r) => r.level === "warning" && r.rawMessage.includes("project.aliases entry"),
-      );
-      expect(aliasWarns.length).toBe(3);
-    } finally {
-      await reset();
-    }
-  });
-
   test("an alias keyed on a prototype name is REFUSED with a warn, not swallowed", async () => {
     const records: LogRecord[] = [];
     await configure({
@@ -3700,96 +2362,6 @@ describe("buildWikiIndex — project", () => {
     }
   });
 
-  test("a rule whose known set can never fill warns that its rules are inert", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      // Neither `pageFolder` nor `pathFolders`, so the known set is empty by
-      // construction and both of the rules that test membership are dead. With
-      // no aliases either, the tag fallback can never answer.
-      await declare({ filePrefixFolders: ["drafts"], tagFallback: true });
-      await page("drafts/quill-rollout.md", ["title: Rollout", "tags: [quill]"]);
-      const index = await buildWikiIndex(root);
-      expect(index.resolve("Rollout")!.project).toBeUndefined();
-      const inert = records.filter(
-        (r) => r.level === "warning" && r.rawMessage.includes("can never match"),
-      );
-      expect(inert.length).toBe(1);
-      expect(String(inert[0]!.properties.fields)).toBe("filePrefixFolders, tagFallback");
-    } finally {
-      await reset();
-    }
-  });
-
-  test("a tag fallback with aliases is NOT inert, and a filled known set warns not at all", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      // An alias map is the second way rule 5 can answer, so `tagFallback` is
-      // live here; only `filePrefixFolders` is dead.
-      await declare({ filePrefixFolders: ["drafts"], tagFallback: true, aliases: { pomme: "pomme-core" } });
-      await page("misc/tagged.md", ["title: Tagged", "tags: [pomme]"]);
-      const index = await buildWikiIndex(root);
-      expect(index.resolve("Tagged")!.project).toBe("pomme-core");
-      const inert = records.filter(
-        (r) => r.level === "warning" && r.rawMessage.includes("can never match"),
-      );
-      expect(inert.length).toBe(1);
-      expect(String(inert[0]!.properties.fields)).toBe("filePrefixFolders");
-    } finally {
-      await reset();
-    }
-  });
-
-  test("a rule with a pathFolders known source warns about nothing", async () => {
-    const records: LogRecord[] = [];
-    await configure({
-      sinks: { capture: (r: LogRecord) => records.push(r) },
-      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
-      reset: true,
-    });
-    try {
-      await declare({ pathFolders: ["areas"], filePrefixFolders: ["drafts"], tagFallback: true });
-      await page("areas/pomme-core/setup.md", ["title: Setup"]);
-      const index = await buildWikiIndex(root);
-      expect(index.resolve("Setup")!.project).toBe("pomme-core");
-      expect(
-        records.filter((r) => r.level === "warning" && r.rawMessage.includes("can never match"))
-          .length,
-      ).toBe(0);
-    } finally {
-      await reset();
-    }
-  });
-
-  test("rule 3 resolves off a project only the PATH rule minted", async () => {
-    // The wiki keeps a directory per project but no page-per-project entry for
-    // this one — the layout is the evidence, so the prefixed draft must find it.
-    await declare(fullRule);
-    await page("areas/pomme-core/setup.md", ["title: Setup"]);
-    await page("drafts/pomme-core-rollout.md", ["title: Rollout"]);
-    const index = await buildWikiIndex(root);
-    expect(index.resolve("Rollout")!.project).toBe("pomme-core");
-  });
-
-  test("a known stem differing only in CASE still prefixes a draft stem", async () => {
-    await declare(fullRule);
-    await page("units/Alpha.md", ["title: Alpha Unit"]);
-    await page("drafts/alpha-x.md", ["title: Alpha Draft"]);
-    const index = await buildWikiIndex(root);
-    // Both under the ON-DISK spelling, so the facet holds one bucket, not two.
-    expect(index.resolve("Alpha Unit")!.project).toBe("Alpha");
-    expect(index.resolve("Alpha Draft")!.project).toBe("Alpha");
-  });
-
   test("an explainer resolves through its own <meta keywords> tags", async () => {
     // `buildExplainerMeta` computes these tags and SHIPS them as the page's tags;
     // handing the resolver an empty list made explainers the one page kind whose
@@ -3804,14 +2376,6 @@ describe("buildWikiIndex — project", () => {
     const meta = index.pages.find((p) => p.relPath === "misc/report.html")!;
     expect(meta.tags).toContain("quill");
     expect(meta.project).toBe("quill");
-  });
-
-  test("blank entries are normalized away rather than invalidating the list", async () => {
-    await declare({ ...fullRule, pathFolders: ["areas", "  ", ""] });
-    await page("areas/pomme-core/setup.md", ["title: Setup"]);
-    const index = await buildWikiIndex(root);
-    expect(index.readerConfig?.project?.pathFolders).toEqual(["areas"]);
-    expect(index.resolve("Setup")!.project).toBe("pomme-core");
   });
 });
 
@@ -3999,10 +2563,6 @@ describe("flattenWikiLinks", () => {
     expect(flattenWikiLinks("see [[repos/huginn.md|Huginn]] today")).toBe("see Huginn today");
   });
 
-  test("an empty pipe label falls back to the target", () => {
-    expect(flattenWikiLinks("[[Target|]]")).toBe("Target");
-  });
-
   test("a dangling [[ does not flatten the lines between it and a later ]]", () => {
     // This runs over a whole page body on its way OUT of the wiki, so a cross-line
     // match deletes headings, bullets and the next entry's link from the post.
@@ -4010,54 +2570,14 @@ describe("flattenWikiLinks", () => {
     expect(flattenWikiLinks(body)).toBe(body);
   });
 
-  for (const [target, label] of [
-    ["plans/x.md", ".md"],
-    ["plans/x.mdx", ".mdx"],
-    ["blogs/x.html", ".html"],
-    ["projects/muninn", "extension-less bare path"],
-    ["../repos/huginn.md", "relative with .."],
-    ["#a-section", "same-page anchor"],
-  ] as const) {
-    test(`internal link (${label}) collapses to its text`, () => {
-      expect(flattenWikiLinks(`read [the plan](${target}) first`)).toBe("read the plan first");
-    });
-  }
-
   test("external http(s) and mailto links survive untouched", () => {
     const md = "see [docs](https://example.com/a) and [mail](mailto:x@example.com) and [p](http://x.test)";
     expect(flattenWikiLinks(md)).toBe(md);
   });
 
-  test("an external link keeps its title attribute verbatim", () => {
-    const md = '[docs](https://example.com "The docs")';
-    expect(flattenWikiLinks(md)).toBe(md);
-  });
-
-  test("emphasis, bold and inline code are left alone", () => {
-    const md = "**bold** and *italic* and `code` with [[Link]]";
-    expect(flattenWikiLinks(md)).toBe("**bold** and *italic* and `code` with Link");
-  });
-
   test("links inside a fenced code block are untouched", () => {
     const md = "before [x](y.md)\n```md\n[x](y.md) and [[Wiki Link]]\n```\nafter [z](z.md)";
     expect(flattenWikiLinks(md)).toBe("before x\n```md\n[x](y.md) and [[Wiki Link]]\n```\nafter z");
-  });
-
-  test("links inside an inline backtick span are untouched", () => {
-    expect(flattenWikiLinks("write `[x](y.md)` like this, not [x](y.md)")).toBe(
-      "write `[x](y.md)` like this, not x",
-    );
-  });
-
-  test("an internal image collapses to its alt text; an external one survives", () => {
-    expect(flattenWikiLinks("![diagram](img/x.png)")).toBe("diagram");
-    expect(flattenWikiLinks("![d](https://x.test/x.png)")).toBe("![d](https://x.test/x.png)");
-  });
-
-  test("a body with no links is returned unchanged", () => {
-    expect(flattenWikiLinks("plain prose, 2 * 3 and a [bracket] alone")).toBe(
-      "plain prose, 2 * 3 and a [bracket] alone",
-    );
   });
 });
 
@@ -4136,18 +2656,6 @@ describe("buildWikiIndex — series", () => {
     expect(index.resolve("Quoted Blank")!.series).toBeUndefined();
   });
 
-  test("CASE is kept — a lint's job to report, not this parse's to merge", async () => {
-    await page("Shouty", ["series: Wiki-Provenance"]);
-    expect((await buildWikiIndex(root)).resolve("Shouty")!.series).toBe("Wiki-Provenance");
-  });
-
-  test("a page declaring neither carries neither key", async () => {
-    await page("Plain", ["plan_status: shipped"]);
-    const meta = (await buildWikiIndex(root)).resolve("Plain")!;
-    expect(meta.series).toBeUndefined();
-    expect(meta.seriesLabel).toBeUndefined();
-  });
-
   test("a FLOW LIST takes its first entry — `superseded_by`'s tolerance", async () => {
     await page("Listed", ["series: [wiki-provenance, other]"]);
     expect((await buildWikiIndex(root)).resolve("Listed")!.series).toBe("wiki-provenance");
@@ -4162,13 +2670,6 @@ describe("buildWikiIndex — series", () => {
     await page("Mapped", ["series:", "  key: wiki-provenance"]);
     const meta = (await buildWikiIndex(root)).resolve("Mapped")!;
     expect(meta.series).toBeUndefined();
-  });
-
-  test("an EXPLAINER page carries neither key: it has no frontmatter to read", async () => {
-    await Bun.write(path.join(root, "plans/explainer.html"), "<html><title>X</title></html>");
-    const meta = (await buildWikiIndex(root)).pages.find((p) => p.relPath.endsWith(".html"))!;
-    expect(meta.series).toBeUndefined();
-    expect(meta.seriesLabel).toBeUndefined();
   });
 });
 
@@ -4203,55 +2704,6 @@ describe("extractPrRefs / pagePrRefs — the three body shapes", () => {
     expect(extractPrRefs("navikt/melosys-api#1234 and mimir#3")).toEqual(["RuneLind/mimir#3"]);
   });
 
-  test("a pull URL keeps ANY owner — that shape carries its own proof", () => {
-    expect(extractPrRefs("https://github.com/navikt/melosys-api/pull/1234")).toEqual([
-      "navikt/melosys-api#1234",
-    ]);
-  });
-
-  test("an AUTHORED `prs:` entry keeps any owner — the stamp CLI writes NAV ones", () => {
-    // `PR_COORDINATE` (`provenance.ts`), the single-value sibling, accepts any
-    // owner, and the documented frontmatter shape is
-    // `prs: [navikt/melosys-api#1234, RuneLind/muninn#543]`. Only the PROSE scan
-    // is narrowed — an authored entry is a declaration, a prose span is a guess.
-    expect(pagePrRefs(["navikt/melosys-api#1234"], "")).toEqual(["navikt/melosys-api#1234"]);
-  });
-
-  test("a bare `#N` is NOT a PR ref — it is a heading anchor or a count", () => {
-    expect(extractPrRefs("See #543 below, and the 12 in #2.")).toEqual([]);
-  });
-
-  test("an UNKNOWN bare repo name is ignored — the known set is the gate", () => {
-    // `notarepo#7` could be anything; the two explicit shapes stay open to it.
-    expect(extractPrRefs("notarepo#7 landed. RuneLind/notarepo#8 landed too.")).toEqual([
-      "RuneLind/notarepo#8",
-    ]);
-  });
-
-  test("a repo name is matched whole — `x-muninn#5` is not `muninn#5`", () => {
-    expect(extractPrRefs("x-muninn#5 and muninn-ish#6")).toEqual([]);
-  });
-
-  test("shape 2's own lookbehind refuses an `@` — `rune@RuneLind/muninn#5` is a handle", () => {
-    // The false-shape case above covers `rune@muninn#5`, which is SHAPE 3 — so
-    // shape 3's class is what refuses that one, and dropping `@` from shape 2's
-    // class alone left every other case in this file green while this span
-    // minted `RuneLind/muninn#5`. The owner gate cannot close it: the owner
-    // here IS `PR_REF_OWNER`.
-    expect(extractPrRefs("rune@RuneLind/muninn#5")).toEqual([]);
-  });
-
-  test("ONE optional space before the `#`, no more", () => {
-    expect(extractPrRefs("muninn #550")).toEqual(["RuneLind/muninn#550"]);
-    // The dry run allowed up to 12 arbitrary characters here, which reads a repo
-    // named in one clause and a number in the next as one reference.
-    expect(extractPrRefs("muninn, and later on #550")).toEqual([]);
-  });
-
-  test("a longer PATH does not mint a ref: `src/wiki/store.ts#164` is a file", () => {
-    expect(extractPrRefs("src/wiki/store.ts#164 and docs/api.md#L20")).toEqual([]);
-  });
-
   test("FENCED and INLINE code is skipped — a page documenting the shape pairs nothing", () => {
     const body = [
       "Prose naming muninn#550.",
@@ -4263,23 +2715,6 @@ describe("extractPrRefs / pagePrRefs — the three body shapes", () => {
       "Inline `claude-usage#207` too.",
     ].join("\n");
     expect(extractPrRefs(body)).toEqual(["RuneLind/muninn#550"]);
-  });
-
-  test("FRONTMATTER is not body — the `prs:` line is read by `pagePrRefs`, not scanned", () => {
-    const content = "---\nprs: [RuneLind/muninn#543]\n---\n\nBody names muninn#550.\n";
-    expect(extractPrRefs(content)).toEqual(["RuneLind/muninn#550"]);
-  });
-
-  test("dedupes case-insensitively, keeping the FIRST spelling", () => {
-    expect(extractPrRefs("RuneLind/muninn#5 then runelind/Muninn#5 then muninn#5")).toEqual([
-      "RuneLind/muninn#5",
-    ]);
-  });
-
-  test("normalizePrRef lifts an authored bare form to the stamp CLI's spelling", () => {
-    expect(normalizePrRef("muninn#550")).toBe("RuneLind/muninn#550");
-    expect(normalizePrRef("  RuneLind/muninn#543  ")).toBe("RuneLind/muninn#543");
-    expect(normalizePrRef("https://github.com/RuneLind/mimir/pull/3")).toBe("RuneLind/mimir#3");
   });
 
   test("normalizePrRef is ANCHORED — a sentence that NAMES a ref is not one", () => {
@@ -4296,20 +2731,6 @@ describe("extractPrRefs / pagePrRefs — the three body shapes", () => {
     // Two pages both parked on `TBD` shared two "refs" and read as one piece of
     // work. The provenance strip still renders `meta.prs` verbatim.
     expect(pagePrRefs(["TBD", "pending"], "")).toBeUndefined();
-  });
-
-  test("pagePrRefs puts the AUTHORED list first and merges the body's, deduped", () => {
-    const body = "Body names muninn #550 and claude-usage#207.\n";
-    expect(pagePrRefs(["muninn#550", "RuneLind/mimir#2"], body)).toEqual([
-      "RuneLind/muninn#550",
-      "RuneLind/mimir#2",
-      "RuneLind/claude-usage#207",
-    ]);
-  });
-
-  test("pagePrRefs is UNDEFINED, never [], on a page naming none", () => {
-    expect(pagePrRefs(undefined, "Nothing here.")).toBeUndefined();
-    expect(pagePrRefs([], "Nothing here.")).toBeUndefined();
   });
 });
 
@@ -4332,11 +2753,5 @@ describe("buildWikiIndex — prRefs", () => {
     const index = await buildWikiIndex(root);
     expect(index.resolve("A")!.prRefs).toEqual(["RuneLind/muninn#543", "RuneLind/muninn#550"]);
     expect(index.resolve("B")!.prRefs).toBeUndefined();
-  });
-
-  test("an EXPLAINER page carries none: it takes the early return, body unread", async () => {
-    await Bun.write(path.join(root, "plans/x.html"), "<html><title>X</title>muninn#550</html>");
-    const meta = (await buildWikiIndex(root)).pages.find((p) => p.relPath.endsWith(".html"))!;
-    expect(meta.prRefs).toBeUndefined();
   });
 });

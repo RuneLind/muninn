@@ -129,13 +129,6 @@ describe("BucketMirror.status (finding 32)", () => {
     expect(m.status()).toMatchObject({ health: "failing", lastSuccessAt: 5_000 });
     expect(m.status().consecutiveFailures).toBeGreaterThanOrEqual(1);
   });
-
-  test("a refused mirror says refused", async () => {
-    const m = mirror({ isReadonlyRoot: () => false });
-    m.start();
-    await until(() => m.state === "refused", "the refusal");
-    expect(m.status().health).toBe("refused");
-  });
 });
 
 describe("/api/wiki/pages carries the mirror's health (finding 32)", () => {

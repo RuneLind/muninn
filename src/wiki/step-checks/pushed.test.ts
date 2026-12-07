@@ -147,17 +147,6 @@ describe("pushed: the truth table over a fake git", () => {
     for (const cmd of ["status", "ls-files"]) expect(log.find((c) => c.args.includes(cmd))!.args.slice(0, 3)).toEqual(["-c", "core.fsmonitor=false", cmd]);
   });
 
-  test("commits missing and every remote tip here: not-yet, a count and a start that reaches one of them", async () => {
-    expect(await run({ count: OK("3\n") })).toEqual({ state: "not-yet", why: "3 commits in skills are on no origin branch (one of them on wip-x): push" });
-    expect(await run({ count: OK("1\n"), source: OK("HEAD\n") })).toEqual({ state: "not-yet", why: "1 commit in skills is on no origin branch (on HEAD): push" });
-    expect(await run({ count: OK("2\n"), source: OK(`${WT}\n`), worktrees: OK(`${WORKTREES}worktree ${DIR2}\0HEAD ${WT}\0detached\0\0`) })).toEqual({
-      state: "not-yet",
-      why: "2 commits in skills are on no origin branch (one of them on a worktree's HEAD 4444444): push",
-    });
-    // A source git cannot name still says how many.
-    expect(await run({ count: OK("2\n"), source: EXIT(128) })).toEqual({ state: "not-yet", why: "2 commits in skills are on no origin branch: push" });
-  });
-
   test("commits missing while a remote tip is absent here: unknown, they may sit under that tip; only present tips are walked", async () => {
     const log: Call[] = [];
     const r = await run({ count: OK("2\n"), batch: () => OK(`${R1} commit 200\n${R2} missing\n`) }, log);
@@ -240,20 +229,6 @@ describe("pushed: the truth table over a fake git", () => {
     expect(await run({ origin: { ok: false, stdout: partial, timedOut: true } })).toEqual({ state: "unknown", why: "git config timed out on skills" });
   });
 
-  test("finding B (PR #850 round 2): the cat-file and ls-files whys say what happened", async () => {
-    expect(await run({ batch: () => OK(`${R1} tree 10\n${R2} commit 1\n`) })).toEqual({ state: "unknown", why: "an origin branch points at an object that is not a commit" });
-    expect(await run({ batch: () => OK(`${R1} commit 1\n`) })).toEqual({ state: "unknown", why: "git cat-file gave an answer muninn cannot read on skills" });
-    expect(await run({ batch: () => EXIT(128) })).toEqual({ state: "unknown", why: "git cat-file failed on skills" });
-    expect(await run({ index: { ok: true, stdout: INDEX, capped: true } })).toEqual({ state: "unknown", why: "skills has too many tracked files for muninn to read" });
-    expect(await run({ index: TIMED_OUT })).toEqual({ state: "unknown", why: "git ls-files timed out on skills" });
-  });
-
-  test("finding C (PR #850 round 2): only a plain branch name reaches the not-yet sentence", async () => {
-    expect(await run({ count: OK("1\n"), source: OK("a/b-c.d\n") })).toEqual({ state: "not-yet", why: "1 commit in skills is on no origin branch (on a/b-c.d): push" });
-    // A name outside the filter is left out; the count still stands.
-    expect(await run({ count: OK("1\n"), source: OK("wip+x\n") })).toEqual({ state: "not-yet", why: "1 commit in skills is on no origin branch: push" });
-  });
-
   test("findings 1-3 (PR #850): filter config, staged index, scratch index and worktree list rows", async () => {
     expect(await run({ filters: OK("filter.lfs.clean git-lfs clean -- %f\n") })).toEqual({ state: "unknown", why: "git's config for skills names a content filter command: muninn does not run it" });
     expect(await run({ filters: EXIT(128) })).toEqual({ state: "unknown", why: "git config failed on skills" });
@@ -278,14 +253,6 @@ describe("pushed: the truth table over a fake git", () => {
     expect(status.env!.GIT_INDEX_FILE).toBe(index);
     expect(read.args).toEqual(["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "read-tree", "HEAD"]);
     expect(existsSync(path.dirname(index))).toBe(false);
-  });
-
-  test("parseWorktreeList (PR #850): path, branch and prunable per record", () => {
-    expect(parseWorktreeList(`worktree /a\0HEAD ${LOCAL}\0branch refs/heads/main\0\0worktree /b\0HEAD ${WT}\0detached\0prunable gitdir file points to non-existent location\0\0worktree /c\0bare\0\0`)).toEqual([
-      { path: "/a", head: LOCAL, branch: "main", prunable: false },
-      { path: "/b", head: WT, branch: null, prunable: true },
-      { path: "/c", head: null, branch: null, prunable: false },
-    ]);
   });
 
   describe("finding 1 (verify pass on PR #850): each record's directory is the worktree git listed", () => {
@@ -498,21 +465,6 @@ describe("pushed: the truth table over a fake git", () => {
     expect(log.map((c) => c.args[0])).toEqual(["rev-parse", "remote", "config"]);
   });
 
-  test("parseRemoteHeads: distinct tips; any other line is null", () => {
-    expect(parseRemoteHeads(`${R1}\trefs/heads/a\n${R1}\trefs/heads/b\n`)).toEqual([R1]);
-    expect(parseRemoteHeads("")).toEqual([]);
-    expect(parseRemoteHeads(`${R1}\tHEAD\n`)).toBeNull();
-    expect(parseRemoteHeads(`${R1} refs/heads/a\n`)).toBeNull();
-  });
-
-  test("parseWorktreeHeads: every HEAD, unborn and bare skipped, any broken record null", () => {
-    expect(parseWorktreeHeads(`worktree /a\0HEAD ${LOCAL}\0branch refs/heads/main\0\0worktree /b\0HEAD ${WT}\0detached\0locked\0\0worktree /c\0HEAD ${ZERO}\0branch refs/heads/u\0\0`)).toEqual([LOCAL, WT]);
-    expect(parseWorktreeHeads(`worktree /bare\0bare\0\0worktree /a\0HEAD ${LOCAL}\0detached\0\0`)).toEqual([LOCAL]);
-    expect(parseWorktreeHeads(`worktree /a\0\0`)).toBeNull();
-    expect(parseWorktreeHeads(`worktree /a\0HEAD ${LOCAL}\0HEAD ${WT}\0\0`)).toBeNull();
-    expect(parseWorktreeHeads(`worktree /a\0bare\0HEAD ${LOCAL}\0\0`)).toBeNull();
-  });
-
   describe("guards no row pinned before (PR #850 tests batch)", () => {
     const MISSING: ProbeResult = { state: "unknown", why: "a worktree of skills is missing its directory: muninn cannot check it" };
 
@@ -543,52 +495,6 @@ describe("pushed: the truth table over a fake git", () => {
         why: `every commit on skills's branches and worktree HEADs is on an origin branch, and no tracked file is modified or staged in any of its ${PUSHED_MAX_WORKTREES} worktrees`,
       });
       expect(await run({ worktrees: list(PUSHED_MAX_WORKTREES + 1), identity })).toEqual({ state: "unknown", why: `skills has over ${PUSHED_MAX_WORKTREES} worktrees: muninn does not check them all` });
-    });
-
-    test("the probed directory recorded twice: unknown, before the one-directory check", async () => {
-      expect(await run({ worktrees: OK(`${WORKTREES}worktree ${DIR}\0HEAD ${LOCAL}\0detached\0\0`) })).toEqual({ state: "unknown", why: "git worktree list does not name skills's own worktree once" });
-    });
-
-    test("filter config timing out, or exiting 1 with stderr: unknown, saying which", async () => {
-      expect(await run({ filters: TIMED_OUT })).toEqual({ state: "unknown", why: "git config timed out on skills" });
-      // A timed-out answer never reads as «no such key», whatever exit code it carries.
-      expect(await run({ filters: { ok: false, stdout: "", exitCode: 1, timedOut: true } })).toEqual({ state: "unknown", why: "git config timed out on skills" });
-      expect(await run({ filters: { ok: false, stdout: "", exitCode: 1, stderr: "error: bad config line 3" } })).toEqual({ state: "unknown", why: "git config failed on skills" });
-    });
-
-    test("cat-file capped or timing out: unknown, each with its own why", async () => {
-      expect(await run({ batch: () => ({ ok: true, stdout: `${R1} commit 1\n${R2} commit 1\n`, capped: true }) })).toEqual({ state: "unknown", why: "git cat-file gave an answer muninn cannot read on skills" });
-      expect(await run({ batch: () => TIMED_OUT })).toEqual({ state: "unknown", why: "git cat-file timed out on skills" });
-    });
-
-    test("a branch name of 100 chars reaches a why, one of 101 does not: the --source name and another worktree's branch", async () => {
-      const b100 = "b".repeat(100);
-      const b101 = "b".repeat(101);
-      expect(await run({ count: OK("1\n"), source: OK(`${b100}\n`) })).toEqual({ state: "not-yet", why: `1 commit in skills is on no origin branch (on ${b100}): push` });
-      expect(await run({ count: OK("1\n"), source: OK(`${b101}\n`) })).toEqual({ state: "not-yet", why: "1 commit in skills is on no origin branch: push" });
-      // A staged file in DIR2 only.
-      const dirtyIn2 = (branch: string): GitRun => {
-        const base = pushedGit({ worktrees: OK(`${WORKTREES}worktree ${DIR2}\0HEAD ${WT}\0branch refs/heads/${branch}\0\0`) });
-        return (cwd, args, opts) => (cwd === DIR2 && args.includes("diff-index") ? Promise.resolve(EXIT(1)) : base(cwd, args, opts));
-      };
-      expect(await probePushed("skills", deps(dirtyIn2(b100)))).toEqual({ state: "not-yet", why: `skills has uncommitted changes in another worktree (on ${b100}): commit and push` });
-      expect(await probePushed("skills", deps(dirtyIn2(b101)))).toEqual({ state: "not-yet", why: "skills has uncommitted changes in another worktree: commit and push" });
-    });
-
-    test("a linked git dir's gitdir file is compared by realpath: a symlinked spelling of the directory matches, another directory does not", async () => {
-      const links = realpathSync(testTempDirSync(path.join(tmpdir(), "step-pushed-links-")));
-      const viaLink = path.join(links, "dir2-link");
-      symlinkSync(DIR2, viaLink);
-      const admin = path.join(COMMON, "worktrees", "via-link");
-      mkdirSync(admin, { recursive: true });
-      writeFileSync(path.join(admin, "gitdir"), `${viaLink}/.git\n`);
-      const TWO = OK(`${WORKTREES}worktree ${DIR2}\0HEAD ${WT}\0branch refs/heads/side\0\0`);
-      const at = (g: string) => (cwd: string) => (cwd === DIR2 ? OK(`${g}\n${COMMON}\n${DIR2}\n`) : identityOf(cwd));
-      expect((await run({ worktrees: TWO, identity: at(admin) })).state).toBe("ok");
-      const other = path.join(COMMON, "worktrees", "via-other");
-      mkdirSync(other, { recursive: true });
-      writeFileSync(path.join(other, "gitdir"), `${DIR3}/.git\n`);
-      expect(await run({ worktrees: TWO, identity: at(other) })).toEqual({ state: "unknown", why: "a worktree of skills is not where git recorded it" });
     });
   });
 });

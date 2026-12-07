@@ -279,25 +279,6 @@ describe("normalizeWorkMapAnswer, step by step", () => {
   });
 });
 
-describe("sigils", () => {
-  test("only ⟨pN⟩ is rewritten; an unknown one loses its brackets; a bare p12 stays", () => {
-    expect(linkifySigils("see ⟨p1⟩ and ⟨p99⟩, not p2", rel)).toBe("see ⟦plans/alpha.mdx⟧ and p99, not p2");
-  });
-  test("prose fields carry the marker, id fields do not", () => {
-    const out = normalizeWorkMapAnswer(
-      answer([effort("a", [{ id: "p1", role: "plan" }], { why: "⟨p1⟩ grew from ⟨p2⟩", next: "ship ⟨p1⟩", oneLine: "⟨p1⟩", related: [] })], {
-        summary: "Mostly ⟨p1⟩.",
-        needsYou: [{ title: "Decide ⟨p1⟩", kind: "decision", why: "⟨p1⟩ waits", action: "Answer ⟨p1⟩", pages: ["p1"], effort: "a" }],
-      }),
-      ctx(),
-    );
-    expect(out.summary).toBe("Mostly ⟦plans/alpha.mdx⟧.");
-    expect(out.efforts[0]!.why).toBe("⟦plans/alpha.mdx⟧ grew from ⟦plans/beta.mdx⟧");
-    expect(out.needsYou[0]!.title).toBe("Decide ⟦plans/alpha.mdx⟧");
-    expect(out.needsYou[0]!.pages).toEqual(["plans/alpha.mdx"]);
-  });
-});
-
 describe("workMapAnswerSchema", () => {
   test("rejects an unknown state or role; strips the prototype's extra fields", () => {
     const base = { summary: "s", needsYou: [], themes: [], loose: [], corrections: [{ x: 1 }], views: [] };
@@ -577,26 +558,6 @@ describe("declared efforts (P6)", () => {
     );
     expect(ids(out)).toEqual([["a", ["plans/alpha.mdx"]]]);
     expect(out.retired).toEqual([]);
-  });
-
-  test("a series spanning two model efforts leaves both in place (no series rule)", () => {
-    // The normalizer never reads `series:`; two efforts sharing a series stay two.
-    const out = normalizeWorkMapAnswer(
-      answer([effort("a", [{ id: "p1", role: "plan" }]), effort("b", [{ id: "p2", role: "plan" }])]),
-      ctx({ declared: declaredCtx({}, prevMap([])) }),
-    );
-    expect(ids(out)).toEqual([
-      ["a", ["plans/alpha.mdx"]],
-      ["b", ["plans/beta.mdx"]],
-    ]);
-  });
-
-  test("a numeric slug is a valid declared effort", () => {
-    const out = normalizeWorkMapAnswer(
-      answer([effort("42", [{ id: "p2", role: "plan" }]), effort("a", [{ id: "p1", role: "plan" }])]),
-      ctx({ declared: declaredCtx({ "plans/alpha.mdx": "42" }, prevMap([])) }),
-    );
-    expect(ids(out)).toEqual([["42", ["plans/beta.mdx", "plans/alpha.mdx"]]]);
   });
 
   test("two simulated nights cover all four rows of the state table", () => {

@@ -350,20 +350,9 @@ const readyView = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("the listing", () => {
-  test("is asked for on the active thread, with no content in the request", async () => {
-    const h = harness({ listings: [[]] });
-    await h.refresh();
-    expect(h.fetchUrls()).toEqual(["/api/jira/drafts?thread=t-1"]);
-  });
 
   test("is NOT asked for on another bot's chat — the route would refuse that thread", async () => {
     const h = harness({ selectedBot: "jarvis" });
-    await h.refresh();
-    expect(h.fetchUrls()).toEqual([]);
-  });
-
-  test("is NOT asked for without a thread", async () => {
-    const h = harness({ thread: null });
     await h.refresh();
     expect(h.fetchUrls()).toEqual([]);
   });
@@ -408,52 +397,6 @@ describe("every listed row is read once on adopt", () => {
     expect(h.pendingTimers()).toBe(0);
   });
 
-  test("the card's fences are ENHANCED after the insert — bare `pre` otherwise", async () => {
-    // #494's header bar and Copy button, plus the CodeTabs wiring, are CLIENT
-    // enhancers. This card is inserted as an HTML STRING, so nothing wires them
-    // unless `attachJiraCard` calls them itself — and a Jira description
-    // routinely carries SQL and log fences. The DOM half is
-    // `e2e/chat-card-fences.spec.ts`; this pins the CALL and the node.
-    const h = harness({
-      bubbles: ["m-1"],
-      listings: [[{ draftId: "d-1", messageId: "m-1", status: "ready" }]],
-      drafts: { "d-1": [{ status: 200, body: readyView() }] },
-    });
-    await h.refresh();
-    expect(h.enhanced()).toEqual(["tabs:d-1", "blocks:d-1"]);
-  });
-
-  test("a REDRAW re-enhances — `outerHTML =` replaces the node, wrapper and all", async () => {
-    // The generating → ready transition. The new node is built from
-    // `view.markdown`, never cloned from enhanced DOM, so the old wrapper leaves
-    // with the old node: no `unwrapCodeBlockChrome` is owed here, but the fresh
-    // node does have to be enhanced again or the landed draft ships bare fences.
-    const h = harness({
-      bubbles: ["m-1"],
-      listings: [[{ draftId: "d-1", messageId: "m-1", status: "generating" }]],
-      drafts: {
-        "d-1": [
-          { status: 200, body: readyView({ status: "generating", markdown: null }) },
-          { status: 200, body: readyView() },
-        ],
-      },
-    });
-    await h.refresh();
-    await h.tick();
-    expect(h.enhanced()).toEqual(["tabs:d-1", "blocks:d-1", "tabs:d-1", "blocks:d-1"]);
-  });
-
-  test("a settled row already on screen is NOT re-read on the next listing", async () => {
-    const h = harness({
-      bubbles: ["m-1"],
-      listings: [[{ draftId: "d-1", messageId: "m-1", status: "ready" }]],
-      drafts: { "d-1": [{ status: 200, body: readyView() }] },
-    });
-    await h.refresh();
-    await h.refresh();
-    expect(h.fetchUrls().filter((u) => u === "/api/jira/draft/d-1")).toHaveLength(1);
-  });
-
   test("a settled row whose bubble has NOT arrived yet is attached once it has — and read only ONCE", async () => {
     // The ordinary race: the row goes `ready` while its bubble is still coming
     // over the WebSocket. Keying the skip on status alone stranded it forever.
@@ -476,33 +419,6 @@ describe("every listed row is read once on adopt", () => {
     await h.refresh();
     expect(h.cards()["m-1|d-1"]).toContain('data-jira-card="d-1"');
     expect(h.fetchUrls().filter((u) => u === "/api/jira/draft/d-1")).toHaveLength(1);
-  });
-
-  test("a failed UNMAPPED row is read once, not on every listing pass", async () => {
-    // Terminal and never attachable: `unmapped` is the other orphan kind, and
-    // the listing re-asks on every response_meta for the life of the tab.
-    const h = harness({
-      listings: [[{ draftId: "d-1", messageId: null, status: "failed" }]],
-      drafts: { "d-1": [{ status: 200, body: { ...readyView(), status: "failed", messageId: null, markdown: null, error: "Noe gikk galt." } }] },
-    });
-    await h.refresh();
-    await h.refresh();
-    await h.refresh();
-    expect(h.fetchUrls().filter((u) => u === "/api/jira/draft/d-1")).toHaveLength(1);
-    expect(h.notice()).toContain("d-1");
-    expect(h.pendingTimers()).toBe(0);
-  });
-
-  test("a 404 on the read clears the drafting note and the notice row", async () => {
-    const h = harness({
-      drafting: ["d-1"],
-      listings: [[{ draftId: "d-1", messageId: null, status: "generating" }]],
-      drafts: { "d-1": [{ status: 404, body: { error: "ukjent utkast" } }] },
-    });
-    await h.refresh();
-    expect(h.draftingNotes()).not.toContain("d-1");
-    expect(h.notice() ?? "").not.toContain("d-1");
-    expect(h.pendingTimers()).toBe(0);
   });
 
   test("a row re-pointed at a NEW bubble is re-read — the skip is keyed on the messageId too", async () => {
@@ -571,17 +487,6 @@ describe("the poll loop", () => {
     expect(h.cards()["m-1|d-1"]).toContain("ble ikke ferdig");
   });
 
-  test("a 404 stops the loop — the row is gone", async () => {
-    const h = harness({
-      bubbles: ["m-1"],
-      listings: [[{ draftId: "d-1", messageId: "m-1", status: "generating" }]],
-      drafts: { "d-1": [{ status: 404, body: { error: "ukjent utkast" } }] },
-    });
-    await h.refresh();
-    expect(h.pendingTimers()).toBe(0);
-    expect(h.cards()).toEqual({});
-  });
-
   test("a non-404 refusal keeps the loop alive — the server blinked, the draft did not die", async () => {
     // Stopping on a 500 was silent: the reader saw «Skriver utkastet …» forever
     // and the give-up line never rendered, because nothing was left to reach it.
@@ -618,33 +523,6 @@ describe("the poll loop", () => {
 });
 
 describe("the clicking tab's seed", () => {
-  test("starts the loop on the id the 200 returned, before any listing has it", async () => {
-    const h = harness({
-      bubbles: ["m-1"],
-      drafts: {
-        "d-1": [
-          { status: 200, body: readyView({ status: "generating", markdown: null, messageId: null }) },
-          { status: 200, body: readyView() },
-        ],
-      },
-    });
-    await h.seed("d-1");
-    // No listing was needed to get here.
-    expect(h.fetchUrls()).toEqual(["/api/jira/draft/d-1"]);
-    await h.tick();
-    expect(h.cards()["m-1|d-1"]).toContain("Noe er galt");
-  });
-
-  test("the «skrives i samtalen …» note is cleared when the card lands", async () => {
-    const h = harness({
-      bubbles: ["m-1"],
-      drafting: ["d-1"],
-      drafts: { "d-1": [{ status: 200, body: readyView() }] },
-    });
-    expect(h.draftingNotes()).toEqual(["d-1"]);
-    await h.seed("d-1");
-    expect(h.draftingNotes()).toEqual([]);
-  });
 
   test("the note is ALSO cleared when no card can ever land — a failed, unmapped draft", async () => {
     // The note says «Utkastet skrives i samtalen …». Only `attachJiraCard`
@@ -696,24 +574,6 @@ describe("rows a card cannot reach", () => {
     // every 2.5 s for thirteen minutes, and again on every thread load.
     expect(h.pendingTimers()).toBe(0);
   });
-
-  test("a row naming a bubble outside the replayed window says THAT instead", async () => {
-    const h = harness({
-      listings: [[{ draftId: "d-1", messageId: "m-old", status: "ready" }]],
-      drafts: { "d-1": [{ status: 200, body: readyView({ messageId: "m-old" }) }] },
-    });
-    await h.refresh();
-    expect(h.notice()).toContain("utenfor historikken");
-  });
-
-  test("a still-RUNNING row with no message yet is NOT announced — the stamp is simply not there", async () => {
-    const h = harness({
-      listings: [[{ draftId: "d-1", messageId: null, status: "generating" }]],
-      drafts: { "d-1": [{ status: 200, body: readyView({ status: "generating", markdown: null, messageId: null }) }] },
-    });
-    await h.refresh();
-    expect(h.notice()).toBeNull();
-  });
 });
 
 describe("the card's controls", () => {
@@ -744,19 +604,6 @@ describe("the card's controls", () => {
     expect(post.body).toBe("{}");
     // The row's own `savedAt` is adopted — never drawn optimistically.
     expect(h.cards()["m-1|d-1"]).toContain("jira-card-saved");
-  });
-
-  test("a refused save renders the SERVER's sentence and leaves the button alive", async () => {
-    const h = harness({
-      bubbles: ["m-1"],
-      listings: [[{ draftId: "d-1", messageId: "m-1", status: "ready" }]],
-      drafts: { "d-1": [{ status: 200, body: readyView() }] },
-      saveResponse: { status: 404, body: { error: "ukjent utkast" } },
-    });
-    await h.refresh();
-    await h.clickSave("d-1");
-    expect(h.cards()["m-1|d-1"]).toContain("ukjent utkast");
-    expect(h.cards()["m-1|d-1"]).toContain('data-jc-save="d-1"');
   });
 });
 

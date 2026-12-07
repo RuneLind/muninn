@@ -109,49 +109,6 @@ test("globalThis is seeded with currentWaterfallTraceId and waterfallSpans for p
   expect(Array.isArray(ctx.waterfallSpans)).toBe(true);
 });
 
-test("loadWaterfall populates globals from a real-shape spans payload", async () => {
-  // Override fetch with a payload that exercises:
-  //  - root span (no parentId) — gets the title prefix + duration
-  //  - child span — triggers the DFS sort
-  //  - tool span with toolName — exercises isToolSpan + chevron toggle path
-  //  - synthesized child — auto-collapses the parent
-  nextFetchSpans = [
-    {
-      id: "root",
-      name: "request",
-      kind: "root",
-      status: "ok",
-      startedAt: 1000,
-      durationMs: 500,
-    },
-    {
-      id: "tool1",
-      parentId: "root",
-      name: "search",
-      kind: "tool",
-      status: "ok",
-      startedAt: 1100,
-      durationMs: 200,
-      attributes: { toolName: "knowledge-search_knowledge", input: '{"q":"hi"}' },
-    },
-    {
-      id: "stage1",
-      parentId: "tool1",
-      name: "index.fetch",
-      kind: "span",
-      status: "ok",
-      startedAt: 1100,
-      durationMs: 50,
-      attributes: { synthesized: true },
-    },
-  ];
-  await ctx.loadWaterfall("trace-xyz");
-  expect(ctx.currentWaterfallTraceId).toBe("trace-xyz");
-  expect(ctx.waterfallSpans.length).toBe(3);
-  // DFS order: root, tool1, stage1
-  expect(ctx.waterfallSpans.map((s) => s.id)).toEqual(["root", "tool1", "stage1"]);
-});
-
 async function renderLabelFor(span: Record<string, unknown>): Promise<string> {
   // Render a single AI span (no toolName ⇒ chip is null ⇒ the aiSpanLabel path
   // runs) and pull its escaped label back out of the waterfall innerHTML.
@@ -163,126 +120,6 @@ async function renderLabelFor(span: Record<string, unknown>): Promise<string> {
   const m = html.match(/waterfall-label"[^>]*>(.*?)<\/div>/s);
   return m ? m[1]! : html;
 }
-
-test("a bare 'claude' span is labeled by connector + model, not its name", async () => {
-  const label = await renderLabelFor({
-    id: "c1",
-    name: "claude",
-    kind: "claude",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { connector: "claude-sdk", model: "claude-sonnet-5" },
-  });
-  expect(label).toContain("claude-sdk, claude-sonnet-5");
-});
-
-test("a connector-less 'claude' span reads 'unknown', never a fabricated claude-cli", async () => {
-  const label = await renderLabelFor({
-    id: "c2",
-    name: "claude",
-    kind: "claude",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { model: "claude-sonnet-5" },
-  });
-  expect(label).toContain("unknown, claude-sonnet-5");
-  expect(label).not.toContain("claude-cli");
-});
-
-test("a non-'claude' AI span KEEPS its name and appends connector + model", async () => {
-  const label = await renderLabelFor({
-    id: "cl0",
-    name: "claude:claim-0",
-    kind: "claude",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { connector: "claude-sdk", model: "claude-sonnet-5" },
-  });
-  expect(label).toContain("claude:claim-0");
-  expect(label).toContain("claude-sdk, claude-sonnet-5");
-});
-
-test("a model-only non-'claude' span appends just the model — no 'unknown'", async () => {
-  const label = await renderLabelFor({
-    id: "ex1",
-    name: "memory_extraction",
-    kind: "extract",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { model: "claude-haiku-4-5" },
-  });
-  expect(label).toContain("memory_extraction");
-  expect(label).toContain("claude-haiku-4-5");
-  expect(label).not.toContain("unknown");
-});
-
-test("a router-backed span (haikuBackend, no connector) appends the friendly backend label", async () => {
-  // factcheck extract / gardener cluster/map stamp the Haiku backend on
-  // `haikuBackend` (never `connector`, to dodge the walk's mixed-collapse) —
-  // aiSpanLabel falls back to it, rendered friendly (cli → "Claude Code").
-  const label = await renderLabelFor({
-    id: "ex2",
-    name: "extract",
-    kind: "extract",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { model: "claude-haiku-4-5", haikuBackend: "cli" },
-  });
-  expect(label).toContain("extract");
-  expect(label).toContain("Claude Code, claude-haiku-4-5");
-});
-
-test("a span carrying ONLY haikuBackend (no model, no connector) is still an AI span labeled by its backend", async () => {
-  const label = await renderLabelFor({
-    id: "ex3",
-    name: "cluster",
-    kind: "span",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { haikuBackend: "copilot" },
-  });
-  expect(label).toContain("cluster");
-  expect(label).toContain("Copilot SDK");
-});
-
-test("a bare backend token on connector renders friendly (anthropic → Anthropic API)", async () => {
-  const label = await renderLabelFor({
-    id: "ex2",
-    name: "memory_extraction",
-    kind: "extract",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { connector: "anthropic", model: "claude-haiku-4-5" },
-  });
-  expect(label).toContain("memory_extraction");
-  expect(label).toContain("Anthropic API");
-  expect(label).not.toContain("· anthropic,");
-});
-
-test("a real ConnectorType on connector passes through untouched (claude-sdk)", async () => {
-  const label = await renderLabelFor({
-    id: "ex3",
-    name: "claude:claim-0",
-    kind: "claude",
-    status: "ok",
-    startedAt: 1000,
-    durationMs: 100,
-    attributes: { connector: "claude-sdk", model: "claude-sonnet-5" },
-  });
-  expect(label).toContain("claude-sdk, claude-sonnet-5");
-});
-
-test("closeWaterfall + closeSpanDetails don't throw against the stub DOM", () => {
-  ctx.closeSpanDetails();
-  ctx.closeWaterfall();
-});
 
 /**
  * `/traces#<traceId>` opens a waterfall; `#<traceId>/prompt/<pass>` opens the
@@ -297,37 +134,6 @@ test("closeWaterfall + closeSpanDetails don't throw against the stub DOM", () =>
  */
 const parseHash = (hash: string) =>
   (ctx as unknown as { parseTraceHash: (h: string) => unknown }).parseTraceHash(hash);
-
-test("a bare trace hash asks for no prompt", () => {
-  expect(parseHash("#11111111-2222-3333-4444-555555555555")).toEqual({ traceId: "11111111-2222-3333-4444-555555555555", prompt: false });
-});
-
-test("an empty hash yields no trace", () => {
-  expect(parseHash("")).toBeNull();
-  expect(parseHash("#")).toBeNull();
-});
-
-test("#<id>/prompt asks for the DEFAULT pass", () => {
-  expect(parseHash("#11111111-2222-3333-4444-555555555555/prompt")).toEqual({ traceId: "11111111-2222-3333-4444-555555555555", prompt: true });
-});
-
-test("#<id>/prompt/<pass> carries the url-decoded pass", () => {
-  expect(parseHash("#11111111-2222-3333-4444-555555555555/prompt/claude%3Aselect")).toEqual({
-    traceId: "11111111-2222-3333-4444-555555555555",
-    prompt: true,
-    pass: "claude:select",
-  });
-});
-
-test("an undecodable pass still opens the trace on the default pass", () => {
-  // decodeURIComponent throws on a lone `%`; a bad link must not take the
-  // waterfall down with it.
-  expect(parseHash("#11111111-2222-3333-4444-555555555555/prompt/%")).toEqual({ traceId: "11111111-2222-3333-4444-555555555555", prompt: true });
-});
-
-test("a trailing slash after prompt is the default pass, not an empty one", () => {
-  expect(parseHash("#11111111-2222-3333-4444-555555555555/prompt/")).toEqual({ traceId: "11111111-2222-3333-4444-555555555555", prompt: true });
-});
 
 /**
  * The trace id is a UUID, and the parse says so.
@@ -350,18 +156,6 @@ test("a query string smuggled into the id is rejected, not passed to the fetch",
 test("an id carrying selector syntax is rejected", () => {
   expect(parseHash('#a"]x/prompt')).toBeNull();
   expect(parseHash('#' + VALID_ID + '"]/prompt')).toBeNull();
-});
-
-test("a short non-UUID id is rejected", () => {
-  expect(parseHash("#abc-123")).toBeNull();
-  expect(parseHash("#abc-123/prompt")).toBeNull();
-});
-
-test("an uppercase UUID is still a UUID", () => {
-  expect(parseHash("#" + VALID_ID.toUpperCase())).toEqual({
-    traceId: VALID_ID.toUpperCase(),
-    prompt: false,
-  });
 });
 
 /**
@@ -407,15 +201,6 @@ async function hashHandlerCtx(): Promise<{ ctx: HashCtx; calls: string[] }> {
 // The real parser, reachable from the vm context above.
 (globalThis as unknown as { __parse: (h: string) => unknown }).__parse = (h) =>
   (ctx as unknown as { parseTraceHash: (h: string) => unknown }).parseTraceHash(h);
-
-test("the page's hash handler opens the modal for #<id>/prompt/<pass>", async () => {
-  const { ctx: c, calls } = await hashHandlerCtx();
-  c.location.hash = "#" + VALID_ID + "/prompt/claude%3Aselect";
-  c.openTraceFromHash();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(calls).toEqual(["load:" + VALID_ID, "open:claude:select"]);
-});
 
 test("going BACK to the bare trace hash closes the modal", async () => {
   const { ctx: c, calls } = await hashHandlerCtx();

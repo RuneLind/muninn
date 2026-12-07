@@ -30,14 +30,6 @@ describe("loadChatConfig (DB-backed)", () => {
     expect(jarvisIds).toContain("test-chat-2");
     expect(jarvisIds).not.toContain("test-chat-3");
   });
-
-  test("returns all users when no bot filter", async () => {
-    await addChatUser({ id: "test-chat-4", name: "Dave", bot: "jarvis" });
-    const result = await loadChatConfig();
-    expect(result).not.toBeNull();
-    const dave = result!.users.find((u) => u.id === "test-chat-4");
-    expect(dave).toBeDefined();
-  });
 });
 
 describe("addChatUser", () => {

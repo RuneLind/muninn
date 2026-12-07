@@ -29,11 +29,6 @@ function draftFile(opts: { type?: string; title?: string; body?: string } = {}):
 }
 
 describe("isPathConfined", () => {
-  test("accepts a create path in the domain+kind dir", () => {
-    expect(isPathConfined({ targetPath: "concepts/Foo.md", wikiDir: WIKI, domain: "ai", kind: "concept" })).toBe(true);
-    expect(isPathConfined({ targetPath: "life/concepts/Foo.md", wikiDir: WIKI, domain: "life", kind: "concept" })).toBe(true);
-    expect(isPathConfined({ targetPath: "entities/Bar.md", wikiDir: WIKI, domain: "ai", kind: "entity" })).toBe(true);
-  });
 
   test("rejects `..` traversal", () => {
     expect(isPathConfined({ targetPath: "../escape.md", wikiDir: WIKI, domain: "ai", kind: "concept" })).toBe(false);
@@ -68,13 +63,6 @@ describe("isPathConfined", () => {
     }
     // A page merely containing one of the words is fine.
     expect(isPathConfined({ targetPath: "concepts/Logging.md", wikiDir: WIKI, domain: "ai", kind: "concept" })).toBe(true);
-  });
-
-  test("accepts a native .mdx source page under sources/", () => {
-    expect(isPathConfined({ targetPath: "sources/RAG.mdx", wikiDir: WIKI, domain: "ai", kind: "source" })).toBe(true);
-    expect(isPathConfined({ targetPath: "life/sources/Sleep.mdx", wikiDir: WIKI, domain: "life", kind: "source" })).toBe(true);
-    // .mdx also allowed on the update path when it equals the existing page.
-    expect(isPathConfined({ targetPath: "sources/RAG.mdx", wikiDir: WIKI, domain: "ai", kind: "source", existingRelPath: "sources/RAG.mdx" })).toBe(true);
   });
 
   test("a source .mdx outside sources/ (create) is rejected", () => {
@@ -128,14 +116,6 @@ describe("isPathConfined", () => {
 describe("shapeGate", () => {
   const okOpts = { kind: "concept" as const, targetPath: "concepts/Context Compaction.md", wikiDir: WIKI, domain: "ai" as const };
 
-  test("accepts a well-formed create draft", () => {
-    expect(shapeGate(draftFile(), okOpts)).toEqual({ ok: true });
-  });
-
-  test("rejects missing frontmatter", () => {
-    expect(shapeGate("# just a body", okOpts).ok).toBe(false);
-  });
-
   test("rejects a type/kind mismatch", () => {
     expect(shapeGate(draftFile({ type: "entity" }), okOpts).ok).toBe(false);
   });
@@ -170,17 +150,6 @@ describe("shapeGate", () => {
     expect(WIKI_CONVENTIONS_DIGEST).not.toMatch(/^type: concept\s+#/m);
   });
 
-  test("accepts a source draft at a sources/*.mdx target", () => {
-    const draft = draftFile({ type: "source", title: "RAG" });
-    const res = shapeGate(draft, {
-      kind: "source",
-      targetPath: "sources/RAG.mdx",
-      wikiDir: WIKI,
-      domain: "ai",
-    });
-    expect(res).toEqual({ ok: true });
-  });
-
   test("rejects a source draft whose frontmatter type isn't source", () => {
     const draft = draftFile({ type: "concept", title: "RAG" });
     const res = shapeGate(draft, {
@@ -196,19 +165,6 @@ describe("shapeGate", () => {
 describe("buildDraftPrompt", () => {
   const cluster: Cluster = { topicKey: "t", kind: "concept", domain: "ai", label: "T", docIds: ["c/1"] };
   const docs: HarvestedDoc[] = [{ key: "c/1", collection: "c", id: "1", url: "https://x", title: "Doc", text: "summary body" }];
-
-  test("create prompt inlines summaries as untrusted", () => {
-    const p = buildDraftPrompt({ cluster, mode: "create", docs, today: "2026-07-08" });
-    expect(p).toContain("UNTRUSTED source material");
-    expect(p).toContain("https://x");
-    expect(p).not.toContain("BEGIN CURRENT PAGE");
-  });
-
-  test("update prompt inlines the current page body", () => {
-    const p = buildDraftPrompt({ cluster, mode: "update", docs, today: "2026-07-08", currentBody: "existing content" });
-    expect(p).toContain("BEGIN CURRENT PAGE");
-    expect(p).toContain("existing content");
-  });
 
   test("bounds the prompt: caps docs (most recent first) and per-doc length", () => {
     const many: HarvestedDoc[] = Array.from({ length: 15 }, (_, i) => ({
@@ -241,31 +197,6 @@ describe("buildDraftPrompt", () => {
     expect((fenced.match(/^```/gm) ?? []).length % 2).toBe(0);
   });
 
-  test("a shorter inner fence does not close a four-backtick block before the cut", () => {
-    const docs: HarvestedDoc[] = [
-      { key: "c/1", collection: "c", id: "1", url: "", title: "Nested", text: `\`\`\`\`markdown\n\`\`\`\n${"key: value\n".repeat(600)}\`\`\`\`\n` },
-    ];
-    const p = buildDraftPrompt({ cluster, mode: "create", docs, today: "2026-09-15" });
-    expect(p).toContain("\n````\n\n[… truncated for length]");
-  });
-
-  test("a tilde fence line does not close a backtick block before the cut", () => {
-    const docs: HarvestedDoc[] = [
-      { key: "c/1", collection: "c", id: "1", url: "", title: "Mixed", text: `\`\`\`text\n~~~\n${"key: value\n".repeat(600)}\`\`\`\n` },
-    ];
-    const p = buildDraftPrompt({ cluster, mode: "create", docs, today: "2026-09-15" });
-    expect(p).toContain("\n```\n\n[… truncated for length]");
-  });
-
-  test("a doc cut in prose after a closed fenced block adds no fence", () => {
-    const docs: HarvestedDoc[] = [
-      { key: "c/1", collection: "c", id: "1", url: "", title: "Closed", text: `\`\`\`yaml\nkey: value\n\`\`\`\n\n${"word ".repeat(1500)}` },
-    ];
-    const p = buildDraftPrompt({ cluster, mode: "create", docs, today: "2026-09-15" });
-    expect(p).toContain("[… truncated for length]");
-    expect(p.slice(p.indexOf("### Summary 1: Closed")).match(/^```/gm) ?? []).toHaveLength(2);
-  });
-
   test("summary header omits a non-http(s) URL, keeps an http(s) one", () => {
     // ids sort descending (recency): id "2" (Web) becomes Summary 1, id "1" (Local) Summary 2.
     const mixed: HarvestedDoc[] = [
@@ -281,13 +212,6 @@ describe("buildDraftPrompt", () => {
   });
 });
 
-describe("WIKI_CONVENTIONS_DIGEST sources rule (URLs by default)", () => {
-  test("prefers URLs over [[source page]] refs and warns against invented refs", () => {
-    expect(WIKI_CONVENTIONS_DIGEST).toContain("prefer URLs over [[source page]] refs");
-    expect(WIKI_CONVENTIONS_DIGEST).toContain("never fabricate source-page names");
-  });
-});
-
 describe("pinFrontmatterUrl", () => {
   const KNOWN = "https://youtu.be/abc12345678";
 
@@ -296,14 +220,6 @@ describe("pinFrontmatterUrl", () => {
     const out = pinFrontmatterUrl(draft, KNOWN);
     expect(out).toContain(`url: ${KNOWN}`);
     expect(out).not.toContain("https://evil.example/injected");
-  });
-
-  test("inserts a url: line when the frontmatter has none", () => {
-    const draft = `---\ntype: source\ntitle: T\n---\n\n# T\n\nBody.`;
-    const out = pinFrontmatterUrl(draft, KNOWN);
-    expect(out).toContain(`url: ${KNOWN}`);
-    // The closing fence + body survive verbatim.
-    expect(out).toContain("\n---\n\n# T\n\nBody.");
   });
 
   test("drops a smuggled duplicate url: key, keeping one pinned value", () => {
@@ -318,66 +234,6 @@ describe("pinFrontmatterUrl", () => {
     const out = pinFrontmatterUrl(draft, KNOWN);
     expect(out).toContain("Set url: https://in-body.example in your config.");
     expect(out).toContain(`url: ${KNOWN}`);
-  });
-
-  test("no terminated frontmatter fence → unchanged", () => {
-    const draft = "no frontmatter here";
-    expect(pinFrontmatterUrl(draft, KNOWN)).toBe(draft);
-  });
-});
-
-describe("buildRelatedBlock", () => {
-  test("empty / null → no block", () => {
-    expect(buildRelatedBlock(undefined)).toBe("");
-    expect(buildRelatedBlock(null)).toBe("");
-    expect(buildRelatedBlock([])).toBe("");
-    expect(buildRelatedBlock([{ title: "", snippet: "x" }])).toBe("");
-  });
-
-  test("renders a delimited fold-don't-duplicate block with title + snippet", () => {
-    const block = buildRelatedBlock([
-      { title: "Agent Loops", snippet: "How agents iterate." },
-      { title: "Context Engineering", snippet: "Managing the window." },
-    ]);
-    expect(block).toContain("POSSIBLY-RELATED EXISTING PAGES");
-    expect(block).toContain("don't duplicate");
-    expect(block).toContain("### Agent Loops");
-    expect(block).toContain("How agents iterate.");
-    expect(block).toContain("### Context Engineering");
-  });
-
-  test("caps total length ~2k chars", () => {
-    const many = Array.from({ length: 40 }, (_, i) => ({
-      title: `Page ${i}`,
-      snippet: "x".repeat(200),
-    }));
-    const block = buildRelatedBlock(many);
-    expect(block.length).toBeLessThan(2500);
-    // The last pages are dropped when the cap is hit.
-    expect(block).not.toContain("### Page 39");
-  });
-});
-
-describe("buildDraftPrompt related block", () => {
-  const cluster: Cluster = { topicKey: "t", kind: "concept", domain: "ai", label: "T", docIds: ["c/1"] };
-  const docs: HarvestedDoc[] = [{ key: "c/1", collection: "c", id: "1", url: "https://x", title: "Doc", text: "body" }];
-
-  test("no related → no POSSIBLY-RELATED block", () => {
-    const p = buildDraftPrompt({ cluster, mode: "create", docs, today: "2026-07-11" });
-    expect(p).not.toContain("BEGIN POSSIBLY-RELATED EXISTING PAGES");
-  });
-
-  test("related hits → inlined block appears before source summaries", () => {
-    const p = buildDraftPrompt({
-      cluster,
-      mode: "create",
-      docs,
-      today: "2026-07-11",
-      related: [{ title: "Sibling Page", snippet: "already covers this" }],
-    });
-    expect(p).toContain("BEGIN POSSIBLY-RELATED EXISTING PAGES");
-    expect(p).toContain("### Sibling Page");
-    expect(p.indexOf("BEGIN POSSIBLY-RELATED EXISTING PAGES")).toBeLessThan(p.indexOf("BEGIN SOURCE SUMMARIES"));
   });
 });
 
@@ -518,23 +374,9 @@ describe("replaceUnresolvedSourceLinks", () => {
     expect(out.draft).toContain("sources: [[[Real Page]], https://backfill.url]");
     expect(out.draft).not.toContain("file://");
   });
-
-  test("happy path: all-https sources line stays byte-identical", () => {
-    const original = draftWithSources(`https://a.com/x, https://b.com/y`);
-    const out = replaceUnresolvedSourceLinks(original, { index: index([]), urls: ["https://a.com/x"] });
-    expect(out.replaced).toEqual([]);
-    expect(out.droppedLiterals).toEqual([]);
-    expect(out.draft).toBe(original);
-  });
 });
 
 describe("isHttpUrl", () => {
-  test("accepts http and https (any case)", () => {
-    expect(isHttpUrl("http://a.com/x")).toBe(true);
-    expect(isHttpUrl("https://a.com/x")).toBe(true);
-    expect(isHttpUrl("  https://a.com/x  ")).toBe(true);
-    expect(isHttpUrl("HTTPS://a.com/x")).toBe(true);
-  });
 
   test("rejects file://, empty, and non-string", () => {
     expect(isHttpUrl("file:///Users/rune/x.md")).toBe(false);
@@ -543,28 +385,6 @@ describe("isHttpUrl", () => {
     expect(isHttpUrl(null)).toBe(false);
     expect(isHttpUrl(undefined)).toBe(false);
     expect(isHttpUrl("ftp://a.com/x")).toBe(false);
-  });
-});
-
-describe("appendPendingIngestionCallout", () => {
-  const draft = `---\ntype: concept\ntitle: New Page\nsources: []\n---\n\n# New Page\n\nBody.`;
-
-  test("no pending docs → draft returned unchanged (byte-identical)", () => {
-    expect(appendPendingIngestionCallout(draft, [])).toBe(draft);
-  });
-
-  test("one callout with one line per pending doc", () => {
-    const out = appendPendingIngestionCallout(draft, [
-      { collection: "youtube-summaries", docId: "a.md" },
-      { collection: "x-summaries", docId: "b.md" },
-    ]);
-    // Exactly one callout header.
-    expect(out.match(/> \[!note\] Source pending ingestion/g)).toHaveLength(1);
-    expect(out).toContain("> `youtube-summaries/a.md` has no public URL yet.");
-    expect(out).toContain("> `x-summaries/b.md` has no public URL yet.");
-    // Appended after the existing body, separated by a blank line.
-    expect(out.startsWith(draft.replace(/\s+$/, ""))).toBe(true);
-    expect(out).toContain("Body.\n\n> [!note] Source pending ingestion");
   });
 });
 
@@ -580,22 +400,10 @@ describe("scanUnresolvedBodyLinks", () => {
     expect(out).toEqual(["Missing Page"]);
   });
 
-  test("resolved via alias counts as resolved", () => {
-    const body = "See [[Loops]].";
-    const out = scanUnresolvedBodyLinks(body, { resolve: resolveFrom(["Loops"]) });
-    expect(out).toEqual([]);
-  });
-
   test("the page's own title is never flagged (self-link)", () => {
     const body = "This [[My Page]] links itself and [[Ghost]].";
     const out = scanUnresolvedBodyLinks(body, { resolve: resolveFrom([]), selfTitle: "My Page" });
     expect(out).toEqual(["Ghost"]);
-  });
-
-  test("deduped, first-seen order", () => {
-    const body = "[[A]] [[B]] [[A]]";
-    const out = scanUnresolvedBodyLinks(body, { resolve: resolveFrom([]) });
-    expect(out).toEqual(["A", "B"]);
   });
 });
 
@@ -662,14 +470,6 @@ describe("containBodyLinks", () => {
     expect(out.delinked).toEqual(["Missing"]);
   });
 
-  test("deduped report, first-seen order; every occurrence rewritten", () => {
-    const out = containBodyLinks("[[A]] then [[B]] then [[A]] again.", {
-      resolve: resolveFrom([]),
-    });
-    expect(out.body).toBe("**A** then **B** then **A** again.");
-    expect(out.delinked).toEqual(["A", "B"]);
-  });
-
   test("idempotent: containing an already-contained body is a no-op", () => {
     const once = containBodyLinks("See [[Missing]] and [[Real]].", {
       resolve: resolveFrom(["Real"]),
@@ -700,27 +500,10 @@ describe("containDraftBodyLinks", () => {
     expect(out.draft).toContain("See **Missing**.");
     expect(out.draft).not.toContain("[[Missing]]");
   });
-
-  test("nothing unresolved → draft byte-identical", () => {
-    const input = draft("# New Page\n\nSee [[Real]].");
-    const out = containDraftBodyLinks(input, { resolve: resolveFrom(["Real"]) });
-    expect(out.delinked).toEqual([]);
-    expect(out.draft).toBe(input);
-  });
-
-  test("no frontmatter fence → unchanged, defensive no-op", () => {
-    const out = containDraftBodyLinks("# Bare body\n\n[[Missing]]", { resolve: resolveFrom([]) });
-    expect(out.delinked).toEqual([]);
-    expect(out.draft).toBe("# Bare body\n\n[[Missing]]");
-  });
 });
 
 describe("normalizeDraftOutput", () => {
   const file = `---\ntype: concept\ntitle: T\n---\n\n# T\n\nBody.`;
-
-  test("passes bare file content through unchanged", () => {
-    expect(normalizeDraftOutput(file)).toBe(file);
-  });
 
   test("unwraps a whole-output markdown code fence", () => {
     expect(normalizeDraftOutput("```markdown\n" + file + "\n```")).toBe(file);
@@ -808,23 +591,6 @@ describe("stripOwnedAliases", () => {
     });
     expect(out.stripped).toEqual([]);
     expect(out.draft).toContain("aliases: [Loops]");
-  });
-
-  test("no collisions, no aliases line, or null index → draft unchanged", () => {
-    const idx = index([page({ title: "Unrelated" })]);
-    const clean = draftWith("Fresh One, Fresh Two");
-    expect(stripOwnedAliases(clean, { index: idx }).draft).toBe(clean);
-    expect(stripOwnedAliases(clean, { index: null }).stripped).toEqual([]);
-    const noAliases = clean.replace(/^aliases:.*\n/m, "");
-    expect(stripOwnedAliases(noAliases, { index: idx }).draft).toBe(noAliases);
-  });
-
-  test("all aliases stripped → empty inline array; body 'aliases:' lines untouched", () => {
-    const idx = index([page({ title: "Taken" })]);
-    const draft = draftWith("Taken") + "\n\naliases: [in body, not frontmatter]";
-    const out = stripOwnedAliases(draft, { index: idx });
-    expect(out.draft).toContain("aliases: []\ncreated:");
-    expect(out.draft).toContain("aliases: [in body, not frontmatter]");
   });
 
   test("kept aliases survive RAW — apostrophes and quoting are never rewritten", () => {

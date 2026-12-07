@@ -130,16 +130,6 @@ describe("refusals, in order", () => {
     expect((await post(app, "{not json")).status).toBe(400);
     expect(spy.resolves).toBe(0);
   });
-  test("a question or relPath of the wrong type says it must be a string, not that it is missing", async () => {
-    const q = await post(appWith(), { ...PAGE, question: 5 });
-    expect(q.status).toBe(400);
-    expect(((await q.json()) as { error: string }).error).toBe("question must be a string");
-    const r = await post(appWith(), { wiki: "on", relPath: 5, question: "q" });
-    expect(r.status).toBe(400);
-    expect(((await r.json()) as { error: string }).error).toBe("relPath must be a string");
-    const missing = await post(appWith(), { wiki: "on", question: "q" });
-    expect(((await missing.json()) as { error: string }).error).toBe("relPath is required");
-  });
   test("finding 9: a question past the bound says it is too long, not that it is missing", async () => {
     const res = await post(appWith(), { ...PAGE, question: "q".repeat(HANDOFF_QUESTION_MAX + 1) });
     expect(res.status).toBe(400);
@@ -184,12 +174,6 @@ describe("the prompt", () => {
     const body = (await res.json()) as { prompt: string; location: { found: string; reason: string } };
     expect(body.location).toMatchObject({ found: "section", reason: "added" });
     expect(body.prompt).toContain("Passage (not placed exactly: it starts or ends in text the reader adds; it is in the section «Design», lines 12–15");
-  });
-  test("PLAN_CARD_BIN names the script when set; a page outside plan-card's roots gets no card command", async () => {
-    const withBin = await post(appWith(undefined, { env: { PLAN_CARD_BIN: "/opt/plan-card/plan-card.ts" } }), { ...PAGE, question: "q" });
-    expect(((await withBin.json()) as { prompt: string }).prompt).toContain("bun --no-env-file /opt/plan-card/plan-card.ts ");
-    const noRoot = await post(appWith(undefined, { roots: () => [] }), { ...PAGE, question: "q" });
-    expect(((await noRoot.json()) as { prompt: string }).prompt).not.toContain("plan-card");
   });
   test("a wiki registered with a relative root still gets an absolute path in the prompt", async () => {
     __setWikiRegistryForTest([

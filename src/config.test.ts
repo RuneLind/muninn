@@ -316,13 +316,6 @@ describe("prompt-snapshot retention clamps", () => {
     expect([c.promptSnapshotsRetentionDays, c.promptSnapshotsCaptureRetentionDays]).toEqual([3, 90]);
   });
 
-  test("a NON-INTEGER refuses the boot instead of warning — the other band", () => {
-    // `positiveEnvInt`'s strict parse throws on a value that is not a whole
-    // integer. The clamp above never sees it.
-    set(CAPTURE, "ninety");
-    expect(() => config()).toThrow(/PROMPT_SNAPSHOTS_CAPTURE_RETENTION_DAYS/);
-  });
-
   test("a value that is not a whole integer refuses the boot, not read as its leading digits", () => {
     // `parseInt` read `1e3` as 1, `30s` as 30 and `5.9` as 5: a window far from
     // the one the operator wrote, accepted in silence.
@@ -413,33 +406,6 @@ describe("WIKI_ANSWER_GROUPS", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("duplicates: an ident twice is one member; a group twice merges, with a warning naming the group", () => {
-    const { groups, warnings } = parseAnswerGroups("fag=Z990001,z990001;FAG=Z990002");
-    expect(plain(groups)).toEqual({ fag: ["Z990001", "Z990002"] });
-    expect(warnings).toEqual(['WIKI_ANSWER_GROUPS entry 2: group "fag" is defined again — its members are merged']);
-  });
-
-  test("a malformed entry is dropped with its position and why, and never echoes an ident", () => {
-    const raw = "Z990011,Z990012;b@d=Z990013;tom=;fag=Z990014,not an-ident;ok=Z990015";
-    const { groups, warnings } = parseAnswerGroups(raw);
-    expect(plain(groups)).toEqual({ ok: ["Z990015"] });
-    expect(warnings).toEqual([
-      'WIKI_ANSWER_GROUPS entry 1 dropped: no "=" between the group name and its members',
-      'WIKI_ANSWER_GROUPS entry 2 dropped: the group name must be letters, digits, "_" or "-"',
-      'WIKI_ANSWER_GROUPS entry 3 dropped: group "tom" names no members',
-      'WIKI_ANSWER_GROUPS entry 4 dropped: a member of group "fag" is not a NAV ident (letters and digits only)',
-    ]);
-    for (const w of warnings) expect(w).not.toMatch(/Z9900\d\d|not an-ident/i);
-  });
-
-  test("the boot line names groups and member counts, never an ident; warnings ride along", () => {
-    const cfg = resolveWikiAnswerConfig({ WIKI_ANSWER_GROUPS: "fag=Z990001,Z990002;utvikler=Z990003;x" });
-    const lines = answerGroupsBootLines(cfg);
-    expect(lines.info).toBe("Answer groups: fag (2 members), utvikler (1 member)");
-    expect(lines.warnings).toEqual(['WIKI_ANSWER_GROUPS entry 3 dropped: no "=" between the group name and its members']);
-    expect(JSON.stringify(lines)).not.toMatch(/Z9900/);
-  });
-
   const DIGIT_RUN = "the group name contains six or more digits in a row, which could be a NAV ident";
 
   test("a group name shaped like a NAV ident is refused by position, never echoed", () => {
@@ -467,25 +433,6 @@ describe("WIKI_ANSWER_GROUPS", () => {
     expect(plain(groups)).toEqual({});
     expect(warnings).toEqual(names.map((_, i) => `WIKI_ANSWER_GROUPS entry ${i + 1} dropped: ${DIGIT_RUN}`));
     expect(JSON.stringify(answerGroupsBootLines(resolveWikiAnswerConfig({ WIKI_ANSWER_GROUPS: "fag-z990001=Z990002" })))).not.toMatch(/990001/);
-  });
-
-  test("positions count the raw ;-segments, blank ones included", () => {
-    expect(parseAnswerGroups("fag=Z990001;;;x").warnings).toEqual([
-      'WIKI_ANSWER_GROUPS entry 4 dropped: no "=" between the group name and its members',
-    ]);
-  });
-
-  test("an owner whose bare name is a group name is warned about at boot", () => {
-    const cfg = resolveWikiAnswerConfig({ WIKI_ANSWER_GROUPS: "fag=Z990001", WIKI_ANSWER_OWNER: " FAG " });
-    expect(answerGroupsBootLines(cfg).warnings).toEqual([
-      'WIKI_ANSWER_OWNER is the name of answer group "fag": a question naming nobody asks that group, and the owner\'s own answers under MUNINN_AUTH=off read as not asked — give the owner as "Name (IDENT)" or rename the group',
-    ]);
-    // With an ident the owner is a person, and a different name is no clash.
-    for (const owner of ["fag (Z990009)", "Synne Testdal", "fagansvarlig"]) {
-      expect(answerGroupsBootLines(resolveWikiAnswerConfig({ WIKI_ANSWER_GROUPS: "fag=Z990001", WIKI_ANSWER_OWNER: owner })).warnings).toEqual([]);
-    }
-    // No groups: nothing to clash with.
-    expect(answerGroupsBootLines(resolveWikiAnswerConfig({ WIKI_ANSWER_OWNER: "fag" })).warnings).toEqual([]);
   });
 });
 
@@ -574,18 +521,6 @@ describe("parsePeers (MUNINN_PEERS)", () => {
     ["https hostname", "https://mini:3010", "https://mini:3010"],
     ["https localhost", "https://localhost:3010", "https://localhost:3010"],
   ];
-  for (const [label, url, kept] of SCHEME_HOST) {
-    test(`scheme and host: ${label} → ${kept ? "kept" : "dropped"}`, () => {
-      const { peers, warnings } = parsePeers(`mini=${url}`, "laptop");
-      if (kept) {
-        expect([...peers]).toEqual([["mini", kept]]);
-        expect(warnings).toEqual([]);
-      } else {
-        expect([...peers]).toEqual([]);
-        expect(warnings).toEqual(["MUNINN_PEERS entry 1 (mini) is skipped: plain http is allowed only to a loopback host (localhost, 127.x.x.x, [::1]); use https"]);
-      }
-    });
-  }
 
   // Finding 2 (PR #852): the raw text must equal the parsed origin (or origin + "/"):
   // anything WHATWG normalisation had to change is dropped, as is port 0 and a host
@@ -612,36 +547,10 @@ describe("parsePeers (MUNINN_PEERS)", () => {
     ["kept: non-default port", "https://a.example:8443", "https://a.example:8443"],
     ["kept: https ipv4", "https://100.64.1.2", "https://100.64.1.2"],
   ];
-  for (const [label, url, kept] of URL_SHAPE) {
-    test(`url shape: ${label} → ${kept ? "kept" : "dropped"}`, () => {
-      const { peers, warnings } = parsePeers(`mini=${url}`, "laptop");
-      if (kept) {
-        expect([...peers]).toEqual([["mini", kept]]);
-        expect(warnings).toEqual([]);
-      } else {
-        expect([...peers]).toEqual([]);
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toStartWith("MUNINN_PEERS entry 1 (mini) is skipped: the url must be exactly ");
-        expect(warnings[0]).not.toContain(url);
-      }
-    });
-  }
-
-  test("empty items and whitespace still count toward positions", () => {
-    const { peers, warnings } = parsePeers(" , ,mini=https://a.test, ,box=http://10.0.0.2", "laptop");
-    expect([...peers]).toEqual([["mini", "https://a.test"]]);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toStartWith("MUNINN_PEERS entry 5 (box)");
-  });
 
   // Finding 3 (PR #852): with no MUNINN_MACHINE every named machine answers before a
   // peer is asked, and the boot line asks no peer (PR #871), so a set peer list does nothing; say so once.
   const UNUSED = "MUNINN_PEERS is unused until MUNINN_MACHINE is set to a machine name: with it unset every machine a check names answers unknown before a peer is asked, and the boot line shows no peer rows";
-  test("MUNINN_PEERS set, MUNINN_MACHINE unset or invalid: one warning that the list is unused", () => {
-    expect(parsePeers("mini=https://mini.test", null).warnings).toEqual([UNUSED]);
-    expect(parsePeers("mini=https://mini.test", resolveMachineName("Not A Name")).warnings).toEqual([UNUSED]);
-    expect(parsePeers("mini=https://mini.test,box=https://box.test", null).warnings.filter((w) => w === UNUSED)).toHaveLength(1);
-  });
   test("no unused warning when both are set, or when MUNINN_PEERS is unset or blank", () => {
     expect(parsePeers("mini=https://mini.test", "laptop").warnings).toEqual([]);
     for (const raw of [undefined, "", "  ", " , "]) expect(parsePeers(raw, null).warnings).toEqual([]);

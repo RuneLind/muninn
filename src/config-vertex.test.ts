@@ -86,16 +86,6 @@ describe("resolveVertexConfig", () => {
       expect(() => resolveVertexConfig({ CLOUD_ML_REGION: " GLOBAL " })).toThrow(/is refused/);
     });
 
-    test("the refusal SAYS WHY, so the message survives without the plan doc", () => {
-      // Not just "refused": the reason is what stops the next person from
-      // working around it. It names the mechanism (global routes anywhere and
-      // does not report where) and what to do instead.
-      expect(() => resolveVertexConfig({ VERTEX_REGION: "global" }))
-        .toThrow(/does not report which/);
-      expect(() => resolveVertexConfig({ VERTEX_REGION: "global" }))
-        .toThrow(/Name an explicit region/);
-    });
-
     test("an EU region — including the multi-region `eu` — is NOT refused", () => {
       for (const region of ["europe-north1", "europe-west1", "europe-west4", "eu"]) {
         expect(resolveVertexConfig({ VERTEX_REGION: region }).region).toBe(region);

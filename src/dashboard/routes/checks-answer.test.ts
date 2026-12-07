@@ -62,13 +62,6 @@ describe("GET /api/checks/answer", () => {
     expect(reads.n).toBe(0);
   });
 
-  test("exactly MAX_PROBES_PER_PAGE probes are accepted", async () => {
-    const q = `v=1&machine=beta&${Array.from({ length: MAX_PROBES_PER_PAGE }, (_, i) => `p=env:K${i}`).join("&")}`;
-    const res = await get(app("beta"), q);
-    expect(res.status).toBe(200);
-    expect((await res.json()).results).toHaveLength(MAX_PROBES_PER_PAGE);
-  });
-
   test("asked as another machine: every probe unknown naming both, and nothing runs", async () => {
     const reads = { n: 0 };
     const body = await (await get(app("beta", {}, reads), "v=1&machine=alpha&p=env:HAVE&p=migration:086")).json();

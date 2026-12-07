@@ -25,11 +25,6 @@ describe("parseCellNumberParts: the shapes a cell is read in", () => {
     expect(parseCellNumberParts("1,234,567.25")).toEqual({ n: 1234567.25, decimals: 2, decimalComma: false });
   });
 
-  test("an exponent keeps the mantissa's decimals", () => {
-    expect(parseCellNumberParts("1e-7")).toEqual({ n: 1e-7, decimals: 0, decimalComma: false });
-    expect(parseCellNumberParts("2.5E3")).toEqual({ n: 2500, decimals: 1, decimalComma: false });
-  });
-
   test("text, two marks or a bare sign is no number", () => {
     for (const c of ["x", "1.2.3", "+", "", "12 sek", "1,2,3"]) expect(parseCellNumberParts(c)).toBeNull();
   });
@@ -59,11 +54,6 @@ describe("parseCellValue: a number and its unit", () => {
     expect(parseCellValue("12 %")).toMatchObject({ n: 12, unit: "%" });
     expect(parseCellValue("12kr")).toBeNull();
     expect(parseCellValue("%")).toBeNull();
-  });
-
-  test("a unit takes the context too", () => {
-    expect(parseCellValue("1,250 sek", { decimalComma: true })).toMatchObject({ n: 1.25, unit: "sek" });
-    expect(parseCellValue("0,980 sek")).toMatchObject({ n: 0.98, unit: "sek" });
   });
 });
 

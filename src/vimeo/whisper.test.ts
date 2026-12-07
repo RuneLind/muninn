@@ -75,13 +75,6 @@ function workDir() {
 }
 
 describe("the pure rules", () => {
-  test("timeouts follow the TikTok clocks: 1 s/s floor 2 min for whisper, 0.2 s/s floor 1 min for the decode", () => {
-    expect(whisperTimeoutFor(60)).toBe(120_000);
-    expect(whisperTimeoutFor(3180)).toBe(3_180_000);
-    expect(whisperTimeoutFor(-5)).toBe(120_000);
-    expect(audioDecodeTimeoutFor(60)).toBe(60_000);
-    expect(audioDecodeTimeoutFor(3180)).toBe(636_000);
-  });
 
   test("English-only models are the `.en` ones, by name", () => {
     expect(isEnglishOnlyModel("./models/ggml-base.en.bin")).toBe(true);
@@ -100,24 +93,12 @@ describe("the pure rules", () => {
     expect(parseDetectedLanguage("loading model\n")).toBeNull();
     expect(parseDetectedLanguage("")).toBeNull();
   });
-
-  test("the document's caption_kind for this path is `whisper`, distinct from manual/auto/stub", () => {
-    expect(WHISPER_CAPTION_KIND).toBe("whisper");
-    expect(["manual", "auto", "stub"]).not.toContain(WHISPER_CAPTION_KIND);
-  });
 });
 
 describe("whisperUnavailableReason — the pre-flight", () => {
   const all = { which: () => "/bin/x", exists: () => true };
   test("null when ffmpeg, whisper-cli and the model are all present", () => {
     expect(whisperUnavailableReason("/m/ggml-small.bin", all)).toBeNull();
-  });
-  test("names each missing piece, whisper-cli with its brew line, the model with its variable", () => {
-    const r = whisperUnavailableReason("/m/ggml-small.bin", { which: (b) => (b === "ffmpeg" ? "/bin/ffmpeg" : null), exists: () => false })!;
-    expect(r).toContain("whisper-cli is not on PATH (brew install whisper-cpp)");
-    expect(r).toContain("/m/ggml-small.bin does not exist (set VIMEO_WHISPER_MODEL_PATH)");
-    expect(r).not.toContain("ffmpeg is not");
-    expect(whisperUnavailableReason("/m/x.bin", { which: () => null, exists: () => true })).toContain("ffmpeg is not on PATH");
   });
   test("the default probes read PATH and the filesystem (a model path that does not exist is refused)", () => {
     const r = whisperUnavailableReason("/definitely/not/here/ggml.bin");

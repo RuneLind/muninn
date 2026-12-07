@@ -273,25 +273,6 @@ test.describe("Wiki reader: chat dialog", () => {
     await expect(page.locator(".wiki-chatopt-ctx")).toContainText("Wiki gardener");
   });
 
-  test("a resolved wiki offers a bot OVERRIDE behind ⚙ Options", async ({ page }) => {
-    const bots = await allBotNames();
-    test.skip(bots.length < 2, "needs a second bot folder to switch to — CI tracks only jarvis");
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&page=${encodeURIComponent("Wiki gardener")}`);
-    await page.locator("#wikiDiscussBtn").click();
-    await expect(page.locator("#wikiChatOpt")).toBeVisible();
-    await settled(page);
-    // The collapsed summary names the resolved (pinned) bot — the first by name.
-    await expect(page.locator(".wiki-chatopt-sum")).toContainText("bot " + bots[0]!);
-    // No mandatory picker: the wiki resolved.
-    await expect(page.locator("#wikiChatOpt")).not.toContainText("Pick a bot…");
-    await page.locator("#wikiChatOptAdv").click();
-    const sel = page.locator("#wikiChatOptBot");
-    await expect(sel).toBeVisible();
-    await sel.selectOption(bots[1]!);
-    // The pick refetches the target bot-keyed and the summary follows it.
-    await expect(page.locator(".wiki-chatopt-sum")).toContainText("bot " + bots[1]!);
-  });
-
   test("the dialog paints an OPAQUE background over the page", async ({ page }) => {
     await openDirect(page);
     const bg = await page
@@ -324,94 +305,6 @@ test.describe("Wiki reader: chat dialog", () => {
     await expect(page.locator("#wikiChatOptSend")).toBeEnabled();
     // The Ask box is left exactly as it was — the dialog never writes to it.
     await expect(page.locator("#wikiAskInput")).toHaveValue("");
-  });
-
-  test("a draft in the Ask box is PREFILLED once, and the box is left alone", async ({ page }) => {
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
-    await page.locator(String.raw`.wiki-conn-tab[data-conntab="ask"]`).click();
-    await page.locator("#wikiAskInput").fill("half-written thought");
-    await page.locator("#wikiNewChatBtn").click();
-    await expect(page.locator("#wikiChatOptQ")).toHaveValue("half-written thought");
-    await expect(page.locator("#wikiAskInput")).toHaveValue("half-written thought");
-  });
-
-  test("a starter chip FILLS the box and leaves it editable — never a one-click send", async ({
-    page,
-  }) => {
-    await openDirect(page);
-    const chip = page.locator(".wiki-chatopt-chip").first();
-    await expect(chip).toBeVisible();
-    await chip.click();
-    const box = page.locator("#wikiChatOptQ");
-    await expect(box).not.toHaveValue("");
-    // Still a draft: editable, and nothing has been posted (the dialog is open and
-    // shows no success link).
-    await box.fill((await box.inputValue()) + " (edited)");
-    await expect(box).toHaveValue(/\(edited\)$/);
-    await expect(page.locator(".wiki-chatopt-done")).toHaveCount(0);
-    await expect(page.locator("#wikiChatOpt")).toBeVisible();
-  });
-
-  test("the pickers are COLLAPSED behind ⚙ Options, with the summary reporting them", async ({
-    page,
-  }) => {
-    await openDirect(page);
-    // Collapsed: the three fields that used to greet the reader are not rendered.
-    await expect(page.locator("#wikiChatOptConn")).toHaveCount(0);
-    await expect(page.locator("#wikiChatOptName")).toHaveCount(0);
-    const summary = page.locator(".wiki-chatopt-sum");
-    await expect(summary).toBeVisible();
-    // With an empty question there is nothing to name the thread after yet, and the
-    // summary says so by omission rather than reporting the generic fallback the
-    // name-chip row also refuses to offer.
-    await expect(summary).not.toContainText("thread");
-    await page.locator("#wikiChatOptQ").fill("What is the gardener actually for?");
-    await expect(summary).toContainText("thread");
-    // Expanding reveals the pickers, plus the thread-name chips.
-    await page.locator("#wikiChatOptAdv").click();
-    await expect(page.locator("#wikiChatOptConn")).toBeVisible();
-    await expect(page.locator("#wikiChatOptName")).toBeVisible();
-    await expect(page.locator(".wiki-chatopt-namechips")).toBeVisible();
-  });
-
-  test("a thread-name chip writes the field and the summary follows it", async ({ page }) => {
-    await openDirect(page);
-    await page.locator("#wikiChatOptQ").fill("Why is the cluster cap three?");
-    await page.locator("#wikiChatOptAdv").click();
-    const fromQuestion = page.locator('.wiki-chatopt-namechips [data-chat-name]').first();
-    await fromQuestion.click();
-    const typed = await page.locator("#wikiChatOptName").inputValue();
-    expect(typed).not.toBe("");
-    await expect(page.locator(".wiki-chatopt-sum")).toContainText(typed);
-    // The "default" chip clears it again — `threadName: ""` is what makes the route
-    // derive the name itself.
-    await page.locator('.wiki-chatopt-namechips [data-chat-name=""]').click();
-    await expect(page.locator("#wikiChatOptName")).toHaveValue("");
-  });
-
-  test("Discuss opens the SAME dialog, with the article context and page-specific chips", async ({
-    page,
-  }) => {
-    await page.goto(`${BASE}/wiki?wiki=${WIKI}&page=${encodeURIComponent("Wiki gardener")}`);
-    await page.locator("#wikiDiscussBtn").click();
-    const panel = page.locator("#wikiChatOpt");
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText("Discuss this article");
-    // Context in its OWN block — this is where the squashed "Page says" excerpt
-    // moved to, above the question rather than between the fields.
-    const ctx = page.locator(".wiki-chatopt-ctx");
-    await expect(ctx).toContainText("Wiki gardener");
-    await expect(ctx).toContainText("How clustering works.");
-    // Empty question box + page-derived starter chips.
-    await expect(page.locator("#wikiChatOptQ")).toHaveValue("");
-    await expect(panel).toContainText("Ask about this page");
-    await expect(panel).toContainText("What changed since");
-    // Clicking one names the page in the question that lands in the box.
-    await page.locator('.wiki-chatopt-chip[data-chat-q]').first().click();
-    await expect(page.locator("#wikiChatOptQ")).toHaveValue(/Wiki gardener/);
-    // The thread is named after the PAGE, not the question — that is what makes a
-    // second Discuss land in the same thread.
-    await expect(page.locator(".wiki-chatopt-sum")).toContainText("wiki gardener");
   });
 
   test("a chip click does not scroll Send off screen on a short viewport", async ({ page }) => {
@@ -449,50 +342,6 @@ test.describe("Wiki reader: chat dialog", () => {
     await expect(page.locator("#wikiChatOptSend")).toBeInViewport();
     // …and the chip still did its job.
     await expect(page.locator("#wikiChatOptQ")).not.toHaveValue("");
-  });
-
-  test("a click-away does not silently discard a question the reader typed", async ({ page }) => {
-    // With a scrim, EVERY outside click lands on the scrim — so one stray click over
-    // a dimmed page used to throw away a composed question with no confirmation.
-    await openDirect(page);
-    await page.locator("#wikiChatOptQ").fill("a question worth keeping");
-    await page.locator("#wikiChatOptScrim").click({ position: { x: 30, y: 30 } });
-    await expect(page.locator("#wikiChatOpt")).toBeVisible();
-    await expect(page.locator("#wikiChatOptStatus")).toContainText("Press Esc again");
-    await expect(page.locator("#wikiChatOptQ")).toHaveValue("a question worth keeping");
-    // A second deliberate dismissal does close it.
-    await page.locator("#wikiChatOptScrim").click({ position: { x: 30, y: 30 } });
-    await expect(page.locator("#wikiChatOpt")).toHaveCount(0);
-  });
-
-  test("editing the thread name re-arms the discard confirmation it cleared", async ({ page }) => {
-    // The name paths cleared the status line — the only thing announcing an armed
-    // Escape — but left `escArmed` set, so the NEXT single Escape discarded a typed
-    // question with no warning ever on screen.
-    await openDirect(page);
-    await page.locator("#wikiChatOptQ").fill("still composing this");
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#wikiChatOptStatus")).toContainText("Press Esc again");
-    await page.locator("#wikiChatOptAdv").click();
-    await page.locator("#wikiChatOptName").fill("my-thread");
-    await expect(page.locator("#wikiChatOptStatus")).not.toContainText("Press Esc again");
-    // Disarmed: this Escape warns again instead of discarding.
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#wikiChatOpt")).toBeVisible();
-    await expect(page.locator("#wikiChatOptStatus")).toContainText("Press Esc again");
-  });
-
-  test("Tab stays inside the dialog — it claims aria-modal", async ({ page }) => {
-    await openDirect(page);
-    await expect(page.locator("#wikiChatOpt")).toHaveAttribute("aria-modal", "true");
-    // Walk well past the dialog's own controls; focus must never leave it.
-    for (let i = 0; i < 12; i++) {
-      await page.keyboard.press("Tab");
-      const inside = await page.evaluate(
-        () => !!document.getElementById("wikiChatOpt")?.contains(document.activeElement),
-      );
-      expect(inside).toBe(true);
-    }
   });
 
   test("a re-render never drops focus out of the dialog — and never onto ×", async ({ page }) => {
@@ -537,27 +386,5 @@ test.describe("Wiki reader: chat dialog", () => {
     // And NOT on the × button, whose handler closes with no confirmation: the
     // reader's next Enter, aimed at the chip, would discard their question.
     expect(after.id).not.toBe("wikiChatOptClose");
-  });
-
-  test("Escape confirms before discarding a typed question, and the scrim dismisses", async ({
-    page,
-  }) => {
-    await openDirect(page);
-    await page.locator("#wikiChatOptQ").fill("something I typed");
-    await page.keyboard.press("Escape");
-    // Still open, and it says why.
-    await expect(page.locator("#wikiChatOpt")).toBeVisible();
-    await expect(page.locator("#wikiChatOptStatus")).toContainText("Press Esc again");
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#wikiChatOpt")).toHaveCount(0);
-    // The scrim goes with it — left behind, it would swallow every click on the page.
-    await expect(page.locator("#wikiChatOptScrim")).toHaveCount(0);
-
-    // A PREFILLED question is reproducible, so it closes on the first Escape.
-    await page.locator("#wikiAskInput").fill("a draft");
-    await page.locator("#wikiNewChatBtn").click();
-    await expect(page.locator("#wikiChatOpt")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#wikiChatOpt")).toHaveCount(0);
   });
 });

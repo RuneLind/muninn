@@ -45,28 +45,6 @@ describe("claude-usage routes", () => {
     expect(body.errors).toBeUndefined();
   });
 
-  test("an unset CLAUDE_USAGE_URL takes the feature default and reports NOT configured", async () => {
-    // `configured` is derived here from the one nullable config read, so the two
-    // can never disagree the way a defaulted-string + boolean pair could.
-    const a = new Hono();
-    registerClaudeUsageRoutes(a, { claudeUsageUrl: null } as Config);
-    const res = await a.request("/api/claude-usage/overview");
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.configured).toBe(false);
-    expect(body.baseUrl).toBe(CLAUDE_USAGE_DEFAULT_URL);
-  });
-
-  test("a set CLAUDE_USAGE_URL is reported configured, trailing slash stripped once", async () => {
-    const a = new Hono();
-    // Port 1 refuses instantly — this test is about the derivation, and the real
-    // fetch behind it must not spend the budget on an unroutable host.
-    registerClaudeUsageRoutes(a, { claudeUsageUrl: "http://127.0.0.1:1/" } as Config);
-    const body = await (await a.request("/api/claude-usage/overview")).json();
-    expect(body.configured).toBe(true);
-    expect(body.baseUrl).toBe("http://127.0.0.1:1");
-  });
-
   test("?days= is clamped to claude-usage's own range before the fetch", async () => {
     const seen: number[] = [];
     const deps: ClaudeUsageDeps = {

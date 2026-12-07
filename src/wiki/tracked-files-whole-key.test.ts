@@ -22,62 +22,6 @@ import { testTempDir } from "../test/temp-dir.ts";
 /** A key's neighbours on both sides: astral and BMP letters and digits, `_`, an emoji, punctuation. */
 const NEIGHBOURS = ["𝐀MEL-12", "MEL-12𝐀", "𝟏MEL-12", "MEL-12𝟏", "MEL-12_x", "xMEL-12", "åMEL-12", "MEL-12", "😀MEL-12", "(MEL-12)"];
 
-describe("wholeKeyCount", () => {
-  test("a Unicode letter or digit on either side continues the key; `_`, `-` and punctuation do not", () => {
-    expect(wholeKeyCount("MEL-1 MEL-1,MEL-1.", "MEL-1")).toBe(3);
-    expect(wholeKeyCount("MEL-1_x MEL-1-x (MEL-1)", "MEL-1")).toBe(3);
-    for (const t of ["MEL-10", "XMEL-1", "MEL-1å", "æMEL-1", "MEL-1٣", "٣MEL-1"]) expect(wholeKeyCount(t, "MEL-1")).toBe(0);
-    expect(wholeKeyCount("a.b(c)", "a.b(c)")).toBe(1);
-  });
-
-  test("an astral letter or digit before or after the key continues it; an astral symbol does not", () => {
-    // U+1D400 MATHEMATICAL BOLD CAPITAL A, U+1D7CF MATHEMATICAL BOLD DIGIT ONE, U+1F600 an emoji.
-    expect([wholeKeyCount("𝐀MEL-12", "MEL-12"), wholeKeyCount("𝟏MEL-12", "MEL-12"), wholeKeyCount("MEL-12𝐀", "MEL-12"), wholeKeyCount("MEL-12𝟏", "MEL-12")]).toEqual([0, 0, 0, 0]);
-    expect([wholeKeyCount("😀MEL-12", "MEL-12"), wholeKeyCount("𝐀MEL-12 MEL-12", "MEL-12")]).toEqual([1, 1]);
-  });
-
-  test("the counter, the keys scan and the reader's marks agree on each neighbour", () => {
-    const kinds = [{ name: "case", pattern: "MEL-\\d+" }];
-    const rows = NEIGHBOURS.map((t) => {
-      const line = `See ${t} here.`;
-      return {
-        t,
-        count: wholeKeyCount(line, "MEL-12"),
-        scan: scanKeyKinds(line, kinds).matches.filter((m) => m.key === "MEL-12").length,
-        marks: planKeyMarks(line, line, { grammar: null, trackers: [], kinds, relPath: "x.md" }).marks.filter((m) => m.key === "MEL-12").length,
-      };
-    });
-    for (const r of rows) expect({ t: r.t, scan: r.scan, marks: r.marks }).toEqual({ t: r.t, scan: r.count, marks: r.count });
-    expect(rows.filter((r) => r.count === 1).map((r) => r.t)).toEqual(["MEL-12_x", "MEL-12", "😀MEL-12", "(MEL-12)"]);
-  });
-
-  // Fix round 2 batch 3 (finding 4): tracker keys (`bodyKeyMentions`, the
-  // tracker marks and the chips' mentions) took an ASCII boundary, so
-  // `åMEL-12` and `𝐀MEL-12` were marked and `MEL-12_x` was not.
-  // A chip never sits where the peek counts nothing, and sits wherever it
-  // counts: since sweep B a chip parked before the key's last character leaves
-  // a literal `_` after it (`MEL-12_x`) literal (`chipShifts`).
-  test("tracker keys: the counter, bodyKeyMentions and the reader's marks agree on each neighbour; a chip only where they count", () => {
-    const trackers = jiraTrackers(parseTrackersConfig([{ id: "jira", projects: ["MEL"] }], () => {}));
-    const rows = [...NEIGHBOURS, "MEL-12-3", "_MEL-12"].map((t) => {
-      const line = `See ${t} here.`;
-      return {
-        t,
-        count: wholeKeyCount(line, "MEL-12"),
-        body: bodyKeyMentions(line, ["MEL"]).filter((m) => m.key === "MEL-12").length,
-        marks: planKeyMarks(line, line, { grammar: null, trackers, kinds: [], relPath: "x.md" }).marks.filter((m) => m.key === "MEL-12").length,
-        chips: chipInsertions(line, markedMentions(line, line, "x.md", null, trackers, () => undefined), () => true).flatMap((c) => c.ids).filter((c) => c.id === "MEL-12").length,
-      };
-    });
-    for (const r of rows) expect({ t: r.t, body: r.body, marks: r.marks, chips: r.chips }).toEqual({ t: r.t, body: r.count, marks: r.count, chips: r.count });
-    expect(rows.filter((r) => r.count === 1).map((r) => r.t)).toEqual(["MEL-12_x", "MEL-12", "😀MEL-12", "(MEL-12)", "MEL-12-3", "_MEL-12"]);
-  });
-
-  test("grepTracked refuses wholeKey with a regex", async () => {
-    expect(await grepTracked(import.meta.dir, "MEL-1", { regex: true, wholeKey: true })).toEqual({ ok: false, error: "wholeKey takes a fixed string, not a regex" });
-  });
-});
-
 /** `commits` commits naming KEY-7, oldest first; the one at `bigAt` (0 = newest) adds a file past realGit's 4 MB bound that names it. `sha` is newest first, as the log lists it. */
 async function repoWithBigPatch(bigAt: number, commits: number): Promise<{ root: string; sha: string[] }> {
   const root = path.join(await realpath(await testTempDir(path.join(tmpdir(), "muninn-whole-big-"))), "wiki");

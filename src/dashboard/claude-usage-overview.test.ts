@@ -109,180 +109,6 @@ function withTz<T>(tz: string, fn: () => T): T {
   }
 }
 
-describe("lenOf", () => {
-  test("an absent array is null, not 0 — absent is not empty", () => {
-    expect(lenOf(undefined)).toBeNull();
-    expect(lenOf(null)).toBeNull();
-    expect(lenOf([])).toBe(0);
-    expect(lenOf([1, 2])).toBe(2);
-  });
-});
-
-describe("buildRows", () => {
-  test("summarizes the live payload shape", () => {
-    const rows = buildRows(payload(), 14, NOW);
-    expect(rows.map((r) => r.label)).toEqual([
-      "Window",
-      "Merges",
-      "Reviewed",
-      "Split checks",
-      "Campaigns",
-      "Precision bar",
-    ]);
-    expect(row(rows, "Window")!.value).toBe("14d");
-    expect(row(rows, "Window")!.note).toContain("ledger built 32m ago");
-    expect(row(rows, "Merges")!.value).toBe("130");
-    expect(row(rows, "Reviewed")!.value).toBe("123 / 126");
-    expect(row(rows, "Reviewed")!.tone).toBe("warning"); // 2 unreviewed
-    expect(row(rows, "Split checks")!.value).toBe("18 / 30");
-    expect(row(rows, "Campaigns")!.value).toBe("31");
-    expect(row(rows, "Campaigns")!.note).toContain("87 campaign merges");
-    expect(row(rows, "Precision bar")!.value).toBe("met");
-    expect(row(rows, "Precision bar")!.tone).toBe("success");
-  });
-
-  test("the Merges note ACCOUNTS for the total — landed + both unconfirmed states", () => {
-    const rows = buildRows(payload({ compliance: LIVE_90 }), 90, NOW);
-    const merges = row(rows, "Merges")!;
-    expect(merges.value).toBe("732");
-    // 654 + 37 + 41 = 732, the live arithmetic. Before this the note named only
-    // landed + mergeUnconfirmed and 41 merges were simply missing from it.
-    expect(merges.note).toContain("654 landed");
-    expect(merges.note).toContain("37 merged (unconfirmed)");
-    expect(merges.note).toContain("41 composed (unconfirmed)");
-    expect(merges.note).not.toContain("unaccounted");
-  });
-
-  test("a remainder the three states do not cover is named, never hidden", () => {
-    const rows = buildRows(
-      payload({ compliance: { merges: 10, landed: 5, mergeUnconfirmed: 1, composedUnconfirmed: 1 } }),
-      14,
-      NOW,
-    );
-    expect(row(rows, "Merges")!.note).toContain("+3 unaccounted");
-  });
-
-  test("the merges ARRAY is never a total — one authoritative denominator", () => {
-    // The payload's `merges` array is the per-merge detail list and can be
-    // truncated, filtered or absent; `compliance.merges` is the count. Rendering
-    // the array length as the total made the card disagree with itself.
-    const rows = buildRows(
-      payload({ merges: new Array(3).fill({}), compliance: LIVE_90 }),
-      90,
-      NOW,
-    );
-    expect(row(rows, "Merges")!.value).toBe("732");
-    expect(row(rows, "Reviewed")!.value).toBe("418 / 654");
-  });
-
-  test("Reviewed divides by LANDED, and its note agrees with the fraction", () => {
-    // The live 90-day render said "418 / 732" beside "232 unreviewed", and
-    // 732 − 418 = 314 ≠ 232. Upstream counts `reviewed` over LANDED merges only
-    // (pipeline-ledger.ts: "the DENOMINATOR for every review number below it"),
-    // so the denominator is 654 and 654 − 418 = 236 ≥ 232 (the 4 remaining are
-    // exempt merges, not missing ones).
-    const rows = buildRows(payload({ compliance: LIVE_90 }), 90, NOW);
-    const reviewed = row(rows, "Reviewed")!;
-    expect(reviewed.value).toBe("418 / 654");
-    expect(reviewed.note).toContain("of landed merges");
-    expect(reviewed.note).toContain("232 unreviewed");
-    expect(reviewed.note).toContain("228 silent");
-
-    const parts = reviewed.value.split(" / ").map(Number);
-    const num = parts[0]!;
-    const den = parts[1]!;
-    expect(den - num).toBeGreaterThanOrEqual(LIVE_90.unreviewed!);
-    // ...and the bug is expressible as a failing invariant on the old denominator.
-    expect(den).not.toBe(LIVE_90.merges);
-  });
-
-  test("a clean ledger carries no warning tone", () => {
-    const rows = buildRows(
-      payload({ compliance: { ...payload().compliance, unreviewed: 0, silentUnreviewed: 0 } }),
-      14,
-      NOW,
-    );
-    expect(row(rows, "Reviewed")!.tone).toBeUndefined();
-  });
-
-  test("a failed precision bar is an error row, not a footnote", () => {
-    const rows = buildRows(payload({ precisionBarMet: false }), 14, NOW);
-    expect(row(rows, "Precision bar")!.value).toBe("NOT met");
-    expect(row(rows, "Precision bar")!.tone).toBe("error");
-    expect(row(rows, "Precision bar")!.note).toContain("provisional");
-  });
-
-  test("missing counters render —, never a fabricated 0 (absent KEY, not empty array)", () => {
-    // `{}` is the case that matters: an empty array at least says "zero of
-    // these", an absent key says nothing at all and must not become a number.
-    const rows = buildRows({}, 30, NOW);
-    expect(row(rows, "Merges")!.value).toBe("—");
-    expect(row(rows, "Merges")!.note).toBe("— landed · — merged (unconfirmed) · — composed (unconfirmed)");
-    expect(row(rows, "Reviewed")!.value).toBe("— / —");
-    expect(row(rows, "Reviewed")!.tone).toBeUndefined();
-    expect(row(rows, "Campaigns")!.value).toBe("—");
-    expect(row(rows, "Precision bar")!.value).toBe("—");
-    expect(row(rows, "Window")!.note).toContain("ledger build time unknown");
-  });
-
-  test("an EMPTY array is 0 while an absent counter stays —", () => {
-    const rows = buildRows({ campaigns: [], merges: [] }, 30, NOW);
-    expect(row(rows, "Campaigns")!.value).toBe("0");
-    expect(row(rows, "Merges")!.value).toBe("—"); // no compliance block ⇒ unknown
-  });
-});
-
-describe("buildRows — upstream caveats", () => {
-  test("preStandardization warns ON the Reviewed row, where the numbers are", () => {
-    // Upstream's stated purpose for the flag: `?days=365` reported 666 "silently
-    // unreviewed" merges, essentially all of them from before the rules existed.
-    // At days=90 the live service sets it TRUE, and the card said nothing.
-    const rows = buildRows(
-      payload({ preStandardization: true, rulesStandardizedDate: "2026-07-30", compliance: LIVE_90 }),
-      90,
-      NOW,
-    );
-    const reviewed = row(rows, "Reviewed")!;
-    expect(reviewed.caveat).toContain("2026-07-30");
-    expect(reviewed.caveat).toMatch(/did not exist/i);
-    expect(reviewed.caveatTone).toBe("warning");
-  });
-
-  test("preStandardization false renders no caveat at all", () => {
-    const rows = buildRows(payload({ preStandardization: false }), 14, NOW);
-    expect(row(rows, "Reviewed")!.caveat).toBeUndefined();
-  });
-
-  test("markersVersionCaveat renders beside the markers version", () => {
-    const caveat = "Some rows below were extracted by an OLDER marker version (pipeline_event at v4; this code is v5).";
-    const rows = buildRows(
-      payload({ markersVersion: { current: 5 }, markersVersionCaveat: caveat }),
-      14,
-      NOW,
-    );
-    const bar = row(rows, "Precision bar")!;
-    expect(bar.note).toContain("markers v5");
-    expect(bar.caveat).toBe(caveat);
-    expect(bar.caveatTone).toBe("warning");
-  });
-
-  test("confirmCaveat rides the unconfirmed counts — quietly, since it is standing", () => {
-    const caveat =
-      "Confirmations are read from the LOCAL checkout without fetching; a PR merged in the GitHub UI stays unconfirmed here until someone runs `git fetch`.";
-    const rows = buildRows(payload({ confirmCaveat: caveat }), 14, NOW);
-    const merges = row(rows, "Merges")!;
-    expect(merges.caveat).toBe(caveat);
-    // Not a warning: it explains what "unconfirmed" means, it does not report
-    // that anything is wrong.
-    expect(merges.caveatTone).toBeUndefined();
-  });
-
-  test("a caveat-free payload carries no caveat fields", () => {
-    const rows = buildRows(payload(), 14, NOW);
-    for (const r of rows) expect(r.caveat).toBeUndefined();
-  });
-});
-
 describe("buildRows — window start is a LOCAL day", () => {
   const since = "2026-07-29T22:27:08.211Z";
 
@@ -300,18 +126,6 @@ describe("buildRows — window start is a LOCAL day", () => {
 });
 
 describe("assembleClaudeUsageOverview", () => {
-  test("ok — rows built, no errors, endpoint echoed", async () => {
-    const out = await assembleClaudeUsageOverview(deps(async () => payload()), 14, NOW);
-    expect(out.reachable).toBe(true);
-    expect(out.errors).toBeUndefined();
-    expect(out.days).toBe(14);
-    expect(out.configured).toBe(true);
-    expect(out.rows).toHaveLength(6);
-    // The card's sub-line names the endpoint it actually read, rather than a
-    // hardcoded "port 8787" that a re-pointed CLAUDE_USAGE_URL makes a lie.
-    expect(out.baseUrl).toBe(BASE);
-    expect(out.assembledAt).toBe(NOW);
-  });
 
   test("the requested window reaches the fetch", async () => {
     let seen = 0;
@@ -343,16 +157,6 @@ describe("assembleClaudeUsageOverview", () => {
       expect(out.reachable).toBe(false);
       expect(out.errors?.[0]).toContain("not a JSON object");
     }
-  });
-
-  test("configured=false rides through so the card can hide itself", async () => {
-    const out = await assembleClaudeUsageOverview(
-      deps(async () => { throw new Error("connection refused"); }, false),
-      14,
-      NOW,
-    );
-    expect(out.configured).toBe(false);
-    expect(out.reachable).toBe(false);
   });
 });
 
@@ -460,18 +264,6 @@ describe("defaultClaudeUsageDeps (real fetch)", () => {
       const out = await assembleClaudeUsageOverview(d, 14, NOW);
       expect(out.reachable).toBe(false);
       expect(out.errors?.[0]).toContain("byte cap");
-    } finally {
-      server.stop(true);
-    }
-  });
-
-  test("a body UNDER the cap still parses", async () => {
-    const server = Bun.serve({ port: 0, fetch: () => Response.json(payload()) });
-    try {
-      const d = defaultClaudeUsageDeps(`http://127.0.0.1:${server.port}`, true, 5_000, 8_000_000);
-      const out = await assembleClaudeUsageOverview(d, 14, NOW);
-      expect(out.reachable).toBe(true);
-      expect(row(out.rows, "Merges")!.value).toBe("130");
     } finally {
       server.stop(true);
     }

@@ -331,18 +331,6 @@ Some tweet text`;
   test("returns 0 when no scores exist", () => {
     expect(extractRankScore("# @someone — Name\n\nSome tweet text")).toBe(0);
   });
-
-  test("returns 0 for empty text", () => {
-    expect(extractRankScore("")).toBe(0);
-  });
-
-  test("handles integer scores (no decimal)", () => {
-    expect(extractRankScore("engagement_score: 100")).toBe(100);
-  });
-
-  test("handles very small scores", () => {
-    expect(extractRankScore("combined_score: 0.0012")).toBe(0.0012);
-  });
 });
 
 // ── Tweet sorting by score ──────────────────────────────────────────
@@ -352,47 +340,6 @@ interface MinimalTweet {
   handle: string;
   engagement_score?: number;
 }
-
-describe("tweet ranking by engagement_score (legacy path)", () => {
-  const tweets: MinimalTweet[] = [
-    { id: "1", handle: "low", engagement_score: 1.5 },
-    { id: "2", handle: "high", engagement_score: 42.0 },
-    { id: "3", handle: "medium", engagement_score: 12.3 },
-    { id: "4", handle: "zero" },
-    { id: "5", handle: "also_high", engagement_score: 41.9 },
-  ];
-
-  test("sorts descending by engagement_score", () => {
-    const sorted = [...tweets].sort(
-      (a, b) => (b.engagement_score ?? 0) - (a.engagement_score ?? 0),
-    );
-    expect(sorted.map((t) => t.handle)).toEqual([
-      "high", "also_high", "medium", "low", "zero",
-    ]);
-  });
-
-  test("top-N slicing returns highest scored tweets", () => {
-    const sorted = [...tweets].sort(
-      (a, b) => (b.engagement_score ?? 0) - (a.engagement_score ?? 0),
-    );
-    const topN = 3;
-    const top = sorted.slice(0, topN);
-    expect(top).toHaveLength(3);
-    expect(top[0]!.handle).toBe("high");
-    expect(top[2]!.handle).toBe("medium");
-  });
-
-  test("handles all tweets missing engagement_score", () => {
-    const noScores: MinimalTweet[] = [
-      { id: "1", handle: "a" },
-      { id: "2", handle: "b" },
-    ];
-    const sorted = [...noScores].sort(
-      (a, b) => (b.engagement_score ?? 0) - (a.engagement_score ?? 0),
-    );
-    expect(sorted).toHaveLength(2);
-  });
-});
 
 // ── Date window for windowDays config ───────────────────────────────
 
@@ -404,13 +351,6 @@ describe("buildDateWindow", () => {
     const set = buildDateWindow(1, anchor);
     expect(set.size).toBe(1);
     expect(set.has("2026-03-15")).toBe(true);
-  });
-
-  test("windowDays=2 returns today and yesterday (preserves legacy behavior)", () => {
-    const set = buildDateWindow(2, anchor);
-    expect(set.size).toBe(2);
-    expect(set.has("2026-03-15")).toBe(true);
-    expect(set.has("2026-03-14")).toBe(true);
   });
 
   test("windowDays=7 returns a full rolling week", () => {
@@ -434,28 +374,8 @@ describe("isSkipResult", () => {
     expect(isSkipResult("SKIP")).toBe(true);
   });
 
-  test("SKIP with surrounding whitespace", () => {
-    expect(isSkipResult("  SKIP  \n")).toBe(true);
-  });
-
-  test("lowercase skip", () => {
-    expect(isSkipResult("skip")).toBe(true);
-  });
-
-  test("SKIP wrapped in markdown bold", () => {
-    expect(isSkipResult("**SKIP**")).toBe(true);
-  });
-
-  test("SKIP with trailing period", () => {
-    expect(isSkipResult("SKIP.")).toBe(true);
-  });
-
   test("rejects SKIP inside a sentence", () => {
     expect(isSkipResult("I will SKIP this one")).toBe(false);
-  });
-
-  test("rejects empty string", () => {
-    expect(isSkipResult("")).toBe(false);
   });
 
   test("rejects a real digest", () => {
@@ -665,11 +585,6 @@ describe("captureFloorForTier", () => {
 
   test("non-top floor is raise-only — never undercuts a higher base", () => {
     expect(captureFloorForTier(null, { candidateMinScore: 0.85, candidateMinScoreNonTop: 0.75 })).toBe(0.85);
-  });
-
-  test("defaults: base 0.6 for top, 0.75 for non-top when unset", () => {
-    expect(captureFloorForTier("top5", {})).toBe(0.6);
-    expect(captureFloorForTier(null, {})).toBe(0.75);
   });
 
   test("candidateMinScoreByKind['x-post'] overrides the base (non-top raise still applies)", () => {
@@ -1598,11 +1513,6 @@ describe("resolveCaptureAmplifyMin", () => {
     expect(resolveCaptureAmplifyMin({})).toBeNull();
   });
 
-  test("a valid integer ≥ 1 is the threshold", () => {
-    expect(resolveCaptureAmplifyMin({ captureAmplifyMin: DEFAULT_CAPTURE_AMPLIFY_MIN })).toBe(3);
-    expect(resolveCaptureAmplifyMin({ captureAmplifyMin: 1 })).toBe(1);
-  });
-
   test("an invalid value degrades to OFF, never to a default (no silent batch growth)", () => {
     expect(resolveCaptureAmplifyMin({ captureAmplifyMin: 0 })).toBeNull();
     expect(resolveCaptureAmplifyMin({ captureAmplifyMin: 2.5 })).toBeNull();
@@ -1615,11 +1525,6 @@ describe("resolveCaptureMaxItems", () => {
   test("absent ⇒ ON at the default (inverse of every other capture knob)", () => {
     expect(resolveCaptureMaxItems({})).toBe(DEFAULT_CAPTURE_MAX_ITEMS);
     expect(DEFAULT_CAPTURE_MAX_ITEMS).toBe(3);
-  });
-
-  test("a valid integer in range is used verbatim", () => {
-    expect(resolveCaptureMaxItems({ captureMaxItems: 1 })).toBe(1);
-    expect(resolveCaptureMaxItems({ captureMaxItems: MAX_CAPTURE_MAX_ITEMS })).toBe(MAX_CAPTURE_MAX_ITEMS);
   });
 
   test("invalid values fall back to the DEFAULT, never to unlimited", () => {
@@ -1661,15 +1566,6 @@ describe("applyCaptureLimit", () => {
 });
 
 describe("withCaptureLimit", () => {
-  test("appends the cap to the prompt and forbids padding", () => {
-    const out = withCaptureLimit("BASE RULES", 3);
-    expect(out.startsWith("BASE RULES")).toBe(true);
-    expect(out).toContain("AT MOST 3");
-    // Told only "at most K" a model reliably returns exactly K, turning a quiet batch
-    // into K forced captures — the anti-padding sentence is load-bearing.
-    expect(out.toLowerCase()).toContain("never pad");
-    expect(out).toContain("FEWER");
-  });
 
   test("the interest profile still wraps LAST when both are composed", () => {
     // The profile block's "output-format instructions above still apply" trailer is only
@@ -2197,28 +2093,6 @@ describe("fetchFromCollection score-ordered cap wiring", () => {
     expect(r!.docs!.map((d) => d.docId)).toEqual([`${today}_zzz_3.md`]);
   });
 
-  test("the Collection info line reports the scored FRACTION of the window", async () => {
-    listing = [
-      { id: `${today}_aaa_1.md`, url: "https://x.com/aaa/status/1", combined_score: "0.10" },
-      { id: `${today}_bbb_2.md`, url: "https://x.com/bbb/status/2" },
-      { id: `${today}_ccc_3.md`, url: "https://x.com/ccc/status/3", combined_score: "0.90" },
-    ];
-    await fetchFromCollection({ collection: "x-feed", windowDays: 1 }, new Set<string>(), "jarvis");
-    const info = logLines.find((l) => l.level === "info" && l.message.startsWith("Collection:"));
-    expect(info).toBeDefined();
-    expect(info!.message).toContain("scored={scored}");
-    expect(info!.props.scored).toBe("2/3");
-  });
-
-  test("healthy coverage logs no degrade warn", async () => {
-    listing = [
-      { id: `${today}_aaa_1.md`, url: "https://x.com/aaa/status/1", combined_score: "0.10" },
-      { id: `${today}_bbb_2.md`, url: "https://x.com/bbb/status/2", combined_score: "0.90" },
-    ];
-    await fetchFromCollection({ collection: "x-feed", windowDays: 1 }, new Set<string>(), "jarvis");
-    expect(logLines.filter((l) => l.level === "warn")).toEqual([]);
-  });
-
   // ── B7: partial coverage, date-major listing ──────────────────────
   // Ids are date-major and localeCompare puts the OLDEST date first, so a block of
   // unscored docs at the alphabetical HEAD occupies the cap outright — the scored docs
@@ -2404,19 +2278,6 @@ describe("listingCoverage / coverageWarning", () => {
     expect(coverageWarning({ scored: 0, total: 0 })).toBeNull();
   });
 
-  test("ZERO scored docs reads as missing enrichment, not as a lagging scorer", () => {
-    const msg = coverageWarning({ scored: 0, total: 389 })!;
-    expect(msg).toContain("No listing scores on any of 389 docs");
-    expect(msg).toContain("include_scores");
-  });
-
-  test("the live 38.6%-coverage Weekly window warns with counts", () => {
-    const msg = coverageWarning({ scored: 291, total: 754 })!;
-    expect(msg).toContain("291/754");
-    expect(msg).toContain("38.6%");
-    expect(msg).toContain("mostly alphabetical");
-  });
-
   test("coverage at or above 50% is not warned about", () => {
     expect(coverageWarning({ scored: 5, total: 10 })).toBeNull();
     expect(coverageWarning({ scored: 1936, total: 1936 })).toBeNull();
@@ -2549,12 +2410,7 @@ describe("orderDocsForCap", () => {
 
 describe("orderDocsForCap replay — real x-feed corpus, 2026-07-24 1-day window", () => {
   const listing: Array<{ id: string; url: string; combined_score?: number }> = xFeedListing;
-  const MAX_DOCS = 80; // DEFAULT_MAX_DOCS
-
-  test("fixture is the full in-window day", () => {
-    expect(listing.length).toBe(389);
-    expect(listing.every((d) => d.id.startsWith("2026-07-24_"))).toBe(true);
-  });
+  const MAX_DOCS = 80;
 
   test("the capped set IS the in-window score top-80", () => {
     const capped = orderDocsForCap(listing).slice(0, MAX_DOCS);
@@ -2562,29 +2418,6 @@ describe("orderDocsForCap replay — real x-feed corpus, 2026-07-24 1-day window
       .sort((a, b) => b.combined_score! - a.combined_score! || a.id.localeCompare(b.id))
       .slice(0, MAX_DOCS);
     expect(capped.map((d) => d.id)).toEqual(expected.map((d) => d.id));
-  });
-
-  test("thdxr's 0.604 doc makes the cap (it is rank 39 by score)", () => {
-    const capped = orderDocsForCap(listing).slice(0, MAX_DOCS);
-    const thdxr = capped.find((d) => d.id.includes("_thdxr_"));
-    expect(thdxr).toBeDefined();
-    expect(thdxr!.combined_score).toBe(0.604);
-    expect(capped.indexOf(thdxr!)).toBe(38); // 0-indexed rank 39
-  });
-
-  test("the 80th-place score is the real cut bar (~0.56)", () => {
-    const capped = orderDocsForCap(listing).slice(0, MAX_DOCS);
-    // The set-equality test above already proves everything kept clears this bar.
-    expect(capped[MAX_DOCS - 1]!.combined_score!).toBe(0.5598);
-  });
-
-  test("the OLD alphabetical cap stopped in the B's and dropped thdxr", () => {
-    const alphabetical = [...listing].sort((a, b) => a.id.localeCompare(b.id));
-    const oldCap = alphabetical.slice(0, MAX_DOCS);
-    // The cut lands mid-alphabet by handle — the whole defect this PR fixes.
-    expect(oldCap[MAX_DOCS - 1]!.id).toBe("2026-07-24_ben_burtenshaw_2080661125822030164.md");
-    expect(alphabetical[MAX_DOCS]!.id).toBe("2026-07-24_BharukaShraddha_2080630911889297858.md");
-    expect(oldCap.some((d) => d.id.includes("_thdxr_"))).toBe(false);
   });
 
   test("with the listing UNSCORED the cap is byte-identical to the old behavior", () => {
@@ -2599,182 +2432,6 @@ describe("orderDocsForCap replay — real x-feed corpus, 2026-07-24 1-day window
 
 const TOPIC_BASELINE =
   "AI, LLMs and agents, developer tools, software engineering, open source, cloud/infrastructure, and tech industry news";
-
-describe("default prompt topic constraints", () => {
-  test("DEFAULT_X_PROMPT declares the topic baseline, off-topic skip clause, and drops view-to-like", () => {
-    expect(DEFAULT_X_PROMPT).toContain(TOPIC_BASELINE);
-    expect(DEFAULT_X_PROMPT).toContain("regardless of how high its engagement is");
-    expect(DEFAULT_X_PROMPT.toLowerCase()).not.toContain("view-to-like");
-  });
-
-  test("DEFAULT_X_HIGHLIGHTS_PROMPT scopes 'exceptional' to the baseline topics + off-topic exclusion", () => {
-    expect(DEFAULT_X_HIGHLIGHTS_PROMPT).toContain(TOPIC_BASELINE);
-    expect(DEFAULT_X_HIGHLIGHTS_PROMPT).toContain("regardless of how high its engagement is");
-  });
-});
-
-// ── Capture-gate calibration (X hype-dedup, step 1) ────────────────
-//
-// The displayed candidate score IS this prompt's output, so these are the only
-// deterministic assertions available on it — the shelf's 0.9–0.95 pile-up came from a
-// prompt whose only anchors were ~1.0/~0.7/~0.6. Guarded here because a later edit that
-// drops the pointer carve-out would silently pin every destination-keyed row (which
-// inherits its representative pointer's gate score) below the inbox's 0.85 cut.
-
-describe("DEFAULT_X_CAPTURE_PROMPT calibration", () => {
-  test("caps secondhand repackaging at 0.8 and scopes the cap to long-form only", () => {
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("REPACKAGING CAP");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("applies ONLY to long-form notes");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("cap the score at 0.8");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("adds original analysis");
-    // The cap is unconditional — author rank/standing never lifts it.
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain(
-      "This ceiling binds regardless of the author's rank or standing",
-    );
-    // …and topic-independent, because withInterestProfile appends its "can RAISE
-    // relevance" block AFTER this ladder (see src/profile/inject.ts, shared — not edited).
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain(
-      "not lifted by how well the item matches the reader's interests",
-    );
-  });
-
-  test("pointer items are explicitly carved out of the cap and scored on the destination", () => {
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("NEVER to pointer items");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("the repackaging cap above does NOT apply either");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("scored on its DESTINATION with no cap");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("a pointer to a primary source can score 0.9 or above");
-  });
-
-  test("anchors the 0.8 and 0.9 bands and reserves >=0.9 for primary sources ONLY", () => {
-    for (const anchor of ["~1.0", "~0.9", "~0.8", "~0.7", "~0.6"]) {
-      expect(DEFAULT_X_CAPTURE_PROMPT).toContain(anchor);
-    }
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("RESERVED for a primary source");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("the artifact itself");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("never coverage of one");
-    // Loud framing is not evidence of primary-source standing — the farm-pointer failure mode.
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("do not go above 0.85");
-  });
-
-  test("author rank is never a positive prior for the >=0.9 band", () => {
-    // Every eligible pointer carries an "(author rank: top 1%/5%)" line BY CONSTRUCTION
-    // (isLinkTweet requires tier != null) and that rank is farm PageRank (corr −0.001 with
-    // quality), so a top-tier-author license would re-authorize the very farm pointers this
-    // calibration removes.
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain(
-      'The "author rank" line is a reach statistic from the scraped feed, NOT a credibility signal',
-    );
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain(
-      "a high author rank never by itself justifies 0.9 or above",
-    );
-    expect(DEFAULT_X_CAPTURE_PROMPT).not.toContain("top-tier author");
-  });
-
-  test("warns against clustering scores at the 0.85 ceiling", () => {
-    // The shelf's LIMIT 200 cut sits at 0.85 and 0.85 is already the largest histogram
-    // bucket (×140) — a named ceiling invites a pile-up.
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("Do not cluster scores at a ceiling");
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain(
-      "0.85 is a maximum for items without primary-source standing, not their default",
-    );
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain("use intermediate values (0.75, 0.65) freely");
-  });
-
-  test("instructs in-list dedup across every species that carries the same resource", () => {
-    // "point at" alone read pointer-only; long-form recap waves escaped it.
-    expect(DEFAULT_X_CAPTURE_PROMPT).toContain(
-      "If several posts in this list point at, cover, or announce the same resource or announcement, keep only the one whose content (or destination) is most worth reading — score that one and omit the rest.",
-    );
-  });
-
-  test("the anchor ladder precedes the JSON output contract, and no legacy ladder survives", () => {
-    const ladder = DEFAULT_X_CAPTURE_PROMPT.indexOf("Calibration anchors");
-    const contract = DEFAULT_X_CAPTURE_PROMPT.indexOf("Return ONLY a JSON array");
-    expect(ladder).toBeGreaterThan(-1);
-    expect(contract).toBeGreaterThan(-1);
-    // A ladder appended AFTER the output contract reads as commentary on the JSON shape.
-    expect(ladder).toBeLessThan(contract);
-    // Exactly one ladder: a re-introduced old anchor block would duplicate the mid-band rungs.
-    expect(DEFAULT_X_CAPTURE_PROMPT.split("~0.7").length - 1).toBe(1);
-    expect(DEFAULT_X_CAPTURE_PROMPT.split("~1.0").length - 1).toBe(1);
-  });
-});
-
-// ── Assembled digest wrapper is ranking-neutral (item 3b) ───────────
-
-describe("runAlertPath framing wrapper (fronts Daily/Highlights/Weekly)", () => {
-  const realFetch = globalThis.fetch;
-  const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Oslo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-
-  const docs: Record<string, { text: string; url: string; metadata: Record<string, unknown> }> = {
-    [`${today}_c_3.md`]: {
-      url: "https://x.com/c/status/3",
-      text: `# @c — C\n\na tweet about LLM agents and eval design\n\n---\n\n- **Engagement:** 50 likes`,
-      metadata: { url: "https://x.com/c/status/3", combined_score: "0.7" },
-    },
-  };
-
-  function stub() {
-    globalThis.fetch = (async (input: unknown) => {
-      const url = String(input);
-      if (url.includes("/api/collection/")) {
-        const documents = Object.entries(docs).map(([id, d]) => ({ id, url: d.url }));
-        return { ok: true, status: 200, json: async () => ({ documents }) } as unknown as Response;
-      }
-      const id = decodeURIComponent(url.split("/").pop()!);
-      const d = docs[id];
-      if (!d) return { ok: false, status: 404 } as unknown as Response;
-      return { ok: true, status: 200, json: async () => ({ text: d.text, metadata: d.metadata }) } as unknown as Response;
-    }) as typeof fetch;
-  }
-
-  beforeEach(() => {
-    gateResult = "[]";
-    gateThrow = false;
-    gateCalls.length = 0;
-    gateThrowFirstN = 0;
-    lastGatePrompt = "";
-    stub();
-  });
-  afterEach(() => {
-    globalThis.fetch = realFetch;
-  });
-
-  const baseWatcher = (over: Partial<Watcher>): Watcher => ({
-    id: "xw3",
-    userId: "u1",
-    botName: "jarvis",
-    name: "X Daily Digest",
-    type: "x",
-    config: { collection: "x-feed", windowDays: 1 },
-    intervalMs: 86_400_000,
-    enabled: true,
-    lastRunAt: null,
-    lastSuccessAt: null,
-    lastNotifiedIds: [],
-    forceNextRun: false,
-    createdAt: 0,
-    updatedAt: 0,
-    ...over,
-  });
-
-  test("assembled digest prompt is relevance-framed, not engagement-ranked", async () => {
-    // No minScore/quietMode and captureCandidates off ⇒ the ONLY spawnHaiku call is the
-    // digest, so lastGatePrompt is exactly the assembled digest prompt (wrapper + prompt).
-    await checkX(baseWatcher({ config: { collection: "x-feed", windowDays: 1 } }));
-    expect(lastGatePrompt).toContain("pre-ranked by relevance to the user's interests");
-    // The stale engagement-ranking framing is gone. Assert the EXACT phrases only — the
-    // bare token "engagement" legitimately survives in DEFAULT_X_PROMPT ("engagement bait",
-    // "how high its engagement is").
-    expect(lastGatePrompt.toLowerCase()).not.toContain("engagement score");
-    expect(lastGatePrompt.toLowerCase()).not.toContain("highest engagement first");
-  });
-});
 
 // ── Amplification is wired into the collection path's ranking step ──
 

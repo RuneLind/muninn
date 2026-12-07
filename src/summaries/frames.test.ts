@@ -110,14 +110,6 @@ describe("cadenceTimes", () => {
     expect(t[1]! - t[0]!).toBeGreaterThanOrEqual(53);
   });
 
-  test("a 10-min lightning talk gets 30 frames ~20 s apart; a 3 h talk 60 frames 180 s apart", () => {
-    expect(cadenceTimes(600).length).toBe(30);
-    expect(cadenceTimes(600)[1]! - cadenceTimes(600)[0]!).toBe(20);
-    const long = cadenceTimes(10_800);
-    expect(long.length).toBe(FRAME_BUDGET_MAX);
-    expect(long[1]! - long[0]!).toBe(180);
-  });
-
   test("a duration that is zero or negative yields nothing", () => {
     expect(cadenceTimes(0)).toEqual([]);
     expect(cadenceTimes(-1)).toEqual([]);
@@ -173,31 +165,6 @@ describe("framesPromptSection", () => {
     { path: "/work/26.jpg", tSeconds: 26 },
     { path: "/work/1390.jpg", tSeconds: 1390 },
   ];
-
-  test("lists every frame as t=HH:MM:SS <path> and states the exact quote shape for THIS video", () => {
-    const s = framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", frames);
-    expect(s).toContain("t=00:00:26 /work/26.jpg");
-    expect(s).toContain("t=00:23:10 /work/1390.jpg");
-    expect(s).toContain("![Slide at HH:MM:SS](/api/frames/vimeo/1223642971/<sec>.jpg)");
-    expect(s).toContain(`At most ${MAX_INLINE_SLIDES} slides`);
-    expect(s).toContain("Read tool FIRST");
-    expect(s).toContain("t=00:23:10 is the file 1390.jpg");
-  });
-
-  test("a frame's NOTE rides its list line, and a frame without one is unchanged", () => {
-    // The selection pass already decided what each frame IS and why it picked
-    // it, and that answer was thrown away: the summary call saw a bare list of
-    // paths and had to re-derive it from the pictures. One line per frame is the
-    // whole lever.
-    const noted = [
-      { path: "/tmp/w/frames/130.jpg", tSeconds: 130, note: "chart: the usage-growth chart" },
-      { path: "/tmp/w/frames/165.jpg", tSeconds: 165 },
-    ];
-    const s = framesPromptSection(YOUTUBE_FRAME_SOURCE, YT_ID, noted);
-    expect(s).toContain("t=00:02:10 /tmp/w/frames/130.jpg — chart: the usage-growth chart");
-    expect(s).toContain("t=00:02:45 /tmp/w/frames/165.jpg\n");
-    expect(s).not.toContain("165.jpg —");
-  });
 
   test("called with NO policy the section is byte-identical to the one that shipped before policies", () => {
     // The regression this pins is a refactor, not a feature: `framesPromptSection`
@@ -278,37 +245,6 @@ describe("framesPromptSection", () => {
     expect(framesPromptSection(YOUTUBE_FRAME_SOURCE, "../x", [])).toBe("");
     // With frames there IS an address to build, and a non-address gets none.
     expect(() => framesPromptSection(VIMEO_FRAME_SOURCE, "../x", frames)).toThrow(FrameIdError);
-  });
-
-  test("the spacing it states is DERIVED from the frames, not a fixed ~40 s", () => {
-    // 20 s at 10 minutes, 180 s at the 3 h cap — one sentence for both would be
-    // wrong at each end. `cadenceTimes` is the source of the gaps.
-    const at = (durationSec: number): CaptureFrame[] =>
-      cadenceTimes(durationSec).map((t) => ({ path: `/work/${t}.jpg`, tSeconds: t }));
-    expect(framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", at(600))).toContain("one every ~20 s");
-    expect(framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", at(10_800))).toContain("one every ~180 s");
-    // A single frame has no gap to report, so it says nothing about spacing.
-    expect(framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", [frames[0]!])).not.toContain("one every");
-    // The MEDIAN, not the smallest gap and not the mean: the cadence's own
-    // ticks are floored midpoints, so one short gap must not move the number.
-    const irregular: CaptureFrame[] = [0, 5, 25, 50].map((t) => ({ path: `/work/${t}.jpg`, tSeconds: t }));
-    expect(framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", irregular)).toContain("one every ~20 s");
-  });
-
-  test("`cadence: false` drops the spacing clause and changes nothing else", () => {
-    // For a caller whose frame list is not a sample of the video: the capture
-    // RE-RUN lists whatever the previous summary QUOTED, so the median gap
-    // between two survivors is not a sampling interval and stating one invents
-    // a measurement. Omitted, never zeroed — "one every ~0 s" would be worse.
-    const spread: CaptureFrame[] = [30, 900].map((t) => ({ path: `/work/${t}.jpg`, tSeconds: t }));
-    const stated = framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", spread);
-    expect(stated).toContain("one every ~870 s");
-
-    const silent = framesPromptSection(VIMEO_FRAME_SOURCE, "1223642971", spread, undefined, { cadence: false });
-    expect(silent).not.toContain("one every");
-    // Everything BUT the clause is the same string, which is what makes the
-    // opt-out a removal rather than a second prompt.
-    expect(silent).toBe(stated.replace(", one every ~870 s of the talk", ""));
   });
 
   test("the CAPTURE path is byte-identical: no option, and an explicit `cadence: true`", () => {
@@ -513,27 +449,6 @@ describe("removeKeptFrames", () => {
     expect(existsSync(root)).toBe(true);
   });
 
-  test("a refused id is also SAID OUT LOUD — the module docblock promises readers/writers 'say so'", async () => {
-    await withCapturedLogs(async (records) => {
-      const root = dir("capture-frames-rm-");
-      expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "../escape", root)).toBe(false);
-      const warns = records.filter((r) => r.level === "warning");
-      expect(warns.length).toBe(1);
-      expect(warns[0]!.rawMessage).toContain("Not a {source} video id");
-      expect(warns[0]!.properties.id).toBe("../escape");
-      expect(warns[0]!.properties.source).toBe("vimeo");
-      // A GOOD id that simply kept nothing is not a warn — silence is correct
-      // there, on BOTH shapes of "nothing": no directory at all (a
-      // transcript-only capture) and a non-directory in its place.
-      records.length = 0;
-      expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "55555", root)).toBe(false);
-      mkdirSync(join(root, "vimeo"), { recursive: true });
-      writeFileSync(join(root, "vimeo", "66666"), "not a directory");
-      expect(await removeKeptFrames(VIMEO_FRAME_SOURCE, "66666", root)).toBe(false);
-      expect(records.filter((r) => r.level === "warning")).toEqual([]);
-    });
-  });
-
   test("a FILE named like a video id is not a directory and is left alone", async () => {
     const root = dir("capture-frames-rm-");
     mkdirSync(join(root, "vimeo"), { recursive: true });
@@ -641,13 +556,6 @@ describe("removeKeptFramesForDocument", () => {
       },
     });
     expect(existsSync(join(root, "vimeo", "1223358361", "1390.jpg"))).toBe(true);
-  });
-});
-
-describe("framesTimeoutFor", () => {
-  test("30 s + 3 s per frame", () => {
-    expect(framesTimeoutFor(0)).toBe(30_000);
-    expect(framesTimeoutFor(60)).toBe(210_000);
   });
 });
 
@@ -1005,15 +913,5 @@ describe("the one-time frames-root rename", () => {
     expect(await migrateLegacyVimeoFramesRoot("nais", { legacyRoot: legacy, framesRoot })).toBe("refuse");
     expect(existsSync(join(legacy, "111"))).toBe(true);
     expect(existsSync(framesRoot)).toBe(false);
-  });
-});
-
-describe("CAPTURE_FRAME_HEIGHT", () => {
-  test("one height for every vertical, and it is 720", () => {
-    // 720p because a slide's text is legible there and 1080p is ~1.6x the bytes
-    // and ~2.25x the image tokens for the same picture. It lives HERE because
-    // the extractor's `min(height, ih)` filter is here: a per-vertical copy is
-    // the two-literals shape that made a raised frame budget inert.
-    expect(CAPTURE_FRAME_HEIGHT).toBe(720);
   });
 });

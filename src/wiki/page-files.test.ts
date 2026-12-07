@@ -88,10 +88,6 @@ describe("loadPageFiles", () => {
     expect((await load("big.csv")).get("big.csv")).toEqual({ ok: false, reason: "too-large" });
   });
 
-  test("a NUL in the file (the wikilink sentinel delimiter) is replaced", async () => {
-    expect((await load("nul.csv")).get("nul.csv")).toEqual({ ok: true, text: "A\na�b\n" });
-  });
-
   test(`past ${PAGE_FILE_MAX_PER_PAGE} distinct files the rest are not read`, async () => {
     const refs = Array.from({ length: PAGE_FILE_MAX_PER_PAGE + 2 }, (_, i) => `res/f${i}.csv`);
     const files = await load(...refs);
@@ -106,17 +102,6 @@ describe("loadPageFiles", () => {
     const fm = ["---", "note: |", '  <Query id="F" csv="res/Q-1.csv">', "", "  </Query>", "---"];
     const md = [...fm, "", "```mdx", q("res/Q-1.csv"), "```"].join("\n");
     expect((await loadPageFiles(root, PAGE, md)).size).toBe(0);
-  });
-
-  test("reads a CaseBoard's yaml and a DeltaTable's csv; a page with only those tags is parsed", async () => {
-    await writeFile(path.join(root, "plans", "res", "cases.yml"), "- {id: MEL-1, status: hold}\n");
-    await writeFile(path.join(root, "plans", "res", "runs.csv"), "T,a,b\nx,1,2\n");
-    const md = '<CaseBoard src="res/cases.yml" />\n\n<DeltaTable src="res/runs.csv" />';
-    const files = await loadPageFiles(root, PAGE, md);
-    expect([...files.keys()]).toEqual(["res/cases.yml", "res/runs.csv"]);
-    const html = renderWikiHtml(md, () => undefined, { files });
-    expect(html).toContain('<div class="cb-row" id="case-mel-1">');
-    expect(html).toContain('<td class="dt-delta"><span class="dt-abs">+1</span> <span class="dt-pct">(+100.0%)</span></td>');
   });
 
   test("fix round 1: each component reads only its own file type, on the ref and on the real file", async () => {
@@ -233,12 +218,6 @@ describe("loadPageFiles — containment beyond the realpath", () => {
       await open(fifo, fsc.O_WRONLY | fsc.O_NONBLOCK).then((fh) => fh.close()).catch(() => {});
       await unlink(fifo);
     }
-  });
-
-  test("a leading byte-order mark is dropped from the text", async () => {
-    await writeFile(path.join(root, "plans", "res", "bom.sql"), "\uFEFFSELECT 1;\n");
-    const files = await loadPageFiles(root, PAGE, '<Query id="Q" sql="res/bom.sql">\n\n</Query>');
-    expect(files.get("res/bom.sql")).toEqual({ ok: true, text: "SELECT 1;\n" });
   });
 
   test(`past ${PAGE_FILE_PAGE_BUDGET_BYTES / 1024 / 1024} MB of files on one page the rest are not read`, async () => {

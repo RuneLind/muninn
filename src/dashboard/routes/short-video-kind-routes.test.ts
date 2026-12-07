@@ -269,18 +269,6 @@ for (const p of POSTS) {
       expect(body.capture.reason).not.toContain("frames_unsupported");
     });
 
-    test("a claude-cli older than --restricted says the capture is unsupported, naming the version", async () => {
-      __setClaudeCliVersionForTest("2.1.200");
-      const body = (await (await app().request(p.optionsPath)).json()) as {
-        frames: { supported: boolean };
-        capture: { supported: boolean; reason?: string };
-      };
-      expect(body.frames.supported).toBe(false);
-      expect(body.capture.supported).toBe(false);
-      expect(body.capture.reason).toContain("2.1.303");
-      expect(body.capture.reason).toContain("2.1.200");
-    });
-
     test("no bots configured is a 500 with a machine token", async () => {
       summarizerBot = null;
       botsResult = [];

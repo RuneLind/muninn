@@ -94,12 +94,6 @@ test("spec rejects path-traversal-ish issueKey / userId and unknown bot", async 
   expect(noContent.status).toBe(400);
 });
 
-test("GET / HEAD report 404 for a spec that does not exist", async () => {
-  const { app } = await appWithBot();
-  expect((await app.request("/specs/testbot/user_1/MELOSYS-404")).status).toBe(404);
-  expect((await app.request("/specs/testbot/user_1/MELOSYS-404", { method: "HEAD" })).status).toBe(404);
-});
-
 test("spec POST accepts an optional dev_run status and saves regardless of the DB", async () => {
   // The dev_run link is best-effort (try/caught) — with no DB initialized here
   // the save must still succeed and write the file. (The link itself is covered

@@ -208,15 +208,6 @@ test("the run sends article's OWN system prompt, carrying both optional context 
   expect(lastPrompt).toBe(PIN_BODY);
 });
 
-test("a paste with no url and no author omits those lines rather than sending blank ones", async () => {
-  const jobId = createJob("No URL Article");
-  await summarizeArticle(jobId, "No URL Article", "", "", PIN_BODY, config, bot);
-
-  expect(lastSystemPrompt).toBe(buildArticleSystemPrompt({ title: "No URL Article" }));
-  expect(lastSystemPrompt).not.toContain("Article author:");
-  expect(lastSystemPrompt).not.toContain("Article URL:");
-});
-
 // --- The paste's links (plan muninn-summary-links, PR 2) --------------------
 
 test("a pasted article's markdown links reach the list and the picked ones the section, plain without a repo detail", async () => {

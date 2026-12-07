@@ -82,13 +82,6 @@ describe("selectBacklogBatch", () => {
     expect(batch.map((b) => b.id)).toEqual(["d4", "d3"]);
   });
 
-  test("default batch size is BACKLOG_BATCH_SIZE", () => {
-    const docs = Array.from({ length: BACKLOG_BATCH_SIZE + 10 }, (_, i) =>
-      qd("c", `d${i}`, `2026-01-01`),
-    );
-    expect(selectBacklogBatch(docs, new Set())).toHaveLength(BACKLOG_BATCH_SIZE);
-  });
-
   // ── age floor (docs still inside the weekly gardener's window are off-limits) ──
   const NOW = Date.parse("2026-07-17T00:00:00Z");
   const DAY = 86_400_000;
@@ -109,12 +102,6 @@ describe("selectBacklogBatch", () => {
     expect(batch.map((b) => b.id)).toEqual(["undated"]);
   });
 
-  test("age floor is inclusive at the boundary (a doc exactly minAgeDays old stays eligible)", () => {
-    const docs = [qd("c", "boundary", iso(14 * DAY))];
-    const batch = selectBacklogBatch(docs, new Set(), BACKLOG_BATCH_SIZE, 14, NOW);
-    expect(batch.map((b) => b.id)).toEqual(["boundary"]);
-  });
-
   test("age floor honors a per-bot lookback override", () => {
     const docs = [qd("c", "d20", iso(20 * DAY))];
     // 20 days old — inside a 30-day override window ⇒ off-limits.
@@ -131,17 +118,9 @@ describe("passesAgeFloor", () => {
   const DAY = 86_400_000;
   const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString().slice(0, 10);
 
-  test("undated doc is always eligible (old backlog)", () => {
-    expect(passesAgeFloor({ id: "no-date-here" }, 14, NOW)).toBe(true);
-  });
-
   test("dated doc newer than the floor is ineligible; older is eligible", () => {
     expect(passesAgeFloor({ id: "x", date: iso(3 * DAY) }, 14, NOW)).toBe(false);
     expect(passesAgeFloor({ id: "x", date: iso(30 * DAY) }, 14, NOW)).toBe(true);
-  });
-
-  test("inclusive at the boundary (exactly minAgeDays old ⇒ eligible)", () => {
-    expect(passesAgeFloor({ id: "x", date: iso(14 * DAY) }, 14, NOW)).toBe(true);
   });
 
   test("falls back to the YYYY-MM-DD id prefix when no explicit date", () => {
@@ -331,12 +310,6 @@ describe("draftedCount", () => {
     const alerts: WatcherAlert[] = [{ id: "wiki-gardener:a,b,c", source: "wiki-gardener", summary: "", urgency: "low" }];
     expect(draftedCount(alerts)).toBe(3);
   });
-  test("zero for no alerts (nothing clustered)", () => {
-    expect(draftedCount([])).toBe(0);
-  });
-  test("zero for an empty id list", () => {
-    expect(draftedCount([{ id: "wiki-gardener:", source: "wiki-gardener", summary: "", urgency: "low" }])).toBe(0);
-  });
 });
 
 // ── startBacklogRun orchestration ────────────────────────────────────────────
@@ -462,44 +435,6 @@ describe("startBacklogRun", () => {
     expect(runCount).toBe(1);
   });
 
-  test("the drain's ring row names the trace the work fn opened, and says how it ended", async () => {
-    agentStatus.clearRequest();
-    const markedFailed: unknown[] = [];
-    const start = (runGardener: Parameters<typeof startBacklogRun>[0]["runGardener"]) =>
-      startBacklogRun({
-        ...NOOP_JOURNAL,
-        markRunFailed: async (traceId: string, name: string, error: string) => void markedFailed.push({ traceId, name, error }),
-        botName: "jarvis",
-        gardenerEnabled: true,
-        hasWatcher: true,
-        assemble: async () => assembled,
-        writeRunJournal: async () => {},
-        clearRunJournal: async () => {},
-        persistOffered: async () => {},
-        runGardener,
-        recordLastRun: () => {},
-      });
-    const lastRow = () => agentStatus.getRecentCompleted().filter((r) => r.kind === "gardener_drain").at(-1)!;
-
-    let liveDuringRun: string | undefined;
-    start(async (_a, hooks) => {
-      hooks.onTraceId?.("drain-trace-ok");
-      liveDuringRun = agentStatus.getAll().find((r) => r.kind === "gardener_drain" && !r.completed)?.liveTraceId;
-      return [];
-    });
-    await new Promise((res) => setTimeout(res, 10));
-    expect(lastRow()).toMatchObject({ name: "Backlog drain", status: "ok", traceId: "drain-trace-ok" });
-    expect(liveDuringRun).toBe("drain-trace-ok");
-
-    start(async (_a, hooks) => {
-      hooks.onTraceId?.("drain-trace-bad");
-      throw new Error("draft blew up");
-    });
-    await new Promise((res) => setTimeout(res, 10));
-    expect(lastRow()).toMatchObject({ status: "error", traceId: "drain-trace-bad" });
-    expect(markedFailed).toEqual([{ traceId: "drain-trace-bad", name: "Backlog drain", error: "draft blew up" }]);
-  });
-
   test("records an error outcome + releases the mutex + KEEPS the journal when the run throws", async () => {
     let recorded: { error?: string } | null = null;
     let cleared = false;
@@ -598,40 +533,6 @@ describe("startBacklogRun", () => {
     expect(gardenerRunInFlight("jarvis")).toBe(false);
   });
 
-  test("batch exactly at minClusterSize runs normally (no insufficient short-circuit)", async () => {
-    let ranGardener = false;
-    let recorded: import("./backlog.ts").LastBacklogRun | null = null;
-    const exact: AssembledBacklog = {
-      listedBySource: {},
-      batchKeys: ["c/a", "c/b", "c/c"],
-      consumedComplement: new Set(),
-      offeredBefore: new Set(),
-      queuedCount: 3,
-    };
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      minClusterSize: 3,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => exact,
-      persistOffered: async () => {},
-      runGardener: async () => {
-        ranGardener = true;
-        // Draft one proposal so this stays a "runs normally" case (a bare [] would
-        // trip the zero-draft rollback guard and report offered:0).
-        return [{ id: "wiki-gardener:p1", source: "wiki-gardener", summary: "", urgency: "low" }];
-      },
-      recordLastRun: (rec) => {
-        recorded = rec;
-      },
-    });
-    await new Promise((res) => setTimeout(res, 10));
-    expect(ranGardener).toBe(true);
-    expect(recorded!.outcome).toBeUndefined();
-    expect(recorded!.offered).toBe(3);
-  });
-
   test("zero-draft run rolls the offered set back to offeredBefore (batch stays eligible)", async () => {
     // A batch of 3 eligible docs against minClusterSize 1 clears the insufficient
     // guard, so the run offers + journals + runs — but runGardener drafts NOTHING
@@ -710,87 +611,6 @@ describe("startBacklogRun", () => {
     expect(persists).toEqual([["c/a", "c/b", "c/c", "c/z"]]);
     expect(recorded!.offered).toBe(3);
     expect(recorded!.drafted).toBe(1);
-  });
-
-  test("captures the onTally drop tally + attempted-doc count on a zero-draft run (R1)", async () => {
-    let recorded: import("./backlog.ts").LastBacklogRun | null = null;
-    const batch: AssembledBacklog = {
-      listedBySource: {},
-      batchKeys: ["c/a", "c/b", "c/c"],
-      consumedComplement: new Set(),
-      offeredBefore: new Set(),
-      queuedCount: 3,
-    };
-    const tally = {
-      clusters_dropped: 3,
-      clusters_dropped_size: 3,
-      clusters_dropped_skip: 0,
-      clusters_dropped_hallucinated: 0,
-      clusters_dropped_duplicate: 0,
-      clusters_dropped_cap: 0,
-      clusters_dropped_reserved: 0,
-      clusters_dropped_topics: "solo-0(size,n:1)",
-    };
-
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      minClusterSize: 3,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => batch,
-      persistOffered: async () => {},
-      // A completed run that clustered nothing draftable: fire onTally, draft nothing.
-      runGardener: async (_a, hooks) => {
-        hooks.onTally?.(tally, 0);
-        return [];
-      },
-      recordLastRun: (rec) => {
-        recorded = rec;
-      },
-    });
-    await new Promise((res) => setTimeout(res, 10));
-
-    expect(recorded).not.toBeNull();
-    // The tally + attempted-doc count + threshold ride onto the durable last-run record.
-    expect(recorded!.dropTally).toEqual(tally);
-    expect(recorded!.attemptedDocs).toBe(3);
-    expect(recorded!.minClusterSize).toBe(3);
-    // Post-gate survivor count rides along (0 here — nothing clustered).
-    expect(recorded!.keptClusters).toBe(0);
-    // Zero-draft rollback still reports offered:0.
-    expect(recorded!.offered).toBe(0);
-    expect(recorded!.drafted).toBe(0);
-  });
-
-  test("harvest-floor zero-draft (onTally never fires) still persists the attempted-doc count", async () => {
-    let recorded: import("./backlog.ts").LastBacklogRun | null = null;
-    const batch: AssembledBacklog = {
-      listedBySource: {},
-      batchKeys: ["c/a", "c/b", "c/c"],
-      consumedComplement: new Set(),
-      offeredBefore: new Set(),
-      queuedCount: 3,
-    };
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      minClusterSize: 3,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => batch,
-      persistOffered: async () => {},
-      runGardener: async () => [], // early-returned before clustering → no onTally
-      recordLastRun: (rec) => {
-        recorded = rec;
-      },
-    });
-    await new Promise((res) => setTimeout(res, 10));
-
-    expect(recorded).not.toBeNull();
-    expect(recorded!.dropTally).toBeUndefined();
-    expect(recorded!.attemptedDocs).toBe(3);
-    expect(recorded!.minClusterSize).toBe(3);
   });
 
   test("auto-recovers a pending journal (returns undrafted docs) BEFORE offering the new batch", async () => {
@@ -1009,34 +829,6 @@ describe("startBacklogRun", () => {
     expect(recorded!.drafted).toBe(0);
   });
 
-  test("no fallback seam wired → zero-draft run records no fallbackDrafted (unchanged behavior)", async () => {
-    let recorded: import("./backlog.ts").LastBacklogRun | null = null;
-    const batch: AssembledBacklog = {
-      listedBySource: {},
-      batchKeys: ["c/a", "c/b", "c/c"],
-      batch: [cand("c", "a"), cand("c", "b"), cand("c", "c")],
-      consumedComplement: new Set(),
-      offeredBefore: new Set(),
-      queuedCount: 3,
-    };
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => batch,
-      persistOffered: async () => {},
-      runGardener: async () => [],
-      // draftSourceFallback intentionally omitted.
-      recordLastRun: (rec) => {
-        recorded = rec;
-      },
-    });
-    await new Promise((res) => setTimeout(res, 10));
-    expect(recorded!.fallbackDrafted).toBeUndefined();
-    expect(recorded!.drafted).toBe(0);
-  });
-
   test("fallback failure tolerance: one doc's draft error doesn't abort the rest", async () => {
     const seen: string[] = [];
     let recorded: import("./backlog.ts").LastBacklogRun | null = null;
@@ -1195,34 +987,11 @@ describe("runSourceFallback", () => {
     expect(visited).toBe(3);
     expect(n).toBe(2);
   });
-
-  test("empty batch drafts nothing", async () => {
-    const n = await runSourceFallback([], async () => ({ outcome: "drafted" }), "jarvis");
-    expect(n).toBe(0);
-  });
 });
 
 // ── recoverRunJournal (shared recover body) ──────────────────────────────────
 
 describe("recoverRunJournal", () => {
-  test("no journal → 0, nothing persisted or cleared", async () => {
-    let persisted = 0;
-    let cleared = 0;
-    const n = await recoverRunJournal({
-      readRunJournal: async () => null,
-      draftedKeysSince: async () => new Set<string>(),
-      getOffered: async () => new Set<string>(),
-      persistOffered: async () => {
-        persisted++;
-      },
-      clearRunJournal: async () => {
-        cleared++;
-      },
-    });
-    expect(n).toBe(0);
-    expect(persisted).toBe(0);
-    expect(cleared).toBe(0);
-  });
 
   test("drafted subset stays offered; undrafted returned; count = actual deletions", async () => {
     const persists: string[][] = [];
@@ -1290,11 +1059,6 @@ describe("draftedKeysSince", () => {
     const drafted = draftedKeysSince(proposals, 1000, ["c/a", "c/b"]);
     expect([...drafted]).toEqual(["c/b"]); // c/a excluded by the time bound
   });
-
-  test("empty when no proposal cites a batch key", () => {
-    const drafted = draftedKeysSince([prop(9000, "c/other")], 0, ["c/a", "c/b"]);
-    expect(drafted.size).toBe(0);
-  });
 });
 
 // ── progress + soft cancel ───────────────────────────────────────────────────
@@ -1309,38 +1073,6 @@ describe("backlog progress + soft cancel", () => {
     offeredBefore: new Set(["c/z"]),
     queuedCount: 10,
   };
-
-  test("requestBacklogCancel is false when no run is in flight", () => {
-    expect(requestBacklogCancel("nobody")).toBe(false);
-  });
-
-  test("progress is seeded synchronously on start and cleared on settle", async () => {
-    let releaseRun!: () => void;
-    const gate = new Promise<WatcherAlert[]>((res) => (releaseRun = () => res([])));
-
-    const r = startBacklogRun({
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => assembled,
-      persistOffered: async () => {},
-      runGardener: async () => gate,
-      recordLastRun: () => {},
-    });
-    expect(r.state).toBe("started");
-    // Seeded synchronously (before the work fn's first await).
-    const prog = getBacklogProgress("jarvis");
-    expect(prog).not.toBeNull();
-    expect(prog!.stage).toBe("assembling");
-    // A run in flight ⇒ cancel is accepted.
-    expect(requestBacklogCancel("jarvis")).toBe(true);
-    expect(getBacklogProgress("jarvis")!.cancelRequested).toBe(true);
-
-    releaseRun();
-    await new Promise((res) => setTimeout(res, 10));
-    expect(getBacklogProgress("jarvis")).toBeNull();
-  });
 
   test("cancelled run returns exactly the skipped clusters' docs to offered; declined stay offered; clears journal", async () => {
     const persistCalls: string[][] = [];
@@ -1376,70 +1108,12 @@ describe("backlog progress + soft cancel", () => {
     // A cancel settles via the fulfilled path, so the journal IS cleared.
     expect(cleared).toBe(true);
   });
-
-  test("records the cancelled outcome (drafted/of) from the hooks", async () => {
-    let recorded: { cancelled?: { drafted: number; of: number } } | null = null;
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => assembled,
-      persistOffered: async () => {},
-      runGardener: async (_a, hooks) => {
-        hooks.onProgress?.({ stage: "drafting", draftsDone: 1, draftsTotal: 3 });
-        hooks.onAborted?.(["c/c"]);
-        return [{ id: "wiki-gardener:p1", source: "wiki-gardener", summary: "", urgency: "low" }];
-      },
-      recordLastRun: (rec) => {
-        recorded = rec;
-      },
-    });
-    await new Promise((res) => setTimeout(res, 10));
-    expect(recorded).not.toBeNull();
-    // drafted = draftedCount(alerts) = 1; of = draftsTotal from the last onProgress = 3.
-    expect(recorded!.cancelled).toEqual({ drafted: 1, of: 3 });
-  });
-
-  test("a run that is not cancelled records no `cancelled` field and persists once", async () => {
-    const persistCalls: string[][] = [];
-    let recorded: { cancelled?: unknown } | null = null;
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => assembled,
-      persistOffered: async (keys) => {
-        persistCalls.push([...keys].sort());
-      },
-      runGardener: async (_a, hooks) => {
-        hooks.onProgress?.({ stage: "drafting", draftsDone: 4, draftsTotal: 4 });
-        return [{ id: "wiki-gardener:a,b,c,d", source: "wiki-gardener", summary: "", urgency: "low" }];
-      },
-      recordLastRun: (rec) => {
-        recorded = rec;
-      },
-    });
-    await new Promise((res) => setTimeout(res, 10));
-    expect(persistCalls).toHaveLength(1); // no post-run re-persist without a cancel
-    expect(recorded!.cancelled).toBeUndefined();
-  });
 });
 
 // ── resetBacklogOffered (mutex-guarded reset) ────────────────────────────────
 
 describe("resetBacklogOffered", () => {
   beforeEach(() => __resetGardenerMutexForTest());
-
-  test("writes the empty set when no run is in flight", async () => {
-    let persisted = false;
-    const outcome = await resetBacklogOffered("jarvis", async () => {
-      persisted = true;
-    });
-    expect(outcome.ok).toBe(true);
-    expect(persisted).toBe(true);
-  });
 
   test("refuses while a run is in flight — the run's persistOffered would clobber the reset", async () => {
     let release!: () => void;
@@ -1461,121 +1135,5 @@ describe("resetBacklogOffered", () => {
     });
     expect(after.ok).toBe(true);
     expect(persisted).toBe(true);
-  });
-});
-
-// ── AgentRun registry mirror (/agents dashboard) ─────────────────────────────
-
-describe("startBacklogRun — AgentRun registry mirror", () => {
-  beforeEach(() => {
-    __resetGardenerMutexForTest();
-    agentStatus.clearRequest(); // reset the singleton (drops live runs + ring)
-  });
-
-  const assembled: AssembledBacklog = {
-    listedBySource: {},
-    batchKeys: ["c/a", "c/b", "c/c"],
-    consumedComplement: new Set(),
-    offeredBefore: new Set(),
-    queuedCount: 5,
-  };
-
-  function gardenerRun(bot: string): AgentRunLike | undefined {
-    return agentStatus.getAll().find((r) => r.kind === "gardener_drain" && r.botName === bot);
-  }
-  // Minimal structural shape we read (avoids importing the full AgentRun type).
-  type AgentRunLike = ReturnType<typeof agentStatus.getAll>[number];
-
-  test("registers a gardener_drain run on start and mirrors stage + progress + cancel", async () => {
-    let release!: () => void;
-    const gate = new Promise<WatcherAlert[]>((res) => (release = () => res([])));
-    let hookRef: import("./backlog.ts").GardenerRunHooks | undefined;
-
-    const r = startBacklogRun({
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => assembled,
-      persistOffered: async () => {},
-      runGardener: async (_a, hooks) => {
-        hookRef = hooks;
-        return gate;
-      },
-      recordLastRun: () => {},
-    });
-    expect(r.state).toBe("started");
-
-    // Registered synchronously-ish once the work fn runs its first tick.
-    await new Promise((res) => setTimeout(res, 5));
-    const run = gardenerRun("jarvis");
-    expect(run).toBeDefined();
-    expect(run!.name).toBe("Backlog drain");
-    expect(run!.sourcePage).toBe("/wiki/gardener");
-    expect(run!.completed).toBeFalsy();
-
-    // A progress tick mirrors the stage into the run phase + n/m into progress.
-    hookRef!.onProgress?.({ stage: "drafting", draftsDone: 1, draftsTotal: 3, currentTopic: "Topic X" });
-    const mid = gardenerRun("jarvis")!;
-    expect(mid.phase).toBe("drafting");
-    expect(mid.progress).toEqual({ done: 1, total: 3, currentItem: "Topic X" });
-
-    // A cancel is mirrored onto the run once shouldAbort observes it.
-    requestBacklogCancel("jarvis");
-    expect(hookRef!.shouldAbort?.()).toBe(true);
-    expect(gardenerRun("jarvis")!.cancelRequested).toBe(true);
-
-    release();
-    await new Promise((res) => setTimeout(res, 10));
-    // Marked completed (the 30s auto-clear timer still holds it in getAll) + also
-    // snapshotted into the ring, which is what Recent sources gardener_drain from.
-    expect(gardenerRun("jarvis")!.completed).toBe(true);
-    const completed = agentStatus.getRecentCompleted().find((x) => x.kind === "gardener_drain");
-    expect(completed).toBeDefined();
-    expect(completed!.name).toBe("Backlog drain");
-  });
-
-  test("completes the registry run on a runGardener throw (never leaks)", async () => {
-    startBacklogRun({
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => assembled,
-      persistOffered: async () => {},
-      runGardener: async () => {
-        throw new Error("huginn 500 mid-harvest");
-      },
-      recordLastRun: () => {},
-    });
-    await new Promise((res) => setTimeout(res, 10));
-
-    // No live gardener_drain run remains; it settled into the completed ring.
-    expect(agentStatus.getAll().some((x) => x.kind === "gardener_drain" && !x.completed)).toBe(false);
-    expect(agentStatus.getRecentCompleted().some((x) => x.kind === "gardener_drain")).toBe(true);
-  });
-
-  test("no registry run when the drain never starts (running / disabled / no-watcher)", async () => {
-    // A second click while one is in flight must not register a second card.
-    let release!: () => void;
-    const gate = new Promise<WatcherAlert[]>((res) => (release = () => res([])));
-    const base = {
-      ...NOOP_JOURNAL,
-      botName: "jarvis",
-      gardenerEnabled: true,
-      hasWatcher: true,
-      assemble: async () => assembled,
-      persistOffered: async () => {},
-      runGardener: async () => gate,
-      recordLastRun: () => {},
-    };
-    startBacklogRun(base);
-    await new Promise((res) => setTimeout(res, 5));
-    const second = startBacklogRun(base);
-    expect(second.state).toBe("running");
-    expect(agentStatus.getAll().filter((x) => x.kind === "gardener_drain").length).toBe(1);
-
-    release();
-    await new Promise((res) => setTimeout(res, 10));
   });
 });

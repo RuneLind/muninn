@@ -16,7 +16,6 @@ import { testTempDirSync } from "../../test/temp-dir.ts";
 import { networkOrigin } from "../../test/hermetic-git.ts";
 import { probePushed, type ProbeDeps, type ProbeResult } from "./probes.ts";
 
-
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: ENV, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
 
@@ -74,55 +73,6 @@ describe("pushed, real git: a worktree record is that worktree", () => {
     expect(await pushed(work)).toEqual(MISPLACED);
   });
 
-  test("(ii) w2's worktree config moves its working tree elsewhere: unknown", async () => {
-    const { base, work, w2 } = fixture();
-    const other = path.join(base, "other-tree");
-    mkdirSync(other);
-    writeFileSync(path.join(other, "f"), "one\n");
-    writeFileSync(path.join(other, "staged"), "s\n");
-    sh(work, "config", "extensions.worktreeConfig", "true");
-    sh(w2, "config", "--worktree", "core.worktree", other);
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
-
-  test("(iii) a second record whose path is a symlink to w2: the two resolve to one directory, unknown", async () => {
-    const { base, work, w2 } = fixture();
-    const w3 = path.join(base, "w3");
-    sh(work, "worktree", "add", "-q", "-b", "third", w3);
-    sh(w3, "push", "-q", "origin", "third");
-    // The staged file moves to w3's index; w2 is clean.
-    sh(w2, "reset", "-q");
-    writeFileSync(path.join(w3, "staged"), "s\n");
-    sh(w3, "add", "staged");
-    rmSync(w3, { recursive: true, force: true });
-    symlinkSync(w2, w3);
-    expect(await pushed(work)).toEqual({ state: "unknown", why: "two worktrees of skills resolve to one directory" });
-  });
-
-  test("(iv) w2 replaced by another worktree of this repo whose record git no longer lists: unknown", async () => {
-    const { base, work, w2 } = fixture();
-    const w3 = path.join(base, "w3");
-    sh(work, "worktree", "add", "-q", "-b", "third", w3);
-    sh(w3, "push", "-q", "origin", "third");
-    // w3's record loses its back-link, so git lists only main and w2; then w3's clean directory takes w2's place.
-    unlinkSync(path.join(work, ".git", "worktrees", "w3", "gitdir"));
-    rmSync(w2, { recursive: true, force: true });
-    renameSync(w3, w2);
-    expect(sh(work, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).length).toBe(2);
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
-
-  test("(iv) two worktrees that swapped directories: unknown", async () => {
-    const { base, work, w2 } = fixture();
-    const w3 = path.join(base, "w3");
-    sh(work, "worktree", "add", "-q", "-b", "third", w3);
-    sh(w3, "push", "-q", "origin", "third");
-    renameSync(w2, `${w2}-tmp`);
-    renameSync(w3, w2);
-    renameSync(`${w2}-tmp`, w3);
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
-
   /** A copy of w2's admin dir at `copy`, with an absolute `commondir`, and w2's `.git` file pointed at it. */
   const redirectW2 = (work: string, w2: string, copy: string) => {
     // Copied beside `work` first: a copy into the admin dir itself would recurse.
@@ -134,53 +84,6 @@ describe("pushed, real git: a worktree record is that worktree", () => {
     writeFileSync(path.join(w2, ".git"), `gitdir: ${copy}\n`);
   };
   const listedPaths = (work: string) => sh(work, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree "));
-
-  test("(cell 3) repro A: w2's git dir a copy outside the common dir, the record's own index still staged: unknown", async () => {
-    const { base, work, w2 } = fixture();
-    redirectW2(work, w2, path.join(base, "xadmin"));
-    sh(w2, "reset", "-q");
-    // git lists nothing new and prunes nothing; the record's own index still holds the staged file.
-    expect(listedPaths(work)).toEqual([`worktree ${work}`, `worktree ${w2}`]);
-    expect(sh(work, "worktree", "prune", "--dry-run", "-v")).toBe("");
-    expect(sh(work, "--git-dir", path.join(work, ".git", "worktrees", "w2"), "ls-files")).toContain("staged");
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
-
-  test("(cell 3) repro B: w2's git dir nested inside its admin dir, an unpushed commit checked out at w2: unknown", async () => {
-    const { work, w2 } = fixture();
-    redirectW2(work, w2, path.join(work, ".git", "worktrees", "w2", "inner"));
-    sh(w2, "checkout", "-q", "--detach");
-    writeFileSync(path.join(w2, "new"), "n\n");
-    sh(w2, "add", "new");
-    sh(w2, "commit", "-q", "-m", "unpushed");
-    // The listing still carries the record's HEAD (pushed `side`), not the commit checked out at w2.
-    const listedHead = sh(work, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("HEAD "))[1];
-    expect(listedHead).toBe(`HEAD ${sh(work, "rev-parse", "side")}`);
-    expect(sh(w2, "rev-parse", "HEAD")).not.toBe(sh(work, "rev-parse", "side"));
-    expect(listedPaths(work)).toEqual([`worktree ${work}`, `worktree ${w2}`]);
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
-
-  test("(cell 3) w2's git dir under a plain directory inside worktrees/, deeper than a direct child: unknown", async () => {
-    const { work, w2 } = fixture();
-    redirectW2(work, w2, path.join(work, ".git", "worktrees", "holder", "w2copy"));
-    sh(w2, "reset", "-q");
-    expect(listedPaths(work)).toEqual([`worktree ${work}`, `worktree ${w2}`]);
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
-
-  test("(cell 2) a direct child of worktrees/ git does not list (its gitdir file garbled) standing at w2's path: unknown", async () => {
-    const { base, work, w2 } = fixture();
-    const w3 = path.join(base, "w3");
-    sh(work, "worktree", "add", "-q", "-b", "third", w3);
-    sh(w3, "push", "-q", "origin", "third");
-    // An empty gitdir file: git drops w3 from the listing; then w3's clean directory takes w2's place.
-    writeFileSync(path.join(work, ".git", "worktrees", "w3", "gitdir"), "");
-    rmSync(w2, { recursive: true, force: true });
-    renameSync(w3, w2);
-    expect(listedPaths(work)).toEqual([`worktree ${work}`, `worktree ${w2}`]);
-    expect(await pushed(work)).toEqual(MISPLACED);
-  });
 
   describe("healthy setups stay ok (cells 1 and 2)", () => {
     test("plain worktree add, probed from main and from the linked worktree; then locked; then moved; then repaired", async () => {

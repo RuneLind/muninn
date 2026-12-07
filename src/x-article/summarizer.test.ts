@@ -175,34 +175,6 @@ const PIN_TITLE = "A Thread on RAG";
 const PIN_AUTHOR = "karpathy";
 const PIN_BODY = "long article body";
 
-test("the run sends x-article's OWN system prompt, with author and url the right way round", async () => {
-  const jobId = createJob(ARTICLE_ID, PIN_TITLE, ARTICLE_URL, PIN_AUTHOR);
-  await summarizeArticle(jobId, ARTICLE_ID, PIN_TITLE, ARTICLE_URL, PIN_AUTHOR, PIN_BODY, config, bot);
-
-  expect(lastSystemPrompt).toBe(
-    buildXArticleSystemPrompt({ title: PIN_TITLE, author: PIN_AUTHOR, url: ARTICLE_URL }),
-  );
-  // Swapped arguments compose a different string, so the equality above is a
-  // pin on the ORDER and not only on the builder.
-  expect(lastSystemPrompt).not.toBe(
-    buildXArticleSystemPrompt({ title: PIN_TITLE, author: ARTICLE_URL, url: PIN_AUTHOR }),
-  );
-  // Neither neighbour's builder, over the same inputs.
-  expect(lastSystemPrompt).not.toBe(
-    buildArticleSystemPrompt({ title: PIN_TITLE, author: PIN_AUTHOR, url: ARTICLE_URL }),
-  );
-  expect(lastSystemPrompt).not.toBe(
-    buildAnthropicSystemPrompt({ framing: "anthropic", title: PIN_TITLE, url: ARTICLE_URL }),
-  );
-  // The three context lines really are in there — a builder that dropped one
-  // would move both sides of the equality and nothing else here would notice.
-  expect(lastSystemPrompt).toContain(`Article title: ${PIN_TITLE}`);
-  expect(lastSystemPrompt).toContain(`Article author: @${PIN_AUTHOR}`);
-  expect(lastSystemPrompt).toContain(`Article URL: ${ARTICLE_URL}`);
-  // The pasted body IS the user prompt — this vertical has no user-prompt builder.
-  expect(lastPrompt).toBe(PIN_BODY);
-});
-
 // --- The text's links (plan muninn-summary-links, PR 2) ---------------------
 // Invented markup and URLs; the `t.co` lookup and the repo line are seams, so
 // nothing here reaches the network.

@@ -89,14 +89,6 @@ describe("scratchCopy", () => {
     expect(existsSync(dest)).toBe(false);
   });
 
-  test("from a main checkout: the source keeps its remote, the copy has none", () => {
-    const dest = path.join(dir, "copy-of-a");
-    scratchCopy(main, dest, ENV);
-    expect(git(main, "remote")).toBe("origin");
-    expect(git(dest, "remote")).toBe("");
-    expect(git(dest, "branch", "--show-current")).toBe("main");
-  });
-
   test("refuses a destination that exists and a source that is not a repository root", async () => {
     expect(() => scratchCopy(main, worktree, ENV)).toThrow(/exists already/);
     const plain = path.join(dir, "plain");

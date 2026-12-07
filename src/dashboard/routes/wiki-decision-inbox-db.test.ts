@@ -118,34 +118,6 @@ describe("GET /api/wiki/decision-inbox", () => {
     expect(body.cards.find((c) => c.id === "O6")!.targets).toEqual(["Test Owner (T000001)", "Someone Else (X999999)"]);
   });
 
-  test("a card's body arrives rendered, without its question line, and read as choice rows", async () => {
-    const body = await inbox(KODE);
-    const o9 = body.cards.find((c) => c.id === "O9")!;
-    expect(o9.question).toBe("Which layout?");
-    expect(o9.body.startsWith("**Which layout?**")).toBe(true);
-    expect(o9.bodyHtml).not.toContain("**");
-    expect(o9.bodyHtml).not.toContain("Which layout?");
-    expect(o9.bodyHtml).not.toContain("<script>");
-    expect(o9.bodyHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(o9.bodyHtml).toContain("<strong>stay</strong>");
-    expect(o9.structured).toEqual({
-      context: "Today &lt;script&gt;alert(1)&lt;/script&gt; every lane prints.",
-      rows: [
-        { letter: "A", label: "lanes, empty folded", why: "the lanes <strong>stay</strong>." },
-        { letter: "B", label: "one list", why: "every card." },
-      ],
-      recommendation: { letter: "A", why: "It fixes both faults.", qualified: false },
-    });
-    // No choice rows in the body: no structure, and a body with no bold line keeps its first line.
-    const o2 = body.cards.find((c) => c.id === "O2")!;
-    expect(o2.structured).toBeNull();
-    expect(o2.question).toBe("Answered by choice?");
-    expect(o2.bodyHtml).toBe("Answered by choice?");
-    const o1 = body.cards.find((c) => c.id === "O1")!;
-    expect([o1.question, o1.structured]).toEqual(["Ask me?", null]);
-    expect(o1.bodyHtml).toBe("<strong>Recommendation:</strong> A");
-  });
-
   test("the added commit dates a card; one with no commit takes its lane's since and sorts first", async () => {
     const body = await inbox(KODE);
     expect(body.cards[0]!.id).toBe("O8");

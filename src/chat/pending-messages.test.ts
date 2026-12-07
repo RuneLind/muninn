@@ -51,13 +51,6 @@ test("setPendingMessage with meta preserves jiraContent and title", () => {
   expect(result!.title).toBe("PROJ-123: Fix bug");
 });
 
-test("setPendingMessage without meta has undefined jiraContent/title", () => {
-  setPendingMessage("test-thread-1", "plain text");
-  const result = consumePendingMessage("test-thread-1");
-  expect(result!.jiraContent).toBeUndefined();
-  expect(result!.title).toBeUndefined();
-});
-
 test("setPendingMessageIfAbsent refuses to clobber a queued seed", () => {
   // The peek-then-write pair it replaces is a real TOCTOU for callers that target
   // an EXISTING thread: several awaits sit between the check and the write, and

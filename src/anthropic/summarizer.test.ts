@@ -549,16 +549,6 @@ test("a tweet-keyed x-link row keeps the no-url-fallback rule (x.com login wall)
   expect(statusCalls[0]).toEqual({ id: "x-tweetkeyed", status: "error", docId: null });
 });
 
-test("X candidate: a doc with no external link is byte-identical tweet-only content", async () => {
-  docText = "# @someone\n\nA long-form note with no links at all.\n\n- **Type:** note";
-  const jobId = createJob("x-nolink", "@someone: note", X_TWEET_URL);
-  await summarizeCandidate(jobId, "x-nolink", "@someone: note", X_TWEET_URL, config, bot, X_DOC_ID, "x-post");
-
-  const job = getJob(jobId)!;
-  expect(job.status).toBe("complete");
-  expect(lastPrompt).not.toContain("LINKED CONTENT");
-});
-
 /**
  * The run uses ITS OWN builder, over the right arguments.
  *

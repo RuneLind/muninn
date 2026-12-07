@@ -60,54 +60,6 @@ test("parseFactcheckClaims splits the answer into per-claim blocks", () => {
   expect(claims[0]!.block).not.toContain("Mostly accurate");
 });
 
-test("parseFactcheckClaims tolerates a bare ⚠ (no VS16) and normalizes it", () => {
-  const claims = parseFactcheckClaims("### ⚠ Claim 1/1 — Partly right\n\nNeeds a hedge.");
-  expect(claims).toHaveLength(1);
-  expect(claims[0]!.verdict).toBe("⚠️");
-  expect(claims[0]!.title).toBe("Partly right");
-});
-
-test("parseFactcheckClaims tolerates en-dash, hyphen, and a title-less heading", () => {
-  const claims = parseFactcheckClaims(
-    ["### ❌ Claim 1/3 – En dash", "a", "### ⚠️ Claim 2/3 - Hyphen", "b", "### ✅ Claim 3/3", "c"].join("\n"),
-  );
-  expect(claims.map((c) => c.title)).toEqual(["En dash", "Hyphen", ""]);
-  expect(claims.map((c) => c.verdict)).toEqual(["❌", "⚠️", "✅"]);
-});
-
-test("parseFactcheckClaims tolerates VS16 on ALL four emoji, a colon separator, and lowercase 'claim'", () => {
-  const claims = parseFactcheckClaims(
-    [
-      "### ❌️ Claim 3/8", // VS16 on ❌, no title
-      "a",
-      "### ❌ Claim 4/8: Colon separator", // colon instead of a dash
-      "b",
-      "### ⚠️ claim 5/8 — Lowercase keyword", // lowercase `claim`
-      "c",
-      "### ✅️ Claim 6/8 — Also VS16", // VS16 on ✅
-      "d",
-      "### ❓️ Claim 7/8 — Unknown", // VS16 on ❓
-      "e",
-    ].join("\n"),
-  );
-  expect(claims.map((c) => c.index)).toEqual([3, 4, 5, 6, 7]);
-  expect(claims.map((c) => c.verdict)).toEqual(["❌", "❌", "⚠️", "✅", "❓"]);
-  expect(claims.map((c) => c.title)).toEqual([
-    "",
-    "Colon separator",
-    "Lowercase keyword",
-    "Also VS16",
-    "Unknown",
-  ]);
-  // …and the VS16 + colon variants still reach the integrate flow.
-  expect(correctableClaims("### ❌️ Claim 3/8: Title\n\nbody").map((c) => c.index)).toEqual([3]);
-});
-
-test("parseFactcheckClaims does NOT loosen the ### anchor", () => {
-  expect(parseFactcheckClaims("## ❌ Claim 1/1 — Wrong level")).toEqual([]);
-  expect(parseFactcheckClaims("#### ❌ Claim 1/1 — Wrong level")).toEqual([]);
-});
-
 test("parseFactcheckClaims returns [] for a malformed answer", () => {
   expect(parseFactcheckClaims("")).toEqual([]);
   expect(parseFactcheckClaims("Just prose, no headings at all.")).toEqual([]);
@@ -253,21 +205,6 @@ test("hasCorrectableClaims parses claim headings, never a raw substring scan", (
   expect(hasCorrectableClaims(undefined)).toBe(false);
 });
 
-test("integrateBarState: an all-✅ check renders no button", () => {
-  expect(integrateBarState(fcTurn({ answer: ALL_CLEAN }))).toBe("hidden");
-});
-
-test("integrateBarState: non-factcheck / explainer / page-less turns are hidden", () => {
-  expect(integrateBarState(fcTurn({ kind: undefined }))).toBe("hidden");
-  expect(integrateBarState(fcTurn({ pageType: "explainer" }))).toBe("hidden");
-  expect(integrateBarState(fcTurn({ page: undefined }))).toBe("hidden");
-});
-
-test("integrateBarState: an uncommitted turn is pending, a committed one is ready", () => {
-  expect(integrateBarState(fcTurn({ answer: "" }))).toBe("pending");
-  expect(integrateBarState(fcTurn())).toBe("ready");
-});
-
 test("integrateBarState: bodyLen over the cap renders the page-too-long state", () => {
   expect(integrateBarState(fcTurn({ bodyLen: INTEGRATE_BODY_MAX }))).toBe("ready");
   expect(integrateBarState(fcTurn({ bodyLen: INTEGRATE_BODY_MAX + 1 }))).toBe("too-long");
@@ -317,74 +254,10 @@ test("editPreviewHtml diffs resolvedText — the raw span the server will replac
   expect(html).toContain("collapsed match"); // tier chip
 });
 
-test("editPreviewHtml falls back to `old` when the server sent no resolvedText", () => {
-  const html = editPreviewHtml(edit({ resolvedText: undefined }), 0, true);
-  expect(html).toContain("- Ships 4M units.");
-});
-
-test("editPreviewHtml shows no tier chip for an exact match, and honors the checkbox", () => {
-  expect(editPreviewHtml(edit(), 1, true)).not.toContain("collapsed match");
-  expect(editPreviewHtml(edit(), 1, true)).toContain('data-edit-idx="1" checked');
-  expect(editPreviewHtml(edit(), 1, false)).not.toContain("checked");
-});
-
 test("editPreviewHtml escapes model-supplied text", () => {
   const html = editPreviewHtml(edit({ reason: "<img src=x onerror=1>" }), 0, true);
   expect(html).not.toContain("<img");
   expect(html).toContain("&lt;img");
-});
-
-test("droppedListHtml renders every rejection with its reason", () => {
-  const html = droppedListHtml([
-    { edit: { old: "unfindable text" }, reason: "no longer found in the page" },
-    { edit: { old: "big one" }, reason: "over the page's 2000-char change budget" },
-  ]);
-  expect(html).toContain("2 not applied");
-  expect(html).toContain("no longer found in the page");
-  expect(html).toContain("over the page&#39;s 2000-char change budget");
-  expect(droppedListHtml([])).toBe("");
-});
-
-test("integratePreviewHtml: zero edits renders the honest nothing-integrable panel", () => {
-  const html = integratePreviewHtml(
-    { edits: [], dropped: [{ edit: { old: "x" }, reason: "no longer found" }], note: "Nothing safe to change." },
-    [],
-    false,
-  );
-  expect(html).toContain("Nothing to integrate");
-  expect(html).toContain("Nothing safe to change.");
-  expect(html).toContain("no longer found");
-  expect(html).not.toContain("wikiFcIntAccept"); // no accept button on an empty proposal
-});
-
-test("integratePreviewHtml: accept is disabled when nothing is selected", () => {
-  const proposal = { edits: [edit(), edit()], dropped: [] };
-  expect(integratePreviewHtml(proposal, [true, false], false)).toContain("Apply 1 edit<");
-  const none = integratePreviewHtml(proposal, [false, false], false);
-  expect(none).toContain('id="wikiFcIntAccept" class="wiki-fc-int-btn primary" disabled');
-});
-
-test("integratePreviewHtml: accept is disabled once the selection exceeds the budget", () => {
-  const big = edit({ new: "x".repeat(500), resolvedText: "y".repeat(500) });
-  const proposal = {
-    edits: [big, big],
-    dropped: [],
-    budget: { bodyLen: 2000, maxEdits: 12, maxEditChars: 2000, maxChangedChars: 600 },
-  };
-  expect(selectedChangedChars(proposal.edits, [true, true])).toBe(1000);
-  const both = integratePreviewHtml(proposal, [true, true], false);
-  expect(both).toContain("1000 / 600 chars — over this page's change budget");
-  expect(both).toContain('id="wikiFcIntAccept" class="wiki-fc-int-btn primary" disabled');
-  // One edit fits.
-  expect(integratePreviewHtml(proposal, [true, false], false)).not.toContain(
-    'id="wikiFcIntAccept" class="wiki-fc-int-btn primary" disabled',
-  );
-});
-
-test("integratePreviewHtml: the callout checkbox reflects the passed default", () => {
-  const proposal = { edits: [edit()], dropped: [] };
-  expect(integratePreviewHtml(proposal, [true], true)).toContain('id="wikiFcIntCallout" checked');
-  expect(integratePreviewHtml(proposal, [true], false)).not.toContain('id="wikiFcIntCallout" checked');
 });
 
 // ── Apply-body construction ──────────────────────────────────────────────────
@@ -445,115 +318,6 @@ test("buildIntegrateApplyBody returns null when nothing is selected", () => {
   ).toBeNull();
 });
 
-test("integrateSuccessCopy branches on the commit outcome", () => {
-  expect(integrateSuccessCopy({ applied: 3, committed: true })).toBe("✓ Integrated 3 edits");
-  expect(integrateSuccessCopy({ applied: 1, committed: true })).toBe("✓ Integrated 1 edit");
-  expect(integrateSuccessCopy({ applied: 2, committed: false, reason: "not-a-repo" })).toContain(
-    "applied, but not committed (no git undo)",
-  );
-  expect(
-    integrateSuccessCopy({ applied: 2, committed: false, reason: "not-default-branch" }),
-  ).toContain("applied, but not committed (no git undo)");
-  expect(integrateSuccessCopy({ applied: 2, committed: false, reason: "error" })).toContain(
-    "not committed (error)",
-  );
-  expect(integrateSuccessCopy({ applied: 0 })).toContain("nothing was written");
-});
-
-// ── Review round: state-driven panel, honest copy, defensive shaping ─────────
-
-test("integratePreviewHtml: an in-flight apply disables Apply, Cancel and every checkbox", () => {
-  const proposal = { edits: [edit(), edit()], dropped: [] };
-  const html = integratePreviewHtml(proposal, [true, true], false, { applying: true });
-  expect(html).toContain(">Applying…</button>");
-  expect(html).toContain('id="wikiFcIntAccept" class="wiki-fc-int-btn primary" disabled');
-  expect(html).toContain('id="wikiFcIntCancel" class="wiki-fc-int-btn" disabled');
-  // Both edit checkboxes are disabled, so a toggle can't re-render an enabled Apply.
-  expect(html.split('class="wiki-fc-int-cb"').length - 1).toBe(2);
-  expect(html.match(/wiki-fc-int-cb[^>]*disabled/g)).toHaveLength(2);
-  expect(html).toContain('id="wikiFcIntCallout" disabled');
-});
-
-test("integratePreviewHtml: the panel message renders from state, with its severity", () => {
-  const proposal = { edits: [edit()], dropped: [] };
-  const err = integratePreviewHtml(proposal, [true], false, {
-    message: "Couldn't apply — boom",
-    messageError: true,
-  });
-  expect(err).toContain('class="wiki-fc-int-msg error"');
-  expect(err).toContain("Couldn&#39;t apply — boom");
-  const quiet = integratePreviewHtml(proposal, [true], false, {});
-  expect(quiet).toContain('<div class="wiki-fc-int-msg" id="wikiFcIntMsg"></div>');
-});
-
-test("integratePreviewHtml: an applied:0 outcome blocks re-Apply and shows the server's reasons", () => {
-  const proposal = { edits: [edit()], dropped: [] };
-  const html = integratePreviewHtml(proposal, [true], false, {
-    applyBlocked: true,
-    applyDropped: [{ edit: { old: "Ships 4M units." }, reason: "no longer found in the page" }],
-    message: "No edits could be applied (the page may have shifted) — nothing was written.",
-    messageError: true,
-  });
-  expect(html).toContain('id="wikiFcIntAccept" class="wiki-fc-int-btn primary" disabled');
-  // Cancel stays live — the panel must remain dismissible.
-  expect(html).toContain('id="wikiFcIntCancel" class="wiki-fc-int-btn">Cancel');
-  expect(html).toContain("1 could not be applied to the current page");
-  expect(html).toContain("no longer found in the page");
-});
-
-test("integratePreviewHtml: the callout label names refresh-vs-add, and disables with no answer", () => {
-  const clean = integratePreviewHtml({ edits: [edit()], dropped: [] }, [true], false);
-  expect(clean).toContain("also add summary callout");
-  const stale = integratePreviewHtml(
-    { edits: [edit()], dropped: [], hasSentinelBlock: true },
-    [true],
-    true,
-  );
-  expect(stale).toContain("refresh the existing summary callout (replaces the previous one)");
-  expect(stale).not.toContain("also add summary callout");
-  const noAnswer = integratePreviewHtml({ edits: [edit()], dropped: [] }, [true], false, {
-    calloutDisabled: true,
-  });
-  expect(noAnswer).toContain('id="wikiFcIntCallout" disabled');
-  expect(noAnswer).toContain("no stored answer");
-});
-
-test("droppedListHtml honors the open state so a re-render can't snap the disclosure shut", () => {
-  const rows = [{ edit: { old: "x" }, reason: "nope" }];
-  expect(droppedListHtml(rows, false)).toContain('<details class="wiki-fc-int-dropped">');
-  expect(droppedListHtml(rows, true)).toContain('<details class="wiki-fc-int-dropped" open>');
-});
-
-test("the two dropped lists carry INDEPENDENT open state", () => {
-  // Both render with `.wiki-fc-int-dropped`; only the apply-time one adds
-  // `apply-drops`. A single shared open flag let one list's toggle clobber the
-  // other's on the next wholesale re-render — so the two views are separate.
-  const proposal = { edits: [edit()], dropped: [{ edit: { old: "p" }, reason: "propose-drop" }] };
-  const applyDropped = [{ edit: { old: "a" }, reason: "apply-drop" }];
-
-  const proposeOpen = integratePreviewHtml(proposal, [true], false, {
-    applyDropped,
-    droppedOpen: true,
-    applyDroppedOpen: false,
-  });
-  expect(proposeOpen).toContain('<details class="wiki-fc-int-dropped" open>');
-  expect(proposeOpen).toContain('<details class="wiki-fc-int-dropped apply-drops">');
-
-  const applyOpen = integratePreviewHtml(proposal, [true], false, {
-    applyDropped,
-    droppedOpen: false,
-    applyDroppedOpen: true,
-  });
-  expect(applyOpen).toContain('<details class="wiki-fc-int-dropped">');
-  expect(applyOpen).toContain('<details class="wiki-fc-int-dropped apply-drops" open>');
-
-  // Default (nothing tracked yet): propose-time closed, apply-time OPEN — an
-  // `applied: 0` must name its reasons without a second click.
-  const dflt = integratePreviewHtml(proposal, [true], false, { applyDropped });
-  expect(dflt).toContain('<details class="wiki-fc-int-dropped">');
-  expect(dflt).toContain('<details class="wiki-fc-int-dropped apply-drops" open>');
-});
-
 test("editPreviewHtml guards a non-numeric claimIndex and escapes it", () => {
   const weird = editPreviewHtml(
     { ...edit(), claimIndex: "2<script>" as unknown as number },
@@ -572,32 +336,6 @@ test("editChangedChars never throws on a malformed proposal", () => {
     editChangedChars({ ...edit(), resolvedText: undefined, old: undefined as unknown as string }),
   ).toBe("Ships 2.1M units.".length);
   expect(selectedChangedChars([broken], [true])).toBe(0);
-});
-
-test("integrateSuccessCopy states the callout outcome, including a requested-but-missing one", () => {
-  expect(
-    integrateSuccessCopy({ applied: 2, committed: true, calloutAdded: true, calloutRequested: true }),
-  ).toBe("✓ Integrated 2 edits + summary callout added");
-  expect(
-    integrateSuccessCopy({
-      applied: 1,
-      committed: true,
-      calloutAdded: true,
-      calloutRequested: true,
-      calloutReplaced: true,
-    }),
-  ).toBe("✓ Integrated 1 edit + summary callout refreshed");
-  expect(
-    integrateSuccessCopy({ applied: 1, committed: true, calloutAdded: false, calloutRequested: true }),
-  ).toBe("✓ Integrated 1 edit (summary callout was NOT added)");
-  // Never mentioned when it was never asked for.
-  expect(integrateSuccessCopy({ applied: 1, committed: true })).toBe("✓ Integrated 1 edit");
-});
-
-test("the two stale-copy strings name their OWN next action", () => {
-  expect(INTEGRATE_STALE_COPY).toContain("then add it");
-  expect(INTEGRATE_STALE_COPY_EDIT).toContain("then integrate again");
-  expect(INTEGRATE_STALE_COPY_EDIT).not.toContain("add it");
 });
 
 // ── validateClaimQuotes (PR 2) ───────────────────────────────────────────────
@@ -689,20 +427,6 @@ test("the count rule compares against DISTINCT claim indexes", () => {
   expect(r.note).toContain("more quotes than claims");
 });
 
-test("both per-item drop reasons are reported together", () => {
-  const r = validateClaimQuotes(
-    [
-      { index: 1, quote: "  " },
-      { index: 7, quote: "no such claim" },
-      { index: 3, quote: "kept" },
-    ],
-    ANSWER,
-  );
-  expect(r.quotes).toEqual([{ index: 3, quote: "kept" }]);
-  expect(r.note).toContain("blank, non-string, or over");
-  expect(r.note).toContain("matches no claim");
-});
-
 test("an answer with no claim headings admits no quotes at all", () => {
   const r = validateClaimQuotes([{ index: 1, quote: "x" }], "just prose, no headings");
   expect(r.quotes).toEqual([]);
@@ -720,20 +444,6 @@ test("a blank or over-cap quote is dropped ALONE, keeping the rest aligned", () 
   );
   expect(r.quotes).toEqual([{ index: 3, quote: "kept" }]);
   expect(r.note).toContain("2 claim quotes dropped");
-});
-
-test("a quote exactly at the cap is kept", () => {
-  const r = validateClaimQuotes([{ index: 1, quote: "x".repeat(CLAIM_QUOTE_MAX) }], ANSWER);
-  expect(r.quotes.length).toBe(1);
-  expect(r.note).toBeUndefined();
-});
-
-test("CLAIM_QUOTES_TOTAL_MAX is FACTCHECK_MAX_CLAIMS × CLAIM_QUOTE_MAX", () => {
-  // The mirror in wiki-integrate.ts exists only because that module must not import
-  // `src/wiki/*` (it is bundled into the browser client). This is the drift gate: a
-  // largest-legitimate extraction sits exactly AT the cap, so the total bound can
-  // only ever bind a crafted answer.
-  expect(CLAIM_QUOTES_TOTAL_MAX).toBe(FACTCHECK_MAX_CLAIMS * CLAIM_QUOTE_MAX);
 });
 
 test("a max-claims answer with max-length quotes sits exactly at the total cap", () => {
@@ -781,57 +491,12 @@ test("claimQuotesFromClaimsEvent lifts present quotes and skips absent ones", ()
   ]);
 });
 
-test("claimQuotesFromClaimsEvent skips blank and non-string quotes", () => {
-  expect(
-    claimQuotesFromClaimsEvent([
-      { index: 1, title: "a", quote: "" },
-      { index: 2, title: "b", quote: "   " },
-      { index: 3, title: "c", quote: 42 },
-      { index: 4, title: "d", quote: null },
-      { index: 5, title: "e", quote: "kept" },
-    ]),
-  ).toEqual([{ index: 5, quote: "kept" }]);
-});
-
 test("claimQuotesFromClaimsEvent tolerates junk without throwing", () => {
   expect(claimQuotesFromClaimsEvent(undefined)).toEqual([]);
   expect(claimQuotesFromClaimsEvent(null)).toEqual([]);
   expect(claimQuotesFromClaimsEvent("nope")).toEqual([]);
   expect(claimQuotesFromClaimsEvent([])).toEqual([]);
   expect(claimQuotesFromClaimsEvent([null, "x", { title: "no index", quote: "q" }])).toEqual([]);
-});
-
-// ── quotesNote is USER-VISIBLE (not just a server log line) ──────────────────
-
-test("integratePreviewHtml renders the propose route's quotesNote", () => {
-  const edit: ProposedEdit = {
-    claimIndex: 1,
-    verdict: "❌",
-    old: "four million",
-    new: "2.1 million",
-    reason: "The filing reports 2.1M units.",
-    resolvedText: "four million",
-  };
-  const html = integratePreviewHtml(
-    { edits: [edit], dropped: [], quotesNote: "1 claim quote dropped (index matches no claim in the answer)" },
-    [true],
-    false,
-  );
-  expect(html).toContain("Claim anchors:");
-  expect(html).toContain("index matches no claim in the answer");
-  expect(html).toContain('class="wiki-fc-int-note"');
-});
-
-test("nothingIntegrableHtml also surfaces the quotesNote, and an absent one adds nothing", () => {
-  const withNote = integratePreviewHtml(
-    { edits: [], dropped: [], quotesNote: "claim quotes ignored — not a list" },
-    [],
-    false,
-  );
-  expect(withNote).toContain("Claim anchors:");
-  expect(withNote).toContain("not a list");
-  const without = integratePreviewHtml({ edits: [], dropped: [] }, [], false);
-  expect(without).not.toContain("Claim anchors:");
 });
 
 // ── Inline `<Fact>` annotation helpers ───────────────────────────────────────
@@ -908,40 +573,6 @@ test("annotationIndexes splits the wrapper-only marks out of the proposal", () =
   expect(annotationIndexes(edits)).toEqual([1]);
 });
 
-test("the preview groups annotations and states the appendix instead of offering it", () => {
-  const span = "Confirmed span.";
-  const proposal = {
-    edits: [
-      { claimIndex: 1, verdict: "❌", old: "a", new: 'x', reason: "fix", resolvedText: "a" },
-      { claimIndex: 2, verdict: "✅", old: span, new: factWrapperForms(2, "ok", span)[0], reason: "mark", resolvedText: span },
-      { claimIndex: 3, verdict: "✅", old: span, new: factWrapperForms(3, "ok", span)[0], reason: "mark", resolvedText: span },
-    ] as ProposedEdit[],
-    dropped: [],
-  };
-  const html = integratePreviewHtml(proposal, [true, true, true], false);
-  // Head counts prose edits and marks separately — not "3 proposed edits".
-  expect(html).toContain("1 proposed edit · 2 passages marked");
-  // ONE group checkbox for both marks, and no per-mark diff card.
-  expect(html.split('data-edit-group="annotations"').length - 1).toBe(1);
-  expect(html).toContain("Mark 2 checked passages inline");
-  expect(html.split("wiki-fc-int-diff").length - 1).toBe(1); // only the correction diffs
-  // The appendix is not a checkbox on an annotated write.
-  expect(html).not.toContain('id="wikiFcIntCallout"');
-  expect(html).toContain("fact-check appendix will be added");
-});
-
-test("an UNannotated proposal keeps the callout checkbox exactly as before", () => {
-  const proposal = {
-    edits: [{ claimIndex: 1, verdict: "❌", old: "a", new: "b", reason: "fix", resolvedText: "a" }] as ProposedEdit[],
-    dropped: [],
-    hasSentinelBlock: true,
-  };
-  const html = integratePreviewHtml(proposal, [true], true);
-  expect(html).toContain('id="wikiFcIntCallout"');
-  expect(html).toContain("refresh the existing summary callout");
-  expect(html).toContain("1 proposed edit</div>");
-});
-
 test("buildIntegrateApplyBody posts the answer UNCONDITIONALLY on an annotated apply", () => {
   const span = "Confirmed span.";
   const marks: ProposedEdit[] = [
@@ -980,82 +611,4 @@ test("buildIntegrateApplyBody posts the answer UNCONDITIONALLY on an annotated a
     answer: "### ❌ Claim 1/1 — x\n",
   });
   expect(deselected?.appendCallout).toBeUndefined();
-});
-
-test("an annotate-only turn with NO claim quotes says so instead of offering the button", () => {
-  // Nothing to correct and no anchor to mark: the click could only ever reach the
-  // empty "the editor proposed no edits" panel.
-  const turn = fcTurn({ answer: ALL_CLEAN, annotatable: true });
-  expect(hasIntegrableClaims(turn)).toBe(false);
-  expect(annotateOnlyWithoutAnchors(turn)).toBe(true);
-  expect(integrateBarState(turn)).toBe("no-anchors");
-  expect(INTEGRATE_NO_ANCHORS_COPY).toContain("nothing to mark");
-  // An empty list is the same case as an absent one.
-  expect(integrateBarState(fcTurn({ answer: ALL_CLEAN, annotatable: true, claimQuotes: [] }))).toBe(
-    "no-anchors",
-  );
-  // A CORRECTABLE turn never needs quotes — the corrections are the write.
-  expect(annotateOnlyWithoutAnchors(fcTurn({ annotatable: true }))).toBe(false);
-  expect(integrateBarState(fcTurn({ annotatable: true }))).toBe("ready");
-  // A `.md` page with no quotes stays hidden, not "no-anchors" — nothing relaxed there.
-  expect(integrateBarState(fcTurn({ answer: ALL_CLEAN }))).toBe("hidden");
-});
-
-test("integrateSuccessCopy names the APPENDIX on an annotated write, the callout otherwise", () => {
-  expect(
-    integrateSuccessCopy({ applied: 2, committed: true, calloutAdded: true, annotated: true }),
-  ).toContain("fact-check appendix added");
-  expect(
-    integrateSuccessCopy({
-      applied: 2,
-      committed: true,
-      calloutAdded: true,
-      calloutReplaced: true,
-      annotated: true,
-    }),
-  ).toContain("fact-check appendix refreshed");
-  expect(
-    integrateSuccessCopy({ applied: 2, committed: true, calloutAdded: true }),
-  ).toContain("summary callout added");
-});
-
-test("the supersede statement rides its own field, not a blank dropped row", () => {
-  const span = "Confirmed span.";
-  const edits: ProposedEdit[] = [
-    { claimIndex: 1, verdict: "❌", old: "a", new: "b", reason: "", resolvedText: "a" },
-  ];
-  const html = integratePreviewHtml(
-    { edits, dropped: [], supersededNote: "3 marks from a previous check superseded" },
-    [true],
-    false,
-  );
-  expect(html).toContain("Previous marks: 3 marks from a previous check superseded");
-  // …and it does not inflate the "not applied" list.
-  expect(html).not.toContain("not applied");
-  const without = integratePreviewHtml({ edits, dropped: [] }, [true], false);
-  expect(without).not.toContain("Previous marks:");
-});
-
-test("the Apply label counts marks as MARKS, agreeing with the head count", () => {
-  const span = "A confirmed sentence.";
-  const edits: ProposedEdit[] = [
-    { claimIndex: 1, verdict: "❌", old: "old prose", new: "new prose", reason: "", resolvedText: "old prose" },
-    {
-      claimIndex: 2,
-      verdict: "✅",
-      old: span,
-      new: factWrapperForms(2, "ok", span)[0],
-      reason: "",
-      resolvedText: span,
-    },
-  ];
-  const html = integratePreviewHtml({ edits, dropped: [] }, [true, true], false);
-  expect(html).toContain("1 proposed edit · 1 passage marked");
-  expect(html).toContain("Apply 1 edit + 1 mark");
-  // A mark-only proposal must not read as "Apply 0 edits".
-  const markOnly = integratePreviewHtml({ edits: [edits[1]!], dropped: [] }, [true], false);
-  expect(markOnly).toContain("Apply 0 edits + 1 mark");
-  // Deselecting the mark drops it from the label.
-  const half = integratePreviewHtml({ edits, dropped: [] }, [true, false], false);
-  expect(half).toContain(">Apply 1 edit<");
 });

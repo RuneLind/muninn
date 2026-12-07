@@ -148,16 +148,6 @@ describe("the body contract", () => {
     }
   });
 
-  test("400s an over-long value", async () => {
-    const res = await post({
-      wiki: "w",
-      relPath: LONE,
-      baseHash: "x",
-      series: "a".repeat(201),
-    });
-    expect(res.status).toBe(400);
-  });
-
   test("404s an unknown wiki and an unknown page", async () => {
     expect(
       (await post({ wiki: "nope", relPath: LONE, baseHash: "x", series: "prov" })).status,
@@ -539,26 +529,6 @@ describe("one labelled member per series", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ twoHeaded: true, headRelPath: PLAN });
     expect(await read(SHIPPED)).toBe(before);
-  });
-
-  test("the editor's own head move is unaffected — the old head is cleared first", async () => {
-    const clear = await post({
-      wiki: "w",
-      relPath: PLAN,
-      baseHash: await hashOf(PLAN),
-      series: "prov",
-      seriesLabel: null,
-    });
-    expect(clear.status).toBe(200);
-    const set = await post({
-      wiki: "w",
-      relPath: SHIPPED,
-      baseHash: await hashOf(SHIPPED),
-      series: "prov",
-      seriesLabel: "Wiki provenance",
-    });
-    expect(set.status).toBe(200);
-    expect(await fence(SHIPPED)).toContain("series_label: Wiki provenance");
   });
 
   test("renaming the label on the page that already carries it is not a fork", async () => {

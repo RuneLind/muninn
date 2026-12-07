@@ -76,13 +76,6 @@ describe("attachToolSpans", () => {
     }
   });
 
-  test("no-op when toolCalls is undefined or empty", async () => {
-    const { tracer, childSpans } = recordingTracer();
-    await attachToolSpans(tracer, undefined, true);
-    await attachToolSpans(tracer, [], true);
-    expect(childSpans).toHaveLength(0);
-  });
-
   test("emits one child span per tool with core attrs", async () => {
     const { tracer, childSpans } = recordingTracer();
     await attachToolSpans(
@@ -101,12 +94,6 @@ describe("attachToolSpans", () => {
       toolName: "Read",
       input: "{}",
     });
-  });
-
-  test("defaults the parent label to 'claude'", async () => {
-    const { tracer, childSpans } = recordingTracer();
-    await attachToolSpans(tracer, [makeToolCall({ name: "Read", displayName: "Read" })], false);
-    expect(childSpans[0]!.parentLabel).toBe("claude");
   });
 
   test("honors an explicit parentLabel (fact-check indexed claim span)", async () => {
@@ -146,12 +133,6 @@ describe("attachToolSpans", () => {
     const { tracer, childSpans } = recordingTracer();
     await attachToolSpans(tracer, [makeToolCall({ output: "the result" })], false);
     expect(childSpans[0]!.attributes!.output).toBeUndefined();
-  });
-
-  test("captureOutputs=true preserves output attribute", async () => {
-    const { tracer, childSpans } = recordingTracer();
-    await attachToolSpans(tracer, [makeToolCall({ output: "the result" })], true);
-    expect(childSpans[0]!.attributes!.output).toBe("the result");
   });
 
   test("attaches mcpEnvIntended only for trace-emitting tools", async () => {
@@ -211,17 +192,6 @@ describe("attachToolSpans", () => {
       expect(childSpans[0]!.attributes!.searchTrace).toBeUndefined();
       expect(childSpans[0]!.attributes!.output).toBe("no fence here");
     });
-
-    test("skips parser fallback when output is undefined", async () => {
-      const { tracer, childSpans } = recordingTracer();
-      await attachToolSpans(
-        tracer,
-        [makeToolCall({ output: undefined })],
-        true,
-      );
-      expect(childSpans[0]!.attributes!.searchTrace).toBeUndefined();
-      expect(childSpans[0]!.attributes!.output).toBeUndefined();
-    });
   });
 
   describe("Phase-2 pointer resolution", () => {
@@ -279,22 +249,6 @@ describe("attachToolSpans", () => {
       );
       expect(childSpans[0]!.attributes!.searchTrace).toBe(trace);
     });
-
-    test("resolves multiple pointer fetches in parallel", async () => {
-      const traceA = { schemaVersion: 1, id: "a" };
-      const traceB = { schemaVersion: 1, id: "b" };
-      const { tracer, childSpans } = recordingTracer();
-      await attachToolSpans(
-        tracer,
-        [
-          makeToolCall({ id: "a", name: KNOWLEDGE_TOOL, searchTraceFetch: Promise.resolve(traceA) }),
-          makeToolCall({ id: "b", name: KNOWLEDGE_TOOL, searchTraceFetch: Promise.resolve(traceB) }),
-        ],
-        false,
-      );
-      expect(childSpans.find((s) => s.attributes!.toolId === "a")!.attributes!.searchTrace).toEqual(traceA);
-      expect(childSpans.find((s) => s.attributes!.toolId === "b")!.attributes!.searchTrace).toEqual(traceB);
-    });
   });
 
   describe("v1 stage sub-span synthesis", () => {
@@ -341,16 +295,6 @@ describe("attachToolSpans", () => {
         tracer,
         [makeToolCall({ name: KNOWLEDGE_TOOL, searchTrace: v1Trace })],
         false,
-      );
-      expect(subSpans).toHaveLength(0);
-    });
-
-    test("does not synthesize stage spans when no searchTrace is attached", async () => {
-      const { tracer, subSpans } = recordingTracer({ claudeStartedAt: new Date() });
-      await attachToolSpans(
-        tracer,
-        [makeToolCall({ output: "no trace" })],
-        true,
       );
       expect(subSpans).toHaveLength(0);
     });

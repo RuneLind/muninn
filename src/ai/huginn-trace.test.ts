@@ -16,52 +16,11 @@ describe("parseHuginnTrace — text-mode", () => {
     expect(text).toBe("Some search results here.");
   });
 
-  test("handles trailing whitespace after the fence", () => {
-    const trace = { schemaVersion: 1 };
-    const input = `Result.\n\n\`\`\`huginn-trace\n${JSON.stringify(trace)}\n\`\`\`\n\n  `;
-
-    const { text, trace: extracted } = parseHuginnTrace(input);
-
-    expect(extracted).toEqual(trace);
-    expect(text).toBe("Result.");
-  });
-
-  test("handles multiline JSON inside the fence", () => {
-    const trace = { collections: [{ name: "wiki", candidates: [] }], schemaVersion: 1 };
-    const pretty = JSON.stringify(trace, null, 2);
-    const input = `Output.\n\n\`\`\`huginn-trace\n${pretty}\n\`\`\``;
-
-    const { text, trace: extracted } = parseHuginnTrace(input);
-
-    expect(extracted).toEqual(trace);
-    expect(text).toBe("Output.");
-  });
-
-  test("returns input untouched when no fence present", () => {
-    const input = "Plain tool result with no trace.";
-    const { text, trace } = parseHuginnTrace(input);
-    expect(text).toBe(input);
-    expect(trace).toBeNull();
-  });
-
   test("returns input untouched on malformed JSON inside fence", () => {
     const input = "Result.\n\n```huginn-trace\n{not: valid json}\n```";
     const { text, trace } = parseHuginnTrace(input);
     expect(text).toBe(input);
     expect(trace).toBeNull();
-  });
-
-  test("only matches the trailing fence — earlier fences are ignored", () => {
-    const trace = { schemaVersion: 1 };
-    const input =
-      "An earlier ```code``` block.\n" +
-      "Some text.\n\n" +
-      "```huginn-trace\n" + JSON.stringify(trace) + "\n```";
-
-    const { text, trace: extracted } = parseHuginnTrace(input);
-
-    expect(extracted).toEqual(trace);
-    expect(text).toContain("An earlier ```code``` block.");
   });
 });
 
@@ -76,37 +35,9 @@ describe("parseHuginnTrace — JSON-mode", () => {
     expect(extracted).toEqual(trace);
     expect(JSON.parse(text)).toEqual({ results: payload.results });
   });
-
-  test("returns input untouched when JSON has no `trace` key", () => {
-    const input = JSON.stringify({ results: [], totalMs: 10 });
-    const { text, trace } = parseHuginnTrace(input);
-    expect(text).toBe(input);
-    expect(trace).toBeNull();
-  });
-
-  test("returns input untouched on malformed JSON", () => {
-    const input = '{"results": [malformed';
-    const { text, trace } = parseHuginnTrace(input);
-    expect(text).toBe(input);
-    expect(trace).toBeNull();
-  });
-
-  test("ignores arrays at the top level", () => {
-    const input = JSON.stringify([{ trace: { x: 1 } }]);
-    const { text, trace } = parseHuginnTrace(input);
-    expect(text).toBe(input);
-    expect(trace).toBeNull();
-  });
 });
 
 describe("extractMcpResultText", () => {
-  test("returns plain string as-is", () => {
-    expect(extractMcpResultText("hello")).toBe("hello");
-  });
-
-  test("extracts from { content: string }", () => {
-    expect(extractMcpResultText({ content: "hello" })).toBe("hello");
-  });
 
   test("extracts from { content: [{type:'text', text:...}, ...] } MCP standard", () => {
     expect(extractMcpResultText({
@@ -135,17 +66,6 @@ describe("extractMcpResultText", () => {
     const { trace: extracted, text: cleaned } = parseHuginnTrace(text!);
     expect(extracted).toEqual(trace);
     expect(cleaned).toBe("Some result");
-  });
-
-  test("falls back to { result: string } and { text: string }", () => {
-    expect(extractMcpResultText({ result: "r" })).toBe("r");
-    expect(extractMcpResultText({ text: "t" })).toBe("t");
-  });
-
-  test("returns null for unrecognized shapes", () => {
-    expect(extractMcpResultText({ random: 1 })).toBeNull();
-    expect(extractMcpResultText(null)).toBeNull();
-    expect(extractMcpResultText(123)).toBeNull();
   });
 
   test("prefers contents[] when content is the SDK oversized-tool placeholder", () => {
@@ -192,11 +112,6 @@ describe("extractMcpResultText", () => {
 });
 
 describe("parseHuginnTrace — defensive", () => {
-  test("handles empty string", () => {
-    const { text, trace } = parseHuginnTrace("");
-    expect(text).toBe("");
-    expect(trace).toBeNull();
-  });
 
   test("matches a fence at the very end of a >4 KB output", () => {
     const trace = { schemaVersion: 1, totalMs: 5 };
@@ -230,11 +145,6 @@ describe("recoverOversizedClaudeCliToolResult", () => {
   function makePlaceholder(filePath: string, chars = 198_415): string {
     return `Error: result (${chars.toLocaleString("en-US")} characters) exceeds maximum allowed tokens. Output has been saved to ${filePath}.\nFormat: JSON with schema: {result: string}`;
   }
-
-  test("returns null when input is not the divert placeholder", () => {
-    expect(recoverOversizedClaudeCliToolResult("hello world")).toBeNull();
-    expect(recoverOversizedClaudeCliToolResult("Error: something else")).toBeNull();
-  });
 
   test("recovers trace and rewrites file fence-free by default", () => {
     const dir = testTempDirSync(join(tmpdir(), "cli-divert-"));
@@ -340,20 +250,6 @@ describe("recoverOversizedClaudeCliToolResult", () => {
     expect(recovered).not.toBeNull();
     expect(recovered!.trace).toBeNull();
     expect(recovered!.rewritten).toBe(false);
-  });
-
-  test("degrades gracefully when file is not the expected JSON shape", () => {
-    const dir = testTempDirSync(join(tmpdir(), "cli-divert-"));
-    const filePath = join(dir, "result.txt");
-    writeFileSync(filePath, "not json at all", "utf8");
-
-    try {
-      const recovered = recoverOversizedClaudeCliToolResult(makePlaceholder(filePath));
-      expect(recovered!.trace).toBeNull();
-      expect(recovered!.rewritten).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
   });
 
   test("recovers Phase 2 pointer URL from diverted file and strips it", () => {

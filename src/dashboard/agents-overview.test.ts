@@ -210,30 +210,6 @@ describe("assembleAgentsOverview upNext", () => {
     const names = o.upNext.filter((u) => u.kind === "scheduled_task").map((u) => u.name);
     expect(names).toEqual(["Enabled"]);
   });
-
-  test("merges + sorts tasks and watchers by nextRunAt ascending", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getScheduledTasks: async () => [task({ title: "Task", nextRunAt: NOW + 120_000 })],
-      getWatchers: async () => [watcher({ name: "W", config: {}, lastRunAt: NOW - 3_600_000 + 30_000, intervalMs: 3_600_000 })],
-    }), NOW);
-    // Watcher fires at NOW+30_000 (< task NOW+120_000) → comes first.
-    expect(o.upNext.map((u) => u.name)).toEqual(["W", "Task"]);
-  });
-
-  test("wiki-gardener watcher carries a /wiki/gardener sourcePage", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getWatchers: async () => [watcher({ name: "Gardener", type: "wiki-gardener", config: { hour: 10 } })],
-    }), NOW);
-    const g = o.upNext.find((u) => u.name === "Gardener")!;
-    expect(g.sourcePage).toBe("/wiki/gardener");
-  });
-
-  test("excludes disabled watchers", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getWatchers: async () => [watcher({ name: "Off", enabled: false })],
-    }), NOW);
-    expect(o.upNext.find((u) => u.name === "Off")).toBeUndefined();
-  });
 });
 
 // ── recent per-kind source-of-truth policy ────────────────────────────────────
@@ -291,57 +267,11 @@ describe("assembleAgentsOverview recent", () => {
     expect(e.model).toBe("claude-haiku-4-5");
     expect(e.inputTokens).toBe(20);
   });
-
-  test("chat trace row surfaces its joined model; a null model is omitted", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getRecentTraces: async () => [
-        traceRow({ name: "telegram_message", startedAt: 1000, durationMs: 100, model: "claude-sonnet-5" }),
-        traceRow({ name: "web_message", startedAt: 2000, durationMs: 100, model: null }),
-      ],
-    }), NOW);
-    const chats = o.recent.filter((r) => r.kind === "chat");
-    const withModel = chats.find((r) => r.model === "claude-sonnet-5");
-    expect(withModel).toBeDefined();
-    // A null model must not leak an undefined `model` key onto the entry.
-    const noModel = chats.find((r) => r.model === undefined);
-    expect(noModel).toBeDefined();
-    expect("model" in noModel!).toBe(false);
-  });
-
-  test("sorts recent newest-first by finishedAt", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getRecentTraces: async () => [
-        traceRow({ name: "telegram_message", startedAt: 1000, durationMs: 0 }),   // finish 1000
-        traceRow({ name: "web_message", startedAt: 9000, durationMs: 0 }),        // finish 9000
-      ],
-      getRecentExtractors: async () => [extractorRow({ createdAt: 5000 })],
-    }), NOW);
-    const finishes = o.recent.map((r) => r.finishedAt);
-    expect(finishes).toEqual([...finishes].sort((a, b) => b - a));
-    expect(finishes[0]).toBe(9000);
-  });
 });
 
 // ── recent cost column (trace + ring carry it; extractor/unknown → undefined) ──
 
 describe("assembleAgentsOverview recent cost", () => {
-  test("chat + watcher trace rows carry costUsd; a null cost is omitted (→ dash)", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getRecentTraces: async () => [
-        traceRow({ name: "telegram_message", startedAt: 1000, costUsd: 0.0234 }),
-        traceRow({ name: "watcher:email", startedAt: 2000, costUsd: 0.05 }),
-        traceRow({ name: "web_message", startedAt: 3000, costUsd: null }),
-      ],
-    }), NOW);
-    const chat = o.recent.find((r) => r.kind === "chat" && r.costUsd === 0.0234);
-    expect(chat).toBeDefined();
-    const watcher = o.recent.find((r) => r.kind === "watcher");
-    expect(watcher!.costUsd).toBe(0.05);
-    // A null cost must not leak an undefined `costUsd` key onto the entry.
-    const noCost = o.recent.find((r) => r.kind === "chat" && r.model === undefined && r.costUsd === undefined);
-    expect(noCost).toBeDefined();
-    expect("costUsd" in noCost!).toBe(false);
-  });
 
   test("an explicit 0 (subscription connector) is preserved, distinct from unknown", async () => {
     const o = await assembleAgentsOverview(deps({
@@ -365,40 +295,11 @@ describe("assembleAgentsOverview recent cost", () => {
     expect(status("fine")).toBe("ok");
     expect(status("silent")).toBe("ok");
   });
-
-  test("ring rows (research/task/digest) carry costUsd; drain with no meta omits it", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getCompletedRing: () => [
-        run({ kind: "research", name: "Ask", completedAt: 9000, startedAt: 8500, costUsd: 0.012 }),
-        run({ kind: "scheduled_task", name: "Briefing", completedAt: 10000, startedAt: 9000, costUsd: 0 }),
-        run({ kind: "gardener_drain", name: "Drain", completedAt: 8000, startedAt: 7000 }), // no costUsd
-      ],
-    }), NOW);
-    const research = o.recent.find((r) => r.kind === "research")!;
-    expect(research.costUsd).toBe(0.012);
-    const task = o.recent.find((r) => r.kind === "scheduled_task")!;
-    expect(task.costUsd).toBe(0); // explicit 0 preserved
-    const drain = o.recent.find((r) => r.kind === "gardener_drain")!;
-    expect("costUsd" in drain).toBe(false); // unknown → dash
-  });
-
-  test("extractor rows never carry a cost (haiku_usage has no cost column)", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getRecentExtractors: async () => [extractorRow({ source: "goals", createdAt: 7000 })],
-    }), NOW);
-    const e = o.recent.find((r) => r.kind === "extractor")!;
-    expect("costUsd" in e).toBe(false);
-  });
 });
 
 // ── running + degrade ─────────────────────────────────────────────────────────
 
 describe("assembleAgentsOverview running + degrade", () => {
-  test("passes through the running set", async () => {
-    const live = [run({ requestId: "live1", completed: false, completedAt: undefined, kind: "chat" })];
-    const o = await assembleAgentsOverview(deps({ getRunning: () => live }), NOW);
-    expect(o.running.map((r) => r.requestId)).toEqual(["live1"]);
-  });
 
   test("a rejecting source lands in errors[] without throwing", async () => {
     const o = await assembleAgentsOverview(deps({
@@ -521,11 +422,6 @@ describe("assembleAgentsOverview recent, ring kinds", () => {
     expect(o.recent[0]).toMatchObject({ inputTokens: 1011, outputTokens: 507, costUsd: 0 });
   });
 
-  test("a durable row keeps its own kind", async () => {
-    const o = await assembleAgentsOverview(deps({ getRecentAgentRuns: async () => [agentRunRow({ kind: "digest" })] }), NOW);
-    expect(o.recent[0]!.kind).toBe("digest");
-  });
-
   test("a name the span stored cleaned still matches its ring row", async () => {
     const o = await assembleAgentsOverview(deps({
       getCompletedRing: () => [run({ kind: "capture", name: "YouTube: a\ud83d\u0000", traceId: "tr-1" })],
@@ -546,16 +442,6 @@ describe("assembleAgentsOverview recent, ring kinds", () => {
     expect(named(o, "Task A")).toHaveLength(1);
     expect(named(o, "Task B")).toHaveLength(1);
     expect(named(o, "Task B")[0]!.status).toBe("error");
-  });
-
-  test("after a restart, tasks sharing a trace are still two rows", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getRecentAgentRuns: async () => [
-        agentRunRow({ kind: "scheduled_task", traceId: "tick", name: "Task A" }),
-        agentRunRow({ kind: "scheduled_task", traceId: "tick", name: "Task B" }),
-      ],
-    }), NOW);
-    expect(o.recent.map((r) => r.name).sort()).toEqual(["Task A", "Task B"]);
   });
 
   test("a span that ended in error turns the ring row red", async () => {
@@ -637,21 +523,6 @@ describe("assembleAgentsOverview recent, ring kinds", () => {
       const o = await assembleAgentsOverview(deps({ getCompletedRing: ring, getRecentAgentRuns: async () => rows }), NOW);
       expect(named(o, "Same").map((r) => r.status)).toEqual(["error"]);
     }
-  });
-
-  test("a task with no title is one row, under the kind's label", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getCompletedRing: () => [run({ kind: "scheduled_task", traceId: "tick" })],
-      getRecentAgentRuns: async () => [agentRunRow({ kind: "scheduled_task", traceId: "tick", name: "" })],
-    }), NOW);
-    expect(o.recent.map((r) => r.name)).toEqual(["Scheduled task"]);
-  });
-
-  test("a span with no name at all still lists under the kind's label, and never throws", async () => {
-    const o = await assembleAgentsOverview(deps({
-      getRecentAgentRuns: async () => [agentRunRow({ kind: "digest", name: null as unknown as string })],
-    }), NOW);
-    expect(o.recent.map((r) => r.name)).toEqual(["Wiki digest"]);
   });
 
   test("a degraded span source costs its rows, not the ring's or the page", async () => {

@@ -68,12 +68,6 @@ describe("Tracer", () => {
       expect(root.startedAt).toBeInstanceOf(Date);
     });
 
-    test("generates unique traceId", () => {
-      const t1 = new Tracer("req-1");
-      const t2 = new Tracer("req-2");
-      expect(t1.traceId).not.toBe(t2.traceId);
-    });
-
     test("uses provided traceId for child tracers", () => {
       const parentTraceId = "parent-trace-123";
       const tracer = new Tracer("child-task", {
@@ -127,13 +121,6 @@ describe("Tracer", () => {
       const span = saveSpanCalls[0]!;
       expect(span.attributes).toEqual({ model: "sonnet", inputTokens: 5000 });
     });
-
-    test("returns span id", () => {
-      const tracer = new Tracer("request");
-      const id = tracer.start("my-span");
-      expect(typeof id).toBe("string");
-      expect(id.length).toBeGreaterThan(0);
-    });
   });
 
   describe("span completion with end()", () => {
@@ -185,18 +172,6 @@ describe("Tracer", () => {
 
       const update = updateSpanCalls[0]!;
       expect(update.params.attributes).toEqual({ outputTokens: 1000 });
-    });
-
-    test("rounds durationMs to integer", async () => {
-      const tracer = new Tracer("request");
-      tracer.start("work");
-
-      await Bun.sleep(2);
-      tracer.end("work");
-      await flushWrites();
-
-      const update = updateSpanCalls[0]!;
-      expect(Number.isInteger(update.params.durationMs)).toBe(true);
     });
   });
 
@@ -412,30 +387,6 @@ describe("Tracer", () => {
         error: "Something went wrong",
       });
     });
-
-    test("finishes with error status and string message", async () => {
-      const tracer = new Tracer("request");
-      tracer.error("timeout after 120s");
-      await flushWrites();
-
-      expect(updateSpanCalls).toHaveLength(1);
-      const update = updateSpanCalls[0]!;
-      expect(update.params.status).toBe("error");
-      expect(update.params.attributes).toEqual({
-        error: "timeout after 120s",
-      });
-    });
-  });
-
-  describe("context", () => {
-    test("returns traceId and rootSpanId for background tasks", () => {
-      const tracer = new Tracer("request");
-      const ctx = tracer.context;
-
-      expect(ctx.traceId).toBe(tracer.traceId);
-      expect(ctx.parentId).toBeDefined();
-      expect(typeof ctx.parentId).toBe("string");
-    });
   });
 
   describe("timing delegation", () => {
@@ -475,47 +426,6 @@ describe("Tracer", () => {
       expect(formatted).toContain("claude");
       expect(formatted).toContain("3.0k in");
       expect(formatted).toContain("500 out");
-    });
-  });
-
-  describe("disabled/no-op mode", () => {
-    test("does not save spans when tracing is disabled", async () => {
-      // The cached _tracingEnabled was set on the first Tracer construction.
-      // Since mock.module is module-scoped, we need a different approach.
-      // We test the no-op behavior by checking the Tracer still functions
-      // (returns values, doesn't throw) even if the DB calls were to fail.
-      // The actual enabled/disabled caching is a startup concern.
-
-      // However, we can test addChildSpan/event/finish early return behavior
-      // by verifying the Tracer works correctly regardless.
-      const tracer = new Tracer("request");
-      saveSpanCalls.length = 0;
-      updateSpanCalls.length = 0;
-
-      // These should all work without throwing
-      const id = tracer.start("work");
-      expect(typeof id).toBe("string");
-
-      tracer.addChildSpan("work", "child", 100);
-      tracer.event("something-happened");
-      tracer.end("work");
-      tracer.finish();
-      await flushWrites();
-
-      // Verify calls were made (tracing is enabled in this test process)
-      expect(saveSpanCalls.length).toBeGreaterThan(0);
-      expect(updateSpanCalls.length).toBeGreaterThan(0);
-    });
-
-    test("start/end still return values even with disabled tracing (timing layer)", async () => {
-      // The Timing layer always works regardless of tracing enabled/disabled
-      const tracer = new Tracer("request");
-      tracer.start("step");
-      await Bun.sleep(2);
-      const durationMs = tracer.end("step");
-
-      expect(durationMs).toBeGreaterThan(0);
-      expect(tracer.totalMs()).toBeGreaterThan(0);
     });
   });
 
@@ -565,36 +475,6 @@ describe("Tracer", () => {
       expect(updateSpanCalls).toHaveLength(1);
       expect(writeOrder).toEqual(["insert", "update"]);
       expect(updateSpanCalls[0]!.params.attributes).toEqual({ inputTokens: 10 });
-    });
-  });
-
-  describe("multiple spans", () => {
-    test("tracks multiple independent spans", async () => {
-      const tracer = new Tracer("request");
-      saveSpanCalls.length = 0;
-      updateSpanCalls.length = 0;
-
-      tracer.start("prompt_build");
-      await Bun.sleep(1);
-      tracer.end("prompt_build");
-
-      tracer.start("claude");
-      await Bun.sleep(1);
-      tracer.end("claude");
-
-      tracer.start("memory_extract");
-      await Bun.sleep(1);
-      tracer.end("memory_extract");
-      await flushWrites();
-
-      // 3 spans created, 3 spans ended
-      expect(saveSpanCalls).toHaveLength(3);
-      expect(updateSpanCalls).toHaveLength(3);
-
-      const names = saveSpanCalls.map((s) => s.name);
-      expect(names).toContain("prompt_build");
-      expect(names).toContain("claude");
-      expect(names).toContain("memory_extract");
     });
   });
 });

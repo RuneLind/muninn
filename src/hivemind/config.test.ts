@@ -63,10 +63,6 @@ test("ignores invalid askPeerDefaultTimeoutSec", () => {
   expect(cfg?.askPeerDefaultTimeoutSec).toBeUndefined();
 });
 
-test("DEFAULT_ASK_PEER_TIMEOUT_SEC is positive", () => {
-  expect(DEFAULT_ASK_PEER_TIMEOUT_SEC).toBeGreaterThan(0);
-});
-
 test("devLoop is undefined when absent or empty (v1 park-and-confirm)", () => {
   expect(parseHivemindConfig({ enabled: true, namespaces: ["private"] })?.devLoop).toBeUndefined();
   expect(

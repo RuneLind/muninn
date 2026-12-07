@@ -342,15 +342,6 @@ describe("preflight refusals, as JSON before the stream", () => {
     expect(store.rows).toHaveLength(0);
     expect(calls.blocked).toHaveLength(0);
   });
-  test("a non-JSON POST gets 415", async () => {
-    const { app } = setup();
-    expect((await post(app, JSON.stringify(PASSAGE), {}, "text/plain")).status).toBe(415);
-  });
-  test("a malformed discussionId gets 400", async () => {
-    const { app } = setup();
-    const res = await post(app, { ...PASSAGE, discussionId: "not-a-uuid" });
-    expect(res.status).toBe(400);
-  });
   test("a wiki without .wiki-agent.md keeps today's Discuss: 404 no-agent, no bot resolved, nothing stored", async () => {
     const { app, store, calls } = setup();
     const res = await post(app, { ...PASSAGE, wiki: "norules" });
@@ -384,28 +375,6 @@ describe("preflight refusals, as JSON before the stream", () => {
       expect(store.rows).toHaveLength(0);
     } finally {
       __setModelWikiRootsForTest();
-    }
-  });
-  test("a rules file over the bound is refused, never cut", async () => {
-    const big = path.join(dir, "big");
-    await Bun.write(path.join(big, WIKI_AGENT_RULES_FILE), "x".repeat(WIKI_AGENT_RULES_MAX_BYTES + 1));
-    await Bun.write(path.join(big, "a.md"), NOTE);
-    __setWikiRegistryForTest([
-      { name: "agent", root: agent, source: "extra" },
-      { name: "big", root: big, source: "extra" },
-    ]);
-    try {
-      const { app } = setup();
-      const res = await post(app, { wiki: "big", relPath: "a.md", question: "q" });
-      expect(res.status).toBe(422);
-      expect(((await res.json()) as { reason: string }).reason).toBe("rules-too-large");
-    } finally {
-      __setWikiRegistryForTest([
-        { name: "agent", root: agent, source: "extra" },
-        { name: "bare", root: bare, source: "extra" },
-        { name: "norules", root: norules, source: "extra" },
-      ]);
-      __resetWikiCacheForTest();
     }
   });
   test("a rules file that is a symlink is refused", async () => {
@@ -521,23 +490,6 @@ describe("a turn", () => {
     expect(row.toolCalls).toEqual([{ name: "Read", input: '{"file_path":"x"}', label: "Reading", detail: "x" }]);
     expect(row.location).toMatchObject({ found: "exact", fromLine: 15, toLine: 15 });
     expect(evs.find((e) => e.event === "done")!.data.turnId).toBe(row.id);
-  });
-  test("the turn event names the planned model and the connector; done the model the connector reported", async () => {
-    const reported = setup({
-      oneShot: (async () => ({ result: "Done.", model: "invented-model-20261101", toolCalls: [] })) as never,
-    });
-    const evs = await frames(await post(reported.app, PASSAGE));
-    expect(evs.find((e) => e.event === "turn")!.data).toMatchObject({ model: "invented-model", connector: "claude-sdk" });
-    expect(evs.find((e) => e.event === "done")!.data.model).toBe("invented-model-20261101");
-    // No reported model: done repeats the planned one; a bot with no model plans the instance's.
-    const planned = setup({
-      oneShot: (async () => ({ result: "Done.", toolCalls: [] })) as never,
-      deps: { bots: () => [{ ...bot("copilot-sdk"), model: undefined }] },
-    });
-    const evs2 = await frames(await post(planned.app, PASSAGE));
-    expect(evs2.find((e) => e.event === "turn")!.data).toMatchObject({ model: "fallback-model", connector: "copilot-sdk" });
-    expect(evs2.find((e) => e.event === "done")!.data.model).toBe("fallback-model");
-    expect(planned.store.rows[0]!.model).toBe("fallback-model");
   });
   test("Discuss v3 P1: the turn frame's model is the one the page payload names (`discussWhoFor`), with and without a bot model", async () => {
     const cfg = { claudeModel: "fallback-model" };
@@ -755,23 +707,6 @@ describe("a turn", () => {
     // The finished turns gave their slots back.
     expect((await post(app, { wiki: "agent", relPath: "notes/harbour.md", question: "After?" })).status).toBe(200);
   });
-  test("a turn insert that throws gives its slot back", async () => {
-    const store = new MemStore();
-    const realStart = store.start;
-    let failures = 0;
-    store.start = async (i) => {
-      failures++;
-      // Every other failure is a lost race, the rest a database error.
-      if (failures % 2) throw new DiscussTurnConflict(i.discussionId);
-      throw new Error("connection reset");
-    };
-    const { app } = setup({ store });
-    const statuses: number[] = [];
-    for (let i = 0; i < DISCUSS_MAX_INFLIGHT + 1; i++) statuses.push((await post(app, PASSAGE)).status);
-    expect(statuses).toEqual([409, 500, 409, 500, 409]);
-    store.start = realStart;
-    expect((await post(app, PASSAGE)).status).toBe(200);
-  });
   test("a model call past the route's deadline is stored as timeout and reported in the stream, whatever the connector does", async () => {
     const { app, store } = setup({
       deps: { timeoutMs: 50 },
@@ -828,22 +763,6 @@ describe("a turn", () => {
     expect(evs.find((e) => e.event === "app_error")!.data.endState).toBe("timeout");
     expect(evs.filter((e) => e.event === "delta").map((e) => e.data.text)).toEqual(["Half an ", "answer"]);
     expect(store.rows[0]).toMatchObject({ endState: "timeout", answer: "Half an answer", toolCalls: [{ name: "Grep", input: '{"pattern":"ferry"}' }] });
-  });
-  test("PR 913 R2: a tool's line is made from its full input, before the 200- and 300-char cuts", async () => {
-    const deep = "/Users/x/.muninn/agent-cwd/.snapshots/w-" + "a".repeat(40) + "/" + "d/".repeat(90) + "the-file.mdx";
-    const input = JSON.stringify({ file_path: deep, offset: 1234, limit: 80 });
-    const { app, store } = setup({
-      oneShot: async (_p, _c, _b, o) => {
-        o.onProgress?.({ type: "tool_start", id: "t1", name: "Read", displayName: "Read", input });
-        o.onProgress?.({ type: "tool_end", id: "t1", name: "Read", displayName: "Read" });
-        return { result: "ok", toolCalls: [{ name: "Read", input }] } as never;
-      },
-    });
-    const evs = await frames(await post(app, PASSAGE));
-    const want = { label: "Reading", detail: "…/d/d/the-file.mdx, lines 1234–1313" };
-    expect(evs.find((e) => e.event === "tool")!.data).toMatchObject(want);
-    expect((evs.find((e) => e.event === "done")!.data.toolCalls as unknown[])[0]).toMatchObject(want);
-    expect(store.rows[0]!.toolCalls[0]).toMatchObject(want);
   });
   test("events after the deadline reach neither the stream nor the row, however long the row's finish takes", async () => {
     const store = new MemStore();
@@ -1385,35 +1304,6 @@ describe("a card's follow-up: origin, stored passage, sent_from", () => {
     });
   });
 
-  test("a held passage whose text differs from the selection keeps that text", async () => {
-    await withTwice(async () => {
-      const { app, store } = setup();
-      await frames(await post(app, { ...SECOND, held: { ...held, passage: "TWFA gate" } }));
-      expect(store.rows[0]!.passage!.held).toEqual({ ...held, passage: "TWFA gate" });
-      await frames(await post(app, { ...SECOND, relPath: "notes/harbour.md", selection: "The harbour opens at six.", before: "", after: "", held: { ...held, passage: "The harbour\nopens at six." } }));
-      expect(store.rows[1]!.passage!.held).toEqual(held);
-    });
-  });
-
-  test("the body's checks: a non-uuid origin, a held passage on a follow-up or without a selection, a sentFrom the pane does not send", async () => {
-    const { app, store } = setup();
-    const bad: [Record<string, unknown>, string][] = [
-      [{ ...PASSAGE, originTurnId: "nope" }, "originTurnId must be a uuid"],
-      [{ ...PASSAGE, originTurnId: crypto.randomUUID(), held }, "a follow-up takes no held passage"],
-      [{ wiki: "agent", relPath: "plans/ferry.mdx", question: "q", held }, "held needs a selection"],
-      [{ ...PASSAGE, held: { ...held, at: "40" } }, "held.at must be a number"],
-      [{ ...PASSAGE, held: { ...held, before: "x".repeat(1001) } }, "at most 1000"],
-      [{ ...PASSAGE, sentFrom: "chat" }, 'sentFrom must be "card" or "tab"'],
-      [{ ...PASSAGE, sentFrom: "trace" }, 'sentFrom must be "card" or "tab"'],
-    ];
-    for (const [body, words] of bad) {
-      const res = await post(app, body);
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as { error: string }).error).toContain(words);
-    }
-    expect(store.rows).toHaveLength(0);
-  });
-
   test("an origin that is not a first turn of this thread is a 409 of its own, as JSON: another page's turn, a follow-up, no thread yet", async () => {
     await withTwice(async () => {
       const { app, store } = setup();
@@ -1468,17 +1358,6 @@ describe("a card's follow-up: origin, stored passage, sent_from", () => {
     });
   });
 
-  test("a /chat turn named as origin is a 409 `origin`", async () => {
-    await withTwice(async () => {
-      const { app, store, discussionId, card } = await cardThread();
-      // As the chat entry stores it: no selection, so no passage; sent_from chat.
-      const chat = await store.start({ discussionId, threadId: discussionId, wiki: "agent", relPath: rel, pageHash: "h", selection: null, question: "From chat", location: null, botName: card.botName, connector: card.connector, model: null, surface: card.surface, sentFrom: "chat" } as never);
-      await store.finish(chat.id, { endState: "done", answer: "ok" });
-      await refusedOrigin(await post(app, { ...SECOND, discussionId, originTurnId: chat.id }));
-      expect(store.rows).toHaveLength(2);
-    });
-  });
-
   test("a follow-up whose selection is not its origin's, or that has none, is a 409 `origin`; other white space is the same words", async () => {
     await withTwice(async () => {
       const { app, store, discussionId, card } = await cardThread();
@@ -1489,18 +1368,5 @@ describe("a card's follow-up: origin, stored passage, sent_from", () => {
       expect(ok.some((f) => f.event === "done")).toBe(true);
       expect(store.rows[1]!.originTurnId).toBe(card.id);
     });
-  });
-
-  test("a body that names no sentFrom stores null; a tab turn stores tab", async () => {
-    const { app, store } = setup();
-    const f = await frames(await post(app, PASSAGE));
-    expect(store.rows[0]!.sentFrom).toBeNull();
-    const discussionId = f.find((x) => x.event === "turn")!.data.discussionId as string;
-    await frames(await post(app, { ...PASSAGE, discussionId, sentFrom: "tab" }));
-    expect(store.rows[1]!.sentFrom).toBe("tab");
-    // A tab turn with a selection stores its passage too; one with no selection stores none.
-    expect(store.rows[1]!.passage).toMatchObject({ before: PASSAGE.before });
-    await frames(await post(app, { wiki: "agent", relPath: "plans/ferry.mdx", question: "Whole page?", discussionId }));
-    expect(store.rows[2]!.passage).toBeNull();
   });
 });

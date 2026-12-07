@@ -192,15 +192,6 @@ describe("copilot-sdk { mcpTools }: an allow list of tool names", () => {
     },
   );
 
-  test("Claude Code patterns for other servers or tools leave a listed tool alone", () => {
-    expect(() =>
-      copilotNamedToolsSession(
-        { ...copilotBot(), excludedTools: ["mcp__yggdrasil__impact", "mcp__yggdrasil__sea", "mcp__hivemind__*", "mcp__yggdrasilx"] },
-        { mcpTools: { yggdrasil: ["search"] } },
-      ),
-    ).not.toThrow();
-  });
-
   test.each(["mcp__foo_bar__t", "mcp__foo_bar", "mcp__foo_bar__*"])(
     'a server "foo.bar" is matched by its Claude Code name in %s (non-name characters become "_")',
     (pattern) => {

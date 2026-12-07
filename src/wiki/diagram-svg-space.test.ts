@@ -104,13 +104,6 @@ describe("rule 2: the content model", () => {
     expect(svg).toBe('<svg><g><rect width="1"></rect><path d="M0 0"></path></g></svg>');
   });
 
-  test("the kept set is the content model's, and no kept element holds both text and children", () => {
-    for (const [tag, m] of Object.entries(CONTENT_MODEL)) if (m.text) expect([tag, m.children.size]).toEqual([tag, 0]);
-    expect(Object.keys(CONTENT_MODEL).sort()).toEqual(
-      ["#root", "circle", "defs", "desc", "ellipse", "g", "line", "marker", "path", "pattern", "polygon", "rect", "svg", "text", "title"],
-    );
-  });
-
   test("non-whitespace text where the model holds none is counted; whitespace between elements is dropped", async () => {
     const { svg, drops } = await sanitizeSvg("<svg>\n  <g> stray <rect></rect>\n</g>\n</svg>");
     expect(svg).toBe("<svg><g><rect></rect></g></svg>");

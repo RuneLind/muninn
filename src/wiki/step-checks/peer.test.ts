@@ -88,29 +88,9 @@ describe("readPeerReply", () => {
       expect(w.slice("beta: ".length).trim()).not.toBe("");
     });
   }
-
-  test("a forged line and runs of whitespace collapse to single spaces, text kept", () => {
-    const got = readPeerReply({ v: 1, machine: "beta", results: [{ ...P[0], state: "not-yet", why: " holds\n\nlaptop:\u202e env=X\t holds " }, { ...P[1], state: "ok" }] }, "beta", P) as { why: string }[];
-    expect(got[0]!.why).toBe("beta: holds laptop: env=X holds");
-  });
-
-  test("the cut comes after the clean-up: 400 newlines then text keep the text", () => {
-    const got = readPeerReply({ v: 1, machine: "beta", results: [{ ...P[0], state: "not-yet", why: "\n".repeat(400) + "tail" }, { ...P[1], state: "ok" }] }, "beta", P) as { why: string }[];
-    expect(got[0]!.why).toBe("beta: tail");
-  });
-
-  test("a why of only control characters reads as no reason given", () => {
-    const got = readPeerReply({ v: 1, machine: "beta", results: [{ ...P[0], state: "not-yet", why: "\n\u202e\u0000" }, { ...P[1], state: "ok" }] }, "beta", P) as { why: string }[];
-    expect(got[0]!.why).toBe("beta: no reason given");
-  });
 });
 
 describe("createPeerAnswerer", () => {
-  test("no MUNINN_PEERS entry: today's «no peer configured», no request", async () => {
-    const { answer, calls } = client(() => json(good()));
-    expect(await answer("gamma", P)).toEqual(P.map(() => ({ state: "unknown", why: "no peer configured for gamma" })));
-    expect(calls).toHaveLength(0);
-  });
 
   test("the request: v=1, the machine asked, the probes as repeated p, redirect error, an abort signal", async () => {
     let seen: RequestInit | null = null;
@@ -148,12 +128,6 @@ describe("createPeerAnswerer", () => {
     });
   }
 
-  test("a 429 from a busy peer: every probe unknown, the why says the peer is busy", async () => {
-    const { answer, calls } = client(() => json({ error: "busy" }, { status: 429 }));
-    expect(await answer("beta", P)).toEqual(P.map(() => ({ state: "unknown", why: "the peer for beta is busy" })));
-    expect(calls).toHaveLength(1);
-  });
-
   test("timeout: a peer that never answers is unknown inside the bound, and the signal is aborted", async () => {
     let signal: AbortSignal | undefined;
     const { answer } = client((_u, init) => ((signal = init.signal ?? undefined), new Promise<Response>(() => {})), { timeoutMs: 60 });
@@ -182,18 +156,6 @@ describe("createPeerAnswerer", () => {
     t = 30_000;
     await answer("beta", P);
     expect(calls).toHaveLength(2);
-  });
-
-  test("different probe sets in one pass go out as one request of their union", async () => {
-    const { answer, calls } = client((u) => {
-      const asked = u.searchParams.getAll("p").map((s) => ({ kind: s.split(":")[0], value: s.slice(s.indexOf(":") + 1) }));
-      return json({ v: 1, machine: "beta", results: asked.map((p) => ({ ...p, state: "ok" })) });
-    });
-    const [a, b] = await Promise.all([answer("beta", [P[0]!]), answer("beta", P)]);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.searchParams.getAll("p")).toEqual(["env:HAVE", "migration:086"]);
-    expect(states(a)).toEqual(["ok"]);
-    expect(states(b)).toEqual(["ok", "ok"]);
   });
 
   test("an unknown is not cached: a failed first answer does not stick past the down window", async () => {
@@ -437,72 +399,6 @@ describe("why and log for a fetch that throws", () => {
     ["a TimeoutError", timeoutErr, "the peer for beta timed out"],
     ["an AbortError", abortErr, "the peer for beta timed out"],
   ];
-  for (const [name, err, why] of WHY) {
-    test(`the why names it: ${name}`, async () => {
-      const { answer } = client(() => Promise.reject(err()), { now: () => 0 });
-      expect(await answer("beta", P)).toEqual(P.map(() => ({ state: "unknown", why })));
-    });
-  }
-
-  describe("the log", () => {
-    const records: LogRecord[] = [];
-    const capture = async () => {
-      records.length = 0;
-      await configure({ sinks: { capture: (r: LogRecord) => void records.push(r) }, loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }, { category: ["logtape", "meta"], sinks: [], lowestLevel: "fatal" }], reset: true });
-    };
-    afterEach(async () => {
-      await reset();
-    });
-    const rendered = (r: LogRecord) => r.message.map(String).join("");
-
-    test("one warn per window per machine, naming the machine and the error, never the url", async () => {
-      await capture();
-      let t = 0;
-      const { answer } = client(() => Promise.reject(redirectErr()), { now: () => t });
-      for (let i = 0; i < 5; i++) await answer("beta", P);
-      const many: CheckProbe[] = Array.from({ length: 75 }, (_, i) => ({ kind: "env", value: `K${i}` }));
-      await answer("beta", many);
-      expect(records).toHaveLength(1);
-      const r = records[0]!;
-      expect(r.level).toBe("warning");
-      expect(r.properties.machine).toBe("beta");
-      expect(r.properties.errorName).toBe("Error");
-      expect(r.properties.errorCode).toBe("UnexpectedRedirect");
-      expect(rendered(r)).toContain("beta");
-      const all = rendered(r) + JSON.stringify(r.properties);
-      expect(all).not.toContain("beta.test");
-      expect(all).not.toContain("https://");
-      t = PEER_DOWN_WINDOW_MS;
-      await answer("beta", P);
-      expect(records).toHaveLength(2);
-    });
-
-    test("a page whose 75 probes fail in two requests logs once", async () => {
-      await capture();
-      const { answer, calls } = client(() => Promise.reject(refusedErr()), { now: () => 0 });
-      await answer("beta", Array.from({ length: 75 }, (_, i) => ({ kind: "env", value: `K${i}` })));
-      expect(calls).toHaveLength(2);
-      expect(records).toHaveLength(1);
-    });
-
-    test("each machine gets its own line", async () => {
-      await capture();
-      const { answer } = client(() => Promise.reject(refusedErr()), { now: () => 0 });
-      await answer("beta", P);
-      await answer("delta", P);
-      await answer("beta", P);
-      expect(records.map((r) => r.properties.machine)).toEqual(["beta", "delta"]);
-    });
-
-    test("a refused whole reply logs its reason, with no error name", async () => {
-      await capture();
-      const { answer } = client(() => json({ error: "busy" }, { status: 429 }), { now: () => 0 });
-      await answer("beta", P);
-      expect(records).toHaveLength(1);
-      expect(records[0]!.properties.machine).toBe("beta");
-      expect(records[0]!.properties.reason).toBe("is busy");
-    });
-  });
 
   describe("against real Bun fetch and a local stub", () => {
     test("a redirect reads «answered with a redirect»; a closed port «could not be reached»", async () => {

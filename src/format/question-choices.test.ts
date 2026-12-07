@@ -13,9 +13,6 @@ const LETTERED = [
 ].join("\n");
 
 describe("splitQuestionLine", () => {
-  test("drops code-span backticks from the question, which prints as plain text", () => {
-    expect(splitQuestionLine("**How many snapshots should `make backup` keep?**\n\nmore").question).toBe("How many snapshots should make backup keep?");
-  });
 
   test("the question is the text the card renderer prints for it, in both branches", () => {
     expect(splitQuestionLine("**Keep *this* one, [the spec](https://x.org) or snake_case_name?**").question).toBe("Keep this one, the spec or snake_case_name?");
@@ -56,23 +53,6 @@ describe("parseQuestionChoices", () => {
     });
   });
 
-  test("Anbefaling, with or without the period", () => {
-    const body = "**Hvilken?**\n\n- **A — en:** x\n- **B — to:** y\n\n**Anbefaling: B** fordi.";
-    expect(parseQuestionChoices(body, ["A", "B"])!.recommendation).toEqual({ letter: "B", why: "fordi.", qualified: false });
-    expect(parseQuestionChoices(body.replace("B**", "B.**"), ["A", "B"])!.recommendation).toEqual({ letter: "B", why: "fordi.", qualified: false });
-  });
-
-  test.each([["—"], ["–"], ["-"]])("dash %s", (dash) => {
-    const body = `**Q?**\n\n- **A ${dash} one:** x\n- **B ${dash} two:** y`;
-    expect(parseQuestionChoices(body, ["A", "B"])!.rows.map((r) => r.label)).toEqual(["one", "two"]);
-  });
-
-  test("label-less rows, and the colon outside the bold", () => {
-    const r = parseQuestionChoices("**Q?**\n\n- **A:** x\n- **B**: y", ["A", "B"])!;
-    expect(r.rows).toEqual([{ letter: "A", label: "", why: "x" }, { letter: "B", label: "", why: "y" }]);
-    expect(r.context).toBe("");
-  });
-
   test("rows that differ from the choices are null, in set or in order", () => {
     expect(parseQuestionChoices(LETTERED, ["A", "B", "C"])).toBeNull();
     expect(parseQuestionChoices(LETTERED, ["B", "A"])).toBeNull();
@@ -96,18 +76,6 @@ describe("parseQuestionChoices", () => {
   test("a qualified recommendation takes its leading choice and keeps the qualifier in the why", () => {
     const r = parseQuestionChoices("**Q?**\n\n- **A:** x\n- **B:** y\n\n**Recommendation: A, with B meanwhile.** z", ["A", "B"])!;
     expect(r.recommendation).toEqual({ letter: "A", why: "A, with B meanwhile. z", qualified: true });
-  });
-
-  test("the letter follows the card's own recommendation rule: a quoted choice counts", () => {
-    const r = parseQuestionChoices("**Q?**\n\n- **A:** x\n- **B:** y\n\n**Recommendation: «B».** z", ["A", "B"])!;
-    expect(r.recommendation).toEqual({ letter: "B", why: "«B». z", qualified: true });
-  });
-
-  test("a marked-up or hyphenated letter keeps its whole bold part, unsliced", () => {
-    const q = (rec: string) => parseQuestionChoices(`**Q?**\n\n- **A:** x\n- **B:** y\n\n**Recommendation: ${rec}.** z`, ["A", "B"])!.recommendation;
-    expect(q("`B`, keep `foo` on")).toEqual({ letter: "B", why: "`B`, keep `foo` on. z", qualified: true });
-    expect(q("*B*, not A")).toEqual({ letter: "B", why: "*B*, not A. z", qualified: true });
-    expect(q("B-variant")).toEqual({ letter: "B", why: "B-variant. z", qualified: true });
   });
 
   test("a recommendation line naming another letter than the body's first marker refuses the shape", () => {

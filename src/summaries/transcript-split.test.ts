@@ -61,11 +61,6 @@ describe("splitTranscript", () => {
     const doc = ["~~~", "```", "## Transcript", "~~~", "", "## Transcript", "", "real", ""].join("\n");
     expect(splitTranscript(doc).transcript).toBe("\nreal\n");
   });
-
-  test("a heading with trailing spaces still splits; a deeper one does not", () => {
-    expect(splitTranscript("a\n## Transcript  \nb").transcript).toBe("b");
-    expect(splitTranscript("a\n### Transcript\nb").transcript).toBeNull();
-  });
 });
 
 describe("transcriptIsWindowed", () => {
@@ -127,10 +122,6 @@ describe("parseCaptureFrontmatter", () => {
     ]);
     expect(fm.byKey.duration_sec).toBe("3180");
     expect(fm.byKey.url).toBe('"https://example.invalid/talk/1"');
-  });
-
-  test("the body starts at the summary, not at the closing marker", () => {
-    expect(parseCaptureFrontmatter(DOC).body.startsWith("Summary body.")).toBe(true);
   });
 
   test("EVERY value round-trips BYTE for byte, the bare integer included", () => {

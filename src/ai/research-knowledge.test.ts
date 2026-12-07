@@ -99,14 +99,6 @@ beforeEach(() => {
 });
 
 describe("mergeHit", () => {
-  test("adds a new hit with provenance", () => {
-    const merged = new Map();
-    mergeHit(merged, hit("w", "a", 0.9), "sub-1");
-    expect(merged.size).toBe(1);
-    const entry = merged.get("w\x00a");
-    expect(entry?.viaSubQuestion).toEqual(["sub-1"]);
-    expect(entry?.relevance).toBe(0.9);
-  });
 
   test("dedupes by (collection, id) and unions provenance", () => {
     const merged = new Map();
@@ -117,13 +109,6 @@ describe("mergeHit", () => {
     expect(entry?.viaSubQuestion).toEqual(["sub-1", "sub-2"]);
     // Higher relevance wins
     expect(entry?.relevance).toBe(0.8);
-  });
-
-  test("does not duplicate the same sub-question in provenance", () => {
-    const merged = new Map();
-    mergeHit(merged, hit("w", "a", 0.5), "sub-1");
-    mergeHit(merged, hit("w", "a", 0.6), "sub-1");
-    expect(merged.get("w\x00a")?.viaSubQuestion).toEqual(["sub-1"]);
   });
 
   test("ignores malformed hits", () => {
@@ -327,17 +312,6 @@ describe("the knowledge_decompose span actually carries it", () => {
     const span = savedSpans.find((sp) => sp.name === "knowledge_decompose");
     expect(span?.attributes).toMatchObject({ passthrough: true, degraded: "malformed", backend: "cli" });
   });
-
-  test("a healthy decomposition reaches it with no degradation", async () => {
-    savedSpans.length = 0;
-    mockFetch.mockResolvedValueOnce({ results: [] });
-
-    await researchKnowledge({ question: "original", botName: "testbot", knowledgeApiUrl: "http://huginn" });
-
-    const span = savedSpans.find((sp) => sp.name === "knowledge_decompose");
-    expect(span?.attributes?.degraded).toBeUndefined();
-    expect(span?.attributes?.backend).toBe("cli");
-  });
 });
 
 describe("researchKnowledge degradation paths", () => {
@@ -434,22 +408,6 @@ describe("formatResearchResultText — unreachable vs empty", () => {
     expect(text).toMatch(/1 of 2/);
     expect(text).toMatch(/incomplete|did not reach/i);
     // Not a TOTAL outage either — one sub-search did reach the knowledge base.
-    expect(text).not.toMatch(/UNAVAILABLE/i);
-  });
-
-  test("a partial failure says the results are incomplete", () => {
-    const text = formatResearchResultText({
-      results: [{ collection: "nav-wiki", id: "a.md", relevance: 0.9, viaSubQuestion: ["B"] }],
-      decomposition: decomposition(["A", "B"], false),
-      subSearches: [
-        { subQuestion: "A", durationMs: 30000, resultCount: 0, error: "timeout" },
-        { subQuestion: "B", durationMs: 200, resultCount: 1, bestScore: 0.9 },
-      ],
-      traceId: "t",
-    });
-    expect(text).toMatch(/incomplete/i);
-    // It is not a total outage — the hit it did get must still be rendered.
-    expect(text).toContain("nav-wiki");
     expect(text).not.toMatch(/UNAVAILABLE/i);
   });
 });

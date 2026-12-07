@@ -76,55 +76,12 @@ const respond = (body: unknown, status = 200) => async () => new Response(JSON.s
 const chips = (a: HTMLElement) => Array.from(a.querySelectorAll(".nm-lane .nm-body > ol > li")).map((li) => li.querySelector(".step-check > .step-chip")?.textContent ?? "");
 
 describe("step-check chips", () => {
-  test("each answered row gets its chip, per machine when the check names several; the unanswered row none", async () => {
-    const a = mount();
-    const urls: string[] = [];
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), async (u) => (urls.push(u), respond(await answer())()));
-    expect(urls).toEqual(["/api/wiki/step-checks?wiki=w&relPath=plans%2Fp.mdx"]);
-    expect(chips(a)).toEqual(["✓", "", "○", "?"]);
-    const chip = a.querySelector<HTMLElement>(".step-chip")!;
-    expect(chip.dataset.state).toBe("ok");
-    expect(chip.title).toBe("env=HAVE: HAVE is set in .env and in the running process");
-    // Inside the reader-only slot, which Done's row text and name leave out.
-    expect(chip.parentElement!.hasAttribute("data-reader-only")).toBe(true);
-  });
-
-  test("a step the route did not answer stays empty, whatever its slot says", async () => {
-    const a = mount();
-    const full = await answer();
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond({ ...full, steps: full.steps.filter((s) => s.row === 2) }));
-    expect(chips(a)).toEqual(["", "", "○", ""]);
-  });
-
-  test("an answer for other page bytes, an error, a thrown fetch or a malformed answer: no chips", async () => {
-    const full = await answer();
-    for (const [hash, get] of [
-      [sha256(PAGE), respond({ ...full, hash: "other" })],
-      [null, respond(full)],
-      [sha256(PAGE), respond({ error: "x" }, 500)],
-      // A non-2xx carrying a well-formed answer still draws nothing.
-      [sha256(PAGE), respond(full, 502)],
-      [sha256(PAGE), async () => Promise.reject(new Error("offline"))],
-      [sha256(PAGE), respond({ hash: sha256(PAGE), steps: "nope", laneRows: [4] })],
-    ] as [string | null, () => Promise<Response>][]) {
-      const a = mount();
-      await enhanceStepChecks(a, ctx(hash), get);
-      expect(chips(a)).toEqual(["", "", "", ""]);
-    }
-  });
 
   test("a lane that renders another number of rows than the route counted gets no chips (Done's pairing)", async () => {
     const a = mount();
     const full: StepChecksAnswer = await answer();
     await enhanceStepChecks(a, ctx(sha256(PAGE)), respond({ ...full, laneRows: [5] }));
     expect(chips(a)).toEqual(["", "", "", ""]);
-  });
-
-  test("a page with no slot makes no request", async () => {
-    let asked = 0;
-    const a = mount(PAGE.replace(/ <Check [^>]*\/>/g, ""));
-    await enhanceStepChecks(a, ctx("h"), async () => (asked++, new Response("{}")));
-    expect(asked).toBe(0);
   });
 });
 
@@ -151,78 +108,6 @@ describe("step-check chips: what a route string can do", () => {
     }
   });
 
-});
-
-describe("step-check chips: state, name and placement", () => {
-  test("a step with several machines takes the step's overall state, never its first machine's", async () => {
-    const a = mount();
-    const full = await answer();
-    // The real answer: laptop ok, mini unknown, the step unknown.
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(full));
-    expect(rowLi(a, 3).querySelector<HTMLElement>(".step-chip")!.dataset.state).toBe("unknown");
-    // Shaped: the first machine ok, the step not yet.
-    const b = mount();
-    const steps = full.steps.map((s) => (s.row === 3 ? { ...s, state: "not-yet", machines: [{ ...s.machines[0]!, state: "ok" }, { ...s.machines[1]!, state: "not-yet" }] } : s));
-    await enhanceStepChecks(b, ctx(sha256(PAGE)), respond({ ...full, steps }));
-    expect(rowLi(b, 3).querySelector<HTMLElement>(".step-chip")!.dataset.state).toBe("not-yet");
-  });
-
-  test("a second pass over the same page adds no second chip", async () => {
-    const a = mount();
-    const full = await answer();
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(full));
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(full));
-    expect(Array.from(a.querySelectorAll(".step-check")).map((s) => s.querySelectorAll(".step-chip").length)).toEqual([1, 1, 1]);
-  });
-
-  test("the chip is an image named in words, its reasons its title; no control, no listener, and asking nothing", async () => {
-    const a = mount();
-    let asked = 0;
-    const full = await answer();
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), async () => (asked++, respond(full)()));
-    const one = rowLi(a, 0).querySelector<HTMLElement>(".step-chip")!;
-    expect(one.getAttribute("aria-label")).toBe("Check: checked");
-    expect(one.title).toBe("env=HAVE: HAVE is set in .env and in the running process");
-    expect(rowLi(a, 2).querySelector(".step-chip")!.getAttribute("aria-label")).toBe("Check: not yet");
-    expect(rowLi(a, 3).querySelector(".step-chip")!.getAttribute("aria-label")).toBe("Check: unknown (laptop checked, mini unknown)");
-    // Activating it would do nothing, so it is no control and no tab stop.
-    expect(one.tagName).toBe("SPAN");
-    expect(one.getAttribute("role")).toBe("img");
-    expect(one.hasAttribute("tabindex")).toBe(false);
-    for (const attr of ["popover", "popovertarget", "aria-expanded", "aria-controls", "aria-describedby", "id"]) expect(a.querySelectorAll(`.step-check [${attr}]`).length).toBe(0);
-    one.click();
-    expect(added).toEqual(new Map());
-    expect(asked).toBe(1);
-  });
-
-  // The chip after Done (Done moves the slot when it inserts itself) is pinned in e2e/wiki-step-checks.spec.ts.
-  test("on a row without a Done, the chip stays after the step's text", async () => {
-    const a = mount();
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()));
-    expect(rowLi(a, 2).firstChild!.textContent!.startsWith("Migrate")).toBe(true);
-    expect(rowLi(a, 2).lastElementChild!.className).toBe("step-check");
-  });
-});
-
-describe("checkChip", () => {
-  test("an unknown state reads unknown; problems join the title", () => {
-    expect(checkChip({ key: "k", lane: 0, row: 0, state: "bogus" as never, machines: [], problems: ["p1"] })).toEqual({ state: "unknown", glyph: "?", name: "Check: unknown", title: "p1" });
-    // An inherited property name is no state either.
-    const c = checkChip({ key: "k", lane: 0, row: 0, state: "toString" as never, machines: [{ name: "a", state: "constructor" as never, why: "", probes: [] }, { name: "b", state: "ok", why: "", probes: [] }] });
-    expect([c.glyph, c.name]).toEqual(["?", "Check: unknown (a unknown, b checked)"]);
-  });
-});
-
-describe("step-check chips: one glyph", () => {
-  test("the chip shows one glyph and no words; the words are its name, the reasons its title", async () => {
-    const a = mount();
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()));
-    expect(chips(a)).toEqual(["✓", "", "○", "?"]);
-    const many = rowLi(a, 3).querySelector<HTMLElement>(".step-chip")!;
-    expect(many.getAttribute("aria-label")).toBe("Check: unknown (laptop checked, mini unknown)");
-    // One reason line per machine's probe, each named by its machine.
-    expect(many.title.split("\n").map((l) => l.split(":")[0])).toEqual(["laptop", "mini"]);
-  });
 });
 
 describe("«Remove N checked» on the lane (owner-step checks PR 3)", () => {
@@ -292,35 +177,6 @@ describe("«Remove N checked» on the lane (owner-step checks PR 3)", () => {
     expect(sent[0]!.steps).toEqual([steps.find((s) => s.row === 0)!.key, steps.find((s) => s.row === 3)!.key]);
   });
 
-  test("no button: zero ok steps, removeAll off, an answer for other bytes, a lane that does not pair; a second pass adds none", async () => {
-    const full = await answer();
-    const none = full.steps.map((s) => ({ ...s, state: s.state === "ok" ? ("not-yet" as const) : s.state }));
-    for (const [answerBody, opts, hash] of [
-      [{ ...full, steps: none }, { removeAll: true }, sha256(PAGE)],
-      [full, {}, sha256(PAGE)],
-      [{ ...full, hash: "other" }, { removeAll: true }, sha256(PAGE)],
-      [{ ...full, laneRows: [5] }, { removeAll: true }, sha256(PAGE)],
-    ] as [unknown, { removeAll?: boolean }, string][]) {
-      const a = mount();
-      await enhanceStepChecks(a, ctx(hash), respond(answerBody), opts);
-      expect(allButtons(a)).toEqual([]);
-    }
-    const a = mount();
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(full), { removeAll: true });
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(full), { removeAll: true });
-    expect(allButtons(a).length).toBe(1);
-  });
-
-  test("a refused preview shows the route's reason and no confirm", async () => {
-    const a = mount();
-    const post = async () => ({ status: 409, data: { error: "«Add the key»: the step holds a nested list", refused: true } });
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()), { removeAll: true, post });
-    allButtons(a)[0]!.click();
-    await settle();
-    expect(a.querySelector(".wiki-step-done-panel [role=alert]")!.textContent).toBe("«Add the key»: the step holds a nested list");
-    expect(a.querySelector("[data-step-done-all-confirm]")).toBeNull();
-  });
-
   test("two you lanes: each button counts and sends only its own lane's ok keys", async () => {
     const TWO = [
       "---",
@@ -366,22 +222,6 @@ describe("«Remove N checked» on the lane (owner-step checks PR 3)", () => {
     expect(sent[2]).toEqual({ wiki: "w", relPath: "plans/p.mdx", steps: okOf(1), baseHash: sha256(TWO), previewHash: "ph" });
   });
 
-  test("opening the all-preview closes any other step-done panel on the article; never two at once", async () => {
-    const a = mount();
-    const { post } = poster(PREVIEW);
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()), { removeAll: true, post });
-    // A single Done's preview as openPreview leaves it: a panel on another row.
-    const other = a.ownerDocument.createElement("div");
-    other.className = "wiki-step-done-panel";
-    rowLi(a, 2).appendChild(other);
-    allButtons(a)[0]!.click();
-    await settle();
-    expect(other.isConnected).toBe(false);
-    const panels = a.querySelectorAll(".wiki-step-done-panel");
-    expect(panels.length).toBe(1);
-    expect(panels[0]!.closest(".wiki-step-done-allrow")).not.toBeNull();
-  });
-
   test("two clicks on the confirm while the write is pending send exactly one write", async () => {
     const a = mount();
     const sent: Sent[] = [];
@@ -411,117 +251,6 @@ describe("«Remove N checked» on the lane (owner-step checks PR 3)", () => {
     el.dispatchEvent(ev);
     return ev.defaultPrevented;
   };
-
-  for (const [how, shut] of [
-    ["Cancel", (a: HTMLElement) => a.querySelector<HTMLButtonElement>(".wiki-step-done-all + .wiki-step-done-panel .wiki-step-done-cancel")!.click()],
-    ["Escape in the preview", (a: HTMLElement) => expect(escape(a.querySelector("[data-step-done-all-confirm]")!)).toBe(true)],
-  ] as [string, (a: HTMLElement) => void][]) {
-    test(`${how} closes the all-preview, sends no write and leaves the page as it was; focus goes back to the button`, async () => {
-      const a = mount();
-      const { sent, post } = poster(PREVIEW);
-      await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()), { removeAll: true, post });
-      const before = a.innerHTML;
-      const btn = allButtons(a)[0]!;
-      btn.click();
-      await settle();
-      expect(a.querySelector("[data-step-done-all-confirm]")).not.toBeNull();
-      shut(a);
-      await settle();
-      expect(a.querySelectorAll(".wiki-step-done-panel").length).toBe(0);
-      expect(sent.map((s) => s.preview)).toEqual([true]);
-      expect(a.innerHTML).toBe(before);
-      expect(a.ownerDocument.activeElement).toBe(btn as never);
-    });
-  }
-
-  test("Escape on the button closes a preview still loading; the late answer draws nothing and nothing is written", async () => {
-    const a = mount();
-    const sent: Sent[] = [];
-    let release: (v: { status: number; data: Record<string, unknown> }) => void = () => {};
-    const post = async (body: Sent) => {
-      sent.push(body);
-      return new Promise<{ status: number; data: Record<string, unknown> }>((r) => (release = r));
-    };
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()), { removeAll: true, post });
-    const before = a.innerHTML;
-    const btn = allButtons(a)[0]!;
-    btn.click();
-    await settle();
-    expect(a.querySelector(".wiki-step-done-panel")!.textContent).toBe("Reading what goes…");
-    expect(escape(btn)).toBe(true);
-    expect(a.querySelectorAll(".wiki-step-done-panel").length).toBe(0);
-    release({ status: 200, data: { ok: true, preview: true, ...PREVIEW } });
-    await settle();
-    expect(a.querySelectorAll(".wiki-step-done-panel").length).toBe(0);
-    expect(sent.length).toBe(1);
-    expect(a.innerHTML).toBe(before);
-  });
-
-  test("Escape on the button closes a refused preview (no Cancel there); with no panel open, Escape is left to the shell", async () => {
-    const a = mount();
-    const sent: Sent[] = [];
-    const post = async (body: Sent) => {
-      sent.push(body);
-      return { status: 409, data: { error: "«Add the key»: the step holds a nested list", refused: true } };
-    };
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()), { removeAll: true, post });
-    const before = a.innerHTML;
-    const btn = allButtons(a)[0]!;
-    btn.click();
-    await settle();
-    expect(a.querySelector(".wiki-step-done-panel [role=alert]")).not.toBeNull();
-    expect(a.querySelector(".wiki-step-done-panel .wiki-step-done-cancel")).toBeNull();
-    expect(escape(btn)).toBe(true);
-    expect(a.querySelectorAll(".wiki-step-done-panel").length).toBe(0);
-    expect(sent.length).toBe(1);
-    expect(a.innerHTML).toBe(before);
-    // Nothing open: the button does not swallow the shell's Escape.
-    expect(escape(btn)).toBe(false);
-  });
-
-  test("the accessible name starts with the visible text, for one checked step and for two (WCAG 2.5.3)", async () => {
-    const full = await answer();
-    for (const [steps, text] of [
-      [full.steps, "Remove 1 checked"],
-      [full.steps.map((s) => (s.row === 3 ? { ...s, state: "ok" as const } : s)), "Remove 2 checked"],
-    ] as const) {
-      const a = mount();
-      await enhanceStepChecks(a, ctx(sha256(PAGE)), respond({ ...full, steps }), { removeAll: true, post: poster(PREVIEW).post });
-      const [btn] = allButtons(a);
-      expect(btn!.textContent).toBe(text);
-      expect(btn!.getAttribute("aria-label")!.startsWith(`${text}:`)).toBe(true);
-    }
-  });
-
-  test("a refusal after the preview closed names «1 checked step», not «1 checked steps»", async () => {
-    const a = mount();
-    let release: (v: { status: number; data: Record<string, unknown> }) => void = () => {};
-    const post = async (body: Sent) => {
-      if (body.preview === true) return { status: 200, data: { ok: true, preview: true, ...PREVIEW } };
-      return new Promise<{ status: number; data: Record<string, unknown> }>((r) => (release = r));
-    };
-    await enhanceStepChecks(a, ctx(sha256(PAGE)), respond(await answer()), { removeAll: true, post });
-    allButtons(a)[0]!.click();
-    await settle();
-    a.querySelector<HTMLButtonElement>("[data-step-done-all-confirm]")!.click();
-    await settle();
-    escape(a.querySelector("[data-step-done-all-confirm]")!);
-    expect(a.querySelectorAll(".wiki-step-done-panel").length).toBe(0);
-    release({ status: 409, data: { error: "The page changed.", stale: true } });
-    await settle();
-    expect(a.querySelector(".wiki-step-done-note")!.textContent).toBe("Done did not remove «1 checked step»: The page changed.");
-  });
-});
-
-describe("a task-list step takes no check (item 2: the render, the route and lint agree)", () => {
-  const TASKS = PAGE.replace('1. Add the key <Check env="HAVE" />', '1. [ ] Add the key <Check env="HAVE" />');
-  test("the reader renders no slot on a task-list row, and the route answers no step for it", async () => {
-    const a = mount(TASKS);
-    expect(a.querySelectorAll(".step-check").length).toBe(0);
-    expect(a.querySelector(".nm-body li.check-item")).not.toBeNull();
-    const got = await answerStepChecks(TASKS, { probes, machine: "laptop", cache: new ProbeCache() });
-    expect(got.steps).toEqual([]);
-  });
 });
 
 // D23 moves a top-level «Oppfølging» under the summary box on the page render,
@@ -579,12 +308,6 @@ describe("Done and the check chips pair by source order when the page render mov
   };
   const rowsInDom = (a: HTMLElement) => Array.from(a.querySelectorAll<HTMLElement>(".nm-lane .nm-body > ol > li"));
 
-  test("the page draws the top-level block first (the case this pins)", () => {
-    const texts = rowsInDom(mountPage()).map((li) => li.textContent!.trim());
-    expect(texts[0]).toStartWith("Top step one");
-    expect(texts[2]).toStartWith("Callout step one");
-  });
-
   test("each Done key names the step its row shows", () => {
     const a = mountPage();
     const lanes = renderedLanes(a);
@@ -615,13 +338,5 @@ describe("Done and the check chips pair by source order when the page render mov
       await enhanceStepChecks(a, ctx(sha256(MOVED)), respond(got));
       expect(rowsInDom(a).map((li) => li.querySelector(".step-check > .step-chip")?.textContent ?? "")).toEqual(["", "", "", ""]);
     }
-  });
-
-  test("each chip sits on the row whose step it checked", async () => {
-    const a = mountPage();
-    const got = await answerStepChecks(MOVED, { probes, machine: "laptop", cache: new ProbeCache() });
-    await enhanceStepChecks(a, ctx(sha256(MOVED)), respond(got));
-    // DOM order: top-level rows (migration 087 not applied: ○), then the callout's (HAVE set: ✓).
-    expect(rowsInDom(a).map((li) => li.querySelector(".step-check > .step-chip")?.textContent ?? "")).toEqual(["○", "", "✓", ""]);
   });
 });

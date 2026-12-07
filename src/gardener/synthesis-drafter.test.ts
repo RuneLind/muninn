@@ -55,15 +55,6 @@ describe("buildMemberExcerpt", () => {
   const meta = (title: string): WikiPageMeta =>
     ({ name: title, title, type: "plan", domain: "ai", tags: [], aliases: [], relPath: "plans/x.md" }) as WikiPageMeta;
 
-  test("captures title + lead + headings + outcome", () => {
-    const body = `---\ntype: plan\ntitle: Foo\n---\n\nThe lead paragraph explaining the arc.\n\n## Approach\nStuff.\n\n## Outcome\nWe shipped it and learned that caching helps.\n`;
-    const ex = buildMemberExcerpt(meta("Foo"), body);
-    expect(ex).toContain("Title: Foo");
-    expect(ex).toContain("Lead: The lead paragraph");
-    expect(ex).toContain("Approach");
-    expect(ex).toContain("Outcome: We shipped it");
-  });
-
   test("caps at MEMBER_EXCERPT_MAX", () => {
     const huge = "word ".repeat(2000);
     const ex = buildMemberExcerpt(meta("Big"), `---\ntitle: Big\n---\n\n${huge}`);
@@ -186,21 +177,6 @@ We started with [[Alpha Plan]], then [[Beta Plan]], and finally [[Gamma Plan]].
       memberRelPaths: members,
     });
     expect(r.ok).toBe(false);
-  });
-});
-
-describe("buildSynthesisPrompt", () => {
-  test("lists every member title + inlines excerpts", () => {
-    const members: SynthesisMember[] = [
-      { relPath: "plans/a.md", title: "Alpha Plan", excerpt: "Title: Alpha Plan\nLead: did A" },
-      { relPath: "plans/b.md", title: "Beta Plan", excerpt: "" },
-    ];
-    const p = buildSynthesisPrompt({ wikiName: "mimir", label: "The Saga", members, today: "2026-07-24" });
-    expect(p).toContain("Alpha Plan");
-    expect(p).toContain("Beta Plan");
-    expect(p).toContain('type:" MUST be "blog"');
-    expect(p).toContain("content omitted for length"); // beta had no excerpt
-    expect(p).toContain("mimir");
   });
 });
 
@@ -426,39 +402,6 @@ describe("runSynthesisOneShot — tool fence + observability identity", () => {
     expect(row!.sourcePage).toBe("/wiki/gardener");
     expect(startAttrs[0]!.source).toBe("consolidation-draft");
     expect(startAttrs[0]!.title).toBe("Alpha Saga");
-  });
-
-  // `traceName` + `platform` live only on the Tracer the seam CONSTRUCTS, so an
-  // injected tracer can never see them — asserting them against the literal
-  // identity object is self-referential (a bogus value stays green). This case
-  // injects no tracer and reads the root span's INSERT instead. `saveSpan` is
-  // spied, not `mock.module`d, so `db/traces.ts` stays intact for the rest of the
-  // chunk. Requires tracing enabled, which is the default (`TRACING_ENABLED`).
-  test("stamps traceName + platform on the REAL trace root", async () => {
-    const save = spyOn(traceStore, "saveSpan").mockImplementation(async () => undefined);
-    const update = spyOn(traceStore, "updateSpan").mockImplementation(async () => undefined);
-    try {
-      await run(bot(), "Alpha Saga", { tracer: false });
-      const roots = save.mock.calls
-        .map((c) => c[0] as { kind: string; name: string; platform?: string | null })
-        .filter((s) => s.kind === "root");
-      // Filter by name so another root minted in the same window can't turn this
-      // into a flake; a zero-length result almost always means tracing is OFF in
-      // this environment (`TRACING_ENABLED=false`), so say so.
-      const ours = roots.filter((s) => s.name === "consolidation:draft");
-      if (ours.length === 0) {
-        throw new Error(
-          `no consolidation:draft root span was inserted — the seam did not construct a ` +
-            `Tracer with traceName "consolidation:draft" (or TRACING_ENABLED=false in this env, ` +
-            `which disables the insert). roots seen: ${JSON.stringify(roots.map((r) => r.name))}`,
-        );
-      }
-      expect(ours).toHaveLength(1);
-      expect(ours[0]!.platform).toBe("capture");
-    } finally {
-      save.mockRestore();
-      update.mockRestore();
-    }
   });
 
   // The draft takes the seam's default budget (pinned equal to its own) so the

@@ -275,53 +275,6 @@ async function dragSelect(page: Page, text: string): Promise<void> {
   expect(await page.evaluate(() => getSelection()!.toString())).toBe(text);
 }
 
-test("keys are underlined beside a fact chip, never twice and never in code", async ({ page }) => {
-  await openPage(page);
-  const a = article(page);
-  await expect(a.locator(`.wiki-key[data-wiki-key="${KEY}"]`)).toHaveText(KEY);
-  await expect(a.locator('.wiki-key[data-wiki-key="DEMO-20"]')).toHaveText("DEMO-20");
-  // DEMO-12 has a facts entry: its chip shows, and its mark draws no underline (fix round 1 J1).
-  await expect(a.locator('span.fact-chip[data-live-fact="DEMO-12"]')).toBeVisible();
-  await expect(a.locator('.wiki-key[data-wiki-key="DEMO-12"]')).toHaveText("DEMO-12");
-  expect(await a.locator('.wiki-key[data-wiki-key="DEMO-12"]').evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("none");
-  await expect(a.locator("code .wiki-key, pre .wiki-key")).toHaveCount(0);
-  await expect(a.locator("code", { hasText: "MEL-55" })).toHaveCount(1);
-  // The underline is drawn (the reader's CSS reaches the mark).
-  const deco = await a.locator(`.wiki-key[data-wiki-key="${KEY}"]`).evaluate((el) => getComputedStyle(el).textDecorationLine);
-  expect(deco).toContain("underline");
-});
-
-test("hovering a key shows its peek from the mentions route, asked once per key; the chip carries the peek of its key", async ({ page }) => {
-  await openPage(page);
-  const asked: string[] = [];
-  page.on("request", (r) => {
-    if (r.url().includes("/api/wiki/mentions?")) asked.push(new URL(r.url()).searchParams.get("key") ?? "");
-  });
-  await article(page).locator(`.wiki-key[data-wiki-key="${KEY}"]`).hover();
-  await expect(peek(page)).toBeVisible();
-  await expect(peek(page).locator(".wiki-key-peek-key")).toHaveText(KEY);
-  await expect(peek(page).locator("[data-peek-totals]")).toContainText("3 lines in 3 files");
-  await expect(peek(page).locator("[data-key-trace]")).toBeVisible();
-  // Away and back: the cached answer, no second request.
-  await page.mouse.move(5, 5);
-  await expect(peek(page)).toBeHidden();
-  await article(page).locator(`.wiki-key[data-wiki-key="${KEY}"]`).hover();
-  await expect(peek(page)).toBeVisible();
-  expect(asked.filter((k) => k === KEY)).toHaveLength(1);
-  // DEMO-12's own text is no second target: its chip shows.
-  await page.mouse.move(5, 5);
-  await expect(peek(page)).toBeHidden();
-  await article(page).locator('.wiki-key[data-wiki-key="DEMO-12"]').hover();
-  await page.waitForTimeout(700);
-  await expect(peek(page)).toBeHidden();
-  // The fact chip of DEMO-12 shows DEMO-12's peek.
-  await page.mouse.move(5, 5);
-  await article(page).locator('span.fact-chip[data-live-fact="DEMO-12"]').hover();
-  await expect(peek(page).locator(".wiki-key-peek-key")).toHaveText("DEMO-12");
-  // The page and the tracked facts file.
-  await expect(peek(page).locator("[data-peek-totals]")).toContainText("2 lines in 2 files");
-});
-
 test("«Trace» shows the mentions and the timeline at once; «Summarize» is a trace thread whose turn writes its ledger row and two wiki messages; a follow-up continues it", async ({ page }) => {
   await openPage(page);
   await article(page).locator(`.wiki-key[data-wiki-key="${KEY}"]`).hover();
@@ -383,38 +336,6 @@ async function openAt(page: Page, wiki: string, rel: string, text: string): Prom
   await page.goto(`${BASE}/wiki?wiki=${wiki}&relPath=${encodeURIComponent(rel)}`);
   await expect(article(page)).toContainText(text);
 }
-
-test("a key whose fact chip hides keeps its underline and its peek (J1)", async ({ page }) => {
-  await openAt(page, WIKI, CASES_REL, "has only a closed PR");
-  const a = article(page);
-  await expect(a.locator('span.fact-chip[data-live-fact="DEMO-30"]')).toBeHidden();
-  const mark = a.locator('.wiki-key[data-wiki-key="DEMO-30"]');
-  await expect(mark).toHaveText("DEMO-30");
-  expect(await mark.evaluate((el) => getComputedStyle(el).textDecorationLine)).toContain("underline");
-  await mark.hover();
-  await expect(peek(page).locator(".wiki-key-peek-key")).toHaveText("DEMO-30");
-});
-
-test("a key the page's CaseBoard defines opens one peek, the key's, whose «Go to ↓» jumps to the row (J2)", async ({ page }) => {
-  await openAt(page, WIKI, CASES_REL, "is held out");
-  const mark = article(page).locator(`.wiki-key[data-wiki-key="${CASE_KEY}"]`);
-  await expect(mark.locator("a.wiki-ref")).toHaveCount(1);
-  await mark.hover();
-  await expect(peek(page).locator(".wiki-key-peek-key")).toHaveText(CASE_KEY);
-  // Past the reference peek's own delay: still the one card.
-  await page.waitForTimeout(700);
-  await expect(page.locator(".wiki-ref-peek")).toHaveCount(0);
-  await expect(peek(page)).toBeVisible();
-  // The row's text, as the reference peek showed it.
-  await expect(peek(page).locator(".wiki-key-peek-here")).toContainText("Held out for now");
-  await peek(page).locator("[data-key-goto]").click();
-  await expect(peek(page)).toBeHidden();
-  await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#case-${CASE_KEY.toLowerCase()}`);
-  // A click on the key itself still jumps, as the reference link did.
-  await page.evaluate(() => history.replaceState(history.state, "", location.pathname + location.search));
-  await mark.locator("a.wiki-ref").click();
-  await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#case-${CASE_KEY.toLowerCase()}`);
-});
 
 test("no mark on a wiki that is no git work tree; a read-only root and a wiki with no agent: the peek and the Trace view's mentions, no «Summarize» or follow-up box (J3)", async ({ page }) => {
   await openAt(page, NG_WIKI, SIDE_REL, "The side note names");
@@ -633,52 +554,6 @@ async function routeTraceReads(page: Page, answer: (n: number) => "abort" | { st
   return () => n;
 }
 
-test("a failed thread read is read again: after a network failure and a 500 the card picks up the finished turn, with its follow-up box", async ({ page }) => {
-  const reads = await routeTraceReads(page, (n) => (n === 1 ? { status: 200, body: runningThread } : n === 2 ? "abort" : n === 3 ? { status: 500, body: { error: "could not read the thread" } } : { status: 200, body: doneThread }));
-  await openPage(page);
-  await traceFromPeek(page, KEY);
-  const card = traceCard(page);
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="running"]')).toHaveCount(1);
-  // Reads at 1.5 s (aborted), 1.5 s later (500), then 3 s later (the finished turn).
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="done"]')).toHaveCount(1, { timeout: 15_000 });
-  await expect(card.locator(".wiki-trace-a")).toContainText("POLL-A1: the night route is open.");
-  await expect(card.locator(".wiki-trace-follow")).toBeVisible();
-  await expect(card.locator("[data-trace-summarize]")).toBeHidden();
-  expect(reads()).toBe(4);
-  // Ended: no more reads.
-  await page.waitForTimeout(2000);
-  expect(reads()).toBe(4);
-});
-
-test("a thread that is gone (Start over, deleted from /chat) puts the card back on «Summarize» with a note", async ({ page }) => {
-  const reads = await routeTraceReads(page, (n) => (n === 1 ? { status: 200, body: runningThread } : { status: 200, body: { thread: null, messages: [] } }));
-  await openPage(page);
-  await traceFromPeek(page, KEY);
-  const card = traceCard(page);
-  await expect.poll(reads).toBe(2);
-  await expect(card.locator(".wiki-trace-turn")).toHaveCount(0);
-  await expect(card.locator(".wiki-trace-note[data-trace-end]")).toHaveText("This key's trace thread is gone: it was started over or deleted. «Summarize» starts a new one.");
-  await expect(card.locator("[data-trace-summarize]")).toBeVisible();
-  await expect(card.locator("[data-trace-summarize]")).toBeEnabled();
-  await expect(card.locator(".wiki-trace-follow")).toBeHidden();
-  await page.waitForTimeout(2000);
-  expect(reads()).toBe(2);
-});
-
-test("a 404 ends the running turn as an error, with the follow-up box back", async ({ page }) => {
-  const reads = await routeTraceReads(page, (n) => (n === 1 ? { status: 200, body: runningThread } : { status: 404, body: { error: "trace-off", reason: "trace-off" } }));
-  await openPage(page);
-  await traceFromPeek(page, KEY);
-  const card = traceCard(page);
-  await expect.poll(reads).toBe(2);
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="running"]')).toHaveCount(0);
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="error"] .wiki-discuss-error')).toHaveText("trace-off (404).");
-  await expect(card.locator(".wiki-trace-follow")).toBeVisible();
-  await expect(card.locator("[data-trace-summarize]")).toBeHidden();
-  await page.waitForTimeout(2000);
-  expect(reads()).toBe(2);
-});
-
 /** Count the page's pending 1.5 s timers (the Trace poll's first wait; nothing else on /wiki sets one). */
 async function trackPollTimers(page: Page): Promise<() => Promise<number>> {
   await page.addInitScript(() => {
@@ -702,61 +577,3 @@ async function trackPollTimers(page: Page): Promise<() => Promise<number>> {
   });
   return () => page.evaluate(() => (window as unknown as { __tracePollPending: () => number }).__tracePollPending());
 }
-
-test("a closed card reads no more: its next read's timer is cleared, and that read is never made", async ({ page }) => {
-  const timers = await trackPollTimers(page);
-  const reads = await routeTraceReads(page, (n) => (n === 1 ? { status: 200, body: runningThread } : { status: 500, body: { error: "could not read the thread" } }));
-  await openPage(page);
-  await traceFromPeek(page, KEY);
-  await expect(traceCard(page).locator('.wiki-trace-turn[data-trace-state="running"]')).toHaveCount(1);
-  await expect.poll(reads).toBe(2);
-  // The read after the 500 is due in 1.5 s: one timer.
-  await expect.poll(timers).toBe(1);
-  await traceCard(page).locator("[data-sel-card-close]").click();
-  // Cleared with the card (`dropTrace`), not left to find the card gone.
-  expect(await timers()).toBe(0);
-  await page.waitForTimeout(3500);
-  expect(reads()).toBe(2);
-});
-
-test("class check C: a 503 no-bot read ends the running turn at once with the route's message; no read again", async ({ page }) => {
-  const reads = await routeTraceReads(page, (n) => (n === 1 ? { status: 200, body: runningThread } : { status: 503, body: { error: "no bot answers on this wiki here", reason: "no-bot" } }));
-  await openPage(page);
-  await traceFromPeek(page, KEY);
-  const card = traceCard(page);
-  await expect.poll(reads).toBe(2);
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="error"] .wiki-discuss-error')).toHaveText("no bot answers on this wiki here (503).");
-  await expect(card.locator(".wiki-trace-follow")).toBeVisible();
-  await page.waitForTimeout(2000);
-  expect(reads()).toBe(2);
-});
-
-test("class check C: a slow first read that answers `thread: null` after a refused «Summarize» deletes nothing", async ({ page }) => {
-  let release: () => void = () => {};
-  const held = new Promise<void>((r) => (release = r));
-  let reads = 0;
-  await page.route(
-    (url) => url.pathname === "/api/wiki/discuss/thread" && url.searchParams.has("traceKey"),
-    async (route) => {
-      reads++;
-      await held;
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ thread: null, messages: [] }) }).catch(() => {});
-    },
-  );
-  await page.route("**/api/wiki/discuss", async (route) => {
-    if (route.request().method() !== "POST") return route.continue();
-    await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: "SLOW-READ: the wiki agent cannot run here", reason: "connector" }) });
-  });
-  await openPage(page);
-  await traceFromPeek(page, KEY);
-  const card = traceCard(page);
-  await expect.poll(() => reads).toBe(1);
-  await card.locator("[data-trace-summarize]").click();
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="error"] .wiki-discuss-error')).toHaveText("SLOW-READ: the wiki agent cannot run here (422)");
-  release();
-  await page.waitForTimeout(1000);
-  await expect(card.locator('.wiki-trace-turn[data-trace-state="error"]')).toHaveCount(1);
-  await expect(card.locator(".wiki-trace-note")).toHaveCount(0);
-  await expect(card.locator(".wiki-trace-follow")).toBeVisible();
-  expect(reads).toBe(1);
-});

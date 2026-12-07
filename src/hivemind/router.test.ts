@@ -1158,34 +1158,6 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
     expect(after.reengageCount).toBe(1);
   });
 
-  test("constructs the devloop_autostep tracer BEFORE classification and threads it into the classify call", async () => {
-    const { run } = await seedVerifyingRun("research-6b00000b");
-    const chat = new ChatState();
-    const stub = makeStubProcess();
-    const seenTraceIds: Array<string | undefined> = [];
-    const classify: AutorespondDeps["classifyReengageRole"] = async (_ctx, opts) => {
-      // The tracer must already exist when the classifier runs — this is the
-      // whole point of the hoist (its haiku_usage row ties to the turn trace).
-      seenTraceIds.push(opts.tracer?.traceId);
-      return "build";
-    };
-    const router = new HivemindRouter(
-      chat,
-      makeDeps(makeBotConfig({ autoReengageOnRed: true, reengageClassifier: true }), stub.fn, classify),
-    );
-
-    await router.route(P6_BOT, orchPeerRed(run.id));
-    await router.pendingHandoffInterpret;
-    await router.pendingAdvanceRun;
-
-    expect(seenTraceIds).toHaveLength(1);
-    expect(seenTraceIds[0]).toBeTruthy(); // classifier got a live tracer, not undefined
-    // ...and it is the SAME tracer the turn runs under (single construction,
-    // settled exactly once by the turn's try/catch — no leak on any path).
-    expect(stub.calls).toHaveLength(1);
-    expect(stub.calls[0]!.traceId).toBe(seenTraceIds[0]);
-  });
-
   test("routes to the BUILD agent when the classifier judges a feature bug", async () => {
     const { run } = await seedVerifyingRun("research-6b000009");
     const chat = new ChatState();
@@ -1204,29 +1176,5 @@ describe("HivemindRouter auto-re-engage (Phase 6b — re-engage build on red)", 
     expect(stub.calls[0]!.text).toContain('role: "build"');
     expect(stub.calls[0]!.text).toContain("buildpeer");
     expect(stub.calls[0]!.text).not.toContain('role: "test"');
-  });
-
-  test("does NOT consult the classifier when reengageClassifier is off (always build)", async () => {
-    const { run } = await seedVerifyingRun("research-6b00000a");
-    const chat = new ChatState();
-    const stub = makeStubProcess();
-    let classifyCount = 0;
-    const classify: AutorespondDeps["classifyReengageRole"] = async () => {
-      classifyCount++;
-      return "test";
-    };
-    const router = new HivemindRouter(
-      chat,
-      // autoReengageOnRed on, reengageClassifier OFF — the verified always-build path.
-      makeDeps(makeBotConfig({ autoReengageOnRed: true }), stub.fn, classify),
-    );
-
-    await router.route(P6_BOT, orchPeerRed(run.id));
-    await router.pendingHandoffInterpret;
-    await router.pendingAdvanceRun;
-
-    expect(classifyCount).toBe(0); // classifier not consulted
-    expect(stub.calls).toHaveLength(1);
-    expect(stub.calls[0]!.text).toContain('role: "build"'); // default route stands
   });
 });

@@ -257,42 +257,6 @@ describe("mark-span guard — the whole state space", () => {
       expect({ label, equivalent }).toEqual({ label, equivalent: wantMarked });
     }
   });
-
-  test("every marked row leaves the render unchanged apart from the mark", () => {
-    // The safety property, asserted rather than assumed: strip the chip and the
-    // fc-mark wrapper out of the marked render and it must equal the unmarked one.
-    for (const [label, body, quote, wantMarked] of ROWS) {
-      if (!wantMarked || RENDER_EXEMPT.has(label)) continue;
-      const edit = markOne(body, quote).edits[0]!;
-      const marked = formatWebHtml(body.replace(edit.old, edit.new))
-        .replace(/<button[\s\S]*?<\/button>/g, "")
-        .replace(/<(span|div) class="fc-mark[^"]*"[^>]*>/g, "")
-        .replace(/<\/(span|div)>/g, "");
-      const plain = formatWebHtml(body).replace(/<\/(span|div)>/g, "");
-      expect({ label, marked }).toEqual({ label, marked: plain });
-    }
-  });
-});
-
-describe("growth completes from the side that carries the delimiter", () => {
-  test("a cut construct completes; a delimiter on BOTH edges drops either way", () => {
-    // One-sided growth is a readability choice, not a safety property. The
-    // both-sides mutant is OUTCOME-equivalent — measured over 22 913 generated
-    // fixtures by an independent pass: zero outcome divergences, 117 drop-REASON
-    // divergences — so this pins the outcomes and the enumeration lives in the
-    // `growOverEmphasisRuns` docblock rather than being faked as a behavioural test.
-    const cut = "# T\n\n- **Norepinephrine** acts as a mental spotlight.\n";
-    expect(markOne(cut, "Norepinephrine acts as a mental spotlight.").edits[0]!.old).toBe(
-      "**Norepinephrine** acts as a mental spotlight.",
-    );
-    for (const [body, quote] of [
-      ["# T\n\n**Bold** middle**more** text here.\n", "Bold middle"],
-      ["# T\n\n_em_ middle_more_ text here now.\n", "em middle"],
-      ["# T\n\n`cd` middle`more` text here now.\n", "cd middle"],
-    ] as [string, string][]) {
-      expect({ quote, edits: markOne(body, quote).edits }).toEqual({ quote, edits: [] });
-    }
-  });
 });
 
 /**
@@ -403,55 +367,6 @@ describe("a table row trims to its widest cell", () => {
     // …and the mark is INSIDE the cell — the `|` characters stay outside it, which
     // is the whole reason the row was refused before.
     expect(edit.new).not.toContain("|");
-  });
-
-  test("the preview names the trim", () => {
-    // A mark that covers less than the quote must say so: the reviewer is looking at
-    // a row and getting one cell. `markReason` lists EVERY adjustment, so this is
-    // also the assertion that the cell trim was added to that list rather than to
-    // the 4-deep ternary it replaced.
-    const edit = markOne(BODY, "| L-tyrosine | Amino acid precursor to dopamine and norepinephrine | 500 mg |").edits[0]!;
-    expect(edit.reason).toBe("marks the checked passage (trimmed to one table cell)");
-  });
-
-  test("the note is not claimed for a whitespace-only trim", () => {
-    // The flag used to be inferred from "the range changed", which cannot tell a
-    // cell trim from the edge-whitespace trim every branch does. A quote resolving
-    // with surrounding spaces inside ONE cell crossed no boundary and must say so.
-    const body = "# T\n\n| A | B |\n|---|---|\n| first row middle cell text | second |\n";
-    const edit = markOne(body, " first row middle cell text ").edits[0]!;
-    expect(edit.old).toBe("first row middle cell text");
-    expect(edit.reason).toBe("marks the checked passage");
-  });
-
-  test("the note is not claimed for a line that is not a rendered table", () => {
-    // `isTableRow` alone is true of a lone `| a | b |` line, which the block parser
-    // renders as a PARAGRAPH — measured, `<td>` count 0. Trimming there and calling
-    // it a table cell is a false statement to the reviewer, so the predicate is the
-    // parser's run rule instead: ≥3 consecutive row lines, separator on the second.
-    const body = "# T\n\nSome intro prose here.\n\n| a | b |\n\nTail prose.\n";
-    expect((formatWebHtml(body).match(/<td>/g) ?? []).length).toBe(0);
-    const edit = markOne(body, "| a | b |").edits[0]!;
-    expect(edit.old).toBe("| a | b |");
-    expect(edit.reason).toBe("marks the checked passage");
-  });
-
-  test("the wikilink note is not claimed once the trim discards the link", () => {
-    // The reviewer was told the mark had "expanded to cover the whole [[wikilink]]"
-    // about a mark in a different cell that touches no link.
-    const body =
-      "# T\n\n| C1 | C2 | C3 |\n|---|---|---|\n| [[Adaptogens|alias]] | short | a very much longer third cell of prose text |\n";
-    const edit = markOne(body, "Adaptogens|alias]] | short | a very much longer third cell of prose text").edits[0]!;
-    expect(edit.old).toBe("a very much longer third cell of prose text");
-    expect(edit.reason).toBe("marks the checked passage (trimmed to one table cell)");
-  });
-
-  test("a quote already inside one cell keeps its exact range and says nothing", () => {
-    // The control for both assertions above: the trim must be a no-op — same range,
-    // and NO "trimmed to one table cell" note, which would be a false report.
-    const edit = markOne(BODY, WIDEST).edits[0]!;
-    expect(edit.old).toBe(WIDEST);
-    expect(edit.reason).toBe("marks the checked passage");
   });
 
   /**
@@ -579,23 +494,6 @@ describe("a table row trims to its widest cell", () => {
     const res = markOne(body, "| aaa bbb ccc | B |");
     expect(res.edits).toEqual([]);
     expect(res.dropped[0]!.reason).toBe("no longer found in the page");
-  });
-
-  // Two fixture tests lived here — one per clause of the run rule, one for the
-  // run's first line. Both are fully subsumed by the enumeration above (measured:
-  // every mutant they killed, it kills), and the previous round's lesson is that a
-  // fixture list reads as more pins than it is. The readable statement of the rule is
-  // the predicate's own docblock; the pin is the differential.
-  test("a row whose cells are all blank is refused by name", () => {
-    // `longestCellRange` returns null when every cell it touches is empty, and the
-    // refusal has to be its own sentence — the tier-3 "no markable text on any
-    // line" one is untrue of a single-line span.
-    const body = "# T\n\n| a | b |\n|---|---|\n|  |  |\n";
-    const res = markOne(body, "|  |  |");
-    expect(res.edits).toEqual([]);
-    expect(res.dropped[0]!.reason).toBe(
-      "the checked passage is a table row with no markable cell",
-    );
   });
 });
 

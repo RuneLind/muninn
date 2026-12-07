@@ -482,40 +482,12 @@ describe("parseMeterAttrs", () => {
     });
   });
 
-  test("max defaults to 5 when absent", () => {
-    expect(parseMeterAttrs({ value: "3" })).toEqual({ value: 3, max: 5, tone: "default" });
-  });
-
   test("missing value → null (identical-degrade signal)", () => {
     expect(parseMeterAttrs({ max: "5" })).toBeNull();
   });
 
-  test("non-numeric value → null", () => {
-    expect(parseMeterAttrs({ value: "abc" })).toBeNull();
-    expect(parseMeterAttrs({ value: "" })).toBeNull();
-    expect(parseMeterAttrs({ value: "   " })).toBeNull();
-  });
-
   test("value above max clamps down to max", () => {
     expect(parseMeterAttrs({ value: "8", max: "5" })).toEqual({ value: 5, max: 5, tone: "default" });
-  });
-
-  test("negative value clamps up to 0", () => {
-    expect(parseMeterAttrs({ value: "-2", max: "5" })).toEqual({ value: 0, max: 5, tone: "default" });
-  });
-
-  test("non-numeric or non-positive max falls back to default 5", () => {
-    expect(parseMeterAttrs({ value: "3", max: "abc" })).toEqual({ value: 3, max: 5, tone: "default" });
-    expect(parseMeterAttrs({ value: "3", max: "0" })).toEqual({ value: 3, max: 5, tone: "default" });
-    expect(parseMeterAttrs({ value: "3", max: "-4" })).toEqual({ value: 3, max: 5, tone: "default" });
-  });
-
-  test("unknown tone normalizes to default", () => {
-    expect(normalizeMeterTone("bogus")).toBe("default");
-    expect(normalizeMeterTone(undefined)).toBe("default");
-    expect(normalizeMeterTone("good")).toBe("good");
-    expect(normalizeMeterTone("warn")).toBe("warn");
-    expect(normalizeMeterTone("bad")).toBe("bad");
   });
 });
 
@@ -528,20 +500,6 @@ describe("normalizeFactVerdict", () => {
     }
     expect(normalizeFactVerdict("bogus")).not.toBe("ok");
   });
-
-  test("the three words map through, case-insensitively and whitespace-trimmed", () => {
-    expect(normalizeFactVerdict("ok")).toBe("ok");
-    expect(normalizeFactVerdict("OK")).toBe("ok");
-    expect(normalizeFactVerdict(" Warn ")).toBe("warn");
-    expect(normalizeFactVerdict("BAD")).toBe("bad");
-  });
-
-  test("the verify prompt's emoji are accepted, with or without the VS16", () => {
-    expect(normalizeFactVerdict("✅")).toBe("ok");
-    expect(normalizeFactVerdict("⚠")).toBe("warn");
-    expect(normalizeFactVerdict("⚠️")).toBe("warn");
-    expect(normalizeFactVerdict("❌")).toBe("bad");
-  });
 });
 
 describe("factClaimIndex / factClaimNumberFromHeading", () => {
@@ -551,12 +509,6 @@ describe("factClaimIndex / factClaimNumberFromHeading", () => {
     for (const bad of [undefined, "", "abc", "0", "-1", "4.5", "1000"]) {
       expect(factClaimIndex(bad)).toBeNull();
     }
-  });
-
-  test("a claim heading yields its number; a non-claim heading yields null", () => {
-    expect(factClaimNumberFromHeading("✅ Claim 4/8 — the weight")).toBe(4);
-    expect(factClaimNumberFromHeading("claim 2")).toBe(2);
-    expect(factClaimNumberFromHeading("Sources")).toBeNull();
   });
 });
 

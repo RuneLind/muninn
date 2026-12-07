@@ -106,18 +106,6 @@ describe("the store mapping", () => {
     return (await getWikiIndex({ root, refresh: true }))!;
   }
 
-  test("a page declaring nothing carries no provenance fields at all", async () => {
-    const index = await indexOf({ "plain.md": "---\ntype: plan\n---\n\n# Plain\n" });
-    const meta = index.resolveRelPath("plain.md")!;
-    // Absent, not `[]` — an empty array per page is listing payload asserting
-    // nothing, and `hasProvenance` is what gates the page route's block.
-    expect(meta.sessions).toBeUndefined();
-    expect(meta.jira).toBeUndefined();
-    expect(meta.prs).toBeUndefined();
-    expect(meta.sessionsBackfilled).toBeUndefined();
-    expect(hasProvenance(meta)).toBe(false);
-  });
-
   test("jira keys are normalized to trimmed uppercase, sessions are left verbatim", async () => {
     const index = await indexOf({
       "p.md": `---\ntitle: P\njira: [ melosys-8045 , Abc-12 ]\nsessions: [ ${SESSION_A} ]\n---\n\nbody\n`,

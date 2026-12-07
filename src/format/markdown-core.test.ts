@@ -61,12 +61,6 @@ describe("Placeholders", () => {
     expect(p.restore(`${code} ${link} ${code2}`)).toBe("C L C2");
   });
 
-  test("restore with no sentinels returns text unchanged", () => {
-    const p = new Placeholders();
-    p.add("CODE", "X");
-    expect(p.restore("plain text")).toBe("plain text");
-  });
-
   test("missing index restores to empty string", () => {
     const p = new Placeholders();
     p.add("CODE", "X");

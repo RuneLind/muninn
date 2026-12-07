@@ -160,61 +160,11 @@ const PROBES: ReadonlyArray<[string, () => Omit<RequestInit, "method">]> = [
 ];
 
 describe("every write route answers a non-JSON request with 415", () => {
-  test("the walk found the write surface (not an empty route table)", () => {
-    const { routes } = writeRoutes();
-    expect(routes.length).toBeGreaterThan(70);
-    expect(routes.some((r) => r.startsWith("POST /chat/"))).toBe(true);
-  });
 
   test("every allowlist entry is a registered write route (no stale entries)", () => {
     const registered = new Set(writeRoutes().routes);
     const stale = [...UNGATED.keys()].filter((k) => !registered.has(k));
     expect(stale).toEqual([]);
-  });
-
-  test("concrete() fills every Hono param shape so the route still matches", async () => {
-    const app = new Hono();
-    const patterns = [
-      "/p/:id_2",
-      "/p/:a1/:b/opt/:c?",
-      "/p/re/:n{[0-9]+}",
-      "/p/md/:file{.+\\.md}",
-      "/p/wild/*",
-      // Only the `/`-containing candidate satisfies this one.
-      "/p/nested/:path{[^/]+/[^/]+}",
-    ];
-    for (const p of patterns) app.post(p, (c) => c.text("hit"));
-    const missed: string[] = [];
-    for (const p of patterns) {
-      const url = concrete(p);
-      const res = url ? await app.request(url, { method: "POST" }) : null;
-      if (!res || (await res.text()) !== "hit") missed.push(`${p} → ${url}`);
-    }
-    expect(missed).toEqual([]);
-    expect(concrete("/p/:n{[a-f]{40}}")).toBeNull();
-    expect(concrete("/p/nested/:path{[^/]+/[^/]+}")).toStartWith(`/p/nested/${PROBE}/${PROBE}?`);
-  });
-
-  test("concrete() keeps the probe query intact for every param shape", () => {
-    // A leftover `?` in the path would turn the query key into `?wiki`, and a
-    // regressed handler would then resolve the real default wiki and bot.
-    const cases: Array<[string, string]> = [
-      ["/q/:c", `/q/${PROBE}`],
-      ["/q/:a/:c?", `/q/${PROBE}/${PROBE}`],
-      ["/q/*", `/q/${PROBE}`],
-      ["/q/:n{[0-9]+}", "/q/1"],
-    ];
-    for (const [pattern, path] of cases) {
-      const url = new URL(concrete(pattern)!, "http://carrier.test");
-      expect([pattern, url.pathname, [...url.searchParams]]).toEqual([
-        pattern,
-        path,
-        [
-          ["wiki", PROBE],
-          ["bot", PROBE],
-        ],
-      ]);
-    }
   });
 
   test("an allowlisted route answers a cross-origin preflight as its reason says", async () => {

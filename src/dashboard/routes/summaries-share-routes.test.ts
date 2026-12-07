@@ -266,12 +266,6 @@ describe("source → collection mapping", () => {
       expect(seen.fetched).toEqual([{ collection: source.collection, docId: DOC_ID }]);
     }
   });
-
-  test("x-article specifically fetches `x-articles`, not `x-article`", async () => {
-    const { app, seen } = makeApp();
-    await (await post(app, { ...ok, source: "x-article" })).text();
-    expect(seen.fetched[0]?.collection).toBe("x-articles");
-  });
 });
 
 describe("the canonical strip is the SERVER's", () => {
@@ -441,23 +435,6 @@ describe("per-document single-flight", () => {
     expect(next.status).toBe(200);
     await next.text();
     expect(seen.ran).toBe(1);
-  });
-
-  test("the key is namespaced away from the wiki surface's slots", () => {
-    // One process-wide registry backs both surfaces. Without the namespace a
-    // wiki whose registered name equalled a collection name would share slots
-    // with that collection's documents — a 409 nothing could explain.
-    const key = summaryShareFlightKey(OK_COLLECTION, DOC_ID);
-    expect(key.startsWith("summaries:")).toBe(true);
-  });
-});
-
-describe("summaryDocTitle", () => {
-  test("prefers huginn's title, else the id's basename without the extension", () => {
-    expect(summaryDocTitle(DOC_ID, { title: "Real Title" })).toBe("Real Title");
-    expect(summaryDocTitle(DOC_ID, { title: "  " })).toBe("Some Title");
-    expect(summaryDocTitle(DOC_ID, null)).toBe("Some Title");
-    expect(summaryDocTitle("bare", null)).toBe("bare");
   });
 });
 

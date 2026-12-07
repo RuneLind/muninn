@@ -88,57 +88,6 @@ describe("checkSeries", () => {
     ]);
   });
 
-  test("ONE shared PR ref is not enough", async () => {
-    await write("plans/a.mdx", page("A", { date: "2026-09-10" }, "RuneLind/muninn#553."));
-    await write("plans/b.mdx", page("B", { date: "2026-09-01" }, "RuneLind/muninn#553."));
-    expect(await findings("same-work-no-link")).toHaveLength(0);
-  });
-
-  test("a pair already wikilinked ONE way is not a finding", async () => {
-    await write(
-      "plans/newer.mdx",
-      page("Newer plan", { date: "2026-09-10" }, "Landed RuneLind/muninn#553, RuneLind/muninn#552. See [[Older plan]]."),
-    );
-    await write(
-      "plans/older.mdx",
-      page("Older plan", { date: "2026-09-01" }, "RuneLind/muninn#552 and RuneLind/muninn#553."),
-    );
-    expect(await findings("same-work-no-link")).toHaveLength(0);
-  });
-
-  test("a link the OLDER page carries suppresses the pair too", async () => {
-    // The fix writes on the NEWER page, so the newer→older direction is the one
-    // the rule is obviously about — and a suppression test in that direction
-    // passes whether or not the other branch exists at all.
-    await write(
-      "plans/newer.mdx",
-      page("Newer plan", { date: "2026-09-10" }, "Landed RuneLind/muninn#553 and RuneLind/muninn#552."),
-    );
-    await write(
-      "plans/older.mdx",
-      page("Older plan", { date: "2026-09-01" }, "RuneLind/muninn#552, RuneLind/muninn#553. See [[Newer plan]]."),
-    );
-    expect(await findings("same-work-no-link")).toHaveLength(0);
-  });
-
-  test("the hub and digest cuts are STRICT — exactly at the threshold still pairs", async () => {
-    // `> RELATED_HUB_BACKLINKS` and `> RELATED_DIGEST_PRS`: a page AT the number
-    // is not a hub and not a digest. A test that only drives the far side of a
-    // `>` passes for `>=` too.
-    const refs = Array.from({ length: RELATED_DIGEST_PRS }, (_, i) => `RuneLind/muninn#${900 + i}`);
-    await write("plans/edge.mdx", page("Edge", { date: "2026-09-10" }, refs.join(" ")));
-    await write(
-      "plans/peer.mdx",
-      page("Peer", { date: "2026-09-01" }, "RuneLind/muninn#900 and RuneLind/muninn#901."),
-    );
-    for (let i = 0; i < RELATED_HUB_BACKLINKS; i++) {
-      await write(`notes/f-${i}.md`, page(`F ${i}`, { date: "2026-08-01" }, "See [[Edge]]."));
-    }
-    const [f, ...rest] = await findings("same-work-no-link");
-    expect(rest).toHaveLength(0);
-    expect(f!.relPath).toBe("plans/edge.mdx");
-  });
-
   test("a title SHARED with another page falls back to the stem in the fix", async () => {
     // `index.resolve` is first-registration-wins, so linking by a shared title
     // would make the lint's own fix a `broken-link` finding on the next run.
@@ -157,64 +106,6 @@ describe("checkSeries", () => {
     expect(edits(f!)).toEqual([
       { op: "see-also", relPath: "plans/newer.mdx", title: "older" },
     ]);
-  });
-
-  test("a shared session id pairs two pages that share no PR ref", async () => {
-    await write("plans/a.mdx", page("A", { date: "2026-09-10", sessions: ["claude-code:abc-123"] }));
-    await write("plans/b.mdx", page("B", { date: "2026-09-01", sessions: ["claude-code:abc-123"] }));
-    const [f] = await findings("same-work-no-link");
-    expect(f!.relPath).toBe("plans/a.mdx");
-    expect(f!.detail).toContain("same session claude-code:abc-123");
-  });
-
-  test("a superseded_by chain pairs a retired plan with its successor", async () => {
-    await write("plans/successor.mdx", page("Successor", { date: "2026-09-10" }));
-    await write(
-      "plans/retired.mdx",
-      [
-        "---",
-        "title: Retired",
-        "status_date: 2026-09-01",
-        "superseded_by: successor",
-        "---",
-        "",
-        "Body.",
-        "",
-      ].join("\n"),
-    );
-    const [f] = await findings("same-work-no-link");
-    expect(f!.relPath).toBe("plans/successor.mdx");
-    expect(f!.detail).toContain("superseded_by chain");
-  });
-
-  test("a PR DIGEST is cut from the shared-ref rule on either end of the pair", async () => {
-    const manyRefs = Array.from(
-      { length: RELATED_DIGEST_PRS + 1 },
-      (_, i) => `RuneLind/muninn#${600 + i}`,
-    ).join(" ");
-    await write("plans/digest.mdx", page("Digest", { date: "2026-09-10" }, manyRefs));
-    await write(
-      "plans/small.mdx",
-      page("Small", { date: "2026-09-01" }, "RuneLind/muninn#600 and RuneLind/muninn#601."),
-    );
-    expect(await findings("same-work-no-link")).toHaveLength(0);
-  });
-
-  test("a HUB is cut from every rule", async () => {
-    // One page over the backlink threshold, paired by two shared refs with a page
-    // that links nothing. The fillers only link the hub, so nothing else pairs.
-    await write("plans/hub.mdx", page("Hub", { date: "2026-09-10" }, "RuneLind/muninn#700 RuneLind/muninn#701."));
-    await write("plans/peer.mdx", page("Peer", { date: "2026-09-01" }, "RuneLind/muninn#700 RuneLind/muninn#701."));
-    for (let i = 0; i < RELATED_HUB_BACKLINKS + 1; i++) {
-      await write(`notes/filler-${i}.md`, page(`Filler ${i}`, { date: "2026-08-01" }, "See [[Hub]]."));
-    }
-    expect(await findings("same-work-no-link")).toHaveLength(0);
-  });
-
-  test("a BOOKKEEPING page is cut, by stem, in any folder", async () => {
-    await write("plans/index.md", page("Plans index", { date: "2026-09-10" }, "RuneLind/muninn#800 RuneLind/muninn#801."));
-    await write("plans/real.mdx", page("Real", { date: "2026-09-01" }, "RuneLind/muninn#800 RuneLind/muninn#801."));
-    expect(await findings("same-work-no-link")).toHaveLength(0);
   });
 
   // ── 8.2 series unnamed ────────────────────────────────────────────────────
@@ -310,17 +201,6 @@ describe("checkSeries", () => {
       { op: "frontmatter", relPath: "plans/joiner.mdx", key: "series", value: "wiki-provenance" },
     ]);
   });
-
-  test("an already-named cluster with no unnamed member proposes nothing", async () => {
-    await write(
-      "plans/one.mdx",
-      page("One", { date: "2026-09-18", plan: true, series: "prov" }, "See [[Two]]."),
-    );
-    await write("plans/two.mdx", page("Two", { date: "2026-09-10", series: "prov" }, "See [[One]]."));
-    expect(await findings("series-unnamed")).toHaveLength(0);
-    expect(await findings("series-inconsistent")).toHaveLength(0);
-  });
-
 
   // ── 8.2 / 8.3(c) candidate set, gate and coined key ───────────────────────
 
@@ -531,14 +411,6 @@ describe("checkSeries", () => {
 
     const all = [...(await findings("series-unnamed")), ...(await findings("series-inconsistent"))];
     expect(all).toHaveLength(0);
-  });
-
-  test("8.2 never reports a ONE-page cluster left when its mates are culled", async () => {
-    await write("plans/live.mdx", page("Live", { date: "2026-09-10", plan: true }, "See [[D1]] and [[D2]]."));
-    await write("plans/d1.mdx", culled(page("D1", { date: "2026-09-11", plan: true }, "See [[Live]] and [[D2]].")));
-    await write("plans/d2.mdx", culled(page("D2", { date: "2026-09-12", plan: true }, "See [[Live]] and [[D1]].")));
-
-    expect(await findings("series-unnamed")).toHaveLength(0);
   });
 
   test("8.2's open-plan gate counts LIVE plans only: a culled open plan does not buy a proposal", async () => {

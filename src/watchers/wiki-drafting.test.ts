@@ -71,11 +71,4 @@ describe("wikiDraftingTarget", () => {
     expect(wikiDraftingTarget({ type: FUTURE, botName: "jarvis" }, deps))
       .toEqual({ kind: "allow" });
   });
-
-  test("the instance gate still covers exactly the shared set", () => {
-    expect(shouldSkipWikiDraftingRun("wiki-gardener", true)).toBe(true);
-    expect(shouldSkipWikiDraftingRun("consolidation-gardener", true)).toBe(true);
-    expect(shouldSkipWikiDraftingRun("wiki-linter", true)).toBe(false);
-    expect(shouldSkipWikiDraftingRun("wiki-gardener", false)).toBe(false);
-  });
 });

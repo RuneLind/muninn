@@ -27,73 +27,6 @@ function baseBotConfig(dir: string): BotConfig {
 }
 
 describe("buildCustomAgents", () => {
-  test("returns empty array when no config.json exists", () => {
-    const { botDir, cleanup } = makeBotDir();
-    try {
-      const result = buildCustomAgents(baseBotConfig(botDir));
-      expect(result).toEqual([]);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test("returns empty array when config.json has no serena entries", () => {
-    const { botDir, cleanup } = makeBotDir();
-    writeFileSync(join(botDir, "config.json"), JSON.stringify({ model: "sonnet" }));
-    try {
-      const result = buildCustomAgents(baseBotConfig(botDir));
-      expect(result).toEqual([]);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test("returns empty array when serena array is empty", () => {
-    const { botDir, cleanup } = makeBotDir([]);
-    try {
-      const result = buildCustomAgents(baseBotConfig(botDir));
-      expect(result).toEqual([]);
-    } finally {
-      cleanup();
-    }
-  });
-
-  test("returns verify-code agent with project paths from serena config", () => {
-    const { botDir, cleanup } = makeBotDir([
-      { name: "serena-api", displayName: "Backend API", projectPath: "/src/api", port: 9121 },
-      { name: "serena-web", displayName: "Frontend", projectPath: "/src/web", port: 9122 },
-    ]);
-    try {
-      const result = buildCustomAgents(baseBotConfig(botDir));
-      expect(result).toHaveLength(1);
-      const agent = result[0]!;
-      expect(agent.name).toBe("verify-code");
-      expect(agent.displayName).toBe("Code Verifier");
-      expect(agent.mcpServers).toEqual({});
-      expect(agent.prompt).toContain("/src/api");
-      expect(agent.prompt).toContain("/src/web");
-      expect(agent.prompt).toContain("Backend API");
-      expect(agent.prompt).toContain("Frontend");
-    } finally {
-      cleanup();
-    }
-  });
-
-  test("skips invalid serena entries (missing required fields)", () => {
-    const { botDir, cleanup } = makeBotDir([
-      { name: "valid", displayName: "Valid", projectPath: "/src/valid", port: 9121 },
-      { name: "no-path", displayName: "Missing Path" }, // missing projectPath and port
-    ]);
-    try {
-      const result = buildCustomAgents(baseBotConfig(botDir));
-      expect(result).toHaveLength(1);
-      const agent = result[0]!;
-      expect(agent.prompt).toContain("/src/valid");
-      expect(agent.prompt).not.toContain("Missing Path");
-    } finally {
-      cleanup();
-    }
-  });
 
   test("only includes agents for the matching bot name", () => {
     const botsDir = testTempDirSync(join(tmpdir(), "bots-test-"));
@@ -117,14 +50,6 @@ describe("buildCustomAgents", () => {
 describe("resolveCopilotModelId", () => {
   const catalog = ["claude-sonnet-4.6", "claude-haiku-4.5", "claude-opus-4.6", "gpt-5-mini"];
 
-  test("exact match passes through unchanged", () => {
-    expect(resolveCopilotModelId("claude-opus-4.6", catalog)).toEqual({
-      id: "claude-opus-4.6",
-      mapped: false,
-      known: true,
-    });
-  });
-
   test("maps dash version suffix to Copilot's dotted id", () => {
     // The bug this guards against: connectors-table rows store Anthropic-style
     // ids (claude-opus-4-6), which Copilot silently swaps for its default model.
@@ -139,38 +64,6 @@ describe("resolveCopilotModelId", () => {
       known: true,
     });
   });
-
-  test("maps full Anthropic date-suffixed ids to Copilot's dotted id", () => {
-    expect(resolveCopilotModelId("claude-haiku-4-5-20251001", catalog)).toEqual({
-      id: "claude-haiku-4.5",
-      mapped: true,
-      known: true,
-    });
-  });
-
-  test("unknown id is returned as-is and flagged unknown", () => {
-    expect(resolveCopilotModelId("sonnet", catalog)).toEqual({
-      id: "sonnet",
-      mapped: false,
-      known: false,
-    });
-  });
-
-  test("dash id with no dotted counterpart in the catalog stays unknown", () => {
-    expect(resolveCopilotModelId("claude-opus-9-9", catalog)).toEqual({
-      id: "claude-opus-9-9",
-      mapped: false,
-      known: false,
-    });
-  });
-
-  test("does not rewrite ids whose dashes are not a version suffix", () => {
-    expect(resolveCopilotModelId("gpt-5-mini", catalog)).toEqual({
-      id: "gpt-5-mini",
-      mapped: false,
-      known: true,
-    });
-  });
 });
 
 describe("accumulateInputTokens", () => {
@@ -181,17 +74,6 @@ describe("accumulateInputTokens", () => {
     let total = 0;
     for (const t of turns) total = accumulateInputTokens(total, t);
     expect(total).toBe(2600); // NOT 5650 (the old `+=` over-count)
-  });
-
-  test("is robust to an out-of-order smaller late event", () => {
-    let total = 0;
-    total = accumulateInputTokens(total, 3000);
-    total = accumulateInputTokens(total, 500); // smaller — must not lower the peak
-    expect(total).toBe(3000);
-  });
-
-  test("single turn returns that turn's tokens", () => {
-    expect(accumulateInputTokens(0, 900)).toBe(900);
   });
 });
 

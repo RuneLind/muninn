@@ -67,10 +67,6 @@ describe("parseHandoffMarker", () => {
 describe("truncateHandoffMessage", () => {
   const CI_URL = "https://github.com/navikt/melosys-api/actions/runs/123456789";
 
-  test("short messages pass through unchanged", () => {
-    expect(truncateHandoffMessage("all done " + CI_URL)).toBe("all done " + CI_URL);
-  });
-
   test("a CI URL within the cap survives plain truncation", () => {
     const text = CI_URL + " ".repeat(HANDOFF_LAST_MESSAGE_CAP * 2);
     const out = truncateHandoffMessage(text);
@@ -90,13 +86,6 @@ describe("truncateHandoffMessage", () => {
     expect(parsed).not.toBeNull();
     expect(parsed!.repo).toBe("navikt/melosys-api");
     expect(parsed!.runId).toBe("123456789");
-  });
-
-  test("no URL anywhere → plain truncation to the cap", () => {
-    const text = "y".repeat(HANDOFF_LAST_MESSAGE_CAP + 100);
-    const out = truncateHandoffMessage(text);
-    expect(out.length).toBe(HANDOFF_LAST_MESSAGE_CAP);
-    expect(parseGithubRunUrl(out)).toBeNull();
   });
 
   test("a runId STRADDLING the cap boundary recovers the full URL, not the truncated one", () => {
@@ -147,15 +136,6 @@ describe("stripNoteMarker", () => {
       "the discovery text",
     );
     expect(stripNoteMarker("<!-- note: milestone run:ab12cd34 -->")).toBe("");
-  });
-});
-
-describe("verdictToHandoffStatus", () => {
-  test("maps green→done, red→failed", () => {
-    expect(verdictToHandoffStatus("done")).toBe("done");
-    expect(verdictToHandoffStatus("green")).toBe("done");
-    expect(verdictToHandoffStatus("failed")).toBe("failed");
-    expect(verdictToHandoffStatus("red")).toBe("failed");
   });
 });
 

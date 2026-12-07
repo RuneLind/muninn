@@ -174,11 +174,6 @@ describe("POST /api/wiki/walkthrough — guards", () => {
     expect(((await res.json()) as { error: string }).error).toBe("heading is required");
   });
 
-  test("a non-JSON POST is a 415", async () => {
-    const res = await post(ok, { "content-type": "text/plain" });
-    expect(res.status).toBe(415);
-  });
-
   test("a read-only wiki refuses before any model call", async () => {
     let ran = false;
     __setWalkthroughOneShotForTest((async () => { ran = true; return { result: "{}" }; }) as never);

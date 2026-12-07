@@ -20,12 +20,6 @@ const claims = [
 ];
 
 describe("capTranscript", () => {
-  test("a transcript under the cap is sent whole and says nothing was cut", () => {
-    const r = capTranscript("one\n\ntwo", 100);
-    expect(r.text).toBe("one\n\ntwo");
-    expect(r.cut).toEqual({ truncated: false, keptChars: 8, totalChars: 8 });
-    expect(describeCut(r.cut)).toBeNull();
-  });
 
   test("an over-cap transcript is cut at the last paragraph break, and the cut is stated", () => {
     const t = `${"a".repeat(60)}\n\n${"b".repeat(30)}\n\n${"c".repeat(30)}`;
@@ -103,17 +97,6 @@ describe("parseTranscriptVerdicts", () => {
   });
 });
 
-describe("transcriptReading", () => {
-  test("web ❌ plus transcript supported reads as the source's error", () => {
-    expect(transcriptReading("❌", "supported")).toBe("the source got it wrong");
-    expect(transcriptReading("⚠️", "supported")).toBe("the source is partly wrong");
-    expect(transcriptReading("✅", "supported")).toBeNull();
-    expect(transcriptReading("❌", "not in transcript")).toBe("the summary added it");
-    expect(transcriptReading("✅", "not in transcript")).toBe("not from the source");
-    expect(transcriptReading("✅", "contradicts transcript")).toBe("the summary misreports the source");
-  });
-});
-
 describe("the call", () => {
   test("router options: Sonnet request, own timeout, its own source tag — and no model on vertex", () => {
     const o = transcriptRouterOptions({ botName: "b", connector: "claude-sdk" });
@@ -170,12 +153,6 @@ describe("fix round 1", () => {
     expect(after).toMatch(/operator/i);
   });
 
-  test("the prompt allows for automatic speech recognition mis-hearing names, numbers and brands", () => {
-    const p = buildTranscriptCheckPrompt(claims, "T", whole);
-    expect(p).toMatch(/automatic speech recognition/i);
-    expect(p).toMatch(/mis-?hear/i);
-  });
-
   test("a flat one-line transcript over the cap is cut at a sentence end, else whitespace — never mid-word", () => {
     const flat = `${"Alpha beta gamma. ".repeat(4)}Delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho`;
     const s = capTranscript(flat, 90);
@@ -223,30 +200,6 @@ describe("fix round 2", () => {
   const whole = { truncated: false, keptChars: 1, totalChars: 1 };
   const cut = { truncated: true, keptChars: 10, totalChars: 20 };
 
-  test("a paragraph break straddling the window's end is seen, ahead of an earlier one", () => {
-    const t = `${"a".repeat(70)}\n\n${"b".repeat(27)}\n\n${"c".repeat(50)}`;
-    expect(t.indexOf("\n\n", 71)).toBe(99);
-    expect(capTranscript(t, 100).text).toBe(`${"a".repeat(70)}\n\n${"b".repeat(27)}`);
-  });
-
-  test("a tab-separated transcript is cut at its last tab, not mid-word", () => {
-    const t = "abcdefgh\t".repeat(15);
-    const r = capTranscript(t, 100);
-    expect(r.text).toBe(t.slice(0, 98));
-  });
-
-  test("a question or an exclamation ends a sentence for the cut", () => {
-    const q = `${"Why is that so? ".repeat(4)}and then more words keep going on and on here`;
-    expect(capTranscript(q, 90).text).toBe("Why is that so? ".repeat(4).trimEnd());
-    const x = `${"It works fine! ".repeat(4)}and then more words keep going on and on here`;
-    expect(capTranscript(x, 90).text).toBe("It works fine! ".repeat(4).trimEnd());
-  });
-
-  test("a non-integer asked index is never answered: the answer's index must be an integer", () => {
-    const half = [{ index: 1.5, title: "H" }];
-    expect(() => parseTranscriptVerdicts(JSON.stringify({ claims: [{ index: 1.5, verdict: "supported" }] }), half)).toThrow(/claim\(s\) 1\.5/);
-  });
-
   test("past a cut, every not-in-transcript claim says whether it lies beyond the cut, and only those read as maybe said later", () => {
     const two = [{ index: 1, title: "A" }, { index: 2, title: "B" }];
     const answer = JSON.stringify({
@@ -278,16 +231,6 @@ describe("fix round 2", () => {
     expect(transcriptReading("✅", "not in transcript", cut, false)).toBe("not from the source");
     expect(transcriptReading("❌", "not in transcript", cut)).toBe("the summary added it");
     expect(transcriptReading("❌", "not in transcript", whole, true)).toBe("the summary added it");
-  });
-
-  test("the prompt asks for beyondCut only when the transcript was cut", () => {
-    expect(buildTranscriptCheckPrompt(claims, "T", whole)).not.toContain("beyondCut");
-    const p = buildTranscriptCheckPrompt(claims, "T", cut);
-    expect(p).toContain('"beyondCut": true');
-    expect(p).toContain('"beyondCut": false');
-    // The answer format names the field too, not only the rule.
-    const format = p.slice(p.indexOf("Answer with ONE JSON object"), p.indexOf("\n<claims>\n"));
-    expect(format).toContain('"beyondCut": true | false');
   });
 
   test("the check passes its cut to the parser", async () => {

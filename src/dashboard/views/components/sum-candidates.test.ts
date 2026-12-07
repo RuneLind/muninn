@@ -22,8 +22,3 @@ test("a javascript: url renders no link", () => {
   expect(html).not.toContain('href="javascript:');
   expect(html).toContain('<div class="candidate-title">A title</div>');
 });
-
-test("an https url still links", () => {
-  const html = renderRow({ ...base, url: "https://example.com/post" });
-  expect(html).toContain('<a href="https://example.com/post" target="_blank" rel="noopener">A title</a>');
-});

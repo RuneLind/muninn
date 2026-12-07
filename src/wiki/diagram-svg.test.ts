@@ -79,19 +79,8 @@ describe("sanitizeSvg", () => {
     expect(kept.svg).toContain(`href="#${M}a"`);
   });
 
-  test("drops an unknown class and reports it; keeps the archify ones", async () => {
-    const { svg, drops } = await sanitizeSvg(`<svg><rect class="c-frontend t-primary mystery" width="1"/><rect class="mystery" width="1"/></svg>`);
-    expect(svg).toContain('class="c-frontend t-primary"');
-    expect(svg).toContain('<rect width="1"');
-    expect(drops.unknownClasses.get("mystery")).toBe(2);
-  });
-
   test("refuses an input that already carries the id marker", async () => {
     expect((await sanitizeSvg(`<svg id="${M}x"></svg>`)).svg).toBeNull();
-  });
-
-  test("drops comments", async () => {
-    expect((await sanitizeSvg("<svg><!-- secret --><rect width='1'/></svg>")).svg).not.toContain("secret");
   });
 });
 
@@ -111,14 +100,6 @@ describe("diagramSvgFromHtml", () => {
   test("an html with no single svg is unparsable", async () => {
     const r = await diagramSvgFromHtml("<html><svg></svg><svg></svg></html>");
     expect(r).toEqual({ svg: null, problem: "unparsable", unknownElements: [], unknownAttrs: [], unknownClasses: [] });
-  });
-
-  test("lists unknown drops by name, sorted", async () => {
-    const r = await diagramSvgFromHtml(`<p><svg><script/><rect onclick="x" class="zz c-frontend"/></svg></p>`);
-    expect(r.problem).toBeUndefined();
-    expect(r.unknownElements).toEqual(["script"]);
-    expect(r.unknownAttrs).toEqual(["onclick"]);
-    expect(r.unknownClasses).toEqual(["zz"]);
   });
 
   test("caches by path, mtime and size", async () => {

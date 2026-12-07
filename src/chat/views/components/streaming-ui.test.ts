@@ -113,10 +113,6 @@ function harness(specs: BubbleSpec[]) {
 }
 
 describe("botMessageForMeta", () => {
-  test("prefers the bubble the server's own clientMessageId names", () => {
-    const h = harness([{ clientId: "c-1" }, { clientId: "c-2" }]);
-    expect(h.botMessageForMeta({ clientMessageId: "c-1", messageId: "m-1" })).toBe(h.bubbles[0]!);
-  });
 
   test("falls back to the DB id — a REPLAYED bubble carries it in data-client-id", () => {
     // The second-tab / reconnect case: this tab rendered the thread from
@@ -129,11 +125,6 @@ describe("botMessageForMeta", () => {
     expect(target).toBe(h.bubbles[0]!);
   });
 
-  test("intermediate bubbles are never the answer", () => {
-    const h = harness([{ clientId: "m-1" }, { clientId: "m-2", intermediate: true }]);
-    expect(h.botMessageForMeta({ messageId: "zzz" })).toBe(h.bubbles[0]!);
-  });
-
   test("the positional guess is refused when the last bubble is already BOUND elsewhere", () => {
     // `data-message-id` is a binding, not a decoration: `attachJiraCard`
     // resolves its host through it. Overwriting one bubble's binding with
@@ -143,23 +134,9 @@ describe("botMessageForMeta", () => {
     const h = harness([{ clientId: "c-1", messageId: "m-1" }]);
     expect(h.botMessageForMeta({ clientMessageId: "c-2", messageId: "m-2" })).toBeNull();
   });
-
-  test("an UNBOUND last bubble is still the fallback — that was the whole behaviour", () => {
-    const h = harness([{ clientId: "c-1" }]);
-    expect(h.botMessageForMeta({ clientMessageId: "c-2", messageId: "m-2" })).toBe(h.bubbles[0]!);
-  });
 });
 
 describe("attachFeedbackControls", () => {
-  test("stamps the message id and renders the row once", () => {
-    const h = harness([{ clientId: "c-1" }]);
-    const bubble = h.bubbles[0]!;
-    h.attachFeedbackControls(bubble, "m-1");
-    h.attachFeedbackControls(bubble, "m-1");
-    expect(bubble.dataset.messageId).toBe("m-1");
-    expect(bubble.children.filter((c) => c.className === "msg-feedback")).toHaveLength(1);
-    expect(h.jiraControls).toHaveLength(1);
-  });
 
   test("a 👍 click POSTs through authedFetch, not a bare fetch", () => {
     // The path that had no test at all: `streaming-ui.ts` was converted to

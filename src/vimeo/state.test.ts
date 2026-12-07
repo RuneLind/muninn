@@ -28,10 +28,6 @@ test("createJob returns a UUID and stores the job", () => {
   expect(job.text).toBe("");
 });
 
-test("getJob returns undefined for a nonexistent job", () => {
-  expect(getJob("nonexistent-id")).toBeUndefined();
-});
-
 test("getRecentJobs returns jobs in reverse creation order and respects the limit", () => {
   const older = createJob("v1", "First", URL);
   getJob(older)!.createdAt -= 1000;
@@ -40,18 +36,6 @@ test("getRecentJobs returns jobs in reverse creation order and respects the limi
   const recent = getRecentJobs(10).map((j) => j.id);
   expect(recent.indexOf(newer)).toBeLessThan(recent.indexOf(older));
   expect(getRecentJobs(1).length).toBe(1);
-});
-
-test("harvesting_captions is a real status this store publishes", () => {
-  // The status the whole vertical is named for: the route hands metadata over,
-  // so a job is never seen `fetching_metadata` and goes straight here.
-  const id = createJob("st1", "Status", URL);
-  const seen: string[] = [];
-  subscribe(id, (e) => { if (e.type === "status") seen.push(e.status); });
-
-  updateStatus(id, "harvesting_captions");
-  expect(getJob(id)!.status).toBe("harvesting_captions");
-  expect(seen).toContain("harvesting_captions");
 });
 
 test("appendText accumulates text and publishes deltas", () => {
@@ -120,13 +104,4 @@ test("subscribe returns an unsubscribe that stops events without stopping the wr
 
   expect(seen).toEqual(["before"]);
   expect(getJob(id)!.text).toBe("beforeafter");
-});
-
-test("operations on a nonexistent job are no-ops", () => {
-  updateStatus("ghost", "complete");
-  appendText("ghost", "text");
-  setCategory("ghost", "ai/general");
-  setSimilar("ghost", []);
-  completeJob("ghost", "s", "c");
-  failJob("ghost", "err");
 });

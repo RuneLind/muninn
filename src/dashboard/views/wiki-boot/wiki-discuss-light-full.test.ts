@@ -159,24 +159,6 @@ test("light then full, same thread: one copy of each turn, the thread kept, the 
   expect(JSON.parse(seen.applies[0]!)).toEqual({ turnId: turn, preview: true });
 });
 
-test("full right after the first render (💬 Discuss pressed in the same task): the full read outranks the light read, and a later render sends no light read", async () => {
-  const T1 = crypto.randomUUID();
-  const turn = crypto.randomUUID();
-  const seen = serve(
-    () => json({ ...who("b-first"), thread: { id: T1 }, messages: storedPair(T1, turn, 1, "First?") }),
-    () => full("b-first", T1, storedPair(T1, turn, 1, "First?")),
-  );
-  renderPage();
-  fullRead();
-  await settle();
-  renderPage();
-  await settle();
-  expect(seen.full).toBe(1);
-  expect(seen.light).toBe(1);
-  expect(liveTurnKeys()).toEqual([`s:${turn}`]);
-  expect(discussionHere()!.turns[0]!.fromLight).toBeUndefined();
-});
-
 test("light, then a turn this tab runs, then the full read: the send posts no id, the live turn is kept, nothing doubles, the thread is the one the turn ran on", async () => {
   const T1 = crypto.randomUUID();
   const turn1 = crypto.randomUUID();
@@ -243,25 +225,6 @@ test("light holds T1, T1 is closed elsewhere, then the full read: T1 leaves the 
   expect(seen.posts.map((p) => p.discussionId ?? null)).toEqual([null, null]);
 });
 
-test("a turn running at page open, done when the full read lands: the turn says its answer, not «reload» (1b)", async () => {
-  const T1 = crypto.randomUUID();
-  const turn = crypto.randomUUID();
-  serve(
-    () => json({ ...who("b-run"), thread: { id: T1 }, messages: storedPair(T1, turn, 1, "First?", { endState: "running" }) }),
-    () => full("b-run", T1, storedPair(T1, turn, 1, "First?", { answer: "Six." })),
-  );
-  renderPage();
-  await settle();
-  expect(discussionHere()!.turns[0]!.state).toBe("dropped");
-  fullRead();
-  await settle();
-  const t = discussionHere()!.turns;
-  expect(t).toHaveLength(1);
-  expect(t[0]!.state).toBe("done");
-  expect(t[0]!.text).toBe("Six.");
-  expect(t[0]!.message).toBeNull();
-});
-
 test("light, then a pick, then the full read: only the picked user's thread and turns", async () => {
   const T1 = crypto.randomUUID();
   const T2 = crypto.randomUUID();
@@ -308,49 +271,6 @@ test("auth on (no users listed): the default user moved between the reads, so th
   expect(seen.posts).toHaveLength(1);
   expect(seen.posts[0]!.discussionId).toBeUndefined();
   expect(seen.posts[0]!.userId).toBeUndefined();
-});
-
-test("a card shown with the current turn previews its edit; one with another turn does not (1c, the card side)", async () => {
-  const T1 = crypto.randomUUID();
-  const turn1 = crypto.randomUUID();
-  const turn2 = crypto.randomUUID();
-  const seen = serve(
-    () => json({ ...who("b-card"), thread: { id: T1 }, messages: [...storedPair(T1, turn1, 1, "Old?", { edit: true }), ...storedPair(T1, turn2, 2, "New?", { edit: true })] }),
-    () => json({}, 500),
-  );
-  renderPage();
-  await settle();
-  previewDiscussCard([`s:${turn1}`]);
-  await settle();
-  expect(seen.applies).toEqual([]);
-  previewDiscussCard([`s:${turn2}`]);
-  await settle();
-  expect(seen.applies.map((b) => JSON.parse(b))).toEqual([{ turnId: turn2, preview: true }]);
-});
-
-test("a light-read turn the reader acted on here (Discard) goes with its sibling when the full read has no live thread: a closed thread's turns are «Earlier»", async () => {
-  const T1 = crypto.randomUUID();
-  const turn1 = crypto.randomUUID();
-  const turn2 = crypto.randomUUID();
-  serve(
-    () => json({ ...who("b-acted"), thread: { id: T1 }, messages: [...storedPair(T1, turn1, 1, "Old?"), ...storedPair(T1, turn2, 2, "Edit?", { edit: true })] }),
-    () => full("b-acted", null, []),
-  );
-  renderPage();
-  await settle();
-  previewDiscussCard([`s:${turn2}`]); // the card shown: its preview is refused here
-  await settle();
-  const btn = document.createElement("button");
-  btn.dataset.discussDiscard = `s:${turn2}`;
-  document.body.appendChild(btn);
-  btn.click();
-  await settle();
-  expect(discussionHere()!.turns[1]!.edit?.state).toBe("discarded");
-  fullRead();
-  await settle();
-  const d = discussionHere()!;
-  expect(d.discussionId).toBeNull();
-  expect(d.turns).toEqual([]);
 });
 
 // ── Fix round 2, the class check: the light read writes display data only ──

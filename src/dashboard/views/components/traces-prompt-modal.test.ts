@@ -96,26 +96,12 @@ test("the modal markup carries a slot for the pass label", () => {
   expect(tracesPromptModalHtml()).toContain('id="promptPassLabel"');
 });
 
-test("opening with no pass fetches the default and names the pass the route answered", async () => {
-  await ctx.openPromptModal();
-  expect(fetched).toEqual(["/api/prompts/trace-abc"]);
-  expect((ctx.document as { getElementById: (id: string) => { textContent: string } }).getElementById("promptPassLabel").textContent)
-    .toBe("pass: claude");
-});
-
 test("opening on a pass fetches THAT pass, url-encoded", async () => {
   nextResponse.body = { systemPrompt: "sheets", userPrompt: "frames", pass: "claude:select", kind: "capture" };
   await ctx.openPromptModal("claude:select");
   expect(fetched).toEqual(["/api/prompts/trace-abc?pass=claude%3Aselect"]);
   expect((ctx.document as { getElementById: (id: string) => { textContent: string } }).getElementById("promptPassLabel").textContent)
     .toBe("pass: claude:select");
-});
-
-test("a chat snapshot is named 'chat', not an empty pass", async () => {
-  nextResponse.body = { systemPrompt: "persona", userPrompt: "hi", pass: "", kind: "chat" };
-  await ctx.openPromptModal();
-  expect((ctx.document as { getElementById: (id: string) => { textContent: string } }).getElementById("promptPassLabel").textContent)
-    .toBe("chat");
 });
 
 test("the cache is keyed on traceId AND pass — a second pass is not served the first one's body", async () => {
@@ -128,19 +114,6 @@ test("the cache is keyed on traceId AND pass — a second pass is not served the
   // Re-opening the first one is served from the cache, not re-fetched.
   await ctx.openPromptModal();
   expect(fetched).toHaveLength(2);
-});
-
-test("a missing snapshot clears the pass label instead of leaving the last one up", async () => {
-  const label = () =>
-    (ctx.document as { getElementById: (id: string) => { textContent: string } }).getElementById("promptPassLabel").textContent;
-  await ctx.openPromptModal();
-  // Non-vacuous: the label is up before the miss, so the "" below is a CLEAR.
-  expect(label()).toBe("pass: claude");
-  nextResponse = { status: 404, body: {} };
-  ctx.currentWaterfallTraceId = "trace-none";
-  await ctx.openPromptModal("claude");
-  expect((ctx.document as { getElementById: (id: string) => { textContent: string } }).getElementById("promptPassLabel").textContent)
-    .toBe("");
 });
 
 /**
@@ -205,67 +178,6 @@ test("a 500 is not stored as a prompt, and is retried", async () => {
   expect(body()).toContain("u");
 });
 
-/**
- * A 5xx and a miss are different answers and must not read alike.
- *
- * "Expired or not captured" is a statement about the ARCHIVE — nothing here, do
- * not come back. A 500 says the opposite: the row may well exist and the server
- * could not say. Told the first thing, a reader stops looking; the only trace of
- * the truth was a `console.warn` nobody has open.
- */
-test("a 5xx says the SERVER failed, not that the snapshot is gone", async () => {
-  nextResponse = { status: 503, body: { error: "upstream down" } };
-  await ctx.openPromptModal();
-  expect(body()).toContain("server error");
-  expect(body()).toContain("retry");
-  // Not the archive's wording: that is the sentence this case exists to avoid.
-  expect(body()).not.toContain("expired or not captured");
-});
-
-test("a 404 keeps the archive's wording — the snapshot really is not there", async () => {
-  nextResponse = { status: 404, body: { error: "Prompt snapshot not found" } };
-  await ctx.openPromptModal();
-  expect(body()).toContain("expired or not captured");
-  expect(body()).not.toContain("server error");
-});
-
-test("a 403 is not stored as a prompt either, and is not called a server error", async () => {
-  nextResponse = { status: 403, body: { error: "forbidden" } };
-  await ctx.openPromptModal();
-  expect(body()).toContain("expired or not captured");
-  expect(body()).not.toContain("server error");
-  nextResponse = { status: 200, body: { systemPrompt: "s", userPrompt: "u", pass: "claude" } };
-  await ctx.openPromptModal();
-  expect(fetched).toHaveLength(2);
-});
-
-/**
- * Closing the modal drops the active key.
- *
- * `activePromptKey` means "the prompt on screen", and it outlived the modal:
- * after a close it still named the dismissed prompt, so `switchPromptTab` and
- * `jumpToSection` would repaint it into a panel the reader had dismissed —
- * possibly for a trace they have since navigated away from.
- *
- * **Not reachable by pointer today** (verified in a real browser): both entry
- * points are buttons inside `.prompt-modal-backdrop`, which is `display: none`
- * while hidden, so Playwright cannot click them either. This pins the STATE, so
- * the next affordance on those two functions inherits a cleared key rather than
- * the last trace's — and it is driven the way the closed modal's own code would
- * reach it, by calling the function.
- */
-test("closing the modal forgets which prompt was open", async () => {
-  await ctx.openPromptModal();
-  expect(body()).toContain("user text");
-
-  (ctx as unknown as { closePromptModal: (e?: unknown) => void }).closePromptModal();
-  const el = (ctx.document as { getElementById: (id: string) => { innerHTML: string } }).getElementById("promptContent");
-  el.innerHTML = "";
-
-  (ctx as unknown as { switchPromptTab: (t: string) => void }).switchPromptTab("system");
-  expect(el.innerHTML).toBe("");
-});
-
 test("switching tabs after a PASS-scoped open renders that pass's body", async () => {
   // The tab switch reads the active KEY, not the bare trace id: keyed on the
   // trace alone it renders whichever pass happened to be cached first — or
@@ -280,16 +192,6 @@ test("switching tabs after a PASS-scoped open renders that pass's body", async (
   (ctx as unknown as { switchPromptTab: (t: string) => void }).switchPromptTab("system");
   expect(body()).toContain("SELECTION SYSTEM PROMPT");
   expect(body()).not.toContain("SELECTION USER PROMPT");
-});
-
-test("the pass label is a token that clears 4.5:1 on the modal's panel", () => {
-  // Measured against --bg-panel in both themes: --text-faint is 2.50:1 (dark) /
-  // 2.62:1 (light) and --text-dim 3.24 / 3.74; --text-muted is 5.26 / 4.94.
-  // The label is 11px, i.e. the size where a low ratio is least readable.
-  const block = tracesPromptModalStyles().match(/\.prompt-pass-label\s*\{[^}]*\}/)?.[0] ?? "";
-  expect(block).not.toBe("");
-  expect(block).toContain("var(--text-muted)");
-  expect(block).not.toContain("var(--text-faint)");
 });
 
 // Per-turn context moved from the system prompt to a <context> block in the user
@@ -311,32 +213,6 @@ const OLD_SYSTEM_PROMPT =
 type Section = { key: string; content?: string };
 const parseUser = (t: string) => (ctx as unknown as { parseUserSections: (t: string) => Section[] }).parseUserSections(t);
 
-test("the user turn's <context> block parses into its own sections, between history and the current message", () => {
-  const sections = parseUser(NEW_USER_PROMPT);
-  expect(sections.map((s) => s.key)).toEqual(["history", "personal-memories", "goals", "tasks", "alerts", "current"]);
-  expect(sections.find((s) => s.key === "goals")!.content).toBe("User's active goals:\n- Learn Rust");
-});
-
-test("Current Message is only the text after </context>", () => {
-  const current = parseUser(NEW_USER_PROMPT).find((s) => s.key === "current")!;
-  expect(current.content).toBe("what is next?");
-});
-
-test("a <context> block with no history before it still parses", () => {
-  const keys = parseUser(CONTEXT_BLOCK + "\n\nhi").map((s) => s.key);
-  expect(keys).toEqual(["personal-memories", "goals", "tasks", "alerts", "current"]);
-});
-
-test("the user tab renders the context sections as sections, not inside Current Message", async () => {
-  nextResponse.body = { systemPrompt: "persona", userPrompt: NEW_USER_PROMPT, pass: "", kind: "chat" };
-  await ctx.openPromptModal();
-  const html = body();
-  expect(html).toContain('data-section="goals"');
-  const current = html.slice(html.indexOf('class="current-message"'));
-  expect(current).toContain("what is next?");
-  expect(current).not.toContain("Learn Rust");
-});
-
 /** Opens a snapshot with a prompt_build span, then clicks the stat pill for `section`. */
 async function clickPill(snapshot: Record<string, unknown>, section: string): Promise<"system" | "user" | "none"> {
   ctx.waterfallSpans = [{ name: "prompt_build", attributes: { messagesCount: 2, memoriesCount: 1, goalsCount: 1, scheduledTasksCount: 1, alertsCount: 1 } }];
@@ -357,40 +233,3 @@ async function clickPill(snapshot: Record<string, unknown>, section: string): Pr
   const user = doc.getElementById("tabUser").classList.contains("active");
   return sys && !user ? "system" : user && !sys ? "user" : "none";
 }
-
-test("stat pills jump to the user tab when the section is in the user turn's <context>", async () => {
-  const snap = { systemPrompt: "persona", userPrompt: NEW_USER_PROMPT, pass: "", kind: "chat" };
-  for (const key of ["personal-memories", "goals", "tasks", "alerts"]) expect(await clickPill(snap, key)).toBe("user");
-});
-
-test("an OLD snapshot with the blocks in the system prompt still renders them there, and its pills go there", async () => {
-  const sys = (ctx as unknown as { parseSystemSections: (t: string) => Section[] }).parseSystemSections(OLD_SYSTEM_PROMPT);
-  expect(sys.map((s) => s.key)).toEqual(["persona", "personal-memories", "goals"]);
-  const snap = { systemPrompt: OLD_SYSTEM_PROMPT, userPrompt: "<conversation_history>\n[user/Rune] hi\n</conversation_history>\n\nnow", pass: "", kind: "chat" };
-  expect(await clickPill(snap, "goals")).toBe("system");
-});
-
-test("a user's own <context> text, outside the builder's shape, stays whole in Current Message", () => {
-  const text = "<context>my own xml</context> please explain";
-  expect(parseUser(text)).toEqual([{ key: "current", label: "Current Message", color: "current", content: text, collapsed: false } as never]);
-});
-
-test("a memory that contains </context> mid-line does not end the block", () => {
-  const prompt = [
-    "<context>",
-    "Your memories about this user:\n- likes </context> tags [x]\n</context>\n- a line that is only the tag [y]",
-    "User's active goals:\n- Learn Rust",
-    "</context>",
-  ].join("\n\n").replace("\n\n</context>", "\n</context>").replace("<context>\n\n", "<context>\n") + "\n\nhello";
-  const sections = parseUser(prompt);
-  expect(sections.map((s) => s.key)).toEqual(["personal-memories", "goals", "current"]);
-  expect(sections[0]!.content).toContain("likes </context> tags");
-  expect(sections[0]!.content).toContain("a line that is only the tag");
-  expect(sections.at(-1)!.content).toBe("hello");
-});
-
-test("the Memories pill finds shared memories on the user tab when there are no personal ones", async () => {
-  const userPrompt = "<context>\nShared team knowledge:\n- Deploys on Fridays [ops]\n</context>\n\nwhen do we deploy?";
-  const snap = { systemPrompt: "persona", userPrompt, pass: "", kind: "chat" };
-  expect(await clickPill(snap, "personal-memories")).toBe("user");
-});

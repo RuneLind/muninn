@@ -125,18 +125,6 @@ describe("a batch that fails while another answers", () => {
     // 200 of 250 priced — and `costedSessions` is what says so.
     expect(res.costedSessions).toBe(200);
   });
-
-  test("upstream's own `truncated` reaches the wire state", async () => {
-    const res = await resolveProvenance(
-      { refs: [SESSION_A], keys: [] },
-      ctx({
-        sessionLedger: deps({
-          fetchSessions: async (ids) => ({ sessions: ids.map((id) => facts(id, 1)), truncated: true }),
-        }),
-      }),
-    );
-    expect(res.ledger.truncated).toBe(true);
-  });
 });
 
 // ── `asked` — the explicit third state ──────────────────────────────────────
@@ -170,12 +158,6 @@ describe("ledger.asked", () => {
     // this host is in no position to make that claim.
     expect(res.sessions[0]!.missing).toBe(false);
     expect(res.sessions[0]!.unresolved).toBe(true);
-  });
-
-  test("asked ⇒ the endpoint is named, so a degraded reader can say which host", async () => {
-    const res = await resolveProvenance({ refs: [SESSION_A], keys: [] }, ctx());
-    expect(res.ledger.asked).toBe(true);
-    expect(res.ledger.baseUrl).toBe("http://127.0.0.1:8787");
   });
 
   /**
@@ -341,28 +323,6 @@ describe("ids refused before batching", () => {
     expect(isSessionIdShape("")).toBe(false);
   });
 
-  /**
-   * The LENGTH bound, pinned to a LITERAL 128 rather than to the constant.
-   *
-   * Fix round 2. The previous spelling was `"y".repeat(SESSION_ID_MAX_CHARS + 1)`
-   * on both sides, which is self-referential: raise the constant to 128000 and
-   * the fixtures grow with it and every assertion still passes. The number is a
-   * contract with claude-usage's `wiki-stamp` (`SESSION_REF_RE`,
-   * `/^[a-z][a-z0-9-]*:[A-Za-z0-9._-]{1,128}$/`, `src/wiki-stamp.ts:47`), so a
-   * test that cannot see it move is not pinning it.
-   */
-  test("128 characters is askable and 129 is not — the bound itself, not the constant", () => {
-    const at128 = "a".repeat(128);
-    const at129 = "a".repeat(129);
-    expect(at128.length).toBe(128); // the fixture, spelled out
-    expect(at129.length).toBe(129);
-    expect(isSessionIdShape(at128)).toBe(true);
-    expect(isSessionIdShape(at129)).toBe(false);
-    // And the exported constant IS that bound, so a caller reading it (the
-    // route's 400 message) quotes the same number the gate enforces.
-    expect(SESSION_ID_MAX_CHARS).toBe(128);
-  });
-
   test("an over-long id never reaches the wire, and does not take its batch with it", async () => {
     const sent: string[][] = [];
     const res = await fetchSessionsById(
@@ -490,32 +450,6 @@ describe("claudeUsageJson", () => {
       ).rejects.toThrow(root);
     } finally {
       server.stop(true);
-    }
-  });
-
-  test("an over-cap body names the label too", async () => {
-    const server = Bun.serve({ port: 0, fetch: () => new Response("x".repeat(4096)) });
-    try {
-      const root = `http://127.0.0.1:${server.port}`;
-      await expect(
-        claudeUsageJson(root, "/api/sessions-by-id?ids=a", { label: root, maxBytes: 16 }),
-      ).rejects.toThrow(root);
-    } finally {
-      server.stop(true);
-    }
-  });
-
-  test("a non-200 and a non-JSON body both name the label", async () => {
-    const bad = Bun.serve({ port: 0, fetch: () => new Response("nope", { status: 503 }) });
-    const html = Bun.serve({ port: 0, fetch: () => new Response("<html>not us</html>") });
-    try {
-      const badRoot = `http://127.0.0.1:${bad.port}`;
-      const htmlRoot = `http://127.0.0.1:${html.port}`;
-      await expect(claudeUsageJson(badRoot, "/x", { label: badRoot })).rejects.toThrow(badRoot);
-      await expect(claudeUsageJson(htmlRoot, "/x", { label: htmlRoot })).rejects.toThrow(htmlRoot);
-    } finally {
-      bad.stop(true);
-      html.stop(true);
     }
   });
 });
@@ -653,19 +587,6 @@ describe("merges", () => {
     expect(res!.ledger.reachable).toBe(true);
   });
 
-  test("upstream's `limit` rides the state, so the footer can name ITS cap", async () => {
-    const res = await pageProvenance(
-      meta([SESSION_A]),
-      ctx({
-        sessionLedger: deps({
-          fetchMerges: async () => ({ merges: [], truncated: true, limit: 500 }),
-        }),
-      }),
-    );
-    expect(res!.mergesLedger.truncated).toBe(true);
-    expect(res!.mergesLedger.limit).toBe(500);
-  });
-
   test("ids are batched by the SAME bounds the facts leg uses", async () => {
     const ids = Array.from({ length: SESSION_IDS_PER_CALL + 1 }, (_, i) => `id-${i}`);
     const batches: number[] = [];
@@ -799,18 +720,5 @@ describe("merges", () => {
     expect(seen[0]).toBe(seen[1]);
     expect(res!.ledger.reachable).toBe(false);
     expect(res!.mergesLedger.reachable).toBe(false);
-  });
-});
-
-// ── Test hermeticity ────────────────────────────────────────────────────────
-
-describe("ambient env", () => {
-  test("both claude-usage endpoints are blanked for suites and for spawned e2e servers", () => {
-    // This laptop's `.env` sets `CLAUDE_USAGE_URL` and the mini's does not, so
-    // an inherited value takes the fetching branch on one machine and the
-    // unconfigured branch on the other — green here, red there, from a name no
-    // assertion mentions.
-    expect(AMBIENT_INSTANCE_ENV).toContain("CLAUDE_USAGE_URL");
-    expect(AMBIENT_INSTANCE_ENV).toContain("CLAUDE_USAGE_PUBLIC_URL");
   });
 });

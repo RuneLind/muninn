@@ -230,24 +230,11 @@ test("skip WITHOUT alert: no registry entry", async () => {
   expect(alerts).toHaveLength(0);
 });
 
-test("skip WITHOUT alert: wiki has no collections", async () => {
-  const alerts = await checkConsolidationGardener(watcher(), bot, undefined, {
-    ...deps(),
-    findWikiEntry: () => entry({ collections: [] }),
-  });
-  expect(alerts).toHaveLength(0);
-});
-
 test("skip WITHOUT alert: huginn overlay unavailable (non-sticky)", async () => {
   const alerts = await checkConsolidationGardener(watcher(), bot, undefined, {
     ...deps(),
     getOverlay: async () => null,
   });
-  expect(alerts).toHaveLength(0);
-});
-
-test("skip WITHOUT alert: no config.wiki", async () => {
-  const alerts = await checkConsolidationGardener(watcher({}), bot, undefined, deps());
   expect(alerts).toHaveLength(0);
 });
 

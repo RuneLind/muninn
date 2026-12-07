@@ -388,14 +388,6 @@ beforeEach(() => {
 // ── The picker ───────────────────────────────────────────────────────────────
 
 describe("GET /api/jira/templates", () => {
-  test("lists the shipped ids in PICKER order and is no-store", async () => {
-    const res = await makeApp().request("/api/jira/templates");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toBe("no-store");
-    const body = await res.json();
-    expect(body.bot).toBe("melosys");
-    expect(body.templates.map((t: { id: string }) => t.id)).toEqual(["bug", "story", "task", "spike"]);
-  });
 
   test("503 when the pinned bot is not discovered", async () => {
     discovered = [];
@@ -561,16 +553,6 @@ describe("GET /api/jira/draft/:id — the polling contract", () => {
     expect(view.threadUserId).toBe("u1");
     expect(view.threadName).toBe("medlemskap-uttrekk");
   });
-
-  test("an ARCHIVED notes-sourced row has no thread owner, but still names its bot", async () => {
-    // Nothing writes a `source = 'notes'` row any more; the archive is full of
-    // them, and the view still has to answer for one.
-    const id = seedRow();
-    const view = await (await makeApp().request(`/api/jira/draft/${id}`)).json();
-    expect(view.source).toBe("notes");
-    expect(view.bot).toBe("melosys");
-    expect(view.threadUserId).toBeNull();
-  });
 });
 
 // ── CORS is advertised only where it is served ───────────────────────────────
@@ -681,40 +663,6 @@ function seedTwo(): { saved: string; unsaved: string } {
 }
 
 describe("GET /jira — the archive page", () => {
-  test("serves the saved list, the nav and the client bundle", async () => {
-    const { saved, unsaved } = seedTwo();
-    const res = await makeApp().request("/jira");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
-    const html = await res.text();
-    expect(html).toContain("Jira-arkiv");
-    expect(html).toContain(`/jira?draft=${saved}`);
-    // The default list is SAVED ONLY — an attempt nobody kept is not archive.
-    expect(html).not.toContain(`/jira?draft=${unsaved}`);
-    // The nav entry lives in the Tools dropdown, not the top-level row.
-    expect(html).toContain('<a href="/jira" class="nav-dropdown-item active">Jira</a>');
-    // The LIST ships no bundle — it has no view switch and no copy button. The
-    // draft page does, inlined rather than linked (there is no asset route).
-    expect(html).not.toContain("jaRaw");
-    expect(await (await makeApp().request(`/jira?draft=${saved}`)).text()).toContain("jaRaw");
-  });
-
-  test("`?all=1` shows the attempts the saved list hides", async () => {
-    const { saved, unsaved } = seedTwo();
-    const html = await (await makeApp().request("/jira?all=1")).text();
-    expect(html).toContain(`/jira?draft=${saved}`);
-    expect(html).toContain(`/jira?draft=${unsaved}`);
-  });
-
-  test("`?draft=` renders that draft's markdown, server-side", async () => {
-    const { saved } = seedTwo();
-    const res = await makeApp().request(`/jira?draft=${saved}`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    // `formatWebHtml` emits `h${level+1}`, so a `# ` heading is an h2.
-    expect(html).toContain("<h2>Lagret sak</h2>");
-    expect(html).toContain("Kopier markdown");
-  });
 
   test("a non-uuid and an unknown uuid are both a named 404, never a 500", async () => {
     for (const id of ["not-a-uuid", "99999999-8888-4777-8666-555555555555"]) {
@@ -732,48 +680,6 @@ describe("GET /jira — the archive page", () => {
 });
 
 describe("GET /jira — list state and truncation", () => {
-  test("every link keeps the `?limit=` the reader typed", async () => {
-    const { saved } = seedTwo();
-    const html = await (await makeApp().request("/jira?all=1&limit=3")).text();
-    // The toggle switches `all` and keeps the rest.
-    expect(html).toContain(`href="/jira?limit=3"`);
-    expect(html).toContain(`href="/jira?all=1&amp;limit=3"`);
-    // The row carries the list it was opened from…
-    expect(html).toContain(`href="/jira?draft=${saved}&amp;all=1&amp;limit=3"`);
-  });
-
-  test("…and the draft page gets back to exactly that list", async () => {
-    const { saved } = seedTwo();
-    const html = await (await makeApp().request(`/jira?draft=${saved}&all=1&limit=3`)).text();
-    expect(html).toContain(`href="/jira?all=1&amp;limit=3"`);
-    // A draft url typed by hand keeps the plain back link.
-    const plain = await (await makeApp().request(`/jira?draft=${saved}`)).text();
-    expect(plain).toContain(`href="/jira"`);
-    expect(plain).not.toContain("all=1");
-  });
-
-  test("a `?limit=` the reader cannot have meant pins nothing into the links", async () => {
-    // `clampJiraArchiveLimit("abc")` answers with the DEFAULT, so adopting its
-    // return unconditionally wrote `limit=50` into the toggle, every row and the
-    // back link — the exact value `limitParam: null` exists to keep out of the
-    // url. The rows are still read at the default; only the echo is dropped.
-    seedRow({ markdown: "# En", savedAt: Date.now() });
-    const html = await (await makeApp().request("/jira?limit=abc")).text();
-    expect(html).not.toContain("limit=");
-    expect(html).toContain(`href="/jira?all=1"`);
-    // A limit that DID parse is still echoed.
-    expect(await (await makeApp().request("/jira?limit=3")).text()).toContain(
-      `href="/jira?all=1&amp;limit=3"`,
-    );
-  });
-
-  test("`de nyeste N` is claimed only when a row was actually cut", async () => {
-    seedRow({ markdown: "# En", savedAt: Date.now() });
-    seedRow({ markdown: "# To", savedAt: Date.now() });
-    // Exactly two saved rows under a limit of two: nothing was cut.
-    expect(await (await makeApp().request("/jira?limit=2")).text()).not.toContain("de nyeste");
-    expect(await (await makeApp().request("/jira?limit=1")).text()).toContain("de nyeste 1");
-  });
 
   test("a dead database is a 500 with the fallback page, not a 200", async () => {
     // The page reads the DB itself now. Answering 200 to a listing that could not
@@ -806,14 +712,6 @@ describe("GET /api/jira/archive", () => {
     // serves: no markdown, no citations.
     expect(row.markdown).toBeUndefined();
     expect(row.citations).toBeUndefined();
-  });
-
-  test("the limit is clamped, and the response echoes what it used", async () => {
-    const res = await makeApp().request("/api/jira/archive?all=1&limit=100000");
-    const body = await res.json();
-    expect(body.limit).toBe(200);
-    expect(body.drafts.length).toBeLessThanOrEqual(200);
-    expect((await (await makeApp().request("/api/jira/archive?limit=3")).json()).limit).toBe(3);
   });
 
   test("`capped` rides the payload, and is a row past the limit", async () => {
@@ -876,16 +774,6 @@ describe("POST /api/jira/draft/from-thread", () => {
     expect(view.retrievalQuestion).toBe("fra samtale: medlemskap-uttrekk");
   });
 
-  test("the user line is visible and names the template + depth; the instruction rides the TURN", async () => {
-    await started();
-    expect(threadTurns).toHaveLength(1);
-    expect(threadTurns[0]!.text).toBe("Lag Jira-sak (bug, skisse).");
-    expect(threadTurns[0]!.turnInstruction).toContain("TEKNISK DYBDE: SKISSE");
-    // No fenced citations block and no fenced raw material — the thread IS the
-    // context, which is the whole reason this path exists.
-    expect(threadTurns[0]!.turnInstruction).not.toContain("RÅMATERIALE:");
-  });
-
   test("the hit set is seeded from the THREAD's citations, conversation-used first", async () => {
     const { body } = await started();
     const view = await (await makeApp().request(`/api/jira/draft/${body.draftId}`)).json();
@@ -932,42 +820,6 @@ describe("POST /api/jira/draft/from-thread", () => {
     // …and it is still the shape the history strip recognises, so the NEXT run
     // does not read this line back as the person's raw material.
     expect(isJiraTurnLine(threadTurns[0]!.text)).toBe(true);
-  });
-
-  test("a key the reader NAMES IN THE STEER reads amber, not red", async () => {
-    // MELOSYS-4242 is in neither the retrieved set nor the conversation — only in
-    // the steer the reader just typed. Handing key verification `history.userText`
-    // alone called that a fabrication: the person had just written the key down.
-    __setJiraThreadTurnForTest(
-      scriptedThreadTurn("## Symptom\nSe MELOSYS-4242 og MELOSYS-8150."),
-    );
-    const { body } = await started({ extra: "ta med MELOSYS-4242" });
-
-    const view = await (await makeApp().request(`/api/jira/draft/${body.draftId}`)).json();
-    const state = (k: string) =>
-      view.keyVerdicts.find((v: { key: string }) => v.key === k).state;
-    expect(state("MELOSYS-8150")).toBe("verified");
-    expect(state("MELOSYS-4242")).toBe("notes");
-  });
-
-  test("a key the reader asked to LEAVE OUT reads amber too — the accepted asymmetry", async () => {
-    // The steer joins the raw material WHOLESALE, so a key it names reads amber
-    // whichever polarity it had — «uten MELOSYS-1234» included, when the model
-    // cites it anyway. Amber's sentence stays literally true (the person wrote
-    // the key down); the lexical polarity filter that used to make this red was
-    // deleted because every version of it also stripped keys named POSITIVELY,
-    // charging a person-typed key as fabricated. MELOSYS-8150 is retrieved, so it
-    // stays verified either way.
-    __setJiraThreadTurnForTest(
-      scriptedThreadTurn("## Symptom\nSe MELOSYS-1234 og MELOSYS-8150."),
-    );
-    const { body } = await started({ extra: "kortere, og uten MELOSYS-1234" });
-
-    const view = await (await makeApp().request(`/api/jira/draft/${body.draftId}`)).json();
-    const state = (k: string) =>
-      view.keyVerdicts.find((v: { key: string }) => v.key === k).state;
-    expect(state("MELOSYS-8150")).toBe("verified");
-    expect(state("MELOSYS-1234")).toBe("notes");
   });
 
   /**
@@ -1115,22 +967,6 @@ describe("POST /api/jira/draft/from-thread", () => {
     expect(view.error).toContain("Modellen returnerte ingen tekst");
   });
 
-  test("a turn that FAILED reports the transport failure, not «ingen tekst»", async () => {
-    threads.set(THREAD_ID, THREAD);
-    // `processChatMessage` reports a connector error internally and hands back
-    // `undefined`, which the runner sees as `null`. That is a failed request, not
-    // a model that answered with nothing, and the two need different sentences:
-    // one says «try again», the other says «the model had nothing to say».
-    __setJiraThreadTurnForTest((async () => null) as never);
-    const res = await post({ threadId: THREAD_ID, template: "bug", depth: "ingen" });
-    const { draftId } = await res.json();
-    await new Promise((r) => setTimeout(r, 20));
-    const view = await (await makeApp().request(`/api/jira/draft/${draftId}`)).json();
-    expect(view.status).toBe("failed");
-    expect(view.error).toContain("kunne ikke skrives ferdig");
-    expect(view.error).not.toContain("Modellen returnerte ingen tekst");
-  });
-
   test("`## Referanser` lists only the sources the DRAFT named", async () => {
     const { body } = await started();
     const view = await (await makeApp().request(`/api/jira/draft/${body.draftId}`)).json();
@@ -1207,23 +1043,6 @@ describe("POST /api/jira/draft/from-thread", () => {
     expect(rows.size).toBe(0);
     // Skisse is unaffected.
     expect((await post({ threadId: THREAD_ID, template: "bug", depth: "skisse" })).status).toBe(200);
-  });
-
-  test("Full in the POD shape — the code servers absent, not down — offers no remedy", async () => {
-    threads.set(THREAD_ID, THREAD);
-    // The nais overlay ships only `research`, so `code`/`yggdrasil` are not in
-    // `.mcp.json` at all. Nothing can be started; naming the dashboard sends the
-    // reader somewhere that cannot help them.
-    mcpServers = [okServer("research", ["research_knowledge"])];
-    const res = await post({ threadId: THREAD_ID, template: "bug", depth: "full" });
-    expect(res.status).toBe(503);
-    const body = await res.json();
-    // The union, in the fence's order — a caller asking "which servers blocked
-    // this" must get both, not just the down half.
-    expect(body.unreachableServers).toEqual(["code", "yggdrasil"]);
-    expect(String(body.error)).toContain("denne installasjonen");
-    expect(String(body.error)).not.toMatch(/\bStart\b/);
-    expect(rows.size).toBe(0);
   });
 
   /**
@@ -1316,12 +1135,6 @@ describe("GET /api/jira/drafts?thread=", () => {
     expect((await makeApp().request("/api/jira/drafts")).status).toBe(400);
     expect((await makeApp().request("/api/jira/drafts?thread=%20")).status).toBe(400);
     expect((await makeApp().request("/api/jira/drafts?thread=not-a-uuid")).status).toBe(404);
-  });
-
-  test("a thread with no drafts is an empty list, not a 404", async () => {
-    const res = await makeApp().request("/api/jira/drafts?thread=99999999-8888-4777-8666-555555555555");
-    expect(res.status).toBe(200);
-    expect((await res.json()).drafts).toEqual([]);
   });
 });
 

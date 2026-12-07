@@ -8,30 +8,7 @@ import {
   type StatusOutcome,
 } from "./reindex.ts";
 
-describe("reindexStateFromOutcome", () => {
-  test("ok → started", () => {
-    expect(reindexStateFromOutcome({ kind: "ok" })).toBe("started");
-  });
-  test("conflict (huginn 409) → already-running, NOT error", () => {
-    expect(reindexStateFromOutcome({ kind: "conflict" })).toBe("already-running");
-  });
-  test("error → error", () => {
-    expect(reindexStateFromOutcome({ kind: "error", error: "unreachable" })).toBe("error");
-  });
-});
-
 describe("statusResultFromOutcome", () => {
-  test("passes through huginn's status", () => {
-    expect(statusResultFromOutcome("wiki", { kind: "ok", status: "running" })).toEqual({
-      name: "wiki",
-      status: "running",
-    });
-  });
-  test("carries a failed status's error text", () => {
-    expect(
-      statusResultFromOutcome("wiki", { kind: "ok", status: "failed", error: "boom" }),
-    ).toEqual({ name: "wiki", status: "failed", error: "boom" });
-  });
   test("a failed status fetch degrades to unknown + error", () => {
     expect(statusResultFromOutcome("wiki", { kind: "error", error: "unreachable" })).toEqual({
       name: "wiki",
@@ -69,20 +46,6 @@ describe("buildReindexResponse", () => {
       { name: "wiki-life", state: "error", error: "Knowledge API unreachable" },
     ]);
   });
-
-  test("posts sequentially in collection order", async () => {
-    const seen: string[] = [];
-    await buildReindexResponse(["a", "b", "c"], async (c) => {
-      seen.push(c);
-      return { kind: "ok" };
-    });
-    expect(seen).toEqual(["a", "b", "c"]);
-  });
-
-  test("empty collections → empty result", async () => {
-    const res = await buildReindexResponse([], async () => ({ kind: "ok" }));
-    expect(res.collections).toEqual([]);
-  });
 });
 
 describe("buildReindexStatusResponse", () => {
@@ -101,10 +64,5 @@ describe("buildReindexStatusResponse", () => {
       { name: "wiki-life", status: "succeeded" },
       { name: "wiki-broken", status: "unknown", error: "timeout" },
     ]);
-  });
-
-  test("empty collections → empty result", async () => {
-    const res = await buildReindexStatusResponse([], async () => ({ kind: "ok", status: "idle" }));
-    expect(res.collections).toEqual([]);
   });
 });

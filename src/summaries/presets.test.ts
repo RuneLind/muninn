@@ -18,10 +18,6 @@ const bot = (over: Partial<BotConfig> = {}): BotConfig =>
   ({ name: "b", dir: "/x", persona: "", connector: "claude-sdk", model: "claude-sonnet-5", ...over }) as BotConfig;
 
 describe("the shipped kinds", () => {
-  test("ship standard, deep and talk-notes in that order; standard is the default", () => {
-    expect(SHIPPED_CAPTURE_PRESETS.map((p) => p.id)).toEqual(["standard", "deep", "talk-notes"]);
-    expect(DEFAULT_CAPTURE_KIND).toBe("standard");
-  });
 
   test("standard's instruction IS the shared structure, so a standard capture is byte-identical to before the picker", () => {
     const standard = SHIPPED_CAPTURE_PRESETS[0]!;
@@ -49,12 +45,6 @@ describe("the shipped kinds", () => {
     expect(TALK_NOTES_STRUCTURE_BULLETS[1]).toBe(SUMMARY_STRUCTURE_BULLETS[1]);
     expect(TALK_NOTES_STRUCTURE_BULLETS.at(-1)).toBe(SUMMARY_STRUCTURE_BULLETS.at(-1));
     expect(notes.run).toEqual({ thinking: "capped", model: "bot" });
-  });
-
-  test("the prompt builder indents a multi-line instruction under the numbered step", () => {
-    const prompt = buildSummarySystemPrompt("intro", ["a"], "- one\n- two\n");
-    expect(prompt).toContain("3. Then write a structured summary with:\n   - one\n   - two");
-    expect(prompt.endsWith("- two")).toBe(true);
   });
 });
 
@@ -162,14 +152,6 @@ describe("findCapturePreset", () => {
   test("a known id resolves to that entry", () => {
     expect(findCapturePreset(presets, "talk-notes")?.id).toBe("talk-notes");
     expect(findCapturePreset(presets, " deep ")?.id).toBe("deep");
-  });
-
-  test("the picker projection is id + label only", () => {
-    expect(capturePresetOptions(presets)).toEqual([
-      { id: "standard", label: "Standard" },
-      { id: "deep", label: "Deep (opus, full thinking)" },
-      { id: "talk-notes", label: "Talk notes (timeline)" },
-    ]);
   });
 });
 

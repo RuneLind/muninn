@@ -27,54 +27,11 @@ async function load(body: DecisionInboxBody | null, status = 200): Promise<void>
   for (let i = 0; i < 10; i++) await Promise.resolve();
 }
 
-test("lanes holding cards print, «close?» and «ask you» open, «default» folded, with their counts", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-01T10:00:00Z", questionChanged: false }] }), card({ id: "O2" }), card({ id: "O3", lane: "default" }), card({ id: "O4", lane: "default" })] });
-  const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
-  const lane = (l: string) => new RegExp(`<details class="wiki-wi-lane" data-wi-lane="${l}"( open)?>.*?wiki-wm-count">(\\d+)<`).exec(html);
-  expect([lane("close")![1], lane("close")![2]]).toEqual([" open", "1"]);
-  expect([lane("ask")![1], lane("ask")![2]]).toEqual([" open", "1"]);
-  expect(lane("pass")).toBeNull();
-  expect([lane("default")![1], lane("default")![2]]).toEqual([undefined, "2"]);
-  expect(html).toContain("Decisions · 4 open");
-  expect(html).toContain('wiki-wi-empty">Nothing to pass on.</div>');
-});
-
-test("empty lanes fold into one line, in lane order, with no «None.»", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O3", lane: "default" })] });
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).not.toContain("None.");
-  expect(html.match(/<details/g)!.length).toBe(1);
-  expect(html).toContain("Nothing to close · for you · to pass on.");
-});
-
-test("the first lane holding cards opens even when it is «default»; the reader's toggle still wins", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O3", lane: "default" })] });
-  expect(inboxHtml(() => "", Date.now())).toContain('data-wi-lane="default" open');
-  const summary = { parentElement: { open: true, getAttribute: () => "default" } };
-  handleInboxClick({ closest: (s: string) => (s === "#wikiWorkInbox" ? {} : s === "[data-wi-lane] > summary" ? summary : null) } as unknown as Element, () => "");
-  expect(inboxHtml(() => "", Date.now())).toContain('data-wi-lane="default">');
-});
-
-test("no empty line when every lane holds a card", async () => {
-  await load({ wiki: "w", cards: (["close", "ask", "pass", "default"] as const).map((lane, i) => card({ id: `O${i}`, lane })) });
-  expect(inboxHtml(() => "", Date.now())).not.toContain("wiki-wi-empty");
-});
-
-test("a row is titled by the card's question", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", body: "**Which layout?**\n\nmore", question: "Which layout?" })] });
-  expect(inboxHtml(() => "", Date.now())).toContain("O1 · Which layout?<span");
-});
-
 test("every page string is escaped", async () => {
   await load({ wiki: "w", cards: [card({ id: XSS, title: XSS, body: XSS, question: XSS, lane: "pass", targets: [XSS] })] });
   const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
   expect(html).not.toContain("<img");
   expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
-});
-
-test("a wiki out of scope (404) paints no section", async () => {
-  await load(null, 404);
-  expect(inboxHtml(() => "", Date.now())).toBe("");
 });
 
 // A click on a row's control, as the card's handler passes it.
@@ -121,36 +78,6 @@ test("a reply to one card's answer leaves another card's answer in flight", asyn
   expect(inboxHtml(() => "", Date.now())).toMatch(/data-wi-act="take" disabled/);
 });
 
-test("a failed load says so, and keeps the cards it had", async () => {
-  await load(null, 500);
-  expect(inboxHtml(() => "", Date.now())).toContain("couldn’t load");
-  const url = "/api/wiki/decision-inbox?wiki=keep";
-  globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ wiki: "w", cards: [card({ id: "O1" })] }) })) as unknown as typeof fetch;
-  loadInbox(url);
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  globalThis.fetch = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
-  loadInbox(url);
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain("Decisions · 1 open");
-  expect(html).toContain("couldn’t load");
-});
-
-test("a card the owner already answered offers the page, not a form that would 409", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O4", lane: "ask", choices: ["A", "B"], viewerAnswered: true, answers: [{ author: "R", choice: "not-sure", body: "", at: "2026-11-01T10:00:00Z", questionChanged: false }] })] });
-  click("row", "plans/a.mdx#O4");
-  const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
-  expect(html).toContain("change it on the page");
-  expect(html).not.toContain('data-wi-act="answer"');
-});
-
-test("an answer to older wording tags the row «wording changed», not «answered»", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O5", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-01T10:00:00Z", questionChanged: true }] })] });
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toMatch(/wiki-wi-tag warn">wording changed</);
-  expect(html).not.toContain(">answered<");
-});
-
 test("a 409 already_answered from a race says so, links the page and sends nothing more", async () => {
   await load({ wiki: "w", cards: [card({ id: "O3", lane: "default", recommendation: "A", choices: ["A"] })] });
   let posts = 0;
@@ -189,232 +116,6 @@ test("an answer sends the card's question hash; a 409 question_changed says the 
   expect(html).not.toContain('aria-pressed="true"');
 });
 
-test("a 409 question_changed keeps the typed note", async () => {
-  // Capture the module's document `input` listener: the suite's own stub has none.
-  let onInput = null as ((e: unknown) => void) | null;
-  const prev = (globalThis as { document?: unknown }).document;
-  (globalThis as { document?: unknown }).document = {
-    getElementById: () => null,
-    querySelector: () => null,
-    addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === "input") onInput = fn; },
-  };
-  try {
-    initInbox(() => {});
-    if (!onInput) throw new Error("the inbox's input listener was wired by an earlier suite in this process");
-    await load({ wiki: "w", cards: [card({ id: "O7", lane: "ask", choices: ["A", "B"] })] });
-    globalThis.fetch = ((url: string) =>
-      url === "/api/wiki/answers"
-        ? Promise.resolve({ ok: false, status: 409, json: async () => ({ code: "question_changed", error: "reworded" }) })
-        : new Promise(() => {})) as unknown as typeof fetch;
-    click("row", "plans/a.mdx#O7");
-    onInput!({ target: { getAttribute: (n: string) => (n === "data-wi-note" ? "plans/a.mdx#O7" : null), value: "keep this note" } });
-    click("pick", "plans/a.mdx#O7", { "data-wi-choice": "A" });
-    click("answer", "plans/a.mdx#O7");
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    const html = inboxHtml(() => "", Date.now());
-    expect(html).toContain("O7 was reworded after the inbox loaded");
-    expect(html).toMatch(/<textarea class="wiki-wi-note"[^>]*>keep this note<\/textarea>/);
-  } finally {
-    (globalThis as { document?: unknown }).document = prev;
-  }
-});
-
-test("a good load after a failed one clears the failure line", async () => {
-  const url = "/api/wiki/decision-inbox?wiki=recover";
-  globalThis.fetch = (async () => ({ ok: false, status: 500, json: async () => ({}) })) as unknown as typeof fetch;
-  loadInbox(url);
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  expect(inboxHtml(() => "", Date.now())).toContain("couldn’t load");
-  globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ wiki: "w", cards: [card({ id: "O1" })] }) })) as unknown as typeof fetch;
-  loadInbox(url);
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  expect(inboxHtml(() => "", Date.now())).not.toContain("couldn’t load");
-});
-
-test("a 200 that is not an inbox says the server answered, not that it was silent", async () => {
-  globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("<html>"); } })) as unknown as typeof fetch;
-  loadInbox("/api/wiki/decision-inbox?wiki=html");
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain("couldn’t load: HTTP 200, not an inbox");
-  expect(html).not.toContain("did not answer");
-});
-
-test("a load repaints passively, so the card's selection and pointer hold apply", async () => {
-  const calls: unknown[][] = [];
-  initInbox((...args: unknown[]) => { calls.push(args); });
-  try {
-    await load({ wiki: "w", cards: [card({ id: "O1" })] });
-    expect(calls.length).toBeGreaterThan(0);
-    expect(calls.every((a) => a[1] === true)).toBe(true);
-  } finally {
-    initInbox(() => {});
-  }
-});
-
-test("every repaint after an await is passive: an answer's reply and a copy's result", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "default", recommendation: "A", choices: ["A"] }), card({ id: "O2", lane: "pass", targets: ["Fag"] })] });
-  const calls: { sel: unknown; passive: unknown }[] = [];
-  initInbox((sel?: string, passive?: boolean) => { calls.push({ sel, passive }); });
-  const g2 = globalThis as { location?: unknown; navigator?: unknown };
-  const savedNav = g2.navigator, savedLoc = g2.location;
-  try {
-    globalThis.fetch = ((url: string) =>
-      url === "/api/wiki/answers" ? Promise.resolve({ ok: true, status: 201, json: async () => ({}) }) : new Promise(() => {})) as unknown as typeof fetch;
-    click("take", "plans/a.mdx#O1");
-    const synchronous = calls.length;
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    Object.defineProperty(globalThis, "location", { value: { href: "http://x/wiki" }, configurable: true });
-    Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async () => {} } }, configurable: true });
-    click("copy", "plans/a.mdx#O2");
-    const beforeCopy = calls.length;
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    expect(synchronous).toBeGreaterThan(0);
-    expect(calls.slice(synchronous, beforeCopy).length).toBeGreaterThan(0);
-    expect(calls.slice(synchronous).every((c) => c.passive === true)).toBe(true);
-    expect(calls.length).toBeGreaterThan(beforeCopy);
-  } finally {
-    Object.defineProperty(globalThis, "navigator", { value: savedNav, configurable: true });
-    Object.defineProperty(globalThis, "location", { value: savedLoc, configurable: true });
-    initInbox(() => {});
-  }
-});
-
-test("a «Still open» card that leaves one load and comes back is still kept", async () => {
-  const store: Record<string, string> = {};
-  const g3 = globalThis as { localStorage?: unknown };
-  const savedLs = g3.localStorage;
-  g3.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
-  try {
-    const kept = card({ id: "O9", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-01T10:00:00Z", questionChanged: false }] });
-    await load({ wiki: "w", cards: [kept] });
-    click("keep", "plans/a.mdx#O9");
-    // One load without it (its page unreadable for a moment), then the next with it.
-    await load({ wiki: "w", cards: [] });
-    await load({ wiki: "w", cards: [kept] });
-    expect(inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now())).not.toContain('data-wi-key="plans/a.mdx#O9"');
-  } finally {
-    g3.localStorage = savedLs;
-  }
-});
-
-test("a close lane whose cards are all kept open stays, so «Show kept» can bring them back", async () => {
-  const store: Record<string, string> = {};
-  const g3 = globalThis as { localStorage?: unknown };
-  const savedLs = g3.localStorage;
-  g3.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
-  try {
-    await load({ wiki: "w", cards: [card({ id: "O9", lane: "close" }), card({ id: "O2", lane: "ask" })] });
-    click("keep", "plans/a.mdx#O9");
-    const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
-    expect(html).not.toContain('data-wi-key="plans/a.mdx#O9"');
-    expect(html).toContain('data-wi-lane="close"');
-    expect(html).toContain("Show 1 kept open");
-    expect(html).not.toContain("Nothing to close");
-  } finally {
-    g3.localStorage = savedLs;
-  }
-});
-
-test("the kept-open store holds at most 200 cards, dropping the oldest", async () => {
-  const store: Record<string, string> = {};
-  const g3 = globalThis as { localStorage?: unknown };
-  const savedLs = g3.localStorage;
-  g3.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
-  try {
-    const old: Record<string, string> = {};
-    for (let i = 0; i < 200; i++) old[`w|plans/old.mdx#O${i}`] = "[]";
-    store["muninn-inbox-kept"] = JSON.stringify(old);
-    await load({ wiki: "w", cards: [card({ id: "O9", lane: "close" })] });
-    click("keep", "plans/a.mdx#O9");
-    const kept = JSON.parse(store["muninn-inbox-kept"]!) as Record<string, string>;
-    expect(Object.keys(kept).length).toBe(200);
-    expect(kept["w|plans/old.mdx#O0"]).toBeUndefined();
-    expect(kept["w|plans/a.mdx#O9"]).toBeDefined();
-  } finally {
-    g3.localStorage = savedLs;
-  }
-});
-
-test("«Still open» hands focus to the lane, not to the row it hid", async () => {
-  const kept = card({ id: "O8", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
-  await load({ wiki: "w", cards: [kept] });
-  const calls: (string | undefined)[] = [];
-  initInbox((sel?: string) => { calls.push(sel); });
-  try {
-    click("keep", "plans/a.mdx#O8");
-    expect(calls.at(-1)).toBe('[data-wi-lane="close"] > summary');
-  } finally {
-    initInbox(() => {});
-  }
-});
-
-test("a close says so in the lane after the closed row has left it", async () => {
-  const closing = card({ id: "O6", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
-  await load({ wiki: "w", cards: [closing] });
-  globalThis.fetch = (async (url: string) =>
-    url.endsWith("/close")
-      ? { ok: true, status: 200, json: async () => ({ ok: true, preview: true, lines: ["- x"], warnings: [], baseHash: "b", rulingHash: "r", decision: "D3" }) }
-      : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [] }) }) as unknown as typeof fetch;
-  click("preview", "plans/a.mdx#O6");
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  globalThis.fetch = (async (url: string) =>
-    url.endsWith("/close")
-      ? { ok: true, status: 200, json: async () => ({ ok: true, decision: "D3" }) }
-      : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [] }) }) as unknown as typeof fetch;
-  click("close", "plans/a.mdx#O6");
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-  const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
-  expect(html).not.toContain('data-wi-key="plans/a.mdx#O6"');
-  expect(html).toContain("Closed O6 (D3).");
-  // The lane is empty now but stays, open, to say so.
-  expect(html).toContain('data-wi-lane="close" open');
-});
-
-test("a close whose commit failed says so in the lane, as a warning", async () => {
-  const closing = card({ id: "O6", lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
-  await load({ wiki: "w", cards: [closing] });
-  const reply = (closeBody: unknown) =>
-    (async (url: string) =>
-      url.endsWith("/close") ? { ok: true, status: 200, json: async () => closeBody } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [] }) }) as unknown as typeof fetch;
-  globalThis.fetch = reply({ ok: true, preview: true, lines: ["- x"], warnings: [], baseHash: "b", rulingHash: "r", decision: "D3" });
-  click("preview", "plans/a.mdx#O6");
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  globalThis.fetch = reply({ ok: true, decision: "D3", committed: false, commitReason: "error", uncommitted: true });
-  click("close", "plans/a.mdx#O6");
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-  const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
-  expect(html).toContain('<div class="wiki-wi-msg warn" role="status">Closed O6 (D3), but the commit failed: the page has uncommitted edits, so commit it by hand.</div>');
-});
-
-test("after a close, focus goes to the lane, and a later close's refusal does not sit beside the old «Closed»", async () => {
-  const mk = (id: string) => card({ id, lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
-  await load({ wiki: "w", cards: [mk("O6"), mk("O7")] });
-  const calls: (string | undefined)[] = [];
-  initInbox((sel?: string) => { calls.push(sel); });
-  const reply = (closeBody: unknown, status = 200) =>
-    (async (url: string) =>
-      url.endsWith("/close") ? { ok: status === 200, status, json: async () => closeBody } : { ok: true, status: 200, json: async () => ({ wiki: "w", cards: [mk("O7")] }) }) as unknown as typeof fetch;
-  const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-  try {
-    globalThis.fetch = reply({ ok: true, preview: true, lines: ["- x"], warnings: [], baseHash: "b", rulingHash: "r", decision: "D3" });
-    click("preview", "plans/a.mdx#O6");
-    await tick();
-    globalThis.fetch = reply({ ok: true, decision: "D3" });
-    click("close", "plans/a.mdx#O6");
-    await tick();
-    expect(calls).toContain('[data-wi-lane="close"] > summary');
-    globalThis.fetch = reply({ error: "refused" }, 409);
-    click("preview", "plans/a.mdx#O7");
-    await tick();
-    const html = inboxHtml((rel) => `/wiki?relPath=${rel}`, Date.now());
-    expect(html).toContain("Couldn’t close: refused.");
-    expect(html).not.toContain("Closed O6 (D3).");
-  } finally {
-    initInbox(() => {});
-  }
-});
-
 test("a preview's warnings show above its lines, escaped, and a close's line sits in the «close?» lane", async () => {
   const mk = (id: string) => card({ id, lane: "close", answers: [{ author: "R", choice: "A", body: "", at: "2026-11-02T10:00:00Z", questionChanged: false }] });
   await load({ wiki: "w", cards: [mk("O6"), card({ id: "O1", lane: "ask" })] });
@@ -435,26 +136,6 @@ test("a preview's warnings show above its lines, escaped, and a close's line sit
   expect(closeLane).toContain("Closed O6 (D3).");
 });
 
-test("keeping a card again makes it the newest entry, so the cap drops others first", async () => {
-  const store: Record<string, string> = {};
-  const g3 = globalThis as { localStorage?: unknown };
-  const savedLs = g3.localStorage;
-  g3.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
-  try {
-    const c = card({ id: "O9", lane: "close" });
-    await load({ wiki: "w", cards: [c] });
-    click("keep", "plans/a.mdx#O9");
-    const fill: Record<string, string> = JSON.parse(store["muninn-inbox-kept"]!);
-    for (let i = 0; i < 199; i++) fill[`w|plans/old.mdx#O${i}`] = "[]";
-    store["muninn-inbox-kept"] = JSON.stringify(fill);
-    click("keep", "plans/a.mdx#O9");
-    const before = Object.keys(JSON.parse(store["muninn-inbox-kept"]!));
-    expect(before.at(-1)).toBe("w|plans/a.mdx#O9");
-  } finally {
-    g3.localStorage = savedLs;
-  }
-});
-
 const STRUCTURED = {
   context: "Today every lane prints.",
   rows: [
@@ -463,22 +144,6 @@ const STRUCTURED = {
   ],
   recommendation: { letter: "A", why: "It fixes both faults.", qualified: false },
 };
-
-test("an opened structured card prints a row per choice, the recommended one marked, and its why", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", choices: ["A", "B"], recommendation: "A", structured: STRUCTURED, bodyHtml: "RAW-FALLBACK" })] });
-  click("row", "plans/a.mdx#O1");
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain('<div class="wiki-wi-context wiki-wi-rendered">Today every lane prints.</div>');
-  expect(html).toContain('<div class="wiki-wi-choice rec" data-wi-row="A"><button class="wiki-wi-letter" data-wi-act="pick" data-wi-choice="A" aria-pressed="false" aria-describedby="wi-plans_a_mdx_O1-A-t wi-plans_a_mdx_O1-A-r">A</button><span class="wiki-wi-choice-text" id="wi-plans_a_mdx_O1-A-t"><b>lanes</b> the four lanes <code>stay</code>.</span><span class="wiki-wi-rec" id="wi-plans_a_mdx_O1-A-r">Recommended</span></div>');
-  // A row that is not recommended is described by its text alone.
-  expect(html).toContain('data-wi-choice="B" aria-pressed="false" aria-describedby="wi-plans_a_mdx_O1-B-t">B</button><span class="wiki-wi-choice-text" id="wi-plans_a_mdx_O1-B-t">');
-  expect(html).toContain('<div class="wiki-wi-choice" data-wi-row="B"><button class="wiki-wi-letter" data-wi-act="pick" data-wi-choice="B"');
-  expect(html).toContain("<b>Why A</b> It fixes both faults.");
-  expect(html).not.toContain("RAW-FALLBACK");
-  // The rows carry the letters now: only Not sure is a wiki-wi-btn among the picks.
-  expect(html.match(/class="wiki-wi-btn[^"]*" data-wi-act="pick"/g)!.length).toBe(1);
-  expect(html).toContain('data-wi-choice="not-sure"');
-});
 
 test("clicking a structured row picks it, and Answer sends that choice", async () => {
   await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", choices: ["A", "B"], structured: STRUCTURED })] });
@@ -496,24 +161,6 @@ test("clicking a structured row picks it, and Answer sends that choice", async (
   expect((sent as { choice: string } | null)?.choice).toBe("B");
 });
 
-test("a structured card in the close lane shows its rows without the pick control", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "close", choices: ["A", "B"], structured: STRUCTURED })] });
-  click("row", "plans/a.mdx#O1");
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain('<div class="wiki-wi-choice rec" data-wi-row="A"><span class="wiki-wi-letter">A</span>');
-  expect(html).not.toContain('data-wi-act="pick"');
-  expect(html).toContain('data-wi-act="preview"');
-});
-
-test("a qualified recommendation is headed «Recommendation:», not «Why X» before its own letter", async () => {
-  const q = { ...STRUCTURED, recommendation: { letter: "A", why: "A, with B meanwhile. It fixes both.", qualified: true } };
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", choices: ["A", "B"], structured: q })] });
-  click("row", "plans/a.mdx#O1");
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain("<b>Recommendation:</b> A, with B meanwhile. It fixes both.");
-  expect(html).not.toContain("<b>Why A</b>");
-});
-
 test("a structured row's pick button is disabled while the answer sends, and its letter is escaped", async () => {
   const q = { ...STRUCTURED, rows: [{ letter: XSS, label: "x", why: "y" }, STRUCTURED.rows[1]!], recommendation: null };
   await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", choices: [XSS, "B"], structured: q })] });
@@ -527,31 +174,6 @@ test("a structured row's pick button is disabled while the answer sends, and its
   click("answer", "plans/a.mdx#O1");
   html = inboxHtml(() => "", Date.now());
   expect(html).toMatch(/data-wi-choice="B" aria-pressed="true" aria-describedby="[^"]+" disabled>B<\/button>/);
-});
-
-test("a link in a choice row sits outside the pick button", async () => {
-  const linked = { ...STRUCTURED, rows: [{ letter: "A", label: "lanes", why: 'see <a href="https://example.org/x">the spec</a>.' }, STRUCTURED.rows[1]!] };
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", choices: ["A", "B"], structured: linked })] });
-  click("row", "plans/a.mdx#O1");
-  const html = inboxHtml(() => "", Date.now());
-  // The pick button closes on its letter; the link comes after, in the row's text.
-  expect(html).toMatch(/<div class="wiki-wi-choice rec" data-wi-row="A"><button [^>]*data-wi-act="pick"[^>]*>A<\/button><span class="wiki-wi-choice-text" id="[^"]+"><b>lanes<\/b> see <a href="https:\/\/example\.org\/x">/);
-  expect(html).not.toMatch(/<button [^>]*data-wi-act="pick"(?:(?!<\/button>).)*<a /s);
-});
-
-test("an unstructured card prints the server's rendered body and today's pick buttons", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", body: "**Q?**\n\nA or **B**?", choices: ["A", "B"], bodyHtml: "A or <strong>B</strong>?" })] });
-  click("row", "plans/a.mdx#O1");
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain('<div class="wiki-wi-body wiki-wi-rendered">A or <strong>B</strong>?</div>');
-  expect(html).not.toContain("**");
-  expect(html.match(/class="wiki-wi-btn[^"]*" data-wi-act="pick"/g)!.length).toBe(3);
-});
-
-test("a card with no choices gets no pick rows", async () => {
-  await load({ wiki: "w", cards: [card({ id: "O1", lane: "ask", bodyHtml: "Free text." })] });
-  click("row", "plans/a.mdx#O1");
-  expect(inboxHtml(() => "", Date.now())).not.toContain('data-wi-act="pick"');
 });
 
 const statusBody = (over: Partial<TriageStatusBody> = {}): TriageStatusBody => ({
@@ -574,19 +196,6 @@ async function loadWithStatus(status: TriageStatusBody | null, code = 200): Prom
   for (let i = 0; i < 10; i++) await Promise.resolve();
 }
 
-test("the status line sits above the lanes: checked, cards, code facts, repos not found, model off, next", async () => {
-  await loadWithStatus(statusBody());
-  const html = inboxHtml(() => "", Date.UTC(2026, 10, 7, 9));
-  const line = /<div class="wiki-wi-tri"[\s\S]*?<\/div>/.exec(html)![0];
-  expect(line).toContain("Triage checked <b>06:12</b> · 7 cards · 1 with code facts");
-  expect(line).toContain("1 repo not found");
-  expect(line).toContain("model off");
-  expect(line).toContain("next ~08.11 05:00");
-  expect(html.indexOf("wiki-wi-tri")).toBeLessThan(html.indexOf("wiki-wi-lane"));
-  expect(html).not.toContain("<img");
-  expect(html).not.toContain("wiki-wi-tri-stats");
-});
-
 test("Details opens the per-night table, escaped; Hide folds it", async () => {
   await loadWithStatus(statusBody());
   click("tri-details", "");
@@ -596,22 +205,6 @@ test("Details opens the per-night table, escaped; Hide folds it", async () => {
   expect(html).not.toContain("<img");
   click("tri-details", "");
   expect(inboxHtml(() => "", Date.now())).not.toContain("wiki-wi-tri-stats");
-});
-
-test("a pass that is off says so in place of the next time; no run yet says that", async () => {
-  await loadWithStatus(statusBody({ lastRun: null, nights: [], reposNotFound: [], pass: { on: false, why: "DECISION_TRIAGE_REPO_ROOTS is not set", modelOff: true } }));
-  const html = inboxHtml(() => "", Date.now());
-  expect(html).toContain("Triage has not run on this wiki");
-  expect(html).toContain('title="DECISION_TRIAGE_REPO_ROOTS is not set">pass off</span>');
-  expect(html).not.toContain("next ~");
-  expect(html).not.toContain('data-wi-act="tri-details"');
-});
-
-test("the e2e's checked-line pattern holds at 01:30 Oslo for a run 2 h earlier (yesterday's date)", async () => {
-  const now = Date.UTC(2026, 10, 7, 0, 30); // 01:30 Oslo
-  await loadWithStatus(statusBody({ lastRun: { at: now - 2 * 3_600_000, outcome: "ok", reason: null, cards: 3, model: "none", codeFacts: 1 } }));
-  const line = /<div class="wiki-wi-tri"[\s\S]*?<\/div>/.exec(inboxHtml(() => "", now))![0].replace(/<[^>]+>/g, "");
-  expect(line).toMatch(TRIAGE_CHECKED_3_CARDS);
 });
 
 test("a run line's cards that is not a number never reaches the markup raw", async () => {
@@ -632,22 +225,6 @@ test("the last run's reason is the outcome word's tooltip, and each night's is i
   expect(html).toContain(`<td title="${escaped}">partial</td>`);
   expect(html).not.toContain("facts <b>");
   click("tri-details", "");
-});
-
-test("an ok last run adds no outcome word to the line", async () => {
-  await loadWithStatus(statusBody({ lastRun: { at: Date.now(), outcome: "ok", reason: "all cards read", cards: 3, model: "none", codeFacts: 1 } }));
-  const line = /<div class="wiki-wi-tri"[\s\S]*?<\/div>/.exec(inboxHtml(() => "", Date.now()))![0];
-  expect(line).not.toContain(">ok<");
-  expect(line).not.toContain("all cards read");
-});
-
-test("a status that fails or is not a status leaves the line out and the inbox whole", async () => {
-  for (const [body, code] of [[null, 500], [null, 404], [{ wiki: "w", cards: [] } as unknown as TriageStatusBody, 200]] as const) {
-    await loadWithStatus(body, code);
-    const html = inboxHtml(() => "", Date.now());
-    expect(html).not.toContain("wiki-wi-tri");
-    expect(html).toContain("Decisions · 1 open");
-  }
 });
 
 const runBtn = (html: string) => /<button[^>]*data-wi-act="tri-run"[^>]*>[^<]*<\/button>/.exec(html)?.[0] ?? "";

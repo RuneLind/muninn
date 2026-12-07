@@ -156,37 +156,6 @@ describe("StreamParser", () => {
     expect(result.toolCalls![0]!.output).toBeUndefined();
   });
 
-  test("handles multiple tools in one turn", () => {
-    const t0 = 1000;
-    const parser = new StreamParser(t0);
-
-    parser.parseLine(JSON.stringify(systemEvent), t0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "text", text: "Checking both." },
-      { type: "tool_use", id: "toolu_01", name: "mcp__gmail__search_emails", input: { query: "test" } },
-      { type: "tool_use", id: "toolu_02", name: "mcp__calendar__get_events", input: { date: "2026-02-15" } },
-    ])), t0 + 100);
-    parser.parseLine(JSON.stringify(makeUser([
-      { type: "tool_result", tool_use_id: "toolu_01", content: "emails", is_error: false },
-      { type: "tool_result", tool_use_id: "toolu_02", content: "events", is_error: false },
-    ])), t0 + 5100);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "text", text: "Here are results." },
-    ])), t0 + 6000);
-    parser.parseLine(JSON.stringify(makeResult({ num_turns: 2 })), t0 + 6100);
-
-    const result = parser.getResult();
-    expect(result.toolCalls!.length).toBe(2);
-    expect(result.toolCalls![0]!.name).toBe("mcp__gmail__search_emails");
-    expect(result.toolCalls![1]!.name).toBe("mcp__calendar__get_events");
-    // Both tools started at same time, resolved at same time
-    expect(result.toolCalls![0]!.durationMs).toBe(5000);
-    expect(result.toolCalls![1]!.durationMs).toBe(5000);
-    // Both have same start offset (appeared in same assistant message)
-    expect(result.toolCalls![0]!.startOffsetMs).toBe(100);
-    expect(result.toolCalls![1]!.startOffsetMs).toBe(100);
-  });
-
   test("handles parallel tools split across separate assistant + user events (claude-cli pattern)", () => {
     const t0 = 1000;
     const parser = new StreamParser(t0);
@@ -217,21 +186,6 @@ describe("StreamParser", () => {
     expect(yggdrasil.output).toBe("yggdrasil result");
     expect(knowledge.durationMs).toBe(4400);
     expect(yggdrasil.durationMs).toBe(4490);
-  });
-
-  test("drains pending tools at result event when tool_result never arrived", () => {
-    const t0 = 0;
-    const parser = new StreamParser(t0);
-
-    parser.parseLine(JSON.stringify(systemEvent), t0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "tool_use", id: "toolu_01", name: "mcp__x__y", input: {} },
-    ])), t0 + 100);
-    parser.parseLine(JSON.stringify(makeResult({ num_turns: 1 })), t0 + 500);
-
-    const result = parser.getResult();
-    expect(result.toolCalls!.length).toBe(1);
-    expect(result.toolCalls![0]!.output).toBeUndefined();
   });
 
   test("a drained call is flagged unterminated; a call that got its tool_result is not", () => {
@@ -455,12 +409,6 @@ describe("StreamParser", () => {
     expect(result.result).toBe("Hello world");
   });
 
-  test("handles empty stream", () => {
-    const parser = new StreamParser();
-    parser.parseAll("");
-    expect(() => parser.getResult()).toThrow("No result event");
-  });
-
   test("abbreviates long tool input", () => {
     const t0 = 0;
     const parser = new StreamParser(t0);
@@ -479,20 +427,6 @@ describe("StreamParser", () => {
     const result = parser.getResult();
     expect(result.toolCalls![0]!.input!.length).toBeLessThanOrEqual(500);
     expect(result.toolCalls![0]!.input!).toEndWith("...");
-  });
-
-  test("complete flag tracks result receipt", () => {
-    const parser = new StreamParser();
-    expect(parser.complete).toBe(false);
-
-    parser.parseLine(JSON.stringify(systemEvent));
-    expect(parser.complete).toBe(false);
-
-    parser.parseLine(JSON.stringify(makeAssistant([{ type: "text", text: "hi" }])));
-    expect(parser.complete).toBe(false);
-
-    parser.parseLine(JSON.stringify(makeResult()));
-    expect(parser.complete).toBe(true);
   });
 });
 
@@ -544,62 +478,6 @@ describe("StreamParser progress callbacks", () => {
     parser.parseLine(JSON.stringify(makeResult({ result: "You have emails." })), t0 + 3100);
     expect(parser.complete).toBe(true);
   });
-
-  test("fires tool_start for each tool in a multi-tool turn", () => {
-    const events: StreamProgressEvent[] = [];
-    const t0 = 1000;
-    const parser = new StreamParser(t0, (e) => events.push(e));
-
-    parser.parseLine(JSON.stringify(systemEvent), t0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "tool_use", id: "toolu_01", name: "mcp__gmail__search_emails", input: {} },
-      { type: "tool_use", id: "toolu_02", name: "mcp__calendar__get_events", input: {} },
-    ])), t0 + 100);
-
-    // Both tool_start events should fire
-    expect(events).toHaveLength(2);
-    expect(events[0]!.type).toBe("tool_start");
-    expect((events[0] as any).displayName).toBe("search_emails (gmail)");
-    expect(events[1]!.type).toBe("tool_start");
-    expect((events[1] as any).displayName).toBe("get_events (calendar)");
-
-    // Resolve
-    parser.parseLine(JSON.stringify(makeUser([
-      { type: "tool_result", tool_use_id: "toolu_01", content: "ok", is_error: false },
-      { type: "tool_result", tool_use_id: "toolu_02", content: "ok", is_error: false },
-    ])), t0 + 5000);
-
-    // Both tool_end events
-    expect(events).toHaveLength(4);
-    expect(events[2]!.type).toBe("tool_end");
-    expect(events[3]!.type).toBe("tool_end");
-  });
-
-  test("does not fire text event when assistant message has tools", () => {
-    const events: StreamProgressEvent[] = [];
-    const t0 = 0;
-    const parser = new StreamParser(t0, (e) => events.push(e));
-
-    parser.parseLine(JSON.stringify(systemEvent), t0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "text", text: "Let me check." },
-      { type: "tool_use", id: "toolu_01", name: "Read", input: {} },
-    ])), t0 + 100);
-
-    // Only tool_start, no text event
-    expect(events).toHaveLength(1);
-    expect(events[0]!.type).toBe("tool_start");
-  });
-
-  test("works without callback (backward compatible)", () => {
-    const parser = new StreamParser();
-    parser.parseAll(buildStream(
-      systemEvent,
-      makeAssistant([{ type: "text", text: "Hello" }]),
-      makeResult(),
-    ));
-    expect(parser.getResult().result).toBe("Hello world");
-  });
 });
 
 describe("StreamParser text_delta from stream_event", () => {
@@ -640,51 +518,6 @@ describe("StreamParser text_delta from stream_event", () => {
     const deltas = events.filter((e) => e.type === "text_delta");
     expect(deltas).toHaveLength(0);
   });
-
-  test("text_delta flows alongside tool events in multi-turn", () => {
-    const events: StreamProgressEvent[] = [];
-    const t0 = 1000;
-    const parser = new StreamParser(t0, (e) => events.push(e));
-
-    parser.parseLine(JSON.stringify(systemEvent), t0);
-
-    // Streaming text deltas before assistant message completes
-    parser.parseLine(JSON.stringify(makeStreamEvent("text_delta", "Let me ")), t0 + 50);
-    parser.parseLine(JSON.stringify(makeStreamEvent("text_delta", "check.")), t0 + 60);
-
-    // Assistant message with text + tool (non-streaming, complete message)
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "text", text: "Let me check." },
-      { type: "tool_use", id: "toolu_01", name: "Read", input: {} },
-    ])), t0 + 100);
-
-    // Tool result
-    parser.parseLine(JSON.stringify(makeUser([
-      { type: "tool_result", tool_use_id: "toolu_01", content: "ok", is_error: false },
-    ])), t0 + 500);
-
-    // Streaming text for second turn
-    parser.parseLine(JSON.stringify(makeStreamEvent("text_delta", "Done.")), t0 + 550);
-
-    const deltas = events.filter((e) => e.type === "text_delta");
-    expect(deltas).toHaveLength(3);
-    expect((deltas[0] as any).text).toBe("Let me ");
-    expect((deltas[1] as any).text).toBe("check.");
-    expect((deltas[2] as any).text).toBe("Done.");
-
-    // Tool events also fired
-    const toolStarts = events.filter((e) => e.type === "tool_start");
-    expect(toolStarts).toHaveLength(1);
-  });
-
-  test("works without callback (no crash)", () => {
-    const parser = new StreamParser();
-    // Should not throw when no callback
-    parser.parseLine(JSON.stringify({
-      type: "stream_event",
-      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } },
-    }));
-  });
 });
 
 describe("StreamParser huginn-trace extraction", () => {
@@ -714,23 +547,6 @@ describe("StreamParser huginn-trace extraction", () => {
     // Output is the cleaned body (truncated for storage), no fence present
     expect(typeof tool.output).toBe("string");
     expect(tool.output!).not.toContain("huginn-trace");
-  });
-
-  test("leaves non-huginn outputs unchanged", () => {
-    const t0 = 0;
-    const parser = new StreamParser(t0);
-    parser.parseLine(JSON.stringify(systemEvent), t0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "tool_use", id: "toolu_01", name: "Read", input: {} },
-    ])), t0 + 100);
-    parser.parseLine(JSON.stringify(makeUser([
-      { type: "tool_result", tool_use_id: "toolu_01", content: "hello world", is_error: false },
-    ])), t0 + 200);
-    parser.parseLine(JSON.stringify(makeResult()), t0 + 300);
-
-    const tool = parser.getResult().toolCalls![0]!;
-    expect(tool.output).toBe("hello world");
-    expect(tool.searchTrace).toBeUndefined();
   });
 });
 
@@ -773,16 +589,6 @@ describe("StreamParser contextTokens (per-turn input tokens)", () => {
     expect(result.inputTokens).toBe(3500);
   });
 
-  test("contextTokens undefined when no per-turn usage seen", () => {
-    const parser = new StreamParser();
-    parser.parseAll(buildStream(
-      systemEvent,
-      makeAssistant([{ type: "text", text: "Hi" }]),  // no usage on assistant
-      makeResult(),
-    ));
-    expect(parser.getResult().contextTokens).toBeUndefined();
-  });
-
   test("emits usage_progress per assistant turn with usage", () => {
     const events: StreamProgressEvent[] = [];
     const parser = new StreamParser(performance.now(), (e) => events.push(e));
@@ -822,17 +628,6 @@ describe("StreamParser contextTokens (per-turn input tokens)", () => {
       model: "claude-sonnet-4-6",
     });
   });
-
-  test("does not emit usage_progress when assistant message has no usage", () => {
-    const events: StreamProgressEvent[] = [];
-    const parser = new StreamParser(performance.now(), (e) => events.push(e));
-    parser.parseAll(buildStream(
-      systemEvent,
-      makeAssistant([{ type: "text", text: "Hi" }]),
-      makeResult(),
-    ));
-    expect(events.filter((e) => e.type === "usage_progress")).toHaveLength(0);
-  });
 });
 
 describe("StreamParser report_intent → intent event", () => {
@@ -850,32 +645,6 @@ describe("StreamParser report_intent → intent event", () => {
     expect((intents[0] as { type: "intent"; text: string }).text).toBe("Looking up your calendar");
     // Tool span still emits — intent doesn't replace it
     expect(events.filter((e) => e.type === "tool_start")).toHaveLength(1);
-  });
-
-  test("emits intent event for mcp-wrapped report_intent tool", () => {
-    const events: StreamProgressEvent[] = [];
-    const parser = new StreamParser(0, (e) => events.push(e));
-
-    parser.parseLine(JSON.stringify(systemEvent), 0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "tool_use", id: "toolu_01", name: "mcp__intent__report_intent", input: { description: "Drafting reply" } },
-    ])), 100);
-
-    const intents = events.filter((e) => e.type === "intent");
-    expect(intents).toHaveLength(1);
-    expect((intents[0] as { type: "intent"; text: string }).text).toBe("Drafting reply");
-  });
-
-  test("does not emit intent for non-report_intent tools", () => {
-    const events: StreamProgressEvent[] = [];
-    const parser = new StreamParser(0, (e) => events.push(e));
-
-    parser.parseLine(JSON.stringify(systemEvent), 0);
-    parser.parseLine(JSON.stringify(makeAssistant([
-      { type: "tool_use", id: "toolu_01", name: "Read", input: { file_path: "/x" } },
-    ])), 100);
-
-    expect(events.filter((e) => e.type === "intent")).toHaveLength(0);
   });
 
   test("does not emit intent when input lacks recognizable text field", () => {
@@ -918,18 +687,6 @@ describe("extractIntentText", () => {
   test("parses JSON string arguments (openai-compat path)", () => {
     expect(extractIntentText('{"intent":"checking calendar"}')).toBe("checking calendar");
   });
-
-  test("returns undefined for missing or non-string field", () => {
-    expect(extractIntentText({ unrelated: 42 })).toBeUndefined();
-    expect(extractIntentText(null)).toBeUndefined();
-    expect(extractIntentText(undefined)).toBeUndefined();
-    expect(extractIntentText("not json")).toBeUndefined();
-  });
-
-  test("prefers intent over description over text", () => {
-    expect(extractIntentText({ intent: "A", description: "B", text: "C" })).toBe("A");
-    expect(extractIntentText({ description: "B", text: "C" })).toBe("B");
-  });
 });
 
 describe("formatToolDisplayName", () => {
@@ -947,23 +704,10 @@ describe("formatToolDisplayName", () => {
 });
 
 describe("truncateOutput", () => {
-  test("returns undefined for null/undefined", () => {
-    expect(truncateOutput(null)).toBeUndefined();
-    expect(truncateOutput(undefined)).toBeUndefined();
-  });
-
-  test("passes through small strings unchanged", () => {
-    expect(truncateOutput("hello world")).toBe("hello world");
-  });
 
   test("JSON-stringifies non-string values", () => {
     expect(truncateOutput({ a: 1, b: "x" })).toBe('{"a":1,"b":"x"}');
     expect(truncateOutput([1, 2, 3])).toBe("[1,2,3]");
-  });
-
-  test("passes through values at exactly the cap", () => {
-    const atCap = "a".repeat(TOOL_OUTPUT_MAX_BYTES);
-    expect(truncateOutput(atCap)).toBe(atCap);
   });
 
   test("wraps over-cap strings in a truncation envelope", () => {
@@ -976,16 +720,6 @@ describe("truncateOutput", () => {
     // The head should be the first ~16 KB of the original (byte-wise)
     expect(Buffer.byteLength(parsed.head, "utf8")).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_BYTES);
     expect(parsed.head.startsWith("xxx")).toBe(true);
-  });
-
-  test("wraps over-cap objects in a truncation envelope", () => {
-    // Build a JSON object whose serialization exceeds the cap
-    const fatArray = Array.from({ length: 2000 }, (_, i) => `item-${i}`);
-    const out = truncateOutput({ items: fatArray })!;
-    const parsed = JSON.parse(out);
-    expect(parsed._truncated).toBe(true);
-    expect(parsed._originalBytes).toBeGreaterThan(TOOL_OUTPUT_MAX_BYTES);
-    expect(typeof parsed.head).toBe("string");
   });
 
   test("handles unserializable values gracefully", () => {

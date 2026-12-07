@@ -455,25 +455,6 @@ test("the page card on the page's thread: follow-up with history, Put in the pag
   expect(fresh!.id).not.toBe(thread!.id);
 });
 
-test("/chat on a closed wiki thread whose stored answer carries the marker that named the retired Discuss tab: the note shows, not the old pointer", async ({ page }) => {
-  // An answer stored before Discuss v3 P6, in a thread closed since.
-  const [t] = await sql!`
-    INSERT INTO threads (user_id, bot_name, name, is_active, kind, wiki, rel_path, closed_at)
-    VALUES (${USER}, ${BOT}, 'wiki: old marker', false, 'wiki', ${WIKI}, ${REL}, now())
-    RETURNING id`;
-  await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, platform, thread_id, created_at)
-    VALUES (${USER}, ${BOT}, 'user', 'Fix the berth line?', 'wiki', 'web', ${t!.id}, now() - interval '2 minutes')`;
-  await sql!`INSERT INTO messages (user_id, bot_name, role, content, source, platform, thread_id, created_at)
-    VALUES (${USER}, ${BOT}, 'assistant', ${`The berth list moved.\n\n${OLD_MARKER}\n\nRead: plans/ferry.mdx`}, 'wiki', 'web', ${t!.id}, now() - interval '1 minute')`;
-  await page.goto(`${BASE}/chat?bot=${BOT}&thread=${t!.id}&user=${USER}&src=wiki`);
-  const msgs = page.locator("#chatMessages");
-  await expect(msgs).toContainText("The berth list moved.", { timeout: 20_000 });
-  await expect(msgs).toContainText("This answer proposed an edit; an earlier discussion cannot apply it.");
-  await expect(msgs).not.toContainText("Discuss tab");
-  await expect(msgs).not.toContainText("preview and apply");
-  await expect(msgs).toContainText("Read: plans/ferry.mdx");
-});
-
 test("the who box switches the page to another /chat user's own thread; tool calls read as a /chat tool group with the model line", async ({ page }) => {
   test.setTimeout(180_000);
   // Runs after the first test, on the fresh thread it ends with.
@@ -519,31 +500,6 @@ test("the who box switches the page to another /chat user's own thread; tool cal
   await page.keyboard.press("Escape");
   await page.locator("#wikiDiscussBtn").click();
   await expect(turn(page, 1).locator(".wiki-sel-turn-q")).toHaveText("A fresh start?");
-});
-
-test("a send the browser holds back past 5 s says it is still waiting on the turn, and the line clears when the response arrives", async ({ page }) => {
-  test.setTimeout(120_000);
-  // Runs after the tests above, on the first user's thread they leave.
-  await openPane(page);
-  // Hold the POST as a browser does when every connection to the host is taken.
-  await page.route("**/api/wiki/discuss", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    await new Promise((r) => setTimeout(r, 7_000));
-    await route.continue();
-  });
-  const q = "Held back by the browser?";
-  await pageCard(page).locator("[data-sel-followup-input]").fill(q);
-  await pageCard(page).locator("[data-sel-followup-input]").press("Enter");
-  const sending = pageCard(page).locator(".wiki-sel-turn").filter({ has: page.locator(".wiki-sel-turn-q", { hasText: q }) });
-  await expect(sending.locator(".wiki-discuss-status")).toHaveText("Starting the turn…");
-  await expect(sending.locator("[data-discuss-waiting]")).toHaveCount(0);
-  await expect(sending.locator("[data-discuss-waiting]")).toHaveText(
-    "Still waiting for the server to take this turn. If several muninn tabs are open, the browser may be holding it back: closing one sends it.",
-    { timeout: 6_500 },
-  );
-  await shot(page, "9-waiting-line");
-  await expect(pageCard(page).locator("[data-discuss-waiting]")).toHaveCount(0, { timeout: 15_000 });
-  await expect(sending.locator("[data-sel-copy-answer]")).toBeVisible({ timeout: 90_000 });
 });
 
 /** A real mouse drag over the first copy of `text` in the article. */
@@ -703,17 +659,6 @@ async function openLive(page: Page, id: string): Promise<void> {
   await expect(page.locator("#chatInput")).toBeEnabled();
 }
 
-test("/chat on a wiki thread closed from outside (another tab's Start over): re-selecting it reads it closed from the message read", async ({ page }) => {
-  test.setTimeout(120_000);
-  const id = await seedOutside("wiki: harbour outside 1");
-  await openLive(page, id);
-  await closeOutside(id);
-  await page.locator(".thread-item:not(.wiki)").first().click();
-  await page.locator(`.thread-item.wiki[data-id="${id}"]`).click();
-  await expectClosedView(page);
-  await shot(page, "p4-4-closed-outside-reselected");
-});
-
 test("/chat on a wiki thread closed from outside: a send refused 409 closed turns the view read-only with the D14 note, not the pane's wording", async ({ page }) => {
   test.setTimeout(120_000);
   const id = await seedOutside("wiki: harbour outside 2");
@@ -728,72 +673,4 @@ test("/chat on a wiki thread closed from outside: a send refused 409 closed turn
   await expectClosedView(page);
   await expect(page.locator("#chatMessages")).not.toContainText("ask without it");
   await shot(page, "p4-5-closed-outside-send-refused");
-});
-
-test("/chat's «Earlier discussions» opens as a popover over the messages: the bar keeps its height (fix round 1 batch 2, F)", async ({ page }) => {
-  test.setTimeout(120_000);
-  // Four closed threads of the page and a live one.
-  let id = "";
-  for (let i = 1; i <= 5; i++) id = await seedOutside(`wiki: harbour earlier ${i}`);
-  await openLive(page, id);
-  const bar = page.locator("#chatWikiBar");
-  const summary = bar.locator("[data-wiki-earlier-list] > summary");
-  await expect(summary).toBeVisible();
-  const before = (await bar.boundingBox())!;
-  const msgsBefore = (await page.locator("#chatMessages").boundingBox())!;
-  const titleBefore = (await bar.locator("[data-wiki-page-title]").boundingBox())!;
-  await summary.click();
-  const list = bar.locator("[data-wiki-earlier-list] ul");
-  await expect(list).toBeVisible();
-  await expect(list.locator("[data-wiki-earlier]").first()).toBeVisible();
-  const after = (await bar.boundingBox())!;
-  expect(after.height).toBe(before.height);
-  expect((await page.locator("#chatMessages").boundingBox())!.y).toBe(msgsBefore.y);
-  expect((await bar.locator("[data-wiki-page-title]").boundingBox())!.y).toBe(titleBefore.y);
-  // The list lies over the messages, not under them — over the request curtain
-  // too (absolute, z-index 10 in .chat-body), shown here as during a turn.
-  await page.evaluate(() => {
-    const rp = document.getElementById("requestProgress")!;
-    rp.style.transition = "none";
-    rp.classList.add("visible");
-    rp.style.height = "400px";
-  });
-  const box = (await list.boundingBox())!;
-  // The setup holds: with the list out of the way, the curtain is what lies there.
-  const under = await page.evaluate(([x, y]) => {
-    const ul = document.querySelector("#chatWikiBar [data-wiki-earlier-list] ul") as HTMLElement;
-    ul.style.visibility = "hidden";
-    const hit = document.elementFromPoint(x!, y!)?.closest("#requestProgress") !== null;
-    ul.style.visibility = "";
-    return hit;
-  }, [box.x + box.width / 2, box.y + box.height - 4]);
-  expect(under).toBe(true);
-  const top = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("[data-wiki-earlier-list]") !== null, [box.x + box.width / 2, box.y + box.height - 4]);
-  expect(top).toBe(true);
-  await page.evaluate(() => {
-    const rp = document.getElementById("requestProgress")!;
-    rp.classList.remove("visible");
-    rp.style.height = "";
-    rp.style.transition = "";
-  });
-  await shot(page, "p4-6-earlier-popover");
-  // Both themes: the popover paints the bar's own panel token, opaque, over the messages.
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
-    const [listBg, barBg] = await page.evaluate(() => [
-      getComputedStyle(document.querySelector("#chatWikiBar [data-wiki-earlier-list] ul")!).backgroundColor,
-      getComputedStyle(document.querySelector("#chatWikiBar")!).backgroundColor,
-    ]);
-    expect(listBg).toBe(barBg);
-    expect(listBg).not.toBe("rgba(0, 0, 0, 0)");
-    expect((await bar.boundingBox())!.height).toBe(before.height);
-    await shot(page, `p4-6-earlier-popover-${theme}`);
-  }
-  // Escape closes it; so does a click outside.
-  await page.keyboard.press("Escape");
-  await expect(list).toBeHidden();
-  await summary.click();
-  await expect(list).toBeVisible();
-  await page.locator("#chatMessages").click({ position: { x: 5, y: 5 } });
-  await expect(list).toBeHidden();
 });

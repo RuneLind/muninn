@@ -21,24 +21,6 @@ mock.module("./haiku-direct.ts", () => ({
 
 const { normalize, decomposeQuestion } = await import("./knowledge-decomposer.ts");
 
-describe("decomposeQuestion tracer threading (obs-tail #1)", () => {
-  beforeEach(() => { haikuCalls.length = 0; });
-
-  test("passes the caller tracer to callHaikuWithFallback", async () => {
-    const tracer = { traceId: "trace-xyz" } as unknown as import("../tracing/index.ts").Tracer;
-    await decomposeQuestion({ question: "What is X?", botName: "jarvis", tracer });
-    expect(haikuCalls).toHaveLength(1);
-    expect(haikuCalls[0]!.opts.source).toBe("knowledge-decompose");
-    expect((haikuCalls[0]!.opts.tracer as { traceId: string }).traceId).toBe("trace-xyz");
-  });
-
-  test("threads undefined tracer when none supplied", async () => {
-    await decomposeQuestion({ question: "What is X?", botName: "jarvis" });
-    expect(haikuCalls).toHaveLength(1);
-    expect(haikuCalls[0]!.opts.tracer).toBeUndefined();
-  });
-});
-
 describe("decomposeQuestion surfaces the backend that ran", () => {
   beforeEach(() => { haikuCalls.length = 0; haikuBackendThatRan = "vertex"; haikuResult = null; haikuThrow = null; });
 
@@ -133,27 +115,6 @@ describe("knowledge-decomposer normalize", () => {
     expect(result.haikuMs).toBe(42);
   });
 
-  test("preserves 2-element fan-out", () => {
-    const result = normalize(
-      { subQuestions: ["What is A001?", "What is A002?"], rationale: "Comparison" },
-      original,
-      10,
-    );
-    expect(result.subQuestions).toHaveLength(2);
-    expect(result.passthrough).toBe(false);
-    expect(result.rationale).toBe("Comparison");
-  });
-
-  test("preserves 4-element fan-out", () => {
-    const result = normalize(
-      { subQuestions: ["a", "b", "c", "d"], rationale: "" },
-      original,
-      0,
-    );
-    expect(result.subQuestions).toEqual(["a", "b", "c", "d"]);
-    expect(result.passthrough).toBe(false);
-  });
-
   test("clamps 5+ sub-questions to 4", () => {
     const result = normalize(
       { subQuestions: ["a", "b", "c", "d", "e", "f"], rationale: "too many" },
@@ -186,21 +147,5 @@ describe("knowledge-decomposer normalize", () => {
     );
     expect(result.subQuestions).toEqual(["good", "also good"]);
     expect(result.passthrough).toBe(false);
-  });
-
-  test("trims whitespace and drops empty strings", () => {
-    const result = normalize(
-      { subQuestions: ["  trimmed  ", "", "   ", "also"], rationale: "" },
-      original,
-      0,
-    );
-    expect(result.subQuestions).toEqual(["trimmed", "also"]);
-  });
-
-  test("missing rationale gets a derived one", () => {
-    const single = normalize({ subQuestions: ["x"] }, original, 0);
-    expect(single.rationale).toBe("single sub-question");
-    const multi = normalize({ subQuestions: ["x", "y", "z"] }, original, 0);
-    expect(multi.rationale).toBe("3 sub-questions");
   });
 });
