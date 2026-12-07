@@ -3,7 +3,7 @@ import { configure, reset as resetLogging, type LogRecord } from "@logtape/logta
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadToolsForBot, failedServersNotice, parseFailedRetryMs, retryFailedServersNow, __testing } from "./openai-compat-tools.ts";
+import { loadToolsForBot, failedServersNotice, parseFailedRetryMs, retryFailedServersNow, sanitizeToolSchema, __testing } from "./openai-compat-tools.ts";
 import { buildInitialMessages } from "./openai-compat.ts";
 import { connectToServer, disconnectAll, isConnected } from "../mcp-tool-caller.ts";
 import type { BotConfig } from "../../bots/config.ts";
@@ -92,6 +92,83 @@ describe("loadToolsForBot — failed servers", () => {
     const results = await Promise.all(turns);
     expect(connects).toEqual(["wiki-sok"]);
     for (const r of results) expect(r.failedServers).toEqual(["wiki-sok"]);
+  });
+});
+
+/** A zod-derived MCP tool schema, the shape yggdrasil's `tools/list` returns. */
+function zodSchema(): Record<string, unknown> {
+  return {
+    $schema: "http://json-schema.org/draft-07/schema#",
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      repo: { type: "string", description: "Repo name" },
+      opts: { type: "object", additionalProperties: false, $schema: "x", properties: { depth: { type: "number" } } },
+      kinds: { type: "array", items: { $schema: "x", type: "string", enum: ["a", "b"] } },
+      pair: { type: "array", items: [{ $schema: "x", type: "string" }, { type: "number", additionalProperties: true }] },
+      either: { anyOf: [{ $schema: "x", type: "string" }, { type: "null" }] },
+      one: { oneOf: [{ $schema: "x", type: "string" }] },
+      all: { allOf: [{ $schema: "x", type: "string" }] },
+      $schema: { type: "string", description: "a parameter that happens to be called $schema" },
+    },
+    $defs: { Node: { $schema: "x", type: "object" } },
+    required: ["repo"],
+  };
+}
+
+describe("sanitizeToolSchema", () => {
+  const s = sanitizeToolSchema(zodSchema()) as any;
+
+  test("drops $schema and additionalProperties at the top level", () => {
+    expect(s.$schema).toBeUndefined();
+    expect(s.additionalProperties).toBeUndefined();
+    expect(s.type).toBe("object");
+    expect(s.required).toEqual(["repo"]);
+  });
+
+  test("drops them in nested properties", () => {
+    expect(s.properties.opts.$schema).toBeUndefined();
+    expect(s.properties.opts.additionalProperties).toBeUndefined();
+    expect(s.properties.opts.properties.depth).toEqual({ type: "number" });
+  });
+
+  test("drops them under items, as one schema or a tuple", () => {
+    expect(s.properties.kinds.items).toEqual({ type: "string", enum: ["a", "b"] });
+    expect(s.properties.pair.items).toEqual([{ type: "string" }, { type: "number" }]);
+  });
+
+  test("drops them under anyOf, oneOf, allOf and $defs", () => {
+    expect(s.properties.either.anyOf).toEqual([{ type: "string" }, { type: "null" }]);
+    expect(s.properties.one.oneOf).toEqual([{ type: "string" }]);
+    expect(s.properties.all.allOf).toEqual([{ type: "string" }]);
+    expect(s.$defs.Node).toEqual({ type: "object" });
+  });
+
+  test("keeps a parameter named $schema: properties keys are names, not keywords", () => {
+    expect(s.properties.$schema).toEqual({ type: "string", description: "a parameter that happens to be called $schema" });
+  });
+
+  test("leaves the input untouched", () => {
+    const input = zodSchema();
+    sanitizeToolSchema(input);
+    expect(input).toEqual(zodSchema());
+  });
+});
+
+describe("loadToolsForBot — schemas sent to the model", () => {
+  test("no tool's parameters carry $schema, and the cached tool keeps it", async () => {
+    const inputSchema = zodSchema();
+    __testing.setConnect(async (_bot, server) => {
+      connected.add(server);
+      return { tools: [{ name: `${server}_tool`, inputSchema }] };
+    });
+    const r = await loadToolsForBot(botWith(["yggdrasil"]));
+    const sent = JSON.stringify(r.openaiTools);
+    expect(r.openaiTools).toHaveLength(1);
+    expect(sent).not.toContain('"$schema":"');
+    expect(sent).not.toContain("additionalProperties");
+    expect(r.openaiTools[0]!.function.parameters.required).toEqual(["repo"]);
+    expect(inputSchema.$schema).toBe("http://json-schema.org/draft-07/schema#");
   });
 });
 

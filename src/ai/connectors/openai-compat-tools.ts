@@ -269,13 +269,49 @@ export function failedServersNotice(failedServers: string[]): string | null {
     "tell the user that this capability is unavailable right now.";
 }
 
+/** Keywords dropped from every schema node. Vertex's OpenAI-compatible endpoint
+ *  takes `parameters` in its OpenAPI subset (type, nullable, required, format,
+ *  description, properties, items, enum, anyOf, $ref, $defs; "Remaining
+ *  attributes are not supported"), and zod-derived MCP schemas carry these two. */
+const UNSUPPORTED_SCHEMA_KEYS = new Set(["$schema", "additionalProperties"]);
+const SCHEMA_MAP_KEYS = new Set(["properties", "$defs", "definitions"]);
+const SCHEMA_LIST_KEYS = new Set(["anyOf", "oneOf", "allOf"]);
+
+/** A copy of a JSON schema without {@link UNSUPPORTED_SCHEMA_KEYS} at any
+ *  level; the input is not touched. Map keys under `properties` are parameter
+ *  names, so a parameter called `$schema` survives. */
+export function sanitizeToolSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue;
+    if (SCHEMA_MAP_KEYS.has(key) && isObject(value)) {
+      out[key] = Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [k, isObject(v) ? sanitizeToolSchema(v) : v]),
+      );
+    } else if (SCHEMA_LIST_KEYS.has(key) && Array.isArray(value)) {
+      out[key] = value.map((v) => (isObject(v) ? sanitizeToolSchema(v) : v));
+    } else if (key === "items") {
+      out[key] = Array.isArray(value)
+        ? value.map((v) => (isObject(v) ? sanitizeToolSchema(v) : v))
+        : isObject(value) ? sanitizeToolSchema(value) : value;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
 function mcpToolToOpenAI(tool: ToolInfo): OpenAITool {
   return {
     type: "function",
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: tool.inputSchema,
+      parameters: sanitizeToolSchema(tool.inputSchema),
     },
   };
 }
