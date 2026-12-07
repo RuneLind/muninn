@@ -4,7 +4,8 @@
  * a series page in a `work` effort gets the effort card, a series page in no
  * effort the series card, a page in neither nothing; a failing map GET, a
  * navigation while the GET is held, a themes map and a wiki with no map all
- * leave the series card; Overview hides both. The rail groups by effort in the
+ * leave the series card. (Overview folds the effort card to its line:
+ * `wiki-effort-line.spec.ts`.) The rail groups by effort in the
  * first case, so both the rail and the card repaint when the map lands.
  *
  * SPAWN ENV: `e2eEnv()` blanks the platform tokens and the instance-profile
@@ -126,8 +127,8 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     await open(page, "plans/c.mdx");
     const card = effortCard(page);
     await expect(card).toBeVisible();
-    await expect(card.locator(".wiki-hc-head")).toContainText("Prod");
-    await expect(card.locator(".wiki-hc-head")).toContainText("3 pages");
+    await expect(card.locator(".wiki-hc-line")).toContainText("Prod");
+    await expect(card.locator(".wiki-hc-line")).toContainText("3 pages");
     await expect(card.locator(".wiki-hc-oneline")).toContainText("Ut i drift, se Gamma");
     // A prose link keeps its real href (middle-click, «Copy link»), and the article
     // delegate opens it in place through its `data-relpath` (fix round 1). A ⌘-click

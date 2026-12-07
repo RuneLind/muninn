@@ -58,6 +58,7 @@ import {
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { localStore } from "./wiki-local-store.ts";
+import { EFFORT_CARD_CLASS, LINE_CLASS, syncHeadCardFold } from "./wiki-head-card.ts";
 import { wireTwinMenu } from "./wiki-twin-menu.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
@@ -157,12 +158,20 @@ export function aboutOpenTag(): string {
 const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
 
 /** Where focus goes when what had it (`had`, read before the hide) is no
- *  longer displayed: «Om siden»'s button when it was in «Om siden» (in
- *  `root`), else «Mer» (in `bar`). A displayed element (body included) is left alone. */
+ *  longer displayed: the effort card's ARBEIDET line when it was anywhere in
+ *  the card (the folded body, or a control a lens hides, such as «rediger
+ *  serie» in Overview), «Om siden»'s button when it was in «Om siden» (in
+ *  `root`), else «Mer» (in `bar`). A displayed element (body included) is left
+ *  alone. The line itself is always displayed: no lens or fold hides it or
+ *  its card, and `had` is read in the same task as the hide. */
 function refocus(had: Element | null, root: ParentNode | null, bar: HTMLElement | null): void {
   if (!had || displayed(had)) return;
+  const line = had.closest(`.${EFFORT_CARD_CLASS}`)?.querySelector<HTMLElement>(`:scope > .${LINE_CLASS}`);
   const inAbout = root?.querySelector(`.${ABOUT_CLASS}`)?.contains(had);
-  const to = inAbout ? root!.querySelector<HTMLElement>(`.${ABOUT_BTN_CLASS}`) : bar?.querySelector<HTMLElement>(`#${MORE_BTN_ID}`);
+  const to =
+    line ? line
+    : inAbout ? root!.querySelector<HTMLElement>(`.${ABOUT_BTN_CLASS}`)
+    : bar?.querySelector<HTMLElement>(`#${MORE_BTN_ID}`);
   to?.focus({ preventScroll: true });
 }
 
@@ -190,6 +199,8 @@ export function wireAbout(root: ParentNode): void {
   const btn = root.querySelector<HTMLButtonElement>(`.${ABOUT_BTN_CLASS}`);
   btn?.addEventListener("click", () => setAboutOpen(root, btn.getAttribute("aria-expanded") !== "true"));
   wireTwinMenu(root, `.${STATUS_LINE_CLASS} > .${SL_TWINS_CLASS} > .wiki-sl-twin-more`);
+  // The effort card was built before this head's lens was known (D3).
+  syncHeadCardFold(root);
 }
 
 // ── The top bar's «Mer» ───────────────────────────────────────────────────
@@ -469,7 +480,8 @@ export function wireBarMore(bar: HTMLElement): void {
 /** The header follows the lens: «Om siden» closed in Overview and open
  *  otherwise (open in graph mode), on every apply; «Mer» as the reader last
  *  left it in that lens ({@link storedMore}) when the lens changes
- *  (`data-lens`, gone on a new bar), left as it is on a re-apply. */
+ *  (`data-lens`, gone on a new bar), left as it is on a re-apply; the effort
+ *  card's ARBEIDET line says whether the card is open in that lens (D3). */
 export function applyHeaderLens(
   articleRoot: ParentNode,
   bar: HTMLElement | null,
@@ -479,6 +491,7 @@ export function applyHeaderLens(
   // `had`: what had focus before the lens hid anything (`applyLens` reads it).
   // Placed once, after both halves.
   setAboutForLens(articleRoot, lens, false);
+  syncHeadCardFold(articleRoot, lens);
   if (bar && bar.dataset.lens !== lens) {
     bar.dataset.lens = lens;
     setBarMore(bar, storedMore(lens), lens, false);

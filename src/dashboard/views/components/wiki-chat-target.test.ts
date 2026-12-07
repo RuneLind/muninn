@@ -615,6 +615,7 @@ describe("wiki reader chat-dialog wiring", () => {
         "trackerLabels: () => trackerLabels",
         "withWiki",
         "recencyNow",
+        "repaintHeadCard",
       ],
       seriesDeps: [
         "WIKI: () => WIKI",
