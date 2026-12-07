@@ -198,6 +198,14 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     if (url === "/api/wiki/discuss/thread/close" && init?.method === "POST") {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ closed: true }) });
     }
+    // A thread look-up by id (lookUpLinkedThread), held under `lookup:<id>`.
+    const look = /^\/chat\/threads\/([^/?]+)$/.exec(url);
+    if (look) {
+      return new Promise((resolve, reject) => {
+        const key = "lookup:" + decodeURIComponent(look[1]!);
+        pending.set(key, [...(pending.get(key) ?? []), { resolve, reject }]);
+      });
+    }
     const m = /[?&]thread=([^&]+)/.exec(url);
     if (!m || !url.startsWith("/chat/conversations/")) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve(null) });
     return new Promise((resolve, reject) => {
@@ -261,7 +269,8 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     " noteLive: noteWikiLiveMessage, refresh: refreshWikiTurns," +
     // A move that starts no read: the bot/user switch's reset (clearChat's placeholder), or a conversation change.
     " moveTo: function(convId, threadId){ activeConvId = convId; activeThreadId = threadId; chatMessages.innerHTML = '<div class=\"empty-state\">Select a thread from the sidebar</div>'; }," +
-    " setConv: function(convId){ activeConvId = convId; } };";
+    " setConv: function(convId){ activeConvId = convId; }," +
+    " lookUp: lookUpLinkedThread, find: findThread, pickGen: function(){ return threadPickGen; } };";
   const made = new Function("ctx", body)({ document, chatMessages, threads, formatWebHtml, authedFetch, selected, chatInput, chatSend, chatHeader, threadList }) as {
     load: (threadId: string) => Promise<void>;
     active: () => string | null;
@@ -270,6 +279,9 @@ async function raceHarness(threads: Record<string, unknown>[], opts: { realSelec
     refresh: (threadId: string) => Promise<void>;
     moveTo: (convId: string, threadId: string | null) => void;
     setConv: (convId: string) => void;
+    lookUp: (threadId: string) => Promise<void>;
+    find: (threadId: string) => unknown;
+    pickGen: () => number;
   };
   return {
     made,
@@ -609,8 +621,10 @@ describe("the round-2 claims, pinned (class check round 3)", () => {
  * The bar's own awaits (architecture review 2026-12-07, F11 and F12): an
  * «Earlier discussions» pick and a Start over act on the thread and the
  * conversation they were pressed on. The real bar over a happy-dom document of
- * its own; the look-up and the close are held until the test releases them,
- * and `setActive` moves the reader the way a thread pick or a user switch does.
+ * its own; the look-up (per thread id) and the close are held until the test
+ * releases them. `select` is a thread pick (it takes the next pick generation,
+ * as the real `selectThread` does); `setActive` moves the reader without one,
+ * the way a user switch does.
  */
 async function barAwaitHarness(threads: Record<string, unknown>[], activeThreadId: string) {
   const held: Record<string, (() => void) | undefined> = {};
@@ -618,8 +632,8 @@ async function barAwaitHarness(threads: Record<string, unknown>[], activeThreadI
   const holdFor = (key: string) => new Promise<void>((r) => (held[key] = r));
   const authedFetch = async (url: string, init?: FetchCall["init"]) => {
     if (url.includes("closed=1")) {
-      const closed = [{ id: "t-old", closedAt: 1 }];
-      return { ok: true, status: 200, json: () => Promise.resolve({ closed, closedTotal: 1 }) };
+      const closed = [{ id: "t-old", closedAt: 1 }, { id: "t-older", closedAt: 0 }];
+      return { ok: true, status: 200, json: () => Promise.resolve({ closed, closedTotal: 2 }) };
     }
     if (url === "/api/wiki/discuss/thread/close" && init?.method === "POST") {
       await holdFor("close");
@@ -640,10 +654,11 @@ async function barAwaitHarness(threads: Record<string, unknown>[], activeThreadI
     "var navigator = {}; var threadReadGen = 0; var authedFetch = ctx.authedFetch;" +
     "function escapeHtml(s){ return String(s); } function escapeAttr(s){ return String(s); }" +
     "function lookUpLinkedThread(id){ return ctx.lookUp(id); } function renderThreadList(){}" +
-    "function selectThread(id){ ctx.selected.push(id); activeThreadId = id; }" +
+    // A thread pick takes the next generation, as the real selectThread does (pinned below).
+    "function selectThread(id){ threadPickGen++; ctx.selected.push(id); activeThreadId = id; }" +
     threadKindScript() +
     wikiThreadBarScript() +
-    "return { renderWikiBar: renderWikiBar, setActive: function(t, c){ activeThreadId = t; activeConvId = c; } };";
+    "return { renderWikiBar: renderWikiBar, select: selectThread, setActive: function(t, c){ activeThreadId = t; activeConvId = c; } };";
   const made = new Function("ctx", body)({
     document,
     chatMessages,
@@ -653,10 +668,11 @@ async function barAwaitHarness(threads: Record<string, unknown>[], activeThreadI
     selected,
     lookUp: (id: string) => {
       threads.push({ id, name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md", closedAt: 1 });
-      return holdFor("lookUp");
+      return holdFor("lookUp:" + id);
     },
   }) as {
     renderWikiBar: (threadId: string, page: Record<string, unknown> | null, fromRead: boolean) => void;
+    select: (threadId: string) => void;
     setActive: (threadId: string | null, convId: string) => void;
   };
   const release = (key: string) => {
@@ -681,25 +697,46 @@ describe("the bar's awaits act only on the view they were pressed in (F11, F12)"
 
   test("F11: a newer thread picked while the earlier discussion's look-up runs is not overridden", async () => {
     const h = await pickEarlier();
-    h.made.setActive(otherWiki.id, "c1");
-    h.release("lookUp");
+    h.made.select(otherWiki.id);
+    h.release("lookUp:t-old");
     await settleAll();
-    expect(h.selected).toEqual([]);
+    expect(h.selected).toEqual([otherWiki.id]);
   });
 
   test("F11: after a user switch, the earlier discussion does not land in the other user's conversation", async () => {
     const h = await pickEarlier();
     h.made.setActive(openWiki.id, "c2");
-    h.release("lookUp");
+    h.release("lookUp:t-old");
     await settleAll();
     expect(h.selected).toEqual([]);
   });
 
   test("F11: with nothing moved, the earlier discussion opens", async () => {
     const h = await pickEarlier();
-    h.release("lookUp");
+    h.release("lookUp:t-old");
     await settleAll();
     expect(h.selected).toEqual(["t-old"]);
+  });
+
+  // Fix round 1, finding 2: the guard compares picks, not values.
+  test("F11 (a): two earlier discussions picked while both look-ups run, landing in click order: the newer pick opens", async () => {
+    const h = await pickEarlier();
+    (h.bar.querySelector('[data-wiki-earlier="t-older"]') as unknown as { click(): void }).click();
+    await settleAll();
+    h.release("lookUp:t-old");
+    await settleAll();
+    h.release("lookUp:t-older");
+    await settleAll();
+    expect(h.selected).toEqual(["t-older"]);
+  });
+
+  test("F11 (b): an earlier discussion picked, then two other picks ending back on the first thread: the look-up opens nothing", async () => {
+    const h = await pickEarlier();
+    h.made.select(otherWiki.id);
+    h.made.select(openWiki.id);
+    h.release("lookUp:t-old");
+    await settleAll();
+    expect(h.selected).toEqual([otherWiki.id, openWiki.id]);
   });
 
   test("F12: a Start over failing after the reader moved to another thread writes nothing into that thread's bar", async () => {
@@ -725,5 +762,40 @@ describe("the bar's awaits act only on the view they were pressed in (F11, F12)"
     h.release("close");
     await settleAll();
     expect(h.bar.querySelector("[data-wiki-bar-error]")?.textContent).toBe("Start over failed: the disk is full.");
+  });
+});
+
+/** Fix round 1, findings 2 and 3, on the real thread manager: a pick takes the
+ *  next generation, and a look-up joins only the list it was asked for. */
+describe("the real thread manager's pick generation and look-up", () => {
+  const closedWiki = { id: "t-closed", name: "wiki: harbour", kind: "wiki", wiki: "harbour", relPath: "notes/harbour.md", closedAt: 1 };
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  test("selectThread takes the next pick generation", async () => {
+    const h = await raceHarness([{ ...openWiki }], { realSelect: true });
+    const before = h.made.pickGen();
+    h.made.select(openWiki.id);
+    expect(h.made.pickGen()).toBe(before + 1);
+  });
+
+  test("a look-up answering after a conversation switch does not join the new user's list", async () => {
+    const h = await raceHarness([{ ...openWiki }], { realSelect: true });
+    const looking = h.made.lookUp(closedWiki.id);
+    await settle();
+    h.made.setConv("c2");
+    h.answer("lookup:" + closedWiki.id, { thread: closedWiki });
+    await looking;
+    expect(h.made.find(closedWiki.id)).toBe(null);
+  });
+
+  test("a look-up answering with nothing moved joins the list", async () => {
+    const h = await raceHarness([{ ...openWiki }], { realSelect: true });
+    const looking = h.made.lookUp(closedWiki.id);
+    await settle();
+    h.answer("lookup:" + closedWiki.id, { thread: closedWiki });
+    await looking;
+    expect(h.made.find(closedWiki.id)).toMatchObject({ id: closedWiki.id });
   });
 });

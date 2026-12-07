@@ -587,7 +587,7 @@ describe("wiki reader chat-dialog wiring", () => {
         .sort();
     };
     const expected: Record<string, string[]> = {
-      askDeps: ["WIKI: () => WIKI", "switchConnTab", "reloadPageInPlace"],
+      askDeps: ["WIKI: () => WIKI", "switchConnTab", "reloadPageInPlace", "currentRelPath: () => currentRelPath"],
       menusDeps: [
         "WIKI: () => WIKI",
         "allPages: () => allPages",

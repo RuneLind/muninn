@@ -2558,6 +2558,7 @@ function askDeps(): AskTurnPort {
     WIKI: () => WIKI,
     switchConnTab,
     reloadPageInPlace,
+    currentRelPath: () => currentRelPath,
   };
 }
 

@@ -19,6 +19,8 @@ export type PaneViewKind = "page" | "explainer" | "start" | "graph" | "effort" |
 
 let token = 0;
 let pageEntrySeq = 0;
+/** The kind of the view `token` was returned for; null before the first entry. */
+let shownKind: PaneViewKind | null = null;
 /** The token a page fetch started from: while it equals `token`, the reader has
  *  asked to leave the shown view and only its response is still to come. */
 let leaving = -1;
@@ -34,6 +36,7 @@ export function setViewTeardown(fn: (kind: PaneViewKind, relPath: string | null)
  *  the new view shows (an explainer), null for every other kind. */
 export function enterView(kind: PaneViewKind, relPath: string | null = null): number {
   const t = ++token;
+  shownKind = kind;
   teardown(kind, relPath);
   return t;
 }
@@ -58,11 +61,16 @@ export function viewIsLive(t: number): boolean {
   return t === token && leaving !== token;
 }
 
-/** A write's follow-up reload, run only while the view `t` (taken when the
- *  write started) is still live: a reader who has since opened another page or
- *  view is not pulled back to the written one (2026-12-07 review, F9). */
-export function reloadIfLive(t: number, reload: () => void): void {
-  if (viewIsLive(t)) reload();
+/** A write's follow-up reload. It runs while the view `t` (taken when the
+ *  write started) is still live, or when the reader has since left and come
+ *  back to the written page: a page view is on screen, no page fetch is
+ *  pending, and `onWrittenPage()` says it shows the written page. An in-place
+ *  render of that page in between (a rail re-click, the walkthrough's Reload)
+ *  may have fetched it before the write landed (fix round 1, finding 1). A
+ *  reader who opened another page or view, or whose click is still to answer,
+ *  is not pulled back to the written one (2026-12-07 review, F9). */
+export function reloadIfLive(t: number, reload: () => void, onWrittenPage?: () => boolean): void {
+  if (viewIsLive(t) || (shownKind === "page" && viewIsLive(token) && onWrittenPage?.() === true)) reload();
 }
 
 /** A page fetch's hold on the pane, from its start to its response. */

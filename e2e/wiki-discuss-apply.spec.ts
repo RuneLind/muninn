@@ -333,6 +333,31 @@ test("a gateway's 502 after the write landed is a lost answer: the card finds ou
   expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
 });
 
+test("the written page rendered again in place while Apply runs (its own rail row clicked): Apply's answer still renders the write (PR #951 fix round 1)", async ({ page }) => {
+  await askWithEdit(page, edit(OLD, NEW));
+  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(card).toBeVisible();
+  let releaseApply: () => void = () => {};
+  const applyHeld = new Promise<void>((r) => (releaseApply = r));
+  let applyRequested = false;
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    if (!route.request().postData()?.includes("baseHash")) return route.continue();
+    applyRequested = true;
+    await applyHeld;
+    await route.continue();
+  });
+  await card.locator("[data-discuss-apply]").click();
+  await expect.poll(() => applyRequested).toBe(true);
+  // The page fetched again before the write lands: it renders the old text.
+  const refetched = page.waitForResponse((r) => r.url().includes("/api/wiki/page?") && r.url().includes(encodeURIComponent(REL)));
+  await page.locator(`.wiki-list-item[data-relpath="${REL}"]`).first().click();
+  await refetched;
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText(OLD);
+  releaseApply();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("not with any date in the frontmatter.");
+  expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
+});
+
 test("a transient refusal (uncommitted changes) keeps Apply: committed, the same card applies", async ({ page }) => {
   await askWithEdit(page, edit(OLD, NEW));
   const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');

@@ -27,6 +27,9 @@ import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bo
  */
 export function threadKindScript(): string {
   return `
+  // Every thread pick (selectThread) and every «Earlier discussions» click
+  // takes the next one: a late pick acts only while it is still the newest.
+  var threadPickGen = 0;
   function findThread(threadId) {
     if (!threadId) return null;
     for (var i = 0; i < threads.length; i++) {
@@ -212,12 +215,16 @@ export function threadManagerScript(): string {
   // over»). Looked up by id, it joins \`threads\` so isWikiThread knows it;
   // renderThreadList never lists a closed one. A chat thread the list leaves
   // out (\`slack:\`) stays unknown, as before.
+  // Joins only the conversation it was asked for: after a user or bot switch
+  // during the fetch, \`threads\` is (or is about to be) the new user's list.
   async function lookUpLinkedThread(threadId) {
     if (findThread(threadId)) return;
+    var convId = activeConvId;
     try {
       var res = await authedFetch('/chat/threads/' + encodeURIComponent(threadId));
       if (!res.ok) return;
       var data = await res.json();
+      if (activeConvId !== convId) return;
       if (data && data.thread && data.thread.id === threadId && data.thread.kind === 'wiki') threads.push(data.thread);
     } catch {}
   }
@@ -311,6 +318,7 @@ export function threadManagerScript(): string {
   }
 
   function selectThread(threadId) {
+    threadPickGen++;
     activeThreadId = threadId;
 
     // Update header

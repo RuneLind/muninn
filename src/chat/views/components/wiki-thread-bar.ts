@@ -205,12 +205,13 @@ export function wikiThreadBarScript(): string {
       btn.onclick = async function() {
         var id = btn.getAttribute('data-wiki-earlier');
         if (!id || id === activeThreadId) return;
-        // Selected only where the click was made: a newer thread pick or a
-        // user switch while the look-up runs wins (F11).
-        var fromThread = activeThreadId;
+        // Selected only while this click is the newest pick: a later thread
+        // pick or Earlier click (\`threadPickGen\`, thread-manager.ts), or a
+        // user switch, while the look-up runs wins (F11, fix round 1).
+        var pickGen = ++threadPickGen;
         var fromConv = activeConvId;
         await lookUpLinkedThread(id);
-        if (activeThreadId !== fromThread || activeConvId !== fromConv) return;
+        if (pickGen !== threadPickGen || activeConvId !== fromConv) return;
         if (findThread(id)) selectThread(id);
       };
     });

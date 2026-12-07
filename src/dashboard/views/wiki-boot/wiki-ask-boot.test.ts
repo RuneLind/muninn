@@ -618,6 +618,63 @@ describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell"
     expect(doc().querySelector("#articleWrap h1#pmd")).not.toBe(null);
     expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md"))).toEqual([]);
   };
+  /** Re-click k.md, the checked page, in the rail and wait for that in-place render. */
+  const reRenderK = async (): Promise<void> => {
+    fetched.length = 0;
+    doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="k.md"]')!.click();
+    await until(() => fetched.some((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")), "the k.md re-fetch");
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+    expect(doc().querySelector("#articleWrap h1#kmd")).not.toBe(null);
+    fetched.length = 0;
+  };
+  const kReloadedAfterWrite = async (): Promise<void> => {
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+    expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")).length).toBe(1);
+  };
+
+  // Fix round 1, finding 1: a render of the checked page itself between the
+  // press and the answer may have fetched it before the write landed, so the
+  // write's own reload still runs.
+  test("a fact-check append that lands after the checked page rendered again in place still reloads it", async () => {
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    await reRenderK();
+    releaseAppend();
+    await kReloadedAfterWrite();
+  });
+
+  test("a fact-check append that lands with the reader on another page (its render done) does not reload the checked page", async () => {
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    const releaseP = await leaveForP();
+    releaseP();
+    await until(() => !!doc().querySelector("#articleWrap h1#pmd"), "p.md to render");
+    releaseAppend();
+    await landsOnP();
+  });
+
+  test("an integrate Apply that lands after the checked page rendered again in place still reloads it", async () => {
+    const ctl = await import("../components/wiki-ask-controller.ts");
+    await factCheckK();
+    await until(() => !!doc().getElementById("wikiFactcheckIntegrateBtn") && !(doc().getElementById("wikiFactcheckIntegrateBtn") as HTMLButtonElement).disabled, "the integrate button to enable");
+    await ctl.submitFactcheckIntegrate();
+    const releaseApply = hold("/api/wiki/factcheck/integrate/apply?relPath=null");
+    fetched.length = 0;
+    const applying = ctl.acceptFactcheckIntegrate();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/integrate/apply")), "the apply POST");
+    await reRenderK();
+    releaseApply();
+    await applying;
+    await kReloadedAfterWrite();
+  });
 
   test("a fact-check append that lands after the reader clicked another page does not reload the checked page over it", async () => {
     await factCheckK();

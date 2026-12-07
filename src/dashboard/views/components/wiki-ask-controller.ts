@@ -107,6 +107,8 @@ export interface AskTurnPort {
   /** The shell's `reloadPageInPlace()` (page loading; the walkthrough's Reload
    *  calls it too): a fact-check write re-opens the checked page. */
   reloadPageInPlace(relPath: string | undefined, name?: string): void;
+  /** The shell's `currentRelPath` let: the page a write's reload checks it is back on. */
+  currentRelPath(): string | null;
 }
 
 /** Set once, by {@link initAsk}, before anything here runs. */
@@ -1970,11 +1972,14 @@ export async function submitChatEscalate(forceNew: boolean): Promise<void> {
  * `push=false` in both spellings: the reader is already on this page, and a write
  * must not add a history entry.
  *
- * Only while `view`, the pane's view when the write was pressed, is live: a
+ * Only while `view`, the pane's view when the write was pressed, is live, or
+ * once the reader is back on the written page with no page fetch pending: a
  * reader who opened another page or view meanwhile stays there (F9's class).
+ * A turn with no `pageRelPath` has no page to compare and keeps the token rule.
  */
 function reloadCheckedPage(turn: AskTurn, view: number): void {
-  reloadIfLive(view, () => deps.reloadPageInPlace(turn.pageRelPath, turn.page));
+  const written = turn.pageRelPath;
+  reloadIfLive(view, () => deps.reloadPageInPlace(turn.pageRelPath, turn.page), () => !!written && deps.currentRelPath() === written);
 }
 
 /** Persist the shown fact-check answer onto the page as a `> [!factcheck]` callout

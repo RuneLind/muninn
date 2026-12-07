@@ -114,8 +114,6 @@ export function createJobFollower(deps: JobFollowerDeps, pollMs = DSC_JOB_POLL_M
     followed.delete(jobId);
   };
   const schedule = () => {
-    // A stopped loop keeps no failures: the next capture starts with a full allowance (F13).
-    if (followed.size === 0) fails = 0;
     if (scheduled || followed.size === 0) return;
     scheduled = true;
     deps.setTimer(() => void tick(), pollMs);

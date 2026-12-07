@@ -22,7 +22,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { discussionHere, discussRunsAsHere, discussTurnForCard, discussWhoUsersHere, initDiscussTab, loadDiscussThread, pickDiscussUser, previewDiscussCard, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
-import { beginPageEntry } from "../components/wiki-pane-view.ts";
+import { beginPageEntry, enterView } from "../components/wiki-pane-view.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -792,6 +792,8 @@ async function applyHeld(name: string): Promise<{ release: () => void }> {
     }
     return json({}, 404);
   };
+  // The written page is on screen as a page view, as in the shell.
+  beginPageEntry().enter();
   await openTab();
   previewDiscussCard(["s:pf9"]);
   await settle();
@@ -823,4 +825,35 @@ test("F9: an Apply that lands with the reader still on the page reloads it once"
   await settle();
   expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
   expect(reloads).toBe(1);
+});
+
+/** Fix round 1, finding 1: a render of the SAME page between the press and the
+ *  answer moves the token, and may have fetched the page before the write
+ *  landed; the reader is back on the written page, so Apply's reload runs. */
+test("fix round 1: an in-place render of the written page while Apply runs is followed by Apply's own reload", async () => {
+  const { release } = await applyHeld("f9-same-page");
+  // A rail re-click of the page on screen (or the walkthrough's Reload): its fetch starts and paints.
+  beginPageEntry().enter();
+  release();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
+  expect(reloads).toBe(1);
+});
+
+test("fix round 1: an Apply that lands with the reader on another page (its render done) does not reload", async () => {
+  const { release } = await applyHeld("f9-other-page");
+  beginPageEntry().enter();
+  relPath = "plans/b.mdx";
+  release();
+  await settle();
+  expect(reloads).toBe(0);
+});
+
+test("fix round 1: an Apply that lands with the reader on the written page's explainer does not reload", async () => {
+  const { release } = await applyHeld("f9-explainer");
+  enterView("explainer", relPath);
+  release();
+  await settle();
+  expect(reloads).toBe(0);
+  beginPageEntry().enter();
 });
