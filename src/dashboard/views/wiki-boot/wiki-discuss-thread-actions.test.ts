@@ -793,7 +793,7 @@ async function applyHeld(name: string): Promise<{ release: () => void }> {
     return json({}, 404);
   };
   // The written page is on screen as a page view, as in the shell.
-  beginPageEntry().enter();
+  beginPageEntry(relPath).enter(relPath);
   await openTab();
   previewDiscussCard(["s:pf9"]);
   await settle();
@@ -811,12 +811,12 @@ async function applyHeld(name: string): Promise<{ release: () => void }> {
 test("F9: an Apply that lands after the reader clicked another page does not reload the written page over it; the card still reads applied", async () => {
   const { release } = await applyHeld("f9-left");
   // The reader clicks another page: its fetch starts, its response is still to come.
-  const entry = beginPageEntry();
+  const entry = beginPageEntry("plans/b.mdx");
   release();
   await settle();
   expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
   expect(reloads).toBe(0);
-  entry.enter();
+  entry.enter("plans/b.mdx");
 });
 
 test("F9: an Apply that lands with the reader still on the page reloads it once", async () => {
@@ -833,7 +833,7 @@ test("F9: an Apply that lands with the reader still on the page reloads it once"
 test("fix round 1: an in-place render of the written page while Apply runs is followed by Apply's own reload", async () => {
   const { release } = await applyHeld("f9-same-page");
   // A rail re-click of the page on screen (or the walkthrough's Reload): its fetch starts and paints.
-  beginPageEntry().enter();
+  beginPageEntry(relPath).enter(relPath);
   release();
   await settle();
   expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
@@ -842,7 +842,7 @@ test("fix round 1: an in-place render of the written page while Apply runs is fo
 
 test("fix round 1: an Apply that lands with the reader on another page (its render done) does not reload", async () => {
   const { release } = await applyHeld("f9-other-page");
-  beginPageEntry().enter();
+  beginPageEntry("plans/b.mdx").enter("plans/b.mdx");
   relPath = "plans/b.mdx";
   release();
   await settle();
@@ -855,5 +855,29 @@ test("fix round 1: an Apply that lands with the reader on the written page's exp
   release();
   await settle();
   expect(reloads).toBe(0);
-  beginPageEntry().enter();
+  beginPageEntry(relPath).enter(relPath);
+});
+
+/** Fix round 2, findings 1 and 2, on Discuss Apply: a failed load of another
+ *  page keeps its error state, and a pending re-click of the written page is
+ *  followed by Apply's reload once it has painted. */
+test("fix round 2: an Apply that lands after a click on another page failed does not reload", async () => {
+  const { release } = await applyHeld("f9-failed-other");
+  beginPageEntry("plans/b.mdx").fail();
+  release();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
+  expect(reloads).toBe(0);
+  beginPageEntry(relPath).enter(relPath);
+});
+
+test("fix round 2: an Apply that lands while a re-click of the written page is pending reloads once it has painted", async () => {
+  const { release } = await applyHeld("f9-same-pending");
+  const entry = beginPageEntry(relPath);
+  release();
+  await settle();
+  expect(reloads).toBe(0);
+  entry.enter(relPath);
+  await settle();
+  expect(reloads).toBe(1);
 });

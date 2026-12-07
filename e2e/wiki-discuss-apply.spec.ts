@@ -358,6 +358,67 @@ test("the written page rendered again in place while Apply runs (its own rail ro
   expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
 });
 
+/** Apply pressed and held until the test releases it; resolves once its POST is in flight. */
+async function applyHeldOnCard(page: Page): Promise<{ release: () => void; done: () => boolean }> {
+  await askWithEdit(page, edit(OLD, NEW));
+  const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
+  await expect(card).toBeVisible();
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let requested = false;
+  let done = false;
+  await page.route("**/api/wiki/discuss/apply", async (route) => {
+    if (!route.request().postData()?.includes("baseHash")) return route.continue();
+    requested = true;
+    await held;
+    await route.continue();
+    done = true;
+  });
+  await card.locator("[data-discuss-apply]").click();
+  await expect.poll(() => requested).toBe(true);
+  return { release, done: () => done };
+}
+
+test("Apply answering after the reader clicked another page whose load failed keeps the error state: no fetch of the written page (PR #951 fix round 2)", async ({ page }) => {
+  const apply = await applyHeldOnCard(page);
+  await page.route((u) => u.pathname === "/api/wiki/page" && u.searchParams.get("relPath") === OTHER_REL, (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "Page not found: " + OTHER_REL }) }));
+  const pageReqs: string[] = [];
+  page.on("request", (r) => {
+    const u = new URL(r.url());
+    if (u.pathname === "/api/wiki/page") pageReqs.push(u.searchParams.get("relPath") ?? "?");
+  });
+  await page.locator(`.wiki-list-item[data-relpath="${OTHER_REL}"]`).first().click();
+  await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Page not found");
+  apply.release();
+  await expect.poll(apply.done).toBe(true);
+  await expect(page.locator('.wiki-discuss-edit[data-edit-state="applied"]')).toHaveCount(0); // its card went with the page
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#articleWrap .wiki-empty-state")).toContainText("Page not found");
+  expect(pageReqs.filter((r) => r === REL)).toEqual([]);
+  expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
+});
+
+test("a re-click of the written page whose response was read before the write but answers after Apply's: the page ends showing the write (PR #951 fix round 2)", async ({ page }) => {
+  const apply = await applyHeldOnCard(page);
+  let releasePage: () => void = () => {};
+  const pageHeld = new Promise<void>((r) => (releasePage = r));
+  let servedPre = false;
+  await page.route((u) => u.pathname === "/api/wiki/page" && u.searchParams.get("relPath") === REL, async (route) => {
+    const resp = await route.fetch(); // the server reads the page now, before the write
+    servedPre = true;
+    await pageHeld;
+    await route.fulfill({ response: resp });
+  }, { times: 1 });
+  await page.locator(`.wiki-list-item[data-relpath="${REL}"]`).first().click();
+  await expect.poll(() => servedPre).toBe(true);
+  apply.release();
+  await expect.poll(apply.done).toBe(true);
+  releasePage();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("not with any date in the frontmatter.");
+  expect(await pageText()).toBe(PAGE.replace(OLD, NEW));
+});
+
 test("a transient refusal (uncommitted changes) keeps Apply: committed, the same card applies", async ({ page }) => {
   await askWithEdit(page, edit(OLD, NEW));
   const card = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');

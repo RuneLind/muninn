@@ -590,10 +590,9 @@ const lostPreview = new Map<string, DiscussEditPreview>();
  *  where that would drop a typed follow-up or a running turn, or the card
  *  would not be seen (its passage under graph mode, or under a lens when
  *  nothing renders), the outcome goes to the Explained tab, on its group's
- *  row (P6, the orchestrator's ruling 1). The page renders again while
- *  `view`, the pane's view when Apply was pressed, is live, or when the reader
- *  is back on the written page with no page fetch pending: `deps.relPath()`
- *  moves when a clicked page answers, not at the click (F9). */
+ *  row (P6, the orchestrator's ruling 1). The page renders again by
+ *  `reloadIfLive`'s rule over `view`, the pane's view when Apply was pressed
+ *  (F9): `deps.relPath()` moves when a clicked page answers, not at the click. */
 function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, view: number): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
@@ -603,7 +602,7 @@ function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, vie
     else cardHooks!.reveal(card);
   } else cardHooks?.outcomeToRow?.(t.key);
   const r = deps.reload;
-  if (reload && r) reloadIfLive(view, r, () => deps?.relPath() === d.relPath);
+  if (reload && r) reloadIfLive(view, r, d.relPath);
 }
 
 /** The inline card showing turn `key` where the reader can see it, or null.

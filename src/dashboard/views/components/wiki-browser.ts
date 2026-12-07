@@ -1498,7 +1498,7 @@ function loadPage(name: string, push: boolean, revealHash = true): void {
     loadExplainer(listing, push);
     return;
   }
-  fetchAndRenderPage(withWiki("/api/wiki/page?name=" + encodeURIComponent(name)), push, revealHash);
+  fetchAndRenderPage(withWiki("/api/wiki/page?name=" + encodeURIComponent(name)), null, push, revealHash);
 }
 
 /** Open a page by its exact relPath — the collision-proof route, and now the
@@ -1524,26 +1524,26 @@ function loadPageByRelPath(relPath: string, push = true, revealHash = true, anch
     loadExplainer(listing, push);
     return;
   }
-  fetchAndRenderPage(withWiki("/api/wiki/page?relPath=" + encodeURIComponent(relPath)), push, revealHash, anchor ? `#${encodeURIComponent(anchor)}` : undefined);
+  fetchAndRenderPage(withWiki("/api/wiki/page?relPath=" + encodeURIComponent(relPath)), relPath, push, revealHash, anchor ? `#${encodeURIComponent(anchor)}` : undefined);
 }
 
 /** Shared fetch + article render for both by-name and by-relPath navigation.
  *  History is pushed as `?relPath=<relPath>` off the RESOLVED page (see below), so
  *  the round-trip survives Back/reload/share even where stems collide; a response
  *  carrying no relPath at all falls back to the name-based `?page=<name>` URL. */
-function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, hash?: string): void {
+function fetchAndRenderPage(url: string, target: string | null, push: boolean, revealHash: boolean, hash?: string): void {
   // Taken now, so a load that fails cannot leave it for the next one.
   const inPlace = inPlaceLens;
   const place = pendingReadingPlace;
   pendingReadingPlace = null;
   // A later view drops this response, failure too (R2B4). The shown view stays
   // on screen until it paints, but only an Ask answer keeps acting (`viewIsShown`).
-  const entry = beginPageEntry();
+  const entry = beginPageEntry(target);
   fetch(url)
     .then((r) => r.json())
     .then((data: WikiPageDetail) => {
       if (entry.superseded()) return;
-      const view = entry.enter();
+      const view = data.error ? entry.fail() : entry.enter(data.meta.relPath || null);
       // Restore the 3-pane layout on every outcome — an error rendered into
       // #articleWrap has replaced the atlas, so the panes must come back too.
       setAtlasFull(false);
@@ -1737,7 +1737,7 @@ function fetchAndRenderPage(url: string, push: boolean, revealHash: boolean, has
     })
     .catch((err: Error) => {
       if (entry.superseded()) return;
-      entry.enter();
+      entry.fail();
       setAtlasFull(false);
       navInFlight = false;
       removeGraph();
@@ -2558,7 +2558,6 @@ function askDeps(): AskTurnPort {
     WIKI: () => WIKI,
     switchConnTab,
     reloadPageInPlace,
-    currentRelPath: () => currentRelPath,
   };
 }
 

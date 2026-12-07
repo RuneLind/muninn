@@ -27,8 +27,9 @@ import { EARLIER_EDIT_NOTE, STORED_EDIT_MARKERS } from "../../../wiki/discuss-bo
  */
 export function threadKindScript(): string {
   return `
-  // Every thread pick (selectThread) and every «Earlier discussions» click
-  // takes the next one: a late pick acts only while it is still the newest.
+  // Every thread pick that changes the thread (selectThread) and every
+  // «Earlier discussions» click takes the next one: a late pick acts only
+  // while it is still the newest.
   var threadPickGen = 0;
   function findThread(threadId) {
     if (!threadId) return null;
@@ -318,7 +319,10 @@ export function threadManagerScript(): string {
   }
 
   function selectThread(threadId) {
-    threadPickGen++;
+    // Only a pick that changes the thread outdates a pending «Earlier
+    // discussions» look-up: a redraw of the thread shown (wikiThreadClosedHere,
+    // a read that finds it closed) is no pick (fix round 2, finding 3).
+    if (threadId !== activeThreadId) threadPickGen++;
     activeThreadId = threadId;
 
     // Update header
