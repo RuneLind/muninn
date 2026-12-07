@@ -41,7 +41,12 @@
  * migration would apply onto columns that do not exist. Which command to run is
  * the operator's call; naming it is ours.
  *
- * Exit codes: 0 ready, 1 not ready (with the operator instruction), 2 could not
+ * One `incomplete` state passes: every missing table is created by a migration
+ * the ledger has not recorded, and the ledger has rows (`isOnlyBehindImage`).
+ * That is a database one release behind its image; the migrator creates the
+ * tables, and the entrypoint runs this check again after it.
+ *
+ * Exit codes: 0 ready (or only behind), 1 not ready (with the operator instruction), 2 could not
  * ASK. The distinction that matters is 1 "the answer is no" versus 2 "there was
  * no answer" — and 2 has four doors: an unresolved database URL, a URL whose
  * TLS material this process cannot use, a database that never answered within
@@ -58,7 +63,7 @@
 import { join } from "node:path";
 import { resolveCliDatabaseUrl, DATABASE_URL_ENV_NAMES } from "./database-url.ts";
 import { openPostgres } from "./postgres-connection.ts";
-import { classifySchemaState, LEDGER_TABLE, tablesDeclaredByInitSql } from "./schema-state.ts";
+import { classifySchemaState, isOnlyBehindImage, LEDGER_TABLE, tablesDeclaredByInitSql } from "./schema-state.ts";
 import { describeUnusableState, findPendingMigrationCreators } from "./provision.ts";
 
 /** How long to keep retrying a CONNECTION failure. Under docker-compose the app
@@ -264,7 +269,24 @@ async function main(): Promise<number> {
       // as "provisioned but not baselined", with the baseline command printed
       // beside it — the one action that makes it unrepairable.
       if (state.kind !== "complete") {
-        const { summary, remedy } = describeUnusableState(state, await findPendingMigrationCreators(sql, state));
+        const pending = await findPendingMigrationCreators(sql, state);
+        // One release behind the image: the migrator, which the entrypoint
+        // runs next, creates every missing table. The entrypoint runs this
+        // check again after it, so a migration that did not create its table
+        // still stops the boot.
+        const recorded =
+          state.kind === "incomplete" && state.present.includes(LEDGER_TABLE)
+            ? Number((await sql`SELECT count(*)::int AS n FROM schema_migrations`)[0]?.n ?? 0)
+            : 0;
+        if (isOnlyBehindImage(state, pending, recorded)) {
+          console.log(
+            `[require-provisioned] schema is behind this image; db/migrate.ts creates: ${pending
+              .map((p) => `${p.table} (${p.migration})`)
+              .join(", ")}`,
+          );
+          return 0;
+        }
+        const { summary, remedy } = describeUnusableState(state, pending);
         console.error(["", `  ${summary}`, "", ...remedy, ""].join("\n"));
         return 1;
       }

@@ -13,6 +13,7 @@ import {
   classifySchemaState,
   LEDGER_TABLE,
   pendingMigrationCreators,
+  isOnlyBehindImage,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
@@ -473,5 +474,29 @@ describe("pendingMigrationCreators — which missing tables a not-yet-applied mi
 
   test("an applied migration is never the explanation", () => {
     expect(pendingMigrationCreators(["new_one"], migrations, new Set(["081", "082", "083"]))).toEqual([]);
+  });
+});
+
+describe("isOnlyBehindImage — the one incomplete state the boot gate lets through", () => {
+  const declared = ["users", "wiki_answers", LEDGER_TABLE];
+  const behind = classifySchemaState(declared, new Set(["users", LEDGER_TABLE]));
+  const creator = [{ table: "wiki_answers", migration: "082-wiki-answers.sql" }];
+
+  test("every missing table has a pending creator and the ledger has rows: behind", () => {
+    expect(isOnlyBehindImage(behind, creator, 81)).toBe(true);
+  });
+
+  test("an empty ledger is never behind: every migration would re-run onto init.sql's tables", () => {
+    expect(isOnlyBehindImage(behind, creator, 0)).toBe(false);
+  });
+
+  test("one missing table with no creator is enough to refuse", () => {
+    const twoMissing = classifySchemaState([...declared, "orphan"], new Set(["users", LEDGER_TABLE]));
+    expect(isOnlyBehindImage(twoMissing, creator, 81)).toBe(false);
+  });
+
+  test("states other than incomplete are not behind", () => {
+    expect(isOnlyBehindImage(classifySchemaState(declared, new Set()), [], 0)).toBe(false);
+    expect(isOnlyBehindImage(classifySchemaState(declared, new Set(declared)), [], 81)).toBe(false);
   });
 });

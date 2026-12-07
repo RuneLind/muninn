@@ -798,6 +798,13 @@ baselined", whose remedy is `bun db/migrate.ts --baseline` — and that command
 schema, and records every migration as applied so nothing can repair it
 afterwards.
 
+**One incomplete state boots: a database one release behind its image.** When
+every missing table is created by a migration the ledger has not recorded, and
+the ledger has rows, `db/require-provisioned.ts` passes and names the tables.
+`db/migrate.ts` runs next and creates them, and the entrypoint runs the check a
+second time, which passes only on a complete schema. A release that adds a
+table therefore deploys with no manual step.
+
 So five states, and only one of them writes: **complete** (refused, and told to
 baseline only when `schema_migrations` is genuinely empty), **incomplete**
 (refused by name, listing what is present and what is missing, and explicitly

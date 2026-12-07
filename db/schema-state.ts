@@ -379,3 +379,24 @@ export function pendingMigrationCreators(
   }
   return out;
 }
+
+/**
+ * The one `incomplete` state the boot gate lets through: every missing table
+ * is created by a migration the database has not applied, and the ledger has
+ * rows. That is a database one release behind its image, and the migrator that
+ * runs next fixes it. An empty ledger is excluded because it makes EVERY
+ * migration pending, so the migrator would replay 001 onwards onto tables
+ * init.sql already made.
+ */
+export function isOnlyBehindImage(
+  state: SchemaState,
+  pending: readonly PendingMigrationCreator[],
+  recorded: number,
+): boolean {
+  return (
+    state.kind === "incomplete" &&
+    recorded > 0 &&
+    state.missing.length > 0 &&
+    pending.length === state.missing.length
+  );
+}

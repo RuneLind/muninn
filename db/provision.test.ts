@@ -713,15 +713,15 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     await withScratch((sql) => sql.unsafe(initSql.slice(0, second)));
   }
 
-  async function runRequireProvisioned(): Promise<{ code: number; stderr: string }> {
+  async function runRequireProvisioned(): Promise<{ code: number; stdout: string; stderr: string }> {
     const proc = Bun.spawn(["bun", "db/require-provisioned.ts"], {
       cwd: REPO_ROOT,
       env: { ...process.env, DATABASE_URL: SCRATCH_URL },
       stdout: "pipe",
       stderr: "pipe",
     });
-    const stderr = await new Response(proc.stderr).text();
-    return { code: await proc.exited, stderr };
+    const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    return { code: await proc.exited, stdout, stderr };
   }
 
   test("does NOT prescribe --baseline for a half-applied schema", async () => {
@@ -741,26 +741,18 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     expect(stderr).toContain("INCOMPLETE");
   });
 
-  test("a schema one migration behind a newer image: the migrator first, by name, and it works", async () => {
-    // Fix round 1 on the answer-cards PR: the entrypoint runs this check BEFORE
-    // db/migrate.ts, so a production database at 081 meeting an image that ships
-    // 082 classifies incomplete — and the remedy it printed led with "a psql that
-    // died mid-file" and `DROP SCHEMA public CASCADE`.
+  test("a schema one migration behind a newer image passes, and the migrator then creates the table", async () => {
+    // The entrypoint runs this check BEFORE db/migrate.ts, so a production
+    // database at 081 meeting an image that ships 082 lacks wiki_answers. That
+    // used to be a refusal, and on nais a hand-run Naisjob (melosys-muninn's
+    // nais/migrate-job.yaml). Every missing table comes from a pending
+    // migration and the ledger has rows, so the check lets the migrator run.
     await provisionDatabase(SCRATCH_URL);
     await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers; DELETE FROM schema_migrations WHERE version = '082'`));
-    const { code, stderr } = await runRequireProvisioned();
-    expect(code).toBe(1);
-    expect(stderr).toContain("wiki_answers (082-wiki-answers.sql)");
-    expect(stderr).toContain("bun db/migrate.ts");
-    expect(stderr).toContain("naisjob");
-    // A nais `command` is a list of strings, so the hint spells one.
-    expect(stderr).toContain('command: ["bun", "db/migrate.ts"]');
-    expect(stderr).not.toContain("command: bun db/migrate.ts");
-    expect(stderr.indexOf("bun db/migrate.ts")).toBeLessThan(stderr.indexOf("DROP SCHEMA"));
-    expect(stderr).toContain("DESTROYS EVERY ROW");
-    expect(stderr).not.toContain("Most likely a `psql");
+    const { code, stdout } = await runRequireProvisioned();
+    expect(code).toBe(0);
+    expect(stdout).toContain("wiki_answers (082-wiki-answers.sql)");
 
-    // The remedy it names, run: the check passes afterwards.
     const migrate = Bun.spawn(["bun", "db/migrate.ts"], {
       cwd: REPO_ROOT,
       env: { ...process.env, DATABASE_URL: SCRATCH_URL },
@@ -768,7 +760,36 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
       stderr: "pipe",
     });
     expect(await migrate.exited).toBe(0);
-    expect((await runRequireProvisioned()).code).toBe(0);
+    const after = await runRequireProvisioned();
+    expect(after.code).toBe(0);
+    expect(after.stdout).not.toContain("behind");
+  });
+
+  test("behind AND missing a table no migration creates: refused, the migrator named first", async () => {
+    // The pass is all-or-nothing. One table nothing will create means the
+    // schema is not merely behind, so the old refusal stands, with its remedy.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) =>
+      sql.unsafe(`DROP TABLE wiki_answers; DROP TABLE wiki_stale_verdicts; DELETE FROM schema_migrations WHERE version = '082'`),
+    );
+    const { code, stderr } = await runRequireProvisioned();
+    expect(code).toBe(1);
+    expect(stderr).toContain("wiki_answers (082-wiki-answers.sql)");
+    expect(stderr).toContain('command: ["bun", "db/migrate.ts"]');
+    expect(stderr).not.toContain("command: bun db/migrate.ts");
+    expect(stderr.indexOf("bun db/migrate.ts")).toBeLessThan(stderr.indexOf("DROP SCHEMA"));
+    expect(stderr).toContain("DESTROYS EVERY ROW");
+    expect(stderr).not.toContain("Most likely a `psql");
+  });
+
+  test("a missing table with an EMPTY ledger is not behind: refused", async () => {
+    // An empty ledger makes every migration pending, so every missing table
+    // has a "creator" — and the migrator would replay 001 onwards onto
+    // init.sql's tables. Rows in the ledger are what make "behind" true.
+    await provisionDatabase(SCRATCH_URL);
+    await withScratch((sql) => sql.unsafe(`DROP TABLE wiki_answers; DELETE FROM schema_migrations`));
+    const { code } = await runRequireProvisioned();
+    expect(code).toBe(1);
   });
 
   test("a stump with no ledger is not told to migrate, and the drop says it destroys data", async () => {
