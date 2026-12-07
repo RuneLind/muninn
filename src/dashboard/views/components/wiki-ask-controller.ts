@@ -95,7 +95,7 @@ import {
   type IntegrateProposal,
 } from "./wiki-integrate.ts";
 import { renderList } from "./wiki-rail-controller.ts";
-import { enterView, viewIsShown } from "./wiki-pane-view.ts";
+import { enterView, reloadIfLive, viewIsShown, viewToken } from "./wiki-pane-view.ts";
 
 /** What Ask reads and calls on the shell, read live through a function so a
  *  value the shell reassigns is never a stale copy. */
@@ -1969,9 +1969,13 @@ export async function submitChatEscalate(forceNew: boolean): Promise<void> {
  *
  * `push=false` in both spellings: the reader is already on this page, and a write
  * must not add a history entry.
+ *
+ * Whether it runs is `reloadIfLive`'s rule over `view`, the pane's view when
+ * the write was pressed (F9's class). A turn with no `pageRelPath` has no page
+ * to compare and keeps the token rule.
  */
-function reloadCheckedPage(turn: AskTurn): void {
-  deps.reloadPageInPlace(turn.pageRelPath, turn.page);
+function reloadCheckedPage(turn: AskTurn, view: number): void {
+  reloadIfLive(view, () => deps.reloadPageInPlace(turn.pageRelPath, turn.page), turn.pageRelPath || undefined);
 }
 
 /** Persist the shown fact-check answer onto the page as a `> [!factcheck]` callout
@@ -1992,6 +1996,7 @@ export async function submitFactcheckAppend(): Promise<void> {
     return;
   }
   btn.disabled = true;
+  const view = viewToken();
   const prevLabel = btn.textContent || "➕ Add to article";
   btn.textContent = "Adding…";
   if (msg) { msg.textContent = ""; msg.className = "wiki-fc-append-msg"; }
@@ -2052,7 +2057,7 @@ export async function submitFactcheckAppend(): Promise<void> {
     // Reload the page content so the freshly-written callout is visible — by
     // relPath where the turn has one, so the reader lands on the page that was
     // just WRITTEN rather than on the stem's first registration.
-    reloadCheckedPage(turn);
+    reloadCheckedPage(turn, view);
   } catch (err) {
     btn.disabled = false;
     btn.textContent = prevLabel;
@@ -2290,6 +2295,7 @@ export async function acceptFactcheckIntegrate(): Promise<void> {
     renderIntegratePreview();
   };
   state.applying = true;
+  const view = viewToken();
   state.message = undefined;
   state.messageError = false;
   state.applyDropped = undefined;
@@ -2362,7 +2368,7 @@ export async function acceptFactcheckIntegrate(): Promise<void> {
     setAskStatus(copy, "done");
     // Reload the page in the reader so the corrected prose is visible — by
     // relPath where the turn has one (see `reloadCheckedPage`).
-    reloadCheckedPage(turn);
+    reloadCheckedPage(turn, view);
   } catch (err) {
     state.applying = false;
     showErr("Couldn't apply — " + (err instanceof Error ? err.message : String(err)));

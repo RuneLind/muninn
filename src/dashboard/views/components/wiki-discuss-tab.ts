@@ -91,6 +91,7 @@ import {
   heldForBody,
 } from "./wiki-discuss-state.ts";
 import { SEL_CARD_CLASS, hasBox } from "./wiki-selection-menu-model.ts";
+import { reloadIfLive, viewToken } from "./wiki-pane-view.ts";
 
 const DISCUSS_PATH = "/api/wiki/discuss";
 const CONTINUE_PATH = "/api/wiki/discuss/continue";
@@ -557,12 +558,13 @@ function retryEdit(key: string): void {
   const e = t?.edit;
   // A lost Apply is settled on its own turn, current or not (fix round 1 batch 2, D).
   if (!d || !t || !e?.retry || (e.state !== "refused" && e.state !== "failed") || (currentTurn(d) !== t && e.retry !== "lost") || discussSendBlocked()) return;
-  if (e.retry === "lost") void settleLostApply(d, t, e.preview ?? null);
+  if (e.retry === "lost") void settleLostApply(d, t, e.preview ?? null, viewToken());
   else void previewEdit(t);
 }
 /** Apply's answer was lost: preview the same turn again to learn whether it
- *  wrote ({@link editAfterLostApply}); `shown` is the preview Apply sent. */
-async function settleLostApply(d: DiscussionView, t: DiscussTurnView, shown: DiscussEditPreview | null): Promise<void> {
+ *  wrote ({@link editAfterLostApply}); `shown` is the preview Apply sent, and
+ *  `view` the pane's view token when the reader pressed it. */
+async function settleLostApply(d: DiscussionView, t: DiscussTurnView, shown: DiscussEditPreview | null, view: number): Promise<void> {
   const preview = shown ?? lostPreview.get(t.key) ?? null;
   if (!t.turnId || !preview) return;
   lostPreview.set(t.key, preview);
@@ -572,7 +574,7 @@ async function settleLostApply(d: DiscussionView, t: DiscussTurnView, shown: Dis
   const out = editAfterLostApply(preview, r);
   t.edit = out.edit;
   if (out.edit.retry !== "lost") lostPreview.delete(t.key);
-  finishApply(d, t, out.reload);
+  finishApply(d, t, out.reload, view);
 }
 
 /** The preview a lost Apply sent, kept while «Check again» is offered. */
@@ -588,8 +590,10 @@ const lostPreview = new Map<string, DiscussEditPreview>();
  *  where that would drop a typed follow-up or a running turn, or the card
  *  would not be seen (its passage under graph mode, or under a lens when
  *  nothing renders), the outcome goes to the Explained tab, on its group's
- *  row (P6, the orchestrator's ruling 1). */
-function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean): void {
+ *  row (P6, the orchestrator's ruling 1). The page renders again by
+ *  `reloadIfLive`'s rule over `view`, the pane's view when Apply was pressed
+ *  (F9): `deps.relPath()` moves when a clicked page answers, not at the click. */
+function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean, view: number): void {
   paint();
   if (!deps || deps.relPath() !== d.relPath) return;
   const card = cardHooks ? (inlineCardShowing(t.key) ?? cardHooks.reopen?.(t.key, reload) ?? null) : null;
@@ -597,7 +601,8 @@ function finishApply(d: DiscussionView, t: DiscussTurnView, reload: boolean): vo
     if (reload) cardHooks!.applied(card);
     else cardHooks!.reveal(card);
   } else cardHooks?.outcomeToRow?.(t.key);
-  if (reload) deps.reload?.();
+  const r = deps.reload;
+  if (reload && r) reloadIfLive(view, r, d.relPath);
 }
 
 /** The inline card showing turn `key` where the reader can see it, or null.
@@ -625,6 +630,7 @@ async function applyEdit(key: string): Promise<void> {
   const t = turnByKey(key);
   if (!d || !t?.turnId || t.edit?.state !== "ready" || !t.edit.preview || currentTurn(d) !== t || discussSendBlocked()) return;
   const preview = t.edit.preview;
+  const view = viewToken();
   t.edit = { state: "applying", preview, message: null };
   paint();
   const r = await postApply({ turnId: t.turnId, baseHash: preview.baseHash, previewHash: preview.previewHash });
@@ -636,17 +642,17 @@ async function applyEdit(key: string): Promise<void> {
       message: r.body.committed === true ? "Applied to the page, with a log.md entry and a commit." : uncommitted ? "Applied to the page, but the commit failed: the page now has changes no commit holds." : "Applied to the page, with a log.md entry; it was not committed here.",
     };
     // The page on screen is the one written: render it again.
-    finishApply(d, t, true);
+    finishApply(d, t, true, view);
     return;
   }
   // No answer, a success whose body did not arrive whole, or a gateway's 5xx:
   // the request may have written, so ask the route rather than claim either way.
   if (applyAnswerLost(r)) {
-    await settleLostApply(d, t, preview);
+    await settleLostApply(d, t, preview, view);
     return;
   }
   t.edit = editAfterApplyRefusal(preview, r.status, r.body);
-  finishApply(d, t, false);
+  finishApply(d, t, false, view);
 }
 
 /** «Change the wording»: the card's own box asks for another wording, ahead

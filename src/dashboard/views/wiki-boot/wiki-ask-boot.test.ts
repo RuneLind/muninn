@@ -78,12 +78,18 @@ function hold(key: string): () => void {
 }
 /** Page relPaths whose `/api/wiki/page` fetch rejects, as a network failure does. */
 const failingPages = new Set<string>();
+/** Page relPaths whose `/api/wiki/page` answers `{ error }`, as a missing page does. */
+const erroringPages = new Set<string>();
+/** Set once a fact-check write has answered: a page read after it carries «Written.». */
+let writeLanded = false;
 /** When set, `POST /api/wiki/remember` answers 500 with this error. */
 let rememberError: string | null = null;
 async function stubFetch(input: unknown, init?: { method?: string; body?: unknown }): Promise<unknown> {
   const raw = String(input);
   fetched.push(raw);
   const url = new URL(raw, "http://localhost:3011");
+  // A page's text is read when the request arrives; a hold only delays the answer.
+  const readAfterWrite = writeLanded;
   const held = holds.get(`${url.pathname}?relPath=${url.searchParams.get("relPath")}`);
   if (held) await held;
   if (url.pathname === "/api/wiki/page" && failingPages.has(url.searchParams.get("relPath") ?? "")) throw new TypeError("network down");
@@ -95,9 +101,18 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: unknow
   if (url.pathname === "/api/wiki/pages") body = LISTING;
   else if (url.pathname === "/api/wiki/page") {
     const rel = url.searchParams.get("relPath") ?? "p.md";
-    body = { meta: LISTING.pages.find((p) => p.relPath === rel) ?? LISTING.pages[0], html: `<h1>${rel}</h1><p>Body.</p>`, outgoing: [], backlinks: [], hash: "h-" + rel };
+    body = erroringPages.has(rel)
+      ? { error: "Page not found: " + rel }
+      : { meta: LISTING.pages.find((p) => p.relPath === rel) ?? LISTING.pages[0], html: `<h1>${rel}</h1><p>Body.</p>${readAfterWrite ? "<p>Written.</p>" : ""}`, outgoing: [], backlinks: [], hash: "h-" + rel };
   } else if (url.pathname === "/api/wiki/graph") body = { nodes: [], edges: [] };
-  else if (url.pathname === "/api/wiki/factcheck/append") body = { written: true };
+  else if (url.pathname === "/api/wiki/factcheck/append") {
+    body = { written: true };
+    writeLanded = true;
+  } else if (url.pathname === "/api/wiki/factcheck/integrate") body = { edits: [{ claimIndex: 1, verdict: "❌", old: "Body.", new: "Body, corrected.", reason: "the check" }], dropped: [], hasSentinelBlock: false };
+  else if (url.pathname === "/api/wiki/factcheck/integrate/apply") {
+    body = { applied: 1, committed: true };
+    writeLanded = true;
+  }
   else if (url.pathname === "/api/wiki/remember" && init?.method === "POST") {
     rememberPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
     body = { saved: true, summary: "sum:" + String(rememberPosts.at(-1)!.question) };
@@ -590,5 +605,189 @@ describe("the Ask tab (wiki-ask-controller.ts), driven through the booted shell"
     histItem("Kept after reload?").click();
     expect(doc().getElementById("wikiRememberBar")!.textContent).toBe("✓ Remembered: sum:Kept after reload?");
     expect(doc().getElementById("wikiRememberBtn")).toBe(null);
+  });
+  // Architecture review 2026-12-07 (the 11-16 review's open defect, F9's class):
+  // a fact-check write's reload of the checked page runs only while the view it
+  // was pressed in is live. Here the reader clicks another page (its fetch held,
+  // so the relPath has not moved) while the write's POST is held.
+  const factCheckK = async (): Promise<void> => {
+    popTo("/wiki?wiki=w&relPath=k.md");
+    await until(() => !!doc().querySelector("#articleWrap .wiki-article h1#kmd"), "k.md to render");
+    const ME = g.MouseEvent as typeof MouseEvent;
+    doc().getElementById("wikiFactcheckArticleBtn")!.dispatchEvent(new ME("mousedown", { bubbles: true, cancelable: true }));
+    FakeEventSource.all.at(-1)!.emit("done", { answer: "### ❌ Claim 1/1 — claim\n\nWrong.\n", cited: [], baseHash: "h-k.md" });
+  };
+  /** Click p.md in the rail with its page fetch held; resolves once that fetch started. */
+  const leaveForP = async (): Promise<() => void> => {
+    const releaseP = hold("/api/wiki/page?relPath=p.md");
+    fetched.length = 0;
+    doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="p.md"]')!.click();
+    await until(() => fetched.some((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=p.md")), "the p.md fetch");
+    return releaseP;
+  };
+  const landsOnP = async (): Promise<void> => {
+    await until(() => !!doc().querySelector("#articleWrap h1#pmd"), "p.md to render");
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+    expect(doc().querySelector("#articleWrap h1#pmd")).not.toBe(null);
+    expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md"))).toEqual([]);
+  };
+  /** Re-click k.md, the checked page, in the rail and wait for that in-place render. */
+  const reRenderK = async (): Promise<void> => {
+    fetched.length = 0;
+    doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="k.md"]')!.click();
+    await until(() => fetched.some((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")), "the k.md re-fetch");
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+    expect(doc().querySelector("#articleWrap h1#kmd")).not.toBe(null);
+    fetched.length = 0;
+  };
+  const kReloadedAfterWrite = async (): Promise<void> => {
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+    expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")).length).toBe(1);
+  };
+
+  // Fix round 1, finding 1: a render of the checked page itself between the
+  // press and the answer may have fetched it before the write landed, so the
+  // write's own reload still runs.
+  test("a fact-check append that lands after the checked page rendered again in place still reloads it", async () => {
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    await reRenderK();
+    releaseAppend();
+    await kReloadedAfterWrite();
+  });
+
+  test("a fact-check append that lands with the reader on another page (its render done) does not reload the checked page", async () => {
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    const releaseP = await leaveForP();
+    releaseP();
+    await until(() => !!doc().querySelector("#articleWrap h1#pmd"), "p.md to render");
+    releaseAppend();
+    await landsOnP();
+  });
+
+  test("an integrate Apply that lands after the checked page rendered again in place still reloads it", async () => {
+    const ctl = await import("../components/wiki-ask-controller.ts");
+    await factCheckK();
+    await until(() => !!doc().getElementById("wikiFactcheckIntegrateBtn") && !(doc().getElementById("wikiFactcheckIntegrateBtn") as HTMLButtonElement).disabled, "the integrate button to enable");
+    await ctl.submitFactcheckIntegrate();
+    const releaseApply = hold("/api/wiki/factcheck/integrate/apply?relPath=null");
+    fetched.length = 0;
+    const applying = ctl.acceptFactcheckIntegrate();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/integrate/apply")), "the apply POST");
+    await reRenderK();
+    releaseApply();
+    await applying;
+    await kReloadedAfterWrite();
+  });
+
+  test("a fact-check append that lands after the reader clicked another page does not reload the checked page over it", async () => {
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    const releaseP = await leaveForP();
+    releaseAppend();
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 20));
+    releaseP();
+    await landsOnP();
+  });
+
+  test("an integrate Apply that lands after the reader clicked another page does not reload the checked page over it", async () => {
+    const ctl = await import("../components/wiki-ask-controller.ts");
+    await factCheckK();
+    await until(() => !!doc().getElementById("wikiFactcheckIntegrateBtn") && !(doc().getElementById("wikiFactcheckIntegrateBtn") as HTMLButtonElement).disabled, "the integrate button to enable");
+    await ctl.submitFactcheckIntegrate();
+    const releaseApply = hold("/api/wiki/factcheck/integrate/apply?relPath=null");
+    fetched.length = 0;
+    const applying = ctl.acceptFactcheckIntegrate();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/integrate/apply")), "the apply POST");
+    const releaseP = await leaveForP();
+    releaseApply();
+    await applying;
+    releaseP();
+    await landsOnP();
+  });
+
+  // Fix round 2, finding 1: a failed load of another page leaves the written
+  // page's relPath standing (on purpose) under an error state; the write's
+  // reload must not pull the reader from that error back to the written page.
+  // The reader is on the written page first (a rail click on it after the
+  // press), as in the verifier's Chromium repro: only then does the shell's
+  // relPath name the written page under the error state.
+  for (const [write, how] of [["append", "answers { error }"], ["append", "rejects"], ["integrate", "answers { error }"]] as const) {
+    test(`a fact-check ${write} that lands after a click on another page ${how === "rejects" ? "whose fetch rejects" : "that answers { error }"} keeps the error state`, async () => {
+      const ctl = await import("../components/wiki-ask-controller.ts");
+      writeLanded = false;
+      await factCheckK();
+      let release: () => void;
+      let applying: Promise<void> = Promise.resolve();
+      if (write === "append") {
+        const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+        await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+        release = hold("/api/wiki/factcheck/append?relPath=null");
+        btn()!.click();
+        await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+      } else {
+        await until(() => !!doc().getElementById("wikiFactcheckIntegrateBtn") && !(doc().getElementById("wikiFactcheckIntegrateBtn") as HTMLButtonElement).disabled, "the integrate button to enable");
+        await ctl.submitFactcheckIntegrate();
+        release = hold("/api/wiki/factcheck/integrate/apply?relPath=null");
+        fetched.length = 0;
+        applying = ctl.acceptFactcheckIntegrate();
+        await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/integrate/apply")), "the apply POST");
+      }
+      await reRenderK();
+      (how === "rejects" ? failingPages : erroringPages).add("p.md");
+      try {
+        fetched.length = 0;
+        doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="p.md"]')!.click();
+        await until(() => !!doc().querySelector("#articleWrap .wiki-empty-state"), "p.md's error state");
+        release();
+        await applying;
+        await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 30));
+        expect(writeLanded).toBe(true);
+        expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md"))).toEqual([]);
+        expect(doc().querySelector("#articleWrap .wiki-empty-state")?.textContent).toContain(how === "rejects" ? "network down" : "Page not found: p.md");
+        expect(doc().querySelector("#articleWrap h1#kmd")).toBe(null);
+      } finally {
+        failingPages.delete("p.md");
+        erroringPages.delete("p.md");
+      }
+    });
+  }
+
+  // Fix round 2, finding 2: a re-click of the checked page whose response was
+  // read before the write but arrives after it would leave pre-write text; the
+  // write re-arms on that pending fetch and reloads once it has painted.
+  test("a fact-check append that lands while a re-click of the checked page is pending ends with the written text", async () => {
+    writeLanded = false;
+    await factCheckK();
+    const btn = () => doc().getElementById("wikiFactcheckAppendBtn") as HTMLButtonElement | null;
+    await until(() => !!btn() && !btn()!.disabled, "the append button to enable");
+    const releaseAppend = hold("/api/wiki/factcheck/append?relPath=null");
+    btn()!.click();
+    await until(() => fetched.some((u) => u.includes("/api/wiki/factcheck/append")), "the append POST");
+    await reRenderK(); // on the written page, then a second click on it whose response is held
+    const releaseK = hold("/api/wiki/page?relPath=k.md");
+    fetched.length = 0;
+    doc().querySelector<HTMLElement>('#wikiList .wiki-list-item[data-relpath="k.md"]')!.click();
+    await until(() => fetched.some((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")), "the k.md re-fetch");
+    releaseAppend();
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 20));
+    expect(writeLanded).toBe(true);
+    releaseK();
+    await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 40));
+    expect(doc().querySelector("#articleWrap .wiki-article")?.textContent).toContain("Written.");
+    expect(fetched.filter((u) => u.startsWith("/api/wiki/page?") && u.includes("relPath=k.md")).length).toBe(2);
   });
 });

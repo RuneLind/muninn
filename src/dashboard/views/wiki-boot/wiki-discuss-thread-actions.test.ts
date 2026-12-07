@@ -22,6 +22,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { discussionHere, discussRunsAsHere, discussTurnForCard, discussWhoUsersHere, initDiscussTab, loadDiscussThread, pickDiscussUser, previewDiscussCard, setDiscussAgentEnabled, startInlineTurn } from "../components/wiki-discuss-tab.ts";
+import { beginPageEntry, enterView } from "../components/wiki-pane-view.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -32,6 +33,8 @@ let wiki = "jarvis";
 let relPath = "plans/a.mdx";
 let route: (url: string, init?: RequestInit) => Response | Promise<Response> = () => json({}, 404);
 const reads: string[] = [];
+/** How many times an Apply asked the shell to render the page again (`deps.reload`). */
+let reloads = 0;
 let whoRoute: (url: string) => Response | Promise<Response> = () => json({ error: "no light read in this case" }, 503);
 
 beforeAll(() => {
@@ -53,7 +56,7 @@ beforeAll(() => {
     if (url.startsWith("/api/wiki/discuss/thread?")) reads.push(url);
     return route(url, init);
   }) as typeof fetch;
-  initDiscussTab({ wiki: () => wiki, relPath: () => relPath });
+  initDiscussTab({ wiki: () => wiki, relPath: () => relPath, reload: () => void reloads++ });
 });
 
 afterAll(() => {
@@ -763,4 +766,118 @@ test("R4: Apply's own page render does not follow a user another window kept: th
   await settle();
   expect(reads.length).toBe(before);
   expect(turnQuestions()).toContain("Fix it?");
+});
+
+/** F9 (architecture review 2026-12-07): Apply's reload follows the pane's view
+ *  token taken when Apply was pressed. A page the reader clicked while Apply
+ *  ran has not answered yet, so the relPath has not moved; only the token says
+ *  the reader is leaving. The Apply's POST is held while the test moves. */
+async function applyHeld(name: string): Promise<{ release: () => void }> {
+  wiki = name;
+  relPath = "plans/a.mdx";
+  reads.length = 0;
+  localStorage.clear();
+  const row = { id: "pf9", discussionId: "th-f9", seq: 1, selection: null, question: "Fix it?", answer: "Done.", endState: "done", error: null, toolCalls: [], proposedEdit: { edits: [] }, editAppliedAt: null, createdAt: 1 };
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  route = async (url, init) => {
+    if (url.startsWith("/api/wiki/discuss/thread?")) {
+      return json({ userId: "popp", userName: "Popp", userPostable: true, userChoosable: false, users: [], bot: "f9-bot", thread: { id: row.discussionId, name: "t", createdAt: 1 }, messages: [{ id: "m1", role: "user", content: row.question, createdAt: 1, turn: row }], closed: [], closedTotal: 0, oneShot: [] });
+    }
+    if (url === "/api/wiki/discuss/apply") {
+      const b = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (b.preview === true) return json({ ok: true, before: "old", after: "new", beforeCtx: "", afterCtx: "", fromLine: 1, toLine: 1, baseHash: "b1", previewHash: "p1" });
+      await held;
+      return json({ ok: true, committed: true });
+    }
+    return json({}, 404);
+  };
+  // The written page is on screen as a page view, as in the shell.
+  beginPageEntry(relPath).enter(relPath);
+  await openTab();
+  previewDiscussCard(["s:pf9"]);
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("ready");
+  const apply = document.createElement("button");
+  apply.dataset.discussApply = "s:pf9";
+  document.body.appendChild(apply);
+  reloads = 0;
+  apply.click();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applying");
+  return { release };
+}
+
+test("F9: an Apply that lands after the reader clicked another page does not reload the written page over it; the card still reads applied", async () => {
+  const { release } = await applyHeld("f9-left");
+  // The reader clicks another page: its fetch starts, its response is still to come.
+  const entry = beginPageEntry("plans/b.mdx");
+  release();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
+  expect(reloads).toBe(0);
+  entry.enter("plans/b.mdx");
+});
+
+test("F9: an Apply that lands with the reader still on the page reloads it once", async () => {
+  const { release } = await applyHeld("f9-stayed");
+  release();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
+  expect(reloads).toBe(1);
+});
+
+/** Fix round 1, finding 1: a render of the SAME page between the press and the
+ *  answer moves the token, and may have fetched the page before the write
+ *  landed; the reader is back on the written page, so Apply's reload runs. */
+test("fix round 1: an in-place render of the written page while Apply runs is followed by Apply's own reload", async () => {
+  const { release } = await applyHeld("f9-same-page");
+  // A rail re-click of the page on screen (or the walkthrough's Reload): its fetch starts and paints.
+  beginPageEntry(relPath).enter(relPath);
+  release();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
+  expect(reloads).toBe(1);
+});
+
+test("fix round 1: an Apply that lands with the reader on another page (its render done) does not reload", async () => {
+  const { release } = await applyHeld("f9-other-page");
+  beginPageEntry("plans/b.mdx").enter("plans/b.mdx");
+  relPath = "plans/b.mdx";
+  release();
+  await settle();
+  expect(reloads).toBe(0);
+});
+
+test("fix round 1: an Apply that lands with the reader on the written page's explainer does not reload", async () => {
+  const { release } = await applyHeld("f9-explainer");
+  enterView("explainer", relPath);
+  release();
+  await settle();
+  expect(reloads).toBe(0);
+  beginPageEntry(relPath).enter(relPath);
+});
+
+/** Fix round 2, findings 1 and 2, on Discuss Apply: a failed load of another
+ *  page keeps its error state, and a pending re-click of the written page is
+ *  followed by Apply's reload once it has painted. */
+test("fix round 2: an Apply that lands after a click on another page failed does not reload", async () => {
+  const { release } = await applyHeld("f9-failed-other");
+  beginPageEntry("plans/b.mdx").fail();
+  release();
+  await settle();
+  expect(discussTurnForCard("s:pf9")?.turn.edit?.state).toBe("applied");
+  expect(reloads).toBe(0);
+  beginPageEntry(relPath).enter(relPath);
+});
+
+test("fix round 2: an Apply that lands while a re-click of the written page is pending reloads once it has painted", async () => {
+  const { release } = await applyHeld("f9-same-pending");
+  const entry = beginPageEntry(relPath);
+  release();
+  await settle();
+  expect(reloads).toBe(0);
+  entry.enter(relPath);
+  await settle();
+  expect(reloads).toBe(1);
 });

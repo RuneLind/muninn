@@ -123,6 +123,7 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-actions.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-race.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
       "src/dashboard/views/wiki-boot/wiki-key-trace-poll.test.ts",
       "src/dashboard/views/wiki-boot/wiki-page-marks.test.ts",
       "src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts",

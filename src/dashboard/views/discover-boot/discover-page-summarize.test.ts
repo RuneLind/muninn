@@ -213,3 +213,36 @@ describe("Undo after Summarize (F17 fix round 2 batch 2)", () => {
     expect(toastText()).toContain("The summary failed: Transcript unavailable. You can try again.");
   });
 });
+
+describe("the job follower after a give-up (architecture review 2026-12-07, F13)", () => {
+  test("a capture followed after the follower gave up on one gets its own allowance: one failed poll does not settle it lost", async () => {
+    const { createJobFollower, DSC_JOB_POLL_MAX_FAILS } = await import("../components/discover-page-client.ts");
+    let down = true;
+    // The poll timer is driven by hand: one `poll()` runs one scheduled tick.
+    const timers: (() => void)[] = [];
+    const follower = createJobFollower({
+      fetchJobs: async () => {
+        if (down) throw new TypeError("network down");
+        return [{ id: "job-2", status: "complete" }];
+      },
+      setTimer: (fn) => void timers.push(fn),
+    });
+    const poll = async () => {
+      timers.shift()!();
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    };
+    // The first capture: every poll fails until the follower gives up on it.
+    let first: unknown = null;
+    void follower.follow("job-1").then((e) => (first = e));
+    for (let i = 0; i < DSC_JOB_POLL_MAX_FAILS; i++) await poll();
+    expect(first).toEqual({ end: "lost" });
+    // The next capture: its first poll fails once, then the read comes back.
+    let end: unknown = null;
+    void follower.follow("job-2").then((e) => (end = e));
+    await poll();
+    expect(end).toBe(null);
+    down = false;
+    await poll();
+    expect(end).toEqual({ end: "complete" });
+  });
+});
