@@ -1,13 +1,14 @@
 /// <reference lib="dom" />
 /**
- * The card under the article head in All (D11–D13 in mimir
- * `plans/muninn-wiki-page-header-more`), in place of the series timeline:
+ * The card under the article head (D11–D13 in mimir
+ * `plans/muninn-wiki-page-header-more`), in place of the series timeline. In
+ * Overview the series card hides and the effort card shows folded (D3).
  *
  * - **Effort card** (`.wiki-effort-card`): the page is in an effort of a
  *   `work` map. It opens with the ARBEIDET line (D2 in mimir
  *   `plans/muninn-wiki-effort-line-and-page-chain`), a button that sums up the
- *   work and folds the rest of the card, per lens; then the effort's one line, what it needs from you (less the items marked
- *   done), its next step, its pages as a tree by `derivedFrom` with this page
+ *   work and folds the rest of the card, per lens; then the effort's one line,
+ *   what it needs from you (less the items marked done), its next step, its pages as a tree by `derivedFrom` with this page
  *   marked, its activity, the series bar and «continue at» when the page is in
  *   a series, and a foot with «edit series» and the map's run time.
  * - **Series card** (`.wiki-series-head`): a series page in no `work` effort,
@@ -208,8 +209,8 @@ export function lastWorkedDay(daily: readonly { day: string; commits: number; se
   return best;
 }
 
-/** An effort state in the status line's casing («Active», «Hviler»), in the
- *  wiki's language; an unknown state reads as itself. Own keys only: a state
+/** An effort state as a word («Active», «Hviler»), in the wiki's language;
+ *  an unknown state reads as itself. Own keys only: a state
  *  such as `constructor` never reads an Object.prototype member. */
 export function effortStateWord(state: string, lang: QuestionLanguage = "en"): string {
   const words = EFFORT_STATE_WORDS[lang];
@@ -381,7 +382,7 @@ function effortLineHtml(
 ): string {
   const w = HEAD_CARD_WORDS[i.lang];
   const worked = lastWorkedDay(raw.daily);
-  const totals = stripTotals(raw.daily, runAtMs, sessionsSince, i.lang);
+  const totals = stripTotals(raw.daily, runAtMs, sessionsSince);
   const spark = totals.days.map((d) => `<i class="lvl-${d.level}${d.session ? " sess" : ""}"></i>`).join("");
   const cost = i.cost ? headCostText(i.cost, i.lang) : null;
   return (
@@ -407,19 +408,28 @@ function effortLineHtml(
 
 /** localStorage key for the effort card's open state, one value per lens
  *  group, as «Mer»'s (header-more D16). */
-export const HEAD_FOLD_KEY = "muninn.wiki.effort-fold.v1";
+const HEAD_FOLD_KEY = "muninn.wiki.effort-fold.v1";
 
 /** The lens group whose fold state a lens shows: Agent shows All's head. */
 const foldLens = (lens: Lens | null | undefined): keyof HeadFold => (lens === "overview" ? "overview" : "all");
 
+/** The reader's last click where storage could not keep it (no localStorage,
+ *  a `setItem` that throws): what the next repaint builds from, so it does
+ *  not undo the click. Cleared once a write succeeds. */
+let unstoredFold: HeadFold | null = null;
+
 /** The stored open state per lens: All open and Overview folded unless the
  *  reader left them otherwise. */
 export function storedHeadFold(): HeadFold {
+  if (unstoredFold) return { ...unstoredFold };
   const fold: HeadFold = { overview: false, all: true };
   try {
-    const all = JSON.parse(localStore()?.getItem(HEAD_FOLD_KEY) ?? "{}") as Record<string, unknown>;
-    if (typeof all.overview === "boolean") fold.overview = all.overview;
-    if (typeof all.all === "boolean") fold.all = all.all;
+    const all: unknown = JSON.parse(localStore()?.getItem(HEAD_FOLD_KEY) ?? "{}");
+    if (all && typeof all === "object" && !Array.isArray(all)) {
+      const rec = all as Record<string, unknown>;
+      if (typeof rec.overview === "boolean") fold.overview = rec.overview;
+      if (typeof rec.all === "boolean") fold.all = rec.all;
+    }
   } catch {
     /* a bad value reads as the defaults */
   }
@@ -428,9 +438,13 @@ export function storedHeadFold(): HeadFold {
 
 function storeHeadFold(fold: HeadFold): void {
   try {
-    localStore()?.setItem(HEAD_FOLD_KEY, JSON.stringify(fold));
+    const store = localStore();
+    if (!store) throw new Error("no localStorage");
+    store.setItem(HEAD_FOLD_KEY, JSON.stringify(fold));
+    unstoredFold = null;
   } catch {
-    /* private mode, quota */
+    // Private mode, quota: kept for this page's life instead.
+    unstoredFold = { ...fold };
   }
 }
 

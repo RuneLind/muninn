@@ -356,4 +356,16 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
     await page.waitForTimeout(300);
     await expect(cost(page)).toHaveCount(0);
   });
+
+  test("10. `v` folds the card under a focused tree button: focus goes to the ARBEIDET line, not «Mer»", async ({ page }) => {
+    await stubProv(page, { "plans/c.mdx": prov(2, 2, 12.5) });
+    await open(page, "plans/c.mdx", { lens: "all" });
+    const go = card(page).locator('.wiki-hc-go[data-series-go="plans/b.mdx"]');
+    await go.focus();
+    expect(await page.evaluate(() => document.activeElement?.classList.contains("wiki-hc-go"))).toBe(true);
+    await page.keyboard.press("v");
+    await expect(page.locator(".wiki-article.lens-overview")).toBeAttached();
+    await expect(body(page)).toBeHidden();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? "")).toContain("wiki-hc-line");
+  });
 });

@@ -58,7 +58,7 @@ import {
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { localStore } from "./wiki-local-store.ts";
-import { syncHeadCardFold } from "./wiki-head-card.ts";
+import { EFFORT_CARD_CLASS, LINE_CLASS, syncHeadCardFold } from "./wiki-head-card.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 type Lang = QuestionLanguage;
@@ -124,12 +124,18 @@ export function aboutOpenTag(): string {
 const displayed = (el: Element) => el.isConnected && el.getClientRects().length > 0;
 
 /** Where focus goes when what had it (`had`, read before the hide) is no
- *  longer displayed: «Om siden»'s button when it was in «Om siden» (in
- *  `root`), else «Mer» (in `bar`). A displayed element (body included) is left alone. */
+ *  longer displayed: the effort card's ARBEIDET line when it was in the card's
+ *  folded body and the line shows, «Om siden»'s button when it was in «Om
+ *  siden» (in `root`), else «Mer» (in `bar`). A displayed element (body
+ *  included) is left alone. */
 function refocus(had: Element | null, root: ParentNode | null, bar: HTMLElement | null): void {
   if (!had || displayed(had)) return;
+  const line = had.closest(`.${EFFORT_CARD_CLASS}`)?.querySelector<HTMLElement>(`:scope > .${LINE_CLASS}`);
   const inAbout = root?.querySelector(`.${ABOUT_CLASS}`)?.contains(had);
-  const to = inAbout ? root!.querySelector<HTMLElement>(`.${ABOUT_BTN_CLASS}`) : bar?.querySelector<HTMLElement>(`#${MORE_BTN_ID}`);
+  const to =
+    line && displayed(line) ? line
+    : inAbout ? root!.querySelector<HTMLElement>(`.${ABOUT_BTN_CLASS}`)
+    : bar?.querySelector<HTMLElement>(`#${MORE_BTN_ID}`);
   to?.focus({ preventScroll: true });
 }
 

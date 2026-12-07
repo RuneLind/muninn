@@ -4,8 +4,8 @@
  * raw effort the card holds, its words from the wiki's language, its cost from
  * the open page's provenance answer, and its fold state from the input.
  */
-import { describe, expect, test } from "bun:test";
-import { headCardHtml, type HeadCardInput } from "./wiki-head-card.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { headCardHtml, storedHeadFold, toggleHeadCardFold, type HeadCardInput } from "./wiki-head-card.ts";
 import { stripTotals } from "./wiki-effort-page.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
@@ -108,4 +108,41 @@ describe("the ARBEIDET line (D2)", () => {
     for (const w of ["Trenger deg", "denne siden", "Aktivitet, siste 28 dager", "Arbeidskart fra"]) expect(no).toContain(w);
     expect(no).not.toMatch(/Needs you|this page|Work map from|Activity, last/);
   });
+});
+
+/** A card with its ARBEIDET line, as much DOM as `toggleHeadCardFold` reads. */
+function fakeCard(): { card: Element; line: HTMLElement } {
+  const attrs = new Map<string, string>([["data-fold-overview", "folded"], ["data-fold-all", "open"]]);
+  const card = {
+    getAttribute: (n: string) => attrs.get(n) ?? null,
+    setAttribute: (n: string, v: string) => void attrs.set(n, v),
+    closest: () => null,
+  } as unknown as Element;
+  const line = { closest: () => card, setAttribute: () => {} } as unknown as HTMLElement;
+  return { card, line };
+}
+
+describe("the fold with no storage to keep it", () => {
+  const g = globalThis as { window?: unknown };
+  const had = g.window;
+  afterEach(() => {
+    if (had === undefined) delete g.window;
+    else g.window = had;
+  });
+
+  for (const [name, win] of [
+    ["no localStorage", { get localStorage(): Storage { throw new Error("blocked"); } }],
+    ["a setItem that throws", { localStorage: { getItem: () => null, setItem: () => { throw new Error("quota"); } } }],
+  ] as const) {
+    test(`${name}: a click survives the next rebuild`, () => {
+      g.window = win;
+      const { line: btn } = fakeCard();
+      toggleHeadCardFold(btn); // All: open → folded
+      const html = headCardHtml(input({ fold: storedHeadFold() }));
+      expect(/data-fold-all="(\w+)"/.exec(html)?.[1]).toBe("folded");
+      expect(line(html)).toContain('aria-expanded="false"');
+      toggleHeadCardFold(btn); // and back, for the next test
+      expect(storedHeadFold()).toEqual({ overview: false, all: true });
+    });
+  }
 });

@@ -2866,12 +2866,12 @@ export function boot(): { dispose(): void } {
       applyProjectFilter(hubChip.getAttribute("data-project-hub") || "");
       return;
     }
-    // The series strip's `continue at:` link. Delegated for the hub chip's reason
-    // — `#articleWrap`'s innerHTML is replaced on every page load — and by relPath
-    // rather than by name, since two pages of one series can share a stem.
     // The effort card's ARBEIDET line folds the card (D2).
     const hcLine = target.closest?.<HTMLElement>(`.${LINE_CLASS}`);
     if (hcLine) return toggleHeadCardFold(hcLine);
+    // The series strip's `continue at:` link. Delegated for the hub chip's reason
+    // — `#articleWrap`'s innerHTML is replaced on every page load — and by relPath
+    // rather than by name, since two pages of one series can share a stem.
     const seriesGo = target.closest ? target.closest("[data-series-go]") : null;
     if (seriesGo) {
       e.preventDefault();

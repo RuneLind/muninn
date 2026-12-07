@@ -200,7 +200,7 @@ export function stripDayLabel(d: StripDay, lang: QuestionLanguage = "en"): strin
 }
 
 /** A day's shade, 0 (no commit) to 4 (the strip's busiest day). */
-export function stripLevel(commits: number, maxCommits: number): number {
+function stripLevel(commits: number, maxCommits: number): number {
   return commits === 0 ? 0 : Math.max(1, Math.ceil((commits / Math.max(1, maxCommits)) * 4));
 }
 
@@ -210,12 +210,11 @@ export function stripTotals(
   daily: readonly WorkMapDaily[],
   runAtMs: number,
   sessionsSinceMs?: number,
-  lang: QuestionLanguage = "en",
-): { days: { day: string; level: number; session: boolean; label: string }[]; commits: number; sessions: number } {
+): { days: { day: string; level: number; session: boolean }[]; commits: number; sessions: number } {
   const days = activityStrip(daily, runAtMs, sessionsSinceMs);
   const max = Math.max(1, ...days.map((d) => d.commits));
   return {
-    days: days.map((d) => ({ day: d.day, level: stripLevel(d.commits, max), session: (d.sessions ?? 0) > 0, label: stripDayLabel(d, lang) })),
+    days: days.map((d) => ({ day: d.day, level: stripLevel(d.commits, max), session: (d.sessions ?? 0) > 0 })),
     commits: days.reduce((n, d) => n + d.commits, 0),
     sessions: days.reduce((n, d) => n + (d.sessions ?? 0), 0),
   };

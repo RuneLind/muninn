@@ -15,8 +15,8 @@ describe("head card words (D4)", () => {
     expect([no.line, no.effort, no.needsYou, no.next, no.series, no.continueAt, no.editSeries, no.workMapFrom]).toEqual([
       "ARBEIDET", "Innsats", "Trenger deg", "Neste", "Serie", "fortsett på", "rediger serie", "Arbeidskart fra",
     ]);
-    expect([no.notInEffort, no.livePart, no.thisPage, no.noStatus, no.open, no.lastWorked, no.inEffort]).toEqual([
-      "ikke del av en innsats", "Levende del", "denne siden", "ingen status", "Åpne", "sist jobbet", "i innsatsen",
+    expect([no.notInEffort, no.thisPage, no.noStatus, no.open, no.lastWorked, no.inEffort]).toEqual([
+      "ikke del av en innsats", "denne siden", "ingen status", "Åpne", "sist jobbet", "i innsatsen",
     ]);
     expect(no.livePartOf(2, countOf(3, no.page), "Prod")).toBe("Levende del: 2 av 3 sider er i «Prod»");
     expect(HEAD_CARD_WORDS.en.livePartOf(1, countOf(3, HEAD_CARD_WORDS.en.page), "Prod")).toBe("Live part: 1 of 3 pages is in «Prod»");

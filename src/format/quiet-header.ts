@@ -281,7 +281,7 @@ export const HEAD_CARD_WORDS: Record<
   Lang,
   {
     line: string; effort: string; series: string; needsYou: string; next: string; continueAt: string;
-    editSeries: string; editSeriesTitle: string; workMapFrom: string; notInEffort: string; livePart: string;
+    editSeries: string; editSeriesTitle: string; workMapFrom: string; notInEffort: string;
     thisPage: string; noStatus: string; open: string; lastWorked: string; inEffort: string; hide: string; show: string;
     page: readonly [string, string]; commit: readonly [string, string]; session: readonly [string, string];
     /** «Live part: K of N pages are in «X»». */
@@ -295,7 +295,7 @@ export const HEAD_CARD_WORDS: Record<
   no: {
     line: "ARBEIDET", effort: "Innsats", series: "Serie", needsYou: "Trenger deg", next: "Neste", continueAt: "fortsett på",
     editSeries: "rediger serie", editSeriesTitle: "Rediger denne serien", workMapFrom: "Arbeidskart fra",
-    notInEffort: "ikke del av en innsats", livePart: "Levende del", thisPage: "denne siden", noStatus: "ingen status", open: "Åpne",
+    notInEffort: "ikke del av en innsats", thisPage: "denne siden", noStatus: "ingen status", open: "Åpne",
     lastWorked: "sist jobbet", inEffort: "i innsatsen", hide: "skjul", show: "vis innsatsen",
     page: ["side", "sider"], commit: ["commit", "commits"], session: ["økt", "økter"],
     livePartOf: (k, pages, name) => `Levende del: ${k} av ${pages} er i «${name}»`,
@@ -305,7 +305,7 @@ export const HEAD_CARD_WORDS: Record<
   en: {
     line: "EFFORT", effort: "Effort", series: "Series", needsYou: "Needs you", next: "Next", continueAt: "continue at",
     editSeries: "edit series", editSeriesTitle: "Edit this series", workMapFrom: "Work map from",
-    notInEffort: "not part of an effort", livePart: "Live part", thisPage: "this page", noStatus: "no status", open: "Open",
+    notInEffort: "not part of an effort", thisPage: "this page", noStatus: "no status", open: "Open",
     lastWorked: "last worked", inEffort: "in this effort", hide: "hide", show: "show the effort",
     page: ["page", "pages"], commit: ["commit", "commits"], session: ["session", "sessions"],
     livePartOf: (k, pages, name) => `Live part: ${k} of ${pages} ${k === 1 ? "is" : "are"} in «${name}»`,
