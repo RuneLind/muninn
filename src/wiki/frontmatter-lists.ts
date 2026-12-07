@@ -115,6 +115,14 @@ function ownsFrom(fm: Frontmatter): OwnsRead {
   return { present: true, keys: part ? ownsKeys(part.owns) : [], raw, line };
 }
 
+/** The 1-based file line of the LAST frontmatter line matching `lineRe` (the
+ *  key {@link readStringList} reads when the whole block does not parse), or
+ *  undefined when none does. */
+export function frontmatterKeyLine(content: string, lineRe: RegExp): number | undefined {
+  const at = Frontmatter.of(content)?.entry(lineRe).at ?? -1;
+  return at < 0 ? undefined : at + 2; // `lines` starts after the opening fence
+}
+
 /**
  * A top-level key holding strings (`sister:`), read as YAML reads it: a scalar
  * is one entry, a list's strings are its entries, anything else is ignored.

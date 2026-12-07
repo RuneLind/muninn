@@ -35,6 +35,11 @@ function seedSpy() {
   };
 }
 
+/** The lint's registry in every case that reaches the lint: none. The real one
+ *  holds every bot wiki on the machine, and checks 31-32 would index each of
+ *  them per case. */
+const noRegistry = () => [];
+
 describe("checkWikiLinter", () => {
   let root: string;
 
@@ -75,7 +80,7 @@ describe("checkWikiLinter", () => {
       "---\ntype: concept\ntitle: B\nupdated: 2026-06-01\nseries: ab\nsources: [x]\n---\n\nSee [[A]].",
     );
     const spy = seedSpy();
-    const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: spy.seed });
+    const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: spy.seed, registry: noRegistry });
     expect(alerts).toEqual([]);
     // THE SELF-HEAL. A wiki with no fixable finding is exactly the state where
     // every live draft group has been superseded — the seeder's first rule
@@ -90,7 +95,7 @@ describe("checkWikiLinter", () => {
       "---\ntype: concept\ntitle: Messy\n---\n\nSee [[Missing Page]].",
     );
     const spy = seedSpy();
-    await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: spy.seed });
+    await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: spy.seed, registry: noRegistry });
     expect(spy.calls).toEqual([{ findings: 0 }]);
   });
 
@@ -98,7 +103,7 @@ describe("checkWikiLinter", () => {
     const spy = seedSpy();
     __setReadonlyWikiRootsForTest([root]);
     try {
-      await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: spy.seed });
+      await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: spy.seed, registry: noRegistry });
     } finally {
       __setReadonlyWikiRootsForTest();
     }
@@ -113,8 +118,26 @@ describe("checkWikiLinter", () => {
       path.join(root, "concepts/Cut.md"),
       "---\ntype: concept\ntitle: Cut\nupdated: 2026-06-01\nsources: [x]\n---\n\nA line cut at [[Some Long Page",
     );
-    const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed });
+    const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed, registry: noRegistry });
     expect(alerts[0]!.summary).toContain("1 truncated wikilink");
+  });
+
+  test("checks 31-32 read the registry the deps name, not the process's", async () => {
+    const other = await testTempDir(path.join(tmpdir(), "wiki-linter-other-"));
+    try {
+      await Bun.write(path.join(other, "Here.md"), "---\ntitle: Here\n---\n\nBody.");
+      await Bun.write(
+        path.join(root, "concepts/Paths.md"),
+        `---\ntype: concept\ntitle: Paths\nupdated: 2026-06-01\nsources: [x]\n---\n\nSee \`${other}/Gone.md\`.`,
+      );
+      const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), {
+        seed: seedSpy().seed,
+        registry: () => [{ name: "testbot", root }, { name: "other", root: other }],
+      });
+      expect(alerts[0]!.summary).toContain("1 dead path into another wiki");
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   });
 
   // An info-severity finding (check 9's long-page-no-fold) is a suggestion:
@@ -139,7 +162,7 @@ describe("checkWikiLinter", () => {
 
     test("a wiki whose only finding is info raises no alert", async () => {
       await longPlan();
-      expect(await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed })).toEqual([]);
+      expect(await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed, registry: noRegistry })).toEqual([]);
     });
 
     test("beside a warning, the info finding is left out of the sentence", async () => {
@@ -148,7 +171,7 @@ describe("checkWikiLinter", () => {
         path.join(root, "concepts/Cut.md"),
         "---\ntype: concept\ntitle: Cut\nupdated: 2026-06-01\nsources: [x]\n---\n\nSee [[A]]. A line cut at [[Some Long Page",
       );
-      const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed });
+      const alerts = await checkWikiLinter(watcher, botConfig({ wikiDir: root }), { seed: seedSpy().seed, registry: noRegistry });
       expect(alerts).toHaveLength(1);
       expect(alerts[0]!.summary).toContain("truncated wikilink");
       expect(alerts[0]!.summary).not.toContain("Fold");

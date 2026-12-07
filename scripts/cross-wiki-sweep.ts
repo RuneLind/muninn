@@ -14,7 +14,10 @@
  *
  * `written - dead - linked` is what the render left as code: a span in a
  * fence, in a link of the author's, or in a place the pass does not reach.
- * `--list` prints those pages too. Prints to stdout; writes nothing.
+ * `--list` prints those pages too. `--lint` also runs `lintWiki` with the
+ * same registry and prints its checks 31 and 32 (`cross-wiki-dead-path`,
+ * `sister-one-way`), to hold against the dead lists above. Prints to stdout;
+ * writes nothing.
  */
 
 import {
@@ -25,11 +28,13 @@ import {
 } from "../src/wiki/cross-wiki.ts";
 import { crossWikiTargets, type CrossWikiRegistryEntry } from "../src/wiki/cross-wiki-targets.ts";
 import { splitFrontmatter } from "../src/wiki/page-text.ts";
+import { lintWiki } from "../src/wiki/lint.ts";
 import { renderWikiHtml } from "../src/wiki/render.ts";
 import { getWikiIndex, readWikiPage } from "../src/wiki/store.ts";
 
 const args = process.argv.slice(2);
 const list = args.includes("--list");
+const lint = args.includes("--lint");
 const registry: CrossWikiRegistryEntry[] = args
   .filter((a) => !a.startsWith("--"))
   .map((a) => {
@@ -38,7 +43,7 @@ const registry: CrossWikiRegistryEntry[] = args
     return { name: a.slice(0, eq), root: a.slice(eq + 1) };
   });
 if (registry.length < 2) {
-  console.error("usage: bun --no-env-file scripts/cross-wiki-sweep.ts <name>=<root> <name>=<root> [...] [--list]");
+  console.error("usage: bun --no-env-file scripts/cross-wiki-sweep.ts <name>=<root> <name>=<root> [...] [--list] [--lint]");
   process.exit(2);
 }
 
@@ -106,5 +111,12 @@ for (const own of registry) {
   if (gaps.length) {
     console.log(`  ${gaps.length} page(s) where the render links fewer than written${list ? ":" : " (--list shows them)"}`);
     if (list) for (const g of gaps) console.log(`     ${g}`);
+  }
+  if (lint) {
+    const { findings } = await lintWiki(index, { crossWiki: { registry } });
+    const mine = findings.filter((f) => f.check === "cross-wiki-dead-path" || f.check === "sister-one-way");
+    const dead = mine.filter((f) => f.check === "cross-wiki-dead-path").length;
+    console.log(`  lint: cross-wiki-dead-path ${dead}, sister-one-way ${mine.length - dead}`);
+    for (const f of mine) console.log(`     lint ${f.check}  ${f.relPath}${f.line ? `:${f.line}` : ""}: ${f.message}`);
   }
 }
