@@ -156,7 +156,6 @@ import { closeKeySheet, keySheetTemplateHtml, onHeaderKey } from "./wiki-key-she
 import {
   aboutOpenTag,
   applyHeaderLens,
-  placeTwins,
   setAboutForLens,
   BAR_TOOLS_ID,
   barMoreHtml, barMarksHtml, releaseBar, watchTitleLeaf,
@@ -1328,7 +1327,7 @@ function placeRetiredBanner(m: WikiListing): void {
  * strip rendered here is the PLACEHOLDER; `loadProvStrip` fills it once the
  * page is on screen.
  */
-export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lang: QuestionLanguage = DEFAULT_QUESTION_LANGUAGE): string {
+export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lang: QuestionLanguage = DEFAULT_QUESTION_LANGUAGE, twins?: WikiPageDetail["twins"]): string {
   // Explainer-style subtitle under the H1 for blog pages that declared a
   // `description` (user text → escaped into innerHTML). Non-blog pages are unchanged.
   const subtitle =
@@ -1343,7 +1342,7 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lan
     `<div class="wiki-article-head">${retiredBannerHtml(m)}<h1>${esc(displayTitleOf(m))}</h1>${subtitle}` +
     // The quiet header's status line, then «Om siden»: the meta row and the
     // provenance strip, which the lens opens or closes (`setAboutOpen`).
-    statusLineHtml(m, lang) +
+    statusLineHtml(m, lang, undefined, twins) +
     aboutOpenTag() +
     `<div class="wiki-meta-row">` +
     metaChipsHtml(m); // less what the trail and the status line say (D10)
@@ -1596,10 +1595,9 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       const accentBlock = isBlog ? blogAccentStyleBlock(data.meta) : "";
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
-        articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE) +
+        articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins) +
         `<div class="${articleClass}">${data.html}</div>`;
       document.getElementById("articleWrap")!.scrollTop = 0;
-      placeTwins(document.getElementById("articleWrap")!, data.twins, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE);
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.
       if (data.provenancePending && currentRelPath) void loadProvStrip(currentRelPath);

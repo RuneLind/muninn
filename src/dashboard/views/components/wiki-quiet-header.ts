@@ -58,6 +58,7 @@ import {
 import type { IdLabels, Lens } from "../../../format/reader-lens.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { localStore } from "./wiki-local-store.ts";
+import { wireTwinMenu } from "./wiki-twin-menu.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 
 type Lang = QuestionLanguage;
@@ -72,7 +73,7 @@ export const SL_REASON_CLASS = "wiki-sl-reason";
 export const SL_LANE_SLOT_CLASS = "wiki-sl-lane";
 /** The slot a flagging stale pill or status-date line moves to. */
 export const SL_FLAGS_CLASS = "wiki-sl-flags";
-/** The slot the page's twins go in ({@link placeTwins}): pages in other wikis
+/** The slot the page's twins go in ({@link twinsHtml}): pages in other wikis
  *  its `sister:` names. Empty on a page with none. */
 export const SL_TWINS_CLASS = "wiki-sl-twins";
 /** The two stale slots' home in the meta row while they are quiet. */
@@ -91,6 +92,7 @@ export function statusLineHtml(
   m: { plan_status?: string; status_date?: string; status_note?: string },
   lang: Lang,
   now: Date = new Date(),
+  twins: readonly TwinLink[] = [],
 ): string {
   const word = planStateWord(m.plan_status, lang);
   // No date here: the page's dates have one home, the top bar (header
@@ -112,7 +114,7 @@ export function statusLineHtml(
         (since ? `<span class="${SL_SINCE_CLASS}">${since}</span>` : "") +
         `</span>`
       : "") +
-    `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span><span class="${SL_TWINS_CLASS}"></span>` +
+    `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span><span class="${SL_TWINS_CLASS}">${twinsHtml(twins, lang)}</span>` +
     `<button type="button" class="${ABOUT_BTN_CLASS}" aria-expanded="true" aria-controls="${ABOUT_ID}" title="${esc(w.aboutTitle)}">${esc(w.about)} <span class="wiki-about-caret" aria-hidden="true">▾</span></button>` +
     `</div>`
   );
@@ -145,12 +147,6 @@ export function twinsHtml(all: readonly TwinLink[], lang: Lang): string {
         `<div class="wiki-sl-twin-menu">${rest.map((t) => link(t, "wiki-sl-twin-item", "")).join("")}</div></details>`
       : "")
   );
-}
-
-/** Paint the page's twins into the status line's slot in `root`; none clears it. */
-export function placeTwins(root: ParentNode, twins: readonly TwinLink[] | undefined, lang: Lang): void {
-  const slot = root.querySelector(`.${STATUS_LINE_CLASS} > .${SL_TWINS_CLASS}`);
-  if (slot) slot.innerHTML = twinsHtml(twins ?? [], lang);
 }
 
 /** The opening tag of «Om siden»; the caller closes it. Open until a lens says otherwise. */
@@ -189,10 +185,11 @@ export function setAboutForLens(articleRoot: ParentNode, lens: Lens | null, focu
   setAboutOpen(articleRoot, graph || lens !== "overview", focus);
 }
 
-/** The «Om siden» button's click, once per rendered head. */
+/** The «Om siden» button's click and the twins' «+N» list, once per rendered head. */
 export function wireAbout(root: ParentNode): void {
   const btn = root.querySelector<HTMLButtonElement>(`.${ABOUT_BTN_CLASS}`);
   btn?.addEventListener("click", () => setAboutOpen(root, btn.getAttribute("aria-expanded") !== "true"));
+  wireTwinMenu(root, `.${STATUS_LINE_CLASS} > .${SL_TWINS_CLASS} > .wiki-sl-twin-more`);
 }
 
 // ── The top bar's «Mer» ───────────────────────────────────────────────────
@@ -665,7 +662,9 @@ export function quietHeaderCss(): string {
     .wiki-sl-twin-more > summary::-webkit-details-marker { display: none; }
     .wiki-sl-twin-more > summary:hover, .wiki-sl-twin-more[open] > summary { background: var(--tint-neutral); color: var(--text-primary); }
     .wiki-sl-twin-menu {
-      position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 240px; max-width: min(520px, 90vw);
+      position: absolute; z-index: 20; top: calc(100% + 4px); left: 0;
+      /* max-content, so the max-width caps it: an auto width shrinks to the slot. */
+      width: max-content; min-width: 240px; max-width: min(520px, calc(100vw - 16px));
       padding: 6px; border-radius: 8px; background: var(--bg-panel); border: 1px solid var(--border-primary);
       box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); display: flex; flex-direction: column; gap: 2px;
     }

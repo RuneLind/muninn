@@ -41,6 +41,10 @@ const KODE_PAGE = "concepts/arsavregning.md";
 const KODE_TWO = "plans/to-tvillinger.md";
 const FAG_PAGE = "concepts/Årsavregning.md";
 const FAG_OTHER = "concepts/Vedtak og vedtaksdato.md";
+const KODE_LONG = "plans/lang-tvilling.md";
+const FAG_LONG = "concepts/lang-tittel.md";
+/** ~100 characters: the «+N» list must widen for it, not wrap it in a 240 px box. */
+const LONG_TITLE = "Årsavregning av trygdeavgift for frivillige medlemmer med inntekt fra flere land og flere skatteår";
 
 const KODE_MD = [
   "---",
@@ -84,6 +88,20 @@ const FAG_MD = [
   "Fagregelen. Koden: `e2e-kode/concepts/arsavregning.md`.",
   "",
 ].join("\n");
+const KODE_LONG_MD = [
+  "---",
+  "title: Lang tvilling",
+  "sister:",
+  "  - /x/e2e-fag/wiki/concepts/Årsavregning.md",
+  "  - /x/e2e-fag/wiki/concepts/lang-tittel.md",
+  "---",
+  "",
+  "# Lang tvilling",
+  "",
+  "Tekst.",
+  "",
+].join("\n");
+const FAG_LONG_MD = ["---", `title: ${LONG_TITLE}`, "---", "", `# ${LONG_TITLE}`, "", "Tekst.", ""].join("\n");
 const FAG_OTHER_MD = ["---", "title: Vedtak og vedtaksdato", "---", "", "# Vedtak og vedtaksdato", "", "## Klagefrist", "", "Seks uker.", ""].join("\n");
 
 const servers: ChildProcess[] = [];
@@ -134,9 +152,11 @@ test.beforeAll(async ({}, info) => {
   await mkdir(path.join(fagRoot, "concepts"), { recursive: true });
   await writeFile(path.join(kodeRoot, KODE_PAGE), KODE_MD, "utf8");
   await writeFile(path.join(kodeRoot, KODE_TWO), KODE_TWO_MD, "utf8");
+  await writeFile(path.join(kodeRoot, KODE_LONG), KODE_LONG_MD, "utf8");
   await writeFile(path.join(kodeRoot, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["e2e-kode"] }), "utf8");
   await writeFile(path.join(fagRoot, FAG_PAGE), FAG_MD, "utf8");
   await writeFile(path.join(fagRoot, FAG_OTHER), FAG_OTHER_MD, "utf8");
+  await writeFile(path.join(fagRoot, FAG_LONG), FAG_LONG_MD, "utf8");
   await writeFile(path.join(fagRoot, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["e2e-fag/wiki"] }), "utf8");
   botsDir = await mkdtemp(path.join(tmpdir(), "muninn-e2e-xw-bots-"));
   await mkdir(path.join(botsDir, "e2e-xw-bot"));
@@ -238,6 +258,61 @@ test.describe("Wiki reader: cross-wiki links", () => {
     await expect(item).toBeVisible();
     await item.click();
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Vedtak og vedtaksdato");
+  });
+
+  test("the +N list closes on Escape, with focus back on its summary, and on a pointer-down outside", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const summary = more.locator("summary");
+    const isOpen = () => more.evaluate((d: HTMLDetailsElement) => d.open);
+    // Focus inside: on an item of the list.
+    await summary.click();
+    await more.locator("a.wiki-sl-twin-item").focus();
+    await page.keyboard.press("Escape");
+    await expect.poll(isOpen).toBe(false);
+    await expect(summary).toBeFocused();
+    // Focus elsewhere while it is open: Escape still closes it.
+    await summary.click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Escape");
+    await expect.poll(isOpen).toBe(false);
+    await expect(summary).toBeFocused();
+    // A click on the heading, then one on the article's body below the list.
+    await summary.click();
+    await page.locator(".wiki-article-head h1").click();
+    await expect.poll(isOpen).toBe(false);
+    await summary.click();
+    await expect.poll(isOpen).toBe(true);
+    await page.mouse.click(720, 820);
+    await expect.poll(isOpen).toBe(false);
+    // A click inside the list is not outside: it stays open.
+    await summary.click();
+    await page.locator(".wiki-sl-twin-menu").click({ position: { x: 2, y: 2 } });
+    await expect.poll(isOpen).toBe(true);
+  });
+
+  test("the +N list widens for a long title and stays inside a narrow viewport", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_LONG));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const menu = more.locator(".wiki-sl-twin-menu");
+    await more.locator("summary").click();
+    await expect(menu).toContainText(LONG_TITLE);
+    const wide = await menu.boundingBox();
+    expect(wide!.width).toBeGreaterThan(400);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(pageUrl(KODE, KODE_LONG));
+    await more.locator("summary").click();
+    await expect(menu).toBeVisible();
+    // The shift runs on the toggle event, a task after the click: poll for it.
+    const inside = () =>
+      menu.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= document.documentElement.clientWidth;
+      });
+    await expect.poll(inside).toBe(true);
   });
 
   test("a page with no sister has an empty slot, and navigating to it clears the chip", async ({ page }) => {
