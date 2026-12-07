@@ -2900,7 +2900,9 @@ function buildWikiPageCss(): string {
        look, and the link shows as a wikilink's underline with an arrow out. */
     .wiki-xlink { text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
     .wiki-article .wiki-xlink > code { color: var(--accent-light); }
-    .wiki-xlink::after { content: " ⇄"; font-size: 0.85em; color: var(--text-muted); }
+    /* Empty alt text keeps the arrow out of the link's accessible name; the
+       plain declaration first is the fallback where the alt syntax is unknown. */
+    .wiki-xlink::after { content: " ⇄"; content: " ⇄" / ""; font-size: 0.85em; color: var(--text-muted); }
     .wiki-xlink:hover { border-bottom-color: var(--accent); }
     .wiki-article .wiki-xlink:hover > code { color: var(--accent); }
 

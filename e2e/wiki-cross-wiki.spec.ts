@@ -217,6 +217,19 @@ test.describe("Wiki reader: cross-wiki links", () => {
     await expect(page.locator(".wiki-article-head h1")).toHaveText("Årsavregning i koden");
   });
 
+  test("the ⇄ marker shows in both themes but is not read as part of the link's name", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(pageUrl(KODE, KODE_PAGE));
+      const link = page.locator(".wiki-article a.wiki-xlink").first();
+      await expect(link.locator("code")).toHaveText(`e2e-fag/wiki/${FAG_PAGE}`);
+      // Generated content with no alt text joins the accessible name.
+      await expect(link).toHaveAccessibleName(`e2e-fag/wiki/${FAG_PAGE}`);
+      const marker = await link.evaluate((a) => getComputedStyle(a, "::after").content);
+      expect(marker, scheme).toContain("⇄");
+    }
+  });
+
   test("a § tail opens the other page at that heading", async ({ page }) => {
     await page.goto(pageUrl(KODE, KODE_PAGE));
     const link = page.locator(".wiki-article a.wiki-xlink").nth(1);
