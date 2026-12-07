@@ -206,33 +206,39 @@ describe("the line a finding names", () => {
       lin,
       "plans/q.md",
       [
-        "---", //                                  1
+        "---", //                                         1
         "title: q",
-        `sister: ${D}Dod1.md`, //                   3
+        `sister: ${D}Dod1.md`, //                          3
         "---",
-        "# q", //                                   5
+        "# q", //                                          5
         "",
-        `Prose /x/${D}Dod2.md here.`, //            7
+        `Prose /x/${D}Dod2.md here.`, //                   7
         "",
-        "```", //                                   9
+        `<!-- ${D}Dod1.md -->`, //                         9
+        "",
+        `Spans: \`${D}Dod1.md\` and \`${D}Dod2.md\`.`, // 11
+        "",
+        "```", //                                         13
         `\`${D}Dod3.md\``,
-        "```", //                                  11
+        "```", //                                         15
         "",
-        `<!-- ${D}Dod4.md -->`, //                 13
+        `\`${D}Dod3.md\` then [\`${D}Dod4.md\`](https://example.com)`, // 17
         "",
-        `[\`${D}Dod6.md\`](https://example.com)`, // 15
+        `Real \`${D}Dod4.md\` and [[Foo|\`${D}Dod5.md\`]]`, // 19
         "",
-        `Spans: \`${D}Dod1.md\` and \`${D}Dod2.md\`.`, // 17
+        `<Fold title="\`${D}Dod7.md\`">`, //              21
         "",
-        `\`${D}Dod3.md\` then \`${D}Dod4.md\``, //  19
+        `Real \`${D}Dod5.md\` and \`${D}Dod6.md\``, //   23
         "",
-        `Again \`${D}Dod1.md\``, //                 21
+        "</Fold>", //                                     25
         "",
-        "~~~", //                                  23
-        `\`${D}Dod5.md\``,
-        "~~~", //                                  25
+        `\`${D}Dod7.md\``, //                              27
         "",
-        `\`\`${D}Dod6.md\`\` multi.`, //            27
+        "~~~", //                                         29
+        `\`${D}Dod8.md\``,
+        "~~~", //                                         31
+        "",
+        `\`\`${D}Dod9.md\`\` multi and \`${D}Dod1.md\` again.`, // 33
         "",
       ].join("\n"),
     );
@@ -258,16 +264,22 @@ describe("the line a finding names", () => {
   });
 
   test("a dead span is on the line of the span the renderer read, in document order", async () => {
-    // Not the frontmatter (3), the prose (7), the fence (10), the comment (13)
-    // or the author's own link (15). `~~~` is no fence to the renderer, so 24 is a span.
+    // Each span's copy the renderer does not read, written after the span
+    // before it: the fence (14), the author's own link (17), a wikilink's label
+    // (19), a component's attribute (21, read in order and passed). Not the
+    // frontmatter (3) or the prose (7) either. `~~~` is no fence to the
+    // renderer, so 30 is a span.
     expect(await linLint("plans/q.md", "span")).toEqual([
-      [17, `${D}Dod1.md`],
-      [17, `${D}Dod2.md`],
-      [19, `${D}Dod3.md`],
+      [11, `${D}Dod1.md`],
+      [11, `${D}Dod2.md`],
+      [17, `${D}Dod3.md`],
       [19, `${D}Dod4.md`],
-      [21, `${D}Dod1.md`],
-      [24, `${D}Dod5.md`],
-      [27, `${D}Dod6.md`],
+      [23, `${D}Dod5.md`],
+      [23, `${D}Dod6.md`],
+      [27, `${D}Dod7.md`],
+      [30, `${D}Dod8.md`],
+      [33, `${D}Dod9.md`],
+      [33, `${D}Dod1.md`],
     ]);
   });
 

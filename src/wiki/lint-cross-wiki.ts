@@ -58,12 +58,14 @@ interface SourceSpan {
   text: string;
 }
 
-/** `[text](url)` ranges on one line, read with its code spans blanked: a span
- *  inside the author's own link is no span the render pass reads. */
-function authorLinkRanges(line: string): { start: number; end: number }[] {
+/** The ranges of one line no span the render pass reads can start in: a
+ *  `[[wikilink]]` (parked before code spans pair, so its backticks are text)
+ *  and the author's own `[text](url)` (read with code spans blanked). */
+function notSpanRanges(line: string): { start: number; end: number }[] {
+  const ranges = (text: string, re: RegExp) => [...text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
   let masked = line;
   for (const r of lineCodeSpanRanges(line)) masked = masked.slice(0, r.start) + "x".repeat(r.end - r.start) + masked.slice(r.end);
-  return [...masked.matchAll(/\[[^\]\n]*\]\([^)\n]*\)/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  return [...ranges(line, /\[\[[^\]\n]*\]\]/g), ...ranges(masked, /\[[^\]\n]*\]\([^)\n]*\)/g)];
 }
 
 /**
@@ -72,7 +74,8 @@ function authorLinkRanges(line: string): { start: number; end: number }[] {
  * sentinel lines and a repeated title gone, `readerBodyLines`), its fences
  * skipped (`readerFencedLines`: backticks only, so a `~~~` block is prose and
  * its spans render), spans paired by the exact-N rule (`lineCodeSpanRanges`).
- * An HTML comment renders as text, so its spans count. The renderer's span
+ * An HTML comment renders as text, so its spans count. Still read here and
+ * not by the renderer: a span in a component's attribute. The renderer's span
  * list carries HTML offsets only, so a span's line is found by matching it,
  * in order, to these.
  */
@@ -82,28 +85,24 @@ function sourceSpans(content: string, title: string): SourceSpan[] {
   const out: SourceSpan[] = [];
   body.split("\n").forEach((line, k) => {
     if (fenced[k] || line.indexOf("`") === -1) return;
-    const links = authorLinkRanges(line);
+    const skip = notSpanRanges(line);
     for (const r of lineCodeSpanRanges(line)) {
-      if (links.some((l) => r.start >= l.start && r.start < l.end)) continue;
+      if (skip.some((l) => r.start >= l.start && r.start < l.end)) continue;
       out.push({ line: fileLine(k), text: codeSpanContent(line, r) });
     }
   });
   return out;
 }
 
-/** Match each item to the first unused candidate at or after the previous
- *  match whose key equals it, else to any unused one; the candidate's index or -1. */
+/** Match each item, in order, to the first candidate after the previous
+ *  match whose key equals it, else to the first such candidate anywhere; the
+ *  candidate's index or -1. */
 function matchInOrder<T>(items: readonly string[], candidates: readonly T[], key: (c: T) => string | null): number[] {
-  const used = new Set<number>();
   let cursor = 0;
   return items.map((item) => {
-    const free = (c: T, j: number) => !used.has(j) && key(c) === item;
-    let i = candidates.findIndex((c, j) => j >= cursor && free(c, j));
-    if (i < 0) i = candidates.findIndex(free);
-    if (i >= 0) {
-      used.add(i);
-      cursor = i + 1;
-    }
+    let i = candidates.findIndex((c, j) => j >= cursor && key(c) === item);
+    if (i < 0) i = candidates.findIndex((c) => key(c) === item);
+    else cursor = i + 1;
     return i;
   });
 }
