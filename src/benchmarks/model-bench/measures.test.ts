@@ -140,11 +140,27 @@ describe("armRows", () => {
     expect(rows[0]!.medianS).toBe(20);
     expect(rows[0]!.slowestS).toBe(30);
     expect(rows[0]!.pagesRead).toBe(2);
-    expect(rows[0]!.costUsd).toBeCloseTo(0.02);
+    expect(rows[0]!.costUsd).toBeCloseTo(0.03); // the failed run was billed too
     expect(rows[1]!.runsNoPageRead).toBe(1);
     expect(rows[2]!.costUsd).toBeNull();
     expect(rows[2]!.medianSetupS).toBe(4);
     expect(rows[2]!.medianModelS).toBe(6);
     expect(armTable(rows).split("\n")).toHaveLength(5);
+  });
+
+  test("a failed run still counts as cut off, and its billed tokens and cost still count", () => {
+    const [row] = armRows([
+      run({}),
+      run({ failed: true, measures: null, cutOff: true, inputTokens: 900, outputTokens: 16_000, costUsd: 0.04 }),
+    ]);
+    expect(row!.cutOff).toBe(1);
+    expect(row!.inputTokens).toBe(1_000);
+    expect(row!.outputTokens).toBe(16_010);
+    expect(row!.costUsd).toBeCloseTo(0.05);
+  });
+
+  test("an unpriced arm shows no cost even when every run failed", () => {
+    const [row] = armRows([run({ arm: "nosuch", failed: true, measures: null, costUsd: null })]);
+    expect(row!.costUsd).toBeNull();
   });
 });

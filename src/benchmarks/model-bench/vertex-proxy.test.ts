@@ -73,6 +73,12 @@ describe("usage folding", () => {
     expect(wasCutOff(rec)).toBe(false);
   });
 
+  test("an error payload inside the stream is recorded", () => {
+    const rec = empty();
+    foldChunk(rec, JSON.stringify({ error: { code: 429, message: "RESOURCE_EXHAUSTED" } }));
+    expect(rec.error).toContain("RESOURCE_EXHAUSTED");
+  });
+
   test("MAX_TOKENS counts as cut off", () => {
     const rec = empty();
     foldChunk(rec, JSON.stringify({ choices: [{ finish_reason: "MAX_TOKENS" }] }));

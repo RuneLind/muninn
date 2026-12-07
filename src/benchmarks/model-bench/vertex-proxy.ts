@@ -43,12 +43,14 @@ interface Usage {
 /** Fold one SSE `data:` payload into the record. */
 export function foldChunk(rec: ProxyRecord, payload: string): void {
   if (payload === "[DONE]") return;
-  let chunk: { model?: string; usage?: Usage; choices?: Array<{ finish_reason?: string | null }> };
+  let chunk: { model?: string; usage?: Usage; choices?: Array<{ finish_reason?: string | null }>; error?: unknown };
   try {
     chunk = JSON.parse(payload);
   } catch {
     return;
   }
+  // An error after the 200 headers: muninn's stream parser ignores it and keeps the partial answer.
+  if (chunk.error !== undefined) rec.error = JSON.stringify(chunk.error).slice(0, 500);
   if (chunk.model && !rec.models.includes(chunk.model)) rec.models.push(chunk.model);
   for (const c of chunk.choices ?? []) {
     if (c.finish_reason) rec.finishReasons.push(c.finish_reason);

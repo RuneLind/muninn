@@ -182,8 +182,10 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const s1 = (ms: number) => Math.round(ms / 100) / 10;
 
 /**
- * One row per arm and scope. Seconds come from the runs that did not fail;
- * the counts too, since a failed run has no answer to count.
+ * One row per arm and scope. Seconds and answer counts come from the runs
+ * that did not fail, since a failed run has no answer to count. «Cut off»,
+ * tokens and cost come from every run: a run stopped at its token cap often
+ * fails as an empty answer, and a failed run was still billed.
  */
 export function armRows(runs: ScoredRun[]): ArmRow[] {
   const rows: ArmRow[] = [];
@@ -194,7 +196,7 @@ export function armRows(runs: ScoredRun[]): ArmRow[] {
       if (all.length === 0) continue;
       const ok = all.filter((r) => !r.failed && r.measures);
       const m = ok.map((r) => r.measures!);
-      const costs = ok.map((r) => r.costUsd);
+      const costs = all.map((r) => r.costUsd);
       rows.push({
         arm,
         scope,
@@ -211,9 +213,9 @@ export function armRows(runs: ScoredRun[]): ArmRow[] {
         linksResolving: sum(m.map((x) => x.linksResolving)),
         linksNotRead: sum(m.map((x) => x.linksNotRead)),
         runsNoPageRead: m.filter((x) => x.noPageRead).length,
-        cutOff: ok.filter((r) => r.cutOff).length,
-        inputTokens: sum(ok.map((r) => r.inputTokens)),
-        outputTokens: sum(ok.map((r) => r.outputTokens)),
+        cutOff: all.filter((r) => r.cutOff).length,
+        inputTokens: sum(all.map((r) => r.inputTokens)),
+        outputTokens: sum(all.map((r) => r.outputTokens)),
         unsourcedMelosysKeys: sum(m.map((x) => x.unsourcedMelosysKeys.length)),
         costUsd: costs.every((c) => c !== null) ? sum(costs as number[]) : null,
       });

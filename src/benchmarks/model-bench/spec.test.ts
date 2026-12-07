@@ -97,6 +97,16 @@ describe("runFailure", () => {
       .toMatch(/no result: the \{ mcpTools \} session holds/);
   });
 
+  test("openai-compat's answer when the tool loop runs out of turns is a failure, not an answer", () => {
+    expect(runFailure({ ...ok, arm: flash, reportedModels: ["gemini-2.5-flash"], answer: "(Exceeded maximum tool call turns)" }))
+      .toMatch(/tool-turn limit/);
+  });
+
+  test("an error inside a 200 stream fails the run", () => {
+    expect(runFailure({ ...ok, arm: flash, reportedModels: ["gemini-2.5-flash"], proxyRecords: [record({ error: "stream error: RESOURCE_EXHAUSTED" })] }))
+      .toMatch(/RESOURCE_EXHAUSTED/);
+  });
+
   test("an empty answer and a failed Vertex request are failures", () => {
     expect(runFailure({ ...ok, answer: "  " })).toBe("empty answer");
     expect(runFailure({ ...ok, arm: flash, proxyRecords: [record({ status: 429, error: "quota" })] })).toMatch(/429/);
