@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
 import { getLog } from "../logging.ts";
@@ -41,6 +42,12 @@ const CONNECT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 120_000;
 
 const connections = new Map<string, ActiveConnection>();
+/** One in-flight reconnect per key, replacing the dead client `from`. */
+const reconnects = new Map<string, { from: Client; promise: Promise<ActiveConnection> }>();
+/** Bumped by every disconnect: a reconnect started under an older value must not store its connection. */
+const disconnectEpochs = new Map<string, number>();
+/** Clients this module closed to replace them: their pending calls may retry on the replacement. */
+const replacedClients = new WeakSet<Client>();
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -85,6 +92,25 @@ export async function connectToServer(
     return { tools: existing.tools };
   }
 
+  const { conn, serverVersion } = await openConnection(botName, serverName, serverConfig, botDir, opts);
+  connections.set(key, conn);
+  return {
+    tools: conn.tools,
+    serverInfo: serverVersion
+      ? { name: serverVersion.name, version: serverVersion.version }
+      : undefined,
+  };
+}
+
+/** Connect and list tools without storing the connection. */
+async function openConnection(
+  botName: string,
+  serverName: string,
+  serverConfig: McpServerConfig,
+  botDir?: string,
+  opts?: { connectTimeoutMs?: number },
+): Promise<{ conn: ActiveConnection; serverVersion: ReturnType<Client["getServerVersion"]> }> {
+  const key = connectionKey(botName, serverName);
   log.info("Connecting to MCP server {server} for bot {bot}", {
     botName,
     server: serverName,
@@ -149,10 +175,6 @@ export async function connectToServer(
     inputSchema: t.inputSchema as Record<string, unknown>,
   }));
 
-  const serverVersion = client.getServerVersion();
-
-  connections.set(key, { client, transport, tools, serverName, botName, config: serverConfig, botDir });
-
   log.info("Connected to {server} — {count} tools available", {
     botName,
     server: serverName,
@@ -160,10 +182,8 @@ export async function connectToServer(
   });
 
   return {
-    tools,
-    serverInfo: serverVersion
-      ? { name: serverVersion.name, version: serverVersion.version }
-      : undefined,
+    conn: { client, transport, tools, serverName, botName, config: serverConfig, botDir },
+    serverVersion: client.getServerVersion(),
   };
 }
 
@@ -196,34 +216,95 @@ export async function callTool(
   try {
     return await call(conn.client);
   } catch (e) {
-    if (!isDeadHttpSession(conn, e)) throw e;
-    // The server no longer knows our session (a restarted pod): close the dead
-    // client, whose onclose drops the entry, then retry once on a new session.
+    if (!isDeadHttpSession(conn, e) && !wasReplaced(conn, e)) throw e;
+    // The server no longer knows our session (a restarted pod), or another call
+    // already replaced this client for that reason: retry once on the new session.
     // The call is re-sent, so a tool with side effects may run twice.
-    log.warn("MCP session on {server} rejected with HTTP {status}, reconnecting once", {
+    log.warn("MCP session on {server} is gone ({error}), retrying once on a new session", {
       botName,
       server: serverName,
-      status: (e as StreamableHTTPError).code,
+      error: String(e),
     });
-    try {
-      await conn.client.close();
-    } catch {
-      // already closed
-    }
-    await connectToServer(botName, serverName, conn.config, conn.botDir);
-    const fresh = connections.get(key);
-    if (!fresh) throw new Error(`Not connected to ${serverName} for bot ${botName}`);
+    const fresh = await reconnect(key, conn);
     return await call(fresh.client);
   }
 }
 
-/** A POST the server answered 400 or 404 for our session id: the session is gone. */
+/**
+ * Replace `dead` with a new connection to the same server, single-flight per key:
+ * concurrent callers whose calls failed on `dead` share one reconnect. The dead
+ * entry stays in the map until the new one replaces it, so `isConnected` and new
+ * calls never see a gap, and the dead client is closed only after the swap. A
+ * disconnect of the key while the reconnect runs wins: the new client is closed
+ * and the callers get an error.
+ */
+function reconnect(key: string, dead: ActiveConnection): Promise<ActiveConnection> {
+  const current = connections.get(key);
+  // An http entry leaves the map only through a disconnect: do not bring it back.
+  if (!current) return Promise.reject(new Error(`MCP server ${dead.serverName} was disconnected`));
+  if (current.client !== dead.client) return Promise.resolve(current);
+  const inflight = reconnects.get(key);
+  if (inflight?.from === dead.client) return inflight.promise;
+
+  const epoch = disconnectEpochs.get(key) ?? 0;
+  const promise = (async () => {
+    const { conn: fresh } = await openConnection(dead.botName, dead.serverName, dead.config, dead.botDir);
+    const now = connections.get(key);
+    const disconnected = (disconnectEpochs.get(key) ?? 0) !== epoch;
+    if (disconnected) {
+      await closeQuietly(fresh.client);
+      throw new Error(`MCP server ${dead.serverName} was disconnected during reconnect`);
+    }
+    // A connection that replaced the dead one meanwhile wins over ours.
+    const winner = now && now.client !== dead.client ? now : fresh;
+    if (winner === fresh) connections.set(key, fresh);
+    else await closeQuietly(fresh.client);
+    replacedClients.add(dead.client);
+    await closeQuietly(dead.client);
+    return winner;
+  })();
+  const entry = { from: dead.client, promise };
+  reconnects.set(key, entry);
+  const clear = () => {
+    if (reconnects.get(key) === entry) reconnects.delete(key);
+  };
+  promise.then(clear, clear);
+  return promise;
+}
+
+async function closeQuietly(client: Client): Promise<void> {
+  try {
+    await client.close();
+  } catch {
+    // already closed
+  }
+}
+
+/**
+ * The server no longer holds our session: a POST answered 404, or 400 with a
+ * session-gone body — JSON-RPC -32001 "Session not found" (SDK servers), or the
+ * "Server not initialized" a fresh SDK transport without session routing answers.
+ * Other 400s (parse error, batch size, protocol version) come from a live session.
+ * Only `type: "http"` servers.
+ */
 function isDeadHttpSession(conn: ActiveConnection, e: unknown): boolean {
-  return conn.config.type === "http" && e instanceof StreamableHTTPError && (e.code === 400 || e.code === 404);
+  if (conn.config.type !== "http" || !(e instanceof StreamableHTTPError)) return false;
+  if (e.code === 404) return true;
+  return e.code === 400 && /"code"\s*:\s*-32001\b|Session not found|Server not initialized/.test(e.message);
+}
+
+/** A call cut off because another call's reconnect closed this client on purpose. */
+function wasReplaced(conn: ActiveConnection, e: unknown): boolean {
+  if (!replacedClients.has(conn.client)) return false;
+  return (
+    (e instanceof McpError && e.code === ErrorCode.ConnectionClosed) ||
+    (e instanceof Error && e.message === "Not connected")
+  );
 }
 
 export async function disconnectServer(botName: string, serverName: string): Promise<void> {
   const key = connectionKey(botName, serverName);
+  disconnectEpochs.set(key, (disconnectEpochs.get(key) ?? 0) + 1);
   const conn = connections.get(key);
   if (!conn) return;
 
@@ -243,6 +324,9 @@ export async function disconnectServer(botName: string, serverName: string): Pro
 }
 
 export async function disconnectAll(): Promise<void> {
+  for (const key of new Set([...connections.keys(), ...reconnects.keys()])) {
+    disconnectEpochs.set(key, (disconnectEpochs.get(key) ?? 0) + 1);
+  }
   for (const [key, conn] of connections) {
     try {
       await conn.client.close();
