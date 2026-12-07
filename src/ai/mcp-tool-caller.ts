@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { join } from "node:path";
 import { resolveBotCwd } from "./mcp-config-utils.ts";
@@ -27,6 +27,8 @@ interface ActiveConnection {
   tools: ToolInfo[];
   serverName: string;
   botName: string;
+  config: McpServerConfig;
+  botDir?: string;
 }
 
 export interface ToolInfo {
@@ -149,7 +151,7 @@ export async function connectToServer(
 
   const serverVersion = client.getServerVersion();
 
-  connections.set(key, { client, transport, tools, serverName, botName });
+  connections.set(key, { client, transport, tools, serverName, botName, config: serverConfig, botDir });
 
   log.info("Connected to {server} — {count} tools available", {
     botName,
@@ -188,12 +190,36 @@ export async function callTool(
     server: serverName,
   });
 
-  const result = await withTimeout(
-    conn.client.callTool({ name: toolName, arguments: args }),
-    CALL_TIMEOUT_MS,
-    `Tool call ${toolName}`,
-  );
-  return result;
+  const call = (client: Client) =>
+    withTimeout(client.callTool({ name: toolName, arguments: args }), CALL_TIMEOUT_MS, `Tool call ${toolName}`);
+
+  try {
+    return await call(conn.client);
+  } catch (e) {
+    if (!isDeadHttpSession(conn, e)) throw e;
+    // The server no longer knows our session (a restarted pod): close the dead
+    // client, whose onclose drops the entry, then retry once on a new session.
+    // The call is re-sent, so a tool with side effects may run twice.
+    log.warn("MCP session on {server} rejected with HTTP {status}, reconnecting once", {
+      botName,
+      server: serverName,
+      status: (e as StreamableHTTPError).code,
+    });
+    try {
+      await conn.client.close();
+    } catch {
+      // already closed
+    }
+    await connectToServer(botName, serverName, conn.config, conn.botDir);
+    const fresh = connections.get(key);
+    if (!fresh) throw new Error(`Not connected to ${serverName} for bot ${botName}`);
+    return await call(fresh.client);
+  }
+}
+
+/** A POST the server answered 400 or 404 for our session id: the session is gone. */
+function isDeadHttpSession(conn: ActiveConnection, e: unknown): boolean {
+  return conn.config.type === "http" && e instanceof StreamableHTTPError && (e.code === 400 || e.code === 404);
 }
 
 export async function disconnectServer(botName: string, serverName: string): Promise<void> {

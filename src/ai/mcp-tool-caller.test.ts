@@ -123,3 +123,88 @@ test("a connect while the same key's disconnect is still closing spawns a fresh 
   expect(await pidOf()).toBe(pids()[1]!);
   await disconnectServer(bot, "t");
 }, 20_000);
+
+// An in-process Streamable HTTP MCP server with one transport per session. A
+// request naming a session it does not hold gets `unknownStatus`, as a restarted
+// pod answers; `failToolCalls` answers that status to every `tools/call`.
+async function httpMcpServer(opts: { port?: number; unknownStatus: number; failToolCalls?: boolean }) {
+  const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
+  const { WebStandardStreamableHTTPServerTransport } = await import(
+    "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
+  );
+  const sessions = new Map<string, InstanceType<typeof WebStandardStreamableHTTPServerTransport>>();
+  const stats = { initializes: 0, toolCalls: 0 };
+  const unknown = () =>
+    Response.json(
+      { jsonrpc: "2.0", error: { code: -32001, message: "Session not found" }, id: null },
+      { status: opts.unknownStatus },
+    );
+  const server = Bun.serve({
+    port: opts.port ?? 0,
+    async fetch(req) {
+      const sid = req.headers.get("mcp-session-id");
+      const body = req.method === "POST" ? await req.clone().json() : undefined;
+      if (body?.method === "tools/call") {
+        stats.toolCalls++;
+        if (opts.failToolCalls) return unknown();
+      }
+      if (sid) {
+        const transport = sessions.get(sid);
+        return transport ? transport.handleRequest(req) : unknown();
+      }
+      if (body?.method !== "initialize") return unknown();
+      stats.initializes++;
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => crypto.randomUUID(),
+        onsessioninitialized: (id) => void sessions.set(id, transport),
+      });
+      const mcp = new McpServer({ name: "t", version: "1" });
+      mcp.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));
+      await mcp.connect(transport);
+      return transport.handleRequest(req);
+    },
+  });
+  return { server, stats, url: `http://localhost:${server.port}/mcp` };
+}
+
+const pong = { content: [{ type: "text", text: "pong" }] };
+
+for (const status of [404, 400]) {
+  test(`an http server that answers ${status} for a restarted session gets one reconnect and the call succeeds`, async () => {
+    const first = await httpMcpServer({ unknownStatus: status });
+    const bot = `caller-test-${crypto.randomUUID()}`;
+    await connectToServer(bot, "t", { type: "http", url: first.url });
+    expect(await callTool(bot, "t", "ping", {})).toMatchObject(pong);
+    expect(first.stats.initializes).toBe(1);
+
+    // The new process on the same port holds none of the old sessions.
+    const port = first.server.port;
+    await first.server.stop(true);
+    const second = await httpMcpServer({ port, unknownStatus: status });
+    try {
+      expect(await callTool(bot, "t", "ping", {})).toMatchObject(pong);
+      expect(second.stats.initializes).toBe(1);
+      expect(second.stats.toolCalls).toBe(2);
+      expect(isConnected(bot, "t")).toBe(true);
+      expect(await callTool(bot, "t", "ping", {})).toMatchObject(pong);
+      expect(second.stats.initializes).toBe(1);
+    } finally {
+      await disconnectServer(bot, "t");
+      await second.server.stop(true);
+    }
+  }, 15_000);
+}
+
+test("an http server that keeps answering 404 fails the call after exactly one reconnect", async () => {
+  const srv = await httpMcpServer({ unknownStatus: 404, failToolCalls: true });
+  const bot = `caller-test-${crypto.randomUUID()}`;
+  try {
+    await connectToServer(bot, "t", { type: "http", url: srv.url });
+    await expect(callTool(bot, "t", "ping", {})).rejects.toThrow(/Streamable HTTP error/);
+    expect(srv.stats.initializes).toBe(2);
+    expect(srv.stats.toolCalls).toBe(2);
+  } finally {
+    await disconnectServer(bot, "t");
+    await srv.server.stop(true);
+  }
+}, 15_000);
