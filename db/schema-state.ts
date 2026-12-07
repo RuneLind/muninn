@@ -409,14 +409,33 @@ export interface BehindEvidence {
   recorded: number;
   /** Present tables a pending migration creates: a ledger behind its own schema. */
   pendingCreatesPresent: string[];
+  /** Pending migrations numbered below the highest recorded one: a gap in the ledger. */
+  pendingBelowRecorded: string[];
 }
 
-export const NO_BEHIND_EVIDENCE: BehindEvidence = { pending: [], recorded: 0, pendingCreatesPresent: [] };
+export const NO_BEHIND_EVIDENCE: BehindEvidence = {
+  pending: [],
+  recorded: 0,
+  pendingCreatesPresent: [],
+  pendingBelowRecorded: [],
+};
+
+/** Unrecorded migration versions numbered below the highest recorded one. A
+ *  database the migrator carried forward has none: it applies in order. */
+export function pendingVersionsBelowRecorded(
+  versions: readonly string[],
+  applied: ReadonlySet<string>,
+): string[] {
+  const highest = [...applied].sort().at(-1);
+  if (highest === undefined) return [];
+  return versions.filter((v) => !applied.has(v) && v < highest);
+}
 
 /**
- * The one `incomplete` state the boot gate lets through: the ledger has rows,
- * every missing table is created by a migration it has not recorded, and no
- * such migration creates a table that is already there. That is a database
+ * The one `incomplete` state the boot gate lets through: the ledger has rows
+ * with no gap below its highest version, every missing table is created by a
+ * migration it has not recorded, and no such migration creates a table that
+ * is already there. That is a database
  * one release behind its image, and the migrator that runs next fixes it. An
  * empty ledger is excluded because it makes EVERY migration pending, so the
  * migrator would replay 001 onwards onto tables init.sql already made.
@@ -427,6 +446,7 @@ export function isOnlyBehindImage(state: SchemaState, evidence: BehindEvidence):
     evidence.recorded > 0 &&
     state.missing.length > 0 &&
     evidence.pending.length === state.missing.length &&
-    evidence.pendingCreatesPresent.length === 0
+    evidence.pendingCreatesPresent.length === 0 &&
+    evidence.pendingBelowRecorded.length === 0
   );
 }

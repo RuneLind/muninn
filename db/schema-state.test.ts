@@ -15,6 +15,7 @@ import {
   pendingMigrationCreators,
   isOnlyBehindImage,
   pendingMigrationTablesPresent,
+  pendingVersionsBelowRecorded,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
@@ -482,7 +483,7 @@ describe("isOnlyBehindImage — the one incomplete state the boot gate lets thro
   const declared = ["users", "wiki_answers", LEDGER_TABLE];
   const behind = classifySchemaState(declared, new Set(["users", LEDGER_TABLE]));
   const creator = [{ table: "wiki_answers", migration: "082-wiki-answers.sql" }];
-  const evidence = { pending: creator, recorded: 81, pendingCreatesPresent: [] };
+  const evidence = { pending: creator, recorded: 81, pendingCreatesPresent: [], pendingBelowRecorded: [] };
 
   test("every missing table has a pending creator and the ledger has rows: behind", () => {
     expect(isOnlyBehindImage(behind, evidence)).toBe(true);
@@ -519,5 +520,16 @@ describe("pendingMigrationTablesPresent — a ledger behind its own schema", () 
 
   test("a truly behind database has none", () => {
     expect(pendingMigrationTablesPresent(["old_one", "users"], migrations, new Set(["081"]))).toEqual([]);
+  });
+});
+
+describe("pendingVersionsBelowRecorded — a gap in the ledger", () => {
+  test("an unrecorded version below the highest recorded one is a gap", () => {
+    expect(pendingVersionsBelowRecorded(["085", "086", "087", "089"], new Set(["085", "087"]))).toEqual(["086"]);
+  });
+
+  test("unrecorded versions above the highest recorded one are what a release adds", () => {
+    expect(pendingVersionsBelowRecorded(["091", "092", "093"], new Set(["091", "092"]))).toEqual([]);
+    expect(pendingVersionsBelowRecorded(["001"], new Set())).toEqual([]);
   });
 });

@@ -85,6 +85,7 @@ const FATAL_PG_CODES = new Set([
   "3D000", // invalid_catalog_name — no such database
   "28P01", // invalid_password
   "28000", // invalid_authorization_specification
+  "42501", // insufficient_privilege — e.g. no SELECT on schema_migrations: a GRANT, not a schema state
 ]);
 
 const UNPROVISIONED_INSTRUCTION = [

@@ -67,6 +67,7 @@ import {
   NO_BEHIND_EVIDENCE,
   pendingMigrationCreators,
   pendingMigrationTablesPresent,
+  pendingVersionsBelowRecorded,
   plural,
   tablesDeclaredByInitSql,
 } from "./schema-state.ts";
@@ -287,10 +288,12 @@ function lastResortDrop(lead: "Most likely" | "Last resort, only if"): string[] 
 /**
  * What the ledger and `db/migrations/` say about an `incomplete` database: the
  * missing tables a not-yet-applied migration creates, the ledger's row count,
- * and the present tables a pending migration would create again. Only with the
- * ledger present and holding rows: without rows every migration reads as
- * unapplied, which says nothing about being behind. Best effort: any failure
- * (an unreadable ledger included) is no evidence, never a failed check.
+ * the present tables a pending migration would create again, and any gap in
+ * the ledger. Only with the ledger present and holding rows: without rows every
+ * migration reads as unapplied, which says nothing about being behind. The
+ * ledger query is NOT caught: a role that may not read it is a database this
+ * process cannot use, which the caller reports with Postgres's own message.
+ * A migrations folder this process cannot read is no evidence.
  */
 export async function readBehindEvidence(
   sql: ReturnType<typeof openPostgres>["sql"],
@@ -298,11 +301,14 @@ export async function readBehindEvidence(
   migrationsDir = join(import.meta.dir, "migrations"),
 ): Promise<BehindEvidence> {
   if (state.kind !== "incomplete" || !state.present.includes(LEDGER_TABLE)) return NO_BEHIND_EVIDENCE;
+  const applied = new Set((await sql`SELECT version FROM schema_migrations`).map((r) => String(r.version)));
+  if (applied.size === 0) return NO_BEHIND_EVIDENCE;
   try {
-    const applied = new Set((await sql`SELECT version FROM schema_migrations`).map((r) => String(r.version)));
-    if (applied.size === 0) return NO_BEHIND_EVIDENCE;
     const migrations = [];
+    const versions = [];
     for (const filename of (await readdir(migrationsDir)).sort()) {
+      const v = /^(\d{3})-/.exec(filename);
+      if (v && !filename.includes(".test.") && /\.(sql|ts)$/.test(filename)) versions.push(v[1]!);
       const m = /^(\d{3})-.+\.sql$/.exec(filename);
       if (m) migrations.push({ version: m[1]!, filename, sql: await Bun.file(join(migrationsDir, filename)).text() });
     }
@@ -310,6 +316,7 @@ export async function readBehindEvidence(
       pending: pendingMigrationCreators(state.missing, migrations, applied),
       recorded: applied.size,
       pendingCreatesPresent: pendingMigrationTablesPresent(state.present, migrations, applied),
+      pendingBelowRecorded: pendingVersionsBelowRecorded(versions, applied),
     };
   } catch {
     return NO_BEHIND_EVIDENCE;
@@ -450,7 +457,7 @@ export async function provisionDatabase(
     }
 
     if (state.kind !== "empty") {
-      const { summary, remedy } = describeUnusableState(state, (await readBehindEvidence(sql, state)).pending);
+      const { summary, remedy } = describeUnusableState(state, (await readBehindEvidence(sql, state).catch(() => NO_BEHIND_EVIDENCE)).pending);
       if (opts?.dryRun) {
         notes.push(summary, ...remedy.map((l) => l.trim()).filter(Boolean));
         notes.push("Dry run: would refuse. Nothing here can be provisioned as-is.");
