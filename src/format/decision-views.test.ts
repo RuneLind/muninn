@@ -507,6 +507,14 @@ describe("«Hva som er bestemt»: the newest decisions in force as sentences", (
     expect(v.shown[0]).toEqual({ id: "D3", text: "Snudd: Ingen skjerm.", when: "Fag, 07.10" });
   });
 
+  // Fix round 2 (PR #962): emphasis that opens the ruling renders whole.
+  test("a ruling that opens with emphasis renders it whole: «Snudd: <strong>Ingen</strong> skjerm.»", () => {
+    const html = render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel.~~ Snudd: **Ingen** skjerm. Kari, 03.10."])));
+    expect(view(html)!.shown[0]).toEqual({ id: "D3", text: "Snudd: Ingen skjerm.", when: "Kari, 03.10" });
+    const at = html.indexOf("dw-view");
+    expect(html.slice(at, html.indexOf("</section>", at))).toContain("<strong>Ingen</strong> skjerm.");
+  });
+
   test("a struck lead with no reversal word and only a tail: the struck sentence, unstruck, and the tail as who and when", () => {
     const html = render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel gjelder.~~ Ann, 03.04."])));
     const v = view(html)!;

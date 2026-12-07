@@ -106,8 +106,9 @@ function labelOf(markdown: string, opts: ChainOptions): string {
 
 /** A reversal word right after the struck lead: snudd, reversed, superseded
  *  or erstattet in any case, as a whole word. Whitespace, dashes, `.,:;!?()`,
- *  `*`/`_` and an opening `[`, `«`, `"` or `“` may come first. */
-const REVERSAL_FOLLOWER_RE = /^[\s\-–—.,:;!?()*_[«"“]*(?:snudd|reversed|superseded|erstattet)(?![\p{L}\p{N}])/iu;
+ *  `*`/`_` and an opening `[`, `«`, `"` or `“` may come first; the run of
+ *  openers directly before the word is group 1. */
+const REVERSAL_FOLLOWER_RE = /^[\s\-–—.,:;!?()*_[«"“]*?([*_([«"“]*)(?:snudd|reversed|superseded|erstattet)(?![\p{L}\p{N}])/iu;
 /** A struck first sentence ends in `.`, `!`, `?` or `…`, perhaps then one
  *  closing quote or bracket. */
 const SENTENCE_END_RE = /[.!?…][»"”’')\]]?$/u;
@@ -124,41 +125,32 @@ export function struckLead(text: string): { struck: string; end: number } | null
   return SENTENCE_END_RE.test(struck.trimEnd()) ? { struck, end: close + 2 } : null;
 }
 
-/** A struck first sentence followed by a reversal word: the struck sentence
- *  and the text after the word. Null otherwise. */
-function reversalLead(text: string): { struck: string; after: string } | null {
+const CLOSER_OF: Record<string, string> = { "*": "*", _: "_", "(": ")", "[": "]", "«": "»", '"': '"', "“": "”" };
+
+/** A struck first sentence followed by a reversal word: the struck sentence,
+ *  the text after the word, and the closer that pairs with the openers right
+ *  before the word (`**Snudd` → `**`, `(Snudd` → `)`). Null otherwise. */
+function reversalLead(text: string): { struck: string; after: string; closer: string } | null {
   const lead = struckLead(text);
   if (!lead) return null;
   const m = REVERSAL_FOLLOWER_RE.exec(text.slice(lead.end));
-  return m ? { struck: lead.struck, after: text.slice(lead.end + m[0].length) } : null;
+  if (!m) return null;
+  const closer = [...m[1]!].reverse().map((c) => CLOSER_OF[c]).join("");
+  return { struck: lead.struck, after: text.slice(lead.end + m[0].length), closer };
 }
 
-/** Emphasis or a bracket that closes around the reversal word (`**Snudd**`,
- *  `(Snudd)`, `«Snudd»`): a `*`/`_` run is a closer only before space or
- *  punctuation, so a ruling that opens with emphasis keeps it. */
-const CLOSER_RUN_RE = /^(?:[*_]+(?=[\s\p{P}]|$)|[)\]»"”’])+/u;
-/** A clause that sits before a colon: nothing, or a preposition, a round
- *  word, a date or a bracket first («i runde 6», «etter plan-review runde 1»,
- *  «by the class check (round 3)», «, 07.10»). A short clause only, with no
- *  dash or semicolon in it: one there ends the clause before the colon. */
-const COLON_CLAUSE_RE =
-  /^(?:|(?:i|in|etter|after|by|av|ved|per|på|on|at|from|fra|med|with|under|during|runde|round|fiksrunde|fix)(?![\p{L}\p{N}])[^\n`[\];—–]*|[(\d][^\n`[\];—–]*)$/iu;
-const COLON_CLAUSE_MAX = 80;
-/** A sentence end inside a clause: a mark, closers, then white space. */
-const CLAUSE_BREAK_RE = /[.!?…][*_)»"”’]*\s/u;
-/** One clause or separator before a ruling with no colon: a round («i runde 6»,
- *  «in fix round 2 batch 1», «i fiksrunde 2», «4–6»), a date (`07.10`,
- *  `07.10.2026`, `2026-10-07`), a bracket, or the punctuation between them.
- *  A round or a date counts only where a separator or the end follows. */
-const LEAD_CLAUSE_RES: readonly RegExp[] = [
-  /^[\s,;:.!?—–-]+/u,
-  CLOSER_RUN_RE,
-  /^\([^()\n]*\)/u,
-  /^(?:(?:i|in)\s+)?(?:fiks|fix\s+)?(?:runde|round)\s+\d{1,3}(?:(?:\s+og\s+|\s+and\s+|\s*[–/-]\s*|,\s?)\d{1,3}(?!\d|\.\d))*(?:\s+batch\s+\d{1,3})?(?=\s*(?:[.,;:—–(-]|$))/iu,
-  /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}(?:\.\d{4})?)(?![\d])(?=\s*(?:[.,;:—–(-]|$))/u,
-];
+/** The round clause the plan's rule skips, matched exactly: «i runde N»,
+ *  «i runde N og M», «i runde N–M», «i fiksrunde N», «in round(s) N [and M]»,
+ *  «in fix round N [batch N]», bare or in brackets (where «i»/«in» may be
+ *  left out), perhaps after a comma. */
+const ROUND = String.raw`(?:fiksrunde|runde|(?:fix\s+)?rounds?)\s+\d{1,3}(?:(?:\s+(?:og|and)\s+|[–-])\d{1,3})*(?:\s+batch\s+\d{1,3})?`;
+const ROUND_RE = new RegExp(String.raw`^\s*,?\s*(?:(?:i|in)\s+${ROUND}|\(\s*(?:(?:i|in)\s+)?${ROUND}\s*\))`, "iu");
+/** One separator between the word (or round) and the ruling. */
+const SEPARATOR_RE = /^(?:\s*[:.;,—–]|\s+-(?=\s))/u;
+/** «, dd.mm» after a round clause makes it no round clause. */
+const COMMA_DATE_RE = /^\s*,\s*\d{1,2}\.\d{1,2}/u;
 /** A sentence that keeps the rest of the old ruling, not a new one. */
-const KEPT_RE = /^(?:[*_]+)?(?:står fast|kept|unchanged|uendret|beholdt)(?![\p{L}\p{N}])/iu;
+const KEPT_RE = /^[*_]*(?:står fast|kept)[*_]*:/iu;
 
 /** The new ruling of a reversed item, when it has one, and the item's
  *  «<who>, DD.MM (runde N).» tail read where the ruling's text starts. */
@@ -168,44 +160,46 @@ export interface ReversedItem {
 }
 
 /** `after` (the text after the reversal word) with what sits before the new
- *  ruling taken off: a closer, then a short clause and its colon, else a run of
- *  round and date clauses and separators. */
-function rulingStart(after: string): string {
-  let s = after.replace(CLOSER_RUN_RE, "");
-  const colon = s.indexOf(":");
-  if (colon >= 0) {
-    const clause = s.slice(0, colon).replace(/^[\s,;—–-]+/u, "").replace(CLOSER_RUN_RE, "").trim().replace(/[*_]+$/u, "").trim();
-    if (clause.length <= COLON_CLAUSE_MAX && !CLAUSE_BREAK_RE.test(s.slice(0, colon)) && COLON_CLAUSE_RE.test(clause) && !/\s-\s/u.test(clause))
-      return s.slice(colon + 1).replace(/^\s*/u, "").replace(CLOSER_RUN_RE, "").trimStart();
-  }
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const re of LEAD_CLAUSE_RES) {
-      const m = re.exec(s);
-      if (m && m[0]) {
-        s = s.slice(m[0].length);
-        changed = true;
-      }
+ *  ruling taken off: an optional round clause and one optional separator, and
+ *  the word's closer once, wherever it closes (right after the word, the
+ *  round, or the separator). Nothing else is skipped. */
+function rulingStart(after: string, closer: string): string {
+  let s = after;
+  let open = closer !== "";
+  const close = () => {
+    if (open && s.startsWith(closer)) {
+      s = s.slice(closer.length);
+      open = false;
     }
+  };
+  close();
+  const round = ROUND_RE.exec(s);
+  if (round) {
+    const rest = s.slice(round[0].length);
+    if (!COMMA_DATE_RE.test(rest) && (rest.trim() === "" || SEPARATOR_RE.test(rest) || (open && rest.startsWith(closer)))) s = rest;
   }
+  close();
+  const sep = SEPARATOR_RE.exec(s);
+  if (sep) s = s.slice(sep[0].length);
+  close();
   return s;
 }
 
 /**
  * A reversed item (a struck first sentence, then a reversal word, the rule
  * {@link reversalOf} reads): its new ruling and its date tail; null when the
- * item is not reversed that way. After the word a closer, then either a short
- * clause and a colon or a run of round and date clauses and separators are
- * skipped; the ruling is the first sentence of what is left as written, a
- * short one alone (no `FIRST_SENTENCE_MIN` join), stopped at the tail
- * (`parseDecisionWhen`). No ruling (`null`) when nothing is left, or only the
- * tail, or a «Står fast:»/«Kept:» sentence.
+ * item is not reversed that way. The plan's D7 rule: after the word skip an
+ * optional round clause and one separator (and the closer of emphasis or a
+ * bracket opened right before the word), take the first sentence of what is
+ * left as written, and stop at the tail (`parseDecisionWhen`). No ruling
+ * (`null`) when nothing is left, or only the tail, or a sentence opening
+ * «Står fast:»/«Kept:».
  * `~~Old.~~ Snudd i runde 6: X. Står fast: Y. Fag, 07.10.` → `X.`
  */
 export function reversedItem(itemText: string): ReversedItem | null {
   const r = reversalLead(itemText);
   if (!r) return null;
-  let rest = rulingStart(r.after).trim();
+  let rest = rulingStart(r.after, r.closer).trim();
   const tail = parseDecisionWhen(rest);
   const when = tail ?? parseDecisionWhen(itemText);
   if (tail) rest = rest.slice(0, tail.start).trim();
