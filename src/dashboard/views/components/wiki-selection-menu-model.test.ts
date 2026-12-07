@@ -64,3 +64,24 @@ describe("Discuss v3 P1: the handoff item, Explain's tooltip and the who box", (
     expect(selTipHtml(who, { state: "user", userId: "u", name: "<b>" })).toContain("&lt;b&gt;");
   });
 });
+
+// #948 deleted the only test that held this card's escapes (architecture
+// review 2026-12-07, F2). Commit subjects, log.md lines and the key are
+// repository and wiki text; the card reaches the DOM by `innerHTML`.
+describe("the History card escapes what the repository and the wiki wrote", () => {
+  const hostile = body({
+    key: "<img src=x onerror=alert(1)>",
+    commits: [{ sha: "abcdef1234", date: "2026-11-12T10:00:00+01:00", subject: "Add <img src=x onerror=alert(1)>", files: [] }],
+    log: [{ date: "2026-11-04", kind: "note", line: "- see <script>alert(1)</script>", n: 5 }],
+  });
+
+  test("a commit subject and a log.md line render as text", () => {
+    const html = historyHtml(hostile);
+    expect(html.match(/class="wiki-sel-ev"/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<img|<script/);
+  });
+
+  test("the empty card escapes the key", () => {
+    expect(historyHtml({ ...hostile, commits: [], log: [] })).not.toContain("<img");
+  });
+});

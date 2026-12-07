@@ -41,6 +41,8 @@ interface Harness {
   appended: () => string[];
   /** The handler map the script passed to `sseClient`, so a test can fire one. */
   sse: () => Record<string, (e: { data?: string }) => void>;
+  renderSimilar: (articles: unknown[]) => void;
+  similarHtml: () => string;
 }
 
 function harness(): Harness {
@@ -135,7 +137,7 @@ function harness(): Harness {
     `${prelude}\n${sumJobCardScript()}\n` +
       "return { vimeoSentence: vimeoSentence, showError: showError," +
       " showCaptureOutcome: showCaptureOutcome, showJob: showJob," +
-      " connectSSE: connectSSE," +
+      " connectSSE: connectSSE, renderSimilar: renderSimilar," +
       " bannerOwner: function() { return bannerOwnerJob; }," +
       " setSource: function(s) { currentSource = s; } };",
   )(ctx) as Pick<
@@ -145,6 +147,7 @@ function harness(): Harness {
     | "showCaptureOutcome"
     | "showJob"
     | "connectSSE"
+    | "renderSimilar"
     | "bannerOwner"
     | "setSource"
   >;
@@ -159,6 +162,7 @@ function harness(): Harness {
     summaryText: () => text.summaryArea ?? "",
     appended: () => appended,
     sse: () => sse,
+    similarHtml: () => html.similarList ?? "",
   };
 }
 
@@ -324,5 +328,20 @@ describe("sum-job-card: the card title only links an http(s) address", () => {
     h.showJob("job-1", "t", "data:text/html,<script>x</script>", "vimeo");
     expect(h.titleHtml()).toBe("");
     expect(h.titleText()).toBe("t");
+  });
+});
+
+// The A3 href gate (architecture review 2026-11-16, #887) on the Similar
+// panel's title anchor had no test (2026-12-07 review, F3). A Similar
+// result's url is stored document data of any scheme.
+describe("sum-job-card: the Similar panel's title link", () => {
+  test("a javascript: url renders no live href; an https one links", () => {
+    const h = harness();
+    h.renderSimilar([
+      { title: "Bad.md", url: "javascript:alert(1)" },
+      { title: "Good.md", url: "https://example.com/a" },
+    ]);
+    const hrefs = [...h.similarHtml().matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    expect(hrefs).toEqual(["#", "https://example.com/a"]);
   });
 });

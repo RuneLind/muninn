@@ -685,6 +685,48 @@ const FALLBACK_EXEMPT = new Set(["embed-fallback"]);
 const count = (html: string, mark: string) => html.split(mark).length - 1;
 
 describe("rendered attribute values (F58)", () => {
+  test("the scanner catches F26's shape, every NUL, a stray quote and an injected handler, and passes clean tags", () => {
+    expect(attributeViolations(`<section id="qcard-q-1><img src=x data-pwn>"><p>x</p></section>`)).not.toEqual([]);
+    expect(attributeViolations(`<p>a\u0000b\u0000c</p><p>\u0000</p>`)).toHaveLength(3);
+    expect(attributeViolations(`<span a="x" b="y"z">t</span>`)).not.toEqual([]);
+    expect(attributeViolations(`<p>a < b</p>`)).not.toEqual([]);
+    expect(attributeViolations(`<p>a > b</p><!-- > --><script>a > b</script>`).map((v) => v.split(" ")[0])).toEqual(["raw-gt"]);
+    expect(attributeViolations(`<span class="cb-owner"><img src=x data-pwn onerror=alert(1)></span>`).map((v) => v.split(" ")[0])).toEqual(["injected-attr", "injected-attr"]);
+    expect(attributeViolations(`<span title="x" onmouseover="y">t</span>`)).toHaveLength(1);
+    expect(attributeViolations(`<section id="a" data-x="q &gt; 1"><p>x &lt; y</p><br><img src="x" alt=""/></section>`)).toEqual([]);
+    // A visible marker word, flush against its text or not, and a U+0001 anywhere.
+    expect(attributeViolations(`<p>pINLINECMP0<code>c</code> WIKIPAGELINK3.</p><a title="x\x01">Q-16 abc1234 MELO-12</a>`).map((v) => v.split(" ")[0])).toEqual(["marker", "marker", "soh"]);
+    // Fix round 2 (#896): a two-letter name (fenced code's `CB`), a leak in an
+    // attribute value, and words that only look like markers.
+    expect(attributeViolations(`<p>xCB3 and ABCB3</p><a href="https://e.com/CB0" title="LINKOPEN12">CBS1 HOLD12 MEL3</a>`).map((v) => v.split(" ").slice(0, 3).join(" "))).toEqual([
+      'marker <p> "CB3"',
+      'marker <a>[href] "CB0"',
+      'marker <a>[title] "LINKOPEN12"',
+    ]);
+  });
+
+  test("the real views render: each valid setup draws its view, never a fallback", () => {
+    const missing: string[] = [];
+    for (const name of COMPONENT_NAMES) {
+      for (const setup of validSetups(name)) {
+        const html = render(page(name, BENIGN_FILL, setup), "views", BENIGN_FILL);
+        const without = render(page(name, BENIGN_FILL, setup, false), "views", BENIGN_FILL);
+        const marks = realViewMarks(name, setup);
+        if (!marks.length) missing.push(`${name} ${setup.name}: no mark`);
+        for (const mark of marks) if (count(html, mark) <= count(without, mark)) missing.push(`${name} ${setup.name}: ${mark}`);
+        const fallback = FALLBACK_RE.exec(html);
+        if (fallback) missing.push(`${name} ${setup.name}: fallback ${fallback[0]}`);
+      }
+    }
+    expect(missing).toEqual([]);
+    // Every enumerated value of every component is some valid setup's.
+    for (const name of COMPONENT_NAMES) {
+      const setups = validSetups(name);
+      for (const [attr, spec] of Object.entries(COMPONENT_SPEC[name].attrs) as [string, AttrSpec][]) {
+        for (const v of spec.enum ?? []) expect(setups.some((s) => s.attrs[attr] === v)).toBe(true);
+      }
+    }
+  });
 
   test("the fallback classes: FALLBACK_RE knows every one the renderers emit", async () => {
     const sources = [...new Bun.Glob("src/format/*.ts").scanSync(), "src/web/web-format.ts"].filter((f) => !f.endsWith(".test.ts"));
@@ -692,6 +734,22 @@ describe("rendered attribute values (F58)", () => {
     for (const f of sources) for (const [c] of (await Bun.file(f).text()).matchAll(/\b[a-z][a-z0-9-]*-(?:fallback|unavailable)\b/g)) classes.add(c);
     expect(classes.size).toBeGreaterThan(5);
     expect([...classes].filter((c) => !FALLBACK_EXEMPT.has(c) && !FALLBACK_RE.test(c))).toEqual([]);
+  });
+
+  test("an element the benign render never opens fails; the fill's own markdown does not", () => {
+    const known = scanHtml(`<div class="callout"><p>Benign Hold</p></div>`).elements;
+    const hostile = scanHtml(`<div class="callout"><p><strong>b</strong> <a href="x">x</a> <b>c</b><img src="x"></p></div>`).elements;
+    expect(injectedElements(hostile, known)).toEqual(["b", "img"]);
+  });
+
+  test("F26's page reaches the passes the guard is for: a card anchor, the grid and a glossary mark", () => {
+    const html = render(page("Question", FILLS[0]), "views", FILLS[0]);
+    expect(html).toContain('id="qcard-o16"');
+    expect(html).toContain('href="#qcard-o16"');
+    expect(html).toContain('class="gl-mark"');
+    expect(html).toContain('data-question-id="Q-1&gt;Hold &lt;img src=x data-pwn onerror=alert(1)&gt;"');
+    // A waiting lane naming a question takes its card.
+    expect(render(page("NextMoves", FILLS[1]), "views", FILLS[1])).toContain('<div class="nm-qcard" id="nm-q-o16">');
   });
 
   /** A page of `<Question>` cards with these ids, a DecisionLog naming the

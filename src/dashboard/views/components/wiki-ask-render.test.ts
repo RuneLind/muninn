@@ -39,3 +39,12 @@ test("F29: the streaming buffer and a stored plain answer drop NUL and U+0001 be
     expect(html).toBe("INLINE0 and <code>c</code>");
   }
 });
+
+// Restored after #948 (F71, architecture review 2026-11-16): the Confidence
+// pass must never rewrite code. The prose line's chip proves the pass ran.
+test("F71: a Confidence line inside a fence or a code span stays code", () => {
+  const html = enhanceConfidenceHtml("<pre><code>Confidence: 80/100</code></pre>\n<code>Confidence: 70/100</code>\n\nConfidence: 60/100");
+  expect(html).toContain("<pre><code>Confidence: 80/100</code></pre>");
+  expect(html).toContain("<code>Confidence: 70/100</code>");
+  expect(html.split("wiki-fc-conf-chip").length - 1).toBe(1);
+});
