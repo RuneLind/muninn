@@ -148,6 +148,7 @@
       "scripts/wiki-stale.test.ts",
       "scripts/wiki-export-html.test.ts",
       "scripts/discuss-apply-scratch.test.ts",
+      "scripts/docker-entrypoint.test.ts",
       "src/summaries/",
       "src/format/",
       "src/plans/",
