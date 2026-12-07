@@ -5,7 +5,8 @@
  * `bun test scripts/wiki-export-html.browser.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { testTempDirSync } from "../src/test/temp-dir.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser } from "@playwright/test";
@@ -123,7 +124,7 @@ describe("an export opened from file:// makes no request to a private host", () 
   let dir: string;
   beforeAll(() => {
     server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (hits.push(new URL(req.url).pathname), new Response("", { status: 204 })) });
-    dir = mkdtempSync(join(tmpdir(), "wiki-export-file-"));
+    dir = testTempDirSync(join(tmpdir(), "wiki-export-file-"));
   });
   afterAll(() => {
     server?.stop(true);
@@ -188,7 +189,7 @@ describe("URL_ATTRIBUTES covers every attribute Chromium loads or navigates from
   let dir: string;
   beforeAll(() => {
     server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (hits.add(decodeURIComponent(new URL(req.url).pathname)), new Response("", { status: 204 })) });
-    dir = mkdtempSync(join(tmpdir(), "wiki-export-enum-"));
+    dir = testTempDirSync(join(tmpdir(), "wiki-export-enum-"));
   });
   afterAll(() => {
     server?.stop(true);
