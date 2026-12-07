@@ -155,6 +155,69 @@ describe("sanitizeToolSchema", () => {
   });
 });
 
+describe("sanitizeToolSchema — every subschema position", () => {
+  const bad = () => ({ $schema: "x", additionalProperties: false, type: "string" });
+  const clean = { type: "string" };
+
+  test.each([
+    ["not"], ["if"], ["then"], ["else"], ["contains"], ["propertyNames"], ["additionalItems"],
+    ["unevaluatedItems"], ["unevaluatedProperties"], ["contentSchema"],
+  ])("single subschema under %s", (key) => {
+    expect(sanitizeToolSchema({ [key]: bad() })).toEqual({ [key]: clean });
+  });
+
+  test.each([["prefixItems"], ["anyOf"], ["oneOf"], ["allOf"], ["items"]])("subschema list under %s", (key) => {
+    expect(sanitizeToolSchema({ [key]: [bad(), bad()] })).toEqual({ [key]: [clean, clean] });
+  });
+
+  test.each([["patternProperties"], ["dependentSchemas"], ["$defs"], ["definitions"], ["dependencies"]])(
+    "subschema map under %s",
+    (key) => {
+      expect(sanitizeToolSchema({ [key]: { a: bad(), $schema: bad() } })).toEqual({ [key]: { a: clean, $schema: clean } });
+    },
+  );
+
+  test("dependencies keeps a property-name array as it is", () => {
+    expect(sanitizeToolSchema({ dependencies: { a: ["b"] } })).toEqual({ dependencies: { a: ["b"] } });
+  });
+
+  test("nested positions compose: not → if → then → prefixItems", () => {
+    const s = sanitizeToolSchema({ not: { if: bad(), then: { prefixItems: [bad()] } } });
+    expect(s).toEqual({ not: { if: clean, then: { prefixItems: [clean] } } });
+  });
+});
+
+describe("sanitizeToolSchema — $ref targets survive", () => {
+  test.each([["$defs"], ["definitions"]])("#/%s/X still points at a kept, sanitized X", (key) => {
+    const s = sanitizeToolSchema({
+      $schema: "x",
+      type: "object",
+      properties: { node: { $ref: `#/${key}/X` } },
+      [key]: { X: { $schema: "x", type: "object", additionalProperties: false, properties: { id: { type: "string" } } } },
+    }) as any;
+    const ref: string = s.properties.node.$ref;
+    expect(ref).toBe(`#/${key}/X`);
+    const [, section, name] = ref.split("/");
+    expect(s[section!][name!]).toEqual({ type: "object", properties: { id: { type: "string" } } });
+  });
+});
+
+describe("sanitizeToolSchema — empty properties", () => {
+  test("drops an empty properties object at the top level and in a nested object", () => {
+    const s = sanitizeToolSchema({
+      type: "object",
+      properties: { meta: { type: "object", properties: {}, description: "free-form" } },
+    });
+    expect(s).toEqual({ type: "object", properties: { meta: { type: "object", description: "free-form" } } });
+    expect(sanitizeToolSchema({ type: "object", properties: {} })).toEqual({ type: "object" });
+  });
+
+  test("keeps a parameter named properties whose schema is empty", () => {
+    expect(sanitizeToolSchema({ type: "object", properties: { properties: {} } }))
+      .toEqual({ type: "object", properties: { properties: {} } });
+  });
+});
+
 describe("loadToolsForBot — schemas sent to the model", () => {
   test("no tool's parameters carry $schema, and the cached tool keeps it", async () => {
     const inputSchema = zodSchema();
@@ -167,8 +230,29 @@ describe("loadToolsForBot — schemas sent to the model", () => {
     expect(r.openaiTools).toHaveLength(1);
     expect(sent).not.toContain('"$schema":"');
     expect(sent).not.toContain("additionalProperties");
-    expect(r.openaiTools[0]!.function.parameters.required).toEqual(["repo"]);
+    expect(r.openaiTools[0]!.function.parameters!.required).toEqual(["repo"]);
     expect(inputSchema.$schema).toBe("http://json-schema.org/draft-07/schema#");
+  });
+
+  test("a no-argument tool is sent without parameters; a tool with arguments keeps them", async () => {
+    __testing.setConnect(async (_bot, server) => {
+      connected.add(server);
+      return {
+        tools: [
+          { name: "list_repos", inputSchema: { $schema: "x", type: "object", properties: {}, additionalProperties: false } },
+          { name: "list_repos_req", inputSchema: { type: "object", properties: {}, required: [], description: "none" } },
+          { name: "search", inputSchema: { type: "object", properties: { q: { type: "string" } } } },
+          { name: "open_ended", inputSchema: { type: "object", properties: {}, patternProperties: { "^x": { type: "string" } } } },
+        ],
+      };
+    });
+    const r = await loadToolsForBot(botWith(["yggdrasil"]));
+    const byName = Object.fromEntries(r.openaiTools.map((t) => [t.function.name, t.function]));
+    expect(byName.list_repos).toEqual({ name: "list_repos", description: undefined });
+    expect("parameters" in byName.list_repos!).toBe(false);
+    expect("parameters" in byName.list_repos_req!).toBe(false);
+    expect(byName.search!.parameters).toEqual({ type: "object", properties: { q: { type: "string" } } });
+    expect(byName.open_ended!.parameters).toEqual({ type: "object", patternProperties: { "^x": { type: "string" } } });
   });
 });
 

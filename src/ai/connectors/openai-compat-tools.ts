@@ -13,7 +13,7 @@ const log = getLog("ai", "openai-compat");
 
 export interface OpenAITool {
   type: "function";
-  function: { name: string; description?: string; parameters: Record<string, unknown> };
+  function: { name: string; description?: string; parameters?: Record<string, unknown> };
 }
 
 export interface LoadedTools {
@@ -274,26 +274,33 @@ export function failedServersNotice(failedServers: string[]): string | null {
  *  description, properties, items, enum, anyOf, $ref, $defs; "Remaining
  *  attributes are not supported"), and zod-derived MCP schemas carry these two. */
 const UNSUPPORTED_SCHEMA_KEYS = new Set(["$schema", "additionalProperties"]);
-const SCHEMA_MAP_KEYS = new Set(["properties", "$defs", "definitions"]);
-const SCHEMA_LIST_KEYS = new Set(["anyOf", "oneOf", "allOf"]);
+/** Keywords whose value maps names to subschemas (`dependencies` values may
+ *  also be string arrays, which pass through). */
+const SCHEMA_MAP_KEYS = new Set([
+  "properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies",
+]);
+/** Keywords whose value is one subschema. */
+const SCHEMA_ONE_KEYS = new Set([
+  "not", "if", "then", "else", "contains", "propertyNames", "additionalItems",
+  "unevaluatedItems", "unevaluatedProperties", "contentSchema",
+]);
+/** Keywords whose value is a list of subschemas; `items` may be either form. */
+const SCHEMA_LIST_KEYS = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
 
-/** A copy of a JSON schema without {@link UNSUPPORTED_SCHEMA_KEYS} at any
- *  level; the input is not touched. Map keys under `properties` are parameter
- *  names, so a parameter called `$schema` survives. */
+/** A copy of a JSON schema without {@link UNSUPPORTED_SCHEMA_KEYS} in any
+ *  subschema, and without an empty `properties` (Gemini has refused OBJECT
+ *  types with empty properties); the input is not touched. Map keys under
+ *  `properties`, `$defs` and the like are names, so a parameter called
+ *  `$schema` survives and `$ref` targets still resolve. */
 export function sanitizeToolSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue;
+    if (key === "properties" && isObject(value) && Object.keys(value).length === 0) continue;
     if (SCHEMA_MAP_KEYS.has(key) && isObject(value)) {
-      out[key] = Object.fromEntries(
-        Object.entries(value).map(([k, v]) => [k, isObject(v) ? sanitizeToolSchema(v) : v]),
-      );
-    } else if (SCHEMA_LIST_KEYS.has(key) && Array.isArray(value)) {
-      out[key] = value.map((v) => (isObject(v) ? sanitizeToolSchema(v) : v));
-    } else if (key === "items") {
-      out[key] = Array.isArray(value)
-        ? value.map((v) => (isObject(v) ? sanitizeToolSchema(v) : v))
-        : isObject(value) ? sanitizeToolSchema(value) : value;
+      out[key] = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sanitizeAny(v)]));
+    } else if (SCHEMA_LIST_KEYS.has(key) || SCHEMA_ONE_KEYS.has(key) || key === "items") {
+      out[key] = sanitizeAny(value);
     } else {
       out[key] = value;
     }
@@ -301,17 +308,35 @@ export function sanitizeToolSchema(schema: Record<string, unknown>): Record<stri
   return out;
 }
 
+function sanitizeAny(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map((x) => (isObject(x) ? sanitizeToolSchema(x) : x));
+  return isObject(v) ? sanitizeToolSchema(v) : v;
+}
+
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** True for a schema that declares no arguments: once sanitized, nothing but
+ *  `type: "object"`, an empty `required`, and a `title` or `description`. */
+function isNoArgSchema(s: Record<string, unknown>): boolean {
+  return Object.entries(s).every(([k, v]) =>
+    (k === "type" && v === "object") ||
+    (k === "required" && Array.isArray(v) && v.length === 0) ||
+    k === "title" || k === "description");
+}
+
+/** A no-argument tool is sent without `parameters`: OpenAI's chat API reads an
+ *  omitted `parameters` as an empty parameter list, and Gemini's OpenAI-compatible
+ *  endpoint has refused `{type: "object", properties: {}}`. */
 function mcpToolToOpenAI(tool: ToolInfo): OpenAITool {
+  const parameters = sanitizeToolSchema(tool.inputSchema);
   return {
     type: "function",
     function: {
       name: tool.name,
       description: tool.description,
-      parameters: sanitizeToolSchema(tool.inputSchema),
+      ...(isNoArgSchema(parameters) ? {} : { parameters }),
     },
   };
 }
