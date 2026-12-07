@@ -16,6 +16,7 @@ import type { Watcher, WatcherAlert } from "../types.ts";
 import type { BotConfig } from "../bots/config.ts";
 import { getWikiIndex } from "../wiki/store.ts";
 import { getWikiRegistry } from "../wiki/registry-memo.ts";
+import type { CrossWikiRegistryEntry } from "../wiki/cross-wiki-targets.ts";
 import { lintWiki, LINT_CHECKS, type LintCheck } from "../wiki/lint.ts";
 import { todayOslo } from "../utils/date-hash.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../wiki/readonly.ts";
@@ -105,6 +106,9 @@ function summarizeCounts(counts: Record<LintCheck, number>): string {
  *  on a clean wiki is zero. */
 export interface WikiLinterDeps {
   seed: typeof seedLintProposals;
+  /** The wikis checks 31-32 read; absent ⇒ `getWikiRegistry()`. A test names
+   *  its own: the real registry holds every bot wiki on the machine. */
+  registry?: () => readonly CrossWikiRegistryEntry[];
 }
 
 export async function checkWikiLinter(
@@ -127,7 +131,7 @@ export async function checkWikiLinter(
     return [];
   }
 
-  const { findings, counts } = await lintWiki(index, { crossWiki: { registry: getWikiRegistry() } });
+  const { findings, counts } = await lintWiki(index, { crossWiki: { registry: (deps.registry ?? getWikiRegistry)() } });
 
   // Check 8's findings carry a FIX, so the weekly pass also seeds the review
   // gate with them — the one thing this watcher writes, and only to the DB.

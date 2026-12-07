@@ -23,6 +23,7 @@ import {
   __resetIngestBacklogCacheForTest,
   __setBotsForTest,
   __setGroupVerbInFlightForTest,
+  DEFAULT_BACKLOG_ROUTE_DEPS,
   type BacklogRouteDeps,
   type GardenerWatcherRef,
   type IngestBacklogDeps,
@@ -91,7 +92,9 @@ describe("GET /api/wiki/linter-findings — standalone wikis + resolution errors
     __resetWikiRegistryForTest();
     __resetWikiCacheForTest();
     app = new Hono();
-    registerWikiGardenerRoutes(app);
+    // The lint's registry is this wiki alone: the real one holds every bot
+    // wiki on the machine, and checks 31-32 would index each of them per case.
+    registerWikiGardenerRoutes(app, { ...DEFAULT_BACKLOG_ROUTE_DEPS, lintRegistry: () => [{ name: "lintwiki", root }] });
   });
 
   afterEach(async () => {
@@ -146,6 +149,25 @@ describe("GET /api/wiki/linter-findings — standalone wikis + resolution errors
     const body = (await res.json()) as { findings: unknown[]; error?: string };
     expect(body.error).toBeUndefined();
     expect(body.findings.length).toBeGreaterThan(0);
+  });
+
+  test("checks 31-32 read the registry the deps name, not the process's", async () => {
+    const other = await testTempDir(path.join(tmpdir(), "wiki-linter-route-other-"));
+    try {
+      await Bun.write(path.join(other, "Here.md"), "---\ntitle: Here\n---\n\nBody.");
+      await Bun.write(path.join(root, "Paths.md"), `---\ntitle: Paths\n---\n\nSee \`${other}/Gone.md\`.`);
+      __resetWikiCacheForTest();
+      const scoped = new Hono();
+      registerWikiGardenerRoutes(scoped, {
+        ...DEFAULT_BACKLOG_ROUTE_DEPS,
+        lintRegistry: () => [{ name: "lintwiki", root }, { name: "other", root: other }],
+      });
+      const res = await scoped.request("/api/wiki/linter-findings?wiki=lintwiki");
+      const body = (await res.json()) as { findings: { check: string; relPath: string; line?: number }[] };
+      expect(body.findings.filter((f) => f.check === "cross-wiki-dead-path").map((f) => [f.relPath, f.line])).toEqual([["Paths.md", 5]]);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   });
 
   test("unknown wiki → 200 with a not-configured error", async () => {
@@ -2550,6 +2572,7 @@ describe("lint proposals — seeding and the group verbs", () => {
       revertProposal: async () => null,
       deleteSourceProposalsForDoc: async () => ({ deleted: [], kept: [] }),
       ...lintGroupStubs,
+      lintRegistry: () => [{ name: "lintwiki", root }],
       ...over,
     }) as unknown as Parameters<typeof registerWikiGardenerRoutes>[1];
 
@@ -4296,7 +4319,7 @@ describe("GET /api/wiki/linter-findings — check 9 drift over a git wiki", () =
     __resetWikiRegistryForTest();
     __resetWikiCacheForTest();
     app = new Hono();
-    registerWikiGardenerRoutes(app);
+    registerWikiGardenerRoutes(app, { ...DEFAULT_BACKLOG_ROUTE_DEPS, lintRegistry: () => [{ name: "driftwiki", root }] });
   });
 
   afterEach(async () => {

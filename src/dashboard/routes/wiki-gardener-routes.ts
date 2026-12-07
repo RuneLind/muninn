@@ -16,6 +16,7 @@ import {
   wikiReadonlyRootReason,
 } from "../../wiki/readonly.ts";
 import { findWikiByRoot, getWikiRegistry } from "../../wiki/registry-memo.ts";
+import type { CrossWikiRegistryEntry } from "../../wiki/cross-wiki-targets.ts";
 import { discoverAllBots, type BotConfig } from "../../bots/config.ts";
 import { fetchKnowledgeApi, KnowledgeApiError } from "../../ai/knowledge-api-client.ts";
 import { lineDiff, trimDiffContext, type DiffLine } from "../../gardener/diff.ts";
@@ -553,6 +554,9 @@ export interface BacklogRouteDeps extends CoverageDeps {
   /** Turn check-8 findings into proposal rows. Injectable so the manual
    *  `lint-proposals` route is testable without a database. */
   seedLintProposals: typeof seedLintProposals;
+  /** The wikis lint checks 31-32 read; absent ⇒ `getWikiRegistry()`. A test
+   *  names its own: the real registry holds every bot wiki on the machine. */
+  lintRegistry?: () => readonly CrossWikiRegistryEntry[];
 }
 
 export const DEFAULT_BACKLOG_ROUTE_DEPS: BacklogRouteDeps = {
@@ -1669,7 +1673,7 @@ export function registerWikiGardenerRoutes(
       if (!index) return c.json({ ...empty, error: "wiki directory is not readable" });
 
       // Checks 31 and 32 read the whole registry: the lint is the owner's view, not a read slice.
-      const report = await lintWiki(index, { crossWiki: { registry: getWikiRegistry() } });
+      const report = await lintWiki(index, { crossWiki: { registry: (backlogDeps.lintRegistry ?? getWikiRegistry)() } });
       return c.json(report);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -3078,7 +3082,7 @@ export function registerWikiGardenerRoutes(
     try {
       const index = await getWikiIndex({ root: entry.root });
       if (!index) return c.json({ error: "wiki directory is not readable" }, 404);
-      const { findings } = await lintWiki(index, { crossWiki: { registry: getWikiRegistry() } });
+      const { findings } = await lintWiki(index, { crossWiki: { registry: (backlogDeps.lintRegistry ?? getWikiRegistry)() } });
       const result: SeedLintProposalsResult = await backlogDeps.seedLintProposals(findings, {
         ...DEFAULT_LINT_PROPOSAL_DEPS,
         wikiDir: entry.root,
