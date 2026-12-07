@@ -78,23 +78,51 @@ export function wasCutOff(rec: ProxyRecord): boolean {
   return rec.finishReasons.some((r) => r === "length" || r.toUpperCase() === "MAX_TOKENS");
 }
 
-async function readStream(body: ReadableStream<Uint8Array>, rec: ProxyRecord): Promise<void> {
+/**
+ * The answer passed through to muninn chunk by chunk, each `data:` line folded
+ * into `rec` on the way. Pull-based, not `tee()`: when muninn cancels (its
+ * timeout), the upstream read is cancelled with it and the record settles; a
+ * tee'd log branch kept reading a stalled upstream, and Bun's tee threw on the
+ * cancel.
+ */
+function passThrough(body: ReadableStream<Uint8Array>, rec: ProxyRecord, settle: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  const reader = body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
+  const fold = (text: string, end: boolean) => {
+    buf += text;
     let nl: number;
     while ((nl = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
       if (line.startsWith("data:")) foldChunk(rec, line.slice(5).trim());
     }
-  }
-  const last = buf.trim();
-  if (last.startsWith("data:")) foldChunk(rec, last.slice(5).trim());
+    if (end && buf.trim().startsWith("data:")) foldChunk(rec, buf.trim().slice(5).trim());
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          fold(decoder.decode(), true);
+          controller.close();
+          settle();
+          return;
+        }
+        fold(decoder.decode(value, { stream: true }), false);
+        controller.enqueue(value);
+      } catch (e) {
+        rec.error ??= e instanceof Error ? e.message : String(e);
+        settle();
+        controller.error(e);
+      }
+    },
+    cancel(reason) {
+      rec.error ??= "muninn closed the stream before it ended";
+      reader.cancel(reason).catch(() => {});
+      settle();
+    },
+  });
 }
 
 export function startVertexProxy(opts: {
@@ -130,6 +158,9 @@ export function startVertexProxy(opts: {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${await opts.getToken()}` },
           body: await req.text(),
+          // When muninn gives up on a request (its timeout), the upstream read ends too;
+          // otherwise a stalled stream holds `recordsFor` and the round forever.
+          signal: req.signal,
         });
         rec.status = res.status;
         if (!res.ok || !res.body) {
@@ -139,14 +170,14 @@ export function startVertexProxy(opts: {
           done();
           return new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("Content-Type") ?? "text/plain" } });
         }
-        const [toClient, toLog] = res.body.tee();
-        readStream(toLog, rec)
-          .catch((e) => (rec.error = String(e)))
-          .finally(() => {
-            rec.ms = performance.now() - started;
-            done();
-          });
-        return new Response(toClient, { status: res.status, headers: { "Content-Type": res.headers.get("Content-Type") ?? "text/event-stream" } });
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          rec.ms = performance.now() - started;
+          done();
+        };
+        return new Response(passThrough(res.body, rec, settle), { status: res.status, headers: { "Content-Type": res.headers.get("Content-Type") ?? "text/event-stream" } });
       } catch (e) {
         rec.error = e instanceof Error ? e.message : String(e);
         rec.ms = performance.now() - started;

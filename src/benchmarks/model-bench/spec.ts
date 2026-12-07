@@ -149,3 +149,26 @@ export function runFailure(args: {
   }
   return undefined;
 }
+
+export interface PlanStep {
+  q: BenchQuestion;
+  /** 1-based; 0 for a warm-up. */
+  run: number;
+  warmup: boolean;
+}
+
+/**
+ * One arm's calls, in order: an unscored warm-up per bench folder in use, then
+ * every question's runs. Each folder is its own bot name, and openai-compat
+ * loads tools and connects MCP per bot name, so a folder without a warm-up
+ * would put wiki-sok's cold start into its first scored run's model time.
+ */
+export function runPlan(questions: BenchQuestion[], warmup: boolean): PlanStep[] {
+  const plan: PlanStep[] = [];
+  for (const folder of ["main", "refused"] as const) {
+    const first = questions.find((q) => q.folder === folder);
+    if (warmup && first) plan.push({ q: first, run: 0, warmup: true });
+  }
+  for (const q of questions) for (let r = 1; r <= q.runs; r++) plan.push({ q, run: r, warmup: false });
+  return plan;
+}

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { BotConfig } from "../../bots/config.ts";
 import {
   WIKI_SOK_SURFACE, armBotConfig, parseArmsFile, parseQuestionFile, refuseUnknownCopilotArms,
-  reportedModelsMatch, runFailure, type BenchArm,
+  reportedModelsMatch, runFailure, runPlan, type BenchArm, type BenchQuestion,
 } from "./spec.ts";
 import type { ProxyRecord } from "./vertex-proxy.ts";
 
@@ -134,5 +134,19 @@ describe("the input files", () => {
       .toEqual([{ id: "flash", connector: "openai-compat", model: "m", usdPerMTok: { input: 0.3, output: 2.5 } }]);
     expect(() => parseArmsFile({ arms: [{ id: "x", connector: "claude-cli", model: "m" }] })).toThrow(/connector/);
     expect(() => parseArmsFile({ arms: [{ id: "Bad Id", connector: "copilot-sdk", model: "m" }] })).toThrow(/id/);
+  });
+});
+
+describe("runPlan", () => {
+  const q = (id: string, folder: "main" | "refused", runs = 1): BenchQuestion => ({ id, text: id, runs, dateDependent: false, folder });
+
+  test("each bench folder in use gets one unscored warm-up before its scored runs", () => {
+    const plan = runPlan([q("Q1", "main", 2), q("P3", "refused")], true);
+    expect(plan.map((s) => `${s.q.id}/${s.run}${s.warmup ? "w" : ""}`)).toEqual(["Q1/0w", "P3/0w", "Q1/1", "Q1/2", "P3/1"]);
+  });
+
+  test("no warm-up when turned off, and none for a folder no question uses", () => {
+    expect(runPlan([q("Q1", "main")], true).filter((s) => s.warmup)).toHaveLength(1);
+    expect(runPlan([q("Q1", "main"), q("P3", "refused")], false).filter((s) => s.warmup)).toHaveLength(0);
   });
 });

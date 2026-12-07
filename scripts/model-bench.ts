@@ -15,6 +15,7 @@
 import { parseArgs } from "node:util";
 import { prepareBenchFolder } from "../src/benchmarks/model-bench/bench-folder.ts";
 import { runRound } from "../src/benchmarks/model-bench/run.ts";
+import { exitOnInterrupt } from "../src/benchmarks/model-bench/interrupt.ts";
 
 const [command, ...rest] = process.argv.slice(2);
 const { values } = parseArgs({
@@ -54,6 +55,7 @@ try {
     console.log(`prepared from melosys-muninn ${source.melosysMuninnCommit}${source.melosysMuninnDirty ? " (dirty)" : ""}, content hash ${source.contentHash}`);
     console.log(`P3 root (keep it out of WIKI_MODEL_ROOTS and WIKI_READONLY_ROOTS): ${source.refusedRoot}`);
   } else if (command === "run") {
+    exitOnInterrupt();
     const seed = values.seed === undefined ? undefined : Number(values.seed);
     if (seed !== undefined && !Number.isInteger(seed)) throw new Error("--seed must be an integer");
     const { roundDir } = await runRound({

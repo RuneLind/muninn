@@ -22,7 +22,7 @@ import { closeDb, initDb } from "../../db/client.ts";
 import { getCopilotClient } from "../../ai/connectors/copilot-sdk.ts";
 import { assertVertexEndpointAllowed, isVertexEndpoint, vertexTokens } from "../../ai/vertex-access.ts";
 import {
-  armBotConfig, parseArmsFile, parseQuestionFile, refuseUnknownCopilotArms, runFailure,
+  armBotConfig, parseArmsFile, parseQuestionFile, refuseUnknownCopilotArms, runFailure, runPlan,
   type BenchArm, type BenchQuestion,
 } from "./spec.ts";
 import { checkBenchFolder, gitState, MAIN_BOT, REFUSED_BOT, refuseInsideRepo, type BenchSource } from "./bench-folder.ts";
@@ -169,12 +169,7 @@ export async function runRound(opts: RoundOptions): Promise<{ roundDir: string }
         main: armBotConfig(mainBot, arm, { vertexProxyUrl: proxy?.url ?? null }),
         refused: armBotConfig(refusedBot, arm, { vertexProxyUrl: proxy?.url ?? null }),
       };
-      const plan: Array<{ q: BenchQuestion; run: number; warmup: boolean }> = [];
-      const first = questions.find((q) => q.folder === "main");
-      if (opts.warmup !== false && first) plan.push({ q: first, run: 0, warmup: true });
-      for (const q of questions) for (let r = 1; r <= q.runs; r++) plan.push({ q, run: r, warmup: false });
-
-      for (const step of plan) {
+      for (const step of runPlan(questions, opts.warmup !== false)) {
         const capture = new SpanCapture();
         current = capture;
         const rec = await runOne({ arm, step, bot: bots[step.q.folder], config, capture, proxy, stagingRoot: source.wikiRoot });

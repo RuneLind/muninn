@@ -58,6 +58,39 @@ describe("the Vertex logging proxy", () => {
   });
 });
 
+describe("a stalled upstream", () => {
+  test("a client that gives up releases the run's records instead of hanging the round", async () => {
+    const stalled = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ model: "m", choices: [{ delta: { content: "Hei" } }] })}\n\n`));
+              // never closes
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    });
+    const proxy = startVertexProxy({ upstreamBase: `http://127.0.0.1:${stalled.port}`, getToken: async () => "t" });
+    try {
+      proxy.setTag("stall");
+      const abort = new AbortController();
+      const res = await fetch(`${proxy.url}/chat/completions`, { method: "POST", body: "{}", signal: abort.signal });
+      const reader = res.body!.getReader();
+      await reader.read();
+      abort.abort();
+      const settled = await Promise.race([proxy.recordsFor("stall").then(() => "settled"), Bun.sleep(3_000).then(() => "hung")]);
+      expect(settled).toBe("settled");
+    } finally {
+      await proxy.stop();
+      stalled.stop(true);
+    }
+  });
+});
+
 describe("usage folding", () => {
   const empty = (): ProxyRecord => ({
     tag: "t", status: 200, ms: 0, models: [], promptTokens: null, completionTokens: null,
