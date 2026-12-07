@@ -84,11 +84,11 @@ describe("checkSeries", () => {
     expect(f!.detail).toContain("shares RuneLind/muninn#553, RuneLind/muninn#552");
     // The fix is ONE See-also line, on the newer page, naming the older page.
     expect(edits(f!)).toEqual([
-      { op: "see-also", relPath: "plans/newer.mdx", title: "Older plan" },
+      { op: "see-also", relPath: "plans/newer.mdx", title: "plans/older", heading: "See also" },
     ]);
   });
 
-  test("a title SHARED with another page falls back to the stem in the fix", async () => {
+  test("the fix links by path, so a title SHARED with another page cannot misdirect it", async () => {
     // `index.resolve` is first-registration-wins, so linking by a shared title
     // would make the lint's own fix a `broken-link` finding on the next run.
     await write(
@@ -104,7 +104,7 @@ describe("checkSeries", () => {
 
     const [f] = await findings("same-work-no-link");
     expect(edits(f!)).toEqual([
-      { op: "see-also", relPath: "plans/newer.mdx", title: "older" },
+      { op: "see-also", relPath: "plans/newer.mdx", title: "plans/older", heading: "See also" },
     ]);
   });
 

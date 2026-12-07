@@ -479,6 +479,18 @@ describe("buildSeeAlsoEdit", () => {
   test("blank title ⇒ null", () => {
     expect(buildSeeAlsoEdit(PAGE, "  ")).toBeNull();
   });
+
+  test("an existing ## Se også section takes the link; no second section is made", () => {
+    const norsk = PAGE.replace("## See also", "## Se også");
+    const out = buildSeeAlsoEdit(norsk, "plans/ny", "See also")!;
+    expect(out.split("\n").indexOf("- [[plans/ny]]")).toBe(norsk.split("\n").indexOf("- [[Existing Link]]") + 1);
+    expect(out).not.toContain("## See also");
+  });
+
+  test("a page with no section gets the heading it is given", () => {
+    const out = buildSeeAlsoEdit("---\ntitle: Bare\n---\n\nProse.\n", "plans/ny", "Se også")!;
+    expect(out.endsWith("\n\n## Se også\n- [[plans/ny]]\n")).toBe(true);
+  });
 });
 
 describe("selectWirablePages", () => {

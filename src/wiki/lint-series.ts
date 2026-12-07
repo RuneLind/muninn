@@ -92,6 +92,13 @@ export const SERIES_CLUSTER_MAX = 12;
  */
 export const SERIES_CLUSTER_MIN_PLANS = 2;
 
+/**
+ * A session stamped on more pages than this is not a "same work" signal for
+ * 8.1. Measured 2026-12-07 on melosys-kode-wiki: every session behind a wrong
+ * `See also` sat on 4–8 pages, the ones behind right links on 2–3.
+ */
+export const SAME_WORK_SESSION_MAX_PAGES = 3;
+
 // `isNarrativePage`, `coinSeriesKey` and the stem helper live in the IO-free
 // `series-rules.ts`, which the reader's Save as series imports too (a browser
 // bundle cannot import this module: it pulls `store.ts`). Re-exported here so
@@ -114,9 +121,9 @@ const DETAIL_MEMBERS_SHOWN = 12;
  * files, and a regex over prose is not a contract.
  */
 export type LintPageEdit =
-  /** Add `- [[title]]` under the page's `## See also`, the way the gardener's
-   *  wire stage does (`buildSeeAlsoEdit`). */
-  | { op: "see-also"; relPath: string; title: string }
+  /** Add `- [[title]]` under the page's `## <heading>` (default `See also`),
+   *  the way the gardener's wire stage does (`buildSeeAlsoEdit`). */
+  | { op: "see-also"; relPath: string; title: string; heading?: string }
   /** Upsert (or, with `value: null`, remove) one top-level frontmatter key. */
   | { op: "frontmatter"; relPath: string; key: "series" | "series_label"; value: string | null };
 
@@ -178,22 +185,24 @@ function newestFirst(pages: readonly WikiPageMeta[]): WikiPageMeta[] {
 }
 
 /**
- * How a `[[wikilink]]` on another page should spell THIS page.
- *
- * The wire stage links a page by its `title`, so that is tried first — but only
- * when the title resolves BACK to this page: `byKey` is first-registration-wins,
- * so a title shared with another page would make the lint's own fix a
- * `broken-link` finding on the next run. Falls back to the filename stem, then
- * to the path form (`plans/foo`), which `index.resolve` handles explicitly.
+ * How a `[[wikilink]]` on another page should spell THIS page: the path form
+ * (`plans/foo`). A title link resolves in the reader but not in Obsidian, and
+ * the narrative wikis this check covers link by path. A path that does not
+ * resolve back to this page falls back to the title, then the stem.
  */
 function wikilinkTargetFor(index: WikiIndex, page: WikiPageMeta): string {
   const selfKey = normalizeRelPath(page.relPath);
-  for (const candidate of [page.title, page.name]) {
+  for (const candidate of [page.relPath.replace(/\.mdx?$/i, ""), page.title, page.name]) {
     if (!candidate || !candidate.trim()) continue;
     const resolved = index.resolve(candidate);
     if (resolved && normalizeRelPath(resolved.relPath) === selfKey) return candidate.trim();
   }
   return page.relPath.replace(/\.mdx?$/i, "");
+}
+
+/** The `See also` heading in the wiki's own language. */
+function seeAlsoHeadingFor(index: WikiIndex): string {
+  return index.readerConfig?.language === "no" ? "Se også" : "See also";
 }
 
 /** The pages check 8 will consider at all: markdown pages that are a piece of
@@ -266,12 +275,17 @@ function checkSameWorkNoLink(index: WikiIndex, candidates: Candidate[]): LintFin
     pairs.set(`${x.key}\u0000${y.key}`, [x, y]);
   };
 
+  // A session on many pages is a long working session, not one piece of work.
+  const sessionPages = new Map<string, number>();
+  for (const c of candidates) for (const s of new Set(c.sessions)) sessionPages.set(s, (sessionPages.get(s) ?? 0) + 1);
+  const narrowSession = (s: string): boolean => (sessionPages.get(s) ?? 0) <= SAME_WORK_SESSION_MAX_PAGES;
+
   // Inverted indexes: a pair is only worth evaluating when the two pages share
-  // a ref or a session, or one supersedes the other.
+  // a ref or a narrow session, or one supersedes the other.
   for (const field of ["prs", "sessions"] as const) {
     const inverted = new Map<string, Candidate[]>();
     for (const c of candidates) {
-      const values = field === "prs" ? c.prList.map((r) => r.toLowerCase()) : c.sessions;
+      const values = field === "prs" ? c.prList.map((r) => r.toLowerCase()) : c.sessions.filter(narrowSession);
       for (const v of new Set(values)) {
         const list = inverted.get(v);
         if (list) list.push(c);
@@ -303,7 +317,7 @@ function checkSameWorkNoLink(index: WikiIndex, candidates: Candidate[]): LintFin
     if (shared.length >= RELATED_SHARED_PRS_MIN && !a.digest && !b.digest) {
       why = `shares ${shared.slice(0, RELATED_SHARED_PRS_SHOWN).join(", ")}`;
     } else {
-      const session = a.sessions.find((s) => b.sessions.includes(s));
+      const session = a.sessions.find((s) => narrowSession(s) && b.sessions.includes(s));
       if (session) why = `same session ${session}`;
       else if (supersededPair(a, b)) why = "superseded_by chain";
     }
@@ -318,7 +332,7 @@ function checkSameWorkNoLink(index: WikiIndex, candidates: Candidate[]): LintFin
       fix: {
         groupKey: groupKeyFor("same-work-no-link", "see-also", [newer.relPath, older.relPath]),
         edits: [
-          { op: "see-also", relPath: newer.relPath, title: wikilinkTargetFor(index, older) },
+          { op: "see-also", relPath: newer.relPath, title: wikilinkTargetFor(index, older), heading: seeAlsoHeadingFor(index) },
         ],
       },
     });
