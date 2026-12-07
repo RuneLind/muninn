@@ -188,7 +188,7 @@ describe("parity with the renderer", () => {
 });
 
 // A finding's line is where THAT occurrence stands: the code span the renderer
-// read, or the `sister:` entry YAML read. The same path written earlier
+// read, or the `sister:` key YAML read. The same path written earlier
 // elsewhere (a fence, prose, a comment, the frontmatter, the author's own
 // link) is not it.
 describe("the line a finding names", () => {
@@ -335,6 +335,16 @@ describe("the line a finding names", () => {
     page(lin, "plans/crlf.md", ["---", "title: crlf", `summary: ${D}OCrlf.md`, "---", "", "Intro.", "", `Here \`${D}OCrlf.md\`.`, ""].join("\r\n"));
     page(lin, "plans/fm.md", ["---", "title: fm", `summary: about ${D}OFm.md`, "---", "", "Intro.", "", `Here \`${D}OFm.md\`.`, ""].join("\n"));
     page(lin, "concepts/u.md", ["---", "title: u", `x: &a ${D}Dod10.md`, "sister: *a", "---", "# u"].join("\n"));
+    // A comment between the items of a multi-line flow list.
+    page(lin, "concepts/fc.md", ["---", "title: fc", `sister: [${D}F1.md, # note`, `  ${D}F2.md]`, "---", "# fc"].join("\n"));
+    // A plain scalar on the line after the key.
+    page(lin, "concepts/ns.md", ["---", "title: ns", "sister:", `  ${D}N1.md`, "---", "# ns"].join("\n"));
+    // Two sister: keys: YAML reads the last.
+    page(
+      lin,
+      "concepts/two.md",
+      ["---", "title: two", `sister: ${D}K1.md`, "summary: between", "sister:", `  - ${D}K2.md`, "---", "# two"].join("\n"),
+    );
   });
 
   test("a dead span takes a line only when its text occurs once in the body", async () => {
@@ -391,25 +401,39 @@ describe("the line a finding names", () => {
     expect(await linLint("plans/fm.md", "span")).toEqual([[8, `${D}OFm.md`]]);
   });
 
-  test("a dead sister: entry is on its own line of the block list, whole entries in order", async () => {
+  // Every dead sister: entry is on the line of the sister: key, whatever
+  // shape its value takes: the message names the entry.
+  test("a dead sister: entry is on the sister: key's line: a block list, a scalar on the key", async () => {
     expect(await linLint("concepts/s.md", "sister")).toEqual([
-      [5, `/x/${D}Dod7.md`],
-      [6, `${D}Dod7.md`],
-      [7, `${D}Dod7.md`],
-      [8, `${D}Déd.md`],
-      [9, `${D}Dod9.md`],
+      [4, `/x/${D}Dod7.md`],
+      [4, `${D}Dod7.md`],
+      [4, `${D}Dod7.md`],
+      [4, `${D}Déd.md`],
+      [4, `${D}Dod9.md`],
     ]);
     expect(await linLint("plans/q.md", "sister")).toEqual([[3, `${D}Dod1.md`]]);
   });
 
-  test("an inline list's entries take their own lines", async () => {
+  test("an inline list's entries are on the key's line, also across lines", async () => {
     expect(await linLint("concepts/t.md", "sister")).toEqual([
       [3, `${D}Dod8.md`],
-      [4, `${D}Dod8.md`],
+      [3, `${D}Dod8.md`],
     ]);
   });
 
-  test("an entry not written in the sister: block (a YAML alias) falls back to the key's line", async () => {
+  test("a comment inside a flow list, and a scalar on the next line: the key's line", async () => {
+    expect(await linLint("concepts/fc.md", "sister")).toEqual([
+      [3, `${D}F1.md`],
+      [3, `${D}F2.md`],
+    ]);
+    expect(await linLint("concepts/ns.md", "sister")).toEqual([[3, `${D}N1.md`]]);
+  });
+
+  test("two sister: keys: the entry YAML reads is on the last key's line", async () => {
+    expect(await linLint("concepts/two.md", "sister")).toEqual([[5, `${D}K2.md`]]);
+  });
+
+  test("an entry not written in the sister: block (a YAML alias) is on the key's line", async () => {
     expect(await linLint("concepts/u.md", "sister")).toEqual([[4, `${D}Dod10.md`]]);
   });
 });

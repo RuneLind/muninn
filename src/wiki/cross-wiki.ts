@@ -29,7 +29,7 @@
 
 import { escapeHtml } from "../format/markdown-core.ts";
 import { inRenderedCode, renderedCodeRegions } from "../format/rendered-code.ts";
-import { readStringList } from "./frontmatter-lists.ts";
+import { frontmatterKeyLine, readStringList } from "./frontmatter-lists.ts";
 
 export const CROSS_WIKI_LINK_CLASS = "wiki-xlink";
 
@@ -176,6 +176,12 @@ const SISTER_LINE_RE = /^sister\s*:/;
  */
 export function readSisters(markdown: string): string[] {
   return readStringList(markdown, "sister", SISTER_LINE_RE);
+}
+
+/** The 1-based line of the last `sister:` key, the one {@link readSisters}
+ *  reads, or undefined. */
+export function sisterKeyLine(markdown: string): number | undefined {
+  return frontmatterKeyLine(markdown, SISTER_LINE_RE);
 }
 
 /** A twin as the page response carries it. */

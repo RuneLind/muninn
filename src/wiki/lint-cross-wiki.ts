@@ -6,7 +6,9 @@
  * - `cross-wiki-dead-path`: an inline code span (`detail: "span"`) or a
  *   `sister:` entry (`detail: "sister"`) that carries another registered
  *   wiki's root spelling and names no page there. One finding per occurrence,
- *   on the page that wrote it.
+ *   on the page that wrote it. A span carries a line only when its text
+ *   occurs once past the frontmatter; a `sister:` finding is on the line of
+ *   the `sister:` key (the last one, which YAML reads).
  * - `sister-one-way`: page A's `sister:` leads to page B in another wiki, and
  *   B's `sister:` leads to no page A. Compared as RESOLVED pages, each side
  *   read against its own wiki's targets, so B naming A by an absolute path
@@ -14,8 +16,11 @@
  *
  * Both read through `cross-wiki.ts` and nothing else: a span is what the render
  * pass reads ({@link crossWikiSpans}, collected through `renderWikiHtml`'s
- * `onCrossWikiSpans`), so a span in a fence, inside the author's own link or in
- * any other rendered code is never a finding, exactly as it is never a link.
+ * `onCrossWikiSpans`): a span in a fence, inside an author's link that renders
+ * as `<a>`, or in other code the renderer does not emit as a cross-wiki span is
+ * never a finding, exactly as it is never a link. A span inside a link the
+ * renderer drops (a relative page, a path, an image, `mailto:`, `javascript:`)
+ * stays plain code and is a finding.
  * A `sister:` entry is what `resolveTwins` reads.
  *
  * Silent without a registry, and when no other registered wiki is readable:
@@ -29,7 +34,7 @@
  */
 
 import path from "node:path";
-import { readSisters, resolveCrossWikiPath, resolveTwins, type CrossWikiSpan, type CrossWikiTarget } from "./cross-wiki.ts";
+import { readSisters, resolveCrossWikiPath, sisterKeyLine, resolveTwins, type CrossWikiSpan, type CrossWikiTarget } from "./cross-wiki.ts";
 import { crossWikiTargets, type CrossWikiRegistryEntry } from "./cross-wiki-targets.ts";
 import { sameWikiRoot } from "./readonly.ts";
 import { renderWikiHtml } from "./render.ts";
@@ -63,110 +68,6 @@ function spanLine(content: string, text: string): number | undefined {
   const at = body.indexOf(text);
   if (at === -1 || body.indexOf(text, at + 1) !== -1) return undefined;
   return first + 1 + (body.slice(0, at).match(/\n/g)?.length ?? 0);
-}
-
-/** Match each item, in order, to the first candidate after the previous
- *  match whose key equals it, else to the first such candidate anywhere; the
- *  candidate's index or -1. */
-function matchInOrder<T>(items: readonly string[], candidates: readonly T[], key: (c: T) => string | null): number[] {
-  let cursor = 0;
-  return items.map((item) => {
-    let i = candidates.findIndex((c, j) => j >= cursor && key(c) === item);
-    if (i < 0) i = candidates.findIndex((c) => key(c) === item);
-    else cursor = i + 1;
-    return i;
-  });
-}
-
-/** A YAML scalar as written (`'…'`, `"…"` or plain), read as YAML reads it;
- *  null when it is not a string. */
-function yamlScalar(raw: string): string | null {
-  try {
-    const v: unknown = (Bun.YAML.parse(`v: ${raw}`) as Record<string, unknown> | null)?.v;
-    return typeof v === "string" && v.trim() ? v.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The items of a flow list (`[a, 'b',\n "c"]`) whose `[` opens `text`, each
- *  as written and with the line `lineAt` gives its first character. A quote
- *  opens a quoted item only at the item's start, as in YAML. */
-function flowItems(text: string, lineAt: (offset: number) => number): { raw: string; line: number }[] {
-  const out: { raw: string; line: number }[] = [];
-  let depth = 0;
-  let quote = "";
-  let start = -1;
-  const push = (end: number) => {
-    const raw = text.slice(start, end);
-    const lead = raw.length - raw.trimStart().length;
-    if (raw.trim()) out.push({ raw: raw.trim(), line: lineAt(start + lead) });
-  };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (quote) {
-      if (quote === '"' && ch === "\\") i++;
-      else if (ch === quote) {
-        if (quote === "'" && text[i + 1] === "'") i++;
-        else quote = "";
-      }
-      continue;
-    }
-    if ((ch === '"' || ch === "'") && depth === 1 && !text.slice(start, i).trim()) quote = ch;
-    else if (ch === "[" || ch === "{") {
-      if (++depth === 1) start = i + 1;
-    } else if (ch === "]" || ch === "}") {
-      if (--depth === 0) {
-        push(i);
-        break;
-      }
-    } else if (ch === "," && depth === 1) {
-      push(i);
-      start = i + 1;
-    } else if (ch === "#" && /\s/.test(text[i - 1] ?? "")) {
-      // A comment runs to the line's end.
-      const nl = text.indexOf("\n", i);
-      if (nl === -1) break;
-      i = nl;
-    }
-  }
-  return out;
-}
-
-const SISTER_KEY_RE = /^sister\s*:/;
-/** A line that starts a new top-level key: column 0, not a comment or a list item. */
-const TOP_LEVEL_RE = /^[^\s#-]/;
-
-/**
- * The 1-based line of each `sister:` entry (`entries`, as `readSisters` read
- * them): the entries written in the frontmatter's last `sister:` block (a
- * scalar, an inline list, a block list), each read as YAML reads it, matched
- * whole and in order. An entry the block does not spell (a YAML alias, a
- * block scalar) takes the key's line.
- */
-function sisterLines(content: string, entries: readonly string[]): (number | undefined)[] {
-  const folded = content.replace(/\r\n/g, "\n");
-  const end = frontmatterBodyLine(folded);
-  const lines = folded.split("\n");
-  let key = -1;
-  for (let i = 1; i < end - 1; i++) if (SISTER_KEY_RE.test(lines[i]!)) key = i;
-  if (key < 0) return entries.map(() => undefined);
-  let stop = key + 1;
-  while (stop < end - 1 && !TOP_LEVEL_RE.test(lines[stop]!)) stop++;
-  const written: { value: string | null; line: number }[] = [];
-  const rest = lines[key]!.replace(SISTER_KEY_RE, "");
-  if (rest.trimStart().startsWith("[")) {
-    const text = [rest, ...lines.slice(key + 1, stop)].join("\n");
-    const lineAt = (offset: number) => key + text.slice(0, offset).split("\n").length;
-    for (const it of flowItems(text, lineAt)) written.push({ value: yamlScalar(it.raw), line: it.line });
-  } else if (rest.trim() && !rest.trim().startsWith("#")) {
-    written.push({ value: yamlScalar(rest.trim()), line: key + 1 });
-  }
-  for (let i = key + 1; i < stop; i++) {
-    const m = /^\s*-\s+(.*)$/.exec(lines[i]!);
-    if (m) written.push({ value: yamlScalar(m[1]!), line: i + 1 });
-  }
-  return matchInOrder(entries, written, (w) => w.value).map((i) => (i >= 0 ? written[i]!.line : key + 1));
 }
 
 /** Does `text` carry one of the targets' spellings before a `/`: the
@@ -225,13 +126,13 @@ export async function crossWikiLint(
       }
     }
     const twins: Twin[] = [];
-    const entries = readSisters(content);
-    let entryLines: (number | undefined)[] | null = null;
-    entries.forEach((entry, i) => {
+    for (const entry of readSisters(content)) {
       const hit = resolveCrossWikiPath(entry, targets);
-      if (!hit) return;
+      if (!hit) continue;
       if (hit.kind === "dead") {
-        const line = (entryLines ??= sisterLines(content, entries))[i];
+        // On the `sister:` key's line, whatever shape the value takes: the
+        // message names the entry.
+        const line = sisterKeyLine(content);
         out.push({
           check: "cross-wiki-dead-path",
           relPath: meta.relPath,
@@ -239,11 +140,11 @@ export async function crossWikiLint(
           detail: "sister",
           ...(line ? { line } : {}),
         });
-        return;
+        continue;
       }
       const root = rootOf.get(hit.wiki);
       if (root && !twins.some((t) => t.wiki === hit.wiki && t.relPath === hit.page.relPath)) twins.push({ wiki: hit.wiki, root, relPath: hit.page.relPath });
-    });
+    }
     if (twins.length) twinsOf.set(meta.relPath, twins);
     return out;
   };
