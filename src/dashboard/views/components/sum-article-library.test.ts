@@ -8,6 +8,8 @@
 import { describe, expect, test } from "bun:test";
 import { sumArticleLibraryScript } from "./sum-article-library.ts";
 import { appendTranscriptSection } from "../../../youtube/frames.ts";
+import { escHtml } from "./escape.ts";
+import { parseHtml } from "../../../test/parsed-html.ts";
 
 interface FakeAnchor {
   attrs: Record<string, string>;
@@ -546,7 +548,10 @@ describe("deleteSummaryDoc — a 200 carrying `warning`", () => {
  */
 describe("the doc panel's source links gate the url's scheme (F3)", () => {
   const BAD = "javascript:alert(1)";
-  const GOOD = "https://example.com/talk";
+  // An https url passes the gate, so its `"` reaches the attribute: only the
+  // escape keeps it from ending the href and opening a handler.
+  const GOOD = 'https://example.com/talk?q=x" onmouseover="alert(1)';
+  const GOOD_ATTR = 'href="https://example.com/talk?q=x&quot; onmouseover=&quot;alert(1)"';
 
   /** Anything: any property is another one (kept), any call returns undefined. */
   function anything(own: Record<string, unknown> = {}): Record<string, unknown> {
@@ -571,6 +576,19 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
         createElement: () => element(),
       },
       fetch: fetchDoc,
+      // The page's `esc` is the helpers bundle's (`helpers-browser.ts`), this function.
+      esc: escHtml,
+      // x-article labels per document (`docLinkLabels`): after the read, its
+      // header link may be rewritten from the listing's url.
+      SOURCES: {
+        youtube: { apiBase: "/api/youtube", collection: "youtube-summaries", linkLabel: "Watch ↗" },
+        "x-article": {
+          apiBase: "/api/x-articles",
+          collection: "x-articles",
+          linkLabel: "View on X ↗",
+          docLinkLabels: { transcript: "Watch on X ↗", text: "Read on X ↗" },
+        },
+      },
     };
     const api = new Function(
       "ctx",
@@ -578,10 +596,10 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
        var fetch = ctx.fetch;
        var setTimeout = function() { return 0; };
        var clearTimeout = function() {};
-       var esc = function(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+       var esc = ctx.esc;
        var renderMarkdown = function(t) { return t; };
        var railOnOpen = function() {};
-       var SOURCES = { youtube: { apiBase: '/api/youtube', collection: 'youtube-summaries', linkLabel: 'Watch ↗' } };
+       var SOURCES = ctx.SOURCES;
        ${sumArticleLibraryScript()}
        return { sourceLink: sourceLink, openSummaryDoc: openSummaryDoc };`,
     )(ctx) as {
@@ -592,7 +610,14 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
     return { ...api, links };
   }
 
-  const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+  /** Read as the browser reads it: the one href is GOOD whole, no handler but
+   *  the markup's own, and the quotes written as `&quot;`. */
+  function expectGood(html: string, ownHandlers: string[] = []) {
+    const parsed = parseHtml(html);
+    expect(parsed.handlers).toEqual(ownHandlers);
+    expect(parsed.attr("href")).toEqual([GOOD]);
+    expect(html).toContain(GOOD_ATTR);
+  }
   const docOk = (url: string) => async () => ({ ok: true, json: async () => ({ text: "Body.", url, textSource: "file" }) });
   const docFails = async () => {
     throw new Error("offline");
@@ -601,7 +626,7 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
   test("a shelf row's «Open original» link", () => {
     const { sourceLink } = load(docFails);
     expect(sourceLink({ url: BAD, source: "youtube" })).toBe("");
-    expect(hrefs(sourceLink({ url: GOOD, source: "youtube" }))).toEqual([GOOD]);
+    expectGood(sourceLink({ url: GOOD, source: "youtube" }), ["a[onclick]=event.stopPropagation()"]);
   });
 
   test("the header link drawn from the url the panel was opened with", async () => {
@@ -612,7 +637,7 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
     expect(bad.links()).not.toContain("href=");
     const good = load(docOk(""));
     await good.openSummaryDoc("ai/a.md", GOOD, "youtube");
-    expect(hrefs(good.links())).toEqual([GOOD]);
+    expectGood(good.links());
   });
 
   test("the header link drawn from the document's own url (a ?doc= deep link)", async () => {
@@ -621,7 +646,19 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
     expect(bad.links()).not.toContain("href=");
     const good = load(docOk(GOOD));
     await good.openSummaryDoc("ai/a.md", "", "youtube");
-    expect(hrefs(good.links())).toEqual([GOOD]);
+    expectGood(good.links());
+  });
+
+  test("a per-document-label source: a javascript: listing url beside an https document url", async () => {
+    // The rewrite after the read writes the LISTING url when there is one, so
+    // that is the url the gate must judge, not the document's.
+    const bad = load(docOk("https://example.com/post"));
+    await bad.openSummaryDoc("ai/a.md", BAD, "x-article");
+    expect(bad.links()).not.toContain("javascript:");
+    expect(parseHtml(bad.links()).attr("href")).toEqual([]);
+    const good = load(docOk("https://example.com/post"));
+    await good.openSummaryDoc("ai/a.md", GOOD, "x-article");
+    expectGood(good.links());
   });
 
   test("the header link written when the document read fails", async () => {
@@ -630,6 +667,6 @@ describe("the doc panel's source links gate the url's scheme (F3)", () => {
     expect(bad.links()).not.toContain("href=");
     const good = load(docFails);
     await good.openSummaryDoc("ai/a.md", GOOD, "youtube");
-    expect(hrefs(good.links())).toEqual([GOOD]);
+    expectGood(good.links());
   });
 });
