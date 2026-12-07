@@ -798,22 +798,19 @@ baselined", whose remedy is `bun db/migrate.ts --baseline` — and that command
 schema, and records every migration as applied so nothing can repair it
 afterwards.
 
-**One incomplete state boots: a database one release behind its image.** When
-every missing table is created by a migration the ledger has not recorded, and
-the ledger has rows, `db/require-provisioned.ts` passes and names the tables.
-`db/migrate.ts` runs next and creates them, and the entrypoint runs the check a
-second time, which passes only on a complete schema. A release that adds a
-table therefore deploys with no manual step.
+**One incomplete state passes the boot check: a database behind its image.**
+When the ledger has rows, every missing table is created by a migration it has
+not recorded, and no such migration creates a table that is already there,
+`db/require-provisioned.ts` passes and names the tables. `db/migrate.ts` runs
+next and creates them, and the entrypoint runs the check a second time, which
+passes only on a complete schema. A release that adds a table therefore deploys
+with no manual step.
 
 So five states, and only one of them writes: **complete** (refused, and told to
 baseline only when `schema_migrations` is genuinely empty), **incomplete**
-(refused by name, listing what is present and what is missing, and explicitly
-told *not* to baseline; the remedy forks: when the missing tables are ones a
-not-yet-applied migration creates — a database one release behind the image,
-since the boot gate runs before `db/migrate.ts` — it names those migrations and
-says to run `bun db/migrate.ts` first, on nais as a naisjob with
-`command: ["bun", "db/migrate.ts"]`; only otherwise does it lead with the
-mid-file `psql` diagnosis and the schema drop), **lone ledger** (only `schema_migrations` — what
+(passes the boot check when it is only behind its image, above; otherwise
+refused by name, listing what is present and what is missing, and explicitly
+told *not* to baseline), **lone ledger** (only `schema_migrations` — what
 `db:migrate` or `db:migrate:baseline` against an empty database leaves, with or
 without rows; the remedy is `DROP TABLE schema_migrations`, never a schema
 drop), **foreign** (tables present, none of them init.sql's — which gets neither
