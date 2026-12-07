@@ -45,6 +45,8 @@ import { escHtml as esc } from "./escape.ts";
 import { fmtCost } from "./fmt-cost.ts";
 import { relationsCount } from "../../../wiki/trackers/types.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
+import { COST_WORDS, countOf, PROV_LINE_WORDS } from "../../../format/quiet-header.ts";
+import type { QuestionLanguage as Lang } from "../../../format/question-labels.ts";
 
 /**
  * `$X.XX` for the STRIP's `totalCost` and nothing else.
@@ -91,10 +93,14 @@ function plural(n: number, noun: string): string {
  * `backfilled` appends `· inferred from history YYYY-MM-DD` to whichever line
  * was built: it qualifies the LIST, not the money, so it rides every state
  * including the unreachable ones.
+ *
+ * The words follow the wiki's language (`COST_WORDS`, D4 in mimir
+ * `plans/muninn-wiki-effort-line-and-page-chain`); `en` is the default.
  */
-export function costLine(p: ProvenancePayload): string | null {
+export function costLine(p: ProvenancePayload, lang: Lang = "en"): string | null {
+  const w = COST_WORDS[lang];
   const n = p.sessions.length;
-  const tail = p.backfilled ? ` · inferred from history ${p.backfilled}` : "";
+  const tail = p.backfilled ? w.backfilled(p.backfilled) : "";
   const with_ = (line: string): string => line + tail;
 
   // THE NINTH STATE: no session on the page, but the ledger links one. A
@@ -110,41 +116,51 @@ export function costLine(p: ProvenancePayload): string | null {
     // "this page's `sessions:` line was inferred from history" — and this is the
     // one state where that list is EMPTY, which makes the marker MORE relevant,
     // not less: it is why the page names no session of its own.
-    return with_(`the ledger links ${plural(ghosts.length, "session")}${ghostLinkTail(p)}`);
+    return with_(w.ghost(countOf(ghosts.length, w.session), ghostLinkTail(p, lang)));
   }
 
   if (!p.ledger.asked) {
     if (n === 0) return null;
-    if (!p.ledger.configured) {
-      return with_(`${plural(n, "session")} wrote this page — no claude-usage on this host`);
-    }
+    if (!p.ledger.configured) return with_(w.unconfigured(countOf(n, w.session)));
     // Configured, sessions named, and still nobody asked: every id on the page
     // was refused before batching (`invalid`). Saying "unreachable" here blames
     // a service that was never called.
-    return with_(`${plural(n, "session ref")} — none could be looked up`);
+    return with_(w.damaged(countOf(n, w.sessionRef)));
   }
 
-  if (!p.ledger.reachable) {
-    return with_(`${plural(n, "session")} wrote this page — claude-usage unreachable, cost unknown`);
-  }
+  if (!p.ledger.reachable) return with_(w.unreachable(countOf(n, w.session)));
 
   const m = p.costedSessions;
-  if (p.ledger.partial) {
-    return with_(`the ${plural(n, "session")} that wrote this page cost at least ${money(p.totalCost)} — the ledger answered for ${m} of ${n}`);
-  }
+  if (p.ledger.partial) return with_(w.partial(n, money(p.totalCost), m));
   // Asked, reachable, every batch answered — and NOT ONE of the sessions was
   // priced. The `m < n` line below would spell that `cost $0.00 in total over 0
   // of 1`, i.e. "we don't know" rendered as "it was free", which is the one
   // reading a money figure must never carry. Deliberately below the `partial`
   // branch: there a batch FAILED, so "the ledger holds none of them" would be a
   // claim about an answer nobody got.
-  if (m === 0 && n > 0) {
-    return with_(`${plural(n, "session")} wrote this page — the ledger holds none of them`);
-  }
-  if (m < n) {
-    return with_(`the ${plural(n, "session")} that wrote this page cost ${money(p.totalCost)} in total over ${m} of ${n}`);
-  }
-  return with_(`the ${plural(n, "session")} that wrote this page cost ${money(p.totalCost)} in total`);
+  if (m === 0 && n > 0) return with_(w.nonePriced(n));
+  if (m < n) return with_(w.over(n, money(p.totalCost), m));
+  return with_(w.complete(n, money(p.totalCost)));
+}
+
+/**
+ * The effort line's cost (D2 in mimir `plans/muninn-wiki-effort-line-and-page-chain`):
+ * the figure {@link costLine} prints, with the sessions it is over, so it never
+ * reads as the cost of the effort's sessions beside it. Three of `costLine`'s
+ * nine states carry a figure; the other six give null: the PR-ghost state (those
+ * sessions did not write the page), nothing priced, unreachable, unconfigured,
+ * every id damaged, and no sessions. `title` is the whole cost line.
+ */
+export function headCostText(p: ProvenancePayload, lang: Lang = "en"): { text: string; title: string } | null {
+  const w = COST_WORDS[lang];
+  const n = p.sessions.length;
+  const m = p.costedSessions;
+  if (n === 0 || !p.ledger.asked || !p.ledger.reachable) return null;
+  const usd = money(p.totalCost);
+  const title = costLine(p, lang) ?? "";
+  if (p.ledger.partial) return { text: w.headPartial(usd, m, n), title };
+  if (m === 0) return null;
+  return { text: m < n ? w.headOver(usd, m, n) : w.headComplete(usd, n), title };
 }
 
 /**
@@ -171,7 +187,8 @@ export function costLine(p: ProvenancePayload): string | null {
  * a number about to be rounded — inert, and exactly the kind of duplicate that
  * survives a change to the first one.
  */
-function ghostLinkTail(p: ProvenancePayload): string {
+function ghostLinkTail(p: ProvenancePayload, lang: Lang = "en"): string {
+  const w = COST_WORDS[lang];
   const ghosts = p.ghosts ?? [];
   const prs: string[] = [];
   let handoffs = 0;
@@ -192,14 +209,13 @@ function ghostLinkTail(p: ProvenancePayload): string {
 
   const parts: string[] = [];
   if (prs.length === 1) parts.push(prs[0]!);
-  else if (prs.length > 1) parts.push(plural(prs.length, "PR"));
-  if (handoffs === 1) parts.push("a handoff");
-  else if (handoffs > 1) parts.push(plural(handoffs, "handoff"));
-  const through = parts.length ? ` through ${parts.join(" and ")}` : "";
+  else if (prs.length > 1) parts.push(countOf(prs.length, w.pr));
+  if (handoffs === 1) parts.push(w.aHandoff);
+  else if (handoffs > 1) parts.push(countOf(handoffs, w.handoff));
+  const through = parts.length ? ` ${w.through} ${parts.join(w.and)}` : "";
 
   if (priced === 0) return through;
-  const over = priced < ghosts.length ? ` over ${priced} of ${ghosts.length}` : "";
-  return `${through} — ${money(total)}${over}`;
+  return `${through} — ${w.ghostMoney(money(total), priced, ghosts.length)}`;
 }
 
 /**
@@ -212,10 +228,10 @@ function ghostLinkTail(p: ProvenancePayload): string {
  * session at all — there the ninth `costLine` state says it instead, and two
  * sentences saying the same thing on one line is worse than either.
  */
-export function ghostHint(p: ProvenancePayload): string | null {
+export function ghostHint(p: ProvenancePayload, lang: Lang = "en"): string | null {
   const ghosts = p.ghosts ?? [];
   if (!ghosts.length || !p.sessions.length) return null;
-  return `the ledger links ${plural(ghosts.length, "more session")}${ghostLinkTail(p)}`;
+  return COST_WORDS[lang].more(ghosts.length, ghostLinkTail(p, lang));
 }
 
 /**
@@ -490,14 +506,10 @@ function jiraKeyFilterable(key: string, known?: Record<string, number> | null): 
  * the facet does not hold gets neither, and says why in its `title`, because the
  * browse URL for a non-key is as dead as the filter (see `jiraKeyFilterable`).
  */
-/** What the placeholder strip says while `GET /api/wiki/page/provenance` is in
- *  flight. The page is already readable above it; this line only says the
- *  chain is coming, so it stays as short as a caption. */
-export const PROV_PENDING_COPY = "loading provenance…";
-/** What the placeholder becomes when the fetch fails outright (network, a 5xx).
- *  A degraded LEDGER is not this — that answers 200 with bare chips and its own
- *  reason; this is the one case where nothing at all came back. */
-export const PROV_UNAVAILABLE_COPY = "provenance not loaded";
+// The placeholder's words (`PROV_LINE_WORDS.pending`) say only that the chain
+// is coming, as short as a caption; `unavailable` is the fetch failing outright
+// (network, a 5xx). A degraded LEDGER is not that — it answers 200 with bare
+// chips and its own reason; this is the one case where nothing came back.
 
 /**
  * The strip a page renders BEFORE its provenance is known: the same
@@ -509,16 +521,13 @@ export const PROV_UNAVAILABLE_COPY = "provenance not loaded";
  * (`provStripHtml` returns "" with no Jira row and no cost line), and a spinner
  * that then vanishes and shifts the article is worse than no spinner.
  */
-export function provPendingHtml(): string {
+export function provPendingHtml(lang: Lang = "en"): string {
   return (
     `<div class="wiki-prov-strip wiki-prov-pending" aria-busy="true">` +
     `<span class="wiki-prov-cost"><span class="wiki-prov-spinner" aria-hidden="true"></span>` +
-    `${esc(PROV_PENDING_COPY)}</span></div>`
+    `${esc(PROV_LINE_WORDS[lang].pending)}</span></div>`
   );
 }
-
-/** The retry control's label on the failed state. */
-const PROV_RETRY_LABEL = "retry";
 
 /**
  * The placeholder's state when the fetch itself failed: the reason and a retry.
@@ -526,11 +535,12 @@ const PROV_RETRY_LABEL = "retry";
  * so without a way to fetch again a failed load costs the reader the Stamp
  * affordance until a reload.
  */
-export function provUnavailableHtml(): string {
+export function provUnavailableHtml(lang: Lang = "en"): string {
+  const w = PROV_LINE_WORDS[lang];
   return (
     `<div class="wiki-prov-strip wiki-prov-unavailable">` +
-    `<span class="wiki-prov-cost">${esc(PROV_UNAVAILABLE_COPY)} · ` +
-    `<button type="button" class="wiki-prov-retry" data-prov-retry>${esc(PROV_RETRY_LABEL)}</button>` +
+    `<span class="wiki-prov-cost">${esc(w.unavailable)} · ` +
+    `<button type="button" class="wiki-prov-retry" data-prov-retry>${esc(w.retry)}</button>` +
     `</span></div>`
   );
 }
@@ -539,11 +549,12 @@ export function provStripHtml(
   p: ProvenancePayload,
   known?: Record<string, number> | null,
   opts: ChainRenderOptions = {},
+  lang: Lang = "en",
 ): string {
   // `opts` reaches BOTH halves: the marks' hovers carry the same stamps the
   // chain rows do, and a zone passed to one and not the other renders a session
   // at two different hours on one page.
-  const line = provLineHtml(p, opts);
+  const line = provLineHtml(p, opts, lang);
   const chips = stripChipViews(p);
   if (!chips.length && !line) return "";
   let html = `<div class="wiki-prov-strip">`;
@@ -873,16 +884,22 @@ function markQuotas(counts: number[], cap: number): number[] {
  *  {@link markQuotas}. The vocabulary is open — `data-mark` names the kind, so a
  *  later kind (a session the ledger links but the page never stamped) is a
  *  value, not a rewrite: it joins the counts array and gets a share of its own. */
-function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
+function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions, lang: Lang): string {
+  const w = PROV_LINE_WORDS[lang];
   const sessionMarks: string[] = [];
   const ghostMarks: string[] = [];
   const mergeMarks: string[] = [];
   const sessionMark = (chip: ProvenanceSessionChip, ghost: boolean): string => {
     const v = chipView(chip, p.ledger);
-    const when = sessionWhen(chip, opts.timeZone);
-    const what = v.bareCopy ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
+    // On a `no` wiki the stamps read dd.mm and a bare reason in Norwegian (D4);
+    // the chain rows keep theirs.
+    const stamp = sessionWhen(chip, opts.timeZone);
+    const when = w.bare ? stamp.replace(/(\d{2})-(\d{2})/g, "$2.$1") : stamp;
+    const reason = bareChipReason(chip);
+    const bare = reason && w.bare ? w.bare[reason === "unresolved" && !p.ledger.configured ? "unconfigured" : reason] : v.bareCopy;
+    const what = bare ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
     // What the mark is first (D10 in mimir plans/muninn-wiki-page-header-more), then which one.
-    const why = ghost ? "○ dashed: a session linked by the ledger, not stamped on this page · " : "○ an agent session that wrote this page · ";
+    const why = ghost ? w.ghost : w.session;
     return (
       `<span class="wiki-prov-mark wiki-prov-mark-${ghost ? "ghost" : "session"}"` +
       ` data-mark="${ghost ? "ghost" : "session"}"` +
@@ -895,11 +912,11 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
   for (const chip of p.ghosts ?? []) ghostMarks.push(sessionMark(chip, true));
   for (const merge of p.merges ?? []) {
     const coordinate = mergeCoordinate(merge.url);
-    const label = merge.prNumber === null ? "a merge" : `#${merge.prNumber}`;
+    const label = merge.prNumber === null ? w.aMerge : `#${merge.prNumber}`;
     const where = coordinate ? `${coordinate.repo} ` : "";
     mergeMarks.push(
       `<span class="wiki-prov-mark wiki-prov-mark-merge" data-mark="merge"` +
-        ` title="▪ a merged pull request · merged ${esc(where + label)}">▪</span>`,
+        ` title="${esc(w.merge(where + label))}">▪</span>`,
     );
   }
   const byKind = [sessionMarks, ghostMarks, mergeMarks];
@@ -915,7 +932,7 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
     // only thing it says — and the chain below lists every one of them.
     html +=
       `<span class="wiki-prov-mark wiki-prov-mark-more" data-mark="more"` +
-      ` title="${esc(`${plural(rest, "more event")} — open the line to see ${rest === 1 ? "it" : "them"}`)}">` +
+      ` title="${esc(w.more(rest))}">` +
       `+${rest}</span>`;
   }
   return html + `</span>`;
@@ -934,15 +951,15 @@ export const CHAIN_ID = "wikiProvChain";
  * by anything that asks. `""` when there is no sentence — a page carrying only a
  * Jira key has nothing to open.
  */
-export function provLineHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}): string {
-  const sentence = costLine(p);
+export function provLineHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}, lang: Lang = "en"): string {
+  const sentence = costLine(p, lang);
   if (!sentence) return "";
-  const hint = ghostHint(p);
+  const hint = ghostHint(p, lang);
   return (
     `<button type="button" class="wiki-prov-line" data-prov-toggle` +
     ` aria-expanded="false" aria-controls="${CHAIN_ID}">` +
     `<span class="wiki-prov-cost">${esc(sentence)}</span>` +
-    marksHtml(p, opts) +
+    marksHtml(p, opts, lang) +
     (hint ? `<span class="wiki-prov-ghost-hint">${esc(hint)}</span>` : "") +
     `<span class="wiki-prov-caret" aria-hidden="true">▾</span>` +
     `</button>`

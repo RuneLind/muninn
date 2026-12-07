@@ -279,7 +279,8 @@ test("wikiClientScript bundles to a non-empty IIFE", async () => {
 // Focus occurrence counted per prose section (`FOCUS_SECTIONS`): 1,089,102, so 1,089,300.
 // A modified click on a page link left to its href (`leavesToHref`), on top of #943: 1,089,488, so 1,089,600.
 // The header follow-up (dates on row 1, «Mer» remembered per lens, the leaf back to the top), on top of #944: 1,090,798; PR 947 fix round 1 batch 1 (placeBarRow1 measures row 1): 1,091,909; batch 2 (the bar's words in the wiki's language): 1,092,179, so 1,092,400.
-const WIKI_CLIENT_MAX_BYTES = 1_092_400;
+// 2026-12-07, effort line PR 1 (the ARBEIDET line, its fold and cost, both cards and the cost line in the wiki's language, `wiki-head-card-input.ts`): +8,371 bytes from 2d4c8ae9 (1,092,799, already over the pin, whose test the #948 purge removed) to 1,101,170 (372,992 gzipped), so 1,101,400.
+const WIKI_CLIENT_MAX_BYTES = 1_101_400;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a
@@ -343,7 +344,9 @@ test("wiki-quiet-header.ts adds no document or window listener and starts no tim
 // Its fix round 1 batch 1: an explainer mounts «On this page» too: 3,383.
 // 2026-12-06, page header PR 3: the series timeline moved out to `wiki-head-card.ts`: 3,289.
 // Its fix round 1 batch 1: every head render asks for the map (`headCardMap`): 3,290.
-const WIKI_BROWSER_MAX_LINES = 3_290;
+// 2026-12-07, effort line PR 1: the head card's input built in
+// `wiki-head-card-input.ts` (one call), the line's click in the delegate: 3,285.
+const WIKI_BROWSER_MAX_LINES = 3_285;
 const WIKI_BROWSER_MAX_MODULE_LETS = 49;
 
 function moduleScopeDeclarations(src: string): { lines: number; lets: number; vars: string[] } {
@@ -419,6 +422,9 @@ const SPLIT_MODULE_CEILINGS: [file: string, maxLines: number, maxLets: number][]
   ["wiki-work-map-cache.ts", 148, 5],
   ["wiki-menus-controller.ts", 638, 2],
   ["wiki-ask-controller.ts", 2_520, 10],
-  ["wiki-article-controller.ts", 1_186, 10], // +1: the issue row's plan link gets a reader href.
+  // +1: the issue row's plan link gets a reader href. 2026-12-07, effort line PR 1:
+  // 1,186 → 1,191, the provenance answer handed to the effort line (`holdHeadCost`),
+  // the card repainted after the strip, the strip in the wiki's language (D2, D4).
+  ["wiki-article-controller.ts", 1_191, 10],
   ["wiki-series-controller.ts", 555, 3],
 ];

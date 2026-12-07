@@ -46,6 +46,8 @@ import { adoptLiveFactIssues, type LiveFactsPayload } from "./wiki-live-facts.ts
 import type { RelatedOrder } from "./wiki-recents.ts";
 import type { WorkedGate } from "./wiki-activity-rank.ts";
 import { discussPageOn } from "./wiki-discuss-tab.ts";
+import { holdHeadCost } from "./wiki-head-card-input.ts";
+import { railLanguage } from "./wiki-rail-lens.ts";
 
 /** What the article controller reads and calls on the shell, read live through
  *  a function so a value the shell reassigns is never a stale copy. Every
@@ -77,6 +79,8 @@ export interface ArticlePort {
   withWiki(url: string): string;
   /** The shell's `recencyNow()`: Related work's recency. */
   recencyNow(): number;
+  /** The series controller's `repaintHeadCard()`: the effort line's cost (D2). */
+  repaintHeadCard(): void;
 }
 
 let deps!: ArticlePort;
@@ -443,14 +447,12 @@ function writeProvStrip(html: string): void {
  * the article is on screen, so the join's 10 s budget is spent behind a
  * spinner rather than in front of the markdown.
  *
- * Who may write is decided once: the NEWEST load for the page that is still
- * open. Loads overlap whenever the reader leaves a page and returns before
- * its first answer lands, or presses Stamp and the refetch races the page's
- * own load — both are for the same relPath, so a relPath guard alone lets
- * both through. An older answer is dropped whatever it carries; the newest
- * writes through `placeProvStrip`. A failed fetch becomes the failure line
- * with a retry only where a placeholder promised a strip; on a `prs:`-only
- * page, which rendered none, it stays silent.
+ * Who may write is decided once: the NEWEST load for the page still open.
+ * Loads overlap when the reader leaves and returns before the first answer, or
+ * a Stamp refetch races the page's own load — same relPath, so a relPath guard
+ * alone lets both through. An older answer is dropped; the newest writes
+ * through `placeProvStrip`. A failed fetch is the failure line only where a
+ * placeholder promised a strip; a `prs:`-only page stays silent.
  */
 export async function loadProvStrip(relPath: string): Promise<void> {
   const seq = ++provLoadSeq;
@@ -464,34 +466,34 @@ export async function loadProvStrip(relPath: string): Promise<void> {
     if (res.ok) {
       const data = (await res.json()) as WikiPageProvenance | null;
       prov = data?.provenance;
-      next = prov ? provStripHtml(prov, deps.jiraKeys()) : "";
+      next = prov ? provStripHtml(prov, deps.jiraKeys(), {}, railLanguage()) : "";
     }
-  } catch {
-    /* falls through to the unavailable line */
-  }
+  } catch {} // the unavailable line; an answer the strip could not render is none
   // An aborted load was retired on purpose: it never writes the failure line.
   if (ctl.signal.aborted) return;
   if (provLoadAbort === ctl) provLoadAbort = null;
   if (deps.currentRelPath() !== relPath || seq !== provLoadSeq) return;
-  // Connections is the fetch's second consumer, under the same guard.
+  // Connections and the effort line's cost (D2) consume it too, same guard. The
+  // card holds an answer only where the strip placed a line built from it.
   if (prov) adoptIssueRows(prov);
   if (next) {
     placeProvStrip(next);
-    return;
+    holdHeadCost(relPath, prov!);
+  } else if (document.querySelector(".wiki-prov-strip.wiki-prov-pending")) {
+    // Nothing to show, or nothing came back: only a PLACEHOLDER is replaced. A
+    // real strip stays with its held answer (a Stamp refetch of a page that now
+    // resolves to no keys must not take the strip, chain and Stamp button with
+    // it), and a bare head stays bare.
+    placeProvStrip(next === null ? provUnavailableHtml(railLanguage()) : "");
+    holdHeadCost(relPath, null);
   }
-  // Nothing to show, or nothing came back. Either one may only replace a
-  // PLACEHOLDER: a real strip stays (the Stamp refetch re-reads a page that
-  // just resolved to no keys — the same state that answered its POST with no
-  // block — and a successful write must not make the strip, the chain and the
-  // Stamp button vanish), and a bare head stays bare.
-  if (!document.querySelector(".wiki-prov-strip.wiki-prov-pending")) return;
-  placeProvStrip(next === null ? provUnavailableHtml() : "");
+  deps.repaintHeadCard();
 }
 
 /** The retry on a failed load: back to the placeholder, then the fetch again. */
 export function retryProvStrip(): void {
   if (!document.querySelector(".wiki-prov-strip.wiki-prov-unavailable") || !deps.currentRelPath()) return;
-  placeProvStrip(provPendingHtml());
+  placeProvStrip(provPendingHtml(railLanguage()));
   void loadProvStrip(deps.currentRelPath()!);
 }
 
@@ -501,8 +503,10 @@ export function retryProvStrip(): void {
 function redrawProvStrip(provenance: ProvenancePayload): void {
   provLoadSeq += 1;
   abortProvLoad();
-  placeProvStrip(provStripHtml(provenance, deps.jiraKeys()));
+  placeProvStrip(provStripHtml(provenance, deps.jiraKeys(), {}, railLanguage()));
   adoptIssueRows(provenance);
+  holdHeadCost(deps.currentRelPath() ?? "", provenance);
+  deps.repaintHeadCard();
 }
 
 /** Take a provenance block's whole issue rows (and its `stampable`) into
