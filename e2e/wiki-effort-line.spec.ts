@@ -6,7 +6,8 @@
  * repaint, and the state survives a reload and a `v` switch per lens; the cost
  * lands before or after the map, after a Stamp redraw, never on the wrong
  * page; partial and unreachable answers; a `no` wiki in Norwegian, an `en`
- * wiki in English; the effort page's own strip unchanged.
+ * wiki in English; the effort page's own strip unchanged; the card's cost and
+ * the strip's line from one answer (a failed refetch, a strip that throws).
  *
  * SPAWN ENV: `e2eEnv()` blanks the platform tokens and the instance-profile
  * flags; the server reads only the throwaway roots below.
@@ -318,5 +319,41 @@ test.describe("Wiki reader: the ARBEIDET line (D2–D4)", () => {
     await expect(strip.locator(".wiki-ef-h")).toHaveText("Activity, last 28 days");
     await expect(strip.locator(".wiki-ef-legend")).toContainText("Darker means more commits");
     await expect(strip.locator(".wiki-ef-strip-foot span").last()).toHaveText(/^\d{4}-\d{2}-\d{2}$/);
+  });
+  test("8. the card's cost is the strip's: a failed refetch keeps both", async ({ page }) => {
+    // Stamp answers 200 with no block, so the strip refetches; that refetch
+    // fails. The strip keeps its line (a real strip stays), so the card keeps
+    // the cost read off it.
+    const ghost = {
+      ref: sess(9), provider: "claude-code", id: "9", title: null, host: null, first: null, last: null, cost: 4, messages: null, model: null,
+      delegatedCost: null, missing: false, unresolved: false, invalid: false, ghost: { via: "pr", through: "#553", stampRef: sess(9) },
+    };
+    let gets = 0;
+    await page.route("**/api/wiki/page/provenance?**", (route) =>
+      ++gets === 1
+        ? route.fulfill({ contentType: "application/json", body: JSON.stringify(prov(2, 2, 12.5, "ok", { ghosts: [ghost], stampable: true })) })
+        : route.fulfill({ status: 500, body: "{}" }),
+    );
+    await page.route("**/api/wiki/provenance/stamp", (route) => route.fulfill({ contentType: "application/json", body: "{}" }));
+    await open(page, "plans/c.mdx", { lens: "all" });
+    await expect(costText(page)).toHaveText("$12.50 · 2 økter skrev siden");
+    await page.locator("[data-prov-toggle]").click();
+    const refetched = page.waitForResponse((r) => r.url().includes("/api/wiki/page/provenance") && r.status() === 500);
+    await page.locator("[data-prov-stamp]").click();
+    await refetched;
+    await page.waitForTimeout(300);
+    await expect(page.locator(".wiki-prov-cost")).toContainText("$12.50");
+    await expect(costText(page)).toHaveText("$12.50 · 2 økter skrev siden");
+  });
+
+  test("9. the card's cost is the strip's: an answer the strip cannot render shows neither", async ({ page }) => {
+    // `jira: null` throws in the Jira row: the placeholder becomes the failure
+    // line, and the card shows no cost either.
+    await stubProv(page, { "plans/c.mdx": prov(2, 2, 12.5, "ok", { jira: null }) });
+    await open(page, "plans/c.mdx", { lens: "all" });
+    await expect(page.locator(".wiki-prov-unavailable")).toHaveText("opphav ikke hentet · prøv igjen");
+    await expect(line(page)).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(cost(page)).toHaveCount(0);
   });
 });

@@ -48,6 +48,9 @@ describe("head card words (D4)", () => {
     expect(no.headOver("$9.00", 2, 3)).toBe("$9.00 · 2 av 3 økter priset");
     expect(no.headPartial("$9.00", 2, 3)).toBe("≥ $9.00 · 2 av 3 økter");
     expect(COST_WORDS.en.headComplete("$157.67", 7)).toBe("$157.67 · the 7 sessions that wrote this page");
+    // The backfill day reads dd.mm on no, as `cardDay` prints it; en keeps the day as written.
+    expect(no.backfilled("2026-10-14")).toBe(" · utledet fra historikken 14.10");
+    expect(COST_WORDS.en.backfilled("2026-10-14")).toBe(" · inferred from history 2026-10-14");
   });
 
   test("cardDay: dd.mm on no, the day as written on en", () => {

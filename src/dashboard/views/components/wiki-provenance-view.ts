@@ -45,7 +45,7 @@ import { escHtml as esc } from "./escape.ts";
 import { fmtCost } from "./fmt-cost.ts";
 import { relationsCount } from "../../../wiki/trackers/types.ts";
 import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
-import { COST_WORDS, countOf } from "../../../format/quiet-header.ts";
+import { COST_WORDS, countOf, PROV_LINE_WORDS } from "../../../format/quiet-header.ts";
 import type { QuestionLanguage as Lang } from "../../../format/question-labels.ts";
 
 /**
@@ -506,14 +506,10 @@ function jiraKeyFilterable(key: string, known?: Record<string, number> | null): 
  * the facet does not hold gets neither, and says why in its `title`, because the
  * browse URL for a non-key is as dead as the filter (see `jiraKeyFilterable`).
  */
-/** What the placeholder strip says while `GET /api/wiki/page/provenance` is in
- *  flight. The page is already readable above it; this line only says the
- *  chain is coming, so it stays as short as a caption. */
-export const PROV_PENDING_COPY = "loading provenance…";
-/** What the placeholder becomes when the fetch fails outright (network, a 5xx).
- *  A degraded LEDGER is not this — that answers 200 with bare chips and its own
- *  reason; this is the one case where nothing at all came back. */
-export const PROV_UNAVAILABLE_COPY = "provenance not loaded";
+// The placeholder's words (`PROV_LINE_WORDS.pending`) say only that the chain
+// is coming, as short as a caption; `unavailable` is the fetch failing outright
+// (network, a 5xx). A degraded LEDGER is not that — it answers 200 with bare
+// chips and its own reason; this is the one case where nothing came back.
 
 /**
  * The strip a page renders BEFORE its provenance is known: the same
@@ -525,16 +521,13 @@ export const PROV_UNAVAILABLE_COPY = "provenance not loaded";
  * (`provStripHtml` returns "" with no Jira row and no cost line), and a spinner
  * that then vanishes and shifts the article is worse than no spinner.
  */
-export function provPendingHtml(): string {
+export function provPendingHtml(lang: Lang = "en"): string {
   return (
     `<div class="wiki-prov-strip wiki-prov-pending" aria-busy="true">` +
     `<span class="wiki-prov-cost"><span class="wiki-prov-spinner" aria-hidden="true"></span>` +
-    `${esc(PROV_PENDING_COPY)}</span></div>`
+    `${esc(PROV_LINE_WORDS[lang].pending)}</span></div>`
   );
 }
-
-/** The retry control's label on the failed state. */
-const PROV_RETRY_LABEL = "retry";
 
 /**
  * The placeholder's state when the fetch itself failed: the reason and a retry.
@@ -542,11 +535,12 @@ const PROV_RETRY_LABEL = "retry";
  * so without a way to fetch again a failed load costs the reader the Stamp
  * affordance until a reload.
  */
-export function provUnavailableHtml(): string {
+export function provUnavailableHtml(lang: Lang = "en"): string {
+  const w = PROV_LINE_WORDS[lang];
   return (
     `<div class="wiki-prov-strip wiki-prov-unavailable">` +
-    `<span class="wiki-prov-cost">${esc(PROV_UNAVAILABLE_COPY)} · ` +
-    `<button type="button" class="wiki-prov-retry" data-prov-retry>${esc(PROV_RETRY_LABEL)}</button>` +
+    `<span class="wiki-prov-cost">${esc(w.unavailable)} · ` +
+    `<button type="button" class="wiki-prov-retry" data-prov-retry>${esc(w.retry)}</button>` +
     `</span></div>`
   );
 }
@@ -890,16 +884,22 @@ function markQuotas(counts: number[], cap: number): number[] {
  *  {@link markQuotas}. The vocabulary is open — `data-mark` names the kind, so a
  *  later kind (a session the ledger links but the page never stamped) is a
  *  value, not a rewrite: it joins the counts array and gets a share of its own. */
-function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
+function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions, lang: Lang): string {
+  const w = PROV_LINE_WORDS[lang];
   const sessionMarks: string[] = [];
   const ghostMarks: string[] = [];
   const mergeMarks: string[] = [];
   const sessionMark = (chip: ProvenanceSessionChip, ghost: boolean): string => {
     const v = chipView(chip, p.ledger);
-    const when = sessionWhen(chip, opts.timeZone);
-    const what = v.bareCopy ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
+    // On a `no` wiki the stamps read dd.mm and a bare reason in Norwegian (D4);
+    // the chain rows keep theirs.
+    const stamp = sessionWhen(chip, opts.timeZone);
+    const when = w.bare ? stamp.replace(/(\d{2})-(\d{2})/g, "$2.$1") : stamp;
+    const reason = bareChipReason(chip);
+    const bare = reason && w.bare ? w.bare[reason === "unresolved" && !p.ledger.configured ? "unconfigured" : reason] : v.bareCopy;
+    const what = bare ?? `${v.titleFull || chip.id}${v.costLabel ? ` — ${v.costLabel}` : ""}`;
     // What the mark is first (D10 in mimir plans/muninn-wiki-page-header-more), then which one.
-    const why = ghost ? "○ dashed: a session linked by the ledger, not stamped on this page · " : "○ an agent session that wrote this page · ";
+    const why = ghost ? w.ghost : w.session;
     return (
       `<span class="wiki-prov-mark wiki-prov-mark-${ghost ? "ghost" : "session"}"` +
       ` data-mark="${ghost ? "ghost" : "session"}"` +
@@ -912,11 +912,11 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
   for (const chip of p.ghosts ?? []) ghostMarks.push(sessionMark(chip, true));
   for (const merge of p.merges ?? []) {
     const coordinate = mergeCoordinate(merge.url);
-    const label = merge.prNumber === null ? "a merge" : `#${merge.prNumber}`;
+    const label = merge.prNumber === null ? w.aMerge : `#${merge.prNumber}`;
     const where = coordinate ? `${coordinate.repo} ` : "";
     mergeMarks.push(
       `<span class="wiki-prov-mark wiki-prov-mark-merge" data-mark="merge"` +
-        ` title="▪ a merged pull request · merged ${esc(where + label)}">▪</span>`,
+        ` title="${esc(w.merge(where + label))}">▪</span>`,
     );
   }
   const byKind = [sessionMarks, ghostMarks, mergeMarks];
@@ -932,7 +932,7 @@ function marksHtml(p: ProvenancePayload, opts: ChainRenderOptions): string {
     // only thing it says — and the chain below lists every one of them.
     html +=
       `<span class="wiki-prov-mark wiki-prov-mark-more" data-mark="more"` +
-      ` title="${esc(`${plural(rest, "more event")} — open the line to see ${rest === 1 ? "it" : "them"}`)}">` +
+      ` title="${esc(w.more(rest))}">` +
       `+${rest}</span>`;
   }
   return html + `</span>`;
@@ -959,7 +959,7 @@ export function provLineHtml(p: ProvenancePayload, opts: ChainRenderOptions = {}
     `<button type="button" class="wiki-prov-line" data-prov-toggle` +
     ` aria-expanded="false" aria-controls="${CHAIN_ID}">` +
     `<span class="wiki-prov-cost">${esc(sentence)}</span>` +
-    marksHtml(p, opts) +
+    marksHtml(p, opts, lang) +
     (hint ? `<span class="wiki-prov-ghost-hint">${esc(hint)}</span>` : "") +
     `<span class="wiki-prov-caret" aria-hidden="true">▾</span>` +
     `</button>`

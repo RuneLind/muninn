@@ -392,7 +392,7 @@ export const COST_WORDS: Record<
     nonePriced: (n) => (n === 1 ? "1 økt skrev siden — ledgeren har den ikke" : `${n} økter skrev siden — ledgeren har ingen av dem`),
     over: (n, usd, m) => `${n === 1 ? "økten" : `de ${n} øktene`} som skrev siden kostet ${usd} til sammen for ${m} av ${n}`,
     complete: (n, usd) => `${n === 1 ? "økten" : `de ${n} øktene`} som skrev siden kostet ${usd} til sammen`,
-    backfilled: (d) => ` · utledet fra historikken ${d}`,
+    backfilled: (d) => ` · utledet fra historikken ${cardDay(d, "no")}`,
     headComplete: (usd, n) => `${usd} · ${n} ${n === 1 ? "økt" : "økter"} skrev siden`,
     headOver: (usd, m, n) => `${usd} · ${m} av ${n} økter priset`,
     headPartial: (usd, m, n) => `≥ ${usd} · ${m} av ${n} økter`,
@@ -414,5 +414,38 @@ export const COST_WORDS: Record<
     headComplete: (usd, n) => `${usd} · the ${n === 1 ? "session" : `${n} sessions`} that wrote this page`,
     headOver: (usd, m, n) => `${usd} · ${m} of ${n} sessions priced`,
     headPartial: (usd, m, n) => `≥ ${usd} · ${m} of ${n} sessions`,
+  },
+};
+
+/** The rest of the provenance cost line (D4): the placeholder, the failure
+ *  line and every mark's title. `bare` is a bare chip's reason in the mark's
+ *  title; `null` on `en`, which keeps the chain rows' own copy. */
+export const PROV_LINE_WORDS: Record<
+  Lang,
+  {
+    pending: string; unavailable: string; retry: string; session: string; ghost: string; aMerge: string;
+    merge: (pr: string) => string;
+    more: (n: number) => string;
+    bare: Record<"invalid" | "missing" | "unresolved" | "unconfigured", string> | null;
+  }
+> = {
+  no: {
+    pending: "henter opphav…", unavailable: "opphav ikke hentet", retry: "prøv igjen",
+    session: "○ en agentøkt som skrev siden · ", ghost: "○ stiplet: en økt ledgeren knytter til siden, ikke stemplet på den · ", aMerge: "en fletting",
+    merge: (pr) => `▪ en flettet pull request · flettet ${pr}`,
+    more: (n) => `${n} ${n === 1 ? "hendelse" : "hendelser"} til — åpne linjen for å se ${n === 1 ? "den" : "dem"}`,
+    bare: {
+      invalid: "ikke en økt-id — skadet frontmatter",
+      missing: "ikke i ledgeren — ryddet bort, eller fra en annen maskin",
+      unresolved: "ikke slått opp — claude-usage svarte ikke",
+      unconfigured: "ikke slått opp — ingen claude-usage på denne maskinen",
+    },
+  },
+  en: {
+    pending: "loading provenance…", unavailable: "provenance not loaded", retry: "retry",
+    session: "○ an agent session that wrote this page · ", ghost: "○ dashed: a session linked by the ledger, not stamped on this page · ", aMerge: "a merge",
+    merge: (pr) => `▪ a merged pull request · merged ${pr}`,
+    more: (n) => `${n === 1 ? "1 more event" : `${n} more events`} — open the line to see ${n === 1 ? "it" : "them"}`,
+    bare: null,
   },
 };

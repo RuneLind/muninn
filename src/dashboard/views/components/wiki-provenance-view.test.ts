@@ -19,7 +19,10 @@ import {
   jiraChipView,
   money,
   providerGlyph,
+  provLineHtml,
+  provPendingHtml,
   provStripHtml,
+  provUnavailableHtml,
   railListHtml,
   stripChipViews,
 } from "./wiki-provenance-view.ts";
@@ -130,5 +133,73 @@ describe("headCostText: costLine's nine states", () => {
     // English is the default and unchanged.
     expect(costLine(rows[0]![1])).toBe("the 2 sessions that wrote this page cost $3.00 in total");
     expect(costLine(rows[3]![1])).toBe("the ledger links 1 session through #553 — $5.00");
+  });
+});
+
+// D4: the rest of the provenance cost line follows the wiki's language too —
+// the placeholder, the failure line, the backfill day and every mark's title.
+// `en` is pinned to the bytes it rendered before.
+describe("the cost line's other words (D4)", () => {
+  const asked = { asked: true, reachable: true, partial: false, configured: true };
+  const merge = (prNumber: number | null, url: string | null) =>
+    ({ sessionId: "abc", repo: "/r", prNumber, url, subject: null, mergedAt: null, merged: true }) as unknown as NonNullable<ProvenancePayload["merges"]>[number];
+  const many = payload({
+    sessions: [
+      chip({ cost: 1, title: "Build", first: "2026-11-30", last: "2026-12-02" }),
+      ...Array.from({ length: 24 }, (_, i) => chip({ ref: `claude-code:s${i}`, id: `s${i}`, cost: 1 })),
+      chip({ ref: "claude-code:m", id: "m", missing: true }),
+    ],
+    ghosts: [chip({ ref: "claude-code:g", id: "g", cost: 2, ghost: { via: "pr", through: "#5" } } as Partial<ProvenanceSessionChip>)],
+    merges: [merge(553, "https://github.com/o/r/pull/553"), merge(null, null)],
+    totalCost: 25,
+    costedSessions: 25,
+    ledger: asked,
+  });
+  const titles = (html: string) => [...html.matchAll(/data-mark="(\w+)" title="([^"]*)"/g)].map((m) => `${m[1]}: ${m[2]}`);
+
+  test("the backfilled tail reads dd.mm on no, the day as written on en", () => {
+    const p = payload({ sessions: [chip({ cost: 1 })], totalCost: 1, costedSessions: 1, ledger: asked, backfilled: "2026-10-14" });
+    expect(costLine(p, "no")).toBe("økten som skrev siden kostet $1.00 til sammen · utledet fra historikken 14.10");
+    expect(headCostText(p, "no")!.title).toBe("økten som skrev siden kostet $1.00 til sammen · utledet fra historikken 14.10");
+    expect(costLine(p, "en")).toBe("the 1 session that wrote this page cost $1.00 in total · inferred from history 2026-10-14");
+  });
+
+  test("the placeholder and the failure line in Norwegian; en unchanged", () => {
+    expect(provPendingHtml("no")).toContain("henter opphav…</span>");
+    expect(provPendingHtml("no")).not.toContain("provenance");
+    expect(provUnavailableHtml("no")).toContain("opphav ikke hentet · ");
+    expect(provUnavailableHtml("no")).toContain(">prøv igjen</button>");
+    expect(provPendingHtml()).toBe(
+      `<div class="wiki-prov-strip wiki-prov-pending" aria-busy="true"><span class="wiki-prov-cost"><span class="wiki-prov-spinner" aria-hidden="true"></span>loading provenance…</span></div>`,
+    );
+    expect(provUnavailableHtml()).toBe(
+      `<div class="wiki-prov-strip wiki-prov-unavailable"><span class="wiki-prov-cost">provenance not loaded · <button type="button" class="wiki-prov-retry" data-prov-retry>retry</button></span></div>`,
+    );
+  });
+
+  test("every mark's title in the cost line speaks Norwegian on a no wiki, dates dd.mm", () => {
+    const no = titles(provLineHtml(many, {}, "no"));
+    expect(no[0]).toBe("session: ○ en agentøkt som skrev siden · 30.11 → 02.12 · Build — $1.00");
+    expect(no).toContain("ghost: ○ stiplet: en økt ledgeren knytter til siden, ikke stemplet på den · g — $2.00");
+    expect(no).toContain("merge: ▪ en flettet pull request · flettet o/r #553");
+    expect(no).toContain("merge: ▪ en flettet pull request · flettet en fletting");
+    expect(no.at(-1)).toBe("more: 5 hendelser til — åpne linjen for å se dem");
+    const one = payload({ sessions: [chip({ id: "m", missing: true })], ledger: asked });
+    expect(titles(provLineHtml(one, {}, "no"))).toEqual(["session: ○ en agentøkt som skrev siden · ikke i ledgeren — ryddet bort, eller fra en annen maskin"]);
+    const unconfigured = payload({ sessions: [chip({ id: "u", unresolved: true })] });
+    expect(titles(provLineHtml(unconfigured, {}, "no"))).toEqual(["session: ○ en agentøkt som skrev siden · ikke slått opp — ingen claude-usage på denne maskinen"]);
+    expect(titles(provLineHtml(unconfigured, {}, "en"))).toEqual(["session: ○ an agent session that wrote this page · not looked up — no claude-usage on this host"]);
+    expect(no.join("\n")).not.toMatch(/session that|dashed|merged pull|more event|a merge|not in the ledger/);
+  });
+
+  test("en mark titles are unchanged", () => {
+    const en = titles(provLineHtml(many, {}, "en"));
+    expect(en[0]).toBe("session: ○ an agent session that wrote this page · 11-30 → 12-02 · Build — $1.00");
+    expect(en).toContain("ghost: ○ dashed: a session linked by the ledger, not stamped on this page · g — $2.00");
+    expect(en).toContain("merge: ▪ a merged pull request · merged o/r #553");
+    expect(en).toContain("merge: ▪ a merged pull request · merged a merge");
+    expect(en.at(-1)).toBe("more: 5 more events — open the line to see them");
+    const one = payload({ sessions: [chip({ id: "m", missing: true })], ledger: asked });
+    expect(titles(provLineHtml(one, {}, "en"))).toEqual(["session: ○ an agent session that wrote this page · not in the ledger — reaped, or from another host"]);
   });
 });

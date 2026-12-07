@@ -1358,7 +1358,7 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lan
   // facet can actually serve (see `provStripHtml`).
   // The placeholder only where a strip is certain — see `provPendingHtml`.
   // A `prs:`-only page still fetches; its strip, if any, is inserted on arrival.
-  if (provenancePending && provenanceStripCertain(m)) head += provPendingHtml();
+  if (provenancePending && provenanceStripCertain(m)) head += provPendingHtml(lang);
   head += "</div>"; // «Om siden»
   // The SERIES strip is a block about the page's place in the work, not a
   // chip, and not part of «Om siden»: its lens rule is its own.
