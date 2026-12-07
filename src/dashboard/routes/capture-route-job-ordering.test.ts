@@ -36,7 +36,11 @@ import { __setClaudeCliVersionForTest } from "../../ai/tool-surface.ts";
 // enough for `--restricted`, so a runner without `claude` gets the same answer.
 beforeAll(() => __setClaudeCliVersionForTest("2.1.304"));
 afterAll(() => __setClaudeCliVersionForTest(undefined));
-import { configure, type LogRecord } from "@logtape/logtape";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
+// A test below configures LogTape with no teardown of its own: leave it unconfigured for the next file.
+afterAll(async () => {
+  await reset();
+});
 import { Hono } from "hono";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

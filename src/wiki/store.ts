@@ -48,6 +48,7 @@ import { parseEmbedAttrs, resolveEmbedRelPath } from "../format/embed.ts";
 import { buildWikiGitDates, type MetadataFilterOutcome, type TouchRecord } from "./git-dates.ts";
 import { isLivingPage, resolveStatusLineHits, statusLineCandidates, type StatusLineCandidate, type StatusLineHit } from "./stale.ts";
 import { isMarkdownWikiPath, splitFrontmatter } from "./page-text.ts";
+import { normalizeSpelling } from "./cross-wiki.ts";
 import { isReadonlyWikiRoot, WIKI_READONLY_ROOTS_ENV } from "./readonly.ts";
 import { normalizeJiraKey } from "./provenance.ts";
 import { normalizeRelPath } from "./rel-path.ts";
@@ -214,6 +215,15 @@ export interface WikiReaderConfig {
    * `readWikiReaderConfig` always sets it.
    */
   language?: QuestionLanguage;
+  /**
+   * How pages in OTHER wikis spell this wiki's root in a path (`rootAliases`):
+   * `["huginn-nav/wiki"]` makes `huginn-nav/wiki/concepts/X.md` a path into
+   * this wiki wherever its root lies on the serving machine (`cross-wiki.ts`).
+   * `/`-separated, no leading or trailing `/`. The registered root's own tail
+   * is always a spelling; this adds to it. Absent ⇒ none. A value that is not
+   * a list of strings warns and is ignored.
+   */
+  rootAliases?: string[];
   /**
    * The full names of the page's ids (`idLabels`, D12): prefix letters →
    * `{one, other}`, e.g. `{"D": {"one": "Beslutning", "other": "beslutninger"}}`.
@@ -2307,6 +2317,12 @@ export async function readWikiReaderConfig(root: string): Promise<WikiReaderConf
   if (whatsNew.warning) {
     log.warn("{file} at {root}: {key} {reason}", { file: WIKI_READER_CONFIG_FILE, root, key: "whatsNew", reason: whatsNew.warning });
   }
+  if (obj.rootAliases !== undefined && !isStringArray(obj.rootAliases)) {
+    log.warn("{file} at {root}: {key} {reason}", { file: WIKI_READER_CONFIG_FILE, root, key: "rootAliases", reason: "is not an array of path strings: ignoring it" });
+  }
+  const rootAliases = isStringArray(obj.rootAliases)
+    ? [...new Set(obj.rootAliases.map(normalizeSpelling).filter((a) => a.length > 0 && a.split("/").every((seg) => seg !== "." && seg !== "..")))]
+    : [];
   const discuss = parseDiscussReaderConfig(obj.discuss);
   if (discuss.warning) {
     log.warn("{file} at {root}: {key} {reason}", { file: WIKI_READER_CONFIG_FILE, root, key: "discuss", reason: discuss.warning });
@@ -2333,6 +2349,7 @@ export async function readWikiReaderConfig(root: string): Promise<WikiReaderConf
     activity: activity.weights,
     cullLabels: cull.labels,
     language: language.language,
+    ...(rootAliases.length ? { rootAliases } : {}),
     idLabels: idLabels.labels,
     defaultLens: defaultLens.lens,
     roleKeys: roleKeys.keys,

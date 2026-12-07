@@ -40,6 +40,7 @@ import { wikiToolsFlag } from "./wiki-read-slice.ts";
 import { readRelatedOrder, writeRelatedOrder } from "./wiki-recents-store.ts";
 import type { ProvenancePayload } from "../../../wiki/provenance.ts";
 import type { PageAnswersInfo } from "./wiki-answer-cards.ts";
+import type { TwinLink } from "./wiki-quiet-header.ts";
 import type { ReaderPayload } from "../../../wiki/render.ts";
 import { adoptLiveFactIssues, type LiveFactsPayload } from "./wiki-live-facts.ts";
 import type { RelatedOrder } from "./wiki-recents.ts";
@@ -95,6 +96,9 @@ export interface WikiPageDetail {
    *  this key here at all". The block itself never rides on this payload: the
    *  join reaches claude-usage and huginn, and a page open must not wait on it. */
   provenancePending?: boolean;
+  /** The page's twins: pages in other wikis its `sister:` names, with their
+   *  reader URLs (`WikiTwin`, `src/wiki/cross-wiki.ts`). ABSENT on a page with none. */
+  twins?: TwinLink[];
   /** Connections' issue rows, index-local half. ABSENT on a page with none and
    *  on every page of a wiki with no tracker. The deferred provenance block
    *  carries the whole row and replaces these when it lands. */

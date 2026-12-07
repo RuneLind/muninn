@@ -96,6 +96,7 @@ Pages and routes:
 - Fact-check claim retry (`GET /api/wiki/factcheck/claim`) [trap]
 - Waiting on you (`next-moves.ts`, `WikiPageMeta.movesYou`) [trap]
 - Line-ref chips (`code-refs.ts`)
+- Cross-wiki paths (`cross-wiki.ts`) [trap]
 - Query files (`page-files.ts`) [trap]
 - ⧉ Copy path (breadcrumb) [trap]
 - ⇪ Felles — publish to melosys-felles (`felles-publish.ts`, `POST /api/wiki/felles-publish`, `GET /api/wiki/felles-status`) [trap]

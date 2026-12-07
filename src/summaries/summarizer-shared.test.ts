@@ -1,5 +1,5 @@
 import { afterAll, test, expect, describe } from "bun:test";
-import { configure, type LogRecord } from "@logtape/logtape";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   buildSummarySystemPrompt,
   captureTraceName,
@@ -243,7 +243,7 @@ describe("ingestSummary behaves as it did before the shared POST", () => {
     try {
       await run();
     } finally {
-      await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
+      await reset();
     }
     return records.filter((r) => r.level === "warning").map((r) => String(r.rawMessage));
   }
@@ -665,7 +665,7 @@ describe("runCaptureOneShot", () => {
       await new Promise((r) => setTimeout(r, 50));
       expect(records).toEqual([]);
     } finally {
-      await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
+      await reset();
     }
   });
 
@@ -771,7 +771,7 @@ describe("runCaptureOneShot", () => {
       const line = records.find((r) => r.category.join("/") === "muninn/summaries/capture" && String(r.message.join("")).includes("closing takeaway"));
       expect(line?.properties.outcome).toBe("removed");
     } finally {
-      await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
+      await reset();
     }
   });
 });
@@ -836,7 +836,7 @@ test("ingestSummary sizes and logs a multi-byte body in BYTES, not in code units
     });
   } finally {
     restore();
-    await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
+    await reset();
   }
 
   const line = records.find((r) => String(r.message.join("")).includes("Ingesting"));
