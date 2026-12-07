@@ -1,4 +1,4 @@
-import { configure, type LogRecord } from "@logtape/logtape";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -196,7 +196,7 @@ describe("a failing target wiki is logged once per error", () => {
     try {
       await run();
     } finally {
-      await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
+      await reset();
     }
     return records.filter((r) => r.level === "warning").map((r) => String(r.properties.error));
   }

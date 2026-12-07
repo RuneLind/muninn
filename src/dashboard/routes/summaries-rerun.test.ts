@@ -29,7 +29,7 @@ import { __setClaudeCliVersionForTest } from "../../ai/tool-surface.ts";
 // enough for `--restricted`, so a runner without `claude` gets the same answer.
 beforeAll(() => __setClaudeCliVersionForTest("2.1.304"));
 afterAll(() => __setClaudeCliVersionForTest(undefined));
-import { configure, type LogRecord } from "@logtape/logtape";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { Hono } from "hono";
 import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -433,11 +433,7 @@ describe("the pinned title and category", () => {
       expect(line).toBeDefined();
       expect(line!.properties.docId).toBe(DOC_ID);
     } finally {
-      await configure({
-        sinks: {},
-        loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }],
-        reset: true,
-      });
+      await reset();
     }
   });
 });
@@ -1032,11 +1028,7 @@ describe("the save's warns", () => {
     try {
       await run(records);
     } finally {
-      await configure({
-        sinks: {},
-        loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }],
-        reset: true,
-      });
+      await reset();
     }
   }
   const warnsFor = (records: LogRecord[], docId: string) =>
