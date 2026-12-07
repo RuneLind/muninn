@@ -7,6 +7,7 @@
  * Split so the decisions are unit-tested without a browser: happy-dom parses the
  * captured HTML here through a private `Window` (no globals installed).
  */
+import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
@@ -35,6 +36,8 @@ export const CHROME_SELECTORS = [
   // they paint from the work map after load and link back into the reader.
   ".wiki-effort-card",
   ".wiki-series-head",
+  // An Explained mark: says the passage was discussed and opens a reader card.
+  "[data-explained-mark]",
 ];
 
 /** Controls the exported page wires up itself; every other button or field is disabled. */
@@ -187,20 +190,25 @@ export function parseCss(src: string): RuleNode[] {
 /** A stylesheet as the browser half sees it: `document.styleSheets` entries. */
 export interface SheetLike {
   href: string | null;
-  ownerNode: { textContent: string | null } | null;
+  ownerNode: { textContent: string | null; closest?: (sel: string) => unknown } | null;
 }
 
 /**
  * Each stylesheet's source text: a linked sheet through `fetchText`, an inline one
  * read from its node. A linked sheet that fails to load (blocked, cross-origin) reads
- * as empty, so it costs its own rules and not the export. Runs in the page
+ * as empty, so it costs its own rules and not the export. A `<style>` inside
+ * `#articleWrap` (a diagram SVG's own) reads as empty too: it travels inside the
+ * article already, and its text is the page's, not the reader's. Runs in the page
  * (`page.evaluate` of its source), so it is self-contained.
  */
 export async function sheetSources(sheets: ArrayLike<SheetLike>, fetchText: (href: string) => Promise<string>): Promise<string[]> {
   return Promise.all(
-    Array.from(sheets, (sheet) =>
-      sheet.href ? fetchText(sheet.href).catch(() => "") : Promise.resolve(sheet.ownerNode?.textContent ?? ""),
-    ),
+    Array.from(sheets, (sheet) => {
+      if (sheet.href) return fetchText(sheet.href).catch(() => "");
+      const node = sheet.ownerNode;
+      if (!node || (typeof node.closest === "function" && node.closest("#articleWrap"))) return Promise.resolve("");
+      return Promise.resolve(node.textContent ?? "");
+    }),
   );
 }
 
@@ -301,10 +309,43 @@ export function restoreMermaid(html: string, svgs: readonly string[], render: (i
   });
 }
 
-/** What the export does with a link: keep it (in-page), open it in a new tab (external), or turn it to text (into the local reader). */
+/**
+ * Whether an absolute http(s) URL points at a muninn reader or a machine the
+ * receiver cannot reach: a loopback, unspecified, private, link-local or CGNAT
+ * (Tailscale) address, `localhost` or a dotless LAN name, a `.local`, `.lan`,
+ * `.internal`, `.home.arpa` or `.ts.net` name, or the reader's own path (`/wiki`
+ * with a `wiki`, `relPath`, `page` or `path` query) on any host. False for a
+ * non-http value. Shared by {@link linkFate} and {@link selfCheck}; runs in the
+ * page as its source too, so it is self-contained.
+ */
+export function isReaderUrl(href: string): boolean {
+  if (!/^https?:\/\//i.test(href)) return false;
+  let u: URL;
+  try {
+    u = new URL(href);
+  } catch {
+    return true;
+  }
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (/^\/wiki\/?$/.test(u.pathname) && ["wiki", "relPath", "page", "path"].some((k) => u.searchParams.has(k))) return true;
+  if (host.startsWith("[")) {
+    const v6 = host.slice(1, -1);
+    return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("::ffff:");
+  }
+  if (!host.includes(".")) return true;
+  if (/(^|\.)localhost$|\.(local|lan|internal|home\.arpa|ts\.net)$/.test(host)) return true;
+  // The URL parser has already turned 127.1, 0x7f.1 and 2130706433 into dotted quads.
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  if (!v4) return false;
+  const a = Number(v4[1]);
+  const b = Number(v4[2]);
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+/** What the export does with a link: keep it (in-page), open it in a new tab (external), or turn it to text (a reader or private host, {@link isReaderUrl}). */
 export function linkFate(href: string): "keep" | "external" | "dead" {
   if (href.startsWith("#")) return "keep";
-  if (/^https?:\/\//.test(href) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(href)) return "external";
+  if (/^https?:\/\//i.test(href) && !isReaderUrl(href)) return "external";
   return "dead";
 }
 
@@ -490,6 +531,15 @@ export const THEME_MODES: ReadonlyArray<readonly [theme: string, palette: string
   ["dark", SYSTEM_PALETTES.dark, "☾ Dark"],
 ];
 
+/** Marks the exporter's own script, the one inline script {@link selfCheck} passes. */
+export const EXPORT_SCRIPT_ATTR = "data-export-script";
+
+/** CSS made safe for the head `<style>`: a closing style tag in it, any case, is
+ *  escaped (`<\/style`), so no text in the CSS can end the element. */
+export function escapeStyleText(css: string): string {
+  return css.replace(/<\/(style)/gi, "<\\/$1");
+}
+
 /** The standalone document: pruned reader CSS, a centered card, the theme button and the controls' script. */
 export function buildStandaloneHtml(o: StandaloneInput): string {
   const lang = o.lang ?? "en";
@@ -504,7 +554,7 @@ export function buildStandaloneHtml(o: StandaloneInput): string {
 <meta name="description" content="${escapeHtml(o.description)}">
 <meta name="generator" content="muninn scripts/wiki-export-html.ts from ${escapeHtml(o.source)}">
 <style>
-${o.css}
+${escapeStyleText(o.css)}
 /* --- standalone shell --- */
 html, body { margin: 0; }
 body { background: var(--bg-page); }
@@ -542,7 +592,7 @@ ${o.headHtml}
 ${o.articleHtml}
 </div></div>
 <p class="export-foot">Exported ${escapeHtml(o.date)} from ${escapeHtml(o.source)}.</p>
-<script>
+<script ${EXPORT_SCRIPT_ATTR}>
 ${script}
 </script>
 </body>
@@ -650,13 +700,15 @@ export function exportScript(labels: ExportLabels): string {
  * What in the written file would not work from disk: a stylesheet `<link>`, and any
  * `src`/`href`-like attribute that is not in-page, external, `data:`, `mailto:` or
  * `tel:` (an external script counts too). Attributes, not text, so prose that quotes
- * markup and `data-*` attributes never count. Each problem as `<tag attr="value">`.
- * Runs in the page (`page.evaluate` of its source), so it is self-contained.
+ * markup and `data-*` attributes never count. Active content counts too: any inline
+ * `<script>` but the exporter's own (`data-export-script`, the body's last element)
+ * and any `on*` event-handler attribute. Each problem as `<tag attr="value">`.
+ * `isReader` is {@link isReaderUrl}, passed in because this runs in the page
+ * (`page.evaluate` of its source) and must be self-contained.
  */
-export function selfCheck(doc: Document): string[] {
+export function selfCheck(doc: Document, isReader: (href: string) => boolean): string[] {
   const ATTRS = ["href", "xlink:href", "src", "srcset", "poster", "action", "formaction", "data"];
-  const fine = (v: string) =>
-    /^(#|data:|mailto:|tel:)/.test(v) || (/^https?:\/\//.test(v) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(v));
+  const fine = (v: string) => /^(#|data:|mailto:|tel:)/i.test(v) || (/^https?:\/\//i.test(v) && !isReader(v));
   const out: string[] = [];
   doc.querySelectorAll("*").forEach((el) => {
     const tag = el.tagName.toLowerCase();
@@ -665,8 +717,28 @@ export function selfCheck(doc: Document): string[] {
       if (v === null) continue;
       if (tag === "link" || (tag === "script" && name === "src") || !fine(v.trim())) out.push(`<${tag} ${name}="${v}">`);
     }
+    for (const a of Array.from(el.attributes)) if (/^on/i.test(a.name)) out.push(`<${tag} ${a.name}>`);
+    if (tag === "script" && !el.hasAttribute("src") && !(el.hasAttribute("data-export-script") && el === doc.body?.lastElementChild)) out.push("<script> (inline, not the exporter's)");
   });
   return out;
+}
+
+/**
+ * {@link selfCheck} on `html` as Chromium parses it, before anything is written:
+ * scripts off, so nothing in the file runs or rewrites itself during the check,
+ * and every request but the document's own refused, so the check loads nothing.
+ */
+export async function checkExport(browser: Browser, html: string): Promise<string[]> {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await ctx.newPage();
+    const url = "http://export-check.invalid/";
+    await page.route("**/*", (r) => (r.request().url() === url ? r.fulfill({ body: html, contentType: "text/html; charset=utf-8" }) : r.abort()));
+    await page.goto(url);
+    return await page.evaluate<string[]>(`(${selfCheck.toString()})(document, ${isReaderUrl.toString()})`);
+  } finally {
+    await ctx.close();
+  }
 }
 
 export interface CliArgs {

@@ -15,17 +15,15 @@
  * (Playwright's bundled build, else installed Chrome). The cleanup, CSS pruning
  * and document assembly live in `wiki-export-html-lib.ts`.
  */
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import {
   assembleCss,
   buildStandaloneHtml,
+  checkExport,
   cleanExport,
   headVariants,
   parseCliArgs,
   selectorCandidates,
-  selfCheck,
   parseCss,
   sheetSources,
   stateVariants,
@@ -149,18 +147,17 @@ try {
     date: new Date().toISOString().slice(0, 10),
     lang,
   });
-  await Bun.write(out, html);
-  const total = sources.reduce((n, t) => n + t.length, 0);
-  console.log(`wrote ${out}: ${html.length} bytes, css ${css.length} chars kept of about ${total}`);
-
-  // The written file, opened from disk: what in it would not work without muninn.
-  const check = await browser.newPage();
-  await check.goto(pathToFileURL(resolve(out)).href);
-  const problems: string[] = await check.evaluate(`(${selfCheck.toString()})(document)`);
-  if (problems.length === 0) console.log("self-check: ok — no stylesheet link, no external script, no reference into the reader");
-  else {
-    console.log(`self-check: ${problems.length} problem(s):\n  ${problems.join("\n  ")}`);
+  // The file as Chromium parses it, checked before it is written: a failed check
+  // leaves no file to send.
+  const problems = await checkExport(browser, html);
+  if (problems.length) {
+    console.log(`self-check: ${problems.length} problem(s), nothing written:\n  ${problems.join("\n  ")}`);
     process.exitCode = 3;
+  } else {
+    await Bun.write(out, html);
+    const total = sources.reduce((n, t) => n + t.length, 0);
+    console.log(`wrote ${out}: ${html.length} bytes, css ${css.length} chars kept of about ${total}`);
+    console.log("self-check: ok — no stylesheet link, no external or foreign script, no event handler, no reference into a reader or private host");
   }
 } finally {
   await browser.close();
