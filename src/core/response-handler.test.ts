@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test";
-import { extractChannelPosts } from "./response-handler.ts";
+import { extractChannelPosts, formatAndSend } from "./response-handler.ts";
+import type { Tracer } from "../tracing/index.ts";
 
 describe("extractChannelPosts", () => {
   test("extracts a complete tag and strips it from the reply", () => {
@@ -39,5 +40,34 @@ describe("extractChannelPosts", () => {
     const { cleanText, posts } = extractChannelPosts(text);
     expect(posts).toEqual([]);
     expect(cleanText).toBe(text);
+  });
+});
+
+// Architecture review 2026-12-07, F21: the chat reply path cut rendered HTML with the
+// tag-blind splitMessage, so a long fence left `<pre>` open in one message.
+describe("formatAndSend on Telegram", () => {
+  const tracer = { formatTelegram: () => "1.2s · 100 tokens" } as unknown as Tracer;
+  const send = async (responseText: string) => {
+    const sent: string[] = [];
+    await formatAndSend({ responseText, platform: "telegram", say: async (m) => void sent.push(m), tracer });
+    return sent;
+  };
+  const opens = (c: string, t: string) => c.match(new RegExp(`<${t}[\\s>]`, "g"))?.length ?? 0;
+  const closes = (c: string, t: string) => c.match(new RegExp(`</${t}>`, "g"))?.length ?? 0;
+
+  test("a reply with a 120-line fence splits between whole tags, footer on the last message", async () => {
+    const md = "Here is the file:\n```ts\n" + Array.from({ length: 120 }, (_, i) => `const value${i} = a < b && c > d; // line ${i}`).join("\n") + "\n```\nDone.";
+    const sent = await send(md);
+    expect(sent.length).toBeGreaterThan(1);
+    for (const c of sent) {
+      for (const t of ["pre", "code", "i", "b"]) expect(opens(c, t)).toBe(closes(c, t));
+    }
+    expect(sent.at(-1)).toContain("1.2s · 100 tokens");
+    expect(sent.filter((c) => c.includes("1.2s"))).toHaveLength(1);
+  });
+
+  test("a short reply is one message with the footer", async () => {
+    const sent = await send("**hi** there");
+    expect(sent).toEqual(["<b>hi</b> there\n\n<i>\u23F1 1.2s · 100 tokens</i>"]);
   });
 });

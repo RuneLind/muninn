@@ -10,7 +10,7 @@ import { resolveConnector } from "../ai/connector.ts";
 import { buildBriefingPrompt } from "./briefing-prompt.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
-import { formatTelegramHtml } from "../bot/telegram-format.ts";
+import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { attachToolSpans } from "../core/tool-spans.ts";
 import { Tracer, type TraceContext } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
@@ -48,7 +48,7 @@ export async function runScheduledTasksFromList(api: Api, config: Config, botCon
       spent = meta;
       agentStatus.set("sending_telegram", task.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      await api.sendMessage(task.userId, formatTelegramHtml(markdown), { parse_mode: "HTML" });
+      await sendTelegramMarkdown(api, task.userId, markdown, { botName: tag, name: task.title });
       const threadId = await getActiveThreadId(task.userId, tag);
       await saveMessage({
         userId: task.userId, botName: tag, role: "assistant", content: markdown,

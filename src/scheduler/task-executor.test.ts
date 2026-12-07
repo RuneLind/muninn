@@ -110,10 +110,11 @@ mock.module("../ai/haiku-direct.ts", () => ({
 }));
 
 // DB / telegram / observability — inert stubs.
-mock.module("../db/scheduled-tasks.ts", () => ({ updateTaskLastRun: mock(async () => {}) }));
-mock.module("../db/messages.ts", () => ({ saveMessage: mock(async () => "msg-1") }));
+let lastRunUpdates = 0;
+mock.module("../db/scheduled-tasks.ts", () => ({ updateTaskLastRun: mock(async () => { lastRunUpdates++; }) }));
+const savedMessages: Array<{ content: string; source: string }> = [];
+mock.module("../db/messages.ts", () => ({ saveMessage: mock(async (m: { content: string; source: string }) => { savedMessages.push(m); return "msg-1"; }) }));
 mock.module("../db/threads.ts", () => ({ getActiveThreadId: mock(async () => "thread-1") }));
-mock.module("../bot/telegram-format.ts", () => ({ formatTelegramHtml: (s: string) => s }));
 mock.module("../observability/activity-log.ts", () => ({ activityLog: { push: () => {} } }));
 mock.module("../observability/agent-status.ts", () => ({
   agentStatus: {
@@ -154,6 +155,8 @@ const CTX = { traceId: "tick-1", parentId: "root-1" };
 beforeEach(() => {
   FakeTracer.reset();
   attachToolSpansCalls.length = 0;
+  savedMessages.length = 0;
+  lastRunUpdates = 0;
   callHaikuMsgCalls.length = 0;
   connectorThrows = false;
   buildPromptThrows = false;
@@ -206,5 +209,63 @@ describe("runScheduledTasksFromList — task tracing", () => {
     expect(api.sendMessage).toHaveBeenCalled();
     expect(tt.finished?.status).toBe("ok");
     expect(attachToolSpansCalls.length).toBe(0);
+  });
+});
+
+// Architecture review 2026-12-07, F19: a briefing went out as ONE unsplit HTML send
+// with no plain fallback, so Telegram refused a long one and saveMessage never ran.
+describe("runScheduledTasksFromList — the Telegram send", () => {
+  const longBriefing = "**Good morning!**\n" + Array.from({ length: 60 }, (_, i) => `- **Item ${i}:** a briefing line with enough words in it to matter today, number ${i}.`).join("\n");
+  const fakeApi = (fail: (n: number, opts: unknown) => Error | undefined = () => undefined) => {
+    const calls: { text: string; opts: unknown }[] = [];
+    const api = {
+      sendMessage: async (_chat: string, text: string, opts?: unknown) => {
+        const err = fail(calls.length + 1, opts);
+        calls.push({ text, opts });
+        if (err) throw err;
+        return {};
+      },
+    };
+    return { api: api as any, calls };
+  };
+
+  test("a long briefing goes out as several chunks and is saved once", async () => {
+    connectorResult = { ...connectorResult, result: longBriefing };
+    const { api: a, calls } = fakeApi();
+    await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.at(-1)!.text).toContain("number 59.");
+    expect(savedMessages).toEqual([expect.objectContaining({ content: longBriefing, source: "task:briefing" })]);
+    expect(FakeTracer.instances[0]!.finished?.status).toBe("ok");
+    expect(lastRunUpdates).toBe(1);
+  });
+
+  test("an HTML rejection falls back to plain text and the run still saves", async () => {
+    connectorResult = { ...connectorResult, result: "**Brief** with `code`" };
+    const { api: a, calls } = fakeApi((_n, opts) => ((opts as any)?.parse_mode === "HTML" ? new Error("Bad Request: can't parse entities: x") : undefined));
+    await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
+    expect(calls.map((c) => c.text)).toEqual(["<b>Brief</b> with <code>code</code>", "Brief with code"]);
+    expect(calls[1]!.opts).toBeUndefined();
+    expect(savedMessages).toHaveLength(1);
+  });
+
+  test("a first-message failure still settles the span as error and advances the schedule", async () => {
+    const { api: a } = fakeApi(() => new Error("Network request for 'sendMessage' failed!"));
+    await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
+    expect(FakeTracer.instances[0]!.finished?.status).toBe("error");
+    expect(savedMessages).toHaveLength(0);
+    expect(lastRunUpdates).toBe(1);
+  });
+
+  // Fix round 1 of #949: a result that renders to nothing made no API call and read as
+  // sent: saved as "" and settled ok. On main Telegram 400'd the empty text.
+  test.each(["   ", "---"])("a result that renders empty (%p) settles error and saves nothing", async (text) => {
+    connectorResult = { ...connectorResult, result: text };
+    const { api: a, calls } = fakeApi();
+    await runScheduledTasksFromList(a, config, botConfig, [makeTask({ taskType: "briefing" })], CTX);
+    expect(calls).toHaveLength(0);
+    expect(savedMessages).toHaveLength(0);
+    expect(FakeTracer.instances[0]!.finished?.status).toBe("error");
+    expect(FakeTracer.instances[0]!.finished?.attrs?.error).toContain("nothing to send");
   });
 });
