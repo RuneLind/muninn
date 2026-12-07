@@ -196,9 +196,11 @@ export interface SheetLike {
 /**
  * Each stylesheet's source text: a linked sheet through `fetchText`, an inline one
  * read from its node. A linked sheet that fails to load (blocked, cross-origin) reads
- * as empty, so it costs its own rules and not the export. A `<style>` inside
- * `#articleWrap` (a diagram SVG's own) reads as empty too: it travels inside the
- * article already, and its text is the page's, not the reader's. Runs in the page
+ * as empty, so it costs its own rules and not the export. A `<style>` inside an
+ * `<svg>`, anywhere in the document, reads as empty too: a diagram's own style
+ * travels inside the article already, and one in mermaid's off-screen render host
+ * (a body child) is a draw still in flight; both hold page-derived text. Every other
+ * sheet is kept, a blog's accent block in `#articleWrap` included. Runs in the page
  * (`page.evaluate` of its source), so it is self-contained.
  */
 export async function sheetSources(sheets: ArrayLike<SheetLike>, fetchText: (href: string) => Promise<string>): Promise<string[]> {
@@ -206,7 +208,7 @@ export async function sheetSources(sheets: ArrayLike<SheetLike>, fetchText: (hre
     Array.from(sheets, (sheet) => {
       if (sheet.href) return fetchText(sheet.href).catch(() => "");
       const node = sheet.ownerNode;
-      if (!node || (typeof node.closest === "function" && node.closest("#articleWrap"))) return Promise.resolve("");
+      if (!node || (typeof node.closest === "function" && node.closest("svg"))) return Promise.resolve("");
       return Promise.resolve(node.textContent ?? "");
     }),
   );
@@ -221,6 +223,8 @@ export interface Captured {
   darkSvgs: string[];
   /** The wiki's reader language, for the lens switch's labels. Default `en`. */
   lang?: ExportLang;
+  /** The origin of the reader the page was captured from; every link to it goes dead ({@link isReaderUrl}). */
+  readerOrigin: string;
 }
 
 /** The file's lens switch, Overview and All in the reader's words (the reader
@@ -310,42 +314,64 @@ export function restoreMermaid(html: string, svgs: readonly string[], render: (i
 }
 
 /**
- * Whether an absolute http(s) URL points at a muninn reader or a machine the
- * receiver cannot reach: a loopback, unspecified, private, link-local or CGNAT
- * (Tailscale) address, `localhost` or a dotless LAN name, a `.local`, `.lan`,
- * `.internal`, `.home.arpa` or `.ts.net` name, or the reader's own path (`/wiki`
- * with a `wiki`, `relPath`, `page` or `path` query) on any host. False for a
- * non-http value. Shared by {@link linkFate} and {@link selfCheck}; runs in the
- * page as its source too, so it is self-contained.
+ * Whether an absolute http(s) URL points at the reader the export was taken from
+ * or at a machine the receiver cannot reach. True for:
+ *  - any URL on `readerOrigin`'s host (whatever the path, port or scheme), so every
+ *    reader route goes, however its path is spelled; an origin that does not parse
+ *    makes every URL true (fail closed);
+ *  - a loopback, unspecified, private, link-local, CGNAT (Tailscale) or 198.18/15
+ *    IPv4 address; in IPv6 `::/96` (unspecified, loopback, IPv4-compatible), ULA
+ *    (fc00::/7), link-local (fe80::/10) and site-local (fec0::/10), and an
+ *    IPv4-mapped (`::ffff:`) or NAT64 (`64:ff9b::/96`) address whose embedded IPv4
+ *    is one of the above;
+ *  - `localhost`, any dotless name, and `.local`, `.lan`, `.internal`, `.corp`,
+ *    `.home`, `.home.arpa` and `.ts.net` names, trailing dots stripped.
+ * A reader path on another public host (a team's deployed reader) is false: whoever
+ * receives the file may open it. A public name that DNS resolves to a private or
+ * loopback address (`*.nip.io` and the like) is out of scope: it would take a
+ * lookup to see. False for a non-http value. Shared by {@link linkFate} and
+ * {@link selfCheck}; runs in the page as its source too, so it is self-contained.
  */
-export function isReaderUrl(href: string): boolean {
+export function isReaderUrl(href: string, readerOrigin: string): boolean {
   if (!/^https?:\/\//i.test(href)) return false;
-  let u: URL;
+  const hostOf = (s: string) => new URL(s).hostname.toLowerCase().replace(/\.+$/, "");
+  let host: string;
+  let readerHost: string;
   try {
-    u = new URL(href);
+    host = hostOf(href);
+    readerHost = hostOf(readerOrigin);
   } catch {
     return true;
   }
-  const host = u.hostname.toLowerCase().replace(/\.$/, "");
-  if (/^\/wiki\/?$/.test(u.pathname) && ["wiki", "relPath", "page", "path"].some((k) => u.searchParams.has(k))) return true;
+  if (!host || host === readerHost) return true;
+  // First two octets of an IPv4 address: private, loopback, unspecified or otherwise unreachable.
+  const privateV4 = (a: number, b: number) =>
+    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
   if (host.startsWith("[")) {
-    const v6 = host.slice(1, -1);
-    return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("::ffff:");
+    // The URL parser serializes IPv6 compressed, lower case, with an embedded IPv4 as two hextets.
+    const [left = "", right] = host.slice(1, -1).split("::");
+    const l = left ? left.split(":") : [];
+    const r = right === undefined ? [] : right ? right.split(":") : [];
+    const h = (right === undefined ? l : [...l, ...Array<string>(8 - l.length - r.length).fill("0"), ...r]).map((x) => parseInt(x, 16));
+    if (h.length !== 8 || h.some((x) => !(x >= 0 && x <= 0xffff))) return true;
+    const [h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0, h5 = 0, h6 = 0] = h;
+    const embedded = () => privateV4(h6 >> 8, h6 & 0xff);
+    if (!h0 && !h1 && !h2 && !h3 && !h4 && !h5) return true;
+    if (!h0 && !h1 && !h2 && !h3 && !h4 && h5 === 0xffff) return embedded();
+    if (h0 === 0x64 && h1 === 0xff9b && !h2 && !h3 && !h4 && !h5) return embedded();
+    return (h0 & 0xfe00) === 0xfc00 || (h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0;
   }
   if (!host.includes(".")) return true;
-  if (/(^|\.)localhost$|\.(local|lan|internal|home\.arpa|ts\.net)$/.test(host)) return true;
+  if (/(^|\.)localhost$|\.(local|lan|internal|corp|home|home\.arpa|ts\.net)$/.test(host)) return true;
   // The URL parser has already turned 127.1, 0x7f.1 and 2130706433 into dotted quads.
   const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
-  if (!v4) return false;
-  const a = Number(v4[1]);
-  const b = Number(v4[2]);
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  return !!v4 && privateV4(Number(v4[1]), Number(v4[2]));
 }
 
-/** What the export does with a link: keep it (in-page), open it in a new tab (external), or turn it to text (a reader or private host, {@link isReaderUrl}). */
-export function linkFate(href: string): "keep" | "external" | "dead" {
+/** What the export does with a link: keep it (in-page), open it in a new tab (external), or turn it to text (relative, or a reader or private host, {@link isReaderUrl}). */
+export function linkFate(href: string, readerOrigin: string): "keep" | "external" | "dead" {
   if (href.startsWith("#")) return "keep";
-  if (/^https?:\/\//i.test(href) && !isReaderUrl(href)) return "external";
+  if (/^https?:\/\//i.test(href) && !isReaderUrl(href, readerOrigin)) return "external";
   return "dead";
 }
 
@@ -353,11 +379,11 @@ export function linkFate(href: string): "keep" | "external" | "dead" {
  * {@link linkFate} applied to the `<a>` tags of an SVG's markup, which happy-dom
  * cannot parse (see {@link stashMermaid}): a SystemMap node links to its page.
  */
-export function cleanSvgLinks(svg: string): string {
+export function cleanSvgLinks(svg: string, readerOrigin: string): string {
   return svg.replace(/<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g, (tag, attrs: string) => {
     const href = /\s(?:xlink:)?href="([^"]*)"/.exec(attrs)?.[1];
     if (href === undefined) return tag;
-    const fate = linkFate(href);
+    const fate = linkFate(href, readerOrigin);
     if (fate === "keep") return tag;
     const rest = attrs.replace(/\s+(?:xlink:href|href|target|rel)="[^"]*"/g, (m) => (fate === "external" && /^\s+(?:xlink:)?href=/.test(m) ? m : ""));
     return fate === "external" ? `<a${rest} target="_blank" rel="noopener">` : `<a${rest} data-export-dead="">`;
@@ -371,7 +397,7 @@ export function cleanSvgLinks(svg: string): string {
  */
 export function cleanExport(c: Captured): { headHtml: string; articleHtml: string } {
   const stashed = stashMermaid(c.headHtml + c.articleHtml);
-  const svgs = stashed.svgs.map(cleanSvgLinks);
+  const svgs = stashed.svgs.map((s) => cleanSvgLinks(s, c.readerOrigin));
   const box = parse(stashed.html);
   for (const sel of CHROME_SELECTORS) box.querySelectorAll(sel).forEach((e) => e.remove());
 
@@ -382,7 +408,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   setExportLens(box, box.querySelector(".wiki-article")?.classList.contains("lens-overview") ? "overview" : "all");
 
   box.querySelectorAll("a[href]").forEach((a) => {
-    const fate = linkFate(a.getAttribute("href") ?? "");
+    const fate = linkFate(a.getAttribute("href") ?? "", c.readerOrigin);
     if (fate === "keep") return;
     if (fate === "external") {
       a.setAttribute("target", "_blank");
@@ -397,7 +423,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 
   // An embedded reader page is served by the dashboard; the file cannot carry it.
   box.querySelectorAll("iframe[src]").forEach((f) => {
-    if (linkFate(f.getAttribute("src") ?? "") !== "dead") return;
+    if (linkFate(f.getAttribute("src") ?? "", c.readerOrigin) !== "dead") return;
     const note = f.ownerDocument.createElement("p");
     note.className = "export-embed-note";
     const title = f.getAttribute("title");
@@ -447,7 +473,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   });
   const pair = (i: number, light: string) => {
     const k = mermaidOrdinal.get(i);
-    const dark = k === undefined ? undefined : cleanSvgLinks(c.darkSvgs[k] ?? "");
+    const dark = k === undefined ? undefined : cleanSvgLinks(c.darkSvgs[k] ?? "", c.readerOrigin);
     if (!dark) return light;
     const darkId = /^<svg\b[^>]*\bid="([^"]+)"/.exec(dark)?.[1] ?? "";
     return `<div class="export-mm"><div class="export-mm-light">${light}</div><div class="export-mm-dark">${renameSvgIds(dark, darkId, "-dark")}</div></div>`;
@@ -697,26 +723,74 @@ export function exportScript(labels: ExportLabels): string {
 
 
 /**
- * What in the written file would not work from disk: a stylesheet `<link>`, and any
- * `src`/`href`-like attribute that is not in-page, external, `data:`, `mailto:` or
- * `tel:` (an external script counts too). Attributes, not text, so prose that quotes
- * markup and `data-*` attributes never count. Active content counts too: any inline
- * `<script>` but the exporter's own (`data-export-script`, the body's last element)
- * and any `on*` event-handler attribute. Each problem as `<tag attr="value">`.
+ * What in the written file would not work from disk or could load, navigate or run
+ * something. Attributes and elements, not text, so prose that quotes markup and
+ * `data-*` attributes never count. Each problem as `<tag attr="value">`, `<tag attr>`
+ * or `<tag>`:
+ *  - a stylesheet `<link>`, an external script, and any `src`/`href`-like attribute
+ *    that is not in-page, external ({@link isReaderUrl} false), `mailto:` or `tel:`;
+ *    `data:` only as a png, jpeg, gif or webp image on `img`/`source`; each `srcset`
+ *    candidate on its own;
+ *  - any inline `<script>` but the exporter's own (`data-export-script`, the body's
+ *    last element), and any `on*` event-handler attribute;
+ *  - `iframe`, `frame`, `object`, `embed`, `noscript`, `base`, `meta[http-equiv]`, a
+ *    declarative shadow root (`template[shadowrootmode]`) or any element carrying a
+ *    shadow root, an SVG `set`/`animate`/`animateMotion` that targets `href`, and
+ *    the `srcdoc`, `ping`, `background` and `codebase` attributes. The reader's
+ *    article emits none of these (an embedded reader page becomes a note).
  * `isReader` is {@link isReaderUrl}, passed in because this runs in the page
  * (`page.evaluate` of its source) and must be self-contained.
  */
-export function selfCheck(doc: Document, isReader: (href: string) => boolean): string[] {
-  const ATTRS = ["href", "xlink:href", "src", "srcset", "poster", "action", "formaction", "data"];
-  const fine = (v: string) => /^(#|data:|mailto:|tel:)/i.test(v) || (/^https?:\/\//i.test(v) && !isReader(v));
+export function selfCheck(doc: Document, isReader: (href: string, readerOrigin: string) => boolean, readerOrigin: string): string[] {
+  const URL_ATTRS = ["href", "xlink:href", "src", "poster", "action", "formaction", "data"];
+  const FLAG_ATTRS = ["srcdoc", "ping", "background", "codebase"];
+  const FLAG_TAGS = ["iframe", "frame", "object", "embed", "noscript", "base"];
+  const fine = (v: string, tag: string) =>
+    /^(#|mailto:|tel:)/i.test(v) ||
+    (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(v) && (tag === "img" || tag === "source")) ||
+    (/^https?:\/\//i.test(v) && !isReader(v, readerOrigin));
+  // A srcset's URLs, as the HTML spec splits it: a URL is a whitespace-free run
+  // (trailing commas end the candidate), then descriptors up to a comma outside parentheses.
+  const srcsetUrls = (v: string) => {
+    const urls: string[] = [];
+    let i = 0;
+    while (i < v.length) {
+      while (i < v.length && /[\s,]/.test(v.charAt(i))) i++;
+      if (i >= v.length) break;
+      let j = i;
+      while (j < v.length && !/\s/.test(v.charAt(j))) j++;
+      const raw = v.slice(i, j);
+      i = j;
+      const url = raw.replace(/,+$/, "");
+      if (url === raw) {
+        let depth = 0;
+        for (; i < v.length; i++) {
+          const c = v.charAt(i);
+          if (c === "(") depth++;
+          else if (c === ")") depth--;
+          else if (c === "," && depth <= 0) break;
+        }
+      }
+      urls.push(url);
+    }
+    return urls;
+  };
   const out: string[] = [];
   doc.querySelectorAll("*").forEach((el) => {
     const tag = el.tagName.toLowerCase();
-    for (const name of ATTRS) {
+    if (FLAG_TAGS.includes(tag)) out.push(`<${tag}>`);
+    if (tag === "meta" && el.hasAttribute("http-equiv")) out.push(`<meta http-equiv="${el.getAttribute("http-equiv")}">`);
+    if (tag === "template" && (el.hasAttribute("shadowrootmode") || el.hasAttribute("shadowroot"))) out.push("<template shadowrootmode>");
+    if (el.shadowRoot) out.push(`<${tag}> (shadow root)`);
+    if (["set", "animate", "animatemotion"].includes(tag) && /^(xlink:)?href$/i.test((el.getAttribute("attributeName") ?? "").trim())) out.push(`<${tag} attributeName="${el.getAttribute("attributeName")}">`);
+    for (const name of FLAG_ATTRS) if (el.hasAttribute(name)) out.push(`<${tag} ${name}>`);
+    for (const name of URL_ATTRS) {
       const v = el.getAttribute(name);
       if (v === null) continue;
-      if (tag === "link" || (tag === "script" && name === "src") || !fine(v.trim())) out.push(`<${tag} ${name}="${v}">`);
+      if (tag === "link" || (tag === "script" && name === "src") || !fine(v.trim(), tag)) out.push(`<${tag} ${name}="${v}">`);
     }
+    const srcset = el.getAttribute("srcset");
+    if (srcset !== null) for (const u of srcsetUrls(srcset)) if (!fine(u, tag)) out.push(`<${tag} srcset="${u}">`);
     for (const a of Array.from(el.attributes)) if (/^on/i.test(a.name)) out.push(`<${tag} ${a.name}>`);
     if (tag === "script" && !el.hasAttribute("src") && !(el.hasAttribute("data-export-script") && el === doc.body?.lastElementChild)) out.push("<script> (inline, not the exporter's)");
   });
@@ -724,18 +798,23 @@ export function selfCheck(doc: Document, isReader: (href: string) => boolean): s
 }
 
 /**
- * {@link selfCheck} on `html` as Chromium parses it, before anything is written:
- * scripts off, so nothing in the file runs or rewrites itself during the check,
- * and every request but the document's own refused, so the check loads nothing.
+ * {@link selfCheck} on `html` as Chromium's HTML parser reads it, before anything is
+ * written. The page is a blank stub with scripts off and every other request
+ * refused; the file is parsed there with `DOMParser`, never loaded as the page, so
+ * nothing in it runs, loads or navigates during the check (a `meta` refresh would
+ * replace a loaded page under the check), and a declarative shadow root stays a
+ * visible `<template>` instead of being attached, closed and out of sight.
  */
-export async function checkExport(browser: Browser, html: string): Promise<string[]> {
+export async function checkExport(browser: Browser, html: string, readerOrigin: string): Promise<string[]> {
   const ctx = await browser.newContext({ javaScriptEnabled: false });
   try {
     const page = await ctx.newPage();
     const url = "http://export-check.invalid/";
-    await page.route("**/*", (r) => (r.request().url() === url ? r.fulfill({ body: html, contentType: "text/html; charset=utf-8" }) : r.abort()));
+    await page.route("**/*", (r) => (r.request().url() === url ? r.fulfill({ body: "<!DOCTYPE html><title>check</title>", contentType: "text/html; charset=utf-8" }) : r.abort()));
     await page.goto(url);
-    return await page.evaluate<string[]>(`(${selfCheck.toString()})(document, ${isReaderUrl.toString()})`);
+    return await page.evaluate<string[]>(
+      `(${selfCheck.toString()})(new DOMParser().parseFromString(${JSON.stringify(html)}, "text/html"), ${isReaderUrl.toString()}, ${JSON.stringify(readerOrigin)})`,
+    );
   } finally {
     await ctx.close();
   }

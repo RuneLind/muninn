@@ -51,6 +51,7 @@ if (!pageRes.ok || !pageJson || pageJson.error) {
   console.error(`page not found: ${wiki}/${relPath} (${pageRes.status}${pageJson?.error ? `: ${pageJson.error}` : ""})`);
   process.exit(1);
 }
+const readerOrigin = new URL(base).origin;
 const url = `${base}/wiki?wiki=${encodeURIComponent(wiki)}&relPath=${encodeURIComponent(relPath)}${lens ? `&lens=${lens}` : ""}`;
 
 async function launch(): Promise<Browser> {
@@ -107,7 +108,7 @@ try {
   );
 
   const lang = pageJson.reader?.language === "no" ? "no" : "en";
-  const cleaned = cleanExport({ headHtml: captured.headHtml, articleHtml: captured.articleHtml, darkSvgs, lang });
+  const cleaned = cleanExport({ headHtml: captured.headHtml, articleHtml: captured.articleHtml, darkSvgs, lang, readerOrigin });
   const tree = sources.flatMap(parseCss);
   const candidates = selectorCandidates(tree);
   // Test each selector against the cleaned article and its state copies, placed
@@ -149,7 +150,7 @@ try {
   });
   // The file as Chromium parses it, checked before it is written: a failed check
   // leaves no file to send.
-  const problems = await checkExport(browser, html);
+  const problems = await checkExport(browser, html, readerOrigin);
   if (problems.length) {
     console.log(`self-check: ${problems.length} problem(s), nothing written:\n  ${problems.join("\n  ")}`);
     process.exitCode = 3;
@@ -157,7 +158,7 @@ try {
     await Bun.write(out, html);
     const total = sources.reduce((n, t) => n + t.length, 0);
     console.log(`wrote ${out}: ${html.length} bytes, css ${css.length} chars kept of about ${total}`);
-    console.log("self-check: ok — no stylesheet link, no external or foreign script, no event handler, no reference into a reader or private host");
+    console.log("self-check: ok — no stylesheet link, no external or foreign script, no event handler or active element, no reference into the reader or a private host");
   }
 } finally {
   await browser.close();

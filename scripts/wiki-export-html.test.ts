@@ -39,7 +39,8 @@ const article =
   `<a href="/wiki?wiki=mimir">rel</a> <a href="#cost">hash</a></p>` +
   `</div>`;
 
-const captured = () => ({ headHtml: head, articleHtml: article, darkSvgs: [mermaid("wm-1", "blue")] });
+const READER = "http://localhost:3010";
+const captured = () => ({ headHtml: head, articleHtml: article, darkSvgs: [mermaid("wm-1", "blue")], readerOrigin: READER });
 
 const docOf = (body: string) => {
   const doc = new Window().document;
@@ -92,6 +93,7 @@ describe("cleanExport: links into the reader", () => {
         '<figure class="embed"><iframe title="Feed explainer" src="/api/wiki/html?relPath=blogs%2Fx.html&amp;wiki=mimir"></iframe></figure>' +
         '<figure class="embed"><iframe title="Talk" src="https://www.youtube-nocookie.com/embed/abc"></iframe></figure></div>',
       darkSvgs: [],
+      readerOrigin: READER,
     });
     expect(articleHtml).not.toContain("/wiki/asset");
     expect(articleHtml).not.toContain("Open interactive");
@@ -108,7 +110,7 @@ describe("cleanExport: links into the reader", () => {
       '<a xlink:href="http://localhost:3010/wiki?x=1"><rect/></a>' +
       '<a href="https://example.com/a"><rect/></a>' +
       '<a href="#n1"><rect/></a></svg>';
-    const { articleHtml } = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${svg}<p class="after">after</p></div>`, darkSvgs: [] });
+    const { articleHtml } = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${svg}<p class="after">after</p></div>`, darkSvgs: [], readerOrigin: READER });
     expect(articleHtml).not.toContain('href="/wiki');
     expect(articleHtml).not.toContain("localhost:3010");
     expect(articleHtml).toContain('href="https://example.com/a"');
@@ -118,13 +120,16 @@ describe("cleanExport: links into the reader", () => {
 
   test("a mermaid diagram's links are cleaned in its light and its dark copy", () => {
     const linked = (id: string) => mermaid(id).replace("</svg>", '<a xlink:href="/wiki?wiki=mimir&amp;relPath=y.md"><g/></a></svg>');
-    const { articleHtml } = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${linked("wm-1")}</div>`, darkSvgs: [linked("wm-1")] });
-    expect(articleHtml).toContain('<svg id="wm-1-dark"');
+    const { articleHtml } = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${linked("wm-1")}</div>`, darkSvgs: [linked("wm-1")], readerOrigin: READER });
+    // Both copies are in the file, under distinct ids, and each one's link is dead.
+    const ids = [...articleHtml.matchAll(/<svg\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(2);
     expect(articleHtml).not.toContain("/wiki?");
-    expect(articleHtml.match(/<a data-export-dead=""><g\/><\/a>/g)).toHaveLength(2);
+    expect(articleHtml.match(/<a\b[^>]*\bdata-export-dead\b/g)).toHaveLength(2);
   });
 
   // F31: the reader runs on more hosts than the three exact loopback spellings.
+  const ORIGIN = "https://muninn.team.example";
   const readerHosts = [
     "http://rune-mini-m4:3010/wiki?wiki=mimir&relPath=x.md",
     "http://rune-mini-m4:3010/api/wiki/html?relPath=x",
@@ -137,22 +142,71 @@ describe("cleanExport: links into the reader", () => {
     "http://100.101.102.103:3010/x",
     "http://box.local:3010/x",
     "http://mini.tail1234.ts.net/x",
-    "https://reader.example.com/wiki?wiki=mimir&relPath=x.md",
+    `${ORIGIN}/wiki?wiki=mimir&relPath=x.md`,
   ];
-  test("a link to the reader on any private or loopback host, or to a reader path on any host, is not left live", () => {
-    for (const href of readerHosts) expect([href, linkFate(href)]).toEqual([href, "dead"]);
-    const { articleHtml } = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${readerHosts.map((h) => `<a href="${h.replace(/&/g, "&amp;")}">x</a>`).join("")}</div>`, darkSvgs: [] });
+  test("a link to the reader on any private or loopback host, or anywhere on the export's own origin, is not left live", () => {
+    for (const href of readerHosts) expect([href, linkFate(href, ORIGIN)]).toEqual([href, "dead"]);
+    const { articleHtml } = cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-all">${readerHosts.map((h) => `<a href="${h.replace(/&/g, "&amp;")}">x</a>`).join("")}</div>`, darkSvgs: [], readerOrigin: ORIGIN });
     expect(articleHtml).not.toContain("href=");
   });
 
   test("public links stay live, a wiki path on a public site included", () => {
     for (const href of ["https://en.wikipedia.org/wiki/Raven", "https://example.com/wiki", "HTTPS://example.com/a", "https://8.8.8.8/x", "https://github.com/a/b/wiki/Home"])
-      expect([href, linkFate(href)]).toEqual([href, "external"]);
+      expect([href, linkFate(href, ORIGIN)]).toEqual([href, "external"]);
+  });
+
+  // The export's origin decides reader paths; the address ranges close their gaps.
+  const fates: Array<[href: string, fate: "dead" | "external"]> = [
+    // A reader path on another public host (a team's deployed reader) stays live …
+    ["https://reader.team.example/wiki?wiki=mimir&relPath=x.md", "external"],
+    ["https://reader.team.example/plans", "external"],
+    // … and anything on the export's own host goes, however the path is spelled.
+    [`${ORIGIN}/wiki?wiki=mimir&relPath=x.md`, "dead"],
+    [`${ORIGIN}/%77iki?wiki=mimir`, "dead"],
+    [`${ORIGIN}/wiki`, "dead"],
+    [`${ORIGIN}/wiki/gardener`, "dead"],
+    [`${ORIGIN}/plans`, "dead"],
+    [`${ORIGIN}/api/wiki/page?wiki=mimir&relPath=x.md`, "dead"],
+    ["https://MUNINN.team.example.:443/x", "dead"],
+    ["http://muninn.team.example:8080/x", "dead"],
+    // Relative links.
+    ["/wiki", "dead"],
+    ["plans/x.mdx", "dead"],
+    // Trailing dots, all of them.
+    ["http://localhost../x", "dead"],
+    ["http://box.local../x", "dead"],
+    // IPv4-compatible ::/96, site-local fec0::/10, NAT64 with its embedded IPv4 checked.
+    ["http://[::7f00:1]/x", "dead"],
+    ["http://[::808:808]/x", "dead"],
+    ["http://[fec0::1]/x", "dead"],
+    ["http://[feff::1]/x", "dead"],
+    ["http://[64:ff9b::a00:1]/x", "dead"],
+    ["http://[64:ff9b::808:808]/x", "external"],
+    // IPv4-mapped: the embedded address decides.
+    ["http://[::ffff:192.168.1.1]/x", "dead"],
+    ["http://[::ffff:127.0.0.1]/x", "dead"],
+    ["http://[::ffff:8.8.8.8]/x", "external"],
+    // 198.18/15.
+    ["http://198.18.0.1/x", "dead"],
+    ["http://198.19.255.1/x", "dead"],
+    ["https://198.20.0.1/x", "external"],
+    // .corp and .home.
+    ["http://build.corp/x", "dead"],
+    ["http://nas.home/x", "dead"],
+    ["https://example.homes/x", "external"],
+    ["https://[2001:4860:4860::8888]/x", "external"],
+  ];
+  test("a link's fate: the export's own host, relative links and private ranges go dead; public hosts stay live", () => {
+    expect(fates.map(([href]) => [href, linkFate(href, ORIGIN)])).toEqual(fates);
+  });
+
+  test("an origin that does not parse fails closed: no http link stays live", () => {
+    expect(linkFate("https://en.wikipedia.org/wiki/Raven", "not a url")).toBe("dead");
   });
 });
 
 describe("selfCheck", () => {
-  const check = (doc: Document) => selfCheck(doc, lib.isReaderUrl);
+  const check = (doc: Document, origin = READER) => selfCheck(doc, lib.isReaderUrl, origin);
 
   test("reports stylesheet links, external scripts and references into the reader, not prose or data attributes", () => {
     const doc = docOf(
@@ -170,6 +224,7 @@ describe("selfCheck", () => {
       '<img src="http://localhost:3010/a.png">',
       '<img src="images/b.png">',
       '<a xlink:href="/wiki?x=1">',
+      "<iframe>",
       '<iframe src="/api/wiki/html?relPath=x">',
     ]);
   });
@@ -192,6 +247,47 @@ describe("selfCheck", () => {
     doc.head.innerHTML = "<script>2</script>";
     expect(check(doc)).toHaveLength(4);
   });
+
+  test("reports a link on the export's own origin, and passes a reader path on another public host", () => {
+    const origin = "https://muninn.team.example";
+    expect(check(docOf(`<a href="${origin}/%77iki?wiki=mimir">a</a><img src="${origin}/plans/x.png">`), origin)).toHaveLength(2);
+    expect(check(docOf('<a href="https://reader.team.example/wiki?wiki=mimir&amp;relPath=x.md">b</a>'), origin)).toEqual([]);
+  });
+
+  // Elements and attributes that load, navigate or run something, none of which the
+  // reader's article emits; each vector on its own, so one that slips is named.
+  const vectors = [
+    '<iframe src="https://example.com/"></iframe>',
+    '<iframe srcdoc="&lt;p&gt;x"></iframe>',
+    '<object data="https://example.com/x"></object>',
+    '<embed src="https://example.com/x">',
+    "<noscript><p>x</p></noscript>",
+    '<base href="https://example.com/">',
+    '<meta http-equiv="refresh" content="0">',
+    '<a href="https://example.com/" ping="https://example.com/p">a</a>',
+    '<table background="https://example.com/b.png"><tr><td>x</td></tr></table>',
+    '<div codebase="https://example.com/"></div>',
+    '<div srcdoc="x"></div>',
+    '<img srcset="https://example.com/a.png 1x, http://192.168.1.2/b.png 2x">',
+    '<img srcset="https://example.com/a.png 1x,/wiki/b.png 2x">',
+    '<a href="data:text/html,x">a</a>',
+    '<img src="data:image/svg+xml,x">',
+    '<svg><image href="data:image/png;base64,AA=="></image></svg>',
+    '<svg><a><set attributeName="href" to="https://example.com/"></set><text>x</text></a></svg>',
+    '<svg><a><animate attributeName="xlink:href" values="https://example.com/"></animate><text>x</text></a></svg>',
+    '<template shadowrootmode="closed"><p>x</p></template>',
+  ];
+  test("reports every element or attribute that loads, navigates or runs something", () => {
+    expect(vectors.filter((v) => check(docOf(`<div>${v}</div>`)).length === 0)).toEqual([]);
+  });
+
+  test("passes images as data URLs and every external srcset candidate, a data URL's comma included", () => {
+    const doc = docOf(
+      '<img src="data:image/png;base64,AA=="><img src="data:image/jpeg;base64,AA=="><picture><source srcset="data:image/webp;base64,AA== 1x, https://example.com/b.webp 2x"></picture>' +
+        '<img srcset="https://example.com/a.png 480w,https://example.com/b.png 960w">',
+    );
+    expect(check(doc)).toEqual([]);
+  });
 });
 
 describe("buildStandaloneHtml: the head <style>", () => {
@@ -199,9 +295,12 @@ describe("buildStandaloneHtml: the head <style>", () => {
 
   test("a closing style tag in the CSS is escaped, in any case", () => {
     const html = build(".a{}</style><script>x()</script>\n.b{}</STYLE ><p>");
-    // One closing tag, the shell's own, and the CSS text all before it.
-    expect(html.match(/<\/style/gi)).toHaveLength(1);
-    expect(html.slice(html.search(/<\/style/i))).not.toContain("x()");
+    // Parsed, the CSS text stays inside the first <style>: no element after it holds it.
+    const doc = new Window().document;
+    doc.write(html);
+    expect(doc.querySelector("head style")?.textContent).toContain("x()");
+    expect(doc.querySelector("head style")?.textContent).toContain(".b{}");
+    expect(doc.querySelectorAll("script:not([data-export-script])")).toHaveLength(0);
   });
 
   test("is one self-contained document: no stylesheet links, no external scripts", () => {
@@ -213,14 +312,32 @@ describe("buildStandaloneHtml: the head <style>", () => {
 });
 
 describe("sheetSources", () => {
-  test("style text from inside the article no longer reaches the head <style>; the reader's own sheets do", async () => {
+  test("an SVG's own <style>, in the article or in an off-screen render host, does not reach the head; the reader's sheets and a blog's accent block do", async () => {
     const doc = new Window().document;
-    doc.body.innerHTML = '<style id="reader">.r{}</style><div id="articleWrap"><div><style id="inner">.svg{}</style></div></div>';
+    // As the reader lays it out: a blog's accent <style> is a direct child of
+    // #articleWrap, beside the article; mermaid draws in a body-level host off screen.
+    doc.body.innerHTML =
+      '<style id="reader">.r{}</style>' +
+      '<div id="articleWrap"><style id="accent">.wiki-article-blog{--accent:#8a4a4a;}</style><div class="wiki-article" id="art"></div></div>' +
+      '<div aria-hidden="true" style="position:absolute;left:-100000px" id="host"></div>';
+    // SVGs built by hand: happy-dom cuts its parse short after a <style> inside an <svg>.
+    const svgStyle = (parent: string, css: string) => {
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = doc.createElementNS(ns, "svg");
+      const style = doc.createElementNS(ns, "style");
+      style.textContent = css;
+      svg.append(style);
+      doc.getElementById(parent)?.append(svg);
+      return style;
+    };
+    const node = (n: unknown) => n as SheetLike["ownerNode"];
     const sheets: SheetLike[] = [
-      { href: null, ownerNode: doc.getElementById("reader") as unknown as SheetLike["ownerNode"] },
-      { href: null, ownerNode: doc.getElementById("inner") as unknown as SheetLike["ownerNode"] },
+      { href: null, ownerNode: node(doc.getElementById("reader")) },
+      { href: null, ownerNode: node(doc.getElementById("accent")) },
+      { href: null, ownerNode: node(svgStyle("art", "#wm-1 .node{}")) },
+      { href: null, ownerNode: node(svgStyle("host", "#wm-2 .node{}")) },
       { href: "http://localhost:3010/wiki.css", ownerNode: null },
     ];
-    expect(await sheetSources(sheets, async () => ".linked{}")).toEqual([".r{}", "", ".linked{}"]);
+    expect(await sheetSources(sheets, async () => ".linked{}")).toEqual([".r{}", ".wiki-article-blog{--accent:#8a4a4a;}", "", "", ".linked{}"]);
   });
 });
