@@ -1,3 +1,4 @@
+import { configure, type LogRecord } from "@logtape/logtape";
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -176,5 +177,76 @@ describe("a root tail names the registered root (D8)", () => {
     });
     expect(resolveCrossWikiSpan("anything/at/all/huginn-nav/wiki/page.md", targets)).toMatchObject({ kind: "page", wiki: "x" });
     expect(resolveCrossWikiSpan("src/wiki/page.md", targets)).toMatchObject({ kind: "page", wiki: "x" });
+  });
+});
+
+// Fix round 2 batch 2: the once-per-error log for a failing target wiki.
+describe("a failing target wiki is logged once per error", () => {
+  /** The `wiki/cross-wiki` warnings `run` logs. */
+  async function captureWarns(run: () => Promise<void>): Promise<string[]> {
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [
+        { category: ["muninn", "wiki", "cross-wiki"], sinks: ["capture"], lowestLevel: "warning" },
+        { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
+      ],
+      reset: true,
+    });
+    try {
+      await run();
+    } finally {
+      await configure({ sinks: {}, loggers: [{ category: ["logtape", "meta"], sinks: [], lowestLevel: "error" }], reset: true });
+    }
+    return records.filter((r) => r.level === "warning").map((r) => String(r.properties.error));
+  }
+
+  // A root of its own per test: the memo is module state keyed by root.
+  function setup(dir: string) {
+    const root = path.join(base, "log", dir, "flaky-root");
+    const registry = [
+      { name: "kode", root: kode },
+      { name: "flaky", root },
+    ];
+    let fail: Error | null = null;
+    const getIndex = async (r: string) => {
+      if (r === root && fail) throw fail;
+      return fakeIndex({ "x.md": "X" });
+    };
+    const open = () => crossWikiTargets({ registry, ownRoot: kode, text: "`flaky-root/x.md`", getIndex });
+    const errno = (code: string) => Object.assign(new Error(`${code}: failed, scandir`), { code });
+    return { open, setFail: (e: Error | null) => void (fail = e), errno };
+  }
+
+  test("the same error twice logs once", async () => {
+    const t = setup("same");
+    t.setFail(t.errno("EACCES"));
+    const warns = await captureWarns(async () => {
+      expect(await t.open()).toEqual([]);
+      expect(await t.open()).toEqual([]);
+    });
+    expect(warns).toEqual(["EACCES: failed, scandir"]);
+  });
+
+  test("a success in between makes the next failure log again", async () => {
+    const t = setup("recover");
+    const warns = await captureWarns(async () => {
+      t.setFail(t.errno("EACCES"));
+      await t.open();
+      t.setFail(null);
+      expect((await t.open()).map((x) => x.wiki)).toEqual(["flaky"]);
+      t.setFail(t.errno("EACCES"));
+      await t.open();
+    });
+    expect(warns).toEqual(["EACCES: failed, scandir", "EACCES: failed, scandir"]);
+  });
+
+  test("a stale mount (ESTALE) is skipped as EACCES is", async () => {
+    const t = setup("stale");
+    t.setFail(t.errno("ESTALE"));
+    const warns = await captureWarns(async () => {
+      expect(await t.open()).toEqual([]);
+    });
+    expect(warns).toEqual(["ESTALE: failed, scandir"]);
   });
 });

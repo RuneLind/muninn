@@ -227,6 +227,22 @@ test.describe("Wiki reader: cross-wiki links", () => {
       await expect(link).toHaveAccessibleName(`e2e-fag/wiki/${FAG_PAGE}`);
       const marker = await link.evaluate((a) => getComputedStyle(a, "::after").content);
       expect(marker, scheme).toContain("⇄");
+      // `content` stays set when the marker is hidden: pin what is drawn. It
+      // takes room after the code, and is visible in a colour that shows.
+      const drawn = await link.evaluate((a) => {
+        const after = getComputedStyle(a, "::after");
+        const code = a.querySelector("code")!;
+        return {
+          room: a.getBoundingClientRect().width - code.getBoundingClientRect().width,
+          visibility: after.visibility,
+          opacity: Number(after.opacity),
+          color: after.color,
+        };
+      });
+      expect(drawn.room, scheme).toBeGreaterThanOrEqual(4);
+      expect(drawn.visibility, scheme).toBe("visible");
+      expect(drawn.opacity, scheme).toBeGreaterThan(0.5);
+      expect(drawn.color, scheme).not.toMatch(/^rgba\([^)]*,\s*0\)$|^transparent$/);
     }
   });
 

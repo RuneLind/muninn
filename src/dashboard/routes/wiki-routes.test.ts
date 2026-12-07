@@ -4127,8 +4127,15 @@ describe("GET /api/wiki/page: a target wiki whose index throws", () => {
     expect(data.html).not.toContain('data-xwiki="broken"');
     expect(data.html).toContain('data-xwiki="fag"');
     expect(data.twins?.map((t) => `${t.wiki}:${t.relPath}`)).toEqual(["fag:f.md"]);
-    // `/api/wiki/ref` reads the same targets.
+  });
+
+  // A test of its own (fix round 2 batch 2), so the ref route's answer is
+  // checked even when the page route's assertions would fail first.
+  test("/api/wiki/ref reads the same targets and answers 200", async () => {
+    const app = new Hono();
+    registerWikiRoutes(app, {} as Parameters<typeof registerWikiRoutes>[1]);
     const ref = await app.request("/api/wiki/ref?wiki=own&relPath=p.md&ids=d1");
     expect(ref.status).toBe(200);
+    expect(((await ref.json()) as { title: string }).title).toBe("P");
   });
 });
