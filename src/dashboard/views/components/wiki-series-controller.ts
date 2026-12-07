@@ -25,6 +25,8 @@ import { railControlSelector } from "./wiki-rail-controller.ts";
 import { repaintRelatedBlock } from "./wiki-article-controller.ts";
 import { type OpenPageAtLoad, readSeriesBasesAfterWrites, seriesBaseReader, seriesConflictCopy, seriesPoster, type SeriesPoster, trackSeriesWrite, withinSeriesBound, writeSeriesUnlessOpenChanged } from "./wiki-series-write.ts";
 import { refreshLensSwitch } from "./wiki-lens.ts";
+import { paintPageChains } from "./wiki-page-chain.ts";
+import { railLanguage } from "./wiki-rail-lens.ts";
 import { seriesEditable } from "./wiki-readonly-client.ts";
 import type { ReceiveOutcome } from "./wiki-refresh.ts";
 import type { WikiListing } from "./wiki-filter.ts";
@@ -425,6 +427,8 @@ export async function refreshAfterSeriesWrite(): Promise<ReceiveOutcome | "error
  *  it (right after «Om siden»). */
 export function repaintHeadCard(): void {
   if (!deps.currentRelPath()) return;
+  // The page's `<PageChain>` paths read the same listing (D5).
+  repaintPageChain();
   const host = document.querySelector<HTMLElement>(".wiki-article-head");
   if (!host) return;
   const key = normalizeRel(deps.currentRelPath()!);
@@ -445,6 +449,15 @@ export function repaintHeadCard(): void {
   }
   // A series strip that appears brings the lens switch, as a cost line does.
   if (html) refreshLensSwitch(document.getElementById("articleWrap")!);
+}
+
+/** Paint the open article's `<PageChain>` paths from the listing held now:
+ *  after the article renders, and from {@link repaintHeadCard} when the
+ *  listing lands or refreshes after it. */
+export function repaintPageChain(): void {
+  const article = document.querySelector("#articleWrap .wiki-article");
+  if (!article) return;
+  paintPageChains(article, { pages: deps.allPages(), currentRelPath: deps.currentRelPath(), lang: railLanguage() });
 }
 
 // ── Wiring: the port, the poster, the popover's listeners ─────────────

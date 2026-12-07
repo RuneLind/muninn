@@ -1,0 +1,132 @@
+/**
+ * `<PageChain title="…">` (D5 in mimir plan muninn-wiki-effort-line-and-page-chain):
+ * a hand-written chain of pages in reading order. The server renders it as a
+ * titled ordered list (`web-format.ts`); the reader paints a path over it
+ * (`views/components/wiki-page-chain.ts`) from {@link pageChainPathHtml}: one
+ * dot per page coloured by that page's `plan_status` with the series bar's
+ * tokens, the open page marked, and «page K of N · next: …» above.
+ *
+ * Pure and browser-safe: the words, the label split and the path's HTML.
+ */
+
+import { escapeHtml } from "./markdown-core.ts";
+import type { QuestionLanguage } from "./question-labels.ts";
+import { HEAD_CARD_WORDS, planStateWord } from "./quiet-header.ts";
+
+export const PC_CLASS = "page-chain";
+export const PC_TITLE_CLASS = "pc-title";
+export const PC_LIST_CLASS = "pc-list";
+export const PC_ITEM_CLASS = "pc-item";
+/** The painted path, and the class the section gets once it carries one
+ *  (the CSS hides the list behind it). */
+export const PC_PATH_CLASS = "pc-path";
+export const PC_PAINTED_CLASS = "pc-painted";
+
+/** A trailing «, dd.mm» (or «, dd.mm.yyyy») on a link's text. */
+const DATE_TAIL_RE = /,\s*(\d{1,2}\.\d{1,2}(?:\.\d{4})?)\s*$/;
+
+/** A link's text split at a trailing «, dd.mm»: «Jira-oppgavene, 29.09» →
+ *  «Jira-oppgavene» and «29.09». No tail (or nothing before it) ⇒ the whole
+ *  text and no date. */
+export function splitChainLabel(text: string): { label: string; date: string | null } {
+  const t = text.replace(/\s+/g, " ").trim();
+  const m = DATE_TAIL_RE.exec(t);
+  const label = m ? t.slice(0, m.index).trim() : "";
+  return m && label ? { label, date: m[1]! } : { label: t, date: null };
+}
+
+export const PAGE_CHAIN_WORDS: Record<
+  QuestionLanguage,
+  { at: (k: number, n: number, next: string) => string; last: (n: number) => string; pages: (n: number) => string; missing: string }
+> = {
+  no: {
+    at: (k, n, next) => `siden er nr. ${k} av ${n} · neste: ${next}`,
+    last: (n) => `nr. ${n} av ${n}`,
+    pages: (n) => `${n} ${n === 1 ? "side" : "sider"}`,
+    missing: "ingen side",
+  },
+  en: {
+    at: (k, n, next) => `page ${k} of ${n} · next: ${next}`,
+    last: (n) => `page ${n} of ${n}`,
+    pages: (n) => `${n} ${n === 1 ? "page" : "pages"}`,
+    missing: "no such page",
+  },
+};
+
+/** One page of the chain as the reader reads it off the rendered list. */
+export interface ChainStop {
+  /** The link's text with its date tail split off. */
+  label: string;
+  date: string | null;
+  /** The link, or null when the item's link does not resolve (the missing
+   *  span) or the item holds no link: a grey dot and no link. */
+  link: { href: string; page: string; relPath: string } | null;
+  /** The page's `plan_status` from the listing; null when it has none. */
+  status: string | null;
+  /** The open page, by relPath. */
+  here: boolean;
+}
+
+/** The line above the path: «page K of N · next: <label>», «page N of N» on
+ *  the last page, «N pages» on a page that is not in the chain. The first
+ *  stop that is the open page counts. */
+export function pageChainHead(stops: readonly ChainStop[], lang: QuestionLanguage): string {
+  const w = PAGE_CHAIN_WORDS[lang];
+  const k = stops.findIndex((s) => s.here);
+  if (k < 0) return w.pages(stops.length);
+  if (k === stops.length - 1) return w.last(stops.length);
+  return w.at(k + 1, stops.length, stops[k + 1]!.label);
+}
+
+function stopHtml(s: ChainStop, lang: QuestionLanguage): string {
+  const hc = HEAD_CARD_WORDS[lang];
+  const word = s.link ? (planStateWord(s.status, lang) ?? hc.noStatus) : PAGE_CHAIN_WORDS[lang].missing;
+  const state = s.link ? s.status?.trim() || "none" : "none";
+  const label = escapeHtml(s.label);
+  // The open page is no link: a link back to it is the one useless answer.
+  const name =
+    s.link && !s.here
+      ? `<a class="wiki-link pc-label" href="${escapeHtml(s.link.href)}" data-wiki-page="${escapeHtml(s.link.page)}" data-relpath="${escapeHtml(s.link.relPath)}">${label}</a>`
+      : s.link
+        ? `<span class="pc-label" aria-current="page">${label}</span>`
+        : `<span class="pc-label wiki-link-missing">${label}</span>`;
+  return (
+    `<li class="pc-stop pc-s-${escapeHtml(state)}${s.here ? " here" : ""}${s.link ? "" : " pc-missing"}">` +
+    `<span class="pc-dot" role="img" aria-label="${escapeHtml(word)}" title="${escapeHtml(`${s.label} — ${word}`)}"></span>` +
+    name +
+    (s.date ? `<span class="pc-date">${escapeHtml(s.date)}</span>` : "") +
+    (s.here ? `<span class="pc-here">${escapeHtml(hc.thisPage)}</span>` : "") +
+    `</li>`
+  );
+}
+
+/** The painted path: the head line, then one stop per page in order. */
+export function pageChainPathHtml(stops: readonly ChainStop[], lang: QuestionLanguage): string {
+  return (
+    `<div class="${PC_PATH_CLASS}"><div class="pc-head">${escapeHtml(pageChainHead(stops, lang))}</div>` +
+    `<ol class="pc-track">${stops.map((s) => stopHtml(s, lang)).join("")}</ol></div>`
+  );
+}
+
+const PAGE_CHAIN_BLOCK_RE = /(<PageChain\b[^>]*>)([\s\S]*?)(<\/PageChain>)/g;
+/** A markdown link to a path: no scheme, not a bare `#fragment`, no image. */
+const PATH_LINK_RE = /(?<!!)\[([^\]\n|]+)\]\(\s*([^()\s]+)\s*\)/g;
+
+/**
+ * Each `[label](path)` inside a `<PageChain>` as the wikilink `[[path|label]]`,
+ * so the reader resolves it as it resolves `[[…]]` (a page link, or the
+ * missing-link span). The path is read from the wiki root, a leading `./` or
+ * `/` dropped; a link with a scheme (`https:`) or a bare `#fragment` is left as
+ * written. Outside the block nothing changes. `renderWikiHtml` runs it.
+ */
+export function pageChainLinksAsWikilinks(markdown: string): string {
+  if (!markdown.includes("<PageChain")) return markdown;
+  return markdown.replace(PAGE_CHAIN_BLOCK_RE, (_w, open: string, body: string, close: string) => {
+    const linked = body.replace(PATH_LINK_RE, (whole, label: string, href: string) => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("#")) return whole;
+      const target = href.replace(/^(?:\.\/|\/)+/, "");
+      return target ? `[[${target}|${label}]]` : whole;
+    });
+    return open + linked + close;
+  });
+}

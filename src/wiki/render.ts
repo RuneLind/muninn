@@ -31,6 +31,7 @@ import { chartViewHtml } from "../format/chart-view.ts";
 import { diagramViewHtml } from "../format/diagram-block.ts";
 import { stepsViewHtml } from "../format/steps-block.ts";
 import { ruleTreeViewHtml } from "../format/rule-tree-view.ts";
+import { pageChainLinksAsWikilinks } from "../format/page-chain.ts";
 import { systemMapViewHtml } from "../format/system-map-view.ts";
 import { resolveSystemNode, type SystemMapViewInput } from "../format/system-map.ts";
 import { caseDotsViewHtml } from "../format/case-dots-view.ts";
@@ -252,7 +253,8 @@ export function renderWikiHtml(
       return cps[0] + park(keyMarkOpen(n)) + cps.slice(1, -1).join("") + park(keyMarkClose(n)) + cps.at(-1)!;
     });
   }
-  const withTokens = marked.replace(WIKILINK_WITH_LABEL_RE, (whole: string, target: string, label?: string) => {
+  // A `<PageChain>` item may link its page as `[label](path)`: resolved here as a wikilink.
+  const withTokens = pageChainLinksAsWikilinks(marked).replace(WIKILINK_WITH_LABEL_RE, (whole: string, target: string, label?: string) => {
     literal.push(whole);
     const text = wikiLinkText(target, label);
     linkTexts.push(text);

@@ -1,5 +1,5 @@
 import { SHARED_STYLES, renderNav } from "./shared-styles.ts";
-import { caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
+import { caseDotsCss, timelineLanesCss, chartViewCss, glossaryCss, pageChainCss, ruleTreeCss, compactPartsHiddenCss, componentBlockCss, decisionViewsCss, factcheckReaderCss, questionReaderCss, statusTilesCss } from "../../format/component-styles.ts";
 import { diagramCss } from "../../format/diagram-block.ts";
 import { stepsCss } from "../../format/steps-block.ts";
 import { systemMapCss } from "../../format/system-map-view.ts";
@@ -2881,6 +2881,8 @@ function buildWikiPageCss(): string {
     ${systemMapCss(".wiki-article")}
     /* Reader-only: the <RuleTree> view (rule-tree-view.ts, views: true). */
     ${ruleTreeCss(".wiki-article")}
+    /* Reader-only: the <PageChain> path (wiki-page-chain.ts). */
+    ${pageChainCss(".wiki-article")}
     ${glossaryCss(".wiki-article")}
     ${caseDotsCss(".wiki-article")}
     ${timelineLanesCss(".wiki-article")}

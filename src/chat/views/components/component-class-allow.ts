@@ -114,6 +114,8 @@ export const COMPONENT_CLASS_ALLOW = new Set([
   "sr-state", "sr-good", "sr-warn", "sr-muted", "sr-info",
   "run-checklist", "rc-head", "rc-count", "rc-row", "rc-command", "rc-expect", "rc-stop", "rc-label",
   "rc-value",
+  // `<PageChain>`: chat gets the titled list; only the wiki reader paints the path.
+  "page-chain", "pc-title", "pc-list", "pc-item",
   // `<Question>`: chat gets the plain bordered question (no wiki, no state).
   "question", "question-plain", "q-head", "q-label", "q-id", "q-body",
   // Syntax highlighting. Imported from the module that EMITS them rather than

@@ -18,7 +18,7 @@
  */
 
 import type { Block } from "./markdown-ast.ts";
-import { wholeStrike, supersededById } from "./genre-lists.ts";
+import { parseDecisionWhen, wholeStrike, supersededById } from "./genre-lists.ts";
 import {
   DECISION_ID_RE,
   QUESTION_ID_RE,
@@ -124,6 +124,41 @@ function struckLead(text: string): { struck: string; end: number } | null {
   return SENTENCE_END_RE.test(struck.trimEnd()) ? { struck, end: close + 2 } : null;
 }
 
+/** A struck first sentence followed by a reversal word: the struck sentence
+ *  and the text after the word. Null otherwise. */
+function reversalLead(text: string): { struck: string; after: string } | null {
+  const lead = struckLead(text);
+  if (!lead) return null;
+  const m = REVERSAL_FOLLOWER_RE.exec(text.slice(lead.end));
+  return m ? { struck: lead.struck, after: text.slice(lead.end + m[0].length) } : null;
+}
+
+/** What may sit between the reversal word and the new ruling: emphasis
+ *  markers, an optional round clause («i runde 6», «in round 2 og 3») and a
+ *  colon. */
+const RULING_LEAD_RE =
+  /^[*_]*(?:[ \t\u00a0]+(?:i|in)[ \t\u00a0]+(?:runde|round)[ \t\u00a0]+\d{1,3}(?:(?: og | and |, ?|[–/-])\d{1,3})*)?[*_]*[ \t\u00a0]*:?[*_]*\s*/iu;
+
+/**
+ * The new ruling of a reversed item (a struck first sentence, then a reversal
+ * word, the rule {@link reversalOf} reads): after the word, an optional round
+ * clause and a colon are skipped, and the first sentence of what is left is
+ * taken, stopped at the item's «<who>, DD.MM (runde N).» tail
+ * (`parseDecisionWhen`). Null when the item is not reversed that way or no
+ * text is left. `~~Old.~~ Snudd i runde 6: X. Står fast: Y. Fag, 07.10.` → `X.`
+ */
+export function reversedRuling(itemText: string): string | null {
+  const r = reversalLead(itemText);
+  if (!r) return null;
+  let rest = r.after.replace(RULING_LEAD_RE, "");
+  const when = parseDecisionWhen(rest);
+  if (when) rest = rest.slice(0, when.start);
+  rest = rest.trim();
+  const split = splitFirstSentence(rest);
+  const ruling = (split ? split.first : rest).trim();
+  return /[\p{L}\p{N}]/u.test(ruling) ? ruling : null;
+}
+
 /** A reversed decision: struck whole, dimmed by the log («superseded by Dn»,
  *  `parseLogItem`), or a struck first sentence followed by a reversal word.
  *  `struck` is the label source: the strike's inside for a whole strike, the
@@ -131,9 +166,10 @@ function struckLead(text: string): { struck: string; end: number } | null {
 function reversalOf(e: DecisionLogEntry): { struck: string | null; reversed: boolean } {
   const whole = wholeStrike(e.itemText);
   if (whole !== null) return { struck: whole, reversed: true };
-  const lead = struckLead(e.itemText);
-  const reversed = e.dim || (lead !== null && REVERSAL_FOLLOWER_RE.test(e.itemText.slice(lead.end)));
-  return { struck: reversed && lead ? lead.struck : null, reversed };
+  const lead = reversalLead(e.itemText);
+  if (lead) return { struck: lead.struck, reversed: true };
+  // A dimmed item whose lead is struck shows that sentence, as before.
+  return { struck: e.dim ? (struckLead(e.itemText)?.struck ?? null) : null, reversed: e.dim };
 }
 
 /** A ledger whose first column numbers oppgaver rather than PRs. */

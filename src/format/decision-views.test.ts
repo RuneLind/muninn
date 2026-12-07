@@ -423,3 +423,106 @@ describe("D23: answerFirstOrder's candidate and the views' mapped slot", () => {
     expect(at).toEqual([...at].sort((x, y) => x - y));
   });
 });
+
+// D7 (mimir plan muninn-wiki-effort-line-and-page-chain): «Hva som er bestemt».
+describe("«Hva som er bestemt»: the newest decisions in force as sentences", () => {
+  const logOf = (...lists: string[][]) =>
+    ["<DecisionLog>", "", ...lists.flatMap((l, i) => [...(i ? ["Mellomtekst.", ""] : []), ...l.map((x) => `- ${x}`), ""]), "</DecisionLog>", ""].join("\n");
+  const page = (...logs: string[]) => ["# Plan", "", STATUS, ...logs].join("\n");
+  const render = (md: string, language: "no" | "en" = "no") => formatWebHtml(md, { reader: true, views: true, language });
+  const view = (html: string) => {
+    const at = html.indexOf('class="dc-view dw-view"');
+    if (at < 0) return null;
+    const section = html.slice(at, html.indexOf("</section>", at));
+    const rows = (part: string) =>
+      [...part.matchAll(/<div class="dw-row" role="listitem">([\s\S]*?)<\/div>/g)].map((m) => ({
+        id: /data-dc-ref="([^"]*)"/.exec(m[1]!)?.[1],
+        text: /<span class="dw-text">([\s\S]*?)<\/span>(?:<span class="dw-when">|$)/.exec(m[1]!)?.[1]!.replace(/<[^>]+>/g, ""),
+        when: /<span class="dw-when">([^<]*)<\/span>/.exec(m[1]!)?.[1] ?? null,
+      }));
+    const more = section.indexOf("<details");
+    return {
+      shown: rows(more < 0 ? section : section.slice(0, more)),
+      folded: more < 0 ? [] : rows(section.slice(more)),
+      summary: /<summary>([^<]*)<\/summary>/.exec(section)?.[1] ?? null,
+      title: /<div class="dc-title">([^<]*)<\/div>/.exec(section)?.[1],
+    };
+  };
+  const d = (n: number, who = "") => `**D${n}** — Valg nummer ${n} er tatt. Mer om valg ${n}.${who ? ` ${who}, 0${n}.10.` : ""}`;
+
+  test("five rows newest first, the rest behind «Vis alle N gjeldende beslutninger», N counting the live rows", () => {
+    const v = view(render(page(logOf([1, 2, 3, 4, 5, 6, 7].map((n) => d(n, "Ola"))))))!;
+    expect(v.title).toBe("Hva som er bestemt");
+    expect(v.shown.map((r) => r.id)).toEqual(["D7", "D6", "D5", "D4", "D3"]);
+    expect(v.folded.map((r) => r.id)).toEqual(["D2", "D1"]);
+    expect(v.summary).toBe("Vis alle 7 gjeldende beslutninger");
+    expect(v.shown[0]).toEqual({ id: "D7", text: "Valg nummer 7 er tatt.", when: "Ola, 07.10" });
+    // English words on an `en` wiki.
+    const en = view(render(page(logOf([1, 2, 3, 4, 5, 6].map((n) => d(n)))), "en"))!;
+    expect(en.title).toBe("What was decided");
+    expect(en.summary).toBe("Show all 6 in force");
+  });
+
+  test("five or fewer: no <details>", () => {
+    const v = view(render(page(logOf([1, 2, 3, 4, 5].map((n) => d(n))))))!;
+    expect(v.shown).toHaveLength(5);
+    expect(v.summary).toBeNull();
+  });
+
+  test("the order is authored order reversed over every list and every log joined", () => {
+    const html = render(page(logOf([d(1), "**S1** — Et spørsmål?", d(2)], [d(3), d(4)]), "Tekst.\n", logOf([d(5), d(6)])));
+    expect(view(html)!.shown.map((r) => r.id)).toEqual(["D6", "D5", "D4", "D3", "D2"]);
+    expect(view(html)!.folded.map((r) => r.id)).toEqual(["D1"]);
+  });
+
+  test("a dimmed item is left out: a whole strike, a struck id, a superseded one", () => {
+    const html = render(page(logOf([d(1), "~~**D2** — Strøket id.~~", "~~**D3**~~ — Strøket id alene.", "**D4** — Gammelt, superseded by D5.", d(5), d(6)])));
+    expect(view(html)!.shown.map((r) => r.id)).toEqual(["D6", "D5", "D1"]);
+  });
+
+  test("a reversed item shows «Snudd: <new ruling>», never its struck lead or the «Står fast:» sentence", () => {
+    const reversed = "**D9** — ~~Lampene skal ha blå skjerm.~~ Snudd i runde 6: Lampe L-1 skal ikke ha skjerm, bare pære. Står fast: Lampe L-2 beholder sin. Fag, 07.10 (runde 6).";
+    const v = view(render(page(logOf([d(1), d(2), reversed]))))!;
+    expect(v.shown[0]).toEqual({ id: "D9", text: "Snudd: Lampe L-1 skal ikke ha skjerm, bare pære.", when: "Fag, 07.10 · runde 6" });
+    expect(view(render(page(logOf([d(1), d(2), reversed])), "en"))!.shown[0]!.text).toBe("Reversed: Lampe L-1 skal ikke ha skjerm, bare pære.");
+  });
+
+  test("a struck lead with no reversal word is not reversed (reversalOf's rule): the row reads the first sentence after the lead", () => {
+    const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel gjelder.~~ Ny regel gjelder nå. Mer tekst. Kari, 03.10."]))))!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Ny regel gjelder nå.", when: "Kari, 03.10" });
+  });
+
+  test("a row with no who and when shows the sentence alone", () => {
+    const v = view(render(page(logOf([d(1), d(2), d(3)]))))!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Valg nummer 3 er tatt.", when: null });
+    expect(render(page(logOf([d(1), d(2), d(3)])))).not.toContain('class="dw-when"');
+  });
+
+  test("draws at three live decisions; a dimmed one does not count; questions never count", () => {
+    expect(view(render(page(logOf([d(1), d(2), "**S1** — Spørsmål?", "**O2** — Annet?"]))))).toBeNull();
+    expect(view(render(page(logOf([d(1), d(2), "~~**D3** — Strøket.~~"]))))).toBeNull();
+    expect(view(render(page(logOf([d(1), d(2), d(3)]))))).not.toBeNull();
+  });
+
+  test("directly above the chain view, in the views slot, reader-only; no slot ⇒ no view", () => {
+    const md = [NEXT, LOG.replace("- **D3** — One row per group.", ["- **D3** — One row per group.", "- **D4** — Four.", "- **D5** — Five."].join("\n")), LEDGER].join("\n");
+    const html = formatWebHtml(md, { reader: true, views: true });
+    const dw = html.indexOf(`class="${DC_VIEW_CLASS} dw-view" ${READER_ONLY_ATTR}`);
+    expect(dw).toBeGreaterThan(html.indexOf("Run it."));
+    expect(html.indexOf(`class="${DC_VIEW_CLASS} dc-chain"`)).toBeGreaterThan(dw);
+    expect(html.slice(dw, html.indexOf(`class="${DC_VIEW_CLASS} dc-chain"`))).not.toContain("<h");
+    // The id links the item, retargeted like the chain's.
+    expect(html).toMatch(/<a class="dc-go" href="#d5" data-dc-ref="D5">D5<\/a>/);
+    // No NextMoves or StatusRows: no views slot, no view.
+    expect(formatWebHtml(md.replace(NEXT, ""), { reader: true, views: true })).not.toContain("dw-view");
+    // Never without views (chat).
+    expect(formatWebHtml(md, { reader: true })).not.toContain("dw-view");
+  });
+
+  test("a sentence keeps its link: the wikilink sentinel renders as the link", () => {
+    const md = page(logOf([d(1), d(2), "**D3** — Bruk [[plans/a|siden A]] fra nå. Mer."]));
+    const html = renderWikiHtml(md, (t) => (t === "plans/a" ? ({ name: "a", relPath: "plans/a.mdx", title: "A" } as never) : undefined), { views: true });
+    const at = html.indexOf("dw-view");
+    expect(html.slice(at, html.indexOf("</section>", at))).toContain('data-relpath="plans/a.mdx">siden A</a> fra nå.');
+  });
+});

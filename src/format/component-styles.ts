@@ -531,6 +531,10 @@ export function componentBlockCss(scope: string): string {
     ${scope} .tldr-more-body > :last-child { margin-bottom: 0; }
     /* StatusRows: a label column and a value column; a state phrase is a
        text-on-tint pill like the CaseBoard's. */
+    /* PageChain: a titled ordered list on every surface (the reader paints
+       its path over it: pageChainCss). */
+    ${scope} .page-chain { margin: 1rem 0; }
+    ${scope} .page-chain .pc-title { font-size: 0.85em; font-weight: 600; color: var(--text-soft); margin-bottom: 0.3rem; }
     ${scope} .status-rows { margin: 1rem 0; }
     ${scope} .sr-grid {
       display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.2rem 0.9rem; align-items: baseline;
@@ -1239,6 +1243,18 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .qg-settled > summary { cursor: pointer; margin-bottom: 0; }
     ${scope} .qg-settled[open] > summary { margin-bottom: 0.4rem; }
     ${scope} .qg-more > summary { cursor: pointer; padding: 0.35rem 0.1rem; color: var(--text-soft); font-size: 0.9em; }
+    /* «Hva som er bestemt» (decidedViewHtml): id · sentence · who and when. */
+    ${scope} .dw-row { display: grid; grid-template-columns: 2.6em minmax(0, 1fr) auto; gap: 0.1rem 0.6rem; padding: 0.3rem 0.1rem; border-top: 1px solid color-mix(in srgb, var(--border-primary) 60%, transparent); }
+    ${scope} .dw-rows > .dw-row:first-child { border-top: 0; }
+    ${scope} .dw-id { font-weight: 700; font-size: 0.85em; padding-top: 0.08em; }
+    ${scope} .dw-id .dc-go { margin-left: 0; color: inherit; text-decoration: none; }
+    ${scope} .dw-id .dc-go:hover { text-decoration: underline; }
+    ${scope} .dw-text { line-height: 1.35; overflow-wrap: anywhere; }
+    ${scope} .dw-snudd { font-weight: 600; color: var(--status-warning); }
+    ${scope} .dw-when { color: var(--text-muted); font-size: 0.85em; white-space: nowrap; padding-top: 0.1em; }
+    ${scope} .dw-more { border-top: 1px solid color-mix(in srgb, var(--border-primary) 60%, transparent); }
+    ${scope} .dw-more > summary { cursor: pointer; padding: 0.35rem 0.1rem; color: var(--text-soft); font-size: 0.9em; }
+
     /* One grid over every row (rows are subgrids) with each cell on a fixed
        column, so all decisions start at one x whether or not a row has
        questions or outputs. The questions and decision columns are capped and
@@ -1315,6 +1331,8 @@ export function decisionViewsCss(scope: string): string {
       ${scope} .dc-qs, ${scope} .dc-dec, ${scope} .dc-outs { display: contents; }
       ${scope} .dc-row:has(.dc-node[open]) { padding-bottom: calc(var(--dc-pop-h) + 0.6rem); }
       ${scope} .dc-pop { left: 0.3rem; bottom: 0.3rem; width: min(32rem, calc(100% - 0.6rem)); }
+      ${scope} .dw-row { grid-template-columns: 2.6em minmax(0, 1fr); }
+      ${scope} .dw-when { grid-column: 2; white-space: normal; }
     }
   `;
 }
@@ -1436,6 +1454,55 @@ export function chartViewCss(scope: string): string {
       ${scope} .vc-k-hold { background: Canvas; border-color: CanvasText; }
       ${scope} .vc-k-ref { background: none; border-top-color: CanvasText; }
       ${scope} .vc-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+    }
+  `;
+}
+
+/** The reader's `<PageChain>` path (`page-chain.ts`, painted by
+ *  `wiki-page-chain.ts`): one dot per page on a line, coloured by its
+ *  `plan_status` with the series bar's tokens (`.wiki-hc-cell`); the list it
+ *  was painted from is hidden. Narrow, the path turns vertical. */
+export function pageChainCss(scope: string): string {
+  const s = scope;
+  return `
+    ${s} .page-chain.pc-painted > .pc-list { display: none; }
+    ${s} .page-chain.pc-painted {
+      padding: 0.6rem 0.8rem; border-radius: 8px; background: var(--bg-panel); border: 1px solid var(--border-primary);
+      box-sizing: border-box; max-width: 100%;
+    }
+    ${s} .pc-path { container: pc-path / inline-size; }
+    ${s} .pc-head { font-size: 0.85em; color: var(--text-secondary); margin-bottom: 0.5rem; overflow-wrap: anywhere; }
+    ${s} .pc-track { list-style: none; margin: 0; padding: 0; display: flex; }
+    ${s} .pc-stop {
+      flex: 1 1 0; min-width: 0; position: relative; display: flex; flex-direction: column; align-items: center;
+      text-align: center; padding: 0 0.2rem; font-size: 0.85em; line-height: 1.3; margin: 0;
+    }
+    ${s} .pc-stop::before {
+      content: ""; position: absolute; top: calc(0.4rem - 1px); left: 0; right: 0; height: 2px; background: var(--border-secondary);
+    }
+    ${s} .pc-stop:first-child::before { left: 50%; }
+    ${s} .pc-stop:last-child::before { right: 50%; }
+    ${s} .pc-dot {
+      position: relative; flex: none; width: 0.8rem; height: 0.8rem; border-radius: 50%; margin-bottom: 0.3rem;
+      background: var(--text-muted);
+    }
+    ${s} .pc-stop.pc-s-in-flight > .pc-dot { background: var(--accent); }
+    ${s} .pc-stop.pc-s-blocked > .pc-dot { background: var(--status-warning); }
+    ${s} .pc-stop.pc-s-shipped > .pc-dot { background: var(--status-success); }
+    ${s} .pc-stop.here > .pc-dot { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+    ${s} .pc-label { overflow-wrap: anywhere; color: var(--text-primary); }
+    ${s} a.pc-label { color: var(--accent-light); }
+    ${s} .pc-stop.here > .pc-label { font-weight: 600; }
+    ${s} .pc-stop.pc-missing > .pc-label { color: var(--text-muted); }
+    ${s} .pc-date { color: var(--text-muted); font-size: 0.9em; }
+    ${s} .pc-here { color: var(--text-secondary); font-size: 0.85em; font-style: italic; }
+    @container pc-path (max-width: 34rem) {
+      ${s} .pc-track { flex-direction: column; gap: 0.25rem; }
+      ${s} .pc-stop { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 0.4rem; text-align: left; padding: 0 0 0 0.1rem; }
+      ${s} .pc-stop::before { top: 0; bottom: 0; left: calc(0.5rem - 1px); right: auto; width: 2px; height: auto; }
+      ${s} .pc-stop:first-child::before { top: 0.5rem; left: calc(0.5rem - 1px); }
+      ${s} .pc-stop:last-child::before { bottom: auto; height: 0.5rem; right: auto; }
+      ${s} .pc-dot { margin: 0 0.1rem 0 0; align-self: center; }
     }
   `;
 }

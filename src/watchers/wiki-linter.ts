@@ -78,6 +78,7 @@ const CHECK_SUMMARY: Record<LintCheck, { one: string; many: string }> = {
   "component-value": { one: "component value that falls back", many: "component values that fall back" },
   "component-attr": { one: "dropped component attribute", many: "dropped component attributes" },
   "check-placement": { one: "misplaced or malformed check", many: "misplaced or malformed checks" },
+  "page-chain": { one: "page chain that is not a list of links", many: "page chains that are not lists of links" },
   "status-line": { one: "stale status line", many: "stale status lines" },
   "genre-missing": { one: "report page with no genre", many: "report pages with no genre" },
   "genre-picture": { one: "genre picture missing from the first screen", many: "genre pictures missing from the first screen" },

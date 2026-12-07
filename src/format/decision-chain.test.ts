@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseBlocks } from "./markdown-ast.ts";
-import { analyzeDecisionChains, lineageLine, type ChainAnalysis } from "./decision-chain.ts";
+import { analyzeDecisionChains, lineageLine, reversedRuling, type ChainAnalysis } from "./decision-chain.ts";
 import { pageLedgers } from "./pr-ledger.ts";
 import { splitFirstSentence, visibleText } from "./report-top.ts";
 
@@ -90,5 +90,33 @@ describe("reversal grammar, enumerated", () => {
     }
     if (failed.length) console.log(`FAILED CELLS ${failed.length}/${cells.length}\n${failed.join("\n")}`);
     expect(failed).toEqual([]);
+  });
+});
+
+// D7 (mimir plan muninn-wiki-effort-line-and-page-chain): the new ruling of a
+// reversed item, read after the reversal word. Synthetic text.
+describe("reversedRuling", () => {
+  test("skips the round clause and colon, takes the first sentence, never the struck lead or the next sentence", () => {
+    const item = "~~Lampene skal ha blå skjerm.~~ Snudd i runde 6: Lampe L-1 skal ikke ha skjerm, bare pære. Står fast: Lampe L-2 beholder sin. Fag, 07.10 (runde 6).";
+    expect(reversedRuling(item)).toBe("Lampe L-1 skal ikke ha skjerm, bare pære.");
+  });
+
+  test("stops at the who-and-when tail when the ruling is the item's last sentence", () => {
+    expect(reversedRuling("~~Alt går via kø.~~ Snudd: Bare store jobber går via kø. Kari, 03.10.")).toBe("Bare store jobber går via kø.");
+    expect(reversedRuling("~~Alt går via kø.~~ Snudd: Bare store jobber! Kari, 03.10 (runde 2).")).toBe("Bare store jobber!");
+  });
+
+  test("English words, a bold reversal word and «in round N og M»", () => {
+    expect(reversedRuling("~~Use the queue.~~ **Reversed in round 2 and 3:** Only large jobs use the queue. Kept: the rest.")).toBe("Only large jobs use the queue.");
+    expect(reversedRuling("~~Use the queue.~~ Superseded: Direct calls only.")).toBe("Direct calls only.");
+  });
+
+  test("null when the item is not reversed by a struck lead and a reversal word", () => {
+    // A struck lead with no reversal word: reversalOf does not read it as reversed.
+    expect(reversedRuling("~~Gammel regel.~~ Ny tekst uten ord. Ola, 01.09.")).toBeNull();
+    expect(reversedRuling("Snudd i runde 6: ingen strek foran.")).toBeNull();
+    expect(reversedRuling("~~Hele punktet er strøket.~~")).toBeNull();
+    // A reversal word with nothing after it gives no ruling.
+    expect(reversedRuling("~~Gammel regel.~~ Snudd.")).toBeNull();
   });
 });

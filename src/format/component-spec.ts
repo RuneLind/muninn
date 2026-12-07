@@ -447,6 +447,11 @@ export const COMPONENT_SPEC = {
       outcomes: text,
     },
   },
+  // A hand-written chain of pages in reading order: a list whose items are
+  // page links (`[[path|label, dd.mm]]` or `[label](path)`). The reader paints
+  // it as a path coloured by each page's `plan_status` (`page-chain.ts`);
+  // every other surface prints the list. `lint-components.ts` checks the body.
+  PageChain: { attrs: { title: text } },
   // A «Words on the page» list (`glossary.ts`); the reader marks each term's
   // first use per section: the text before the first heading, then each `#`
   // and `##` heading (a `###` does not start one).

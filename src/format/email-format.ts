@@ -360,6 +360,9 @@ const emailRenderer: BlockRenderer = {
       // The list as written: only the wiki reader draws a rule tree.
       case "RuleTree":
         return children;
+      // The list as written: only the wiki reader draws a page chain.
+      case "PageChain":
+        return children;
       // The list as written: only the wiki reader marks the terms.
       case "Glossary":
         return children;

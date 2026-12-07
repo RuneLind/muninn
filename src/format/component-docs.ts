@@ -195,6 +195,11 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
       },
     },
   },
+  PageChain: {
+    doc: "A hand-written chain of pages in reading order: a list whose every item is one page link (`[[path|label, dd.mm]]` or `[label, dd.mm](path)`), the open page's own entry included; the wiki reader draws it as a path, one dot per page coloured by its `plan_status`, the open page marked, «page K of N · next: …» above it; every other surface prints the list.",
+    teach: WIKI,
+    attrs: { title: { doc: "The chain's heading" } },
+  },
   Glossary: {
     doc: "A «Words on the page» list of `**Term:** definition` items, or a paragraph of sentences each led by an emphasised term (`A *Hold* is …`; a term needs a separator or a following word, and after Det/Den/De a copula); the wiki reader marks each term's first use per section (the text before the first heading, then each `#` and `##` heading; a `###` does not start one) with its definition (case-free unless the term holds a capital past its first letter), every other surface prints the list.",
     teach: WIKI,

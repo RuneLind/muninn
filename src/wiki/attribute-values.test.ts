@@ -276,6 +276,8 @@ function body(name: ComponentName, fill: string, setup: Setup): string[] {
       return ["| Run | A | B |", "|---|---|---|", `| ${fill} | 1 | 2 |`, "| b | 3 | 4 |"];
     case "Glossary":
       return [`- **Hold** — ${fill}`];
+    case "PageChain":
+      return [`1. [[Hostile Page|${fill}, 22.09]]`, `2. [[nope|${fill}]]`, `3. [${fill}](plans/x.mdx)`];
     case "CodeTabs":
       return [`<Tab label="${fill}">`, "", "```ts", fill, "```", "", "</Tab>"];
     case "NextMoves":
@@ -664,6 +666,8 @@ function realViewMarks(name: ComponentName, setup: Setup): string[] {
       return ['class="rt-node'];
     case "Glossary":
       return ['<div class="glossary">'];
+    case "PageChain":
+      return ['<ol class="pc-list">'];
     case "SystemMap":
       return ['class="sm-map'];
     case "Check":

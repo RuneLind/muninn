@@ -141,6 +141,8 @@ export const CB_LINE_CLASS = "cb-line";
 /** The root class of the decision chain view and the PR strip (`decision-views.ts`):
  *  a peek copy leaves them out. */
 export const DC_VIEW_CLASS = "dc-view";
+/** «Hva som er bestemt» (`decidedViewHtml`): Overview only, All hides it. */
+export const DW_VIEW_CLASS = "dw-view";
 /** On each item of a DecisionLog list, set by the reader: its authored
  *  position in the list, which the reader's newest-first order moves away from. */
 export const DL_ORDER_ATTR = "data-dl-order";
@@ -160,6 +162,17 @@ export const CB_EXPANDED_CLASS = "cb-expanded";
 export const LENS_CLASS_PREFIX = "lens-";
 /** Decisions every lens shows before «Vis alle». */
 export const DL_COMPACT_SHOWN = 5;
+/** The newest-first order of a list whose items are decisions where
+ *  `isDecision` says so: the decisions' slots get the decisions reversed, and
+ *  every other item keeps its slot. Returns authored indexes in display order.
+ *  The reader's DecisionLog order (`orderDecisions`, `wiki-lens.ts`) and the
+ *  «Hva som er bestemt» view (`decision-views.ts`) both read it. */
+export function newestFirstOrder(isDecision: readonly boolean[]): number[] {
+  const slots = isDecision.flatMap((d, k) => (d ? [k] : []));
+  const want = isDecision.map((_, k) => k);
+  slots.forEach((k, j) => (want[k] = slots[slots.length - 1 - j]!));
+  return want;
+}
 /** Reader calm PR 2: the `<StatusRows>` toggle, and the rows shown before it. */
 export const SR_ALL_CLASS = "sr-all";
 export const SR_FOLDED_CLASS = "sr-folded";

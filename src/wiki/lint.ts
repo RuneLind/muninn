@@ -84,13 +84,14 @@
  *                      a key another page `owns:` (D10), and an `owns:` entry
  *                      that names no key. Off unless `.wiki-reader.json`
  *                      declares `statePhrases`. Rules: `lint-state.ts`.
- * 15. component-value / component-attr / check-placement — on `.mdx` pages, a
+ * 15. component-value / component-attr / check-placement / page-chain — on `.mdx` pages, a
  *                      component attribute the renderer falls back on (a value
  *                      its spec `parse` rejects, or a missing `required` one) or
  *                      drops (an attribute `COMPONENT_ATTRS` does not list, or an
  *                      earlier spelling of a repeated one); a `<Check>` that is
  *                      not a you step's trailing tag, or a `<Check` outside code
- *                      that reads as no tag. Not culled. Rules:
+ *                      that reads as no tag; a `<PageChain>` body that is not
+ *                      a list of page links. Not culled. Rules:
  *                      `lint-components.ts`. `scripts/wiki-check.ts` runs it with checks
  *                      5, 6, 6b, 10, 11, 12, 13, 16, 17 and 18 (`checkPageText`).
  * 16. ledger-row-state / chain-close-conflict / plan-no-ledger — what the decision views
@@ -193,7 +194,7 @@ import { checkSeries, SERIES_LINT_CHECKS, type LintFix } from "./lint-series.ts"
 import { checkDrift, driftContext, DRIFT_LINT_CHECKS } from "./lint-drift.ts";
 import { checkReportTop, checkTldr, REPORT_TOP_LINT_CHECKS } from "./lint-report-top.ts";
 import { checkOwnsEntries, checkState, isStateScopePage, STATE_LINT_CHECKS, stateOwners, type OwnerPage, type StatePage } from "./lint-state.ts";
-import { checkComponents, COMPONENT_LINT_CHECKS, type LoadedPageFiles } from "./lint-components.ts";
+import { checkComponents, checkPageChains, COMPONENT_LINT_CHECKS, type LoadedPageFiles } from "./lint-components.ts";
 import { checkStatusLines, STALE_LINT_CHECKS } from "./stale.ts";
 import { loadPageFiles } from "./page-files.ts";
 import { checkDecisionChain, DECISION_CHAIN_LINT_CHECKS } from "./lint-decision-chain.ts";
@@ -1132,7 +1133,7 @@ export function checkPageText(
     ...checkReportTop(page, content),
     ...checkDecisionChain(page, content),
   ];
-  if (judgesComponents(page)) findings.push(...checkComponents(page.relPath, content, undefined, files), ...checkCharts(page, content), ...checkRuleTrees(page, content), ...checkGlossaries(page, content), ...checkDiagrams(page, content, files), ...checkSteps(page, content, files), ...checkGenre(page, content, files));
+  if (judgesComponents(page)) findings.push(...checkComponents(page.relPath, content, undefined, files), ...checkPageChains(page.relPath, content), ...checkCharts(page, content), ...checkRuleTrees(page, content), ...checkGlossaries(page, content), ...checkDiagrams(page, content, files), ...checkSteps(page, content, files), ...checkGenre(page, content, files));
   // The reader draws a `<SystemMap>` on `.md` pages too, so its checks skip only culled pages.
   if (!page.culled) findings.push(...checkSystemMaps(page, content));
   if (!reservedBasename(page.relPath) && !page.culled) findings.push(...checkTldr(page, content), ...checkTextDiagrams(page, content));
