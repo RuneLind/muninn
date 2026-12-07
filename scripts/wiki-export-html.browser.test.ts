@@ -5,6 +5,9 @@
  * `bun test scripts/wiki-export-html.browser.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, type Browser } from "@playwright/test";
 import { buildStandaloneHtml, checkExport, cleanExport } from "./wiki-export-html-lib.ts";
 
@@ -64,6 +67,17 @@ describe("checkExport in Chromium", () => {
     '<base href="https://example.com/">',
     '<a href="https://example.com/" ping="http://localhost:3010/p">a</a>',
     '<img srcset="https://example.com/a.png 1x, http://192.168.1.2/b.png 2x">',
+    '<img srcset="https://example.com/a.png 1x ((x), http://127.0.0.1:9/srcset.gif 2x">',
+    '<img srcset="https://example.com/a.png, http://10.0.0.1/b.png 2x">',
+    '<img src="https://example.com/a.png" attributionsrc="http://10.0.0.1/r">',
+    '<a href="https://example.com/" attributionsrc="http://10.0.0.1/r">a</a>',
+    '<div style="background:url(http://10.0.0.1/b.png)">x</div>',
+    '<div x-made-up="see http://10.0.0.1/a">x</div>',
+    '<img srcset="https://example.com/a.png 1x ((x), /wiki/b.png 2x">',
+    '<img srcset="https://example.com/a.png, /wiki/b.png 2x">',
+    '<img src="https://example.com/a.png" attributionsrc="">',
+    '<div style="background:\\75 rl(\\68 ttp://10.0.0.1/b)">x</div>',
+    '<div style="background:\\75 rl(\\68\\74\\74\\70:\\2f\\2f 10.0.0.1/b)">x</div>',
   ];
   test("fails a file carrying any known active-content vector", async () => {
     const slipped: string[] = [];
@@ -77,4 +91,57 @@ describe("checkExport in Chromium", () => {
     expect(await checkExport(browser, own, origin)).toHaveLength(1);
     expect(await checkExport(browser, exported('<a href="https://reader.team.example/wiki?wiki=mimir&amp;relPath=x.md">b</a>'), origin)).toEqual([]);
   });
+});
+
+// The driver's gate, end to end: a vector Chromium acts on from a file:// page.
+// A loopback server stands in for a private host and counts what reaches it; each
+// vector is opened twice, once ungated (the control: it does fetch) and once only
+// if checkExport passes it, as the driver writes a file only then.
+describe("an export opened from file:// makes no request to a private host", () => {
+  const hits: string[] = [];
+  let server: ReturnType<typeof Bun.serve>;
+  let dir: string;
+  beforeAll(() => {
+    server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (hits.push(new URL(req.url).pathname), new Response("", { status: 204 })) });
+    dir = mkdtempSync(join(tmpdir(), "wiki-export-file-"));
+  });
+  afterAll(() => {
+    server?.stop(true);
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const priv = () => `http://127.0.0.1:${server.port}`;
+  const cases: Array<[name: string, vector: () => string, click?: string]> = [
+    ["srcset after ((", () => `<img srcset="https://example.invalid/a.png 1x ((x), ${priv()}/srcset.gif 2x">`],
+    ["attributionsrc on img", () => `<img src="https://example.invalid/a.png" attributionsrc="${priv()}/attr-img">`],
+    ["attributionsrc on a", () => `<a id="go" href="https://example.invalid/" attributionsrc="${priv()}/attr-a">a</a>`, "#go"],
+  ];
+
+  async function openFile(html: string, click?: string): Promise<void> {
+    const file = join(dir, `x-${Math.random().toString(36).slice(2)}.html`);
+    writeFileSync(file, html);
+    const ctx = await browser.newContext();
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`file://${file}`);
+      if (click) await page.click(click, { noWaitAfter: true }).catch(() => {});
+      await page.waitForTimeout(800);
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  for (const [name, vector, click] of cases) {
+    test(name, async () => {
+      const html = exported("<p>slot</p>").replace("<p>slot</p>", vector());
+      hits.length = 0;
+      await openFile(html, click);
+      // The control: the vector does reach the private host when the file is opened.
+      expect(hits.length).toBeGreaterThan(0);
+      hits.length = 0;
+      const problems = await checkExport(browser, html, READER);
+      if (problems.length === 0) await openFile(html, click);
+      expect(hits).toEqual([]);
+    });
+  }
 });

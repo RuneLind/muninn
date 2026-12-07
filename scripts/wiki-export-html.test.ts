@@ -195,6 +195,25 @@ describe("cleanExport: links into the reader", () => {
     ["http://nas.home/x", "dead"],
     ["https://example.homes/x", "external"],
     ["https://[2001:4860:4860::8888]/x", "external"],
+    // .localdomain, .intranet and .test.
+    ["http://router.localdomain/x", "dead"],
+    ["http://portal.intranet/x", "dead"],
+    ["http://site.test/x", "dead"],
+    ["https://example.testing/x", "external"],
+    // IPv4-translated ::ffff:0:0/96, local-use NAT64 64:ff9b:1::/48 and 6to4 2002::/16: the embedded IPv4 decides.
+    ["http://[::ffff:0:7f00:1]/x", "dead"],
+    ["http://[::ffff:0:808:808]/x", "external"],
+    ["http://[64:ff9b:1::a00:1]/x", "dead"],
+    ["http://[64:ff9b:1::808:808]/x", "external"],
+    ["http://[2002:c0a8:101::1]/x", "dead"],
+    ["http://[2002:7f00:1::1]/x", "dead"],
+    ["http://[2002:808:808::1]/x", "external"],
+    // Multicast 224.0.0.0/4 and reserved 240.0.0.0/4, broadcast included.
+    ["http://224.0.0.1/x", "dead"],
+    ["http://239.255.255.250/x", "dead"],
+    ["http://240.0.0.1/x", "dead"],
+    ["http://255.255.255.255/x", "dead"],
+    ["https://223.255.255.1/x", "external"],
   ];
   test("a link's fate: the export's own host, relative links and private ranges go dead; public hosts stay live", () => {
     expect(fates.map(([href]) => [href, linkFate(href, ORIGIN)])).toEqual(fates);
@@ -276,9 +295,41 @@ describe("selfCheck", () => {
     '<svg><a><set attributeName="href" to="https://example.com/"></set><text>x</text></a></svg>',
     '<svg><a><animate attributeName="xlink:href" values="https://example.com/"></animate><text>x</text></a></svg>',
     '<template shadowrootmode="closed"><p>x</p></template>',
+    // A comma after an unbalanced "((": Chromium's single in-parens state ends the candidate there.
+    '<img srcset="https://example.com/a.png 1x ((x), http://127.0.0.1:9/srcset.gif 2x">',
+    // A trailing comma ends the URL: the next candidate is a URL, not a descriptor.
+    '<img srcset="https://example.com/a.png, http://10.0.0.1/b.png 2x">',
+    '<img src="https://example.com/a.png" attributionsrc="http://10.0.0.1/r">',
+    '<a href="https://example.com/" attributionsrc="http://10.0.0.1/r">a</a>',
+    '<div style="background:url(http://10.0.0.1/b.png)">x</div>',
+    // A made-up attribute name: the scan reads every attribute's value.
+    '<div x-made-up="see http://10.0.0.1/a">x</div>',
+    // The same splits with a relative candidate, which no token scan sees: they pin the splitter.
+    '<img srcset="https://example.com/a.png 1x ((x), /wiki/b.png 2x">',
+    '<img srcset="https://example.com/a.png, /wiki/b.png 2x">',
+    '<img src="https://example.com/a.png" attributionsrc="">',
+    "<div style=\"background:url('/wiki/b.png')\">x</div>",
+    '<div x-made-up="//10.0.0.1/a">x</div>',
+    // CSS escapes in a style attribute, decoded as the browser does.
+    '<div style="background:\\75 rl(\\68 ttp://10.0.0.1/b)">x</div>',
+    '<div style="background:\\75 rl(\\68\\74\\74\\70:\\2f\\2f 10.0.0.1/b)">x</div>',
   ];
   test("reports every element or attribute that loads, navigates or runs something", () => {
     expect(vectors.filter((v) => check(docOf(`<div>${v}</div>`)).length === 0)).toEqual([]);
+  });
+
+  test("reads a URL as the browser does: tabs and newlines in it are dropped", () => {
+    expect(check(docOf('<div x-made-up="ht&#9;tp://10.0.0.1/a">x</div>'))).toEqual(['<div x-made-up="http://10.0.0.1/a">']);
+  });
+
+  test("the scan of every attribute raises no alarm on public URLs, fragments, image data or prose", () => {
+    const doc = docOf(
+      '<a href="https://github.com/a/b/pull/1" title="See https://github.com/a/b and //github.com/c" target="_blank" rel="noopener">pr</a>' +
+        '<svg><path marker-end="url(#wm-1_pointEnd)" style="fill:url(#g1); stroke: red"></path><a href="#n1"><rect/></a></svg>' +
+        '<div style="color: red; font: 12px/1.4 sans-serif; background:url(https://example.com/b.png)" data-src="flowchart LR&#10; A-->B" title="ratio 16:9, note: see below">x</div>' +
+        '<img src="data:image/gif;base64,R0lGOD==" alt="data: none"><a href="#d1" data-export-dead="">d</a>',
+    );
+    expect(check(doc)).toEqual([]);
   });
 
   test("passes images as data URLs and every external srcset candidate, a data URL's comma included", () => {
