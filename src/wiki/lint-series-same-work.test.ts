@@ -74,6 +74,24 @@ describe("same-work-no-link — sessions and heading", () => {
     expect((f!.fix!.edits[0] as { title: string }).title).toBe("Older two");
   });
 
+  test("a path with a pipe falls back to the title", async () => {
+    await write("plans/newer.mdx", page("Newer", "2026-09-10", ["claude-code:narrow"]));
+    await write("plans/a|b.mdx", page("Pipe page", "2026-09-01", ["claude-code:narrow"]));
+    const [f] = await findings();
+    expect((f!.fix!.edits[0] as { title: string }).title).toBe("Pipe page");
+  });
+
+  test("when no form links back cleanly, the finding carries no fix", async () => {
+    // `[[plans/issue#12]]` would resolve to plans/issue.mdx (the `#12` is read
+    // as an anchor), and the title holds `#` as well.
+    await write("plans/issue.mdx", page("Unrelated", "2026-08-01", []));
+    await write("plans/newer.mdx", page("Newer", "2026-09-10", ["claude-code:narrow"]));
+    await write("plans/issue#12.mdx", page("Issue #12", "2026-09-01", ["claude-code:narrow"]));
+    const [f, ...rest] = await findings();
+    expect(rest).toHaveLength(0);
+    expect(f!.fix).toBeUndefined();
+  });
+
   test("a path another page claims as an alias falls back to the title", async () => {
     await write("archive/claimant.mdx", ["---", "title: Claimant", "aliases: [\"plans/older\"]", "---", "", "Body.", ""].join("\n"));
     await write("plans/newer.mdx", page("Newer", "2026-09-10", ["claude-code:narrow"]));

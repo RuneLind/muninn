@@ -189,18 +189,24 @@ function newestFirst(pages: readonly WikiPageMeta[]): WikiPageMeta[] {
  * (`plans/foo`). A title link resolves in the reader but not in Obsidian, and
  * the narrative wikis this check covers link by path. A path that does not
  * resolve back to this page, or holds `#|[]^`, falls back to the title, then
- * the stem.
+ * the stem. `null` when no form links back cleanly: the finding then carries
+ * no fix, rather than a link to the wrong page or none.
  */
-function wikilinkTargetFor(index: WikiIndex, page: WikiPageMeta): string {
+function wikilinkTargetFor(index: WikiIndex, page: WikiPageMeta): string | null {
   const selfKey = normalizeRelPath(page.relPath);
   for (const candidate of [page.relPath.replace(/\.mdx?$/i, ""), page.title, page.name]) {
     if (!candidate || !candidate.trim()) continue;
-    if (/[#|[\]^]/.test(candidate)) continue; // the wikilink parser reads these as syntax
+    if (LINK_SYNTAX.test(candidate)) continue;
     const resolved = index.resolve(candidate);
     if (resolved && normalizeRelPath(resolved.relPath) === selfKey) return candidate.trim();
   }
-  return page.relPath.replace(/\.mdx?$/i, "");
+  const pathForm = page.relPath.replace(/\.mdx?$/i, "");
+  return LINK_SYNTAX.test(pathForm) ? null : pathForm;
 }
+
+/** `#`, `|` and `]` are wikilink syntax to muninn's parser; `[` and `^` are
+ *  characters Obsidian refuses in a link target. */
+const LINK_SYNTAX = /[#|[\]^]/;
 
 /** The `See also` heading in the wiki's own language. */
 function seeAlsoHeadingFor(index: WikiIndex): string {
@@ -327,17 +333,20 @@ function checkSameWorkNoLink(index: WikiIndex, candidates: Candidate[]): LintFin
     if (!why) continue;
 
     const [newer, older] = newestFirst([a.page, b.page]) as [WikiPageMeta, WikiPageMeta];
+    const target = wikilinkTargetFor(index, older);
     findings.push({
       check: "same-work-no-link",
       relPath: newer.relPath,
       message: `Same work as "${older.relPath}", but neither page links to the other`,
       detail: `${older.relPath} — ${why}`,
-      fix: {
-        groupKey: groupKeyFor("same-work-no-link", "see-also", [newer.relPath, older.relPath]),
-        edits: [
-          { op: "see-also", relPath: newer.relPath, title: wikilinkTargetFor(index, older), heading: seeAlsoHeadingFor(index) },
-        ],
-      },
+      ...(target === null
+        ? {}
+        : {
+            fix: {
+              groupKey: groupKeyFor("same-work-no-link", "see-also", [newer.relPath, older.relPath]),
+              edits: [{ op: "see-also", relPath: newer.relPath, title: target, heading: seeAlsoHeadingFor(index) }],
+            },
+          }),
     });
   }
   return findings.sort((x, y) => x.relPath.localeCompare(y.relPath));
