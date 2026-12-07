@@ -305,6 +305,75 @@ test.describe("Wiki reader: cross-wiki links", () => {
     await expect.poll(isOpen).toBe(true);
   });
 
+  test("Escape with the key sheet in front of the open +N list closes the sheet, and leaves focus in it until then", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const summary = more.locator("summary");
+    const sheet = page.locator("#wikiKeySheet");
+    const isOpen = () => more.evaluate((d: HTMLDetailsElement) => d.open);
+    await summary.click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("?");
+    await expect(sheet).toBeVisible();
+    // One Escape: the sheet in front closes; the list behind it is not touched
+    // and focus is never pulled out of the sheet onto the list's summary.
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(summary).not.toBeFocused();
+    expect(await isOpen()).toBe(true);
+    // The next Escape is the list's.
+    await page.keyboard.press("Escape");
+    await expect.poll(isOpen).toBe(false);
+    await expect(summary).toBeFocused();
+  });
+
+  test("Escape with the +N list closed goes on to the page: a document listener sees it, and the key sheet closes on one", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    await expect(more.locator("summary")).toHaveText("+1");
+    await page.evaluate(() => {
+      (window as unknown as { escSeen: number }).escSeen = 0;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !e.defaultPrevented) (window as unknown as { escSeen: number }).escSeen++;
+      });
+    });
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => (window as unknown as { escSeen: number }).escSeen)).toBe(1);
+    await page.keyboard.press("?");
+    await expect(page.locator("#wikiKeySheet")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#wikiKeySheet")).toHaveCount(0);
+  });
+
+  test("on a phone the open +N list stays inside the article pane, which gains no sideways scroll", async ({ page }) => {
+    for (const [width, height] of [
+      [390, 844],
+      [320, 640],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(pageUrl(KODE, KODE_LONG));
+      const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+      const menu = more.locator(".wiki-sl-twin-menu");
+      await more.locator("summary").click();
+      await expect(menu).toContainText(LONG_TITLE);
+      // The clamp runs on the toggle event, a task after the click: poll for it.
+      const fit = () =>
+        menu.evaluate((el) => {
+          const wrap = document.getElementById("articleWrap")!;
+          const w = wrap.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          const left = w.left + wrap.clientLeft;
+          return {
+            inside: r.left >= left && r.right <= left + wrap.clientWidth,
+            noScroll: wrap.scrollWidth === wrap.clientWidth,
+          };
+        });
+      await expect.poll(fit, { message: `${width}px` }).toEqual({ inside: true, noScroll: true });
+    }
+  });
+
   test("the +N list widens for a long title and stays inside a narrow viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(pageUrl(KODE, KODE_LONG));
