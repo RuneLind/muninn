@@ -101,7 +101,7 @@ function applyEdit(content: string, edit: LintPageEdit): string | null | { refus
   if (edit.op === "see-also") {
     // Returns null when the page already links the target — idempotent, exactly
     // as the apply-time wire stage is.
-    return buildSeeAlsoEdit(content, edit.title);
+    return buildSeeAlsoEdit(content, edit.title, edit.heading);
   }
   const result = setFrontmatterScalar(content, edit.key, edit.value);
   if (result.kind === "refused") return { refused: result.reason };
