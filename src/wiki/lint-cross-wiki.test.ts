@@ -260,27 +260,135 @@ describe("the line a finding names", () => {
       ].join("\n"),
     );
     page(lin, "concepts/t.md", ["---", "title: t", `sister: [${D}Dod8.md,`, `  '${D}Dod8.md']`, "---", "# t"].join("\n"));
+    page(
+      lin,
+      "plans/links.md",
+      [
+        "---",
+        "title: links",
+        "---",
+        "",
+        `[\`${D}LX.md\`](other.md) and [\`${D}LY.md\`](./other.md) and ![\`${D}LZ.md\`](x.png)`, // 5
+        "",
+        `\`${D}LX.md\` \`${D}LY.md\` \`${D}LZ.md\``, // 7
+        "",
+      ].join("\n"),
+    );
+    page(
+      lin,
+      "plans/fold.md",
+      [
+        "---",
+        "title: fold",
+        "---",
+        "",
+        `<Fold title="\`${D}FP.md\`">`, // 5
+        "",
+        "Inside.",
+        "",
+        "</Fold>",
+        "",
+        `<Question id="Q1" choices="\`${D}FQ.md\`|b">`,
+        "",
+        "Which?",
+        "",
+        "</Question>",
+        "",
+        `Body \`${D}FP.md\` and \`${D}FQ.md\`.`, // 17
+        "",
+      ].join("\n"),
+    );
+    page(
+      lin,
+      "plans/once.md",
+      [
+        "---", //                                       1
+        "title: once",
+        "summary: a long frontmatter",
+        "tags:",
+        "  - a", //                                     5
+        "  - b",
+        "  - c",
+        "related:",
+        "  - x.md",
+        "---", //                                       10
+        "",
+        "| a | b |",
+        "|---|---|",
+        `| x | \`${D}OTable.md\` |`, //                14
+        "",
+        "> [!NOTE]",
+        `> See \`${D}OCallout.md\`.`, //              17
+        "",
+        "~~~",
+        "plain",
+        "~~~",
+        "",
+        `After \`${D}OTilde.md\`.`, //                23
+        "",
+        "<!-- a comment -->",
+        "",
+        `After \`${D}OComment.md\`.`, //              27
+        "",
+      ].join("\n"),
+    );
+    page(lin, "plans/crlf.md", ["---", "title: crlf", `summary: ${D}OCrlf.md`, "---", "", "Intro.", "", `Here \`${D}OCrlf.md\`.`, ""].join("\r\n"));
+    page(lin, "plans/fm.md", ["---", "title: fm", `summary: about ${D}OFm.md`, "---", "", "Intro.", "", `Here \`${D}OFm.md\`.`, ""].join("\n"));
     page(lin, "concepts/u.md", ["---", "title: u", `x: &a ${D}Dod10.md`, "sister: *a", "---", "# u"].join("\n"));
   });
 
-  test("a dead span is on the line of the span the renderer read, in document order", async () => {
-    // Each span's copy the renderer does not read, written after the span
-    // before it: the fence (14), the author's own link (17), a wikilink's label
-    // (19), a component's attribute (21, read in order and passed). Not the
-    // frontmatter (3) or the prose (7) either. `~~~` is no fence to the
-    // renderer, so 30 is a span.
+  test("a dead span takes a line only when its text occurs once in the body", async () => {
+    // The renderer's span list carries no source offsets, so a line is named
+    // only when the text has one occurrence past the frontmatter. Dod1 (9, 11,
+    // 33), Dod2 (7, 11), Dod3 (14, 17), Dod4 (17, 19), Dod5 (19, 23) and Dod7
+    // (21, 27) occur twice or more: no line. Dod6, Dod8 (in a `~~~` block,
+    // which renders) and Dod9 occur once.
     expect(await linLint("plans/q.md", "span")).toEqual([
-      [11, `${D}Dod1.md`],
-      [11, `${D}Dod2.md`],
-      [17, `${D}Dod3.md`],
-      [19, `${D}Dod4.md`],
-      [23, `${D}Dod5.md`],
+      [undefined, `${D}Dod1.md`],
+      [undefined, `${D}Dod2.md`],
+      [undefined, `${D}Dod3.md`],
+      [undefined, `${D}Dod4.md`],
+      [undefined, `${D}Dod5.md`],
       [23, `${D}Dod6.md`],
-      [27, `${D}Dod7.md`],
+      [undefined, `${D}Dod7.md`],
       [30, `${D}Dod8.md`],
       [33, `${D}Dod9.md`],
-      [33, `${D}Dod1.md`],
+      [undefined, `${D}Dod1.md`],
     ]);
+  });
+
+  test("a span inside a link the renderer drops, written again bare: no line for either", async () => {
+    // The renderer keeps a span as plain code when it drops the author's link
+    // (a relative page, an image), so both copies may be findings; neither
+    // gets the other's line, and no two get the same wrong one.
+    const found = await linLint("plans/links.md", "span");
+    expect(found.length).toBeGreaterThanOrEqual(3);
+    expect(found.every(([line]) => line === undefined)).toBe(true);
+    expect(new Set(found.map(([, t]) => t))).toEqual(new Set([`${D}LX.md`, `${D}LY.md`, `${D}LZ.md`]));
+  });
+
+  test("a component attribute holding the span's text: two occurrences, no line", async () => {
+    expect(await linLint("plans/fold.md", "span")).toEqual([
+      [undefined, `${D}FP.md`],
+      [undefined, `${D}FQ.md`],
+    ]);
+  });
+
+  test("a text that occurs once takes its exact line: a table cell, a callout, after a ~~~ block, after a comment, a long frontmatter", async () => {
+    expect(await linLint("plans/once.md", "span")).toEqual([
+      [14, `${D}OTable.md`],
+      [17, `${D}OCallout.md`],
+      [23, `${D}OTilde.md`],
+      [27, `${D}OComment.md`],
+    ]);
+  });
+
+  test("a CRLF file: its frontmatter is still not the body, and the line is in the file's own numbering", async () => {
+    expect(await linLint("plans/crlf.md", "span")).toEqual([[8, `${D}OCrlf.md`]]);
+  });
+
+  test("the frontmatter is not the body: the same text in summary: and once in the body is the body's line", async () => {
+    expect(await linLint("plans/fm.md", "span")).toEqual([[8, `${D}OFm.md`]]);
   });
 
   test("a dead sister: entry is on its own line of the block list, whole entries in order", async () => {

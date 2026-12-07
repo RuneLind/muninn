@@ -32,10 +32,8 @@ import path from "node:path";
 import { readSisters, resolveCrossWikiPath, resolveTwins, type CrossWikiSpan, type CrossWikiTarget } from "./cross-wiki.ts";
 import { crossWikiTargets, type CrossWikiRegistryEntry } from "./cross-wiki-targets.ts";
 import { sameWikiRoot } from "./readonly.ts";
-import { readerBodyLines, renderWikiHtml } from "./render.ts";
-import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
+import { renderWikiHtml } from "./render.ts";
 import { frontmatterBodyLine } from "../format/frontmatter-fence.ts";
-import { readerFencedLines } from "../format/markdown-ast.ts";
 import { getWikiIndex, normalizeRelPath, type WikiIndex, type WikiPageMeta } from "./store.ts";
 import type { LintFinding } from "./lint.ts";
 import { getLog } from "../logging.ts";
@@ -51,47 +49,20 @@ export interface CrossWikiLintDeps {
   getIndex?: (root: string) => Promise<WikiIndex | null>;
 }
 
-/** An inline code span of the source as the reader reads it: its 1-based
- *  file line and its content. */
-interface SourceSpan {
-  line: number;
-  text: string;
-}
-
-/** The ranges of one line no span the render pass reads can start in: a
- *  `[[wikilink]]` (parked before code spans pair, so its backticks are text)
- *  and the author's own `[text](url)` (read with code spans blanked). */
-function notSpanRanges(line: string): { start: number; end: number }[] {
-  const ranges = (text: string, re: RegExp) => [...text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
-  let masked = line;
-  for (const r of lineCodeSpanRanges(line)) masked = masked.slice(0, r.start) + "x".repeat(r.end - r.start) + masked.slice(r.end);
-  return [...ranges(line, /\[\[[^\]\n]*\]\]/g), ...ranges(masked, /\[[^\]\n]*\]\([^)\n]*\)/g)];
-}
-
 /**
- * Every inline code span of the page's body in document order, read as the
- * renderer reads the source: the body `renderWikiHtml` renders (frontmatter,
- * sentinel lines and a repeated title gone, `readerBodyLines`), its fences
- * skipped (`readerFencedLines`: backticks only, so a `~~~` block is prose and
- * its spans render), spans paired by the exact-N rule (`lineCodeSpanRanges`).
- * An HTML comment renders as text, so its spans count. Still read here and
- * not by the renderer: a span in a component's attribute. The renderer's span
- * list carries HTML offsets only, so a span's line is found by matching it,
- * in order, to these.
+ * The 1-based file line of a span the renderer read, or undefined. The span
+ * list carries HTML offsets only, so the source is not read again for spans:
+ * the renderer read this text from the body, so it occurs there at least once,
+ * and when it occurs exactly once (as a raw substring past the frontmatter
+ * `frontmatterBodyLine` ends) that occurrence is the span. Twice or more, or
+ * not at all, names no line.
  */
-function sourceSpans(content: string, title: string): SourceSpan[] {
-  const { body, fileLine } = readerBodyLines(content, title);
-  const fenced = readerFencedLines(body);
-  const out: SourceSpan[] = [];
-  body.split("\n").forEach((line, k) => {
-    if (fenced[k] || line.indexOf("`") === -1) return;
-    const skip = notSpanRanges(line);
-    for (const r of lineCodeSpanRanges(line)) {
-      if (skip.some((l) => r.start >= l.start && r.start < l.end)) continue;
-      out.push({ line: fileLine(k), text: codeSpanContent(line, r) });
-    }
-  });
-  return out;
+function spanLine(content: string, text: string): number | undefined {
+  const first = frontmatterBodyLine(content);
+  const body = content.split("\n").slice(first).join("\n");
+  const at = body.indexOf(text);
+  if (at === -1 || body.indexOf(text, at + 1) !== -1) return undefined;
+  return first + 1 + (body.slice(0, at).match(/\n/g)?.length ?? 0);
 }
 
 /** Match each item, in order, to the first candidate after the previous
@@ -241,16 +212,9 @@ export async function crossWikiLint(
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    if (spans.some((s) => s.hit.kind === "dead")) {
-      const source = sourceSpans(content, meta.title);
-      const at = matchInOrder(
-        spans.map((s) => s.text),
-        source,
-        (c) => c.text,
-      );
-      spans.forEach((s, i) => {
-        if (s.hit.kind !== "dead") return;
-        const line = at[i]! >= 0 ? source[at[i]!]!.line : undefined;
+    for (const s of spans) {
+      if (s.hit.kind === "dead") {
+        const line = spanLine(content, s.text);
         out.push({
           check: "cross-wiki-dead-path",
           relPath: meta.relPath,
@@ -258,7 +222,7 @@ export async function crossWikiLint(
           detail: "span",
           ...(line ? { line } : {}),
         });
-      });
+      }
     }
     const twins: Twin[] = [];
     const entries = readSisters(content);
