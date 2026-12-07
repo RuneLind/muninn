@@ -8,8 +8,8 @@
  * records each call, so the test needs no database.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { testTempDirSync } from "../src/test/temp-dir.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,22 +18,18 @@ const SCRIPT = fileURLToPath(new URL("./docker-entrypoint.sh", import.meta.url))
 /** Runs the script with a stand-in `bun` that logs each call and exits 1 on
  *  the `failOnCall`-th call (1-based), or never. */
 function runWithFakeBun(failOnCall = 0): { code: number; calls: string[] } {
-  const dir = mkdtempSync(join(tmpdir(), "entrypoint-order-"));
-  try {
-    const log = join(dir, "calls.log");
-    writeFileSync(
-      join(dir, "bun"),
-      `#!/bin/sh\necho "$*" >> "${log}"\n[ "$(wc -l < "${log}")" -eq ${failOnCall} ] && exit 1\nexit 0\n`,
-    );
-    chmodSync(join(dir, "bun"), 0o755);
-    writeFileSync(log, "");
-    const proc = Bun.spawnSync(["sh", SCRIPT, "true"], {
-      env: { PATH: `${dir}:/usr/bin:/bin`, DATABASE_URL: "postgres://unused" },
-    });
-    return { code: proc.exitCode ?? -1, calls: readFileSync(log, "utf8").trim().split("\n") };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = testTempDirSync("entrypoint-order-");
+  const log = join(dir, "calls.log");
+  writeFileSync(
+    join(dir, "bun"),
+    `#!/bin/sh\necho "$*" >> "${log}"\n[ "$(wc -l < "${log}")" -eq ${failOnCall} ] && exit 1\nexit 0\n`,
+  );
+  chmodSync(join(dir, "bun"), 0o755);
+  writeFileSync(log, "");
+  const proc = Bun.spawnSync(["sh", SCRIPT, "true"], {
+    env: { PATH: `${dir}:/usr/bin:/bin`, DATABASE_URL: "postgres://unused" },
+  });
+  return { code: proc.exitCode ?? -1, calls: readFileSync(log, "utf8").trim().split("\n") };
 }
 
 describe("scripts/docker-entrypoint.sh", () => {
