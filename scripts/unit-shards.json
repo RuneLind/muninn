@@ -55,6 +55,7 @@
       "src/dashboard/routes/url-gate.test.ts",
       "src/dashboard/routes/tiktok-url.test.ts",
       "src/dashboard/routes/graph-wikilink.test.ts",
+      "src/dashboard/views/graph-page.test.ts",
       "src/dashboard/routes/frames-routes.test.ts",
       "src/dashboard/routes/summaries-export.test.ts",
       "src/dashboard/routes/research-ask-factcheck.test.ts",

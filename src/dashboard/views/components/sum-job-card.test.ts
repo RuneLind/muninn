@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { sumJobCardHtml, sumJobCardScript, sumJobCardStyles } from "./sum-job-card.ts";
+import { escHtml } from "./escape.ts";
+import { parseHtml } from "../../../test/parsed-html.ts";
 
 /**
  * The Vimeo sentence map, driven out of the REAL injected script.
@@ -41,9 +43,13 @@ interface Harness {
   appended: () => string[];
   /** The handler map the script passed to `sseClient`, so a test can fire one. */
   sse: () => Record<string, (e: { data?: string }) => void>;
+  renderSimilar: (articles: unknown[]) => void;
+  similarHtml: () => string;
 }
 
-function harness(): Harness {
+/** `esc` defaults to the identity the text-only tests were written against;
+ *  an escape test passes the page's real one (`escHtml`, the helpers bundle's). */
+function harness(opts: { esc?: (s: string) => string } = {}): Harness {
   const classes: Record<string, Set<string>> = {};
   const text: Record<string, string> = {};
   const html: Record<string, string> = {};
@@ -106,7 +112,7 @@ function harness(): Harness {
   let sse: Record<string, (e: { data?: string }) => void> = {};
   const ctx = {
     document: doc,
-    esc: (s: string) => s,
+    esc: opts.esc ?? ((s: string) => s),
     marked: undefined,
     sseClient: (_url: string, handlers: Record<string, (e: { data?: string }) => void>) => {
       sse = handlers;
@@ -135,7 +141,7 @@ function harness(): Harness {
     `${prelude}\n${sumJobCardScript()}\n` +
       "return { vimeoSentence: vimeoSentence, showError: showError," +
       " showCaptureOutcome: showCaptureOutcome, showJob: showJob," +
-      " connectSSE: connectSSE," +
+      " connectSSE: connectSSE, renderSimilar: renderSimilar," +
       " bannerOwner: function() { return bannerOwnerJob; }," +
       " setSource: function(s) { currentSource = s; } };",
   )(ctx) as Pick<
@@ -145,6 +151,7 @@ function harness(): Harness {
     | "showCaptureOutcome"
     | "showJob"
     | "connectSSE"
+    | "renderSimilar"
     | "bannerOwner"
     | "setSource"
   >;
@@ -159,6 +166,7 @@ function harness(): Harness {
     summaryText: () => text.summaryArea ?? "",
     appended: () => appended,
     sse: () => sse,
+    similarHtml: () => html.similarList ?? "",
   };
 }
 
@@ -324,5 +332,26 @@ describe("sum-job-card: the card title only links an http(s) address", () => {
     h.showJob("job-1", "t", "data:text/html,<script>x</script>", "vimeo");
     expect(h.titleHtml()).toBe("");
     expect(h.titleText()).toBe("t");
+  });
+});
+
+// The A3 href gate (architecture review 2026-11-16, #887) on the Similar
+// panel's title anchor had no test (2026-12-07 review, F3). A Similar
+// result's url is stored document data of any scheme.
+describe("sum-job-card: the Similar panel's title link", () => {
+  test("a javascript: url renders no live href; an https one links, its quotes escaped", () => {
+    // The https url passes the gate, so only the escape keeps its `"` from
+    // ending the href and opening a handler.
+    const good = 'https://example.com/a?q=x" onmouseover="alert(1)';
+    const h = harness({ esc: escHtml });
+    h.renderSimilar([
+      { title: "Bad.md", url: "javascript:alert(1)" },
+      { title: "Good.md", url: good },
+    ]);
+    const html = h.similarHtml();
+    const parsed = parseHtml(html);
+    expect(parsed.handlers).toEqual([]);
+    expect(parsed.attr("href")).toEqual(["#", good]);
+    expect(html).toContain('href="https://example.com/a?q=x&quot; onmouseover=&quot;alert(1)"');
   });
 });
