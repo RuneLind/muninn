@@ -112,6 +112,12 @@ describe("usage folding", () => {
     expect(rec.error).toContain("RESOURCE_EXHAUSTED");
   });
 
+  test("a chunk carrying \"error\": null is not an error", () => {
+    const rec = empty();
+    foldChunk(rec, JSON.stringify({ error: null, choices: [{ delta: { content: "Hei" } }] }));
+    expect(rec.error).toBeUndefined();
+  });
+
   test("MAX_TOKENS counts as cut off", () => {
     const rec = empty();
     foldChunk(rec, JSON.stringify({ choices: [{ finish_reason: "MAX_TOKENS" }] }));
