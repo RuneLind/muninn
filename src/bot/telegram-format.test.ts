@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { formatTelegramHtml, formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE } from "./telegram-format.ts";
+import { formatTelegramHtml, formatTelegramHtmlChunks, stripHtml, TELEGRAM_MAX_MESSAGE } from "./telegram-format.ts";
 
 test("converts markdown links", () => {
   expect(formatTelegramHtml("[click](https://example.com)")).toBe(
@@ -195,4 +195,35 @@ test("formatTelegramHtmlChunks: no chunk is blank or starts or ends with whitesp
     expect(c.length).toBeGreaterThan(0);
     expect(c).toBe(c.trim());
   }
+});
+
+// --- architecture review 2026-12-07, F20 + F22 ---
+
+test("F20: a stray < before an inline tag is escaped and leaves the tag whole", () => {
+  expect(formatTelegramHtml("if x<y then call `foo()` now")).toBe("if x&lt;y then call <code>foo()</code> now");
+  // A stray `<b ` is not an allowed tag because a `<` comes before its `>`.
+  expect(formatTelegramHtml("a <b then `x` done")).toBe("a &lt;b then <code>x</code> done");
+});
+
+test("F20: a bare < with no later > is escaped", () => {
+  expect(formatTelegramHtml("a < b")).toBe("a &lt; b");
+});
+
+test("F20 guard: allowed tags pass byte-identically and a tag-shaped run stays escaped", () => {
+  expect(formatTelegramHtml("1 < 2 > 0")).toBe("1 &lt; 2 &gt; 0");
+  expect(formatTelegramHtml("<b>x</b> <i>y</i> <u>z</u> <s>w</s>")).toBe("<b>x</b> <i>y</i> <u>z</u> <s>w</s>");
+});
+
+test("F20: stripHtml drops only real tags, so text after a stray < survives", () => {
+  expect(stripHtml("a <y then <code>foo()</code> now")).toBe("a <y then foo() now");
+});
+
+test("F22: stripHtml decodes each entity once, so a literal &lt; stays &lt;", () => {
+  expect(stripHtml("<code>&amp;lt; &amp;amp;</code>")).toBe("&lt; &amp;");
+});
+
+test("F22: an over-long code line keeps a literal &lt; as text", () => {
+  const chunks = formatTelegramHtmlChunks("```\n" + "x".repeat(200) + " &lt; " + "y".repeat(200) + "\n```", 300);
+  expect(chunks.length).toBeGreaterThan(1);
+  expect(chunks.join("")).toContain("&amp;lt;");
 });

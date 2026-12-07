@@ -1,7 +1,6 @@
 import type { Platform } from "../types.ts";
 import type { Tracer } from "../tracing/index.ts";
-import { formatTelegramHtml } from "../bot/telegram-format.ts";
-import { splitMessage } from "../utils/split-message.ts";
+import { formatTelegramHtmlChunks, TELEGRAM_MAX_MESSAGE, visibleLength } from "../bot/telegram-format.ts";
 import { formatSlackMrkdwn } from "../slack/slack-format.ts";
 import { formatWebHtml } from "../web/web-format.ts";
 import { activityLog } from "../observability/activity-log.ts";
@@ -145,7 +144,6 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
   const isTelegram = platform.startsWith("telegram");
 
   if (isTelegram) {
-    const html = formatTelegramHtml(responseText);
     const footer = `\n\n<i>\u23F1 ${tracer.formatTelegram({
       inputTokens: tokenStats?.contextTokens ?? tokenStats?.inputTokens ?? 0,
       outputTokens: tokenStats?.outputTokens ?? 0,
@@ -154,17 +152,15 @@ export async function formatAndSend(params: SendResponseParams): Promise<void> {
       apiMs: tokenStats?.apiMs ?? 0,
       contextWindow: tokenStats?.contextWindow,
     })}</i>`;
-    const total = html.length + footer.length;
-    if (total <= 4096) {
-      await say(html + footer);
-    } else {
-      // Split HTML reserving space for footer in last chunk
-      const chunks = splitMessage(html, 4096 - footer.length);
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = i === chunks.length - 1 ? chunks[i]! + footer : chunks[i]!;
-        await say(chunk);
-      }
+    // Cut between whole tags (never inside a <pre>), and measure the footer onto the
+    // last message: if it does not fit there, chunk again with its room reserved.
+    const footerLength = visibleLength(footer);
+    let chunks = formatTelegramHtmlChunks(responseText);
+    if (chunks.length > 0 && visibleLength(chunks.at(-1)!) + footerLength > TELEGRAM_MAX_MESSAGE) {
+      chunks = formatTelegramHtmlChunks(responseText, TELEGRAM_MAX_MESSAGE - footerLength);
     }
+    if (chunks.length === 0) chunks = [""];
+    for (const [i, chunk] of chunks.entries()) await say(i === chunks.length - 1 ? chunk + footer : chunk);
   } else if (platform === "web") {
     const html = formatWebHtml(responseText);
     if (html.trim()) await say(html);

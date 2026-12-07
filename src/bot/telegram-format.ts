@@ -273,7 +273,9 @@ function renderInline(text: string): string {
 
   // Link text is NOT inline-processed — prevents nested-tag tangles like
   // <a><i>...</a></i> that Telegram rejects.
-  result = replaceMarkdownLinks(result, (_m, label, url) => ph.add("LINK", `<a href="${url}">${label}</a>`));
+  // The href's `<`, `>` and `"` are escaped so the `<a>` stays one tag shape below.
+  const href = (url: string) => url.replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  result = replaceMarkdownLinks(result, (_m, label, url) => ph.add("LINK", `<a href="${href(url)}">${label}</a>`));
 
   result = result.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   result = result.replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, "<i>$1</i>");
@@ -283,13 +285,16 @@ function renderInline(text: string): string {
   result = ph.restore(result);
 
   // Telegram only renders a fixed set of HTML tags; anything else must be
-  // escaped or it returns a 400.
+  // escaped or it returns a 400. A tag shape holds no `<` before its `>`, so a
+  // stray `x<y` never swallows the next real tag; every `<` left over afterwards
+  // opens nothing and is escaped too (a raw one makes Telegram refuse the message).
+  const tags = new Placeholders();
   result = replaceTagShapes(result, (match, inner) => {
-    if (TG_ALLOWED_TAG.test(inner)) return match;
+    if (TG_ALLOWED_TAG.test(inner)) return tags.add("TAG", match);
     return `&lt;${inner}&gt;`;
   });
 
-  return result;
+  return tags.restore(result.replace(/</g, "&lt;"));
 }
 
 /** Telegram's sendMessage cap; a longer text is refused with 400 "message is too long". */
@@ -297,10 +302,10 @@ export const TELEGRAM_MAX_MESSAGE = 4096;
 
 /** The tags formatTelegramHtml emits. Telegram parses a few more (strong, em, ins, del,
  *  strike, span) that this renderer never writes. */
-const TG_TAG = /<\/?(?:b|i|u|s|code|pre|a|tg-spoiler|tg-emoji|blockquote)\b[^>]*>/gi;
+const TG_TAG = /<\/?(?:b|i|u|s|code|pre|a|tg-spoiler|tg-emoji|blockquote)\b[^<>]*>/gi;
 
 /** The length Telegram's cap counts: the text after tags and entities are parsed. */
-function visibleLength(html: string): number {
+export function visibleLength(html: string): number {
   return html.replace(TG_TAG, "").replace(/&(?:#\d+|#x[\da-f]+|[a-z]+);/gi, "x").length;
 }
 
@@ -402,15 +407,22 @@ export function formatTelegramHtmlChunks(markdown: string, max = TELEGRAM_MAX_ME
  * Strip all HTML tags for plain-text fallback when Telegram rejects the HTML.
  */
 export function stripHtml(text: string): string {
-  return text
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
+  return decodeEscapes(
+    text
+      .replace(/<br\s*\/?>/gi, "\n")
+      // A real tag: a name right after `<` and no `<` before its `>`, so the text
+      // after a stray `x<y` survives.
+      .replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?>/gi, ""),
+  )
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+const ESCAPES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
+
+/** {@link escapeHtml} reversed exactly once: `&amp;lt;` is the text `&lt;`, not `<`. */
+function decodeEscapes(text: string): string {
+  return text.replace(/&(amp|lt|gt|quot);/g, (_m, name: string) => ESCAPES[name]!);
 }
 
 /** Plain-text counts line for the `FactCheck` appendix — the platforms with no

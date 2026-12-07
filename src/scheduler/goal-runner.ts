@@ -16,7 +16,7 @@ import {
 } from "../ai/haiku-direct.ts";
 import { saveMessage } from "../db/messages.ts";
 import { getActiveThreadId } from "../db/threads.ts";
-import { formatTelegramHtml } from "../bot/telegram-format.ts";
+import { sendTelegramMarkdown } from "../bot/telegram-send.ts";
 import { Tracer } from "../tracing/index.ts";
 import { finishAgentRunTrace } from "../tracing/agent-run-trace.ts";
 import { getLog } from "../logging.ts";
@@ -63,7 +63,7 @@ export async function runGoalRemindersFromList(api: Api, config: Config, botConf
       usage = reminderUsage;
       agentStatus.set("sending_telegram", goal.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      await api.sendMessage(goal.userId, formatTelegramHtml(markdown), { parse_mode: "HTML" });
+      await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal reminder: ${goal.title}` });
       const threadId = await getActiveThreadId(goal.userId, tag);
       await saveMessage({
         userId: goal.userId, botName: tag, role: "assistant", content: markdown,
@@ -114,7 +114,7 @@ export async function runGoalCheckinsFromList(api: Api, config: Config, botConfi
       usage = checkinUsage;
       agentStatus.set("sending_telegram", goal.title);
       agentStatus.updatePhase(requestId, "sending_telegram");
-      await api.sendMessage(goal.userId, formatTelegramHtml(markdown), { parse_mode: "HTML" });
+      await sendTelegramMarkdown(api, goal.userId, markdown, { botName: tag, name: `Goal check-in: ${goal.title}` });
       const ciThreadId = await getActiveThreadId(goal.userId, tag);
       await saveMessage({
         userId: goal.userId, botName: tag, role: "assistant", content: markdown,
