@@ -15,17 +15,15 @@
  * (Playwright's bundled build, else installed Chrome). The cleanup, CSS pruning
  * and document assembly live in `wiki-export-html-lib.ts`.
  */
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import {
   assembleCss,
   buildStandaloneHtml,
+  checkExport,
   cleanExport,
   headVariants,
   parseCliArgs,
   selectorCandidates,
-  selfCheck,
   parseCss,
   sheetSources,
   stateVariants,
@@ -53,6 +51,7 @@ if (!pageRes.ok || !pageJson || pageJson.error) {
   console.error(`page not found: ${wiki}/${relPath} (${pageRes.status}${pageJson?.error ? `: ${pageJson.error}` : ""})`);
   process.exit(1);
 }
+const readerOrigin = new URL(base).origin;
 const url = `${base}/wiki?wiki=${encodeURIComponent(wiki)}&relPath=${encodeURIComponent(relPath)}${lens ? `&lens=${lens}` : ""}`;
 
 async function launch(): Promise<Browser> {
@@ -109,7 +108,7 @@ try {
   );
 
   const lang = pageJson.reader?.language === "no" ? "no" : "en";
-  const cleaned = cleanExport({ headHtml: captured.headHtml, articleHtml: captured.articleHtml, darkSvgs, lang });
+  const cleaned = cleanExport({ headHtml: captured.headHtml, articleHtml: captured.articleHtml, darkSvgs, lang, readerOrigin });
   const tree = sources.flatMap(parseCss);
   const candidates = selectorCandidates(tree);
   // Test each selector against the cleaned article and its state copies, placed
@@ -149,18 +148,17 @@ try {
     date: new Date().toISOString().slice(0, 10),
     lang,
   });
-  await Bun.write(out, html);
-  const total = sources.reduce((n, t) => n + t.length, 0);
-  console.log(`wrote ${out}: ${html.length} bytes, css ${css.length} chars kept of about ${total}`);
-
-  // The written file, opened from disk: what in it would not work without muninn.
-  const check = await browser.newPage();
-  await check.goto(pathToFileURL(resolve(out)).href);
-  const problems: string[] = await check.evaluate(`(${selfCheck.toString()})(document)`);
-  if (problems.length === 0) console.log("self-check: ok — no stylesheet link, no external script, no reference into the reader");
-  else {
-    console.log(`self-check: ${problems.length} problem(s):\n  ${problems.join("\n  ")}`);
+  // The file as Chromium parses it, checked before it is written: a failed check
+  // leaves no file to send.
+  const problems = await checkExport(browser, html, readerOrigin);
+  if (problems.length) {
+    console.log(`self-check: ${problems.length} problem(s), nothing written:\n  ${problems.join("\n  ")}`);
     process.exitCode = 3;
+  } else {
+    await Bun.write(out, html);
+    const total = sources.reduce((n, t) => n + t.length, 0);
+    console.log(`wrote ${out}: ${html.length} bytes, css ${css.length} chars kept of about ${total}`);
+    console.log("self-check: ok — no stylesheet link, no external or foreign script, no event handler or active element, no reference into the reader or a private host");
   }
 } finally {
   await browser.close();

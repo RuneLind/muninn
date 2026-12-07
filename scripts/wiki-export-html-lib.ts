@@ -7,6 +7,7 @@
  * Split so the decisions are unit-tested without a browser: happy-dom parses the
  * captured HTML here through a private `Window` (no globals installed).
  */
+import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
@@ -35,6 +36,8 @@ export const CHROME_SELECTORS = [
   // they paint from the work map after load and link back into the reader.
   ".wiki-effort-card",
   ".wiki-series-head",
+  // An Explained mark: says the passage was discussed and opens a reader card.
+  "[data-explained-mark]",
 ];
 
 /** Controls the exported page wires up itself; every other button or field is disabled. */
@@ -187,20 +190,27 @@ export function parseCss(src: string): RuleNode[] {
 /** A stylesheet as the browser half sees it: `document.styleSheets` entries. */
 export interface SheetLike {
   href: string | null;
-  ownerNode: { textContent: string | null } | null;
+  ownerNode: { textContent: string | null; closest?: (sel: string) => unknown } | null;
 }
 
 /**
  * Each stylesheet's source text: a linked sheet through `fetchText`, an inline one
  * read from its node. A linked sheet that fails to load (blocked, cross-origin) reads
- * as empty, so it costs its own rules and not the export. Runs in the page
+ * as empty, so it costs its own rules and not the export. A `<style>` inside an
+ * `<svg>`, anywhere in the document, reads as empty too: a diagram's own style
+ * travels inside the article already, and one in mermaid's off-screen render host
+ * (a body child) is a draw still in flight; both hold page-derived text. Every other
+ * sheet is kept, a blog's accent block in `#articleWrap` included. Runs in the page
  * (`page.evaluate` of its source), so it is self-contained.
  */
 export async function sheetSources(sheets: ArrayLike<SheetLike>, fetchText: (href: string) => Promise<string>): Promise<string[]> {
   return Promise.all(
-    Array.from(sheets, (sheet) =>
-      sheet.href ? fetchText(sheet.href).catch(() => "") : Promise.resolve(sheet.ownerNode?.textContent ?? ""),
-    ),
+    Array.from(sheets, (sheet) => {
+      if (sheet.href) return fetchText(sheet.href).catch(() => "");
+      const node = sheet.ownerNode;
+      if (!node || (typeof node.closest === "function" && node.closest("svg"))) return Promise.resolve("");
+      return Promise.resolve(node.textContent ?? "");
+    }),
   );
 }
 
@@ -213,6 +223,8 @@ export interface Captured {
   darkSvgs: string[];
   /** The wiki's reader language, for the lens switch's labels. Default `en`. */
   lang?: ExportLang;
+  /** The origin of the reader the page was captured from; every link to it goes dead ({@link isReaderUrl}). */
+  readerOrigin: string;
 }
 
 /** The file's lens switch, Overview and All in the reader's words (the reader
@@ -301,10 +313,77 @@ export function restoreMermaid(html: string, svgs: readonly string[], render: (i
   });
 }
 
-/** What the export does with a link: keep it (in-page), open it in a new tab (external), or turn it to text (into the local reader). */
-export function linkFate(href: string): "keep" | "external" | "dead" {
+/**
+ * Whether an absolute http(s) URL points at the reader the export was taken from
+ * or at a machine the receiver cannot reach. True for:
+ *  - any URL on `readerOrigin`'s host (whatever the path, port or scheme), so every
+ *    reader route goes, however its path is spelled; an origin that does not parse
+ *    makes every URL true (fail closed);
+ *  - a loopback, unspecified, private, link-local, CGNAT (Tailscale), 198.18/15,
+ *    multicast (224/4) or reserved (240/4, broadcast included) IPv4 address; in
+ *    IPv6 `::/96` (unspecified, loopback, IPv4-compatible), ULA (fc00::/7),
+ *    link-local (fe80::/10) and site-local (fec0::/10), and an address whose
+ *    embedded IPv4 is one of the above: IPv4-mapped (`::ffff:0:0/96`),
+ *    IPv4-translated (`::ffff:0:0:0/96`), NAT64 (`64:ff9b::/96`), local-use NAT64
+ *    (`64:ff9b:1::/48`, read at each RFC 6052 position it allows: /48 to /96)
+ *    and 6to4 (`2002::/16`, bits 16-47);
+ *  - `localhost`, any dotless name, and `.local`, `.localdomain`, `.lan`,
+ *    `.internal`, `.intranet`, `.corp`, `.home`, `.home.arpa`, `.test` and
+ *    `.ts.net` names, trailing dots stripped.
+ * A reader path on another public host (a team's deployed reader) is false: whoever
+ * receives the file may open it. A public name that DNS resolves to a private or
+ * loopback address (`*.nip.io` and the like) is out of scope: it would take a
+ * lookup to see. False for a non-http value. Shared by {@link linkFate} and
+ * {@link selfCheck}; runs in the page as its source too, so it is self-contained.
+ */
+export function isReaderUrl(href: string, readerOrigin: string): boolean {
+  if (!/^https?:\/\//i.test(href)) return false;
+  const hostOf = (s: string) => new URL(s).hostname.toLowerCase().replace(/\.+$/, "");
+  let host: string;
+  let readerHost: string;
+  try {
+    host = hostOf(href);
+    readerHost = hostOf(readerOrigin);
+  } catch {
+    return true;
+  }
+  if (!host || host === readerHost) return true;
+  // First two octets of an IPv4 address: private, loopback, unspecified or otherwise unreachable.
+  const privateV4 = (a: number, b: number) =>
+    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+  if (host.startsWith("[")) {
+    // The URL parser serializes IPv6 compressed, lower case, with an embedded IPv4 as two hextets.
+    const [left = "", right] = host.slice(1, -1).split("::");
+    const l = left ? left.split(":") : [];
+    const r = right === undefined ? [] : right ? right.split(":") : [];
+    const h = (right === undefined ? l : [...l, ...Array<string>(8 - l.length - r.length).fill("0"), ...r]).map((x) => parseInt(x, 16));
+    if (h.length !== 8 || h.some((x) => !(x >= 0 && x <= 0xffff))) return true;
+    const [h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0, h5 = 0, h6 = 0] = h;
+    const embedded = () => privateV4(h6 >> 8, h6 & 0xff);
+    if (!h0 && !h1 && !h2 && !h3 && !h4 && !h5) return true;
+    if (!h0 && !h1 && !h2 && !h3 && !h4 && h5 === 0xffff) return embedded();
+    if (!h0 && !h1 && !h2 && !h3 && h4 === 0xffff && !h5) return embedded();
+    if (h0 === 0x64 && h1 === 0xff9b && !h2 && !h3 && !h4 && !h5) return embedded();
+    // Local-use NAT64 may embed at any RFC 6052 prefix length the operator picked,
+    // which the address does not carry: dead if the IPv4 read at any position is
+    // private. /48, /56, /64 and /96 (the u octet, bits 64-71, skipped); /32 and /40
+    // would read the 64:ff9b:1 prefix itself. Zero padding reads as 0/8, so dead too.
+    if (h0 === 0x64 && h1 === 0xff9b && h2 === 1)
+      return [[h3 >> 8, h3 & 0xff], [h3 & 0xff, h4 & 0xff], [h4 & 0xff, h5 >> 8], [h6 >> 8, h6 & 0xff]].some(([a = 0, b = 0]) => privateV4(a, b));
+    if (h0 === 0x2002) return privateV4(h1 >> 8, h1 & 0xff);
+    return (h0 & 0xfe00) === 0xfc00 || (h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0;
+  }
+  if (!host.includes(".")) return true;
+  if (/(^|\.)localhost$|\.(local|localdomain|lan|internal|intranet|corp|home|home\.arpa|test|ts\.net)$/.test(host)) return true;
+  // The URL parser has already turned 127.1, 0x7f.1 and 2130706433 into dotted quads.
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  return !!v4 && privateV4(Number(v4[1]), Number(v4[2]));
+}
+
+/** What the export does with a link: keep it (in-page), open it in a new tab (external), or turn it to text (relative, or a reader or private host, {@link isReaderUrl}). */
+export function linkFate(href: string, readerOrigin: string): "keep" | "external" | "dead" {
   if (href.startsWith("#")) return "keep";
-  if (/^https?:\/\//.test(href) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(href)) return "external";
+  if (/^https?:\/\//i.test(href) && !isReaderUrl(href, readerOrigin)) return "external";
   return "dead";
 }
 
@@ -312,11 +391,11 @@ export function linkFate(href: string): "keep" | "external" | "dead" {
  * {@link linkFate} applied to the `<a>` tags of an SVG's markup, which happy-dom
  * cannot parse (see {@link stashMermaid}): a SystemMap node links to its page.
  */
-export function cleanSvgLinks(svg: string): string {
+export function cleanSvgLinks(svg: string, readerOrigin: string): string {
   return svg.replace(/<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g, (tag, attrs: string) => {
     const href = /\s(?:xlink:)?href="([^"]*)"/.exec(attrs)?.[1];
     if (href === undefined) return tag;
-    const fate = linkFate(href);
+    const fate = linkFate(href, readerOrigin);
     if (fate === "keep") return tag;
     const rest = attrs.replace(/\s+(?:xlink:href|href|target|rel)="[^"]*"/g, (m) => (fate === "external" && /^\s+(?:xlink:)?href=/.test(m) ? m : ""));
     return fate === "external" ? `<a${rest} target="_blank" rel="noopener">` : `<a${rest} data-export-dead="">`;
@@ -330,7 +409,7 @@ export function cleanSvgLinks(svg: string): string {
  */
 export function cleanExport(c: Captured): { headHtml: string; articleHtml: string } {
   const stashed = stashMermaid(c.headHtml + c.articleHtml);
-  const svgs = stashed.svgs.map(cleanSvgLinks);
+  const svgs = stashed.svgs.map((s) => cleanSvgLinks(s, c.readerOrigin));
   const box = parse(stashed.html);
   for (const sel of CHROME_SELECTORS) box.querySelectorAll(sel).forEach((e) => e.remove());
 
@@ -341,7 +420,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   setExportLens(box, box.querySelector(".wiki-article")?.classList.contains("lens-overview") ? "overview" : "all");
 
   box.querySelectorAll("a[href]").forEach((a) => {
-    const fate = linkFate(a.getAttribute("href") ?? "");
+    const fate = linkFate(a.getAttribute("href") ?? "", c.readerOrigin);
     if (fate === "keep") return;
     if (fate === "external") {
       a.setAttribute("target", "_blank");
@@ -356,7 +435,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 
   // An embedded reader page is served by the dashboard; the file cannot carry it.
   box.querySelectorAll("iframe[src]").forEach((f) => {
-    if (linkFate(f.getAttribute("src") ?? "") !== "dead") return;
+    if (linkFate(f.getAttribute("src") ?? "", c.readerOrigin) !== "dead") return;
     const note = f.ownerDocument.createElement("p");
     note.className = "export-embed-note";
     const title = f.getAttribute("title");
@@ -406,7 +485,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   });
   const pair = (i: number, light: string) => {
     const k = mermaidOrdinal.get(i);
-    const dark = k === undefined ? undefined : cleanSvgLinks(c.darkSvgs[k] ?? "");
+    const dark = k === undefined ? undefined : cleanSvgLinks(c.darkSvgs[k] ?? "", c.readerOrigin);
     if (!dark) return light;
     const darkId = /^<svg\b[^>]*\bid="([^"]+)"/.exec(dark)?.[1] ?? "";
     return `<div class="export-mm"><div class="export-mm-light">${light}</div><div class="export-mm-dark">${renameSvgIds(dark, darkId, "-dark")}</div></div>`;
@@ -490,6 +569,15 @@ export const THEME_MODES: ReadonlyArray<readonly [theme: string, palette: string
   ["dark", SYSTEM_PALETTES.dark, "☾ Dark"],
 ];
 
+/** Marks the exporter's own script, the one inline script {@link selfCheck} passes. */
+export const EXPORT_SCRIPT_ATTR = "data-export-script";
+
+/** CSS made safe for the head `<style>`: a closing style tag in it, any case, is
+ *  escaped (`<\/style`), so no text in the CSS can end the element. */
+export function escapeStyleText(css: string): string {
+  return css.replace(/<\/(style)/gi, "<\\/$1");
+}
+
 /** The standalone document: pruned reader CSS, a centered card, the theme button and the controls' script. */
 export function buildStandaloneHtml(o: StandaloneInput): string {
   const lang = o.lang ?? "en";
@@ -504,7 +592,7 @@ export function buildStandaloneHtml(o: StandaloneInput): string {
 <meta name="description" content="${escapeHtml(o.description)}">
 <meta name="generator" content="muninn scripts/wiki-export-html.ts from ${escapeHtml(o.source)}">
 <style>
-${o.css}
+${escapeStyleText(o.css)}
 /* --- standalone shell --- */
 html, body { margin: 0; }
 body { background: var(--bg-page); }
@@ -542,7 +630,7 @@ ${o.headHtml}
 ${o.articleHtml}
 </div></div>
 <p class="export-foot">Exported ${escapeHtml(o.date)} from ${escapeHtml(o.source)}.</p>
-<script>
+<script ${EXPORT_SCRIPT_ATTR}>
 ${script}
 </script>
 </body>
@@ -647,26 +735,181 @@ export function exportScript(labels: ExportLabels): string {
 
 
 /**
- * What in the written file would not work from disk: a stylesheet `<link>`, and any
- * `src`/`href`-like attribute that is not in-page, external, `data:`, `mailto:` or
- * `tel:` (an external script counts too). Attributes, not text, so prose that quotes
- * markup and `data-*` attributes never count. Each problem as `<tag attr="value">`.
- * Runs in the page (`page.evaluate` of its source), so it is self-contained.
+ * The attributes whose value a browser may load or navigate to, checked by
+ * {@link selfCheck}; no other attribute is read as a URL. A name is checked on every
+ * element, whichever elements the standards give it to: over-approximating the
+ * element costs nothing, since the reader emits none of these on the wrong element.
+ *  - `whole`: the value is one URL. HTML Living Standard's attribute index (every
+ *    URL-valued attribute: `action`, `cite`, `data`, `formaction`, `href`, `itemid`,
+ *    `itemtype`, `manifest`, `ping`, `poster`, `src`), its obsolete features
+ *    (`archive`, `background`, `classid`, `codebase`, `dynsrc`, `icon`, `longdesc`,
+ *    `lowsrc`, `profile`, `datasrc`, `pluginspage`, `pluginurl`), SVG 2 (`href` and
+ *    `xlink:href` on `a`, `image`, `use`, `feImage`, `script`, `pattern`,
+ *    `textPath`, `mpath`, the gradients and `filter`), XML's `xml:base`, MathML's
+ *    `href`, and Chromium's `attributionsrc`;
+ *  - `srcset`: a candidate list (`srcset`, `imagesrcset`), each URL checked;
+ *  - `css`: CSS whose `url()`, `image-set()` and `@import` targets load: `style`,
+ *    the SVG 2 presentation attributes that take a `<url>` or an `<image>`, and the
+ *    SMIL value attributes (`from`, `to`, `by`, `values`) that can set them.
+ * `wiki-export-html.browser.test.ts` puts a loopback URL into 270 attribute names
+ * on 55 elements, opens the file in Chromium from `file://`, loads and clicks it,
+ * and fails if any attribute that sent a request is missing here.
  */
-export function selfCheck(doc: Document): string[] {
-  const ATTRS = ["href", "xlink:href", "src", "srcset", "poster", "action", "formaction", "data"];
-  const fine = (v: string) =>
-    /^(#|data:|mailto:|tel:)/.test(v) || (/^https?:\/\//.test(v) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(v));
+export const URL_ATTRIBUTES = {
+  whole: [
+    "href", "xlink:href", "src", "action", "formaction", "cite", "data", "poster", "manifest", "itemid", "itemtype", "ping",
+    "archive", "background", "classid", "codebase", "dynsrc", "icon", "longdesc", "lowsrc", "profile", "datasrc", "pluginspage", "pluginurl",
+    "xml:base", "attributionsrc",
+  ],
+  srcset: ["srcset", "imagesrcset"],
+  css: ["style", "fill", "stroke", "filter", "clip-path", "mask", "marker-start", "marker-mid", "marker-end", "cursor", "from", "to", "by", "values"],
+} as const;
+
+/**
+ * What in the written file would not work from disk or could load, navigate or run
+ * something. Elements and the attributes on {@link URL_ATTRIBUTES}, not text and
+ * not free-text attributes (`title`, `alt`, `aria-*`, `data-*`, `content` on
+ * `meta[name]`, `placeholder`, `value`, `label`, a made-up name), which no browser
+ * loads, so prose that quotes a URL never counts. Each problem as
+ * `<tag attr="value">`, `<tag attr>` or `<tag>`.
+ *
+ * A URL is fine when it is in-page (`#…`), `mailto:`, `tel:`, an http(s) URL with
+ * {@link isReaderUrl} false, or a png, jpeg, gif or webp `data:` image on
+ * `img`/`source`. Reported:
+ *  - the whole value of a `whole` attribute that is not fine, relative paths
+ *    included, read as the URL parser does (outer spaces and control characters
+ *    trimmed, tabs and newlines dropped), and any `<link>` or `<script>` with one;
+ *  - each `srcset`/`imagesrcset` candidate that is not fine, split as Chromium does
+ *    (a trailing comma ends the URL; one in-parens state, not a depth);
+ *  - each `url()`, `src()`, `image-set()` string and `@import` target in a `css`
+ *    attribute that is not fine, after CSS escapes are decoded and whitespace and
+ *    tabs and newlines stripped;
+ *  - any inline `<script>` but the exporter's own (`data-export-script`, the body's
+ *    last element), and any `on*` event-handler attribute;
+ *  - `iframe`, `object`, `embed`, `noscript`, `base`, `meta[http-equiv]`, a
+ *    declarative shadow root (`template[shadowrootmode]`), an SVG `set`/`animate`
+ *    that targets `href`, and the `srcdoc`, `ping`, `attributionsrc`, `background`
+ *    and `codebase` attributes, whatever their value. The reader's article emits
+ *    none of these (an embedded reader page becomes a note).
+ * Not covered: CSS text inside a kept `<style>` element.
+ * `isReader` is {@link isReaderUrl} and `attrs` is {@link URL_ATTRIBUTES}, passed in
+ * because this runs in the page (`page.evaluate` of its source) and must be
+ * self-contained.
+ */
+export function selfCheck(
+  doc: Document,
+  isReader: (href: string, readerOrigin: string) => boolean,
+  readerOrigin: string,
+  attrs: { readonly whole: readonly string[]; readonly srcset: readonly string[]; readonly css: readonly string[] },
+): string[] {
+  const FLAG_ATTRS = ["srcdoc", "ping", "attributionsrc", "background", "codebase"];
+  // `frame` is unreachable today: the parser drops it outside a frameset, and an
+  // export always has a body. Kept in case the file is ever parsed another way.
+  const FLAG_TAGS = ["iframe", "frame", "object", "embed", "noscript", "base"];
+  const fine = (v: string, tag: string) =>
+    /^(#|mailto:|tel:)/i.test(v) ||
+    (/^data:image\/(png|jpe?g|gif|webp)[;,]/i.test(v) && (tag === "img" || tag === "source")) ||
+    (/^https?:\/\//i.test(v) && !isReader(v, readerOrigin));
+  // As the URL parser reads a value: outer C0 controls and spaces go, tabs and newlines anywhere.
+  const asUrl = (v: string) => v.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "").replace(/[\t\n\r]/g, "");
+  // The URLs a CSS value loads: url(), src(), the strings of image-set() and @import.
+  const cssTargets = (raw: string) => {
+    const s = raw.replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?|\\([^\n])/gi, (_m, hex: string | undefined, ch: string | undefined) =>
+      hex ? String.fromCodePoint(Math.min(parseInt(hex, 16) || 0xfffd, 0x10ffff)) : (ch ?? ""),
+    );
+    const found: string[] = [];
+    for (const m of s.matchAll(/(?<![\w-])(?:url|src)\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))/gi)) found.push(m[1] ?? m[2] ?? m[3] ?? "");
+    for (const m of s.matchAll(/image-set\(/gi)) {
+      let depth = 1;
+      let i = (m.index ?? 0) + m[0].length;
+      const from = i;
+      for (; i < s.length && depth > 0; i++) depth += s.charAt(i) === "(" ? 1 : s.charAt(i) === ")" ? -1 : 0;
+      for (const q of s.slice(from, i).matchAll(/"([^"]*)"|'([^']*)'/g)) found.push(q[1] ?? q[2] ?? "");
+    }
+    for (const m of s.matchAll(/@import\s*(?:"([^"]*)"|'([^']*)')/gi)) found.push(m[1] ?? m[2] ?? "");
+    return found.map((t) => t.replace(/[\t\n\r\f]/g, "").trim());
+  };
+  // A srcset's URLs as Chromium splits them (HTML's "parse a srcset attribute"): a
+  // URL is a whitespace-free run, and trailing commas end it with no descriptors;
+  // otherwise descriptors run to a comma outside parentheses, where "outside" is one
+  // in-parens state that any ")" leaves, not a depth.
+  const srcsetUrls = (v: string) => {
+    const urls: string[] = [];
+    let i = 0;
+    while (i < v.length) {
+      while (i < v.length && /[\s,]/.test(v.charAt(i))) i++;
+      if (i >= v.length) break;
+      let j = i;
+      while (j < v.length && !/\s/.test(v.charAt(j))) j++;
+      const raw = v.slice(i, j);
+      i = j;
+      const url = raw.replace(/,+$/, "");
+      if (url === raw) {
+        let inParens = false;
+        for (; i < v.length; i++) {
+          const c = v.charAt(i);
+          if (c === "(") inParens = true;
+          else if (c === ")") inParens = false;
+          else if (c === "," && !inParens) break;
+        }
+      }
+      urls.push(url);
+    }
+    return urls;
+  };
   const out: string[] = [];
   doc.querySelectorAll("*").forEach((el) => {
     const tag = el.tagName.toLowerCase();
-    for (const name of ATTRS) {
-      const v = el.getAttribute(name);
-      if (v === null) continue;
-      if (tag === "link" || (tag === "script" && name === "src") || !fine(v.trim())) out.push(`<${tag} ${name}="${v}">`);
+    if (FLAG_TAGS.includes(tag)) out.push(`<${tag}>`);
+    if (tag === "meta" && el.hasAttribute("http-equiv")) out.push(`<meta http-equiv="${el.getAttribute("http-equiv")}">`);
+    // The legacy `shadowroot` attribute is unreachable today: Chromium no longer
+    // reads it as a shadow root, so the template stays inert. Kept as cheap insurance.
+    if (tag === "template" && (el.hasAttribute("shadowrootmode") || el.hasAttribute("shadowroot"))) out.push("<template shadowrootmode>");
+    // Unreachable today: DOMParser never attaches a declarative shadow root (the
+    // template above stays a template). Kept in case the check ever runs on a live page.
+    if (el.shadowRoot) out.push(`<${tag}> (shadow root)`);
+    // `animatemotion` is unreachable today: it moves an element and never sets `href`,
+    // whatever its attributeName says. Kept so the list reads as SVG's animation set.
+    if (["set", "animate", "animatemotion"].includes(tag) && /^(xlink:)?href$/i.test((el.getAttribute("attributeName") ?? "").trim())) out.push(`<${tag} attributeName="${el.getAttribute("attributeName")}">`);
+    for (const name of FLAG_ATTRS) if (el.hasAttribute(name)) out.push(`<${tag} ${name}>`);
+    for (const a of Array.from(el.attributes)) {
+      const name = a.name.toLowerCase();
+      if (/^on/.test(name)) out.push(`<${tag} ${a.name}>`);
+      const bad = new Set<string>();
+      if (attrs.whole.includes(name)) {
+        const v = asUrl(a.value);
+        if (tag === "link" || tag === "script" || !fine(v, tag)) bad.add(v);
+      }
+      if (attrs.srcset.includes(name)) for (const u of srcsetUrls(a.value)) if (!fine(asUrl(u), tag)) bad.add(u);
+      if (attrs.css.includes(name)) for (const t of cssTargets(a.value)) if (!fine(t, tag)) bad.add(t);
+      for (const b of bad) out.push(`<${tag} ${a.name}="${b}">`);
     }
+    if (tag === "script" && !el.hasAttribute("src") && !(el.hasAttribute("data-export-script") && el === doc.body?.lastElementChild)) out.push("<script> (inline, not the exporter's)");
   });
   return out;
+}
+
+/**
+ * {@link selfCheck} on `html` as Chromium's HTML parser reads it, before anything is
+ * written. The page is a blank stub with scripts off and every other request
+ * refused; the file is parsed there with `DOMParser`, never loaded as the page, so
+ * nothing in it runs, loads or navigates during the check (a `meta` refresh would
+ * replace a loaded page under the check), and a declarative shadow root stays a
+ * visible `<template>` instead of being attached, closed and out of sight.
+ */
+export async function checkExport(browser: Browser, html: string, readerOrigin: string): Promise<string[]> {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await ctx.newPage();
+    const url = "http://export-check.invalid/";
+    await page.route("**/*", (r) => (r.request().url() === url ? r.fulfill({ body: "<!DOCTYPE html><title>check</title>", contentType: "text/html; charset=utf-8" }) : r.abort()));
+    await page.goto(url);
+    return await page.evaluate<string[]>(
+      `(${selfCheck.toString()})(new DOMParser().parseFromString(${JSON.stringify(html)}, "text/html"), ${isReaderUrl.toString()}, ${JSON.stringify(readerOrigin)}, ${JSON.stringify(URL_ATTRIBUTES)})`,
+    );
+  } finally {
+    await ctx.close();
+  }
 }
 
 export interface CliArgs {
