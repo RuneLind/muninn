@@ -186,3 +186,110 @@ describe("parity with the renderer", () => {
     expect(lintDead.sort()).toEqual(dead.sort());
   });
 });
+
+// A finding's line is where THAT occurrence stands: the code span the renderer
+// read, or the `sister:` entry YAML read. The same path written earlier
+// elsewhere (a fence, prose, a comment, the frontmatter, the author's own
+// link) is not it.
+describe("the line a finding names", () => {
+  let lin = "";
+  const D = "huginn-nav/wiki/concepts/";
+  const linLint = async (rel: string, detail: string) =>
+    (await lint(lin, [{ name: "lin", root: lin }, ...registry().filter((e) => e.name !== "kode")]))
+      .filter((f) => f.relPath === rel && f.detail === detail)
+      .map((f) => [f.line, /^(?:`(.*)`|sister: (\S+)) names/.exec(f.message)!.slice(1).find(Boolean)]);
+
+  beforeAll(() => {
+    lin = path.join(base, "d", "lin");
+    mkdirSync(lin, { recursive: true });
+    page(
+      lin,
+      "plans/q.md",
+      [
+        "---", //                                  1
+        "title: q",
+        `sister: ${D}Dod1.md`, //                   3
+        "---",
+        "# q", //                                   5
+        "",
+        `Prose /x/${D}Dod2.md here.`, //            7
+        "",
+        "```", //                                   9
+        `\`${D}Dod3.md\``,
+        "```", //                                  11
+        "",
+        `<!-- ${D}Dod4.md -->`, //                 13
+        "",
+        `[\`${D}Dod6.md\`](https://example.com)`, // 15
+        "",
+        `Spans: \`${D}Dod1.md\` and \`${D}Dod2.md\`.`, // 17
+        "",
+        `\`${D}Dod3.md\` then \`${D}Dod4.md\``, //  19
+        "",
+        `Again \`${D}Dod1.md\``, //                 21
+        "",
+        "~~~", //                                  23
+        `\`${D}Dod5.md\``,
+        "~~~", //                                  25
+        "",
+        `\`\`${D}Dod6.md\`\` multi.`, //            27
+        "",
+      ].join("\n"),
+    );
+    page(
+      lin,
+      "concepts/s.md",
+      [
+        "---",
+        "title: s",
+        `# was: ${D}Dod9.md`, //                    3
+        "sister:",
+        `  - /x/${D}Dod7.md`, //                    5
+        `  - ${D}Dod7.md`,
+        `  - ${D}Dod7.md`, //                       7
+        `  - "${D}D\\u00e9d.md"`,
+        `  - ${D}Dod9.md`, //                       9
+        "---",
+        "# s",
+      ].join("\n"),
+    );
+    page(lin, "concepts/t.md", ["---", "title: t", `sister: [${D}Dod8.md,`, `  '${D}Dod8.md']`, "---", "# t"].join("\n"));
+    page(lin, "concepts/u.md", ["---", "title: u", `x: &a ${D}Dod10.md`, "sister: *a", "---", "# u"].join("\n"));
+  });
+
+  test("a dead span is on the line of the span the renderer read, in document order", async () => {
+    // Not the frontmatter (3), the prose (7), the fence (10), the comment (13)
+    // or the author's own link (15). `~~~` is no fence to the renderer, so 24 is a span.
+    expect(await linLint("plans/q.md", "span")).toEqual([
+      [17, `${D}Dod1.md`],
+      [17, `${D}Dod2.md`],
+      [19, `${D}Dod3.md`],
+      [19, `${D}Dod4.md`],
+      [21, `${D}Dod1.md`],
+      [24, `${D}Dod5.md`],
+      [27, `${D}Dod6.md`],
+    ]);
+  });
+
+  test("a dead sister: entry is on its own line of the block list, whole entries in order", async () => {
+    expect(await linLint("concepts/s.md", "sister")).toEqual([
+      [5, `/x/${D}Dod7.md`],
+      [6, `${D}Dod7.md`],
+      [7, `${D}Dod7.md`],
+      [8, `${D}Déd.md`],
+      [9, `${D}Dod9.md`],
+    ]);
+    expect(await linLint("plans/q.md", "sister")).toEqual([[3, `${D}Dod1.md`]]);
+  });
+
+  test("an inline list's entries take their own lines", async () => {
+    expect(await linLint("concepts/t.md", "sister")).toEqual([
+      [3, `${D}Dod8.md`],
+      [4, `${D}Dod8.md`],
+    ]);
+  });
+
+  test("an entry not written in the sister: block (a YAML alias) falls back to the key's line", async () => {
+    expect(await linLint("concepts/u.md", "sister")).toEqual([[4, `${D}Dod10.md`]]);
+  });
+});

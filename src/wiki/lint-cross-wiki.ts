@@ -32,7 +32,10 @@ import path from "node:path";
 import { readSisters, resolveCrossWikiPath, resolveTwins, type CrossWikiSpan, type CrossWikiTarget } from "./cross-wiki.ts";
 import { crossWikiTargets, type CrossWikiRegistryEntry } from "./cross-wiki-targets.ts";
 import { sameWikiRoot } from "./readonly.ts";
-import { renderWikiHtml } from "./render.ts";
+import { readerBodyLines, renderWikiHtml } from "./render.ts";
+import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
+import { frontmatterBodyLine } from "../format/frontmatter-fence.ts";
+import { readerFencedLines } from "../format/markdown-ast.ts";
 import { getWikiIndex, normalizeRelPath, type WikiIndex, type WikiPageMeta } from "./store.ts";
 import type { LintFinding } from "./lint.ts";
 import { getLog } from "../logging.ts";
@@ -48,13 +51,152 @@ export interface CrossWikiLintDeps {
   getIndex?: (root: string) => Promise<WikiIndex | null>;
 }
 
-/** 1-based line of the first `needle` at or after `from`, else anywhere; the
- *  offset after it, so a path written twice takes two lines. */
-function lineOf(content: string, needle: string, from: number): { line?: number; next: number } {
-  let at = content.indexOf(needle, from);
-  if (at === -1) at = content.indexOf(needle);
-  if (at === -1) return { next: from };
-  return { line: content.slice(0, at).split("\n").length, next: at + needle.length };
+/** An inline code span of the source as the reader reads it: its 1-based
+ *  file line and its content. */
+interface SourceSpan {
+  line: number;
+  text: string;
+}
+
+/** `[text](url)` ranges on one line, read with its code spans blanked: a span
+ *  inside the author's own link is no span the render pass reads. */
+function authorLinkRanges(line: string): { start: number; end: number }[] {
+  let masked = line;
+  for (const r of lineCodeSpanRanges(line)) masked = masked.slice(0, r.start) + "x".repeat(r.end - r.start) + masked.slice(r.end);
+  return [...masked.matchAll(/\[[^\]\n]*\]\([^)\n]*\)/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+}
+
+/**
+ * Every inline code span of the page's body in document order, read as the
+ * renderer reads the source: the body `renderWikiHtml` renders (frontmatter,
+ * sentinel lines and a repeated title gone, `readerBodyLines`), its fences
+ * skipped (`readerFencedLines`: backticks only, so a `~~~` block is prose and
+ * its spans render), spans paired by the exact-N rule (`lineCodeSpanRanges`).
+ * An HTML comment renders as text, so its spans count. The renderer's span
+ * list carries HTML offsets only, so a span's line is found by matching it,
+ * in order, to these.
+ */
+function sourceSpans(content: string, title: string): SourceSpan[] {
+  const { body, fileLine } = readerBodyLines(content, title);
+  const fenced = readerFencedLines(body);
+  const out: SourceSpan[] = [];
+  body.split("\n").forEach((line, k) => {
+    if (fenced[k] || line.indexOf("`") === -1) return;
+    const links = authorLinkRanges(line);
+    for (const r of lineCodeSpanRanges(line)) {
+      if (links.some((l) => r.start >= l.start && r.start < l.end)) continue;
+      out.push({ line: fileLine(k), text: codeSpanContent(line, r) });
+    }
+  });
+  return out;
+}
+
+/** Match each item to the first unused candidate at or after the previous
+ *  match whose key equals it, else to any unused one; the candidate's index or -1. */
+function matchInOrder<T>(items: readonly string[], candidates: readonly T[], key: (c: T) => string | null): number[] {
+  const used = new Set<number>();
+  let cursor = 0;
+  return items.map((item) => {
+    const free = (c: T, j: number) => !used.has(j) && key(c) === item;
+    let i = candidates.findIndex((c, j) => j >= cursor && free(c, j));
+    if (i < 0) i = candidates.findIndex(free);
+    if (i >= 0) {
+      used.add(i);
+      cursor = i + 1;
+    }
+    return i;
+  });
+}
+
+/** A YAML scalar as written (`'…'`, `"…"` or plain), read as YAML reads it;
+ *  null when it is not a string. */
+function yamlScalar(raw: string): string | null {
+  try {
+    const v: unknown = (Bun.YAML.parse(`v: ${raw}`) as Record<string, unknown> | null)?.v;
+    return typeof v === "string" && v.trim() ? v.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The items of a flow list (`[a, 'b',\n "c"]`) whose `[` opens `text`, each
+ *  as written and with the line `lineAt` gives its first character. A quote
+ *  opens a quoted item only at the item's start, as in YAML. */
+function flowItems(text: string, lineAt: (offset: number) => number): { raw: string; line: number }[] {
+  const out: { raw: string; line: number }[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = -1;
+  const push = (end: number) => {
+    const raw = text.slice(start, end);
+    const lead = raw.length - raw.trimStart().length;
+    if (raw.trim()) out.push({ raw: raw.trim(), line: lineAt(start + lead) });
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      if (quote === '"' && ch === "\\") i++;
+      else if (ch === quote) {
+        if (quote === "'" && text[i + 1] === "'") i++;
+        else quote = "";
+      }
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && depth === 1 && !text.slice(start, i).trim()) quote = ch;
+    else if (ch === "[" || ch === "{") {
+      if (++depth === 1) start = i + 1;
+    } else if (ch === "]" || ch === "}") {
+      if (--depth === 0) {
+        push(i);
+        break;
+      }
+    } else if (ch === "," && depth === 1) {
+      push(i);
+      start = i + 1;
+    } else if (ch === "#" && /\s/.test(text[i - 1] ?? "")) {
+      // A comment runs to the line's end.
+      const nl = text.indexOf("\n", i);
+      if (nl === -1) break;
+      i = nl;
+    }
+  }
+  return out;
+}
+
+const SISTER_KEY_RE = /^sister\s*:/;
+/** A line that starts a new top-level key: column 0, not a comment or a list item. */
+const TOP_LEVEL_RE = /^[^\s#-]/;
+
+/**
+ * The 1-based line of each `sister:` entry (`entries`, as `readSisters` read
+ * them): the entries written in the frontmatter's last `sister:` block (a
+ * scalar, an inline list, a block list), each read as YAML reads it, matched
+ * whole and in order. An entry the block does not spell (a YAML alias, a
+ * block scalar) takes the key's line.
+ */
+function sisterLines(content: string, entries: readonly string[]): (number | undefined)[] {
+  const folded = content.replace(/\r\n/g, "\n");
+  const end = frontmatterBodyLine(folded);
+  const lines = folded.split("\n");
+  let key = -1;
+  for (let i = 1; i < end - 1; i++) if (SISTER_KEY_RE.test(lines[i]!)) key = i;
+  if (key < 0) return entries.map(() => undefined);
+  let stop = key + 1;
+  while (stop < end - 1 && !TOP_LEVEL_RE.test(lines[stop]!)) stop++;
+  const written: { value: string | null; line: number }[] = [];
+  const rest = lines[key]!.replace(SISTER_KEY_RE, "");
+  if (rest.trimStart().startsWith("[")) {
+    const text = [rest, ...lines.slice(key + 1, stop)].join("\n");
+    const lineAt = (offset: number) => key + text.slice(0, offset).split("\n").length;
+    for (const it of flowItems(text, lineAt)) written.push({ value: yamlScalar(it.raw), line: it.line });
+  } else if (rest.trim() && !rest.trim().startsWith("#")) {
+    written.push({ value: yamlScalar(rest.trim()), line: key + 1 });
+  }
+  for (let i = key + 1; i < stop; i++) {
+    const m = /^\s*-\s+(.*)$/.exec(lines[i]!);
+    if (m) written.push({ value: yamlScalar(m[1]!), line: i + 1 });
+  }
+  return matchInOrder(entries, written, (w) => w.value).map((i) => (i >= 0 ? written[i]!.line : key + 1));
 }
 
 /** Does `text` carry one of the targets' spellings before a `/`: the
@@ -100,37 +242,45 @@ export async function crossWikiLint(
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    let from = 0;
-    for (const s of spans) {
-      const at = lineOf(content, s.text, from);
-      from = at.next;
-      if (s.hit.kind !== "dead") continue;
-      out.push({
-        check: "cross-wiki-dead-path",
-        relPath: meta.relPath,
-        message: `\`${s.text}\` names no page in ${s.hit.wiki} (${s.hit.rel})`,
-        detail: "span",
-        ...(at.line ? { line: at.line } : {}),
+    if (spans.some((s) => s.hit.kind === "dead")) {
+      const source = sourceSpans(content, meta.title);
+      const at = matchInOrder(
+        spans.map((s) => s.text),
+        source,
+        (c) => c.text,
+      );
+      spans.forEach((s, i) => {
+        if (s.hit.kind !== "dead") return;
+        const line = at[i]! >= 0 ? source[at[i]!]!.line : undefined;
+        out.push({
+          check: "cross-wiki-dead-path",
+          relPath: meta.relPath,
+          message: `\`${s.text}\` names no page in ${s.hit.wiki} (${s.hit.rel})`,
+          detail: "span",
+          ...(line ? { line } : {}),
+        });
       });
     }
     const twins: Twin[] = [];
-    for (const entry of readSisters(content)) {
+    const entries = readSisters(content);
+    let entryLines: (number | undefined)[] | null = null;
+    entries.forEach((entry, i) => {
       const hit = resolveCrossWikiPath(entry, targets);
-      if (!hit) continue;
+      if (!hit) return;
       if (hit.kind === "dead") {
-        const at = lineOf(content, entry, 0);
+        const line = (entryLines ??= sisterLines(content, entries))[i];
         out.push({
           check: "cross-wiki-dead-path",
           relPath: meta.relPath,
           message: `sister: ${entry} names no page in ${hit.wiki} (${hit.rel})`,
           detail: "sister",
-          ...(at.line ? { line: at.line } : {}),
+          ...(line ? { line } : {}),
         });
-        continue;
+        return;
       }
       const root = rootOf.get(hit.wiki);
       if (root && !twins.some((t) => t.wiki === hit.wiki && t.relPath === hit.page.relPath)) twins.push({ wiki: hit.wiki, root, relPath: hit.page.relPath });
-    }
+    });
     if (twins.length) twinsOf.set(meta.relPath, twins);
     return out;
   };
