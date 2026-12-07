@@ -42,6 +42,10 @@ let sentTools: boolean[] = [];
 let sentSystem: (string | null)[] = [];
 /** The content of each request's last `tool` message, in order (`null` when there is none). */
 let sentToolResult: (string | null)[] = [];
+/** The `function` of the `ping` call the "call-ping" mode streams. */
+let pingFunction: { name: string; arguments?: string } = { name: "ping", arguments: "{}" };
+/** The arguments of each request's last assistant tool call, in order (`null` when there is none). */
+let sentCallArgs: (string | null)[] = [];
 
 function sse(...chunks: unknown[]): Response {
   const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -63,6 +67,9 @@ beforeAll(() => {
       sentTools.push("tools" in body);
       sentSystem.push(body.messages?.find((m) => m.role === "system")?.content ?? null);
       sentToolResult.push(body.messages?.findLast((m) => m.role === "tool")?.content ?? null);
+      const call = (body.messages as { tool_calls?: { function: { arguments: string } }[] }[] | undefined)
+        ?.findLast((m) => m.tool_calls)?.tool_calls?.[0];
+      sentCallArgs.push(call?.function.arguments ?? null);
       seen.push({
         authorization: req.headers.get("authorization"),
         contentType: req.headers.get("content-type"),
@@ -78,7 +85,7 @@ beforeAll(() => {
         case "call-ping":
           // Ask for `ping` on the user's message, answer once the result is back.
           return body.messages?.at(-1)?.role === "user"
-            ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "ping", arguments: "{}" } }] }, finish_reason: "tool_calls" }] })
+            ? sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: pingFunction }] }, finish_reason: "tool_calls" }] })
             : answer("done");
         case "empty-then-ok":
           return n === 1 ? sse({ model: "served-model", choices: [{ delta: {} }] }) : answer("second try");
@@ -94,7 +101,10 @@ afterAll(async () => {
   server.stop(true);
   await disconnectAll(); // the MCP children the tool cases spawned
 });
-afterEach(() => { seen = []; sentTools = []; sentSystem = []; sentToolResult = []; });
+afterEach(() => {
+  seen = []; sentTools = []; sentSystem = []; sentToolResult = []; sentCallArgs = [];
+  pingFunction = { name: "ping", arguments: "{}" };
+});
 
 function alive(pid: number): boolean {
   try {
@@ -355,4 +365,36 @@ describe("executePrompt — a loaded MCP server whose child dies between turns",
       delete process.env.MCP_FAILED_SERVER_RETRY_MS;
     }
   }, 30_000);
+});
+
+describe("executePrompt — a tool call that streams no arguments", () => {
+  test("an empty, blank or missing arguments string runs the tool with {} and is echoed back as {}", async () => {
+    const dir = testTempDirSync(join(tmpdir(), "muninn-oc-noargs-"));
+    const mcp = (sub: string) => JSON.stringify(Bun.resolveSync(`@modelcontextprotocol/sdk/${sub}`, import.meta.dir));
+    writeFileSync(join(dir, "server.ts"), [
+      `import { McpServer } from ${mcp("server/mcp.js")};`,
+      `import { StdioServerTransport } from ${mcp("server/stdio.js")};`,
+      `const s = new McpServer({ name: "t", version: "1" });`,
+      `s.tool("ping", async () => ({ content: [{ type: "text", text: "pong" }] }));`,
+      `await s.connect(new StdioServerTransport());`,
+    ].join("\n"));
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({
+      mcpServers: { t: { command: process.execPath, args: [join(dir, "server.ts")] } },
+    }));
+    mode = "call-ping";
+    const b = bot({ dir });
+    const prevDb = process.env.DATABASE_URL;
+    process.env.DATABASE_URL ??= "postgresql://x@127.0.0.1:5432/x";
+    try {
+      for (const fn of [{ name: "ping", arguments: "" }, { name: "ping", arguments: "  " }, { name: "ping" }]) {
+        pingFunction = fn;
+        const n = sentToolResult.length;
+        await run(b);
+        expect(sentToolResult.slice(n)).toEqual([null, expect.stringContaining("pong")]);
+        expect(sentCallArgs.slice(n)).toEqual([null, "{}"]);
+      }
+    } finally {
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+    }
+  }, 20_000);
 });
