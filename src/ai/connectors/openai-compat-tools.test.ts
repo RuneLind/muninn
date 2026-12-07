@@ -256,6 +256,41 @@ describe("loadToolsForBot — schemas sent to the model", () => {
   });
 });
 
+describe("loadToolsForBot — which tools count as taking no arguments", () => {
+  /** The function definition sent for one tool with this input schema. */
+  async function sentFor(inputSchema: Record<string, unknown>) {
+    __testing.setConnect(async (_bot, server) => {
+      connected.add(server);
+      return { tools: [{ name: "t", inputSchema }] };
+    });
+    const r = await loadToolsForBot(botWith(["yggdrasil"]));
+    return r.openaiTools[0]!.function;
+  }
+
+  test("a record or passthrough tool keeps parameters, sent as a bare object", async () => {
+    expect((await sentFor({ type: "object", additionalProperties: { type: "number" } })).parameters)
+      .toEqual({ type: "object" });
+    expect((await sentFor({ type: "object", additionalProperties: true })).parameters)
+      .toEqual({ type: "object" });
+  });
+
+  test("a non-empty required keeps parameters, even with no properties", async () => {
+    expect((await sentFor({ type: "object", required: ["x"] })).parameters)
+      .toEqual({ type: "object", required: ["x"] });
+  });
+
+  test("a top-level type other than object keeps parameters", async () => {
+    expect((await sentFor({ type: "string" })).parameters).toEqual({ type: "string" });
+  });
+
+  test("title and other annotations do not count as arguments", async () => {
+    expect("parameters" in await sentFor({ type: "object", title: "T", properties: {} })).toBe(false);
+    for (const [k, v] of [["default", {}], ["$comment", "c"], ["examples", [{}]], ["nullable", false]] as const) {
+      expect("parameters" in await sentFor({ type: "object", properties: {}, [k]: v })).toBe(false);
+    }
+  });
+});
+
 describe("loadToolsForBot — a loaded server whose connection is gone", () => {
   test("inside the interval of its load it is failed with the notice and not respawned; after it, reconnected", async () => {
     const bot = botWith(["alpha", "beta"]);

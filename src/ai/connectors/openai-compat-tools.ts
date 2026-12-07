@@ -317,26 +317,40 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** True for a schema that declares no arguments: once sanitized, nothing but
- *  `type: "object"`, an empty `required`, and a `title` or `description`. */
+/** Top-level keywords that describe a schema without admitting any argument. */
+const ANNOTATION_KEYS = new Set([
+  "title", "description", "default", "examples", "$comment", "$schema", "$id",
+  "deprecated", "readOnly", "writeOnly", "nullable",
+]);
+
+/** True for a schema that admits no arguments, decided on the schema as the
+ *  server sent it: `type: "object"`, empty `properties`/`patternProperties`/
+ *  `required`, `additionalProperties: false`, and annotations. An open
+ *  `additionalProperties` (true or a schema) takes arguments, though sanitizing
+ *  strips it. */
 function isNoArgSchema(s: Record<string, unknown>): boolean {
   return Object.entries(s).every(([k, v]) =>
+    ANNOTATION_KEYS.has(k) ||
     (k === "type" && v === "object") ||
+    ((k === "properties" || k === "patternProperties") && isObject(v) && Object.keys(v).length === 0) ||
     (k === "required" && Array.isArray(v) && v.length === 0) ||
-    k === "title" || k === "description");
+    (k === "additionalProperties" && v === false));
 }
 
 /** A no-argument tool is sent without `parameters`: OpenAI's chat API reads an
  *  omitted `parameters` as an empty parameter list, and Gemini's OpenAI-compatible
- *  endpoint has refused `{type: "object", properties: {}}`. */
+ *  endpoint has refused `{type: "object", properties: {}}`. A free-form tool
+ *  (`additionalProperties` open) keeps `parameters: {type: "object"}`, which
+ *  Gemini may refuse too; no live tool has that shape. */
 function mcpToolToOpenAI(tool: ToolInfo): OpenAITool {
+  const noArgs = isNoArgSchema(tool.inputSchema);
   const parameters = sanitizeToolSchema(tool.inputSchema);
   return {
     type: "function",
     function: {
       name: tool.name,
       description: tool.description,
-      ...(isNoArgSchema(parameters) ? {} : { parameters }),
+      ...(noArgs ? {} : { parameters }),
     },
   };
 }

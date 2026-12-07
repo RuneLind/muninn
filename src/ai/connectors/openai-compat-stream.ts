@@ -213,8 +213,11 @@ export async function doStreamRequest(
     resultText = reasoningText.trim();
   }
 
+  // A call to a no-parameters tool may stream no arguments at all; "" would
+  // fail JSON.parse in the executor and be echoed back to the model as-is.
   const toolCalls: ParsedToolCall[] = Array.from(pendingToolCalls.values())
-    .filter((tc) => tc.name);
+    .filter((tc) => tc.name)
+    .map((tc) => ({ ...tc, arguments: tc.arguments.trim() || "{}" }));
 
   const apiMs = performance.now() - apiStart;
 
