@@ -115,6 +115,27 @@ function ownsFrom(fm: Frontmatter): OwnsRead {
 }
 
 /**
+ * A top-level key holding strings (`sister:`), read as YAML reads it: a scalar
+ * is one entry, a list's strings are its entries, anything else is ignored.
+ * When the whole frontmatter does not parse, the key's entry is parsed alone,
+ * as {@link readOwns} does; `lineRe` finds the key's line for that.
+ */
+export function readStringList(content: string, key: string, lineRe: RegExp): string[] {
+  const fm = Frontmatter.of(content);
+  if (!fm) return [];
+  let value: unknown;
+  const whole = fm.whole();
+  if (whole) value = whole[key];
+  else {
+    const { at, lines } = fm.entry(lineRe);
+    if (at < 0) return [];
+    value = yamlMap(lines.join("\n"))?.[key];
+  }
+  const items: unknown[] = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+  return items.flatMap((v) => (typeof v === "string" && v.trim() ? [v.trim()] : []));
+}
+
+/**
  * Reserved wiki-infrastructure basenames, any folder, any case — never real
  * content pages. Matches the gardener's `FORBIDDEN_BASENAMES`
  * (`src/gardener/draft.ts`), `.mdx` twins included (the source-page drafter

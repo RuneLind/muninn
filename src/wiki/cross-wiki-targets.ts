@@ -13,6 +13,9 @@ import { displayTitleOf } from "./core/wiki-filter.ts";
 import { normalizeSpelling, rootTails, type CrossWikiTarget } from "./cross-wiki.ts";
 import { sameWikiRoot } from "./readonly.ts";
 import { getWikiIndex, readWikiReaderConfig, type WikiIndex } from "./store.ts";
+import { getLog } from "../logging.ts";
+
+const log = getLog("wiki", "cross-wiki");
 
 export interface CrossWikiRegistryEntry {
   name: string;
@@ -33,6 +36,31 @@ async function rootAliasesOf(root: string, now: number): Promise<string[]> {
 /** For tests: forget every memoized `rootAliases` read. */
 export function clearCrossWikiAliasMemo(): void {
   aliasMemo.clear();
+}
+
+/** The error last logged per target root, so a wiki that keeps failing is
+ *  logged once per failure, not on every page open that names it. */
+const failing = new Map<string, string>();
+
+/** Another wiki's index, or null when building it throws (EACCES, a stale
+ *  mount): a page depends on its own wiki only, so that wiki's paths stay
+ *  plain code and the page still opens. */
+async function targetIndex(
+  e: CrossWikiRegistryEntry,
+  getIndex: (root: string) => Promise<WikiIndex | null>,
+): Promise<WikiIndex | null> {
+  try {
+    const index = await getIndex(e.root);
+    failing.delete(e.root);
+    return index;
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    if (failing.get(e.root) !== error) {
+      failing.set(e.root, error);
+      log.warn("cross-wiki: the index of {wiki} failed; its paths stay plain code: {error}", { wiki: e.name, root: e.root, error });
+    }
+    return null;
+  }
 }
 
 /** Each registered wiki's root tail and its normalized aliases. */
@@ -102,7 +130,7 @@ export async function crossWikiTargets(opts: {
     const { tail, aliases } = parts.get(e.name)!;
     const mine = [...new Set([tail, ...aliases].filter(Boolean))];
     if (text !== null && !mine.some((s) => text.includes(`${s}/`))) continue;
-    const index = await getIndex(e.root);
+    const index = await targetIndex(e, getIndex);
     // A tail that is also an alias takes any prefix, as the alias does.
     const rootTail = tail && !aliases.includes(tail) ? { tail, root: e.root } : undefined;
     if (index) out.push(targetFromIndex(e.name, mine, index, rootTail));

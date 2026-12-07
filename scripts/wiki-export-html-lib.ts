@@ -36,6 +36,8 @@ export const CHROME_SELECTORS = [
   // they paint from the work map after load and link back into the reader.
   ".wiki-effort-card",
   ".wiki-series-head",
+  // The twins slot: pages in other wikis the page's `sister:` names, each a reader link.
+  ".wiki-sl-twins",
   // An Explained mark: says the passage was discussed and opens a reader card.
   "[data-explained-mark]",
 ];
@@ -432,6 +434,10 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
       a.setAttribute("data-export-dead", "");
     }
   });
+
+  // A path into another wiki was code before the reader linked it: dead, it goes
+  // back to that code, so neither its ` ⇄` marker nor its accent reads as a link.
+  box.querySelectorAll("a.wiki-xlink[data-export-dead]").forEach((a) => a.replaceWith(...a.childNodes));
 
   // An embedded reader page is served by the dashboard; the file cannot carry it.
   box.querySelectorAll("iframe[src]").forEach((f) => {

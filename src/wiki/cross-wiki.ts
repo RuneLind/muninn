@@ -7,7 +7,8 @@
  * wikis by path: `huginn-nav/wiki/concepts/Årsavregning.md` in backticks, or
  * an absolute path under `sister:`. This module is the one reading of those
  * paths; the renderer ({@link linkCrossWikiPaths}), the page route's twins
- * ({@link resolveTwins}) and the lint all call it, so they cannot disagree.
+ * ({@link resolveTwins}) and the sweep script (`scripts/cross-wiki-sweep.ts`)
+ * all call it, so they cannot disagree.
  *
  * A path is: an optional prefix ending in `/`, a ROOT SPELLING, `/`, a page
  * path ending in `.md` or `.mdx`, and (code spans only) an optional tail,
@@ -28,7 +29,7 @@
 
 import { escapeHtml } from "../format/markdown-core.ts";
 import { inRenderedCode, renderedCodeRegions } from "../format/rendered-code.ts";
-import { splitFrontmatter } from "./page-text.ts";
+import { readStringList } from "./frontmatter-lists.ts";
 
 export const CROSS_WIKI_LINK_CLASS = "wiki-xlink";
 
@@ -165,35 +166,16 @@ export function crossWikiHref(wiki: string, relPath: string, anchor?: string): s
 
 // ── sister: ──────────────────────────────────────────────────────────────
 
-const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+const SISTER_LINE_RE = /^sister\s*:/;
 
 /**
- * The page's `sister:` entries as written: a scalar, an inline list or a
- * block list. Paths hold spaces and commas are not escaped in an inline list,
- * so an inline list splits on `,` only; no twin path seen holds one.
+ * The page's `sister:` entries as written: a scalar or a list (block, inline
+ * or flow over several lines), read by the YAML parser the index's `owns:`
+ * reader uses, so comments, quotes, CRLF and any indent read as YAML reads
+ * them. A value that is not a string is ignored.
  */
 export function readSisters(markdown: string): string[] {
-  const { frontmatter } = splitFrontmatter(markdown);
-  if (frontmatter === null) return [];
-  const lines = frontmatter.split("\n");
-  const at = lines.findIndex((l) => /^sister:/.test(l));
-  if (at === -1) return [];
-  const value = lines[at]!.slice("sister:".length).trim();
-  if (value.startsWith("[")) {
-    return value.replace(/^\[|\]$/g, "").split(",").map(unquote).filter(Boolean);
-  }
-  if (value) return [unquote(value)];
-  const out: string[] = [];
-  for (const line of lines.slice(at + 1)) {
-    const m = /^\s+-\s+(.*)$/.exec(line);
-    if (!m) {
-      if (line.trim() === "") continue;
-      break;
-    }
-    const entry = unquote(m[1]!);
-    if (entry) out.push(entry);
-  }
-  return out;
+  return readStringList(markdown, "sister", SISTER_LINE_RE);
 }
 
 /** A twin as the page response carries it. */

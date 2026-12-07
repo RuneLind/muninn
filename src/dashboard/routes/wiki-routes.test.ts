@@ -4080,3 +4080,55 @@ describe("/api/wiki/page discussWho (Discuss v3 P1)", () => {
     }
   });
 });
+
+// Fix round 1, finding 1: a page reads its own wiki plus the indexes of the
+// wikis its paths name. One of those failing (EACCES, a stale mount) must not
+// fail the page: that wiki's paths stay plain code, the others still link.
+describe("GET /api/wiki/page: a target wiki whose index throws", () => {
+  let base: string;
+  let broken: string;
+  beforeEach(async () => {
+    base = await testTempDir(path.join(tmpdir(), "wiki-xwiki-route-"));
+    const own = path.join(base, "own-wiki");
+    broken = path.join(base, "broken-wiki");
+    const fag = path.join(base, "fag-wiki");
+    await Bun.write(
+      path.join(own, "p.md"),
+      // An absolute `sister:` path must name the registered root (D8).
+      `---\ntitle: P\nsister:\n  - ${broken}/b.md\n  - ${fag}/f.md\n---\n\nSe \`broken-wiki/b.md\` og \`fag-wiki/f.md\`.\n`,
+    );
+    await Bun.write(path.join(broken, "b.md"), "---\ntitle: B\n---\n\nB.\n");
+    await Bun.write(path.join(fag, "f.md"), "---\ntitle: F\n---\n\nF.\n");
+    __resetWikiCacheForTest();
+    __setWikiRegistryForTest([
+      { name: "own", root: own, source: "extra" },
+      { name: "broken", root: broken, source: "extra" },
+      { name: "fag", root: fag, source: "extra" },
+    ]);
+    await chmod(broken, 0o000);
+  });
+  afterEach(async () => {
+    await chmod(broken, 0o755).catch(() => {});
+    __resetWikiRegistryForTest();
+    __resetWikiCacheForTest();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  test("answers 200: the broken wiki's path stays plain code, the other links and twins", async () => {
+    // The premise: the broken wiki's index build throws.
+    await expect(getWikiIndex({ root: broken })).rejects.toThrow();
+    __resetWikiCacheForTest();
+    const app = new Hono();
+    registerWikiRoutes(app, {} as Parameters<typeof registerWikiRoutes>[1]);
+    const res = await app.request("/api/wiki/page?wiki=own&relPath=p.md");
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { html: string; twins?: { wiki: string; relPath: string }[] };
+    expect(data.html).toContain("<code>broken-wiki/b.md</code>");
+    expect(data.html).not.toContain('data-xwiki="broken"');
+    expect(data.html).toContain('data-xwiki="fag"');
+    expect(data.twins?.map((t) => `${t.wiki}:${t.relPath}`)).toEqual(["fag:f.md"]);
+    // `/api/wiki/ref` reads the same targets.
+    const ref = await app.request("/api/wiki/ref?wiki=own&relPath=p.md&ids=d1");
+    expect(ref.status).toBe(200);
+  });
+});

@@ -90,6 +90,25 @@ describe("crossWikiTargets", () => {
     expect(await crossWikiTargets({ registry: registry(), ownRoot: kode, text: null, getIndex: async () => null })).toEqual([]);
   });
 
+  // Finding 1 (fix round 1): another wiki's broken index must not break this
+  // wiki's page. The failing wiki is skipped; the others still build.
+  test("a wiki whose index throws is skipped, and the other targets still build", async () => {
+    const broken = path.join(base, "c", "broken-root");
+    const reg = [...registry(), { name: "broken", root: broken }];
+    const targets = await crossWikiTargets({
+      registry: reg,
+      ownRoot: kode,
+      text: "`broken-root/x.md` og `huginn-nav/wiki/concepts/Lovvalg.md`",
+      getIndex: async (root) => {
+        if (root === broken) throw Object.assign(new Error("EACCES: permission denied, scandir"), { code: "EACCES" });
+        return getIndex([])(root);
+      },
+    });
+    expect(targets.map((t) => t.wiki)).toEqual(["fag"]);
+    expect(resolveCrossWikiSpan("huginn-nav/wiki/concepts/Lovvalg.md", targets)?.kind).toBe("page");
+    expect(resolveCrossWikiSpan("broken-root/x.md", targets)).toBeNull();
+  });
+
   test("a registry without the other wiki gives no target: the read scope decides", async () => {
     const targets = await crossWikiTargets({ registry: [{ name: "kode", root: kode }], ownRoot: kode, text: "`huginn-nav/wiki/concepts/Lovvalg.md`", getIndex: getIndex([]) });
     expect(targets).toEqual([]);

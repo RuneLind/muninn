@@ -171,6 +171,30 @@ describe("readSisters", () => {
   test("a block list ends at the next key", () => {
     expect(readSisters(page("sister:\n  - /a/one.md\nseries: s\n  - /a/not.md"))).toEqual(["/a/one.md"]);
   });
+  // Fix round 1, finding 3: YAML shapes the hand parser dropped or misread.
+  test("a block list at zero indent", () => {
+    expect(readSisters(page("sister:\n- /a/x/wiki/p.md\n- /a/x/wiki/q.md"))).toEqual(["/a/x/wiki/p.md", "/a/x/wiki/q.md"]);
+  });
+  test("a CRLF file with an indented block list", () => {
+    expect(readSisters("---\r\ntitle: x\r\nsister:\r\n  - /a/x/wiki/p.md\r\n  - /a/x/wiki/q.md\r\n---\r\n\r\nbody\r\n")).toEqual(["/a/x/wiki/p.md", "/a/x/wiki/q.md"]);
+  });
+  test("a trailing comment after a scalar and after an inline list", () => {
+    expect(readSisters(page("sister: /a/x/wiki/p.md # twin"))).toEqual(["/a/x/wiki/p.md"]);
+    expect(readSisters(page("sister: [/a/x/wiki/p.md] # c"))).toEqual(["/a/x/wiki/p.md"]);
+  });
+  test("a comment line inside a block list does not end it", () => {
+    expect(readSisters(page("sister:\n  # first\n  - /a/one.md\n  # second\n  - /a/two.md"))).toEqual(["/a/one.md", "/a/two.md"]);
+  });
+  test("a flow list over several lines", () => {
+    expect(readSisters(page("sister: [\n    /a/one.md,\n    \"/a/two.md\"\n  ]"))).toEqual(["/a/one.md", "/a/two.md"]);
+  });
+  test("quoted values keep a # and spaces; a value that is not a string is ignored", () => {
+    expect(readSisters(page(`sister: "/a/x/wiki/C# notes.md"`))).toEqual(["/a/x/wiki/C# notes.md"]);
+    expect(readSisters(page(`sister:\n  - '/a/x/wiki/SED A008.md'\n  - 42\n  - {a: b}`))).toEqual(["/a/x/wiki/SED A008.md"]);
+  });
+  test("frontmatter YAML cannot parse elsewhere: the sister entry is read alone", () => {
+    expect(readSisters(page("broken: [unclosed\nsister:\n- /a/one.md"))).toEqual(["/a/one.md"]);
+  });
 });
 
 describe("resolveTwins", () => {
