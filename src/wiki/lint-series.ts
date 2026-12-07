@@ -188,12 +188,14 @@ function newestFirst(pages: readonly WikiPageMeta[]): WikiPageMeta[] {
  * How a `[[wikilink]]` on another page should spell THIS page: the path form
  * (`plans/foo`). A title link resolves in the reader but not in Obsidian, and
  * the narrative wikis this check covers link by path. A path that does not
- * resolve back to this page falls back to the title, then the stem.
+ * resolve back to this page, or holds `#|[]^`, falls back to the title, then
+ * the stem.
  */
 function wikilinkTargetFor(index: WikiIndex, page: WikiPageMeta): string {
   const selfKey = normalizeRelPath(page.relPath);
   for (const candidate of [page.relPath.replace(/\.mdx?$/i, ""), page.title, page.name]) {
     if (!candidate || !candidate.trim()) continue;
+    if (/[#|[\]^]/.test(candidate)) continue; // the wikilink parser reads these as syntax
     const resolved = index.resolve(candidate);
     if (resolved && normalizeRelPath(resolved.relPath) === selfKey) return candidate.trim();
   }
@@ -276,8 +278,9 @@ function checkSameWorkNoLink(index: WikiIndex, candidates: Candidate[]): LintFin
   };
 
   // A session on many pages is a long working session, not one piece of work.
+  // Counted over every page: a hub cut from the candidates still widens it.
   const sessionPages = new Map<string, number>();
-  for (const c of candidates) for (const s of new Set(c.sessions)) sessionPages.set(s, (sessionPages.get(s) ?? 0) + 1);
+  for (const p of index.pages) for (const s of new Set(p.sessions ?? [])) sessionPages.set(s, (sessionPages.get(s) ?? 0) + 1);
   const narrowSession = (s: string): boolean => (sessionPages.get(s) ?? 0) <= SAME_WORK_SESSION_MAX_PAGES;
 
   // Inverted indexes: a pair is only worth evaluating when the two pages share
