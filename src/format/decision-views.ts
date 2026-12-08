@@ -246,10 +246,12 @@ function itemWhen(itemText: string): DecisionWhen | null {
 
 /**
  * The page's decisions in force, newest first: every `D` item of every
- * DecisionLog less the ones `parseLogItem` dims (the first LIVE item per id),
- * and less the reversed ones (a struck first sentence, then a reversal word:
- * {@link hasReversalLead}, the chain's own rule; D13), in authored order
- * reversed over all of them joined ({@link newestFirstOrder}). A row is the
+ * DecisionLog less the ones `parseLogItem` dims and the reversed ones (a struck
+ * first sentence, then a reversal word: {@link hasReversalLead}, the chain's
+ * own rule; D13), then the first item left per id — both filters run before
+ * that dedup, so a dimmed or reversed first item never hides a restated live
+ * one — in authored order reversed over all of them joined
+ * ({@link newestFirstOrder}). A row is the
  * item's first sentence by `firstSentence`, the log's own split
  * (`decisionFirstSentence`), given the item's text without its date tail. A
  * struck lead with no reversal word is in force: with nothing after it but the
@@ -260,8 +262,9 @@ export function decidedRows(
   firstSentence: (text: string, id: string) => string,
 ): DecidedRow[] {
   const seen = new Set<string>();
-  const live = entries.filter((e) => DECISION_ID_RE.test(e.id) && !e.dim && !seen.has(e.id) && (seen.add(e.id), true));
-  const inForce = live.filter((e) => !hasReversalLead(e.itemText));
+  const inForce = entries
+    .filter((e) => DECISION_ID_RE.test(e.id) && !e.dim && !hasReversalLead(e.itemText))
+    .filter((e) => !seen.has(e.id) && (seen.add(e.id), true));
   return newestFirstOrder(inForce.map(() => true)).map((k) => {
     const e = inForce[k]!;
     const when = itemWhen(e.itemText);

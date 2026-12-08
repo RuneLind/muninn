@@ -539,6 +539,70 @@ describe("«Hva som er bestemt»: the newest decisions in force as sentences", (
     expect(v.shown[2]!.text).toBe("Ny D1 gjelder.");
   });
 
+  // Class check (muninn #962 round 3): every sequence of 1–3 items for one id,
+  // each item dimmed, reversed, live or a struck lead with no reversal word
+  // (in force), against an oracle written apart from `decidedRows`: the id's
+  // row is its first item that is neither dimmed nor reversed, else no row.
+  type Kind = "dim" | "rev" | "live" | "lead";
+  type Row = { id: string; text: string; when: string | null };
+  type Slot = { md: string; row: Row | null; d9: boolean };
+  const KINDS: Kind[] = ["dim", "rev", "live", "lead"];
+  const seqs: Kind[][] = [];
+  const grow = (s: Kind[]) => {
+    if (s.length) seqs.push(s);
+    if (s.length < 3) for (const k of KINDS) grow([...s, k]);
+  };
+  grow([]);
+  const d9 = (k: Kind, j: number): Slot => ({
+    d9: true,
+    md: {
+      dim: `~~**D9** — Strøket nummer ${j}.~~`,
+      rev: `**D9** — ~~Gammel nummer ${j}.~~ Snudd: Ny nummer ${j}.`,
+      live: `**D9** — Gjeldende nummer ${j}.`,
+      lead: `**D9** — ~~Eldre nummer ${j}.~~ Ann, 0${j}.04.`,
+    }[k],
+    row: k === "live" ? { id: "D9", text: `Gjeldende nummer ${j}.`, when: null } : k === "lead" ? { id: "D9", text: `Eldre nummer ${j}.`, when: `Ann, 0${j}.04` } : null,
+  });
+  const other = (n: number): Slot => ({ d9: false, md: d(n), row: { id: `D${n}`, text: `Valg nummer ${n} er tatt.`, when: null } });
+  // Authored order: keep every other id's row and D9's first in-force slot, then reverse.
+  const oracle = (slots: Slot[]): Row[] => {
+    const rows: Row[] = [];
+    let keptD9 = false;
+    for (const s of slots) {
+      if (!s.row) continue;
+      if (s.d9) {
+        if (keptD9) continue;
+        keptD9 = true;
+      }
+      rows.push(s.row);
+    }
+    return rows.reverse();
+  };
+  test("the state space: one id's 1–3 items of every kind, in one log, split over two logs, and past five rows", () => {
+    let cells = 0;
+    const bad: string[] = [];
+    for (const s of seqs) {
+      const items = s.map((k, j) => d9(k, j + 1));
+      const variants: [string, Slot[][]][] = [
+        ["one log", [[other(1), items[0]!, other(2), ...items.slice(1), other(3)]]],
+        ["two logs", [[other(1), items[0]!], [other(2), ...items.slice(1), other(3)]]],
+        ["past five", [[other(1), items[0]!, other(2), other(3), ...items.slice(1), other(4), other(5), other(6)]]],
+      ];
+      for (const [name, logs] of variants) {
+        cells++;
+        const want = oracle(logs.flat());
+        const v = view(render(page(...logs.map((l) => logOf(l.map((x) => x.md))))));
+        const got = v ? [...v.shown, ...v.folded] : null;
+        const summary = want.length > 5 ? `Vis alle ${want.length} gjeldende beslutninger` : null;
+        if (JSON.stringify(got) !== JSON.stringify(want) || (v?.summary ?? null) !== summary)
+          bad.push(`${name} [${s.join(", ")}]: D9 ${JSON.stringify(got?.find((r) => r.id === "D9")?.text ?? null)}, ${got?.length} rows; want ${JSON.stringify(want.find((r) => r.id === "D9")?.text ?? null)}, ${want.length} rows`);
+      }
+    }
+    expect(seqs).toHaveLength(84);
+    expect(cells).toBe(252);
+    expect(bad).toEqual([]);
+  });
+
   test("a row with no who and when shows the sentence alone", () => {
     const v = view(render(page(logOf([d(1), d(2), d(3)]))))!;
     expect(v.shown[0]).toEqual({ id: "D3", text: "Valg nummer 3 er tatt.", when: null });
