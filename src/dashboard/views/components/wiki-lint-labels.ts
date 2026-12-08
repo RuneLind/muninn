@@ -27,6 +27,8 @@ export const LINT_LABELS: Record<LintCheck, string> = {
   "plan-not-folded": "Shipped plans that name no durable page (folded_into)",
   "cross-page-id-unlinked": "Ids another page defines, named with no link to it",
   "step-query-missing-case": "Next-move steps whose query card lacks a case they name",
+  "cross-wiki-dead-path": "Paths into another wiki that name no page there",
+  "sister-one-way": "sister: twins whose own sister: does not name the page back",
   "ledger-row-state": "PR ledger rows the strip cannot read a state from",
   "plan-no-ledger": "Plans with two or more PRs and no PR ledger on the page",
   "chain-close-conflict": "Decisions whose «Lukker» the question's own close contradicts",

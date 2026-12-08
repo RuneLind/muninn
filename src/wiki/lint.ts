@@ -7,7 +7,7 @@
  * watcher (report-only) and the `/api/wiki/linter-findings` route both call
  * `lintWiki`.
  *
- * Forty-seven check keys, each finding `{ check, relPath, message, detail?, line?, severity?, fix? }`:
+ * Fifty-one check keys, each finding `{ check, relPath, message, detail?, line?, severity?, fix? }`:
  *  1. broken-link    — [[wikilink]] / relative .md link that resolves to no page.
  *  2. orphan         — a page with no inbound links (reserved files discounted as
  *                      both subjects and sole-linkers).
@@ -161,6 +161,12 @@
  *                      (warning). Silent on a wiki that declares no cutoff.
  *                      Reads `status_date`, so `lintWiki` only. Rules:
  *                      `lint-fold.ts`.
+ * 29–30. cross-page-id-unlinked / step-query-missing-case — `lint-cross-ref.ts`.
+ * 31–32. cross-wiki-dead-path / sister-one-way — a path into another
+ *                      registered wiki that names no page there, and a
+ *                      `sister:` twin whose own `sister:` does not name the
+ *                      page back (warnings). Silent without `deps.crossWiki`.
+ *                      Rules: `lint-cross-wiki.ts`.
  *
  * The store's index builder silently drops unresolved link targets
  * (`store.ts:389-399`), so broken-link recomputes resolution here from the raw
@@ -211,6 +217,7 @@ import { EFFORT_ID_RE } from "./work-map/ids.ts";
 import { checkLogKinds, LOG_KIND_LINT_CHECKS } from "./lint-log-kind.ts";
 import { checkCrossRefs, CROSS_REF_LINT_CHECKS, queryCardText, scanXrefPage, type XrefPageScan } from "./lint-cross-ref.ts";
 import { checkPlanFold, FOLD_LINT_CHECKS } from "./lint-fold.ts";
+import { CROSS_WIKI_LINT_CHECKS, crossWikiLint, type CrossWikiLintDeps } from "./lint-cross-wiki.ts";
 import { parseWorkMap } from "./work-map/schema.ts";
 import { COMPONENT_OPEN_RE, countFactWrappers, parseBlocks } from "../format/markdown-ast.ts";
 import {
@@ -259,6 +266,7 @@ export const LINT_CHECKS = [
   ...LOG_KIND_LINT_CHECKS,
   ...FOLD_LINT_CHECKS,
   ...CROSS_REF_LINT_CHECKS,
+  ...CROSS_WIKI_LINT_CHECKS,
 ] as const;
 export type LintCheck = (typeof LINT_CHECKS)[number];
 
@@ -1189,10 +1197,12 @@ async function checkXrefs(
  * Run every hygiene check over a built wiki index. Returns findings + per-check
  * counts + a timestamp. Report-only: nothing is written. `deps.readFile` is
  * injectable for tests; it defaults to reading the file off disk.
+ * `deps.crossWiki` is the registry checks 31 and 32 read the other wikis
+ * from; absent, both are silent.
  */
 export async function lintWiki(
   index: WikiIndex,
-  deps?: { readFile?: (absPath: string) => Promise<string | null>; now?: () => number },
+  deps?: { readFile?: (absPath: string) => Promise<string | null>; now?: () => number; crossWiki?: CrossWikiLintDeps },
 ): Promise<LintReport> {
   const readFile = deps?.readFile ?? defaultReadFile;
   const now = deps?.now ?? (() => Date.now());
@@ -1211,6 +1221,8 @@ export async function lintWiki(
   // Checks 29 and 30 read what every page defines before they can judge one.
   const trackerProjects = (index.readerConfig?.trackers ?? []).flatMap((t) => t.projects);
   const xrefScans = new Map<string, XrefPageScan>();
+  // Checks 31 and 32 — paths into another registered wiki (`lint-cross-wiki.ts`).
+  const crossWiki = deps?.crossWiki ? await crossWikiLint(index, deps.crossWiki, readFile) : null;
 
   for (const page of index.pages) {
     // Check 24 — a status word after a link to a plan that says otherwise
@@ -1223,6 +1235,7 @@ export async function lintWiki(
     // Broken links apply to every markdown page (a dead link in index.md is
     // still a dead link); the frontmatter-shaped checks skip reserved infra.
     findings.push(...checkBrokenLinks(page, content, index));
+    if (crossWiki) findings.push(...crossWiki.page(page, content));
     const files = await pageTextFiles(index.root, page, content);
     findings.push(...checkPageText(page, content, index.readerConfig?.roleKeys ?? [], files));
     // A reserved or culled page defines ids and is linted for none.
@@ -1262,6 +1275,7 @@ export async function lintWiki(
   }
 
   findings.push(...(await checkXrefs(index, xrefScans, trackerProjects, readFile)));
+  if (crossWiki) findings.push(...(await crossWiki.finish()));
 
   findings.push(...checkOrphans(index));
   // Index-level, not per-page: the subject of this finding is a page the loop
