@@ -22,6 +22,11 @@
  *    position to its last write, window included — hence the echo check.
  * A failure of either keeps the last good pair; with none, the feature
  * degrades whole: no `work` on the listing (D11).
+ *
+ * At refresh the memo also marks each session with the plan its title names
+ * in another registered wiki (`WorkSession.plan`, `work-plans.ts`: the
+ * registry name and the plan's frontmatter `title:`), which joins its
+ * sessions into one thread (plan `muninn-fag-wiki-areas`, P2).
  */
 
 import { realpath } from "node:fs/promises";
@@ -32,7 +37,7 @@ import { BOUNDED_FETCH_MAX_BYTES, BOUNDED_FETCH_TIMEOUT_MS } from "../utils/boun
 import { claudeUsageHttpStatus, claudeUsageJson, claudeUsageWarnOnce } from "../utils/claude-usage-fetch.ts";
 import { isReadonlyWikiRoot, sameWikiRoot } from "./readonly.ts";
 import { parseWorkedPages, workedLedgerFor } from "./worked-ledger.ts";
-import { WORK_WINDOW_MS, type WorkSession, type WorkSessionFile } from "./work-focus.ts";
+import { WORK_WINDOW_MS, type WorkPlanRef, type WorkSession, type WorkSessionFile } from "./work-focus.ts";
 import { ledgerInstant } from "./core/wiki-filter.ts";
 
 const log = getLog("wiki", "work-sessions");
@@ -67,6 +72,13 @@ export interface WorkSessionsDeps {
   /** The registered wikis — this wiki's name and the other roots. Defaults to
    *  the process registry (imported lazily: the registry pulls bot discovery). */
   registry?: () => Promise<readonly { name: string; root: string }[]>;
+  /** Session id → the plan of another registered wiki its title names
+   *  (`work-plans.ts`, imported lazily). A throw leaves every session planless. */
+  resolvePlans?: (
+    sessions: readonly WorkSession[],
+    registry: readonly { name: string; root: string }[],
+    ownRoot: string,
+  ) => Promise<ReadonlyMap<string, WorkPlanRef>>;
   log?: Logger;
   now?: () => number;
 }
@@ -325,6 +337,20 @@ async function runRefresh(root: string, deps: WorkSessionsDeps, identityRoot: st
     // No registry: no name (reader links name no page) and no other roots
     // (nothing is `elsewhere`). The work facts still stand.
   }
+  // The plan each session's title names in another wiki (P2): the work facts
+  // stand without it, so a failure here only leaves the sessions planless.
+  let plans: ReadonlyMap<string, WorkPlanRef> = new Map();
+  try {
+    plans = await (deps.resolvePlans ?? defaultResolvePlans)(sessions.sessions, entries, identityRoot);
+  } catch (err) {
+    warn(deps, root, "plans", `the plan titles did not resolve: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const withPlans = plans.size
+    ? sessions.sessions.map((s) => {
+        const plan = plans.get(s.id);
+        return plan ? { ...s, plan } : s;
+      })
+    : sessions.sessions;
   const real = await realpath(canonical).catch(() => null);
   const roots = [...new Set([canonical, asked, ...(real ? [real] : [])])];
   // Every registry name of this root: an aliased root answers to each (finding 71).
@@ -332,7 +358,7 @@ async function runRefresh(root: string, deps: WorkSessionsDeps, identityRoot: st
   const memo: WorkSessionsMemo = {
     sinceMs,
     asOfMs: now,
-    sessions: sessions.sessions,
+    sessions: withPlans,
     pre: pre.pages,
     identity: { roots, ...(names.length ? { names } : {}) },
     otherRoots: entries
@@ -350,6 +376,15 @@ async function runRefresh(root: string, deps: WorkSessionsDeps, identityRoot: st
   }
   log.debug("work sessions: {n} session(s) for {root}", { n: memo.sessions.length, root: asked });
   return memo;
+}
+
+async function defaultResolvePlans(
+  sessions: readonly WorkSession[],
+  registry: readonly { name: string; root: string }[],
+  ownRoot: string,
+): Promise<ReadonlyMap<string, WorkPlanRef>> {
+  const { resolveSessionPlans } = await import("./work-plans.ts");
+  return resolveSessionPlans(sessions, registry, ownRoot);
 }
 
 async function defaultRegistry(): Promise<readonly { name: string; root: string }[]> {

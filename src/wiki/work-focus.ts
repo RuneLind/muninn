@@ -30,7 +30,10 @@
  *     weighted edits that the session did not create is a touch; when every
  *     non-hub focus family is weak, the strongest stays focus (most edits,
  *     then earliest event, then relPath) and the rest are touches;
- *  7. threads (D6) — non-pass sessions joined by a shared non-hub focus page.
+ *  7. threads (D6) — non-pass sessions joined by a shared non-hub focus page,
+ *     or by naming the same plan of another registered wiki in their titles
+ *     (`WorkSession.plan`, plan `muninn-fag-wiki-areas` P2): such a thread is
+ *     keyed `plan:<wiki>:<relPath>` ({@link workPlanKey}) and carries the plan.
  *
  * A family's events, threads and contributions name the parent. Each
  * attachment also gets a `PageWork` of its own rows, at the kind its family
@@ -53,6 +56,15 @@ export interface WorkSessionFile {
   lastMs: number;
 }
 
+/** A page under `plans/` in ANOTHER registered wiki that a session's title
+ *  names: that wiki's registry name, the page's relPath there and its
+ *  frontmatter `title:` (`work-plans.ts`). */
+export interface WorkPlanRef {
+  wiki: string;
+  relPath: string;
+  title: string;
+}
+
 /** One session of the sessions form. */
 export interface WorkSession {
   id: string;
@@ -68,6 +80,9 @@ export interface WorkSession {
     files: string[];
   };
   files: WorkSessionFile[];
+  /** The plan the title names, set by the memo at refresh — never read off
+   *  the wire. */
+  plan?: WorkPlanRef;
 }
 
 export type WorkEventKind = "focus" | "touch" | "pass";
@@ -98,8 +113,11 @@ export interface WorkThreadSession {
 }
 
 export interface WorkThread {
-  /** relPath of the thread's earliest focus event on a non-hub page. */
+  /** relPath of the thread's earliest focus event on a non-hub page — or,
+   *  for a thread joined by a plan, `plan:<wiki>:<relPath>` ({@link workPlanKey}). */
   key: string;
+  /** The plan of another wiki the thread's sessions name; absent otherwise. */
+  plan?: WorkPlanRef;
   /** Focus pages, most raw work first. */
   pages: string[];
   /** Pages the thread only touched. */
@@ -271,6 +289,12 @@ export interface WorkFocusResult {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** A plan thread's key: `plan:<wiki>:<relPath>`. A relPath never starts with
+ *  `plan:`, so it cannot collide with a page-keyed thread. */
+export function workPlanKey(plan: Pick<WorkPlanRef, "wiki" | "relPath">): string {
+  return `plan:${plan.wiki}:${plan.relPath}`;
+}
 
 /** The one key for ledger paths, prompt tokens and page relPaths: the worked
  *  ledger's `normalizeWorkedPath`, NFC fold included. */
@@ -807,6 +831,15 @@ function buildThreads(
     if (!prev) firstFocuser.set(e.page, e.session);
     else parent.set(find(e.session), find(prev));
   }
+  // Sessions naming one plan of another wiki are one thread (P2).
+  const firstPlanner = new Map<string, WorkSession>();
+  for (const s of focusSessions) {
+    if (!s.plan) continue;
+    const k = workPlanKey(s.plan);
+    const prev = firstPlanner.get(k);
+    if (!prev) firstPlanner.set(k, s);
+    else parent.set(find(s), find(prev));
+  }
 
   interface Group {
     sessions: Set<WorkSession>;
@@ -876,11 +909,13 @@ function buildThreads(
       }
     }
     const score = rawOf(focusPages[0]!) + 0.3 * focusPages.slice(1).reduce((sum, p) => sum + rawOf(p), 0);
+    const plan = threadPlan(g.sessions);
     out.push({
       score,
       group: g,
       thread: {
-        key: key!.relPath,
+        key: plan ? workPlanKey(plan) : key!.relPath,
+        ...(plan ? { plan } : {}),
         pages: focusPages.map((p) => p.relPath),
         touched: touched.map((p) => p.relPath),
         sessions: [...g.sessions]
@@ -896,6 +931,27 @@ function buildThreads(
     candidates: out.length,
     kept: shipped.map((t) => ({ key: t.thread.key, sessions: t.group.sessions, focus: new Set(t.group.focus.keys()) })),
   };
+}
+
+/** The plan a thread is keyed on: the one most of its sessions name, a tie
+ *  going to the plan of the earliest session (then the smaller key). Two plans
+ *  meet in one thread only when a shared focus page joined their sessions. */
+function threadPlan(sessions: ReadonlySet<WorkSession>): WorkPlanRef | undefined {
+  const tally = new Map<string, { plan: WorkPlanRef; n: number; first: number }>();
+  for (const s of sessions) {
+    if (!s.plan) continue;
+    const k = workPlanKey(s.plan);
+    const t = tally.get(k);
+    if (t) {
+      t.n++;
+      t.first = Math.min(t.first, s.first);
+    } else tally.set(k, { plan: s.plan, n: 1, first: s.first });
+  }
+  let best: { k: string; plan: WorkPlanRef; n: number; first: number } | undefined;
+  for (const [k, t] of tally) {
+    if (!best || t.n > best.n || (t.n === best.n && (t.first < best.first || (t.first === best.first && k < best.k)))) best = { k, ...t };
+  }
+  return best?.plan;
 }
 
 /** The thread order score at `now` from the shipped per-page events — the

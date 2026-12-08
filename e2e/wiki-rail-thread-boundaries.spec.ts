@@ -122,6 +122,18 @@ const TOUCHES: Record<string, Record<number, string[]>> = {
   [B]: { 2: [TSPLIT] },
 };
 
+/** P2 (plan `muninn-fag-wiki-areas`): the section draws only when some thread
+ *  holds two sessions. A wiki whose threads all have one gets a second, old
+ *  session of 0.01 edits (raw ≈ 0.001) on its top page, which moves no card
+ *  and adds no thread. */
+const SECOND: Record<string, string> = {
+  [S]: LA,
+  [R]: LA,
+  [C]: BUSY[0]!,
+  [TW]: LAH,
+  ...Object.fromEntries([ST, SL, SF, NR, NG, CL, AB, RT, TH, TWS].map((w) => [w, LA])),
+};
+
 const roots: Record<string, string> = {};
 let server: ChildProcess | undefined;
 let ledger: Server | undefined;
@@ -152,6 +164,20 @@ function ledgerAnswer(res: import("node:http").ServerResponse, url: URL): void {
         ],
       };
     });
+    const second = wiki ? SECOND[wiki] : undefined;
+    if (second) {
+      const at = NOW - 180 * HOUR;
+      sessions.push({
+        id: "bx",
+        provider: "claude",
+        title: "session bx",
+        first: at - 30 * 60_000,
+        last: at,
+        bulk: false,
+        text: { from: "prompt", paths: [second], links: [], files: [] },
+        files: [{ p: second, edits: 0.01, firstMs: at - 30 * 60_000, lastMs: at }],
+      });
+    }
     const since = Number(url.searchParams.get("since"));
     const until = url.searchParams.has("until") ? Number(url.searchParams.get("until")) : Date.now();
     return json({ form: "sessions", root, since, until, limit: 200, truncated: false, sessions });

@@ -14,8 +14,10 @@ import {
   WORK_THREADS_MAX,
   WORK_TITLE_MAX,
   workFamilyParentOf,
+  workPlanKey,
   workSessionRef,
   type WorkFocusInput,
+  type WorkPlanRef,
   type WorkPairedBy,
   type WorkPageInput,
   type WorkSession,
@@ -956,4 +958,75 @@ describe("the family rule's state table (workFamilyParentOf, computeWorkFocus, b
       expect(e.relations.related).toEqual([["p/x.md", expected]]);
     });
   }
+});
+
+describe("threads by plan (fag-wiki-areas P2)", () => {
+  const PLAN: WorkPlanRef = { wiki: "other", relPath: "plans/2026-01-01-big.mdx", title: "The big plan" };
+  const OTHER: WorkPlanRef = { wiki: "other", relPath: "plans/2026-01-02-small.mdx", title: "The small plan" };
+  const withPlan = (s: WorkSession, plan: WorkPlanRef): WorkSession => ({ ...s, plan });
+  const PAGES = ["c/a.md", "c/b.md", "c/c.md", "c/d.md"].map((p) => pg(p));
+
+  test("sessions naming one plan share no page and still form one thread, keyed and titled by the plan", () => {
+    const r = run(
+      [
+        withPlan(sess("s1", [f("c/a.md", 5, T(30))]), PLAN),
+        withPlan(sess("s2", [f("c/b.md", 5, T(20))]), PLAN),
+        withPlan(sess("s3", [f("c/c.md", 5, T(10))]), PLAN),
+        sess("s4", [f("c/d.md", 5, T(5))]),
+      ],
+      PAGES,
+    );
+    const planThread = r.threads.find((t) => t.plan);
+    expect(planThread?.key).toBe("plan:other:plans/2026-01-01-big.mdx");
+    expect(planThread?.key).toBe(workPlanKey(PLAN));
+    expect(planThread?.plan).toEqual(PLAN);
+    expect(planThread?.sessions.map((s) => s.id).sort()).toEqual(["s1", "s2", "s3"]);
+    expect([...planThread!.pages].sort()).toEqual(["c/a.md", "c/b.md", "c/c.md"]);
+    // The session naming no plan stays its own page-keyed thread.
+    const lone = r.threads.find((t) => !t.plan);
+    expect(lone).toMatchObject({ key: "c/d.md", sessions: [{ id: "s4" }] });
+    expect(r.threads).toHaveLength(2);
+    // The contribution rows name the plan key, so the client joins them.
+    expect(new Set(r.contributions.filter((c) => c[0] !== "claude-code:s4").map((c) => c[2]))).toEqual(new Set([workPlanKey(PLAN)]));
+  });
+
+  test("two plans stay two threads; a pass (bulk) session naming the plan joins none", () => {
+    const r = run(
+      [
+        withPlan(sess("s1", [f("c/a.md", 5, T(30))]), PLAN),
+        withPlan(sess("s2", [f("c/b.md", 5, T(20))]), OTHER),
+        withPlan(sess("s3", [f("c/c.md", 5, T(10))], { bulk: true }), PLAN),
+      ],
+      PAGES,
+    );
+    expect(r.threads.map((t) => [t.key, t.sessions.map((s) => s.id)]).sort()).toEqual([
+      [workPlanKey(PLAN), ["s1"]],
+      [workPlanKey(OTHER), ["s2"]],
+    ]);
+  });
+
+  test("a shared page joins two plans' sessions: the plan most sessions name keys the thread", () => {
+    const r = run(
+      [
+        withPlan(sess("s1", [f("c/a.md", 5, T(30))]), OTHER),
+        withPlan(sess("s2", [f("c/a.md", 5, T(20)), f("c/b.md", 5, T(20))]), PLAN),
+        withPlan(sess("s3", [f("c/b.md", 5, T(10))]), PLAN),
+      ],
+      PAGES,
+    );
+    expect(r.threads).toHaveLength(1);
+    expect(r.threads[0]!.key).toBe(workPlanKey(PLAN));
+    expect(r.threads[0]!.plan).toEqual(PLAN);
+  });
+
+  test("a tie between two plans goes to the earliest session's plan", () => {
+    const r = run(
+      [
+        withPlan(sess("s1", [f("c/a.md", 5, T(30))]), OTHER),
+        withPlan(sess("s2", [f("c/a.md", 5, T(20))]), PLAN),
+      ],
+      PAGES,
+    );
+    expect(r.threads.map((t) => t.key)).toEqual([workPlanKey(OTHER)]);
+  });
 });

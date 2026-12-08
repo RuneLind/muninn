@@ -401,3 +401,38 @@ describe("workSessionsForSession (R2-3)", () => {
     expect(later.calls.length).toBe(2);
   });
 });
+
+describe("plans named in session titles (fag-wiki-areas P2)", () => {
+  const PLAN = { wiki: "mimir", relPath: "plans/p.mdx", title: "A plan" };
+  test("the memo marks each session with the plan its title names, from the registry it read", async () => {
+    let seen: { ids: string[]; names: string[]; own: string } | null = null;
+    const d = deps(
+      { sessions: sessionsBody([session(), session({ id: "s2" })]) },
+      {
+        resolvePlans: async (sessions, registry, own) => {
+          seen = { ids: sessions.map((s) => s.id), names: registry.map((e) => e.name), own };
+          return new Map([["s2", PLAN]]);
+        },
+      },
+    );
+    const memo = await refreshWorkSessions("/w", d);
+    expect(seen!).toEqual({ ids: ["s1", "s2"], names: ["kode", "mimir"], own: "/w" });
+    expect(memo!.sessions.map((s) => [s.id, s.plan ?? null])).toEqual([
+      ["s1", null],
+      ["s2", PLAN],
+    ]);
+  });
+  test("a resolver that throws leaves every session planless and the memo standing", async () => {
+    const { levels, log } = recorder();
+    const memo = await refreshWorkSessions(
+      "/w",
+      deps({}, { log, resolvePlans: async () => Promise.reject(new Error("boom")) }),
+    );
+    expect(memo!.sessions.map((s) => s.plan)).toEqual([undefined]);
+    expect(levels).toContain("warn");
+  });
+  test("a plan field on the wire is never read", () => {
+    const r = parseWorkSessions(sessionsBody([session({ plan: PLAN })]));
+    expect(r.ok && r.sessions[0]!.plan).toBeUndefined();
+  });
+});

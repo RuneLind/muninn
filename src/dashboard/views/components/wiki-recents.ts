@@ -37,7 +37,7 @@ import {
   type RailGroupKind,
 } from "./wiki-groups.ts";
 import { findPageByRelPath, normalizeRel } from "./wiki-nav.ts";
-import type { WorkThreadSession } from "../../../wiki/work-focus.ts";
+import type { WorkPlanRef, WorkThreadSession } from "../../../wiki/work-focus.ts";
 import type { WorkGroupEvidenceToggles, WorkGroupStop } from "./wiki-work-group-prefs.ts";
 import type { SaveSeriesPlan } from "./wiki-work-series.ts";
 import type { PickUpRow } from "./wiki-pick-up.ts";
@@ -831,8 +831,11 @@ export interface RailThreadCard {
   /** What a click writes: the `closed:` spelling on the card that defaults open
    *  (the first), the plain key on every other. */
   toggleKey: string;
-  /** The top page's display title, cut at the first ` — `. */
+  /** The plan's title for a plan thread (P2), else the top page's display
+   *  title, cut at the first ` — `. */
   name: string;
+  /** The plan of another wiki the thread's sessions name: the 🗺 link. */
+  plan?: WorkPlanRef;
   open: boolean;
   /** The thread holding the reader's pinned page (D7). */
   pinned: boolean;

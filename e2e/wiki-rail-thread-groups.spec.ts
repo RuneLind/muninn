@@ -137,6 +137,24 @@ function ledgerAnswer(res: import("node:http").ServerResponse, url: URL): void {
         files: [{ p: FLONE[0]!, edits: 1, firstMs: at - 30 * 60_000, lastMs: at }],
       });
     }
+    // P2 (plan `muninn-fag-wiki-areas`): the section draws only when some
+    // thread holds two sessions, so the other wikis get a second session too:
+    // on `solo-5`, past the five-card cap, and on `big-1`, already the top.
+    // Old and 0.01 edits (raw ≈ 0.001), so no card moves.
+    const extra = wiki === GROUPS || wiki === RO ? SOLO[4]! : wiki === BROAD ? BIG[0]! : null;
+    if (extra) {
+      const at = NOW - 180 * HOUR;
+      sessions.push({
+        id: "gy",
+        provider: "claude",
+        title: "session gy",
+        first: at - 30 * 60_000,
+        last: at,
+        bulk: false,
+        text: { from: "prompt", paths: [extra], links: [], files: [] },
+        files: [{ p: extra, edits: 0.01, firstMs: at - 30 * 60_000, lastMs: at }],
+      });
+    }
     const since = Number(url.searchParams.get("since"));
     const until = url.searchParams.has("until") ? Number(url.searchParams.get("until")) : Date.now();
     return json({ form: "sessions", root, since, until, limit: 200, truncated: false, sessions });

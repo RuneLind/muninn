@@ -77,6 +77,22 @@ function fixture() {
 
 const ids = (t: WorkThread) => t.sessions.map((s) => s.id);
 
+describe("applyWorkBoundaries: a plan thread (fag-wiki-areas P2)", () => {
+  test("a split's remainder keeps the plan; the split page is its own, planless", () => {
+    const PLAN = { wiki: "code", relPath: "plans/x.mdx", title: "X plan" };
+    const KEY = "plan:code:plans/x.mdx";
+    const pages = [page("k.md", { focusMs: NOW - 8 * H }), page("p.md", { focusMs: NOW - 1 * H })];
+    const T: WorkThread = { key: KEY, plan: PLAN, pages: ["p.md", "k.md"], touched: [], sessions: [sess("s2", NOW - H), sess("s1", NOW - 3 * H)] };
+    const rows = [row("s1", "k.md", KEY, NOW - 9 * H), row("s2", "p.md", KEY, NOW - 2 * H)];
+    const b = applyWorkBoundaries({ work: work([T], rows), allPages: pages, splits: [{ id: "s2", page: "p.md" }], keptApart: [] });
+    const [rem, split] = b.threads;
+    expect(rem!.remainder).toBe(true);
+    expect(rem!.thread.plan).toEqual(PLAN);
+    expect(split!.split).toEqual({ id: "s2", page: "p.md" });
+    expect(split!.thread.plan).toBeUndefined();
+  });
+});
+
 describe("applyWorkBoundaries: splits (D5, D15)", () => {
   test("no definition: the server's threads, untouched", () => {
     const f = fixture();

@@ -9,7 +9,7 @@
 import { pageWorkTerm } from "./wiki-activity-rank.ts";
 import { pageAddedMs, type WikiListing } from "./wiki-filter.ts";
 import { normalizeRel } from "./wiki-nav.ts";
-import { isWorkHub, threadScore, WORK_WINDOW_MS, type WorkThread, type WorkThreadSession } from "../../../wiki/work-focus.ts";
+import { isWorkHub, threadScore, WORK_WINDOW_MS, type WorkPlanRef, type WorkThread, type WorkThreadSession } from "../../../wiki/work-focus.ts";
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -40,9 +40,25 @@ export function usableThreads(threads: unknown): WorkThread[] {
       });
     }
     if (!ss.length) continue;
-    out.push({ key, pages: pages as string[], touched: touched as string[], sessions: ss });
+    const plan = usablePlan((t as Record<string, unknown>).plan);
+    out.push({ key, pages: pages as string[], touched: touched as string[], sessions: ss, ...(plan ? { plan } : {}) });
   }
   return out;
+}
+
+/** A thread's plan as the wire carries it, or undefined when it is not a
+ *  well-formed one (the thread then draws as a page-named thread). */
+function usablePlan(v: unknown): WorkPlanRef | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { wiki, relPath, title } = v as Record<string, unknown>;
+  return isStr(wiki) && isStr(relPath) && isStr(title) ? { wiki, relPath, title } : undefined;
+}
+
+/** Does the Work threads section draw at all (P2)? Only when some thread holds
+ *  two or more sessions: a section of one-session threads says nothing a
+ *  page row does not. */
+export function workThreadsWorthShowing(threads: unknown): boolean {
+  return usableThreads(threads).some((t) => t.sessions.length >= 2);
 }
 
 /** The card name: the top page's display title, cut at the first ` — `. */

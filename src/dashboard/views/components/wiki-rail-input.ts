@@ -77,6 +77,7 @@ import {
   usableThreads,
   workGroupingInstant,
   workTermOrder,
+  workThreadsWorthShowing,
 } from "./wiki-thread-core.ts";
 
 export { threadName, threadPinAnchor, usableThreads } from "./wiki-thread-core.ts";
@@ -245,9 +246,10 @@ export function threadCardPieces(
     return {
       key: t.key,
       foldKey: threadFoldKey(t.key),
-      // Named by the top page the thread OWNS in the whole listing, so neither
-      // a facet nor Show retired renames it.
-      name: threadName(displayTitleOf(owned[0]!)),
+      // Named by its plan (P2), else by the top page the thread OWNS in the
+      // whole listing, so neither a facet nor Show retired renames it.
+      name: t.plan ? t.plan.title : threadName(displayTitleOf(owned[0]!)),
+      ...(t.plan ? { plan: t.plan } : {}),
       pinned,
       pinAnchor: newestFocusPage(t, byRel),
       focus: rows.focus,
@@ -508,6 +510,7 @@ export function openWorkCards(
         foldKey: cv.child.foldKey,
         ...fold(cv.child.foldKey, defaultOpen),
         name: cv.child.name,
+        ...(cv.child.unit.thread.plan ? { plan: cv.child.unit.thread.plan } : {}),
         pinned: cv.child.pinned,
         pinAnchor: cv.child.pinAnchor,
         focus: cv.focus,
@@ -779,7 +782,9 @@ export function railInputFor(wiki: RailWikiFacts, viewer: RailViewer): RailInput
     : null;
   const foldedEfforts = effortActivity ? foldedEffortIds(effortActivity, effortIndex!) : new Set<string>();
   const efforts = foldedEfforts.size ? effortIndex : null;
-  const threadsHidden = effortMode && (!!efforts || (!wiki.efforts && !wiki.effortMapFailed));
+  // P2: the section draws only when some thread holds two or more sessions.
+  const threadsHidden =
+    (effortMode && (!!efforts || (!wiki.efforts && !wiki.effortMapFailed))) || !workThreadsWorthShowing(wiki.work?.threads);
   const outsideEfforts = (pages: WikiListing[]): WikiListing[] =>
     efforts ? pages.filter((p) => !effortFoldOf(p, efforts, foldedEfforts)) : pages;
   // The key jump reads the facets WITHOUT the query (the query is the key). Only

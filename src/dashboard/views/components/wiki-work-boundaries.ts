@@ -282,7 +282,9 @@ export function applyWorkBoundaries(input: WorkBoundariesInput): WorkBoundaries 
     const own = rows.filter(([, , thread]) => thread === source.key);
     const left = source.pages.filter((p) => !split.has(normPath(p)));
     if (left.length) {
-      threads.push({ thread: attributed(source, remainderKey(left, own, byRel), left, own), source, index, sub: 0, remainder: true });
+      // The remainder is still the plan's work (P2); a split page is its own.
+      const rest = attributed(source, remainderKey(left, own, byRel), left, own);
+      threads.push({ thread: source.plan ? { ...rest, plan: source.plan } : rest, source, index, sub: 0, remainder: true });
     }
     let sub = 0;
     for (const p of source.pages) {
