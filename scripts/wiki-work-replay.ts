@@ -339,7 +339,9 @@ function printThreads(index: WikiIndex, threads: WorkThread[], at: number): void
   const work = (relPath: string) => index.pages.find((m) => m.relPath === relPath)?.work;
   console.log(`\nWork threads (${threads.length}), raw-work order at --at:`);
   threads.forEach((t, i) => {
-    console.log(`${i + 1}. ${displayTitle(index, t.pages[0]!)}  [${threadScore(t, work, at).toFixed(2)}]  key=${t.key}`);
+    const name = t.plan ? t.plan.title : displayTitle(index, t.pages[0]!);
+    console.log(`${i + 1}. ${name}  [${threadScore(t, work, at).toFixed(2)}]  key=${t.key}`);
+    if (t.plan) console.log(`   plan:    ${t.plan.wiki} ${t.plan.relPath}`);
     console.log(`   pages:   ${t.pages.join(", ")}`);
     if (t.touched.length) console.log(`   touched: ${t.touched.join(", ")}`);
     console.log(`   sessions: ${t.sessions.length}`);

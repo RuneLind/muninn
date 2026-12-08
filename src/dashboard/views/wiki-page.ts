@@ -1523,6 +1523,12 @@ function buildWikiPageCss(): string {
       font: inherit; font-size: 13px; line-height: 16px; padding: 2px 9px 4px 4px; min-width: 24px; min-height: 24px;
     }
     .wiki-thread-menu:hover, .wiki-thread-menu:focus-visible, .wiki-thread-menu[aria-expanded="true"] { color: var(--text-primary); }
+    /* P2: a plan thread's link to its plan, stacked like the ⋯. */
+    .wiki-thread-plan {
+      color: var(--text-muted); text-decoration: none; font-size: 13px; line-height: 16px;
+      padding: 2px 9px 4px 4px; min-width: 24px; min-height: 24px; box-sizing: border-box; text-align: center;
+    }
+    .wiki-thread-plan:hover, .wiki-thread-plan:focus-visible { color: var(--accent); }
     .wiki-thread-chip-own { border-color: var(--text-muted); color: var(--text-secondary); margin-left: 0; }
     .wiki-work-pop { width: min(300px, calc(100vw - 16px)); padding: 6px; }
     .wiki-work-pop-item {

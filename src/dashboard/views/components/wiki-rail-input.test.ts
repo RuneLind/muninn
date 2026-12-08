@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { openThreadCards, railInputFor, threadPinAnchor, usableThreads, type RailViewer, type RailWikiFacts } from "./wiki-rail-input.ts";
 import { threadCardHeaderHtml } from "./wiki-thread-view.ts";
 import { buildRail, railSectionsVisible, THREAD_CARDS_MAX, type RailInput, type RailThreadCard } from "./wiki-recents.ts";
-import { computeWorkFocus, threadScore, WORK_HUB_BACKLINKS, type WorkSession, type WorkThread } from "../../../wiki/work-focus.ts";
+import { computeWorkFocus, threadScore, WORK_EVIDENCE_VERSION, WORK_HUB_BACKLINKS, type WorkSession, type WorkThread } from "../../../wiki/work-focus.ts";
 import {
   GROUP_FAMILIES_TOGGLE_KEY,
   groupSeries,
@@ -388,7 +388,8 @@ describe("a thread's name and order do not move with Show retired", () => {
     projects: {},
     activityWeights: DEFAULT_ACTIVITY_WEIGHTS,
     workedGate: { open: true, candidates: 1, covered: 1, coverage: 1 },
-    work: { threads: [thread("plans/retired-top.mdx", ["plans/retired-top.mdx", "plans/live.mdx"]), thread("notes/mid-live.md", ["notes/mid-live.md"])] },
+    // Two sessions on one thread: a section of one-session threads hides (P2).
+    work: { threads: [thread("plans/retired-top.mdx", ["plans/retired-top.mdx", "plans/live.mdx"], [], 2), thread("notes/mid-live.md", ["notes/mid-live.md"])] },
   };
   const view = (showRetired: boolean) =>
     railInputFor(WIKI, base({ showRetired })).threads!.map((c) => ({ key: c.key, name: c.name, open: c.open, score: c.score }));
@@ -422,7 +423,8 @@ describe("a hub has one owner, and a later card never takes it (D16)", () => {
   const A = wpage("plans/a.mdx", [[2, 20]], { title: "A page" });
   const B = wpage("notes/b.md", [[3, 2]], { title: "B page" });
   // Card 1 (a + hub) outranks card 2 (b + hub): both share the hub's top term.
-  const THREADS = [thread("plans/a.mdx", ["plans/a.mdx", "plans/hub.mdx"]), thread("notes/b.md", ["notes/b.md", "plans/hub.mdx"])];
+  // Two sessions on card 1: a section of one-session threads hides (P2).
+  const THREADS = [thread("plans/a.mdx", ["plans/a.mdx", "plans/hub.mdx"], [], 2), thread("notes/b.md", ["notes/b.md", "plans/hub.mdx"])];
   const HUB_WIKI: RailWikiFacts = {
     allPages: [HUB, A, B],
     projects: {},
@@ -641,5 +643,75 @@ describe("the pin's anchor rows (D7 × D16): a hub pin never moves to a thread t
     // And the anchor skips it only as a hub.
     expect(threadPinAnchor(T, at(WORK_HUB_BACKLINKS), "notes/a.md")).toBe("notes/edge.md");
     expect(threadPinAnchor(T, at(WORK_HUB_BACKLINKS + 1), "notes/a.md")).toBe("notes/a.md");
+  });
+});
+
+// ── Threads by plan (plan `muninn-fag-wiki-areas`, P2) ──────────────────────
+describe("a plan thread is named and linked by its plan; one-session threads draw no section", () => {
+  const PLAN = { wiki: "code-wiki", relPath: "plans/2026-01-01-big.mdx", title: "The big plan" };
+  const A = wpage("c/a.md", [[1, 20]], { title: "Page A — detail" });
+  const B = wpage("c/b.md", [[2, 10]], { title: "Page B" });
+  const C = wpage("c/c.md", [[3, 5]], { title: "Page C" });
+  const planThread: WorkThread = { ...thread("plan:code-wiki:plans/2026-01-01-big.mdx", ["c/a.md", "c/b.md"], [], 2), plan: PLAN };
+  const facts = (threads: WorkThread[]): RailWikiFacts => ({
+    allPages: [A, B, C],
+    projects: {},
+    activityWeights: DEFAULT_ACTIVITY_WEIGHTS,
+    workedGate: { open: true, candidates: 1, covered: 1, coverage: 1 },
+    // Evidence, so the Related stop is available rather than falling back to Threads.
+    work: {
+      asOfMs: NOW,
+      threads,
+      evidence: {
+        version: WORK_EVIDENCE_VERSION,
+        threads: { candidates: threads.length, shipped: threads.length },
+        relations: { complete: true, reasons: [], series: {}, projects: {}, related: [], issues: [], ambiguousIssues: [], relatedSkipped: { skipped: 0, ambiguous: 0 } },
+        contributions: { complete: true, reasons: [], cut: [], rows: [] },
+      },
+    },
+  });
+  const RELATED = { stop: "related" as const, evidence: { series: true, related: true, issue: true } };
+
+  for (const [label, over] of [["the Threads stop", {}], ["the Related stop", { workGroup: RELATED }]] as const) {
+    test(`${label}: the card takes the plan's title, the plan, and the plan: fold key`, () => {
+      const input = railInputFor(facts([planThread, thread("c/c.md", ["c/c.md"])]), base(over));
+      if ("workGroup" in over) expect(input.workControl?.stop).toBe("related");
+      const cards = input.threads as RailThreadCard[];
+      expect(cards.map((c) => [c.key, c.name, c.foldKey, c.plan ?? null])).toEqual([
+        ["plan:code-wiki:plans/2026-01-01-big.mdx", "The big plan", "thread:plan:code-wiki:plans/2026-01-01-big.mdx", PLAN],
+        ["c/c.md", "Page C", "thread:c/c.md", null],
+      ]);
+    });
+  }
+
+  test("the header links the plan in its wiki, beside the 📌", () => {
+    const card = (railInputFor(facts([planThread]), base()).threads as RailThreadCard[])[0]!;
+    const html = threadCardHeaderHtml(card, false, NOW, true);
+    expect(html).toContain(
+      '<a class="wiki-thread-plan" href="/wiki?wiki=code-wiki&amp;relPath=plans%2F2026-01-01-big.mdx" aria-label="Open the plan «The big plan» in code-wiki"',
+    );
+    expect(html.indexOf("wiki-thread-plan")).toBeGreaterThan(html.indexOf("data-thread-pin"));
+    // A page-named card carries no plan link.
+    const plain = (railInputFor(facts([thread("c/c.md", ["c/c.md"], [], 2)]), base()).threads as RailThreadCard[])[0]!;
+    expect(threadCardHeaderHtml(plain, false, NOW, true)).not.toContain("wiki-thread-plan");
+  });
+
+  test("no thread with two or more sessions: no section, no lift, no Group control", () => {
+    const ones = [thread("c/a.md", ["c/a.md"]), thread("c/b.md", ["c/b.md"]), thread("c/c.md", ["c/c.md"])];
+    for (const over of [{}, { workGroup: RELATED }]) {
+      const input = railInputFor(facts(ones), base(over));
+      expect(input.threads).toBeUndefined();
+      expect(input.workControl).toBeUndefined();
+      expect(buildRail(input).entries.some((e) => e.section === "threads")).toBe(false);
+      // One thread reaching two sessions brings the whole section back.
+      const back = railInputFor(facts([...ones.slice(0, 2), thread("c/c.md", ["c/c.md"], [], 2)]), base(over));
+      expect((back.threads ?? []).length).toBe(3);
+    }
+  });
+
+  test("a malformed plan on the wire draws the thread as page-named", () => {
+    const bad = { ...planThread, plan: { wiki: "code-wiki", relPath: 7, title: "x" } } as unknown as WorkThread;
+    expect(usableThreads([bad])[0]!.plan).toBeUndefined();
+    expect(usableThreads([planThread])[0]!.plan).toEqual(PLAN);
   });
 });

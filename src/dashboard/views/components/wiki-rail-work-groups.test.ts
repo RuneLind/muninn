@@ -62,13 +62,20 @@ function page(relPath: string, s: PageSpec = {}): WikiListing {
 }
 
 let seq = 0;
-function thread(key: string, pages: string[], touched: string[] = []): WorkThread {
+function thread(key: string, pages: string[], touched: string[] = [], sessions = 1): WorkThread {
   seq++;
+  const id = seq;
   return {
     key,
     pages,
     touched,
-    sessions: [{ id: `s${seq}`, provider: "claude", first: NOW - 5 * HOUR, last: NOW - 2 * HOUR, title: `session ${seq}` }],
+    sessions: Array.from({ length: sessions }, (_, i) => ({
+      id: i ? `s${id}-${i}` : `s${id}`,
+      provider: "claude",
+      first: NOW - (5 + i) * HOUR,
+      last: NOW - (2 + i) * HOUR,
+      title: `session ${id}${i ? `-${i}` : ""}`,
+    })),
   };
 }
 
@@ -128,7 +135,8 @@ function fixture(o: { reasons?: WorkEvidence["relations"]["reasons"]; noEvidence
     thread("plans/e.md", ["plans/e.md"]),
     thread("plans/f.md", ["plans/f.md"]),
     thread("plans/g.md", ["plans/g.md"]),
-    thread("plans/h.md", ["plans/h.md"]),
+    // Two sessions: a section of one-session threads hides (P2).
+    thread("plans/h.md", ["plans/h.md"], [], 2),
   ];
   const work: IndexWork = {
     asOfMs: o.asOfMs ?? NOW - HOUR,
@@ -313,7 +321,8 @@ describe("openWorkCards: a broad group", () => {
 
 function broadPinFx() {
   const pages = ["a", "b", "c", "d", "e"].map((k, i) => page(`plans/${k}.md`, { edits: 50 - i * 5, series: "big" }));
-  const threads = pages.map((p) => thread(p.relPath, [p.relPath]));
+  // Two sessions on the last: a section of one-session threads hides (P2).
+  const threads = pages.map((p, i) => thread(p.relPath, [p.relPath], [], i === pages.length - 1 ? 2 : 1));
   const work: IndexWork = { asOfMs: NOW - HOUR, sinceMs: NOW - 8 * DAY, threads, evidence: evidence(pages, threads) };
   return { pages, threads, work };
 }

@@ -10,8 +10,9 @@
  *    thread (`contributions.rows`, never timestamps). A session that focused
  *    both pages is in both.
  *  - The remainder is RECOMPUTED, never patched (D15): its pages are the ones
- *    left, its key the server's rule over them (the earliest non-hub focus
- *    page, by the contributions' `firstMs`), its sessions those with a focus
+ *    left, its key the server's page rule over them (the earliest non-hub
+ *    focus page, by the contributions' `firstMs`) — except a plan thread's
+ *    remainder, which keeps `source.key` and its plan — its sessions those with a focus
  *    row on a page left, its touched pages those its sessions touched. It
  *    stays one thread even when the page that bridged it left. An emptied
  *    source thread disappears.
@@ -282,7 +283,10 @@ export function applyWorkBoundaries(input: WorkBoundariesInput): WorkBoundaries 
     const own = rows.filter(([, , thread]) => thread === source.key);
     const left = source.pages.filter((p) => !split.has(normPath(p)));
     if (left.length) {
-      threads.push({ thread: attributed(source, remainderKey(left, own, byRel), left, own), source, index, sub: 0, remainder: true });
+      // The remainder is still the plan's work (P2), under the plan's key so its
+      // card and fold key stay put; a split page is its own.
+      const rest = attributed(source, source.plan ? source.key : remainderKey(left, own, byRel), left, own);
+      threads.push({ thread: source.plan ? { ...rest, plan: source.plan } : rest, source, index, sub: 0, remainder: true });
     }
     let sub = 0;
     for (const p of source.pages) {

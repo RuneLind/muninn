@@ -199,7 +199,9 @@ describe("order (D16)", () => {
       page("p/c1.md", { edits: 1, atMs: NOW + 9 * HOUR, title: "C one" }),
       page("p/c2.md", { edits: 1.1, atMs: NOW, title: "C two" }),
     ];
-    const threads = [thread("p/a.md", ["p/a.md"]), thread("p/b.md", ["p/b.md"]), thread("p/c1.md", ["p/c1.md", "p/c2.md"])];
+    // Two sessions on c: a section of one-session threads hides (P2).
+    const two = [0, 1].map((i) => ({ id: `c-${i}`, provider: "claude", first: NOW - (5 + i) * HOUR, last: NOW - (2 + i) * HOUR, title: `c ${i}` }));
+    const threads = [thread("p/a.md", ["p/a.md"]), thread("p/b.md", ["p/b.md"]), thread("p/c1.md", ["p/c1.md", "p/c2.md"], { sessions: two })];
     const workOf = (rel: string) => pages.find((p) => p.relPath === rel)?.work;
     const scores = (at: number) => threads.map((t) => threadScore(t, workOf, at));
     expect(scores(asOf)[0]!).toBeGreaterThan(scores(asOf)[1]!);

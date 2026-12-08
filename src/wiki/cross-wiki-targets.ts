@@ -120,6 +120,9 @@ export async function crossWikiTargets(opts: {
   ownRoot: string;
   text: string | null;
   getIndex?: (root: string) => Promise<WikiIndex | null>;
+  /** The page lookup per wiki, in place of its index (`work-plans.ts` reads
+   *  the files themselves); null leaves the wiki out. */
+  pageOf?: (e: CrossWikiRegistryEntry) => Promise<CrossWikiTarget["page"] | null>;
 }): Promise<CrossWikiTarget[]> {
   const getIndex = opts.getIndex ?? ((root: string) => getWikiIndex({ root }));
   const parts = await spellingParts(opts.registry, Date.now());
@@ -130,9 +133,14 @@ export async function crossWikiTargets(opts: {
     const { tail, aliases } = parts.get(e.name)!;
     const mine = [...new Set([tail, ...aliases].filter(Boolean))];
     if (text !== null && !mine.some((s) => text.includes(`${s}/`))) continue;
-    const index = await targetIndex(e, getIndex);
     // A tail that is also an alias takes any prefix, as the alias does.
     const rootTail = tail && !aliases.includes(tail) ? { tail, root: e.root } : undefined;
+    if (opts.pageOf) {
+      const page = await opts.pageOf(e);
+      if (page) out.push({ wiki: e.name, spellings: mine, ...(rootTail ? { rootTail } : {}), page });
+      continue;
+    }
+    const index = await targetIndex(e, getIndex);
     if (index) out.push(targetFromIndex(e.name, mine, index, rootTail));
   }
   return out;

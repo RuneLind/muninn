@@ -616,8 +616,10 @@ export function groupWorkThreads(input: WorkGroupingInput): WorkGrouping {
   return { ...base, groups, sessions: [] };
 }
 
-/** A child's name: the top page it owns, else its first focus page, cut at ` — `. */
+/** A child's name: its plan's title (P2), else the top page it owns, else its
+ *  first focus page, cut at ` — `. */
 function childName(u: WorkUnit, owned: readonly WikiListing[], byRel: ReadonlyMap<string, WikiListing>): string {
+  if (u.thread.plan) return u.thread.plan.title;
   const top = owned[0] ?? byRel.get(normalizeRel(u.thread.pages[0] ?? ""));
   return top ? threadName(displayTitleOf(top)) : u.key;
 }

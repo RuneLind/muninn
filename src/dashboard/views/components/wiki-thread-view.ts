@@ -24,6 +24,7 @@ import {
 import { WORK_GROUP_KEPT_APART_MAX, WORK_GROUP_SPLITS_MAX, type WorkGroupEvidenceToggles, type WorkGroupStop } from "./wiki-work-group-prefs.ts";
 import type { RowBoundaryAction } from "./wiki-work-boundaries.ts";
 import type { SaveSeriesPlan, SaveSeriesSkip } from "./wiki-work-series.ts";
+import type { WorkPlanRef } from "../../../wiki/work-focus.ts";
 
 /** One instant as a card shows it, in the viewer's zone: `today 08:01`,
  *  `yesterday 21:26`, else `mon 12.10 15:04`. */
@@ -226,7 +227,10 @@ export function threadCardHeaderHtml(
     ? `<button type="button" class="wiki-thread-menu" data-work-card-menu="${esc(card.foldKey)}" aria-haspopup="menu" aria-expanded="false"` +
       ` aria-label="${esc(`More for the ${what}`)}" title="More">⋯</button>`
     : "";
-  const ends = session ? "" : hasMenu ? `<div class="wiki-thread-acts">${pin}${menu}</div>` : pin;
+  // P2: a plan thread's link to its plan, stacked like the ⋯ (a link may not
+  // sit inside the fold button).
+  const plan = !isRailGroupCard(card) && !session && card.plan ? threadPlanLinkHtml(card.plan) : "";
+  const ends = session ? "" : hasMenu || plan ? `<div class="wiki-thread-acts">${pin}${menu}${plan}</div>` : pin;
   return (
     `<div class="wiki-thread-card${k.kind}${folded ? "" : " open"}${card.pinned ? " pinned" : ""}${session ? " wiki-thread-session-card" : ""}" data-section="threads" ${k.attr}="${esc(card.foldKey)}">` +
     `<button type="button" class="wiki-thread-fold${folded ? " folded" : ""}"` +
@@ -243,6 +247,18 @@ export function threadCardHeaderHtml(
     ends +
     `</div>`
   );
+}
+
+/** The reader URL of a plan in another wiki (`cross-wiki.ts`' `crossWikiHref`
+ *  spelling). A plain link: the reader's nav delegate claims only
+ *  `[data-page]`/`[data-relpath]`, so the browser opens the other wiki. */
+export function threadPlanHref(plan: Pick<WorkPlanRef, "wiki" | "relPath">): string {
+  return `/wiki?wiki=${encodeURIComponent(plan.wiki)}&relPath=${encodeURIComponent(plan.relPath)}`;
+}
+
+function threadPlanLinkHtml(plan: WorkPlanRef): string {
+  const label = `Open the plan «${plan.title}» in ${plan.wiki}`;
+  return `<a class="wiki-thread-plan" href="${esc(threadPlanHref(plan))}" aria-label="${esc(label)}" title="${esc(label)}">↗</a>`;
 }
 
 /** The boundary chips (PR 4): what the reader made of this thread. */

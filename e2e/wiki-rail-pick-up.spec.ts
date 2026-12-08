@@ -75,6 +75,10 @@ const SESSIONS: { id: string; at: number; named: string; files: [string, number,
   { id: "s2", at: 10, named: SOLO[1]!, files: [[SOLO[1]!, 15]] },
   { id: "s3", at: 11, named: SOLO[2]!, files: [[SOLO[2]!, 12]] },
   { id: "s4", at: 12, named: SOLO[3]!, files: [[SOLO[3]!, 10]] },
+  // P2 (plan `muninn-fag-wiki-areas`): the section draws only when some thread
+  // holds two sessions. An old second session of 0.01 edits (raw ≈ 0.001) on
+  // `solo-4`, the last drawn card: it moves no card and enters no strip row.
+  { id: "s4b", at: 180, named: SOLO[3]!, files: [[SOLO[3]!, 0.01]] },
 ];
 /** The strip's rows, newest focus first. */
 const STRIP = [A[3]!, SOLO[4]!, A[0]!, A[1]!, A[2]!];
@@ -174,7 +178,7 @@ test.beforeAll(async () => {
   const warm = Date.now() + 20_000;
   for (;;) {
     const b = (await (await fetch(`${BASE}/api/wiki/pages?wiki=${WIKI}&refresh=1`)).json()) as { work?: { threads: unknown[]; evidence?: unknown } };
-    if (b.work?.threads.length === SESSIONS.length && b.work.evidence) break;
+    if (b.work?.threads.length === new Set(SESSIONS.map((s) => s.named)).size && b.work.evidence) break;
     if (Date.now() > warm) throw new Error("the work-sessions memo never warmed: " + JSON.stringify(b.work?.threads.length));
     await new Promise((r) => setTimeout(r, 300));
   }
