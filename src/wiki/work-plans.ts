@@ -5,22 +5,23 @@
  *
  * The title's path tokens resolve through the cross-wiki reading
  * (`resolveCrossWikiPath`, the targets `crossWikiTargets` builds from the
- * registry), never by matching a wiki name in the text. A target here looks
- * pages up on disk instead of building that wiki's index, and admits only a
- * page under `plans/`. A token spelled `.md` whose file is `.mdx` (or the
- * reverse) resolves to the file that exists. The wiki's name is its registry
+ * registry), never by matching a wiki name in the text. A target here lists
+ * that wiki's folders instead of building its index, and admits only a page
+ * under `plans/`, in the spelling the reader's index holds (`planPageOf`), so
+ * two spellings of one plan key one thread. The wiki's name is its registry
  * name; the title is the page's frontmatter `title:`, else its file stem.
  *
  * Imported lazily by `work-sessions.ts` (this module reaches `store.ts`, which
  * imports the memo).
  */
 
-import { statSync } from "node:fs";
+import { readdirSync, type Dirent } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveCrossWikiPath, type CrossWikiTarget } from "./cross-wiki.ts";
 import { crossWikiTargets, type CrossWikiRegistryEntry } from "./cross-wiki-targets.ts";
-import { parseFrontmatter } from "./store.ts";
+import { isReservedBasename } from "./frontmatter-lists.ts";
+import { parseFrontmatter, readWikiReaderConfig } from "./store.ts";
 import { cleanSessionTitle, type WorkPlanRef } from "./work-focus.ts";
 
 const PLANS_DIR = "plans/";
@@ -33,24 +34,58 @@ export function titlePathTokens(title: string): string[] {
   return [...title.normalize("NFC").matchAll(TITLE_PATH_RE)].map((m) => m[0]);
 }
 
-function isFile(p: string): boolean {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
+/** A folder's entries, `null` when it cannot be read; one listing per folder
+ *  per refresh. */
+type ListDir = (dir: string) => Dirent[] | null;
+
+function listDirMemo(): ListDir {
+  const memo = new Map<string, Dirent[] | null>();
+  return (dir) => {
+    if (!memo.has(dir)) {
+      let entries: Dirent[] | null;
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        entries = null;
+      }
+      memo.set(dir, entries);
+    }
+    return memo.get(dir)!;
+  };
 }
 
-/** The page lookup for one wiki: a plan page that exists on disk, the other
- *  Markdown extension tried when the written one does not. */
-function planPageOf(root: string): CrossWikiTarget["page"] {
+const fold = (s: string): string => s.normalize("NFC").toLowerCase();
+
+/**
+ * The page lookup for one wiki: a token resolves to the relPath the wiki's own
+ * page set holds, not to its own spelling. Each segment matches a folder entry
+ * case- and NFC-insensitively and takes the entry's on-disk name, as the
+ * reader's case-folding `resolveRelPath` does; `.md` beats `.mdx` for one stem
+ * whichever the token wrote (the index's precedence). A dot or `node_modules`
+ * folder, a reserved basename (`index`/`log`/`CLAUDE`) and a path outside the
+ * reader config's `include` are no page, as in `scanWikiRelPaths`.
+ */
+function planPageOf(root: string, include: readonly string[], listDir: ListDir): CrossWikiTarget["page"] {
+  const globs = include.map((p) => new Bun.Glob(p));
   return (rel) => {
-    if (!rel.startsWith(PLANS_DIR)) return undefined;
-    const alt = rel.endsWith(".mdx") ? rel.slice(0, -1) : rel.endsWith(".md") ? `${rel}x` : null;
-    for (const r of alt === null ? [rel] : [rel, alt]) {
-      if (isFile(path.join(root, r))) return { relPath: r, title: "" };
+    const segs = rel.split("/");
+    if (segs.length < 2 || fold(segs[0]!) !== "plans") return undefined;
+    const out: string[] = [];
+    for (const seg of segs.slice(0, -1)) {
+      const want = fold(seg);
+      const hit = listDir(path.join(root, ...out))?.find((e) => e.isDirectory() && fold(e.name) === want);
+      if (!hit || hit.name.startsWith(".") || hit.name === "node_modules") return undefined;
+      out.push(hit.name);
     }
-    return undefined;
+    const stem = fold(segs.at(-1)!.replace(/\.mdx?$/i, ""));
+    const files = listDir(path.join(root, ...out)) ?? [];
+    const file = [".md", ".mdx"]
+      .map((ext) => files.find((e) => e.isFile() && fold(e.name) === stem + ext))
+      .find((e) => e !== undefined);
+    if (!file || file.name.startsWith(".") || isReservedBasename(file.name)) return undefined;
+    const relPath = [...out, file.name].join("/");
+    if (globs.length > 0 && !globs.some((g) => g.match(relPath))) return undefined;
+    return { relPath, title: "" };
   };
 }
 
@@ -77,7 +112,7 @@ export async function resolveSessionPlans(
   const out = new Map<string, WorkPlanRef>();
   const tokens = new Map<string, string[]>();
   for (const s of sessions) {
-    const t = titlePathTokens(s.title).filter((x) => x.includes(PLANS_DIR));
+    const t = titlePathTokens(s.title).filter((x) => x.toLowerCase().includes(PLANS_DIR));
     if (t.length) tokens.set(s.id, t);
   }
   if (!tokens.size) return out;
@@ -87,7 +122,7 @@ export async function resolveSessionPlans(
     registry,
     ownRoot,
     text,
-    pageOf: async (e) => planPageOf(e.root),
+    pageOf: async (e) => planPageOf(e.root, (await readWikiReaderConfig(e.root))?.include ?? [], listDirMemo()),
   });
   if (!targets.length) return out;
   const titles = new Map<string, Promise<string>>();

@@ -88,6 +88,10 @@ describe("applyWorkBoundaries: a plan thread (fag-wiki-areas P2)", () => {
     const [rem, split] = b.threads;
     expect(rem!.remainder).toBe(true);
     expect(rem!.thread.plan).toEqual(PLAN);
+    // The remainder keeps the plan key, so its card and fold key stay put.
+    expect(rem!.thread.key).toBe(KEY);
+    expect(b.units.find((u) => u.sub === 0)?.key).toBe(KEY);
+    expect(split!.thread.key).toBe("p.md");
     expect(split!.split).toEqual({ id: "s2", page: "p.md" });
     expect(split!.thread.plan).toBeUndefined();
   });

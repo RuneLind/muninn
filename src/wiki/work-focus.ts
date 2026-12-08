@@ -290,8 +290,9 @@ export interface WorkFocusResult {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-/** A plan thread's key: `plan:<wiki>:<relPath>`. A relPath never starts with
- *  `plan:`, so it cannot collide with a page-keyed thread. */
+/** A plan thread's key: `plan:<wiki>:<relPath>`. A page relPath could in
+ *  principle spell the same string (a folder named `plan:<wiki>:plans`); no
+ *  wiki has one, and the two would then share a fold key, nothing more. */
 export function workPlanKey(plan: Pick<WorkPlanRef, "wiki" | "relPath">): string {
   return `plan:${plan.wiki}:${plan.relPath}`;
 }
@@ -934,8 +935,11 @@ function buildThreads(
 }
 
 /** The plan a thread is keyed on: the one most of its sessions name, a tie
- *  going to the plan of the earliest session (then the smaller key). Two plans
- *  meet in one thread only when a shared focus page joined their sessions. */
+ *  going to the plan of the earliest session (then the smaller key), and only
+ *  when that plan's sessions are at least half the thread's; otherwise the
+ *  thread keeps its page key and name, so one late session naming a plan does
+ *  not re-key a page-joined thread. Two plans meet in one thread only when a
+ *  shared focus page joined their sessions. */
 function threadPlan(sessions: ReadonlySet<WorkSession>): WorkPlanRef | undefined {
   const tally = new Map<string, { plan: WorkPlanRef; n: number; first: number }>();
   for (const s of sessions) {
@@ -951,7 +955,7 @@ function threadPlan(sessions: ReadonlySet<WorkSession>): WorkPlanRef | undefined
   for (const [k, t] of tally) {
     if (!best || t.n > best.n || (t.n === best.n && (t.first < best.first || (t.first === best.first && k < best.k)))) best = { k, ...t };
   }
-  return best?.plan;
+  return best && best.n * 2 >= sessions.size ? best.plan : undefined;
 }
 
 /** The thread order score at `now` from the shipped per-page events — the

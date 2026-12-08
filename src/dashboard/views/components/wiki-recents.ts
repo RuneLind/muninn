@@ -834,7 +834,7 @@ export interface RailThreadCard {
   /** The plan's title for a plan thread (P2), else the top page's display
    *  title, cut at the first ` — `. */
   name: string;
-  /** The plan of another wiki the thread's sessions name: the 🗺 link. */
+  /** The plan of another wiki the thread's sessions name: the ↗ link. */
   plan?: WorkPlanRef;
   open: boolean;
   /** The thread holding the reader's pinned page (D7). */

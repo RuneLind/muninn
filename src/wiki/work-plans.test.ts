@@ -71,3 +71,74 @@ describe("resolveSessionPlans", () => {
     expect(plans.size).toBe(0);
   });
 });
+
+describe("resolveSessionPlans: the relPath the plan wiki's reader serves", () => {
+  test("a miscased token resolves to the on-disk spelling, so both spellings key one plan", async () => {
+    clearCrossWikiAliasMemo();
+    const code = wiki("code-wiki-p2d", { "plans/muninn-wiki-x.mdx": PLAN });
+    const own = wiki("own-wiki-p2d", {});
+    const plans = await resolveSessionPlans(
+      [
+        { id: "a", title: `${code.root}/plans/muninn-wiki-x.mdx` },
+        { id: "b", title: `${code.root}/plans/Muninn-Wiki-X.mdx` },
+        { id: "c", title: `${code.root}/Plans/MUNINN-wiki-x.md` },
+      ],
+      [own, code],
+      own.root,
+    );
+    expect(plans.get("a")?.relPath).toBe("plans/muninn-wiki-x.mdx");
+    expect(plans.get("b")?.relPath).toBe("plans/muninn-wiki-x.mdx");
+    expect(plans.get("c")?.relPath).toBe("plans/muninn-wiki-x.mdx");
+  });
+
+  test("with x.md and x.mdx both on disk, either token names x.md (the reader's .md > .mdx)", async () => {
+    clearCrossWikiAliasMemo();
+    const code = wiki("code-wiki-p2e", { "plans/x.md": PLAN, "plans/x.mdx": PLAN });
+    const own = wiki("own-wiki-p2e", {});
+    const plans = await resolveSessionPlans(
+      [
+        { id: "a", title: `${code.root}/plans/x.mdx` },
+        { id: "b", title: `${code.root}/plans/x.md` },
+      ],
+      [own, code],
+      own.root,
+    );
+    expect(plans.get("a")?.relPath).toBe("plans/x.md");
+    expect(plans.get("b")?.relPath).toBe("plans/x.md");
+  });
+
+  test("reserved bookkeeping pages, hidden folders and pages outside the reader's include name no plan", async () => {
+    clearCrossWikiAliasMemo();
+    const code = wiki("code-wiki-p2f", {
+      "plans/index.md": PLAN,
+      "plans/log.mdx": PLAN,
+      "plans/.drafts/hidden.md": PLAN,
+      "plans/kept.md": PLAN,
+      "plans/scratch/out.md": PLAN,
+      ".wiki-reader.json": JSON.stringify({ include: ["plans/*.md", "plans/*.mdx"] }),
+    });
+    const own = wiki("own-wiki-p2f", {});
+    const titles = ["plans/index.md", "plans/log.mdx", "plans/.drafts/hidden.md", "plans/scratch/out.md", "plans/kept.md"];
+    const plans = await resolveSessionPlans(
+      titles.map((t, i) => ({ id: String(i), title: `${code.root}/${t}` })),
+      [own, code],
+      own.root,
+    );
+    expect(Object.fromEntries([...plans].map(([id, p]) => [id, p.relPath]))).toEqual({ "4": "plans/kept.md" });
+  });
+});
+
+test("a plan in a dot folder names no plan when the wiki has no include", async () => {
+  clearCrossWikiAliasMemo();
+  const code = wiki("code-wiki-p2g", { "plans/.drafts/hidden.md": PLAN, "plans/sub/seen.md": PLAN });
+  const own = wiki("own-wiki-p2g", {});
+  const plans = await resolveSessionPlans(
+    [
+      { id: "a", title: `${code.root}/plans/.drafts/hidden.md` },
+      { id: "b", title: `${code.root}/plans/sub/seen.md` },
+    ],
+    [own, code],
+    own.root,
+  );
+  expect(Object.fromEntries([...plans].map(([id, p]) => [id, p.relPath]))).toEqual({ b: "plans/sub/seen.md" });
+});
