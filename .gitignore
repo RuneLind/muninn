@@ -44,6 +44,7 @@ backups/
 bots/*
 !bots/jarvis/
 !bots/CLAUDE.md
+!bots/README.md
 
 # Generated research reports/workplans
 bots/*/reports/
