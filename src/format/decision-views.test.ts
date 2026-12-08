@@ -423,3 +423,217 @@ describe("D23: answerFirstOrder's candidate and the views' mapped slot", () => {
     expect(at).toEqual([...at].sort((x, y) => x - y));
   });
 });
+
+// D7 (mimir plan muninn-wiki-effort-line-and-page-chain): «Hva som er bestemt».
+describe("«Hva som er bestemt»: the newest decisions in force as sentences", () => {
+  const logOf = (...lists: string[][]) =>
+    ["<DecisionLog>", "", ...lists.flatMap((l, i) => [...(i ? ["Mellomtekst.", ""] : []), ...l.map((x) => `- ${x}`), ""]), "</DecisionLog>", ""].join("\n");
+  const page = (...logs: string[]) => ["# Plan", "", STATUS, ...logs].join("\n");
+  const render = (md: string, language: "no" | "en" = "no") => formatWebHtml(md, { reader: true, views: true, language });
+  const view = (html: string) => {
+    const at = html.indexOf('class="dc-view dw-view"');
+    if (at < 0) return null;
+    const section = html.slice(at, html.indexOf("</section>", at));
+    const rows = (part: string) =>
+      [...part.matchAll(/<div class="dw-row" role="listitem">([\s\S]*?)<\/div>/g)].map((m) => ({
+        id: /data-dc-ref="([^"]*)"/.exec(m[1]!)?.[1],
+        text: /<span class="dw-text">([\s\S]*?)<\/span>(?:<span class="dw-when">|$)/.exec(m[1]!)?.[1]!.replace(/<[^>]+>/g, ""),
+        when: /<span class="dw-when">([^<]*)<\/span>/.exec(m[1]!)?.[1] ?? null,
+      }));
+    const more = section.indexOf("<details");
+    return {
+      shown: rows(more < 0 ? section : section.slice(0, more)),
+      folded: more < 0 ? [] : rows(section.slice(more)),
+      summary: /<summary>([^<]*)<\/summary>/.exec(section)?.[1] ?? null,
+      title: /<div class="dc-title">([^<]*)<\/div>/.exec(section)?.[1],
+    };
+  };
+  const d = (n: number, who = "") => `**D${n}** — Valg nummer ${n} er tatt. Mer om valg ${n}.${who ? ` ${who}, 0${n}.10.` : ""}`;
+
+  test("five rows newest first, the rest behind «Vis alle N gjeldende beslutninger», N counting the live rows", () => {
+    const v = view(render(page(logOf([1, 2, 3, 4, 5, 6, 7].map((n) => d(n, "Ola"))))))!;
+    expect(v.title).toBe("Hva som er bestemt");
+    expect(v.shown.map((r) => r.id)).toEqual(["D7", "D6", "D5", "D4", "D3"]);
+    expect(v.folded.map((r) => r.id)).toEqual(["D2", "D1"]);
+    expect(v.summary).toBe("Vis alle 7 gjeldende beslutninger");
+    expect(v.shown[0]).toEqual({ id: "D7", text: "Valg nummer 7 er tatt.", when: "Ola, 07.10" });
+    // English words on an `en` wiki.
+    const en = view(render(page(logOf([1, 2, 3, 4, 5, 6].map((n) => d(n)))), "en"))!;
+    expect(en.title).toBe("What was decided");
+    expect(en.summary).toBe("Show all 6 in force");
+  });
+
+  test("five or fewer: no <details>", () => {
+    const v = view(render(page(logOf([1, 2, 3, 4, 5].map((n) => d(n))))))!;
+    expect(v.shown).toHaveLength(5);
+    expect(v.summary).toBeNull();
+  });
+
+  test("the order is authored order reversed over every list and every log joined", () => {
+    const html = render(page(logOf([d(1), "**S1** — Et spørsmål?", d(2)], [d(3), d(4)]), "Tekst.\n", logOf([d(5), d(6)])));
+    expect(view(html)!.shown.map((r) => r.id)).toEqual(["D6", "D5", "D4", "D3", "D2"]);
+    expect(view(html)!.folded.map((r) => r.id)).toEqual(["D1"]);
+  });
+
+  test("a dimmed item is left out: a whole strike, a struck id, a superseded one", () => {
+    const html = render(page(logOf([d(1), "~~**D2** — Strøket id.~~", "~~**D3**~~ — Strøket id alene.", "**D4** — Gammelt, superseded by D5.", d(5), d(6)])));
+    expect(view(html)!.shown.map((r) => r.id)).toEqual(["D6", "D5", "D1"]);
+  });
+
+  // D13 (amends D7): a reversed item (a struck first sentence, then a reversal
+  // word: the chain's own rule) is no decision in force and is left out.
+  const REVERSED = [
+    "~~Lampene skal ha blå skjerm.~~ Snudd i runde 6: Lampe L-1 skal ikke ha skjerm. Fag, 07.10 (runde 6).",
+    "~~Use the queue.~~ Reversed: Only large jobs use the queue. Ann, 03.04.",
+    "~~Use the queue.~~ Superseded by a direct call.",
+    "~~Alt går via kø.~~ erstattet av direkte kall.",
+    "~~Alt går via kø.~~ **Snudd:** Bare store jobber.",
+    "~~Gammel regel.~~ Snudd.",
+  ];
+  test("a reversed item is left out, in every reversal shape", () => {
+    const items = REVERSED.map((r, i) => `**D${i + 4}** — ${r}`);
+    const v = view(render(page(logOf([d(1), d(2), d(3), ...items]))))!;
+    expect(v.shown.map((r) => r.id)).toEqual(["D3", "D2", "D1"]);
+    expect(v.folded).toEqual([]);
+    expect(v.summary).toBeNull();
+    // English wiki: the same rows.
+    expect(view(render(page(logOf([d(1), d(2), d(3), ...items])), "en"))!.shown.map((r) => r.id)).toEqual(["D3", "D2", "D1"]);
+  });
+
+  test("«Vis alle N» and the threshold count only the rows left", () => {
+    const items = REVERSED.slice(0, 2).map((r, i) => `**D${i + 7}** — ${r}`);
+    const v = view(render(page(logOf([...[1, 2, 3, 4, 5, 6].map((n) => d(n)), ...items]))))!;
+    expect(v.shown.map((r) => r.id)).toEqual(["D6", "D5", "D4", "D3", "D2"]);
+    expect(v.folded.map((r) => r.id)).toEqual(["D1"]);
+    expect(v.summary).toBe("Vis alle 6 gjeldende beslutninger");
+    // Two in force and a reversed third: under the threshold, no view.
+    expect(view(render(page(logOf([d(1), d(2), `**D3** — ${REVERSED[0]}`]))))).toBeNull();
+  });
+
+  const TIMING_BOUND = 500;
+  test("a 50k-`*` run after a struck lead reads in linear time", () => {
+    const html = page(logOf([d(1), d(2), d(3), `**D4** — ~~Old rule.~~ ${"*".repeat(50000)}`]));
+    const t = performance.now();
+    view(render(html));
+    // Measured on the dev laptop: 10.3 s with the lazy opener-capturing
+    // follower, ~50 ms with main's greedy one.
+    expect(performance.now() - t).toBeLessThan(TIMING_BOUND);
+  });
+
+  test("a struck lead with no reversal word is not reversed (reversalOf's rule): the row reads the first sentence after the lead", () => {
+    const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel gjelder.~~ Ny regel gjelder nå. Mer tekst. Kari, 03.10."]))))!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Ny regel gjelder nå.", when: "Kari, 03.10" });
+  });
+
+  test("a struck lead with no reversal word and only a tail: the struck sentence, unstruck, and the tail as who and when", () => {
+    const html = render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel gjelder.~~ Ann, 03.04."])));
+    const v = view(html)!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Gammel regel gjelder.", when: "Ann, 03.04" });
+    const at = html.indexOf("dw-view");
+    expect(html.slice(at, html.indexOf("</section>", at))).not.toMatch(/<(?:s|del)>/);
+  });
+
+  test("the first LIVE item per id counts: a dimmed D1 then a restated live D1 keeps D1", () => {
+    const v = view(render(page(logOf(["~~**D1** — Gammel D1.~~", "**D1** — Ny D1 gjelder.", d(2), d(3)]))))!;
+    expect(v.shown.map((r) => r.id)).toEqual(["D3", "D2", "D1"]);
+    expect(v.shown[2]!.text).toBe("Ny D1 gjelder.");
+  });
+
+  // Class check (muninn #962 round 3): every sequence of 1–3 items for one id,
+  // each item dimmed, reversed, live or a struck lead with no reversal word
+  // (in force), against an oracle written apart from `decidedRows`: the id's
+  // row is its first item that is neither dimmed nor reversed, else no row.
+  type Kind = "dim" | "rev" | "live" | "lead";
+  type Row = { id: string; text: string; when: string | null };
+  type Slot = { md: string; row: Row | null; d9: boolean };
+  const KINDS: Kind[] = ["dim", "rev", "live", "lead"];
+  const seqs: Kind[][] = [];
+  const grow = (s: Kind[]) => {
+    if (s.length) seqs.push(s);
+    if (s.length < 3) for (const k of KINDS) grow([...s, k]);
+  };
+  grow([]);
+  const d9 = (k: Kind, j: number): Slot => ({
+    d9: true,
+    md: {
+      dim: `~~**D9** — Strøket nummer ${j}.~~`,
+      rev: `**D9** — ~~Gammel nummer ${j}.~~ Snudd: Ny nummer ${j}.`,
+      live: `**D9** — Gjeldende nummer ${j}.`,
+      lead: `**D9** — ~~Eldre nummer ${j}.~~ Ann, 0${j}.04.`,
+    }[k],
+    row: k === "live" ? { id: "D9", text: `Gjeldende nummer ${j}.`, when: null } : k === "lead" ? { id: "D9", text: `Eldre nummer ${j}.`, when: `Ann, 0${j}.04` } : null,
+  });
+  const other = (n: number): Slot => ({ d9: false, md: d(n), row: { id: `D${n}`, text: `Valg nummer ${n} er tatt.`, when: null } });
+  // Authored order: keep every other id's row and D9's first in-force slot, then reverse.
+  const oracle = (slots: Slot[]): Row[] => {
+    const rows: Row[] = [];
+    let keptD9 = false;
+    for (const s of slots) {
+      if (!s.row) continue;
+      if (s.d9) {
+        if (keptD9) continue;
+        keptD9 = true;
+      }
+      rows.push(s.row);
+    }
+    return rows.reverse();
+  };
+  test("the state space: one id's 1–3 items of every kind, in one log, split over two logs, and past five rows", () => {
+    let cells = 0;
+    const bad: string[] = [];
+    for (const s of seqs) {
+      const items = s.map((k, j) => d9(k, j + 1));
+      const variants: [string, Slot[][]][] = [
+        ["one log", [[other(1), items[0]!, other(2), ...items.slice(1), other(3)]]],
+        ["two logs", [[other(1), items[0]!], [other(2), ...items.slice(1), other(3)]]],
+        ["past five", [[other(1), items[0]!, other(2), other(3), ...items.slice(1), other(4), other(5), other(6)]]],
+      ];
+      for (const [name, logs] of variants) {
+        cells++;
+        const want = oracle(logs.flat());
+        const v = view(render(page(...logs.map((l) => logOf(l.map((x) => x.md))))));
+        const got = v ? [...v.shown, ...v.folded] : null;
+        const summary = want.length > 5 ? `Vis alle ${want.length} gjeldende beslutninger` : null;
+        if (JSON.stringify(got) !== JSON.stringify(want) || (v?.summary ?? null) !== summary)
+          bad.push(`${name} [${s.join(", ")}]: D9 ${JSON.stringify(got?.find((r) => r.id === "D9")?.text ?? null)}, ${got?.length} rows; want ${JSON.stringify(want.find((r) => r.id === "D9")?.text ?? null)}, ${want.length} rows`);
+      }
+    }
+    expect(seqs).toHaveLength(84);
+    expect(cells).toBe(252);
+    expect(bad).toEqual([]);
+  });
+
+  test("a row with no who and when shows the sentence alone", () => {
+    const v = view(render(page(logOf([d(1), d(2), d(3)]))))!;
+    expect(v.shown[0]).toEqual({ id: "D3", text: "Valg nummer 3 er tatt.", when: null });
+    expect(render(page(logOf([d(1), d(2), d(3)])))).not.toContain('class="dw-when"');
+  });
+
+  test("draws at three live decisions; a dimmed one does not count; questions never count", () => {
+    expect(view(render(page(logOf([d(1), d(2), "**S1** — Spørsmål?", "**O2** — Annet?"]))))).toBeNull();
+    expect(view(render(page(logOf([d(1), d(2), "~~**D3** — Strøket.~~"]))))).toBeNull();
+    expect(view(render(page(logOf([d(1), d(2), d(3)]))))).not.toBeNull();
+  });
+
+  test("directly above the chain view, in the views slot, reader-only; no slot ⇒ no view", () => {
+    const md = [NEXT, LOG.replace("- **D3** — One row per group.", ["- **D3** — One row per group.", "- **D4** — Four.", "- **D5** — Five."].join("\n")), LEDGER].join("\n");
+    const html = formatWebHtml(md, { reader: true, views: true });
+    const dw = html.indexOf(`class="${DC_VIEW_CLASS} dw-view" ${READER_ONLY_ATTR}`);
+    expect(dw).toBeGreaterThan(html.indexOf("Run it."));
+    expect(html.indexOf(`class="${DC_VIEW_CLASS} dc-chain"`)).toBeGreaterThan(dw);
+    expect(html.slice(dw, html.indexOf(`class="${DC_VIEW_CLASS} dc-chain"`))).not.toContain("<h");
+    // The id links the item, retargeted like the chain's.
+    expect(html).toMatch(/<a class="dc-go" href="#d5" data-dc-ref="D5">D5<\/a>/);
+    // No NextMoves or StatusRows: no views slot, no view.
+    expect(formatWebHtml(md.replace(NEXT, ""), { reader: true, views: true })).not.toContain("dw-view");
+    // Never without views (chat).
+    expect(formatWebHtml(md, { reader: true })).not.toContain("dw-view");
+  });
+
+  test("a sentence keeps its link: the wikilink sentinel renders as the link", () => {
+    const md = page(logOf([d(1), d(2), "**D3** — Bruk [[plans/a|siden A]] fra nå. Mer."]));
+    const html = renderWikiHtml(md, (t) => (t === "plans/a" ? ({ name: "a", relPath: "plans/a.mdx", title: "A" } as never) : undefined), { views: true });
+    const at = html.indexOf("dw-view");
+    expect(html.slice(at, html.indexOf("</section>", at))).toContain('data-relpath="plans/a.mdx">siden A</a> fra nå.');
+  });
+});

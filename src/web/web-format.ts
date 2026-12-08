@@ -32,7 +32,8 @@ import { Placeholders, escapeHtml } from "../format/markdown-core.ts";
 import { beforeAfterChipsHtml, htmlText, labelGridItems, numberCellHtml, numberColumns, verdictCell, type LabelItem } from "../format/reader-shapes.ts";
 import { highlightCode } from "../format/highlight.ts";
 import { renderedCodeRegions } from "../format/rendered-code.ts";
-import { answerFirstOrder, chainViewHtml, DC_GO_RE, isBlankOrCommentBlock, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
+import { PC_CLASS, PC_ITEM_CLASS, PC_LIST_CLASS, PC_TITLE_CLASS } from "../format/page-chain.ts";
+import { answerFirstOrder, chainViewHtml, DC_GO_RE, decidedRows, decidedViewHtml, isBlankOrCommentBlock, pageDecisionData, prStripHtml, viewSlot } from "../format/decision-views.ts";
 import { questionCardAnchors, questionGridHtml, questionGridInLanes, questionGridRows, questionGridSlot, questionRowLabel } from "../format/question-grid.ts";
 import { codeSpanContent, lineCodeSpanRanges } from "../format/code-spans.ts";
 import { replaceAngleLinks, replaceAnglePipeLinks, replaceMarkdownLinks } from "../format/linear-scan.ts";
@@ -466,7 +467,13 @@ export function formatWebHtml(
       const analysedBlocks = analysed === text ? blocks : parseBlocks(analysed);
       const data = pageDecisionData(analysedBlocks, { proposed: opts?.proposedPlan === true });
       const lanes = currentItemDates && opts?.timelineLanes ? opts.timelineLanes(blocks, currentItemDates, currentLanguage, shownLinkText) : "";
-      const view = chainViewHtml(data.analysis, currentLanguage) + prStripHtml(data.ledgers, currentLanguage, data.analysis) + lanes;
+      // D7: «Hva som er bestemt» directly above the chain, its sentences
+      // rendered from the page's own items (links and emphasis kept).
+      const decided = decidedViewHtml(
+        decidedRows(decisionLogEntries(blocks), decisionFirstSentence).map((r) => ({ ...r, html: r.text ? withoutComponentTags(() => itemHtml(r.text)) : "" })),
+        currentLanguage,
+      );
+      const view = decided + chainViewHtml(data.analysis, currentLanguage) + prStripHtml(data.ledgers, currentLanguage, data.analysis) + lanes;
       // The rows read link labels, the cards their sentinels: key the anchors by label.
       const cardAnchors = currentQuestionPage?.cardAnchors;
       const byLabel = new Map<string, string>();
@@ -2170,6 +2177,21 @@ function wrappedListsHtml(
     .join("\n");
 }
 
+/** A `<PageChain>`: its title, then every item of every list in it as one
+ *  ordered list, each item as written (a page link). The reader paints the
+ *  path over it (`wiki-page-chain.ts`). A body with no list renders as
+ *  written under the title; lint `page-chain` reports it. */
+function pageChainHtml(attrs: Record<string, string>, rawChildren: Block[], children: string): string {
+  const title = attrs.title?.trim() ? `<div class="${PC_TITLE_CLASS}">${escapeHtml(attrs.title.trim())}</div>` : "";
+  const lists = rawChildren.filter((b): b is Extract<Block, { type: "ul" | "ol" }> => b.type === "ul" || b.type === "ol");
+  if (lists.length === 0) return `<section class="${PC_CLASS}">${title}${children}</section>`;
+  const items = lists
+    .flatMap((b) => b.items.map((text, k) => `<li class="${PC_ITEM_CLASS}">${itemHtml(text)}${(b.nested?.[k] ?? []).map(listChildHtml).join("")}</li>`))
+    .join("");
+  const other = rawChildren.filter((b) => b.type !== "ul" && b.type !== "ol" && !isBlankTextBlock(b));
+  return `<section class="${PC_CLASS}">${title}<ol class="${PC_LIST_CLASS}">${items}</ol>${other.length ? renderBlocks(other, webRenderer) : ""}</section>`;
+}
+
 /** One `Timeline` item: a dated one sits on the rail with its date, as
  *  written, for a marker; an undated one has no marker. */
 function timelineItemHtml(text: string, nested: string, value: string): string {
@@ -2794,6 +2816,8 @@ const webRenderer: BlockRenderer = {
         return stepsBlockHtml(attrs, rawChildren, children);
       case "RuleTree":
         return ruleTreeBlockHtml(attrs, rawChildren, children);
+      case "PageChain":
+        return pageChainHtml(attrs, rawChildren, children);
       case "Glossary":
         // The list as written. The reader's page render wraps it so the term
         // marks (`glossary-view.ts`) leave the list itself alone.

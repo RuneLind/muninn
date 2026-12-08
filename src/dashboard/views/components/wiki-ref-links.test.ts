@@ -1,5 +1,7 @@
 import { test, expect, describe } from "bun:test";
-import { findRefs, headingSlug, isRefId, linkRefs, nounRuns, peekParts, refTargets } from "./wiki-ref-links.ts";
+import { findRefs, headingSlug, isRefId, linkRefs, nounRuns, PEEK_PAGE_CHAIN_CHROME, peekParts, refTargets } from "./wiki-ref-links.ts";
+import { paintPageChains } from "./wiki-page-chain.ts";
+import { PAGE_CHAIN_CHROME_CLASSES } from "../../../format/page-chain.ts";
 import { foldSizeLabel, formatChars, readingMinutes } from "./wiki-lens.ts";
 import { Window } from "happy-dom";
 import { renderWikiHtml } from "../../../wiki/render.ts";
@@ -19,6 +21,35 @@ describe("headingSlug", () => {
     expect(headingSlug("Q8 — dekningssjekk (paste og annoter)")).toBe("q8--dekningssjekk-paste-og-annoter");
     expect(headingSlug("Q2-oppskrift")).toBe("q2-oppskrift");
     expect(headingSlug("Executive Summary")).toBe("executive-summary");
+  });
+});
+
+describe("a peek of a painted <PageChain> (D5)", () => {
+  test("PEEK_PAGE_CHAIN_CHROME is the painter's chrome", () => {
+    expect([...PEEK_PAGE_CHAIN_CHROME]).toEqual([...PAGE_CHAIN_CHROME_CLASSES]);
+  });
+
+  test("shows the list as written: no path, no painted class, no «denne siden», the list's text once", () => {
+    const md = ["## Kjeden", "", '<PageChain title="Turen">', "", "1. [[plans/a|Alfa, 22.09]]", "2. [[plans/b|Beta, 23.09]]", "", "</PageChain>", "", "Etter kjeden."].join("\n");
+    const doc = new Window().document;
+    const meta = (t: string) => ({ name: t.slice(6), relPath: `${t}.mdx`, title: t }) as never;
+    doc.body.innerHTML = `<div class="wiki-article">${renderWikiHtml(md, meta, { wiki: "w" })}</div>`;
+    const art = doc.querySelector(".wiki-article")!;
+    paintPageChains(art as unknown as Element, { pages: [{ relPath: "plans/a.mdx", plan_status: "shipped" }], currentRelPath: "plans/a.mdx", lang: "no" });
+    expect(art.querySelectorAll("section.page-chain.pc-painted .pc-path")).toHaveLength(1);
+    const { body } = peekParts(art.querySelector("h3") as unknown as Element);
+    const box = doc.createElement("div");
+    box.append(...(body as never[]));
+    const sec = box.querySelector("section.page-chain")!;
+    expect(sec.querySelector(".pc-path")?.outerHTML ?? null).toBeNull();
+    expect(sec.classList.contains("pc-painted")).toBe(false);
+    expect(box.querySelector("[aria-current]")?.outerHTML ?? null).toBeNull();
+    expect(Array.from(sec.querySelectorAll("ol.pc-list > li.pc-item"), (li) => li.textContent)).toEqual(["Alfa, 22.09", "Beta, 23.09"]);
+    const text = (box.textContent ?? "").replace(/\s+/g, " ").trim();
+    // Counted once: the hidden list is the only copy of the stops' text.
+    expect(text.match(/Alfa/g)).toHaveLength(1);
+    expect(text).not.toContain("siden er nr.");
+    expect(text).not.toContain("denne siden");
   });
 });
 

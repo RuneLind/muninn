@@ -148,6 +148,8 @@ export const COMPONENT_FENCE_CHROME: Record<ComponentName, string | null> = {
   SystemMap: null,
   // A rule tree wraps a nested list; a fence in an item is an ordinary fence.
   RuleTree: null,
+  // A page chain wraps a list of links: no fence.
+  PageChain: null,
   Glossary: null,
   Check: null,
 };

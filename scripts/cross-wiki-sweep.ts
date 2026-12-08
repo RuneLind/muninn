@@ -91,7 +91,7 @@ for (const own of registry) {
     }
     if (written === 0) continue;
     pagesWithPaths++;
-    const html = renderWikiHtml(markdown, index.resolve, { stripTitle: meta.title, crossWiki: targets });
+    const html = renderWikiHtml(markdown, index.resolve, { stripTitle: meta.title, relPath: meta.relPath, crossWiki: targets });
     let linked = 0;
     for (const m of html.matchAll(LINK_RE)) {
       linked++;

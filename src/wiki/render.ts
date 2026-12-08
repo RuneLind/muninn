@@ -31,6 +31,7 @@ import { chartViewHtml } from "../format/chart-view.ts";
 import { diagramViewHtml } from "../format/diagram-block.ts";
 import { stepsViewHtml } from "../format/steps-block.ts";
 import { ruleTreeViewHtml } from "../format/rule-tree-view.ts";
+import { pageChainLinkSpans } from "../format/page-chain.ts";
 import { systemMapViewHtml } from "../format/system-map-view.ts";
 import { resolveSystemNode, type SystemMapViewInput } from "../format/system-map.ts";
 import { caseDotsViewHtml } from "../format/case-dots-view.ts";
@@ -39,7 +40,7 @@ import { glossaryTerms, readGlossaries, type GlossaryBlockRead } from "../format
 import { markGlossaryTerms } from "../format/glossary-view.ts";
 import { parseBlocks } from "../format/markdown-ast.ts";
 import { renderedCodeRegions, inRenderedCode, restoreParkedSentinels } from "../format/rendered-code.ts";
-import { parseFrontmatter, readStatusDate, stripFrontmatter, type WikiPageMeta, type WikiReaderConfig } from "./store.ts";
+import { extractMarkdownLinks, parseFrontmatter, readStatusDate, resolveMarkdownTargets, stripFrontmatter, type WikiPageMeta, type WikiReaderConfig } from "./store.ts";
 import { decisionText, liveSentinelLines, WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
 import { chipLineRefs, codeAtFromPage } from "./code-refs.ts";
 import { linkCrossWikiPaths, type CrossWikiSpan, type CrossWikiTarget } from "./cross-wiki.ts";
@@ -187,6 +188,9 @@ export function renderWikiHtml(
      *  `GET /api/wiki/page` and `GET /api/wiki/ref`, from the request's read
      *  scope. Absent ⇒ a path stays code. */
     crossWiki?: readonly CrossWikiTarget[];
+    /** The page's own relPath: a `<PageChain>` item's `[label](path)` resolves
+     *  relative to it, as the index graph reads it. Absent ⇒ the wiki root. */
+    relPath?: string;
     /** With `crossWiki`: receives every code span the pass read as a path,
      *  linked and dead, in document order. The lint's reading of a page
      *  (`lint-cross-wiki.ts`), so it reports what the reader shows. */
@@ -255,6 +259,26 @@ export function renderWikiHtml(
       const n = markKeys.push(m.key) - 1;
       return cps[0] + park(keyMarkOpen(n)) + cps.slice(1, -1).join("") + park(keyMarkClose(n)) + cps.at(-1)!;
     });
+  }
+  // A `<PageChain>` item may link its page as `[label](path)`: parked as a page
+  // link resolved relative to the page, as the index graph and lint
+  // `broken-link` read it (`resolveMarkdownTargets`); its source is the literal.
+  for (const span of pageChainLinkSpans(marked).reverse()) {
+    const source = marked.slice(span.start, span.end);
+    const target = extractMarkdownLinks(source)[0];
+    // A `.html` explainer is no chain stop; any other link stays as written.
+    if (!target || /\.html$/i.test(target)) continue;
+    const rel = resolveMarkdownTargets(opts?.relPath ?? "", [target])[0];
+    if (!rel) continue;
+    const hash = span.href.indexOf("#");
+    const anchor = hash > 0 ? span.href.slice(hash + 1) : undefined;
+    // `./` keeps a root-level path a path: `resolve` reads a bare stem as a name.
+    const meta = resolve(rel.includes("/") ? rel : `./${rel}`);
+    const text = span.label.trim();
+    literal.push(source);
+    linkTexts.push(text);
+    rendered.push(meta ? wikiPageAnchor(meta, text, opts?.wiki, anchor) : `<span class="wiki-link-missing" title="No page named ${escapeHtml(rel)}">${escapeHtml(text)}</span>`);
+    marked = `${marked.slice(0, span.start)}\x00WIKIPAGELINK${rendered.length - 1}\x00${marked.slice(span.end)}`;
   }
   const withTokens = marked.replace(WIKILINK_WITH_LABEL_RE, (whole: string, target: string, label?: string) => {
     literal.push(whole);

@@ -21,6 +21,7 @@ import { enhanceFactCheck } from "../components/wiki-factcheck-reader.ts";
 import { enhanceRefLinks } from "../components/wiki-ref-links.ts";
 import { enhanceWalkthroughButtons } from "../components/wiki-walkthrough.ts";
 import { enhanceStepDone } from "../components/wiki-step-done.ts";
+import { paintPageChains } from "../components/wiki-page-chain.ts";
 import { enhanceLens } from "../components/wiki-lens.ts";
 import { enhanceNewSince } from "../components/wiki-new-since.ts";
 import { SECTION_BAR_ID, mountSectionBar } from "../components/wiki-section-bar.ts";
@@ -54,6 +55,7 @@ export const READER_CHAIN: readonly { step: string; run: boolean; why?: string }
   { step: "enhanceRefLinks", run: true },
   { step: "enhanceWalkthroughButtons", run: true },
   { step: "enhanceStepDone", run: true },
+  { step: "repaintPageChain", run: true },
   { step: "enhanceLens", run: true },
   { step: "enhanceNewSince", run: true },
   { step: "mountSectionBar", run: true },
@@ -115,6 +117,8 @@ export async function readerArticle(md: string, opts: ReaderArticleOptions = {})
     enhanceRefLinks(wrap, RELPATH, undefined, { trackerProjects: [], withWiki, language: "en" });
     enhanceWalkthroughButtons(wrap, { relPath: RELPATH, hash: () => "h", withWiki, reload: () => {} });
     enhanceStepDone(wrap, { wiki: WIKI, relPath: RELPATH, hash: () => "h", reload: () => {}, current: () => true });
+    // `repaintPageChain` reads the rail's listing: the fixtures' one known page.
+    paintPageChains(article, { pages: [{ relPath: "plans/ferry-plan.mdx", plan_status: "in-flight" }], currentRelPath: RELPATH, lang: "en" });
     enhanceLens(wrap, { language: "en", agentAvailable: false, barHost: null, initial: "all" });
     enhanceNewSince(wrap, { wiki: WIKI, relPath: RELPATH, language: "en", changedMs: null, storage: memoryStore(), session: memoryStore() });
     mountSectionBar(wrap);

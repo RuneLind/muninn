@@ -400,6 +400,10 @@ function bareSteps(sec: Element): void {
   });
 }
 
+/** A painted `<PageChain>`'s path (`PAGE_CHAIN_CHROME_CLASSES` in
+ *  page-chain.ts, pinned equal by a test): a peek shows the list as written. */
+export const PEEK_PAGE_CHAIN_CHROME = ["pc-path"] as const;
+
 /** A `<RuleTree>`'s reader chrome (`RULE_TREE_CHROME_CLASSES` in
  *  rule-tree-view.ts, pinned equal by a test). */
 export const PEEK_RULE_TREE_CHROME = ["rt-head"] as const;
@@ -454,6 +458,7 @@ export const PEEK_STRIP_SELECTOR = [
   ...PEEK_DIAGRAM_CHROME,
   ...PEEK_STEPS_CHROME,
   ...PEEK_SYSTEM_MAP_CHROME,
+  ...PEEK_PAGE_CHAIN_CHROME,
   "gl-tip",
   "cb-dots",
   // The mermaid enhancer's ⤢ button: its listener does not survive a copy.
@@ -468,13 +473,18 @@ export const PEEK_STRIP_SELECTOR = [
  *  whole (D6), and a DecisionLog in its authored order, which the page
  *  reverses (D41, D45). */
 function cloneBare<T extends Node>(n: T): T {
-  const c = n.cloneNode(true) as T;
-  if (c instanceof Element) {
+  const copy = n.cloneNode(true) as T;
+  // By nodeType, not `instanceof`: the unit tests run it in a happy-dom
+  // Window of their own, with no DOM globals.
+  if (copy.nodeType === 1) {
+    const c = copy as unknown as Element;
     c.querySelectorAll(PEEK_STRIP_SELECTOR).forEach((b) => b.remove());
     for (const chart of [c, ...Array.from(c.querySelectorAll("section.vc"))]) if (chart.matches("section.vc")) bareChart(chart);
     for (const tree of [c, ...Array.from(c.querySelectorAll("section.rt"))]) if (tree.matches("section.rt")) bareRuleTree(tree);
     for (const sec of [c, ...Array.from(c.querySelectorAll("section.stp"))]) if (sec.matches("section.stp")) bareSteps(sec);
     for (const sec of [c, ...Array.from(c.querySelectorAll("section.sm"))]) if (sec.matches("section.sm")) bareSystemMap(sec);
+    // With its path gone, the class that hides the list goes too.
+    for (const sec of [c, ...Array.from(c.querySelectorAll("section.page-chain"))]) if (sec.matches("section.page-chain")) sec.classList.remove("pc-painted");
     bareGlossary(c);
     for (const list of [c, ...Array.from(c.querySelectorAll(".dl-list"))]) {
       if (!list.matches(".dl-list")) continue;
@@ -487,10 +497,10 @@ function cloneBare<T extends Node>(n: T): T {
       x.removeAttribute("id");
       x.classList.remove(HASH_FLASH_CLASS);
       if (x.tagName === "IFRAME") x.remove();
-      if (x instanceof HTMLInputElement) x.disabled = true;
+      if (x.tagName === "INPUT") (x as HTMLInputElement).disabled = true;
     }
   }
-  return c;
+  return copy;
 }
 
 /** Blocks a peek does not copy: big, live or a section of their own (a

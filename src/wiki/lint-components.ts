@@ -17,6 +17,12 @@
  *    `parseCheckAttrs` rejects, or one naming no probe, is a `component-value`
  *    finding, judged on every tag the render reads.
  *
+ *  - `page-chain` — a `<PageChain>` body that is not a list of page links
+ *    (`checkPageChains`): no list, a block beside the list (the reader's path
+ *    draws only the list), or an item that is not exactly one link
+ *    (`[[path|label]]` or `[label](path)`) with nothing nested under it. The
+ *    component specs check attributes only, so the body is read here.
+ *
  * Not reported: an unknown tag name (it renders as visible escaped text), the
  * `parseString` attributes, the other attributes of a component whose
  * `required` attribute is unusable (they render nothing), and a `Lane` `kind`
@@ -59,7 +65,8 @@
  * with no `.env`.
  */
 
-import { ATTR_RE, observeComponentTags, readerFencedLines, type ObservedComponentTag } from "../format/markdown-ast.ts";
+import { ATTR_RE, componentBlocks, observeComponentTags, parseBlocks, readerFencedLines, type ObservedComponentTag } from "../format/markdown-ast.ts";
+import { WIKILINK_WITH_LABEL_RE } from "./decision-text.ts";
 import { COMPONENT_ATTRS, COMPONENT_NAMES, COMPONENT_SPEC, type AttrSpec, type ComponentName, type ComponentSpec } from "../format/component-spec.ts";
 import { COMPONENT_DOCS, attrAliasFor, attrDoc, hintFor, suggestFor, type ComponentDoc } from "../format/component-docs.ts";
 import { normalizeRoleKey } from "../format/lane-roles.ts";
@@ -70,11 +77,12 @@ import { youListStepLines } from "../format/step-done.ts";
 import { lineCodeSpanRanges } from "../format/code-spans.ts";
 import { renderWikiHtml } from "./render.ts";
 import { splitFrontmatter } from "./page-text.ts";
+import { extractMarkdownLinks, resolveMarkdownTargets } from "./store.ts";
 import { parkLinksThenCodeSpans } from "./park-links.ts";
 import type { PageFileResult, PageFiles } from "../format/query-block.ts";
 import type { LintFinding } from "./lint.ts";
 
-export const COMPONENT_LINT_CHECKS = ["component-value", "component-attr", "check-placement"] as const;
+export const COMPONENT_LINT_CHECKS = ["component-value", "component-attr", "check-placement", "page-chain"] as const;
 
 const SPEC: Readonly<Record<ComponentName, ComponentSpec>> = COMPONENT_SPEC;
 
@@ -600,4 +608,63 @@ function placementKinds(content: string, paired: () => ReadonlySet<number | unde
     if (kind !== null) out.push({ line: m.line, kind });
   });
   return out;
+}
+
+// ── page-chain ──────────────────────────────────────────────────────────────
+
+/** An item wrapped whole in emphasis (`**[[a|A]]**`): the painter reads the
+ *  link inside, so lint does too. */
+const EMPHASIS_WRAP_RE = /^(\*\*|__|\*|_)([\s\S]+)\1$/;
+const PATH_ITEM_RE = /^\[([^\]\n|]+)\]\(([^()\n]*)\)$/;
+
+/** One page link and nothing else, as the painter draws it: a parked wikilink
+ *  with a target (an empty label reads as the target), or `[label](path)` whose path the index graph
+ *  reads as a page (a relative `.md`/`.mdx` path inside the wiki, resolved
+ *  from the page by `resolveMarkdownTargets`, as `renderWikiHtml` resolves it). */
+function isChainItem(item: string, relPath: string): boolean {
+  let t = item.trim();
+  const wrapped = EMPHASIS_WRAP_RE.exec(t);
+  if (wrapped) t = wrapped[2]!.trim();
+  if (/^\x00L\d+\x00$/.test(t)) return true;
+  const m = PATH_ITEM_RE.exec(t);
+  if (!m || !m[1]!.trim()) return false;
+  const target = extractMarkdownLinks(t)[0];
+  if (!target || /\.html$/i.test(target)) return false;
+  return resolveMarkdownTargets(relPath, [target]).length > 0;
+}
+
+/**
+ * What a `<PageChain>` cannot draw as a path. Warnings, one per item or block,
+ * at the tag's line. Reads the page text only (`checkPageText`).
+ */
+export function checkPageChains(relPath: string, rawContent: string): LintFinding[] {
+  if (!rawContent.includes("<PageChain")) return [];
+  const { body } = splitFrontmatter(rawContent);
+  const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
+  // A wikilink with an empty target stays as written: no page link. An empty
+  // label reads as the target, as everywhere in the wiki (`wikiLinkText`).
+  const parked = body.replace(WIKILINK_WITH_LABEL_RE, (w: string, t: string) => (t.trim() ? "\x00L0\x00" : w));
+  const findings: LintFinding[] = [];
+  for (const block of componentBlocks(parseBlocks(parked), "PageChain")) {
+    const at = block.line === undefined ? {} : { line: bodyAt + block.line + 1 };
+    const say = (message: string) => findings.push({ check: "page-chain", relPath, message: `<PageChain> ${message}`, ...at });
+    const lists = block.children.filter((b) => b.type === "ul" || b.type === "ol");
+    const other = block.children.filter((b) => b.type !== "ul" && b.type !== "ol" && !(b.type === "text" && b.lines.join("").trim() === ""));
+    if (lists.length === 0) {
+      say("holds no list of page links: the reader prints it as written");
+      continue;
+    }
+    if (other.length) say(`holds ${other.length === 1 ? "a block" : `${other.length} blocks`} beside its list: the path draws only the list`);
+    let n = 0;
+    for (const list of lists) {
+      list.items.forEach((item, k) => {
+        n++;
+        const nested = (list.nested?.[k] ?? []).length > 0;
+        if (isChainItem(item, relPath) && !nested) return;
+        const shown = item.replace(/\x00L\d+\x00/g, "[[…]]").replace(/\s+/g, " ").trim().slice(0, 60);
+        say(`item ${n} is not one page link${nested ? " (something is nested under it)" : ""}: «${shown}»`);
+      });
+    }
+  }
+  return findings;
 }

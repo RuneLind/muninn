@@ -52,6 +52,8 @@ const INLINE_COMPONENTS = new Set<string>(INLINE_COMPONENT_NAMES);
 const SHOWN_ATTRS: Readonly<Record<string, readonly string[]>> = {
   Fold: ["title", "summary"],
   Callout: ["title"],
+  // The reader's `.pc-title`, above the chain's list (`pageChainHtml`).
+  PageChain: ["title"],
 };
 
 /** The same for a self-closing tag: a body-less `<FileRef path=… />` shows its path. */

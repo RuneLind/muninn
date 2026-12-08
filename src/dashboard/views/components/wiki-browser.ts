@@ -393,6 +393,7 @@ import {
   refreshAfterSeriesWrite,
   registerSeriesInputs,
   repaintHeadCard,
+  repaintPageChain,
   seriesBaseHash,
   seriesMenuOpener,
   type SeriesPort,
@@ -1592,10 +1593,9 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       // The provenance join runs behind the placeholder, never in front of the
       // article: `/api/wiki/page` no longer waits on claude-usage and huginn.
       if (data.provenancePending && currentRelPath) void loadProvStrip(currentRelPath);
-      // Client-side enhancement: upgrade any ```mermaid fences to inline SVG.
-      // No-op (zero mermaid bytes) for pages without a mermaid fence. Covers
-      // every navigation path — direct clicks, popstate, and boot deep-link all
-      // funnel through loadPage. (The Ask/Explain answer replaces #articleWrap
+      // Client-side enhancement: upgrade any ```mermaid fences to inline SVG. No-op (zero mermaid
+      // bytes) for pages without a mermaid fence. Covers every navigation path — direct clicks, popstate,
+      // and boot deep-link all funnel through loadPage. (The Ask/Explain answer replaces #articleWrap
       // with its own markup, so rendered diagrams disappear with it — not hooked.)
       enhanceMermaid(document.getElementById("articleWrap")!);
       const articleRoot = document.getElementById("articleWrap")!;
@@ -1644,9 +1644,9 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         // nothing: another view entered, or another page's fetch started.
         enhanceStepDone(articleRoot, { wiki: FIND_SELF_WIKI || WIKI, relPath: wtRelPath, hash: () => currentPageHash, reload: () => reloadPageInPlace(wtRelPath), current: () => viewIsLive(view) && currentRelPath === wtRelPath });
       }
-      // The lens (D2's precedence): a `?lens=` the page was opened with, once,
-      // then the viewer's stored choice, then the page's default. Before the
-      // hash reveal, whose REVEAL_EVENT switches a hidden target's view to All.
+      repaintPageChain(); // the <PageChain> paths from the listing (D5), before the lens counts what it hides
+      // The lens (D2's precedence): a `?lens=` the page was opened with, once, then the viewer's
+      // stored choice, then the page's default. Before the hash reveal, whose REVEAL_EVENT switches a hidden target's view to All.
       enhanceLens(articleRoot, {
         language: readerLang,
         agentAvailable: reader?.agentLens === true,

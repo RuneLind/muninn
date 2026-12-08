@@ -1745,6 +1745,7 @@ export function registerWikiReadRoutes(
     return renderWikiHtml(markdown, index.resolve, {
       stripTitle: meta.title,
       wiki: entry?.name,
+      relPath: meta.relPath,
       files: await loadPageFiles(index.root, meta.relPath, markdown),
       question: questionRenderOptionsFor(markdown, index.readerConfig, answerable, owner),
       idLabels: index.readerConfig?.idLabels,

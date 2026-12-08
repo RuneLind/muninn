@@ -507,7 +507,7 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
 /**
  * Copies of the article in each state the exported page's script can switch to, so
  * the CSS for those states survives pruning: charts in table mode, decisions
- * expanded, every decision shown, folds flipped, and the Overview lens.
+ * expanded, every decision shown, folds flipped, and the Overview and All lenses.
  */
 export function stateVariants(articleHtml: string): string[] {
   const stashed = stashMermaid(articleHtml);
@@ -523,7 +523,8 @@ export function stateVariants(articleHtml: string): string[] {
     if (art) art.className = `${art.className.replace(/\blens-[a-z]+\b/g, "").trim()} lens-${l}`;
     return b.innerHTML;
   };
-  return [states.innerHTML, lens("overview")].map((h) => restoreMermaid(h, stashed.svgs));
+  // Both lenses: a capture from Overview needs All's hide rules (D7's view) too.
+  return [states.innerHTML, lens("overview"), lens("all")].map((h) => restoreMermaid(h, stashed.svgs));
 }
 
 /** Copies of the head in the other lens's state, so the CSS for «Om siden»

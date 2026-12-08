@@ -183,3 +183,47 @@ describe("the memo: least recently used, 2000 entries", () => {
     expect(seam.calls).toBe(2002);
   });
 });
+
+// D5 (mimir plan muninn-wiki-effort-line-and-page-chain): a `<PageChain>` body
+// that is not a list of page links. Synthetic pages.
+describe("page-chain: a <PageChain> body that is not a list of page links", () => {
+  const { checkPageChains } = lintComponents;
+  const page = (...body: string[]) => ["---", "title: T", "---", "", "# T", "", '<PageChain title="Kjeden">', "", ...body, "", "</PageChain>", ""].join("\n");
+  const messages = (text: string) => checkPageChains("plans/t.mdx", text).map((f) => `${f.line}: ${f.message}`);
+
+  test("a list of wikilinks or path links, ordered or not, is clean", () => {
+    expect(messages(page("1. [[plans/a|Alfa, 22.09]]", "2. [Beta, 23.09](plans/b.mdx)", "3. [[plans/c]]"))).toEqual([]);
+    expect(messages(page("- [[plans/a|Alfa]]", "- [[plans/b|Beta]]"))).toEqual([]);
+  });
+
+  test("no list, a block beside it, an item that is not one link, a URL, something nested", () => {
+    expect(messages(page("Bare tekst."))).toEqual(["7: <PageChain> holds no list of page links: the reader prints it as written"]);
+    expect(messages(page("Innledning.", "", "1. [[plans/a|A]]"))).toEqual(["7: <PageChain> holds a block beside its list: the path draws only the list"]);
+    expect(messages(page("1. [[plans/a|A]] og mer", "2. **[[plans/b|B]] (denne siden)**", "3. [Web](https://example.test/x)", "4. [[plans/d|D]]", "   - under"))).toEqual([
+      "7: <PageChain> item 1 is not one page link: «[[…]] og mer»",
+      "7: <PageChain> item 2 is not one page link: «**[[…]] (denne siden)**»",
+      "7: <PageChain> item 3 is not one page link: «[Web](https://example.test/x)»",
+      "7: <PageChain> item 4 is not one page link (something is nested under it): «[[…]]»",
+    ]);
+  });
+
+  // Fix round 1 (PR #962): lint accepts what the painter draws, no more and no less.
+  test("an empty path is a finding; a link the graph does not read is one; a bold-wrapped link and an empty wikilink label are clean", () => {
+    expect(messages(page("1. [A](./)", "2. [A](/)", "3. [A](plans/a)", "4. [A](/plans/a.mdx)", "5. [A](../../x.mdx)"))).toEqual([
+      "7: <PageChain> item 1 is not one page link: «[A](./)»",
+      "7: <PageChain> item 2 is not one page link: «[A](/)»",
+      "7: <PageChain> item 3 is not one page link: «[A](plans/a)»",
+      "7: <PageChain> item 4 is not one page link: «[A](/plans/a.mdx)»",
+      "7: <PageChain> item 5 is not one page link: «[A](../../x.mdx)»",
+    ]);
+    // `[[plans/a|]]` reads as its target, as `wikiLinkText` reads it everywhere.
+    expect(messages(page("1. **[[plans/a|A]]**", "2. _[B](b.mdx)_", "3. [C](../plans/c.md)", "4. [[plans/a|]]"))).toEqual([]);
+  });
+
+  test("lint runs it on an .mdx page as check `page-chain`, and a page with no chain costs nothing", async () => {
+    expect(checkPageChains("plans/t.mdx", "# T\n\nNo chain.\n")).toEqual([]);
+    const { checkPageText, PAGE_TEXT_LINT_CHECKS } = await import("./lint.ts");
+    expect(PAGE_TEXT_LINT_CHECKS as readonly string[]).toContain("page-chain");
+    expect(checkPageText({ relPath: "plans/t.mdx" }, page("Bare tekst."), []).filter((f) => f.check === "page-chain")).toHaveLength(1);
+  });
+});

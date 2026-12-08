@@ -116,12 +116,19 @@ const SENTENCE_END_RE = /[.!?…][»"”’')\]]?$/u;
  *  first `~~` after the opener closes it, found with one `indexOf` so an
  *  unclosed `~~` costs one scan; a `~~` inside a code span closes it too (an
  *  accepted limitation). */
-function struckLead(text: string): { struck: string; end: number } | null {
+export function struckLead(text: string): { struck: string; end: number } | null {
   if (!text.startsWith("~~")) return null;
   const close = text.indexOf("~~", 2);
   if (close < 0) return null;
   const struck = text.slice(2, close);
   return SENTENCE_END_RE.test(struck.trimEnd()) ? { struck, end: close + 2 } : null;
+}
+
+/** A struck first sentence followed by a reversal word: the rule the chain
+ *  view reads a reversal by, and «Hva som er bestemt» leaves out by (D13). */
+export function hasReversalLead(itemText: string): boolean {
+  const lead = struckLead(itemText);
+  return lead !== null && REVERSAL_FOLLOWER_RE.test(itemText.slice(lead.end));
 }
 
 /** A reversed decision: struck whole, dimmed by the log («superseded by Dn»,
@@ -132,7 +139,7 @@ function reversalOf(e: DecisionLogEntry): { struck: string | null; reversed: boo
   const whole = wholeStrike(e.itemText);
   if (whole !== null) return { struck: whole, reversed: true };
   const lead = struckLead(e.itemText);
-  const reversed = e.dim || (lead !== null && REVERSAL_FOLLOWER_RE.test(e.itemText.slice(lead.end)));
+  const reversed = e.dim || hasReversalLead(e.itemText);
   return { struck: reversed && lead ? lead.struck : null, reversed };
 }
 

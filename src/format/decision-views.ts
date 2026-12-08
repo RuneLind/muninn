@@ -14,8 +14,10 @@ import { nextMovesLanes, type Block } from "./markdown-ast.ts";
 import { escapeHtml } from "./markdown-core.ts";
 import { anchorSlug } from "./query-block.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
-import { DC_VIEW_CLASS, READER_ONLY_ATTR } from "./reader-lens.ts";
-import { analyzeDecisionChains, CHAIN_LABELS, type ChainAnalysis, type DecisionChain } from "./decision-chain.ts";
+import { DC_VIEW_CLASS, DL_COMPACT_SHOWN, DW_VIEW_CLASS, newestFirstOrder, READER_ONLY_ATTR } from "./reader-lens.ts";
+import { analyzeDecisionChains, CHAIN_LABELS, hasReversalLead, struckLead, type ChainAnalysis, type DecisionChain } from "./decision-chain.ts";
+import { decisionWhenLabel, parseDecisionWhen, wholeStrike, type DecisionWhen } from "./genre-lists.ts";
+import { DECISION_ID_RE, type DecisionLogEntry } from "./question.ts";
 import { firstRowPerPr, pageLedgers, type Ledger, type LedgerRow, type PrState } from "./pr-ledger.ts";
 import { visibleText } from "./report-top.ts";
 
@@ -207,6 +209,96 @@ export function prStripHtml(ledgers: Ledger[], language: QuestionLanguage, analy
     `<section class="${DC_VIEW_CLASS} dc-strip" ${READER_ONLY_ATTR} aria-label="${escapeHtml(title)}">` +
     `<div class="dc-title">${escapeHtml(title)}</div>` +
     `<div class="dc-track">${phases}</div><div class="dc-legend">${legend}</div></section>`
+  );
+}
+
+// ── «Hva som er bestemt» (D7 in mimir plan muninn-wiki-effort-line-and-page-chain) ──
+
+/** «Hva som er bestemt» draws at this many decisions in force. */
+export const DECIDED_VIEW_MIN = 3;
+
+export const DECIDED_WORDS: Record<QuestionLanguage, { title: string; showAll: (n: number) => string }> = {
+  en: { title: "What was decided", showAll: (n) => `Show all ${n} in force` },
+  no: { title: "Hva som er bestemt", showAll: (n) => `Vis alle ${n} gjeldende beslutninger` },
+};
+
+/** One decision in force, newest first. `text` is markdown: the item's first
+ *  sentence (`dl-first`). */
+export interface DecidedRow {
+  id: string;
+  text: string;
+  /** `decisionWhenLabel` of the item's tail; null when it has none. */
+  when: string | null;
+}
+
+/** The item's date tail: where `parseDecisionWhen` finds it, else right after
+ *  a struck lead (`~~Old.~~ Ann, 03.04.`), which its own rule does not split. */
+function itemWhen(itemText: string): DecisionWhen | null {
+  const when = parseDecisionWhen(itemText);
+  if (when) return when;
+  const lead = struckLead(itemText);
+  if (!lead) return null;
+  const after = itemText.slice(lead.end);
+  const at = lead.end + after.length - after.trimStart().length;
+  const tail = parseDecisionWhen(itemText.slice(at));
+  return tail ? { ...tail, start: at + tail.start, end: at + tail.end } : null;
+}
+
+/**
+ * The page's decisions in force, newest first: every `D` item of every
+ * DecisionLog less the ones `parseLogItem` dims and the reversed ones (a struck
+ * first sentence, then a reversal word: {@link hasReversalLead}, the chain's
+ * own rule; D13), then the first item left per id — both filters run before
+ * that dedup, so a dimmed or reversed first item never hides a restated live
+ * one — in authored order reversed over all of them joined
+ * ({@link newestFirstOrder}). A row is the
+ * item's first sentence by `firstSentence`, the log's own split
+ * (`decisionFirstSentence`), given the item's text without its date tail. A
+ * struck lead with no reversal word is in force: with nothing after it but the
+ * tail, it is the item's sentence, shown unstruck.
+ */
+export function decidedRows(
+  entries: readonly DecisionLogEntry[],
+  firstSentence: (text: string, id: string) => string,
+): DecidedRow[] {
+  const seen = new Set<string>();
+  const inForce = entries
+    .filter((e) => DECISION_ID_RE.test(e.id) && !e.dim && !hasReversalLead(e.itemText))
+    .filter((e) => !seen.has(e.id) && (seen.add(e.id), true));
+  return newestFirstOrder(inForce.map(() => true)).map((k) => {
+    const e = inForce[k]!;
+    const when = itemWhen(e.itemText);
+    const body = when ? e.itemText.slice(0, when.start).trimEnd() : e.itemText;
+    const text = wholeStrike(body.trim()) ?? firstSentence(body, e.id);
+    return { id: e.id, text, when: when ? decisionWhenLabel(when) : null };
+  });
+}
+
+/** One row: the id (a go-to link the caller retargets, as the chain's), the
+ *  sentence (`html`, rendered by the caller), and who and when. */
+function decidedRowHtml(r: DecidedRow & { html: string }): string {
+  return (
+    `<div class="dw-row" role="listitem"><span class="dw-id">${dcGoLink(r.id, escapeHtml(r.id))}</span>` +
+    `<span class="dw-text">${r.html}</span>` +
+    (r.when ? `<span class="dw-when">${escapeHtml(r.when)}</span>` : "") +
+    `</div>`
+  );
+}
+
+/** «Hva som er bestemt»: the five newest decisions in force as sentences, the
+ *  rest in a `<details>` that opens in place with no script; "" under
+ *  {@link DECIDED_VIEW_MIN} rows. Overview only (`wiki-lens.ts` hides it in All). */
+export function decidedViewHtml(rows: readonly (DecidedRow & { html: string })[], language: QuestionLanguage): string {
+  if (rows.length < DECIDED_VIEW_MIN) return "";
+  const w = DECIDED_WORDS[language];
+  const head = rows.slice(0, DL_COMPACT_SHOWN).map(decidedRowHtml).join("");
+  const rest = rows.slice(DL_COMPACT_SHOWN);
+  const more = rest.length
+    ? `<details class="dw-more"><summary>${escapeHtml(w.showAll(rows.length))}</summary><div class="dw-rows" role="list">${rest.map(decidedRowHtml).join("")}</div></details>`
+    : "";
+  return (
+    `<section class="${DC_VIEW_CLASS} ${DW_VIEW_CLASS}" ${READER_ONLY_ATTR} aria-label="${escapeHtml(w.title)}">` +
+    `<div class="dc-title">${escapeHtml(w.title)}</div><div class="dw-rows" role="list">${head}</div>${more}</section>`
   );
 }
 

@@ -56,6 +56,7 @@ import {
   SR_FOLDED_CLASS,
   SR_SHOWN,
   DL_EXPANDED_CLASS,
+  DW_VIEW_CLASS,
   DL_ORDER_ATTR,
   DL_MORE_CLASS,
   DL_QSTATE_CLASS,
@@ -66,6 +67,7 @@ import {
   LENSES,
   LENS_LABELS,
   MORE_WORDS,
+  newestFirstOrder,
   READER_ONLY_ATTR,
   readStoredLens,
   toggledLens,
@@ -93,6 +95,12 @@ export const FOLD_SIZE_CLASS = "fold-size";
 export const OVERVIEW_HIDDEN: readonly string[] = [`.${CODE_REF_GROUP_CLASS}`];
 
 const HIDDEN_SELECTOR = OVERVIEW_HIDDEN.join(", ");
+
+/** What All hides: «Hva som er bestemt» (D7 in mimir plan
+ *  muninn-wiki-effort-line-and-page-chain) is Overview's alone. */
+export const ALL_HIDDEN: readonly string[] = [`.${DW_VIEW_CLASS}`];
+
+const ALL_HIDDEN_SELECTOR = ALL_HIDDEN.join(", ");
 
 /** What Overview hides in `.wiki-article-head`, the article's preceding
  *  sibling, which the article's lens class cannot reach by descent: the series
@@ -423,15 +431,6 @@ export function decorateDecisionOrder(article: Element, lang: Lang): void {
   });
 }
 
-/** The newest-first order of a list whose items are decisions where
- *  `isDecision` says so: the decisions' slots get the decisions reversed, and
- *  every other item keeps its slot. Returns authored indexes in display order. */
-export function newestFirstOrder(isDecision: readonly boolean[]): number[] {
-  const slots = isDecision.flatMap((d, k) => (d ? [k] : []));
-  const want = isDecision.map((_, k) => k);
-  slots.forEach((k, j) => (want[k] = slots[slots.length - 1 - j]!));
-  return want;
-}
 
 /**
  * D41/D45: a DecisionLog reads newest first in every lens. The decision items
@@ -708,7 +707,7 @@ export function enhanceLens(wrap: ParentNode, opts: LensOptions): void {
   const head = headOf(article);
   const wanted = lensSwitchWanted({
     quietHead: head?.querySelector(`:scope > .${STATUS_LINE_CLASS}`) != null && head.querySelector(`#${ABOUT_ID}`) != null,
-    articleHides: article.querySelector(HIDDEN_SELECTOR) !== null,
+    articleHides: article.querySelector(`${HIDDEN_SELECTOR}, ${ALL_HIDDEN_SELECTOR}`) !== null,
     headHides: head?.querySelector(HEAD_HIDDEN_SELECTOR) != null,
     agentAvailable: opts.agentAvailable,
   });
@@ -944,6 +943,7 @@ function authoredSelectionText(sel: Selection): string | null {
 export function lensCss(): string {
   return `
     .wiki-article.${LENS_CLASS_PREFIX}overview :is(${HIDDEN_SELECTOR}):not(.${PEEK_CLASS} *) { display: none !important; }
+    .wiki-article.${LENS_CLASS_PREFIX}all :is(${ALL_HIDDEN_SELECTOR}):not(.${PEEK_CLASS} *) { display: none !important; }
     ${HEAD_IN_OVERVIEW} :is(${HEAD_HIDDEN_SELECTOR}) { display: none !important; }
     .wiki-article.${LENS_CLASS_PREFIX}agent { display: none !important; }
     .${ROLE_VIEW_CLASS}[hidden] { display: none; }

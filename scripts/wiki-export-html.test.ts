@@ -10,6 +10,12 @@ import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.
 import { twinsHtml } from "../src/dashboard/views/components/wiki-quiet-header.ts";
 import type { WikiListing } from "../src/wiki/core/wiki-filter.ts";
 import { linkCrossWikiPaths } from "../src/wiki/cross-wiki.ts";
+import { paintPageChains } from "../src/dashboard/views/components/wiki-page-chain.ts";
+import { lensCss } from "../src/dashboard/views/components/wiki-lens.ts";
+import { componentBlockCss, decisionViewsCss, pageChainCss } from "../src/format/component-styles.ts";
+import { formatWebHtml } from "../src/web/web-format.ts";
+import { renderWikiHtml } from "../src/wiki/render.ts";
+import type { WikiPageMeta } from "../src/wiki/store.ts";
 import * as lib from "./wiki-export-html-lib.ts";
 import { buildStandaloneHtml, cleanExport, linkFate, selfCheck, sheetSources, type SheetLike } from "./wiki-export-html-lib.ts";
 
@@ -445,5 +451,92 @@ describe("sheetSources", () => {
       { href: "http://localhost:3010/wiki.css", ownerNode: null },
     ];
     expect(await sheetSources(sheets, async () => ".linked{}")).toEqual([".r{}", ".wiki-article-blog{--accent:#8a4a4a;}", "", "", ".linked{}"]);
+  });
+});
+
+/** The driver's pruning, with happy-dom standing in for the page: the rules
+ *  whose selector matches the cleaned head and article or a state copy. */
+function prunedCss(css: string, c: { headHtml: string; articleHtml: string }): string {
+  const tree = lib.parseCss(css);
+  const probe = docOf(`<div id="articleWrap">${[c.headHtml, c.articleHtml, ...lib.stateVariants(c.articleHtml), ...lib.headVariants(c.headHtml)].join("\n")}</div>`);
+  const matched = lib.selectorCandidates(tree).filter((sel) => {
+    try {
+      return probe.querySelectorAll(sel).length > 0;
+    } catch {
+      return false;
+    }
+  });
+  return lib.assembleCss(tree, new Set(matched));
+}
+
+// D5 and D7 in mimir plan muninn-wiki-effort-line-and-page-chain. Synthetic pages.
+describe("export: the painted <PageChain> path", () => {
+  test("the path renders as the reader painted it, and its rules survive the CSS pruning", () => {
+    const meta = (n: string) => ({ name: n, relPath: `plans/${n}.mdx`, title: n }) as WikiPageMeta;
+    const md = '<PageChain title="Kjeden">\n\n1. [[plans/a|Alfa, 22.09]]\n2. [[plans/b|Beta, 23.09]]\n3. [[plans/c|Gamma, 29.09]]\n4. [[plans/borte|Borte]]\n\n</PageChain>';
+    const doc = docOf(`<div class="wiki-article lens-all">${renderWikiHtml(md, (t) => (t === "plans/borte" ? undefined : meta(t.slice(6))))}</div>`);
+    const art = doc.querySelector(".wiki-article")!;
+    paintPageChains(art, { pages: [{ relPath: "plans/a.mdx", plan_status: "shipped" }, { relPath: "plans/c.mdx", plan_status: "in-flight" }, { relPath: "plans/b.mdx", plan_status: "blocked" }], currentRelPath: "plans/b.mdx", lang: "no" });
+    const cleaned = cleanExport({ headHtml: head, articleHtml: art.outerHTML, darkSvgs: [], readerOrigin: READER });
+    const out = docOf(cleaned.articleHtml);
+    expect(out.querySelector(".pc-head")?.textContent).toBe("siden er nr. 2 av 4 · neste: Gamma");
+    expect(Array.from(out.querySelectorAll(".pc-stop"), (s) => s.className)).toEqual([
+      "pc-stop pc-s-shipped",
+      "pc-stop pc-s-blocked here",
+      "pc-stop pc-s-in-flight",
+      "pc-stop pc-s-none pc-missing",
+    ]);
+    // Links into the reader are dead in the file, their text kept.
+    expect(out.querySelector(".pc-stop a.pc-label")?.hasAttribute("href")).toBe(false);
+    expect(out.querySelector(".pc-stop a.pc-label")?.textContent).toBe("Alfa");
+    const css = prunedCss(componentBlockCss(".wiki-article") + pageChainCss(".wiki-article"), cleaned);
+    for (const rule of [
+      ".wiki-article .page-chain.pc-painted > .pc-list { display: none; }",
+      ".wiki-article .pc-stop.pc-s-in-flight > .pc-dot { background: var(--accent); }",
+      ".wiki-article .pc-stop.pc-s-blocked > .pc-dot { background: var(--status-warning); }",
+      ".wiki-article .pc-stop.pc-s-shipped > .pc-dot { background: var(--status-success); }",
+      ".wiki-article .pc-stop.here > .pc-dot { outline: 2px solid var(--text-primary); outline-offset: 2px; }",
+      ".wiki-article .pc-stop.pc-missing > .pc-label { color: var(--text-muted); }",
+      // The narrow layout (390 px): the dot in its own column, the date below it.
+      "@container pc-path (max-width: 34rem) {",
+      ".wiki-article .pc-stop > .pc-dot { grid-column: 1; grid-row: 1; justify-self: center; margin: 0.2rem 0 0; }",
+      ".wiki-article .pc-stop:first-child::before { top: 0.6rem; left: calc(0.5rem - 1px); }",
+    ])
+      expect(css.replace(/\s+/g, " ")).toContain(rule);
+  });
+});
+
+describe("export: «Hva som er bestemt» from Overview to All", () => {
+  const md = ["<StatusRows>", "", "- **Status:** i gang", "", "</StatusRows>", "", "<DecisionLog>", "", ...[1, 2, 3].map((n) => `- **D${n}** — Valg ${n} er tatt.`), "", "</DecisionLog>"].join("\n");
+  const capture = () => cleanExport({ headHtml: head, articleHtml: `<div class="wiki-article lens-overview">${formatWebHtml(md, { reader: true, views: true, language: "no" })}</div>`, darkSvgs: [], readerOrigin: READER, lang: "no" });
+
+  test("captured in Overview, the file starts in Overview with the view, and keeps All's rule that hides it", () => {
+    const cleaned = capture();
+    expect(docOf(cleaned.articleHtml).querySelector(".wiki-article.lens-overview .dw-view")).not.toBeNull();
+    const css = prunedCss(lensCss() + decisionViewsCss(".wiki-article"), cleaned).replace(/\s+/g, " ");
+    expect(css).toContain(".wiki-article.lens-all :is(.dw-view):not(.wiki-ref-peek *) { display: none !important; }");
+    expect(css).toContain(".wiki-article .dw-row {");
+  });
+
+  test("the file's lens switch moves the article to All, where that rule applies", () => {
+    const cleaned = capture();
+    const html = buildStandaloneHtml({ title: "t", description: "", css: "", ...cleaned, source: "w/p", date: "d", lang: "no" });
+    const w = new Window();
+    w.document.documentElement.innerHTML = html.replace(/^<!DOCTYPE html>\s*<html[^>]*>|<\/html>\s*$/gi, "");
+    // The exporter's own script, run against this document (happy-dom runs no script it parses).
+    const script = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+    new Function("document", "window", script)(w.document, w);
+    const all = w.document.querySelector('.wiki-lens-switch [data-lens="all"]') as unknown as HTMLButtonElement;
+    expect(all).not.toBeNull();
+    all.click();
+    const art = w.document.querySelector(".wiki-article")!;
+    expect(art.classList.contains("lens-all")).toBe(true);
+    expect(art.querySelector(".dw-view")?.matches(".wiki-article.lens-all :is(.dw-view)")).toBe(true);
+  });
+
+  test("without the All copy the rule would have been pruned (why stateVariants carries it)", () => {
+    const variants = lib.stateVariants(capture().articleHtml);
+    expect(variants.some((v) => /class="wiki-article[^"]*\blens-all\b/.test(v))).toBe(true);
+    expect(variants.some((v) => /class="wiki-article[^"]*\blens-overview\b/.test(v))).toBe(true);
   });
 });

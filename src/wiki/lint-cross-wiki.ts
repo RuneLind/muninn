@@ -106,7 +106,7 @@ export async function crossWikiLint(
     if (!namesATarget(content, targets)) return out;
     let spans: CrossWikiSpan[] = [];
     try {
-      renderWikiHtml(content, index.resolve, { stripTitle: meta.title, crossWiki: targets, onCrossWikiSpans: (s) => (spans = s) });
+      renderWikiHtml(content, index.resolve, { stripTitle: meta.title, relPath: meta.relPath, crossWiki: targets, onCrossWikiSpans: (s) => (spans = s) });
     } catch (err) {
       log.warn("cross-wiki lint: rendering {relPath} failed; its spans are not checked: {error}", {
         relPath: meta.relPath,

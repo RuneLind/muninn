@@ -54,6 +54,8 @@ Rules and traps about one function stay in their section of the notes; ` [trap]`
 - Report blocks — `Fold summary=`, `Callout resolved=`, `<Historic>`, line-ref chips [trap]
 - `<NextMoves>` / `<Lane>` — who has the next move [trap]
 - Decision chain and PR strip (`views`, the reader's page render only) [trap]
+- «Hva som er bestemt» (`views`, the reader's page render only)
+- `<PageChain title>` — a hand-written chain of pages
 - Question grid (`views`, the reader's page render only) [trap]
 - `<Chart kind>` — a chart over the pipe table it wraps (MDX visual components PR 3)
 - `<RuleTree title outcomes>` — a rule drawn as a tree over the list it wraps (MDX visual components PR 4)
