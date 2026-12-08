@@ -1177,8 +1177,12 @@ export function toListing(
   // `owns`, `related`, `relatedSkipped` and `relatedAmbiguous` are INDEX-ONLY,
   // stripped on every caller and opted in by none: the work-thread evidence
   // (`index.work.evidence`) is the one reader, and it ships its own witnesses.
+  //
+  // `summary` (a source stub's Jira summary) is stripped on every caller: it
+  // already rides `displayTitle` (`<key> · <summary>`). `rawType` rides along.
   const {
     desc,
+    summary,
     pubDate,
     sessions,
     prs,
@@ -1198,6 +1202,7 @@ export function toListing(
     ...rest
   } = meta;
   void pubDate;
+  void summary;
   void children;
   void prRefs;
   void owns;

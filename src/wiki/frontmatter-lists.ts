@@ -145,6 +145,27 @@ export function readStringList(content: string, key: string, lineRe: RegExp): st
 }
 
 /**
+ * A top-level string scalar, decoded as YAML decodes it (`\"` and `\\` escapes,
+ * `''`, a trailing comment, a folded or literal block), with every whitespace
+ * run collapsed to one space; `undefined` for a missing key or any value that
+ * is not a string. Falls back to the key's entry alone as {@link readStringList} does.
+ */
+export function readStringScalar(content: string, key: string, lineRe: RegExp): string | undefined {
+  const fm = Frontmatter.of(content);
+  if (!fm) return undefined;
+  let value: unknown;
+  const whole = fm.whole();
+  if (whole) value = whole[key];
+  else {
+    const { at, lines } = fm.entry(lineRe);
+    if (at < 0) return undefined;
+    value = yamlMap(lines.join("\n"))?.[key];
+  }
+  if (typeof value !== "string") return undefined;
+  return value.replace(/\s+/g, " ").trim() || undefined;
+}
+
+/**
  * Reserved wiki-infrastructure basenames, any folder, any case — never real
  * content pages. Matches the gardener's `FORBIDDEN_BASENAMES`
  * (`src/gardener/draft.ts`), `.mdx` twins included (the source-page drafter

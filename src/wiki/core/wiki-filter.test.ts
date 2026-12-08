@@ -562,3 +562,21 @@ function withWork(
     },
   });
 }
+
+test("shortGraphLabel: a source-stub label `<key> · <summary>` with a `/` in the summary keeps its key", () => {
+  // Synthetic: the summary's `/` is prose, not a `<prefix>/<stem>` separator.
+  const label = "DEMO-6731 · Steps for posted worker/ self-employed person";
+  const short = shortGraphLabel(label, 15, true);
+  expect(short.startsWith("DEMO-6731")).toBe(true);
+  expect(short).toBe("DEMO-6731 · St…");
+  // A colliding page's `<prefix>/<stem>` keeps its stem, unchanged.
+  expect(shortGraphLabel("-Users-rune-source/MEMORY", 15)).toBe("-Users-…/MEMORY");
+  // A `·` after the last `/` is in the stem, so the slash still separates.
+  expect(shortGraphLabel("projects-long-name/A · B", 15)).toBe("projects…/A · B");
+});
+
+test("shortGraphLabel: a NON-stub label with ` · ` before its last `/` still keeps its stem", () => {
+  // The stub front-clip is keyed on the page being a stub, never on the label text.
+  expect(shortGraphLabel("Plans · 2026/MEMORY", 15)).toBe("Plans ·…/MEMORY");
+  expect(shortGraphLabel("Plans · 2026/MEMORY", 15, false).endsWith("/MEMORY")).toBe(true);
+});

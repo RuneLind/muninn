@@ -32,7 +32,9 @@ import {
 } from "./store.ts";
 import { parseBlocks, type Block } from "../format/markdown-ast.ts";
 import { SWEEP_THRESHOLD } from "./git-dates.ts";
-import { DEFAULT_ACTIVITY_WEIGHTS } from "../dashboard/views/components/wiki-activity-rank.ts";
+import { DEFAULT_ACTIVITY_WEIGHTS, rankActivity, workedGateFor } from "../dashboard/views/components/wiki-activity-rank.ts";
+import { toListing } from "../dashboard/routes/wiki-routes.ts";
+import { filterPages, timelineGroups, type WikiFilters, type WikiListing } from "./core/wiki-filter.ts";
 import { DEFAULT_CULL_LABELS } from "../dashboard/views/components/wiki-cull-view.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 
@@ -2753,5 +2755,166 @@ describe("buildWikiIndex — prRefs", () => {
     const index = await buildWikiIndex(root);
     expect(index.resolve("A")!.prRefs).toEqual(["RuneLind/muninn#543", "RuneLind/muninn#550"]);
     expect(index.resolve("B")!.prRefs).toBeUndefined();
+  });
+});
+
+describe("buildWikiIndex — source-stub pages (synthetic fixtures)", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await testTempDir(path.join(tmpdir(), "wiki-stub-"));
+    await mkdir(path.join(root, "sources/jira"), { recursive: true });
+    await mkdir(path.join(root, "sources/confluence"), { recursive: true });
+    await mkdir(path.join(root, "concepts"), { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("a Jira stub with a summary lists as `<key> · <summary>` and keeps its title", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-12.md"),
+      '---\ntype: source-stub\nsource: jira\nkey: DEMO-12\ntitle: "DEMO-12"\nsummary: "Widgets sort twice"\n---\n\n# DEMO-12\n\nWidgets sort twice\n',
+    );
+    await Bun.write(path.join(root, "concepts/widget.md"), "---\ntype: concept\n---\n\nSee [[DEMO-12]].\n");
+    const index = await buildWikiIndex(root);
+    const stub = index.pages.find((p) => p.relPath === "sources/jira/DEMO-12.md")!;
+    expect(stub.title).toBe("DEMO-12");
+    expect(stub.displayTitle).toBe("DEMO-12 · Widgets sort twice");
+    expect(stub.rawType).toBe("source-stub");
+    expect(stub.summary).toBe("Widgets sort twice");
+    expect(stub.type).toBe("source");
+    // The wikilink still resolves through the key.
+    expect(index.resolve("DEMO-12")!.relPath).toBe("sources/jira/DEMO-12.md");
+  });
+
+  test("with no `key:` the title is the key", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-7.md"),
+      '---\ntype: source-stub\ntitle: "DEMO-7"\nsummary: "Gadget"\n---\n\nBody.\n',
+    );
+    const index = await buildWikiIndex(root);
+    expect(index.pages[0]!.displayTitle).toBe("DEMO-7 · Gadget");
+  });
+
+  test("a Confluence stub (no summary) keeps its title; a real source carries no rawType", async () => {
+    await Bun.write(
+      path.join(root, "sources/confluence/100 — Some page.md"),
+      '---\ntype: source-stub\nsource: confluence\npage_id: "100"\ntitle: "Some page"\n---\n\nBody.\n',
+    );
+    await Bun.write(path.join(root, "sources/real.md"), "---\ntype: source\nsummary: not a stub\n---\n\nBody.\n");
+    const index = await buildWikiIndex(root);
+    const conf = index.pages.find((p) => p.relPath.startsWith("sources/confluence/"))!;
+    expect(conf.title).toBe("Some page");
+    expect(conf.displayTitle).toBeUndefined();
+    expect(conf.rawType).toBe("source-stub");
+    expect(conf.summary).toBeUndefined();
+    const real = index.pages.find((p) => p.relPath === "sources/real.md")!;
+    expect(real.rawType).toBeUndefined();
+    expect(real.summary).toBeUndefined();
+    expect(real.displayTitle).toBeUndefined();
+  });
+
+  test("a stub label survives a stem collision; the other page still gets its prefix", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-3.md"),
+      '---\ntype: source-stub\nkey: DEMO-3\ntitle: "DEMO-3"\nsummary: "Thing"\n---\n\nBody.\n',
+    );
+    await Bun.write(path.join(root, "concepts/DEMO-3.md"), "Body.\n");
+    const index = await buildWikiIndex(root);
+    expect(index.pages.find((p) => p.relPath === "sources/jira/DEMO-3.md")!.displayTitle).toBe("DEMO-3 · Thing");
+    expect(index.pages.find((p) => p.relPath === "concepts/DEMO-3.md")!.displayTitle).toBe("concepts/DEMO-3");
+  });
+
+  test("an UNQUOTED summary labels with its text as written, YAML or not", async () => {
+    const stub = (key: string, summaryLine: string) =>
+      Bun.write(path.join(root, `sources/jira/${key}.md`), `---\ntype: source-stub\nkey: ${key}\ntitle: "${key}"\n${summaryLine}\nstatus: "Open"\n---\n\nBody.\n`);
+    const cases: Record<string, string> = {
+      "DEMO-11": "Saksbehandling: vis feil",
+      "DEMO-12": "Fix issue #123 now",
+      "DEMO-13": "[BUG] crash on save",
+      "DEMO-14": "1.0",
+      "DEMO-15": "*Viktig* endring",
+      "DEMO-16": "!important fix",
+      "DEMO-17": "0x10",
+      "DEMO-18": "null",
+      // Opens with a quote, so YAML reads it, and rejects it: the plain value stands.
+      "DEMO-19": '"Quoted" then more',
+    };
+    for (const [key, text] of Object.entries(cases)) await stub(key, `summary: ${text}`);
+    const index = await buildWikiIndex(root);
+    for (const [key, text] of Object.entries(cases)) {
+      expect(index.pages.find((p) => p.relPath === `sources/jira/${key}.md`)!.displayTitle).toBe(`${key} · ${text}`);
+    }
+  });
+
+  test("a quoted summary is still decoded when the rest of the frontmatter is not valid YAML", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-21.md"),
+      '---\ntype: source-stub\nkey: DEMO-21\ntitle: "DEMO-21"\nsummary: "Say \\"hi\\" now"\nbroken: [unclosed\n---\n\nBody.\n',
+    );
+    const index = await buildWikiIndex(root);
+    expect(index.pages.find((p) => p.relPath === "sources/jira/DEMO-21.md")!.displayTitle).toBe('DEMO-21 · Say "hi" now');
+  });
+
+  test("a summary's YAML escapes, quoting, comment and block scalar are decoded for the label", async () => {
+    const stub = (key: string, summaryLines: string) =>
+      Bun.write(path.join(root, `sources/jira/${key}.md`), `---\ntype: source-stub\nkey: ${key}\ntitle: "${key}"\n${summaryLines}\nstatus: "Open"\n---\n\nBody.\n`);
+    await stub("DEMO-1", 'summary: "Hide case type \\"APPEAL\\" and C:\\\\tmp"');
+    await stub("DEMO-2", "summary: 'It''s fine'");
+    await stub("DEMO-3", 'summary: "Quoted" # a comment');
+    await stub("DEMO-4", "summary: >-\n  Folded over\n  two lines");
+    await stub("DEMO-5", "summary: |\n  Literal\n  block");
+    await stub("DEMO-6", "summary: Plain words");
+    const index = await buildWikiIndex(root);
+    const label = (key: string) => index.pages.find((p) => p.relPath === `sources/jira/${key}.md`)!.displayTitle;
+    expect(label("DEMO-1")).toBe('DEMO-1 · Hide case type "APPEAL" and C:\\tmp');
+    expect(label("DEMO-2")).toBe("DEMO-2 · It's fine");
+    expect(label("DEMO-3")).toBe("DEMO-3 · Quoted");
+    expect(label("DEMO-4")).toBe("DEMO-4 · Folded over two lines");
+    expect(label("DEMO-5")).toBe("DEMO-5 · Literal block");
+    expect(label("DEMO-6")).toBe("DEMO-6 · Plain words");
+  });
+
+  test("a page paired to a stub (an .html twin, a superseded page) keeps its own Activity row", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-9.md"),
+      '---\ntype: source-stub\nkey: DEMO-9\ntitle: "DEMO-9"\nsummary: "Thing"\n---\n\nBody.\n',
+    );
+    await Bun.write(path.join(root, "sources/jira/DEMO-9.html"), "<html><head><title>DEMO-9 report</title></head><body>x</body></html>");
+    await Bun.write(path.join(root, "sources/jira/old.md"), "---\ntype: concept\nsuperseded_by: [[DEMO-9]]\n---\n\nRetired.\n");
+    const index = await buildWikiIndex(root);
+    const listing = index.pages.map((p) => toListing(index, p) as unknown as WikiListing);
+    // The fixture is the shape the finding names: both children hang on the stub.
+    expect(listing.find((p) => p.relPath === "sources/jira/DEMO-9.html")!.parent).toBe("sources/jira/DEMO-9.md");
+    expect(listing.find((p) => p.relPath === "sources/jira/old.md")!.parent).toBe("sources/jira/DEMO-9.md");
+    const ranked = rankActivity(listing, { ...DEFAULT_ACTIVITY_WEIGHTS, rows: 50 }, Date.now()).map((r) => r.page.relPath);
+    expect(ranked.sort()).toEqual(["sources/jira/DEMO-9.html", "sources/jira/old.md"]);
+  });
+
+  test("through the listing: Activity and the Timeline drop every stub; search and the list keep them", async () => {
+    const stub = (rel: string, fm: string) => Bun.write(path.join(root, rel), `---\ntype: source-stub\n${fm}\n---\n\nBody.\n`);
+    await stub("sources/jira/DEMO-1.md", 'key: DEMO-1\ntitle: "DEMO-1"\nsummary: "Frobnicate the widget"');
+    await stub("sources/confluence/2 — Page.md", 'title: "Confluence page"');
+    await Bun.write(path.join(root, "concepts/live.md"), "---\ntype: concept\n---\n\nBody.\n");
+    const index = await buildWikiIndex(root);
+    const listing = index.pages.map((p) => toListing(index, p) as unknown as WikiListing);
+    const jira = listing.find((p) => p.relPath === "sources/jira/DEMO-1.md")!;
+    expect(jira.rawType).toBe("source-stub");
+    expect(jira.displayTitle).toBe("DEMO-1 · Frobnicate the widget");
+    // `summary` is index-only: `displayTitle` already carries it.
+    expect("summary" in jira).toBe(false);
+
+    const now = Date.now();
+    const weights = { ...DEFAULT_ACTIVITY_WEIGHTS, rows: 50 };
+    const ranked = rankActivity(listing, weights, now).map((r) => r.page.relPath);
+    expect(ranked).toEqual(["concepts/live.md"]);
+    expect(workedGateFor(listing, weights, now).candidates).toBe(1);
+
+    const tl = Object.values(timelineGroups(listing, now)).flat().map((r) => r.p.relPath);
+    expect(tl).toEqual(["concepts/live.md"]);
+
+    const none: WikiFilters = { q: "", domain: "", folder: "", type: "", tag: "", status: "", followups: "", waiting: "", project: "", jira: "" };
+    expect(filterPages(listing, none)).toHaveLength(3);
+    expect(filterPages(listing, { ...none, q: "frobnicate" }).map((p) => p.relPath)).toEqual(["sources/jira/DEMO-1.md"]);
   });
 });
