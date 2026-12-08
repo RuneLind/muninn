@@ -62,8 +62,9 @@ const fold = (s: string): string => s.normalize("NFC").toLowerCase();
  * case- and NFC-insensitively and takes the entry's on-disk name, as the
  * reader's case-folding `resolveRelPath` does; `.md` beats `.mdx` for one stem
  * whichever the token wrote (the index's precedence). A dot or `node_modules`
- * folder, a reserved basename (`index`/`log`/`CLAUDE`) and a path outside the
- * reader config's `include` are no page, as in `scanWikiRelPaths`.
+ * folder and a path outside the reader config's `include` are no page. A
+ * reserved bookkeeping page (`index`/`log`/`CLAUDE`) is never a plan, by
+ * choice: the reader serves it (`plans/index.md` is a page), but it is no plan.
  */
 function planPageOf(root: string, include: readonly string[], listDir: ListDir): CrossWikiTarget["page"] {
   const globs = include.map((p) => new Bun.Glob(p));

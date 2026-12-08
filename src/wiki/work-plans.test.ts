@@ -107,6 +107,25 @@ describe("resolveSessionPlans: the relPath the plan wiki's reader serves", () =>
     expect(plans.get("b")?.relPath).toBe("plans/x.md");
   });
 
+  test("a folder on disk in NFC and a file in NFD resolve from a token in either form, to the on-disk spelling", async () => {
+    clearCrossWikiAliasMemo();
+    const dir = "år".normalize("NFC");
+    const file = "å-plan.mdx".normalize("NFD");
+    const code = wiki("code-wiki-p2g", { [`plans/${dir}/${file}`]: PLAN });
+    const own = wiki("own-wiki-p2g", {});
+    const tok = (form: "NFC" | "NFD") => `${code.root}/plans/${"år".normalize(form)}/${"å-plan.mdx".normalize(form)}`;
+    const plans = await resolveSessionPlans(
+      [
+        { id: "a", title: `see ${tok("NFC")}` },
+        { id: "b", title: `see ${tok("NFD")}` },
+      ],
+      [own, code],
+      own.root,
+    );
+    expect(plans.get("a")?.relPath).toBe(`plans/${dir}/${file}`);
+    expect(plans.get("b")?.relPath).toBe(`plans/${dir}/${file}`);
+  });
+
   test("reserved bookkeeping pages, hidden folders and pages outside the reader's include name no plan", async () => {
     clearCrossWikiAliasMemo();
     const code = wiki("code-wiki-p2f", {

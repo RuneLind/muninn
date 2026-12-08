@@ -292,7 +292,9 @@ export interface WorkFocusResult {
 
 /** A plan thread's key: `plan:<wiki>:<relPath>`. A page relPath could in
  *  principle spell the same string (a folder named `plan:<wiki>:plans`); no
- *  wiki has one, and the two would then share a fold key, nothing more. */
+ *  wiki has one. If one did, the two threads would merge wherever a map is
+ *  keyed by thread key: the fold key, the contribution rows' thread column,
+ *  the boundaries' split map and the rail's `bounded`/`server` maps. */
 export function workPlanKey(plan: Pick<WorkPlanRef, "wiki" | "relPath">): string {
   return `plan:${plan.wiki}:${plan.relPath}`;
 }
@@ -934,12 +936,12 @@ function buildThreads(
   };
 }
 
-/** The plan a thread is keyed on: the one most of its sessions name, a tie
- *  going to the plan of the earliest session (then the smaller key), and only
- *  when that plan's sessions are at least half the thread's; otherwise the
- *  thread keeps its page key and name, so one late session naming a plan does
- *  not re-key a page-joined thread. Two plans meet in one thread only when a
- *  shared focus page joined their sessions. */
+/** The plan a thread is keyed on: any session naming a plan keys it, and of
+ *  several plans the one most of its sessions name wins, a tie going to the
+ *  plan of the earliest session (then the smaller key). No share threshold: a
+ *  long page thread one session of which names a plan takes the plan, because
+ *  a threshold makes the key flap as the session window slides. Two plans meet
+ *  in one thread only when a shared focus page joined their sessions. */
 function threadPlan(sessions: ReadonlySet<WorkSession>): WorkPlanRef | undefined {
   const tally = new Map<string, { plan: WorkPlanRef; n: number; first: number }>();
   for (const s of sessions) {
@@ -955,7 +957,7 @@ function threadPlan(sessions: ReadonlySet<WorkSession>): WorkPlanRef | undefined
   for (const [k, t] of tally) {
     if (!best || t.n > best.n || (t.n === best.n && (t.first < best.first || (t.first === best.first && k < best.k)))) best = { k, ...t };
   }
-  return best && best.n * 2 >= sessions.size ? best.plan : undefined;
+  return best?.plan;
 }
 
 /** The thread order score at `now` from the shipped per-page events — the

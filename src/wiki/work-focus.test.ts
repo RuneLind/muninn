@@ -1019,7 +1019,21 @@ describe("threads by plan (fag-wiki-areas P2)", () => {
     expect(r.threads[0]!.plan).toEqual(PLAN);
   });
 
-  test("one plan-naming session in a page-joined thread of six does not re-key or rename it", () => {
+  test("plain sessions outnumbering the plan sessions on the same page leave the plan key", () => {
+    const r = run(
+      [
+        withPlan(sess("s1", [f("c/a.md", 5, T(60))]), PLAN),
+        withPlan(sess("s2", [f("c/a.md", 5, T(50))]), PLAN),
+        sess("s3", [f("c/a.md", 5, T(40))]),
+        sess("s4", [f("c/a.md", 5, T(30))]),
+        sess("s5", [f("c/a.md", 5, T(20))]),
+      ],
+      PAGES,
+    );
+    expect(r.threads.map((t) => [t.key, t.plan, t.sessions.length])).toEqual([[workPlanKey(PLAN), PLAN, 5]]);
+  });
+
+  test("one plan session in a five-session page thread keys it on the plan (the declared trade-off)", () => {
     const r = run(
       [
         sess("s1", [f("c/a.md", 5, T(60))]),
@@ -1031,32 +1045,7 @@ describe("threads by plan (fag-wiki-areas P2)", () => {
       ],
       PAGES,
     );
-    expect(r.threads).toHaveLength(1);
-    expect(r.threads[0]!.key).toBe("c/a.md");
-    expect(r.threads[0]!.plan).toBeUndefined();
-    expect(r.threads[0]!.sessions).toHaveLength(6);
-  });
-
-  test("the plan keys the thread when its sessions are at least half: 2 of 4 yes, 1 of 3 no", () => {
-    const half = run(
-      [
-        sess("s1", [f("c/a.md", 5, T(40))]),
-        sess("s2", [f("c/a.md", 5, T(30))]),
-        withPlan(sess("s3", [f("c/a.md", 5, T(20))]), PLAN),
-        withPlan(sess("s4", [f("c/a.md", 5, T(10))]), PLAN),
-      ],
-      PAGES,
-    );
-    expect(half.threads.map((t) => [t.key, t.plan?.title])).toEqual([[workPlanKey(PLAN), PLAN.title]]);
-    const third = run(
-      [
-        sess("s1", [f("c/a.md", 5, T(30))]),
-        sess("s2", [f("c/a.md", 5, T(20))]),
-        withPlan(sess("s3", [f("c/a.md", 5, T(10))]), PLAN),
-      ],
-      PAGES,
-    );
-    expect(third.threads.map((t) => [t.key, t.plan?.title])).toEqual([["c/a.md", undefined]]);
+    expect(r.threads.map((t) => [t.key, t.plan, t.sessions.length])).toEqual([[workPlanKey(PLAN), PLAN, 6]]);
   });
 
   test("a tie between two plans goes to the earliest session's plan", () => {
