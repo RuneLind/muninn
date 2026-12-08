@@ -139,7 +139,7 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
-import { adoptRailListing, chooseReaderLens, reresolveRailLens } from "./wiki-rail-lens.ts";
+import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
 import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
@@ -1382,7 +1382,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   // stem, and `?name=` would serve/describe whichever registered first.
   const src = withWiki("/api/wiki/html?relPath=" + encodeURIComponent(m.relPath));
   document.getElementById("articleWrap")!.innerHTML =
-    articleHeadHtml(m) +
+    articleHeadHtml(m, undefined, railLanguage()) +
     `<iframe class="wiki-explainer-frame" src="${esc(src)}" sandbox="${EXPLAINER_SANDBOX}" title="${esc(m.title)}"></iframe>`;
   // No lens on an explainer: «Om siden» stays open and the tools inline.
   wireAbout(document.getElementById("articleWrap")!);

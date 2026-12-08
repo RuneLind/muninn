@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { articleHeadHtml } from "../src/dashboard/views/components/wiki-browser.ts";
+import { headDatesHtml } from "../src/dashboard/views/components/wiki-head-dates.ts";
 import { twinsHtml } from "../src/dashboard/views/components/wiki-quiet-header.ts";
 import type { WikiListing } from "../src/wiki/core/wiki-filter.ts";
 import { linkCrossWikiPaths } from "../src/wiki/cross-wiki.ts";
@@ -55,6 +56,44 @@ const docOf = (body: string) => {
   doc.body.innerHTML = body;
   return doc as unknown as Document;
 };
+
+// F3 on #964: D9 drops «· upd» from the head on the worked day because the
+// bar names that day; the export keeps the head and never the bar, so it
+// must show the updated day again. `workedAxisOn` is false at this module's
+// scope, so the head's span is rebuilt as the reader builds it with the
+// worked axis on and worked = updated (`headDatesHtml`, the one builder).
+describe("cleanExport: the head's dates with the worked axis on", () => {
+  const UPDATED = "2026-03-14";
+  const workedHead = (created?: string) => {
+    const listing = { name: "lykt", title: "T", type: "plan", tags: [], aliases: [], relPath: "plans/lykt.mdx", linkCount: 0, backlinkCount: 0, ...(created ? { created } : {}), updated: UPDATED } as unknown as WikiListing;
+    const reader = articleHeadHtml(listing, false, "no");
+    const span = /<span class="wiki-dates"[^>]*>.*?<\/span>(?=<)/.exec(reader)?.[0];
+    expect(span).toBeTruthy();
+    return reader.replace(span!, headDatesHtml(listing, UPDATED, "no"));
+  };
+  /** The span's text a reader of the file sees: no `hidden` element on its way up. */
+  const shownDates = (headHtml: string) => {
+    const doc = docOf(headHtml);
+    const span = doc.querySelector(".wiki-dates")!;
+    const shown = (el: Element): string =>
+      Array.from(el.childNodes)
+        .map((n) => (n.nodeType === 3 ? n.textContent : (n as Element).hasAttribute("hidden") ? "" : shown(n as Element)))
+        .join("");
+    return span.hasAttribute("hidden") ? "" : shown(span);
+  };
+
+  test("a page with no created date: the reader hides the span, the export shows «upd <date>»", () => {
+    const h = workedHead();
+    expect(shownDates(h)).toBe("");
+    expect(shownDates(cleanExport({ ...captured(), headHtml: h }).headHtml)).toBe(` · upd ${UPDATED}`);
+  });
+
+  test("a page with a created date: the export shows both, as before D9", () => {
+    const h = workedHead("2026-02-01");
+    expect(shownDates(h)).toBe("2026-02-01");
+    expect(shownDates(cleanExport({ ...captured(), headHtml: h }).headHtml)).toBe(`2026-02-01 · upd ${UPDATED}`);
+  });
+});
 
 describe("cleanExport: reader chrome", () => {
   test("removes the staleness pills, the provenance (session cost) strip and the walkthrough button", () => {

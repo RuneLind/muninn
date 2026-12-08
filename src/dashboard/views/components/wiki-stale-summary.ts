@@ -69,9 +69,9 @@ export function staleRailBadgeHtml(c: StalePageCounts | undefined): string {
 
 /** The pill's own words (D8 in mimir `plans/muninn-wiki-effort-line-and-page-chain`):
  *  its action, and the zero form with the linking-pages count it moves into the `title`. */
-const PILL_WORDS: Record<QuestionLanguage, { open: string; zero: string; toCheck: (n: number) => string }> = {
-  no: { open: "Åpne STALE-fanen", zero: "0 utdaterte statuslinjer", toCheck: (n) => `${n} lenkende ${n === 1 ? "side" : "sider"} å sjekke` },
-  en: { open: "Open the STALE tab", zero: "0 stale status lines", toCheck: (n) => `${n} linking page${n === 1 ? "" : "s"} to check` },
+const PILL_WORDS: Record<QuestionLanguage, { open: string; zero: string; toCheck: (n: number) => string; inReview: (n: number) => string }> = {
+  no: { open: "Åpne STALE-fanen", zero: "0 utdaterte statuslinjer", toCheck: (n) => `${n} lenkende ${n === 1 ? "side" : "sider"} å sjekke`, inReview: (n) => `${n} ${n === 1 ? "rettelse" : "rettelser"} til gjennomgang` },
+  en: { open: "Open the STALE tab", zero: "0 stale status lines", toCheck: (n) => `${n} linking page${n === 1 ? "" : "s"} to check`, inReview: inReviewText },
 };
 
 /** The article head's pill, from the open page's report: "" until it loads
@@ -86,14 +86,16 @@ export function stalePillHtml(r: StaleReportView | null | undefined, lang: Quest
   const unknown = c.verdicts === "unavailable";
   const none = !staleCountsShown(c);
   const review = Number(c.inReview) || 0;
-  const w = PILL_WORDS[lang] ?? PILL_WORDS.en;
   // `none` already implies known verdicts; the check stays so the rule reads as D8 states it.
   const zero = none && !unknown;
+  // One pill, one language: only the zero form follows the wiki; every other
+  // form is today's English, text and title (F5 on #964).
+  const w = (zero && PILL_WORDS[lang]) || PILL_WORDS.en;
   const title = zero ? `${w.zero} · ${w.toCheck(c.toCheck)} · ${w.open}` : w.open;
   return (
     `<button type="button" class="wiki-stale-pill${none ? " none" : ""}" data-stale-pill="${staleCountsToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="${esc(title)}">` +
     esc(zero ? w.zero : staleCountsText(c)) +
-    (review ? ` <span class="wiki-stale-pill-review" data-stale-pill-review="${review}">⧗ ${esc(inReviewText(review))}</span>` : "") +
+    (review ? ` <span class="wiki-stale-pill-review" data-stale-pill-review="${review}">⧗ ${esc(w.inReview(review))}</span>` : "") +
     `</button>`
   );
 }

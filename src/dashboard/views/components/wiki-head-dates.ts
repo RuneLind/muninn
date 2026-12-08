@@ -6,8 +6,12 @@
  * The span reads «<created> · upd <updated>». When the page's worked day (the
  * listing's, `pageHeaderDates(...).worked`) is the day of «upd», the bar above
  * already names that day, so «· upd» is left out and the span's `title` names
- * both days (on a page with no created date the span is then empty, its
- * `title` kept). A page with no worked day keeps the span as it was.
+ * both days. A page with no worked day keeps the span as it was.
+ *
+ * The dropped «· upd» stays in the span as a `hidden` child marked
+ * `data-head-dropped`, and with no created date left to show the span itself
+ * is `hidden`, so the meta row keeps one flex gap (F3 on #964). The HTML
+ * export has no bar, so its clean step un-hides both (`unDropHeadDates`).
  *
  * The worked gate can land after the head rendered (`workedGate` in
  * `wiki-browser.ts` is set by every listing), so {@link repaintHeadDates}
@@ -21,6 +25,7 @@ import type { WikiListing } from "../../../wiki/core/wiki-filter.ts";
 
 export const HEAD_DATES_CLASS = "wiki-dates";
 const HEAD_DATES_ATTR = "data-head-dates";
+const HEAD_DROPPED_ATTR = "data-head-dropped";
 
 type DatedPage = Pick<WikiListing, "created" | "updated">;
 
@@ -34,12 +39,24 @@ export function headDatesHtml(m: DatedPage, worked: string | undefined, lang: Qu
   const drop = !!upd && !!worked && upd.slice(0, 10) === worked.slice(0, 10);
   const w = BAR_DATE_WORDS[lang] ?? BAR_DATE_WORDS.en;
   const title = drop ? ` title="${esc(`${w.updated} ${upd} · ${w.worked} ${worked}`)}"` : "";
+  const updHtml = upd ? " · upd " + esc(upd) : "";
   return (
-    `<span class="${HEAD_DATES_CLASS}" ${HEAD_DATES_ATTR}="${lang}"${title}>` +
+    `<span class="${HEAD_DATES_CLASS}" ${HEAD_DATES_ATTR}="${lang}"${drop && !created ? " hidden" : ""}${title}>` +
     esc(created) +
-    (upd && !drop ? " · upd " + esc(upd) : "") +
+    (drop ? `<span ${HEAD_DROPPED_ATTR} hidden>${updHtml}</span>` : updHtml) +
     `</span>`
   );
+}
+
+/** The export's view of the span (no bar beside it): every dropped «upd»
+ *  shown again, with its span. Typed by shape: the exporter's root is happy-dom's. */
+type Attrs = { removeAttribute(name: string): void };
+export function unDropHeadDates(root: { querySelectorAll(sel: string): { forEach(f: (d: Attrs & { parentElement: Attrs | null }) => void): void } }): void {
+  root.querySelectorAll(`.${HEAD_DATES_CLASS} [${HEAD_DROPPED_ATTR}]`).forEach((d) => {
+    d.removeAttribute("hidden");
+    d.removeAttribute(HEAD_DROPPED_ATTR);
+    d.parentElement?.removeAttribute("hidden");
+  });
 }
 
 /** The head's «Open source ↗» link: frontmatter `url:` is any scheme an author

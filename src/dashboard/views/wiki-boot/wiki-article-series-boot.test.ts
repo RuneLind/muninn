@@ -15,6 +15,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
+import { localDay } from "../../../wiki/core/wiki-filter.ts";
 
 const g = globalThis as unknown as Record<string, unknown>;
 
@@ -66,7 +67,8 @@ const pages: Record<string, ReturnType<typeof page>> = {
   "c.md": page("c.md", "Gamma"),
   // An explainer: its breadcrumb renders from the listing BEFORE its page
   // fetch, the window the outgoing-titles case below needs.
-  "d.html": page("d.html", "Delta", { name: "d", type: "explainer" }),
+  // Worked and updated on one (local) day, so D9 drops its «upd» (F6 below).
+  "d.html": page("d.html", "Delta", { name: "d", type: "explainer", workedMs: NOW - DAY, updated: localDay(new Date(NOW - DAY)) }),
   // A markdown page the wiki types `explainer`: it opens through `loadExplainer`
   // yet takes series writes (`canEditSeriesPage` tests the extension).
   "e.md": page("e.md", "Epsilon", { type: "explainer", series: "solo" }),
@@ -91,6 +93,9 @@ const listing = () => ({
   trackers: [{ id: "jira", label: "Jira" }],
   // The wiki's own type label, so the Connections heading proves `typeLabel()`.
   types: { order: ["concept"], labels: { concept: "Ideas" } },
+  // A Norwegian wiki whose ledger covers pages: an explainer's head dates (F6).
+  language: "no",
+  workedCoverage: { matched: 1, asOfMs: NOW },
 });
 const ISSUE = { tracker: "jira", key: "DEMO-1", url: "", field: "jira", relations: ["mention"], pageCount: 1, planPages: [] };
 
@@ -319,5 +324,18 @@ describe("an explainer-typed markdown page (loadExplainer)", () => {
       hashes["e.md"] = "h-e";
       await until(() => connBody().textContent !== "Loading…", "e.md's payload to settle");
     }
+  });
+});
+
+// F6 on #964: an explainer's head is built in the wiki's language, so D9's
+// date title on a Norwegian wiki is Norwegian, as on an article.
+describe("an explainer's head dates (loadExplainer)", () => {
+  test("on a `no` wiki the dropped «upd» title is Norwegian", async () => {
+    doc().querySelector<HTMLElement>('#wikiList [data-relpath="d.html"]')!.click();
+    await until(() => !!doc().querySelector("#articleWrap iframe.wiki-explainer-frame"), "the explainer frame");
+    const span = doc().querySelector<HTMLElement>("#articleWrap .wiki-article-head .wiki-dates")!;
+    const day = localDay(new Date(NOW - DAY));
+    expect(span.getAttribute("data-head-dates")).toBe("no");
+    expect(span.getAttribute("title")).toBe(`oppdatert ${day} · jobbet med ${day}`);
   });
 });

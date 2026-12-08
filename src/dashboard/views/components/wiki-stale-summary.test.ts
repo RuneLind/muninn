@@ -50,20 +50,32 @@ test("the pill's zero form, both languages: one count in the text, both and the 
 
 test("the pill with verdicts unavailable keeps today's words, in both languages", () => {
   const unknown = { hits: [hit("ok")], verdicts: "unavailable" as const, buckets: { counts: { toCheck: 0 }, linking: [] } };
-  for (const [lang, open] of [["no", "Åpne STALE-fanen"], ["en", "Open the STALE tab"]] as const) {
+  // Text AND title as on base 47fa078c, so one pill speaks one language (F5).
+  for (const lang of ["no", "en"] as const) {
     expect(pillOf(stalePillHtml(unknown, lang))).toEqual({
       text: "⚠ stale status lines unknown (verdicts unavailable) · 0 linking pages to check",
-      title: open,
+      title: "Open the STALE tab",
       none: false,
     });
   }
 });
 
-test("the pill with something stale keeps today's words; only its action follows the language", () => {
+test("the pill with something stale keeps today's form, text and title, in both languages", () => {
   const stale = { hits: [hit("stale")], buckets: { counts: { toCheck: 2 }, linking: [] } };
-  expect(pillOf(stalePillHtml(stale, "no"))).toEqual({ text: "⚠ 1 stale status line · 2 linking pages to check", title: "Åpne STALE-fanen", none: false });
+  expect(pillOf(stalePillHtml(stale, "no"))).toEqual({ text: "⚠ 1 stale status line · 2 linking pages to check", title: "Open the STALE tab", none: false });
   expect(pillOf(stalePillHtml(stale, "en"))).toEqual({ text: "⚠ 1 stale status line · 2 linking pages to check", title: "Open the STALE tab", none: false });
   // A page to check and no stale line is not the zero form either.
   const toCheck = { hits: [], buckets: { counts: { toCheck: 1 }, linking: [] } };
   expect(pillOf(stalePillHtml(toCheck, "no")).text).toBe("⚠ 0 stale status lines · 1 linking page to check");
+});
+
+test("the zero form with fixes waiting in the Gardener speaks the wiki's language throughout (F5)", () => {
+  const zero = { hits: [hit("ok")], inReview: { fixes: 2 }, buckets: { counts: { toCheck: 0 }, linking: [] } } as never;
+  expect(pillOf(stalePillHtml(zero, "no")).text).toBe("0 utdaterte statuslinjer ⧗ 2 rettelser til gjennomgang");
+  expect(pillOf(stalePillHtml(zero, "en")).text).toBe("0 stale status lines ⧗ 2 fixes in review");
+  const one = { hits: [hit("ok")], inReview: { fixes: 1 }, buckets: { counts: { toCheck: 0 }, linking: [] } } as never;
+  expect(pillOf(stalePillHtml(one, "no")).text).toBe("0 utdaterte statuslinjer ⧗ 1 rettelse til gjennomgang");
+  // A non-zero pill keeps today's English suffix on a `no` wiki, like its text.
+  const stale = { hits: [hit("stale")], inReview: { fixes: 2 }, buckets: { counts: { toCheck: 0 }, linking: [] } } as never;
+  expect(pillOf(stalePillHtml(stale, "no")).text).toBe("⚠ 1 stale status line · 0 linking pages to check ⧗ 2 fixes in review");
 });
