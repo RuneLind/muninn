@@ -64,6 +64,21 @@ describe("pageChainPathHtml", () => {
     expect(html).toContain('title="A — Levert"');
     expect(html).toContain('title="D — ingen side"');
   });
+  test("an external stop links only an http(s) href: any other scheme draws its label unlinked", () => {
+    const ext = (href: string) => stop("Ut", { kind: "external", link: { href, page: "", relPath: "" } });
+    expect(pageChainPathHtml([ext("https://a.example/x")], "en")).toContain('<a class="pc-label" href="https://a.example/x" target="_blank" rel="noopener">Ut</a>');
+    for (const href of ["javascript:alert(1)", "data:text/html,x", "/wiki?relPath=x", "#anker"]) {
+      const html = pageChainPathHtml([ext(href)], "en");
+      expect({ href, anchors: html.includes("<a"), label: html.includes('<span class="pc-label">Ut</span>') }).toEqual({ href, anchors: false, label: true });
+    }
+  });
+  test("a text stop draws its rendered inline content; without it, the escaped label", () => {
+    const text = (over: Partial<ChainStop>) => stop("Se Spec", { kind: "text", link: null, ...over });
+    expect(pageChainPathHtml([text({ labelHtml: 'Se <a href="https://a.example/s">Spec</a>' })], "en")).toContain('<span class="pc-label">Se <a href="https://a.example/s">Spec</a></span>');
+    expect(pageChainPathHtml([text({})], "en")).toContain('<span class="pc-label">Se Spec</span>');
+    // Only a text stop carries rendered content: a page stop's label is escaped.
+    expect(pageChainPathHtml([stop("<b>x</b>", { labelHtml: "<b>x</b>" })], "en")).toContain("&lt;b&gt;x&lt;/b&gt;");
+  });
   test("a label is escaped", () => {
     expect(pageChainPathHtml([stop('<b>"x"</b>')], "en")).toContain("&lt;b&gt;&quot;x&quot;&lt;/b&gt;");
   });

@@ -33,7 +33,11 @@ const CASES: { name: string; item: string; want: string | null }[] = [
   // A link out of the wiki is no page: not broken, flagged by lint `page-chain`
   // as «not one page link», and drawn as a neutral stop that keeps its link.
   { name: "external link", item: "[Spec](https://example.com/spec)", want: null },
+  // A page link with text beside it: the link resolves everywhere, lint flags
+  // the item, and the painter draws a text stop that keeps the link.
+  { name: "page link and text", item: "[[plans/a|A]] og notatet", want: "plans/a.mdx" },
 ];
+const MIXED = "[[plans/a|A]] og notatet";
 const EXTERNAL = "[Spec](https://example.com/spec)";
 /** An item that names no page and no target in the wiki: never a broken link. */
 const notAPath = (item: string) => item === "[Her](#anchor)" || item === EXTERNAL;
@@ -80,9 +84,21 @@ describe("<PageChain> link parity: render, index graph, lint", () => {
         // A markdown path that names no page is broken; a bare anchor is no page link at all.
         lintBroken: c.want === null && !notAPath(c.item),
       });
-      // Lint `page-chain` and the painter agree: an item drawn as a linked stop
-      // is never flagged as «not one page link».
-      if (rendered !== null) expect({ item: c.item, flagged: chainFlagged.get(rel) ?? [] }).toEqual({ item: c.item, flagged: [] });
+      // Lint `page-chain` and the painter agree one way: an item the painter
+      // draws as a page stop is never flagged as «not one page link». (A
+      // flagged item may still render a page link, drawn as a text stop.)
+      const doc = new Window().document;
+      doc.body.innerHTML = `<div>${html}</div>`;
+      paintPageChains(doc.body as unknown as HTMLElement, { pages: [], currentRelPath: null, lang: "no" });
+      const painted = doc.querySelector(".pc-stop")!;
+      if (painted.className === "pc-stop pc-s-none") expect({ item: c.item, flagged: chainFlagged.get(rel) ?? [] }).toEqual({ item: c.item, flagged: [] });
+      if (c.item === MIXED) {
+        expect(chainFlagged.get(rel) ?? []).toHaveLength(1);
+        expect({ cls: painted.className, rels: Array.from(painted.querySelectorAll("a[data-relpath]"), (a) => a.getAttribute("data-relpath")) }).toEqual({
+          cls: "pc-stop pc-s-none pc-text",
+          rels: ["plans/a.mdx"],
+        });
+      }
       // The empty label's stop reads as its target, as `wikiLinkText` reads it.
       if (/\|\s*\]\]$/.test(c.item)) expect(chain).toContain('data-relpath="plans/a.mdx">plans/a</a>');
       // A link that names no page renders as the missing-link span, never a plain link.

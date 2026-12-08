@@ -62,8 +62,15 @@ const PAGES: Record<string, string> = {
   "plans/p2.mdx": plan("Ruta", ["series: tur", "plan_status: in-flight"]),
   "plans/p3.mdx": plan("Teltet", ["series: tur", "plan_status: blocked"]),
   "plans/p4.mdx": plan("Hjemturen", ["series: tur"]),
-  // Carries the block but is not in it, with one link more: to a page that does not exist.
-  "plans/utenfor.mdx": plan("Utenfor", ["plan_status: proposed"], [...CHAIN.slice(0, 6), "5. [[plans/borte|Borte, 20.10]]", ...CHAIN.slice(6)]),
+  // Carries the block but is not in it, with three items more: a link to a page
+  // that does not exist, a link out of the wiki, and an item with text and two links.
+  "plans/utenfor.mdx": plan("Utenfor", ["plan_status: proposed"], [
+    ...CHAIN.slice(0, 6),
+    "5. [[plans/borte|Borte, 20.10]]",
+    "6. [Kartboka, 21.10](https://kart.example/bok)",
+    "7. Se [[plans/p1|Kartet]] og [kartboka](https://kart.example/bok)",
+    ...CHAIN.slice(6),
+  ]),
   "plans/beslutninger.mdx": plan("Beslutninger", ["plan_status: in-flight"], DECISIONS),
 };
 
@@ -169,7 +176,7 @@ test.describe("<PageChain>: the path (D5)", () => {
 
   test("a page carrying the block outside it reads «N sider»; a link to a missing page is a grey dot with no link", async ({ page }) => {
     await open(page, "plans/utenfor.mdx");
-    await expect(chain(page).locator(".pc-head")).toHaveText("5 sider");
+    await expect(chain(page).locator(".pc-head")).toHaveText("7 sider");
     await expect(chain(page).locator(".pc-stop.here")).toHaveCount(0);
     const missing = stops(page).nth(4);
     await expect(missing).toHaveClass(/\bpc-missing\b/);
@@ -228,6 +235,40 @@ test.describe("<PageChain>: the path (D5)", () => {
     };
     const [hi, lo] = [lum(line), lum(panel)].sort((a, b) => b - a);
     expect.soft((hi! + 0.05) / (lo! + 0.05)).toBeGreaterThanOrEqual(3);
+  });
+
+  test("at 390 px a link out is as wide as its text, and an item with text and links keeps every link clickable", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent("plans/utenfor.mdx")}&lens=all`);
+    await expect(stops(page)).toHaveCount(7);
+    const ext = stops(page).nth(5);
+    await expect(ext).toHaveClass(/\bpc-ext\b/);
+    await expect(ext.locator("a.pc-label")).toHaveText("Kartboka");
+    await expect(ext.locator("a.pc-label")).toHaveAttribute("href", "https://kart.example/bok");
+    const box = await ext.locator(".pc-label").evaluate((l) => {
+      const range = document.createRange();
+      range.selectNodeContents(l);
+      return { box: l.getBoundingClientRect().width, text: range.getBoundingClientRect().width };
+    });
+    expect(box.box, `box ${box.box} px, text ${box.text} px`).toBeLessThanOrEqual(box.text + 1);
+    const mixed = stops(page).nth(6);
+    await expect(mixed).toHaveClass(/\bpc-text\b/);
+    await expect(mixed.locator(".pc-label")).toHaveText("Se Kartet og kartboka");
+    await expect(mixed.locator(".pc-label a[href]")).toHaveCount(2);
+    // Each link is the element a click at its centre lands on.
+    const hits = await mixed.locator(".pc-label a[href]").evaluateAll((as) =>
+      as.map((a) => {
+        const r = a.getBoundingClientRect();
+        return { href: a.getAttribute("href"), hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === a };
+      }),
+    );
+    expect(hits).toEqual([
+      { href: "/wiki?wiki=e2e-pc-no&relPath=plans%2Fp1.mdx", hit: true },
+      { href: "https://kart.example/bok", hit: true },
+    ]);
+    // The page link inside opens its page in place.
+    await mixed.locator(".pc-label a.wiki-link").click();
+    await expect(page.locator(".wiki-article-head h1")).toHaveText("Kartet");
   });
 
   test("Overview shows the path too", async ({ page }) => {

@@ -43,6 +43,28 @@ export function splitChainLabel(text: string): { label: string; date: string | n
   return m && label ? { label, date: m[1]! } : { label: t, date: null };
 }
 
+/** The text after an item's one link, when it is only what an item may carry
+ *  beside its link: whitespace, a «, dd.mm» tail, a «(denne siden)» mark.
+ *  `{ date }` (null without a tail) when it is; null when it holds anything
+ *  else, which makes the item a text stop. */
+const AFTER_LINK_RE = /^\s*(?:,\s*(\d{1,2}\.\d{1,2}(?:\.\d{4})?))?\s*(?:\((?:denne siden|this page)\))?\s*$/i;
+export function chainTailAfterLink(text: string): { date: string | null } | null {
+  const m = AFTER_LINK_RE.exec(text);
+  return m ? { date: m[1] ?? null } : null;
+}
+
+/** How long a trailing «, dd.mm» and «(denne siden)» run at the end of
+ *  `text` (0 when neither is there, or nothing comes before them in `before`
+ *  and `text`): the part a
+ *  text stop cuts off its inline content, the same split as {@link splitChainLabel}. */
+export function chainTailLength(text: string, before = ""): number {
+  const mark = THIS_PAGE_TAIL_RE.exec(text);
+  const rest = mark ? text.slice(0, mark.index) : text;
+  const m = DATE_TAIL_RE.exec(rest);
+  const cut = m ? rest.slice(0, m.index) : rest;
+  return cut.trim() || before.trim() ? text.length - cut.length : 0;
+}
+
 export const PAGE_CHAIN_WORDS: Record<
   QuestionLanguage,
   { at: (k: number, n: number, next: string) => string; last: (n: number) => string; pages: (n: number) => string; missing: string }
@@ -61,16 +83,24 @@ export const PAGE_CHAIN_WORDS: Record<
   },
 };
 
-/** What an item holds: a page of this wiki, a page of another wiki (a
- *  cross-wiki path, `wiki-xlink`), an http(s) link out of the wiki, a link
- *  that does not resolve (the missing span), or text with no link. */
+/** What an item holds. An item that is one link and nothing more (bar a
+ *  «, dd.mm» tail and a «(denne siden)» mark) is a page of this wiki, a page
+ *  of another wiki (a cross-wiki path, `wiki-xlink`), an http(s) link out of
+ *  the wiki, or a link that does not resolve (the missing span). Every other
+ *  item (text, text with links in it, two links, a lone in-page anchor) is
+ *  `text`. */
 export type ChainStopKind = "page" | "cross" | "external" | "missing" | "text";
 
 /** One stop of the chain as the reader reads it off the rendered list. */
 export interface ChainStop {
   kind: ChainStopKind;
-  /** The item's text with its date tail split off. */
+  /** The stop's text with its date tail split off: the one link's text, or
+   *  for a `text` stop the whole item's. */
   label: string;
+  /** A `text` stop's inline content as the server rendered it, its links
+   *  kept and its date tail cut (`wiki-page-chain.ts`, read off the DOM, so
+   *  already safe HTML). Drawn in place of the escaped label when set. */
+  labelHtml?: string;
   date: string | null;
   /** `page`: the link into this wiki. `cross`: the link out (`page` is the
    *  other wiki's name, `relPath` empty). `external`: the http(s) href
@@ -119,7 +149,8 @@ function stopHtml(s: ChainStop, lang: QuestionLanguage): string {
   else if (s.kind === "external" && s.link && /^https?:\/\//i.test(s.link.href))
     name = `<a class="pc-label" href="${escapeHtml(s.link.href)}" target="_blank" rel="noopener">${label}</a>`;
   else if (s.kind === "missing") name = `<span class="pc-label wiki-link-missing">${label}</span>`;
-  else name = `<span class="pc-label">${label}</span>`;
+  // A text stop shows the item as written, every link in it kept.
+  else name = `<span class="pc-label">${s.kind === "text" && s.labelHtml !== undefined ? s.labelHtml : label}</span>`;
   return (
     `<li class="pc-stop pc-s-${escapeHtml(state)}${s.here ? " here" : ""}${KIND_CLASS[s.kind]}">` +
     `<span class="pc-dot" role="img" aria-label="${escapeHtml(word)}" title="${escapeHtml(`${s.label} — ${word}`)}"></span>` +
