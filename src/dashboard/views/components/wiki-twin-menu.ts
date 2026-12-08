@@ -91,7 +91,8 @@ export function wireTwinMenu(root: ParentNode, selector: string): void {
   more.addEventListener(
     "toggle",
     () => {
-      // Safari does not focus a clicked summary: give Escape a focus to return from.
+      // Safari does not focus a clicked summary: start focus inside the list, so
+      // the focusout close and Tab work from it.
       if (more.open && focusNowhere()) more.querySelector("summary")?.focus();
       fit();
     },

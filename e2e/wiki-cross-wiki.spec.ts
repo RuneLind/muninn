@@ -362,8 +362,8 @@ test.describe("Wiki reader: cross-wiki links", () => {
     await expect.poll(isOpen).toBe(false);
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
-    // The list stays open behind the sheet only when focus was nowhere as the
-    // sheet opened. Toggle is a queued task, and its handler refocuses the
+    // The list stays open behind the sheet only when focus was outside the list
+    // (nowhere, or in another element) as the sheet opened. Toggle is a queued task, and its handler refocuses the
     // summary when focus is nowhere: wait for it to run before the blur, so the
     // blur cannot come first. (Our listener is added after the module's, so it
     // runs after it.)
@@ -403,12 +403,23 @@ test.describe("Wiki reader: cross-wiki links", () => {
     await more.evaluate((d: HTMLDetailsElement) => {
       d.open = true;
     });
-    // The focus is given on the toggle event, a task later: poll for it.
+    // The focus is given on the toggle event, a task later: poll for it. With
+    // focus starting inside the list, the focusout close and Tab work from it.
     await expect(summary).toBeFocused();
-    // So the Escape that follows has a focus to return to.
-    await page.keyboard.press("Escape");
-    await expect.poll(() => more.evaluate((d: HTMLDetailsElement) => d.open)).toBe(false);
-    await expect(summary).toBeFocused();
+    // Only an opening gives it: a close with focus nowhere (blur, then a
+    // pointer-down on the unfocusable heading) leaves focus nowhere. Wait for
+    // the closing toggle (our listener runs after the module's), then check.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await more.evaluate((d: HTMLDetailsElement) => {
+      (window as unknown as { closed: Promise<void> }).closed = new Promise((r) => {
+        const shut = () => !d.open && (d.removeEventListener("toggle", shut), r());
+        d.addEventListener("toggle", shut);
+      });
+    });
+    await page.locator(".wiki-article-head h1").click();
+    await page.evaluate(() => (window as unknown as { closed: Promise<void> }).closed);
+    expect(await more.evaluate((d: HTMLDetailsElement) => d.open)).toBe(false);
+    await expect(summary).not.toBeFocused();
   });
 
   test("Escape with the +N list closed goes on to the page: a document listener sees it, and the key sheet closes on one", async ({ page }) => {
