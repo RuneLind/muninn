@@ -115,7 +115,8 @@ export function mountAnswerExport(
   let busy = false;
   // A load failure or a stale click: cleared by the next successful prefetch.
   // A click's own outcome (copied, copy or confirm failed) stays until the next.
-  let message: { text: string; transient: boolean } | null = null;
+  // `whileNone`: «No new answers», which holds only while the count is 0.
+  let message: { text: string; transient: boolean; whileNone?: boolean } | null = null;
   // Rows this page view confirmed. exported_at is never cleared, so a row once
   // confirmed is exported for good: it never goes into a block again, even
   // when a refresh of the cards failed and they still show it as new.
@@ -151,7 +152,8 @@ export function mountAnswerExport(
     const settle = focusOwed && !busy && n === 0 && focusLeftHere();
     if (!busy || n > 0) focusOwed = false;
     // A click's own outcome stays; a transient note (stale, load failed) gives way.
-    if (settle && (!message || message.transient)) message = { text: L.exportStatus.noneNew, transient: false };
+    if (settle && (!message || message.transient)) message = { text: L.exportStatus.noneNew, transient: false, whileNone: true };
+    if (n > 0 && message?.whileNone) message = null;
     ui.msg.textContent = message?.text ?? "";
     if (settle) (ui.againBtn.disabled ? ui.msg : ui.againBtn).focus();
   };

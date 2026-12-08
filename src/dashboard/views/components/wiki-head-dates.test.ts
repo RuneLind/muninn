@@ -4,6 +4,7 @@
  * and the span repaints when the worked gate lands after the head.
  */
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { headDatesHtml, repaintHeadDates, sourceUrlHtml } from "./wiki-head-dates.ts";
 
 const page = { created: "2026-09-29", updated: "2026-11-16" };
@@ -61,6 +62,7 @@ describe("the head's date span", () => {
 function fakeHead(html: string) {
   const span = {
     outerHTML: html,
+    ownerDocument: new Window().document,
     getAttribute: (n: string) => html.match(new RegExp(`${n}="([^"]*)"`))?.[1] ?? null,
   };
   return { span, root: { querySelector: (sel: string) => (sel.includes(".wiki-article-head .wiki-dates[data-head-dates]") ? span : null) } as unknown as ParentNode };
@@ -82,5 +84,21 @@ describe("the worked gate landing after the head", () => {
     expect(span.outerHTML).toBe(built);
     expect(() => repaintHeadDates(null, page, "2026-11-16")).not.toThrow();
     expect(() => repaintHeadDates({ querySelector: () => null } as unknown as ParentNode, page, "2026-11-16")).not.toThrow();
+  });
+
+  // Fix round 2 (PR 964): a repaint that changes nothing leaves the node in
+  // place, so a hovered title is not dismissed by every listing.
+  test("a repaint with the same state, in a real DOM, keeps the same span node", () => {
+    for (const [m, worked] of [[page, "2026-11-16"], [{ updated: "2026-11-16" }, "2026-11-16"], [page, undefined]] as const) {
+      const doc = new Window().document;
+      const head = doc.createElement("div");
+      head.className = "wiki-article-head";
+      head.innerHTML = headDatesHtml(m, worked, "no");
+      doc.body.appendChild(head);
+      const before = head.querySelector(".wiki-dates");
+      repaintHeadDates(doc as unknown as ParentNode, m, worked);
+      repaintHeadDates(doc as unknown as ParentNode, m, worked);
+      expect(head.querySelector(".wiki-dates")).toBe(before);
+    }
   });
 });

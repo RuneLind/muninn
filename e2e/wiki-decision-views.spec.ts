@@ -355,6 +355,9 @@ test.describe("Wiki reader: decision chain tiles", () => {
       expect(Math.abs(opened[neighbour]!.height - tiles[neighbour]!.height)).toBeLessThanOrEqual(1);
       // No tile moved up; the open one's line grew down.
       const after = await inView();
+      // ...and the neighbour keeps its top too: tiles align to the top of
+      // their grid row (`align-items: start`), not its end or centre.
+      expect(Math.abs(after[neighbour]! - before[neighbour]!)).toBeLessThanOrEqual(1);
       after.forEach((t, i) => expect(t).toBeGreaterThanOrEqual(before[i]! - 1));
     });
   }

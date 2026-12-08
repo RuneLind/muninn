@@ -478,7 +478,8 @@ export async function loadProvStrip(relPath: string): Promise<void> {
   // Connections and the effort line's cost (D2) consume it too, same guard. The
   // card holds an answer only where the strip placed a line built from it.
   if (prov) adoptIssueRows(prov);
-  // No answer for the page's own first load: its Jira chip has no rows (F4).
+  // No answer while the strip is the placeholder (the page's first load, or a
+  // retry, which restores it first): its Jira chip has no rows (F4).
   else if (document.querySelector(".wiki-prov-strip.wiki-prov-pending")) deps.pageMarksIssues(relPath, null);
   if (next) {
     placeProvStrip(next);

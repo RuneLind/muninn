@@ -481,6 +481,7 @@ describe("Copy new answers: where focus goes", () => {
     await tick(10);
     expect(srv.confirms()).toEqual([]);
     expect(newBtn().hidden).toBe(true);
+    return h;
   }
 
   test("hidden under the focus with no last batch: focus goes to the status line, which says there is nothing new", async () => {
@@ -498,5 +499,56 @@ describe("Copy new answers: where focus goes", () => {
     expect(who(focused)).toBe("again");
     expect(focused).toBe(againBtn());
     expect(msg().textContent).toBe("No new answers to copy.");
+  });
+
+  // Fix round 2 (PR 964): «No new answers to copy.» holds only while the count is 0.
+  test("after the stale path settles, a new answer clears «No new answers to copy.»", async () => {
+    const h = await staleClick();
+    expect(msg().textContent).toBe("No new answers to copy.");
+    // A colleague answers a card.
+    h.list = [wire("a", 1, { exported: true }), wire("b", 1)];
+    h.notify();
+    await tick(10);
+    expect({ hidden: newBtn().hidden, text: newBtn().textContent }).toEqual({ hidden: false, text: "Copy new answers (1)" });
+    expect(msg().textContent).toBe("");
+  });
+
+  /** A copy of `a` held in flight while the button holds the focus; another
+   *  tab exports `a` meanwhile, so the count drops to 0 under the focus while
+   *  the controls are busy. Returns the copy's release. */
+  async function hideWhileBusy() {
+    const h = fakeHandle([wire("a", 1)]);
+    // A last batch, so «Copy again» is enabled once the controls are not busy.
+    const srv = fakeServer({ rows: [["a", 1]], lastBatch: [["z", 1]] });
+    let release!: (ok: boolean) => void;
+    mount(h, srv, { copy: () => new Promise<boolean>((r) => (release = r)) });
+    await tick();
+    newBtn().focus();
+    newBtn().click();
+    h.list = [wire("a", 1, { exported: true })];
+    h.notify();
+    await tick();
+    expect(newBtn().hidden).toBe(true);
+    return (ok: boolean) => release(ok);
+  }
+
+  test("hidden under the focus while busy: focus waits for the copy to end, then goes to Copy again", async () => {
+    const release = await hideWhileBusy();
+    release(false);
+    await tick(10);
+    expect(who(focused)).toBe("again");
+    expect(focused).toBe(againBtn());
+    // The click's own outcome stays.
+    expect(msg().textContent).toBe("Could not copy to the clipboard. Nothing was marked as copied.");
+  });
+
+  test("hidden under the focus while busy, then the reader moves to another input: focus stays there", async () => {
+    const release = await hideWhileBusy();
+    const composer = new El();
+    composer.focus();
+    release(false);
+    await tick(10);
+    expect(who(focused)).toBe("elsewhere");
+    expect(focused).toBe(composer);
   });
 });

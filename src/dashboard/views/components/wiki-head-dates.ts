@@ -74,5 +74,10 @@ export function repaintHeadDates(root: ParentNode | null, m: DatedPage, worked: 
   if (!span) return;
   const lang: QuestionLanguage = span.getAttribute(HEAD_DATES_ATTR) === "no" ? "no" : "en";
   const html = headDatesHtml(m, worked, lang);
-  if (html && span.outerHTML !== html) span.outerHTML = html;
+  if (!html) return;
+  // Compared as the DOM serializes it (bare `hidden` reads back `hidden=""`),
+  // so an unchanged span stays in place and a hovered title stays open.
+  const parsed = span.ownerDocument.createElement("template");
+  parsed.innerHTML = html;
+  if (span.outerHTML !== parsed.innerHTML) span.outerHTML = html;
 }
