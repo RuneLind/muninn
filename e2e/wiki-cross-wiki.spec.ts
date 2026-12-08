@@ -43,6 +43,7 @@ const FAG_PAGE = "concepts/Årsavregning.md";
 const FAG_OTHER = "concepts/Vedtak og vedtaksdato.md";
 const KODE_LONG = "plans/lang-tvilling.md";
 const FAG_LONG = "concepts/lang-tittel.md";
+const KODE_GLOSS = "plans/ordliste-tvilling.mdx";
 /** ~100 characters: the «+N» list must widen for it, not wrap it in a 240 px box. */
 const LONG_TITLE = "Årsavregning av trygdeavgift for frivillige medlemmer med inntekt fra flere land og flere skatteår";
 
@@ -101,6 +102,28 @@ const KODE_LONG_MD = [
   "Tekst.",
   "",
 ].join("\n");
+/** Two twins and a `<Glossary>` term: a definition shown by hover is an Escape owner registered before the list's. */
+const KODE_GLOSS_MD = [
+  "---",
+  "title: Ordliste-tvilling",
+  "sister:",
+  "  - /x/e2e-fag/wiki/concepts/Årsavregning.md",
+  "  - /x/e2e-fag/wiki/concepts/Vedtak og vedtaksdato.md",
+  "---",
+  "",
+  "# Ordliste-tvilling",
+  "",
+  "<Glossary>",
+  "",
+  "- **Hold:** a case kept back until the desk has looked at it.",
+  "",
+  "</Glossary>",
+  "",
+  "## Bruk",
+  "",
+  "A Hold stops the line until the desk clears it.",
+  "",
+].join("\n");
 const FAG_LONG_MD = ["---", `title: ${LONG_TITLE}`, "---", "", `# ${LONG_TITLE}`, "", "Tekst.", ""].join("\n");
 const FAG_OTHER_MD = ["---", "title: Vedtak og vedtaksdato", "---", "", "# Vedtak og vedtaksdato", "", "## Klagefrist", "", "Seks uker.", ""].join("\n");
 
@@ -153,7 +176,9 @@ test.beforeAll(async ({}, info) => {
   await writeFile(path.join(kodeRoot, KODE_PAGE), KODE_MD, "utf8");
   await writeFile(path.join(kodeRoot, KODE_TWO), KODE_TWO_MD, "utf8");
   await writeFile(path.join(kodeRoot, KODE_LONG), KODE_LONG_MD, "utf8");
-  await writeFile(path.join(kodeRoot, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["e2e-kode"] }), "utf8");
+  await writeFile(path.join(kodeRoot, KODE_GLOSS), KODE_GLOSS_MD, "utf8");
+  // `discuss.handoff`: «Ask Claude Code» on the full-surface server (admin), for the +N list's focus test.
+  await writeFile(path.join(kodeRoot, ".wiki-reader.json"), JSON.stringify({ rootAliases: ["e2e-kode"], discuss: { handoff: true } }), "utf8");
   await writeFile(path.join(fagRoot, FAG_PAGE), FAG_MD, "utf8");
   await writeFile(path.join(fagRoot, FAG_OTHER), FAG_OTHER_MD, "utf8");
   await writeFile(path.join(fagRoot, FAG_LONG), FAG_LONG_MD, "utf8");
@@ -328,7 +353,29 @@ test.describe("Wiki reader: cross-wiki links", () => {
     const summary = more.locator("summary");
     const sheet = page.locator("#wikiKeySheet");
     const isOpen = () => more.evaluate((d: HTMLDetailsElement) => d.open);
+    // With focus on «+N» (Chromium focuses a clicked summary), `?` moves focus
+    // into the sheet, and the list closes through focusout as focus leaves it.
     await summary.click();
+    await expect(summary).toBeFocused();
+    await page.keyboard.press("?");
+    await expect(sheet).toBeVisible();
+    await expect.poll(isOpen).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    // The list stays open behind the sheet only when focus was outside the list
+    // (nowhere, or in another element) as the sheet opened. Toggle is a queued task, and its handler refocuses the
+    // summary when focus is nowhere: wait for it to run before the blur, so the
+    // blur cannot come first. (Our listener is added after the module's, so it
+    // runs after it.)
+    await more.evaluate((d: HTMLDetailsElement) => {
+      (window as unknown as { toggled: Promise<void> }).toggled = new Promise((r) => {
+        const opened = () => d.open && (d.removeEventListener("toggle", opened), r());
+        d.addEventListener("toggle", opened);
+      });
+    });
+    await summary.click();
+    await page.evaluate(() => (window as unknown as { toggled: Promise<void> }).toggled);
+    expect(await isOpen()).toBe(true);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("?");
     await expect(sheet).toBeVisible();
@@ -342,6 +389,37 @@ test.describe("Wiki reader: cross-wiki links", () => {
     await page.keyboard.press("Escape");
     await expect.poll(isOpen).toBe(false);
     await expect(summary).toBeFocused();
+  });
+
+  test("the +N list opened with focus nowhere focuses its summary, the stand-in for Safari's unfocused click", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const summary = more.locator("summary");
+    await expect(summary).toHaveText("+1");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(summary).not.toBeFocused();
+    // Opening it without a click, as Safari's click leaves focus: nowhere.
+    await more.evaluate((d: HTMLDetailsElement) => {
+      d.open = true;
+    });
+    // The focus is given on the toggle event, a task later: poll for it. With
+    // focus starting inside the list, the focusout close and Tab work from it.
+    await expect(summary).toBeFocused();
+    // Only an opening gives it: a close with focus nowhere (blur, then a
+    // pointer-down on the unfocusable heading) leaves focus nowhere. Wait for
+    // the closing toggle (our listener runs after the module's), then check.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await more.evaluate((d: HTMLDetailsElement) => {
+      (window as unknown as { closed: Promise<void> }).closed = new Promise((r) => {
+        const shut = () => !d.open && (d.removeEventListener("toggle", shut), r());
+        d.addEventListener("toggle", shut);
+      });
+    });
+    await page.locator(".wiki-article-head h1").click();
+    await page.evaluate(() => (window as unknown as { closed: Promise<void> }).closed);
+    expect(await more.evaluate((d: HTMLDetailsElement) => d.open)).toBe(false);
+    await expect(summary).not.toBeFocused();
   });
 
   test("Escape with the +N list closed goes on to the page: a document listener sees it, and the key sheet closes on one", async ({ page }) => {
@@ -411,6 +489,86 @@ test.describe("Wiki reader: cross-wiki links", () => {
         return r.left >= 0 && r.right <= document.documentElement.clientWidth;
       });
     await expect.poll(inside).toBe(true);
+  });
+
+  test("Ask Claude Code opened by keyboard from the open +N list closes the list, and one Escape closes the panel", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const summary = more.locator("summary");
+    const opener = page.locator("#wikiDiscussHandoffPageBtn");
+    const panel = page.locator("#wikiDiscussHandoffPanel");
+    const isOpen = () => more.evaluate((d: HTMLDetailsElement) => d.open);
+    await expect(opener).toBeVisible();
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(isOpen).toBe(true);
+    await summary.evaluate((s) => {
+      (window as unknown as { summaryFocus: number }).summaryFocus = 0;
+      s.addEventListener("focus", () => (window as unknown as { summaryFocus: number }).summaryFocus++);
+    });
+    const summaryFocus = () => page.evaluate(() => (window as unknown as { summaryFocus: number }).summaryFocus);
+    // Focus leaves the list for the opener (as Tab would), and Enter opens the panel.
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".wiki-handoff-q")).toBeFocused();
+    expect.soft(await isOpen(), "focus left the list: it closed").toBe(false);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    expect(await isOpen()).toBe(false);
+    expect(await summaryFocus()).toBe(0);
+
+    // A list open while focus stays in the panel's box (a click that takes no
+    // focus, as in Safari): the Escape is the panel's, and the list stays.
+    await opener.press("Enter");
+    await expect(panel.locator(".wiki-handoff-q")).toBeFocused();
+    await more.evaluate((d: HTMLDetailsElement) => (d.open = true));
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    expect(await isOpen()).toBe(true);
+    expect(await summaryFocus()).toBe(0);
+  });
+
+  test("Escape with a glossary definition shown beside the open +N list hides only the definition", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_GLOSS));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const summary = more.locator("summary");
+    const mark = page.locator(".wiki-article .gl-mark").first();
+    const isOpen = () => more.evaluate((d: HTMLDetailsElement) => d.open);
+    await summary.click();
+    await expect.poll(isOpen).toBe(true);
+    await mark.hover();
+    await expect(mark.locator(".gl-tip")).toBeVisible();
+    // The definition's capture listener is registered first and takes this Escape.
+    await page.keyboard.press("Escape");
+    await expect(mark.locator(".gl-tip")).toBeHidden();
+    expect(await isOpen()).toBe(true);
+    // The next Escape is the list's.
+    await page.keyboard.press("Escape");
+    await expect.poll(isOpen).toBe(false);
+    await expect(summary).toBeFocused();
+  });
+
+  test("an open +N list refits inside the article pane when the window narrows to phone width", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_LONG));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const menu = more.locator(".wiki-sl-twin-menu");
+    await more.locator("summary").click();
+    await expect(menu).toContainText(LONG_TITLE);
+    await expect.poll(async () => (await menu.boundingBox())!.width).toBeGreaterThan(400);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await more.evaluate((d: HTMLDetailsElement) => d.open)).toBe(true);
+    const fit = () =>
+      menu.evaluate((el) => {
+        const wrap = document.getElementById("articleWrap")!;
+        const r = el.getBoundingClientRect();
+        const left = wrap.getBoundingClientRect().left + wrap.clientLeft;
+        return { inside: r.left >= left && r.right <= left + wrap.clientWidth, noScroll: wrap.scrollWidth === wrap.clientWidth };
+      });
+    await expect.poll(fit).toEqual({ inside: true, noScroll: true });
   });
 
   test("a page with no sister has an empty slot, and navigating to it clears the chip", async ({ page }) => {

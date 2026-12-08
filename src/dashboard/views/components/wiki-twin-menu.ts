@@ -23,9 +23,13 @@ function clipBox(el: Element): [number, number] {
   return [0, document.documentElement.clientWidth];
 }
 
-/** «+N»'s list closes as a menu does: Escape while it is open (focus back on
- *  its summary) and a pointer-down outside it. On open, it is capped to the
- *  box that clips it and shifted to lie inside that box, 8 px in from each edge. */
+const focusNowhere = (): boolean => !document.activeElement || document.activeElement === document.body;
+
+/** «+N»'s list closes as a menu does: Escape while focus is in it or nowhere
+ *  (focus back on its summary), focus moving to an element outside it, and a
+ *  pointer-down outside it. While open, it is capped to the box that clips it
+ *  and shifted to lie inside that box, 8 px in from each edge: on open and on
+ *  every resize. */
 export function wireTwinMenu(root: ParentNode, selector: string): void {
   wired?.abort();
   wired = null;
@@ -38,10 +42,12 @@ export function wireTwinMenu(root: ParentNode, selector: string): void {
     "keydown",
     (e) => {
       if (!more.isConnected) return ctl.abort();
-      if (e.key !== "Escape" || !more.open) return;
+      if (e.key !== "Escape" || !more.open || e.defaultPrevented) return;
       // A dialog or menu in front (the `?` sheet, Share, Discuss, Tools ▾) owns
       // this Escape, and focus stays in it.
       if (modalOpen(document) || navMenuOpen(document)) return;
+      // Focus in another element (a panel's box): that element's Escape.
+      if (!focusNowhere() && !more.contains(document.activeElement)) return;
       // Capture and stop, as the graph card does: the pane keys' bubble
       // listener would otherwise also leave focus mode on this Escape.
       e.preventDefault();
@@ -59,7 +65,16 @@ export function wireTwinMenu(root: ParentNode, selector: string): void {
     },
     opts,
   );
-  more.addEventListener("toggle", () => {
+  // Focus to an element outside closes it; to nowhere (a window blur) does not.
+  more.addEventListener(
+    "focusout",
+    (e) => {
+      const to = e.relatedTarget;
+      if (to instanceof Node && !more.contains(to)) more.open = false;
+    },
+    { signal: ctl.signal },
+  );
+  const fit = () => {
     menu.style.left = "";
     menu.style.maxWidth = "";
     menu.style.minWidth = "";
@@ -72,5 +87,24 @@ export function wireTwinMenu(root: ParentNode, selector: string): void {
     // Left past the right edge, then right of the left edge: the cap fits both.
     const shift = Math.max(Math.min(0, hi - 8 - r.right), lo + 8 - r.left);
     if (shift) menu.style.left = `${shift}px`;
-  });
+  };
+  more.addEventListener(
+    "toggle",
+    () => {
+      // Safari does not focus a clicked summary: start focus inside the list, so
+      // the focusout close and Tab work from it.
+      if (more.open && focusNowhere()) more.querySelector("summary")?.focus();
+      fit();
+    },
+    { signal: ctl.signal },
+  );
+  // A list left open through a resize (to phone width) is fitted again, not closed.
+  window.addEventListener(
+    "resize",
+    () => {
+      if (!more.isConnected) return ctl.abort();
+      if (more.open) fit();
+    },
+    { signal: ctl.signal },
+  );
 }
