@@ -353,7 +353,29 @@ test.describe("Wiki reader: cross-wiki links", () => {
     const summary = more.locator("summary");
     const sheet = page.locator("#wikiKeySheet");
     const isOpen = () => more.evaluate((d: HTMLDetailsElement) => d.open);
+    // With focus on «+N» (Chromium focuses a clicked summary), `?` moves focus
+    // into the sheet, and the list closes through focusout as focus leaves it.
     await summary.click();
+    await expect(summary).toBeFocused();
+    await page.keyboard.press("?");
+    await expect(sheet).toBeVisible();
+    await expect.poll(isOpen).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    // The list stays open behind the sheet only when focus was nowhere as the
+    // sheet opened. Toggle is a queued task, and its handler refocuses the
+    // summary when focus is nowhere: wait for it to run before the blur, so the
+    // blur cannot come first. (Our listener is added after the module's, so it
+    // runs after it.)
+    await more.evaluate((d: HTMLDetailsElement) => {
+      (window as unknown as { toggled: Promise<void> }).toggled = new Promise((r) => {
+        const opened = () => d.open && (d.removeEventListener("toggle", opened), r());
+        d.addEventListener("toggle", opened);
+      });
+    });
+    await summary.click();
+    await page.evaluate(() => (window as unknown as { toggled: Promise<void> }).toggled);
+    expect(await isOpen()).toBe(true);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("?");
     await expect(sheet).toBeVisible();
@@ -366,6 +388,26 @@ test.describe("Wiki reader: cross-wiki links", () => {
     // The next Escape is the list's.
     await page.keyboard.press("Escape");
     await expect.poll(isOpen).toBe(false);
+    await expect(summary).toBeFocused();
+  });
+
+  test("the +N list opened with focus nowhere focuses its summary, the stand-in for Safari's unfocused click", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pageUrl(KODE, KODE_TWO));
+    const more = page.locator(".wiki-status-line .wiki-sl-twin-more");
+    const summary = more.locator("summary");
+    await expect(summary).toHaveText("+1");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(summary).not.toBeFocused();
+    // Opening it without a click, as Safari's click leaves focus: nowhere.
+    await more.evaluate((d: HTMLDetailsElement) => {
+      d.open = true;
+    });
+    // The focus is given on the toggle event, a task later: poll for it.
+    await expect(summary).toBeFocused();
+    // So the Escape that follows has a focus to return to.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => more.evaluate((d: HTMLDetailsElement) => d.open)).toBe(false);
     await expect(summary).toBeFocused();
   });
 
