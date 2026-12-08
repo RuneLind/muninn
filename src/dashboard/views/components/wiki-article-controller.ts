@@ -25,7 +25,7 @@ import { provPendingHtml, provStripHtml, provUnavailableHtml, SESSION_COPY_FAIL,
 import { SHARE_BTN_ID } from "./wiki-share-dialog.ts";
 import { compactIssues, type IssueRow, relationsCount } from "../../../wiki/trackers/types.ts";
 import { connItemHtml, miniNodeHtml } from "./wiki-cull-view.ts";
-import { connectionTypeOrder, displayTitleOf, facetJiraKeys, shortGraphLabel, type WikiListing } from "./wiki-filter.ts";
+import { connectionTypeOrder, displayTitleOf, facetJiraKeys, isSourceStub, shortGraphLabel, type WikiListing } from "./wiki-filter.ts";
 import { escHtml as esc } from "./escape.ts";
 import { type MovedWithListing, movedWithSectionHtml } from "./wiki-moved-with.ts";
 import { normalizeRel } from "./wiki-nav.ts";
@@ -800,7 +800,7 @@ function miniGraphHtml(data: WikiPageDetail, rows: readonly IssueRow[] | null | 
   const r = 86;
   // `shortGraphLabel`, not a head-slice: a colliding node's label is
   // `<prefix>/<stem>`, and cutting from the front threw the stem away entirely.
-  const short = (t: string) => shortGraphLabel(t, 15);
+  const short = (t: string, p: { rawType?: string }) => shortGraphLabel(t, 15, isSourceStub(p));
   let edges = "";
   let nodes = "";
   shown.forEach((n, i) => {
@@ -818,7 +818,7 @@ function miniGraphHtml(data: WikiPageDetail, rows: readonly IssueRow[] | null | 
     // read two, so a colliding node's hover said `muninn/MEMORY` while the dot
     // under it said `MEMORY`. A culled neighbour is muted and says so on hover.
     const title = displayTitleOf(n.p);
-    nodes += miniNodeHtml(n.p, { x: n.x!, y: n.y!, labelY: ly, label: short(title), title });
+    nodes += miniNodeHtml(n.p, { x: n.x!, y: n.y!, labelY: ly, label: short(title, n.p), title });
   });
   issues.forEach((row, j) => {
     const ang = (2 * Math.PI * (shown.length + j)) / slots - Math.PI / 2;
@@ -839,7 +839,7 @@ function miniGraphHtml(data: WikiPageDetail, rows: readonly IssueRow[] | null | 
   });
   nodes +=
     `<g class="mini-center"><circle class="mini-dot t-${esc(data.meta.type)}" cx="${cx}" cy="${cy}" r="7"></circle>` +
-    `<text x="${cx}" y="${cy + 21}" text-anchor="middle">${esc(short(data.meta.title))}</text></g>`;
+    `<text x="${cx}" y="${cy + 21}" text-anchor="middle">${esc(short(data.meta.title, data.meta))}</text></g>`;
   const hiddenIssues = counting.length - issues.length;
   const more = [
     all.length > shown.length ? `strongest ${shown.length} of ${all.length} — full lists below` : "",

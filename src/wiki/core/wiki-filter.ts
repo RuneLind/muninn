@@ -528,14 +528,14 @@ export function displayTitleOf(p: { title: string; displayTitle?: string }): str
  * node from losing the one part that says what the page IS.
  */
 const MIN_PREFIX_CHARS = 3;
-export function shortGraphLabel(label: string, max = 15): string {
+export function shortGraphLabel(label: string, max = 15, sourceStub = false): string {
   if (label.length <= max) return label;
   const head = (t: string) => t.slice(0, max - 1) + "…";
   const cut = label.lastIndexOf("/");
-  // A source stub's `<key> · <summary>` is not `<prefix>/<stem>`: a `/` after
-  // its ` · ` is prose, and splitting there dropped the key (33 of 416 melosys stubs).
-  const dot = label.indexOf(" · ");
-  if (cut === -1 || (dot !== -1 && dot < cut)) return head(label);
+  // A source stub's `<key> · <summary>` is not `<prefix>/<stem>`: its `/` is
+  // prose, and splitting there dropped the key (33 of 416 melosys stubs). Keyed
+  // on the page, not on ` · ` in the text, which 9 mimir titles also use.
+  if (cut === -1 || sourceStub) return head(label);
   const stem = label.slice(cut + 1);
   // "…/" is the two characters a clipped prefix costs.
   const prefixBudget = max - stem.length - 2;

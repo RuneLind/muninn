@@ -2825,6 +2825,37 @@ describe("buildWikiIndex — source-stub pages (synthetic fixtures)", () => {
     expect(index.pages.find((p) => p.relPath === "concepts/DEMO-3.md")!.displayTitle).toBe("concepts/DEMO-3");
   });
 
+  test("an UNQUOTED summary labels with its text as written, YAML or not", async () => {
+    const stub = (key: string, summaryLine: string) =>
+      Bun.write(path.join(root, `sources/jira/${key}.md`), `---\ntype: source-stub\nkey: ${key}\ntitle: "${key}"\n${summaryLine}\nstatus: "Open"\n---\n\nBody.\n`);
+    const cases: Record<string, string> = {
+      "DEMO-11": "Saksbehandling: vis feil",
+      "DEMO-12": "Fix issue #123 now",
+      "DEMO-13": "[BUG] crash on save",
+      "DEMO-14": "1.0",
+      "DEMO-15": "*Viktig* endring",
+      "DEMO-16": "!important fix",
+      "DEMO-17": "0x10",
+      "DEMO-18": "null",
+      // Opens with a quote, so YAML reads it, and rejects it: the plain value stands.
+      "DEMO-19": '"Quoted" then more',
+    };
+    for (const [key, text] of Object.entries(cases)) await stub(key, `summary: ${text}`);
+    const index = await buildWikiIndex(root);
+    for (const [key, text] of Object.entries(cases)) {
+      expect(index.pages.find((p) => p.relPath === `sources/jira/${key}.md`)!.displayTitle).toBe(`${key} · ${text}`);
+    }
+  });
+
+  test("a quoted summary is still decoded when the rest of the frontmatter is not valid YAML", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-21.md"),
+      '---\ntype: source-stub\nkey: DEMO-21\ntitle: "DEMO-21"\nsummary: "Say \\"hi\\" now"\nbroken: [unclosed\n---\n\nBody.\n',
+    );
+    const index = await buildWikiIndex(root);
+    expect(index.pages.find((p) => p.relPath === "sources/jira/DEMO-21.md")!.displayTitle).toBe('DEMO-21 · Say "hi" now');
+  });
+
   test("a summary's YAML escapes, quoting, comment and block scalar are decoded for the label", async () => {
     const stub = (key: string, summaryLines: string) =>
       Bun.write(path.join(root, `sources/jira/${key}.md`), `---\ntype: source-stub\nkey: ${key}\ntitle: "${key}"\n${summaryLines}\nstatus: "Open"\n---\n\nBody.\n`);

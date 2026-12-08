@@ -2917,9 +2917,12 @@ export const SOURCE_STUB_TYPE = "source-stub";
  * A second field, never a rewrite of `title`: `[[KEY]]`, the H1 strip and the
  * Similar query still read the key (see `WikiPageMeta.displayTitle`).
  *
- * `summary` is read by YAML from `content`, not from `parseFrontmatter`, whose
- * `unquote` decodes no escapes: 22 of melosys's 416 Jira summaries carry `\"`.
- * A block scalar (`>-`, `|`) reads as its text, whitespace collapsed.
+ * `summary` is `parseFrontmatter`'s value, whitespace collapsed, except where
+ * that value is still YAML syntax: a quoted one (its `unquote` decodes no
+ * escapes; 22 of melosys's 416 Jira summaries carry `\"`) or a block scalar
+ * (`>-`, `|`) is read by YAML from `content`. An unquoted value is never handed
+ * to YAML, which would cut `a #b` or drop `x: y`; a YAML read that yields no
+ * string falls back to the plain value.
  */
 export function readSourceStub(
   fm: Record<string, string | string[]>,
@@ -2928,10 +2931,23 @@ export function readSourceStub(
   content = "",
 ): Pick<WikiPageMeta, "rawType" | "summary" | "displayTitle"> {
   if (fm.type !== SOURCE_STUB_TYPE) return {};
-  const summary = fm.summary === undefined ? "" : (readStringScalar(content, "summary", /^summary\s*:/) ?? "");
+  const plain = typeof fm.summary === "string" ? fm.summary.replace(/\s+/g, " ").trim() : "";
+  const summary = plain && summaryIsYamlSyntax(content) ? (readStringScalar(content, "summary", /^summary\s*:/) ?? plain) : plain;
   if (!summary) return { rawType: SOURCE_STUB_TYPE };
   const key = (typeof fm.key === "string" && fm.key.trim()) || titleFromFrontmatter(fm, name, readerConfig);
   return { rawType: SOURCE_STUB_TYPE, summary, displayTitle: `${key} · ${summary}` };
+}
+
+/** Whether the frontmatter's last `summary:` line opens a quoted value or a
+ *  block scalar — the forms whose text YAML, not `unquote`, gives. */
+function summaryIsYamlSyntax(content: string): boolean {
+  const fmText = splitFrontmatter(content).frontmatter ?? "";
+  let raw = "";
+  for (const line of fmText.split("\n")) {
+    const m = line.replace(/\r$/, "").match(/^summary\s*:\s*(.*)$/);
+    if (m) raw = m[1]!.trim();
+  }
+  return /^["']/.test(raw) || /^[>|][-+0-9]*\s*(#.*)?$/.test(raw);
 }
 
 /**
