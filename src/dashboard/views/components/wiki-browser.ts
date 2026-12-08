@@ -139,13 +139,13 @@ import {
   storedLens,
   toggleLens,
 } from "./wiki-lens.ts";
-import { adoptRailListing, chooseReaderLens, reresolveRailLens } from "./wiki-rail-lens.ts";
+import { adoptRailListing, chooseReaderLens, railLanguage, reresolveRailLens } from "./wiki-rail-lens.ts";
 import { documentCameBack, keptByPlace, readingPlaceIn, restoreReadingPlace, snapshotReadingPlace, withReadingPlace, type ReadingPlace } from "./wiki-reading-place.ts";
 import { abortAgentRuns, snapshotAgentPane, type AgentPaneSnapshot } from "./wiki-agent-pane.ts";
 import { enhanceNewSince } from "./wiki-new-since.ts";
 import { mountSectionBar } from "./wiki-section-bar.ts";
 import { resolveLens, type Lens } from "../../../format/reader-lens.ts";
-import { isSafeLinkHref } from "../../../format/safe-link-href.ts";
+import { headDatesHtml, repaintHeadDates, sourceUrlHtml } from "./wiki-head-dates.ts";
 import { EXPLAINER_SANDBOX } from "../../../wiki/explainer-sandbox.ts";
 import { enhanceFactCheck } from "./wiki-factcheck-reader.ts";
 import { enhanceAnswerCards } from "./wiki-answer-cards.ts";
@@ -297,7 +297,7 @@ import {
   type RailDeps,
 } from "./wiki-rail-controller.ts";
 import { metaChipsHtml, setFolderTypeMap } from "./wiki-meta-chips.ts";
-import { mountPageMarks } from "./wiki-page-marks.ts";
+import { adoptPageMarkIssues, mountPageMarks } from "./wiki-page-marks.ts";
 import {
   getStaleSummary,
   initStale,
@@ -889,6 +889,7 @@ function applyWorkedSortOption(coverage: WikiPagesResponse["workedCoverage"]): v
 /** The last listing said the ledger covers pages on this wiki — what lets the
  *  article header name a worked day, or say no session wrote the page. */
 let workedAxisOn = false;
+const headerDatesOf = (m: WikiListing) => pageHeaderDates(m, recencyNow(), { ledger: workedAxisOn, ledgerAsOfMs: workedGate?.asOfMs });
 /** The listing's `waitsCounted`: the Your work strip's wait cells apply here. */
 let waitsCounted = false;
 
@@ -960,7 +961,7 @@ function renderBreadcrumb(m: WikiListing, reader?: { language?: QuestionLanguage
   // With the ledger on, a `worked` slot names the day the last agent session wrote
   // the page; `updated` then appears only as a change after that session, or as
   // the fallback on a page no session wrote.
-  const dates = pageHeaderDates(m, recencyNow(), { ledger: workedAxisOn, ledgerAsOfMs: workedGate?.asOfMs });
+  const dates = headerDatesOf(m);
   // The quiet header: row 1 is the trail, the dates (every slot, or the one
   // date on a narrow bar), 💬 Discuss, the lens switch (`enhanceLens` puts it
   // before «Mer») and «Mer»; row 2 the tools «Mer» reveals in Overview; then
@@ -1338,13 +1339,7 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lan
     aboutOpenTag() +
     `<div class="wiki-meta-row">` +
     metaChipsHtml(m); // less what the trail and the status line say (D10)
-  if (m.created || m.updated) {
-    head += `<span class="wiki-dates">${esc(m.created || "")}${m.updated && m.updated !== m.created ? " · upd " + esc(m.updated) : ""}</span>`;
-  }
-  // Frontmatter `url:` is any scheme an author or drafter wrote; a link only when it is safe.
-  if (m.url && isSafeLinkHref(m.url)) {
-    head += `<a class="wiki-source-url" href="${esc(m.url)}" target="_blank" rel="noopener">Open source ↗</a>`;
-  }
+  head += headDatesHtml(m, headerDatesOf(m).worked, lang) + sourceUrlHtml(m); // «upd» drops on the worked day (D9)
   head += projectHubChipHtml(m);
   // The Stale check's pill (PR 2b), painted from the open page's report.
   // Their home while quiet; a flagging one moves to the status line (`placeHeadFlags`).
@@ -1387,7 +1382,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
   // stem, and `?name=` would serve/describe whichever registered first.
   const src = withWiki("/api/wiki/html?relPath=" + encodeURIComponent(m.relPath));
   document.getElementById("articleWrap")!.innerHTML =
-    articleHeadHtml(m) +
+    articleHeadHtml(m, undefined, railLanguage()) +
     `<iframe class="wiki-explainer-frame" src="${esc(src)}" sandbox="${EXPLAINER_SANDBOX}" title="${esc(m.title)}"></iframe>`;
   // No lens on an explainer: «Om siden» stays open and the tools inline.
   wireAbout(document.getElementById("articleWrap")!);
@@ -1683,7 +1678,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         });
       }
       mountSectionBar(articleRoot); // after the lens and 🧭 (titles skip them), before the hash reveal
-      mountPageMarks(document.getElementById("wikiBreadcrumb"), articleRoot); // «Mer»'s «On this page» (D4)
+      mountPageMarks(document.getElementById("wikiBreadcrumb"), articleRoot, data.meta.relPath); // «Mer»'s «On this page» (D4)
       watchTitleLeaf(document.getElementById("wikiBreadcrumb"), articleRoot); // the trail's leaf, every lens (D7), and the way back to the top
       const renderedEl = articleRoot.querySelector(".wiki-article");
       renderedArticle = currentRelPath && renderedEl ? { relPath: currentRelPath, el: renderedEl } : null;
@@ -2162,6 +2157,7 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   // After the weights (it reads `workedGate`) and after `scannedAtMs` (so
   // `recencyNow()` is anchored).
   workedGate = workedGateFor(data.pages, activityWeights, recencyNow(), data.workedCoverage?.asOfMs);
+  if (currentArticle) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
   // Shape-checked thread by thread in `openThreadCards` (`usableThreads`).
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
   setWorkMapRunAt(typeof data.workMap?.runAt === "number" ? data.workMap.runAt : null);
@@ -2586,6 +2582,7 @@ function articleDeps(): ArticlePort {
     withWiki,
     recencyNow,
     repaintHeadCard,
+    pageMarksIssues: adoptPageMarkIssues,
   };
 }
 

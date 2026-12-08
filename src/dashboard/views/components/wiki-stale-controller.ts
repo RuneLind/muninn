@@ -20,6 +20,7 @@ import { wikiToolsFlag } from "./wiki-read-slice.ts";
 import { makeSseFrameParser } from "./client-runtime.ts";
 import { renderList } from "./wiki-rail-controller.ts";
 import { getCurrentName } from "./wiki-shell-state.ts";
+import { railLanguage } from "./wiki-rail-lens.ts";
 import type { StartTab } from "./wiki-home.ts";
 
 /** What the stale check reads and calls on the shell, read live. */
@@ -370,7 +371,7 @@ export function paintStaleSurfaces(): void {
   const shown = onScreen ? staleReport : null;
   const pill = document.getElementById("wikiStalePill");
   if (pill) {
-    paintSlot(pill, stalePillHtml(shown));
+    paintSlot(pill, stalePillHtml(shown, railLanguage()));
   }
   // The status date line has the slot after the pill's, so painting it never rebuilds the pill's button. It waits for the report, read or failed.
   const line = document.getElementById("wikiStatusDate");

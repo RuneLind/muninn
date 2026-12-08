@@ -10,7 +10,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { GlobalWindow } from "happy-dom";
 import { formatWebHtml } from "../../../web/web-format.ts";
-import { readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
+import { questionRenderOptionsFor } from "../../../wiki/render.ts";
+import { adoptPageMarkIssues, readPageMarks, mountPageMarks } from "../components/wiki-page-marks.ts";
 import { applyLaneRoles, enhanceReportBlocks, readCounts, waitingForYou } from "../components/wiki-report-blocks.ts";
 import { MORE_KEY, applyHeaderLens, barMarksHtml, barMoreHtml, legendHtml, statusLineHtml, watchTitleLeaf, wireBarMore } from "../components/wiki-quiet-header.ts";
 import { escHtml } from "../components/escape.ts";
@@ -222,5 +223,112 @@ describe("the title leaf (PR 947 fix round 1 batch 2)", () => {
     const { bar, wrap, leaf } = draw("no");
     watchTitleLeaf(bar, wrap);
     expect(leaf.title).toBe("Tilbake til toppen");
+  });
+});
+
+// D12 (mimir plans/muninn-wiki-effort-line-and-page-chain): «✓ no open
+// questions» and «Jira K of N done» in «Mer»'s row.
+describe("«On this page»: the ✓ and the Jira chip (D12)", () => {
+  const LOG = (...items: string[]) => ["<DecisionLog>", "", "- **D7** — The letter goes out as A.", ...items, "", "</DecisionLog>", ""].join("\n");
+  const card = (id: string) => [`<Question id="${id}" to="fag">`, "", "Which way?", "", "</Question>", ""].join("\n");
+  function mount(md: string, lang: "no" | "en" = "en", relPath = "plans/p.mdx") {
+    // As the page route renders it: with the cards' options, so a card carries its state.
+    const wrap = render(md);
+    article(wrap).innerHTML = formatWebHtml(md, { reader: true, question: questionRenderOptionsFor(md, null, true, null) });
+    const bar = document.createElement("div");
+    bar.id = "wikiBreadcrumb";
+    bar.innerHTML = barMarksHtml(lang);
+    document.body.prepend(bar);
+    mountPageMarks(bar, wrap, relPath);
+    return { wrap, bar };
+  }
+  const chips = (bar: HTMLElement) => Array.from(bar.querySelectorAll(".wiki-pm-chip")).map((c) => c.textContent?.replace(/\s+/g, " ").trim());
+
+  test("the server stamps every question item, open or not, beside data-q-open", () => {
+    const html = formatWebHtml(LOG("- **S1** — Closed 2026-09-30 (D7).", "- **S2** — open.", "- **R1** — A finding."), { reader: true });
+    const li = (id: string) => html.match(new RegExp(`<li [^>]*id="${id.toLowerCase()}"[^>]*>`))?.[0] ?? "";
+    expect(li("S1")).toContain("data-q-item");
+    expect(li("S1")).not.toContain("data-q-open");
+    expect(li("S2")).toContain("data-q-item");
+    expect(li("S2")).toContain("data-q-open");
+    expect(li("R1")).not.toContain("data-q-item");
+    expect(li("D7")).not.toContain("data-q-item");
+    const wrap = render(LOG("- **S1** — Closed 2026-09-30 (D7).", "- **S2** — open.", "- **R1** — A finding."));
+    const c = readCounts(article(wrap));
+    expect({ items: c.questionItems.count, open: c.open.count }).toEqual({ items: 2, open: 1 });
+  });
+
+  test("questions and none open: the ✓ where the open chip would be, in the wiki's language", () => {
+    expect(chips(mount(LOG("- **S1** — Closed 2026-09-30 (D7).")).bar)).toEqual(["1 decision", "✓ no open questions"]);
+    expect(chips(mount(LOG("- **S1** — Closed 2026-09-30 (D7)."), "no").bar)).toEqual(["1 beslutning", "✓ ingen åpne spørsmål"]);
+    // A card whose id is in the log and closed: the ✓ stands.
+    expect(chips(mount(card("S1") + LOG("- **S1** — Closed 2026-09-30 (D7).")).bar)).toContain("✓ no open questions");
+  });
+
+  test("an open question keeps today's chip; no question items, no ✓", () => {
+    expect(chips(mount(LOG("- **S1** — Closed 2026-09-30 (D7).", "- **S2** — open.")).bar)).toEqual(["1 decision", "1 open"]);
+    expect(chips(mount(LOG("- **R1** — A finding.")).bar)).toEqual(["1 decision"]);
+  });
+
+  test("a card not in the log that still waits for an answer holds the ✓ back; answered, it lets it show", async () => {
+    const { bar, wrap } = mount(card("O9") + LOG("- **S1** — Closed 2026-09-30 (D7)."));
+    expect(chips(bar)).toEqual(["1 decision"]);
+    // The answer client renders the card answered: the row repaints.
+    wrap.querySelector('section.question[data-question-id="O9"]')!.setAttribute("data-answer-state", "answered");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(chips(bar)).toEqual(["1 decision", "✓ no open questions"]);
+  });
+
+  const row = (key: string, category: string | undefined, relations = ["stamped"]) =>
+    ({ tracker: "jira", key, url: "", field: "jira", relations, pageCount: 1, planPages: [], ...(category ? { category } : {}) }) as never;
+
+  test("the Jira chip appears when the rows land after the first paint, counting the panel's rows", () => {
+    const { bar } = mount(LOG(), "no");
+    expect(chips(bar)).toEqual(["1 beslutning"]);
+    // The inline half (no category yet): no chip, never «0 av N».
+    adoptPageMarkIssues("plans/p.mdx", [row("DEMO-1", undefined), row("DEMO-2", undefined)]);
+    expect(chips(bar)).toEqual(["1 beslutning"]);
+    // The provenance answer: one of two counted rows done; a mention-only row is not the panel's count.
+    adoptPageMarkIssues("plans/p.mdx", [row("DEMO-1", "done"), row("DEMO-2", "active"), row("DEMO-3", "done", ["mention"])]);
+    expect(chips(bar)).toEqual(["1 beslutning", "Jira 1 av 2 ferdig"]);
+    expect(bar.querySelector(".wiki-pm-jira")!.getAttribute("title")).toBe("Teller radene i Jira-panelet: saker med status i kategorien ferdig");
+  });
+
+  test("rows for another page paint nothing; English words on an en wiki", () => {
+    const { bar } = mount(LOG(), "en", "plans/q.mdx");
+    adoptPageMarkIssues("plans/other.mdx", [row("DEMO-1", "done")]);
+    expect(chips(bar)).toEqual(["1 decision"]);
+    adoptPageMarkIssues("plans/q.mdx", [row("DEMO-1", "done")]);
+    expect(chips(bar)).toEqual(["1 decision", "Jira 1 of 1 done"]);
+    adoptPageMarkIssues("plans/q.mdx", null);
+    expect(chips(bar)).toEqual(["1 decision"]);
+  });
+  // Fix round 1 (PR 964, F4): the held rows belong to one article render.
+  const jiraChip = (bar: HTMLElement) => bar.querySelector(".wiki-pm-jira")?.textContent ?? null;
+
+  test("rows adopted on one wiki never paint the same relPath on another", () => {
+    const first = mount(LOG(), "no", "index.md");
+    adoptPageMarkIssues("index.md", [row("DEMO-1", "done"), row("DEMO-2", "done")]);
+    expect(jiraChip(first.bar)).toBe("Jira 2 av 2 ferdig");
+    // Another wiki's index.md: its own render, and no provenance answer adopted.
+    const second = mount(LOG(), "en", "index.md");
+    expect(jiraChip(second.bar)).toBeNull();
+  });
+
+  test("a new render of the same page with no adopt shows no chip (its Jira keys were removed)", () => {
+    mount(LOG(), "en", "plans/p.mdx");
+    adoptPageMarkIssues("plans/p.mdx", [row("DEMO-1", "done")]);
+    const again = mount(LOG(), "en", "plans/p.mdx");
+    expect(jiraChip(again.bar)).toBeNull();
+  });
+
+  test("a failed provenance load after a visit elsewhere paints no stale chip", () => {
+    mount(LOG(), "en", "plans/p.mdx");
+    adoptPageMarkIssues("plans/p.mdx", [row("DEMO-1", "active")]);
+    mount(LOG(), "en", "plans/other.mdx");
+    // Back on the page; its provenance load fails, so nothing is adopted.
+    const back = mount(LOG(), "en", "plans/p.mdx");
+    expect(jiraChip(back.bar)).toBeNull();
+    expect(chips(back.bar)).toEqual(["1 decision"]);
   });
 });

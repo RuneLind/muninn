@@ -392,4 +392,29 @@ test.describe("NextMoves in the reader", () => {
     expect(fits).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
+
+  // D10 (mimir plans/muninn-wiki-effort-line-and-page-chain): an open lane's
+  // head does not repeat its first item; question chips and progress stay.
+  test("an open lane hides its text peek and keeps its question chips", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "plans/settled-q.mdx");
+    const lanes = page.locator(".wiki-article .next-moves.nm-compact .nm-lanes > .nm-lane");
+    const blocked = lanes.and(page.locator('[data-kind="blocked"]'));
+    const waiting = lanes.and(page.locator('[data-kind="waiting"]'));
+    const textPeek = blocked.locator(":scope > .nm-head > .nm-peek:not(.nm-peek-q)");
+    const chips = waiting.locator(":scope > .nm-head > .nm-peek.nm-peek-q");
+    await expect(textPeek).toHaveText("Person 1404 waits on task 3.");
+    await expect(textPeek).toBeVisible();
+    await expect(chips).toBeVisible();
+    await blocked.locator(":scope > .nm-head").click();
+    await expect(blocked).toHaveJSProperty("open", true);
+    await expect(textPeek).toBeHidden();
+    await waiting.locator(":scope > .nm-head").click();
+    await expect(waiting).toHaveJSProperty("open", true);
+    await expect(chips).toBeVisible();
+    await expect(chips.locator(".nm-qid")).toHaveText(["S4"]);
+    // Closed again, the text peek is back.
+    await blocked.locator(":scope > .nm-head").click();
+    await expect(textPeek).toBeVisible();
+  });
 });

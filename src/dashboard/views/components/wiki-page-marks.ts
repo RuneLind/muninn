@@ -17,6 +17,14 @@
  * a pane replaced without a bar render (a failed load) empties it. Its observer
  * is held on the bar and stopped by the bar's next render or `hideBreadcrumb`
  * (`releaseBar`). Nothing runs at import.
+ *
+ * D12 (mimir `plans/muninn-wiki-effort-line-and-page-chain`) adds two chips
+ * that are not marks: «✓ no open questions» where the open chip would be, when
+ * the page holds question items (`readCounts`' `questionItems`), none is open
+ * and no `<Question>` card still waits for an answer; and «Jira K of N done»
+ * over the Jira panel's counted rows, which arrive late with the provenance
+ * answer, so the article controller hands them in through a port
+ * ({@link adoptPageMarkIssues}).
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -28,6 +36,8 @@ import { revealElement } from "./wiki-hash-target.ts";
 import { PEEK_CLASS } from "./wiki-ref-dom.ts";
 import { openKeySheet } from "./wiki-key-sheet.ts";
 import { holdOnBar, PAGE_MARKS_CLASS, SL_AGE_CLASS, SL_FLAGS_CLASS, SL_LANE_SLOT_CLASS, SL_STATE_CLASS, STATUS_LINE_CLASS } from "./wiki-quiet-header.ts";
+import { relationsCount, type IssueRow } from "../../../wiki/trackers/types.ts";
+import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 
 export interface PageMark {
   kind: PageMarkKind;
@@ -81,6 +91,39 @@ export function readPageMarks(article: HTMLElement, now: Date = new Date()): Pag
     out.push({ kind, count, ...(kind === "you" ? { forViewer: youForViewer(article, you.mine !== null) } : {}), target: kind === "decisions" ? () => decisionPillTarget(first) : () => first });
   }
   return out;
+}
+
+/** The page holds question items, none is open, and no `<Question>` card
+ *  waits for an answer (its rendered state: the answer client's, else the
+ *  server's). A card whose id is not in the log thus never sits beside a ✓. */
+export function noOpenQuestions(article: HTMLElement): boolean {
+  const c = readCounts(article);
+  if (c.questionItems.count === 0 || c.open.count > 0) return false;
+  return !Array.from(article.querySelectorAll<HTMLElement>("section.question")).some(
+    (q) => !inPeek(q) && (q.getAttribute("data-answer-state") ?? q.getAttribute("data-question-state")) === "open",
+  );
+}
+
+/** The Jira panel's counted rows done of all, once the provenance answer
+ *  carried their status category; null when there is none to count. */
+export function jiraDone(rows: readonly IssueRow[] | null | undefined): { done: number; total: number } | null {
+  const counted = (rows ?? []).filter((r) => r.tracker === JIRA_TRACKER_ID && relationsCount(r.relations));
+  // The inline half has no category: a count from it would read as «0 done».
+  if (counted.length === 0 || counted.some((r) => r.category === undefined)) return null;
+  return { done: counted.filter((r) => r.category === "done").length, total: counted.length };
+}
+
+/** The Jira rows the provenance answer brought, for the page they belong to,
+ *  in the current article render only: {@link mountPageMarks} drops them. */
+let issues: { relPath: string; rows: readonly IssueRow[] | null } | null = null;
+/** The row last mounted, its pane and its page. */
+let mounted: { row: HTMLElement; wrap: HTMLElement; relPath: string | undefined } | null = null;
+
+/** The article controller's port: the provenance answer's issue rows for
+ *  `relPath` landed (or went); repaint the row when it shows that page. */
+export function adoptPageMarkIssues(relPath: string, rows: readonly IssueRow[] | null): void {
+  issues = { relPath, rows };
+  if (mounted && mounted.relPath === relPath && mounted.row.isConnected) paint(mounted.row, mounted.wrap);
 }
 
 /** The status chip: the status line's state and D6's age; "" without a state. */
@@ -141,14 +184,20 @@ function paint(row: HTMLElement, wrap: HTMLElement): void {
     }
     return countPillLabel(m.kind, m.count, lang, labels);
   };
+  const chip = (m: PageMark): string => {
+    const title = m.kind === "you" && !m.forViewer ? w.youLane : w.titles[m.kind];
+    return `<button type="button" class="wiki-pm-chip wiki-pm-${m.kind}" data-mark="${m.kind}" title="${esc(title)}">${esc(label(m))}</button>`;
+  };
+  // D12: the ✓ takes the open chip's place; the Jira chip follows the marks.
+  const noOpen = article && noOpenQuestions(article) ? `<span class="wiki-pm-chip wiki-pm-no-open" title="${esc(w.noOpenTitle)}">${esc(w.noOpen)}</span>` : "";
+  const relPath = mounted?.row === row ? mounted.relPath : undefined;
+  const jira = relPath !== undefined && issues?.relPath === relPath ? jiraDone(issues.rows) : null;
   const html =
     statusChipHtml(wrap, lang) +
-    marks
-      .map((m) => {
-        const title = m.kind === "you" && !m.forViewer ? w.youLane : w.titles[m.kind];
-        return `<button type="button" class="wiki-pm-chip wiki-pm-${m.kind}" data-mark="${m.kind}" title="${esc(title)}">${esc(label(m))}</button>`;
-      })
-      .join("");
+    marks.filter((m) => PAGE_MARK_KINDS.indexOf(m.kind) < PAGE_MARK_KINDS.indexOf("open")).map(chip).join("") +
+    noOpen +
+    marks.filter((m) => PAGE_MARK_KINDS.indexOf(m.kind) >= PAGE_MARK_KINDS.indexOf("open")).map(chip).join("") +
+    (jira ? `<span class="wiki-pm-chip wiki-pm-jira" data-jira-done="${jira.done}/${jira.total}" title="${esc(w.jiraTitle)}">${esc(w.jira(jira.done, jira.total))}</span>` : "");
   // Written only on a change, compared with what was written: `innerHTML`
   // serialises `&#39;` back as `'`, so an English title never matched it.
   if (chips.wikiPainted !== html) {
@@ -163,10 +212,15 @@ function paint(row: HTMLElement, wrap: HTMLElement): void {
   };
 }
 
-/** Bind «On this page» in `bar` to the article just rendered into `wrap`. */
-export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement): void {
+/** Bind «On this page» in `bar` to the article just rendered into `wrap`;
+ *  `relPath` is the page's, which the Jira chip's rows are matched by. */
+export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement, relPath?: string): void {
   const row = bar?.querySelector<HTMLElement>(`.${PAGE_MARKS_CLASS}`);
   if (!bar || !row) return;
+  mounted = { row, wrap, relPath };
+  // A new render: rows held from the last one (another wiki's page of the same
+  // relPath, or this page before its keys went) are not this page's.
+  issues = null;
   const help = row.querySelector<HTMLButtonElement>(".wiki-pm-help");
   if (help) help.onclick = () => openKeySheet(bar);
   paint(row, wrap);
@@ -184,6 +238,8 @@ export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement): void
   });
   watch.observe(wrap, { childList: true });
   if (article) watch.observe(article, { attributes: true, attributeFilter: ["class"] });
+  // A card the answer client renders as answered lets the ✓ show (D12).
+  article?.querySelectorAll("section.question").forEach((q) => watch.observe(q, { attributes: true, attributeFilter: ["data-answer-state"] }));
   if (lane) watch.observe(lane, { childList: true });
   // A late status-date line lifted here hides the status chip's age; it moves out when it goes quiet.
   if (flags) watch.observe(flags, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-status-date"] });

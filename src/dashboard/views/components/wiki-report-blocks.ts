@@ -425,18 +425,21 @@ interface CountTally {
  * matching `D` and digits on a stamped DecisionLog item), unique open
  * questions (an item the renderer marked `data-q-open`, by the one rule in
  * `isOpenQuestion`), Query cards (unique by id; each card with none counts
- * once) and the cases whose status is not `none` (unique by id). Exported for
- * the unit test.
+ * once) and the cases whose status is not `none` (unique by id). Besides
+ * the four, `questionItems`: every question item, open or not
+ * (`data-q-item`, `isQuestionItem`), which «On this page»'s ✓ reads (D12).
+ * Exported for the unit test.
  */
-export function readCounts(article: ParentNode): Record<CountKind, CountTally> {
-  const out: Record<CountKind, CountTally> = {
+export function readCounts(article: ParentNode): Record<CountKind | "questionItems", CountTally> {
+  const out: Record<CountKind | "questionItems", CountTally> = {
     decisions: { count: 0, first: null },
     open: { count: 0, first: null },
     queries: { count: 0, first: null },
     cases: { count: 0, first: null },
+    questionItems: { count: 0, first: null },
   };
-  const seen: Record<CountKind, Set<string>> = { decisions: new Set(), open: new Set(), queries: new Set(), cases: new Set() };
-  const add = (kind: CountKind, key: string, el: HTMLElement) => {
+  const seen: Record<CountKind | "questionItems", Set<string>> = { decisions: new Set(), open: new Set(), queries: new Set(), cases: new Set(), questionItems: new Set() };
+  const add = (kind: CountKind | "questionItems", key: string, el: HTMLElement) => {
     // A ref-link peek's clone is no item of the page («On this page» recounts while one is open).
     if (seen[kind].has(key) || el.closest(`.${PEEK_CLASS}`)) return;
     seen[kind].add(key);
@@ -448,6 +451,8 @@ export function readCounts(article: ParentNode): Record<CountKind, CountTally> {
     if (!id) return;
     if (DECISION_ID_RE.test(id)) add("decisions", id, li);
     else if (li.hasAttribute("data-q-open")) add("open", id, li);
+    // Every question item, open or not, by the same id rule (D12).
+    if (li.hasAttribute("data-q-item")) add("questionItems", id, li);
   });
   article.querySelectorAll<HTMLElement>("section.query").forEach((card) => {
     const id = card.querySelector(".query-id")?.textContent?.trim();

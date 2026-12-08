@@ -72,6 +72,7 @@ import {
   DECISION_ID_RE,
   eachComponent,
   isOpenQuestion,
+  isQuestionItem,
   namedQuestionIds,
   parseQuestionAttrs,
   parseQuestionPage,
@@ -846,7 +847,8 @@ function unescapeHtml(s: string): string {
  * The final pass over the finished HTML. On the reader path each id-led
  * DecisionLog item gets `data-q-state` (`open`, `closed` or `decided`) from the
  * page parse (D8), plus `data-q-open` when it counts as an open question
- * (`isOpenQuestion`), which the reader's «N open» pill counts. With `idLabels`,
+ * (`isOpenQuestion`), which the reader's «N open» pill counts, and
+ * `data-q-item` on every question item, open or not (`isQuestionItem`, D12). With `idLabels`,
  * a DecisionLog chip and a Query card's chip get a `<span class="id-noun">`
  * BEFORE them (D12), marked `data-reader-only` so a selection leaves it out.
  * The chip's own text and its `href` stay the bare id: the ref links and the
@@ -866,7 +868,8 @@ function stampIdChips(html: string, page: QuestionPage | undefined, labels: IdLa
       const state = page?.states.get(id);
       const stamp = state ? ` data-q-state="${state.kind}"` : "";
       const open = page && isOpenQuestion(id, state, page.questionIds) ? " data-q-open" : "";
-      return `<li class="${cls}"${value} id="${anchor}"${stamp}${open}>${noun(idText)}${chip}`;
+      const item = page && isQuestionItem(id, page.questionIds) ? " data-q-item" : "";
+      return `<li class="${cls}"${value} id="${anchor}"${stamp}${item}${open}>${noun(idText)}${chip}`;
     });
   }
   if (labels && out.includes('class="query-id"')) {

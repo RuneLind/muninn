@@ -561,6 +561,58 @@ test.describe("Wiki reader: the quiet header", () => {
     }
   });
 
+  // D9 with F3 on #964: on a page with no `created` whose «upd» is the worked
+  // day, the head's date span has nothing left to show. It is hidden, so it
+  // takes no slot in the meta row: no doubled 6px gap beside it, and its
+  // dropped date stays in the DOM. The worked axis comes from the listing
+  // and the page payload, rewritten here (this server has no ledger).
+  test("a dropped «upd» with no created date leaves no empty slot in the meta row", async ({ page }) => {
+    const [y, m, d] = [YEAR, 3, 14];
+    const workedMs = new Date(y, m - 1, d, 12).getTime();
+    const day = `${y}-03-14`;
+    const worked = (p: Record<string, unknown>) => (p.relPath === LONG_TITLE_REL ? { ...p, created: undefined, workedMs, tags: ["lykt"] } : p);
+    await page.route(
+      (u) => u.pathname === "/api/wiki/pages",
+      async (route) => {
+        const body = await (await route.fetch()).json();
+        await route.fulfill({ json: { ...body, pages: body.pages.map(worked), workedCoverage: { matched: 1, asOfMs: Date.now() } } });
+      },
+    );
+    await page.route(
+      (u) => u.pathname === "/api/wiki/page" && u.searchParams.get("relPath") === LONG_TITLE_REL,
+      async (route) => {
+        const body = await (await route.fetch()).json();
+        await route.fulfill({ json: { ...body, meta: worked(body.meta) } });
+      },
+    );
+    await open(page, { rel: LONG_TITLE_REL, lens: "all" });
+    const dates = page.locator(".wiki-article-head .wiki-meta-row > .wiki-dates");
+    await expect(dates).toHaveAttribute("title", `oppdatert ${day} · jobbet med ${day}`);
+    await expect(dates).toHaveAttribute("hidden", "");
+    await expect(dates.locator("[data-head-dropped]")).toHaveText(` · upd ${day}`);
+    // The stale pill's quiet home: the span's neighbour after it.
+    await expect(page.locator(".wiki-meta-row > .wiki-flag-home .wiki-stale-pill")).toBeVisible();
+    const row = await page.locator(".wiki-article-head .wiki-meta-row").evaluate((r) => {
+      const left = r.getBoundingClientRect().left + parseFloat(getComputedStyle(r).paddingLeft);
+      // The row's flex items: a `display: contents` child (the pill's home) lends its own.
+      const items = (el: Element): Element[] => Array.from(el.children).flatMap((c) => (getComputedStyle(c).display === "contents" ? items(c) : [c]));
+      const shown = items(r)
+        .map((c) => c.getBoundingClientRect())
+        .filter((b) => b.width > 0 && b.height > 0);
+      return {
+        rowGap: parseFloat(getComputedStyle(r).columnGap),
+        firstLeft: shown[0] ? shown[0].left - left : -1,
+        gaps: shown.slice(1).map((b, i) => Math.round((b.left - shown[i]!.right) * 10) / 10),
+        count: shown.length,
+      };
+    });
+    // The tag before the span and the stale pill's home after it, one gap apart.
+    expect(row.count).toBeGreaterThanOrEqual(2);
+    expect(row.rowGap).toBe(6);
+    expect(row.firstLeft).toBe(0);
+    expect(row.gaps).toEqual(row.gaps.map(() => row.rowGap));
+  });
+
   /** Hold a mouse press on the flagged pill in the status line. */
   async function pressPill(page: Page): Promise<void> {
     const box = (await page.locator(".wiki-status-line #wikiStalePill .wiki-stale-pill").boundingBox())!;

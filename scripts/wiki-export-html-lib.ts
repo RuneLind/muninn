@@ -11,6 +11,7 @@ import type { Browser } from "@playwright/test";
 import { Window } from "happy-dom";
 import { SYSTEM_PALETTES } from "../src/dashboard/views/components/palettes.ts";
 import { COMPACT_WORDS, DL_COMPACT_SHOWN, LENS_LABELS, MORE_WORDS } from "../src/format/reader-lens.ts";
+import { unDropHeadDates } from "../src/dashboard/views/components/wiki-head-dates.ts";
 
 /** A stylesheet rule as the browser half serializes it. */
 export type RuleNode =
@@ -414,6 +415,8 @@ export function cleanExport(c: Captured): { headHtml: string; articleHtml: strin
   const svgs = stashed.svgs.map((s) => cleanSvgLinks(s, c.readerOrigin));
   const box = parse(stashed.html);
   for (const sel of CHROME_SELECTORS) box.querySelectorAll(sel).forEach((e) => e.remove());
+  // The file has no bar, so the head's «upd» it dropped beside a worked date shows again (D9, F3).
+  unDropHeadDates(box);
 
   // The file's own lens switch, above the title. It starts in the lens the
   // capture ran in (Overview stays Overview; All, Agent or none give All).
