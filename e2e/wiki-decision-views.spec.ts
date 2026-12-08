@@ -346,6 +346,13 @@ test.describe("Wiki reader: decision chain tiles", () => {
       await page.locator(".wiki-article .dc-chain .dc-row .dc-node.dc-d > summary").first().click();
       await expect(page.locator(".wiki-article .dc-chain .dc-pop").first()).toBeVisible();
       await nothingCovered(page);
+      // F8: the opened tile's grid-row neighbour keeps its closed height; the
+      // popover's band does not stretch it.
+      const neighbour = tops.findIndex((t, i) => i > 0 && t === tops[0]);
+      expect(neighbour).toBeGreaterThan(0);
+      const opened = await box(page, ".wiki-article .dc-chain .dc-row");
+      test.info().annotations.push({ type: "heights", description: `${width}px: closed ${tiles.map((b) => Math.round(b.height)).join("/")}, open ${opened.map((b) => Math.round(b.height)).join("/")}` });
+      expect(Math.abs(opened[neighbour]!.height - tiles[neighbour]!.height)).toBeLessThanOrEqual(1);
       // No tile moved up; the open one's line grew down.
       const after = await inView();
       after.forEach((t, i) => expect(t).toBeGreaterThanOrEqual(before[i]! - 1));

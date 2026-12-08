@@ -1261,9 +1261,11 @@ export function decisionViewsCss(scope: string): string {
     /* Each chain is one bordered tile, its chips wrapping inline in order
        (questions → decision → outputs) with the arrows kept, and the tiles
        wrap into a grid (D10 in mimir plans/muninn-wiki-effort-line-and-page-chain)
-       rather than one chain per line across the whole view. */
+       rather than one chain per line across the whole view. Tiles keep their
+       own height (align-items: start), so one tile's popover band does not
+       stretch its grid-row neighbours. */
     ${scope} .dc-rows {
-      display: grid; gap: 0.45rem; font-size: 0.85em;
+      display: grid; gap: 0.45rem; font-size: 0.85em; align-items: start;
       grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
     }
     ${scope} .dc-row {
