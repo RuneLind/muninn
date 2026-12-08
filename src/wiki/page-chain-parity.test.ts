@@ -24,6 +24,10 @@ const CASES: { name: string; item: string; want: string | null }[] = [
   { name: "sibling with an anchor", item: "[B](b.mdx#steg-2)", want: "plans/b.mdx" },
   { name: "bare anchor", item: "[Her](#anchor)", want: null },
   { name: "wikilink", item: "[[plans/a|A]]", want: "plans/a.mdx" },
+  // An empty label reads as the target everywhere in the wiki (`wikiLinkText`):
+  // a page link, drawn as a stop and not flagged by lint `page-chain`.
+  { name: "wikilink, empty label", item: "[[plans/a|]]", want: "plans/a.mdx" },
+  { name: "wikilink, blank label", item: "[[plans/a| ]]", want: "plans/a.mdx" },
 ];
 const pageOf = (item: string) => ["---", "title: Kjede", "---", "", "# Kjede", "", '<PageChain title="T">', "", `1. ${item}`, "", "</PageChain>", ""].join("\n");
 const relOf = (k: number) => `plans/y${k}.mdx`;
@@ -31,6 +35,7 @@ const relOf = (k: number) => `plans/y${k}.mdx`;
 let root = "";
 let index: WikiIndex;
 let broken: Map<string, string[]>;
+let chainFlagged: Map<string, string[]>;
 
 beforeAll(async () => {
   root = await testTempDir(path.join(tmpdir(), "wiki-page-chain-parity-"));
@@ -43,6 +48,8 @@ beforeAll(async () => {
   const report = await lintWiki(index);
   broken = new Map();
   for (const f of report.findings.filter((x) => x.check === "broken-link")) broken.set(f.relPath, [...(broken.get(f.relPath) ?? []), f.message]);
+  chainFlagged = new Map();
+  for (const f of report.findings.filter((x) => x.check === "page-chain")) chainFlagged.set(f.relPath, [...(chainFlagged.get(f.relPath) ?? []), f.message]);
 });
 
 afterAll(async () => {
@@ -65,6 +72,11 @@ describe("<PageChain> link parity: render, index graph, lint", () => {
         // A markdown path that names no page is broken; a bare anchor is no page link at all.
         lintBroken: c.want === null && c.item !== "[Her](#anchor)",
       });
+      // Lint `page-chain` and the painter agree: an item drawn as a linked stop
+      // is never flagged as «not one page link».
+      if (rendered !== null) expect({ item: c.item, flagged: chainFlagged.get(rel) ?? [] }).toEqual({ item: c.item, flagged: [] });
+      // The empty label's stop reads as its target, as `wikiLinkText` reads it.
+      if (/\|\s*\]\]$/.test(c.item)) expect(chain).toContain('data-relpath="plans/a.mdx">plans/a</a>');
       // A link that names no page renders as the missing-link span, never a plain link.
       if (c.want === null && c.item !== "[Her](#anchor)") expect(chain).toContain("wiki-link-missing");
     });

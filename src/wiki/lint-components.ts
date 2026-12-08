@@ -618,7 +618,7 @@ const EMPHASIS_WRAP_RE = /^(\*\*|__|\*|_)([\s\S]+)\1$/;
 const PATH_ITEM_RE = /^\[([^\]\n|]+)\]\(([^()\n]*)\)$/;
 
 /** One page link and nothing else, as the painter draws it: a parked wikilink
- *  with a target and a label, or `[label](path)` whose path the index graph
+ *  with a target (an empty label reads as the target), or `[label](path)` whose path the index graph
  *  reads as a page (a relative `.md`/`.mdx` path inside the wiki, resolved
  *  from the page by `resolveMarkdownTargets`, as `renderWikiHtml` resolves it). */
 function isChainItem(item: string, relPath: string): boolean {
@@ -641,8 +641,9 @@ export function checkPageChains(relPath: string, rawContent: string): LintFindin
   if (!rawContent.includes("<PageChain")) return [];
   const { body } = splitFrontmatter(rawContent);
   const bodyAt = rawContent.slice(0, rawContent.length - body.length).split("\n").length - 1;
-  // A wikilink with an empty target or label stays as written: no page link.
-  const parked = body.replace(WIKILINK_WITH_LABEL_RE, (w: string, t: string, l?: string) => (t.trim() && (l === undefined || l.trim()) ? "\x00L0\x00" : w));
+  // A wikilink with an empty target stays as written: no page link. An empty
+  // label reads as the target, as everywhere in the wiki (`wikiLinkText`).
+  const parked = body.replace(WIKILINK_WITH_LABEL_RE, (w: string, t: string) => (t.trim() ? "\x00L0\x00" : w));
   const findings: LintFinding[] = [];
   for (const block of componentBlocks(parseBlocks(parked), "PageChain")) {
     const at = block.line === undefined ? {} : { line: bodyAt + block.line + 1 };

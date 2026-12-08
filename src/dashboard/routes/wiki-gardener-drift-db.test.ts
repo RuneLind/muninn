@@ -95,6 +95,37 @@ describe("GET /api/wiki/proposals — base-hash drift", () => {
   });
 });
 
+describe("GET /api/wiki/proposals — a preview resolves a <PageChain> path from the proposed page's folder", () => {
+  test("a proposal for plans/x.mdx linking (y.mdx) previews a link to plans/y.mdx, never the root's y.mdx", async () => {
+    await Bun.write(path.join(root, "plans/y.mdx"), page("Y i plans"));
+    // A root-level y.mdx too: a root-relative read would link this one.
+    await Bun.write(path.join(root, "y.mdx"), page("Y i roten"));
+    __resetWikiCacheForTest();
+    const draft = ["---", "title: X", "---", "", "# X", "", '<PageChain title="Kjeden">', "", "1. [Y](y.mdx)", "", "</PageChain>", ""].join("\n");
+    await insertWikiProposal({
+      botName: "jarvis",
+      wikiName: WIKI,
+      topicKey: "chain",
+      kind: "concept",
+      mode: "create",
+      targetPath: "plans/x.mdx",
+      baseHash: null,
+      draft,
+      sourceDocs: [],
+    });
+    const app = new Hono();
+    registerWikiGardenerRoutes(app, {} as Parameters<typeof registerWikiGardenerRoutes>[1]);
+    const res = await app.request(`/api/wiki/proposals?wiki=${WIKI}`);
+    expect(res.status).toBe(200);
+    const { proposals } = (await res.json()) as { proposals: { targetPath: string; previewHtml: string }[] };
+    const html = proposals.find((x) => x.targetPath === "plans/x.mdx")!.previewHtml;
+    const at = html.indexOf('class="page-chain"');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const chain = html.slice(at, html.indexOf("</section>", at));
+    expect(/data-relpath="([^"]*)"/.exec(chain)?.[1]).toBe("plans/y.mdx");
+  });
+});
+
 describe("POST /api/wiki/proposals/:id/approve — a commit that did not land", () => {
   const GIT_WIKI = "commitwiki";
   const TARGET = "concepts/Commit Probe.md";

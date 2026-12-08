@@ -18,7 +18,7 @@
  */
 
 import type { Block } from "./markdown-ast.ts";
-import { parseDecisionWhen, wholeStrike, supersededById, type DecisionWhen } from "./genre-lists.ts";
+import { wholeStrike, supersededById } from "./genre-lists.ts";
 import {
   DECISION_ID_RE,
   QUESTION_ID_RE,
@@ -28,7 +28,7 @@ import {
   type DecisionLogEntry,
 } from "./question.ts";
 import type { QuestionLanguage } from "./question-labels.ts";
-import { sentenceBreaks, splitFirstSentence, visibleText } from "./report-top.ts";
+import { splitFirstSentence, visibleText } from "./report-top.ts";
 import { prStateMap, type Ledger, type PrState } from "./pr-ledger.ts";
 
 /** «Lukker S3», «Closes O2, O4 and O5»: present tense only. */
@@ -106,9 +106,8 @@ function labelOf(markdown: string, opts: ChainOptions): string {
 
 /** A reversal word right after the struck lead: snudd, reversed, superseded
  *  or erstattet in any case, as a whole word. Whitespace, dashes, `.,:;!?()`,
- *  `*`/`_` and an opening `[`, `«`, `"` or `“` may come first; the run of
- *  openers directly before the word is group 1. */
-const REVERSAL_FOLLOWER_RE = /^[\s\-–—.,:;!?()*_[«"“]*?([*_([«"“]*)(?:snudd|reversed|superseded|erstattet)(?![\p{L}\p{N}])/iu;
+ *  `*`/`_` and an opening `[`, `«`, `"` or `“` may come first. */
+const REVERSAL_FOLLOWER_RE = /^[\s\-–—.,:;!?()*_[«"“]*(?:snudd|reversed|superseded|erstattet)(?![\p{L}\p{N}])/iu;
 /** A struck first sentence ends in `.`, `!`, `?` or `…`, perhaps then one
  *  closing quote or bracket. */
 const SENTENCE_END_RE = /[.!?…][»"”’')\]]?$/u;
@@ -125,93 +124,11 @@ export function struckLead(text: string): { struck: string; end: number } | null
   return SENTENCE_END_RE.test(struck.trimEnd()) ? { struck, end: close + 2 } : null;
 }
 
-const CLOSER_OF: Record<string, string> = { "*": "*", _: "_", "(": ")", "[": "]", "«": "»", '"': '"', "“": "”" };
-
-/** A struck first sentence followed by a reversal word: the struck sentence,
- *  the text after the word, and the closer that pairs with the openers right
- *  before the word (`**Snudd` → `**`, `(Snudd` → `)`). Null otherwise. */
-function reversalLead(text: string): { struck: string; after: string; closer: string } | null {
-  const lead = struckLead(text);
-  if (!lead) return null;
-  const m = REVERSAL_FOLLOWER_RE.exec(text.slice(lead.end));
-  if (!m) return null;
-  const closer = [...m[1]!].reverse().map((c) => CLOSER_OF[c]).join("");
-  return { struck: lead.struck, after: text.slice(lead.end + m[0].length), closer };
-}
-
-/** The round clause the plan's rule skips, matched exactly: «i runde N»,
- *  «i runde N og M», «i runde N–M», «i fiksrunde N», «in round(s) N [and M]»,
- *  «in fix round N [batch N]», bare or in brackets (where «i»/«in» may be
- *  left out), perhaps after a comma. */
-const ROUND = String.raw`(?:fiksrunde|runde|(?:fix\s+)?rounds?)\s+\d{1,3}(?:(?:\s+(?:og|and)\s+|[–-])\d{1,3})*(?:\s+batch\s+\d{1,3})?`;
-const ROUND_RE = new RegExp(String.raw`^\s*,?\s*(?:(?:i|in)\s+${ROUND}|\(\s*(?:(?:i|in)\s+)?${ROUND}\s*\))`, "iu");
-/** One separator between the word (or round) and the ruling. */
-const SEPARATOR_RE = /^(?:\s*[:.;,—–]|\s+-(?=\s))/u;
-/** «, dd.mm» after a round clause makes it no round clause. */
-const COMMA_DATE_RE = /^\s*,\s*\d{1,2}\.\d{1,2}/u;
-/** A sentence that keeps the rest of the old ruling, not a new one. */
-const KEPT_RE = /^[*_]*(?:står fast|kept)[*_]*:/iu;
-
-/** The new ruling of a reversed item, when it has one, and the item's
- *  «<who>, DD.MM (runde N).» tail read where the ruling's text starts. */
-export interface ReversedItem {
-  ruling: string | null;
-  when: DecisionWhen | null;
-}
-
-/** `after` (the text after the reversal word) with what sits before the new
- *  ruling taken off: an optional round clause and one optional separator, and
- *  the word's closer once, wherever it closes (right after the word, the
- *  round, or the separator). Nothing else is skipped. */
-function rulingStart(after: string, closer: string): string {
-  let s = after;
-  let open = closer !== "";
-  const close = () => {
-    if (open && s.startsWith(closer)) {
-      s = s.slice(closer.length);
-      open = false;
-    }
-  };
-  close();
-  const round = ROUND_RE.exec(s);
-  if (round) {
-    const rest = s.slice(round[0].length);
-    if (!COMMA_DATE_RE.test(rest) && (rest.trim() === "" || SEPARATOR_RE.test(rest) || (open && rest.startsWith(closer)))) s = rest;
-  }
-  close();
-  const sep = SEPARATOR_RE.exec(s);
-  if (sep) s = s.slice(sep[0].length);
-  close();
-  return s;
-}
-
-/**
- * A reversed item (a struck first sentence, then a reversal word, the rule
- * {@link reversalOf} reads): its new ruling and its date tail; null when the
- * item is not reversed that way. The plan's D7 rule: after the word skip an
- * optional round clause and one separator (and the closer of emphasis or a
- * bracket opened right before the word), take the first sentence of what is
- * left as written, and stop at the tail (`parseDecisionWhen`). No ruling
- * (`null`) when nothing is left, or only the tail, or a sentence opening
- * «Står fast:»/«Kept:».
- * `~~Old.~~ Snudd i runde 6: X. Står fast: Y. Fag, 07.10.` → `X.`
- */
-export function reversedItem(itemText: string): ReversedItem | null {
-  const r = reversalLead(itemText);
-  if (!r) return null;
-  let rest = rulingStart(r.after, r.closer).trim();
-  const tail = parseDecisionWhen(rest);
-  const when = tail ?? parseDecisionWhen(itemText);
-  if (tail) rest = rest.slice(0, tail.start).trim();
-  if (KEPT_RE.test(rest)) return { ruling: null, when };
-  const cut = sentenceBreaks(rest, 1)[0];
-  const ruling = (cut === undefined ? rest : rest.slice(0, cut)).trim();
-  return { ruling: /[\p{L}\p{N}]/u.test(ruling) ? ruling : null, when };
-}
-
-/** {@link reversedItem}'s ruling alone; null when there is none. */
-export function reversedRuling(itemText: string): string | null {
-  return reversedItem(itemText)?.ruling ?? null;
+/** A struck first sentence followed by a reversal word: the rule the chain
+ *  view reads a reversal by, and «Hva som er bestemt» leaves out by (D13). */
+export function hasReversalLead(itemText: string): boolean {
+  const lead = struckLead(itemText);
+  return lead !== null && REVERSAL_FOLLOWER_RE.test(itemText.slice(lead.end));
 }
 
 /** A reversed decision: struck whole, dimmed by the log («superseded by Dn»,
@@ -221,10 +138,9 @@ export function reversedRuling(itemText: string): string | null {
 function reversalOf(e: DecisionLogEntry): { struck: string | null; reversed: boolean } {
   const whole = wholeStrike(e.itemText);
   if (whole !== null) return { struck: whole, reversed: true };
-  const lead = reversalLead(e.itemText);
-  if (lead) return { struck: lead.struck, reversed: true };
-  // A dimmed item whose lead is struck shows that sentence, as before.
-  return { struck: e.dim ? (struckLead(e.itemText)?.struck ?? null) : null, reversed: e.dim };
+  const lead = struckLead(e.itemText);
+  const reversed = e.dim || hasReversalLead(e.itemText);
+  return { struck: reversed && lead ? lead.struck : null, reversed };
 }
 
 /** A ledger whose first column numbers oppgaver rather than PRs. */

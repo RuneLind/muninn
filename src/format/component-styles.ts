@@ -1250,7 +1250,6 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .dw-id .dc-go { margin-left: 0; color: inherit; text-decoration: none; }
     ${scope} .dw-id .dc-go:hover { text-decoration: underline; }
     ${scope} .dw-text { line-height: 1.35; overflow-wrap: anywhere; }
-    ${scope} .dw-snudd { font-weight: 600; color: var(--status-warning); }
     ${scope} .dw-when { color: var(--text-muted); font-size: 0.85em; white-space: nowrap; padding-top: 0.1em; }
     ${scope} .dw-more { border-top: 1px solid color-mix(in srgb, var(--border-primary) 60%, transparent); }
     ${scope} .dw-more > summary { cursor: pointer; padding: 0.35rem 0.1rem; color: var(--text-soft); font-size: 0.9em; }

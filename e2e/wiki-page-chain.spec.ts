@@ -50,8 +50,8 @@ const DECISIONS = [
   "",
   "<DecisionLog>",
   "",
-  ...[1, 2, 3, 4, 5].map((n) => `- **D${n}** — Valg nummer ${n} er tatt. Mer om det. Ola, 0${n}.10.`),
-  "- **D6** — ~~Teltet skal stå i skogen.~~ Snudd i runde 2: Teltet skal stå ved vannet, ikke i skogen. Står fast: Kartet. Fag, 07.10 (runde 2).",
+  ...[1, 2, 3, 4, 5, 6].map((n) => `- **D${n}** — Valg nummer ${n} er tatt. Mer om det. Ola, 0${n}.10.`),
+  "- **D7** — ~~Teltet skal stå i skogen.~~ Snudd i runde 2: Teltet skal stå ved vannet, ikke i skogen. Fag, 07.10 (runde 2).",
   "",
   "</DecisionLog>",
   "",
@@ -245,13 +245,15 @@ test.describe("<PageChain>: the path (D5)", () => {
 test.describe("«Hva som er bestemt» (D7)", () => {
   const view = (page: Page) => page.locator(".wiki-article .dw-view");
 
-  test("shows in Overview, five newest first and «Vis alle», a reversed item as «Snudd: …»; All hides it", async ({ page }) => {
+  test("shows in Overview, five newest first and «Vis alle», a reversed item left out (D13); All hides it", async ({ page }) => {
     await open(page, "plans/beslutninger.mdx", "overview");
     await expect(view(page)).toBeVisible();
     await expect(view(page).locator(".dc-title")).toHaveText("Hva som er bestemt");
     await expect(view(page).locator(":scope > .dw-rows > .dw-row .dw-id")).toHaveText(["D6", "D5", "D4", "D3", "D2"]);
-    await expect(view(page).locator(".dw-row").first().locator(".dw-text")).toHaveText("Snudd: Teltet skal stå ved vannet, ikke i skogen.");
-    await expect(view(page).locator(".dw-row").first().locator(".dw-when")).toHaveText("Fag, 07.10 · runde 2");
+    await expect(view(page).locator(".dw-row").first().locator(".dw-text")).toHaveText("Valg nummer 6 er tatt.");
+    await expect(view(page).locator(".dw-row").first().locator(".dw-when")).toHaveText("Ola, 06.10");
+    // The reversed D7 is no row, shown or folded.
+    await expect(view(page).locator('.dw-id [data-dc-ref="D7"]')).toHaveCount(0);
     const more = view(page).locator("details.dw-more");
     await expect(more.locator("summary")).toHaveText("Vis alle 6 gjeldende beslutninger");
     await expect(more.locator(".dw-row")).toBeHidden();

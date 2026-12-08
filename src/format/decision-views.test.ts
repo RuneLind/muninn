@@ -480,39 +480,49 @@ describe("«Hva som er bestemt»: the newest decisions in force as sentences", (
     expect(view(html)!.shown.map((r) => r.id)).toEqual(["D6", "D5", "D1"]);
   });
 
-  test("a reversed item shows «Snudd: <new ruling>», never its struck lead or the «Står fast:» sentence", () => {
-    const reversed = "**D9** — ~~Lampene skal ha blå skjerm.~~ Snudd i runde 6: Lampe L-1 skal ikke ha skjerm, bare pære. Står fast: Lampe L-2 beholder sin. Fag, 07.10 (runde 6).";
-    const v = view(render(page(logOf([d(1), d(2), reversed]))))!;
-    expect(v.shown[0]).toEqual({ id: "D9", text: "Snudd: Lampe L-1 skal ikke ha skjerm, bare pære.", when: "Fag, 07.10 · runde 6" });
-    expect(view(render(page(logOf([d(1), d(2), reversed])), "en"))!.shown[0]!.text).toBe("Reversed: Lampe L-1 skal ikke ha skjerm, bare pære.");
+  // D13 (amends D7): a reversed item (a struck first sentence, then a reversal
+  // word: the chain's own rule) is no decision in force and is left out.
+  const REVERSED = [
+    "~~Lampene skal ha blå skjerm.~~ Snudd i runde 6: Lampe L-1 skal ikke ha skjerm. Fag, 07.10 (runde 6).",
+    "~~Use the queue.~~ Reversed: Only large jobs use the queue. Ann, 03.04.",
+    "~~Use the queue.~~ Superseded by a direct call.",
+    "~~Alt går via kø.~~ erstattet av direkte kall.",
+    "~~Alt går via kø.~~ **Snudd:** Bare store jobber.",
+    "~~Gammel regel.~~ Snudd.",
+  ];
+  test("a reversed item is left out, in every reversal shape", () => {
+    const items = REVERSED.map((r, i) => `**D${i + 4}** — ${r}`);
+    const v = view(render(page(logOf([d(1), d(2), d(3), ...items]))))!;
+    expect(v.shown.map((r) => r.id)).toEqual(["D3", "D2", "D1"]);
+    expect(v.folded).toEqual([]);
+    expect(v.summary).toBeNull();
+    // English wiki: the same rows.
+    expect(view(render(page(logOf([d(1), d(2), d(3), ...items])), "en"))!.shown.map((r) => r.id)).toEqual(["D3", "D2", "D1"]);
+  });
+
+  test("«Vis alle N» and the threshold count only the rows left", () => {
+    const items = REVERSED.slice(0, 2).map((r, i) => `**D${i + 7}** — ${r}`);
+    const v = view(render(page(logOf([...[1, 2, 3, 4, 5, 6].map((n) => d(n)), ...items]))))!;
+    expect(v.shown.map((r) => r.id)).toEqual(["D6", "D5", "D4", "D3", "D2"]);
+    expect(v.folded.map((r) => r.id)).toEqual(["D1"]);
+    expect(v.summary).toBe("Vis alle 6 gjeldende beslutninger");
+    // Two in force and a reversed third: under the threshold, no view.
+    expect(view(render(page(logOf([d(1), d(2), `**D3** — ${REVERSED[0]}`]))))).toBeNull();
+  });
+
+  const TIMING_BOUND = 500;
+  test("a 50k-`*` run after a struck lead reads in linear time", () => {
+    const html = page(logOf([d(1), d(2), d(3), `**D4** — ~~Old rule.~~ ${"*".repeat(50000)}`]));
+    const t = performance.now();
+    view(render(html));
+    // Measured on the dev laptop: 10.3 s with the lazy opener-capturing
+    // follower, ~50 ms with main's greedy one.
+    expect(performance.now() - t).toBeLessThan(TIMING_BOUND);
   });
 
   test("a struck lead with no reversal word is not reversed (reversalOf's rule): the row reads the first sentence after the lead", () => {
     const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel gjelder.~~ Ny regel gjelder nå. Mer tekst. Kari, 03.10."]))))!;
     expect(v.shown[0]).toEqual({ id: "D3", text: "Ny regel gjelder nå.", when: "Kari, 03.10" });
-  });
-
-  // Fix round 1 (PR #962).
-  test("a reversed item with no ruling text reads «Snudd» alone, never its struck lead; the tail is its who and when", () => {
-    const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel.~~ Snudd: Ann, 03.04.", "**D4** — ~~Gammel regel.~~ Snudd i runde 2:"]))))!;
-    expect(v.shown.slice(0, 2)).toEqual([
-      { id: "D4", text: "Snudd", when: null },
-      { id: "D3", text: "Snudd", when: "Ann, 03.04" },
-    ]);
-    expect(view(render(page(logOf([d(1), d(2), "**D3** — ~~Old rule.~~ Reversed: Ann, 03.04."])), "en"))!.shown[0]!.text).toBe("Reversed");
-  });
-
-  test("a short ruling stays alone: «Snudd: Ingen skjerm.», never the «Står fast:» sentence", () => {
-    const v = view(render(page(logOf([d(1), d(2), "**D3** — ~~Lampene skal ha skjerm.~~ Snudd i runde 6: Ingen skjerm. Står fast: Lampe L-2 beholder sin. Fag, 07.10."]))))!;
-    expect(v.shown[0]).toEqual({ id: "D3", text: "Snudd: Ingen skjerm.", when: "Fag, 07.10" });
-  });
-
-  // Fix round 2 (PR #962): emphasis that opens the ruling renders whole.
-  test("a ruling that opens with emphasis renders it whole: «Snudd: <strong>Ingen</strong> skjerm.»", () => {
-    const html = render(page(logOf([d(1), d(2), "**D3** — ~~Gammel regel.~~ Snudd: **Ingen** skjerm. Kari, 03.10."])));
-    expect(view(html)!.shown[0]).toEqual({ id: "D3", text: "Snudd: Ingen skjerm.", when: "Kari, 03.10" });
-    const at = html.indexOf("dw-view");
-    expect(html.slice(at, html.indexOf("</section>", at))).toContain("<strong>Ingen</strong> skjerm.");
   });
 
   test("a struck lead with no reversal word and only a tail: the struck sentence, unstruck, and the tail as who and when", () => {

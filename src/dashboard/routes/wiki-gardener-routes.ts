@@ -1604,7 +1604,10 @@ export function registerWikiGardenerRoutes(
           rationale: p.rationale,
           sourceDocs: p.sourceDocs,
           previewHtml:
-            reviewable && !mechanical ? renderWikiHtml(p.draft, resolve, { stripTitle: title }) : "",
+            reviewable && !mechanical
+              ? // A <PageChain> `[label](path)` resolves from the proposed page's folder.
+                renderWikiHtml(p.draft, resolve, { stripTitle: title, relPath: p.targetPath })
+              : "",
           diff,
           unresolvedLinks,
           containedLinks,
