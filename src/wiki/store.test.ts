@@ -32,7 +32,9 @@ import {
 } from "./store.ts";
 import { parseBlocks, type Block } from "../format/markdown-ast.ts";
 import { SWEEP_THRESHOLD } from "./git-dates.ts";
-import { DEFAULT_ACTIVITY_WEIGHTS } from "../dashboard/views/components/wiki-activity-rank.ts";
+import { DEFAULT_ACTIVITY_WEIGHTS, rankActivity, workedGateFor } from "../dashboard/views/components/wiki-activity-rank.ts";
+import { toListing } from "../dashboard/routes/wiki-routes.ts";
+import { filterPages, timelineGroups, type WikiFilters, type WikiListing } from "./core/wiki-filter.ts";
 import { DEFAULT_CULL_LABELS } from "../dashboard/views/components/wiki-cull-view.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 
@@ -2753,5 +2755,100 @@ describe("buildWikiIndex — prRefs", () => {
     const index = await buildWikiIndex(root);
     expect(index.resolve("A")!.prRefs).toEqual(["RuneLind/muninn#543", "RuneLind/muninn#550"]);
     expect(index.resolve("B")!.prRefs).toBeUndefined();
+  });
+});
+
+describe("buildWikiIndex — source-stub pages (synthetic fixtures)", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await testTempDir(path.join(tmpdir(), "wiki-stub-"));
+    await mkdir(path.join(root, "sources/jira"), { recursive: true });
+    await mkdir(path.join(root, "sources/confluence"), { recursive: true });
+    await mkdir(path.join(root, "concepts"), { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("a Jira stub with a summary lists as `<key> · <summary>` and keeps its title", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-12.md"),
+      '---\ntype: source-stub\nsource: jira\nkey: DEMO-12\ntitle: "DEMO-12"\nsummary: "Widgets sort twice"\n---\n\n# DEMO-12\n\nWidgets sort twice\n',
+    );
+    await Bun.write(path.join(root, "concepts/widget.md"), "---\ntype: concept\n---\n\nSee [[DEMO-12]].\n");
+    const index = await buildWikiIndex(root);
+    const stub = index.pages.find((p) => p.relPath === "sources/jira/DEMO-12.md")!;
+    expect(stub.title).toBe("DEMO-12");
+    expect(stub.displayTitle).toBe("DEMO-12 · Widgets sort twice");
+    expect(stub.rawType).toBe("source-stub");
+    expect(stub.summary).toBe("Widgets sort twice");
+    expect(stub.type).toBe("source");
+    // The wikilink still resolves through the key.
+    expect(index.resolve("DEMO-12")!.relPath).toBe("sources/jira/DEMO-12.md");
+  });
+
+  test("with no `key:` the title is the key", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-7.md"),
+      '---\ntype: source-stub\ntitle: "DEMO-7"\nsummary: "Gadget"\n---\n\nBody.\n',
+    );
+    const index = await buildWikiIndex(root);
+    expect(index.pages[0]!.displayTitle).toBe("DEMO-7 · Gadget");
+  });
+
+  test("a Confluence stub (no summary) keeps its title; a real source carries no rawType", async () => {
+    await Bun.write(
+      path.join(root, "sources/confluence/100 — Some page.md"),
+      '---\ntype: source-stub\nsource: confluence\npage_id: "100"\ntitle: "Some page"\n---\n\nBody.\n',
+    );
+    await Bun.write(path.join(root, "sources/real.md"), "---\ntype: source\nsummary: not a stub\n---\n\nBody.\n");
+    const index = await buildWikiIndex(root);
+    const conf = index.pages.find((p) => p.relPath.startsWith("sources/confluence/"))!;
+    expect(conf.title).toBe("Some page");
+    expect(conf.displayTitle).toBeUndefined();
+    expect(conf.rawType).toBe("source-stub");
+    expect(conf.summary).toBeUndefined();
+    const real = index.pages.find((p) => p.relPath === "sources/real.md")!;
+    expect(real.rawType).toBeUndefined();
+    expect(real.summary).toBeUndefined();
+    expect(real.displayTitle).toBeUndefined();
+  });
+
+  test("a stub label survives a stem collision; the other page still gets its prefix", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-3.md"),
+      '---\ntype: source-stub\nkey: DEMO-3\ntitle: "DEMO-3"\nsummary: "Thing"\n---\n\nBody.\n',
+    );
+    await Bun.write(path.join(root, "concepts/DEMO-3.md"), "Body.\n");
+    const index = await buildWikiIndex(root);
+    expect(index.pages.find((p) => p.relPath === "sources/jira/DEMO-3.md")!.displayTitle).toBe("DEMO-3 · Thing");
+    expect(index.pages.find((p) => p.relPath === "concepts/DEMO-3.md")!.displayTitle).toBe("concepts/DEMO-3");
+  });
+
+  test("through the listing: Activity and the Timeline drop every stub; search and the list keep them", async () => {
+    const stub = (rel: string, fm: string) => Bun.write(path.join(root, rel), `---\ntype: source-stub\n${fm}\n---\n\nBody.\n`);
+    await stub("sources/jira/DEMO-1.md", 'key: DEMO-1\ntitle: "DEMO-1"\nsummary: "Frobnicate the widget"');
+    await stub("sources/confluence/2 — Page.md", 'title: "Confluence page"');
+    await Bun.write(path.join(root, "concepts/live.md"), "---\ntype: concept\n---\n\nBody.\n");
+    const index = await buildWikiIndex(root);
+    const listing = index.pages.map((p) => toListing(index, p) as unknown as WikiListing);
+    const jira = listing.find((p) => p.relPath === "sources/jira/DEMO-1.md")!;
+    expect(jira.rawType).toBe("source-stub");
+    expect(jira.displayTitle).toBe("DEMO-1 · Frobnicate the widget");
+    // `summary` is index-only: `displayTitle` already carries it.
+    expect("summary" in jira).toBe(false);
+
+    const now = Date.now();
+    const weights = { ...DEFAULT_ACTIVITY_WEIGHTS, rows: 50 };
+    const ranked = rankActivity(listing, weights, now).map((r) => r.page.relPath);
+    expect(ranked).toEqual(["concepts/live.md"]);
+    expect(workedGateFor(listing, weights, now).candidates).toBe(1);
+
+    const tl = Object.values(timelineGroups(listing, now)).flat().map((r) => r.p.relPath);
+    expect(tl).toEqual(["concepts/live.md"]);
+
+    const none: WikiFilters = { q: "", domain: "", folder: "", type: "", tag: "", status: "", followups: "", waiting: "", project: "", jira: "" };
+    expect(filterPages(listing, none)).toHaveLength(3);
+    expect(filterPages(listing, { ...none, q: "frobnicate" }).map((p) => p.relPath)).toEqual(["sources/jira/DEMO-1.md"]);
   });
 });

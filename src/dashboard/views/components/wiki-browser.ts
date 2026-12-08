@@ -221,6 +221,7 @@ import {
   urlWithProject,
   readDisplayParams,
   searchWithDisplay,
+  timelineGroups,
   type DisplayState,
   type ListingTracker,
   type WikiFilters,
@@ -1065,21 +1066,8 @@ function hubsHtml(): string {
 }
 
 function timelineHtml(): string {
-  const groups: Record<string, { p: WikiListing; kind: "new" | "upd" }[]> = {};
-  const now = recencyNow();
   // The rows' own pool, query included: a search reaches a retired page here too.
-  filterPages(railPool(allPages, showRetired(), filters.q), filters).forEach((p) => {
-    if (p.created) (groups[p.created] = groups[p.created] || []).push({ p, kind: "new" });
-    if (p.updated && p.updated !== p.created) {
-      (groups[p.updated] = groups[p.updated] || []).push({ p, kind: "upd" });
-    }
-    // No frontmatter dates at all (mimir, melosys-kode-wiki) — file it under its
-    // mtime date so a whole wiki isn't missing from its own timeline.
-    if (!p.created && !p.updated) {
-      const d = pageDateLabel(p, now);
-      if (d) (groups[d] = groups[d] || []).push({ p, kind: "upd" });
-    }
-  });
+  const groups = timelineGroups(filterPages(railPool(allPages, showRetired(), filters.q), filters), recencyNow());
   const dates = Object.keys(groups).sort().reverse();
   if (!dates.length) {
     return '<div class="wiki-conn-empty">No dated pages match the current filters.</div>';

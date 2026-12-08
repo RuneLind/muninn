@@ -1038,6 +1038,15 @@ export interface WikiPageMeta {
    * names the gardener backlog tail and a superseded series member.
    */
   culled?: true;
+  /** The raw frontmatter `type`, carried ONLY when it is `source-stub` (huginn's
+   *  Jira/Confluence pointer pages, which resolve to `type: source` through the
+   *  `sources/` folder, so `type` cannot tell them apart). Activity and the start
+   *  view's Timeline leave such a page out; search and the page list keep it. */
+  rawType?: string;
+  /** Frontmatter `summary` of a `source-stub` page (a Jira issue's summary).
+   *  Index-only: it reaches the reader through `displayTitle`, so `toListing`
+   *  strips it. */
+  summary?: string;
   /** The page's `signal-reason:` (an `.html` page's `wiki-signal-reason` meta),
    *  or its parent's when the cull is inherited. Single-page payload only. */
   cullReason?: string;
@@ -2897,6 +2906,29 @@ function maxDisplayDepth(relPath: string, folderLabels: Record<string, string>):
  *  absurdly deep. Deepest measured path across the six registered roots: 4. */
 const MAX_DISPLAY_WIDEN_PASSES = 12;
 
+/** The frontmatter `type` huginn writes on its Jira/Confluence pointer pages. */
+export const SOURCE_STUB_TYPE = "source-stub";
+
+/**
+ * `rawType`, `summary` and the list label of a `source-stub` page; nothing for
+ * any other page. The label is `<key> · <summary>`, the key being frontmatter
+ * `key` and else the page's `title` (a Jira stub carries `title: <key>`). With no
+ * `summary` (a Confluence stub) there is no label and the page keeps its title.
+ * A second field, never a rewrite of `title`: `[[KEY]]`, the H1 strip and the
+ * Similar query still read the key (see `WikiPageMeta.displayTitle`).
+ */
+export function readSourceStub(
+  fm: Record<string, string | string[]>,
+  name: string,
+  readerConfig: WikiReaderConfig | null = null,
+): Pick<WikiPageMeta, "rawType" | "summary" | "displayTitle"> {
+  if (fm.type !== SOURCE_STUB_TYPE) return {};
+  const summary = typeof fm.summary === "string" ? fm.summary.trim() : "";
+  if (!summary) return { rawType: SOURCE_STUB_TYPE };
+  const key = (typeof fm.key === "string" && fm.key.trim()) || titleFromFrontmatter(fm, name, readerConfig);
+  return { rawType: SOURCE_STUB_TYPE, summary, displayTitle: `${key} · ${summary}` };
+}
+
 /**
  * Resolve a page's title: frontmatter `title:` → the wiki's own `titleFrom` keys,
  * in the order it declares them → the filename stem (today's fallback).
@@ -3792,6 +3824,8 @@ export async function buildWikiIndex(
         ...parsePlanFields(fm, relPath, planDrops),
         // The retired bit. Only `signal: none` culls; see `readCull`.
         ...readCull(fm.signal, fm["signal-reason"]),
+        // A `source-stub` page: its raw type and summary, and its list label.
+        ...readSourceStub(fm, name, readerConfig),
       };
       // `owns:` and `related:` (D18), parsed with ONE YAML pass; the reader
       // skips the parse on a page whose frontmatter names neither key and
@@ -4175,6 +4209,8 @@ export async function buildWikiIndex(
     // An AUTHORED title already distinguishes the page; only a title that is the
     // bare stem (no `title:`, no `titleFrom` hit) needs the prefix.
     if (p.title !== p.name) continue;
+    // A source stub's `<key> · <summary>` label (set at parse) already names it.
+    if (p.displayTitle) continue;
     const display = stemDisplayTitle(p.relPath, p.name, folderLabels);
     if (display) {
       p.displayTitle = display;

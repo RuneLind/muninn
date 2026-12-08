@@ -85,6 +85,9 @@ export interface WikiListing {
    *  carries it too. Activity drops it, and the rail hides it unless the reader
    *  turns `Show retired` on (`railPool`). Absent on a live page. */
   culled?: boolean;
+  /** The raw frontmatter `type`, set only on a `source-stub` page (a Jira or
+   *  Confluence pointer, listed as `type: source`). See {@link isSourceStub}. */
+  rawType?: string;
   /** The page's `signal-reason:` — single-page `meta` only (`includeCull`). */
   cullReason?: string;
   /** The successor's relPath, resolved in any folder — single-page `meta` only. */
@@ -1156,6 +1159,39 @@ function addedSignal(
  */
 export function pageAddedMs(p: WikiListing, now?: number): number {
   return addedSignal(p, now).ms;
+}
+
+/**
+ * The start view's Timeline rows, grouped by `YYYY-MM-DD`: a `new` row on
+ * `created`, an `upd` row on a different `updated`, and with neither date the
+ * page's own date label (mimir and melosys-kode-wiki carry no frontmatter
+ * dates). A source stub (`isSourceStub`) gets no row: it is dated by the sync
+ * that wrote it, not by work (627 of melosys' 884 rows were stubs).
+ */
+export function timelineGroups(
+  pages: readonly WikiListing[],
+  now: number,
+): Record<string, { p: WikiListing; kind: "new" | "upd" }[]> {
+  const groups: Record<string, { p: WikiListing; kind: "new" | "upd" }[]> = {};
+  for (const p of pages) {
+    if (isSourceStub(p)) continue;
+    if (p.created) (groups[p.created] = groups[p.created] || []).push({ p, kind: "new" });
+    if (p.updated && p.updated !== p.created) {
+      (groups[p.updated] = groups[p.updated] || []).push({ p, kind: "upd" });
+    }
+    if (!p.created && !p.updated) {
+      const d = pageDateLabel(p, now);
+      if (d) (groups[d] = groups[d] || []).push({ p, kind: "upd" });
+    }
+  }
+  return groups;
+}
+
+/** A huginn `source-stub` page (frontmatter `type: source-stub`, carried as
+ *  `rawType`). Activity and the start view's Timeline leave it out; search and
+ *  the page list keep it. */
+export function isSourceStub(p: { rawType?: string }): boolean {
+  return p.rawType === "source-stub";
 }
 
 /** Meta/bookkeeping pages (index.md, log.md, CLAUDE.md — any folder, matched on

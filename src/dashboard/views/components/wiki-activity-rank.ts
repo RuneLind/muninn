@@ -46,6 +46,7 @@ import {
   displayTitleOf,
   isImplausibleFutureDate,
   isMetaPage,
+  isSourceStub,
   isUsableWorkedMs,
   localDay,
   newestWorkEvent,
@@ -563,7 +564,7 @@ export function workedGateFor(
   let candidates = 0;
   let covered = 0;
   for (const page of pages) {
-    if (isMetaPage(page) || page.culled || !LEDGER_PAGE_EXT.test(page.relPath)) continue;
+    if (isMetaPage(page) || page.culled || isSourceStub(page) || !LEDGER_PAGE_EXT.test(page.relPath)) continue;
     if (scorePage(page, weights, now, null).score < ACTIVITY_MIN_SCORE) continue;
     candidates++;
     if (workedStandsIn(usableWorkedMs(page, now), pageDateSignal(page, "updated", now))) covered++;
@@ -620,7 +621,9 @@ function rollUpFamily(self: ActivityRow, children: readonly ActivityRow[]): Acti
  * write touches `log.md` and `index.md`, so their recency is the write traffic
  * itself — the same reason the recency sorts sink them. So is a CULLED page
  * (`culled`, the store's effective value, so a culled page's `.html` twin goes
- * with it), and anything scoring below {@link ACTIVITY_MIN_SCORE}, which is what
+ * with it), a huginn `source-stub` page (`isSourceStub`: a Jira or Confluence
+ * pointer, whose file dates are the sync's, not work), and anything scoring
+ * below {@link ACTIVITY_MIN_SCORE}, which is what
  * lets the section be EMPTY on a wiki where nothing has happened.
  *
  * `now` is a parameter, not a clock read, for the same reason `pageTimeMs`'s is:
@@ -659,7 +662,7 @@ export function rankActivity(
   const own = new Map<string, ActivityRow>();
   const kids = new Map<string, ActivityRow[]>();
   for (const page of pages) {
-    if (isMetaPage(page) || page.culled) continue;
+    if (isMetaPage(page) || page.culled || isSourceStub(page)) continue;
     const key = relKey(page.relPath);
     if (exclude?.has(key)) continue;
     const row = scorePage(page, weights, now, substitute);
