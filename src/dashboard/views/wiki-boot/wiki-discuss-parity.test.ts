@@ -286,6 +286,16 @@ const FIXTURE = [
   "",
   "</FactCheck>",
   "",
+  // A PageChain: the reader paints a path over its list (`paintPageChains`),
+  // a head line («page K of N · next: …») and one stop per item.
+  '<PageChain title="Harbour work">',
+  "",
+  "1. [[ferry-plan]], 29.09",
+  "2. [the ferry plan](ferry-plan.mdx)",
+  "3. Pier survey (this page)",
+  "",
+  "</PageChain>",
+  "",
   // A DeltaTable's lines from its attributes or its shape: «Two runs are
   // needed for a delta» under a one-run table, an attribute warning above one.
   "<DeltaTable>",

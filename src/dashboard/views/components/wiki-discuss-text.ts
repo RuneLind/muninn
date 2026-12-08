@@ -47,7 +47,9 @@ import { FACT_CHIP_SELECTOR, PEEK_CLASS } from "./wiki-ref-dom.ts";
  *  - text from a page's sibling files: a CaseBoard, a Query result, a
  *    DeltaTable read from its `src` CSV, a Diagram's or Steps' text form;
  *  - copies of text that sits elsewhere in the source: the decision views
- *    (`dc-view`: the chain, the PR strip, the question grid);
+ *    (`dc-view`: the chain, the PR strip, the question grid), and a
+ *    `<PageChain>`'s painted path (`pc-path`: its head line and one stop
+ *    per item of the list it is drawn from, which stays the reading);
  *  - what the client redraws: a mermaid fence (an SVG once drawn), an Embed.
  * Text the reader MOVES is not handled here: a `blocked` lane rendered after
  * the other lanes (`renderedLaneOrder`), Question cards spliced into an
@@ -74,6 +76,7 @@ export const DISCUSS_TEXT_SKIP = [
   ".tldr-more > summary",
   ".nm-head",
   ".dc-view",
+  ".pc-path",
   ".q-head",
   ".q-for",
   ".historic-stamp",
