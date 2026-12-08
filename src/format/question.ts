@@ -507,7 +507,15 @@ export function closeNearMisses(text: string): string[] {
  * `BM10`) is open by the close rule and asks nothing.
  */
 export function isOpenQuestion(id: string, state: QuestionState | undefined, questionIds: ReadonlySet<string>): boolean {
-  return state?.kind === "open" && (QUESTION_ID_RE.test(id) || questionIds.has(id));
+  return state?.kind === "open" && isQuestionItem(id, questionIds);
+}
+
+/** Whether a DecisionLog item is a question at all, open or not: the id half
+ *  of {@link isOpenQuestion}. «On this page» reads it as `data-q-item` to know
+ *  a page with no open question still holds questions (D12 in mimir
+ *  `plans/muninn-wiki-effort-line-and-page-chain`). */
+export function isQuestionItem(id: string, questionIds: ReadonlySet<string>): boolean {
+  return QUESTION_ID_RE.test(id) || questionIds.has(id);
 }
 
 /** Characters an id may not touch on either side to count as named. */

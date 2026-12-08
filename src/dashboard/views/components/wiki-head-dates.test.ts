@@ -1,0 +1,74 @@
+/**
+ * D9 (mimir plans/muninn-wiki-effort-line-and-page-chain): the head's «· upd»
+ * is left out on the page's worked day, with both days in the span's title,
+ * and the span repaints when the worked gate lands after the head.
+ */
+import { describe, expect, test } from "bun:test";
+import { headDatesHtml, repaintHeadDates, sourceUrlHtml } from "./wiki-head-dates.ts";
+
+const page = { created: "2026-09-29", updated: "2026-11-16" };
+const text = (html: string) => html.replace(/<[^>]+>/g, "");
+const title = (html: string) => html.match(/title="([^"]*)"/)?.[1];
+
+describe("the head's date span", () => {
+  test("«upd» kept: no worked day, or a worked day on another day", () => {
+    for (const worked of [undefined, "2026-11-10"]) {
+      const html = headDatesHtml(page, worked, "no");
+      expect(text(html)).toBe("2026-09-29 · upd 2026-11-16");
+      expect(title(html)).toBeUndefined();
+    }
+  });
+
+  test("«upd» dropped on the worked day, both days in the title, in the wiki's language", () => {
+    const no = headDatesHtml(page, "2026-11-16", "no");
+    expect(text(no)).toBe("2026-09-29");
+    expect(title(no)).toBe("oppdatert 2026-11-16 · jobbet med 2026-11-16");
+    expect(title(headDatesHtml(page, "2026-11-16", "en"))).toBe("updated 2026-11-16 · worked 2026-11-16");
+    // A timestamped `updated` compares by its day.
+    expect(text(headDatesHtml({ created: "2026-09-29", updated: "2026-11-16T09:00" }, "2026-11-16", "en"))).toBe("2026-09-29");
+  });
+
+  test("a page with no created date: «upd» dropped on the worked day leaves an empty span with the title; no dates, no span", () => {
+    expect(text(headDatesHtml({ updated: "2026-11-16" }, "2026-11-10", "en"))).toBe(" · upd 2026-11-16");
+    const empty = headDatesHtml({ updated: "2026-11-16" }, "2026-11-16", "en");
+    expect(text(empty)).toBe("");
+    expect(title(empty)).toBe("updated 2026-11-16 · worked 2026-11-16");
+    expect(headDatesHtml({}, "2026-11-16", "en")).toBe("");
+    // Created and updated on one day: the created date alone, as before.
+    expect(text(headDatesHtml({ created: "2026-11-16", updated: "2026-11-16" }, undefined, "en"))).toBe("2026-11-16");
+  });
+
+  test("the source link is still gated by isSafeLinkHref", () => {
+    expect(sourceUrlHtml({ url: "https://example.com/a" })).toContain('href="https://example.com/a"');
+    expect(sourceUrlHtml({ url: "javascript:alert(1)" })).toBe("");
+    expect(sourceUrlHtml({})).toBe("");
+  });
+});
+
+/** A head holding one span, read and written as the browser would. */
+function fakeHead(html: string) {
+  const span = {
+    outerHTML: html,
+    getAttribute: (n: string) => html.match(new RegExp(`${n}="([^"]*)"`))?.[1] ?? null,
+  };
+  return { span, root: { querySelector: (sel: string) => (sel.includes(".wiki-article-head .wiki-dates[data-head-dates]") ? span : null) } as unknown as ParentNode };
+}
+
+describe("the worked gate landing after the head", () => {
+  test("the span drops «upd» when the worked day arrives, in the language it was built in", () => {
+    const { span, root } = fakeHead(headDatesHtml(page, undefined, "no"));
+    expect(text(span.outerHTML)).toBe("2026-09-29 · upd 2026-11-16");
+    repaintHeadDates(root, page, "2026-11-16");
+    expect(text(span.outerHTML)).toBe("2026-09-29");
+    expect(title(span.outerHTML)).toBe("oppdatert 2026-11-16 · jobbet med 2026-11-16");
+  });
+
+  test("a gate with no worked day for the page leaves the span; no head, nothing painted", () => {
+    const built = headDatesHtml(page, undefined, "en");
+    const { span, root } = fakeHead(built);
+    repaintHeadDates(root, page, undefined);
+    expect(span.outerHTML).toBe(built);
+    expect(() => repaintHeadDates(null, page, "2026-11-16")).not.toThrow();
+    expect(() => repaintHeadDates({ querySelector: () => null } as unknown as ParentNode, page, "2026-11-16")).not.toThrow();
+  });
+});

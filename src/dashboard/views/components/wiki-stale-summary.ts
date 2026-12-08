@@ -13,6 +13,7 @@
  * row, so the rail never disagrees with the tab on the open page.
  */
 import { escHtml as esc } from "./escape.ts";
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { staleCounts, staleCountsShown, staleCountsText, staleCountsToken, staleLinesUnknown, toCheckUnknown, type StalePageCounts, type StaleReportView } from "./wiki-stale-tab.ts";
 
 export interface StaleSummaryRow {
@@ -66,18 +67,32 @@ export function staleRailBadgeHtml(c: StalePageCounts | undefined): string {
   );
 }
 
+/** The pill's own words (D8 in mimir `plans/muninn-wiki-effort-line-and-page-chain`):
+ *  its action, and the zero form with the linking-pages count it moves into the `title`. */
+const PILL_WORDS: Record<QuestionLanguage, { open: string; zero: string; toCheck: (n: number) => string }> = {
+  no: { open: "Åpne STALE-fanen", zero: "0 utdaterte statuslinjer", toCheck: (n) => `${n} lenkende ${n === 1 ? "side" : "sider"} å sjekke` },
+  en: { open: "Open the STALE tab", zero: "0 stale status lines", toCheck: (n) => `${n} linking page${n === 1 ? "" : "s"} to check` },
+};
+
 /** The article head's pill, from the open page's report: "" until it loads
- *  or when it failed, so the pill never shows another page's numbers. */
-export function stalePillHtml(r: StaleReportView | null | undefined): string {
+ *  or when it failed, so the pill never shows another page's numbers. With
+ *  nothing stale and the verdicts known it reads only «0 stale status lines»,
+ *  never a ✓ (F15: a ✓ pill was read as proof of the whole page); the
+ *  linking-pages count moves into its `title`. */
+export function stalePillHtml(r: StaleReportView | null | undefined, lang: QuestionLanguage = "en"): string {
   if (!r || r.error) return "";
   // The rail row's own counts, so the two never disagree (F11).
   const c = staleCounts(r);
   const unknown = c.verdicts === "unavailable";
   const none = !staleCountsShown(c);
   const review = Number(c.inReview) || 0;
+  const w = PILL_WORDS[lang] ?? PILL_WORDS.en;
+  // `none` already implies known verdicts; the check stays so the rule reads as D8 states it.
+  const zero = none && !unknown;
+  const title = zero ? `${w.zero} · ${w.toCheck(c.toCheck)} · ${w.open}` : w.open;
   return (
-    `<button type="button" class="wiki-stale-pill${none ? " none" : ""}" data-stale-pill="${staleCountsToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="Open the STALE tab">` +
-    esc(staleCountsText(c)) +
+    `<button type="button" class="wiki-stale-pill${none ? " none" : ""}" data-stale-pill="${staleCountsToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="${esc(title)}">` +
+    esc(zero ? w.zero : staleCountsText(c)) +
     (review ? ` <span class="wiki-stale-pill-review" data-stale-pill-review="${review}">⧗ ${esc(inReviewText(review))}</span>` : "") +
     `</button>`
   );

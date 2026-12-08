@@ -207,6 +207,12 @@ export const PAGE_MARK_WORDS: Record<
     youLane: string;
     titles: Record<PageMarkKind, string>;
     nouns: Record<"checklists" | "folds", { glyph: string; one: string; other: string }>;
+    /** D12 in mimir `plans/muninn-wiki-effort-line-and-page-chain`: the page
+     *  holds questions and none is open, and the Jira panel's rows done of all. */
+    noOpen: string;
+    noOpenTitle: string;
+    jira: (done: number, total: number) => string;
+    jiraTitle: string;
   }
 > = {
   no: {
@@ -224,6 +230,10 @@ export const PAGE_MARK_WORDS: Record<
       folds: "▸ Deler som åpnes og lukkes",
     },
     nouns: { checklists: { glyph: "☑", one: "sjekkliste", other: "sjekklister" }, folds: { glyph: "▸", one: "folding", other: "foldinger" } },
+    noOpen: "✓ ingen åpne spørsmål",
+    noOpenTitle: "Ingen spørsmål i beslutningsloggen er åpne, og ingen spørsmålskort venter på svar",
+    jira: (done, total) => `Jira ${done} av ${total} ferdig`,
+    jiraTitle: "Teller radene i Jira-panelet: saker med status i kategorien ferdig",
   },
   en: {
     head: "On this page",
@@ -240,6 +250,10 @@ export const PAGE_MARK_WORDS: Record<
       folds: "▸ Sections that open and close",
     },
     nouns: { checklists: { glyph: "☑", one: "checklist", other: "checklists" }, folds: { glyph: "▸", one: "fold", other: "folds" } },
+    noOpen: "✓ no open questions",
+    noOpenTitle: "No question in the decision log is open, and no question card waits for an answer",
+    jira: (done, total) => `Jira ${done} of ${total} done`,
+    jiraTitle: "Counts the Jira panel's rows: issues whose status is in the done category",
   },
 };
 

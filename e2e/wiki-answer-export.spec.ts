@@ -226,8 +226,9 @@ test.describe("Wiki reader: Copy new answers", () => {
     // The cards flip to Copied and the count clears: a second click finds none.
     await expect(card(page, "O1")).toHaveAttribute("data-answer-state", "copied");
     await expect(card(page, "O2")).toHaveAttribute("data-answer-state", "copied");
-    await expect(exportBtn(page)).toHaveText("Copy new answers (0)");
-    await expect(exportBtn(page)).toBeDisabled();
+    // D8: at 0 the button hides, and the click that emptied it moved focus to Copy again.
+    await expect(exportBtn(page)).toBeHidden();
+    await expect(againBtn(page)).toBeFocused();
 
     // Copy again: the same answers, and nothing marked anew.
     const stampBefore = (rows[0]!.exported_at as Date).getTime();

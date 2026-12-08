@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 /**
- * The answer cards' export button (answer cards PR 4): "Copy new answers (N)",
- * "Copy again" and, when the wiki has any, "Copy orphaned answers (N)" in the
+ * The answer cards' export button (answer cards PR 4): "Copy new answers (N)"
+ * while N > 0, "Copy again" and, when the wiki has any, "Copy orphaned answers (N)" in the
  * reader's breadcrumb row, for an admin only (the page payload's
  * `answers.canExport`).
  *
@@ -128,6 +128,9 @@ export function mountAnswerExport(
   const render = () => {
     const n = newCount();
     ui.newBtn.textContent = L.copyNew(n);
+    // Hidden at 0, as the orphan button is (D8 in mimir
+    // `plans/muninn-wiki-effort-line-and-page-chain`).
+    ui.newBtn.hidden = n === 0;
     ui.newBtn.disabled = busy || n === 0;
     ui.againBtn.disabled = busy || !again || again.count === 0;
     ui.orphanBtn.hidden = orphanCount === 0;
@@ -180,7 +183,11 @@ export function mountAnswerExport(
     // rows with the database's own clock after the write and a round trip, so
     // "Copy again" usually prints this minute and can print the next.
     const text = restampAnswerExport(pre.block, now());
-    copyThenConfirm(text, pre.rows, { wiki: opts.wiki, relPath: opts.relPath }, async () => {
+    copyThenConfirm(text, pre.rows, { wiki: opts.wiki, relPath: opts.relPath }, () => {
+      // The click copied the last new answer, so its button hid under the
+      // focus: focus goes to «Copy again», which copies what just went out.
+      if (ui.newBtn.hidden && !ui.againBtn.disabled) ui.againBtn.focus();
+    }, async () => {
       // No prefetch started before this point may land: its block holds the
       // rows just marked, and its last batch is the one before this copy.
       seq++;
@@ -200,9 +207,11 @@ export function mountAnswerExport(
     text: string,
     rows: [string, number][],
     page: Record<string, unknown>,
+    after: (() => void) | null,
     done: () => Promise<void>,
   ): void => {
     const copied = copy(text);
+    let settled = false;
     busy = true;
     message = null;
     render();
@@ -225,10 +234,12 @@ export function mountAnswerExport(
         }
         for (const [id, v] of rows) confirmed.add(`${id}:${v}`);
         await done();
+        settled = true;
       })
       .finally(() => {
         busy = false;
         render();
+        if (settled) after?.();
       });
   };
 
@@ -245,7 +256,7 @@ export function mountAnswerExport(
       return;
     }
     const text = restampAnswerExport(pre.block, now());
-    copyThenConfirm(text, pre.rows, { wiki: opts.wiki, orphans: true }, async () => {
+    copyThenConfirm(text, pre.rows, { wiki: opts.wiki, orphans: true }, null, async () => {
       seq++;
       orphanBlock = null;
       message = { text: L.exportStatus.copiedOrphans(pre.count), transient: false };
@@ -293,6 +304,7 @@ function build(L: QuestionLabels): ExportUi {
   newBtn.className = "wiki-bc-answers";
   newBtn.setAttribute("data-answer-export", "new");
   newBtn.textContent = L.copyNew(0);
+  newBtn.hidden = true;
   const againBtn = document.createElement("button");
   againBtn.type = "button";
   againBtn.className = "wiki-bc-answers";

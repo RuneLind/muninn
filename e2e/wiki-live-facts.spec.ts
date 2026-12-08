@@ -156,8 +156,9 @@ test.describe("Wiki reader: live chips", () => {
     await open(page, "e2e-chips-facts");
     await expect(page.locator(".wiki-article .fact-chip").first()).not.toBeEmpty();
     expect(await chipsByLine(page)).toEqual({
-      Bare: ["merget · i prod 26.006.1 · i dag"],
-      Link: ["merget · i prod 26.006.1 · i dag"],
+      // D11: «i prod» alone; the release tag is in the title.
+      Bare: ["merget · i prod · i dag"],
+      Link: ["merget · i prod · i dag"],
       Keylink: ["1 av 2 i prod · i dag"],
       // A merged PR in a noProd repo: the state alone.
       Noprod: ["merget · i dag"],
@@ -166,6 +167,7 @@ test.describe("Wiki reader: live chips", () => {
       Keys: ["i prod · i dag", "i prod · i dag"],
       Old: [expect.stringMatching(/^åpen · \d+ d$/) as unknown as string],
     });
+    await expect(page.locator('.fact-chip[data-live-fact="acme/acme-api#101"]').first()).toHaveAttribute("title", `i prod 26.006.1 · sjekket ${NOW.slice(0, 10)}`);
     // The old entry dims; a fresh one does not.
     await expect(page.locator('.fact-chip[data-live-fact="acme/acme-api#104"]')).toHaveClass(/fact-chip-dim/);
     await expect(page.locator('.fact-chip[data-live-fact="acme/acme-api#102"]')).not.toHaveClass(/fact-chip-dim/);

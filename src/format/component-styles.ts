@@ -305,6 +305,10 @@ export function componentBlockCss(scope: string): string {
     ${scope} .nm-compact .nm-head > .nm-peek {
       grid-column: 2; color: var(--text-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    /* An open lane shows its first item in the body: the head does not repeat
+       it. The question chips and progress stay (D10 in mimir
+       plans/muninn-wiki-effort-line-and-page-chain). */
+    ${scope} .nm-compact .nm-lane[open] > .nm-head > .nm-peek:not(.nm-peek-q) { display: none; }
     ${scope} .nm-compact .nm-qid {
       font-family: var(--mono, ui-monospace, monospace); font-size: 0.9em; font-weight: 700; color: var(--text-primary);
       border: 1px solid var(--border-secondary); border-radius: 6px; padding: 0 0.35rem; background: var(--bg-inset);
@@ -1254,27 +1258,23 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .dw-more { border-top: 1px solid color-mix(in srgb, var(--border-primary) 60%, transparent); }
     ${scope} .dw-more > summary { cursor: pointer; padding: 0.35rem 0.1rem; color: var(--text-soft); font-size: 0.9em; }
 
-    /* One grid over every row (rows are subgrids) with each cell on a fixed
-       column, so all decisions start at one x whether or not a row has
-       questions or outputs. The questions and decision columns are capped and
-       wrap, so one long row does not push every other row's chips right. */
+    /* Each chain is one bordered tile, its chips wrapping inline in order
+       (questions → decision → outputs) with the arrows kept, and the tiles
+       wrap into a grid (D10 in mimir plans/muninn-wiki-effort-line-and-page-chain)
+       rather than one chain per line across the whole view. */
     ${scope} .dc-rows {
-      display: grid; gap: 0.35rem 0.4rem; font-size: 0.85em;
-      grid-template-columns: fit-content(min(30%, 12rem)) auto fit-content(30%) auto minmax(8rem, 1fr);
+      display: grid; gap: 0.45rem; font-size: 0.85em;
+      grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
     }
     ${scope} .dc-row {
-      display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start;
+      display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0.25rem 0.3rem; min-width: 0;
+      padding: 0.3rem 0.45rem; border: 1px solid var(--border-secondary); border-radius: 6px;
       position: relative; --dc-pop-h: calc(4lh + 0.8rem + 2px);
     }
-    /* A row with an open node reserves a band under its chips for the
-       popover, so later rows move down instead of being covered. */
-    ${scope} .dc-row:has(.dc-node[open]) { padding-bottom: calc(var(--dc-pop-h) + 0.3rem); }
-    ${scope} .dc-qs { grid-column: 1; }
-    ${scope} .dc-a-q { grid-column: 2; }
-    ${scope} .dc-dec { grid-column: 3; }
-    ${scope} .dc-a-out { grid-column: 4; }
-    ${scope} .dc-outs { grid-column: 5; }
-    ${scope} .dc-qs, ${scope} .dc-outs, ${scope} .dc-dec { display: flex; flex-wrap: wrap; gap: 0.25rem; min-width: 0; }
+    ${scope} .dc-qs, ${scope} .dc-dec, ${scope} .dc-outs { display: contents; }
+    /* A tile with an open node reserves a band under its chips for the
+       popover, so the tiles below move down instead of being covered. */
+    ${scope} .dc-row:has(.dc-node[open]) { padding-bottom: calc(var(--dc-pop-h) + 0.6rem); }
     ${scope} .dc-arrow { color: var(--text-soft); }
     ${scope} .dc-node { display: inline-block; }
     ${scope} .dc-node > summary {
@@ -1285,10 +1285,10 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .dc-node.dc-d > summary { background: var(--tint-info); border-color: var(--status-info); font-weight: 600; }
     ${scope} .dc-node.dc-struck > summary { text-decoration: line-through; background: transparent; }
     ${scope} .dc-node > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    /* In its row's band: the chip keeps its size and place, and the row's
+    /* In its tile's band: the chip keeps its size and place, and the tile's
        width bounds the popover. A longer text scrolls inside the band. */
     ${scope} .dc-pop {
-      position: absolute; left: 0; bottom: 0; box-sizing: border-box; width: min(32rem, 100%);
+      position: absolute; left: 0.3rem; bottom: 0.3rem; box-sizing: border-box; width: calc(100% - 0.6rem);
       height: var(--dc-pop-h); overflow-y: auto; padding: 0.4rem 0.6rem; border-radius: 6px;
       background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-primary);
       overflow-wrap: anywhere;
@@ -1319,17 +1319,8 @@ export function decisionViewsCss(scope: string): string {
     ${scope} .dc-pr { font-size: 0.8em; min-width: 1.6rem; text-align: center; }
     ${scope} .dc-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; margin-top: 0.5rem; font-size: 0.8em; color: var(--text-soft); }
     ${scope} .dc-key { display: inline-flex; align-items: center; gap: 0.3rem; }
-    /* Narrow: each chain is one bordered block, its chips wrapping inline in
-       order (questions → decision → outputs) with the arrows kept. */
+    /* Narrow: the tile grid is one column on its own (min(15rem, 100%)). */
     @container dc-view (max-width: 30rem) {
-      ${scope} .dc-rows { display: flex; flex-direction: column; gap: 0.45rem; }
-      ${scope} .dc-row {
-        display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.3rem;
-        padding: 0.3rem 0.45rem; border: 1px solid var(--border-secondary); border-radius: 6px;
-      }
-      ${scope} .dc-qs, ${scope} .dc-dec, ${scope} .dc-outs { display: contents; }
-      ${scope} .dc-row:has(.dc-node[open]) { padding-bottom: calc(var(--dc-pop-h) + 0.6rem); }
-      ${scope} .dc-pop { left: 0.3rem; bottom: 0.3rem; width: min(32rem, calc(100% - 0.6rem)); }
       ${scope} .dw-row { grid-template-columns: 2.6em minmax(0, 1fr); }
       ${scope} .dw-when { grid-column: 2; white-space: normal; }
     }

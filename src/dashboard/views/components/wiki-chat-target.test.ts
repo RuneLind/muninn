@@ -616,6 +616,7 @@ describe("wiki reader chat-dialog wiring", () => {
         "withWiki",
         "recencyNow",
         "repaintHeadCard",
+        "pageMarksIssues: adoptPageMarkIssues",
       ],
       seriesDeps: [
         "WIKI: () => WIKI",

@@ -8,7 +8,10 @@
  * - a PR: its state (`åpen`, `draft`, `merget`, `lukket` for one closed
  *   without a merge); when merged in a repo that deploys, `i prod <tag>`,
  *   `i prod` (no first release known), `ikke i prod` or `?` (`inProd` null);
- *   then the entry's age.
+ *   then the entry's age. `prChipParts` keeps that text (the fixture pins it);
+ *   the reader's chip (`chipView`) shows `i prod` alone and puts the release
+ *   tag in its `title`, beside `sjekket <date>` (D11 in mimir
+ *   `plans/muninn-wiki-effort-line-and-page-chain`).
  * - a key: its Jira status with Jira's own `updated` date, when the deferred
  *   provenance answer has one; then a summary over its PRs in repos that
  *   deploy, closed unmerged ones left out (`i prod` when every one is,
@@ -129,7 +132,7 @@ export function shortDay(iso: string, lang?: string): string {
 
 export interface ChipView {
   text: string;
-  /** The chip's tooltip: when the facts were read. */
+  /** The chip's tooltip: the release tag of «i prod» (D11), then when the facts were read. */
   title: string;
   dim: boolean;
 }
@@ -166,7 +169,10 @@ export function chipView(
     if (!pr) return null;
     const { state, prod } = prChipParts(pr, deploys(id), lang);
     const age = agePart(pr.checkedAt, nowMs, lang);
-    return { text: [state, prod, age?.text].filter(Boolean).join(" · "), title: age?.title ?? "", dim: age?.dim ?? false };
+    // «i prod <tag>» reads as «i prod» with the tag on hover (D11).
+    const tag = prod !== null && pr.inProd === true && pr.firstProd ? `${words(lang).inProd} ${pr.firstProd.tag}` : "";
+    const shown = tag ? words(lang).inProd : prod;
+    return { text: [state, shown, age?.text].filter(Boolean).join(" · "), title: [tag, age?.title].filter(Boolean).join(" · "), dim: age?.dim ?? false };
   }
   const key = facts.keys[id];
   if (!key) return null;

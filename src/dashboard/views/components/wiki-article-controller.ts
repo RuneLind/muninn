@@ -81,6 +81,8 @@ export interface ArticlePort {
   recencyNow(): number;
   /** The series controller's `repaintHeadCard()`: the effort line's cost (D2). */
   repaintHeadCard(): void;
+  /** «On this page»'s Jira chip (D12): the provenance answer's rows for the page. */
+  pageMarksIssues(relPath: string, rows: readonly IssueRow[] | null): void;
 }
 
 let deps!: ArticlePort;
@@ -517,6 +519,8 @@ function adoptIssueRows(provenance: ProvenancePayload): void {
   const had = issueRows !== null;
   issueRows = provenance.issues ?? null;
   issueStampable = provenance.stampable;
+  // Outside what the marks' observer watches: the chip repaints through its port.
+  deps.pageMarksIssues(deps.currentRelPath() ?? "", issueRows);
   // A wiki with no tracker has rows on neither side: nothing to redraw.
   if (!had && !issueRows) return;
   redrawConnIssues();

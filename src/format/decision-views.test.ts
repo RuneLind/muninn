@@ -264,16 +264,23 @@ describe("F13/F14: chain rows sit on one shared grid and read as a unit when nar
     expect(html).toMatch(/<div class="dc-row dc-reversed"><span class="dc-dec">[\s\S]*?<span class="dc-snudd">Reversed<\/span><\/span><\/div>/);
   });
 
-  test("rows are subgrids of one grid and each cell has a fixed column", () => {
-    expect(rule(".s .dc-row")).toMatch(/grid-template-columns:\s*subgrid/);
+  // D10 (mimir plans/muninn-wiki-effort-line-and-page-chain): the chains wrap
+  // into a grid of tiles instead of one chain per line; measured at 1440 and
+  // 760 px in e2e/wiki-decision-views.spec.ts.
+  test("each chain is a bordered tile, and the tiles wrap into a grid", () => {
     expect(rule(".s .dc-rows")).toMatch(/display:\s*grid/);
-    expect(rule(".s .dc-rows")).toMatch(/grid-template-columns:/);
-    expect([".s .dc-qs", ".s .dc-a-q", ".s .dc-dec", ".s .dc-a-out", ".s .dc-outs"].map((s) => rule(s).match(/grid-column:\s*(\d)/)?.[1])).toEqual(["1", "2", "3", "4", "5"]);
+    expect(rule(".s .dc-rows")).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(min\(15rem,\s*100%\),\s*1fr\)\)/);
+    expect(rule(".s .dc-row")).toMatch(/display:\s*flex/);
+    expect(rule(".s .dc-row")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".s .dc-row")).toMatch(/border:\s*1px solid var\(--border-secondary\)/);
+    expect(css).toMatch(/\.s \.dc-qs, \.s \.dc-dec, \.s \.dc-outs \{ display: contents; \}/);
+    // No cell is pinned to a column any more.
+    expect([".s .dc-qs", ".s .dc-a-q", ".s .dc-dec", ".s .dc-a-out", ".s .dc-outs"].some((s) => /grid-column/.test(rule(s)))).toBe(false);
   });
 
   test("the popover sits in a band its own row reserves, so it covers no other row", () => {
     expect(rule(".s .dc-pop")).toMatch(/position:\s*absolute/);
-    expect(rule(".s .dc-pop")).toMatch(/bottom:\s*0/);
+    expect(rule(".s .dc-pop")).toMatch(/bottom:\s*0\.3rem/);
     expect(rule(".s .dc-pop")).toMatch(/(?<![-\w])height:\s*var\(--dc-pop-h\)/);
     // A long label scrolls inside the band rather than spilling over the next row.
     expect(rule(".s .dc-pop")).toMatch(/overflow-y:\s*auto/);
@@ -289,9 +296,9 @@ describe("F13/F14: chain rows sit on one shared grid and read as a unit when nar
     expect(new Set(names)).toEqual(new Set(["dc-chain"]));
   });
 
-  test("the questions and decision columns are capped, so one long row moves no other", () => {
-    const cols = rule(".s .dc-rows").match(/grid-template-columns:\s*([^;]*);/)?.[1] ?? "";
-    expect(cols).toMatch(/^fit-content\((?:min\([^)]*\)|[^)]*)\) auto fit-content\((?:min\([^)]*\)|[^)]*)\) auto /);
+  test("one long chain moves no other tile: tracks are equal and a tile may shrink", () => {
+    expect(rule(".s .dc-rows")).toMatch(/1fr\)\)/);
+    expect(rule(".s .dc-row")).toMatch(/min-width:\s*0/);
   });
 
   test("the narrow form reads the view's width, not the viewport's, and keeps the arrows", () => {
@@ -299,9 +306,7 @@ describe("F13/F14: chain rows sit on one shared grid and read as a unit when nar
     expect(rule(".s .dc-view")).toMatch(/container:\s*dc-view\s*\/\s*inline-size/);
     const narrow = css.slice(css.indexOf("@container dc-view (max-width: 30rem)"));
     expect(narrow.length).toBeLessThan(css.length);
-    expect(rule(".s .dc-row", narrow)).toMatch(/border:\s*1px solid var\(--border-secondary\)/);
-    expect(narrow).toMatch(/\.s \.dc-qs, \.s \.dc-dec, \.s \.dc-outs \{ display: contents; \}/);
-    expect(narrow).not.toMatch(/dc-arrow[^{]*\{[^}]*display:\s*none/);
+    expect(css).not.toMatch(/dc-arrow[^{]*\{[^}]*display:\s*none/);
   });
 });
 

@@ -57,7 +57,13 @@ class El {
   click() {
     for (const fn of this.listeners.get("click") ?? []) fn();
   }
+  focus() {
+    focused = this;
+  }
 }
+
+/** The element `focus()` was last called on. */
+let focused: El | null = null;
 
 let host: El;
 const realDocument = (globalThis as { document?: unknown }).document;
@@ -72,6 +78,7 @@ function find(root: El, pred: (e: El) => boolean): El | null {
 }
 
 beforeEach(() => {
+  focused = null;
   host = new El();
   host.connected = true;
   (globalThis as { document?: unknown }).document = {
@@ -85,6 +92,7 @@ afterEach(() => {
 });
 
 const newBtn = () => find(host, (e) => e.getAttribute("data-answer-export") === "new")!;
+const againBtn = () => find(host, (e) => e.getAttribute("data-answer-export") === "again")!;
 const orphanBtn = () => find(host, (e) => e.getAttribute("data-answer-export") === "orphans")!;
 const msg = () => find(host, (e) => e.className === "wiki-answer-export-msg")!;
 const tick = async (n = 5) => {
@@ -156,7 +164,7 @@ const orphanBlockFor = (rows: [string, number][]) =>
  *  the confirm; every call is recorded, and a GET can be held by the test.
  *  `orphans` are the wiki's orphans: a page confirm marks one that is also in
  *  `rows` (an orphan on this page), an orphan confirm marks only orphans. */
-function fakeServer(state: { rows: [string, number][]; orphanCount?: number; orphans?: [string, number][]; failGet?: boolean }) {
+function fakeServer(state: { rows: [string, number][]; orphanCount?: number; orphans?: [string, number][]; failGet?: boolean; lastBatch?: [string, number][] }) {
   const calls: { url: string; body?: unknown }[] = [];
   const held: (() => void)[] = [];
   let hold = false;
@@ -166,7 +174,10 @@ function fakeServer(state: { rows: [string, number][]; orphanCount?: number; orp
     if (url.startsWith("/api/wiki/answers/export/confirm")) {
       const body = calls.at(-1)!.body as { rows: [string, number][]; orphans?: boolean };
       const marked = new Set(body.rows.map(([id, v]) => `${id}:${v}`));
-      if (!body.orphans) state.rows = state.rows.filter(([id, v]) => !marked.has(`${id}:${v}`));
+      if (!body.orphans) {
+        state.lastBatch = body.rows;
+        state.rows = state.rows.filter(([id, v]) => !marked.has(`${id}:${v}`));
+      }
       state.orphans = (state.orphans ?? []).filter(([id, v]) => !marked.has(`${id}:${v}`));
       return json({ marked: marked.size });
     }
@@ -176,7 +187,9 @@ function fakeServer(state: { rows: [string, number][]; orphanCount?: number; orp
     if (hold) await new Promise<void>((r) => held.push(r));
     if (state.failGet) return new Response("{}", { status: 500 });
     const one = { block: blockFor(rows), rows, count: rows.length };
-    const again = { block: "", rows: [], count: 0 };
+    // The page's last batch, as the real route answers it.
+    const last = state.lastBatch ?? [];
+    const again = { block: blockFor(last), rows: last, count: last.length };
     const orphanCount = state.orphanCount ?? orphans.length;
     const orphanExport = { block: orphanBlockFor(orphans), rows: orphans, count: orphans.length };
     return json(url.includes("again=1") ? { ...again, orphanCount } : { ...one, orphanCount, again, orphanExport });
@@ -311,5 +324,79 @@ describe("answer export fix round 2: Copy orphaned answers", () => {
     expect(srv.confirms()).toEqual([]);
     expect(msg().textContent).toBe("Could not copy to the clipboard. Nothing was marked as copied.");
     expect([orphanBtn().hidden, orphanBtn().disabled]).toEqual([false, false]);
+  });
+});
+
+// D8 (mimir plans/muninn-wiki-effort-line-and-page-chain): «Copy new answers»
+// hides at 0 like the orphan button, and the click that copies the last new
+// answer hands focus to «Copy again».
+describe("Copy new answers hides at 0", () => {
+  test("hidden while the cards hold no new answer, shown when one arrives", async () => {
+    const h = fakeHandle([wire("a", 1, { exported: true })]);
+    const srv = fakeServer({ rows: [] });
+    mount(h, srv);
+    await tick();
+    expect(newBtn().hidden).toBe(true);
+    h.list = [wire("a", 1, { exported: true }), wire("b", 1)];
+    h.notify();
+    await tick();
+    expect({ hidden: newBtn().hidden, text: newBtn().textContent }).toEqual({ hidden: false, text: "Copy new answers (1)" });
+    expect(againBtn().hidden).toBe(false);
+  });
+
+  test("copying the last new answer hides the button and focuses Copy again", async () => {
+    const h = fakeHandle([wire("a", 1), wire("b", 2)]);
+    const srv = fakeServer({ rows: [["a", 1], ["b", 2]] });
+    mount(h, srv);
+    await tick();
+    expect(newBtn().hidden).toBe(false);
+    h.nextLoad = [wire("a", 1, { exported: true }), wire("b", 2, { exported: true })];
+    newBtn().click();
+    await tick(10);
+    expect(newBtn().hidden).toBe(true);
+    expect(againBtn().disabled).toBe(false);
+    expect(focused).toBe(againBtn());
+  });
+
+  test("a copy that leaves new answers keeps the button and moves no focus", async () => {
+    const h = fakeHandle([wire("a", 1)]);
+    const srv = fakeServer({ rows: [["a", 1]] });
+    mount(h, srv);
+    await tick();
+    // Another answer lands during the confirm: one new answer is left.
+    h.nextLoad = [wire("a", 1, { exported: true }), wire("c", 1)];
+    newBtn().click();
+    await tick(10);
+    expect(newBtn().hidden).toBe(false);
+    expect(focused).toBe(null);
+  });
+
+  test("a failed copy moves no focus, even when the count went to 0 meanwhile", async () => {
+    const h = fakeHandle([wire("a", 1)]);
+    // A last batch, so «Copy again» is enabled and could take focus.
+    const srv = fakeServer({ rows: [["a", 1]], lastBatch: [["z", 1]] });
+    let release!: (ok: boolean) => void;
+    mount(h, srv, { copy: () => new Promise<boolean>((r) => (release = r)) });
+    await tick();
+    newBtn().click();
+    // Another tab exported the answer while this copy was in flight.
+    h.list = [wire("a", 1, { exported: true })];
+    h.notify();
+    await tick();
+    expect(newBtn().hidden).toBe(true);
+    release(false);
+    await tick(10);
+    expect(focused).toBe(null);
+  });
+
+  test("a failed clipboard write moves no focus", async () => {
+    const h = fakeHandle([wire("a", 1)]);
+    const srv = fakeServer({ rows: [["a", 1]] });
+    mount(h, srv, { copy: async () => false });
+    await tick();
+    newBtn().click();
+    await tick(10);
+    expect(newBtn().hidden).toBe(false);
+    expect(focused).toBe(null);
   });
 });

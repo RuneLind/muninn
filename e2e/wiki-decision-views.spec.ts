@@ -2,8 +2,9 @@
  * The decision chain view and the PR strip in the /wiki reader
  * (`src/format/decision-views.ts`, CSS in `decisionViewsCss`).
  *
- * What only a laid-out page can answer: that every decision starts at one x
- * whether or not its row has questions, that opening a node keeps its chip's
+ * What only a laid-out page can answer: that the chains wrap into a grid of
+ * bordered tiles (D10 in mimir plans/muninn-wiki-effort-line-and-page-chain;
+ * before it every decision started at one x), that opening a node keeps its chip's
  * size and opens a popover wide enough to read without moving the rows, that
  * nothing runs past the page at 390 px, that the narrow form follows the
  * view's own width (the rail and chat panes narrow the article, not the
@@ -315,4 +316,39 @@ test.describe("Wiki reader: question grid", () => {
     await page.locator(".qg-rows > .qg-row").nth(2).locator(".qg-id a").click();
     await expect(page.locator(".wiki-article li.dl-item#o3")).toBeInViewport();
   });
+});
+
+// D10 (mimir plans/muninn-wiki-effort-line-and-page-chain): the chains wrap
+// into a grid of tiles instead of one chain per line, measured at 1440 and
+// 760 px; an open popover still covers no other tile.
+test.describe("Wiki reader: decision chain tiles", () => {
+  for (const width of [1440, 760]) {
+    test(`at ${width} px the chains wrap into tiles inside the view, and an open node covers nothing`, async ({ page }) => {
+      await open(page, width);
+      const view = (await box(page, ".wiki-article .dc-chain"))[0]!;
+      const tiles = await box(page, ".wiki-article .dc-chain .dc-row");
+      const tops = tiles.map((b) => Math.round(b.y));
+      const perLine = [...new Set(tops)].map((t) => tops.filter((x) => x === t).length);
+      test.info().annotations.push({ type: "geometry", description: `${width}px: view ${Math.round(view.width)}px wide, ${tiles.length} tiles, per line ${perLine.join("+")}, tile widths ${tiles.map((b) => Math.round(b.width)).join("/")}` });
+      // Every tile inside the view.
+      for (const b of tiles) {
+        expect(b.x).toBeGreaterThanOrEqual(view.x - 1);
+        expect(b.x + b.width).toBeLessThanOrEqual(view.x + view.width + 1);
+      }
+      // At 1440 the article is wide enough for several tiles per line.
+      if (width === 1440) expect(Math.max(...perLine)).toBeGreaterThan(1);
+      // Tops within the view: `nothingCovered` scrolls the pane.
+      const inView = async () => {
+        const v = (await box(page, ".wiki-article .dc-chain"))[0]!;
+        return (await rowTops(page)).map((t) => t - Math.round(v.y));
+      };
+      const before = await inView();
+      await page.locator(".wiki-article .dc-chain .dc-row .dc-node.dc-d > summary").first().click();
+      await expect(page.locator(".wiki-article .dc-chain .dc-pop").first()).toBeVisible();
+      await nothingCovered(page);
+      // No tile moved up; the open one's line grew down.
+      const after = await inView();
+      after.forEach((t, i) => expect(t).toBeGreaterThanOrEqual(before[i]! - 1));
+    });
+  }
 });

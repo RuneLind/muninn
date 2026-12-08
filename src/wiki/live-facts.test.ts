@@ -427,7 +427,11 @@ describe("chip text (core/live-facts-chip.ts)", () => {
   });
 
   test("a PR: state, prod part, age; a noProd repo the state alone; English", () => {
-    expect(chipView("acme/acme-api#101", payload(["acme/acme-api#101"]), now, "no")?.text).toBe("merget · i prod 26.006.120000 · 1 d");
+    // D11: «i prod» alone, the release tag in the title beside «sjekket».
+    expect(chipView("acme/acme-api#101", payload(["acme/acme-api#101"]), now, "no")).toEqual({ text: "merget · i prod · 1 d", title: "i prod 26.006.120000 · sjekket 2026-01-20", dim: false });
+    expect(chipView("acme/acme-api#101", payload(["acme/acme-api#101"]), now, "en")?.title).toBe("in prod 26.006.120000 · checked 2026-01-20");
+    // In prod with no first release known: «i prod», and the title is the check alone.
+    expect(chipView("acme/acme-api#104", payload(["acme/acme-api#104"]), now, "no")).toMatchObject({ text: "merget · i prod · 1 d", title: "sjekket 2026-01-20" });
     expect(chipView("acme/acme-e2e#7", payload(["acme/acme-e2e#7"]), now, "no")?.text).toBe("merget · 1 d");
     expect(chipView("acme/acme-api#108", payload(["acme/acme-api#108"]), now, "no")?.text).toBe("merget · ? · 1 d");
     expect(chipView("acme/acme-api#102", payload(["acme/acme-api#102"]), now, "en")?.text).toBe("merged · not in prod · 1 d");
