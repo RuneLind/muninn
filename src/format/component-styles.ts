@@ -1508,7 +1508,8 @@ export function pageChainCss(scope: string): string {
       }
       ${s} .pc-stop:last-child { padding-bottom: 0; }
       ${s} .pc-stop > * { grid-column: 2; }
-      ${s} .pc-stop > .pc-label { grid-row: 1; }
+      /* start, not the default stretch: the label's underline and click target end with its text. */
+      ${s} .pc-stop > .pc-label { grid-row: 1; justify-self: start; }
       ${s} .pc-stop > .pc-dot { grid-column: 1; grid-row: 1; justify-self: center; margin: 0.2rem 0 0; }
       ${s} .pc-stop::before { top: 0; bottom: 0; left: calc(0.5rem - 1px); right: auto; width: 2px; height: auto; }
       ${s} .pc-stop:first-child::before { top: 0.6rem; left: calc(0.5rem - 1px); }

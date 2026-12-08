@@ -62,9 +62,9 @@ export const PAGE_CHAIN_WORDS: Record<
 };
 
 /** What an item holds: a page of this wiki, a page of another wiki (a
- *  cross-wiki path, `wiki-xlink`), a link that does not resolve (the missing
- *  span), or text with no link. */
-export type ChainStopKind = "page" | "cross" | "missing" | "text";
+ *  cross-wiki path, `wiki-xlink`), an http(s) link out of the wiki, a link
+ *  that does not resolve (the missing span), or text with no link. */
+export type ChainStopKind = "page" | "cross" | "external" | "missing" | "text";
 
 /** One stop of the chain as the reader reads it off the rendered list. */
 export interface ChainStop {
@@ -73,7 +73,8 @@ export interface ChainStop {
   label: string;
   date: string | null;
   /** `page`: the link into this wiki. `cross`: the link out (`page` is the
-   *  other wiki's name, `relPath` empty). Null for `missing` and `text`. */
+   *  other wiki's name, `relPath` empty). `external`: the http(s) href
+   *  (`page` and `relPath` empty). Null for `missing` and `text`. */
   link: { href: string; page: string; relPath: string; title?: string } | null;
   /** The page's `plan_status` from the listing; null when it has none, and
    *  always for a stop that is no page of this wiki. */
@@ -94,7 +95,7 @@ export function pageChainHead(stops: readonly ChainStop[], lang: QuestionLanguag
 }
 
 /** The class each kind adds to its stop; a page adds none. */
-const KIND_CLASS: Record<ChainStopKind, string> = { page: "", cross: " pc-cross", missing: " pc-missing", text: " pc-text" };
+const KIND_CLASS: Record<ChainStopKind, string> = { page: "", cross: " pc-cross", external: " pc-ext", missing: " pc-missing", text: " pc-text" };
 
 function stopHtml(s: ChainStop, lang: QuestionLanguage): string {
   const hc = HEAD_CARD_WORDS[lang];
@@ -113,6 +114,10 @@ function stopHtml(s: ChainStop, lang: QuestionLanguage): string {
   // reads those as pages of the wiki on screen (cross-wiki.ts).
   else if (s.kind === "cross" && s.link)
     name = `<a class="wiki-xlink pc-label" href="${escapeHtml(s.link.href)}" data-xwiki="${escapeHtml(s.link.page)}"${s.link.title ? ` title="${escapeHtml(s.link.title)}"` : ""}>${label}</a>`;
+  // Out of the wiki as every external link in the reader opens (web-format.ts),
+  // and only http(s): the safe-href rule.
+  else if (s.kind === "external" && s.link && /^https?:\/\//i.test(s.link.href))
+    name = `<a class="pc-label" href="${escapeHtml(s.link.href)}" target="_blank" rel="noopener">${label}</a>`;
   else if (s.kind === "missing") name = `<span class="pc-label wiki-link-missing">${label}</span>`;
   else name = `<span class="pc-label">${label}</span>`;
   return (

@@ -13,6 +13,8 @@ import { buildWikiIndex, type WikiIndex } from "./store.ts";
 import { lintWiki } from "./lint.ts";
 import { renderWikiHtml } from "./render.ts";
 import { testTempDir } from "../test/temp-dir.ts";
+import { Window } from "happy-dom";
+import { paintPageChains } from "../dashboard/views/components/wiki-page-chain.ts";
 
 // Each case is one chain page in `plans/` holding one item; `want` is the
 // relPath all three must agree on, or null for no page.
@@ -28,7 +30,13 @@ const CASES: { name: string; item: string; want: string | null }[] = [
   // a page link, drawn as a stop and not flagged by lint `page-chain`.
   { name: "wikilink, empty label", item: "[[plans/a|]]", want: "plans/a.mdx" },
   { name: "wikilink, blank label", item: "[[plans/a| ]]", want: "plans/a.mdx" },
+  // A link out of the wiki is no page: not broken, flagged by lint `page-chain`
+  // as «not one page link», and drawn as a neutral stop that keeps its link.
+  { name: "external link", item: "[Spec](https://example.com/spec)", want: null },
 ];
+const EXTERNAL = "[Spec](https://example.com/spec)";
+/** An item that names no page and no target in the wiki: never a broken link. */
+const notAPath = (item: string) => item === "[Her](#anchor)" || item === EXTERNAL;
 const pageOf = (item: string) => ["---", "title: Kjede", "---", "", "# Kjede", "", '<PageChain title="T">', "", `1. ${item}`, "", "</PageChain>", ""].join("\n");
 const relOf = (k: number) => `plans/y${k}.mdx`;
 
@@ -70,7 +78,7 @@ describe("<PageChain> link parity: render, index graph, lint", () => {
         rendered: c.want,
         graph: c.want ? [c.want] : [],
         // A markdown path that names no page is broken; a bare anchor is no page link at all.
-        lintBroken: c.want === null && c.item !== "[Her](#anchor)",
+        lintBroken: c.want === null && !notAPath(c.item),
       });
       // Lint `page-chain` and the painter agree: an item drawn as a linked stop
       // is never flagged as «not one page link».
@@ -78,7 +86,21 @@ describe("<PageChain> link parity: render, index graph, lint", () => {
       // The empty label's stop reads as its target, as `wikiLinkText` reads it.
       if (/\|\s*\]\]$/.test(c.item)) expect(chain).toContain('data-relpath="plans/a.mdx">plans/a</a>');
       // A link that names no page renders as the missing-link span, never a plain link.
-      if (c.want === null && c.item !== "[Her](#anchor)") expect(chain).toContain("wiki-link-missing");
+      if (c.want === null && !notAPath(c.item)) expect(chain).toContain("wiki-link-missing");
+      if (c.item === EXTERNAL) {
+        // Render keeps the link out (as every external link in the reader), lint
+        // says it is no page, and the painter draws it as a linked neutral stop.
+        expect(chain).toContain('<a href="https://example.com/spec" target="_blank" rel="noopener">Spec</a>');
+        expect(chainFlagged.get(rel) ?? []).toEqual(["<PageChain> item 1 is not one page link: «[Spec](https://example.com/spec)»"]);
+        const doc = new Window().document;
+        doc.body.innerHTML = `<div>${html}</div>`;
+        paintPageChains(doc.body as unknown as HTMLElement, { pages: [], currentRelPath: rel, lang: "no" });
+        const stop = doc.querySelector(".pc-stop")!;
+        expect({ cls: stop.className, href: stop.querySelector("a.pc-label")?.getAttribute("href") ?? null }).toEqual({
+          cls: "pc-stop pc-s-none pc-ext",
+          href: "https://example.com/spec",
+        });
+      }
     });
   }
 });

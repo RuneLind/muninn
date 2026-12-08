@@ -135,4 +135,30 @@ describe("paintPageChains", () => {
     // «ingen side» is the missing span's word alone.
     expect((el.querySelector(".pc-path")!.innerHTML.match(/ingen side/g) ?? []).length).toBe(2);
   });
+
+  test("an external link item keeps its link out: a neutral stop whose label opens the href in a new tab", () => {
+    const md = ['<PageChain title="Ut">', "", "1. [[plans/a|Alfa, 22.09]]", "2. [Spec, 02.10](https://example.com/spec)", "3. [Her](#anker)", "", "</PageChain>"].join("\n");
+    const doc = new Window().document;
+    doc.body.innerHTML = `<div class="wiki-article">${renderWikiHtml(md, (t) => META[t.replace(/\.mdx?$/, "")], { wiki: "w" })}</div>`;
+    const el = doc.querySelector(".wiki-article") as unknown as HTMLElement;
+    // Before painting, the server's list already holds the link as the reader's other external links.
+    expect(el.querySelector("ol.pc-list a[href^='https:']")!.outerHTML).toBe('<a href="https://example.com/spec" target="_blank" rel="noopener">Spec, 02.10</a>');
+    paintPageChains(el, { pages: LISTING, currentRelPath: null, lang: "no" });
+    const stop = el.querySelectorAll(".pc-stop")[1]!;
+    expect(stop.className).toBe("pc-stop pc-s-none pc-ext");
+    expect(stop.querySelector(".pc-dot")!.getAttribute("aria-label")).toBe("ingen status");
+    expect(stop.querySelector(".pc-date")?.textContent).toBe("02.10");
+    const a = stop.querySelector("a.pc-label")!;
+    expect({ text: a.textContent, href: a.getAttribute("href"), target: a.getAttribute("target"), rel: a.getAttribute("rel") }).toEqual({
+      text: "Spec",
+      href: "https://example.com/spec",
+      target: "_blank",
+      rel: "noopener",
+    });
+    // Out of the wiki, never read as one of its pages.
+    expect(a.classList.contains("wiki-link")).toBe(false);
+    expect(a.hasAttribute("data-relpath")).toBe(false);
+    // An in-page anchor is no page and no link out: a text stop, as before.
+    expect(el.querySelectorAll(".pc-stop")[2]!.className).toBe("pc-stop pc-s-none pc-text");
+  });
 });

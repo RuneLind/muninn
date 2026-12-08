@@ -200,6 +200,17 @@ test.describe("<PageChain>: the path (D5)", () => {
       expect.soft(g.date.top).toBeGreaterThanOrEqual(g.dot.bottom - 0.5);
       expect.soft(g.date.left).toBeGreaterThanOrEqual(g.dot.right);
     }
+    // Each label is as wide as its text, not the grid column: its underline
+    // and click target end where the text does.
+    const labels = await chain(page).evaluate((sec) =>
+      Array.from(sec.querySelectorAll(".pc-stop > .pc-label"), (l) => {
+        const range = document.createRange();
+        range.selectNodeContents(l);
+        return { label: l.textContent, box: l.getBoundingClientRect().width, text: range.getBoundingClientRect().width };
+      }),
+    );
+    expect(labels).toHaveLength(4);
+    for (const l of labels) expect.soft(l.box, `${l.label}: box ${l.box} px, text ${l.text} px`).toBeLessThanOrEqual(l.text + 1);
     // One line through the dots' centres: each segment starts where the last ended.
     for (const g of geo) expect.soft(Math.abs(g.seg.x - g.dot.x)).toBeLessThanOrEqual(1);
     for (let i = 1; i < geo.length; i++) expect.soft(Math.abs(geo[i]!.seg.top - geo[i - 1]!.seg.bottom)).toBeLessThanOrEqual(0.5);
