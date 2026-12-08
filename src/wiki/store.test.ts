@@ -2825,6 +2825,41 @@ describe("buildWikiIndex — source-stub pages (synthetic fixtures)", () => {
     expect(index.pages.find((p) => p.relPath === "concepts/DEMO-3.md")!.displayTitle).toBe("concepts/DEMO-3");
   });
 
+  test("a summary's YAML escapes, quoting, comment and block scalar are decoded for the label", async () => {
+    const stub = (key: string, summaryLines: string) =>
+      Bun.write(path.join(root, `sources/jira/${key}.md`), `---\ntype: source-stub\nkey: ${key}\ntitle: "${key}"\n${summaryLines}\nstatus: "Open"\n---\n\nBody.\n`);
+    await stub("DEMO-1", 'summary: "Hide case type \\"APPEAL\\" and C:\\\\tmp"');
+    await stub("DEMO-2", "summary: 'It''s fine'");
+    await stub("DEMO-3", 'summary: "Quoted" # a comment');
+    await stub("DEMO-4", "summary: >-\n  Folded over\n  two lines");
+    await stub("DEMO-5", "summary: |\n  Literal\n  block");
+    await stub("DEMO-6", "summary: Plain words");
+    const index = await buildWikiIndex(root);
+    const label = (key: string) => index.pages.find((p) => p.relPath === `sources/jira/${key}.md`)!.displayTitle;
+    expect(label("DEMO-1")).toBe('DEMO-1 · Hide case type "APPEAL" and C:\\tmp');
+    expect(label("DEMO-2")).toBe("DEMO-2 · It's fine");
+    expect(label("DEMO-3")).toBe("DEMO-3 · Quoted");
+    expect(label("DEMO-4")).toBe("DEMO-4 · Folded over two lines");
+    expect(label("DEMO-5")).toBe("DEMO-5 · Literal block");
+    expect(label("DEMO-6")).toBe("DEMO-6 · Plain words");
+  });
+
+  test("a page paired to a stub (an .html twin, a superseded page) keeps its own Activity row", async () => {
+    await Bun.write(
+      path.join(root, "sources/jira/DEMO-9.md"),
+      '---\ntype: source-stub\nkey: DEMO-9\ntitle: "DEMO-9"\nsummary: "Thing"\n---\n\nBody.\n',
+    );
+    await Bun.write(path.join(root, "sources/jira/DEMO-9.html"), "<html><head><title>DEMO-9 report</title></head><body>x</body></html>");
+    await Bun.write(path.join(root, "sources/jira/old.md"), "---\ntype: concept\nsuperseded_by: [[DEMO-9]]\n---\n\nRetired.\n");
+    const index = await buildWikiIndex(root);
+    const listing = index.pages.map((p) => toListing(index, p) as unknown as WikiListing);
+    // The fixture is the shape the finding names: both children hang on the stub.
+    expect(listing.find((p) => p.relPath === "sources/jira/DEMO-9.html")!.parent).toBe("sources/jira/DEMO-9.md");
+    expect(listing.find((p) => p.relPath === "sources/jira/old.md")!.parent).toBe("sources/jira/DEMO-9.md");
+    const ranked = rankActivity(listing, { ...DEFAULT_ACTIVITY_WEIGHTS, rows: 50 }, Date.now()).map((r) => r.page.relPath);
+    expect(ranked.sort()).toEqual(["sources/jira/DEMO-9.html", "sources/jira/old.md"]);
+  });
+
   test("through the listing: Activity and the Timeline drop every stub; search and the list keep them", async () => {
     const stub = (rel: string, fm: string) => Bun.write(path.join(root, rel), `---\ntype: source-stub\n${fm}\n---\n\nBody.\n`);
     await stub("sources/jira/DEMO-1.md", 'key: DEMO-1\ntitle: "DEMO-1"\nsummary: "Frobnicate the widget"');

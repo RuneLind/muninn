@@ -198,7 +198,6 @@ import {
   hasTypedHubs,
   hubTypeList,
   resolveSortMode,
-  pageDateLabel,
   pageHeaderDates,
   pageFolder,
   jiraFilterAfterListing,

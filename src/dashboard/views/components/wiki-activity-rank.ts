@@ -257,7 +257,7 @@ const newestOf = new WeakMap<ActivityRow, number>();
 /**
  * child key → its parent page, for the pairs the rail FOLDS: the parent present
  * in `pages`, not itself a child there (`buildRail`'s one-level rule), and live
- * — a culled parent ranks nowhere, so its child keeps a row of its own.
+ * — a culled or source-stub parent ranks nowhere, so its child keeps a row of its own.
  */
 function foldParents(pages: readonly WikiListing[]): Map<string, WikiListing> {
   const byRel = new Map<string, WikiListing>();
@@ -270,7 +270,7 @@ function foldParents(pages: readonly WikiListing[]): Map<string, WikiListing> {
   const out = new Map<string, WikiListing>();
   for (const p of pages) {
     const parent = parentPage(p);
-    if (!parent || parentPage(parent) || parent.culled || isMetaPage(parent)) continue;
+    if (!parent || parentPage(parent) || parent.culled || isMetaPage(parent) || isSourceStub(parent)) continue;
     out.set(relKey(p.relPath), parent);
   }
   return out;

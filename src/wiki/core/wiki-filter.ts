@@ -532,7 +532,10 @@ export function shortGraphLabel(label: string, max = 15): string {
   if (label.length <= max) return label;
   const head = (t: string) => t.slice(0, max - 1) + "…";
   const cut = label.lastIndexOf("/");
-  if (cut === -1) return head(label);
+  // A source stub's `<key> · <summary>` is not `<prefix>/<stem>`: a `/` after
+  // its ` · ` is prose, and splitting there dropped the key (33 of 416 melosys stubs).
+  const dot = label.indexOf(" · ");
+  if (cut === -1 || (dot !== -1 && dot < cut)) return head(label);
   const stem = label.slice(cut + 1);
   // "…/" is the two characters a clipped prefix costs.
   const prefixBudget = max - stem.length - 2;

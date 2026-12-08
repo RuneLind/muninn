@@ -54,7 +54,7 @@ import { normalizeJiraKey } from "./provenance.ts";
 import { normalizeRelPath } from "./rel-path.ts";
 import { aliasTopDirs, aliasWorkedPaths } from "./alias-ref.ts";
 import { extractWikilinks } from "./wikilinks.ts";
-import { readFrontmatterLists, resolveRelatedEntries, type RelatedEntry } from "./frontmatter-lists.ts";
+import { readFrontmatterLists, readStringScalar, resolveRelatedEntries, type RelatedEntry } from "./frontmatter-lists.ts";
 import { extractNextMoves, waitOwnerFrom, waitsOnOwner } from "./next-moves.ts";
 import {
   inferIssues,
@@ -2916,14 +2916,19 @@ export const SOURCE_STUB_TYPE = "source-stub";
  * `summary` (a Confluence stub) there is no label and the page keeps its title.
  * A second field, never a rewrite of `title`: `[[KEY]]`, the H1 strip and the
  * Similar query still read the key (see `WikiPageMeta.displayTitle`).
+ *
+ * `summary` is read by YAML from `content`, not from `parseFrontmatter`, whose
+ * `unquote` decodes no escapes: 22 of melosys's 416 Jira summaries carry `\"`.
+ * A block scalar (`>-`, `|`) reads as its text, whitespace collapsed.
  */
 export function readSourceStub(
   fm: Record<string, string | string[]>,
   name: string,
   readerConfig: WikiReaderConfig | null = null,
+  content = "",
 ): Pick<WikiPageMeta, "rawType" | "summary" | "displayTitle"> {
   if (fm.type !== SOURCE_STUB_TYPE) return {};
-  const summary = typeof fm.summary === "string" ? fm.summary.trim() : "";
+  const summary = fm.summary === undefined ? "" : (readStringScalar(content, "summary", /^summary\s*:/) ?? "");
   if (!summary) return { rawType: SOURCE_STUB_TYPE };
   const key = (typeof fm.key === "string" && fm.key.trim()) || titleFromFrontmatter(fm, name, readerConfig);
   return { rawType: SOURCE_STUB_TYPE, summary, displayTitle: `${key} · ${summary}` };
@@ -3825,7 +3830,7 @@ export async function buildWikiIndex(
         // The retired bit. Only `signal: none` culls; see `readCull`.
         ...readCull(fm.signal, fm["signal-reason"]),
         // A `source-stub` page: its raw type and summary, and its list label.
-        ...readSourceStub(fm, name, readerConfig),
+        ...readSourceStub(fm, name, readerConfig, content),
       };
       // `owns:` and `related:` (D18), parsed with ONE YAML pass; the reader
       // skips the parse on a page whose frontmatter names neither key and
