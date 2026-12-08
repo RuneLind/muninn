@@ -537,6 +537,9 @@ function wireGlossary(doc: Document): void {
       if (!m || m.classList.contains("gl-dismissed")) return;
       m.classList.add("gl-dismissed");
       // The open definition takes this Escape; the reader's own keys get the next one.
+      // Marked handled too: stopPropagation leaves later capture listeners on
+      // `doc` running (the «+N» list's closer checks `defaultPrevented`).
+      e.preventDefault();
       e.stopPropagation();
     },
     true,
