@@ -113,7 +113,8 @@ export function jiraDone(rows: readonly IssueRow[] | null | undefined): { done: 
   return { done: counted.filter((r) => r.category === "done").length, total: counted.length };
 }
 
-/** The Jira rows the provenance answer brought, for the page they belong to. */
+/** The Jira rows the provenance answer brought, for the page they belong to,
+ *  in the current article render only: {@link mountPageMarks} drops them. */
 let issues: { relPath: string; rows: readonly IssueRow[] | null } | null = null;
 /** The row last mounted, its pane and its page. */
 let mounted: { row: HTMLElement; wrap: HTMLElement; relPath: string | undefined } | null = null;
@@ -217,6 +218,9 @@ export function mountPageMarks(bar: HTMLElement | null, wrap: HTMLElement, relPa
   const row = bar?.querySelector<HTMLElement>(`.${PAGE_MARKS_CLASS}`);
   if (!bar || !row) return;
   mounted = { row, wrap, relPath };
+  // A new render: rows held from the last one (another wiki's page of the same
+  // relPath, or this page before its keys went) are not this page's.
+  issues = null;
   const help = row.querySelector<HTMLButtonElement>(".wiki-pm-help");
   if (help) help.onclick = () => openKeySheet(bar);
   paint(row, wrap);

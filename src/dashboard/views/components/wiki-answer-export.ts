@@ -125,8 +125,20 @@ export function mountAnswerExport(
   const newCount = () =>
     handle.answers().filter((a) => !a.exported && !a.redacted && !confirmed.has(`${a.answerId}:${a.version}`)).length;
 
+  /** The focus is still where the hidden button left it: on it, or dropped. */
+  const focusLeftHere = (): boolean => {
+    const a = document.activeElement;
+    return !a || a === document.body || a === ui.newBtn;
+  };
+
+  // «Copy new answers» hid while it held the focus, which a hidden button
+  // drops to <body>. Settled once the controls are not busy, so «Copy again»
+  // can take it.
+  let focusOwed = false;
+
   const render = () => {
     const n = newCount();
+    if (n === 0 && !ui.newBtn.hidden && document.activeElement === ui.newBtn) focusOwed = true;
     ui.newBtn.textContent = L.copyNew(n);
     // Hidden at 0, as the orphan button is (D8 in mimir
     // `plans/muninn-wiki-effort-line-and-page-chain`).
@@ -136,7 +148,12 @@ export function mountAnswerExport(
     ui.orphanBtn.hidden = orphanCount === 0;
     ui.orphanBtn.textContent = L.copyOrphans(orphanCount);
     ui.orphanBtn.disabled = busy || orphanCount === 0;
+    const settle = focusOwed && !busy && n === 0 && focusLeftHere();
+    if (!busy || n > 0) focusOwed = false;
+    // A click's own outcome stays; a transient note (stale, load failed) gives way.
+    if (settle && (!message || message.transient)) message = { text: L.exportStatus.noneNew, transient: false };
     ui.msg.textContent = message?.text ?? "";
+    if (settle) (ui.againBtn.disabled ? ui.msg : ui.againBtn).focus();
   };
 
   const prefetch = async (): Promise<void> => {
@@ -185,8 +202,9 @@ export function mountAnswerExport(
     const text = restampAnswerExport(pre.block, now());
     copyThenConfirm(text, pre.rows, { wiki: opts.wiki, relPath: opts.relPath }, () => {
       // The click copied the last new answer, so its button hid under the
-      // focus: focus goes to «Copy again», which copies what just went out.
-      if (ui.newBtn.hidden && !ui.againBtn.disabled) ui.againBtn.focus();
+      // focus: focus goes to «Copy again», which copies what just went out —
+      // unless the reader moved it elsewhere during the round trip.
+      if (ui.newBtn.hidden && !ui.againBtn.disabled && focusLeftHere()) ui.againBtn.focus();
     }, async () => {
       // No prefetch started before this point may land: its block holds the
       // rows just marked, and its last batch is the one before this copy.
@@ -320,6 +338,8 @@ function build(L: QuestionLabels): ExportUi {
   msg.className = "wiki-answer-export-msg";
   msg.setAttribute("role", "status");
   msg.setAttribute("aria-live", "polite");
+  // Focus lands here when «Copy new answers» hides under it with no «Copy again».
+  msg.setAttribute("tabindex", "-1");
   root.append(newBtn, againBtn, orphanBtn, msg);
   return { root, newBtn, againBtn, orphanBtn, msg };
 }

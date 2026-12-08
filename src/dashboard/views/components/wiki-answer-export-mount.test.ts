@@ -64,6 +64,9 @@ class El {
 
 /** The element `focus()` was last called on. */
 let focused: El | null = null;
+/** Which control holds the focus, readably: a control's `data-answer-export`,
+ *  else its class, else "elsewhere". */
+const who = (e: El | null) => (e === null ? "nothing" : (e.getAttribute("data-answer-export") ?? (e.className || "elsewhere")));
 
 let host: El;
 const realDocument = (globalThis as { document?: unknown }).document;
@@ -81,9 +84,14 @@ beforeEach(() => {
   focused = null;
   host = new El();
   host.connected = true;
+  const body = new El();
   (globalThis as { document?: unknown }).document = {
     createElement: () => new El(),
     getElementById: (id: string) => find(host, (e) => e.id === id),
+    body,
+    get activeElement() {
+      return focused;
+    },
   };
 });
 
@@ -398,5 +406,97 @@ describe("Copy new answers hides at 0", () => {
     await tick(10);
     expect(newBtn().hidden).toBe(false);
     expect(focused).toBe(null);
+  });
+});
+
+// Fix round 1 (PR 964, F1 + F2): focus moves only when the reader's focus is
+// still where the hidden button left it, and a hide under the focus never
+// drops it to <body>.
+describe("Copy new answers: where focus goes", () => {
+  /** `srv`'s fetch with the confirm POST held until `release()`. */
+  function holdConfirm(srv: ReturnType<typeof fakeServer>) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/wiki/answers/export/confirm")) await gate;
+      return srv.fetchFn(url, init);
+    }) as unknown as typeof fetch;
+    return { fetchFn, release: () => release() };
+  }
+
+  test("focus the reader moved elsewhere during the confirm stays there", async () => {
+    const h = fakeHandle([wire("a", 1)]);
+    const srv = fakeServer({ rows: [["a", 1]] });
+    const held = holdConfirm(srv);
+    mountAnswerExport(host as unknown as HTMLElement, h.handle, { answerable: true, canExport: true }, {
+      wiki: "w",
+      relPath: "plans/p.mdx",
+      lang: "en",
+      fetchFn: held.fetchFn,
+      copy: async () => true,
+    });
+    await tick();
+    newBtn().focus();
+    h.nextLoad = [wire("a", 1, { exported: true })];
+    newBtn().click();
+    await tick();
+    // The reader starts typing in an answer card's composer meanwhile.
+    const composer = new El();
+    composer.focus();
+    held.release();
+    await tick(10);
+    expect(newBtn().hidden).toBe(true);
+    expect(againBtn().disabled).toBe(false);
+    expect(who(focused)).toBe("elsewhere");
+    expect(focused).toBe(composer);
+  });
+
+  test("the button keeps the focus through a copy of the last answer: focus goes to Copy again, the copy stays announced", async () => {
+    const h = fakeHandle([wire("a", 1)]);
+    const srv = fakeServer({ rows: [["a", 1]] });
+    mount(h, srv);
+    await tick();
+    newBtn().focus();
+    // The cards reload inside the confirm, while the controls are still busy.
+    h.nextLoad = [wire("a", 1, { exported: true })];
+    newBtn().click();
+    await tick(10);
+    expect(newBtn().hidden).toBe(true);
+    expect(who(focused)).toBe("again");
+    expect(msg().textContent).toBe("Copied 1 answer.");
+  });
+
+  /** The stale path: another tab exported `a`, so the server's block is empty
+   *  while the cards still show `a` as new; the click reloads the cards and the
+   *  count drops to 0 under the focused button. */
+  async function staleClick(lastBatch?: [string, number][]) {
+    const h = fakeHandle([wire("a", 1)]);
+    const srv = fakeServer({ rows: [], lastBatch });
+    mount(h, srv);
+    await tick();
+    expect(newBtn().hidden).toBe(false);
+    newBtn().focus();
+    h.nextLoad = [wire("a", 1, { exported: true })];
+    newBtn().click();
+    await tick(10);
+    expect(srv.confirms()).toEqual([]);
+    expect(newBtn().hidden).toBe(true);
+  }
+
+  test("hidden under the focus with no last batch: focus goes to the status line, which says there is nothing new", async () => {
+    await staleClick();
+    expect(againBtn().disabled).toBe(true);
+    expect(who(focused)).toBe("wiki-answer-export-msg");
+    expect(focused).toBe(msg());
+    expect(msg().getAttribute("tabindex")).toBe("-1");
+    expect(msg().textContent).toBe("No new answers to copy.");
+  });
+
+  test("hidden under the focus with a last batch: focus goes to Copy again", async () => {
+    await staleClick([["z", 1]]);
+    expect(againBtn().disabled).toBe(false);
+    expect(who(focused)).toBe("again");
+    expect(focused).toBe(againBtn());
+    expect(msg().textContent).toBe("No new answers to copy.");
   });
 });

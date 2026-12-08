@@ -303,4 +303,32 @@ describe("«On this page»: the ✓ and the Jira chip (D12)", () => {
     adoptPageMarkIssues("plans/q.mdx", null);
     expect(chips(bar)).toEqual(["1 decision"]);
   });
+  // Fix round 1 (PR 964, F4): the held rows belong to one article render.
+  const jiraChip = (bar: HTMLElement) => bar.querySelector(".wiki-pm-jira")?.textContent ?? null;
+
+  test("rows adopted on one wiki never paint the same relPath on another", () => {
+    const first = mount(LOG(), "no", "index.md");
+    adoptPageMarkIssues("index.md", [row("DEMO-1", "done"), row("DEMO-2", "done")]);
+    expect(jiraChip(first.bar)).toBe("Jira 2 av 2 ferdig");
+    // Another wiki's index.md: its own render, and no provenance answer adopted.
+    const second = mount(LOG(), "en", "index.md");
+    expect(jiraChip(second.bar)).toBeNull();
+  });
+
+  test("a new render of the same page with no adopt shows no chip (its Jira keys were removed)", () => {
+    mount(LOG(), "en", "plans/p.mdx");
+    adoptPageMarkIssues("plans/p.mdx", [row("DEMO-1", "done")]);
+    const again = mount(LOG(), "en", "plans/p.mdx");
+    expect(jiraChip(again.bar)).toBeNull();
+  });
+
+  test("a failed provenance load after a visit elsewhere paints no stale chip", () => {
+    mount(LOG(), "en", "plans/p.mdx");
+    adoptPageMarkIssues("plans/p.mdx", [row("DEMO-1", "active")]);
+    mount(LOG(), "en", "plans/other.mdx");
+    // Back on the page; its provenance load fails, so nothing is adopted.
+    const back = mount(LOG(), "en", "plans/p.mdx");
+    expect(jiraChip(back.bar)).toBeNull();
+    expect(chips(back.bar)).toEqual(["1 decision"]);
+  });
 });

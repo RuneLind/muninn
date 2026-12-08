@@ -43,6 +43,8 @@ export interface QuestionLabels {
     /** The clipboard write worked, the confirm did not: nothing is marked. */
     confirmFailed: string;
     loadFailed: string;
+    /** «Copy new answers» hid under the focus: nothing new is left to copy. */
+    noneNew: string;
     /** Copied orphaned answers: answers in this wiki whose page or question is gone (O4). */
     copiedOrphans: (n: number) => string;
     /** The orphan button's tooltip. */
@@ -156,6 +158,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       copyFailed: "Could not copy to the clipboard. Nothing was marked as copied.",
       confirmFailed: "Copied, but the answers could not be marked as copied. Click again to retry.",
       loadFailed: "The answers to copy could not be loaded.",
+      noneNew: "No new answers to copy.",
       copiedOrphans: (n) => `Copied ${n} orphaned ${n === 1 ? "answer" : "answers"}.`,
       orphansTitle: "Answers in this wiki, not copied yet, whose page or question is gone",
     },
@@ -235,6 +238,7 @@ export const QUESTION_LABELS: Record<QuestionLanguage, QuestionLabels> = {
       copyFailed: "Kunne ikke kopiere til utklippstavlen. Ingenting ble merket som kopiert.",
       confirmFailed: "Kopiert, men svarene kunne ikke merkes som kopiert. Klikk igjen for å prøve på nytt.",
       loadFailed: "Kunne ikke hente svarene som skal kopieres.",
+      noneNew: "Ingen nye svar å kopiere.",
       copiedOrphans: (n) => `Kopierte ${n} foreldreløse svar.`,
       orphansTitle: "Svar i denne wikien, ikke kopiert ennå, der siden eller spørsmålet er borte",
     },
