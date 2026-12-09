@@ -115,6 +115,7 @@ describe("the live chain", () => {
   test("the wiki boot tests are own-process links: each alone, and in no other link", () => {
     const boots = [
       "src/dashboard/views/discover-boot/discover-page-summarize.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-areas-controller.test.ts",
       "src/dashboard/views/wiki-boot/wiki-article-series-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-ask-boot.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-cases.test.ts",

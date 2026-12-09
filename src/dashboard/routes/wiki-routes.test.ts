@@ -1269,6 +1269,20 @@ describe("GET /api/wiki/similar", () => {
     expect(after.workMap).toEqual({ runAt: 1234 });
   });
 
+  test("page-list payload carries areasWiki only when the reader config declares the areas kind (P4)", async () => {
+    const before = (await (await app.request("/api/wiki/pages?wiki=simwiki")).json()) as Record<string, unknown>;
+    expect("areasWiki" in before).toBe(false);
+    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "areas" } }));
+    __resetWikiCacheForTest();
+    const after = (await (await app.request("/api/wiki/pages?wiki=simwiki")).json()) as Record<string, unknown>;
+    expect(after.areasWiki).toBe(true);
+    // No map yet: no marker, so the client tells «no map yet» by this field alone.
+    expect("workMap" in after).toBe(false);
+    await Bun.write(path.join(root, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "themes" } }));
+    __resetWikiCacheForTest();
+    expect("areasWiki" in ((await (await app.request("/api/wiki/pages?wiki=simwiki")).json()) as Record<string, unknown>)).toBe(false);
+  });
+
   test("huginn down → 200 with empty similar (section hides, page never errors)", async () => {
     __setSimilarSearchForTest(async () => {
       throw new Error("Knowledge API unreachable");

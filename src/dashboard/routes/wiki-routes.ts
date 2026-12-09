@@ -1700,6 +1700,11 @@ export function registerWikiReadRoutes(
       // without a registry entry (the `WIKI_DIR` override): the GET is keyed
       // by wiki name, like ⇪ Felles above.
       ...(readSliceOnly || !entry ? {} : await workMapListingField(resolveWikiRoot(entry.root))),
+      // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail draws its
+      // Areas section before the first areas run, so it can say there is no
+      // map yet or that the map could not be read. Off the read slice with
+      // the marker above (P6a serves it there).
+      ...(readSliceOnly || !entry || index.readerConfig?.workMap?.kind !== "areas" ? {} : { areasWiki: true }),
     });
   });
 

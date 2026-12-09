@@ -11,6 +11,7 @@
  * what it reads and calls there arrives through {@link EffortDeps}.
  */
 import { EFFORT_PARAM, canonicalEffortParam, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
+import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
 import type { WorkMapGetBody } from "./wiki-work-card.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
@@ -91,13 +92,6 @@ export function openEffort(id: string): void {
  *  panes, so a background re-join that changes nothing writes nothing. */
 let effortShown: { article: string; conn: string } | null = null;
 
-/** A selector that finds the focused control again after a re-render: the
- *  `data-focus-key` the effort view gives every focusable element. */
-function effortFocusKey(el: Element | null): string | null {
-  const key = el instanceof HTMLElement ? el.getAttribute("data-focus-key") : null;
-  return key === null ? null : `[data-focus-key="${CSS.escape(key)}"]`;
-}
-
 /** Write the effort page's two panes. A navigation paints and scrolls to the
  *  top. A background re-join (`background`) skips the write when the markup is
  *  unchanged (a swap drops focus and wipes a selection), and otherwise keeps
@@ -107,7 +101,7 @@ function writeEffortPanes(wrap: HTMLElement, article: string, connHtml: string, 
   if (background && effortShown && effortShown.article === article && effortShown.conn === connHtml) return;
   const active = document.activeElement;
   const holder = background && active ? (wrap.contains(active) ? wrap : conn?.contains(active) ? conn : null) : null;
-  const key = holder ? effortFocusKey(active) : null;
+  const key = holder ? focusKeySelector(active) : null;
   const scroll = background ? wrap.scrollTop : 0;
   wrap.innerHTML = article;
   wrap.scrollTop = scroll;
