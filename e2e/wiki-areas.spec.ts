@@ -26,7 +26,7 @@
  * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
  */
 
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +34,7 @@ import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
 import { assertPortFree, waitForOwnServer } from "./own-server.ts";
-import { token } from "./contrast.ts";
+import { colorParser, paintedContrast, token } from "./contrast.ts";
 import { stubBootLine } from "./wiki-work-card-fixture.ts";
 
 test.beforeEach(async ({ page }) => {
@@ -359,8 +359,119 @@ for (const theme of ["light", "dark"] as const) {
     const done = sel.locator(".wiki-area-bar > i.done");
     expect(await done.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--status-success", "backgroundColor"));
     const work = sel.locator(".wiki-area-bar > i.work");
-    expect(await work.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--accent", "backgroundColor"));
+    expect(await work.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--status-warning", "backgroundColor"));
+    const open = sel.locator(".wiki-area-bar > i.open");
+    expect(await open.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--status-info", "backgroundColor"));
     const name = sel.locator(".wiki-area-name");
     expect(await name.evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-primary"));
+  });
+}
+
+/** How visible an element's outline is: its fill, or its border ring when it
+ *  has one, composited over what its ancestors paint, against that backdrop.
+ *  WCAG 1.4.11 holds such a shape to 3:1. */
+async function edgeContrast(loc: Locator): Promise<number> {
+  const parse = await colorParser(loc.page());
+  return loc.evaluate((el, parse) => {
+    type C = { r: number; g: number; b: number; a: number };
+    const rgba = (c: string): C => {
+      const [r, g, b, a] = parse(c);
+      return { r, g, b, a };
+    };
+    const over = (f: C, b: C): C => ({ r: f.r * f.a + b.r * (1 - f.a), g: f.g * f.a + b.g * (1 - f.a), b: f.b * f.a + b.b * (1 - f.a), a: 1 });
+    const layers: C[] = [];
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      const c = rgba(getComputedStyle(n).backgroundColor);
+      if (c.a === 0) continue;
+      layers.push(c);
+      if (c.a >= 1) break;
+    }
+    let behind: C = { r: 255, g: 255, b: 255, a: 1 };
+    for (const l of layers.reverse()) behind = over(l, behind);
+    const lum = ({ r, g, b }: C) => {
+      const ch = (v: number) => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+    };
+    const ratio = (x: C, y: C) => (Math.max(lum(x), lum(y)) + 0.05) / (Math.min(lum(x), lum(y)) + 0.05);
+    const cs = getComputedStyle(el);
+    const fill = over(rgba(cs.backgroundColor), behind);
+    const ring = parseFloat(cs.borderTopWidth) >= 1 ? ratio(over(rgba(cs.borderTopColor), fill), behind) : 0;
+    return Math.max(ratio(fill, behind), ring);
+  }, parse);
+}
+
+/** A computed colour's hue in degrees. */
+async function hueOf(loc: Locator, prop: "color" | "backgroundColor"): Promise<number> {
+  const parse = await colorParser(loc.page());
+  return loc.evaluate(
+    (el, [parse, prop]) => {
+      const [r, g, b] = parse(getComputedStyle(el)[prop as "color"]).map((v) => v / 255) as [number, number, number];
+      const max = Math.max(r, g, b);
+      const d = max - Math.min(r, g, b);
+      if (d === 0) return 0;
+      const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      return (h * 60 + 360) % 360;
+    },
+    [parse, prop] as const,
+  );
+}
+const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+
+/** The OS scheme (System's palettes) and the two explicit bases. */
+const MODES = [
+  { name: "system dark", scheme: "dark", attr: null },
+  { name: "system light", scheme: "light", attr: null },
+  { name: "base dark", scheme: "dark", attr: "dark" },
+  { name: "base light", scheme: "light", attr: "light" },
+] as const;
+
+for (const m of MODES) {
+  test(`avatars and state chips read in ${m.name}; the three status bands are three hues`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: m.scheme });
+    await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+    if (m.attr) await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), m.attr);
+    const avs = [card(page, "billing").locator(".wiki-area-av:not(.me)").first(), page.locator("#wikiAreaPage .wiki-area-lead .wiki-area-av:not(.me)").first()];
+    for (const av of avs) {
+      await expect(av).toBeVisible();
+      expect.soft(await av.evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-secondary"));
+      expect.soft(await av.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(10);
+      expect.soft(await paintedContrast(av)).toBeGreaterThanOrEqual(4.5);
+      expect.soft(await edgeContrast(av)).toBeGreaterThanOrEqual(3);
+    }
+    for (const state of ["proposed", "active"]) {
+      const chip = page.locator(`#wikiAreaPage [data-area-col="work"] .wiki-wm-state.wm-state-${state}`).first();
+      await expect(chip).toBeVisible();
+      expect.soft(await paintedContrast(chip)).toBeGreaterThanOrEqual(4.5);
+      expect.soft(await edgeContrast(chip)).toBeGreaterThanOrEqual(3);
+    }
+    const bar = card(page, "billing").locator(".wiki-area-bar");
+    const [done, work, open] = await Promise.all(["done", "work", "open"].map((k) => hueOf(bar.locator(`i.${k}`), "backgroundColor")));
+    for (const [a, b] of [[done, work], [done, open], [work, open]] as const) expect.soft(hueGap(a!, b!), `hues ${a} vs ${b}`).toBeGreaterThanOrEqual(60);
+  });
+}
+
+for (const m of MODES.slice(0, 2)) {
+  test(`an epic shows a disclosure mark and keeps its page link outside <summary> (${m.name})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: m.scheme });
+    await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+    const epic = page.locator('#wikiAreaPage [data-area-epic="DEMO-100"]');
+    const summary = epic.locator("summary");
+    const mark = () => summary.evaluate((el) => getComputedStyle(el, "::before").content);
+    await expect(summary).toBeVisible();
+    expect(await mark()).toBe('"▸"');
+    expect(await summary.evaluate((el) => getComputedStyle(el, "::before").color)).toBe(await token(page, "--text-soft"));
+    await expect(summary.locator("a")).toHaveCount(0);
+    // The keyboard opens it, and the epic's page link is then a plain link in the body.
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    await expect(epic).toHaveAttribute("open", "");
+    expect(await mark()).toBe('"▾"');
+    const link = epic.locator('a[data-relpath="sources/jira/DEMO-100.md"]');
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("sources/jira/DEMO-100.md");
   });
 }

@@ -250,6 +250,15 @@ describe("the pane", () => {
     expect(plain).toContain('<span class="wiki-area-effort-text" data-area-effort="invoices"');
   });
 
+  test("an epic's <summary> holds no link; the epic page link sits in the body", () => {
+    const html = areaPaneHtml(body(), ctx(), "billing", "/wiki?wiki=fag");
+    const summaries = [...html.matchAll(/<summary>([\s\S]*?)<\/summary>/g)].map((m) => m[1]!);
+    expect(summaries.length).toBeGreaterThan(0);
+    for (const s of summaries) expect(s).not.toMatch(/<a[\s>]/);
+    const epic = html.match(/<details class="wiki-area-epic" data-area-epic="DEMO-11">[\s\S]*?<\/details>/)![0];
+    expect(epic.slice(epic.indexOf("</summary>"))).toContain('data-relpath="sources/jira/DEMO-11.md">DEMO-11</a>');
+  });
+
   test("an id the map does not hold lists the areas", () => {
     const html = areaPaneHtml(body(), ctx(), "nope", "/wiki?wiki=fag");
     expect(html).toContain('data-area-status="unknown"');

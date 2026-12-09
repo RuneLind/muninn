@@ -3182,8 +3182,11 @@ function buildWikiPageCss(): string {
     .wiki-wm-efforts > .wiki-wm-effort:first-child { border-top: none; }
     .wiki-wm-effort-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     .wiki-wm-effort-name { font-weight: 600; color: var(--text-primary); }
+    /* The ring is the chip's own ink: a tint fill alone sits ~1.1:1 on the
+       panel in dark (measured), so the shape vanished. */
     .wiki-wm-state {
-      font-size: 10px; padding: 1px 7px; border-radius: 999px; font-weight: 600;
+      font-size: 10px; padding: 0 6px; border-radius: 999px; font-weight: 600;
+      border: 1px solid color-mix(in srgb, currentColor 70%, transparent);
       background: var(--tint-neutral); color: var(--text-soft);
     }
     .wm-state-active { background: var(--tint-purple); color: var(--accent-light); }
@@ -3325,19 +3328,21 @@ function buildWikiPageCss(): string {
     .wiki-area-n { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--text-soft); }
     .wiki-area-people { display: inline-flex; align-items: center; gap: 2px; }
     .wiki-area-av {
-      display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
-      font-size: 8.5px; font-weight: 700; letter-spacing: 0; background: var(--tint-neutral); color: var(--text-secondary);
+      display: inline-grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%;
+      font-size: 10px; font-weight: 700; letter-spacing: 0; background: var(--tint-neutral); color: var(--text-secondary);
+      border: 1px solid color-mix(in srgb, currentColor 70%, transparent);
     }
     .wiki-area-av.me { box-shadow: 0 0 0 1.5px var(--accent); color: var(--accent-light); }
     .wiki-area-av-more { font-size: 10px; color: var(--text-soft); margin-left: 2px; }
     .wiki-area-bar { display: flex; height: 4px; margin: 2px 0 3px; border-radius: 2px; overflow: hidden; background: var(--tint-neutral); }
     .wiki-area-bar > i { display: block; height: 100%; }
     .wiki-area-bar > i.done { background: var(--status-success); }
-    .wiki-area-bar > i.work { background: var(--accent); }
-    .wiki-area-bar > i.open { background: var(--status-magenta); }
+    /* In flight amber, open blue: the /plans board's in-flight and proposed. */
+    .wiki-area-bar > i.work { background: var(--status-warning); }
+    .wiki-area-bar > i.open { background: var(--status-info); }
     .wiki-area-page { max-width: 1240px; }
     .wiki-area-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 2px 0; font-size: 13px; color: var(--text-secondary); }
-    .wiki-area-lead .wiki-area-av { width: 21px; height: 21px; font-size: 9.5px; }
+    .wiki-area-lead .wiki-area-av { width: 24px; height: 24px; font-size: 11px; }
     .wiki-area-asof { margin: 0 0 8px; font-size: 12px; color: var(--text-soft); }
     .wiki-area-page .wiki-area-controls { margin-left: 0; }
     .wiki-area-page .wiki-area-chip { font-size: 11.5px; line-height: 20px; padding: 0 9px; }
@@ -3358,8 +3363,11 @@ function buildWikiPageCss(): string {
     .wiki-area-effort-text { font-weight: 600; color: var(--text-primary); }
     .wiki-area-oneline { margin-top: 3px; color: var(--text-secondary); line-height: 1.45; }
     .wiki-area-epic { margin-bottom: 4px; }
-    .wiki-area-epic > summary { cursor: pointer; list-style: none; }
+    .wiki-area-epic > summary { position: relative; padding-left: 14px; cursor: pointer; list-style: none; }
     .wiki-area-epic > summary::-webkit-details-marker { display: none; }
+    .wiki-area-epic > summary::before { content: "▸"; position: absolute; left: 0; top: 3px; font-size: 11px; color: var(--text-soft); }
+    .wiki-area-epic[open] > summary::before { content: "▾"; }
+    .wiki-area-epic-page { padding: 2px 0 4px 10px; font-size: 12px; }
     .wiki-area-epic > summary .wiki-area-line { border-top: 0; }
     .wiki-area-epic[open] > summary { margin-bottom: 4px; }
     .wiki-area-line.issue { display: block; font-size: 12px; }
