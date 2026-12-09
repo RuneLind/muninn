@@ -594,13 +594,13 @@ test("the home shows «Alle områder»: per area what its card counts, and «Ute
 test("an effort opens to the fag pages it reaches, with how; it stays open through a repaint; «Hele wikien» too", async ({ page }) => {
   await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
   const fold = page.locator('#wikiAreaPage [data-area-effort-card="invoices"] details[data-area-pages="invoices"]');
-  await expect(fold.locator("summary")).toHaveText("2 sider");
+  await expect(fold.locator("summary")).toHaveText("Invoice rework: 2 sider");
   await expect(fold).not.toHaveAttribute("open", "");
   await fold.locator("summary").click();
   await expect(fold).toHaveAttribute("open", "");
   const invoice = fold.locator('[data-area-page="concepts/Invoice.md"]');
   await expect(invoice.locator("a[data-relpath]")).toHaveText("Invoice");
-  await expect(invoice.locator(".wiki-area-via")).toHaveText("søster · DEMO-7");
+  await expect(invoice.locator(".wiki-area-via")).toHaveText("søster · DEMO-7 (åpnes i ny fane)");
   await expect(invoice.locator('a[data-area-jira="DEMO-7"]')).toHaveAttribute("href", `${BROWSE}DEMO-7`);
   await expect(fold.locator('[data-area-page="concepts/Refund.md"] .wiki-area-via')).toHaveText("logg");
   // The effort's own link to the work wiki stays.
@@ -654,6 +654,17 @@ test("?area= fills the right panel with the area's pages, people and efforts; «
   await conn.locator('[data-area-conn="pages"] a[data-relpath="concepts/Invoice.md"]').click();
   await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("concepts/Invoice.md");
   await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
+});
+
+test("a screen reader hears the effort on a page fold, «ny fane» on a Jira link, and a panel person's name once", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  await expect.soft(page.locator('#wikiAreaPage details[data-area-pages="invoices"] > summary')).toHaveAccessibleName("Invoice rework: 2 sider");
+  await expect.soft(page.locator('#wikiList details[data-area-pages="sweep"] > summary')).toHaveAccessibleName(/^Wiki sweep: \d+ sider?$/);
+  // The issue sits in its epic's fold: a closed fold's content has no name.
+  await page.locator('#wikiAreaPage [data-area-epic="DEMO-100"] > summary').click();
+  await expect.soft(page.locator('#wikiAreaPage [data-area-issue="DEMO-2"] a[data-area-jira="DEMO-2"]')).toHaveAccessibleName("DEMO-2 (åpnes i ny fane)");
+  const person = page.locator("#connBody [data-area-conn=\"people\"] li").filter({ hasText: "Bo Byte" });
+  await expect.soft(person).toMatchAriaSnapshot("- listitem: Bo Byte");
 });
 
 test("the «Alle områder» table is named by its heading, each «—» reads as words, and «Uten område» explains itself without hover", async ({ page }) => {

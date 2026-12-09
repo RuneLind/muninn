@@ -852,7 +852,7 @@ describe("an effort's fag pages in place (P4b)", () => {
   test("an area effort opens to each page it reaches with how: sister, path, Jira key, log", () => {
     const card = effortCard(areaPaneHtml(body(withPages()), ctx(), "billing", "/"), "invoices");
     expect(card).toContain('<details class="wiki-area-effpages" data-area-pages="invoices">');
-    expect(card).toContain('<summary data-fk="pages:invoices" title="The pages in this wiki the effort reaches, and how">2 pages</summary>');
+    expect(card).toContain('<summary data-fk="pages:invoices" title="The pages in this wiki the effort reaches, and how"><span class="wiki-sr-only">Invoice rework: </span>2 pages</summary>');
     expect(card).toContain('<li class="wiki-area-line" data-area-page="concepts/Invoice.md"><span><a class="wiki-ef-plink" href="/wiki?wiki=fag&amp;relPath=x" data-relpath="concepts/Invoice.md" data-fk="pages:invoices|concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">sister</span> · <span class="wiki-area-key">DEMO-11</span></span></li>');
     // A page the listing lacks is its relPath, as text.
     expect(card).toContain('<span>concepts/Gone.md</span><span class="wiki-area-via"><span class="wiki-area-viakind">path</span> · <span class="wiki-area-viakind">log</span></span>');
@@ -868,7 +868,7 @@ describe("an effort's fag pages in place (P4b)", () => {
     expect(card).toContain(">søster</span>");
     expect(card).toContain(">sti</span>");
     expect(card).toContain(">logg</span>");
-    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="pages:invoices|concepts/Invoice.md|jira:DEMO-11" title="Åpne DEMO-11 i Jira">DEMO-11</a>');
+    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="pages:invoices|concepts/Invoice.md|jira:DEMO-11" title="Åpne DEMO-11 i Jira (åpnes i ny fane)">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
     // An effort with no pages says so and draws no fold.
     expect(html).toMatch(/data-area-effort-card="quiet-one">[\s\S]*?<span class="wiki-area-meta">0 sider<\/span><\/div>/);
   });
@@ -888,9 +888,9 @@ describe("Jira links (P4b)", () => {
   test("every issue key links to Jira; a stub page stays as a second link; the epic's body links too", () => {
     // 60 days, so DEMO-10 (its one issue is 45 days old) shows.
     const col = jiraCol(areaPaneHtml(body(), jiraCtx({ prefs: { days: 60, withoutMe: false } }), "billing", "/"));
-    expect(col).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-1" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-1" data-fk="jira:DEMO-1" title="Open DEMO-1 in Jira">DEMO-1</a>');
+    expect(col).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-1" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-1" data-fk="jira:DEMO-1" title="Open DEMO-1 in Jira (opens in a new tab)">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
     // DEMO-11 has a stub page: Jira first, the page second.
-    expect(col).toContain('data-area-jira="DEMO-11" data-fk="jira:DEMO-11" title="Open DEMO-11 in Jira">DEMO-11</a> <a class="wiki-ef-plink wiki-area-stub" href="/wiki?wiki=fag&amp;relPath=s" data-relpath="sources/jira/DEMO-11.md" title="This wiki&#39;s page for DEMO-11">page</a>');
+    expect(col).toContain('data-area-jira="DEMO-11" data-fk="jira:DEMO-11" title="Open DEMO-11 in Jira (opens in a new tab)">DEMO-11<span class="wiki-sr-only"> (opens in a new tab)</span></a> <a class="wiki-ef-plink wiki-area-stub" href="/wiki?wiki=fag&amp;relPath=s" data-relpath="sources/jira/DEMO-11.md" title="This wiki&#39;s page for DEMO-11">page</a>');
     // DEMO-10 has no stub, yet its body now links it to Jira.
     expect(col).toMatch(/data-area-epic="DEMO-10">[\s\S]*?<div class="wiki-area-epic-page"><a class="wiki-area-key" href="https:\/\/jira\.example\.test\/browse\/DEMO-10"/);
     // Never a link inside <summary>.
@@ -922,6 +922,53 @@ describe("the connections panel on ?area= (P4b)", () => {
     expect(areaConnHtml(body(), ctx({ prefs: { days: 30, withoutMe: true } }), "billing")).not.toContain('class="wiki-area-person">Ada Admin<');
     expect(areaConnHtml(body(), ctx(), "nope")).toBe("");
     expect(areaConnHtml(body(), ctx(), "empty")).toContain('data-area-conn="people"><div class="wiki-ef-conn-title">People (0)</div><div class="wiki-ef-conn-empty">None</div>');
+  });
+});
+
+describe("what a screen reader hears (P4b)", () => {
+  const withPages = (): AreasMap => {
+    const map = fixture();
+    map.areas[0]!.efforts[1]!.pages = [
+      { relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-11"] },
+      { relPath: "concepts/Gone.md", via: ["path"] },
+    ];
+    return map;
+  };
+  const jira = (k: string) => `https://jira.example.test/browse/${k}`;
+
+  test("an effort's page fold is named by the effort, the count still the visible text", () => {
+    for (const [lang, name] of [["en", "Invoice rework: </span>2 pages</summary>"], ["no", "Invoice rework: </span>2 sider</summary>"]] as const) {
+      const pane = areaPaneHtml(body(withPages()), ctx({ lang }), "billing", "/");
+      expect(pane).toContain(`<summary data-fk="pages:invoices" title="${lang === "no" ? "Sidene i wikien innsatsen når, og hvordan" : "The pages in this wiki the effort reaches, and how"}"><span class="wiki-sr-only">${name}`);
+      // The rail's «Whole wiki» row names its effort the same way.
+      const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null);
+      expect(rail).toContain(`<span class="wiki-sr-only">Wiki sweep: </span>${lang === "no" ? "1 side" : "1 page"}</summary>`);
+    }
+  });
+
+  test("a Jira link says it opens a new tab, in its name and its title", () => {
+    const en = areaPaneHtml(body(), ctx({ jiraHref: jira, prefs: { days: 60, withoutMe: false } }), "billing", "/");
+    expect(en).toContain('title="Open DEMO-1 in Jira (opens in a new tab)">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
+    const no = areaPaneHtml(body(withPages()), ctx({ lang: "no", jiraHref: jira }), "billing", "/");
+    expect(no).toContain('title="Åpne DEMO-11 i Jira (åpnes i ny fane)">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
+    // Every Jira link carries it, the via links in a page list too.
+    for (const html of [en, no]) for (const a of html.match(/<a [^>]*data-area-jira[\s\S]*?<\/a>/g)!) expect(a).toContain('<span class="wiki-sr-only">');
+  });
+
+  test("a panel person's initials are hidden from a screen reader, the written name follows; a card's avatars stay named", () => {
+    for (const lang of ["en", "no"] as const) {
+      const conn = areaConnHtml(body(), ctx({ lang }), "billing");
+      expect(conn).toContain('<li class="wiki-ef-conn"><span class="wiki-area-people" aria-hidden="true"><span class="wiki-area-av me" title="Ada Admin">AA</span></span> <span class="wiki-area-person">Ada Admin</span></li>');
+      expect(conn.match(/<span class="wiki-area-people"[^>]*>/g)!.every((s) => s.includes('aria-hidden="true"'))).toBe(true);
+      // Rail cards and the pane's lead show avatars with no written name: never hidden there.
+      const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null);
+      const pane = areaPaneHtml(body(), ctx({ lang }), "billing", "/");
+      for (const html of [rail, pane]) {
+        expect(html).toContain('<span class="wiki-area-people"><span class="wiki-area-av');
+        expect(html).not.toContain("aria-hidden=\"true\"><span class=\"wiki-area-av");
+        expect(html).not.toMatch(/wiki-area-av[^>]*aria-hidden/);
+      }
+    }
   });
 });
 

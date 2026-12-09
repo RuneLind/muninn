@@ -105,6 +105,8 @@ interface Words {
   dash: { notCounted: string; notStored: string };
   via(kind: "sister" | "path" | "log"): string;
   openJira(key: string): string;
+  /** Said after a Jira key, in its name and title: the link opens a new tab. */
+  newTab: string;
   stub: string;
   stubTitle(key: string): string;
   effortPagesTitle: string;
@@ -164,6 +166,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     dash: { notCounted: "not counted", notStored: "not stored" },
     via: (k) => ({ sister: "sister", path: "path", log: "log" })[k],
     openJira: (k) => `Open ${k} in Jira`,
+    newTab: "(opens in a new tab)",
     stub: "page",
     stubTitle: (k) => `This wiki's page for ${k}`,
     effortPagesTitle: "The pages in this wiki the effort reaches, and how",
@@ -221,6 +224,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     dash: { notCounted: "telles ikke", notStored: "ikke lagret" },
     via: (k) => ({ sister: "søster", path: "sti", log: "logg" })[k],
     openJira: (k) => `Åpne ${k} i Jira`,
+    newTab: "(åpnes i ny fane)",
     stub: "side",
     stubTitle: (k) => `Wikiens side for ${k}`,
     effortPagesTitle: "Sidene i wikien innsatsen når, og hvordan",
@@ -460,14 +464,16 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-export function peopleHtml(people: readonly string[], me: string | null, max: number, lang: QuestionLanguage): string {
+/** `named`: the written name follows each avatar, so the initials are hidden
+ *  from a screen reader; a card's avatars, with no name beside them, are not. */
+export function peopleHtml(people: readonly string[], me: string | null, max: number, lang: QuestionLanguage, named = false): string {
   if (!people.length) return "";
   const shown = people
     .slice(0, max)
     .map((n) => `<span class="wiki-area-av${n === me ? " me" : ""}" title="${esc(n)}">${esc(initials(n))}</span>`)
     .join("");
   const more = people.length > max ? `<span class="wiki-area-av-more">${esc(areaWords(lang).more(people.length - max))}</span>` : "";
-  return `<span class="wiki-area-people">${shown}${more}</span>`;
+  return `<span class="wiki-area-people"${named ? ' aria-hidden="true"' : ""}>${shown}${more}</span>`;
 }
 
 export function statusBarHtml(issues: readonly AreasIssue[], lang: QuestionLanguage): string {
@@ -755,7 +761,8 @@ function keyHtml(key: string, ctx: AreasCtx): string {
 /** `fk`: the link's focus key; a key that repeats (one Jira key on several
  *  rows of an effort's page list) gets one scoped to its row. */
 function jiraLinkHtml(key: string, href: string, ctx: AreasCtx, fk = `jira:${key}`): string {
-  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(areaWords(ctx.lang).openJira(key))}">${esc(key)}</a>`;
+  const w = areaWords(ctx.lang);
+  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(`${w.openJira(key)} ${w.newTab}`)}">${esc(key)}<span class="wiki-sr-only"> ${esc(w.newTab)}</span></a>`;
 }
 
 /** How an effort reaches a page: `sister`, `path`, `log`, or `jira:<KEY>` (the key linked as {@link keyHtml} would, minus the stub). `row`: the row's focus-key scope. */
@@ -785,7 +792,8 @@ function effortPagesHtml(e: AreasEffort, ctx: AreasCtx): string {
   });
   return (
     `<details class="wiki-area-effpages" data-area-pages="${esc(e.id)}"${ctx.pagesOpen(e.id) ? " open" : ""}>` +
-    `<summary data-fk="pages:${esc(e.id)}" title="${esc(w.effortPagesTitle)}">${esc(w.pages(e.pages.length))}</summary>` +
+    // The effort's name sits outside the fold: a screen reader gets it here.
+    `<summary data-fk="pages:${esc(e.id)}" title="${esc(w.effortPagesTitle)}"><span class="wiki-sr-only">${esc(e.name)}: </span>${esc(w.pages(e.pages.length))}</summary>` +
     `<ul class="wiki-area-effpage-list">${rows.join("")}</ul></details>`
   );
 }
@@ -919,7 +927,7 @@ export function areaConnHtml(body: AreasGetBody & { map: AreasMap }, ctx: AreasC
     const p = ctx.page(rel);
     return p ? `<a class="wiki-ef-plink" href="${esc(p.href)}" data-relpath="${esc(rel)}">${esc(p.title)}</a>` : esc(rel);
   });
-  const people = v.people.map((n) => `${peopleHtml([n], body.withoutMe, 1, ctx.lang)} <span class="wiki-area-person">${esc(n)}</span>`);
+  const people = v.people.map((n) => `${peopleHtml([n], body.withoutMe, 1, ctx.lang, true)} <span class="wiki-area-person">${esc(n)}</span>`);
   const efforts = v.efforts.map((e) => `${effortNameHtml(e, ctx, body.map.workWiki.name)} ${stateHtml(e.state)}`);
   return section(w.connPages(pages.length), pages, "pages") + section(w.connPeople(people.length), people, "people") + section(w.connEfforts(efforts.length), efforts, "efforts");
 }
