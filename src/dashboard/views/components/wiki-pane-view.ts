@@ -15,7 +15,7 @@
  *  paint (its fetch holds a {@link beginPageEntry} until then); its identity
  *  lands with that response, so the teardown leaves the shown page's identity
  *  alone for it. */
-export type PaneViewKind = "page" | "explainer" | "start" | "graph" | "effort" | "ask";
+export type PaneViewKind = "page" | "explainer" | "start" | "graph" | "effort" | "area" | "ask";
 
 let token = 0;
 let pageEntrySeq = 0;

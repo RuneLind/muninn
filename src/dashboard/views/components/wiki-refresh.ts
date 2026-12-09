@@ -89,6 +89,10 @@ export interface WikiPagesResponse {
    *  `kind` on a themes or areas map only (a string, so a later kind parses);
    *  the work surfaces read it through `workSurfaceRunAt`, an areas map as none. */
   workMap?: { runAt: number; kind?: string };
+  /** The wiki's `.wiki-reader.json` declares `workMap: {"kind": "areas"}` (plan
+   *  `muninn-fag-wiki-areas`, P4): the rail draws its Areas section, with or
+   *  without a map yet. Absent on the read slice. */
+  areasWiki?: boolean;
   error?: string;
 }
 

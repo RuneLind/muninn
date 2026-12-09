@@ -179,10 +179,11 @@ describe("every view entry goes through enterView (F22)", () => {
     ["wiki-browser.ts", "fetchAndRenderPage", "page"],
     ["wiki-browser.ts", "renderIssueGraph", "graph"],
     ["wiki-effort-controller.ts", "renderEffort", "effort"],
+    ["wiki-areas-controller.ts", "renderArea", "area"],
     ["wiki-ask-controller.ts", "showAskAnswer", "ask"],
   ];
 
-  test("each of the six entries calls it with its kind, and nothing else does", async () => {
+  test("each of the seven entries calls it with its kind, and nothing else does", async () => {
     // A page enters through `beginPageEntry`, whose `enter()` is the one `enterView("page")`.
     for (const [file, fn, kind] of ENTRIES) {
       expect(fnBody(await read(file), fn)).toContain(kind === "page" ? "beginPageEntry(target)" : `enterView("${kind}"`);
@@ -208,14 +209,14 @@ describe("every view entry goes through enterView (F22)", () => {
     // The page's own identity lands with its response, the one other writer.
     expect(outside.match(/\bsetCurrentRelPath\(/g)?.length).toBe(2); // its definition and the page response
     expect(fnBody(shell, "fetchAndRenderPage")).toContain("setCurrentRelPath(data.meta.relPath || null)");
-    for (const f of ["wiki-effort-controller.ts", "wiki-ask-controller.ts"]) {
+    for (const f of ["wiki-effort-controller.ts", "wiki-areas-controller.ts", "wiki-ask-controller.ts"]) {
       const src = code(await read(f)).join("\n");
       expect(/\b(abortAgentRuns|setCurrentName|clearShownPage|consumeUrlLens|setAtlasFull)\(/.test(src)).toBe(false);
     }
   });
 
   test("no second liveness counter is left beside the token", async () => {
-    for (const f of ["wiki-browser.ts", "wiki-effort-controller.ts", "wiki-ask-controller.ts"]) {
+    for (const f of ["wiki-browser.ts", "wiki-effort-controller.ts", "wiki-areas-controller.ts", "wiki-ask-controller.ts"]) {
       expect(/\b(pageViewSeq|pageFetchSeq)\b/.test(await read(f))).toBe(false);
     }
   });

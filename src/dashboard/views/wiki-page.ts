@@ -3292,6 +3292,82 @@ function buildWikiPageCss(): string {
     }
     a.wiki-wm-effort-name:hover, a.wiki-wm-effort-name:focus-visible { text-decoration-color: currentColor; }
 
+    /* AREAS (plan muninn-fag-wiki-areas, P4): an areas wiki's rail section
+       (cards like the work-thread cards, then «Whole wiki») and the ?area=
+       pane's three columns. Text uses --text-primary/-secondary/-soft and
+       --accent-light, as the effort page does. */
+    .wiki-areas-sec { flex-wrap: wrap; row-gap: 4px; }
+    .wiki-area-controls { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: auto; text-transform: none; letter-spacing: 0; }
+    .wiki-area-chip {
+      font: inherit; font-size: 10.5px; line-height: 16px; padding: 0 6px; cursor: pointer;
+      border: 1px solid var(--border-secondary); border-radius: 999px; background: none; color: var(--text-secondary);
+    }
+    .wiki-area-chip:hover { border-color: var(--accent); color: var(--text-primary); }
+    .wiki-area-chip.on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); color: var(--accent-light); }
+    .wiki-areas-asof { padding: 0 10px 4px; font-size: 10.5px; color: var(--text-soft); }
+    .wiki-areas-note { margin: 2px 10px 8px; font-size: 11.5px; color: var(--text-secondary); }
+    .wiki-areas-note.warn { color: var(--tone-warn); }
+    .wiki-areas-cards { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 4px; }
+    .wiki-area-card {
+      display: block; padding: 6px 9px; border: 1px solid var(--border-secondary); border-radius: 8px;
+      color: var(--text-secondary); text-decoration: none; font-size: 11px; line-height: 1.4; min-width: 0;
+    }
+    a.wiki-area-card:hover { border-color: var(--text-dim); }
+    .wiki-area-card.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-panel)); }
+    .wiki-area-card.whole { margin: 0 8px 6px; }
+    .wiki-area-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .wiki-area-name { flex: 1 1 0; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+    .wiki-area-age { flex-shrink: 0; padding: 0 5px; border: 1px solid var(--border-secondary); border-radius: 999px; font-size: 10px; line-height: 13px; color: var(--text-secondary); }
+    .wiki-area-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 1px; color: var(--text-secondary); }
+    .wiki-area-row { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; min-width: 0; }
+    .wiki-area-row-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+    .wiki-area-row-text.muted, .wiki-area-muted { color: var(--text-soft); }
+    .wiki-area-n { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--text-soft); }
+    .wiki-area-people { display: inline-flex; align-items: center; gap: 2px; }
+    .wiki-area-av {
+      display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
+      font-size: 8.5px; font-weight: 700; letter-spacing: 0; background: var(--tint-neutral); color: var(--text-secondary);
+    }
+    .wiki-area-av.me { box-shadow: 0 0 0 1.5px var(--accent); color: var(--accent-light); }
+    .wiki-area-av-more { font-size: 10px; color: var(--text-soft); margin-left: 2px; }
+    .wiki-area-bar { display: flex; height: 4px; margin: 2px 0 3px; border-radius: 2px; overflow: hidden; background: var(--tint-neutral); }
+    .wiki-area-bar > i { display: block; height: 100%; }
+    .wiki-area-bar > i.done { background: var(--status-success); }
+    .wiki-area-bar > i.work { background: var(--accent); }
+    .wiki-area-bar > i.open { background: var(--status-magenta); }
+    .wiki-area-page { max-width: 1240px; }
+    .wiki-area-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 2px 0; font-size: 13px; color: var(--text-secondary); }
+    .wiki-area-lead .wiki-area-av { width: 21px; height: 21px; font-size: 9.5px; }
+    .wiki-area-asof { margin: 0 0 8px; font-size: 12px; color: var(--text-soft); }
+    .wiki-area-page .wiki-area-controls { margin-left: 0; }
+    .wiki-area-page .wiki-area-chip { font-size: 11.5px; line-height: 20px; padding: 0 9px; }
+    .wiki-area-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 14px; }
+    .wiki-area-col { min-width: 0; border: 1px solid var(--border-primary); border-radius: 10px; padding: 10px 12px; background: var(--bg-panel); }
+    .wiki-area-col h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-soft); font-weight: 600; }
+    .wiki-area-col h3 { margin: 14px 0 6px; font-size: 12px; color: var(--text-soft); font-weight: 600; }
+    .wiki-area-h-date { text-transform: none; letter-spacing: 0; font-weight: 400; }
+    .wiki-area-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 12.5px; line-height: 1.45; color: var(--text-primary); border-top: 1px solid var(--border-primary); min-width: 0; }
+    .wiki-area-line > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+    .wiki-area-via { flex-shrink: 0; font-size: 11px; color: var(--text-soft); text-align: right; max-width: 45%; }
+    .wiki-area-pages { margin: 0; font-size: 12.5px; line-height: 1.7; overflow-wrap: anywhere; }
+    .wiki-area-empty, .wiki-area-sub { margin: 6px 0; font-size: 12px; color: var(--text-soft); }
+    .wiki-area-effort { padding: 7px 9px; margin-bottom: 6px; border: 1px solid var(--border-secondary); border-radius: 8px; font-size: 12.5px; }
+    .wiki-area-effort .wiki-area-head { flex-wrap: wrap; }
+    .wiki-area-effort-link { font-weight: 600; color: var(--accent-light); text-decoration: none; }
+    .wiki-area-effort-link:hover { text-decoration: underline; }
+    .wiki-area-effort-text { font-weight: 600; color: var(--text-primary); }
+    .wiki-area-oneline { margin-top: 3px; color: var(--text-secondary); line-height: 1.45; }
+    .wiki-area-epic { margin-bottom: 4px; }
+    .wiki-area-epic > summary { cursor: pointer; list-style: none; }
+    .wiki-area-epic > summary::-webkit-details-marker { display: none; }
+    .wiki-area-epic > summary .wiki-area-line { border-top: 0; }
+    .wiki-area-epic[open] > summary { margin-bottom: 4px; }
+    .wiki-area-line.issue { display: block; font-size: 12px; }
+    .wiki-area-line.issue > .wiki-area-via { display: block; max-width: none; text-align: left; }
+    .wiki-area-epic .wiki-area-line.issue { padding-left: 10px; }
+    .wiki-area-key { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: var(--text-secondary); }
+    a.wiki-area-key { color: var(--accent-light); }
+    .wiki-area-list { margin: 6px 0; padding-left: 18px; }
     /* Effort page (?effort=, work map P3). Text uses --text-primary/-secondary/
        -soft, --accent-light and the --tone-* inks, which clear 4.5:1 in every
        palette (e2e/wiki-effort-page.spec.ts measures each). */

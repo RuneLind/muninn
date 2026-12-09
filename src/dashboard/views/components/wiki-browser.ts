@@ -327,6 +327,8 @@ import {
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
 import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
+import { areaFromUrl, handleAreasClick, initAreas, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
+import { AREA_PARAM } from "./wiki-areas.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
 import {
@@ -814,7 +816,7 @@ function goToStart(): void {
   const target = currentStartUrl();
   // `sameStartUrl` reads an `?effort=` URL as the overview it sits on, so the
   // effort page's way home must push explicitly.
-  const onEffort = new URLSearchParams(location.search).has(EFFORT_PARAM);
+  const onEffort = new URLSearchParams(location.search).has(EFFORT_PARAM) || new URLSearchParams(location.search).has(AREA_PARAM);
   if (
     onEffort ||
     (!sameStartUrl(location.search, WIKI, startTab, readStartTab(WIKI), wikiToolsFlag(), staleTabAvailable()) &&
@@ -2152,6 +2154,8 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   setWorkMapRunAt(workSurfaceRunAt(data.workMap));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
+  // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.
+  setAreasListing(data.areasWiki === true, data.workMap);
   // NOT the "keep the last known value" degrade the three above use: this map is
   // the membership set a `?project=` link is judged against, and a stale one
   // would admit a project the listing on screen no longer has. An older server /
@@ -2218,6 +2222,7 @@ function adoptPagesAndRender(applied: PendingPages): void {
   // work card: What's new and the Index card are not re-mounted on an adopt.
   if (getCurrentName() === null && wikiToolsFlag()) refreshWorkCardFromListing();
   refreshEffortFromListing();
+  repaintArea();
 }
 
 /** Everything an adopt does EXCEPT painting the row list and the start body — the
@@ -2262,11 +2267,16 @@ function bootRender(applied: PendingPages): void {
   } else {
     const page = params.get("page");
     const effort = page ? null : effortFromUrl(params);
+    const area = page || effort !== null ? null : areaFromUrl(params);
     if (page) loadPage(page, false);
     // `?effort=<id>`: the effort page (work map P3), with no page behind it.
     else if (effort !== null) {
       renderEffort(effort);
       renderList();
+    }
+    // `?area=<id>`: an area of an areas wiki (plan muninn-fag-wiki-areas, P4).
+    else if (area !== null) {
+      renderArea(area);
     }
     // `?display=graph&issue=jira:KEY` with no page: the issue's graph alone.
     else if (graphMode && graphIssue && hasTracker()) {
@@ -2528,6 +2538,24 @@ function effortDeps(): EffortDeps {
   };
 }
 
+/** The areas view's port (`AreasDeps`). */
+function areasDeps(): AreasDeps {
+  return {
+    WIKI: () => WIKI,
+    allPages: () => allPages,
+    filters,
+    withWiki,
+    pageUrlByRelPath,
+    currentStartUrl,
+    applyPendingPages,
+    renderList: () => renderList(),
+    registeredWikis: () => {
+      const sel = document.getElementById("wikiSelect") as HTMLSelectElement | null;
+      return sel ? Array.from(sel.options, (o) => o.value).filter(Boolean) : [];
+    },
+  };
+}
+
 /** The Ask tab's port (`AskTurnPort`). */
 function askDeps(): AskTurnPort {
   return {
@@ -2640,6 +2668,7 @@ export function boot(): { dispose(): void } {
   initStale(staleDeps());
   setViewTeardown(leaveView);
   initEffort(effortDeps());
+  initAreas(areasDeps());
   initAsk(askDeps());
   initMenus(menusDeps());
   initArticle(articleDeps());
@@ -2715,6 +2744,8 @@ export function boot(): { dispose(): void } {
       startReindex();
       return;
     }
+    // The areas view's cards, window chips and «Without me» (P4).
+    if (typeof target.closest === "function" && handleAreasClick(target, e)) return;
     // Effort links (the Your work card, the effort page) open in the reader;
     // a modifier or middle click keeps the anchor's own href.
     const effortLink = target.closest ? target.closest("[data-effort-link]") : null;
@@ -3040,8 +3071,10 @@ export function boot(): { dispose(): void } {
     }
     const page = params.get("page");
     const effort = page ? null : effortFromUrl(params);
+    const area = page || effort !== null ? null : areaFromUrl(params);
     if (page) loadPage(page, false);
     else if (effort !== null) renderEffort(effort);
+    else if (area !== null) renderArea(area);
     else if (graphMode && graphIssue && hasTracker()) renderIssueGraph();
     else {
       syncStartTabFromUrl();

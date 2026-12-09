@@ -130,6 +130,7 @@ import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
 import { effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEffortsIndex } from "./wiki-work-map-cache.ts";
+import { areasRailSectionHtml, areasToggleWords, areasWikiOn } from "./wiki-areas-controller.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
 
 /** What the rail reads and calls on the shell, read live through a function so a
@@ -846,10 +847,12 @@ export function paintEffortsToggle(): void {
   const wrap = document.getElementById("wikiEffortsToggle");
   const box = document.getElementById("wikiGroupEfforts") as HTMLInputElement | null;
   if (!wrap || !box) return;
-  wrap.hidden = getWorkMapRunAt() === null;
+  // An areas wiki has no work map; the same checkbox shows or hides its
+  // Areas section (`toggle:no-efforts`, one map kind per wiki).
+  wrap.hidden = getWorkMapRunAt() === null && !areasWikiOn();
   box.checked = effortsOn(openFolds, true);
   // The label's text node follows the checkbox (wiki-page.ts).
-  const words = effortsToggleWords(deps.workMapThemes());
+  const words = getWorkMapRunAt() === null && areasWikiOn() ? areasToggleWords() : effortsToggleWords(deps.workMapThemes());
   if (wrap.title !== words.title) wrap.title = words.title;
   const text = box.nextSibling;
   if (text?.nodeType === Node.TEXT_NODE && text.textContent?.trim() !== words.label) text.textContent = words.label;
@@ -1443,7 +1446,10 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   const heldBack = retiredHeldBack();
   const focusedEl = document.activeElement;
   const keptFocus = railControlSelector(focusedEl);
-  listEl.innerHTML = railListHtml(html, retiredRevealHtml(heldBack));
+  // An areas wiki's Areas section (plan muninn-fag-wiki-areas, P4) heads the
+  // rail, on by default; View options' map checkbox turns it off. Outside the
+  // rows, so an empty rail still says so under it.
+  listEl.innerHTML = areasRailSectionHtml(effortsOn(openFolds, true)) + railListHtml(html, retiredRevealHtml(heldBack));
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.
@@ -1713,6 +1719,12 @@ export function railControlSelector(el: Element | null): string | null {
     // The ACTIVITY heading's lens buttons (by lens) and its «?».
     "data-rail-lens",
     "data-rail-help",
+    // An areas wiki's window chips (by days), «Without me», Retry and cards
+    // (by area id): each repaints the rail (plan muninn-fag-wiki-areas, P4).
+    "data-area-window",
+    "data-area-without-me",
+    "data-areas-retry",
+    "data-area-link",
   ]) {
     const v = el.getAttribute(attr);
     if (v !== null) return at(attr, v);

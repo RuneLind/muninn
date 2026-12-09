@@ -1,0 +1,557 @@
+/**
+ * The areas view for a fag wiki (plan `muninn-fag-wiki-areas`, P4): the rail's
+ * «Areas» section and the `?area=<id>` pane, drawn from `GET /api/wiki/areas`
+ * (P3's stored `areas` map). DOM-free: the windows, «Without me», the counts
+ * and the markup; `wiki-areas-controller.ts` owns the fetch, the state and the
+ * clicks. The layout follows the prototype's «D · Områder» view.
+ *
+ * Windows count back from `workWiki.runAtMs` (the work map's run) with no
+ * upper end, as the run and `scripts/areas-dry-run.ts` count. No model call (D3).
+ */
+
+import { escHtml as esc } from "./escape.ts";
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import type { AreasArea, AreasEffort, AreasEpic, AreasIssue, AreasLogEntry, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
+
+/** The pane's query parameter. */
+export const AREA_PARAM = "area";
+/** The window chips, in days. */
+export const AREA_WINDOWS = [14, 30, 60] as const;
+export type AreaWindow = (typeof AREA_WINDOWS)[number];
+export const AREA_WINDOW_DEFAULT: AreaWindow = 30;
+
+const DAY = 86_400_000;
+
+/** What `GET /api/wiki/areas` answers. */
+export interface AreasGetBody {
+  map: AreasMap | null;
+  /** `WIKI_ANSWER_OWNER` with its `(IDENT)` dropped, or null. */
+  withoutMe: string | null;
+  /** Present when the file is there but reads as no map. */
+  mapError?: string;
+}
+
+/** The reader's choices: the window and whether «Without me» is on. */
+export interface AreaPrefs {
+  days: AreaWindow;
+  withoutMe: boolean;
+}
+
+export function parseAreaPrefs(raw: unknown): AreaPrefs {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const days = (AREA_WINDOWS as readonly number[]).includes(o.days as number) ? (o.days as AreaWindow) : AREA_WINDOW_DEFAULT;
+  return { days, withoutMe: o.withoutMe === true };
+}
+
+/** A `?area=` value: trimmed, null when blank. */
+export function canonicalAreaParam(raw: string | null): string | null {
+  const v = (raw ?? "").trim();
+  return v ? v : null;
+}
+
+// ── Words ─────────────────────────────────────────────────────────────
+interface Words {
+  areas: string;
+  wholeWiki: string;
+  withoutMe: string;
+  withoutMeTitle(name: string): string;
+  windowTitle(days: number): string;
+  efforts(n: number): string;
+  epics(n: number): string;
+  issues(n: number): string;
+  changes(n: number): string;
+  pages(n: number): string;
+  asOf(date: string): string;
+  jiraAsOf(date: string): string;
+  jiraNone: string;
+  loading: string;
+  noMap: string;
+  mapError: string;
+  loadError(detail: string): string;
+  retry: string;
+  issuesInWindow(n: number, days: number): string;
+  wikiCol: string;
+  pagesHead: string;
+  noChanges(days: number): string;
+  effortsCol(workWiki: string): string;
+  noEfforts: string;
+  jiraCol: string;
+  noEpics: string;
+  loose: string;
+  more(n: number): string;
+  maintenance: string;
+  unknownArea(id: string): string;
+  notRegistered(workWiki: string): string;
+  statusBar(done: number, work: number, open: number): string;
+  states: Record<string, string>;
+  showAreas: { label: string; title: string };
+}
+
+const WORDS: Record<QuestionLanguage, Words> = {
+  en: {
+    areas: "Areas",
+    wholeWiki: "Whole wiki",
+    withoutMe: "Without me",
+    withoutMeTitle: (n) => `Hide the Jira issues ${n} is assigned to or reported`,
+    windowTitle: (d) => `Jira issues updated in the ${d} days before the work map's run`,
+    efforts: (n) => (n === 1 ? "1 effort" : `${n} efforts`),
+    epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
+    issues: (n) => (n === 1 ? "1 Jira issue" : `${n} Jira issues`),
+    changes: (n) => (n === 1 ? "1 content change" : `${n} content changes`),
+    pages: (n) => (n === 1 ? "1 page" : `${n} pages`),
+    asOf: (d) => `as of ${d}`,
+    jiraAsOf: (d) => `Jira ${d}`,
+    jiraNone: "no dated Jira issue",
+    loading: "Loading the areas…",
+    noMap: "No areas map yet. The nightly areas run writes it.",
+    mapError: "Could not read the areas map.",
+    loadError: (d) => `Couldn’t load the areas${d ? `: ${d}` : "."}`,
+    retry: "Retry",
+    issuesInWindow: (n, d) => `${n === 1 ? "1 Jira issue" : `${n} Jira issues`} in ${d} d`,
+    wikiCol: "Changes in this wiki",
+    pagesHead: "Pages",
+    noChanges: (d) => `No content changes in the last ${d} days.`,
+    effortsCol: (w) => `Efforts in ${w}`,
+    noEfforts: "No efforts.",
+    jiraCol: "Jira",
+    noEpics: "No epic moved in this window.",
+    loose: "From catch-all epics and no epic:",
+    more: (n) => `+${n} more`,
+    maintenance: "maintenance",
+    unknownArea: (id) => `The areas map has no area “${id}”.`,
+    notRegistered: (w) => `${w} is not in this reader's wiki list`,
+    statusBar: (d, w, o) => `${d} done · ${w} in progress · ${o} open`,
+    states: { active: "active", proposed: "proposed", cooling: "cooling", quiet: "quiet", blocked: "blocked", shipped: "shipped", retired: "retired" },
+    showAreas: { label: "show areas", title: "Show the areas map's areas above Activity" },
+  },
+  no: {
+    areas: "Områder",
+    wholeWiki: "Hele wikien",
+    withoutMe: "Uten meg",
+    withoutMeTitle: (n) => `Skjul Jira-saker der ${n} er tildelt eller melder`,
+    windowTitle: (d) => `Jira-saker endret de siste ${d} dagene før arbeidskartet ble kjørt`,
+    efforts: (n) => (n === 1 ? "1 innsats" : `${n} innsatser`),
+    epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
+    issues: (n) => (n === 1 ? "1 Jira-sak" : `${n} Jira-saker`),
+    changes: (n) => (n === 1 ? "1 innholdsendring" : `${n} innholdsendringer`),
+    pages: (n) => (n === 1 ? "1 side" : `${n} sider`),
+    asOf: (d) => `per ${d}`,
+    jiraAsOf: (d) => `Jira per ${d}`,
+    jiraNone: "ingen daterte Jira-saker",
+    loading: "Laster områdene…",
+    noMap: "Ingen områdekart ennå. Nattkjøringen skriver det.",
+    mapError: "Kunne ikke lese områdekartet.",
+    loadError: (d) => `Kunne ikke laste områdene${d ? `: ${d}` : "."}`,
+    retry: "Prøv igjen",
+    issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} siste ${d} d`,
+    wikiCol: "Endringer i wikien",
+    pagesHead: "Sidene",
+    noChanges: (d) => `Ingen innholdsendringer siste ${d} dager.`,
+    effortsCol: (w) => `Innsatser i ${w}`,
+    noEfforts: "Ingen innsatser.",
+    jiraCol: "Jira",
+    noEpics: "Ingen epic beveget seg i dette vinduet.",
+    loose: "Fra samle-epics og uten epic:",
+    more: (n) => `+${n} til`,
+    maintenance: "vedlikehold",
+    unknownArea: (id) => `Områdekartet har ikke noe område «${id}».`,
+    notRegistered: (w) => `${w} er ikke i denne leserens wiki-liste`,
+    statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} avklare/analysere`,
+    states: { active: "aktiv", proposed: "foreslått", cooling: "roer seg", quiet: "stille", blocked: "blokkert", shipped: "levert", retired: "avsluttet" },
+    showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
+  },
+};
+
+export function areaWords(lang: QuestionLanguage): Words {
+  return WORDS[lang] ?? WORDS.en;
+}
+
+// ── The window and «Without me» ───────────────────────────────────────
+/** In the window: dated, and at most `days` before the anchor (no upper end),
+ *  as `scripts/areas-dry-run.ts` counts. An undated issue is in no window. */
+export function issueInWindow(i: Pick<AreasIssue, "updated">, anchorMs: number, days: number): boolean {
+  return i.updated !== undefined && anchorMs - Date.parse(i.updated) <= days * DAY;
+}
+
+/** «Without me» hides an issue the owner is assigned to or reported, as the
+ *  prototype's «uten meg» does. */
+export function issueIsMine(i: Pick<AreasIssue, "assignee" | "reporter">, me: string | null): boolean {
+  return me !== null && (i.assignee === me || i.reporter === me);
+}
+
+/** Assignees and reporters, first seen first. */
+export function peopleOf(issues: readonly AreasIssue[]): string[] {
+  const out: string[] = [];
+  for (const i of issues) for (const n of [i.assignee, i.reporter]) if (n && !out.includes(n)) out.push(n);
+  return out;
+}
+
+/** The order an area lists its efforts in: moving first. */
+const STATE_ORDER: Record<string, number> = { active: 0, proposed: 1, blocked: 2, cooling: 3, quiet: 4, shipped: 5, retired: 6 };
+
+export interface AreaView {
+  area: AreasArea;
+  issues: AreasIssue[];
+  /** Epics with an issue left in the window, most issues first (map order on a tie). */
+  epics: AreasEpic[];
+  people: string[];
+  efforts: AreasEffort[];
+  /** The area's issues no shown epic holds (catch-all epics, no epic). */
+  loose: AreasIssue[];
+  /** The newest issue update or content change, or null. */
+  last: string | null;
+}
+
+export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki">, prefs: AreaPrefs, me: string | null): AreaView {
+  const anchor = map.workWiki.runAtMs;
+  const hideMe = prefs.withoutMe ? me : null;
+  const keep = (i: AreasIssue) => issueInWindow(i, anchor, prefs.days) && !issueIsMine(i, hideMe);
+  const issues = area.issues.filter(keep);
+  const epics = area.epics
+    .map((e, k) => ({ e: { ...e, issues: e.issues.filter(keep) }, k }))
+    .filter((x) => x.e.issues.length > 0)
+    .sort((a, b) => b.e.issues.length - a.e.issues.length || a.k - b.k)
+    .map((x) => x.e);
+  const inEpics = new Set(epics.flatMap((e) => e.issues.map((i) => i.key)));
+  const efforts = area.efforts
+    .map((e, k) => ({ e, k }))
+    .sort((a, b) => (STATE_ORDER[a.e.state] ?? 9) - (STATE_ORDER[b.e.state] ?? 9) || a.k - b.k)
+    .map((x) => x.e);
+  const dates = [...issues.map((i) => i.updated!), ...area.log.map((l) => l.date)];
+  const last = dates.length ? dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
+  return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), last };
+}
+
+/** A Jira status as the bar colours it: done, in progress, or still open
+ *  (to clarify or analyse). English and Norwegian Jira words. */
+export function statusBand(status: string): "done" | "work" | "open" {
+  if (/^(done|resolved|closed|ferdig|lukket|produksjonsatt|avvist|rejected)\b/i.test(status.trim())) return "done";
+  if (/progress|review|test|qa\b|develop|utvikl|kvalitet|akseptanse|produksjonssett/i.test(status)) return "work";
+  return "open";
+}
+
+export function statusCounts(issues: readonly Pick<AreasIssue, "status">[]): { done: number; work: number; open: number } {
+  const c = { done: 0, work: 0, open: 0 };
+  for (const i of issues) c[statusBand(i.status)]++;
+  return c;
+}
+
+// ── Markup ────────────────────────────────────────────────────────────
+/** What the markup needs from the reader around it. */
+export interface AreasCtx {
+  lang: QuestionLanguage;
+  wiki: string;
+  prefs: AreaPrefs;
+  /** The reader's clock, for the age chips. */
+  now: number;
+  /** An area's reader URL. */
+  areaHref(id: string): string;
+  /** A work-wiki effort's URL, or null when the reader does not register the
+   *  work wiki (the effort then shows as plain text). */
+  effortHref(id: string): string | null;
+  /** A listed page's URL and title, or null for a page the listing lacks. */
+  page(relPath: string): { href: string; title: string } | null;
+  /** A listed page named exactly as a Jira key (a stub), or null. */
+  keyPage(key: string): { href: string; relPath: string } | null;
+}
+
+/** `dd.mm` in Norwegian, `8 Dec` in English; the year when it is not this one. */
+export function areaDate(iso: string | number, lang: QuestionLanguage, now: number): string {
+  const d = new Date(typeof iso === "number" ? iso : Date.parse(iso));
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const thisYear = d.getFullYear() === new Date(now).getFullYear();
+  if (lang === "no") {
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    return thisYear ? `${dd}.${mm}` : `${dd}.${mm}.${d.getFullYear()}`;
+  }
+  return d.toLocaleDateString("en-GB", thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Whole days from `iso` to `now`, never negative. */
+export function ageDays(iso: string, now: number): number {
+  return Math.max(0, Math.round((now - Date.parse(iso)) / DAY));
+}
+
+function ageChip(iso: string | null, now: number): string {
+  return iso ? `<span class="wiki-area-age" title="${esc(iso.slice(0, 10))}">${ageDays(iso, now)}d</span>` : "";
+}
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0]!)
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+export function peopleHtml(people: readonly string[], me: string | null, max: number, lang: QuestionLanguage): string {
+  if (!people.length) return "";
+  const shown = people
+    .slice(0, max)
+    .map((n) => `<span class="wiki-area-av${n === me ? " me" : ""}" title="${esc(n)}">${esc(initials(n))}</span>`)
+    .join("");
+  const more = people.length > max ? `<span class="wiki-area-av-more">${esc(areaWords(lang).more(people.length - max))}</span>` : "";
+  return `<span class="wiki-area-people">${shown}${more}</span>`;
+}
+
+export function statusBarHtml(issues: readonly AreasIssue[], lang: QuestionLanguage): string {
+  const c = statusCounts(issues);
+  const n = Math.max(1, issues.length);
+  const pct = (k: number) => ((100 * k) / n).toFixed(1) + "%";
+  return (
+    `<span class="wiki-area-bar" role="img" aria-label="${esc(areaWords(lang).statusBar(c.done, c.work, c.open))}" title="${esc(areaWords(lang).statusBar(c.done, c.work, c.open))}">` +
+    `<i class="done" style="width:${pct(c.done)}"></i><i class="work" style="width:${pct(c.work)}"></i><i class="open" style="width:${pct(c.open)}"></i></span>`
+  );
+}
+
+export function stateChipHtml(state: string, lang: QuestionLanguage): string {
+  return `<span class="wiki-wm-state wm-state-${esc(state)}">${esc(areaWords(lang).states[state] ?? state)}</span>`;
+}
+
+function cut(s: string, n: number): string {
+  const chars = [...s];
+  return chars.length > n ? chars.slice(0, n - 1).join("") + "…" : s;
+}
+
+/** The map's one-liners carry `⟦relPath⟧` markers: each reads as its file name. */
+export function plainOneLine(s: string): string {
+  return s.replace(/⟦([^⟧]*)⟧/g, (_m, p: string) => (p.split("/").pop() ?? p).replace(/\.[^.]+$/, ""));
+}
+
+/** The window chips and «Without me» (hidden with no owner name). */
+export function areaControlsHtml(ctx: Pick<AreasCtx, "lang" | "prefs">, me: string | null): string {
+  const w = areaWords(ctx.lang);
+  const chips = AREA_WINDOWS.map(
+    (d) =>
+      `<button type="button" class="wiki-area-chip${ctx.prefs.days === d ? " on" : ""}" data-area-window="${d}" aria-pressed="${ctx.prefs.days === d}" title="${esc(w.windowTitle(d))}">${d} d</button>`,
+  ).join("");
+  const mine = me
+    ? `<button type="button" class="wiki-area-chip${ctx.prefs.withoutMe ? " on" : ""}" data-area-without-me aria-pressed="${ctx.prefs.withoutMe}" title="${esc(w.withoutMeTitle(me))}">${esc(w.withoutMe)}</button>`
+    : "";
+  return `<span class="wiki-area-controls" role="group" aria-label="${esc(w.areas)}">${chips}${mine}</span>`;
+}
+
+/** «as of <work map run> · Jira <snapshot>»: every Jira-derived count says its date. */
+function asOfHtml(map: AreasMap, ctx: Pick<AreasCtx, "lang" | "now">): string {
+  const w = areaWords(ctx.lang);
+  const jira = map.snapshotAt ? w.jiraAsOf(areaDate(map.snapshotAt, ctx.lang, ctx.now)) : w.jiraNone;
+  return `${esc(w.asOf(areaDate(map.workWiki.runAtMs, ctx.lang, ctx.now)))} · ${esc(jira)}`;
+}
+
+/** The rail section's state when there is no map to draw. */
+export type AreasRailState = { kind: "loading" } | { kind: "no-map" } | { kind: "map-error" } | { kind: "error"; detail: string } | { kind: "map"; body: AreasGetBody & { map: AreasMap } };
+
+function railHeaderHtml(ctx: AreasCtx, me: string | null, controls: boolean): string {
+  return (
+    `<div class="wiki-list-sec wiki-areas-sec" data-section="areas">` +
+    `<span class="wiki-sec-label">${esc(areaWords(ctx.lang).areas)}</span>` +
+    (controls ? areaControlsHtml(ctx, me) : "") +
+    `</div>`
+  );
+}
+
+/** The rail's «Areas» section: area cards, then «Whole wiki». `openArea` is
+ *  the area the pane shows, marked selected. */
+export function areasRailHtml(state: AreasRailState, ctx: AreasCtx, openArea: string | null): string {
+  const w = areaWords(ctx.lang);
+  if (state.kind !== "map") {
+    const text = state.kind === "loading" ? w.loading : state.kind === "no-map" ? w.noMap : state.kind === "map-error" ? w.mapError : w.loadError(state.detail);
+    return (
+      railHeaderHtml(ctx, null, false) +
+      `<div class="wiki-areas-note${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" data-areas-state="${state.kind}" role="status">${esc(text)}` +
+      (state.kind === "error" ? ` <button type="button" class="wiki-area-chip" data-areas-retry>${esc(w.retry)}</button>` : "") +
+      `</div>`
+    );
+  }
+  const { map, withoutMe: me } = state.body;
+  const cards = map.areas.map((a) => areaCardHtml(areaView(a, map, ctx.prefs, me), ctx, me, openArea === a.id)).join("");
+  const whole = map.wholeWiki.length
+    ? `<div class="wiki-list-sec wiki-areas-sec" data-section="areas-whole"><span class="wiki-sec-label">${esc(w.wholeWiki)}</span></div>` +
+      map.wholeWiki.map((e) => wholeRowHtml(e, ctx, map.workWiki.name)).join("")
+    : "";
+  return (
+    railHeaderHtml(ctx, me, true) +
+    `<div class="wiki-areas-asof" data-areas-state="map">${asOfHtml(map, ctx)}</div>` +
+    `<div class="wiki-areas-cards">${cards}</div>` +
+    whole
+  );
+}
+
+function areaCardHtml(v: AreaView, ctx: AreasCtx, me: string | null, selected: boolean): string {
+  const w = areaWords(ctx.lang);
+  const meta = [v.efforts.length ? w.efforts(v.efforts.length) : "", w.epics(v.epics.length), w.issues(v.issues.length)].filter(Boolean);
+  const moving = v.efforts.filter((e) => e.state === "active" || e.state === "proposed").slice(0, 2);
+  return (
+    `<a class="wiki-area-card${selected ? " sel" : ""}" href="${esc(ctx.areaHref(v.area.id))}" data-area-link="${esc(v.area.id)}"${selected ? ' aria-current="page"' : ""}>` +
+    `<span class="wiki-area-head"><span class="wiki-area-name">${esc(v.area.name)}</span>${ageChip(v.last, ctx.now)}</span>` +
+    `<span class="wiki-area-meta"><span class="wiki-area-counts" data-area-counts>${meta.map((m) => `<span>${esc(m)}</span>`).join(" · ")}</span>` +
+    peopleHtml(v.people, me, 5, ctx.lang) +
+    `</span>` +
+    moving.map((e) => `<span class="wiki-area-row"><span class="wiki-area-row-text">◆ ${esc(e.name)}</span>${stateChipHtml(e.state, ctx.lang)}</span>`).join("") +
+    v.epics
+      .slice(0, 2)
+      .map(
+        (e) =>
+          `<span class="wiki-area-row epic"><span class="wiki-area-row-text muted" title="${esc(`${e.key} · ${e.summary}`)}">▤ ${esc(cut(e.summary, 44))}</span><span class="wiki-area-n">${e.issues.length}</span></span>` +
+          statusBarHtml(e.issues, ctx.lang),
+      )
+      .join("") +
+    (v.area.log.length ? `<span class="wiki-area-row"><span class="wiki-area-row-text muted">✎ ${esc(w.changes(v.area.log.length))}</span></span>` : "") +
+    `</a>`
+  );
+}
+
+function effortNameHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string {
+  const href = ctx.effortHref(e.id);
+  return href
+    ? `<a class="wiki-area-effort-link" href="${esc(href)}" data-area-effort="${esc(e.id)}">${esc(e.name)}</a>`
+    : `<span class="wiki-area-effort-text" data-area-effort="${esc(e.id)}" title="${esc(areaWords(ctx.lang).notRegistered(workWiki))}">${esc(e.name)}</span>`;
+}
+
+function wholeRowHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string {
+  const w = areaWords(ctx.lang);
+  return (
+    `<div class="wiki-area-card whole" data-area-whole="${esc(e.id)}">` +
+    `<span class="wiki-area-head"><span class="wiki-area-name">${effortNameHtml(e, ctx, workWiki)}</span>${stateChipHtml(e.state, ctx.lang)}</span>` +
+    `<span class="wiki-area-meta">${esc(w.maintenance)} · ${esc(w.pages(e.pages.length))}</span>` +
+    `</div>`
+  );
+}
+
+// ── The pane ──────────────────────────────────────────────────────────
+/** The pane's head: the crumb home, the area, the lead and the controls. */
+function paneHeadHtml(ctx: AreasCtx, startHref: string, title: string, lead: string, controls: string): string {
+  const w = areaWords(ctx.lang);
+  return (
+    '<div class="wiki-article-head">' +
+    '<nav class="wiki-ef-crumbs" aria-label="Breadcrumb">' +
+    `<a class="wiki-bc-wiki" href="${esc(startHref)}"><span aria-hidden="true">⌂</span> ${esc(ctx.wiki || "Wiki")}</a>` +
+    `<span class="wiki-ef-sep" aria-hidden="true">›</span><span class="wiki-ef-crumb-theme">${esc(w.areas)}</span>` +
+    "</nav>" +
+    `<h1>${esc(title)}</h1>` +
+    lead +
+    controls +
+    "</div>"
+  );
+}
+
+/** The pane when there is no map, or the GET has not answered. */
+export function areaStatusPaneHtml(state: Exclude<AreasRailState, { kind: "map" }>, ctx: AreasCtx, id: string, startHref: string): string {
+  const w = areaWords(ctx.lang);
+  const text = state.kind === "loading" ? w.loading : state.kind === "no-map" ? w.noMap : state.kind === "map-error" ? w.mapError : w.loadError(state.detail);
+  return (
+    `<div class="wiki-area-page" id="wikiAreaPage" data-area="${esc(id)}" data-area-status="${state.kind}">` +
+    paneHeadHtml(ctx, startHref, id, "", "") +
+    `<p class="wiki-ef-status${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" role="status">${esc(text)}</p>` +
+    (state.kind === "error" ? `<button type="button" class="wiki-ef-retry" data-areas-retry>${esc(w.retry)}</button>` : "") +
+    "</div>"
+  );
+}
+
+/** `?area=<id>`: three columns, as the prototype's D view: this wiki's changes
+ *  and pages, the work wiki's efforts, and Jira epics with their issues. */
+export function areaPaneHtml(body: AreasGetBody & { map: AreasMap }, ctx: AreasCtx, id: string, startHref: string): string {
+  const w = areaWords(ctx.lang);
+  const { map, withoutMe: me } = body;
+  const area = map.areas.find((a) => a.id === id);
+  if (!area) {
+    const list = map.areas.map((a) => `<li><a href="${esc(ctx.areaHref(a.id))}" data-area-link="${esc(a.id)}">${esc(a.name)}</a></li>`).join("");
+    return (
+      `<div class="wiki-area-page" id="wikiAreaPage" data-area="${esc(id)}" data-area-status="unknown">` +
+      paneHeadHtml(ctx, startHref, id, "", "") +
+      `<p class="wiki-ef-status" role="status">${esc(w.unknownArea(id))}</p><ul class="wiki-area-list">${list}</ul></div>`
+    );
+  }
+  const v = areaView(area, map, ctx.prefs, me);
+  const lead =
+    `<p class="wiki-area-lead"><span data-area-lead-counts>${esc(w.pages(area.pages.length))} · ${esc(w.issuesInWindow(v.issues.length, ctx.prefs.days))}</span>` +
+    peopleHtml(v.people, me, 14, ctx.lang) +
+    `</p><p class="wiki-area-asof">${asOfHtml(map, ctx)}</p>`;
+  return (
+    `<div class="wiki-area-page" id="wikiAreaPage" data-area="${esc(id)}">` +
+    paneHeadHtml(ctx, startHref, area.name, lead, areaControlsHtml(ctx, me)) +
+    `<div class="wiki-area-cols">` +
+    wikiColHtml(area, ctx, map) +
+    effortsColHtml(v, ctx, map.workWiki.name) +
+    jiraColHtml(v, ctx, map) +
+    `</div></div>`
+  );
+}
+
+function wikiColHtml(area: AreasArea, ctx: AreasCtx, map: AreasMap): string {
+  const w = areaWords(ctx.lang);
+  const log = area.log.slice(0, 10).map((l: AreasLogEntry) => {
+    const first = l.pages.map((p) => ctx.page(p)).find(Boolean);
+    const title = first ? `<a class="wiki-ef-plink" href="${esc(first.href)}" data-relpath="${esc(l.pages.find((p) => ctx.page(p))!)}">${esc(l.title)}</a>` : esc(l.title);
+    return `<div class="wiki-area-line"><span>${title}</span><span class="wiki-area-via">${esc(areaDate(l.date, ctx.lang, ctx.now))}</span></div>`;
+  });
+  const pages = area.pages
+    .slice(0, 12)
+    .map((rel) => {
+      const p = ctx.page(rel);
+      return p ? `<a class="wiki-ef-plink" href="${esc(p.href)}" data-relpath="${esc(rel)}">${esc(p.title)}</a>` : esc(rel);
+    })
+    .join('<span class="wiki-wm-sep"> · </span>');
+  return (
+    `<section class="wiki-area-col" data-area-col="wiki"><h2>${esc(w.wikiCol)}</h2>` +
+    (log.length ? log.join("") : `<p class="wiki-area-empty">${esc(w.noChanges(map.windows.logDays))}</p>`) +
+    (area.log.length > 10 ? `<p class="wiki-area-empty">${esc(w.more(area.log.length - 10))}</p>` : "") +
+    `<h3>${esc(w.pagesHead)} (${area.pages.length})</h3><p class="wiki-area-pages">${pages}` +
+    (area.pages.length > 12 ? ` <span class="wiki-wm-more">${esc(w.more(area.pages.length - 12))}</span>` : "") +
+    `</p></section>`
+  );
+}
+
+function effortsColHtml(v: AreaView, ctx: AreasCtx, workWiki: string): string {
+  const w = areaWords(ctx.lang);
+  const cards = v.efforts.map(
+    (e) =>
+      `<div class="wiki-area-effort" data-area-effort-card="${esc(e.id)}">` +
+      `<div class="wiki-area-head">${effortNameHtml(e, ctx, workWiki)}${stateChipHtml(e.state, ctx.lang)}</div>` +
+      (e.oneLine ? `<div class="wiki-area-oneline">${esc(cut(plainOneLine(e.oneLine), 140))}</div>` : "") +
+      `</div>`,
+  );
+  return (
+    `<section class="wiki-area-col" data-area-col="work"><h2>${esc(w.effortsCol(workWiki))}</h2>` +
+    (cards.length ? cards.join("") : `<p class="wiki-area-empty">${esc(w.noEfforts)}</p>`) +
+    `</section>`
+  );
+}
+
+function keyHtml(key: string, ctx: AreasCtx): string {
+  const p = ctx.keyPage(key);
+  return p ? `<a class="wiki-ef-plink wiki-area-key" href="${esc(p.href)}" data-relpath="${esc(p.relPath)}">${esc(key)}</a>` : `<span class="wiki-area-key">${esc(key)}</span>`;
+}
+
+function issueLineHtml(i: AreasIssue, ctx: AreasCtx, withStatus: boolean): string {
+  const via = [withStatus ? i.status : "", i.assignee ?? "", i.updated ? `${ageDays(i.updated, ctx.now)}d` : ""].filter(Boolean).join(" · ");
+  return (
+    `<div class="wiki-area-line issue" data-area-issue="${esc(i.key)}"><span>${keyHtml(i.key, ctx)} <span class="wiki-area-muted">${esc(cut(i.summary, 70))}</span></span>` +
+    `<span class="wiki-area-via">${esc(via)}</span></div>`
+  );
+}
+
+function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
+  const w = areaWords(ctx.lang);
+  const epics = v.epics.map(
+    (e) =>
+      `<details class="wiki-area-epic" data-area-epic="${esc(e.key)}">` +
+      `<summary><span class="wiki-area-line"><span>${keyHtml(e.key, ctx)} ${esc(cut(e.summary, 60))}</span><span class="wiki-area-n">${e.issues.length}</span></span>` +
+      statusBarHtml(e.issues, ctx.lang) +
+      `</summary>` +
+      e.issues.map((i) => issueLineHtml(i, ctx, true)).join("") +
+      `</details>`,
+  );
+  const loose = v.loose.slice(0, 8).map((i) => issueLineHtml(i, ctx, false));
+  const date = map.snapshotAt ? ` <span class="wiki-area-h-date">${esc(w.jiraAsOf(areaDate(map.snapshotAt, ctx.lang, ctx.now)))}</span>` : "";
+  return (
+    `<section class="wiki-area-col" data-area-col="jira"><h2>${esc(w.jiraCol)}${date}</h2>` +
+    (epics.length ? epics.join("") : `<p class="wiki-area-empty">${esc(w.noEpics)}</p>`) +
+    (loose.length ? `<p class="wiki-area-sub">${esc(w.loose)}</p>${loose.join("")}` : "") +
+    (v.loose.length > 8 ? `<p class="wiki-area-empty">${esc(w.more(v.loose.length - 8))}</p>` : "") +
+    `</section>`
+  );
+}

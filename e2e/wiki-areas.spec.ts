@@ -1,0 +1,294 @@
+/**
+ * The areas view (plan `muninn-fag-wiki-areas`, P4): an areas wiki's rail
+ * section and `?area=<id>` over a seeded `kind: "areas"` `.work-map.json`.
+ *
+ * The counts, windows and markup are unit-tested (`wiki-areas.test.ts`); what
+ * only a real page can hold:
+ *
+ *  1. **The rail** draws one card per area and a «Hele wikien» row, in the
+ *     wiki's Norwegian chrome, and no Your work card or effort heading.
+ *  2. **`?area=`** opens from a card (pushState) with three columns, survives
+ *     a reload and Back; the window chips and «Uten meg» change the counts in
+ *     the rail and the pane at once.
+ *  3. **Effort links**: an effort of a registered work wiki opens its
+ *     `?effort=` page there; an unregistered one is plain text.
+ *  4. **No map** and an **unreadable map** say different things.
+ *  5. **A work wiki** keeps its effort rail and draws no Areas section.
+ *  6. The selected card and the status bar paint the theme's tokens, read off
+ *     a body probe, in light and dark.
+ *
+ * One muninn on its own port over five temp wikis; `WIKI_ANSWER_OWNER` is a
+ * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
+ */
+
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { e2eEnv } from "./e2e-env.ts";
+import { e2ePort } from "./ports.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { token } from "./contrast.ts";
+import { stubBootLine } from "./wiki-work-card-fixture.ts";
+
+test.beforeEach(async ({ page }) => {
+  await stubBootLine(page);
+});
+
+const PORT = e2ePort("wiki-areas");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+
+/** The registered work wiki (kind work), the Norwegian areas wiki pointing at
+ *  it, an English one pointing at an unregistered wiki, and two without a map. */
+const WORK = "e2e-ar-work";
+const FAG = "e2e-ar-fag";
+const EN = "e2e-ar-en";
+const NOMAP = "e2e-ar-nomap";
+const BAD = "e2e-ar-bad";
+const OWNER = "Ada Admin";
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+const roots: Record<string, string> = {};
+let server: ChildProcess | undefined;
+
+const md = (title: string, extra = "") => `---\ntitle: ${title}\n${extra}---\n\nBody of ${title}.\n`;
+const utc = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+function workMapJson(runAtMs: number): string {
+  const e = (id: string, name: string, state: string, page: string) => ({
+    id, name, aliases: [], oneLine: `${name} in short.`, state, pages: [{ id: page, role: "plan" }], why: "", confidence: 0.9, next: "", related: [], daily: [],
+  });
+  return JSON.stringify({
+    version: 1,
+    wiki: WORK,
+    runAtMs,
+    model: "test-model",
+    coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 3, threads: 0, logEntries: 0, digestChars: 1, warnings: [] },
+    summary: "",
+    needsYou: [],
+    themes: [],
+    efforts: [
+      e("invoices", "Invoice rework", "active", "plans/invoices.mdx"),
+      e("ledger", "Ledger cleanup", "proposed", "plans/ledger.mdx"),
+      e("sweep", "Wiki sweep", "active", "plans/sweep.mdx"),
+    ],
+    loose: [],
+  });
+}
+
+/** Five areas. Billing holds the window cases: three issues 5, 20 and 50 days
+ *  before the work map's run, the 5-day one assigned to the owner. */
+function areasMapJson(runAtMs: number, workWiki: string): string {
+  const issue = (key: string, days: number, assignee: string, status: string) => ({
+    key, summary: `Task ${key}`, status, assignee, reporter: "Cy Cache", updated: utc(runAtMs - days * DAY),
+  });
+  const b1 = issue("DEMO-1", 5, OWNER, "Done");
+  const b2 = issue("DEMO-2", 20, "Bo Byte", "In Progress");
+  const b3 = issue("DEMO-3", 50, "Di Data", "Open");
+  const effort = (id: string, name: string, state: string) => ({ id, name, oneLine: `${name} in short.`, state, pages: [{ relPath: "concepts/Invoice.md", via: ["sister"] }] });
+  const empty = (id: string, name: string) => ({ id, name, pages: [] as string[], efforts: [], epics: [], issues: [], people: [], log: [] });
+  return JSON.stringify({
+    version: 1,
+    kind: "areas",
+    runAtMs: runAtMs + HOUR,
+    windows: { logDays: 45, jiraDays: 60 },
+    workWiki: { name: workWiki, runAtMs },
+    snapshotAt: utc(runAtMs - DAY),
+    areas: [
+      {
+        id: "billing",
+        name: "Billing",
+        pages: ["concepts/Invoice.md", "concepts/Refund.md"],
+        efforts: [effort("invoices", "Invoice rework", "active"), effort("ledger", "Ledger cleanup", "proposed")],
+        epics: [{ key: "DEMO-100", summary: "Invoice epic", status: "Open", efforts: ["invoices"], issues: [b1, b2, b3] }],
+        issues: [b1, b2, b3],
+        people: [OWNER, "Cy Cache", "Bo Byte", "Di Data"],
+        log: [{ date: utc(runAtMs - 2 * DAY).slice(0, 10), kind: "update", title: "Invoice page rewritten", pages: ["concepts/Invoice.md"] }],
+      },
+      empty("shipping", "Shipping"),
+      empty("support", "Support"),
+      empty("platform", "Platform"),
+      empty("records", "Records"),
+    ],
+    wholeWiki: [effort("sweep", "Wiki sweep", "active")],
+    pageJira: {},
+    warnings: [],
+  });
+}
+
+test.beforeAll(async () => {
+  const runAt = Date.now() - 2 * HOUR;
+  for (const name of [WORK, FAG, EN, NOMAP, BAD]) roots[name] = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
+  await mkdir(path.join(roots[WORK]!, "plans"), { recursive: true });
+  for (const [rel, title] of [["plans/invoices.mdx", "Invoice plan"], ["plans/ledger.mdx", "Ledger plan"], ["plans/sweep.mdx", "Sweep plan"]] as const) {
+    await writeFile(path.join(roots[WORK]!, rel), md(title, "plan_status: in-flight\n"), "utf8");
+  }
+  await writeFile(path.join(roots[WORK]!, ".work-map.json"), workMapJson(runAt), "utf8");
+  for (const name of [FAG, EN, NOMAP, BAD]) {
+    await mkdir(path.join(roots[name]!, "concepts"), { recursive: true });
+    await mkdir(path.join(roots[name]!, "sources/jira"), { recursive: true });
+    await writeFile(path.join(roots[name]!, "concepts/Invoice.md"), md("Invoice"), "utf8");
+    await writeFile(path.join(roots[name]!, "concepts/Refund.md"), md("Refund"), "utf8");
+    await writeFile(path.join(roots[name]!, "sources/jira/DEMO-100.md"), md("DEMO-100"), "utf8");
+    await writeFile(
+      path.join(roots[name]!, ".wiki-reader.json"),
+      JSON.stringify({ ...(name === EN ? {} : { language: "no" }), workMap: { kind: "areas" } }),
+      "utf8",
+    );
+  }
+  await writeFile(path.join(roots[FAG]!, ".work-map.json"), areasMapJson(runAt, WORK), "utf8");
+  await writeFile(path.join(roots[EN]!, ".work-map.json"), areasMapJson(runAt, "unregistered-wiki"), "utf8");
+  await writeFile(path.join(roots[BAD]!, ".work-map.json"), "{ not json", "utf8");
+  await assertPortFree(PORT);
+  server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      WORK_MAP_WIKIS: "",
+      WIKI_DIR: "",
+      WIKI_ANSWER_OWNER: `${OWNER} (Z999999)`,
+      WIKI_EXTRA: [WORK, FAG, EN, NOMAP, BAD].map((n) => `${n}=${roots[n]}`).join(","),
+    },
+    stdio: "ignore",
+    detached: true,
+  });
+  await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${FAG}`);
+});
+
+test.afterAll(async () => {
+  if (server?.pid) {
+    try {
+      process.kill(-server.pid, "SIGTERM");
+    } catch {
+      server.kill("SIGTERM");
+    }
+  }
+  for (const r of Object.values(roots)) await rm(r, { recursive: true, force: true });
+});
+
+const card = (page: Page, id: string) => page.locator(`#wikiList [data-area-link="${id}"]`);
+const counts = (page: Page, id: string) => card(page, id).locator("[data-area-counts]");
+
+test("the rail draws the areas and «Hele wikien» in Norwegian, and no work surface", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  await expect(page.locator('#wikiList [data-section="areas"] .wiki-sec-label')).toHaveText("Områder");
+  await expect(page.locator("#wikiList [data-area-link]")).toHaveCount(5);
+  await expect(page.locator('#wikiList [data-section="areas-whole"]')).toHaveText("Hele wikien");
+  await expect(page.locator('#wikiList [data-area-whole="sweep"]')).toContainText("Wiki sweep");
+  await expect(page.locator("#wikiList [data-area-without-me]")).toHaveText("Uten meg");
+  await expect(page.locator("#wikiList [data-area-window]")).toHaveText(["14 d", "30 d", "60 d"]);
+  await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 2 Jira-saker");
+  await expect(card(page, "billing")).toContainText("◆ Invoice rework");
+  await expect(card(page, "billing")).toContainText("✎ 1 innholdsendring");
+  await expect(page.locator("#wikiList .wiki-areas-asof")).toContainText("Jira per");
+  // An areas map is no work map: no Your work card, no effort heading.
+  await expect(page.locator("#wikiWorkCard")).toBeHidden();
+  await expect(page.locator("#wikiList .wiki-list-group.effort")).toHaveCount(0);
+  // View options' checkbox says areas, and turning it off hides the section.
+  await page.locator("#wikiOptionsBtn, [aria-controls='wikiOptionsPane']").first().click();
+  const toggle = page.locator("#wikiEffortsToggle");
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toContainText("vis områder");
+  await page.locator("#wikiGroupEfforts").uncheck();
+  await expect(page.locator('#wikiList [data-section="areas"]')).toHaveCount(0);
+  await page.locator("#wikiGroupEfforts").check();
+  await expect(page.locator('#wikiList [data-section="areas"]')).toHaveCount(1);
+});
+
+test("a card opens ?area= with three columns; windows and «Uten meg» change the counts", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  await card(page, "billing").click();
+  await expect(page).toHaveURL(/[?&]area=billing\b/);
+  const pane = page.locator("#wikiAreaPage");
+  await expect(pane).toHaveAttribute("data-area", "billing");
+  await expect(pane.locator("h1")).toHaveText("Billing");
+  await expect(pane.locator("[data-area-col]")).toHaveCount(3);
+  await expect(pane.locator('[data-area-col="wiki"]')).toContainText("Invoice page rewritten");
+  await expect(pane.locator('[data-area-col="work"] h2')).toHaveText(`Innsatser i ${WORK}`);
+  await expect(pane.locator('[data-area-col="jira"] [data-area-epic="DEMO-100"]')).toContainText("Invoice epic");
+  await expect(card(page, "billing")).toHaveClass(/\bsel\b/);
+  await expect(pane.locator("[data-area-lead-counts]")).toContainText("2 Jira-saker siste 30 d");
+
+  await page.locator('#wikiList [data-area-window="14"]').click();
+  await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 1 Jira-sak");
+  await expect(pane.locator("[data-area-lead-counts]")).toContainText("1 Jira-sak siste 14 d");
+  await page.locator('#wikiList [data-area-window="60"]').click();
+  await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 3 Jira-saker");
+  // The epic lists its issues in the window; the owner's one goes with «Uten meg».
+  await pane.locator('[data-area-epic="DEMO-100"] summary').click();
+  await expect(pane.locator('[data-area-epic="DEMO-100"] [data-area-issue]')).toHaveCount(3);
+  await page.locator("#wikiList [data-area-without-me]").click();
+  await expect(page.locator("#wikiList [data-area-without-me]")).toHaveAttribute("aria-pressed", "true");
+  await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 2 Jira-saker");
+  await expect(pane.locator('[data-area-epic="DEMO-100"] [data-area-issue]')).toHaveCount(2);
+  await expect(pane.locator('[data-area-issue="DEMO-1"]')).toHaveCount(0);
+  await expect(card(page, "billing").locator(".wiki-area-av.me")).toHaveCount(0);
+  // The choice is kept per wiki: a reload keeps the area, the window and «Uten meg».
+  await page.reload();
+  await expect(page.locator("#wikiAreaPage")).toHaveAttribute("data-area", "billing");
+  await expect(page.locator('#wikiList [data-area-window="60"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 2 Jira-saker");
+  await page.locator("#wikiList [data-area-without-me]").click();
+  await page.locator('#wikiList [data-area-window="30"]').click();
+  // Back leaves the area for the overview.
+  await page.goBack();
+  await expect(page.locator("#wikiAreaPage")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/area=/);
+});
+
+test("an effort of a registered work wiki opens its ?effort= page; an unregistered one is text", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  const link = page.locator('#wikiAreaPage [data-area-col="work"] a[data-area-effort="invoices"]');
+  await expect(link).toHaveAttribute("href", `/wiki?wiki=${WORK}&effort=invoices`);
+  await expect(page.locator(`#wikiList a[data-area-effort="sweep"]`)).toHaveAttribute("href", `/wiki?wiki=${WORK}&effort=sweep`);
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`wiki=${WORK}&effort=invoices`));
+  await expect(page.locator("#wikiEffortPage")).toHaveAttribute("data-effort", "invoices");
+
+  await page.goto(`${BASE}/wiki?wiki=${EN}&area=billing`);
+  await expect(page.locator('#wikiList [data-section="areas"] .wiki-sec-label')).toHaveText("Areas");
+  await expect(page.locator('#wikiList [data-section="areas-whole"]')).toHaveText("Whole wiki");
+  await expect(page.locator("#wikiList [data-area-without-me]")).toHaveText("Without me");
+  await expect(counts(page, "billing")).toHaveText("2 efforts · 1 epic · 2 Jira issues");
+  await expect(page.locator('#wikiAreaPage [data-area-effort="invoices"]')).toHaveCount(1);
+  await expect(page.locator('#wikiAreaPage a[data-area-effort="invoices"]')).toHaveCount(0);
+  await expect(page.locator(`#wikiList a[data-area-effort="sweep"]`)).toHaveCount(0);
+});
+
+test("no areas map yet and an unreadable map say different things", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${NOMAP}`);
+  await expect(page.locator('#wikiList [data-areas-state="no-map"]')).toContainText("Ingen områdekart ennå");
+  await page.goto(`${BASE}/wiki?wiki=${BAD}`);
+  await expect(page.locator('#wikiList [data-areas-state="map-error"]')).toContainText("Kunne ikke lese områdekartet");
+  await expect(page.locator('#wikiList [data-areas-state="no-map"]')).toHaveCount(0);
+});
+
+test("a work wiki keeps its effort rail and draws no Areas section", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${WORK}`);
+  await expect(page.locator("#wikiWorkCard")).toBeVisible();
+  await expect(page.locator('#wikiList .wiki-list-group.effort[data-effort="invoices"]')).toBeVisible();
+  await expect(page.locator('#wikiList [data-section="areas"]')).toHaveCount(0);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the selected card and the status bar paint the theme's tokens (${theme})`, async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    const sel = card(page, "billing");
+    await expect(sel).toHaveClass(/\bsel\b/);
+    expect(await sel.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(await token(page, "--accent"));
+    const done = sel.locator(".wiki-area-bar > i.done");
+    expect(await done.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--status-success", "backgroundColor"));
+    const work = sel.locator(".wiki-area-bar > i.work");
+    expect(await work.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, "--accent", "backgroundColor"));
+    const name = sel.locator(".wiki-area-name");
+    expect(await name.evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-primary"));
+  });
+}
