@@ -169,7 +169,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     more: (n) => `+${n} til`,
     unknownArea: (id) => `Områdekartet har ikke noe område «${id}».`,
     notRegistered: (w) => `${w} er ikke i denne leserens wiki-liste`,
-    statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} åpne`,
+    statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} ${o === 1 ? "åpen" : "åpne"}`,
     controls: (m) => (m ? "Tidsvindu og filter" : "Tidsvindu"),
     showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
   },
@@ -295,18 +295,28 @@ const DONE_WORDS = new Set([
   "done", "resolved", "closed", "complete", "completed", "rejected", "cancelled", "canceled", "won't", "wont",
   "ferdig", "ferdigstilt", "lukket", "produksjonsatt", "avvist", "kansellert", "henlagt", "avsluttet",
 ]);
-/** In progress: any whole word of the status. */
+/** In progress: any whole word of the status, inflections listed one by one
+ *  (a substring match read «Til attestering» and «Contested» as work). */
 const WORK_WORDS = new Set([
-  "progress", "review", "test", "testing", "qa", "development", "develop", "developing",
-  "utvikle", "utvikling", "teste", "kvalitetssikring", "akseptanse", "akseptansetest", "produksjonssette",
+  "progress", "review", "reviewing", "test", "testing", "tested", "qa",
+  "development", "develop", "developing", "developed",
+  "utvikle", "utvikles", "utvikling", "teste", "testes",
+  "kvalitetssikring", "kvalitetssikres", "akseptanse", "produksjonssette",
 ]);
+/** …or a Norwegian compound ending in one of these (systemtest,
+ *  akseptansetesting): the head is four letters or more, so «protest» is not
+ *  one, and an «…attest» is a certificate, not a test. */
+const WORK_TAILS = ["test", "testing"];
+const isWorkWord = (w: string): boolean =>
+  WORK_WORDS.has(w) ||
+  WORK_TAILS.some((t) => w.endsWith(t) && w.length - t.length >= 4 && !w.slice(0, -t.length).endsWith("at"));
 
 /** A Jira status as the bar colours it: done, in progress, or open (every
  *  other status). English and Norwegian Jira words, matched whole. */
 export function statusBand(status: string): "done" | "work" | "open" {
   const words = status.toLowerCase().replace(/’/g, "'").match(/[\p{L}']+/gu) ?? [];
   if (words.length && DONE_WORDS.has(words[0]!)) return "done";
-  return words.some((w) => WORK_WORDS.has(w)) ? "work" : "open";
+  return words.some(isWorkWord) ? "work" : "open";
 }
 
 export function statusCounts(issues: readonly Pick<AreasIssue, "status">[]): { done: number; work: number; open: number } {

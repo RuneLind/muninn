@@ -162,6 +162,25 @@ describe("status bands", () => {
     ["Etter QA", "work"],
     ["Akseptanse test", "work"],
     ["Akseptansetest", "work"],
+    // Inflections and compounds: each row's only match is one list entry or
+    // one tail rule, so dropping that entry or rule fails the row.
+    ["Complete", "done"],
+    ["Completed", "done"],
+    ["Wont Do", "done"],
+    ["Reviewing", "work"],
+    ["Tested", "work"],
+    ["Testes", "work"],
+    ["Klar til å teste", "work"],
+    ["Ready to develop", "work"],
+    ["Developing", "work"],
+    ["Developed", "work"],
+    ["Utvikles", "work"],
+    ["Kvalitetssikres", "work"],
+    ["Til akseptanse", "work"],
+    ["Systemtest", "work"],
+    ["Til systemtest", "work"],
+    ["Integrasjonstest", "work"],
+    ["Akseptansetesting", "work"],
     ["Open", "open"],
     ["To Do", "open"],
     ["Backlog", "open"],
@@ -175,6 +194,10 @@ describe("status bands", () => {
     ["Contested", "open"],
     ["Not done", "open"],
     ["Ikke ferdig", "open"],
+    // A «…test» tail needs a compound head of four letters or more, and an
+    // «…attest» (a certificate) is not a test.
+    ["Protest", "open"],
+    ["Venter på legeattest", "open"],
     ["", "open"],
   ];
   test.each(TABLE)("%p is %s", (status, band) => {
@@ -289,6 +312,29 @@ describe("wording (fix round 1, batch 5)", () => {
     expect(bar).toContain('aria-label="1 ferdig · 1 under arbeid · 0 åpne"');
     expect(bar).toContain('title="1 ferdig · 1 under arbeid · 0 åpne"');
     expect(html).not.toContain("avklare");
+  });
+
+  test("the bar counts open issues as «1 åpen», «2 åpne» and «N open»", () => {
+    const withOpen = (n: number) => {
+      const map = fixture();
+      const area = map.areas[0]!;
+      const extra = Array.from({ length: n }, (_, k) => iss(`DEMO-${20 + k}`, 5));
+      area.epics[1]!.issues.push(...extra);
+      area.issues.push(...extra);
+      return body(map);
+    };
+    const bar = (n: number, lang: "en" | "no") =>
+      areaPaneHtml(withOpen(n), ctx({ lang, prefs: { days: 60, withoutMe: false } }), "billing", "/wiki?wiki=fag")
+        .match(/data-area-epic="DEMO-11">[\s\S]*?<span class="wiki-area-bar"[^>]*>/)![0];
+    for (const [n, lang, words] of [
+      [1, "no", "1 ferdig · 1 under arbeid · 1 åpen"],
+      [2, "no", "1 ferdig · 1 under arbeid · 2 åpne"],
+      [1, "en", "1 done · 1 in progress · 1 open"],
+      [2, "en", "1 done · 1 in progress · 2 open"],
+    ] as const) {
+      expect(bar(n, lang)).toContain(`aria-label="${words}"`);
+      expect(bar(n, lang)).toContain(`title="${words}"`);
+    }
   });
 
   test("a «Whole wiki» row does not call every wiki-wide effort maintenance", () => {
