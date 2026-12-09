@@ -427,6 +427,19 @@ async function hueOf(loc: Locator, prop: "color" | "backgroundColor"): Promise<n
 }
 const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 
+/** An element's border box, its borders, and its text's glyph box (a Range over its contents), in px. */
+async function boxes(loc: Locator) {
+  return loc.evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const t = r.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const border = { x: parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth), y: parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) };
+    return { w: b.width, h: b.height, left: b.left, right: b.right, top: b.top, bottom: b.bottom, border, textW: t.width, textH: t.height, textLeft: t.left, textRight: t.right, textTop: t.top, textBottom: t.bottom };
+  });
+}
+
 /** The OS scheme (System's palettes) and the two explicit bases. */
 const MODES = [
   { name: "system dark", scheme: "dark", attr: null },
@@ -447,12 +460,22 @@ for (const m of MODES) {
       expect.soft(await av.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(10);
       expect.soft(await paintedContrast(av)).toBeGreaterThanOrEqual(4.5);
       expect.soft(await edgeContrast(av)).toBeGreaterThanOrEqual(3);
+      // Geometry: a box of at least 20px that holds its initials unclipped.
+      const g = await boxes(av);
+      expect.soft(Math.min(g.w, g.h), "avatar box").toBeGreaterThanOrEqual(20);
+      expect.soft(g.textLeft, "initials inside the box").toBeGreaterThanOrEqual(g.left);
+      expect.soft(g.textRight, "initials inside the box").toBeLessThanOrEqual(g.right);
+      expect.soft(g.textTop, "initials inside the box").toBeGreaterThanOrEqual(g.top);
+      expect.soft(g.textBottom, "initials inside the box").toBeLessThanOrEqual(g.bottom);
     }
     for (const state of ["proposed", "active"]) {
       const chip = page.locator(`#wikiAreaPage [data-area-col="work"] .wiki-wm-state.wm-state-${state}`).first();
       await expect(chip).toBeVisible();
       expect.soft(await paintedContrast(chip)).toBeGreaterThanOrEqual(4.5);
       expect.soft(await edgeContrast(chip)).toBeGreaterThanOrEqual(3);
+      // The ring adds its 1px a side and no vertical padding: the chip is its text line plus the ring.
+      const g = await boxes(chip);
+      expect.soft(g.h, "chip height").toBeLessThanOrEqual(g.textH + g.border.y + 0.5);
     }
     const bar = card(page, "billing").locator(".wiki-area-bar");
     const [done, work, open] = await Promise.all(["done", "work", "open"].map((k) => hueOf(bar.locator(`i.${k}`), "backgroundColor")));
@@ -473,6 +496,13 @@ for (const m of MODES.slice(0, 2)) {
     expect(await mark()).toBe('"▸" / ""');
     expect(await summary.evaluate((el) => getComputedStyle(el, "::before").color)).toBe(await token(page, "--text-soft"));
     await expect(summary.locator("a")).toHaveCount(0);
+    // The ▸ mark ends before the Jira key starts.
+    const markBox = await summary.evaluate((el) => {
+      const b = getComputedStyle(el, "::before");
+      return { right: el.getBoundingClientRect().left + parseFloat(b.left) + parseFloat(b.width), w: parseFloat(b.width) };
+    });
+    expect(markBox.w, "the mark has a width").toBeGreaterThan(0);
+    expect((await boxes(summary.locator(".wiki-area-key"))).textLeft, "the key starts after the mark").toBeGreaterThanOrEqual(markBox.right);
     // The keyboard opens it, and the epic's page link is then a plain link in the body.
     await summary.focus();
     await page.keyboard.press("Enter");

@@ -285,6 +285,14 @@ describe("the pane", () => {
     expect(epic.slice(epic.indexOf("</summary>"))).toContain('data-relpath="sources/jira/DEMO-11.md">DEMO-11</a>');
   });
 
+  test("an epic with no page has no page link in its body", () => {
+    // 60 d brings DEMO-10 (its one issue is 45 d old) into view; ctx's keyPage has no page for it.
+    const html = areaPaneHtml(body(), ctx({ prefs: { days: 60, withoutMe: false } }), "billing", "/wiki?wiki=fag");
+    const epic = html.match(/<details class="wiki-area-epic" data-area-epic="DEMO-10">[\s\S]*?<\/details>/)![0];
+    expect(epic).not.toContain("wiki-area-epic-page");
+    expect(html.match(/<details class="wiki-area-epic" data-area-epic="DEMO-11">[\s\S]*?<\/details>/)![0]).toContain("wiki-area-epic-page");
+  });
+
   test("an id the map does not hold lists the areas", () => {
     const html = areaPaneHtml(body(), ctx(), "nope", "/wiki?wiki=fag");
     expect(html).toContain('data-area-status="unknown"');
