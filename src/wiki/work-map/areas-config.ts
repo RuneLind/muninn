@@ -78,6 +78,12 @@ export interface AreasConfig {
   };
 }
 
+/** How tags, words, stop words and the text they are matched against compare:
+ *  NFC (macOS hands back NFD), then lower case. */
+export function foldText(s: string): string {
+  return s.normalize("NFC").toLowerCase();
+}
+
 /** The `areas` block of a parsed `.wiki-reader.json`, or why it is unusable. */
 export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: false, reason: ".wiki-reader.json has no areas block" };
@@ -114,7 +120,7 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
     config: {
       workWiki: b.workWiki,
       folders,
-      areas: b.areas.map((a) => ({ ...a, tags: a.tags.map((t) => t.toLowerCase()) })),
+      areas: b.areas.map((a) => ({ ...a, tags: a.tags.map(foldText), words: a.words.map(foldText) })),
       fallback: b.fallback,
       wholeWiki: [...new Set(b.wholeWiki)],
       catchAllEpics: catchAll,
@@ -126,7 +132,7 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
         epicTypes: b.jira.epicTypes,
         doneStatuses: new Set(b.jira.doneStatuses),
       },
-      logJoin: { ...b.logJoin, stopWords: new Set(b.logJoin.stopWords.map((w) => w.toLowerCase())) },
+      logJoin: { ...b.logJoin, stopWords: new Set(b.logJoin.stopWords.map(foldText)) },
     },
   };
 }

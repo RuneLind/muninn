@@ -48,7 +48,7 @@ const epic = z.object({
   key: z.string(),
   summary: z.string(),
   status: z.string(),
-  /** The efforts sharing a Jira key with the epic or its issues. */
+  /** The efforts sharing a Jira key with the epic or its issues; a «Whole wiki» one never (D6). */
   efforts: z.array(z.string()),
   /** The epic's issues in the window, newest first (an issue's own area may differ). */
   issues: z.array(issue),

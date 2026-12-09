@@ -25,11 +25,11 @@
  * A majority tie goes to the area first in configured order.
  */
 
-import { readSisters, resolveCrossWikiPath, type CrossWikiTarget } from "../cross-wiki.ts";
+import { resolveCrossWikiPath, resolveTwins, type CrossWikiTarget } from "../cross-wiki.ts";
 import { splitFrontmatter } from "../page-text.ts";
 import { parseFrontmatter } from "../store.ts";
 import { parseIssueUpdated } from "../trackers/jira-lookup.ts";
-import type { AreasConfig } from "./areas-config.ts";
+import { foldText, type AreasConfig } from "./areas-config.ts";
 import {
   AREAS_JIRA_WINDOW_DAYS,
   AREAS_LOG_WINDOW_DAYS,
@@ -213,9 +213,12 @@ function storedIssue(i: Issue): AreasIssue {
 }
 
 // Path tokens: a fag-wiki path ends at the first `.md`/`.mdx` that names a page,
-// before any of these; it starts after the last of these before its root.
+// before any of these. It starts after the last character before its root that
+// no path segment holds (so `**`, `Kilde:`, `file://`, `,` and `=` cut it), with
+// leading `_` (markdown emphasis) dropped; the matcher then needs its spelling
+// at the token's start or after a `/` (D9), so `x-root/` never matches `root/`.
 const PATH_END = /[)\]\n`"|]/;
-const PATH_START = /[\s()[\]<>`"'|]/;
+const PATH_CHAR = /[\p{L}\p{M}\p{N}/._~-]/u;
 
 /** Every fag page a work-wiki page's text names by path, through the matcher. */
 export function fagPathsIn(text: string, targets: readonly CrossWikiTarget[]): string[] {
@@ -226,7 +229,8 @@ export function fagPathsIn(text: string, targets: readonly CrossWikiTarget[]): s
       const needle = `${spelling}/`;
       for (let at = t.indexOf(needle); at !== -1; at = t.indexOf(needle, at + 1)) {
         let start = at;
-        while (start > 0 && !PATH_START.test(t[start - 1]!)) start--;
+        while (start > 0 && PATH_CHAR.test(t[start - 1]!)) start--;
+        while (start < at && t[start] === "_") start++;
         const from = at + needle.length;
         let stop = from;
         while (stop < t.length && !PATH_END.test(t[stop]!)) stop++;
@@ -269,12 +273,12 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   const isFag = new Set(fag.map((p) => p.relPath));
   const fagByTitle = new Map<string, string>();
   for (const p of fag) {
-    fagByTitle.set(p.title.toLowerCase(), p.relPath);
-    fagByTitle.set(p.relPath.split("/").pop()!.replace(/\.md$/, "").toLowerCase(), p.relPath);
+    fagByTitle.set(foldText(p.title), p.relPath);
+    fagByTitle.set(foldText(p.relPath.split("/").pop()!.replace(/\.md$/, "")), p.relPath);
   }
 
   const areaOfText = (text: string): string | null => {
-    const t = ` ${text.toLowerCase()} `;
+    const t = ` ${foldText(text)} `;
     return config.areas.find((a) => a.words.some((w) => t.includes(w)))?.id ?? null;
   };
   const pageArea = new Map<string, string>();
@@ -284,9 +288,9 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
       if (areaIds.includes(p.area)) area = p.area;
       else warnings.push(`${p.relPath}: area: ${p.area} is not a configured area; placed by the rules.`);
     }
-    area ??= config.areas.find((a) => p.tags.some((t) => a.tags.includes(t.toLowerCase())))?.id;
+    area ??= config.areas.find((a) => p.tags.some((t) => a.tags.includes(foldText(t))))?.id;
     if (area === undefined) {
-      const t = p.title.toLowerCase();
+      const t = foldText(p.title);
       area = config.areas.find((a) => a.words.some((w) => t.includes(w)))?.id;
     }
     pageArea.set(p.relPath, area ?? config.fallback);
@@ -314,7 +318,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
     const m = /^## \[(\d{4}-\d{2}-\d{2})\] (\w[\w-]*) \| (.*)/.exec(part);
     if (!m) continue;
     if (windowEnd - Date.parse(m[1]!) > AREAS_LOG_WINDOW_DAYS * DAY_MS) continue;
-    const links = [...part.matchAll(/\[\[([^\]|#]+)/g)].map((x) => fagByTitle.get(x[1]!.trim().toLowerCase())).filter((r): r is string => !!r);
+    const links = [...part.matchAll(/\[\[([^\]|#]+)/g)].map((x) => fagByTitle.get(foldText(x[1]!.trim()))).filter((r): r is string => !!r);
     log.push({ date: m[1]!, kind: m[2]!, title: m[3]!.trim(), pages: [...new Set(links)], jira: keysIn(part, keyRe) });
   }
 
@@ -359,10 +363,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
     for (const id of e.pageIds) {
       const text = input.workPages.get(id);
       if (text === undefined) continue;
-      for (const sister of readSisters(text)) {
-        const hit = resolveCrossWikiPath(sister, input.targets);
-        if (hit?.kind === "page") add(hit.page.relPath, "sister");
-      }
+      for (const twin of resolveTwins(text, input.targets)) add(twin.relPath, "sister");
       for (const rel of fagPathsIn(text, input.targets)) add(rel, "path");
       const head = splitFrontmatter(text.replace(/\r\n/g, "\n")).frontmatter ?? "";
       const title = scalar(parseFrontmatter(text), "title") || id.split("/").pop()!;
@@ -375,12 +376,12 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   // ── log → effort: one owner per entry, by score ──────────────────────────
   const j = config.logJoin;
   const tokensOf = (e: Eff) => {
-    const raw = [e.name, ...e.aliases, e.id].flatMap((a) => a.toLowerCase().split(/[\s—–\-()]+/));
+    const raw = [e.name, ...e.aliases, e.id].flatMap((a) => foldText(a).split(/[\s—–\-()]+/));
     return [...new Set(raw.filter((t) => t.length >= j.minTokenLength && !/^\d+$/.test(t) && !j.stopWords.has(t)))];
   };
   const effTokens = new Map(efforts.map((e) => [e.id, tokensOf(e)]));
   for (const entry of log) {
-    const title = entry.title.toLowerCase();
+    const title = foldText(entry.title);
     const titleKeys = keysIn(entry.title, keyRe);
     let best: Eff | null = null;
     let bestScore = 0;
@@ -433,7 +434,8 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
       key: g.key,
       summary: g.summary,
       status: issues.get(g.key)?.status ?? "",
-      efforts: efforts.filter((e) => e.keys.some((k) => keySet.has(k))).map((e) => e.id),
+      // D6: a «Whole wiki» effort is never inside an area, an epic's list included.
+      efforts: efforts.filter((e) => !whole.has(e.id) && e.keys.some((k) => keySet.has(k))).map((e) => e.id),
       issues: g.issues.map(storedIssue),
       area,
       newest: g.issues[0]?.updatedMs ?? -Infinity,

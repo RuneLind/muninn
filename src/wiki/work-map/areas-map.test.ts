@@ -332,6 +332,76 @@ describe("buildAreasMap", () => {
     expect(fagPathsIn("see notfagwiki/topics/Apple pie.md", [target])).toEqual([]);
     expect(fagPathsIn("see fagwiki/topics/Nope.md", [target])).toEqual([]);
   });
+
+  test("fagPathsIn cuts a path at any character no path holds: emphasis, a label, a file URL, a list", () => {
+    const target = fagTarget(["concepts/a.md", "concepts/b.md"]);
+    const paths = (text: string) => fagPathsIn(text, [target]);
+    expect(paths("**fagwiki/concepts/a.md**")).toEqual(["concepts/a.md"]);
+    expect(paths("_fagwiki/concepts/a.md_")).toEqual(["concepts/a.md"]);
+    expect(paths("Kilde:fagwiki/concepts/a.md")).toEqual(["concepts/a.md"]);
+    expect(paths("path=fagwiki/concepts/a.md")).toEqual(["concepts/a.md"]);
+    expect(paths("file:///home/u/src/fagwiki/concepts/a.md")).toEqual(["concepts/a.md"]);
+    expect(paths("fagwiki/concepts/a.md,fagwiki/concepts/b.md")).toEqual(["concepts/a.md", "concepts/b.md"]);
+    expect(paths("fagwiki/concepts/a.md;fagwiki/concepts/b.md")).toEqual(["concepts/a.md", "concepts/b.md"]);
+    // A path character before the spelling makes it another directory: no substring match.
+    expect(paths("my_fagwiki/concepts/a.md")).toEqual([]);
+    expect(paths("x-fagwiki/concepts/a.md")).toEqual([]);
+    expect(paths("x.fagwiki/concepts/a.md")).toEqual([]);
+    // A root tail still needs the text before it to name the root.
+    const tailed: CrossWikiTarget = { ...target, rootTail: { tail: "fagwiki", root: "/home/u/src/fagwiki" } };
+    expect(fagPathsIn("file:///home/u/src/fagwiki/concepts/a.md", [tailed])).toEqual(["concepts/a.md"]);
+    expect(fagPathsIn("file:///home/other/fagwiki/concepts/a.md", [tailed])).toEqual([]);
+  });
+
+  test("configured words with capitals or another normal form match a title (case and NFC folded)", () => {
+    const cfg = config({
+      areas: [
+        { id: "alpha", name: "Alpha", tags: ["Ålpha".normalize("NFD")], words: ["EØS"] },
+        { id: "gamma", name: "Gamma", tags: [], words: ["Grape"] },
+      ],
+      fallback: "gamma",
+      logJoin: { ...AREAS_BLOCK.logJoin, stopWords: ["Générique".normalize("NFD")] },
+    });
+    expect(cfg.areas[0]!.words).toEqual(["eøs"]);
+    expect(cfg.areas[0]!.tags).toEqual(["ålpha"]);
+    expect([...cfg.logJoin.stopWords]).toEqual(["générique"]);
+    const pages = [
+      { relPath: "topics/EØS-regler.md", text: page('title: "EØS-regler"') },
+      { relPath: "topics/Tagged.md", text: page('title: "Tagged"\ntags: [ÅLPHA]') },
+    ];
+    const { map } = buildAreasMap(inputs({ config: cfg, pages, targets: [fagTarget(pages.map((p) => p.relPath))] }));
+    expect(area(map, "alpha").pages).toEqual(["topics/EØS-regler.md", "topics/Tagged.md"]);
+  });
+
+  test("the log join folds an effort's name and the entry title alike (an NFD name meets an NFC title)", () => {
+    const base = workMap();
+    const names: Record<string, string> = { "pie-work": "Sénsibilité drive", "pastry-twin": "Réglementation work".normalize("NFD") };
+    const efforts = base.efforts.map((e) => (names[e.id] ? { ...e, name: names[e.id]! } : e));
+    const logText = [
+      "# Log",
+      "",
+      "## [2026-11-25] update | RÉGLEMENTATION notes",
+      "Touched [[Somebody]].",
+      "",
+      `## [2026-11-24] update | ${"SÉNSIBILITÉ notes".normalize("NFD")}`,
+      "Touched [[Somebody]].",
+    ].join("\n");
+    const { map } = buildAreasMap(inputs({ workMap: { ...base, efforts }, logText }));
+    expect(map.areas.flatMap((a) => a.log.map((l) => l.effort ?? null))).toEqual(["pastry-twin", "pie-work"]);
+    // A [[link]] finds its page whatever the normal form either is written in.
+    const pages = [{ relPath: "people/Café.md", text: page('title: "Café"') }];
+    const linked = buildAreasMap(inputs({ pages, logText: `# Log\n\n## [2026-11-25] update | x\nTouched [[${"CAFÉ".normalize("NFD")}]].` })).map;
+    expect(area(linked, "gamma").log.map((l) => l.pages)).toEqual([["people/Café.md"]]);
+  });
+
+  test("a Whole wiki effort sharing an epic's key is never in that epic's efforts (D6)", () => {
+    const base = workMap();
+    const efforts = base.efforts.map((e) => (e.id === "upkeep" ? { ...e, pages: [{ id: "plans/upkeep.mdx", role: "plan" as const }] } : e));
+    const workPages = new Map(Object.entries({ ...WORK_PAGES, "plans/upkeep.mdx": page('title: "Upkeep PROJ-101"') }));
+    const { map } = buildAreasMap(inputs({ workMap: { ...base, efforts }, workPages }));
+    expect(map.areas.flatMap((a) => a.epics.flatMap((e) => e.efforts))).toEqual(["pie-work"]);
+    expect(map.wholeWiki.map((e) => e.id)).toEqual(["upkeep"]);
+  });
 });
 
 // ── the run, the POST and the GET ───────────────────────────────────────────
