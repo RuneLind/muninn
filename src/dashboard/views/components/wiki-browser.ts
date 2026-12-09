@@ -2150,8 +2150,9 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   if (currentArticle) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
   // Shape-checked thread by thread in `openThreadCards` (`usableThreads`).
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
-  // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`).
-  setWorkMapRunAt(workSurfaceRunAt(data.workMap));
+  // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`),
+  // and an areas wiki has no work surface whatever kind its stored map is.
+  setWorkMapRunAt(workSurfaceRunAt(data.workMap, data.areasWiki === true));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.

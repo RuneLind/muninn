@@ -48,11 +48,16 @@ export interface AreasDeps {
 let deps!: AreasDeps;
 
 /** The listing's word on this wiki: declared an areas wiki, or holding an
- *  areas map, and the map's run time (the cache key: a new run refetches). */
-let listing: { wiki: string; on: boolean; runAt: number | null } = { wiki: "", on: false, runAt: null };
+ *  areas map, and the map's run time (the cache key: a new run refetches).
+ *  `otherKind`: declared areas, but the stored map is another kind. */
+let listing: { wiki: string; on: boolean; runAt: number | null; otherKind: string | null } = { wiki: "", on: false, runAt: null, otherKind: null };
 /** The answer for one listing key, or the GET in flight for it. */
 let cache: { key: string; state: AreasRailState } | null = null;
 let inFlight: string | null = null;
+/** The last map a GET answered, per wiki: kept on screen (rail and pane)
+ *  while a new key's GET is out and when it fails, as the effort page keeps
+ *  its effort through a background re-join. */
+let lastMap: { wiki: string; state: Extract<AreasRailState, { kind: "map" }> } | null = null;
 /** The area the pane shows and its `enterView` token. */
 let areaOpen: { id: string; view: number } | null = null;
 
@@ -90,19 +95,33 @@ export function areasWikiOn(): boolean {
  *  areas marker, and the marker's run time. */
 export function setAreasListing(declared: boolean, marker: { runAt?: unknown; kind?: unknown } | undefined): void {
   const isAreas = marker?.kind === "areas";
-  listing = { wiki: deps.WIKI(), on: declared || isAreas, runAt: isAreas && typeof marker!.runAt === "number" ? marker!.runAt : null };
+  const stored = marker && typeof marker.runAt === "number" && !isAreas ? (typeof marker.kind === "string" ? marker.kind : "work") : null;
+  listing = {
+    wiki: deps.WIKI(),
+    on: declared || isAreas,
+    runAt: isAreas && typeof marker!.runAt === "number" ? marker!.runAt : null,
+    otherKind: declared ? stored : null,
+  };
 }
 
 function cacheKey(): string {
   return `${listing.wiki}|${listing.runAt ?? "none"}`;
 }
 
-/** The section's state now; starts the GET when none is cached for this key. */
+/** The section's state now; starts the GET when none is cached for this key.
+ *  The last map stays drawn while the GET is out, and after it fails (marked
+ *  stale); only a settled answer replaces it. */
 function currentState(): AreasRailState {
+  // A map of another kind is no areas map: nothing to fetch (the GET answers it as none).
+  if (listing.otherKind !== null) return { kind: "other-kind", stored: listing.otherKind };
   const key = cacheKey();
-  if (cache?.key === key) return cache.state;
+  const kept = lastMap?.wiki === listing.wiki ? lastMap.state : null;
+  if (cache?.key === key) {
+    if (kept && (cache.state.kind === "error" || cache.state.kind === "map-error")) return { ...kept, stale: true };
+    return cache.state;
+  }
   if (inFlight !== key) fetchAreas(key);
-  return { kind: "loading" };
+  return kept ?? { kind: "loading" };
 }
 
 function fetchAreas(key: string): void {
@@ -112,6 +131,7 @@ function fetchAreas(key: string): void {
     inFlight = null;
     if (key !== cacheKey()) return;
     cache = { key, state };
+    if (state.kind === "map") lastMap = { wiki: listing.wiki, state };
     deps.renderList();
     repaintArea();
   };
@@ -224,7 +244,8 @@ function paintArea(background: boolean): void {
   const wrap = document.getElementById("articleWrap");
   const id = shownArea();
   if (!wrap || id === null) return;
-  const state: AreasRailState = areasWikiOn() ? currentState() : { kind: "no-map" };
+  // A wiki that is no areas wiki (or the read slice) has no areas to show: not «no map yet».
+  const state: AreasRailState = areasWikiOn() ? currentState() : { kind: "not-areas" };
   const html =
     state.kind === "map"
       ? areaPaneHtml(state.body, ctx(state.body.map.workWiki.name), id, deps.currentStartUrl())
@@ -287,7 +308,8 @@ export function initAreas(d: AreasDeps): void {
 
 /** For tests: forget the state. */
 export function resetAreasForTest(): void {
-  listing = { wiki: "", on: false, runAt: null };
+  listing = { wiki: "", on: false, runAt: null, otherKind: null };
+  lastMap = null;
   cache = null;
   inFlight = null;
   areaOpen = null;

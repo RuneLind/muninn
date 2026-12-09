@@ -12,12 +12,15 @@
  *     the rail and the pane at once.
  *  3. **Effort links**: an effort of a registered work wiki opens its
  *     `?effort=` page there; an unregistered one is plain text.
- *  4. **No map** and an **unreadable map** say different things.
- *  5. **A work wiki** keeps its effort rail and draws no Areas section.
+ *  4. **No map** and an **unreadable map** say different things; a **work map
+ *     left under an areas config** says it is another kind and draws no work
+ *     surface.
+ *  5. **A work wiki** keeps its effort rail and draws no Areas section; its
+ *     `?area=` says it has no areas, not «no map yet».
  *  6. The selected card and the status bar paint the theme's tokens, read off
  *     a body probe, in light and dark.
  *
- * One muninn on its own port over five temp wikis; `WIKI_ANSWER_OWNER` is a
+ * One muninn on its own port over six temp wikis; `WIKI_ANSWER_OWNER` is a
  * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
  */
 
@@ -47,6 +50,8 @@ const FAG = "e2e-ar-fag";
 const EN = "e2e-ar-en";
 const NOMAP = "e2e-ar-nomap";
 const BAD = "e2e-ar-bad";
+/** Declares areas, but its stored map is still a work map. */
+const STALE = "e2e-ar-stale";
 const OWNER = "Ada Admin";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -121,13 +126,13 @@ function areasMapJson(runAtMs: number, workWiki: string): string {
 
 test.beforeAll(async () => {
   const runAt = Date.now() - 2 * HOUR;
-  for (const name of [WORK, FAG, EN, NOMAP, BAD]) roots[name] = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
+  for (const name of [WORK, FAG, EN, NOMAP, BAD, STALE]) roots[name] = await mkdtemp(path.join(tmpdir(), `muninn-e2e-${name}-`));
   await mkdir(path.join(roots[WORK]!, "plans"), { recursive: true });
   for (const [rel, title] of [["plans/invoices.mdx", "Invoice plan"], ["plans/ledger.mdx", "Ledger plan"], ["plans/sweep.mdx", "Sweep plan"]] as const) {
     await writeFile(path.join(roots[WORK]!, rel), md(title, "plan_status: in-flight\n"), "utf8");
   }
   await writeFile(path.join(roots[WORK]!, ".work-map.json"), workMapJson(runAt), "utf8");
-  for (const name of [FAG, EN, NOMAP, BAD]) {
+  for (const name of [FAG, EN, NOMAP, BAD, STALE]) {
     await mkdir(path.join(roots[name]!, "concepts"), { recursive: true });
     await mkdir(path.join(roots[name]!, "sources/jira"), { recursive: true });
     await writeFile(path.join(roots[name]!, "concepts/Invoice.md"), md("Invoice"), "utf8");
@@ -142,6 +147,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(roots[FAG]!, ".work-map.json"), areasMapJson(runAt, WORK), "utf8");
   await writeFile(path.join(roots[EN]!, ".work-map.json"), areasMapJson(runAt, "unregistered-wiki"), "utf8");
   await writeFile(path.join(roots[BAD]!, ".work-map.json"), "{ not json", "utf8");
+  await writeFile(path.join(roots[STALE]!, ".work-map.json"), workMapJson(runAt), "utf8");
   await assertPortFree(PORT);
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -154,7 +160,7 @@ test.beforeAll(async () => {
       WORK_MAP_WIKIS: "",
       WIKI_DIR: "",
       WIKI_ANSWER_OWNER: `${OWNER} (Z999999)`,
-      WIKI_EXTRA: [WORK, FAG, EN, NOMAP, BAD].map((n) => `${n}=${roots[n]}`).join(","),
+      WIKI_EXTRA: [WORK, FAG, EN, NOMAP, BAD, STALE].map((n) => `${n}=${roots[n]}`).join(","),
     },
     stdio: "ignore",
     detached: true,
@@ -268,6 +274,24 @@ test("no areas map yet and an unreadable map say different things", async ({ pag
   await page.goto(`${BASE}/wiki?wiki=${BAD}`);
   await expect(page.locator('#wikiList [data-areas-state="map-error"]')).toContainText("Kunne ikke lese områdekartet");
   await expect(page.locator('#wikiList [data-areas-state="no-map"]')).toHaveCount(0);
+});
+
+test("a work map left under an areas config says it is another kind and draws no work surface", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${STALE}`);
+  await expect(page.locator('#wikiList [data-areas-state="other-kind"]')).toContainText("et arbeidskart, ikke et områdekart");
+  await expect(page.locator('#wikiList [data-areas-state="no-map"]')).toHaveCount(0);
+  await expect(page.locator("#wikiWorkCard")).toBeHidden();
+  await expect(page.locator("#wikiList .wiki-list-group.effort")).toHaveCount(0);
+});
+
+test("?area= on a work wiki says it has no areas, not «no map yet», and leads back", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${WORK}&area=billing`);
+  const pane = page.locator('#wikiAreaPage[data-area-status="not-areas"]');
+  await expect(pane).toContainText("This wiki has no areas.");
+  await expect(pane).not.toContainText("No areas map yet");
+  await pane.locator("a[data-area-back]").click();
+  await expect(page.locator("#wikiAreaPage")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/area=/);
 });
 
 test("a work wiki keeps its effort rail and draws no Areas section", async ({ page }) => {

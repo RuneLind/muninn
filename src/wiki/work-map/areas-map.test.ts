@@ -813,6 +813,11 @@ describe("an areas map is no work map; a themes map keeps its handling", () => {
     expect(workSurfaceRunAt(areasField)).toBeNull();
     expect(workSurfaceRunAt({ runAt: 5 })).toBe(5);
     expect(workSurfaceRunAt({ runAt: 5, kind: "later-kind" })).toBeNull();
+    // A wiki whose reader config declares areas has no work surface, whatever
+    // kind its stored map is (a work map left from before the switch).
+    expect(workSurfaceRunAt({ runAt: 5 }, true)).toBeNull();
+    expect(workSurfaceRunAt(themesField, true)).toBeNull();
+    expect(workSurfaceRunAt({ runAt: 5 }, false)).toBe(5);
 
     // The routes.
     const deps = {

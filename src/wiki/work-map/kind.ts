@@ -19,9 +19,11 @@ export type WorkSurfaceKind = Exclude<WorkMapKind, "areas">;
 
 /** The listing's `workMap` marker as the work surfaces read it: its `runAt`
  *  for a work or themes map (a work map's marker carries no `kind`), null for
- *  any other kind, so an `areas` map shows no Your work card. */
-export function workSurfaceRunAt(field: { runAt?: unknown; kind?: unknown } | null | undefined): number | null {
-  if (!field || typeof field.runAt !== "number") return null;
+ *  any other kind, so an `areas` map shows no Your work card. Null too on a
+ *  wiki whose reader config declares areas (`areasWiki`): the declared kind
+ *  wins over a work map left from before the switch. */
+export function workSurfaceRunAt(field: { runAt?: unknown; kind?: unknown } | null | undefined, areasWiki = false): number | null {
+  if (areasWiki || !field || typeof field.runAt !== "number") return null;
   if (field.kind === undefined) return field.runAt;
   return typeof field.kind === "string" && (WORK_SURFACE_KINDS as readonly string[]).includes(field.kind) ? field.runAt : null;
 }
