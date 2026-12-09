@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.ts";
@@ -21,7 +21,8 @@ import { triageScope } from "../decision-triage/scope.ts";
 import { buildAreasMap, fagPathsIn, sourcesJiraKeys, type AreasInputs } from "./areas-build.ts";
 import { areasConfigFromReaderText, parseAreasConfig } from "./areas-config.ts";
 import { parseAreasMap, type AreasMap } from "./areas-schema.ts";
-import { workSurfaceRunAt } from "./kind.ts";
+import { dryRunDeps } from "./dry-run.ts";
+import { workMapKindFromReaderText, workSurfaceRunAt } from "./kind.ts";
 import { __resetWorkMapListingCacheForTest, workMapListingField } from "./listing.ts";
 import { workMapDue } from "./loop.ts";
 import { previousMapOf, readMapFile } from "./map-file.ts";
@@ -197,6 +198,15 @@ const area = (map: AreasMap, id: string) => map.areas.find((a) => a.id === id)!;
 // ── config ──────────────────────────────────────────────────────────────────
 
 describe("the areas config", () => {
+  test("a .wiki-reader.json with a leading BOM parses, for the kind and the areas block alike; no source here spells the BOM as a raw character", () => {
+    const text = `\uFEFF${JSON.stringify({ workMap: { kind: "areas" }, areas: AREAS_BLOCK })}`;
+    expect(workMapKindFromReaderText(text)).toEqual({ ok: true, kind: "areas" });
+    const parsed = areasConfigFromReaderText(text);
+    expect(parsed.ok && parsed.config.areas.map((a) => a.id)).toEqual(["alpha", "beta", "gamma"]);
+    const raw = readdirSync(import.meta.dir).filter((n) => n.endsWith(".ts") && readFileSync(path.join(import.meta.dir, n), "utf8").includes("\uFEFF"));
+    expect(raw).toEqual([]);
+  });
+
   test("parses the block, folds tags, compiles the catch-all patterns", () => {
     const c = config();
     expect(c.areas.map((a) => a.id)).toEqual(["alpha", "beta", "gamma"]);
@@ -549,6 +559,54 @@ describe("the areas run", () => {
     const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
     expect(area(stored, "alpha").pages).toContain("topics/Apple pie.md");
     expect(area(stored, "alpha").efforts[0]!.pages[0]).toEqual({ relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] });
+  });
+});
+
+describe("the dry runs build an areas map", () => {
+  const REPO = path.resolve(import.meta.dir, "../../..");
+  const callModel = async (): Promise<never> => {
+    throw new Error("an areas run never calls the model");
+  };
+
+  test("dryRunDeps with the registry and the snapshot folder runs the areas kind; --config stands in for the wiki's own block", async () => {
+    const w = realWikis();
+    const entry = { name: "fag", root: w.fagRoot, source: "extra" as const };
+    const base = { entry, registry: w.deps.registry(), jiraSnapshotDir: w.jiraDir, model: "m", profile: "default" as const, now: () => NOW, callModel };
+    const out = path.join(w.tmp, "out", "areas.json");
+    expect(await startWorkMapRun("fag", dryRunDeps({ ...base, out })).promise).toMatchObject({ outcome: "ok" });
+    expect(readMapFile(await Bun.file(out).text())?.kind).toBe("areas");
+    expect(await Bun.file(path.join(w.fagRoot, ".work-map.json")).exists()).toBe(false);
+
+    __resetWorkMapRunsForTest();
+    const cfg = path.join(w.tmp, "reader.json");
+    writeFileSync(cfg, await Bun.file(path.join(w.fagRoot, ".wiki-reader.json")).text());
+    rmSync(path.join(w.fagRoot, ".wiki-reader.json"));
+    const out2 = path.join(w.tmp, "out", "areas2.json");
+    expect(await startWorkMapRun("fag", dryRunDeps({ ...base, out: out2, readerConfig: cfg })).promise).toMatchObject({ outcome: "ok" });
+    expect(await Bun.file(out2).text()).toBe(await Bun.file(out).text());
+  });
+
+  test("scripts/areas-dry-run.ts: the clock is the work map's runAtMs; an unreadable work map is a refusal, not a crash", () => {
+    const w = realWikis();
+    const out = path.join(w.tmp, "areas.json");
+    const run = () =>
+      Bun.spawnSync(["bun", "--no-env-file", "scripts/areas-dry-run.ts", "--wiki", "fag", "--jira", w.jiraDir, "--out", out, `fag=${w.fagRoot}`, `code=${w.codeRoot}`], {
+        cwd: REPO,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const ok = run();
+    expect(ok.stderr.toString()).toBe("");
+    expect(ok.exitCode).toBe(0);
+    const map = parseAreasMap(readFileSync(out, "utf8"))!;
+    expect(map.runAtMs).toBe(NOW - DAY);
+    expect(map.workWiki.runAtMs).toBe(NOW - DAY);
+
+    writeFileSync(path.join(w.codeRoot, ".work-map.json"), "{ not json");
+    const bad = run();
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr.toString()).toContain("refused: code has no readable work map");
+    expect(bad.stderr.toString()).not.toContain("SyntaxError");
   });
 });
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 /**
  * Build an `areas` work map (plan `muninn-fag-wiki-areas`, P3) without the
- * writer: the real loader and rules (`src/wiki/work-map/areas-run.ts`,
- * `areas-build.ts`), the map written to `--out` (refused inside the wiki root)
- * and per-area counts printed. Nothing is committed, no state file is touched,
- * no model is called.
+ * writer: the real organize run through `dryRunDeps` (`src/wiki/work-map/dry-run.ts`),
+ * the map written to `--out` (refused inside the wiki root) and per-area counts
+ * printed. Nothing is committed, no state file is touched, no model is called.
+ * Needs no `.env` and no registry of its own: the registry is the arguments.
+ * `scripts/work-map-dry-run.ts --wiki <name>` runs the same kind from this
+ * checkout's registry and `WIKI_JIRA_SNAPSHOT_DIR`.
  *
  *   bun --no-env-file scripts/areas-dry-run.ts --wiki <name> --jira <dir> --out <file>
  *     [--config <file>]   a `.wiki-reader.json` to read the areas block from, in place
@@ -16,13 +18,16 @@
  *                         wikis, then WIKI_EXTRA): a root's tail depends on all of them
  */
 
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { areasConfigFromReaderText } from "../src/wiki/work-map/areas-config.ts";
-import { buildAreasMap } from "../src/wiki/work-map/areas-build.ts";
-import { loadAreasInputs } from "../src/wiki/work-map/areas-run.ts";
-import { isInsideDir } from "../src/wiki/work-map/dry-run.ts";
+import { parseAreasMap } from "../src/wiki/work-map/areas-schema.ts";
+import { dryRunDeps } from "../src/wiki/work-map/dry-run.ts";
+import { workMapKindFromReaderText } from "../src/wiki/work-map/kind.ts";
+import { readMapFile } from "../src/wiki/work-map/map-file.ts";
+import { startWorkMapRun, WIKI_READER_FILE } from "../src/wiki/work-map/run.ts";
+import { WORK_MAP_FILE } from "../src/wiki/work-map/write.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -31,15 +36,11 @@ const { values, positionals } = parseArgs({
 const registry = positionals.map((a) => {
   const eq = a.indexOf("=");
   if (eq <= 0) throw new Error(`expected <name>=<root>, got "${a}"`);
-  return { name: a.slice(0, eq), root: path.resolve(a.slice(eq + 1)) };
+  return { name: a.slice(0, eq), root: path.resolve(a.slice(eq + 1)), source: "extra" as const };
 });
 const entry = registry.find((e) => e.name.toLowerCase() === values.wiki?.toLowerCase());
 if (!entry || !values.jira || !values.out) {
   console.error("usage: bun --no-env-file scripts/areas-dry-run.ts --wiki <name> --jira <dir> --out <file> [--config <file>] [--now <ms>] <name>=<root> ...");
-  process.exit(2);
-}
-if (isInsideDir(entry.root, values.out)) {
-  console.error(`--out ${values.out} is inside the wiki root (or could not be resolved); the dry run writes nothing there`);
   process.exit(2);
 }
 
@@ -50,25 +51,51 @@ const readText = async (abs: string) => {
     return null;
   }
 };
-const parsed = areasConfigFromReaderText(await readText(values.config ?? path.join(entry.root, ".wiki-reader.json")));
-if (!parsed.ok) {
-  console.error(parsed.reason);
-  process.exit(1);
+const configFile = values.config ? path.resolve(values.config) : path.join(entry.root, WIKI_READER_FILE);
+const configText = await readText(configFile);
+const kind = workMapKindFromReaderText(configText);
+if (!kind.ok || kind.kind !== "areas") {
+  console.error(`${configFile} does not declare workMap {"kind": "areas"}${kind.ok ? "" : `: ${kind.reason}`}`);
+  process.exit(2);
 }
+// The clock: --now, else the work map's own runAtMs, read as the run reads it.
+// A work map that does not read leaves Date.now(), and the run refuses on it.
 let nowMs = values.now ? Number(values.now) : NaN;
 if (!Number.isFinite(nowMs)) {
-  const work = registry.find((e) => e.name.toLowerCase() === parsed.config.workWiki.toLowerCase());
-  const text = work ? await readText(path.join(work.root, ".work-map.json")) : null;
-  nowMs = text ? (JSON.parse(text) as { runAtMs: number }).runAtMs : Date.now();
+  const parsed = areasConfigFromReaderText(configText);
+  const work = parsed.ok ? registry.find((e) => e.name.toLowerCase() === parsed.config.workWiki.toLowerCase()) : undefined;
+  const text = work ? await readText(path.join(work.root, WORK_MAP_FILE)) : null;
+  const stored = text === null ? null : readMapFile(text);
+  nowMs = stored?.kind === "work" ? stored.map.runAtMs : Date.now();
 }
 
-const loaded = await loadAreasInputs({ fagRoot: entry.root, config: parsed.config, registry, jiraDir: path.resolve(values.jira), nowMs, deps: { readText } });
-if (!loaded.ok) {
-  console.error(`refused: ${loaded.reason}`);
+const out = path.resolve(values.out);
+let deps;
+try {
+  deps = dryRunDeps({
+    entry,
+    registry,
+    jiraSnapshotDir: path.resolve(values.jira),
+    ...(values.config ? { readerConfig: configFile } : {}),
+    model: "none",
+    profile: "default",
+    out,
+    now: () => nowMs,
+    callModel: async () => {
+      throw new Error("an areas run makes no model call");
+    },
+  });
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(2);
+}
+const res = await startWorkMapRun(entry.name, deps).promise;
+if (res.outcome !== "ok") {
+  console.error(`${res.outcome}${"reason" in res ? `: ${res.reason}` : ""}`);
   process.exit(1);
 }
-const { map } = buildAreasMap(loaded.inputs);
-await writeFile(path.resolve(values.out), `${JSON.stringify(map, null, 1)}\n`);
+const map = parseAreasMap(await readFile(out, "utf8"));
+if (!map) throw new Error(`the run wrote no areas map to ${out}`);
 
 const DAY = 86_400_000;
 const in30 = (updated: string | undefined) => updated !== undefined && map.workWiki.runAtMs - Date.parse(updated) <= 30 * DAY;

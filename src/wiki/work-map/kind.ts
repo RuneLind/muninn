@@ -45,6 +45,18 @@ export function parseWorkMapReaderConfig(raw: unknown): { kind: WorkMapKind; war
  *  BOM is dropped, as `Bun.file().text()` drops it for the reader. */
 export function workMapKindFromReaderText(text: string | null): { ok: true; kind: WorkMapKind } | { ok: false; reason: string } {
   if (text === null) return { ok: true, kind: "work" };
+  const read = readerJsonObject(text);
+  if (!read.ok) return read;
+  const raw = read.obj.workMap;
+  if (raw === undefined) return { ok: true, kind: "work" };
+  const kind = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).kind : undefined;
+  if (typeof kind === "string" && (WORK_MAP_KINDS as readonly string[]).includes(kind)) return { ok: true, kind: kind as WorkMapKind };
+  return { ok: false, reason: `.wiki-reader.json workMap is ${JSON.stringify(raw)}, not {"kind": ${WORK_MAP_KINDS.map((k) => `"${k}"`).join(" | ")}}` };
+}
+
+/** `.wiki-reader.json`'s text as an object, a leading BOM dropped; the one
+ *  parse the run's kind and the `areas` block share. */
+export function readerJsonObject(text: string): { ok: true; obj: Record<string, unknown> } | { ok: false; reason: string } {
   let obj: unknown;
   try {
     obj = JSON.parse(text.replace(/^\uFEFF/, ""));
@@ -52,9 +64,5 @@ export function workMapKindFromReaderText(text: string | null): { ok: true; kind
     return { ok: false, reason: ".wiki-reader.json is not valid JSON" };
   }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, reason: ".wiki-reader.json is not a JSON object" };
-  const raw = (obj as Record<string, unknown>).workMap;
-  if (raw === undefined) return { ok: true, kind: "work" };
-  const kind = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).kind : undefined;
-  if (typeof kind === "string" && (WORK_MAP_KINDS as readonly string[]).includes(kind)) return { ok: true, kind: kind as WorkMapKind };
-  return { ok: false, reason: `.wiki-reader.json workMap is ${JSON.stringify(raw)}, not {"kind": ${WORK_MAP_KINDS.map((k) => `"${k}"`).join(" | ")}}` };
+  return { ok: true, obj: obj as Record<string, unknown> };
 }

@@ -21,7 +21,9 @@
  *  - `GET /api/wiki/areas?wiki=` serves an `areas` map (plan
  *    `muninn-fag-wiki-areas`, P3) and one field more, `withoutMe`: the name in
  *    `WIKI_ANSWER_OWNER` with its `(IDENT)` stripped, computed here so no name
- *    is committed. Nothing else: no `organizable`, no run state. A local read.
+ *    is committed, and `mapError` when the file is there but reads as no map of
+ *    any kind (as the work-map GET). Nothing else: no `organizable`, no run
+ *    state. A local read.
  */
 
 import type { Context, Hono } from "hono";
@@ -86,7 +88,8 @@ export function registerWikiWorkMapRoutes(
     return c.json(body);
   });
 
-  // The areas map and the «Without me» name, nothing else (P4 reads it).
+  // The areas map and the «Without me» name, and `mapError` for a file that
+  // reads as no map (P4 reads it).
   app.get("/api/wiki/areas", async (c) => {
     const deps = depsFor();
     if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
@@ -98,6 +101,7 @@ export function registerWikiWorkMapRoutes(
     return c.json({
       map: stored?.kind === "areas" ? stored.map : null,
       withoutMe: owner ? (parseQuestionTarget(owner)?.name ?? null) : null,
+      ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read` } : {}),
     });
   });
 

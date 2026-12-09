@@ -3,7 +3,7 @@
  * `parseThemeMap`, an `areas` map through `parseAreasMap`, anything else (a
  * work map carries no `kind`) through `parseWorkMap`, unchanged. The listing field, the GET and the run's previous
  * map read through here; lint check 25 keeps `parseWorkMap`, so it skips a
- * themes map.
+ * themes or areas map.
  */
 
 import { parseWorkMap, type WorkMap } from "./schema.ts";

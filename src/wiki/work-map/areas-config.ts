@@ -7,6 +7,7 @@
  */
 
 import { z } from "zod";
+import { readerJsonObject } from "./kind.ts";
 
 const nonEmpty = z.string().trim().min(1);
 const AREA_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -140,12 +141,6 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
 /** The `areas` block from `.wiki-reader.json`'s text. */
 export function areasConfigFromReaderText(text: string | null): ReturnType<typeof parseAreasConfig> {
   if (text === null) return { ok: false, reason: "the wiki has no .wiki-reader.json" };
-  let obj: unknown;
-  try {
-    obj = JSON.parse(text.replace(/^﻿/, ""));
-  } catch {
-    return { ok: false, reason: ".wiki-reader.json is not valid JSON" };
-  }
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return { ok: false, reason: ".wiki-reader.json is not a JSON object" };
-  return parseAreasConfig((obj as Record<string, unknown>).areas);
+  const read = readerJsonObject(text);
+  return read.ok ? parseAreasConfig(read.obj.areas) : read;
 }

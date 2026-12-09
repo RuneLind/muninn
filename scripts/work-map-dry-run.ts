@@ -1,8 +1,11 @@
 /**
- * Run the work map (either kind) on one wiki without touching it: the real
+ * Run the work map (any kind) on one wiki without touching it: the real
  * digest, model call and normalize, the map written to `--out`, nothing
  * committed, no state file (`src/wiki/work-map/dry-run.ts`). The model call
- * writes its usual trace and `/agents` row.
+ * writes its usual trace and `/agents` row. An `areas` wiki reads its work
+ * wiki from this checkout's registry and Jira from `WIKI_JIRA_SNAPSHOT_DIR`,
+ * and calls no model; `scripts/areas-dry-run.ts` runs it with neither `.env`
+ * nor registry.
  *
  * Usage:
  *   bun scripts/work-map-dry-run.ts --wiki <name> --out <file> [--previous <file>]
@@ -56,6 +59,8 @@ const started = Date.now();
 try {
   const deps = dryRunDeps({
     entry,
+    registry: getWikiRegistry(),
+    jiraSnapshotDir: config.wikiJiraSnapshotDir,
     model: config.workMapModel,
     ...(config.workMapEffort ? { effort: config.workMapEffort } : {}),
     profile: config.profile,

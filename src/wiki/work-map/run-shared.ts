@@ -1,7 +1,9 @@
 /**
- * The halves of an organize run both kinds share: the model call with its
- * JSON parse, and the stored usage. Here rather than in `run.ts` so the
- * themes builder (`theme-run.ts`) imports no runtime value from `run.ts`.
+ * The halves of an organize run the kinds share: the `Built` result every
+ * kind's builder returns to the write tail, and, for the two kinds that call
+ * a model (`work`, `themes`), the model call with its JSON parse and the
+ * stored usage. Here rather than in `run.ts` so the themes and areas builders
+ * import no runtime value from `run.ts`.
  */
 
 import { extractJson } from "../../utils/json-extract.ts";
@@ -57,7 +59,7 @@ export async function callWorkMapModel(
   }
 }
 
-/** The model call's usage, as both kinds store it. */
+/** The model call's usage, as the work and themes kinds store it. */
 export function usageOf(reply: ModelReply): NonNullable<WorkMap["usage"]> {
   return {
     ...(reply.costUsd !== undefined ? { costUsd: reply.costUsd } : {}),
