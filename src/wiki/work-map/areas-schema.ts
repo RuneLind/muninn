@@ -13,9 +13,9 @@ import { z } from "zod";
 import { EFFORT_STATES } from "./schema.ts";
 
 export const AREAS_MAP_VERSION = 1;
-/** Log entries count back this many days from the run. */
+/** Log entries from this many days before `workWiki.runAtMs` on (no upper end). */
 export const AREAS_LOG_WINDOW_DAYS = 45;
-/** Jira issues count back this many days from the run; P4's windows filter it. */
+/** Jira issues from this many days before `workWiki.runAtMs` on (no upper end); P4's windows filter it. */
 export const AREAS_JIRA_WINDOW_DAYS = 60;
 
 const utcStamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
@@ -80,12 +80,13 @@ const area = z.object({
 export const areasMapSchema = z.object({
   version: z.literal(AREAS_MAP_VERSION),
   kind: z.literal("areas"),
-  /** When this areas run ran (its own clock), not the window's end. */
+  /** When this areas run ran (its own clock), not the time the windows count back from. */
   runAtMs: z.number(),
-  /** Both windows count back from `workWiki.runAtMs`. */
+  /** Both windows start that many days before `workWiki.runAtMs` and have no
+   *  upper end: work dated after the work map's run is kept too. */
   windows: z.object({ logDays: z.number(), jiraDays: z.number() }),
-  /** The work wiki's registry name and its map's `runAtMs`: the end of both
-   *  windows, so the date the areas' content is as of. */
+  /** The work wiki's registry name and its map's `runAtMs`, which both
+   *  windows count back from: the efforts' content is as of this date. */
   workWiki: z.object({ name: z.string(), runAtMs: z.number() }),
   /** The newest `updated` in the Jira snapshot, UTC; null with no dated issue. */
   snapshotAt: utcStamp.nullable(),

@@ -101,7 +101,8 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
     if (f === "" || f.includes("\\") || f.split("/").some((seg) => seg === "" || seg === "." || seg === "..")) {
       return { ok: false, reason: `.wiki-reader.json areas.folders: ${raw} is not a folder inside the wiki` };
     }
-    if (folders.includes(f)) return { ok: false, reason: `.wiki-reader.json areas.folders: the folder ${f} is listed twice` };
+    // Folded: macOS matches case and Unicode form, so `topics`/`Topics` is one folder there.
+    if (folders.some((g) => foldText(g) === foldText(f))) return { ok: false, reason: `.wiki-reader.json areas.folders: the folder ${f} is listed twice` };
     folders.push(f);
   }
   const ids = b.areas.map((a) => a.id);

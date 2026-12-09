@@ -96,6 +96,8 @@ export async function loadAreasInputs(opts: {
     registry: opts.registry,
     ownRoot: work.root,
     text: null,
+    // Through deps, so a dry run's --config supplies the fag wiki's rootAliases too.
+    readerText: (root) => deps.readText(path.join(root, ".wiki-reader.json")),
     // The fag wiki only, and only its area pages: a path anywhere else is no link here.
     pageOf: async (e) =>
       sameWikiRoot(e.root, opts.fagRoot)

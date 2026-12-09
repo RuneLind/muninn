@@ -44,7 +44,7 @@ export interface DryRunOptions {
   /** `WIKI_JIRA_SNAPSHOT_DIR` for an `areas` run. */
   jiraSnapshotDir?: string | null;
   /** A `.wiki-reader.json` read in place of the wiki's own (a wiki whose
-   *  block is not written yet). */
+   *  block is not written yet), its `rootAliases` included. */
   readerConfig?: string;
   inputs?: WarmInputDeps;
   now?: () => number;

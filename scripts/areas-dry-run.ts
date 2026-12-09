@@ -9,11 +9,11 @@
  * checkout's registry and `WIKI_JIRA_SNAPSHOT_DIR`.
  *
  *   bun --no-env-file scripts/areas-dry-run.ts --wiki <name> --jira <dir> --out <file>
- *     [--config <file>]   a `.wiki-reader.json` to read the areas block from, in place
- *                         of the wiki's own (for a wiki that has none yet)
+ *     [--config <file>]   a `.wiki-reader.json` to read the areas block and `rootAliases`
+ *                         from, in place of the wiki's own (for a wiki that has none yet)
  *     [--now <ms>]        the map's stored `runAtMs` (the run's own time); default: the
- *                         work wiki's map's `runAtMs`. The windows always end at the
- *                         work map's `runAtMs`, as in the run
+ *                         work wiki's map's `runAtMs`. The windows always count back
+ *                         from the work map's `runAtMs` (no upper end), as in the run
  *     <name>=<root> ...   the registry, every entry in `buildWikiRegistry` order (bot
  *                         wikis, then WIKI_EXTRA): a root's tail depends on all of them
  */

@@ -229,6 +229,9 @@ describe("the areas config", () => {
     expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["topics", "people", "topics"] })).toMatchObject({ ok: false, reason: expect.stringContaining("folder topics is listed twice") });
     // A duplicate once the slash is dropped.
     expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["topics", "topics/"] })).toMatchObject({ ok: false, reason: expect.stringContaining("folder topics is listed twice") });
+    // macOS folds case and Unicode form, so these name one folder there.
+    expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["topics", "Topics"] })).toMatchObject({ ok: false, reason: expect.stringContaining("folder Topics is listed twice") });
+    expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["caf\u00e9", "cafe\u0301"] })).toMatchObject({ ok: false, reason: expect.stringContaining("is listed twice") });
     for (const bad of ["../topics", "topics/../people", "/topics", "./topics", "a//b", "/", "a\\b"]) {
       expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["people", bad] })).toMatchObject({ ok: false, reason: expect.stringContaining(`areas.folders: ${bad} is not a folder inside the wiki`) });
     }
@@ -309,6 +312,16 @@ describe("buildAreasMap", () => {
     const { map } = buildAreasMap(inputs({ logText: old, workMap: workMap({ runAtMs: NOW - 10 * DAY }) }));
     expect(area(map, "gamma").log.map((l) => l.title)).toEqual(["Grape harvest", "Grape juice"]);
     expect(map.runAtMs).toBe(NOW);
+  });
+
+  test("the windows have no upper end: an issue and a log entry dated after a 10-day-old work map's runAtMs are kept", () => {
+    const after = new Date(NOW - 3 * DAY).toISOString();
+    const log = `${LOG}\n\n## [${after.slice(0, 10)}] update | Grape jam\nTouched [[Somebody]].`;
+    const jira = [...Object.values(JIRA), issueFile("PROJ-171", { summary: "Grape soda", updated: after })];
+    const { map } = buildAreasMap(inputs({ logText: log, jira, workMap: workMap({ runAtMs: NOW - 10 * DAY }) }));
+    expect(area(map, "gamma").log.map((l) => l.title)).toContain("Grape jam");
+    expect(area(map, "gamma").issues.map((i) => i.key)).toContain("PROJ-171");
+    expect(map.windows).toEqual({ logDays: 45, jiraDays: 60 });
   });
 
   test("Jira: the 60-day set, Unassigned dropped, UTC dates, the snapshot date, open issues per page whatever their age", () => {
@@ -677,6 +690,21 @@ describe("the dry runs build an areas map", () => {
     const out2 = path.join(w.tmp, "out", "areas2.json");
     expect(await startWorkMapRun("fag", dryRunDeps({ ...base, out: out2, readerConfig: cfg })).promise).toMatchObject({ outcome: "ok" });
     expect(await Bun.file(out2).text()).toBe(await Bun.file(out).text());
+  });
+
+  test("--config's rootAliases reach the cross-wiki targets: an alias-spelled path the wiki's own file does not know links", async () => {
+    const w = realWikis();
+    writeFileSync(path.join(w.codeRoot, "plans/twin.mdx"), page('title: "Twin"', "See `fag-alias/topics/Banana split.md`."));
+    const entry = { name: "fag", root: w.fagRoot, source: "extra" as const };
+    const cfg = path.join(w.tmp, "reader.json");
+    writeFileSync(cfg, JSON.stringify({ workMap: { kind: "areas" }, areas: AREAS_BLOCK, rootAliases: ["fag-alias"] }));
+    const out = path.join(w.tmp, "out", "alias.json");
+    const base = { entry, registry: w.deps.registry(), jiraSnapshotDir: w.jiraDir, model: "m", profile: "default" as const, now: () => NOW, callModel };
+    expect(await startWorkMapRun("fag", dryRunDeps({ ...base, out, readerConfig: cfg })).promise).toMatchObject({ outcome: "ok" });
+    const map = parseAreasMap(await Bun.file(out).text())!;
+    // Without the alias the twin effort reaches no area page, so it is in no area at all.
+    const twinPages = map.areas.flatMap((a) => a.efforts).filter((e) => e.id === "pastry-twin").flatMap((e) => e.pages);
+    expect(twinPages).toContainEqual({ relPath: "topics/Banana split.md", via: ["path"] });
   });
 
   test("scripts/areas-dry-run.ts: the clock is the work map's runAtMs; an unreadable work map is a refusal, not a crash", () => {
