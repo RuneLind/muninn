@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.ts";
@@ -307,7 +307,7 @@ describe("buildAreasMap", () => {
     ]);
   });
 
-  test("the log window ends at the work map's runAtMs: 49 days before the run, 39 before a 10-day-old work map, is in", () => {
+  test("the log window counts back from the work map's runAtMs, with no upper end: 49 days before the run, 39 before a 10-day-old work map, is in", () => {
     const old = `${LOG}\n\n## [2026-10-12] update | Grape juice\nTouched [[Somebody]].`;
     const { map } = buildAreasMap(inputs({ logText: old, workMap: workMap({ runAtMs: NOW - 10 * DAY }) }));
     expect(area(map, "gamma").log.map((l) => l.title)).toEqual(["Grape harvest", "Grape juice"]);
@@ -631,7 +631,7 @@ describe("the areas run", () => {
     expect(await startWorkMapRun("fag", w.deps).promise).toMatchObject({ outcome: "ok" });
     const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
     expect(area(stored, "beta").issues.map((i) => i.key)).toContain("PROJ-170");
-    // runAtMs is the areas run's own time; the windows' end is workWiki.runAtMs.
+    // runAtMs is the areas run's own time; the windows count back from workWiki.runAtMs, with no upper end.
     expect(stored.runAtMs).toBe(NOW);
     expect(stored.workWiki.runAtMs).toBe(NOW - 10 * DAY);
   });
@@ -705,6 +705,63 @@ describe("the dry runs build an areas map", () => {
     // Without the alias the twin effort reaches no area page, so it is in no area at all.
     const twinPages = map.areas.flatMap((a) => a.efforts).filter((e) => e.id === "pastry-twin").flatMap((e) => e.pages);
     expect(twinPages).toContainEqual({ relPath: "topics/Banana split.md", via: ["path"] });
+  });
+
+  test("the entry replaces its registry namesake in place: a stale root under the same name never reaches the targets", async () => {
+    const w = realWikis();
+    // Another root ending in the same folder name: kept beside the real one, it would lengthen the tails.
+    const stale = path.join(w.tmp, "stale", "fagwiki");
+    mkdirSync(stale, { recursive: true });
+    const entry = { name: "fag", root: w.fagRoot, source: "extra" as const };
+    const registry = [{ name: "fag", root: stale, source: "extra" as const }, { name: "code", root: w.codeRoot, source: "extra" as const }];
+    const out = path.join(w.tmp, "out", "namesake.json");
+    const deps = dryRunDeps({ entry, registry, out, jiraSnapshotDir: w.jiraDir, model: "m", profile: "default", now: () => NOW, callModel });
+    expect(deps.registry()).toEqual([entry, registry[1]!]);
+    expect(await startWorkMapRun("fag", deps).promise).toMatchObject({ outcome: "ok" });
+    const map = parseAreasMap(await Bun.file(out).text())!;
+    // The plain `fagwiki/...` path spellings still link, as with the real root alone.
+    expect(area(map, "gamma").efforts.map((e) => [e.id, e.pages])).toEqual([["pastry-twin", [{ relPath: "people/Somebody.md", via: ["path"] }]]]);
+    expect(area(map, "alpha").efforts[0]!.pages[0]).toEqual({ relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] });
+  });
+
+  test("an unreadable --config refuses as an unreadable config, even with no config in the wiki root", async () => {
+    const w = realWikis();
+    rmSync(path.join(w.fagRoot, ".wiki-reader.json"));
+    const cfg = path.join(w.tmp, "reader.json");
+    writeFileSync(cfg, JSON.stringify({ workMap: { kind: "areas" }, areas: AREAS_BLOCK }));
+    chmodSync(cfg, 0o000);
+    try {
+      const entry = { name: "fag", root: w.fagRoot, source: "extra" as const };
+      const out = path.join(w.tmp, "out", "unreadable.json");
+      const deps = dryRunDeps({ entry, registry: w.deps.registry(), out, readerConfig: cfg, jiraSnapshotDir: w.jiraDir, model: "m", profile: "default", now: () => NOW, callModel, inputs: w.deps.inputs });
+      expect(await deps.exists!(path.join(w.fagRoot, ".wiki-reader.json"))).toBe(true);
+      expect(await startWorkMapRun("fag", deps).promise).toEqual({ outcome: "refused", reason: ".wiki-reader.json exists but could not be read" });
+      expect(await Bun.file(out).exists()).toBe(false);
+    } finally {
+      chmodSync(cfg, 0o600);
+    }
+  });
+
+  test("scripts/areas-dry-run.ts refuses a --config with no areas kind, and one with the kind but no areas block", () => {
+    const w = realWikis();
+    const out = path.join(w.tmp, "areas.json");
+    const run = (cfg: unknown) => {
+      const file = path.join(w.tmp, "cfg.json");
+      writeFileSync(file, JSON.stringify(cfg));
+      const r = Bun.spawnSync(["bun", "--no-env-file", "scripts/areas-dry-run.ts", "--wiki", "fag", "--jira", w.jiraDir, "--out", out, "--config", file, `fag=${w.fagRoot}`, `code=${w.codeRoot}`], {
+        cwd: REPO,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return [r.exitCode, r.stderr.toString()] as const;
+    };
+    const [noKind, noKindErr] = run({ areas: AREAS_BLOCK });
+    expect(noKind).toBe(2);
+    expect(noKindErr).toContain('does not declare workMap {"kind": "areas"}');
+    const [noBlock, noBlockErr] = run({ workMap: { kind: "areas" } });
+    expect(noBlock).toBe(1);
+    expect(noBlockErr).toContain("refused: .wiki-reader.json has no areas block");
+    expect(existsSync(out)).toBe(false);
   });
 
   test("scripts/areas-dry-run.ts: the clock is the work map's runAtMs; an unreadable work map is a refusal, not a crash", () => {
@@ -843,7 +900,7 @@ describe("the Jira snapshot as the snapshot files spell it", () => {
         "reporter: 'Rita O''Reporter'",
         'updated: "2026-11-20T10:00:00.000+0200"',
       ]),
-      raw("PROJ-302", ["summary: Cherry stone sorting", "status: Open", 'updated: "2026-11-21T10:00:00.000+0200"']),
+      raw("PROJ-302", ["summary: Cherry\u2028stone sorting", "status: Open", 'updated: "2026-11-21T10:00:00.000+0200"']),
     ]);
     expect(stored(map, "PROJ-301")).toEqual({
       key: "PROJ-301",
@@ -853,7 +910,7 @@ describe("the Jira snapshot as the snapshot files spell it", () => {
       reporter: "Rita O'Reporter",
       updated: "2026-11-20T08:00:00Z",
     });
-    expect(stored(map, "PROJ-302")!.summary).toBe("Cherry stone sorting");
+    expect(stored(map, "PROJ-302")!.summary).toBe("Cherry\u2028stone sorting");
   });
 
   test("an epic summary is decoded too", () => {
@@ -861,6 +918,18 @@ describe("the Jira snapshot as the snapshot files spell it", () => {
       raw("PROJ-301", ["summary: Pick", "status: Open", 'epic_link: "PROJ-390"', 'epic_summary: "Cherry \\"orchard\\" work"', 'updated: "2026-11-20T10:00:00.000+0200"']),
     ]);
     expect(area(map, "alpha").epics.map((e) => [e.key, e.summary])).toEqual([["PROJ-390", 'Cherry "orchard" work']]);
+  });
+
+  test("\\xHH and \\UHHHHHHHH are decoded; a \\U past U+10FFFF stays as written and the run goes on", () => {
+    const map = run([
+      raw("PROJ-301", ['summary: "Cherry \\x41\\x62 \\U0001F352 pick"', "status: Open", 'updated: "2026-11-20T10:00:00.000+0200"']),
+      raw("PROJ-302", ['summary: "Cherry \\U00110000 past"', "status: Open", 'updated: "2026-11-21T10:00:00.000+0200"']),
+      raw("PROJ-303", ['summary: "Cherry \\U0010FFFF last"', "status: Open", 'updated: "2026-11-22T10:00:00.000+0200"']),
+    ]);
+    expect(stored(map, "PROJ-301")!.summary).toBe("Cherry Ab \u{1F352} pick");
+    expect(stored(map, "PROJ-302")!.summary).toBe("Cherry \\U00110000 past");
+    expect(stored(map, "PROJ-303")!.summary).toBe("Cherry \u{10FFFF} last");
+    expect(area(map, "alpha").issues.map((i) => i.key)).toEqual(["PROJ-303", "PROJ-302", "PROJ-301"]);
   });
 });
 
@@ -880,5 +949,58 @@ describe("the configured key shape has edges", () => {
     const { map } = buildAreasMap({ ...base, logText: log, workPages: new Map([["plans/pie.mdx", page('title: "Pie plan XPROJ-101"\nsister: fagwiki/topics/Apple pie.md')]]) });
     const pie = map.areas.flatMap((a) => a.efforts).find((e) => e.id === "pie-work")!;
     expect(pie.pages).toEqual([{ relPath: "topics/Apple pie.md", via: ["sister", "path"] }]);
+  });
+
+  test("a year-month after the number is no key: PROJ-2026-09 gives none, PROJ-2026 alone gives one", () => {
+    const re = config().jira.keyRe;
+    const keys = (s: string) => sourcesJiraKeys(page(`sources:\n  jira:\n    - ${s}`), re);
+    expect(keys("PROJ-2026-09")).toEqual([]);
+    expect(keys("PROJ-2026")).toEqual(["PROJ-2026"]);
+  });
+
+  test("the log join reads keys with the same edges: XPROJ-101 and PROJ-1010000 score nothing, in the title or the body", () => {
+    // pie-work holds PROJ-101 and PROJ-10100; a body key pair scores minScore alone here.
+    const cfg = config({ logJoin: { ...AREAS_BLOCK.logJoin, bodyKeysScore: 2 } });
+    const workPages = new Map(Object.entries({ ...WORK_PAGES, "plans/pie.mdx": page('title: "Pie plan PROJ-101 PROJ-10100"\nsister: fagwiki/topics/Apple pie.md') }));
+    const entry = (day: number, title: string, body: string) => `## [2026-11-${day}] update | ${title}\n${body} Touched [[Somebody]].`;
+    const joined = (a: string, b: string) => {
+      const logText = ["# Log", entry(27, `Cherry ${a}`, ""), entry(26, `Cherry ${b}`, ""), entry(25, "Cherry notes", `${a} and ${b}.`)].join("\n\n");
+      const { map } = buildAreasMap(inputs({ config: cfg, workPages, logText }));
+      return map.areas.flatMap((x) => x.log).map((l) => [l.title, l.effort ?? null]);
+    };
+    // The control: real keys join each entry to pie-work.
+    expect(joined("PROJ-101", "PROJ-10100")).toEqual([
+      ["Cherry PROJ-101", "pie-work"],
+      ["Cherry PROJ-10100", "pie-work"],
+      ["Cherry notes", "pie-work"],
+    ]);
+    expect(joined("XPROJ-101", "PROJ-1010000")).toEqual([
+      ["Cherry XPROJ-101", null],
+      ["Cherry PROJ-1010000", null],
+      ["Cherry notes", null],
+    ]);
+  });
+});
+
+// ── fix round 2: the cutter's file:// strip and the [[link]] folds ──────────
+
+describe("fagPathsIn's file:// strip and the [[link]] folds", () => {
+  test("file:// is stripped only at the token's start: Kilde:file://<root>/concepts/a.md gives none (either tail shape)", () => {
+    const root = "/home/u/src/fag-repo/wiki";
+    const target = (spelling: string): CrossWikiTarget => ({ ...fagTarget(["concepts/a.md"]), spellings: [spelling], rootTail: { tail: spelling, root } });
+    for (const t of [target("fag-repo/wiki"), target("wiki")]) {
+      expect(fagPathsIn(`Kilde:file://${root}/concepts/a.md`, [t])).toEqual([]);
+      expect(fagPathsIn(`Kilde: file://${root}/concepts/a.md`, [t])).toEqual(["concepts/a.md"]);
+    }
+  });
+
+  test("an NFD page title or file stem meets an NFC [[link]]: the page's side is NFC-folded too", () => {
+    const pages = [
+      { relPath: "people/Titled.md", text: page(`title: "${"Café".normalize("NFD")}"`) },
+      { relPath: `people/${"Crème-Side".normalize("NFD")}.md`, text: page('title: "Other"') },
+    ];
+    const logText = ["# Log", "", "## [2026-11-25] update | x", "Touched [[café]].", "", "## [2026-11-24] update | y", "Touched [[crème-side]]."].join("\n");
+    const { map } = buildAreasMap(inputs({ pages, logText, targets: [fagTarget(pages.map((p) => p.relPath))] }));
+    expect(area(map, "gamma").log.map((l) => l.pages)).toEqual([["people/Titled.md"], [pages[1]!.relPath]]);
   });
 });

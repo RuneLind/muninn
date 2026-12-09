@@ -771,6 +771,15 @@ describe("the themes run", () => {
     expect(written).toHaveLength(0);
   });
 
+  test("a themes-kind write that does not land records `failed`: the model was called", async () => {
+    const state = memoryStateStore();
+    const { d, models } = themeDeps({ state, write: async () => ({ outcome: "locked", reason: "the wiki's write lock is held" }) });
+    const res = await startWorkMapRun("kb", d).promise;
+    expect(res).toMatchObject({ outcome: "failed", reason: expect.stringContaining("the map was not written") });
+    expect(models).toHaveLength(1);
+    expect((await state.read("kb"))!.attempts.map((a) => a.outcome)).toEqual(["failed"]);
+  });
+
   test("no source in the window refuses before the model call", async () => {
     const { d, models } = themeDeps({ now: () => NOW + 400 * DAY });
     const res = await startWorkMapRun("kb", d).promise;
