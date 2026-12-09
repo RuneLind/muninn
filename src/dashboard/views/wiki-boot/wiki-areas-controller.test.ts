@@ -269,3 +269,33 @@ test("an epic's <summary> keeps keyboard focus through a background repaint (a r
   expect(after === summary).toBe(false);
   expect(document.activeElement === after ? "epic summary" : focusName()).toBe("epic summary");
 });
+
+test("a refetch that answers an unreadable map (mapError) keeps the last map with the stale note, not the error state", async () => {
+  await openAlphaWithEpic();
+  adopt(true, { runAt: RUN + 2 * 3_600_000, kind: "areas" });
+  expect(gets).toHaveLength(2);
+  gets[1]!.answer(json({ map: null, mapError: true, withoutMe: null }));
+  await settle();
+  // Compared as a name: a failed element match prints the whole DOM.
+  expect(list().querySelector("[data-areas-state]")?.getAttribute("data-areas-state")).toBe("map");
+  expect(list().querySelectorAll("[data-area-link]")).toHaveLength(2);
+  expect(list().querySelector("[data-areas-stale]")?.textContent).toContain("showing the last map");
+  expect(wrap().querySelector("#wikiAreaPage")?.getAttribute("data-area-status")).toBeNull();
+  expect(wrap().querySelector("h1")?.textContent).toBe("Alpha things");
+});
+
+test("Retry in the stale note refetches, and a good answer replaces the map and removes the note", async () => {
+  await openAlphaWithEpic();
+  adopt(true, { runAt: RUN + 2 * 3_600_000, kind: "areas" });
+  gets[1]!.answer(json({ error: "boom" }, 500));
+  await settle();
+  const retry = list().querySelector<HTMLButtonElement>("[data-areas-stale] [data-areas-retry]")!;
+  expect(retry).not.toBeNull();
+  expect(ctl.handleAreasClick(retry, new MouseEvent("click", { button: 0 }))).toBe(true);
+  expect(gets).toHaveLength(3);
+  gets[2]!.answer(json(areasBody("Alpha renamed")));
+  await settle();
+  expect(list().querySelector("[data-areas-stale]")).toBeNull();
+  expect(list().querySelector('[data-area-link="alpha"]')?.textContent).toContain("Alpha renamed");
+  expect(wrap().querySelector("h1")?.textContent).toBe("Alpha renamed");
+});

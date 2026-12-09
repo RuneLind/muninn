@@ -215,6 +215,17 @@ describe("wiki read slice — routes", () => {
     });
   });
 
+  test("areasWiki: the full listing carries it from the reader config, the read slice's listing never does", async () => {
+    await Bun.write(path.join(ro, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "areas" } }));
+    __resetWikiCacheForTest();
+    const full = (await (await appFor("default").request("/api/wiki/pages?wiki=rowiki")).json()) as Record<string, unknown>;
+    expect(full.areasWiki).toBe(true);
+    __resetWikiCacheForTest();
+    const slice = (await (await appFor("nais").request("/api/wiki/pages?wiki=rowiki")).json()) as Record<string, unknown>;
+    expect((slice.pages as unknown[]).length).toBeGreaterThan(0);
+    expect("areasWiki" in slice).toBe(false);
+  });
+
   test("default (control): both wikis are served and listed", async () => {
     const app = appFor("default");
     expect((await app.request("/api/wiki/page?wiki=rwwiki&name=Widgets")).status).toBe(200);
