@@ -17,6 +17,7 @@ import {
   type AreaWindow,
 } from "./wiki-areas.ts";
 import type { AreasIssue, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
+import { escHtml as esc } from "./escape.ts";
 import { stateHtml, withFocusKeys } from "./wiki-effort-page.ts";
 
 const DAY = 86_400_000;
@@ -781,7 +782,7 @@ describe("the «All areas» overview (P4b)", () => {
     for (const days of [14, 30, 60] as const) {
       const html = areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }));
       expect(cell(html, "billing", "changes")).toBe("4");
-      expect(html).toContain('title="Content changes in the last 45 days, lint lines left out; the window does not change it">Changed 45 d</th>');
+      expect(html).toContain(`title="${esc("Content changes in the 45 days before the work map's run, lint lines left out; the window does not change it")}">Changed 45 d</th>`);
       expect(overviewRows(map, { days, withoutMe: false }, null).find((r) => r.id === "billing")!.changes).toBe(4);
     }
     expect(areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ lang: "no", prefs: { days: 14, withoutMe: false } }))).toContain(">Endret 45 d</th>");
@@ -803,6 +804,22 @@ describe("the «All areas» overview (P4b)", () => {
   });
 });
 
+describe("the overview's window texts count back from the work map's run (P4b fix round 1, batch 6)", () => {
+  test("the change head's title, the «Uten område» head's title and the note under the table, in both languages", () => {
+    const map = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4)] });
+    for (const [lang, changes, none] of [
+      ["no", "Innholdsendringer de siste 45 dagene før arbeidskartet ble kjørt, lint-linjer holdt utenfor; vinduet endrer det ikke", "Jira-saker som ikke passer i noe område, endret de siste 30 dagene før arbeidskartet ble kjørt"],
+      ["en", "Content changes in the 45 days before the work map's run, lint lines left out; the window does not change it", "Jira issues that fit no area, updated in the 30 days before the work map's run"],
+    ] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(map()) }, ctx({ lang }));
+      expect(html).toContain(`title="${esc(changes)}">${lang === "no" ? "Endret" : "Changed"} 45 d</th>`);
+      expect(html).toContain(`aria-describedby="wikiAreasOvNone" title="${esc(none)}">`);
+      expect(html).toContain(`id="wikiAreasOvNone">${lang === "no" ? "Uten område" : "No area"}: ${esc(none)}.</p>`);
+      expect(html).not.toMatch(/siste \d+ dager|in the last \d+ days/);
+    }
+  });
+});
+
 describe("the overview table's accessible names (fix round 1, batch 4)", () => {
   const withUnplaced = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4)] });
   const noneRow = (html: string) => html.match(/<tr class="wiki-areas-ov-none"[\s\S]*?<\/tr>/)?.[0] ?? "";
@@ -810,8 +827,8 @@ describe("the overview table's accessible names (fix round 1, batch 4)", () => {
 
   test("each «—» in «Uten område» reads as words, and the row's explanation shows under the table", () => {
     for (const [lang, notCounted, notStored, note, stored] of [
-      ["no", "telles ikke", "ikke lagret", "Uten område: Jira-saker siste 30 dager som ikke passer i noe område.", "Ikke i dette kartet: neste områdekjøring lagrer det."],
-      ["en", "not counted", "not stored", "No area: Jira issues in the last 30 days that fit no area.", "Not in this map: the next areas run stores it."],
+      ["no", "telles ikke", "ikke lagret", "Uten område: Jira-saker som ikke passer i noe område, endret de siste 30 dagene før arbeidskartet ble kjørt.", "Ikke i dette kartet: neste områdekjøring lagrer det."],
+      ["en", "not counted", "not stored", "No area: Jira issues that fit no area, updated in the 30 days before the work map's run.", "Not in this map: the next areas run stores it."],
     ] as const) {
       const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang }));
       const row = noneRow(html);
@@ -820,12 +837,12 @@ describe("the overview table's accessible names (fix round 1, batch 4)", () => {
       expect(row.match(/—/g)?.length).toBe(5);
       expect(row.match(/<span aria-hidden="true">—<\/span>/g)?.length).toBe(5);
       expect(row).toContain('<th scope="row" aria-describedby="wikiAreasOvNone"');
-      expect(html).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${note}</p>`);
+      expect(html).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${esc(note)}</p>`);
       // A map without the field: the issues dash reads «not stored», and the note says why.
       const old = areasOverviewHtml({ kind: "map", body: body(fixture()) }, ctx({ lang }));
       expect(noneRow(old)).toContain(`<span aria-hidden="true">—</span><span class="wiki-sr-only">${notStored}</span></td>`);
       expect(noneRow(old).match(/<span aria-hidden="true">—<\/span>/g)?.length).toBe(6);
-      expect(old).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${note} ${stored}</p>`);
+      expect(old).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${esc(note)} ${stored}</p>`);
     }
   });
 
