@@ -3365,8 +3365,10 @@ function buildWikiPageCss(): string {
     .wiki-area-epic { margin-bottom: 4px; }
     .wiki-area-epic > summary { position: relative; padding-left: 14px; cursor: pointer; list-style: none; }
     .wiki-area-epic > summary::-webkit-details-marker { display: none; }
-    .wiki-area-epic > summary::before { content: "▸"; position: absolute; left: 0; top: 3px; font-size: 11px; color: var(--text-soft); }
-    .wiki-area-epic[open] > summary::before { content: "▾"; }
+    /* Alt text '' keeps the glyph out of the summary's accessible name; the
+       first declaration is the fallback where that syntax is unsupported. */
+    .wiki-area-epic > summary::before { content: "▸"; content: "▸" / ""; position: absolute; left: 0; top: 3px; font-size: 11px; color: var(--text-soft); }
+    .wiki-area-epic[open] > summary::before { content: "▾"; content: "▾" / ""; }
     .wiki-area-epic-page { padding: 2px 0 4px 10px; font-size: 12px; }
     .wiki-area-epic > summary .wiki-area-line { border-top: 0; }
     .wiki-area-epic[open] > summary { margin-bottom: 4px; }

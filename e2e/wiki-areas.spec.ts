@@ -468,14 +468,16 @@ for (const m of MODES.slice(0, 2)) {
     const summary = epic.locator("summary");
     const mark = () => summary.evaluate((el) => getComputedStyle(el, "::before").content);
     await expect(summary).toBeVisible();
-    expect(await mark()).toBe('"▸"');
+    // The glyph is decoration: the accessible name starts with the Jira key.
+    await expect(summary).toHaveAccessibleName(/^DEMO-100 /);
+    expect(await mark()).toBe('"▸" / ""');
     expect(await summary.evaluate((el) => getComputedStyle(el, "::before").color)).toBe(await token(page, "--text-soft"));
     await expect(summary.locator("a")).toHaveCount(0);
     // The keyboard opens it, and the epic's page link is then a plain link in the body.
     await summary.focus();
     await page.keyboard.press("Enter");
     await expect(epic).toHaveAttribute("open", "");
-    expect(await mark()).toBe('"▾"');
+    expect(await mark()).toBe('"▾" / ""');
     const link = epic.locator('a[data-relpath="sources/jira/DEMO-100.md"]');
     await expect(link).toBeVisible();
     await link.click();

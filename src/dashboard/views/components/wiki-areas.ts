@@ -674,8 +674,9 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
   const epics = v.epics.map(
     (e) =>
       `<details class="wiki-area-epic" data-area-epic="${esc(e.key)}">` +
-      // No link inside <summary> (interactive content there is invalid): the
-      // key is text, and the epic's page link opens the body.
+      // No link inside <summary>: it has the implicit button role, and a link
+      // in it is nested interactive content (ARIA). The key is text, and the
+      // epic's page link opens the body.
       `<summary><span class="wiki-area-line"><span><span class="wiki-area-key">${esc(e.key)}</span> ${esc(cut(e.summary, 60))}</span><span class="wiki-area-n">${e.issues.length}</span></span>` +
       statusBarHtml(e.issues, ctx.lang) +
       `</summary>` +

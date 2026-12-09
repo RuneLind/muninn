@@ -226,3 +226,46 @@ test("a window chip or «Without me» in the pane keeps keyboard focus through t
     expect(focused === after ? sel : `${focused?.tagName} ${focused?.getAttribute("data-focus-key") ?? ""}`).toBe(sel);
   }
 });
+
+/** The `data-focus-key` the focused element has, or where focus is if not in the pane. */
+const focusName = () => {
+  const f = document.activeElement;
+  return f && wrap().contains(f) ? (f.getAttribute("data-focus-key") ?? f.tagName) : "outside the pane";
+};
+
+test("a foreground paint of another area never puts focus on a control by its key: an unknown area's link, back/forward from a chip", async () => {
+  // The unknown-area pane's list: a link opens its area (openArea → renderArea).
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.renderArea("gone");
+  gets[0]!.answer(json(areasBody("Alpha things")));
+  await settle();
+  expect(wrap().querySelector("#wikiAreaPage")?.getAttribute("data-area-status")).toBe("unknown");
+  const link = wrap().querySelector<HTMLAnchorElement>('a[data-area-link="alpha"]')!;
+  link.focus();
+  expect(document.activeElement === link).toBe(true);
+  expect(ctl.handleAreasClick(link, new MouseEvent("click", { button: 0 }))).toBe(true);
+  expect(wrap().querySelector("h1")?.textContent).toBe("Alpha things");
+  expect(focusName()).toBe("outside the pane");
+  // A window chip focused in alpha, then back/forward to beta (popstate →
+  // renderArea): beta's chip has the same key, and focus must not land on it.
+  const chip = wrap().querySelector<HTMLButtonElement>('[data-area-window="14"]')!;
+  chip.focus();
+  ctl.renderArea("beta");
+  expect(wrap().querySelector("h1")?.textContent).toBe("Beta things");
+  expect(wrap().querySelector(`[data-focus-key="${CSS.escape(chip.getAttribute("data-focus-key")!)}"]`)).not.toBeNull();
+  expect(focusName()).toBe("outside the pane");
+});
+
+test("an epic's <summary> keeps keyboard focus through a background repaint (a refetched map)", async () => {
+  const epic = await openAlphaWithEpic();
+  const summary = epic.querySelector("summary")!;
+  summary.focus();
+  expect(document.activeElement === summary).toBe(true);
+  adopt(true, { runAt: RUN + 2 * 3_600_000, kind: "areas" });
+  gets[1]!.answer(json(areasBody("Alpha renamed")));
+  await settle();
+  expect(wrap().querySelector("h1")?.textContent).toBe("Alpha renamed");
+  const after = wrap().querySelector('details[data-area-epic="DEMO-100"] > summary')!;
+  expect(after === summary).toBe(false);
+  expect(document.activeElement === after ? "epic summary" : focusName()).toBe("epic summary");
+});

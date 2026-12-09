@@ -370,17 +370,17 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
   return { article: withFocusKeys(article, "a"), connections: withFocusKeys(connectionsHtml(e, joined, themes, input, prose), "c") };
 }
 
-/** The opening tag of every element a keyboard reaches: links, buttons and
- *  anything with a `tabindex`. Attribute values are escaped, so no `>` sits
- *  inside one. */
-const FOCUSABLE_TAG_RE = /<(a|button)\b([^>]*)>|<(\w+)\b([^>]*\btabindex="[^"]*"[^>]*)>/g;
+/** The opening tag of the elements a keyboard reaches here: links, buttons,
+ *  `<summary>` and anything with a `tabindex`. Attribute values are escaped,
+ *  so no `>` sits inside one. */
+const FOCUSABLE_TAG_RE = /<(a|button|summary)\b([^>]*)>|<(\w+)\b([^>]*\btabindex="[^"]*"[^>]*)>/g;
 
 /**
- * Give every focusable element a `data-focus-key`, so a repaint can put focus
- * back on the same control (`writeEffortPanes`). The key is the element's id,
- * else its tag, first class and the page or effort it names, never its href (a
- * facet change rewrites every href); a repeat gets `~n`, so keys are unique
- * within the pane.
+ * Give each `<a>`, `<button>`, `<summary>` and `[tabindex]` element a
+ * `data-focus-key`, so a repaint can put focus back on the same control
+ * (`writeEffortPanes`). The key is the element's id, else its tag, first class
+ * and the page or effort it names, never its href (a facet change rewrites
+ * every href); a repeat gets `~n`, so keys are unique within the pane.
  */
 export function withFocusKeys(html: string, pane: string): string {
   const seen = new Map<string, number>();
