@@ -22,8 +22,9 @@
  *    `muninn-fag-wiki-areas`, P3) and one field more, `withoutMe`: the name in
  *    `WIKI_ANSWER_OWNER` with its `(IDENT)` stripped, computed here so no name
  *    is committed, and `mapError` when the file is there but reads as no map of
- *    any kind (as the work-map GET). Nothing else: no `organizable`, no run
- *    state. A local read.
+ *    any kind (as the work-map GET), and `jiraBrowseUrl` from the wiki's
+ *    `.wiki-reader.json` (P4b; config, not stored in the map, which holds no
+ *    href). Nothing else: no `organizable`, no run state. A local read.
  */
 
 import type { Context, Hono } from "hono";
@@ -35,7 +36,8 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { checkWorkMapPrs, disabledChecksBody } from "../../wiki/work-map/gh-check.ts";
 import { workMapRunDepsFor } from "../../wiki/work-map/loop.ts";
-import { startWorkMapRun, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
+import { startWorkMapRun, WIKI_READER_FILE, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
+import { jiraBrowseUrlFromReaderText } from "../../wiki/work-map/areas-config.ts";
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
 import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
 import { parseQuestionTarget } from "../../utils/config-parsers.ts";
@@ -101,6 +103,7 @@ export function registerWikiWorkMapRoutes(
     return c.json({
       map: stored?.kind === "areas" ? stored.map : null,
       withoutMe: owner ? (parseQuestionTarget(owner)?.name ?? null) : null,
+      jiraBrowseUrl: jiraBrowseUrlFromReaderText(await deps.readText(path.join(entry.root, WIKI_READER_FILE))),
       ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read` } : {}),
     });
   });

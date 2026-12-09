@@ -483,6 +483,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
     snapshotAt: Number.isFinite(newest) ? utcStamp(newest) : null,
     areas,
     wholeWiki: efforts.filter((e) => whole.has(e.id)).map(storedEffort),
+    unplaced: recent.filter((i) => !issueArea.get(i.key)).sort(newestFirst).map(storedIssue),
     pageJira,
     warnings,
   };

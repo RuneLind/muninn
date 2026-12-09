@@ -42,6 +42,13 @@ const areasBlock = z.object({
     epicTypes: z.array(nonEmpty).min(1),
     /** Statuses that close an issue; any other non-empty status is open. */
     doneStatuses: z.array(nonEmpty).min(1),
+    /** The reader's Jira links (P4b): an http(s) URL a key is appended to,
+     *  e.g. `https://jira.example.com/browse/`. Absent: keys are plain text. */
+    browseUrl: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL")
+      .optional(),
   }),
   /** How a fag `log.md` entry joins an effort. */
   logJoin: z.object({
@@ -66,7 +73,7 @@ export interface AreasConfig {
   fallback: string;
   wholeWiki: string[];
   catchAllEpics: RegExp | null;
-  jira: { projectKey: string; keyRe: RegExp; epicTypes: string[]; doneStatuses: Set<string> };
+  jira: { projectKey: string; keyRe: RegExp; epicTypes: string[]; doneStatuses: Set<string>; browseUrl: string | null };
   logJoin: {
     stopWords: Set<string>;
     minTokenLength: number;
@@ -133,6 +140,8 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
         keyRe: new RegExp(`(?<![\\p{L}\\p{N}_-])${b.jira.projectKey}-\\d{2,5}(?![\\p{L}\\p{N}_]|-\\d)`, "gu"),
         epicTypes: b.jira.epicTypes,
         doneStatuses: new Set(b.jira.doneStatuses),
+        // One trailing slash, so a key appends as a path segment.
+        browseUrl: b.jira.browseUrl ? b.jira.browseUrl.replace(/\/+$/, "") + "/" : null,
       },
       logJoin: { ...b.logJoin, stopWords: new Set(b.logJoin.stopWords.map(foldText)) },
     },
@@ -144,4 +153,11 @@ export function areasConfigFromReaderText(text: string | null): ReturnType<typeo
   if (text === null) return { ok: false, reason: "the wiki has no .wiki-reader.json" };
   const read = readerJsonObject(text);
   return read.ok ? parseAreasConfig(read.obj.areas) : read;
+}
+
+/** The configured Jira browse URL, as the run reads the block; null when the
+ *  wiki names none or its areas block does not parse. */
+export function jiraBrowseUrlFromReaderText(text: string | null): string | null {
+  const parsed = areasConfigFromReaderText(text);
+  return parsed.ok ? parsed.config.jira.browseUrl : null;
 }

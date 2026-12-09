@@ -93,6 +93,9 @@ export const areasMapSchema = z.object({
   areas: z.array(area),
   /** D6: the wiki-wide efforts, in the work map's order. */
   wholeWiki: z.array(effort),
+  /** Issues in the window that no area fits, newest first (P4b). Absent in a
+   *  map written before it: the overview then shows «—» for them. */
+  unplaced: z.array(issue).optional(),
   /** Page → every open issue it cites in `sources.jira`, whatever its age. */
   pageJira: z.record(z.string(), z.array(issue)),
   warnings: z.array(z.string()),
