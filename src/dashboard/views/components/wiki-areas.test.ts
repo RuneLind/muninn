@@ -818,7 +818,7 @@ describe("an effort's fag pages in place (P4b)", () => {
     const card = effortCard(areaPaneHtml(body(withPages()), ctx(), "billing", "/"), "invoices");
     expect(card).toContain('<details class="wiki-area-effpages" data-area-pages="invoices">');
     expect(card).toContain('<summary data-fk="pages:invoices" title="The pages in this wiki the effort reaches, and how">2 pages</summary>');
-    expect(card).toContain('<li class="wiki-area-line" data-area-page="concepts/Invoice.md"><span><a class="wiki-ef-plink" href="/wiki?wiki=fag&amp;relPath=x" data-relpath="concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">sister</span> · <span class="wiki-area-key">DEMO-11</span></span></li>');
+    expect(card).toContain('<li class="wiki-area-line" data-area-page="concepts/Invoice.md"><span><a class="wiki-ef-plink" href="/wiki?wiki=fag&amp;relPath=x" data-relpath="concepts/Invoice.md" data-fk="pages:invoices|concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">sister</span> · <span class="wiki-area-key">DEMO-11</span></span></li>');
     // A page the listing lacks is its relPath, as text.
     expect(card).toContain('<span>concepts/Gone.md</span><span class="wiki-area-via"><span class="wiki-area-viakind">path</span> · <span class="wiki-area-viakind">log</span></span>');
     // The effort's own link to the work wiki stays.
@@ -833,7 +833,7 @@ describe("an effort's fag pages in place (P4b)", () => {
     expect(card).toContain(">søster</span>");
     expect(card).toContain(">sti</span>");
     expect(card).toContain(">logg</span>");
-    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="jira:DEMO-11" title="Åpne DEMO-11 i Jira">DEMO-11</a>');
+    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="pages:invoices|concepts/Invoice.md|jira:DEMO-11" title="Åpne DEMO-11 i Jira">DEMO-11</a>');
     // An effort with no pages says so and draws no fold.
     expect(html).toMatch(/data-area-effort-card="quiet-one">[\s\S]*?<span class="wiki-area-meta">0 sider<\/span><\/div>/);
   });
@@ -842,7 +842,7 @@ describe("an effort's fag pages in place (P4b)", () => {
     const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ pagesOpen: () => true }), null);
     const row = rail.match(/data-area-whole="sweep"[\s\S]*?<\/details>/)![0];
     expect(row).toContain('<details class="wiki-area-effpages" data-area-pages="sweep" open>');
-    expect(row).toContain('data-relpath="concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">log</span>');
+    expect(row).toContain('data-relpath="concepts/Invoice.md" data-fk="pages:sweep|concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">log</span>');
   });
 });
 

@@ -496,3 +496,76 @@ test("the areas marker arriving while another view is shown adds no overview to 
   adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
   expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
 });
+
+// ── Fix round 1, batch 3: rail focus inside a «Whole wiki» fold ─────────
+/** Two «Whole wiki» efforts that reach the same page by the same key, one of
+ *  them through two pages, so `jira:DEMO-1` sits on three rows of the rail. */
+function bodyWithRepeatedKeys() {
+  const b = bodyWithPages({ jiraBrowseUrl: "https://jira.example.test/browse/" });
+  const one = { relPath: "concepts/One.md", via: ["sister", "jira:DEMO-1"] };
+  const two = { relPath: "concepts/Two.md", via: ["jira:DEMO-1"] };
+  (b.map as { wholeWiki: unknown[] }).wholeWiki = [
+    { id: "sweep", name: "Sweep", oneLine: "", state: "active", pages: [one, two] },
+    { id: "tidy", name: "Tidy", oneLine: "", state: "active", pages: [one] },
+  ];
+  return b;
+}
+
+/** What `renderList` does around its repaint: the focused control's selector
+ *  (`railControlSelector`), the swap, then the first match focused, as
+ *  `refocusRailControl` picks it among controls of the same class. */
+async function railRepaintKeepingFocus(): Promise<void> {
+  const { railControlSelector } = await import("../components/wiki-rail-controller.ts");
+  const pressed = document.activeElement;
+  const sel = railControlSelector(pressed);
+  renderList();
+  if (!sel) return;
+  const found = Array.from(document.querySelectorAll<HTMLElement>(sel));
+  (found.find((el) => el.classList[0] === pressed?.classList[0]) ?? found[0])?.focus();
+}
+
+/** Where focus is: the rail effort and page row it sits in, and its kind. */
+const railSpot = () => {
+  const f = document.activeElement;
+  if (!f || !list().contains(f)) return "outside the rail";
+  return `${f.closest("[data-area-whole]")?.getAttribute("data-area-whole")}|${f.closest("[data-area-page]")?.getAttribute("data-area-page")}|${f.getAttribute("data-area-jira") ?? "page link"}`;
+};
+
+test("a page link in a «Whole wiki» fold keeps keyboard focus through a rail repaint, in its own effort", async () => {
+  listed = [
+    { relPath: "concepts/One.md", title: "One", name: "One" },
+    { relPath: "concepts/Two.md", title: "Two", name: "Two" },
+  ];
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  gets[0]!.answer(json(bodyWithRepeatedKeys()));
+  await settle();
+  // The same page in the second effort, not the first.
+  const link = list().querySelector<HTMLAnchorElement>('[data-area-whole="tidy"] a.wiki-ef-plink[data-relpath="concepts/One.md"]')!;
+  expect(link).not.toBeNull();
+  link.focus();
+  await railRepaintKeepingFocus();
+  expect(document.activeElement === link).toBe(false);
+  expect(railSpot()).toBe("tidy|concepts/One.md|page link");
+});
+
+test("a Jira key that repeats across rows and efforts keeps focus on the same row's link through a rail repaint", async () => {
+  listed = [
+    { relPath: "concepts/One.md", title: "One", name: "One" },
+    { relPath: "concepts/Two.md", title: "Two", name: "Two" },
+  ];
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  gets[0]!.answer(json(bodyWithRepeatedKeys()));
+  await settle();
+  expect(list().querySelectorAll('a[data-area-jira="DEMO-1"]')).toHaveLength(3);
+  // The second DEMO-1 of «Sweep» (its Two row), then the one in «Tidy».
+  for (const [effort, rel] of [
+    ["sweep", "concepts/Two.md"],
+    ["tidy", "concepts/One.md"],
+  ] as const) {
+    const key = list().querySelector<HTMLAnchorElement>(`[data-area-whole="${effort}"] [data-area-page="${rel}"] a[data-area-jira="DEMO-1"]`)!;
+    key.focus();
+    await railRepaintKeepingFocus();
+    expect(document.activeElement === key).toBe(false);
+    expect(railSpot()).toBe(`${effort}|${rel}|DEMO-1`);
+  }
+});

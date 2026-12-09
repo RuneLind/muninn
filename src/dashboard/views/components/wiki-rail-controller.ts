@@ -1729,8 +1729,8 @@ export function railControlSelector(el: Element | null): string | null {
     "data-area-without-me",
     "data-areas-retry",
     "data-area-link",
-    // P4b: «All areas», and a «Whole wiki» row's page-list toggle and Jira
-    // links (by their `data-fk`: effort id, key).
+    // P4b: «All areas», and a «Whole wiki» row's page-list toggle, page links
+    // and Jira links (by their `data-fk`: effort id, then page and key).
     "data-areas-all",
     "data-fk",
   ]) {

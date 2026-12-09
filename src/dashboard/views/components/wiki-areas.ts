@@ -748,18 +748,20 @@ function keyHtml(key: string, ctx: AreasCtx): string {
   );
 }
 
-function jiraLinkHtml(key: string, href: string, ctx: AreasCtx): string {
-  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="jira:${esc(key)}" title="${esc(areaWords(ctx.lang).openJira(key))}">${esc(key)}</a>`;
+/** `fk`: the link's focus key; a key that repeats (one Jira key on several
+ *  rows of an effort's page list) gets one scoped to its row. */
+function jiraLinkHtml(key: string, href: string, ctx: AreasCtx, fk = `jira:${key}`): string {
+  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(areaWords(ctx.lang).openJira(key))}">${esc(key)}</a>`;
 }
 
-/** How an effort reaches a page: `sister`, `path`, `log`, or `jira:<KEY>` (the key linked as {@link keyHtml} would, minus the stub). */
-function viaHtml(via: string, ctx: AreasCtx): string {
+/** How an effort reaches a page: `sister`, `path`, `log`, or `jira:<KEY>` (the key linked as {@link keyHtml} would, minus the stub). `row`: the row's focus-key scope. */
+function viaHtml(via: string, ctx: AreasCtx, row: string): string {
   const w = areaWords(ctx.lang);
   if (via === "sister" || via === "path" || via === "log") return `<span class="wiki-area-viakind">${esc(w.via(via))}</span>`;
   if (via.startsWith("jira:")) {
     const key = via.slice(5);
     const href = ctx.jiraHref(key);
-    return href ? jiraLinkHtml(key, href, ctx) : `<span class="wiki-area-key">${esc(key)}</span>`;
+    return href ? jiraLinkHtml(key, href, ctx, `${row}|jira:${key}`) : `<span class="wiki-area-key">${esc(key)}</span>`;
   }
   return `<span class="wiki-area-viakind">${esc(via)}</span>`;
 }
@@ -771,8 +773,11 @@ function effortPagesHtml(e: AreasEffort, ctx: AreasCtx): string {
   if (!e.pages.length) return `<span class="wiki-area-meta">${esc(w.pages(0))}</span>`;
   const rows = e.pages.map(({ relPath, via }) => {
     const p = ctx.page(relPath);
-    const link = p ? `<a class="wiki-ef-plink" href="${esc(p.href)}" data-relpath="${esc(relPath)}">${esc(p.title)}</a>` : esc(relPath);
-    return `<li class="wiki-area-line" data-area-page="${esc(relPath)}"><span>${link}</span><span class="wiki-area-via">${via.map((v) => viaHtml(v, ctx)).join(" · ")}</span></li>`;
+    // Focus keys by effort and row: one page or Jira key can sit in several
+    // efforts' lists, and a rail repaint finds a control by its `data-fk`.
+    const row = `pages:${e.id}|${relPath}`;
+    const link = p ? `<a class="wiki-ef-plink" href="${esc(p.href)}" data-relpath="${esc(relPath)}" data-fk="${esc(row)}">${esc(p.title)}</a>` : esc(relPath);
+    return `<li class="wiki-area-line" data-area-page="${esc(relPath)}"><span>${link}</span><span class="wiki-area-via">${via.map((v) => viaHtml(v, ctx, row)).join(" · ")}</span></li>`;
   });
   return (
     `<details class="wiki-area-effpages" data-area-pages="${esc(e.id)}"${ctx.pagesOpen(e.id) ? " open" : ""}>` +

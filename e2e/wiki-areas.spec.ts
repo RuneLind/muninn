@@ -696,4 +696,33 @@ test("rail focus survives a rail repaint on «Alle områder» and on a «Hele wi
   await repaintBy('#wikiAreasOverview [data-area-window="30"]');
   await expect(page.locator('#wikiList [data-area-window="30"]')).toHaveAttribute("aria-pressed", "true");
   await expect(summary).toBeFocused();
+  // A page link and a Jira key inside the fold come back too, on their own row
+  // (a link in a closed <details> takes no focus: open it first).
+  await summary.click();
+  await expect(page.locator('#wikiList details[data-area-pages="sweep"]')).toHaveAttribute("open", "");
+  const row = (rel: string) => page.locator(`#wikiList details[data-area-pages="sweep"] [data-area-page="${rel}"]`);
+  const pageLink = row("concepts/Refund.md").locator("a[data-relpath]");
+  await pageLink.focus();
+  await repaintBy('#wikiAreasOverview [data-area-window="14"]');
+  await expect(page.locator('#wikiList [data-area-window="14"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(pageLink).toBeFocused();
+  const key = row("concepts/Invoice.md").locator('a[data-area-jira="DEMO-7"]');
+  await key.focus();
+  await repaintBy('#wikiAreasOverview [data-area-window="30"]');
+  await expect(page.locator('#wikiList [data-area-window="30"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(key).toBeFocused();
+});
+
+test("a page that fails to load from ?area= leaves no area panel beside its error", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  const conn = page.locator("#connBody");
+  await expect(conn.locator('[data-area-conn="pages"]')).toHaveCount(1);
+  // A page gone since the listing: the reader's own popstate route loads it.
+  await page.evaluate((w) => {
+    history.pushState({}, "", `/wiki?wiki=${w}&relPath=concepts%2FGone-${Date.now()}.md`);
+    dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+  }, FAG);
+  await expect(page.locator("#articleWrap > .wiki-empty-state")).toBeVisible();
+  await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
+  await expect(conn).toHaveText("Connections unavailable.");
 });

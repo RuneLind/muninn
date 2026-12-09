@@ -1539,6 +1539,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
         staleForFailedPage();
+        connectionsForFailedPage();
         // The PREVIOUS page's `currentName` deliberately survives a failed load, so
         // the view state keeps reading "article" and a refresh keeps deferring
         // until the reader navigates somewhere that succeeds or returns to start.
@@ -1725,8 +1726,15 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       removeLensSwitch(document.getElementById("wikiBreadcrumb"));
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
+      connectionsForFailedPage();
       renderList();
     });
+}
+
+/** A failed page load empties the right panel: what it held was the view left
+ *  (an area's or an effort's panel, the previous page's connections). */
+function connectionsForFailedPage(): void {
+  document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Connections unavailable.</div>';
 }
 
 // ── Graph mode ────────────────────────────────────────────────────────
