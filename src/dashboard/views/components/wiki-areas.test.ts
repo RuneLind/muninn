@@ -364,3 +364,101 @@ describe("dates west of UTC", () => {
     expect(got).toEqual({ offset: 300, dayNo: "10.02", dayEn: "10 Feb", dayOtherYear: "01.01.2025", stampNoon: "10.02", stampEarly: "09.02" });
   }, 30_000);
 });
+
+describe("change lines and age (fix round 2, batch 1)", () => {
+  const day = (d: number) => ago(d).slice(0, 10);
+  const wikiCol = (html: string) => html.match(/<section class="wiki-area-col" data-area-col="wiki">[\s\S]*?<\/section>/)![0];
+
+  test("the pane lists exactly the content changes the card counts, for every window", () => {
+    const map = fixture();
+    map.areas[0]!.log = [
+      { date: day(2), kind: "update", title: "a", pages: [] },
+      { date: day(3), kind: "lint", title: "lint sweep", pages: [] },
+      { date: day(14), kind: "ingest", title: "edge", pages: [] },
+      { date: day(20), kind: "ingest", title: "b", pages: [] },
+      { date: day(40), kind: "update", title: "c", pages: [] },
+    ];
+    for (const days of [14, 30, 60] as const) {
+      const c = ctx({ prefs: { days, withoutMe: false } });
+      const card = Number(areasRailHtml({ kind: "map", body: body(map) }, c, null).match(/✎ (\d+) content change/)![1]);
+      const col = wikiCol(areaPaneHtml(body(map), c, "billing", "/wiki?wiki=fag"));
+      expect(col.match(/<div class="wiki-area-line">/g)?.length ?? 0).toBe(card);
+      expect(col).not.toContain("lint sweep");
+    }
+    // An entry exactly 14 days before a midnight run is in the 14-day window.
+    map.workWiki.runAtMs = Date.parse("2026-03-20");
+    map.areas[0]!.log = [{ date: "2026-03-06", kind: "update", title: "edge", pages: [] }];
+    const c14 = ctx({ prefs: { days: 14, withoutMe: false }, now: map.workWiki.runAtMs });
+    expect(wikiCol(areaPaneHtml(body(map), c14, "billing", "/wiki?wiki=fag"))).toContain("<span>edge</span>");
+    expect(areasRailHtml({ kind: "map", body: body(map) }, c14, null)).toContain("✎ 1 content change");
+  });
+
+  test("past ten lines the pane's «+N more» makes up the card's count; empty text says the chip's days", () => {
+    const map = fixture();
+    map.areas[0]!.log = Array.from({ length: 12 }, (_, k) => ({ date: day(1 + k), kind: "update", title: `t${k}`, pages: [] }));
+    map.areas[0]!.log.push({ date: day(1), kind: "lint", title: "lint sweep", pages: [] }, { date: day(50), kind: "update", title: "old", pages: [] });
+    const col = wikiCol(areaPaneHtml(body(map), ctx(), "billing", "/wiki?wiki=fag"));
+    expect(col.match(/<div class="wiki-area-line">/g)!.length).toBe(10);
+    expect(col).toContain("+2 more");
+    map.areas[0]!.log = [{ date: day(20), kind: "update", title: "c", pages: [] }, { date: day(1), kind: "lint", title: "lint sweep", pages: [] }];
+    const empty = wikiCol(areaPaneHtml(body(map), ctx({ prefs: { days: 14, withoutMe: false } }), "billing", "/wiki?wiki=fag"));
+    expect(empty).toContain("No content changes in the last 14 days.");
+    expect(empty).not.toContain("wiki-area-line");
+  });
+
+  test("the card's age chip counts only content changes in the window, not lint lines", () => {
+    const map = fixture();
+    const a = map.areas[0]!;
+    a.issues = [];
+    a.epics = [];
+    a.log = [{ date: day(2), kind: "lint", title: "lint sweep", pages: [] }, { date: day(40), kind: "update", title: "c", pages: [] }];
+    const chip = (days: 14 | 30 | 60) =>
+      areasRailHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }), null)
+        .match(/data-area-link="billing"[\s\S]*?<\/a>/)![0]
+        .match(/class="wiki-area-age"[^>]*>(\d+)d</)?.[1];
+    expect(chip(30)).toBeUndefined();
+    expect(chip(60)).toBe("40");
+    expect(areaView(a, map, { days: 30, withoutMe: false }, null).last).toBeNull();
+  });
+
+  // A child process per zone: TZ cannot be set and restored inside this one.
+  const PROBE = `
+    const { ageDays, areasRailHtml } = await import(process.env.AREAS_MODULE);
+    const map = JSON.parse(process.env.AREAS_MAP);
+    const ctx = { lang: "en", wiki: "fag", prefs: { days: 30, withoutMe: false }, now: map.workWiki.runAtMs,
+      areaHref: (id) => id, effortHref: () => null, page: () => null, keyPage: () => null };
+    const title = (stamp) => {
+      map.areas[0].issues = [{ key: "DEMO-1", summary: "s", status: "Open", updated: stamp }];
+      return areasRailHtml({ kind: "map", body: { map, withoutMe: null } }, ctx, null).match(/class="wiki-area-age" title="([^"]*)"/)[1];
+    };
+    console.log(JSON.stringify({
+      offset: new Date(Date.parse("2026-06-01T12:00:00Z")).getTimezoneOffset(),
+      ny: ageDays("2026-06-01", Date.parse("2026-06-01T20:00:00Z")),
+      tokyo: ageDays("2026-06-01", Date.parse("2026-06-01T14:00:00Z")),
+      noon: ageDays("2026-06-01", Date.parse("2026-06-01T12:00:00Z")),
+      yesterday: ageDays("2026-05-31", Date.parse("2026-06-01T12:00:00Z")),
+      titleA: title("2026-03-20T02:00:00Z"),
+      titleB: title("2026-03-19T20:00:00Z"),
+      titleDay: title("2026-03-18"),
+    }));
+  `;
+  const run = (TZ: string) => {
+    const map = fixture();
+    map.areas[0]!.epics = [];
+    map.areas[0]!.log = [];
+    const out = Bun.spawnSync([process.execPath, "-e", PROBE], {
+      cwd: import.meta.dir,
+      env: { ...process.env, TZ, AREAS_MODULE: `${import.meta.dir}/wiki-areas.ts`, AREAS_MAP: JSON.stringify(map) },
+    });
+    expect(out.stderr.toString()).toBe("");
+    return JSON.parse(out.stdout.toString());
+  };
+  // [zone, offset in June (proves the zone took), date-only age, title of each stamp]
+  test.each([
+    ["America/New_York", 240, { ny: 0, tokyo: 0, noon: 0, yesterday: 1 }, ["2026-03-19", "2026-03-19"]],
+    ["Asia/Tokyo", -540, { ny: 1, tokyo: 0, noon: 0, yesterday: 1 }, ["2026-03-20", "2026-03-20"]],
+    ["UTC", 0, { ny: 0, tokyo: 0, noon: 0, yesterday: 1 }, ["2026-03-20", "2026-03-19"]],
+  ] as const)("a date-only age counts local calendar days; the title is the local date (%s)", (TZ, offset, ages, [titleA, titleB]) => {
+    expect(run(TZ)).toEqual({ offset, ...ages, titleA, titleB, titleDay: "2026-03-18" });
+  }, 30_000);
+});

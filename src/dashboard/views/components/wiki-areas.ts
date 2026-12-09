@@ -216,7 +216,7 @@ export interface AreaView {
   loose: AreasIssue[];
   /** Content changes in the window, lint lines left out. */
   changes: AreasLogEntry[];
-  /** The newest issue update or content change, or null. */
+  /** The newest issue update or content change in the window, or null. */
   last: string | null;
 }
 
@@ -235,9 +235,9 @@ export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki">, prefs
     .map((e, k) => ({ e, k }))
     .sort((a, b) => (STATE_ORDER[a.e.state] ?? 9) - (STATE_ORDER[b.e.state] ?? 9) || a.k - b.k)
     .map((x) => x.e);
-  const dates = [...issues.map((i) => i.updated!), ...area.log.map((l) => l.date)];
-  const last = dates.length ? dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
   const changes = area.log.filter((l) => logInWindow(l, anchor, prefs.days));
+  const dates = [...issues.map((i) => i.updated!), ...changes.map((l) => l.date)];
+  const last = dates.length ? dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
   return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), changes, last };
 }
 
@@ -308,13 +308,28 @@ export function areaDate(iso: string | number, lang: QuestionLanguage, now: numb
   return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", ...(thisYear ? {} : { year: "numeric" }) });
 }
 
-/** Whole days from `iso` to `now`, never negative. */
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Whole days from `iso` to `now`, never negative. A date-only value counts
+ *  calendar days on the reader's local calendar, as `areaDate` reads it. */
 export function ageDays(iso: string, now: number): number {
-  return Math.max(0, Math.round((now - Date.parse(iso)) / DAY));
+  const day = DATE_ONLY.exec(iso);
+  if (!day) return Math.max(0, Math.round((now - Date.parse(iso)) / DAY));
+  const n = new Date(now);
+  const today = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
+  return Math.max(0, Math.round((today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / DAY));
+}
+
+/** `YYYY-MM-DD`: a date-only value as it is, a timestamp's local day. */
+function localDay(iso: string): string {
+  if (DATE_ONLY.test(iso)) return iso;
+  const d = new Date(Date.parse(iso));
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function ageChip(iso: string | null, now: number): string {
-  return iso ? `<span class="wiki-area-age" title="${esc(iso.slice(0, 10))}">${ageDays(iso, now)}d</span>` : "";
+  return iso ? `<span class="wiki-area-age" title="${esc(localDay(iso))}">${ageDays(iso, now)}d</span>` : "";
 }
 
 function initials(name: string): string {
@@ -544,16 +559,17 @@ export function areaPaneHtml(body: AreasGetBody & { map: AreasMap }, ctx: AreasC
     `<div class="wiki-area-page" id="wikiAreaPage" data-area="${esc(id)}">` +
     paneHeadHtml(ctx, startHref, area.name, lead, areaControlsHtml(ctx, me)) +
     `<div class="wiki-area-cols">` +
-    wikiColHtml(area, ctx, map) +
+    wikiColHtml(area, v.changes, ctx) +
     effortsColHtml(v, ctx, map.workWiki.name) +
     jiraColHtml(v, ctx, map) +
     `</div></div>`
   );
 }
 
-function wikiColHtml(area: AreasArea, ctx: AreasCtx, map: AreasMap): string {
+/** `changes`: the card's ✎ entries (window chip, no lint lines), so the two agree. */
+function wikiColHtml(area: AreasArea, changes: readonly AreasLogEntry[], ctx: AreasCtx): string {
   const w = areaWords(ctx.lang);
-  const log = area.log.slice(0, 10).map((l: AreasLogEntry) => {
+  const log = changes.slice(0, 10).map((l) => {
     const first = l.pages.map((p) => ctx.page(p)).find(Boolean);
     const title = first ? `<a class="wiki-ef-plink" href="${esc(first.href)}" data-relpath="${esc(l.pages.find((p) => ctx.page(p))!)}">${esc(l.title)}</a>` : esc(l.title);
     return `<div class="wiki-area-line"><span>${title}</span><span class="wiki-area-via">${esc(areaDate(l.date, ctx.lang, ctx.now))}</span></div>`;
@@ -567,8 +583,8 @@ function wikiColHtml(area: AreasArea, ctx: AreasCtx, map: AreasMap): string {
     .join('<span class="wiki-wm-sep"> · </span>');
   return (
     `<section class="wiki-area-col" data-area-col="wiki"><h2>${esc(w.wikiCol)}</h2>` +
-    (log.length ? log.join("") : `<p class="wiki-area-empty">${esc(w.noChanges(map.windows.logDays))}</p>`) +
-    (area.log.length > 10 ? `<p class="wiki-area-empty">${esc(w.more(area.log.length - 10))}</p>` : "") +
+    (log.length ? log.join("") : `<p class="wiki-area-empty">${esc(w.noChanges(ctx.prefs.days))}</p>`) +
+    (changes.length > 10 ? `<p class="wiki-area-empty">${esc(w.more(changes.length - 10))}</p>` : "") +
     `<h3>${esc(w.pagesHead)} (${area.pages.length})</h3><p class="wiki-area-pages">${pages}` +
     (area.pages.length > 12 ? ` <span class="wiki-wm-more">${esc(w.more(area.pages.length - 12))}</span>` : "") +
     `</p></section>`
