@@ -23,7 +23,9 @@ const areaRule = z.object({
 const areasBlock = z.object({
   /** The work wiki's registry name, whose `.work-map.json` holds the efforts. */
   workWiki: nonEmpty,
-  /** The folders whose `.md` pages are area pages, in this order. */
+  /** The folders whose `.md` pages are area pages, in this order: relative to
+   *  the wiki root, a trailing slash dropped; `..`, `.`, an absolute path or a
+   *  duplicate refuses. */
   folders: z.array(nonEmpty).min(1),
   areas: z.array(areaRule).min(1),
   /** The area a page no rule places goes to. */
@@ -85,6 +87,16 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
     return { ok: false, reason: `.wiki-reader.json areas.${issue.path.join(".")}: ${issue.message}` };
   }
   const b = parsed.data;
+  const folders: string[] = [];
+  for (const raw of b.folders) {
+    // A trailing slash is dropped: `concepts/` would give `concepts//a.md`, which no link resolves.
+    const f = raw.replace(/\/+$/, "");
+    if (f === "" || f.includes("\\") || f.split("/").some((seg) => seg === "" || seg === "." || seg === "..")) {
+      return { ok: false, reason: `.wiki-reader.json areas.folders: ${raw} is not a folder inside the wiki` };
+    }
+    if (folders.includes(f)) return { ok: false, reason: `.wiki-reader.json areas.folders: the folder ${f} is listed twice` };
+    folders.push(f);
+  }
   const ids = b.areas.map((a) => a.id);
   const dup = ids.find((id, i) => ids.indexOf(id) !== i);
   if (dup) return { ok: false, reason: `.wiki-reader.json areas: the id ${dup} is listed twice` };
@@ -101,7 +113,7 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
     ok: true,
     config: {
       workWiki: b.workWiki,
-      folders: b.folders,
+      folders,
       areas: b.areas.map((a) => ({ ...a, tags: a.tags.map((t) => t.toLowerCase()) })),
       fallback: b.fallback,
       wholeWiki: [...new Set(b.wholeWiki)],

@@ -47,7 +47,11 @@ const UNASSIGNED = "Unassigned";
 
 export interface AreasInputs {
   config: AreasConfig;
+  /** The areas run's own clock, stored as the map's `runAtMs`. The windows
+   *  count back from `workMap.runAtMs` instead. */
   nowMs: number;
+  /** Warnings from reading the inputs (a folder that could not be listed). */
+  warnings?: readonly string[];
   /** The area pages, in configured folder order. */
   pages: readonly { relPath: string; text: string }[];
   logText: string | null;
@@ -242,8 +246,11 @@ export function fagPathsIn(text: string, targets: readonly CrossWikiTarget[]): s
 
 export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: string[] } {
   const { config, nowMs } = input;
+  // The windows end at the work map's run, so a run after a failed or skipped
+  // work-wiki night still lines up with the efforts it reads.
+  const windowEnd = input.workMap.runAtMs;
   const keyRe = config.jira.keyRe;
-  const warnings: string[] = [];
+  const warnings: string[] = [...(input.warnings ?? [])];
   const areaIds = config.areas.map((a) => a.id);
 
   // ── fag pages ────────────────────────────────────────────────────────────
@@ -306,7 +313,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   for (const part of (input.logText ?? "").replace(/\r\n/g, "\n").split(/\n(?=## \[)/)) {
     const m = /^## \[(\d{4}-\d{2}-\d{2})\] (\w[\w-]*) \| (.*)/.exec(part);
     if (!m) continue;
-    if (nowMs - Date.parse(m[1]!) > AREAS_LOG_WINDOW_DAYS * DAY_MS) continue;
+    if (windowEnd - Date.parse(m[1]!) > AREAS_LOG_WINDOW_DAYS * DAY_MS) continue;
     const links = [...part.matchAll(/\[\[([^\]|#]+)/g)].map((x) => fagByTitle.get(x[1]!.trim().toLowerCase())).filter((r): r is string => !!r);
     log.push({ date: m[1]!, kind: m[2]!, title: m[3]!.trim(), pages: [...new Set(links)], jira: keysIn(part, keyRe) });
   }
@@ -320,7 +327,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   let newest = -Infinity;
   for (const i of issues.values()) if (Number.isFinite(i.updatedMs) && i.updatedMs > newest) newest = i.updatedMs;
   // NaN fails the comparison: an undated issue is in no window.
-  const recent = [...issues.values()].filter((i) => nowMs - i.updatedMs <= AREAS_JIRA_WINDOW_DAYS * DAY_MS);
+  const recent = [...issues.values()].filter((i) => windowEnd - i.updatedMs <= AREAS_JIRA_WINDOW_DAYS * DAY_MS);
   const newestFirst = (a: Issue, b: Issue) => b.updatedMs - a.updatedMs;
 
   const NO_EPIC = "\u0000";

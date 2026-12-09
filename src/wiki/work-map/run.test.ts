@@ -249,6 +249,12 @@ describe("startWorkMapRun", () => {
     expect(workMapDue(await state.read("mimir"), NOW + 3_600_000, 5)).toEqual({ due: false, why: "failed twice after the model call today" });
   });
 
+  test("a work-kind write that does not land (locked) records `failed`: the model was called", async () => {
+    const { d, state } = deps({ write: async () => ({ outcome: "locked", reason: "the wiki's write lock is held" }) });
+    expect(await startWorkMapRun("mimir", d).promise).toMatchObject({ outcome: "failed", reason: expect.stringContaining("the map was not written") });
+    expect(state.attempts.map((a) => a.outcome)).toEqual(["failed"]);
+  });
+
   test("a throw before the model call is recorded as `refused`", async () => {
     const { d, models, state } = deps({ inputs: { ...warm, rebuildIndex: async () => Promise.reject(new Error("EIO")) } });
     const res = await startWorkMapRun("mimir", d).promise;

@@ -52,11 +52,14 @@ export async function loadAreasInputs(opts: {
   if (!stored || stored.kind !== "work") return { ok: false, reason: `${config.workWiki} has no readable work map` };
 
   const pages: { relPath: string; text: string }[] = [];
+  const warnings: string[] = [];
   for (const folder of config.folders) {
     let names: string[];
     try {
       names = await listDir(path.join(opts.fagRoot, folder));
-    } catch {
+    } catch (err) {
+      log.warn("Areas map: the area folder {folder} could not be listed: {error}", { folder, error: err instanceof Error ? err.message : String(err) });
+      warnings.push(`The area folder ${folder} could not be listed; its pages are in no area.`);
       continue;
     }
     for (const name of names.filter((n) => n.endsWith(".md")).sort()) {
@@ -109,6 +112,7 @@ export async function loadAreasInputs(opts: {
     inputs: {
       config,
       nowMs: opts.nowMs,
+      warnings,
       pages,
       logText: await deps.readText(path.join(opts.fagRoot, "log.md")),
       workMap: stored.map,
@@ -146,6 +150,7 @@ export async function buildAreasKindMap(
     map,
     commitMessage: `work-map: areas for ${entry.name} (${map.areas.length} areas)`,
     logDone: () => logAreasDone(entry.name, map),
+    modelFree: true,
   };
 }
 

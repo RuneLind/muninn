@@ -16,6 +16,9 @@ export interface BuiltMap {
   map: WorkMap | ThemeMap | AreasMap;
   commitMessage: string;
   logDone: () => void;
+  /** Built with no model call (the areas kind): a write that does not land
+   *  records `refused`, so it never counts toward the model-failure gate. */
+  modelFree?: true;
 }
 
 export type Built = BuiltMap | { result: WorkMapRunResult };

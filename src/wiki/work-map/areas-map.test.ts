@@ -23,6 +23,7 @@ import { areasConfigFromReaderText, parseAreasConfig } from "./areas-config.ts";
 import { parseAreasMap, type AreasMap } from "./areas-schema.ts";
 import { workSurfaceRunAt } from "./kind.ts";
 import { __resetWorkMapListingCacheForTest, workMapListingField } from "./listing.ts";
+import { workMapDue } from "./loop.ts";
 import { previousMapOf, readMapFile } from "./map-file.ts";
 import { __resetWorkMapRunsForTest, startWorkMapRun, type WorkMapRunDeps } from "./run.ts";
 import type { WorkMap } from "./schema.ts";
@@ -212,6 +213,16 @@ describe("the areas config", () => {
     expect(parseAreasConfig({ ...AREAS_BLOCK, areas: [...AREAS_BLOCK.areas, AREAS_BLOCK.areas[0]] })).toMatchObject({ ok: false, reason: expect.stringContaining("alpha is listed twice") });
     expect(parseAreasConfig({ ...AREAS_BLOCK, catchAllEpics: ["("] })).toMatchObject({ ok: false, reason: expect.stringContaining("catchAllEpics") });
   });
+
+  test("folders: a trailing slash is dropped; a duplicate, `..`, an absolute path or an empty segment refuses", () => {
+    expect(config({ folders: ["topics/", "people//"] }).folders).toEqual(["topics", "people"]);
+    expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["topics", "people", "topics"] })).toMatchObject({ ok: false, reason: expect.stringContaining("folder topics is listed twice") });
+    // A duplicate once the slash is dropped.
+    expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["topics", "topics/"] })).toMatchObject({ ok: false, reason: expect.stringContaining("folder topics is listed twice") });
+    for (const bad of ["../topics", "topics/../people", "/topics", "./topics", "a//b", "/", "a\\b"]) {
+      expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["people", bad] })).toMatchObject({ ok: false, reason: expect.stringContaining(`areas.folders: ${bad} is not a folder inside the wiki`) });
+    }
+  });
 });
 
 // ── the rules ───────────────────────────────────────────────────────────────
@@ -283,6 +294,13 @@ describe("buildAreasMap", () => {
     ]);
   });
 
+  test("the log window ends at the work map's runAtMs: 49 days before the run, 39 before a 10-day-old work map, is in", () => {
+    const old = `${LOG}\n\n## [2026-10-12] update | Grape juice\nTouched [[Somebody]].`;
+    const { map } = buildAreasMap(inputs({ logText: old, workMap: workMap({ runAtMs: NOW - 10 * DAY }) }));
+    expect(area(map, "gamma").log.map((l) => l.title)).toEqual(["Grape harvest", "Grape juice"]);
+    expect(map.runAtMs).toBe(NOW);
+  });
+
   test("Jira: the 60-day set, Unassigned dropped, UTC dates, the snapshot date, open issues per page whatever their age", () => {
     const { map } = buildAreasMap(inputs());
     expect(area(map, "gamma").issues).toEqual([{ key: "PROJ-120", summary: "Who is who", status: "In progress", assignee: "Cy Coder", updated: "2026-11-20T08:00:00Z" }]);
@@ -325,14 +343,14 @@ function writeTree(root: string, files: Record<string, string>) {
   }
 }
 
-function realWikis(opts: { readerConfig?: unknown; jira?: boolean } = {}) {
+function realWikis(opts: { readerConfig?: unknown; jira?: boolean; workRunAtMs?: number; jiraExtra?: Record<string, string> } = {}) {
   const tmp = testTempDirSync(path.join(tmpdir(), "areas-run-"));
   const fagRoot = path.join(tmp, "fagwiki");
   const codeRoot = path.join(tmp, "codewiki");
   const jiraDir = path.join(tmp, "jira");
   writeTree(fagRoot, { ...FAG_PAGES, "log.md": LOG, ".wiki-reader.json": JSON.stringify(opts.readerConfig ?? { workMap: { kind: "areas" }, areas: AREAS_BLOCK }) });
-  writeTree(codeRoot, { ...WORK_PAGES, ".work-map.json": JSON.stringify(workMap()) });
-  if (opts.jira !== false) writeTree(jiraDir, JIRA);
+  writeTree(codeRoot, { ...WORK_PAGES, ".work-map.json": JSON.stringify(workMap(opts.workRunAtMs === undefined ? {} : { runAtMs: opts.workRunAtMs })) });
+  if (opts.jira !== false) writeTree(jiraDir, { ...JIRA, ...opts.jiraExtra });
   const recorded: WorkMapAttempt[] = [];
   const deps: WorkMapRunDeps = {
     config: { workMapWikis: ["code", "fag"], workMapModel: "m", schedulerEnabled: true, profile: "default", jiraSnapshotDir: jiraDir },
@@ -415,6 +433,52 @@ describe("the areas run", () => {
     const bad = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, fallback: "zeta" } } });
     expect(await startWorkMapRun("fag", bad.deps).promise).toMatchObject({ outcome: "refused", reason: expect.stringContaining("fallback zeta") });
     expect(await Bun.file(path.join(bad.fagRoot, ".work-map.json")).exists()).toBe(false);
+  });
+
+  test("the windows count back from the work map's runAtMs, not the areas run's clock", async () => {
+    // The work wiki's map is 10 days old (a failed or skipped night); the issue is
+    // 65 days before the areas run, 55 before the work map: in the 60-day set.
+    const w = realWikis({
+      workRunAtMs: NOW - 10 * DAY,
+      jiraExtra: { "PROJ-170.md": issueFile("PROJ-170", { summary: "Banana bread", epic: "PROJ-900", epicSummary: "Team BAU 2026", updated: new Date(NOW - 65 * DAY).toISOString() }) },
+    });
+    expect(await startWorkMapRun("fag", w.deps).promise).toMatchObject({ outcome: "ok" });
+    const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
+    expect(area(stored, "beta").issues.map((i) => i.key)).toContain("PROJ-170");
+    // runAtMs is the areas run's own time; the windows' end is workWiki.runAtMs.
+    expect(stored.runAtMs).toBe(NOW);
+    expect(stored.workWiki.runAtMs).toBe(NOW - 10 * DAY);
+  });
+
+  test("a write that does not land records `refused`: no model was called, so the day's gate and the POST's cooldown stay open", async () => {
+    const w = realWikis();
+    const deps: WorkMapRunDeps = { ...w.deps, write: async () => ({ outcome: "locked", reason: "the wiki's write lock is held" }) };
+    const first = await startWorkMapRun("fag", deps).promise;
+    expect(first).toMatchObject({ outcome: "refused", reason: expect.stringContaining("the map was not written") });
+    await startWorkMapRun("fag", deps).promise;
+    expect(w.recorded.map((a) => a.outcome)).toEqual(["refused", "refused"]);
+    const state = { wiki: "fag", attempts: [...w.recorded].reverse() };
+    expect(workMapDue(state, NOW + 3_600_000, 5)).toEqual({ due: true, why: "due" });
+    const res = await appFor({ ...deps, state: { ...deps.state, read: async () => state } }).request("/api/wiki/work-map/refresh?wiki=fag", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(202);
+  });
+
+  test("a configured folder that cannot be listed is a warning naming it; no page at all still refuses", async () => {
+    const w = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, folders: ["topics", "concpets"] } } });
+    expect(await startWorkMapRun("fag", w.deps).promise).toMatchObject({ outcome: "ok" });
+    const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
+    expect(stored.warnings.filter((x) => x.includes("concpets"))).toEqual(["The area folder concpets could not be listed; its pages are in no area."]);
+    __resetWorkMapRunsForTest();
+    const none = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, folders: ["concpets"] } } });
+    expect(await startWorkMapRun("fag", none.deps).promise).toEqual({ outcome: "refused", reason: "no page in the configured area folders" });
+  });
+
+  test("a folder spelled with a trailing slash gives relPaths the matcher resolves", async () => {
+    const w = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, folders: ["topics/", "people"] } } });
+    expect(await startWorkMapRun("fag", w.deps).promise).toMatchObject({ outcome: "ok" });
+    const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
+    expect(area(stored, "alpha").pages).toContain("topics/Apple pie.md");
+    expect(area(stored, "alpha").efforts[0]!.pages[0]).toEqual({ relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] });
   });
 });
 

@@ -80,10 +80,12 @@ const area = z.object({
 export const areasMapSchema = z.object({
   version: z.literal(AREAS_MAP_VERSION),
   kind: z.literal("areas"),
-  /** The run's clock; every window counts back from it. */
+  /** When this areas run ran (its own clock), not the window's end. */
   runAtMs: z.number(),
+  /** Both windows count back from `workWiki.runAtMs`. */
   windows: z.object({ logDays: z.number(), jiraDays: z.number() }),
-  /** The work wiki's registry name and its map's `runAtMs`. */
+  /** The work wiki's registry name and its map's `runAtMs`: the end of both
+   *  windows, so the date the areas' content is as of. */
   workWiki: z.object({ name: z.string(), runAtMs: z.number() }),
   /** The newest `updated` in the Jira snapshot, UTC; null with no dated issue. */
   snapshotAt: utcStamp.nullable(),

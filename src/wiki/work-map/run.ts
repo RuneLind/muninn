@@ -428,7 +428,7 @@ async function writeMap(
   entry: WikiRegistryEntry,
   deps: WorkMapRunDeps,
   signal: AbortSignal | undefined,
-  { fail, record }: RunOutcomes,
+  { refuse, fail, record }: RunOutcomes,
   built: BuiltMap,
 ): Promise<WorkMapRunResult> {
   const { map } = built;
@@ -451,7 +451,7 @@ async function writeMap(
   }
   if (signal?.aborted && wrote.outcome === "noop") return { outcome: "aborted" };
   if (wrote.outcome === "forbidden" || wrote.outcome === "locked" || wrote.outcome === "error") {
-    return fail(`the map was not written: ${wrote.reason}`);
+    return (built.modelFree ? refuse : fail)(`the map was not written: ${wrote.reason}`);
   }
   await record("ok");
   built.logDone();
