@@ -12,6 +12,7 @@ import {
   type AreasGetBody,
 } from "./wiki-areas.ts";
 import type { AreasIssue, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
+import { stateHtml } from "./wiki-effort-page.ts";
 
 const DAY = 86_400_000;
 const RUN = Date.parse("2026-03-20T12:00:00Z");
@@ -295,6 +296,45 @@ describe("wording (fix round 1, batch 5)", () => {
       expect(row).not.toMatch(/maintenance|vedlikehold/);
       expect(text(row)).toContain(lang === "no" ? "1 side" : "1 page");
     }
+  });
+});
+
+describe("wording (fix round 1, batch 6)", () => {
+  const text = (html: string) => html.replace(/<[^>]*>/g, "");
+
+  test("an effort's state chip is the reader's shared one, in English in both languages", () => {
+    for (const lang of ["en", "no"] as const) {
+      const pane = areaPaneHtml(body(), ctx({ lang }), "billing", "/wiki?wiki=fag");
+      const chips = pane.match(/<span class="wiki-wm-state [^"]*">[^<]*<\/span>/g)!;
+      expect(chips).toContain(stateHtml("active"));
+      expect(chips).toContain(stateHtml("quiet"));
+      const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null);
+      // The card's «moving» row and the «Whole wiki» row each carry a chip.
+      const moving = rail.match(/◆ Invoice rework<\/span>(<span class="wiki-wm-state[^>]*>[^<]*<\/span>)/)![1];
+      expect(moving).toBe(stateHtml("active"));
+      const whole = rail.match(/<div class="wiki-area-card whole"[\s\S]*?<\/div>/)![0];
+      expect(whole).toContain(stateHtml("active"));
+      for (const word of ["aktiv<", "stille<"]) expect(pane + rail).not.toContain(word);
+    }
+  });
+
+  test("the pages heading reads «Sider»; «Uten meg» says who is assigned or has reported", () => {
+    const no = areaPaneHtml(body(), ctx({ lang: "no" }), "billing", "/wiki?wiki=fag");
+    expect(no).toContain("<h3>Sider (2)</h3>");
+    expect(no).not.toContain("Sidene");
+    const title = (lang: "en" | "no") => areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null).match(/data-area-without-me[^>]*title="([^"]*)"/)![1];
+    expect(title("no")).toBe("Skjul Jira-saker der Ada Admin er tildelt eller har meldt inn");
+    expect(title("en")).toBe("Hide the Jira issues Ada Admin is assigned to or reported");
+  });
+
+  test("the window chips' group is labelled by what it chooses", () => {
+    const group = (lang: "en" | "no", me: string | null) =>
+      areaPaneHtml({ ...body(), withoutMe: me }, ctx({ lang }), "billing", "/wiki?wiki=fag").match(/<span class="wiki-area-controls"[^>]*>/)![0];
+    expect(group("no", "Ada Admin")).toBe('<span class="wiki-area-controls" role="group" aria-label="Tidsvindu og filter">');
+    expect(group("en", "Ada Admin")).toBe('<span class="wiki-area-controls" role="group" aria-label="Time window and filter">');
+    expect(group("no", null)).toBe('<span class="wiki-area-controls" role="group" aria-label="Tidsvindu">');
+    expect(group("en", null)).toBe('<span class="wiki-area-controls" role="group" aria-label="Time window">');
+    expect(text(group("no", null))).toBe("");
   });
 });
 

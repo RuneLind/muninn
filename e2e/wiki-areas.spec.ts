@@ -228,6 +228,10 @@ test("a card opens ?area= with three columns; windows and «Uten meg» change th
   await expect(pane.locator("[data-area-col]")).toHaveCount(3);
   await expect(pane.locator('[data-area-col="wiki"]')).toContainText("Invoice page rewritten");
   await expect(pane.locator('[data-area-col="work"] h2')).toHaveText(`Innsatser i ${WORK}`);
+  // Effort states read in English as on the effort page; the pages heading and the chip group's name are Norwegian.
+  await expect.soft(pane.locator('[data-area-col="work"] .wiki-wm-state.wm-state-active').first()).toHaveText("active");
+  await expect.soft(pane.locator('[data-area-col="wiki"] h3')).toHaveText(/^Sider \(\d+\)$/);
+  await expect.soft(pane.getByRole("group", { name: "Tidsvindu og filter", exact: true })).toHaveCount(1);
   await expect(pane.locator('[data-area-col="jira"] [data-area-epic="DEMO-100"]')).toContainText("Invoice epic");
   await expect(pane.locator('[data-area-col="jira"] h2')).toHaveText(/^Jira per \d\d\.\d\d$/);
   await expect(pane.locator('[data-area-epic="DEMO-100"] .wiki-area-bar')).toHaveAttribute("title", /^\d+ ferdig · \d+ under arbeid · \d+ åpne$/);

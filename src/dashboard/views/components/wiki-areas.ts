@@ -10,6 +10,7 @@
  */
 
 import { escHtml as esc } from "./escape.ts";
+import { stateHtml } from "./wiki-effort-page.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { AreasArea, AreasEffort, AreasEpic, AreasIssue, AreasLogEntry, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 
@@ -86,7 +87,7 @@ interface Words {
   unknownArea(id: string): string;
   notRegistered(workWiki: string): string;
   statusBar(done: number, work: number, open: number): string;
-  states: Record<string, string>;
+  controls(withoutMe: boolean): string;
   showAreas: { label: string; title: string };
 }
 
@@ -127,14 +128,14 @@ const WORDS: Record<QuestionLanguage, Words> = {
     unknownArea: (id) => `The areas map has no area “${id}”.`,
     notRegistered: (w) => `${w} is not in this reader's wiki list`,
     statusBar: (d, w, o) => `${d} done · ${w} in progress · ${o} open`,
-    states: { active: "active", proposed: "proposed", cooling: "cooling", quiet: "quiet", blocked: "blocked", shipped: "shipped", retired: "retired" },
+    controls: (m) => (m ? "Time window and filter" : "Time window"),
     showAreas: { label: "show areas", title: "Show the areas map's areas above Activity" },
   },
   no: {
     areas: "Områder",
     wholeWiki: "Hele wikien",
     withoutMe: "Uten meg",
-    withoutMeTitle: (n) => `Skjul Jira-saker der ${n} er tildelt eller melder`,
+    withoutMeTitle: (n) => `Skjul Jira-saker der ${n} er tildelt eller har meldt inn`,
     windowTitle: (d) => `Jira-saker endret de siste ${d} dagene før arbeidskartet ble kjørt`,
     efforts: (n) => (n === 1 ? "1 innsats" : `${n} innsatser`),
     epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
@@ -155,7 +156,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     retry: "Prøv igjen",
     issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} siste ${d} d`,
     wikiCol: "Endringer i wikien",
-    pagesHead: "Sidene",
+    pagesHead: "Sider",
     noChanges: (d) => `Ingen innholdsendringer siste ${d} dager.`,
     effortsCol: (w) => `Innsatser i ${w}`,
     noEfforts: "Ingen innsatser.",
@@ -166,7 +167,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     unknownArea: (id) => `Områdekartet har ikke noe område «${id}».`,
     notRegistered: (w) => `${w} er ikke i denne leserens wiki-liste`,
     statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} åpne`,
-    states: { active: "aktiv", proposed: "foreslått", cooling: "roer seg", quiet: "stille", blocked: "blokkert", shipped: "levert", retired: "avsluttet" },
+    controls: (m) => (m ? "Tidsvindu og filter" : "Tidsvindu"),
     showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
   },
 };
@@ -346,9 +347,6 @@ export function statusBarHtml(issues: readonly AreasIssue[], lang: QuestionLangu
   );
 }
 
-export function stateChipHtml(state: string, lang: QuestionLanguage): string {
-  return `<span class="wiki-wm-state wm-state-${esc(state)}">${esc(areaWords(lang).states[state] ?? state)}</span>`;
-}
 
 function cut(s: string, n: number): string {
   const chars = [...s];
@@ -370,7 +368,7 @@ export function areaControlsHtml(ctx: Pick<AreasCtx, "lang" | "prefs">, me: stri
   const mine = me
     ? `<button type="button" class="wiki-area-chip${ctx.prefs.withoutMe ? " on" : ""}" data-area-without-me aria-pressed="${ctx.prefs.withoutMe}" title="${esc(w.withoutMeTitle(me))}">${esc(w.withoutMe)}</button>`
     : "";
-  return `<span class="wiki-area-controls" role="group" aria-label="${esc(w.areas)}">${chips}${mine}</span>`;
+  return `<span class="wiki-area-controls" role="group" aria-label="${esc(w.controls(Boolean(me)))}">${chips}${mine}</span>`;
 }
 
 /** «as of <work map run> · Jira <snapshot>»: every Jira-derived count says its date. */
@@ -459,7 +457,7 @@ function areaCardHtml(v: AreaView, ctx: AreasCtx, me: string | null, selected: b
     `<span class="wiki-area-meta"><span class="wiki-area-counts" data-area-counts>${meta.map((m) => `<span>${esc(m)}</span>`).join(" · ")}</span>` +
     peopleHtml(v.people, me, 5, ctx.lang) +
     `</span>` +
-    moving.map((e) => `<span class="wiki-area-row"><span class="wiki-area-row-text">◆ ${esc(e.name)}</span>${stateChipHtml(e.state, ctx.lang)}</span>`).join("") +
+    moving.map((e) => `<span class="wiki-area-row"><span class="wiki-area-row-text">◆ ${esc(e.name)}</span>${stateHtml(e.state)}</span>`).join("") +
     v.epics
       .slice(0, 2)
       .map(
@@ -484,7 +482,7 @@ function wholeRowHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string {
   const w = areaWords(ctx.lang);
   return (
     `<div class="wiki-area-card whole" data-area-whole="${esc(e.id)}">` +
-    `<span class="wiki-area-head"><span class="wiki-area-name">${effortNameHtml(e, ctx, workWiki)}</span>${stateChipHtml(e.state, ctx.lang)}</span>` +
+    `<span class="wiki-area-head"><span class="wiki-area-name">${effortNameHtml(e, ctx, workWiki)}</span>${stateHtml(e.state)}</span>` +
     // No «maintenance» label: the wiki-wide list (D6) holds revision and
     // code-vs-docs efforts too, and the map marks none as upkeep.
     `<span class="wiki-area-meta">${esc(w.pages(e.pages.length))}</span>` +
@@ -582,7 +580,7 @@ function effortsColHtml(v: AreaView, ctx: AreasCtx, workWiki: string): string {
   const cards = v.efforts.map(
     (e) =>
       `<div class="wiki-area-effort" data-area-effort-card="${esc(e.id)}">` +
-      `<div class="wiki-area-head">${effortNameHtml(e, ctx, workWiki)}${stateChipHtml(e.state, ctx.lang)}</div>` +
+      `<div class="wiki-area-head">${effortNameHtml(e, ctx, workWiki)}${stateHtml(e.state)}</div>` +
       (e.oneLine ? `<div class="wiki-area-oneline">${esc(cut(plainOneLine(e.oneLine), 140))}</div>` : "") +
       `</div>`,
   );
