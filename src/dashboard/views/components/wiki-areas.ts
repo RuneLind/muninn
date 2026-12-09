@@ -83,7 +83,6 @@ interface Words {
   noEpics: string;
   loose: string;
   more(n: number): string;
-  maintenance: string;
   unknownArea(id: string): string;
   notRegistered(workWiki: string): string;
   statusBar(done: number, work: number, open: number): string;
@@ -125,7 +124,6 @@ const WORDS: Record<QuestionLanguage, Words> = {
     noEpics: "No epic moved in this window.",
     loose: "From catch-all epics and no epic:",
     more: (n) => `+${n} more`,
-    maintenance: "maintenance",
     unknownArea: (id) => `The areas map has no area “${id}”.`,
     notRegistered: (w) => `${w} is not in this reader's wiki list`,
     statusBar: (d, w, o) => `${d} done · ${w} in progress · ${o} open`,
@@ -165,10 +163,9 @@ const WORDS: Record<QuestionLanguage, Words> = {
     noEpics: "Ingen epic beveget seg i dette vinduet.",
     loose: "Fra samle-epics og uten epic:",
     more: (n) => `+${n} til`,
-    maintenance: "vedlikehold",
     unknownArea: (id) => `Områdekartet har ikke noe område «${id}».`,
     notRegistered: (w) => `${w} er ikke i denne leserens wiki-liste`,
-    statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} avklare/analysere`,
+    statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} åpne`,
     states: { active: "aktiv", proposed: "foreslått", cooling: "roer seg", quiet: "stille", blocked: "blokkert", shipped: "levert", retired: "avsluttet" },
     showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
   },
@@ -255,8 +252,8 @@ const WORK_WORDS = new Set([
   "utvikle", "utvikling", "teste", "kvalitetssikring", "akseptanse", "akseptansetest", "produksjonssette",
 ]);
 
-/** A Jira status as the bar colours it: done, in progress, or still open
- *  (to clarify or analyse). English and Norwegian Jira words, matched whole. */
+/** A Jira status as the bar colours it: done, in progress, or open (every
+ *  other status). English and Norwegian Jira words, matched whole. */
 export function statusBand(status: string): "done" | "work" | "open" {
   const words = status.toLowerCase().replace(/’/g, "'").match(/[\p{L}']+/gu) ?? [];
   if (words.length && DONE_WORDS.has(words[0]!)) return "done";
@@ -488,7 +485,9 @@ function wholeRowHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string {
   return (
     `<div class="wiki-area-card whole" data-area-whole="${esc(e.id)}">` +
     `<span class="wiki-area-head"><span class="wiki-area-name">${effortNameHtml(e, ctx, workWiki)}</span>${stateChipHtml(e.state, ctx.lang)}</span>` +
-    `<span class="wiki-area-meta">${esc(w.maintenance)} · ${esc(w.pages(e.pages.length))}</span>` +
+    // No «maintenance» label: the wiki-wide list (D6) holds revision and
+    // code-vs-docs efforts too, and the map marks none as upkeep.
+    `<span class="wiki-area-meta">${esc(w.pages(e.pages.length))}</span>` +
     `</div>`
   );
 }
@@ -622,7 +621,8 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
       `</details>`,
   );
   const loose = v.loose.slice(0, 8).map((i) => issueLineHtml(i, ctx, false));
-  const date = map.snapshotAt ? ` <span class="wiki-area-h-date">${esc(w.jiraAsOf(areaDate(map.snapshotAt, ctx.lang, ctx.now)))}</span>` : "";
+  // «Jira per 02.12»: the word once, the date in the heading's own case.
+  const date = map.snapshotAt ? ` <span class="wiki-area-h-date">${esc(w.asOf(areaDate(map.snapshotAt, ctx.lang, ctx.now)))}</span>` : "";
   return (
     `<section class="wiki-area-col" data-area-col="jira"><h2>${esc(w.jiraCol)}${date}</h2>` +
     (epics.length ? epics.join("") : `<p class="wiki-area-empty">${esc(w.noEpics)}</p>`) +

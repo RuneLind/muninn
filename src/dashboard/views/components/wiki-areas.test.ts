@@ -244,7 +244,7 @@ describe("the pane", () => {
     expect(linked).toContain("concepts/Gone.md");
     // An epic key with a stub page links to it.
     expect(linked).toContain('data-relpath="sources/jira/DEMO-11.md">DEMO-11</a>');
-    expect(linked).toContain("Jira 19 Mar");
+    expect(linked).toContain("Jira <span class=\"wiki-area-h-date\">as of 19 Mar</span>");
     const plain = areaPaneHtml(body(), ctx({ effortHref: () => null }), "billing", "/wiki?wiki=fag");
     expect(plain).not.toContain("wiki-area-effort-link");
     expect(plain).toContain('<span class="wiki-area-effort-text" data-area-effort="invoices"');
@@ -263,6 +263,38 @@ describe("the pane", () => {
     const html = areaPaneHtml(body(), ctx(), "nope", "/wiki?wiki=fag");
     expect(html).toContain('data-area-status="unknown"');
     expect(html).toContain('data-area-link="billing"');
+  });
+});
+
+describe("wording (fix round 1, batch 5)", () => {
+  const text = (html: string) => html.replace(/<[^>]*>/g, "");
+
+  test("the Jira column's heading says Jira once, then its date", () => {
+    const h2 = (lang: "en" | "no") =>
+      text(areaPaneHtml(body(), ctx({ lang }), "billing", "/wiki?wiki=fag").match(/data-area-col="jira"><h2>([\s\S]*?)<\/h2>/)![1]!);
+    expect(h2("no")).toBe("Jira per 19.03");
+    expect(h2("en")).toBe("Jira as of 19 Mar");
+    // No snapshot date: the heading is the bare word.
+    const map = fixture();
+    delete (map as { snapshotAt?: string }).snapshotAt;
+    expect(text(areaPaneHtml(body(map), ctx({ lang: "no" }), "billing", "/wiki?wiki=fag").match(/data-area-col="jira"><h2>([\s\S]*?)<\/h2>/)![1]!)).toBe("Jira");
+  });
+
+  test("the open band reads «åpne» in the bar's label and title", () => {
+    const html = areaPaneHtml(body(), ctx({ lang: "no", prefs: { days: 60, withoutMe: false } }), "billing", "/wiki?wiki=fag");
+    const bar = html.match(/data-area-epic="DEMO-11">[\s\S]*?<span class="wiki-area-bar"[^>]*>/)![0];
+    expect(bar).toContain('aria-label="1 ferdig · 1 under arbeid · 0 åpne"');
+    expect(bar).toContain('title="1 ferdig · 1 under arbeid · 0 åpne"');
+    expect(html).not.toContain("avklare");
+  });
+
+  test("a «Whole wiki» row does not call every wiki-wide effort maintenance", () => {
+    for (const lang of ["en", "no"] as const) {
+      const html = areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null);
+      const row = html.match(/<div class="wiki-area-card whole"[\s\S]*?<\/div>/)![0];
+      expect(row).not.toMatch(/maintenance|vedlikehold/);
+      expect(text(row)).toContain(lang === "no" ? "1 side" : "1 page");
+    }
   });
 });
 

@@ -197,6 +197,7 @@ test("the rail draws the areas and «Hele wikien» in Norwegian, and no work sur
   await expect(page.locator("#wikiList [data-area-link]")).toHaveCount(5);
   await expect(page.locator('#wikiList [data-section="areas-whole"]')).toHaveText("Hele wikien");
   await expect(page.locator('#wikiList [data-area-whole="sweep"]')).toContainText("Wiki sweep");
+  await expect(page.locator('#wikiList [data-area-whole="sweep"]')).not.toContainText("vedlikehold");
   await expect(page.locator("#wikiList [data-area-without-me]")).toHaveText("Uten meg");
   await expect(page.locator("#wikiList [data-area-window]")).toHaveText(["14 d", "30 d", "60 d"]);
   await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 2 Jira-saker");
@@ -228,6 +229,8 @@ test("a card opens ?area= with three columns; windows and «Uten meg» change th
   await expect(pane.locator('[data-area-col="wiki"]')).toContainText("Invoice page rewritten");
   await expect(pane.locator('[data-area-col="work"] h2')).toHaveText(`Innsatser i ${WORK}`);
   await expect(pane.locator('[data-area-col="jira"] [data-area-epic="DEMO-100"]')).toContainText("Invoice epic");
+  await expect(pane.locator('[data-area-col="jira"] h2')).toHaveText(/^Jira per \d\d\.\d\d$/);
+  await expect(pane.locator('[data-area-epic="DEMO-100"] .wiki-area-bar')).toHaveAttribute("title", /^\d+ ferdig · \d+ under arbeid · \d+ åpne$/);
   await expect(card(page, "billing")).toHaveClass(/\bsel\b/);
   await expect(pane.locator("[data-area-lead-counts]")).toContainText("2 Jira-saker siste 30 d");
 
