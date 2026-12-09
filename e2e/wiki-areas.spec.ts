@@ -21,6 +21,10 @@
  *     a body probe, in light and dark.
  *  7. A search hides the Areas section; the pane's chips keep focus through
  *     Enter; a project or Jira facet change rewrites the open pane's links.
+ *  8. P4b: the home's «Alle områder» table counts what the cards count, with
+ *     a «Uten område» row (and «—» for a map without the field); an effort
+ *     opens to its fag pages in place; keys link to the configured Jira
+ *     browse URL (plain text without one); `?area=` fills the right panel.
  *
  * One muninn on its own port over six temp wikis; `WIKI_ANSWER_OWNER` is a
  * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
@@ -55,6 +59,8 @@ const BAD = "e2e-ar-bad";
 /** Declares areas, but its stored map is still a work map. */
 const STALE = "e2e-ar-stale";
 const OWNER = "Ada Admin";
+/** The Norwegian wiki's configured Jira browse URL (P4b); a synthetic host. */
+const BROWSE = "https://jira.example.test/browse/";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -88,14 +94,17 @@ function workMapJson(runAtMs: number): string {
 
 /** Five areas. Billing holds the window cases: three issues 5, 20 and 50 days
  *  before the work map's run, the 5-day one assigned to the owner. */
-function areasMapJson(runAtMs: number, workWiki: string): string {
+function areasMapJson(runAtMs: number, workWiki: string, withUnplaced = false): string {
   const issue = (key: string, days: number, assignee: string, status: string) => ({
     key, summary: `Task ${key}`, status, assignee, reporter: "Cy Cache", updated: utc(runAtMs - days * DAY),
   });
   const b1 = issue("DEMO-1", 5, OWNER, "Done");
   const b2 = issue("DEMO-2", 20, "Bo Byte", "In Progress");
   const b3 = issue("DEMO-3", 50, "Di Data", "Open");
-  const effort = (id: string, name: string, state: string) => ({ id, name, oneLine: `${name} in short.`, state, pages: [{ relPath: "concepts/Invoice.md", via: ["sister"] }] });
+  const effort = (id: string, name: string, state: string) => ({
+    id, name, oneLine: `${name} in short.`, state,
+    pages: [{ relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-7"] }, { relPath: "concepts/Refund.md", via: ["log"] }],
+  });
   const empty = (id: string, name: string) => ({ id, name, pages: [] as string[], efforts: [], epics: [], issues: [], people: [], log: [] });
   return JSON.stringify({
     version: 1,
@@ -121,6 +130,8 @@ function areasMapJson(runAtMs: number, workWiki: string): string {
       empty("records", "Records"),
     ],
     wholeWiki: [effort("sweep", "Wiki sweep", "active")],
+    // P4b: issues no area fits, 10 and 40 days before the run (an older map has no field).
+    ...(withUnplaced ? { unplaced: [issue("DEMO-8", 10, "Bo Byte", "Open"), issue("DEMO-9", 40, "Di Data", "Open")] } : {}),
     pageJira: {},
     warnings: [],
   });
@@ -146,11 +157,20 @@ test.beforeAll(async () => {
       "utf8",
     );
   }
-  await writeFile(path.join(roots[FAG]!, ".work-map.json"), areasMapJson(runAt, WORK), "utf8");
-  // A project and a Jira facet on the Norwegian wiki, for the facet-change test.
+  await writeFile(path.join(roots[FAG]!, ".work-map.json"), areasMapJson(runAt, WORK, true), "utf8");
+  // A project and a Jira facet on the Norwegian wiki, for the facet-change test,
+  // and an areas block naming a Jira browse URL (P4b; no run reads it here).
+  const areasBlock = {
+    workWiki: WORK,
+    folders: ["concepts"],
+    areas: [{ id: "billing", name: "Billing", tags: [], words: [] }],
+    fallback: "billing",
+    jira: { projectKey: "DEMO", epicTypes: ["Epic"], doneStatuses: ["Done"], browseUrl: BROWSE },
+    logJoin: { minTokenLength: 8, prefixTrim: 3, tokenScore: 3, titleKeyScore: 3, bodyKeysScore: 1, bodyKeysMin: 2, minScore: 2 },
+  };
   await writeFile(
     path.join(roots[FAG]!, ".wiki-reader.json"),
-    JSON.stringify({ language: "no", workMap: { kind: "areas" }, project: { frontmatter: ["project"] } }),
+    JSON.stringify({ language: "no", workMap: { kind: "areas" }, project: { frontmatter: ["project"] }, areas: areasBlock }),
     "utf8",
   );
   await writeFile(path.join(roots[FAG]!, "concepts/Invoice.md"), md("Invoice", "project: reader\njira: [DEMO-7]\n"), "utf8");
@@ -514,3 +534,164 @@ for (const m of MODES.slice(0, 2)) {
     await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("sources/jira/DEMO-100.md");
   });
 }
+
+// ── P4b ─────────────────────────────────────────────────────────────────
+const overview = (page: Page) => page.locator("#wikiAreasOverview");
+const ovCell = (page: Page, row: string, col: string) => overview(page).locator(`[data-area-row="${row}"] [data-col="${col}"]`);
+
+test("the home shows «Alle områder»: per area what its card counts, and «Uten område» in the window", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  await expect(overview(page).locator("h2")).toHaveText("Alle områder");
+  await expect(overview(page).locator("tbody tr[data-area-row]")).toHaveCount(6);
+  await expect(overview(page).locator("thead th")).toHaveText(["Område", "Sider", "Endringer 30 d", "Innsatser", "Epics", "Jira-saker 30 d", "Personer"]);
+  await expect(page.locator("#wikiList [data-areas-all]")).toHaveAttribute("aria-current", "page");
+  // Each row's efforts, epics and issues equal its card's, in every window.
+  const agree = async () => {
+    for (const id of ["billing", "shipping", "support", "platform", "records"]) {
+      const text = await counts(page, id).innerText();
+      const n = (re: RegExp) => Number(text.match(re)?.[1] ?? 0);
+      await expect(ovCell(page, id, "issues")).toHaveText(String(n(/(\d+) Jira-sak/)));
+      await expect(ovCell(page, id, "epics")).toHaveText(String(n(/(\d+) epic/)));
+      await expect(ovCell(page, id, "efforts")).toHaveText(String(n(/(\d+) innsats/)));
+    }
+  };
+  await expect(ovCell(page, "billing", "issues")).toHaveText("2");
+  await expect(ovCell(page, "billing", "pages")).toHaveText("2");
+  await expect(ovCell(page, "billing", "changes")).toHaveText("1");
+  await expect(ovCell(page, "none", "issues")).toHaveText("1");
+  await agree();
+  // The table's chips and the rail's share one choice.
+  await overview(page).locator('[data-area-window="60"]').click();
+  await expect(page.locator('#wikiList [data-area-window="60"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(ovCell(page, "billing", "issues")).toHaveText("3");
+  await expect(ovCell(page, "none", "issues")).toHaveText("2");
+  await agree();
+  await overview(page).locator("[data-area-without-me]").click();
+  await expect(ovCell(page, "billing", "issues")).toHaveText("2");
+  await agree();
+  await overview(page).locator("[data-area-without-me]").click();
+  await overview(page).locator('[data-area-window="30"]').click();
+  // A row opens its area; «Alle områder» in the rail comes back home.
+  await overview(page).locator('a[data-area-link="billing"]').click();
+  await expect(page).toHaveURL(/[?&]area=billing\b/);
+  await expect(page.locator("#wikiList [data-areas-all]")).not.toHaveAttribute("aria-current", "page");
+  await page.locator("#wikiList [data-areas-all]").click();
+  await expect(page).not.toHaveURL(/area=/);
+  await expect(overview(page).locator("tbody tr[data-area-row]")).toHaveCount(6);
+  // A map written before the field: «—», not an error.
+  await page.goto(`${BASE}/wiki?wiki=${EN}`);
+  await expect(overview(page).locator("h2")).toHaveText("All areas");
+  await expect(ovCell(page, "none", "issues")).toHaveText("—");
+  await expect(ovCell(page, "billing", "issues")).toHaveText("2");
+  // A work wiki's home has no such table.
+  await page.goto(`${BASE}/wiki?wiki=${WORK}`);
+  await expect(page.locator("#wikiWorkCard")).toBeVisible();
+  await expect(overview(page)).toHaveCount(0);
+});
+
+test("an effort opens to the fag pages it reaches, with how; it stays open through a repaint; «Hele wikien» too", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  const fold = page.locator('#wikiAreaPage [data-area-effort-card="invoices"] details[data-area-pages="invoices"]');
+  await expect(fold.locator("summary")).toHaveText("2 sider");
+  await expect(fold).not.toHaveAttribute("open", "");
+  await fold.locator("summary").click();
+  await expect(fold).toHaveAttribute("open", "");
+  const invoice = fold.locator('[data-area-page="concepts/Invoice.md"]');
+  await expect(invoice.locator("a[data-relpath]")).toHaveText("Invoice");
+  await expect(invoice.locator(".wiki-area-via")).toHaveText("søster · DEMO-7");
+  await expect(invoice.locator('a[data-area-jira="DEMO-7"]')).toHaveAttribute("href", `${BROWSE}DEMO-7`);
+  await expect(fold.locator('[data-area-page="concepts/Refund.md"] .wiki-area-via')).toHaveText("logg");
+  // The effort's own link to the work wiki stays.
+  await expect(page.locator('#wikiAreaPage a[data-area-effort="invoices"]')).toHaveAttribute("href", `/wiki?wiki=${WORK}&effort=invoices`);
+  // A window change repaints the pane; the list stays open.
+  await page.locator('#wikiList [data-area-window="14"]').click();
+  await expect(page.locator("[data-area-lead-counts]")).toContainText("siste 14 d");
+  await expect(fold).toHaveAttribute("open", "");
+  await page.locator('#wikiList [data-area-window="30"]').click();
+  // «Hele wikien» in the rail opens the same way, and a page in it opens in the reader.
+  const whole = page.locator('#wikiList [data-area-whole="sweep"] details[data-area-pages="sweep"]');
+  await whole.locator("summary").click();
+  await expect(whole).toHaveAttribute("open", "");
+  await whole.locator('a[data-relpath="concepts/Refund.md"]').click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("concepts/Refund.md");
+  await expect(page.locator('#wikiList [data-area-whole="sweep"] details[data-area-pages="sweep"]')).toHaveAttribute("open", "");
+});
+
+test("keys and epics link to the configured Jira browse URL, the stub page stays second; none configured, plain text", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  const jira = page.locator('#wikiAreaPage [data-area-col="jira"]');
+  const issueKey = jira.locator('[data-area-issue="DEMO-2"] a[data-area-jira="DEMO-2"]');
+  await expect(issueKey).toHaveAttribute("href", `${BROWSE}DEMO-2`);
+  await expect(issueKey).toHaveAttribute("target", "_blank");
+  await expect(issueKey).toHaveAttribute("rel", "noopener noreferrer");
+  const epic = jira.locator('[data-area-epic="DEMO-100"]');
+  await epic.locator("summary").click();
+  await expect(epic.locator('.wiki-area-epic-page a[data-area-jira="DEMO-100"]')).toHaveAttribute("href", `${BROWSE}DEMO-100`);
+  const stub = epic.locator('.wiki-area-epic-page a.wiki-area-stub[data-relpath="sources/jira/DEMO-100.md"]');
+  await expect(stub).toHaveText("side");
+  await expect(epic.locator("summary a")).toHaveCount(0);
+  // No browse URL on the English wiki: keys stay text, the stub link as before.
+  await page.goto(`${BASE}/wiki?wiki=${EN}&area=billing`);
+  await expect(page.locator("#wikiAreaPage a[data-area-jira]")).toHaveCount(0);
+  await expect(page.locator('#wikiAreaPage [data-area-issue="DEMO-2"] .wiki-area-key')).toHaveText("DEMO-2");
+});
+
+test("?area= fills the right panel with the area's pages, people and efforts; «Uten meg» narrows the people", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  const conn = page.locator("#connBody");
+  await expect(conn.locator('[data-area-conn="pages"] .wiki-ef-conn-title')).toHaveText("Sider i området (2)");
+  await expect(conn.locator('[data-area-conn="pages"] a[data-relpath="concepts/Invoice.md"]')).toHaveText("Invoice");
+  await expect(conn.locator('[data-area-conn="efforts"] .wiki-ef-conn-title')).toHaveText("Innsatser (2)");
+  await expect(conn.locator('[data-area-conn="efforts"] a[data-area-effort="invoices"]')).toHaveText("Invoice rework");
+  // 30 days: DEMO-1 (Ada, Cy) and DEMO-2 (Bo, Cy).
+  await expect(conn.locator(".wiki-area-person")).toHaveText([OWNER, "Cy Cache", "Bo Byte"]);
+  await page.locator("#wikiList [data-area-without-me]").click();
+  await expect(conn.locator(".wiki-area-person")).toHaveText(["Bo Byte", "Cy Cache"]);
+  await page.locator("#wikiList [data-area-without-me]").click();
+  // A page link in the panel opens the page; going home leaves the area panel.
+  await conn.locator('[data-area-conn="pages"] a[data-relpath="concepts/Invoice.md"]').click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("concepts/Invoice.md");
+  await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the «Alle områder» table and the area's panel paint the theme's tokens (${theme})`, async ({ page }) => {
+    await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    const link = overview(page).locator('a[data-area-link="billing"]');
+    await expect(link).toBeVisible();
+    expect(await link.evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--accent-light"));
+    expect(await ovCell(page, "billing", "issues").evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-primary"));
+    expect(await overview(page).locator('[data-area-row="none"] th').evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-soft"));
+    expect(await overview(page).locator("thead th").first().evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-soft"));
+    expect.soft(await paintedContrast(link)).toBeGreaterThanOrEqual(4.5);
+    expect.soft(await paintedContrast(ovCell(page, "billing", "issues"))).toBeGreaterThanOrEqual(4.5);
+    const all = page.locator("#wikiList [data-areas-all]");
+    expect(await all.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(await token(page, "--accent"));
+    await overview(page).locator('a[data-area-link="billing"]').click();
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    const person = page.locator("#connBody .wiki-area-person").first();
+    await expect(person).toBeVisible();
+    expect(await person.evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-primary"));
+    expect.soft(await paintedContrast(person)).toBeGreaterThanOrEqual(4.5);
+    const fold = page.locator('#wikiAreaPage details[data-area-pages="invoices"] > summary');
+    expect(await fold.evaluate((el) => getComputedStyle(el).color)).toBe(await token(page, "--text-secondary"));
+    expect.soft(await paintedContrast(fold)).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
+test("rail focus survives a rail repaint on «Alle områder» and on a «Hele wikien» page-list toggle", async ({ page }) => {
+  // A script click on a chip repaints the rail without moving focus, as a background repaint does.
+  const repaintBy = (sel: string) => page.evaluate((s) => (document.querySelector(s) as HTMLElement).click(), sel);
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  const all = page.locator("#wikiList [data-areas-all]");
+  await all.focus();
+  await repaintBy('#wikiAreasOverview [data-area-window="14"]');
+  await expect(page.locator('#wikiList [data-area-window="14"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(all).toBeFocused();
+  const summary = page.locator('#wikiList details[data-area-pages="sweep"] > summary');
+  await summary.focus();
+  await repaintBy('#wikiAreasOverview [data-area-window="30"]');
+  await expect(page.locator('#wikiList [data-area-window="30"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(summary).toBeFocused();
+});
