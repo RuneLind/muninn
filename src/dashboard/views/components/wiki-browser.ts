@@ -399,6 +399,7 @@ import {
   type SeriesPort,
 } from "./wiki-series-controller.ts";
 import { getCurrentName, getWorkMapRunAt, setCurrentName, setRevealOnRender, setWorkMapRunAt, type WorkFacts } from "./wiki-shell-state.ts";
+import { workSurfaceRunAt } from "../../../wiki/work-map/kind.ts";
 import { initDiscussHandoff, setDiscussHandoffEnabled } from "./wiki-discuss-handoff.ts";
 import { initDiscussTab } from "./wiki-discuss-tab.ts";
 import { initExplained } from "./wiki-explained.ts";
@@ -2147,7 +2148,8 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   if (currentArticle) repaintHeadDates(document.getElementById("articleWrap"), currentArticle, headerDatesOf(currentArticle).worked);
   // Shape-checked thread by thread in `openThreadCards` (`usableThreads`).
   workFacts = data.work && typeof data.work === "object" && Array.isArray(data.work.threads) ? data.work : null;
-  setWorkMapRunAt(typeof data.workMap?.runAt === "number" ? data.workMap.runAt : null);
+  // An areas map is no work map to the card, rail or effort page (`workSurfaceRunAt`).
+  setWorkMapRunAt(workSurfaceRunAt(data.workMap));
   waitsCounted = data.waitsCounted === true;
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // NOT the "keep the last known value" degrade the three above use: this map is

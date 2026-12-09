@@ -1,7 +1,9 @@
 /**
- * The halves of an organize run both kinds share: the model call with its
- * JSON parse, and the stored usage. Here rather than in `run.ts` so the
- * themes builder (`theme-run.ts`) imports no runtime value from `run.ts`.
+ * The halves of an organize run the kinds share: the `Built` result every
+ * kind's builder returns to the write tail, and, for the two kinds that call
+ * a model (`work`, `themes`), the model call with its JSON parse and the
+ * stored usage. Here rather than in `run.ts` so the themes and areas builders
+ * import no runtime value from `run.ts`.
  */
 
 import { extractJson } from "../../utils/json-extract.ts";
@@ -9,12 +11,16 @@ import type { WikiRegistryEntry } from "../registry.ts";
 import type { ModelReply, RunOutcomes, WorkMapRunDeps, WorkMapRunResult } from "./run.ts";
 import type { WorkMap } from "./schema.ts";
 import type { ThemeMap } from "./theme-schema.ts";
+import type { AreasMap } from "./areas-schema.ts";
 
 /** What a kind's builder hands the shared write tail. */
 export interface BuiltMap {
-  map: WorkMap | ThemeMap;
+  map: WorkMap | ThemeMap | AreasMap;
   commitMessage: string;
   logDone: () => void;
+  /** Built with no model call (the areas kind): a write that does not land
+   *  records `refused`, so it never counts toward the model-failure gate. */
+  modelFree?: true;
 }
 
 export type Built = BuiltMap | { result: WorkMapRunResult };
@@ -53,7 +59,7 @@ export async function callWorkMapModel(
   }
 }
 
-/** The model call's usage, as both kinds store it. */
+/** The model call's usage, as the work and themes kinds store it. */
 export function usageOf(reply: ModelReply): NonNullable<WorkMap["usage"]> {
   return {
     ...(reply.costUsd !== undefined ? { costUsd: reply.costUsd } : {}),

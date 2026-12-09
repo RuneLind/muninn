@@ -1,10 +1,12 @@
 /**
- * The run deps behind `scripts/work-map-dry-run.ts`: the real organize run on
- * one wiki with every side effect but the model call redirected. Its own run
- * config (no `WORK_MAP_WIKIS` entry needed), an in-memory state store (never
+ * The run deps behind `scripts/work-map-dry-run.ts` and
+ * `scripts/areas-dry-run.ts`: the real organize run on one wiki, any kind,
+ * with every side effect but the model call redirected. Its own run config
+ * (no `WORK_MAP_WIKIS` entry needed), an in-memory state store (never
  * `~/.muninn/work-map/`), the previous map from a file of the caller's
  * choosing instead of the wiki root, the map written to `out` and nothing
- * committed. The model call keeps its trace and `/agents` row.
+ * committed. The model call keeps its trace and `/agents` row; an `areas` run
+ * makes none.
  */
 
 import { lstatSync, readlinkSync, statSync } from "node:fs";
@@ -35,6 +37,15 @@ export interface DryRunOptions {
   /** Save the answer, its prompt and the run's clock here. */
   saveAnswer?: string;
   callModel: (req: ModelRequest) => Promise<ModelReply>;
+  /** The whole registry, in `buildWikiRegistry` order: an `areas` run finds
+   *  its work wiki here and builds its cross-wiki targets from all of it.
+   *  `entry` replaces its namesake, or is appended. Absent ⇒ `entry` alone. */
+  registry?: readonly WikiRegistryEntry[];
+  /** `WIKI_JIRA_SNAPSHOT_DIR` for an `areas` run. */
+  jiraSnapshotDir?: string | null;
+  /** A `.wiki-reader.json` read in place of the wiki's own (a wiki whose
+   *  block is not written yet), its `rootAliases` included. */
+  readerConfig?: string;
   inputs?: WarmInputDeps;
   now?: () => number;
 }
@@ -154,6 +165,12 @@ export function dryRunDeps(opts: DryRunOptions): WorkMapRunDeps {
     if (file && isInsideDir(root, file)) throw new Error(`${flag} ${file} is inside the wiki root (or could not be resolved); the dry run writes nothing there`);
   }
   const mapPath = path.join(root, WORK_MAP_FILE);
+  const configPath = path.join(root, WIKI_READER_FILE);
+  const self = { ...opts.entry, root };
+  const others = opts.registry ?? [];
+  const registry = others.some((e) => e.name.toLowerCase() === self.name.toLowerCase())
+    ? others.map((e) => (e.name.toLowerCase() === self.name.toLowerCase() ? self : e))
+    : [...others, self];
   const readOrNull = async (file: string) => {
     try {
       return await readFile(file, "utf8");
@@ -168,7 +185,7 @@ export function dryRunDeps(opts: DryRunOptions): WorkMapRunDeps {
     if (text === null) throw new Error(`--previous ${file} could not be read`);
     const stored = readMapFile(text);
     if (!stored) throw new Error(`--previous ${file} is not a work map file`);
-    const kind = workMapKindFromReaderText(await readOrNull(path.join(root, WIKI_READER_FILE)));
+    const kind = workMapKindFromReaderText(await readOrNull(opts.readerConfig ?? configPath));
     if (kind.ok && stored.kind !== kind.kind) throw new Error(`--previous ${file} is a ${stored.kind} map, not a ${kind.kind} map`);
     return text;
   };
@@ -180,15 +197,17 @@ export function dryRunDeps(opts: DryRunOptions): WorkMapRunDeps {
       ...(opts.effort ? { workMapEffort: opts.effort } : {}),
       schedulerEnabled: true,
       profile: opts.profile,
+      ...(opts.jiraSnapshotDir !== undefined ? { jiraSnapshotDir: opts.jiraSnapshotDir } : {}),
     },
     now: () => (startedAt = opts.answer ? opts.answer.nowMs : (opts.now ?? Date.now)()),
-    registry: () => [{ ...opts.entry, root }],
+    registry: () => registry,
     inputs: opts.inputs ?? realWarmInputDeps(),
     readText: async (abs) => {
       if (path.resolve(abs) === mapPath) return opts.previous ? readPrevious(opts.previous) : null;
+      if (opts.readerConfig && path.resolve(abs) === configPath) return readOrNull(opts.readerConfig);
       return readOrNull(abs);
     },
-    exists: (abs) => Bun.file(abs).exists(),
+    exists: (abs) => Bun.file(opts.readerConfig && path.resolve(abs) === configPath ? opts.readerConfig : abs).exists(),
     model: async (req) => {
       if (opts.answer) {
         if (opts.answer.prompt !== req.prompt) throw new Error("the digest differs from the saved prompt (the wiki or --previous changed); a replay would misread its short ids");

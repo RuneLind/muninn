@@ -2177,6 +2177,24 @@ function parseProjectRule(raw: unknown, root: string): WikiProjectRule | null {
  * offline, the same philosophy as bot-config validation. Read once per index
  * build, so it inherits the index's 5-min TTL.
  */
+/** `rootAliases` as `readWikiReaderConfig` keeps them: path strings, normalized, no `.`/`..` segment. */
+function rootAliasesOfConfig(raw: unknown): string[] {
+  return isStringArray(raw)
+    ? [...new Set(raw.map(normalizeSpelling).filter((a) => a.length > 0 && a.split("/").every((seg) => seg !== "." && seg !== "..")))]
+    : [];
+}
+
+/** The `rootAliases` of a `.wiki-reader.json`'s text; none when it is absent or not JSON. */
+export function rootAliasesFromReaderText(text: string | null): string[] {
+  if (text === null) return [];
+  try {
+    const obj: unknown = JSON.parse(text);
+    return obj && typeof obj === "object" ? rootAliasesOfConfig((obj as { rootAliases?: unknown }).rootAliases) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function readWikiReaderConfig(root: string): Promise<WikiReaderConfig | null> {
   const abs = path.join(root, WIKI_READER_CONFIG_FILE);
   let text: string;
@@ -2329,9 +2347,7 @@ export async function readWikiReaderConfig(root: string): Promise<WikiReaderConf
   if (obj.rootAliases !== undefined && !isStringArray(obj.rootAliases)) {
     log.warn("{file} at {root}: {key} {reason}", { file: WIKI_READER_CONFIG_FILE, root, key: "rootAliases", reason: "is not an array of path strings: ignoring it" });
   }
-  const rootAliases = isStringArray(obj.rootAliases)
-    ? [...new Set(obj.rootAliases.map(normalizeSpelling).filter((a) => a.length > 0 && a.split("/").every((seg) => seg !== "." && seg !== "..")))]
-    : [];
+  const rootAliases = rootAliasesOfConfig(obj.rootAliases);
   const discuss = parseDiscussReaderConfig(obj.discuss);
   if (discuss.warning) {
     log.warn("{file} at {root}: {key} {reason}", { file: WIKI_READER_CONFIG_FILE, root, key: "discuss", reason: discuss.warning });

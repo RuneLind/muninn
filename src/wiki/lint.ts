@@ -1284,7 +1284,8 @@ export async function lintWiki(
   // Check 8 — index-level for the same reason, and the only checks whose
   // findings carry a `fix`. Its rules and cuts: `lint-series.ts`.
   findings.push(...checkSeries(index));
-  // Check 25 — declared efforts against the wiki's work map.
+  // Check 25 — declared efforts against the wiki's work map. A themes or
+  // areas map does not parse as one, so the check skips it.
   // `WORK_MAP_FILE` (work-map/write.ts), spelled here so lint does not import the write seam.
   const mapText = await readFile(path.join(index.root, ".work-map.json"));
   const map = mapText === null ? null : parseWorkMap(mapText);

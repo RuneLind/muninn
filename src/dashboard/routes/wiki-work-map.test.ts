@@ -248,3 +248,16 @@ describe("GET /api/wiki/work-map", () => {
     expect((await (await bad.app.request("/api/wiki/work-map?wiki=mimir")).json()).mapError).toContain("could not be read");
   });
 });
+
+describe("GET /api/wiki/areas", () => {
+  test("an unreadable map file is mapError; no file, or a map of another kind, is a bare map: null", async () => {
+    const body = async (text: string | null) =>
+      (await (await setup({ readText: async (p) => (p === "/w/mimir/.work-map.json" ? text : null) }).app.request("/api/wiki/areas?wiki=mimir")).json()) as Record<string, unknown>;
+    expect(await body(null)).toEqual({ map: null, withoutMe: null });
+    expect(await body(JSON.stringify({ version: 1, kind: "themes" }))).toMatchObject({ map: null, mapError: ".work-map.json could not be read" });
+    expect(await body("{ not json")).toEqual({ map: null, withoutMe: null, mapError: ".work-map.json could not be read" });
+    // A readable map of another kind is no areas map, and no error either.
+    const work = { version: 1, wiki: "mimir", runAtMs: NOW, model: "m", coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] }, summary: "", needsYou: [], themes: [], efforts: [], retired: [], loose: [] };
+    expect(await body(JSON.stringify(work))).toEqual({ map: null, withoutMe: null });
+  });
+});

@@ -31,6 +31,8 @@ import { workMapKindFromReaderText } from "./kind.ts";
 import { previousMapOf } from "./map-file.ts";
 import type { ThemeMap } from "./theme-schema.ts";
 import { buildThemeMap } from "./theme-run.ts";
+import type { AreasMap } from "./areas-schema.ts";
+import { buildAreasKindMap } from "./areas-run.ts";
 import type { GhCheckDeps } from "./gh-check.ts";
 import type { WorkMapStateStore } from "./state.ts";
 import { WORK_MAP_FILE, writeWorkMapFile, type WorkMapWriteOptions, type WorkMapWriteOutcome } from "./write.ts";
@@ -140,6 +142,8 @@ export interface WorkMapRunConfig {
   workMapEffort?: WorkMapEffort;
   schedulerEnabled: boolean;
   profile: MuninnProfile;
+  /** `WIKI_JIRA_SNAPSHOT_DIR`: the Jira snapshot an `areas` run reads. */
+  jiraSnapshotDir?: string | null;
 }
 
 export interface WorkMapRunDeps {
@@ -153,6 +157,8 @@ export interface WorkMapRunDeps {
   /** Whether a file exists, to tell an unreadable `.wiki-reader.json` from an
    *  absent one; without it, an unreadable file reads as absent. */
   exists?: (absPath: string) => Promise<boolean>;
+  /** A directory's entry names (the `areas` run); default `readdir`. */
+  listDir?: (absPath: string) => Promise<string[]>;
   model: (req: ModelRequest) => Promise<ModelReply>;
   write?: (opts: WorkMapWriteOptions) => Promise<WorkMapWriteOutcome>;
   /** The commit tail handed to the write seam; `null` commits nothing. */
@@ -188,7 +194,7 @@ export function workMapOrganizable(
 }
 
 export type WorkMapRunResult =
-  | { outcome: "ok"; map: WorkMap | ThemeMap; written: boolean }
+  | { outcome: "ok"; map: WorkMap | ThemeMap | AreasMap; written: boolean }
   | { outcome: "refused"; reason: string }
   | { outcome: "failed"; reason: string }
   | { outcome: "aborted" };
@@ -292,7 +298,7 @@ async function organizeSteps(
   const org = workMapOrganizable(wiki, deps);
   if (!org.ok) return outcomes.refuse(org.reason);
   const { entry } = org;
-  // The kind before the gate: a themes wiki needs no claude-usage. A config
+  // The kind before the gate: a themes or areas wiki needs no claude-usage. A config
   // the run cannot read refuses: guessing `work` would overwrite a themes map.
   const configPath = path.join(entry.root, WIKI_READER_FILE);
   const configText = await deps.readText(configPath);
@@ -309,7 +315,9 @@ async function organizeSteps(
   const built =
     kind === "themes"
       ? await buildThemeMap(entry, deps, runStart, signal, outcomes, progress)
-      : await buildWorkKindMap(entry, deps, runStart, signal, outcomes, progress);
+      : kind === "areas"
+        ? await buildAreasKindMap(entry, deps, runStart, signal, outcomes, configText)
+        : await buildWorkKindMap(entry, deps, runStart, signal, outcomes, progress);
   if ("result" in built) return built.result;
   return writeMap(entry, deps, signal, outcomes, built);
 }
@@ -420,7 +428,7 @@ async function writeMap(
   entry: WikiRegistryEntry,
   deps: WorkMapRunDeps,
   signal: AbortSignal | undefined,
-  { fail, record }: RunOutcomes,
+  { refuse, fail, record }: RunOutcomes,
   built: BuiltMap,
 ): Promise<WorkMapRunResult> {
   const { map } = built;
@@ -443,7 +451,7 @@ async function writeMap(
   }
   if (signal?.aborted && wrote.outcome === "noop") return { outcome: "aborted" };
   if (wrote.outcome === "forbidden" || wrote.outcome === "locked" || wrote.outcome === "error") {
-    return fail(`the map was not written: ${wrote.reason}`);
+    return (built.modelFree ? refuse : fail)(`the map was not written: ${wrote.reason}`);
   }
   await record("ok");
   built.logDone();

@@ -86,8 +86,9 @@ export interface WikiPagesResponse {
   mirror?: ListingMirrorStatus;
   /** The work map's run time (`.work-map.json`), present only when the wiki has
    *  one: the start view then shows the Your work card instead of What's new.
-   *  `kind: "themes"` on a themes map only, for the rail's words. */
-  workMap?: { runAt: number; kind?: "themes" };
+   *  `kind` on a themes or areas map only (a string, so a later kind parses);
+   *  the work surfaces read it through `workSurfaceRunAt`, an areas map as none. */
+  workMap?: { runAt: number; kind?: string };
   error?: string;
 }
 

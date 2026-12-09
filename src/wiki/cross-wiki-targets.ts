@@ -12,7 +12,7 @@
 import { displayTitleOf } from "./core/wiki-filter.ts";
 import { normalizeSpelling, rootTails, type CrossWikiTarget } from "./cross-wiki.ts";
 import { sameWikiRoot } from "./readonly.ts";
-import { getWikiIndex, readWikiReaderConfig, type WikiIndex } from "./store.ts";
+import { getWikiIndex, readWikiReaderConfig, rootAliasesFromReaderText, type WikiIndex } from "./store.ts";
 import { getLog } from "../logging.ts";
 
 const log = getLog("wiki", "cross-wiki");
@@ -67,11 +67,13 @@ async function targetIndex(
 async function spellingParts(
   registry: readonly CrossWikiRegistryEntry[],
   now: number,
+  readerText?: (root: string) => Promise<string | null>,
 ): Promise<Map<string, { tail: string; aliases: string[] }>> {
   const tails = rootTails(registry);
   const out = new Map<string, { tail: string; aliases: string[] }>();
   for (const e of registry) {
-    const aliases = (await rootAliasesOf(e.root, now)).map(normalizeSpelling).filter(Boolean);
+    const raw = readerText ? rootAliasesFromReaderText(await readerText(e.root)) : await rootAliasesOf(e.root, now);
+    const aliases = raw.map(normalizeSpelling).filter(Boolean);
     out.set(e.name, { tail: normalizeSpelling(tails.get(e.name)!), aliases });
   }
   return out;
@@ -123,9 +125,12 @@ export async function crossWikiTargets(opts: {
   /** The page lookup per wiki, in place of its index (`work-plans.ts` reads
    *  the files themselves); null leaves the wiki out. */
   pageOf?: (e: CrossWikiRegistryEntry) => Promise<CrossWikiTarget["page"] | null>;
+  /** A wiki root's `.wiki-reader.json` text, read for its `rootAliases` in place
+   *  of the file (unmemoized): a dry run's `--config` stands in this way. */
+  readerText?: (root: string) => Promise<string | null>;
 }): Promise<CrossWikiTarget[]> {
   const getIndex = opts.getIndex ?? ((root: string) => getWikiIndex({ root }));
-  const parts = await spellingParts(opts.registry, Date.now());
+  const parts = await spellingParts(opts.registry, Date.now(), opts.readerText);
   const text = opts.text?.normalize("NFC").replace(/\\/g, "/") ?? null;
   const out: CrossWikiTarget[] = [];
   for (const e of opts.registry) {

@@ -10,7 +10,7 @@ import {
   type ModelRequest,
   type WorkMapRunDeps,
 } from "./run.ts";
-import { parseWorkMap } from "./schema.ts";
+import { parseWorkMap, type WorkMap } from "./schema.ts";
 import type { WorkMapAttempt, WorkMapState, WorkMapStateStore } from "./state.ts";
 import type { WorkMapWriteOptions } from "./write.ts";
 import { fileStateStore } from "./state.ts";
@@ -249,6 +249,12 @@ describe("startWorkMapRun", () => {
     expect(workMapDue(await state.read("mimir"), NOW + 3_600_000, 5)).toEqual({ due: false, why: "failed twice after the model call today" });
   });
 
+  test("a work-kind write that does not land (locked) records `failed`: the model was called", async () => {
+    const { d, state } = deps({ write: async () => ({ outcome: "locked", reason: "the wiki's write lock is held" }) });
+    expect(await startWorkMapRun("mimir", d).promise).toMatchObject({ outcome: "failed", reason: expect.stringContaining("the map was not written") });
+    expect(state.attempts.map((a) => a.outcome)).toEqual(["failed"]);
+  });
+
   test("a throw before the model call is recorded as `refused`", async () => {
     const { d, models, state } = deps({ inputs: { ...warm, rebuildIndex: async () => Promise.reject(new Error("EIO")) } });
     const res = await startWorkMapRun("mimir", d).promise;
@@ -297,7 +303,7 @@ describe("declared efforts through the run (P6)", () => {
     });
     const res = await startWorkMapRun("mimir", d).promise;
     expect(res.outcome).toBe("ok");
-    const map = res.outcome === "ok" ? res.map : null;
+    const map = res.outcome === "ok" ? (res.map as WorkMap) : null;
     expect(map!.efforts.map((e) => [e.id, e.state, e.pages.map((p) => p.id)])).toEqual([
       ["alpha", "active", ["plans/a.mdx"]],
       ["beta", "quiet", ["plans/b.mdx"]],

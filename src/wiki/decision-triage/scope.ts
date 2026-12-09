@@ -47,7 +47,7 @@ async function dropReason(entry: WikiRegistryEntry, isReadonlyRoot: (root: strin
   }
   const kind = workMapKindFromReaderText(text);
   if (!kind.ok) return { fault: true, reason: kind.reason };
-  return kind.kind === "work" ? null : { fault: false, reason: `a ${kind.kind} map` };
+  return kind.kind === "work" ? null : { fault: false, reason: `${kind.kind === "areas" ? "an" : "a"} ${kind.kind} map` };
 }
 
 export async function triageScope(deps: {
