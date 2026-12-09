@@ -3392,6 +3392,9 @@ function buildWikiPageCss(): string {
     .wiki-areas-ov tbody th a { color: var(--accent-light); text-decoration: none; }
     .wiki-areas-ov tbody th a:hover { text-decoration: underline; }
     .wiki-areas-ov td.n { text-align: right; font-variant-numeric: tabular-nums; }
+    /* Every column after the area name is a number: its head sits over the digits. */
+    .wiki-areas-ov thead th + th { text-align: right; }
+    .wiki-areas-ov-note { margin: 6px 0 0; font-size: 11.5px; color: var(--text-soft); }
     .wiki-areas-ov td.dash, .wiki-areas-ov-none th { color: var(--text-soft); font-weight: 400; }
     .wiki-areas-ov-people { display: inline-flex; align-items: center; gap: 6px; }
     .wiki-area-effpages { margin-top: 4px; font-size: 12px; }

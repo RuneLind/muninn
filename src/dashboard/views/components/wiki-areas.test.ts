@@ -754,13 +754,13 @@ describe("the «All areas» overview (P4b)", () => {
     // «Without me» hides DEMO-7 (the owner's) there too.
     expect(cell(areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ prefs: { days: 30, withoutMe: true } })), "none", "issues")).toBe("0");
     const old = areasOverviewHtml({ kind: "map", body: body(fixture()) }, ctx());
-    expect(old).toMatch(/data-area-row="none"[\s\S]*?<td class="n dash" data-col="issues" title="Not in this map: the next areas run stores it">—<\/td>/);
+    expect(old).toMatch(/data-area-row="none"[\s\S]*?<td class="n dash" data-col="issues" title="Not in this map: the next areas run stores it"><span aria-hidden="true">—<\/span><span class="wiki-sr-only">not stored<\/span><\/td>/);
     expect(unplacedInView(fixture(), { days: 30, withoutMe: false }, null)).toBeNull();
   });
 
   test("the window heads name their days; Norwegian chrome under language no; a no-map state says so", () => {
     const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang: "no", prefs: { days: 60, withoutMe: false } }));
-    expect(html).toContain("<h2>Alle områder</h2>");
+    expect(html).toContain(">Alle områder</h2>");
     // Changes the 45 stored log days; Jira the chip's 60.
     expect(html).toContain(">Endret 45 d</th>");
     expect(html).toContain(">Jira-saker 60 d</th>");
@@ -800,6 +800,41 @@ describe("the «All areas» overview (P4b)", () => {
     expect(rail(false)).toContain('<a class="wiki-area-card all" href="/wiki?wiki=fag" data-areas-all><span class="wiki-area-head"><span class="wiki-area-name">Alle områder</span></span><span class="wiki-area-meta">2 områder</span></a>');
     expect(rail(true)).toContain('class="wiki-area-card all sel" href="/wiki?wiki=fag" data-areas-all aria-current="page"');
     expect(rail(false).indexOf("data-areas-all")).toBeLessThan(rail(false).indexOf('data-area-link="billing"'));
+  });
+});
+
+describe("the overview table's accessible names (fix round 1, batch 4)", () => {
+  const withUnplaced = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4)] });
+  const noneRow = (html: string) => html.match(/<tr class="wiki-areas-ov-none"[\s\S]*?<\/tr>/)?.[0] ?? "";
+  const dashCell = (col: string, sr: string) => `<td class="n dash" data-col="${col}"><span aria-hidden="true">—</span><span class="wiki-sr-only">${sr}</span></td>`;
+
+  test("each «—» in «Uten område» reads as words, and the row's explanation shows under the table", () => {
+    for (const [lang, notCounted, notStored, note, stored] of [
+      ["no", "telles ikke", "ikke lagret", "Uten område: Jira-saker siste 30 dager som ikke passer i noe område.", "Ikke i dette kartet: neste områdekjøring lagrer det."],
+      ["en", "not counted", "not stored", "No area: Jira issues in the last 30 days that fit no area.", "Not in this map: the next areas run stores it."],
+    ] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang }));
+      const row = noneRow(html);
+      for (const col of ["pages", "changes", "efforts", "epics", "people"]) expect(row).toContain(dashCell(col, notCounted));
+      // No bare dash left: every «—» is hidden from the accessibility tree beside its words.
+      expect(row.match(/—/g)?.length).toBe(5);
+      expect(row.match(/<span aria-hidden="true">—<\/span>/g)?.length).toBe(5);
+      expect(row).toContain('<th scope="row" aria-describedby="wikiAreasOvNone"');
+      expect(html).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${note}</p>`);
+      // A map without the field: the issues dash reads «not stored», and the note says why.
+      const old = areasOverviewHtml({ kind: "map", body: body(fixture()) }, ctx({ lang }));
+      expect(noneRow(old)).toContain(`<span aria-hidden="true">—</span><span class="wiki-sr-only">${notStored}</span></td>`);
+      expect(noneRow(old).match(/<span aria-hidden="true">—<\/span>/g)?.length).toBe(6);
+      expect(old).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${note} ${stored}</p>`);
+    }
+  });
+
+  test("the table is named by its «Alle områder» heading", () => {
+    for (const [lang, name] of [["no", "Alle områder"], ["en", "All areas"]] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang }));
+      expect(html).toContain(`<h2 id="wikiAreasOvTitle">${name}</h2>`);
+      expect(html).toContain('<table class="wiki-areas-ov" data-areas-overview aria-labelledby="wikiAreasOvTitle">');
+    }
   });
 });
 

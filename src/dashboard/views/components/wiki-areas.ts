@@ -101,6 +101,8 @@ interface Words {
   noArea: string;
   noAreaTitle(days: number): string;
   notStored: string;
+  /** The words a screen reader gets for a «—» cell in «No area». */
+  dash: { notCounted: string; notStored: string };
   via(kind: "sister" | "path" | "log"): string;
   openJira(key: string): string;
   stub: string;
@@ -159,6 +161,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     noArea: "No area",
     noAreaTitle: (d) => `Jira issues in the last ${d} days that fit no area`,
     notStored: "Not in this map: the next areas run stores it",
+    dash: { notCounted: "not counted", notStored: "not stored" },
     via: (k) => ({ sister: "sister", path: "path", log: "log" })[k],
     openJira: (k) => `Open ${k} in Jira`,
     stub: "page",
@@ -215,6 +218,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     noArea: "Uten område",
     noAreaTitle: (d) => `Jira-saker siste ${d} dager som ikke passer i noe område`,
     notStored: "Ikke i dette kartet: neste områdekjøring lagrer det",
+    dash: { notCounted: "telles ikke", notStored: "ikke lagret" },
     via: (k) => ({ sister: "søster", path: "sti", log: "logg" })[k],
     openJira: (k) => `Åpne ${k} i Jira`,
     stub: "side",
@@ -857,7 +861,7 @@ export function overviewRows(map: AreasMap, prefs: AreaPrefs, me: string | null)
 /** The home's «All areas» table on an areas wiki: `?wiki=` with no `?area=`. */
 export function areasOverviewHtml(state: AreasRailState, ctx: AreasCtx): string {
   const w = areaWords(ctx.lang);
-  const head = (controls: string) => `<div class="wiki-areas-ov-head"><h2>${esc(w.allAreas)}</h2>${controls}</div>`;
+  const head = (controls: string) => `<div class="wiki-areas-ov-head"><h2 id="wikiAreasOvTitle">${esc(w.allAreas)}</h2>${controls}</div>`;
   if (state.kind !== "map") {
     return (
       head("") +
@@ -877,20 +881,25 @@ export function areasOverviewHtml(state: AreasRailState, ctx: AreasCtx): string 
       `<td class="n" data-col="people"><span class="wiki-areas-ov-people"><span>${r.people.length}</span>${peopleHtml(r.people, me, 4, ctx.lang)}</span></td></tr>`,
   );
   const unplaced = unplacedInView(map, ctx.prefs, me);
-  const dash = `<td class="n dash">—</td>`;
+  // A «—» is read as words (the dash itself is hidden), and the row's
+  // explanation is a visible note the row header points at, not only a title.
+  const dash = (col: string, words: string, title = "") =>
+    `<td class="n dash" data-col="${col}"${title ? ` title="${esc(title)}"` : ""}><span aria-hidden="true">—</span><span class="wiki-sr-only">${esc(words)}</span></td>`;
   const noArea =
-    `<tr class="wiki-areas-ov-none" data-area-row="none"><th scope="row" title="${esc(w.noAreaTitle(issueDays))}">${esc(w.noArea)}</th>` +
-    dash.repeat(4) +
-    (unplaced ? num(unplaced.length, "issues") : `<td class="n dash" data-col="issues" title="${esc(w.notStored)}">—</td>`) +
-    dash +
+    `<tr class="wiki-areas-ov-none" data-area-row="none"><th scope="row" aria-describedby="wikiAreasOvNone" title="${esc(w.noAreaTitle(issueDays))}">${esc(w.noArea)}</th>` +
+    ["pages", "changes", "efforts", "epics"].map((col) => dash(col, w.dash.notCounted)).join("") +
+    (unplaced ? num(unplaced.length, "issues") : dash("issues", w.dash.notStored, w.notStored)) +
+    dash("people", w.dash.notCounted) +
     `</tr>`;
+  const note = `${w.noArea}: ${w.noAreaTitle(issueDays)}.${unplaced ? "" : ` ${w.notStored}.`}`;
   return (
     head(areaControlsHtml(ctx, me)) +
     `<p class="wiki-area-asof">${asOfHtml(map, ctx)}</p>` +
     (state.stale ? `<p class="wiki-areas-note" data-areas-stale role="status">${esc(w.stale)}</p>` : "") +
-    `<div class="wiki-areas-ov-scroll"><table class="wiki-areas-ov" data-areas-overview>` +
+    `<div class="wiki-areas-ov-scroll"><table class="wiki-areas-ov" data-areas-overview aria-labelledby="wikiAreasOvTitle">` +
     `<thead><tr>${th(c.area)}${th(c.pages)}${th(`${c.changes} ${changeDays} d`, w.changesTitle(changeDays))}${th(c.efforts)}${th(c.epics)}${th(`${c.issues} ${issueDays} d`, w.windowTitle(issueDays))}${th(c.people)}</tr></thead>` +
-    `<tbody>${rows.join("")}${noArea}</tbody></table></div>`
+    `<tbody>${rows.join("")}${noArea}</tbody></table></div>` +
+    `<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${esc(note)}</p>`
   );
 }
 

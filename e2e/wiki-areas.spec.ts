@@ -583,7 +583,7 @@ test("the home shows «Alle områder»: per area what its card counts, and «Ute
   // A map written before the field: «—», not an error.
   await page.goto(`${BASE}/wiki?wiki=${EN}`);
   await expect(overview(page).locator("h2")).toHaveText("All areas");
-  await expect(ovCell(page, "none", "issues")).toHaveText("—");
+  await expect(ovCell(page, "none", "issues").locator('[aria-hidden="true"]')).toHaveText("—");
   await expect(ovCell(page, "billing", "issues")).toHaveText("2");
   // A work wiki's home has no such table.
   await page.goto(`${BASE}/wiki?wiki=${WORK}`);
@@ -654,6 +654,40 @@ test("?area= fills the right panel with the area's pages, people and efforts; «
   await conn.locator('[data-area-conn="pages"] a[data-relpath="concepts/Invoice.md"]').click();
   await expect.poll(() => new URL(page.url()).searchParams.get("relPath")).toBe("concepts/Invoice.md");
   await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
+});
+
+test("the «Alle områder» table is named by its heading, each «—» reads as words, and «Uten område» explains itself without hover", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  await expect(overview(page).locator("table")).toHaveAccessibleName("Alle områder");
+  for (const col of ["pages", "changes", "efforts", "epics", "people"]) await expect(ovCell(page, "none", col)).toHaveAccessibleName("telles ikke");
+  await expect(overview(page).locator("#wikiAreasOvNone")).toBeVisible();
+  await expect(overview(page).locator("#wikiAreasOvNone")).toHaveText("Uten område: Jira-saker siste 30 dager som ikke passer i noe område.");
+  await expect(overview(page).locator('[data-area-row="none"] th')).toHaveAccessibleDescription("Uten område: Jira-saker siste 30 dager som ikke passer i noe område.");
+  await page.goto(`${BASE}/wiki?wiki=${EN}`);
+  await expect(overview(page).locator("table")).toHaveAccessibleName("All areas");
+  await expect(ovCell(page, "none", "pages")).toHaveAccessibleName("not counted");
+  await expect(ovCell(page, "none", "issues")).toHaveAccessibleName("not stored");
+  await expect(overview(page).locator("#wikiAreasOvNone")).toHaveText("No area: Jira issues in the last 30 days that fit no area. Not in this map: the next areas run stores it.");
+});
+
+test("the numeric column heads line up with their numbers; the area column stays left", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  await expect(ovCell(page, "billing", "issues")).toBeVisible();
+  // The painted text's edges (a Range over the cell's contents), not the cells' boxes, which share a column.
+  const edges = await overview(page).locator("table").evaluate((t) => {
+    const box = (el: Element) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect();
+    };
+    const heads = [...t.querySelectorAll("thead th")];
+    const row = t.querySelector('tbody tr[data-area-row="billing"]')!;
+    return heads.map((th, i) => ({ col: (row.children[i] as HTMLElement).dataset.col ?? "area", head: box(th), cell: box(row.children[i]!) }))
+      .map((e) => ({ col: e.col, left: Math.abs(e.head.left - e.cell.left), right: Math.abs(e.head.right - e.cell.right) }));
+  });
+  expect(edges.map((e) => e.col)).toEqual(["area", "pages", "changes", "efforts", "epics", "issues", "people"]);
+  expect(edges[0]!.left).toBeLessThanOrEqual(1);
+  for (const e of edges.slice(1)) expect(e.right, `${e.col}: ${JSON.stringify(edges)}`).toBeLessThanOrEqual(1);
 });
 
 for (const theme of ["light", "dark"] as const) {
