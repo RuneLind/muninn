@@ -379,7 +379,7 @@ describe("wording (fix round 1, batch 6)", () => {
     expect(no).toContain("<h3>Sider (2)</h3>");
     expect(no).not.toContain("Sidene");
     const title = (lang: "en" | "no") => areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null).match(/data-area-without-me[^>]*title="([^"]*)"/)![1];
-    expect(title("no")).toBe("Skjul Jira-saker der Ada Admin er tildelt eller har meldt inn");
+    expect(title("no")).toBe("Skjul Jira-saker som Ada Admin er tildelt eller har meldt inn");
     expect(title("en")).toBe("Hide the Jira issues Ada Admin is assigned to or reported");
   });
 

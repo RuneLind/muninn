@@ -6,7 +6,9 @@
  * clicks. The layout follows the prototype's «D · Områder» view.
  *
  * Windows count back from `workWiki.runAtMs` (the work map's run) with no
- * upper end, as the run and `scripts/areas-dry-run.ts` count. No model call (D3).
+ * upper end, in local calendar days; the run and `scripts/areas-dry-run.ts`
+ * still count milliseconds until a follow-up moves them to days (D14). No
+ * model call (D3).
  */
 
 import { escHtml as esc } from "./escape.ts";
@@ -137,7 +139,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     areas: "Områder",
     wholeWiki: "Hele wikien",
     withoutMe: "Uten meg",
-    withoutMeTitle: (n) => `Skjul Jira-saker der ${n} er tildelt eller har meldt inn`,
+    withoutMeTitle: (n) => `Skjul Jira-saker som ${n} er tildelt eller har meldt inn`,
     windowTitle: (d) => `Jira-saker endret de siste ${d} dagene før arbeidskartet ble kjørt`,
     efforts: (n) => (n === 1 ? "1 innsats" : `${n} innsatser`),
     epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
@@ -407,7 +409,6 @@ export function statusBarHtml(issues: readonly AreasIssue[], lang: QuestionLangu
   );
 }
 
-
 function cut(s: string, n: number): string {
   const chars = [...s];
   return chars.length > n ? chars.slice(0, n - 1).join("") + "…" : s;
@@ -674,9 +675,9 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
   const epics = v.epics.map(
     (e) =>
       `<details class="wiki-area-epic" data-area-epic="${esc(e.key)}">` +
-      // No link inside <summary>: it has the implicit button role, and a link
-      // in it is nested interactive content (ARIA). The key is text, and the
-      // epic's page link opens the body.
+      // No link inside <summary>: <summary> is interactive, so a link in it is
+      // nested interactive content. The key is text, and the epic's page link
+      // opens the body.
       `<summary><span class="wiki-area-line"><span><span class="wiki-area-key">${esc(e.key)}</span> ${esc(cut(e.summary, 60))}</span><span class="wiki-area-n">${e.issues.length}</span></span>` +
       statusBarHtml(e.issues, ctx.lang) +
       `</summary>` +
@@ -685,7 +686,8 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
       `</details>`,
   );
   const loose = v.loose.slice(0, 8).map((i) => issueLineHtml(i, ctx, false));
-  // «Jira per 02.12»: the word once, the date in the heading's own case.
+  // «Jira per 02.12»: the word once. The h2 is uppercase; the date span keeps
+  // its own case (`.wiki-area-h-date` sets `text-transform: none`).
   const date = map.snapshotAt ? ` <span class="wiki-area-h-date">${esc(w.asOf(areaDate(map.snapshotAt, ctx.lang, ctx.now)))}</span>` : "";
   return (
     `<section class="wiki-area-col" data-area-col="jira"><h2>${esc(w.jiraCol)}${date}</h2>` +

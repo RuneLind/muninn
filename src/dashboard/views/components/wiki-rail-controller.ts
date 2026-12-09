@@ -41,6 +41,7 @@ import {
   isPinnedRelPath,
   pairedByWhy,
   railMemberWhy,
+  railSectionsVisible,
   storageEventTouchesThreadPin,
   threadPinSettle,
   threadPinStep,
@@ -1451,8 +1452,8 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // An areas wiki's Areas section (plan muninn-fag-wiki-areas, P4) heads the
   // rail, on by default; View options' map checkbox turns it off. Outside the
   // rows, so an empty rail still says so under it. A query draws no section,
-  // as `buildRail` draws none: the hits head the rail.
-  listEl.innerHTML = areasRailSectionHtml(effortsOn(openFolds, true) && !deps.filters.q.trim()) + railListHtml(html, retiredRevealHtml(heldBack));
+  // as `buildRail` draws none (`railSectionsVisible`): the hits head the rail.
+  listEl.innerHTML = areasRailSectionHtml(effortsOn(openFolds, true) && railSectionsVisible(deps.filters)) + railListHtml(html, retiredRevealHtml(heldBack));
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.

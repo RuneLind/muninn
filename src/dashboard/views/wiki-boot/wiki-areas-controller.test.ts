@@ -233,8 +233,10 @@ const focusName = () => {
   return f && wrap().contains(f) ? (f.getAttribute("data-focus-key") ?? f.tagName) : "outside the pane";
 };
 
-test("a foreground paint of another area never puts focus on a control by its key: an unknown area's link, back/forward from a chip", async () => {
-  // The unknown-area pane's list: a link opens its area (openArea → renderArea).
+test("back/forward to another area (renderArea) never puts focus on a control by its key", async () => {
+  // Smoke step, not the pin: the unknown-area pane's link opens its area
+  // (openArea → renderArea). Focus sat on the link the repaint removes, so this
+  // step cannot fail; the chip step below is what this test pins.
   adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
   ctl.renderArea("gone");
   gets[0]!.answer(json(areasBody("Alpha things")));
