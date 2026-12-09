@@ -434,3 +434,65 @@ test("Jira links: an http(s) jiraBrowseUrl links every key; any other scheme is 
   expect(wrap().querySelectorAll("a[data-area-jira]")).toHaveLength(0);
   expect(wrap().querySelector('[data-area-issue="DEMO-1"] .wiki-area-key')?.textContent).toBe("DEMO-1");
 });
+
+/** The home as `renderStart` draws it: the head, then the «All areas» slot. */
+const homeHtml = () => `<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1></div>${ctl.areasOverviewSlotHtml()}<div id="wikiWorkCard"></div></div>`;
+
+test("a background repaint that changes nothing keeps the overview's table element, its horizontal scroll and selection", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  gets[0]!.answer(json(areasBody("Alpha's things")));
+  await settle();
+  const table = wrap().querySelector("#wikiAreasOverview table")!;
+  expect(table).not.toBeNull();
+  const scroller = wrap().querySelector<HTMLElement>("#wikiAreasOverview .wiki-areas-ov-scroll")!;
+  scroller.scrollLeft = 40;
+  // A listing adopt with the same run, and a facet repaint: nothing to change.
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.repaintArea();
+  expect(wrap().querySelector("#wikiAreasOverview table") === table).toBe(true);
+  expect(wrap().querySelector<HTMLElement>("#wikiAreasOverview .wiki-areas-ov-scroll")!.scrollLeft).toBe(40);
+  // A real change (a window chip not pressed now; storage keeps an earlier test's) still repaints.
+  const chip = wrap().querySelector<HTMLButtonElement>('#wikiAreasOverview [data-area-window]:not([aria-pressed="true"])')!;
+  ctl.handleAreasClick(chip, new MouseEvent("click", { button: 0 }));
+  expect(wrap().querySelector("#wikiAreasOverview table") === table).toBe(false);
+  // The home drawn again from the cached map: its first background repaint keeps that table too.
+  wrap().innerHTML = homeHtml();
+  const drawn = wrap().querySelector("#wikiAreasOverview table")!;
+  ctl.repaintArea();
+  expect(wrap().querySelector("#wikiAreasOverview table") === drawn).toBe(true);
+});
+
+test("a wiki that becomes an areas wiki on a background listing gains the overview on the home, under the head", async () => {
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  const slot = wrap().querySelector("#wikiAreasOverview");
+  expect(slot).not.toBeNull();
+  expect(slot!.previousElementSibling?.classList.contains("wiki-article-head")).toBe(true);
+  gets[0]!.answer(json(areasBody("Alpha things")));
+  await settle();
+  expect(wrap().querySelector('#wikiAreasOverview [data-area-row="alpha"] [data-col="issues"]')?.textContent).toBe("2");
+  expect(list().querySelector("[data-areas-all]")?.getAttribute("aria-current")).toBe("page");
+  // The marker leaves and comes back with the map cached: the table returns at
+  // once, and the rail (drawn before the slot) marks «All areas» selected.
+  adopt(false, undefined);
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  expect(gets).toHaveLength(1);
+  expect(wrap().querySelector('#wikiAreasOverview [data-area-row="alpha"] [data-col="issues"]')?.textContent).toBe("2");
+  expect(list().querySelector("[data-areas-all]")?.getAttribute("aria-current")).toBe("page");
+});
+
+test("the areas marker arriving while another view is shown adds no overview to it", async () => {
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  // An effort page took the pane; its markup is not the home's (the home's head left in place here to pin the view check).
+  (await import("../components/wiki-pane-view.ts")).enterView("effort");
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+});

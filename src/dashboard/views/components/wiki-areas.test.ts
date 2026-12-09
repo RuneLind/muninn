@@ -14,6 +14,7 @@ import {
   statusBand,
   type AreasCtx,
   type AreasGetBody,
+  type AreaWindow,
 } from "./wiki-areas.ts";
 import type { AreasIssue, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 import { stateHtml, withFocusKeys } from "./wiki-effort-page.ts";
@@ -725,7 +726,9 @@ describe("the «All areas» overview (P4b)", () => {
         for (const a of map.areas) {
           const v = areaView(a, map, prefs, "Ada Admin");
           const r = rows.find((x) => x.id === a.id)!;
-          expect([r.pages, r.changes, r.efforts, r.epics, r.issues, r.people]).toEqual([a.pages.length, v.changes.length, v.efforts.length, v.epics.length, v.issues.length, v.people]);
+          // Changes count the stored log window, not the chip's (the test below).
+          const logged = areaView(a, map, { ...prefs, days: map.windows.logDays as AreaWindow }, "Ada Admin").changes.length;
+          expect([r.pages, r.changes, r.efforts, r.epics, r.issues, r.people]).toEqual([a.pages.length, logged, v.efforts.length, v.epics.length, v.issues.length, v.people]);
           const rail = areasRailHtml({ kind: "map", body: body(map) }, ctx({ prefs }), null);
           const card = cardCounts(rail, a.id);
           const text = (card?.[1] ?? card?.[2] ?? "").replace(/<[^>]*>/g, "");
@@ -758,15 +761,38 @@ describe("the «All areas» overview (P4b)", () => {
   test("the window heads name their days; Norwegian chrome under language no; a no-map state says so", () => {
     const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang: "no", prefs: { days: 60, withoutMe: false } }));
     expect(html).toContain("<h2>Alle områder</h2>");
-    // Changes at most the 45 stored log days; Jira the chip's 60.
-    expect(html).toContain(">Endringer 45 d</th>");
+    // Changes the 45 stored log days; Jira the chip's 60.
+    expect(html).toContain(">Endret 45 d</th>");
     expect(html).toContain(">Jira-saker 60 d</th>");
     expect(html).toContain(">Uten område</th>");
     expect(html).toContain('data-area-window="60" aria-pressed="true"');
     const en = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ prefs: { days: 14, withoutMe: false } }));
-    expect(en).toContain(">Changes 14 d</th>");
+    expect(en).toContain(">Changed 45 d</th>");
     expect(en).toContain(">No area</th>");
     expect(areasOverviewHtml({ kind: "no-map" }, ctx())).toContain('data-areas-state="no-map"');
+  });
+
+  test("the change column counts the whole stored log window (lint lines apart) whatever the chip; the cards keep the chip's", () => {
+    const map = fixture();
+    const billing = map.areas.find((a) => a.id === "billing")!;
+    const entry = (d: number, kind = "update") => ({ date: ago(d).slice(0, 10), kind, title: `change ${d}`, pages: ["concepts/Invoice.md"] });
+    // In the 45 stored days: 2, 20, 40 and 45 (the oldest day); out: 46, and the lint line.
+    billing.log = [entry(2), entry(5, "lint"), entry(20), entry(40), entry(45), entry(46)];
+    for (const days of [14, 30, 60] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }));
+      expect(cell(html, "billing", "changes")).toBe("4");
+      expect(html).toContain('title="Content changes in the last 45 days, lint lines left out; the window does not change it">Changed 45 d</th>');
+      expect(overviewRows(map, { days, withoutMe: false }, null).find((r) => r.id === "billing")!.changes).toBe(4);
+    }
+    expect(areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ lang: "no", prefs: { days: 14, withoutMe: false } }))).toContain(">Endret 45 d</th>");
+    // The card's «✎ N» stays on the chip: 1 at 14 days, 2 at 30.
+    const pencil = (days: AreaWindow) => areasRailHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }), null).match(/data-area-link="billing"[\s\S]*?✎ (\d+)/)?.[1];
+    expect([pencil(14), pencil(30)]).toEqual(["1", "2"]);
+    // The column follows the stored days, not a literal.
+    const short = { ...map, windows: { ...map.windows, logDays: 10 } };
+    const shortHtml = areasOverviewHtml({ kind: "map", body: body(short) }, ctx({ prefs: { days: 60, withoutMe: false } }));
+    expect(cell(shortHtml, "billing", "changes")).toBe("1");
+    expect(shortHtml).toContain(">Changed 10 d</th>");
   });
 
   test("the rail heads its cards with «All areas», a link home, selected while the home shows", () => {

@@ -543,7 +543,7 @@ test("the home shows «Alle områder»: per area what its card counts, and «Ute
   await page.goto(`${BASE}/wiki?wiki=${FAG}`);
   await expect(overview(page).locator("h2")).toHaveText("Alle områder");
   await expect(overview(page).locator("tbody tr[data-area-row]")).toHaveCount(6);
-  await expect(overview(page).locator("thead th")).toHaveText(["Område", "Sider", "Endringer 30 d", "Innsatser", "Epics", "Jira-saker 30 d", "Personer"]);
+  await expect(overview(page).locator("thead th")).toHaveText(["Område", "Sider", "Endret 45 d", "Innsatser", "Epics", "Jira-saker 30 d", "Personer"]);
   await expect(page.locator("#wikiList [data-areas-all]")).toHaveAttribute("aria-current", "page");
   // Each row's efforts, epics and issues equal its card's, in every window.
   const agree = async () => {
@@ -565,6 +565,8 @@ test("the home shows «Alle områder»: per area what its card counts, and «Ute
   await expect(page.locator('#wikiList [data-area-window="60"]')).toHaveAttribute("aria-pressed", "true");
   await expect(ovCell(page, "billing", "issues")).toHaveText("3");
   await expect(ovCell(page, "none", "issues")).toHaveText("2");
+  // The change column counts the stored log window, whatever the chip.
+  await expect(overview(page).locator("thead th")).toHaveText(["Område", "Sider", "Endret 45 d", "Innsatser", "Epics", "Jira-saker 60 d", "Personer"]);
   await agree();
   await overview(page).locator("[data-area-without-me]").click();
   await expect(ovCell(page, "billing", "issues")).toHaveText("2");

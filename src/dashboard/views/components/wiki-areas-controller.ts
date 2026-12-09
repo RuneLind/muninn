@@ -218,21 +218,44 @@ function bodyOf(state: AreasRailState): AreasGetBody | null {
 export function areasOverviewSlotHtml(): string {
   if (!areasWikiOn()) return "";
   const state = currentState();
-  return `<section id="${OVERVIEW_ID}" class="wiki-areas-overview">${withFocusKeys(areasOverviewHtml(state, ctx(bodyOf(state))), "o")}</section>`;
+  const html = withFocusKeys(areasOverviewHtml(state, ctx(bodyOf(state))), "o");
+  overviewShownHtml = { slot: null, html };
+  return `<section id="${OVERVIEW_ID}" class="wiki-areas-overview">${html}</section>`;
 }
 
+/** The markup last written into the slot, and the slot (null: drawn by
+ *  {@link areasOverviewSlotHtml}, not yet seen in the page). The DOM serialises
+ *  some of it back differently (`&#39;`, bare attributes), so a no-change
+ *  repaint is told by this string, never by `innerHTML`. */
+let overviewShownHtml: { slot: HTMLElement | null; html: string } | null = null;
+
 function repaintOverview(): void {
-  const slot = document.getElementById(OVERVIEW_ID);
-  if (!slot) return;
+  let slot = document.getElementById(OVERVIEW_ID);
+  if (!slot) {
+    // A wiki that became an areas wiki after the home was drawn (its first
+    // areas marker on a background listing): the home gains the slot where
+    // `renderStart` puts it, under the head. Never on another view.
+    const head = shownView() === "start" ? document.querySelector("#articleWrap .wiki-start > .wiki-article-head") : null;
+    if (!head || !areasWikiOn()) return;
+    head.insertAdjacentHTML("afterend", areasOverviewSlotHtml());
+    slot = document.getElementById(OVERVIEW_ID);
+    if (slot && overviewShownHtml) overviewShownHtml.slot = slot;
+    // The rail drew before the slot existed: mark «All areas» selected now.
+    deps.renderList();
+    return;
+  }
   if (!areasWikiOn()) {
     slot.remove();
     return;
   }
   const state = currentState();
   const html = withFocusKeys(areasOverviewHtml(state, ctx(bodyOf(state))), "o");
-  if (slot.innerHTML === html) return;
+  // The slot the home drew last is the one on the page: claim it on first sight.
+  if (overviewShownHtml && overviewShownHtml.slot === null) overviewShownHtml.slot = slot;
+  if (overviewShownHtml?.slot === slot && overviewShownHtml.html === html) return;
   const focused = slot.contains(document.activeElement) ? focusKeySelector(document.activeElement) : null;
   slot.innerHTML = html;
+  overviewShownHtml = { slot, html };
   if (focused) slot.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
 }
 
@@ -394,5 +417,6 @@ export function resetAreasForTest(): void {
   areaOpen = null;
   prefsHeld = null;
   paneShown = null;
+  overviewShownHtml = null;
   pagesOpen.clear();
 }

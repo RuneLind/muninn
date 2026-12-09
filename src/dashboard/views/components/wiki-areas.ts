@@ -154,8 +154,8 @@ const WORDS: Record<QuestionLanguage, Words> = {
     showAreas: { label: "show areas", title: "Show the areas map's areas above Activity" },
     allAreas: "All areas",
     areasCount: (n) => (n === 1 ? "1 area" : `${n} areas`),
-    cols: { area: "Area", pages: "Pages", changes: "Changes", efforts: "Efforts", epics: "Epics", issues: "Jira issues", people: "People" },
-    changesTitle: (d) => `Content changes in the last ${d} days, lint lines left out`,
+    cols: { area: "Area", pages: "Pages", changes: "Changed", efforts: "Efforts", epics: "Epics", issues: "Jira issues", people: "People" },
+    changesTitle: (d) => `Content changes in the last ${d} days, lint lines left out; the window does not change it`,
     noArea: "No area",
     noAreaTitle: (d) => `Jira issues in the last ${d} days that fit no area`,
     notStored: "Not in this map: the next areas run stores it",
@@ -210,8 +210,8 @@ const WORDS: Record<QuestionLanguage, Words> = {
     showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
     allAreas: "Alle områder",
     areasCount: (n) => (n === 1 ? "1 område" : `${n} områder`),
-    cols: { area: "Område", pages: "Sider", changes: "Endringer", efforts: "Innsatser", epics: "Epics", issues: "Jira-saker", people: "Personer" },
-    changesTitle: (d) => `Innholdsendringer siste ${d} dager, lint-linjer holdt utenfor`,
+    cols: { area: "Område", pages: "Sider", changes: "Endret", efforts: "Innsatser", epics: "Epics", issues: "Jira-saker", people: "Personer" },
+    changesTitle: (d) => `Innholdsendringer siste ${d} dager, lint-linjer holdt utenfor; vinduet endrer det ikke`,
     noArea: "Uten område",
     noAreaTitle: (d) => `Jira-saker siste ${d} dager som ikke passer i noe område`,
     notStored: "Ikke i dette kartet: neste områdekjøring lagrer det",
@@ -819,7 +819,8 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
 
 // ── The overview (P4b) ────────────────────────────────────────────────
 /** One row per area, counted by {@link areaView} as the cards are, so the two
- *  always agree; then the «no area» issues. */
+ *  always agree, except the changes: the stored log window, not the chip's
+ *  ({@link overviewChangeDays}); then the «no area» issues. */
 export interface OverviewRow {
   id: string;
   name: string;
@@ -831,10 +832,20 @@ export interface OverviewRow {
   people: string[];
 }
 
+/** The overview's change column: the map's whole stored log window, whatever
+ *  the chip (P4b: «content changes in the log window»); the chip's days only
+ *  when the stored days are unusable. */
+export function overviewChangeDays(map: Pick<AreasMap, "windows">, prefs: AreaPrefs): number {
+  const stored = map.windows.logDays;
+  return Number.isFinite(stored) && stored >= 0 ? stored : prefs.days;
+}
+
 export function overviewRows(map: AreasMap, prefs: AreaPrefs, me: string | null): OverviewRow[] {
+  const changeDays = overviewChangeDays(map, prefs);
   return map.areas.map((a) => {
     const v = areaView(a, map, prefs, me);
-    return { id: a.id, name: a.name, pages: a.pages.length, changes: v.changes.length, efforts: v.efforts.length, epics: v.epics.length, issues: v.issues.length, people: v.people };
+    const changes = a.log.filter((l) => logInWindow(l, map.workWiki.runAtMs, changeDays)).length;
+    return { id: a.id, name: a.name, pages: a.pages.length, changes, efforts: v.efforts.length, epics: v.epics.length, issues: v.issues.length, people: v.people };
   });
 }
 
@@ -849,7 +860,7 @@ export function areasOverviewHtml(state: AreasRailState, ctx: AreasCtx): string 
     );
   }
   const { map, withoutMe: me } = state.body;
-  const changeDays = windowDays(ctx.prefs.days, map.windows.logDays);
+  const changeDays = overviewChangeDays(map, ctx.prefs);
   const issueDays = windowDays(ctx.prefs.days, map.windows.jiraDays);
   const c = w.cols;
   const th = (label: string, title = "") => `<th scope="col"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}</th>`;
