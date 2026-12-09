@@ -28,7 +28,9 @@ const issue = z.object({
   /** Absent when Jira says `Unassigned` or nothing. */
   assignee: z.string().optional(),
   reporter: z.string().optional(),
-  updated: utcStamp,
+  /** Absent when the snapshot gives no readable date (a cited open issue
+   *  still lists in `pageJira`, never in a window). */
+  updated: utcStamp.optional(),
 });
 
 const effort = z.object({

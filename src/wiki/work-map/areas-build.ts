@@ -28,6 +28,7 @@
 import { readSisters, resolveCrossWikiPath, type CrossWikiTarget } from "../cross-wiki.ts";
 import { splitFrontmatter } from "../page-text.ts";
 import { parseFrontmatter } from "../store.ts";
+import { parseIssueUpdated } from "../trackers/jira-lookup.ts";
 import type { AreasConfig } from "./areas-config.ts";
 import {
   AREAS_JIRA_WINDOW_DAYS,
@@ -77,6 +78,7 @@ interface Issue {
   reporter: string;
   epic: string;
   epicSummary: string;
+  /** NaN when the snapshot gives no readable `updated`: such an issue is in no window. */
   updatedMs: number;
 }
 
@@ -132,24 +134,63 @@ export function sourcesJiraKeys(markdown: string, keyRe: RegExp): string[] {
 }
 
 function keysIn(text: string, keyRe: RegExp): string[] {
-  return [...new Set(text.match(new RegExp(keyRe.source, "g")) ?? [])];
+  const flags = keyRe.flags.includes("g") ? keyRe.flags : `${keyRe.flags}g`;
+  return [...new Set(text.match(new RegExp(keyRe.source, flags)) ?? [])];
+}
+
+const YAML_ESCAPES: Record<string, string> = {
+  "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b",
+  " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\u0085", _: "\u00a0", L: "\u2028", P: "\u2029",
+};
+
+/** A YAML scalar's value: a double-quoted one with its escapes decoded, a
+ *  single-quoted one with `''` read as `'`, a plain one trimmed. */
+function yamlScalar(raw: string): string {
+  const v = raw.trim();
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
+  if (!(v.length >= 2 && v.startsWith('"') && v.endsWith('"'))) return v;
+  return v.slice(1, -1).replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[^])/g, (all, e: string) => {
+    if (e.length > 1) {
+      const cp = Number.parseInt(e.slice(1), 16);
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : all;
+    }
+    return YAML_ESCAPES[e] ?? all;
+  });
+}
+
+/**
+ * A snapshot file's top-level `key: value` lines, each value as {@link yamlScalar}
+ * reads it. Its own reader, not `parseFrontmatter` (D10: that one stays as it
+ * is): lines split on `\n` only, so a LINE SEPARATOR (U+2028) in a summary stays
+ * in the value, and quoted values are decoded rather than kept with their escapes.
+ */
+function snapshotFields(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const fm = splitFrontmatter(text.replace(/\r\n/g, "\n")).frontmatter;
+  if (fm === null) return out;
+  for (const line of fm.split("\n")) {
+    const m = /^([A-Za-z_][\w-]*):[ \t]*([^]*)$/.exec(line);
+    if (m) out.set(m[1]!, yamlScalar(m[2]!));
+  }
+  return out;
 }
 
 /** One snapshot file's issue, or null without an `issue_key`. */
 function parseIssue(text: string): Issue | null {
-  const fm = parseFrontmatter(text);
-  const key = scalar(fm, "issue_key");
+  const f = snapshotFields(text);
+  const field = (k: string) => f.get(k) ?? "";
+  const key = field("issue_key");
   if (!key) return null;
   return {
     key,
-    summary: scalar(fm, "summary"),
-    status: scalar(fm, "status"),
-    type: scalar(fm, "issue_type"),
-    assignee: scalar(fm, "assignee"),
-    reporter: scalar(fm, "reporter"),
-    epic: scalar(fm, "epic_link"),
-    epicSummary: scalar(fm, "epic_summary"),
-    updatedMs: Date.parse(scalar(fm, "updated")),
+    summary: field("summary"),
+    status: field("status"),
+    type: field("issue_type"),
+    assignee: field("assignee"),
+    reporter: field("reporter"),
+    epic: field("epic_link"),
+    epicSummary: field("epic_summary"),
+    updatedMs: parseIssueUpdated(field("updated")) ?? Number.NaN,
   };
 }
 
@@ -163,7 +204,7 @@ function storedIssue(i: Issue): AreasIssue {
     status: i.status,
     ...(assignee ? { assignee } : {}),
     ...(reporter ? { reporter } : {}),
-    updated: utcStamp(i.updatedMs),
+    ...(Number.isFinite(i.updatedMs) ? { updated: utcStamp(i.updatedMs) } : {}),
   };
 }
 
@@ -278,6 +319,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   }
   let newest = -Infinity;
   for (const i of issues.values()) if (Number.isFinite(i.updatedMs) && i.updatedMs > newest) newest = i.updatedMs;
+  // NaN fails the comparison: an undated issue is in no window.
   const recent = [...issues.values()].filter((i) => nowMs - i.updatedMs <= AREAS_JIRA_WINDOW_DAYS * DAY_MS);
   const newestFirst = (a: Issue, b: Issue) => b.updatedMs - a.updatedMs;
 
@@ -414,7 +456,8 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   for (const p of fag) {
     const open = p.jira
       .map((k) => issues.get(k))
-      .filter((i): i is Issue => !!i && Number.isFinite(i.updatedMs) && i.status !== "" && !config.jira.doneStatuses.has(i.status))
+      // Every open cited issue whatever its age, an undated one included.
+      .filter((i): i is Issue => !!i && i.status !== "" && !config.jira.doneStatuses.has(i.status))
       .map(storedIssue);
     if (open.length) pageJira[p.relPath] = open;
   }

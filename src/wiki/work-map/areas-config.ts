@@ -108,8 +108,9 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
       catchAllEpics: catchAll,
       jira: {
         projectKey: b.jira.projectKey,
-        // The prototype's key shape: two to five digits, no word boundary.
-        keyRe: new RegExp(`${b.jira.projectKey}-\\d{2,5}`, "g"),
+        // The prototype's key shape, two to five digits, with the lint's edges
+        // (`lint-state.ts` jiraKeyRe): `XPROJ-101` and `PROJ-123456` are no keys.
+        keyRe: new RegExp(`(?<![\\p{L}\\p{N}_-])${b.jira.projectKey}-\\d{2,5}(?![\\p{L}\\p{N}_]|-\\d)`, "gu"),
         epicTypes: b.jira.epicTypes,
         doneStatuses: new Set(b.jira.doneStatuses),
       },

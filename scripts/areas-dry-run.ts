@@ -69,7 +69,7 @@ const { map } = buildAreasMap(loaded.inputs);
 await writeFile(path.resolve(values.out), `${JSON.stringify(map, null, 1)}\n`);
 
 const DAY = 86_400_000;
-const in30 = (updated: string) => nowMs - Date.parse(updated) <= 30 * DAY;
+const in30 = (updated: string | undefined) => updated !== undefined && nowMs - Date.parse(updated) <= 30 * DAY;
 console.log(`runAt ${new Date(nowMs).toISOString()} · snapshot ${map.snapshotAt} · work map ${new Date(map.workWiki.runAtMs).toISOString()}`);
 console.log("area      pages efforts epics jira30 jira60 people60 people30 log");
 for (const a of map.areas) {

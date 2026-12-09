@@ -200,7 +200,7 @@ describe("the areas config", () => {
     const c = config();
     expect(c.areas.map((a) => a.id)).toEqual(["alpha", "beta", "gamma"]);
     expect(c.catchAllEpics!.test("team bau")).toBe(true);
-    expect(c.jira.keyRe.source).toBe("PROJ-\\d{2,5}");
+    expect(c.jira.keyRe.source).toBe("(?<![\\p{L}\\p{N}_-])PROJ-\\d{2,5}(?![\\p{L}\\p{N}_]|-\\d)");
   });
 
   test("refuses, naming the problem: no block, a missing field, a fallback no area has, a duplicate id, a bad pattern", () => {
@@ -484,5 +484,88 @@ describe("an areas map is no work map; a themes map keeps its handling", () => {
       { wiki: "themes", fault: false, reason: "a themes map" },
       { wiki: "areas", fault: false, reason: "an areas map" },
     ]);
+  });
+});
+
+// ── fix round 1: the snapshot's YAML spellings and the key edges ────────────
+
+describe("the Jira snapshot as the snapshot files spell it", () => {
+  const raw = (key: string, lines: string[]) => page([`issue_key: ${key}`, "issue_type: Story", ...lines].join("\n"));
+  const cited = page('title: "Cherry"\ntags: [alpha]\nsources:\n  jira:\n    - {key: "PROJ-301"}\n    - {key: "PROJ-302"}\n    - {key: "PROJ-303"}');
+  const run = (jira: string[]) => {
+    const base = inputs();
+    return buildAreasMap({ ...base, pages: [...base.pages, { relPath: "topics/Cherry.md", text: cited }], jira }).map;
+  };
+  const stored = (map: AreasMap, key: string) =>
+    [...map.areas.flatMap((a) => a.issues), ...Object.values(map.pageJira).flat()].find((i) => i.key === key);
+
+  test("an unquoted updated with YAML-escaped colons is a date, in the window and the snapshot date", () => {
+    const map = run([raw("PROJ-301", ["summary: Cherry stone", "status: Open", "updated: 2026-11-29T16\\:34\\:38.000+0100"])]);
+    expect(area(map, "alpha").issues.map((i) => i.key)).toEqual(["PROJ-301"]);
+    expect(stored(map, "PROJ-301")!.updated).toBe("2026-11-29T15:34:38Z");
+    expect(map.snapshotAt).toBe("2026-11-29T15:34:38Z");
+  });
+
+  test("an open cited issue with no readable updated is in pageJira, undated, and in no window", () => {
+    const map = run([
+      raw("PROJ-302", ["summary: Cherry pit", "status: Open", 'updated: ""']),
+      raw("PROJ-303", ["summary: Cherry jam", "status: Open", "updated: soon"]),
+    ]);
+    const listed = map.pageJira["topics/Cherry.md"] ?? [];
+    expect(listed.map((i) => [i.key, i.summary, i.status])).toEqual([
+      ["PROJ-302", "Cherry pit", "Open"],
+      ["PROJ-303", "Cherry jam", "Open"],
+    ]);
+    expect(listed.every((i) => !("updated" in i))).toBe(true);
+    expect(map.areas.flatMap((a) => a.issues.map((i) => i.key))).toEqual(expect.not.arrayContaining(["PROJ-302", "PROJ-303"]));
+    expect(parseAreasMap(JSON.stringify(map))).toEqual(map);
+  });
+
+  test("double- and single-quoted scalars are decoded; a LINE SEPARATOR stays inside a plain value", () => {
+    const map = run([
+      raw("PROJ-301", [
+        'summary: "til \\"land\\" hvis \\\\ og \\u00e6"',
+        "status: 'Won''t do yet'",
+        'assignee: "Ann \\"A\\" Assignee"',
+        "reporter: 'Rita O''Reporter'",
+        'updated: "2026-11-20T10:00:00.000+0200"',
+      ]),
+      raw("PROJ-302", ["summary: Cherry stone sorting", "status: Open", 'updated: "2026-11-21T10:00:00.000+0200"']),
+    ]);
+    expect(stored(map, "PROJ-301")).toEqual({
+      key: "PROJ-301",
+      summary: 'til "land" hvis \\ og æ',
+      status: "Won't do yet",
+      assignee: 'Ann "A" Assignee',
+      reporter: "Rita O'Reporter",
+      updated: "2026-11-20T08:00:00Z",
+    });
+    expect(stored(map, "PROJ-302")!.summary).toBe("Cherry stone sorting");
+  });
+
+  test("an epic summary is decoded too", () => {
+    const map = run([
+      raw("PROJ-301", ["summary: Pick", "status: Open", 'epic_link: "PROJ-390"', 'epic_summary: "Cherry \\"orchard\\" work"', 'updated: "2026-11-20T10:00:00.000+0200"']),
+    ]);
+    expect(area(map, "alpha").epics.map((e) => [e.key, e.summary])).toEqual([["PROJ-390", 'Cherry "orchard" work']]);
+  });
+});
+
+describe("the configured key shape has edges", () => {
+  test("no match inside a longer key or number; a key next to punctuation still matches", () => {
+    const re = config().jira.keyRe;
+    const keys = (s: string) => sourcesJiraKeys(page(`sources:\n  jira:\n    - ${s}`), re);
+    expect(keys("XPROJ-101")).toEqual([]);
+    expect(keys("PROJ-123456")).toEqual([]);
+    expect(keys("PROJ_101 PROJ-101a PROJ-1")).toEqual([]);
+    expect(keys('{key: "PROJ-101", summary: "(PROJ-102), PROJ-103."}')).toEqual(["PROJ-101", "PROJ-102", "PROJ-103"]);
+  });
+
+  test("the log and the work pages read keys with the same edges", () => {
+    const base = inputs();
+    const log = "## [2026-11-26] update | Cherry XPROJ-101 and PROJ-1010000\nTouched [[Apple pie]].";
+    const { map } = buildAreasMap({ ...base, logText: log, workPages: new Map([["plans/pie.mdx", page('title: "Pie plan XPROJ-101"\nsister: fagwiki/topics/Apple pie.md')]]) });
+    const pie = map.areas.flatMap((a) => a.efforts).find((e) => e.id === "pie-work")!;
+    expect(pie.pages).toEqual([{ relPath: "topics/Apple pie.md", via: ["sister", "path"] }]);
   });
 });
