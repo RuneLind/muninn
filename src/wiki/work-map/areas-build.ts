@@ -213,12 +213,14 @@ function storedIssue(i: Issue): AreasIssue {
 }
 
 // Path tokens: a fag-wiki path ends at the first `.md`/`.mdx` that names a page,
-// before any of these. It starts after the last character before its root that
-// no path segment holds (so `**`, `Kilde:`, `file://`, `,` and `=` cut it), with
-// leading `_` (markdown emphasis) dropped; the matcher then needs its spelling
-// at the token's start or after a `/` (D9), so `x-root/` never matches `root/`.
+// before any of PATH_END. It starts after the last PATH_DELIM before its root,
+// minus a leading `file://`. Every other character (`:` `@` `+` `%` `&` `#` `_`)
+// stays in the token, so the matcher's own rule decides (D9: the spelling at
+// the token's start or after a `/`): `x:root/` and `_root/` never match, and a
+// root written in full that holds such a character still does.
 const PATH_END = /[)\]\n`"|]/;
-const PATH_CHAR = /[\p{L}\p{M}\p{N}/._~-]/u;
+const PATH_DELIM = /[\s"'`()[\]{}<>*,;=|]/u;
+const FILE_SCHEME = "file://";
 
 /** Every fag page a work-wiki page's text names by path, through the matcher. */
 export function fagPathsIn(text: string, targets: readonly CrossWikiTarget[]): string[] {
@@ -229,8 +231,8 @@ export function fagPathsIn(text: string, targets: readonly CrossWikiTarget[]): s
       const needle = `${spelling}/`;
       for (let at = t.indexOf(needle); at !== -1; at = t.indexOf(needle, at + 1)) {
         let start = at;
-        while (start > 0 && PATH_CHAR.test(t[start - 1]!)) start--;
-        while (start < at && t[start] === "_") start++;
+        while (start > 0 && !PATH_DELIM.test(t[start - 1]!)) start--;
+        if (t.startsWith(FILE_SCHEME, start)) start += FILE_SCHEME.length;
         const from = at + needle.length;
         let stop = from;
         while (stop < t.length && !PATH_END.test(t[stop]!)) stop++;

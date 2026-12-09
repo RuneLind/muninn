@@ -343,12 +343,10 @@ describe("buildAreasMap", () => {
     expect(fagPathsIn("see fagwiki/topics/Nope.md", [target])).toEqual([]);
   });
 
-  test("fagPathsIn cuts a path at any character no path holds: emphasis, a label, a file URL, a list", () => {
+  test("fagPathsIn starts a path after a delimiter: emphasis, a code span, brackets, a file URL, a list", () => {
     const target = fagTarget(["concepts/a.md", "concepts/b.md"]);
     const paths = (text: string) => fagPathsIn(text, [target]);
     expect(paths("**fagwiki/concepts/a.md**")).toEqual(["concepts/a.md"]);
-    expect(paths("_fagwiki/concepts/a.md_")).toEqual(["concepts/a.md"]);
-    expect(paths("Kilde:fagwiki/concepts/a.md")).toEqual(["concepts/a.md"]);
     expect(paths("path=fagwiki/concepts/a.md")).toEqual(["concepts/a.md"]);
     expect(paths("file:///home/u/src/fagwiki/concepts/a.md")).toEqual(["concepts/a.md"]);
     expect(paths("fagwiki/concepts/a.md,fagwiki/concepts/b.md")).toEqual(["concepts/a.md", "concepts/b.md"]);
@@ -361,6 +359,66 @@ describe("buildAreasMap", () => {
     const tailed: CrossWikiTarget = { ...target, rootTail: { tail: "fagwiki", root: "/home/u/src/fagwiki" } };
     expect(fagPathsIn("file:///home/u/src/fagwiki/concepts/a.md", [tailed])).toEqual(["concepts/a.md"]);
     expect(fagPathsIn("file:///home/other/fagwiki/concepts/a.md", [tailed])).toEqual([]);
+  });
+
+  // The two root-tail shapes the registry builds: a multi-segment tail (five
+  // wikis) and a one-segment `wiki` tail (two wikis, as on the pod), which is
+  // where a false match costs most (D8).
+  const ROOT = "/home/u/src/fag-repo/wiki";
+  const tailTargets = (pages: readonly string[], root = ROOT): [string, CrossWikiTarget][] => [
+    ["multi", { ...fagTarget(pages), spellings: ["fag-repo/wiki"], rootTail: { tail: "fag-repo/wiki", root } }],
+    ["one", { ...fagTarget(pages), spellings: ["wiki"], rootTail: { tail: "wiki", root } }],
+  ];
+  const DELIMS = [" ", "\t", "\n", '"', "'", "`", "(", ")", "[", "]", "{", "}", "<", ">", "*", ",", ";", "=", "|"];
+  const NOT_DELIMS = [":", "@", "+", "%", "&", "#", "!", "$", "?", "_", "~"];
+
+  test("fagPathsIn: a spelling glued to a character that is no delimiter never matches (either tail shape)", () => {
+    for (const [shape, target] of tailTargets(["concepts/a.md", "CLAUDE.md"])) {
+      const paths = (text: string) => [shape, text, fagPathsIn(text, [target])];
+      const tail = shape === "multi" ? "fag-repo/wiki" : "wiki";
+      for (const text of [
+        `my+${tail}/concepts/a.md`,
+        `my@${tail}/concepts/a.md`,
+        `not%${tail}/concepts/a.md`,
+        `muninn:${tail}/CLAUDE.md`,
+        `repo+${tail}/CLAUDE.md`,
+        `\`@${tail}/CLAUDE.md\``,
+        `C++${tail}/concepts/a.md`,
+        `x:${tail}/concepts/a.md`,
+        `Kilde:${tail}/concepts/a.md`,
+        `_${tail}/concepts/a.md_`,
+        `__${tail}/concepts/a.md`,
+        ...NOT_DELIMS.map((c) => `x${c}${tail}/concepts/a.md`),
+      ]) {
+        expect(paths(text)).toEqual([shape, text, []]);
+      }
+    }
+  });
+
+  test("fagPathsIn: every delimiter starts a token (either tail shape)", () => {
+    for (const [shape, target] of tailTargets(["concepts/a.md", "concepts/b.md"])) {
+      const paths = (text: string) => [shape, text, fagPathsIn(text, [target])];
+      const tail = shape === "multi" ? "fag-repo/wiki" : "wiki";
+      const a = ["concepts/a.md"];
+      for (const d of DELIMS) expect(paths(`x${d}${tail}/concepts/a.md`)).toEqual([shape, `x${d}${tail}/concepts/a.md`, a]);
+      for (const text of [`**${tail}/concepts/a.md**`, `\`${tail}/concepts/a.md\``, `(${tail}/concepts/a.md)`, `p=${tail}/concepts/a.md`]) {
+        expect(paths(text)).toEqual([shape, text, a]);
+      }
+      expect(paths(`x;${tail}/concepts/b.md`)).toEqual([shape, `x;${tail}/concepts/b.md`, ["concepts/b.md"]]);
+      expect(paths(`${tail}/concepts/a.md,${tail}/concepts/b.md`)).toEqual([shape, `${tail}/concepts/a.md,${tail}/concepts/b.md`, ["concepts/a.md", "concepts/b.md"]]);
+      expect(paths(`file://${ROOT}/concepts/a.md`)).toEqual([shape, `file://${ROOT}/concepts/a.md`, a]);
+      expect(paths(`<file://${ROOT}/concepts/a.md>`)).toEqual([shape, `<file://${ROOT}/concepts/a.md>`, a]);
+    }
+  });
+
+  test("fagPathsIn: a root holding @ + & # % or a digit, ~ or combining mark resolves when written in full", () => {
+    for (const odd of ["Drive-u@x.no", "a+b", "R&D", "no#1", "100%", "u2~x", "Cafe\u0301"]) {
+      const root = `/Users/u/Library/${odd}/fag-repo/wiki`;
+      const multi = tailTargets(["concepts/a.md"], root)[0]![1];
+      expect([odd, fagPathsIn(`see ${root}/concepts/a.md`, [multi])]).toEqual([odd, ["concepts/a.md"]]);
+      // Another root ending in the same tail is still no match.
+      expect([odd, fagPathsIn(`see /Users/u/Other/${odd}/fag-repo/wiki/concepts/a.md`, [multi])]).toEqual([odd, []]);
+    }
   });
 
   test("configured words with capitals or another normal form match a title (case and NFC folded)", () => {
@@ -402,6 +460,41 @@ describe("buildAreasMap", () => {
     const pages = [{ relPath: "people/Café.md", text: page('title: "Café"') }];
     const linked = buildAreasMap(inputs({ pages, logText: `# Log\n\n## [2026-11-25] update | x\nTouched [[${"CAFÉ".normalize("NFD")}]].` })).map;
     expect(area(linked, "gamma").log.map((l) => l.pages)).toEqual([["people/Café.md"]]);
+  });
+
+  test("a [[link]] finds its page by a title or a stem in another case or normal form, each folded", () => {
+    const pages = [{ relPath: "people/Kafe-Side.md", text: page('title: "Café"') }];
+    const logText = ["# Log", "", "## [2026-11-25] update | x", "Touched [[kafe-side]].", "", "## [2026-11-24] update | y", "Touched [[café]]."].join("\n");
+    const { map } = buildAreasMap(inputs({ pages, logText, targets: [fagTarget(pages.map((p) => p.relPath))] }));
+    expect(area(map, "gamma").log.map((l) => l.pages)).toEqual([["people/Kafe-Side.md"], ["people/Kafe-Side.md"]]);
+  });
+
+  test("an NFD, capitalised page tag, page title, effort name, issue summary and epic summary each find their area", () => {
+    const cfg = config({
+      areas: [
+        { id: "alpha", name: "Alpha", tags: ["kafé"], words: ["apple"] },
+        { id: "beta", name: "Beta", tags: [], words: ["crème"] },
+        { id: "gamma", name: "Gamma", tags: [], words: ["grape"] },
+      ],
+      fallback: "gamma",
+    });
+    const nfd = (s: string) => s.normalize("NFD");
+    const pages = [
+      { relPath: "topics/Tagged.md", text: page(`title: "Tagged"\ntags: [${nfd("KAFÉ")}]`) },
+      { relPath: "topics/Titled.md", text: page(`title: "${nfd("CRÈME notes")}"`) },
+    ];
+    const base = workMap();
+    const efforts = [...base.efforts, { ...base.efforts[0]!, id: "creme-work", name: nfd("CRÈME drive"), aliases: [], pages: [] }];
+    const jira = [
+      issueFile("PROJ-130", { summary: nfd("Whip the CRÈME") }),
+      issueFile("PROJ-131", { summary: "Plain words", epic: "PROJ-132", epicSummary: nfd("CRÈME epic") }),
+    ];
+    const { map } = buildAreasMap(inputs({ config: cfg, pages, jira, workMap: { ...base, efforts }, targets: [fagTarget(pages.map((p) => p.relPath))] }));
+    expect(area(map, "alpha").pages).toEqual(["topics/Tagged.md"]);
+    expect(area(map, "beta").pages).toEqual(["topics/Titled.md"]);
+    expect(area(map, "beta").efforts.map((e) => e.id)).toEqual(["creme-work"]);
+    expect(area(map, "beta").issues.map((i) => i.key).sort()).toEqual(["PROJ-130", "PROJ-131"]);
+    expect(area(map, "beta").epics.map((e) => e.key)).toEqual(["PROJ-132"]);
   });
 
   test("a Whole wiki effort sharing an epic's key is never in that epic's efforts (D6)", () => {
