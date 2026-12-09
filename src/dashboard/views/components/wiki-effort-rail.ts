@@ -6,7 +6,7 @@
  */
 
 import { isThemeMap, joinWorkMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
-import type { WorkMapKind } from "../../../wiki/work-map/kind.ts";
+import type { WorkSurfaceKind } from "../../../wiki/work-map/kind.ts";
 import type { EffortState } from "../../../wiki/work-map/schema.ts";
 import type { ThemeState } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRel } from "./wiki-nav.ts";
@@ -33,7 +33,7 @@ export const EFFORT_MOVING_STATES: readonly EffortState[] = WORK_MAP_LANES.find(
 
 /** The states whose folds may start open, per map kind: a themes map opens
  *  its `new` and `rising` themes (theme map P2). */
-export const EFFORT_OPEN_STATES: { readonly [K in WorkMapKind]: readonly string[] } = {
+export const EFFORT_OPEN_STATES: { readonly [K in WorkSurfaceKind]: readonly string[] } = {
   work: EFFORT_MOVING_STATES,
   themes: ["new", "rising"] satisfies readonly ThemeState[],
 };
@@ -66,7 +66,7 @@ export interface RailEffort {
   name: string;
   state: EffortState | ThemeState;
   /** The map's kind; absent reads as `work`. Picks the default-open states. */
-  kind?: WorkMapKind;
+  kind?: WorkSurfaceKind;
   /** The map's one-line summary, raw: `⟦relPath⟧` markers and all. The
    *  painter renders it as plain text through the card's `proseText`. */
   oneLine: string;

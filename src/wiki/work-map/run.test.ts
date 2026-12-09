@@ -10,7 +10,7 @@ import {
   type ModelRequest,
   type WorkMapRunDeps,
 } from "./run.ts";
-import { parseWorkMap } from "./schema.ts";
+import { parseWorkMap, type WorkMap } from "./schema.ts";
 import type { WorkMapAttempt, WorkMapState, WorkMapStateStore } from "./state.ts";
 import type { WorkMapWriteOptions } from "./write.ts";
 import { fileStateStore } from "./state.ts";
@@ -297,7 +297,7 @@ describe("declared efforts through the run (P6)", () => {
     });
     const res = await startWorkMapRun("mimir", d).promise;
     expect(res.outcome).toBe("ok");
-    const map = res.outcome === "ok" ? res.map : null;
+    const map = res.outcome === "ok" ? (res.map as WorkMap) : null;
     expect(map!.efforts.map((e) => [e.id, e.state, e.pages.map((p) => p.id)])).toEqual([
       ["alpha", "active", ["plans/a.mdx"]],
       ["beta", "quiet", ["plans/b.mdx"]],

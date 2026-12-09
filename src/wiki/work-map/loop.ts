@@ -155,6 +155,7 @@ export function realWorkMapRunDeps(config: Config): WorkMapRunDeps {
       ...(config.workMapEffort ? { workMapEffort: config.workMapEffort } : {}),
       schedulerEnabled: config.schedulerEnabled,
       profile: config.profile,
+      jiraSnapshotDir: config.wikiJiraSnapshotDir,
     },
     now: Date.now,
     registry: getWikiRegistry,

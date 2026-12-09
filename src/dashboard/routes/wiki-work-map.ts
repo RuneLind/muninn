@@ -1,9 +1,10 @@
 /**
- * The work map's three routes (`src/wiki/work-map/`), in the `wiki` tool group,
+ * The work map's four routes (`src/wiki/work-map/`), in the `wiki` tool group,
  * so `MUNINN_PROFILE=nais` drops them with the rest of the filesystem-bound
  * wiki surface.
  *
- *  - `GET /api/wiki/work-map?wiki=` reads `.work-map.json` and adds
+ *  - `GET /api/wiki/work-map?wiki=` reads `.work-map.json` (a work or themes
+ *    map; an `areas` map answers `map: null`, as no work map) and adds
  *    `organizable` (this instance runs the loop for this wiki) and, on that
  *    instance, the last attempt and its error from the state file. A local
  *    read: no model call, no spawn.
@@ -17,6 +18,10 @@
  *    attempt, so it never touches the loop's retry gate.
  *  - `GET /api/wiki/work-map/checks?wiki=` is the card's GitHub check
  *    (`work-map/gh-check.ts`). It spawns `gh`, so it is on `SIDE_EFFECTING_GETS`.
+ *  - `GET /api/wiki/areas?wiki=` serves an `areas` map (plan
+ *    `muninn-fag-wiki-areas`, P3) and one field more, `withoutMe`: the name in
+ *    `WIKI_ANSWER_OWNER` with its `(IDENT)` stripped, computed here so no name
+ *    is committed. Nothing else: no `organizable`, no run state. A local read.
  */
 
 import type { Context, Hono } from "hono";
@@ -30,6 +35,8 @@ import { checkWorkMapPrs, disabledChecksBody } from "../../wiki/work-map/gh-chec
 import { workMapRunDepsFor } from "../../wiki/work-map/loop.ts";
 import { startWorkMapRun, workMapOrganizable, workMapRunInFlight, type WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import { readMapFile } from "../../wiki/work-map/map-file.ts";
+import { WORK_SURFACE_KINDS } from "../../wiki/work-map/kind.ts";
+import { parseQuestionTarget } from "../../utils/config-parsers.ts";
 import { WORK_MAP_FILE } from "../../wiki/work-map/write.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { readonlyRefusal } from "./route-utils.ts";
@@ -57,12 +64,14 @@ export function registerWikiWorkMapRoutes(
     const entry = resolve(c, deps);
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
-    const map = text === null ? null : (readMapFile(text)?.map ?? null);
+    const stored = text === null ? null : readMapFile(text);
+    // An areas map is no work map here: the card, rail and effort page read this GET.
+    const map = stored && WORK_SURFACE_KINDS.includes(stored.kind) ? stored.map : null;
     const org = workMapOrganizable(entry.name, deps);
     const body: Record<string, unknown> = {
       wiki: entry.name,
       map,
-      ...(text !== null && map === null ? { mapError: `${WORK_MAP_FILE} could not be read as a work map` } : {}),
+      ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read as a work map` } : {}),
       organizable: org.ok,
     };
     if (!org.ok) body.organizableReason = org.reason;
@@ -75,6 +84,21 @@ export function registerWikiWorkMapRoutes(
       if (running) body.running = running;
     }
     return c.json(body);
+  });
+
+  // The areas map and the «Without me» name, nothing else (P4 reads it).
+  app.get("/api/wiki/areas", async (c) => {
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const entry = resolve(c, deps);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
+    const stored = text === null ? null : readMapFile(text);
+    const owner = config.wikiAnswers?.owner;
+    return c.json({
+      map: stored?.kind === "areas" ? stored.map : null,
+      withoutMe: owner ? (parseQuestionTarget(owner)?.name ?? null) : null,
+    });
   });
 
   // The card's GitHub check, outside `workMapCache`, so the map GET stays a file

@@ -9,10 +9,11 @@ import type { WikiRegistryEntry } from "../registry.ts";
 import type { ModelReply, RunOutcomes, WorkMapRunDeps, WorkMapRunResult } from "./run.ts";
 import type { WorkMap } from "./schema.ts";
 import type { ThemeMap } from "./theme-schema.ts";
+import type { AreasMap } from "./areas-schema.ts";
 
 /** What a kind's builder hands the shared write tail. */
 export interface BuiltMap {
-  map: WorkMap | ThemeMap;
+  map: WorkMap | ThemeMap | AreasMap;
   commitMessage: string;
   logDone: () => void;
 }

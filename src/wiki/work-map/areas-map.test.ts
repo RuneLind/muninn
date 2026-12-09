@@ -1,0 +1,488 @@
+/**
+ * The `areas` kind (plan `muninn-fag-wiki-areas`, P3): the config, the rules
+ * ported from the prototype, the run through `POST /api/wiki/work-map/refresh`,
+ * `GET /api/wiki/areas`, and one test pinning that an areas map is no work map
+ * to any work surface while a themes map keeps its handling. Synthetic
+ * fixtures only: invented wikis, efforts, issues and people.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { Hono } from "hono";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Config } from "../../config.ts";
+import { registerWikiWorkMapRoutes } from "../../dashboard/routes/wiki-work-map.ts";
+import { fixtureThemeMap } from "../../test/theme-map-fixture.ts";
+import { testTempDirSync } from "../../test/temp-dir.ts";
+import type { CrossWikiTarget } from "../cross-wiki.ts";
+import { clearCrossWikiAliasMemo } from "../cross-wiki-targets.ts";
+import { triageScope } from "../decision-triage/scope.ts";
+import { buildAreasMap, fagPathsIn, sourcesJiraKeys, type AreasInputs } from "./areas-build.ts";
+import { areasConfigFromReaderText, parseAreasConfig } from "./areas-config.ts";
+import { parseAreasMap, type AreasMap } from "./areas-schema.ts";
+import { workSurfaceRunAt } from "./kind.ts";
+import { __resetWorkMapListingCacheForTest, workMapListingField } from "./listing.ts";
+import { previousMapOf, readMapFile } from "./map-file.ts";
+import { __resetWorkMapRunsForTest, startWorkMapRun, type WorkMapRunDeps } from "./run.ts";
+import type { WorkMap } from "./schema.ts";
+import type { WorkMapAttempt } from "./state.ts";
+
+const DAY = 86_400_000;
+const NOW = Date.parse("2026-11-30T12:00:00Z");
+
+afterEach(() => {
+  __resetWorkMapRunsForTest();
+  __resetWorkMapListingCacheForTest();
+  clearCrossWikiAliasMemo();
+});
+
+// ── fixtures ────────────────────────────────────────────────────────────────
+
+const AREAS_BLOCK = {
+  workWiki: "code",
+  folders: ["topics", "people"],
+  areas: [
+    { id: "alpha", name: "Alpha things", tags: ["alpha"], words: ["apple", "avocado"] },
+    { id: "beta", name: "Beta things", tags: ["beta"], words: ["banana"] },
+    { id: "gamma", name: "Gamma things", tags: ["gamma"], words: ["grape"] },
+  ],
+  fallback: "gamma",
+  wholeWiki: ["upkeep", "no-such-effort"],
+  catchAllEpics: ["BAU", "backlog"],
+  jira: { projectKey: "PROJ", epicTypes: ["Epic"], doneStatuses: ["Done"] },
+  logJoin: { stopWords: ["generically"], minTokenLength: 8, prefixTrim: 3, tokenScore: 3, titleKeyScore: 3, bodyKeysScore: 1, bodyKeysMin: 2, minScore: 2 },
+};
+
+function config(over: Record<string, unknown> = {}) {
+  const parsed = parseAreasConfig({ ...AREAS_BLOCK, ...over });
+  if (!parsed.ok) throw new Error(parsed.reason);
+  return parsed.config;
+}
+
+const page = (fm: string, body = "") => `---\n${fm}\n---\n\n${body}\n`;
+
+const FAG_PAGES: Record<string, string> = {
+  // area: beats the tags.
+  "topics/Apple pie.md": page('title: "Apple pie"\ntags: [beta]\narea: alpha\nsources:\n  jira:\n    - {key: "PROJ-101", summary: "Bake it"}\n    - {key: "PROJ-150", summary: "Old open one"}'),
+  // An unknown area: falls to the rules; tags in configured order (alpha before beta).
+  "topics/Mixed.md": page('title: "Mixed"\ntags: [beta, alpha]\narea: nowhere\nsources:\n  jira:\n    - {key: "PROJ-102", summary: "x, see PROJ-103 too"}'),
+  // Title words, no tags.
+  "topics/Banana split.md": page('title: "Banana split"\ntags: [misc]\nsources:\n  jira:\n    - {key: "PROJ-102", summary: "x"}\n    - {key: "PROJ-160", summary: "closed"}'),
+  // The fallback.
+  "people/Somebody.md": page('title: "Somebody"\ntags: [person]\nsources:\n  jira:\n    - {key: "PROJ-120", summary: "x"}'),
+  // Not in a configured folder: never an area page.
+  "elsewhere/Avocado.md": page('title: "Avocado"'),
+};
+
+const issueFile = (key: string, fields: Record<string, string>) =>
+  page(
+    [
+      `issue_key: ${key}`,
+      `summary: "${fields.summary ?? key}"`,
+      `status: ${fields.status ?? "In progress"}`,
+      `issue_type: ${fields.type ?? "Story"}`,
+      `assignee: ${fields.assignee ?? "Unassigned"}`,
+      `reporter: ${fields.reporter ?? "Rita Reporter"}`,
+      ...(fields.epic ? [`epic_link: "${fields.epic}"`, `epic_summary: "${fields.epicSummary ?? ""}"`] : []),
+      `updated: "${fields.updated ?? "2026-11-20T10:00:00.000+0200"}"`,
+    ].join("\n"),
+  );
+
+const JIRA: Record<string, string> = {
+  // An epic and its issue; the epic is cited by an alpha page through PROJ-101's page.
+  "PROJ-100.md": issueFile("PROJ-100", { summary: "Fruit epic", type: "Epic", status: "Open", updated: "2026-11-01T09:00:00.000+0100" }),
+  "PROJ-101.md": issueFile("PROJ-101", { summary: "Bake the pie", epic: "PROJ-100", epicSummary: "Fruit epic", assignee: "Ann Assignee", updated: "2026-11-28T23:30:00.000+0200" }),
+  // Cited by one beta page (Banana split) and one alpha page (Mixed): a tie, to alpha (configured order).
+  "PROJ-102.md": issueFile("PROJ-102", { summary: "Shared one", epic: "PROJ-900", epicSummary: "Team BAU 2026", assignee: "Bob Builder" }),
+  // In a catch-all epic, no page cites it: placed by its summary words.
+  "PROJ-104.md": issueFile("PROJ-104", { summary: "Peel the banana", epic: "PROJ-900", epicSummary: "Team BAU 2026" }),
+  // No epic, no page, no words: no area.
+  "PROJ-105.md": issueFile("PROJ-105", { summary: "Something else" }),
+  // Outside the 60-day window but open: only in pageJira.
+  "PROJ-150.md": issueFile("PROJ-150", { summary: "Old open one", updated: "2026-06-01T08:00:00.000+0200" }),
+  // Done: never in pageJira.
+  "PROJ-160.md": issueFile("PROJ-160", { summary: "closed", status: "Done" }),
+  // The fallback page's issue.
+  "PROJ-120.md": issueFile("PROJ-120", { summary: "Who is who", assignee: "Cy Coder", reporter: "Unassigned" }),
+  "PROJ-900.md": issueFile("PROJ-900", { summary: "Team BAU 2026", type: "Epic", updated: "2026-01-01T08:00:00.000+0100" }),
+};
+
+function workMap(over: Partial<WorkMap> = {}): WorkMap {
+  const effort = (id: string, name: string, pages: string[], aliases: string[] = []) => ({
+    id,
+    name,
+    aliases,
+    oneLine: `${name} in one line.`,
+    state: "active" as const,
+    pages: pages.map((p) => ({ id: p, role: "plan" as const })),
+    why: "",
+    confidence: 1,
+    next: "",
+    related: [],
+    daily: [],
+  });
+  return {
+    version: 1,
+    wiki: "code",
+    runAtMs: NOW - DAY,
+    model: "m",
+    coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] },
+    summary: "",
+    needsYou: [],
+    themes: [],
+    efforts: [
+      effort("pie-work", "Croissant laminating", ["plans/pie.mdx"]),
+      // Ties pie-work in the log join (both score 3 on «croissant»): pie-work comes first.
+      effort("pastry-twin", "Croissant twin", ["plans/twin.mdx"]),
+      effort("upkeep", "Housekeeping sweep", []),
+    ],
+    retired: [{ id: "old-thing", name: "Bananarama retired", lastActive: 0 }],
+    loose: [],
+    ...over,
+  };
+}
+
+const WORK_PAGES: Record<string, string> = {
+  "plans/pie.mdx": page('title: "Pie plan PROJ-101"\nsister: fagwiki/topics/Apple pie.md'),
+  // A path with a space, in a markdown link, into the fag wiki; and one into a
+  // folder that is no area folder (no link).
+  "plans/twin.mdx": page('title: "Twin"', "See [it](../fagwiki/people/Somebody.md) and `fagwiki/elsewhere/Avocado.md`."),
+};
+
+const LOG = [
+  "# Log",
+  "",
+  "## [2026-11-25] update | Croissant notes",
+  "Touched [[Apple pie]] and [[Banana split]].",
+  "",
+  "## [2026-11-24] update | Housekeeping sweep of many pages",
+  "Touched [[Somebody]].",
+  "",
+  "## [2026-11-23] ingest | Grape harvest",
+  "Touched [[Somebody]].",
+  "",
+  // Outside the 45-day window.
+  "## [2026-09-01] update | Croissant laminating long ago",
+  "Touched [[Apple pie]].",
+].join("\n");
+
+const fagTarget = (pages: readonly string[]): CrossWikiTarget => ({
+  wiki: "fag",
+  spellings: ["fagwiki"],
+  page: (rel) => (pages.includes(rel) ? { relPath: rel, title: rel } : undefined),
+});
+
+function inputs(over: Partial<AreasInputs> = {}): AreasInputs {
+  const cfg = config();
+  const pages = Object.entries(FAG_PAGES)
+    .filter(([rel]) => cfg.folders.includes(rel.split("/")[0]!))
+    .map(([relPath, text]) => ({ relPath, text }));
+  return {
+    config: cfg,
+    nowMs: NOW,
+    pages,
+    logText: LOG,
+    workMap: workMap(),
+    workPages: new Map(Object.entries(WORK_PAGES)),
+    jira: Object.values(JIRA),
+    targets: [fagTarget(pages.map((p) => p.relPath))],
+    ...over,
+  };
+}
+
+const area = (map: AreasMap, id: string) => map.areas.find((a) => a.id === id)!;
+
+// ── config ──────────────────────────────────────────────────────────────────
+
+describe("the areas config", () => {
+  test("parses the block, folds tags, compiles the catch-all patterns", () => {
+    const c = config();
+    expect(c.areas.map((a) => a.id)).toEqual(["alpha", "beta", "gamma"]);
+    expect(c.catchAllEpics!.test("team bau")).toBe(true);
+    expect(c.jira.keyRe.source).toBe("PROJ-\\d{2,5}");
+  });
+
+  test("refuses, naming the problem: no block, a missing field, a fallback no area has, a duplicate id, a bad pattern", () => {
+    expect(areasConfigFromReaderText(null)).toMatchObject({ ok: false });
+    expect(areasConfigFromReaderText(JSON.stringify({ workMap: { kind: "areas" } }))).toEqual({ ok: false, reason: ".wiki-reader.json has no areas block" });
+    const { logJoin: _l, ...noJoin } = AREAS_BLOCK;
+    expect(parseAreasConfig(noJoin)).toMatchObject({ ok: false, reason: expect.stringContaining("areas.logJoin") });
+    expect(parseAreasConfig({ ...AREAS_BLOCK, fallback: "zeta" })).toMatchObject({ ok: false, reason: expect.stringContaining("fallback zeta") });
+    expect(parseAreasConfig({ ...AREAS_BLOCK, areas: [...AREAS_BLOCK.areas, AREAS_BLOCK.areas[0]] })).toMatchObject({ ok: false, reason: expect.stringContaining("alpha is listed twice") });
+    expect(parseAreasConfig({ ...AREAS_BLOCK, catchAllEpics: ["("] })).toMatchObject({ ok: false, reason: expect.stringContaining("catchAllEpics") });
+  });
+});
+
+// ── the rules ───────────────────────────────────────────────────────────────
+
+describe("buildAreasMap", () => {
+  test("a page's area: area: frontmatter, else tags in configured order, else title words, else the fallback", () => {
+    const { map, warnings } = buildAreasMap(inputs());
+    expect(area(map, "alpha").pages).toEqual(["topics/Apple pie.md", "topics/Mixed.md"]);
+    expect(area(map, "beta").pages).toEqual(["topics/Banana split.md"]);
+    expect(area(map, "gamma").pages).toEqual(["people/Somebody.md"]);
+    expect(warnings).toContain("topics/Mixed.md: area: nowhere is not a configured area; placed by the rules.");
+  });
+
+  test("a majority tie goes to the area first in configured order, whichever page cites first", () => {
+    // PROJ-102 is cited by Mixed (alpha) and Banana split (beta). Put beta's page first.
+    const base = inputs();
+    const pages = [...base.pages].sort((a, b) => (a.relPath === "topics/Banana split.md" ? -1 : b.relPath === "topics/Banana split.md" ? 1 : 0));
+    const { map } = buildAreasMap({ ...base, pages });
+    expect(area(map, "alpha").issues.map((i) => i.key)).toContain("PROJ-102");
+    expect(area(map, "beta").issues.map((i) => i.key)).not.toContain("PROJ-102");
+  });
+
+  test("a catch-all epic is never a group; its issues join by their own pages, else their summary words (D7)", () => {
+    const { map } = buildAreasMap(inputs());
+    const epics = map.areas.flatMap((a) => a.epics.map((e) => e.key));
+    expect(epics).toEqual(["PROJ-100"]);
+    // PROJ-104 by its words; PROJ-160 (done, still in the window) by its page.
+    expect(area(map, "beta").issues.map((i) => i.key)).toEqual(["PROJ-104", "PROJ-160"]);
+    // No epic, no page, no words: in no area.
+    expect(map.areas.flatMap((a) => a.issues.map((i) => i.key))).not.toContain("PROJ-105");
+  });
+
+  test("an epic: its area from the pages citing it or its issues, its window issues, the efforts sharing a key", () => {
+    const { map } = buildAreasMap(inputs());
+    expect(area(map, "alpha").epics).toEqual([
+      {
+        key: "PROJ-100",
+        summary: "Fruit epic",
+        status: "Open",
+        efforts: ["pie-work"],
+        issues: [{ key: "PROJ-101", summary: "Bake the pie", status: "In progress", assignee: "Ann Assignee", reporter: "Rita Reporter", updated: "2026-11-28T21:30:00Z" }],
+      },
+    ]);
+  });
+
+  test("efforts: sister, path, Jira key and log links through the matcher; area by majority; Whole wiki apart (D6)", () => {
+    const { map, warnings } = buildAreasMap(inputs());
+    const pie = area(map, "alpha").efforts.find((e) => e.id === "pie-work")!;
+    expect(pie.pages).toEqual([
+      { relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] },
+      { relPath: "topics/Banana split.md", via: ["log"] },
+    ]);
+    // The twin reaches Somebody by a markdown-link path; Avocado's folder is no area folder.
+    expect(area(map, "gamma").efforts.map((e) => [e.id, e.pages])).toEqual([["pastry-twin", [{ relPath: "people/Somebody.md", via: ["path"] }]]]);
+    // A retired effort with no links takes its name's words.
+    expect(area(map, "beta").efforts.map((e) => [e.id, e.state])).toEqual([["old-thing", "retired"]]);
+    expect(map.wholeWiki.map((e) => e.id)).toEqual(["upkeep"]);
+    expect(map.areas.flatMap((a) => a.efforts.map((e) => e.id))).not.toContain("upkeep");
+    expect(warnings).toContain("The «Whole wiki» effort no-such-effort is in neither efforts nor retired of code's work map.");
+    expect(map.warnings).toEqual(warnings);
+  });
+
+  test("the log: a 45-day window, a score tie to the effort first in the work map, Whole wiki entries no content change", () => {
+    const { map } = buildAreasMap(inputs());
+    const all = map.areas.flatMap((a) => a.log.map((l) => [a.id, l.title, l.effort ?? null]));
+    expect(all).toEqual([
+      ["alpha", "Croissant notes", "pie-work"],
+      ["gamma", "Grape harvest", null],
+    ]);
+  });
+
+  test("Jira: the 60-day set, Unassigned dropped, UTC dates, the snapshot date, open issues per page whatever their age", () => {
+    const { map } = buildAreasMap(inputs());
+    expect(area(map, "gamma").issues).toEqual([{ key: "PROJ-120", summary: "Who is who", status: "In progress", assignee: "Cy Coder", updated: "2026-11-20T08:00:00Z" }]);
+    expect(area(map, "gamma").people).toEqual(["Cy Coder"]);
+    expect(area(map, "beta").people).toEqual(["Rita Reporter"]);
+    expect(map.snapshotAt).toBe("2026-11-28T21:30:00Z");
+    expect(map.pageJira["topics/Apple pie.md"]!.map((i) => i.key)).toEqual(["PROJ-101", "PROJ-150"]);
+    expect(map.pageJira["topics/Banana split.md"]!.map((i) => i.key)).toEqual(["PROJ-102"]);
+    // A key in a summary counts, as the prototype read the block (PROJ-103 has no snapshot file).
+    expect(map.pageJira["topics/Mixed.md"]!.map((i) => i.key)).toEqual(["PROJ-102"]);
+    expect(sourcesJiraKeys(FAG_PAGES["topics/Mixed.md"]!, /PROJ-\d{2,5}/g)).toEqual(["PROJ-102", "PROJ-103"]);
+  });
+
+  test("the stored map: parses back, no Jira offset, no href, no fag wiki name, work wiki and its date", () => {
+    const { map } = buildAreasMap(inputs());
+    const text = JSON.stringify(map);
+    expect(parseAreasMap(text)).toEqual(map);
+    expect(text).not.toMatch(/[+-]\d{4}"/);
+    expect(text).not.toContain("href");
+    expect(text).not.toContain("/wiki?");
+    expect(text).not.toContain('"fag"');
+    expect(map.workWiki).toEqual({ name: "code", runAtMs: NOW - DAY });
+    expect(map.runAtMs).toBe(NOW);
+  });
+
+  test("fagPathsIn reads a path only through the matcher, never by substring", () => {
+    const target = fagTarget(["topics/Apple pie.md"]);
+    expect(fagPathsIn("see `fagwiki/topics/Apple pie.md` now", [target])).toEqual(["topics/Apple pie.md"]);
+    expect(fagPathsIn("see notfagwiki/topics/Apple pie.md", [target])).toEqual([]);
+    expect(fagPathsIn("see fagwiki/topics/Nope.md", [target])).toEqual([]);
+  });
+});
+
+// ── the run, the POST and the GET ───────────────────────────────────────────
+
+function writeTree(root: string, files: Record<string, string>) {
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), text);
+  }
+}
+
+function realWikis(opts: { readerConfig?: unknown; jira?: boolean } = {}) {
+  const tmp = testTempDirSync(path.join(tmpdir(), "areas-run-"));
+  const fagRoot = path.join(tmp, "fagwiki");
+  const codeRoot = path.join(tmp, "codewiki");
+  const jiraDir = path.join(tmp, "jira");
+  writeTree(fagRoot, { ...FAG_PAGES, "log.md": LOG, ".wiki-reader.json": JSON.stringify(opts.readerConfig ?? { workMap: { kind: "areas" }, areas: AREAS_BLOCK }) });
+  writeTree(codeRoot, { ...WORK_PAGES, ".work-map.json": JSON.stringify(workMap()) });
+  if (opts.jira !== false) writeTree(jiraDir, JIRA);
+  const recorded: WorkMapAttempt[] = [];
+  const deps: WorkMapRunDeps = {
+    config: { workMapWikis: ["code", "fag"], workMapModel: "m", schedulerEnabled: true, profile: "default", jiraSnapshotDir: jiraDir },
+    now: () => NOW,
+    registry: () => [
+      { name: "fag", root: fagRoot, source: "extra" },
+      { name: "code", root: codeRoot, source: "extra" },
+    ],
+    isReadonly: () => false,
+    isReadonlyRoot: () => false,
+    inputs: {
+      urlConfigured: false,
+      ledger: async () => ({ ok: false, reason: "not used" }),
+      sessions: async () => ({ memo: null, timedOut: false }),
+      rebuildIndex: async () => null,
+    },
+    readText: async (abs) => {
+      try {
+        return await Bun.file(abs).text();
+      } catch {
+        return null;
+      }
+    },
+    exists: (abs) => Bun.file(abs).exists(),
+    model: async () => {
+      throw new Error("an areas run never calls the model");
+    },
+    commit: null,
+    state: {
+      read: async () => null,
+      record: async (_w, a) => {
+        recorded.push(a);
+        return { wiki: "fag", attempts: recorded };
+      },
+    },
+  };
+  return { tmp, fagRoot, codeRoot, jiraDir, deps, recorded };
+}
+
+function appFor(deps: WorkMapRunDeps, owner: string | null = "Ada Tester (T000001)") {
+  const app = new Hono();
+  registerWikiWorkMapRoutes(app, { wikiAnswers: { wikis: new Set(), owner } } as unknown as Config, () => deps);
+  return app;
+}
+
+describe("the areas run", () => {
+  test("POST /api/wiki/work-map/refresh?force=1 runs it with no model call; GET /api/wiki/areas serves the map and «Without me»", async () => {
+    const w = realWikis();
+    const app = appFor(w.deps);
+    const res = await app.request("/api/wiki/work-map/refresh?wiki=fag&force=1", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(202);
+    const done = await startWorkMapRun("fag", w.deps).promise;
+    expect(done.outcome).toBe("ok");
+    expect(w.recorded.map((a) => a.outcome)).toEqual(["ok"]);
+
+    const stored = readMapFile(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text());
+    expect(stored?.kind).toBe("areas");
+    const got = (await (await app.request("/api/wiki/areas?wiki=fag")).json()) as { map: AreasMap; withoutMe: string };
+    expect(Object.keys(got).sort()).toEqual(["map", "withoutMe"]);
+    expect(got.withoutMe).toBe("Ada Tester");
+    expect(got.map.areas.map((a) => [a.id, a.name])).toEqual([
+      ["alpha", "Alpha things"],
+      ["beta", "Beta things"],
+      ["gamma", "Gamma things"],
+    ]);
+    // The real matcher, with targets from the whole registry, reaches the same pages as the pure test.
+    expect(got.map.areas.find((a) => a.id === "alpha")!.efforts[0]!.pages[0]).toEqual({ relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] });
+    expect((await (await app.request("/api/wiki/areas?wiki=code")).json()) as unknown).toEqual({ map: null, withoutMe: "Ada Tester" });
+    expect((await app.request("/api/wiki/areas")).status).toBe(400);
+    expect((await app.request("/api/wiki/areas?wiki=nope")).status).toBe(404);
+    expect((await (await appFor(w.deps, null).request("/api/wiki/areas?wiki=fag")).json()) as { withoutMe: unknown }).toMatchObject({ withoutMe: null });
+  });
+
+  test("refuses before writing: no snapshot folder, no work map, a bad areas block", async () => {
+    const noJira = realWikis({ jira: false });
+    expect(await startWorkMapRun("fag", { ...noJira.deps, config: { ...noJira.deps.config, jiraSnapshotDir: null } }).promise).toEqual({ outcome: "refused", reason: "WIKI_JIRA_SNAPSHOT_DIR is not set" });
+    __resetWorkMapRunsForTest();
+    expect(await startWorkMapRun("fag", noJira.deps).promise).toMatchObject({ outcome: "refused", reason: expect.stringContaining("could not be read") });
+    __resetWorkMapRunsForTest();
+    const bad = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, fallback: "zeta" } } });
+    expect(await startWorkMapRun("fag", bad.deps).promise).toMatchObject({ outcome: "refused", reason: expect.stringContaining("fallback zeta") });
+    expect(await Bun.file(path.join(bad.fagRoot, ".work-map.json")).exists()).toBe(false);
+  });
+});
+
+// ── both kinds, every work surface ──────────────────────────────────────────
+
+describe("an areas map is no work map; a themes map keeps its handling", () => {
+  test("readMapFile, the listing marker, the client's run time, the GETs, the checks route and the decision triage", async () => {
+    const tmp = testTempDirSync(path.join(tmpdir(), "areas-kinds-"));
+    const themesMap = fixtureThemeMap();
+    const areasMap = buildAreasMap(inputs()).map;
+    const roots = { themes: path.join(tmp, "themes"), areas: path.join(tmp, "areas") };
+    writeTree(roots.themes, { ".work-map.json": JSON.stringify(themesMap), ".wiki-reader.json": JSON.stringify({ workMap: { kind: "themes" } }) });
+    writeTree(roots.areas, { ".work-map.json": JSON.stringify(areasMap), ".wiki-reader.json": JSON.stringify({ workMap: { kind: "areas" }, areas: AREAS_BLOCK }) });
+
+    // The stored kind, and a previous map of another kind reads as none.
+    expect(readMapFile(JSON.stringify(themesMap))?.kind).toBe("themes");
+    expect(readMapFile(JSON.stringify(areasMap))?.kind).toBe("areas");
+    expect(previousMapOf(JSON.stringify(areasMap), "work")).toBeNull();
+
+    // The listing marker carries the kind as a string; the client's work surfaces read areas as none.
+    const themesField = (await workMapListingField(roots.themes)).workMap;
+    const areasField = (await workMapListingField(roots.areas)).workMap;
+    expect(themesField).toEqual({ runAt: themesMap.runAtMs, kind: "themes" });
+    expect(areasField).toEqual({ runAt: NOW, kind: "areas" });
+    expect(workSurfaceRunAt(themesField)).toBe(themesMap.runAtMs);
+    expect(workSurfaceRunAt(areasField)).toBeNull();
+    expect(workSurfaceRunAt({ runAt: 5 })).toBe(5);
+    expect(workSurfaceRunAt({ runAt: 5, kind: "later-kind" })).toBeNull();
+
+    // The routes.
+    const deps = {
+      config: { workMapWikis: [], workMapModel: "m", schedulerEnabled: true, profile: "default" },
+      now: () => NOW,
+      registry: () => [
+        { name: "themes", root: roots.themes, source: "extra" },
+        { name: "areas", root: roots.areas, source: "extra" },
+      ],
+      readText: async (abs: string) => {
+        try {
+          return await Bun.file(abs).text();
+        } catch {
+          return null;
+        }
+      },
+      ghCheck: { spawn: () => { throw new Error("never reached"); } },
+      isReadonlyRoot: () => false,
+      state: { read: async () => null, record: async () => ({ wiki: "x", attempts: [] }) },
+    } as unknown as WorkMapRunDeps;
+    const app = appFor(deps);
+    const workGet = async (wiki: string) => (await (await app.request(`/api/wiki/work-map?wiki=${wiki}`)).json()) as { map: unknown; mapError?: string };
+    expect((await workGet("themes")).map).toEqual(themesMap);
+    expect(await workGet("areas")).toMatchObject({ map: null });
+    expect((await workGet("areas")).mapError).toBeUndefined();
+    expect((await app.request("/api/wiki/work-map/checks?wiki=themes")).status).toBe(404);
+    expect((await app.request("/api/wiki/work-map/checks?wiki=areas")).status).toBe(404);
+    expect(((await (await app.request("/api/wiki/areas?wiki=themes")).json()) as { map: unknown }).map).toBeNull();
+
+    // The decision triage leaves both out, as no fault.
+    const scope = await triageScope({
+      workMapWikis: ["themes", "areas"],
+      answerWikis: new Set(["themes", "areas"]),
+      entryOf: (name) => ({ name, root: roots[name as "themes" | "areas"], source: "extra" }),
+      isReadonlyRoot: () => false,
+    });
+    expect(scope.covered).toEqual([]);
+    expect(scope.dropped).toEqual([
+      { wiki: "themes", fault: false, reason: "a themes map" },
+      { wiki: "areas", fault: false, reason: "an areas map" },
+    ]);
+  });
+});

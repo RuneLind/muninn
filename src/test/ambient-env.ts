@@ -218,8 +218,9 @@ const WIKI_FIND_LOG_FLAGS = ["WIKI_FIND_LOG_DIR"];
  *  would start a background Opus loop in every spawned server on that machine
  *  only, and the other three change what it runs. The loop's tests pass their
  *  config explicitly. `WORK_MAP_GH_CHECK` turns the card's GitHub check off;
- *  `e2eEnv()` sets it to `off` after blanking this list, since blank means on. */
-const WORK_MAP_FLAGS = ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT", "WORK_MAP_GH_CHECK"];
+ *  `e2eEnv()` sets it to `off` after blanking this list, since blank means on.
+ *  `WIKI_JIRA_SNAPSHOT_DIR` is what an `areas` run reads Jira from. */
+const WORK_MAP_FLAGS = ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT", "WORK_MAP_GH_CHECK", "WIKI_JIRA_SNAPSHOT_DIR"];
 
 /**
  * Instance-profile env families that are open-ended PREFIXES rather than names.

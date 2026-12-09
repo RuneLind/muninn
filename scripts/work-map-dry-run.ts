@@ -70,6 +70,9 @@ try {
   if (res.outcome !== "ok") {
     console.error(`${res.outcome}${"reason" in res ? `: ${res.reason}` : ""}`);
     process.exitCode = 1;
+  } else if ("kind" in res.map && res.map.kind === "areas") {
+    const m = res.map;
+    console.log(JSON.stringify({ out: path.resolve(values.out), kind: "areas", areas: m.areas.length, warnings: m.warnings, wallSeconds: wall }, null, 1));
   } else {
     const m = res.map;
     const cov = m.coverage as Record<string, unknown>;

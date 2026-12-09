@@ -1109,6 +1109,9 @@ export function loadConfig() {
     // The work map's nightly organize (`src/wiki/work-map/`): which wikis, the
     // Europe/Oslo hour it may run from, and the model. Unset WORK_MAP_WIKIS means off.
     ...workMapEnv(),
+    // The Jira snapshot folder an `areas` work map reads (plan muninn-fag-wiki-areas, P3):
+    // one `<KEY>.md` per issue. Unset, an areas run refuses.
+    wikiJiraSnapshotDir: (process.env.WIKI_JIRA_SNAPSHOT_DIR ?? "").trim() || null,
     // The decision triage's repo roots (`src/wiki/decision-triage/`), and its
     // switch: unset, the nightly pass stays off.
     decisionTriageRepoRoots: (process.env.DECISION_TRIAGE_REPO_ROOTS ?? "").trim() || null,
