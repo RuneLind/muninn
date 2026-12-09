@@ -185,6 +185,12 @@ export function issueInWindow(i: Pick<AreasIssue, "updated">, anchorMs: number, 
   return i.updated !== undefined && anchorMs - Date.parse(i.updated) <= days * DAY;
 }
 
+/** A content change in the window, as the run counts its log window; a lint
+ *  line is upkeep, not a content change. */
+export function logInWindow(l: Pick<AreasLogEntry, "date" | "kind">, anchorMs: number, days: number): boolean {
+  return l.kind !== "lint" && anchorMs - Date.parse(l.date) <= days * DAY;
+}
+
 /** «Without me» hides an issue the owner is assigned to or reported, as the
  *  prototype's «uten meg» does. */
 export function issueIsMine(i: Pick<AreasIssue, "assignee" | "reporter">, me: string | null): boolean {
@@ -210,6 +216,8 @@ export interface AreaView {
   efforts: AreasEffort[];
   /** The area's issues no shown epic holds (catch-all epics, no epic). */
   loose: AreasIssue[];
+  /** Content changes in the window, lint lines left out. */
+  changes: AreasLogEntry[];
   /** The newest issue update or content change, or null. */
   last: string | null;
 }
@@ -231,15 +239,28 @@ export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki">, prefs
     .map((x) => x.e);
   const dates = [...issues.map((i) => i.updated!), ...area.log.map((l) => l.date)];
   const last = dates.length ? dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
-  return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), last };
+  const changes = area.log.filter((l) => logInWindow(l, anchor, prefs.days));
+  return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), changes, last };
 }
 
+/** Done: the status's first word. Closed without doing (won't do, cancelled,
+ *  henlagt) counts as done, since the work is off the table. */
+const DONE_WORDS = new Set([
+  "done", "resolved", "closed", "complete", "completed", "rejected", "cancelled", "canceled", "won't", "wont",
+  "ferdig", "ferdigstilt", "lukket", "produksjonsatt", "avvist", "kansellert", "henlagt", "avsluttet",
+]);
+/** In progress: any whole word of the status. */
+const WORK_WORDS = new Set([
+  "progress", "review", "test", "testing", "qa", "development", "develop", "developing",
+  "utvikle", "utvikling", "teste", "kvalitetssikring", "akseptanse", "akseptansetest", "produksjonssette",
+]);
+
 /** A Jira status as the bar colours it: done, in progress, or still open
- *  (to clarify or analyse). English and Norwegian Jira words. */
+ *  (to clarify or analyse). English and Norwegian Jira words, matched whole. */
 export function statusBand(status: string): "done" | "work" | "open" {
-  if (/^(done|resolved|closed|ferdig|lukket|produksjonsatt|avvist|rejected)\b/i.test(status.trim())) return "done";
-  if (/progress|review|test|qa\b|develop|utvikl|kvalitet|akseptanse|produksjonssett/i.test(status)) return "work";
-  return "open";
+  const words = status.toLowerCase().replace(/’/g, "'").match(/[\p{L}']+/gu) ?? [];
+  if (words.length && DONE_WORDS.has(words[0]!)) return "done";
+  return words.some((w) => WORK_WORDS.has(w)) ? "work" : "open";
 }
 
 export function statusCounts(issues: readonly Pick<AreasIssue, "status">[]): { done: number; work: number; open: number } {
@@ -267,17 +288,26 @@ export interface AreasCtx {
   keyPage(key: string): { href: string; relPath: string } | null;
 }
 
-/** `dd.mm` in Norwegian, `8 Dec` in English; the year when it is not this one. */
+/** `dd.mm` in Norwegian, `8 Dec` in English; the year when it is not this one.
+ *  A date-only `YYYY-MM-DD` is that calendar day in every zone; a timestamp
+ *  reads on the local calendar. */
 export function areaDate(iso: string | number, lang: QuestionLanguage, now: number): string {
-  const d = new Date(typeof iso === "number" ? iso : Date.parse(iso));
-  if (Number.isNaN(d.getTime())) return String(iso);
-  const thisYear = d.getFullYear() === new Date(now).getFullYear();
-  if (lang === "no") {
-    const dd = String(d.getDate()).padStart(2, "0");
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    return thisYear ? `${dd}.${mm}` : `${dd}.${mm}.${d.getFullYear()}`;
+  const day = typeof iso === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+  let y: number, m: number, dd: number;
+  if (day) {
+    [y, m, dd] = [Number(day[1]), Number(day[2]), Number(day[3])];
+  } else {
+    const d = new Date(typeof iso === "number" ? iso : Date.parse(iso));
+    if (Number.isNaN(d.getTime())) return String(iso);
+    [y, m, dd] = [d.getFullYear(), d.getMonth() + 1, d.getDate()];
   }
-  return d.toLocaleDateString("en-GB", thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+  const thisYear = y === new Date(now).getFullYear();
+  if (lang === "no") {
+    const ddmm = `${String(dd).padStart(2, "0")}.${String(m).padStart(2, "0")}`;
+    return thisYear ? ddmm : `${ddmm}.${y}`;
+  }
+  // Format the calendar day itself, in UTC, so no zone moves it.
+  return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", ...(thisYear ? {} : { year: "numeric" }) });
 }
 
 /** Whole days from `iso` to `now`, never negative. */
@@ -441,7 +471,7 @@ function areaCardHtml(v: AreaView, ctx: AreasCtx, me: string | null, selected: b
           statusBarHtml(e.issues, ctx.lang),
       )
       .join("") +
-    (v.area.log.length ? `<span class="wiki-area-row"><span class="wiki-area-row-text muted">✎ ${esc(w.changes(v.area.log.length))}</span></span>` : "") +
+    (v.changes.length ? `<span class="wiki-area-row"><span class="wiki-area-row-text muted">✎ ${esc(w.changes(v.changes.length))}</span></span>` : "") +
     `</a>`
   );
 }

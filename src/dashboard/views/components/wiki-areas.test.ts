@@ -124,10 +124,59 @@ describe("windows", () => {
   });
 });
 
-test("status bands read English and Norwegian Jira words", () => {
-  expect(["Done", "Ferdig", "Lukket", "Produksjonsatt", "Avvist"].map(statusBand)).toEqual(["done", "done", "done", "done", "done"]);
-  expect(["In Progress", "Utvikle og teste", "Under utvikling", "Til produksjonssette", "Kvalitetssikring", "Etter QA"].map(statusBand)).toEqual(Array(6).fill("work"));
-  expect(["Avklare behov", "Analysere", "Open", ""].map(statusBand)).toEqual(Array(4).fill("open"));
+describe("status bands", () => {
+  // Every status the bar must place, Norwegian and English. Closed-without-doing
+  // (won't do, cancelled, henlagt) goes with done: the work is off the table.
+  const TABLE: [string, "done" | "work" | "open"][] = [
+    ["Done", "done"],
+    ["Resolved", "done"],
+    ["Closed", "done"],
+    ["Rejected", "done"],
+    ["Won't Do", "done"],
+    ["Won’t Fix", "done"],
+    ["Cancelled", "done"],
+    ["Canceled", "done"],
+    ["Ferdig", "done"],
+    ["Ferdigstilt", "done"],
+    ["Lukket", "done"],
+    ["Produksjonsatt", "done"],
+    ["Avvist", "done"],
+    ["Kansellert", "done"],
+    ["Henlagt", "done"],
+    ["Avsluttet", "done"],
+    ["In Progress", "work"],
+    ["In Review", "work"],
+    ["Code Review", "work"],
+    ["Testing", "work"],
+    ["In Test", "work"],
+    ["Ready for QA", "work"],
+    ["In Development", "work"],
+    ["Utvikle og teste", "work"],
+    ["Under utvikling", "work"],
+    ["Til Utvikle", "work"],
+    ["Til produksjonssette", "work"],
+    ["Kvalitetssikring", "work"],
+    ["Etter QA", "work"],
+    ["Akseptanse test", "work"],
+    ["Akseptansetest", "work"],
+    ["Open", "open"],
+    ["To Do", "open"],
+    ["Backlog", "open"],
+    ["Avklare behov", "open"],
+    ["Analysere", "open"],
+    ["Under analyse", "open"],
+    ["UX-Design", "open"],
+    ["Kø", "open"],
+    ["Prioritert (migrated)", "open"],
+    ["Til attestering", "open"],
+    ["Contested", "open"],
+    ["Not done", "open"],
+    ["Ikke ferdig", "open"],
+    ["", "open"],
+  ];
+  test.each(TABLE)("%p is %s", (status, band) => {
+    expect(statusBand(status)).toBe(band);
+  });
 });
 
 test("one-liners read their path markers as file names", () => {
@@ -157,6 +206,20 @@ describe("the rail section", () => {
     expect(html).toContain('data-area-whole="sweep"');
     expect(html).toContain('data-area-without-me aria-pressed="false"');
     expect(html).toContain("as of 20 Mar");
+  });
+
+  test("the card's ✎ count leaves out lint lines and follows the window chip", () => {
+    const map = fixture();
+    const day = (d: number) => ago(d).slice(0, 10);
+    map.areas[0]!.log = [
+      { date: day(2), kind: "update", title: "a", pages: [] },
+      { date: day(3), kind: "lint", title: "lint sweep", pages: [] },
+      { date: day(20), kind: "ingest", title: "b", pages: [] },
+      { date: day(40), kind: "update", title: "c", pages: [] },
+    ];
+    const count = (days: 14 | 30 | 60) =>
+      areasRailHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }), null).match(/✎ (\d+) content change/)?.[1];
+    expect([count(14), count(30), count(60)]).toEqual(["1", "2", "3"]);
   });
 
   test("Norwegian chrome under language no", () => {
@@ -192,4 +255,31 @@ describe("the pane", () => {
     expect(html).toContain('data-area-status="unknown"');
     expect(html).toContain('data-area-link="billing"');
   });
+});
+
+describe("dates west of UTC", () => {
+  // A child process: TZ cannot be set and restored inside this one (see wiki-work-card.test.ts).
+  const PROBE = `
+    const { areaDate } = await import(process.env.AREAS_MODULE);
+    const now = Date.parse("2026-06-01T12:00:00Z");
+    console.log(JSON.stringify({
+      offset: new Date(Date.parse("2026-02-10T12:00:00Z")).getTimezoneOffset(),
+      dayNo: areaDate("2026-02-10", "no", now),
+      dayEn: areaDate("2026-02-10", "en", now),
+      dayOtherYear: areaDate("2025-01-01", "no", now),
+      stampNoon: areaDate("2026-02-10T12:00:00Z", "no", now),
+      stampEarly: areaDate("2026-02-10T02:00:00Z", "no", now),
+    }));
+  `;
+  test("a date-only value keeps its day; a timestamp reads on the local calendar", () => {
+    const out = Bun.spawnSync([process.execPath, "-e", PROBE], {
+      cwd: import.meta.dir,
+      env: { ...process.env, TZ: "America/New_York", AREAS_MODULE: `${import.meta.dir}/wiki-areas.ts` },
+    });
+    expect(out.stderr.toString()).toBe("");
+    const got = JSON.parse(out.stdout.toString());
+    // The zone really moved the child's clock (EST, UTC−5), or the rest proves nothing.
+    expect(got.offset).toBe(300);
+    expect(got).toEqual({ offset: 300, dayNo: "10.02", dayEn: "10 Feb", dayOtherYear: "01.01.2025", stampNoon: "10.02", stampEarly: "09.02" });
+  }, 30_000);
 });
