@@ -52,7 +52,7 @@ export async function loadAreasInputs(opts: {
   if (!stored || stored.kind !== "work") return { ok: false, reason: `${config.workWiki} has no readable work map` };
 
   const pages: { relPath: string; text: string }[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = [...config.warnings];
   for (const folder of config.folders) {
     let names: string[];
     try {

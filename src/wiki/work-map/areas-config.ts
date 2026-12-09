@@ -43,12 +43,9 @@ const areasBlock = z.object({
     /** Statuses that close an issue; any other non-empty status is open. */
     doneStatuses: z.array(nonEmpty).min(1),
     /** The reader's Jira links (P4b): an http(s) URL a key is appended to,
-     *  e.g. `https://jira.example.com/browse/`. Absent: keys are plain text. */
-    browseUrl: z
-      .string()
-      .url()
-      .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL")
-      .optional(),
+     *  e.g. `https://jira.example.com/browse/` or `…/Browse?key=`. Absent: keys
+     *  are plain text. Display only, so a bad value is a warning, never a refusal. */
+    browseUrl: z.unknown().optional(),
   }),
   /** How a fag `log.md` entry joins an effort. */
   logJoin: z.object({
@@ -74,6 +71,8 @@ export interface AreasConfig {
   wholeWiki: string[];
   catchAllEpics: RegExp | null;
   jira: { projectKey: string; keyRe: RegExp; epicTypes: string[]; doneStatuses: Set<string>; browseUrl: string | null };
+  /** What the block holds that the run drops rather than refuses (a bad browseUrl). */
+  warnings: string[];
   logJoin: {
     stopWords: Set<string>;
     minTokenLength: number;
@@ -124,6 +123,9 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
       return { ok: false, reason: `.wiki-reader.json areas.catchAllEpics is not a valid pattern: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
+  const warnings: string[] = [];
+  const browseUrl = browseUrlOf(b.jira.browseUrl);
+  if (browseUrl === undefined) warnings.push(".wiki-reader.json areas.jira.browseUrl is not an http(s) URL; Jira keys are shown without links.");
   return {
     ok: true,
     config: {
@@ -140,12 +142,21 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
         keyRe: new RegExp(`(?<![\\p{L}\\p{N}_-])${b.jira.projectKey}-\\d{2,5}(?![\\p{L}\\p{N}_]|-\\d)`, "gu"),
         epicTypes: b.jira.epicTypes,
         doneStatuses: new Set(b.jira.doneStatuses),
-        // One trailing slash, so a key appends as a path segment.
-        browseUrl: b.jira.browseUrl ? b.jira.browseUrl.replace(/\/+$/, "") + "/" : null,
+        browseUrl: browseUrl ?? null,
       },
       logJoin: { ...b.logJoin, stopWords: new Set(b.logJoin.stopWords.map(foldText)) },
+      warnings,
     },
   };
+}
+
+/** The browse URL a key is appended to: null when absent, undefined when it
+ *  is no http(s) URL. A value ending in `=`, `?` or `#` (a query or fragment
+ *  form) is kept as written; any other gets exactly one trailing slash. */
+function browseUrlOf(raw: unknown): string | null | undefined {
+  if (raw === undefined) return null;
+  if (typeof raw !== "string" || !/^https?:\/\//i.test(raw) || !URL.canParse(raw)) return undefined;
+  return /[=?#]$/.test(raw) ? raw : raw.replace(/\/+$/, "") + "/";
 }
 
 /** The `areas` block from `.wiki-reader.json`'s text. */
