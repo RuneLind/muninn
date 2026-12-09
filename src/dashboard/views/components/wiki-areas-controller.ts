@@ -12,7 +12,9 @@
  */
 import {
   AREA_PARAM,
+  areaConnHtml,
   areaPaneHtml,
+  areasOverviewHtml,
   areasRailHtml,
   areaStatusPaneHtml,
   areaWords,
@@ -29,7 +31,7 @@ import { focusKeySelector } from "./wiki-focus-key.ts";
 import { displayTitleOf, urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
 import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel } from "./wiki-pane-toggle.ts";
-import { enterView, viewIsLive } from "./wiki-pane-view.ts";
+import { enterView, shownView, viewIsLive } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import type { AreasMap } from "../../../wiki/work-map/areas-schema.ts";
 
@@ -44,6 +46,8 @@ export interface AreasDeps {
   renderList(): void;
   /** The wiki picker's names: the registry the reader offers. */
   registeredWikis(): string[];
+  /** Go to the wiki's home, where the «All areas» table is (P4b). */
+  goToStart(): void;
 }
 
 let deps!: AreasDeps;
@@ -61,6 +65,9 @@ let inFlight: string | null = null;
 let lastMap: { wiki: string; state: Extract<AreasRailState, { kind: "map" }> } | null = null;
 /** The area the pane shows and its `enterView` token. */
 let areaOpen: { id: string; view: number } | null = null;
+/** The efforts whose fag-page list the reader opened (P4b), by effort id: the
+ *  rail and the pane repaint from markup, so the open state lives here. */
+const pagesOpen = new Set<string>();
 
 const PREFS_KEY = (wiki: string) => `muninn.wiki.areas.${wiki}`;
 
@@ -158,7 +165,15 @@ export function areaHrefFor(id: string): string {
   return urlWithJira(urlWithProject(base, deps.filters.project), deps.filters.jira);
 }
 
-function ctx(workWiki: string | null): AreasCtx {
+/** A configured browse URL, only when it is http(s): an href the page writes. */
+function safeBrowseUrl(body: AreasGetBody | null): string | null {
+  const u = body?.jiraBrowseUrl;
+  return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
+}
+
+function ctx(body: AreasGetBody | null): AreasCtx {
+  const workWiki = body?.map?.workWiki.name ?? null;
+  const browse = safeBrowseUrl(body);
   const pages = deps.allPages();
   const byRel = new Map(pages.map((p) => [p.relPath, p] as const));
   const byStem = new Map<string, WikiListing>();
@@ -182,7 +197,43 @@ function ctx(workWiki: string | null): AreasCtx {
       const p = byStem.get(key.toUpperCase());
       return p ? { href: deps.pageUrlByRelPath(p.relPath), relPath: p.relPath } : null;
     },
+    jiraHref: (key) => (browse ? browse + encodeURIComponent(key) : null),
+    pagesOpen: (id) => pagesOpen.has(id),
+    startHref: deps.currentStartUrl(),
+    // By the view, not the slot alone: `renderArea` repaints the rail before
+    // its pane replaces the home.
+    overviewShown: shownView() === "start" && document.getElementById(OVERVIEW_ID) !== null,
   };
+}
+
+/** The home's «All areas» slot (P4b). */
+const OVERVIEW_ID = "wikiAreasOverview";
+
+function bodyOf(state: AreasRailState): AreasGetBody | null {
+  return state.kind === "map" ? state.body : null;
+}
+
+/** The home's «All areas» table on an areas wiki, in its slot; "" elsewhere.
+ *  `renderStart` puts it under the head; {@link repaintArea} keeps it fresh. */
+export function areasOverviewSlotHtml(): string {
+  if (!areasWikiOn()) return "";
+  const state = currentState();
+  return `<section id="${OVERVIEW_ID}" class="wiki-areas-overview">${withFocusKeys(areasOverviewHtml(state, ctx(bodyOf(state))), "o")}</section>`;
+}
+
+function repaintOverview(): void {
+  const slot = document.getElementById(OVERVIEW_ID);
+  if (!slot) return;
+  if (!areasWikiOn()) {
+    slot.remove();
+    return;
+  }
+  const state = currentState();
+  const html = withFocusKeys(areasOverviewHtml(state, ctx(bodyOf(state))), "o");
+  if (slot.innerHTML === html) return;
+  const focused = slot.contains(document.activeElement) ? focusKeySelector(document.activeElement) : null;
+  slot.innerHTML = html;
+  if (focused) slot.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
 }
 
 /** The rail's «Areas» section, or "" when this is no areas wiki or the reader
@@ -190,7 +241,7 @@ function ctx(workWiki: string | null): AreasCtx {
 export function areasRailSectionHtml(shown: boolean): string {
   if (!areasWikiOn() || !shown) return "";
   const state = currentState();
-  return areasRailHtml(state, ctx(state.kind === "map" ? state.body.map.workWiki.name : null), shownArea());
+  return areasRailHtml(state, ctx(bodyOf(state)), shownArea());
 }
 
 /** View options' checkbox words on an areas wiki. */
@@ -239,7 +290,7 @@ export function renderArea(id: string): void {
   paintArea(false);
 }
 
-let paneShown: string | null = null;
+let paneShown: { article: string; conn: string } | null = null;
 
 function paintArea(background: boolean): void {
   const wrap = document.getElementById("articleWrap");
@@ -247,30 +298,36 @@ function paintArea(background: boolean): void {
   if (!wrap || id === null) return;
   // A wiki that is no areas wiki (or the read slice) has no areas to show: not «no map yet».
   const state: AreasRailState = areasWikiOn() ? currentState() : { kind: "not-areas" };
+  const c = ctx(bodyOf(state));
   const html = withFocusKeys(
-    state.kind === "map"
-      ? areaPaneHtml(state.body, ctx(state.body.map.workWiki.name), id, deps.currentStartUrl())
-      : areaStatusPaneHtml(state, ctx(null), id, deps.currentStartUrl()),
+    state.kind === "map" ? areaPaneHtml(state.body, c, id, deps.currentStartUrl()) : areaStatusPaneHtml(state, c, id, deps.currentStartUrl()),
     "a",
   );
-  if (background && paneShown === html && wrap.querySelector("#wikiAreaPage")) return;
+  // The right panel: the area's pages, people and efforts (P4b), as the effort page fills it.
+  const connHtml = state.kind === "map" ? withFocusKeys(areaConnHtml(state.body, c, id), "c") : "";
+  const conn = document.getElementById("connBody");
+  if (background && paneShown?.article === html && paneShown.conn === connHtml && wrap.querySelector("#wikiAreaPage")) return;
   // Keep the open epics open across a repaint (a window change).
   const open = background ? Array.from(wrap.querySelectorAll<HTMLDetailsElement>("details[data-area-epic][open]"), (d) => d.dataset.areaEpic) : [];
   const scroll = background ? wrap.scrollTop : 0;
-  // And focus on the same control (a window chip, «Without me»), as `writeEffortPanes` does.
-  const focused = background && wrap.contains(document.activeElement) ? focusKeySelector(document.activeElement) : null;
+  // And focus on the same control (a window chip, «Without me»), in either
+  // pane, as `writeEffortPanes` does.
+  const active = document.activeElement;
+  const holder = background && active ? (wrap.contains(active) ? wrap : conn?.contains(active) ? conn : null) : null;
+  const focused = holder ? focusKeySelector(active) : null;
   wrap.innerHTML = html;
-  paneShown = html;
+  if (conn) conn.innerHTML = connHtml;
+  paneShown = { article: html, conn: connHtml };
   for (const key of open) wrap.querySelector<HTMLDetailsElement>(`details[data-area-epic="${CSS.escape(key ?? "")}"]`)?.setAttribute("open", "");
   wrap.scrollTop = scroll;
-  if (focused) wrap.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
-  const conn = document.getElementById("connBody");
-  if (conn && !background) conn.innerHTML = "";
+  if (holder && focused) holder.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
 }
 
-/** Repaint an open area pane (a listing, a fetch, a control): paint only. */
+/** Repaint an open area pane, or the home's «All areas» table (a listing, a
+ *  fetch, a control): paint only. */
 export function repaintArea(): void {
   if (shownArea() !== null) paintArea(true);
+  else repaintOverview();
 }
 
 /** The areas' own clicks: a card, a window chip, «Without me», Retry. True
@@ -283,6 +340,22 @@ export function handleAreasClick(target: HTMLElement, e: MouseEvent): boolean {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return true;
     e.preventDefault();
     openArea(link.getAttribute("data-area-link") || "");
+    return true;
+  }
+  if (target.closest("[data-areas-all]")) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return true;
+    e.preventDefault();
+    deps.goToStart();
+    return true;
+  }
+  // An effort's fag-page list: the click toggles it after this runs, so the
+  // state to keep is the opposite of the one now.
+  const pagesSummary = target.closest<HTMLElement>("details[data-area-pages] > summary");
+  if (pagesSummary) {
+    const details = pagesSummary.parentElement as HTMLDetailsElement;
+    const id = details.getAttribute("data-area-pages") || "";
+    if (details.open) pagesOpen.delete(id);
+    else pagesOpen.add(id);
     return true;
   }
   const win = target.closest<HTMLElement>("[data-area-window]");
@@ -321,4 +394,5 @@ export function resetAreasForTest(): void {
   areaOpen = null;
   prefsHeld = null;
   paneShown = null;
+  pagesOpen.clear();
 }

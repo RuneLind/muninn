@@ -55,6 +55,12 @@ export function enterView(kind: PaneViewKind, relPath: string | null = null): nu
   return t;
 }
 
+/** The kind of the view on screen now (or being left for a pending page), null
+ *  before the first entry. */
+export function shownView(): PaneViewKind | null {
+  return shownKind;
+}
+
 /** The token of the view on screen now: what a late result checks with
  *  {@link viewIsLive} when it was not started by `enterView` itself. */
 export function viewToken(): number {

@@ -327,7 +327,7 @@ import {
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
 import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { areaFromUrl, handleAreasClick, initAreas, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
+import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
@@ -1182,6 +1182,8 @@ function renderStart(): void {
   let html =
     '<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1>' +
     '<div class="wiki-meta-row"><span class="wiki-dates">Browse by search and filters on the left, or start from a hub below. Click any wikilink to follow connections.</span></div></div>' +
+    // An areas wiki's «All areas» table (plan muninn-fag-wiki-areas, P4b): `?wiki=` with no `?area=`.
+    areasOverviewSlotHtml() +
     '<div id="wikiWorkCard" class="wiki-whatsnew wiki-workcard" style="display:none"></div>' +
     '<div id="wikiWhatsNew" class="wiki-whatsnew" style="display:none"></div>' +
     '<div id="wikiIndexCard" class="wiki-index-card" style="display:none"></div>' +
@@ -2554,6 +2556,7 @@ function areasDeps(): AreasDeps {
       const sel = document.getElementById("wikiSelect") as HTMLSelectElement | null;
       return sel ? Array.from(sel.options, (o) => o.value).filter(Boolean) : [];
     },
+    goToStart,
   };
 }
 
