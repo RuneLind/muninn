@@ -206,3 +206,23 @@ test("?area= on a work wiki shows a neutral «no areas» pane with a way back, n
   expect(wrap().textContent).toContain("has no areas");
   expect(wrap().querySelector("a[data-area-back]")?.getAttribute("href")).toBe("/wiki?wiki=demo-work");
 });
+
+test("a window chip or «Without me» in the pane keeps keyboard focus through the repaint it causes", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.renderArea("alpha");
+  gets[0]!.answer(json({ ...areasBody("Alpha things"), withoutMe: "Bo Byte" }));
+  await settle();
+  for (const sel of ['[data-area-window="14"]', "[data-area-without-me]", '[data-area-window="60"]']) {
+    const before = wrap().querySelector<HTMLButtonElement>(sel)!;
+    before.focus();
+    expect(document.activeElement === before).toBe(true);
+    expect(ctl.handleAreasClick(before, new MouseEvent("click", { button: 0 }))).toBe(true);
+    // The pane was rewritten: a new element, and focus on it, not on <body>.
+    const after = wrap().querySelector<HTMLButtonElement>(sel)!;
+    expect(after === before).toBe(false);
+    expect(after.getAttribute("aria-pressed")).toBe("true");
+    // Compared as a name, not the element: a failed element match prints the whole DOM.
+    const focused = document.activeElement;
+    expect(focused === after ? sel : `${focused?.tagName} ${focused?.getAttribute("data-focus-key") ?? ""}`).toBe(sel);
+  }
+});

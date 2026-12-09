@@ -130,7 +130,7 @@ import { JIRA_TRACKER_ID } from "../../../wiki/trackers/jira-id.ts";
 import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
 import { effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEffortsIndex } from "./wiki-work-map-cache.ts";
-import { areasRailSectionHtml, areasToggleWords, areasWikiOn } from "./wiki-areas-controller.ts";
+import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
 
 /** What the rail reads and calls on the shell, read live through a function so a
@@ -404,8 +404,9 @@ function renderProjectChips(): void {
 export function repaintForProject(autoOpen = true): void {
   renderProjectChips();
   deps.refreshCrumbHref();
-  // The effort page builds every href with the facets; re-paint it in place.
+  // The effort and area panes build every href with the facets; re-paint them in place.
   deps.refreshEffortFromListing();
+  repaintArea();
   renderList();
   deps.refreshStartBody();
   syncFilters(autoOpen);
@@ -482,6 +483,7 @@ export function repaintForJira(autoOpen = true): void {
   renderJiraChips();
   deps.refreshCrumbHref();
   deps.refreshEffortFromListing();
+  repaintArea();
   renderList();
   deps.refreshStartBody();
   syncFilters(autoOpen);
@@ -1448,8 +1450,9 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   const keptFocus = railControlSelector(focusedEl);
   // An areas wiki's Areas section (plan muninn-fag-wiki-areas, P4) heads the
   // rail, on by default; View options' map checkbox turns it off. Outside the
-  // rows, so an empty rail still says so under it.
-  listEl.innerHTML = areasRailSectionHtml(effortsOn(openFolds, true)) + railListHtml(html, retiredRevealHtml(heldBack));
+  // rows, so an empty rail still says so under it. A query draws no section,
+  // as `buildRail` draws none: the hits head the rail.
+  listEl.innerHTML = areasRailSectionHtml(effortsOn(openFolds, true) && !deps.filters.q.trim()) + railListHtml(html, retiredRevealHtml(heldBack));
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.

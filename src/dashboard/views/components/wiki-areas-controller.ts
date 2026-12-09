@@ -24,7 +24,8 @@ import {
   type AreasRailState,
   type AreaWindow,
 } from "./wiki-areas.ts";
-import { effortUrl } from "./wiki-effort-page.ts";
+import { effortUrl, withFocusKeys } from "./wiki-effort-page.ts";
+import { focusKeySelector } from "./wiki-focus-key.ts";
 import { displayTitleOf, urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
 import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel } from "./wiki-pane-toggle.ts";
@@ -246,18 +247,23 @@ function paintArea(background: boolean): void {
   if (!wrap || id === null) return;
   // A wiki that is no areas wiki (or the read slice) has no areas to show: not «no map yet».
   const state: AreasRailState = areasWikiOn() ? currentState() : { kind: "not-areas" };
-  const html =
+  const html = withFocusKeys(
     state.kind === "map"
       ? areaPaneHtml(state.body, ctx(state.body.map.workWiki.name), id, deps.currentStartUrl())
-      : areaStatusPaneHtml(state, ctx(null), id, deps.currentStartUrl());
+      : areaStatusPaneHtml(state, ctx(null), id, deps.currentStartUrl()),
+    "a",
+  );
   if (background && paneShown === html && wrap.querySelector("#wikiAreaPage")) return;
   // Keep the open epics open across a repaint (a window change).
   const open = background ? Array.from(wrap.querySelectorAll<HTMLDetailsElement>("details[data-area-epic][open]"), (d) => d.dataset.areaEpic) : [];
   const scroll = background ? wrap.scrollTop : 0;
+  // And focus on the same control (a window chip, «Without me»), as `writeEffortPanes` does.
+  const focused = background && wrap.contains(document.activeElement) ? focusKeySelector(document.activeElement) : null;
   wrap.innerHTML = html;
   paneShown = html;
   for (const key of open) wrap.querySelector<HTMLDetailsElement>(`details[data-area-epic="${CSS.escape(key ?? "")}"]`)?.setAttribute("open", "");
   wrap.scrollTop = scroll;
+  if (focused) wrap.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
   const conn = document.getElementById("connBody");
   if (conn && !background) conn.innerHTML = "";
 }

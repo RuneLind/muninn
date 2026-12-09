@@ -19,6 +19,8 @@
  *     `?area=` says it has no areas, not «no map yet».
  *  6. The selected card and the status bar paint the theme's tokens, read off
  *     a body probe, in light and dark.
+ *  7. A search hides the Areas section; the pane's chips keep focus through
+ *     Enter; a project or Jira facet change rewrites the open pane's links.
  *
  * One muninn on its own port over six temp wikis; `WIKI_ANSWER_OWNER` is a
  * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
@@ -145,6 +147,13 @@ test.beforeAll(async () => {
     );
   }
   await writeFile(path.join(roots[FAG]!, ".work-map.json"), areasMapJson(runAt, WORK), "utf8");
+  // A project and a Jira facet on the Norwegian wiki, for the facet-change test.
+  await writeFile(
+    path.join(roots[FAG]!, ".wiki-reader.json"),
+    JSON.stringify({ language: "no", workMap: { kind: "areas" }, project: { frontmatter: ["project"] } }),
+    "utf8",
+  );
+  await writeFile(path.join(roots[FAG]!, "concepts/Invoice.md"), md("Invoice", "project: reader\njira: [DEMO-7]\n"), "utf8");
   await writeFile(path.join(roots[EN]!, ".work-map.json"), areasMapJson(runAt, "unregistered-wiki"), "utf8");
   await writeFile(path.join(roots[BAD]!, ".work-map.json"), "{ not json", "utf8");
   await writeFile(path.join(roots[STALE]!, ".work-map.json"), workMapJson(runAt), "utf8");
@@ -247,6 +256,45 @@ test("a card opens ?area= with three columns; windows and «Uten meg» change th
   await page.goBack();
   await expect(page.locator("#wikiAreaPage")).toHaveCount(0);
   await expect(page).not.toHaveURL(/area=/);
+});
+
+test("a search hides the Areas section, so the hits head the rail; clearing it brings the section back", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}`);
+  await expect(page.locator('#wikiList [data-section="areas"]')).toHaveCount(1);
+  await page.locator("#wikiSearch").fill("Refund");
+  await expect(page.locator('#wikiList [data-section="areas"]')).toHaveCount(0);
+  await expect(page.locator('#wikiList .wiki-list-item[data-relpath="concepts/Refund.md"]').first()).toBeInViewport();
+  await expect(page.locator("#wikiList [data-area-link]")).toHaveCount(0);
+  await page.locator("#wikiSearch").fill("");
+  await expect(page.locator('#wikiList [data-section="areas"]')).toHaveCount(1);
+});
+
+test("a window chip and «Uten meg» in the pane keep keyboard focus through Enter", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  for (const sel of ['[data-area-window="14"]', "[data-area-without-me]", '[data-area-window="30"]', "[data-area-without-me]"]) {
+    const chip = page.locator(`#wikiAreaPage ${sel}`);
+    await chip.focus();
+    const pressed = await chip.getAttribute("aria-pressed");
+    await page.keyboard.press("Enter");
+    await expect(chip).not.toHaveAttribute("aria-pressed", pressed!);
+    await expect(chip).toBeFocused();
+  }
+});
+
+test("a project or Jira facet change rewrites the open area pane's links", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&area=billing`);
+  const link = page.locator('#wikiAreaPage [data-area-col="wiki"] a[data-relpath="concepts/Invoice.md"]').first();
+  await expect(link).toHaveAttribute("href", /relPath=concepts%2FInvoice\.md/);
+  await expect(link).not.toHaveAttribute("href", /project=/);
+  await page.locator("#wikiFiltersBtn").click();
+  await page.locator('#projectChips [data-project="reader"]').click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("project")).toBe("reader");
+  await expect(page.locator("#wikiAreaPage")).toHaveAttribute("data-area", "billing");
+  await expect(link).toHaveAttribute("href", /[?&]project=reader\b/);
+  await page.locator('#jiraChips [data-jira="DEMO-7"]').click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("jira")).toBe("DEMO-7");
+  await expect(page.locator("#wikiAreaPage")).toHaveAttribute("data-area", "billing");
+  await expect(link).toHaveAttribute("href", /[?&]jira=DEMO-7\b/);
 });
 
 test("an effort of a registered work wiki opens its ?effort= page; an unregistered one is text", async ({ page }) => {
