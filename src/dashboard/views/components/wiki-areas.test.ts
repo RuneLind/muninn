@@ -85,7 +85,9 @@ function ctx(over: Partial<AreasCtx> = {}): AreasCtx {
 describe("windows", () => {
   test("count back from the work map's run with no upper end; undated is in none", () => {
     expect(issueInWindow({ updated: ago(14) }, RUN, 14)).toBe(true);
-    expect(issueInWindow({ updated: ago(14.01) }, RUN, 14)).toBe(false);
+    // Calendar days, not 24-hour spans: later on day 14 is still day 14.
+    expect(issueInWindow({ updated: ago(14.01) }, RUN, 14)).toBe(true);
+    expect(issueInWindow({ updated: ago(15) }, RUN, 14)).toBe(false);
     expect(issueInWindow({ updated: ago(-30) }, RUN, 14)).toBe(true);
     expect(issueInWindow({}, RUN, 60)).toBe(false);
   });
@@ -460,5 +462,185 @@ describe("change lines and age (fix round 2, batch 1)", () => {
     ["UTC", 0, { ny: 0, tokyo: 0, noon: 0, yesterday: 1 }, ["2026-03-20", "2026-03-19"]],
   ] as const)("a date-only age counts local calendar days; the title is the local date (%s)", (TZ, offset, ages, [titleA, titleB]) => {
     expect(run(TZ)).toEqual({ offset, ...ages, titleA, titleB, titleDay: "2026-03-18" });
+  }, 30_000);
+});
+
+describe("one day model (class check)", () => {
+  // Spec: every value is a day on the reader's local calendar (date-only = that
+  // label, timestamp = its local day, impossible date = none). Window = days back
+  // from the run's local day, no upper end, at most the map's stored days; age =
+  // local today − day, ≥ 0; the chip shows the least age in the window. The
+  // oracle builds values with Intl (explicit zone), the module runs in a child
+  // with TZ set (TZ cannot be set and restored in this process).
+  type Kind = "date" | "tsEarly" | "tsLate" | "badDate" | "badStamp";
+  const ZONES = ["America/New_York", "UTC", "Asia/Tokyo"] as const;
+  const RUNS = { midnight: "2026-03-20T00:00:00Z", noon: "2026-03-20T12:00:00Z", late: "2026-03-20T23:30:00Z" } as const;
+  const STORED = { log: 45, jira: 60 };
+  const BAD = { badDate: "2026-02-30", badStamp: "2026-02-30T12:00:00Z" } as const;
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  const parts = (ms: number, tz: string) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        .formatToParts(ms)
+        .map((x) => [x.type, Number(x.value)]),
+    );
+    return p as { year: number; month: number; day: number; hour: number; minute: number };
+  };
+  const dayN = (ms: number, tz: string) => {
+    const p = parts(ms, tz);
+    return Date.UTC(p.year, p.month - 1, p.day) / DAY;
+  };
+  const label = (n: number) => new Date(n * DAY).toISOString().slice(0, 10);
+  /** The UTC stamp of local `hh:mm` on day `n` in `tz`. */
+  const stampAt = (n: number, hh: number, mm: number, tz: string) => {
+    const wall = n * DAY + (hh * 60 + mm) * 60_000;
+    const off = (t: number) => {
+      const p = parts(t, tz);
+      return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(t / 60_000) * 60_000;
+    };
+    let t = wall - off(wall);
+    t = wall - off(t);
+    return new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+  };
+
+  interface Item { kind: Kind; offset: number }
+  interface Row { name: string; tz: string; run: number; now: number; window: 14 | 60; items: Item[] }
+  const isLog = (k: Kind) => k === "date" || k === "badDate";
+  const valueOf = (it: Item, r: Row): string => {
+    if (it.kind === "badDate" || it.kind === "badStamp") return BAD[it.kind];
+    const n = dayN(r.run, r.tz) - it.offset;
+    return it.kind === "date" ? label(n) : stampAt(n, it.kind === "tsEarly" ? 0 : 23, 30, r.tz);
+  };
+
+  const rows: Row[] = [];
+  for (const tz of ZONES)
+    for (const [runName, runIso] of Object.entries(RUNS))
+      for (const window of [14, 60] as const) {
+        const run = Date.parse(runIso);
+        for (const kind of ["date", "tsEarly", "tsLate", "badDate", "badStamp"] as const) {
+          const eff = Math.min(window, isLog(kind) ? STORED.log : STORED.jira);
+          // An impossible date has no day, so its offset means nothing: one row each.
+          const offsets = kind.startsWith("bad") ? [0] : [...new Set([0, 1, eff - 1, eff, eff + 1, window - 1, window, window + 1, -2])];
+          for (const offset of offsets) rows.push({ name: `${tz} ${runName} ${window}d ${kind} ${offset}`, tz, run, now: run, window, items: [{ kind, offset }] });
+        }
+        // Mixed rows: the chip shows the least age, whichever instant is later.
+        for (const [a, b, kind] of [[1, 2, "tsLate"], [2, 1, "tsEarly"], [0, 0, "tsEarly"]] as const)
+          rows.push({ name: `${tz} ${runName} ${window}d date ${a} + ${kind} ${b}`, tz, run, now: run, window, items: [{ kind: "date", offset: a }, { kind, offset: b }] });
+      }
+  // The named example: an issue at 02:00Z and an entry dated the same day, read
+  // at 15:00Z the next day, are both 1 day old.
+  const c = Date.parse("2026-03-21T15:00:00Z");
+  rows.push({ name: "UTC named: stamp 02:00Z and entry the same day, read next day", tz: "UTC", run: c, now: c, window: 14, items: [{ kind: "date", offset: 1 }, { kind: "tsEarly", offset: 1 }] });
+
+  /** What the spec says a row shows. */
+  function expected(r: Row) {
+    const vals = r.items.map((it) => ({ it, v: valueOf(it, r) }));
+    const eff = (k: Kind) => Math.min(r.window, isLog(k) ? STORED.log : STORED.jira);
+    const valid = (k: Kind) => !k.startsWith("bad");
+    // now === run in every row, so an age is the offset, clamped.
+    const inWin = vals.filter(({ it }) => valid(it.kind) && it.offset <= eff(it.kind));
+    const logs = inWin.filter(({ it }) => isLog(it.kind));
+    const issues = inWin.filter(({ it }) => !isLog(it.kind));
+    const ages = inWin.map(({ it }) => Math.max(0, it.offset));
+    const minAge = ages.length ? Math.min(...ages) : null;
+    const newest = inWin.find(({ it }) => Math.max(0, it.offset) === minAge);
+    const nOf = (it: Item) => dayN(r.run, r.tz) - it.offset;
+    return {
+      chip: minAge === null ? null : `${minAge}d`,
+      chipTitle: newest ? label(nOf(newest.it)) : null,
+      pencil: logs.length ? logs.length : null,
+      pencilTitle: logs.length ? `Content changes in the last ${eff("date")} days` : null,
+      cardIssues: issues.length,
+      paneLogLines: logs.length,
+      paneIssueLines: issues.length,
+      issueAges: issues.map(({ it }) => `${Math.max(0, it.offset)}d`),
+      emptyText: logs.length ? null : `No content changes in the last ${eff("date")} days.`,
+      dates: vals.map(({ it, v }) => {
+        if (!valid(it.kind)) return [v, v];
+        const l = label(nOf(it));
+        return [`${l.slice(8, 10)}.${l.slice(5, 7)}`, `${Number(l.slice(8, 10))} ${MON[Number(l.slice(5, 7)) - 1]}`];
+      }),
+    };
+  }
+
+  const CHILD = `
+    const m = await import(process.env.AREAS_MODULE);
+    const rows = JSON.parse(process.env.AREAS_ROWS);
+    console.log(JSON.stringify(rows.map((r) => {
+      const map = { version: 1, kind: "areas", runAtMs: r.run, windows: { logDays: ${STORED.log}, jiraDays: ${STORED.jira} },
+        workWiki: { name: "code-wiki", runAtMs: r.run }, snapshotAt: null, wholeWiki: [], pageJira: {}, warnings: [],
+        areas: [{ id: "a", name: "A", pages: [], efforts: [], epics: [], people: [],
+          issues: r.issues.map((u, k) => ({ key: "DEMO-" + (k + 1), summary: "s", status: "Open", updated: u })),
+          log: r.logs.map((d) => ({ date: d, kind: "update", title: "t", pages: [] })) }] };
+      const ctx = { lang: "en", wiki: "fag", prefs: { days: r.window, withoutMe: false }, now: r.now,
+        areaHref: (id) => id, effortHref: () => null, page: () => null, keyPage: () => null };
+      const body = { map, withoutMe: null };
+      return { offset: new Date(r.run).getTimezoneOffset(), rail: m.areasRailHtml({ kind: "map", body }, ctx, null),
+        pane: m.areaPaneHtml(body, ctx, "a", "/"), dates: r.values.map((v) => [m.areaDate(v, "no", r.now), m.areaDate(v, "en", r.now)]) };
+    })));
+  `;
+  const results = new Map<string, Map<string, { offset: number; rail: string; pane: string; dates: string[][] }>>();
+  function observe(r: Row) {
+    if (!results.has(r.tz)) {
+      const mine = rows.filter((x) => x.tz === r.tz);
+      const payload = mine.map((x) => {
+        const vals = x.items.map((it) => ({ it, v: valueOf(it, x) }));
+        return { run: x.run, now: x.now, window: x.window, logs: vals.filter(({ it }) => isLog(it.kind)).map(({ v }) => v), issues: vals.filter(({ it }) => !isLog(it.kind)).map(({ v }) => v), values: vals.map(({ v }) => v) };
+      });
+      const out = Bun.spawnSync([process.execPath, "-e", CHILD], {
+        cwd: import.meta.dir,
+        env: { ...process.env, TZ: r.tz, AREAS_MODULE: `${import.meta.dir}/wiki-areas.ts`, AREAS_ROWS: JSON.stringify(payload) },
+      });
+      expect(out.stderr.toString()).toBe("");
+      const got = JSON.parse(out.stdout.toString()) as { offset: number; rail: string; pane: string; dates: string[][] }[];
+      results.set(r.tz, new Map(mine.map((x, k) => [x.name, got[k]!])));
+    }
+    const g = results.get(r.tz)!.get(r.name)!;
+    // The zone really moved the child's clock, or the row proves nothing.
+    const p = parts(r.run, r.tz);
+    expect(g.offset).toBe((r.run - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute)) / 60_000);
+    const card = g.rail.match(/data-area-link="a"[\s\S]*?<\/a>/)![0];
+    const chip = card.match(/class="wiki-area-age" title="([^"]*)">([^<]*)</);
+    const pencil = card.match(/(?:title="([^"]*)">)?✎ (\d+) content change/);
+    const col = (k: string) => g.pane.match(new RegExp(`<section class="wiki-area-col" data-area-col="${k}">[\\s\\S]*?</section>`))![0];
+    return {
+      chip: chip?.[2] ?? null,
+      chipTitle: chip?.[1] ?? null,
+      pencil: pencil ? Number(pencil[2]) : null,
+      pencilTitle: pencil?.[1] ?? null,
+      cardIssues: Number(card.match(/(\d+) Jira issues?/)![1]),
+      paneLogLines: col("wiki").match(/<div class="wiki-area-line">/g)?.length ?? 0,
+      paneIssueLines: col("jira").match(/data-area-issue=/g)?.length ?? 0,
+      issueAges: [...col("jira").matchAll(/class="wiki-area-via">(?:[^<]*· )?(\d+d)</g)].map((x) => x[1]!),
+      emptyText: col("wiki").match(/No content changes in the last \d+ days\./)?.[0] ?? null,
+      dates: g.dates,
+    };
+  }
+
+  test("the table has every dimension", () => {
+    expect(rows.length).toBe(442);
+  });
+
+  test.each(rows.map((r) => [r.name, r] as const))("%s", (_name, r) => {
+    expect(observe(r)).toEqual(expected(r));
+  }, 30_000);
+
+  test("ten changes list without «+0 more»; a month-boundary stamp titles the local day", () => {
+    const map = fixture();
+    map.areas[0]!.issues = [];
+    map.areas[0]!.epics = [];
+    map.areas[0]!.log = Array.from({ length: 10 }, (_, k) => ({ date: ago(k).slice(0, 10), kind: "update", title: `t${k}`, pages: [] }));
+    const pane = areaPaneHtml(body(map), ctx(), "billing", "/wiki?wiki=fag");
+    expect(pane.match(/<div class="wiki-area-line">/g)!.length).toBe(10);
+    expect(pane).not.toContain("more");
+    const PROBE = `
+      const m = await import(process.env.AREAS_MODULE);
+      const now = Date.parse("2026-03-01T12:00:00Z");
+      console.log(JSON.stringify([m.areaDate("2026-03-01T02:00:00Z", "no", now), m.areaDate("2026-03-01T02:00:00Z", "en", now), m.ageDays("2026-03-01T02:00:00Z", now)]));
+    `;
+    const out = Bun.spawnSync([process.execPath, "-e", PROBE], { cwd: import.meta.dir, env: { ...process.env, TZ: "America/New_York", AREAS_MODULE: `${import.meta.dir}/wiki-areas.ts` } });
+    expect(out.stderr.toString()).toBe("");
+    expect(JSON.parse(out.stdout.toString())).toEqual(["28.02", "28 Feb", 1]);
   }, 30_000);
 });

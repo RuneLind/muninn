@@ -61,6 +61,7 @@ interface Words {
   epics(n: number): string;
   issues(n: number): string;
   changes(n: number): string;
+  changesIn(days: number): string;
   pages(n: number): string;
   asOf(date: string): string;
   jiraAsOf(date: string): string;
@@ -102,6 +103,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
     issues: (n) => (n === 1 ? "1 Jira issue" : `${n} Jira issues`),
     changes: (n) => (n === 1 ? "1 content change" : `${n} content changes`),
+    changesIn: (d) => `Content changes in the last ${d} days`,
     pages: (n) => (n === 1 ? "1 page" : `${n} pages`),
     asOf: (d) => `as of ${d}`,
     jiraAsOf: (d) => `Jira ${d}`,
@@ -141,6 +143,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
     issues: (n) => (n === 1 ? "1 Jira-sak" : `${n} Jira-saker`),
     changes: (n) => (n === 1 ? "1 innholdsendring" : `${n} innholdsendringer`),
+    changesIn: (d) => `Innholdsendringer siste ${d} dager`,
     pages: (n) => (n === 1 ? "1 side" : `${n} sider`),
     asOf: (d) => `per ${d}`,
     jiraAsOf: (d) => `Jira per ${d}`,
@@ -176,17 +179,57 @@ export function areaWords(lang: QuestionLanguage): Words {
   return WORDS[lang] ?? WORDS.en;
 }
 
-// ── The window and «Without me» ───────────────────────────────────────
-/** In the window: dated, and at most `days` before the anchor (no upper end),
- *  as `scripts/areas-dry-run.ts` counts. An undated issue is in no window. */
-export function issueInWindow(i: Pick<AreasIssue, "updated">, anchorMs: number, days: number): boolean {
-  return i.updated !== undefined && anchorMs - Date.parse(i.updated) <= days * DAY;
+// ── The day model ─────────────────────────────────────────────────────
+// Every value is a day on the reader's local calendar: a date-only value is
+// that label, a timestamp its local day, an impossible date (`2026-02-30`)
+// none. A window of N days holds the days at most N before the run's local day
+// (no upper end); an age is the reader's local today minus the day, at least 0;
+// `last` is the latest day. So at the run, in the window ⇔ age ≤ N.
+const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})(T|$)/;
+
+interface CalDay { y: number; m: number; d: number; n: number }
+
+function calOf(y: number, m: number, d: number): CalDay {
+  return { y, m, d, n: Date.UTC(y, m - 1, d) / DAY };
 }
 
-/** A content change in the window, as the run counts its log window; a lint
- *  line is upkeep, not a content change. */
+/** A value's local calendar day, or null for an impossible or unreadable one. */
+function calDay(v: string | number): CalDay | null {
+  if (typeof v === "string") {
+    const p = DATE_PART.exec(v);
+    if (!p) return null;
+    const [y, m, d] = [Number(p[1]), Number(p[2]), Number(p[3])];
+    const check = new Date(Date.UTC(y, m - 1, d));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
+    if (!p[4]) return calOf(y, m, d);
+  }
+  const t = new Date(typeof v === "number" ? v : Date.parse(v));
+  return Number.isNaN(t.getTime()) ? null : calOf(t.getFullYear(), t.getMonth() + 1, t.getDate());
+}
+
+/** Days from `v`'s day back from the anchor's local day; null without a day. */
+function daysBefore(v: string, anchorMs: number): number | null {
+  const day = calDay(v);
+  return day && calDay(anchorMs)!.n - day.n;
+}
+
+/** The window a list really has: the chip's days, at most the days the map stores. */
+export function windowDays(chip: number, stored: number): number {
+  return Number.isFinite(stored) && stored >= 0 ? Math.min(chip, stored) : chip;
+}
+
+// ── The window and «Without me» ───────────────────────────────────────
+/** In the window: a day at most `days` before the anchor's (no upper end). An
+ *  undated issue is in no window. */
+export function issueInWindow(i: Pick<AreasIssue, "updated">, anchorMs: number, days: number): boolean {
+  const back = i.updated === undefined ? null : daysBefore(i.updated, anchorMs);
+  return back !== null && back <= days;
+}
+
+/** A content change in the window; a lint line is upkeep, not a content change. */
 export function logInWindow(l: Pick<AreasLogEntry, "date" | "kind">, anchorMs: number, days: number): boolean {
-  return l.kind !== "lint" && anchorMs - Date.parse(l.date) <= days * DAY;
+  const back = l.kind === "lint" ? null : daysBefore(l.date, anchorMs);
+  return back !== null && back <= days;
 }
 
 /** «Without me» hides an issue the owner is assigned to or reported, as the
@@ -216,14 +259,18 @@ export interface AreaView {
   loose: AreasIssue[];
   /** Content changes in the window, lint lines left out. */
   changes: AreasLogEntry[];
+  /** The days `changes` covers: the chip's, at most the map's stored log days. */
+  changeDays: number;
   /** The newest issue update or content change in the window, or null. */
   last: string | null;
 }
 
-export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki">, prefs: AreaPrefs, me: string | null): AreaView {
+export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki" | "windows">, prefs: AreaPrefs, me: string | null): AreaView {
   const anchor = map.workWiki.runAtMs;
   const hideMe = prefs.withoutMe ? me : null;
-  const keep = (i: AreasIssue) => issueInWindow(i, anchor, prefs.days) && !issueIsMine(i, hideMe);
+  const issueDays = windowDays(prefs.days, map.windows.jiraDays);
+  const changeDays = windowDays(prefs.days, map.windows.logDays);
+  const keep = (i: AreasIssue) => issueInWindow(i, anchor, issueDays) && !issueIsMine(i, hideMe);
   const issues = area.issues.filter(keep);
   const epics = area.epics
     .map((e, k) => ({ e: { ...e, issues: e.issues.filter(keep) }, k }))
@@ -235,10 +282,11 @@ export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki">, prefs
     .map((e, k) => ({ e, k }))
     .sort((a, b) => (STATE_ORDER[a.e.state] ?? 9) - (STATE_ORDER[b.e.state] ?? 9) || a.k - b.k)
     .map((x) => x.e);
-  const changes = area.log.filter((l) => logInWindow(l, anchor, prefs.days));
+  const changes = area.log.filter((l) => logInWindow(l, anchor, changeDays));
   const dates = [...issues.map((i) => i.updated!), ...changes.map((l) => l.date)];
-  const last = dates.length ? dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
-  return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), changes, last };
+  // Every listed value has a day (the window drops the rest): the latest wins.
+  const last = dates.length ? dates.reduce((a, b) => (calDay(b)!.n > calDay(a)!.n ? b : a)) : null;
+  return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), changes, changeDays, last };
 }
 
 /** Done: the status's first word. Closed without doing (won't do, cancelled,
@@ -287,18 +335,11 @@ export interface AreasCtx {
 }
 
 /** `dd.mm` in Norwegian, `8 Dec` in English; the year when it is not this one.
- *  A date-only `YYYY-MM-DD` is that calendar day in every zone; a timestamp
- *  reads on the local calendar. */
+ *  The value's day as the day model reads it; a value with no day as it is. */
 export function areaDate(iso: string | number, lang: QuestionLanguage, now: number): string {
-  const day = typeof iso === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
-  let y: number, m: number, dd: number;
-  if (day) {
-    [y, m, dd] = [Number(day[1]), Number(day[2]), Number(day[3])];
-  } else {
-    const d = new Date(typeof iso === "number" ? iso : Date.parse(iso));
-    if (Number.isNaN(d.getTime())) return String(iso);
-    [y, m, dd] = [d.getFullYear(), d.getMonth() + 1, d.getDate()];
-  }
+  const day = calDay(iso);
+  if (!day) return String(iso);
+  const { y, m, d: dd } = day;
   const thisYear = y === new Date(now).getFullYear();
   if (lang === "no") {
     const ddmm = `${String(dd).padStart(2, "0")}.${String(m).padStart(2, "0")}`;
@@ -308,28 +349,22 @@ export function areaDate(iso: string | number, lang: QuestionLanguage, now: numb
   return new Date(Date.UTC(y, m - 1, dd)).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", ...(thisYear ? {} : { year: "numeric" }) });
 }
 
-const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/** Whole days from `iso` to `now`, never negative. A date-only value counts
- *  calendar days on the reader's local calendar, as `areaDate` reads it. */
-export function ageDays(iso: string, now: number): number {
-  const day = DATE_ONLY.exec(iso);
-  if (!day) return Math.max(0, Math.round((now - Date.parse(iso)) / DAY));
-  const n = new Date(now);
-  const today = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
-  return Math.max(0, Math.round((today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / DAY));
+/** Calendar days from `iso`'s day to the reader's local today, never negative
+ *  (a value later than today is 0); null for a value with no day. */
+export function ageDays(iso: string, now: number): number | null {
+  const back = daysBefore(iso, now);
+  return back === null ? null : Math.max(0, back);
 }
 
-/** `YYYY-MM-DD`: a date-only value as it is, a timestamp's local day. */
+/** `YYYY-MM-DD` of the value's day, or the value as it is. */
 function localDay(iso: string): string {
-  if (DATE_ONLY.test(iso)) return iso;
-  const d = new Date(Date.parse(iso));
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const day = calDay(iso);
+  return day ? `${day.y}-${String(day.m).padStart(2, "0")}-${String(day.d).padStart(2, "0")}` : iso;
 }
 
 function ageChip(iso: string | null, now: number): string {
-  return iso ? `<span class="wiki-area-age" title="${esc(localDay(iso))}">${ageDays(iso, now)}d</span>` : "";
+  const age = iso === null ? null : ageDays(iso, now);
+  return age === null ? "" : `<span class="wiki-area-age" title="${esc(localDay(iso!))}">${age}d</span>`;
 }
 
 function initials(name: string): string {
@@ -481,7 +516,9 @@ function areaCardHtml(v: AreaView, ctx: AreasCtx, me: string | null, selected: b
           statusBarHtml(e.issues, ctx.lang),
       )
       .join("") +
-    (v.changes.length ? `<span class="wiki-area-row"><span class="wiki-area-row-text muted">✎ ${esc(w.changes(v.changes.length))}</span></span>` : "") +
+    (v.changes.length
+      ? `<span class="wiki-area-row"><span class="wiki-area-row-text muted" title="${esc(w.changesIn(v.changeDays))}">✎ ${esc(w.changes(v.changes.length))}</span></span>`
+      : "") +
     `</a>`
   );
 }
@@ -552,23 +589,25 @@ export function areaPaneHtml(body: AreasGetBody & { map: AreasMap }, ctx: AreasC
   }
   const v = areaView(area, map, ctx.prefs, me);
   const lead =
-    `<p class="wiki-area-lead"><span data-area-lead-counts>${esc(w.pages(area.pages.length))} · ${esc(w.issuesInWindow(v.issues.length, ctx.prefs.days))}</span>` +
+    `<p class="wiki-area-lead"><span data-area-lead-counts>${esc(w.pages(area.pages.length))} · ${esc(w.issuesInWindow(v.issues.length, windowDays(ctx.prefs.days, map.windows.jiraDays)))}</span>` +
     peopleHtml(v.people, me, 14, ctx.lang) +
     `</p><p class="wiki-area-asof">${asOfHtml(map, ctx)}</p>`;
   return (
     `<div class="wiki-area-page" id="wikiAreaPage" data-area="${esc(id)}">` +
     paneHeadHtml(ctx, startHref, area.name, lead, areaControlsHtml(ctx, me)) +
     `<div class="wiki-area-cols">` +
-    wikiColHtml(area, v.changes, ctx) +
+    wikiColHtml(area, v, ctx) +
     effortsColHtml(v, ctx, map.workWiki.name) +
     jiraColHtml(v, ctx, map) +
     `</div></div>`
   );
 }
 
-/** `changes`: the card's ✎ entries (window chip, no lint lines), so the two agree. */
-function wikiColHtml(area: AreasArea, changes: readonly AreasLogEntry[], ctx: AreasCtx): string {
+/** The card's ✎ entries (no lint lines), so the two agree; the empty text names
+ *  the days they cover. */
+function wikiColHtml(area: AreasArea, v: AreaView, ctx: AreasCtx): string {
   const w = areaWords(ctx.lang);
+  const changes = v.changes;
   const log = changes.slice(0, 10).map((l) => {
     const first = l.pages.map((p) => ctx.page(p)).find(Boolean);
     const title = first ? `<a class="wiki-ef-plink" href="${esc(first.href)}" data-relpath="${esc(l.pages.find((p) => ctx.page(p))!)}">${esc(l.title)}</a>` : esc(l.title);
@@ -583,7 +622,7 @@ function wikiColHtml(area: AreasArea, changes: readonly AreasLogEntry[], ctx: Ar
     .join('<span class="wiki-wm-sep"> · </span>');
   return (
     `<section class="wiki-area-col" data-area-col="wiki"><h2>${esc(w.wikiCol)}</h2>` +
-    (log.length ? log.join("") : `<p class="wiki-area-empty">${esc(w.noChanges(ctx.prefs.days))}</p>`) +
+    (log.length ? log.join("") : `<p class="wiki-area-empty">${esc(w.noChanges(v.changeDays))}</p>`) +
     (changes.length > 10 ? `<p class="wiki-area-empty">${esc(w.more(changes.length - 10))}</p>` : "") +
     `<h3>${esc(w.pagesHead)} (${area.pages.length})</h3><p class="wiki-area-pages">${pages}` +
     (area.pages.length > 12 ? ` <span class="wiki-wm-more">${esc(w.more(area.pages.length - 12))}</span>` : "") +
@@ -613,7 +652,7 @@ function keyHtml(key: string, ctx: AreasCtx): string {
 }
 
 function issueLineHtml(i: AreasIssue, ctx: AreasCtx, withStatus: boolean): string {
-  const via = [withStatus ? i.status : "", i.assignee ?? "", i.updated ? `${ageDays(i.updated, ctx.now)}d` : ""].filter(Boolean).join(" · ");
+  const via = [withStatus ? i.status : "", i.assignee ?? "", i.updated && ageDays(i.updated, ctx.now) !== null ? `${ageDays(i.updated, ctx.now)}d` : ""].filter(Boolean).join(" · ");
   return (
     `<div class="wiki-area-line issue" data-area-issue="${esc(i.key)}"><span>${keyHtml(i.key, ctx)} <span class="wiki-area-muted">${esc(cut(i.summary, 70))}</span></span>` +
     `<span class="wiki-area-via">${esc(via)}</span></div>`
