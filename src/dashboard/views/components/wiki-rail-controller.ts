@@ -1648,8 +1648,9 @@ export function loadCoverageFooter(): void {
 /** After a `renderList` that replaced the control the reader pressed, focus the
  *  same control again wherever it now is (the related-order precedent), so a
  *  keyboard reader's next Tab continues from it instead of from the page top.
- *  Prefers a match of the same kind when a key names two controls. */
-function refocusRailControl(selector: string, pressed: Element): void {
+ *  Prefers a match of the same kind when a key names two controls. Exported
+ *  for wiki-areas-controller.test.ts, which runs it around its own repaint. */
+export function refocusRailControl(selector: string, pressed: Element): void {
   const found = Array.from(document.querySelectorAll<HTMLElement>(selector));
   const kind = pressed.classList[0];
   const pick =

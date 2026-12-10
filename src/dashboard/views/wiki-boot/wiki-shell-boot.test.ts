@@ -135,8 +135,6 @@ function restoreGlobals(): void {
   for (const k of ["__WIKI_NAME__", "__WIKI_ROOT__", "__WIKI_FIND_SELF__", "__WIKI_FIND_ROWS__"]) delete g[k];
 }
 
-/** A stub `/api/wiki/*` that answers the listing and one page; `{}` otherwise.
- *  The `Response` is happy-dom's — the one the page code sees after install. */
 /** How the next `/api/wiki/page` answers: as the page (null), with an
  *  `{error}` body, or with a network failure. */
 let pageAnswer: null | "error" | "network" = null;
@@ -158,6 +156,9 @@ const AREAS = {
   withoutMe: null,
 };
 
+/** A stub `/api/wiki/*` that answers the listing, one page (or the error
+ *  `pageAnswer` names), the areas map and index coverage; `{}` otherwise.
+ *  The `Response` is happy-dom's — the one the page code sees after install. */
 async function stubFetch(input: unknown): Promise<unknown> {
   const raw = String(input);
   fetched.push(raw);

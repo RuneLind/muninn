@@ -527,17 +527,14 @@ function bodyWithRepeatedKeys() {
   return b;
 }
 
-/** What `renderList` does around its repaint: the focused control's selector
- *  (`railControlSelector`), the swap, then the first match focused, as
- *  `refocusRailControl` picks it among controls of the same class. */
+/** The real rail's focus steps around this file's own repaint: the focused
+ *  control's selector, the swap, then the real `refocusRailControl`. */
 async function railRepaintKeepingFocus(): Promise<void> {
-  const { railControlSelector } = await import("../components/wiki-rail-controller.ts");
+  const { railControlSelector, refocusRailControl } = await import("../components/wiki-rail-controller.ts");
   const pressed = document.activeElement;
   const sel = railControlSelector(pressed);
   renderList();
-  if (!sel) return;
-  const found = Array.from(document.querySelectorAll<HTMLElement>(sel));
-  (found.find((el) => el.classList[0] === pressed?.classList[0]) ?? found[0])?.focus();
+  if (sel && pressed) refocusRailControl(sel, pressed);
 }
 
 /** Where focus is: the rail effort and page row it sits in, and its kind. */

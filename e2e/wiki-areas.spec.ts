@@ -129,7 +129,8 @@ function areasMapJson(runAtMs: number, workWiki: string, withUnplaced = false): 
       empty("platform", "Platform"),
       empty("records", "Records"),
     ],
-    wholeWiki: [effort("sweep", "Wiki sweep", "active")],
+    // The «Whole wiki» effort reaches Refund by DEMO-7 too: one key on two of its rows.
+    wholeWiki: [{ ...effort("sweep", "Wiki sweep", "active"), pages: [{ relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-7"] }, { relPath: "concepts/Refund.md", via: ["log", "jira:DEMO-7"] }] }],
     // P4b: issues no area fits, 10 and 40 days before the run (an older map has no field).
     ...(withUnplaced ? { unplaced: [issue("DEMO-8", 10, "Bo Byte", "Open"), issue("DEMO-9", 40, "Di Data", "Open")] } : {}),
     pageJira: {},
@@ -763,11 +764,17 @@ test("rail focus survives a rail repaint on «Alle områder» and on a «Hele wi
   await repaintBy('#wikiAreasOverview [data-area-window="14"]');
   await expect(page.locator('#wikiList [data-area-window="14"]')).toHaveAttribute("aria-pressed", "true");
   await expect(pageLink).toBeFocused();
-  const key = row("concepts/Invoice.md").locator('a[data-area-jira="DEMO-7"]');
+  // DEMO-7 sits on two rows; the second one's key must come back, not the first's.
+  const keys = page.locator('#wikiList details[data-area-pages="sweep"] a[data-area-jira="DEMO-7"]');
+  await expect(keys).toHaveCount(2);
+  const keyRow = (el: Element) => el.closest("[data-area-page]")?.getAttribute("data-area-page");
+  expect(await keys.nth(0).evaluate(keyRow)).toBe("concepts/Invoice.md");
+  const key = row("concepts/Refund.md").locator('a[data-area-jira="DEMO-7"]');
   await key.focus();
   await repaintBy('#wikiAreasOverview [data-area-window="30"]');
   await expect(page.locator('#wikiList [data-area-window="30"]')).toHaveAttribute("aria-pressed", "true");
   await expect(key).toBeFocused();
+  expect(await page.evaluate(() => document.activeElement?.closest("[data-area-page]")?.getAttribute("data-area-page"))).toBe("concepts/Refund.md");
 });
 
 test("a page that fails to load from ?area= leaves no area panel beside its error", async ({ page }) => {
