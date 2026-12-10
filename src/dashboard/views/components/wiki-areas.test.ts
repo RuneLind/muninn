@@ -1068,6 +1068,34 @@ describe("names are escaped wherever this view prints them (fix round 2, batch 4
     expect(conn).toContain(`data-area-effort="invoices">Effort ${SAFE}</a>`);
     for (const html of [pane, rail, ov, conn]) expect(html).not.toContain("<b>");
   });
+
+  test("the page line (P5): every id, name, state, key, summary, status, assignee and work wiki", () => {
+    const h = (s: string) => `${s} ${RAW}`;
+    const pl: PageAreasLine = {
+      workWiki: h("work"),
+      // Four efforts: three chips and one behind «+1», by name in its title.
+      efforts: ["a", "b", "c", "d"].map((k) => ({ id: h(`id-${k}`), name: h(`name-${k}`), state: h("state") as never })),
+      issues: [iss(h("KEY"), 1, { summary: h("sum"), status: h("st"), assignee: h("who") })],
+      jiraBrowseUrl: null,
+    };
+    const e = (s: string) => `${s} ${SAFE}`;
+    for (const c of [ctx(), ctx({ effortHref: () => null, jiraHref: (k) => `https://jira.example.test/browse/${k}` })]) {
+      const { line, list } = pageAreasLineHtml(pl, c);
+      expect(line).toContain(`data-page-effort="${e("id-a")}"`);
+      expect(line).toContain(`data-area-effort="${e("id-a")}"`);
+      expect(line).toContain(`>${e("name-a")}</`);
+      expect(line).toContain(stateHtml(h("state")));
+      expect(line).toContain(`class="wiki-sl-effort-more" title="${e("name-d")}"`);
+      expect(line).toContain(`<span class="wiki-sr-only">+1 more: ${e("name-d")}</span>`);
+      expect(list).toContain(`data-area-issue="${e("KEY")}"`);
+      expect(list).toContain(`>${e("KEY")}<`);
+      expect(list).toContain(`<span class="wiki-area-muted">${e("sum")}</span>`);
+      expect(list).toContain(`<span class="wiki-area-via">${e("st")} · ${e("who")} · 1d</span>`);
+      for (const html of [line, list]) expect(html).not.toContain("<b>");
+    }
+    // The unregistered work wiki's name, in the plain effort's title.
+    expect(pageAreasLineHtml(pl, ctx({ effortHref: () => null })).line).toContain(`title="${e("work")} is not in this reader&#39;s wiki list"`);
+  });
 });
 
 describe("the page line (P5)", () => {
@@ -1100,6 +1128,7 @@ describe("the page line (P5)", () => {
     expect(parts.list.startsWith('<div class="wiki-sl-work-list" id="wikiPageWork" data-page-work-list hidden>')).toBe(true);
     expect([...html.matchAll(/data-area-issue="([^"]+)"/g)].map((m) => m[1])).toEqual(Array.from({ length: 10 }, (_, k) => `DEMO-${20 + k}`));
     expect(html).toContain('<p class="wiki-area-empty" data-page-work-more>+2 more</p>');
+    expect(render(line({ issues: [iss("DEMO-1", 1)] }), ctx())).toContain("· 1 open Jira issue</span>");
   });
 
   test("Norwegian: «I arbeid», «åpne Jira-saker» and «+N til»; one issue reads singular", () => {
