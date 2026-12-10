@@ -113,6 +113,11 @@ interface Words {
   connPeople(n: number): string;
   connEfforts(n: number): string;
   connNone: string;
+  /** P5: the fold under a fag page's title, and its count of open issues. */
+  inWork: string;
+  openIssues(n: number): string;
+  inWorkTitle: string;
+  pageEffortsMore(n: number): string;
 }
 
 const WORDS: Record<QuestionLanguage, Words> = {
@@ -173,6 +178,10 @@ const WORDS: Record<QuestionLanguage, Words> = {
     connPeople: (n) => `People (${n})`,
     connEfforts: (n) => `Efforts (${n})`,
     connNone: "None",
+    inWork: "In the works",
+    openIssues: (n) => (n === 1 ? "1 open Jira issue" : `${n} open Jira issues`),
+    inWorkTitle: "The open Jira issues this page cites, whatever their age",
+    pageEffortsMore: (n) => `+${n} more`,
   },
   no: {
     areas: "Områder",
@@ -231,6 +240,10 @@ const WORDS: Record<QuestionLanguage, Words> = {
     connPeople: (n) => `Personer (${n})`,
     connEfforts: (n) => `Innsatser (${n})`,
     connNone: "Ingen",
+    inWork: "I arbeid",
+    openIssues: (n) => (n === 1 ? "1 åpen Jira-sak" : `${n} åpne Jira-saker`),
+    inWorkTitle: "De åpne Jira-sakene siden viser til, uansett alder",
+    pageEffortsMore: (n) => `+${n} til`,
   },
 };
 
@@ -601,7 +614,10 @@ function areaCardHtml(v: AreaView, ctx: AreasCtx, me: string | null, selected: b
   );
 }
 
-function effortNameHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string {
+/** What the links and the issue rows need: the page line (P5) has no area pane around it. */
+type LinkCtx = Pick<AreasCtx, "lang" | "now" | "effortHref" | "keyPage" | "jiraHref">;
+
+function effortNameHtml(e: Pick<AreasEffort, "id" | "name">, ctx: LinkCtx, workWiki: string): string {
   const href = ctx.effortHref(e.id);
   return href
     ? `<a class="wiki-area-effort-link" href="${esc(href)}" data-area-effort="${esc(e.id)}">${esc(e.name)}</a>`
@@ -726,7 +742,7 @@ function effortsColHtml(v: AreaView, ctx: AreasCtx, workWiki: string): string {
 
 /** A key: to Jira when a browse URL is configured, with the wiki's stub page,
  *  where one exists, as a second link; else to the stub, else plain text. */
-function keyHtml(key: string, ctx: AreasCtx): string {
+function keyHtml(key: string, ctx: LinkCtx): string {
   const p = ctx.keyPage(key);
   const jira = ctx.jiraHref(key);
   if (!jira) return p ? `<a class="wiki-ef-plink wiki-area-key" href="${esc(p.href)}" data-relpath="${esc(p.relPath)}">${esc(key)}</a>` : `<span class="wiki-area-key">${esc(key)}</span>`;
@@ -740,7 +756,7 @@ function keyHtml(key: string, ctx: AreasCtx): string {
 /** `fk`: the link's focus key; a key that repeats (one Jira key on several
  *  rows of an effort's page list) gets one scoped to its row. «New tab» is in
  *  the name only: a screen reader reads the title too, as the description. */
-function jiraLinkHtml(key: string, href: string, ctx: AreasCtx, fk = `jira:${key}`): string {
+function jiraLinkHtml(key: string, href: string, ctx: Pick<AreasCtx, "lang">, fk = `jira:${key}`): string {
   const w = areaWords(ctx.lang);
   return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(w.openJira(key))}">${esc(key)}<span class="wiki-sr-only"> ${esc(w.newTab)}</span></a>`;
 }
@@ -778,7 +794,7 @@ function effortPagesHtml(e: AreasEffort, ctx: AreasCtx): string {
   );
 }
 
-function issueLineHtml(i: AreasIssue, ctx: AreasCtx, withStatus: boolean): string {
+function issueLineHtml(i: AreasIssue, ctx: LinkCtx, withStatus: boolean): string {
   const via = [withStatus ? i.status : "", i.assignee ?? "", i.updated && ageDays(i.updated, ctx.now) !== null ? `${ageDays(i.updated, ctx.now)}d` : ""].filter(Boolean).join(" · ");
   return (
     `<div class="wiki-area-line issue" data-area-issue="${esc(i.key)}"><span>${keyHtml(i.key, ctx)} <span class="wiki-area-muted">${esc(cut(i.summary, 70))}</span></span>` +
@@ -910,4 +926,63 @@ export function areaConnHtml(body: AreasGetBody & { map: AreasMap }, ctx: AreasC
   const people = v.people.map((n) => `${peopleHtml([n], body.withoutMe, 1, ctx.lang, true)} <span class="wiki-area-person">${esc(n)}</span>`);
   const efforts = v.efforts.map((e) => `${effortNameHtml(e, ctx, body.map.workWiki.name)} ${stateHtml(e.state)}`);
   return section(w.connPages(pages.length), pages, "pages") + section(w.connPeople(people.length), people, "people") + section(w.connEfforts(efforts.length), efforts, "efforts");
+}
+
+// ── The page line (P5) ────────────────────────────────────────────────
+/** The `areas` field of `GET /api/wiki/page` (`AreasPageLine`, `page-line.ts`). */
+export interface PageAreasLine {
+  workWiki: string;
+  efforts: Pick<AreasEffort, "id" | "name" | "state">[];
+  issues: AreasIssue[];
+  jiraBrowseUrl: string | null;
+}
+
+/** Effort chips on the line; the rest read «+N more» with their names in its title. */
+export const PAGE_LINE_EFFORTS = 3;
+/** Issues in the «I arbeid» fold, as the prototype's page view shows. */
+export const PAGE_LINE_ISSUES = 10;
+
+/** The id of the «I arbeid» list, which its toggle controls. */
+export const PAGE_WORK_LIST_ID = "wikiPageWork";
+
+/** A fag page's line in the status line (D9: the twin chip's row): one chip
+ *  per effort that reaches the page, moving efforts first, then the «I
+ *  arbeid» toggle (`line`), and the open issues it cites, newest first
+ *  (`list`), which `statusLineHtml` places after «Om siden»: opened, the list
+ *  is a row of its own below every control, so nothing above it moves and
+ *  focus order is reading order. Both "" with neither. */
+export function pageAreasLineHtml(line: PageAreasLine, ctx: LinkCtx): { line: string; list: string } {
+  const w = areaWords(ctx.lang);
+  const efforts = line.efforts
+    .map((e, k) => ({ e, k }))
+    .sort((a, b) => (STATE_ORDER[a.e.state] ?? 9) - (STATE_ORDER[b.e.state] ?? 9) || a.k - b.k)
+    .map((x) => x.e);
+  const shown = efforts.slice(0, PAGE_LINE_EFFORTS);
+  const rest = efforts.slice(PAGE_LINE_EFFORTS);
+  const chips =
+    shown
+      .map(
+        (e) =>
+          `<span class="wiki-sl-effort" data-page-effort="${esc(e.id)}"><span aria-hidden="true">◆</span>${effortNameHtml(e, ctx, line.workWiki)}${stateHtml(e.state)}</span>`,
+      )
+      .join("") +
+    // The rest by name in the title, and for a screen reader in the text.
+    (rest.length
+      ? `<span class="wiki-sl-effort-more" title="${esc(rest.map((e) => e.name).join(", "))}"><span aria-hidden="true">${esc(w.pageEffortsMore(rest.length))}</span>` +
+        `<span class="wiki-sr-only">${esc(`${w.pageEffortsMore(rest.length)}: ${rest.map((e) => e.name).join(", ")}`)}</span></span>`
+      : "");
+  const issues = line.issues;
+  const toggle = issues.length
+    ? `<button type="button" class="wiki-sl-work" data-page-work data-fk="page-work" aria-expanded="false" aria-controls="${PAGE_WORK_LIST_ID}" title="${esc(w.inWorkTitle)}">` +
+      `${esc(w.inWork)} <span class="wiki-sl-work-n">· ${esc(w.openIssues(issues.length))}</span></button>`
+    : "";
+  const list = issues.length
+    ? `<div class="wiki-sl-work-list" id="${PAGE_WORK_LIST_ID}" data-page-work-list hidden>${issues
+        .slice(0, PAGE_LINE_ISSUES)
+        .map((i) => issueLineHtml(i, ctx, true))
+        .join("")}` +
+      (issues.length > PAGE_LINE_ISSUES ? `<p class="wiki-area-empty" data-page-work-more>${esc(w.more(issues.length - PAGE_LINE_ISSUES))}</p>` : "") +
+      `</div>`
+    : "";
+  return { line: chips || toggle ? `<span class="wiki-sl-areas" data-page-areas>${chips}${toggle}</span>` : "", list };
 }

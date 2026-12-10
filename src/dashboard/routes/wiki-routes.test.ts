@@ -56,6 +56,7 @@ import { WIKI_LOCK_BASENAME } from "../../wiki/lockfile.ts";
 import { __resetWikiWriteQueueForTest } from "../../wiki/queue.ts";
 import { __setAuthPolicyForTest } from "../../auth/policy.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { __resetAreasPageLineCacheForTest } from "../../wiki/work-map/page-line.ts";
 import { WikiThreadRefused } from "../../db/threads.ts";
 
 /**
@@ -4151,5 +4152,94 @@ describe("GET /api/wiki/page: a target wiki whose index throws", () => {
     const ref = await app.request("/api/wiki/ref?wiki=own&relPath=p.md&ids=d1");
     expect(ref.status).toBe(200);
     expect(((await ref.json()) as { title: string }).title).toBe("P");
+  });
+});
+
+/** The fag page line (plan muninn-fag-wiki-areas, P5): `GET /api/wiki/page`'s
+ *  `areas` field, from the stored areas map through `page-line.ts`. */
+describe("GET /api/wiki/page — the areas page line (P5)", () => {
+  let base: string;
+  let fag: string;
+  let other: string;
+  const issue = (key: string, updated: string) => ({ key, summary: `Task ${key}`, status: "Open", assignee: "Bo Byte", updated });
+  const effort = (id: string, pages: string[]) => ({ id, name: `Effort ${id}`, oneLine: "", state: "active", pages: pages.map((relPath) => ({ relPath, via: ["sister"] })) });
+  const areasMap = JSON.stringify({
+    version: 1,
+    kind: "areas",
+    runAtMs: 2000,
+    windows: { logDays: 45, jiraDays: 60 },
+    workWiki: { name: "work-wiki", runAtMs: 1000 },
+    snapshotAt: null,
+    areas: [{ id: "billing", name: "Billing", pages: ["concepts/Invoice.md"], efforts: [effort("invoices", ["concepts/Invoice.md"])], epics: [], issues: [], people: [], log: [] }],
+    wholeWiki: [effort("sweep", ["concepts/Invoice.md", "concepts/Refund.md"])],
+    pageJira: { "concepts/Invoice.md": [issue("DEMO-1", "2026-01-02T00:00:00Z"), issue("DEMO-2", "2026-02-02T00:00:00Z")] },
+    warnings: [],
+  });
+  const page = async (wiki: string, relPath: string) => {
+    const app = new Hono();
+    registerWikiRoutes(app, {} as Parameters<typeof registerWikiRoutes>[1]);
+    const res = await app.request(`/api/wiki/page?wiki=${wiki}&relPath=${encodeURIComponent(relPath)}`);
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> & { areas?: unknown } };
+  };
+
+  beforeEach(async () => {
+    base = await testTempDir(path.join(tmpdir(), "wiki-page-areas-"));
+    fag = path.join(base, "fag");
+    other = path.join(base, "other");
+    for (const root of [fag, other]) {
+      await mkdir(path.join(root, "concepts"), { recursive: true });
+      await Bun.write(path.join(root, "concepts/Invoice.md"), "---\ntitle: Invoice\n---\n\nBody.\n");
+      await Bun.write(path.join(root, "concepts/Refund.md"), "---\ntitle: Refund\n---\n\nBody.\n");
+      await Bun.write(path.join(root, ".work-map.json"), areasMap);
+    }
+    await Bun.write(path.join(fag, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "areas" } }));
+    __resetWikiCacheForTest();
+    __resetAreasPageLineCacheForTest();
+    __setWikiRegistryForTest([
+      { name: "fag", root: fag, source: "extra" },
+      { name: "other", root: other, source: "extra" },
+    ]);
+  });
+  afterEach(async () => {
+    __resetWikiRegistryForTest();
+    __resetWikiCacheForTest();
+    __resetAreasPageLineCacheForTest();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  test("an areas wiki's page carries its efforts and open issues, newest first, no browse URL configured", async () => {
+    const { status, body } = await page("fag", "concepts/Invoice.md");
+    expect(status).toBe(200);
+    expect(body.areas).toEqual({
+      workWiki: "work-wiki",
+      efforts: [{ id: "invoices", name: "Effort invoices", state: "active" }],
+      issues: [issue("DEMO-2", "2026-02-02T00:00:00Z"), issue("DEMO-1", "2026-01-02T00:00:00Z")],
+      jiraBrowseUrl: null,
+    });
+  });
+
+  test("a page reached only by a wiki-wide effort, with no issue, has no field", async () => {
+    const { status, body } = await page("fag", "concepts/Refund.md");
+    expect(status).toBe(200);
+    expect("areas" in body).toBe(false);
+  });
+
+  test("a wiki that does not declare the areas kind gets no field, though its root holds an areas map", async () => {
+    const { status, body } = await page("other", "concepts/Invoice.md");
+    expect(status).toBe(200);
+    expect("areas" in body).toBe(false);
+  });
+
+  test("an absent or corrupt map: the page is served, with no field", async () => {
+    await rm(path.join(fag, ".work-map.json"));
+    const absent = await page("fag", "concepts/Invoice.md");
+    expect(absent.status).toBe(200);
+    expect(typeof absent.body.html).toBe("string");
+    expect("areas" in absent.body).toBe(false);
+    await Bun.write(path.join(fag, ".work-map.json"), "{ not json");
+    const corrupt = await page("fag", "concepts/Invoice.md");
+    expect(corrupt.status).toBe(200);
+    expect(typeof corrupt.body.html).toBe("string");
+    expect("areas" in corrupt.body).toBe(false);
   });
 });

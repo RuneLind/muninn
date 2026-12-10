@@ -327,7 +327,7 @@ import {
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
 import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
+import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, pageAreasLineFor, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
@@ -1312,7 +1312,13 @@ function placeRetiredBanner(m: WikiListing): void {
  * strip rendered here is the PLACEHOLDER; `loadProvStrip` fills it once the
  * page is on screen.
  */
-export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lang: QuestionLanguage = DEFAULT_QUESTION_LANGUAGE, twins?: WikiPageDetail["twins"]): string {
+export function articleHeadHtml(
+  m: WikiListing,
+  provenancePending?: boolean,
+  lang: QuestionLanguage = DEFAULT_QUESTION_LANGUAGE,
+  twins?: WikiPageDetail["twins"],
+  areas?: WikiPageDetail["areas"],
+): string {
   // Explainer-style subtitle under the H1 for blog pages that declared a
   // `description` (user text → escaped into innerHTML). Non-blog pages are unchanged.
   const subtitle =
@@ -1327,7 +1333,7 @@ export function articleHeadHtml(m: WikiListing, provenancePending?: boolean, lan
     `<div class="wiki-article-head">${retiredBannerHtml(m)}<h1>${esc(displayTitleOf(m))}</h1>${subtitle}` +
     // The quiet header's status line, then «Om siden»: the meta row and the
     // provenance strip, which the lens opens or closes (`setAboutOpen`).
-    statusLineHtml(m, lang, undefined, twins) +
+    statusLineHtml(m, lang, undefined, twins, pageAreasLineFor(areas, lang)) +
     aboutOpenTag() +
     `<div class="wiki-meta-row">` +
     metaChipsHtml(m); // less what the trail and the status line say (D10)
@@ -1574,7 +1580,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       const accentBlock = isBlog ? blogAccentStyleBlock(data.meta) : "";
       document.getElementById("articleWrap")!.innerHTML =
         accentBlock +
-        articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins) +
+        articleHeadHtml(data.meta, data.provenancePending, data.reader?.language ?? DEFAULT_QUESTION_LANGUAGE, data.twins, data.areas) +
         `<div class="${articleClass}">${data.html}</div>`;
       document.getElementById("articleWrap")!.scrollTop = 0;
       // The provenance join runs behind the placeholder, never in front of the

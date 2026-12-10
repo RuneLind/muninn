@@ -25,6 +25,10 @@
  *     a «Uten område» row (and «—» for a map without the field); an effort
  *     opens to its fag pages in place; keys link to the configured Jira
  *     browse URL (plain text without one); `?area=` fills the right panel.
+ *  9. P5: a fag page's status line carries its efforts (a wiki-wide one left
+ *     out) and «I arbeid» with ten open issues, Jira links or plain keys;
+ *     opening the list moves neither its toggle nor «Om siden», and Tab
+ *     leaves it forward.
  *
  * One muninn on its own port over six temp wikis; `WIKI_ANSWER_OWNER` is a
  * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
@@ -133,7 +137,8 @@ function areasMapJson(runAtMs: number, workWiki: string, withUnplaced = false): 
     wholeWiki: [{ ...effort("sweep", "Wiki sweep", "active"), pages: [{ relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-7"] }, { relPath: "concepts/Refund.md", via: ["log", "jira:DEMO-7"] }] }],
     // P4b: issues no area fits, 10 and 40 days before the run (an older map has no field).
     ...(withUnplaced ? { unplaced: [issue("DEMO-8", 10, "Bo Byte", "Open"), issue("DEMO-9", 40, "Di Data", "Open")] } : {}),
-    pageJira: {},
+    // P5: twelve open issues Invoice cites, stored oldest first (DEMO-311); the page line sorts them newest first (DEMO-300).
+    pageJira: { "concepts/Invoice.md": Array.from({ length: 12 }, (_, k) => issue(`DEMO-${311 - k}`, 11 - k, "Bo Byte", "Open")) },
     warnings: [],
   });
 }
@@ -789,4 +794,90 @@ test("a page that fails to load from ?area= leaves no area panel beside its erro
   await expect(page.locator("#articleWrap > .wiki-empty-state")).toBeVisible();
   await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
   await expect(conn).toHaveText("Connections unavailable.");
+});
+
+test("a fag page's status line shows its efforts and «I arbeid» with ten issues; keys link to Jira, plain without a URL (P5)", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&relPath=concepts%2FInvoice.md`);
+  const line = page.locator("#articleWrap .wiki-status-line > [data-page-areas]");
+  // The two billing efforts, moving first; the wiki-wide «Wiki sweep» reaches the page too but is left out.
+  await expect(line.locator("[data-page-effort]")).toHaveCount(2);
+  await expect(line.locator('[data-page-effort="sweep"]')).toHaveCount(0);
+  await expect(line.locator('[data-page-effort="invoices"] a[data-area-effort="invoices"]')).toHaveAttribute("href", `/wiki?wiki=${WORK}&effort=invoices`);
+  const toggle = line.locator("button[data-page-work]");
+  const fold = page.locator("#articleWrap .wiki-status-line > [data-page-work-list]");
+  await expect(toggle).toHaveText("I arbeid · 12 åpne Jira-saker");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(fold).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(fold).toBeVisible();
+  const rows = fold.locator("[data-area-issue]");
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first()).toHaveAttribute("data-area-issue", "DEMO-300");
+  await expect(fold.locator("[data-page-work-more]")).toHaveText("+2 til");
+  const key = rows.first().locator('a[data-area-jira="DEMO-300"]');
+  await expect(key).toHaveAttribute("href", `${BROWSE}DEMO-300`);
+  await expect(key).toHaveAttribute("target", "_blank");
+  await expect(key).toHaveAccessibleName("DEMO-300 (åpnes i ny fane)");
+  await expect(rows.first().locator(".wiki-area-via")).toHaveText(/^Open · Bo Byte · \d+d$/);
+  // Open, the list takes a row of its own below «Om siden», the full width of
+  // the status line (that nothing moves is the next test's).
+  const status = page.locator("#articleWrap .wiki-status-line");
+  const [aboutBox, foldBox, lineBox] = await Promise.all([status.locator(".wiki-about-btn").boundingBox(), fold.boundingBox(), status.boundingBox()]);
+  expect(foldBox!.y).toBeGreaterThan(aboutBox!.y + aboutBox!.height - 1);
+  expect(foldBox!.width).toBeGreaterThan(lineBox!.width - 2);
+  // A page with no effort and no open issue draws nothing.
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&relPath=sources%2Fjira%2FDEMO-100.md`);
+  await expect(page.locator("#articleWrap .wiki-status-line")).toHaveCount(1);
+  await expect(page.locator("#articleWrap [data-page-areas]")).toHaveCount(0);
+  // English chrome, no browse URL and an unregistered work wiki: plain keys and plain effort names.
+  await page.goto(`${BASE}/wiki?wiki=${EN}&relPath=concepts%2FInvoice.md`);
+  const en = page.locator("#articleWrap .wiki-status-line > [data-page-areas]");
+  await expect(en.locator("button[data-page-work]")).toHaveText("In the works · 12 open Jira issues");
+  await expect(en.locator("a[data-area-effort]")).toHaveCount(0);
+  await expect(en.locator('[data-page-effort="invoices"] .wiki-area-effort-text')).toHaveText("Invoice rework");
+  await en.locator("button[data-page-work]").click();
+  const enList = page.locator("#articleWrap .wiki-status-line > [data-page-work-list]");
+  await expect(enList.locator("a[data-area-jira]")).toHaveCount(0);
+  await expect(enList.locator('[data-area-issue="DEMO-300"] .wiki-area-key')).toHaveText("DEMO-300");
+});
+
+test("«I arbeid» opens and closes without moving its toggle or «Om siden» at three widths (P5 fix round 1)", async ({ page }) => {
+  const toggle = page.locator('#articleWrap .wiki-status-line [data-fk="page-work"]');
+  const about = page.locator("#articleWrap .wiki-status-line .wiki-about-btn");
+  const boxes = async () => {
+    const [t, a] = await Promise.all([toggle.boundingBox(), about.boundingBox()]);
+    return { toggle: t, about: a };
+  };
+  // Wide enough that the line fits one row, a common laptop width, and a narrow one.
+  for (const width of [1800, 1280, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${BASE}/wiki?wiki=${FAG}&relPath=concepts%2FInvoice.md`);
+    await expect(page.locator("#articleWrap [data-area-issue]").first()).toBeHidden();
+    const closed = await boxes();
+    await toggle.click();
+    await expect(page.locator("#articleWrap [data-area-issue]").first()).toBeVisible();
+    expect({ width, ...(await boxes()) }).toEqual({ width, ...closed });
+    await toggle.click();
+    await expect(page.locator("#articleWrap [data-area-issue]").first()).toBeHidden();
+    expect({ width, ...(await boxes()) }).toEqual({ width, ...closed });
+  }
+});
+
+test("Tab from the last «I arbeid» key moves forward on screen, never back up to «Om siden» (P5 fix round 1)", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&relPath=concepts%2FInvoice.md`);
+  await page.locator('#articleWrap .wiki-status-line [data-fk="page-work"]').click();
+  const lastKey = page.locator("#articleWrap [data-area-issue] a.wiki-area-key").last();
+  await lastKey.focus();
+  await page.keyboard.press("Tab");
+  // Both boxes read in one frame: the Tab may scroll the article.
+  const next = await page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    const keys = document.querySelectorAll("#articleWrap [data-area-issue] a.wiki-area-key");
+    const key = keys[keys.length - 1]!.getBoundingClientRect();
+    return { tag: el?.tagName ?? "", isAbout: !!el?.classList.contains("wiki-about-btn"), top: el ? el.getBoundingClientRect().top : -1, keyBottom: key.bottom };
+  });
+  expect(next.isAbout).toBe(false);
+  expect(next.tag).not.toBe("BODY");
+  expect(next.top).toBeGreaterThanOrEqual(next.keyBottom - 1);
 });

@@ -101,7 +101,11 @@ const deps: AreasDeps = {
   currentStartUrl: () => `/wiki?wiki=${wiki}`,
   applyPendingPages: () => {},
   renderList,
-  registeredWikis: () => [],
+  // As the shell reads it: the picker's options (none on most tests' pages).
+  registeredWikis: () => {
+    const sel = document.getElementById("wikiSelect") as HTMLSelectElement | null;
+    return sel ? Array.from(sel.options, (o) => o.value).filter(Boolean) : [];
+  },
   goToStart: () => {
     wentHome++;
   },
@@ -580,5 +584,40 @@ test("a Jira key that repeats across rows and efforts keeps focus on the same ro
     await railRepaintKeepingFocus();
     expect(document.activeElement === key).toBe(false);
     expect(railSpot()).toBe(`${effort}|${rel}|DEMO-1`);
+  }
+});
+
+// ── The page line (P5), from `GET /api/wiki/page`'s `areas` field ─────────
+const pageLine = (over: Record<string, unknown> = {}) => ({
+  workWiki: "demo-work",
+  efforts: [{ id: "tidy", name: "Tidy up", state: "active" }],
+  issues: [{ key: "DEMO-7", summary: "Task seven", status: "Open", assignee: "Bo Byte", reporter: "Cy Cache", updated: utc(Date.now() - DAY) }],
+  jiraBrowseUrl: null,
+  ...over,
+});
+const lineFor = (l: unknown) => ctl.pageAreasLineFor(l as never, "en");
+
+test("page line: a missing or malformed areas field draws nothing", () => {
+  for (const bad of [undefined, null, "x", {}, pageLine({ efforts: "x" }), pageLine({ issues: { length: 1 } }), pageLine({ efforts: undefined }), pageLine({ issues: null })]) {
+    expect(lineFor(bad)).toEqual({ line: "", list: "" });
+  }
+});
+
+test("page line: an effort links to the work wiki only when the picker offers it, by the picker's spelling", () => {
+  const plain = lineFor(pageLine()).line;
+  expect(plain).not.toContain("wiki-area-effort-link");
+  expect(plain).toContain('<span class="wiki-area-effort-text" data-area-effort="tidy"');
+  document.body.insertAdjacentHTML("afterbegin", '<select id="wikiSelect"><option value="">-</option><option value="demo-fag">demo-fag</option><option value="Demo-Work">Demo-Work</option></select>');
+  expect(lineFor(pageLine()).line).toContain('<a class="wiki-area-effort-link" href="/wiki?wiki=Demo-Work&amp;effort=tidy" data-area-effort="tidy">Tidy up</a>');
+});
+
+test("page line: keys link to Jira only with an http(s) browse URL; a javascript: URL gives plain-text keys", () => {
+  const linked = lineFor(pageLine({ jiraBrowseUrl: "https://jira.example.test/browse/" })).list;
+  expect(linked).toContain('href="https://jira.example.test/browse/DEMO-7"');
+  for (const url of ["javascript:alert(1)//", "data:text/html,x", 42]) {
+    const { list: l } = lineFor(pageLine({ jiraBrowseUrl: url }));
+    expect(l).toContain('<span class="wiki-area-key">DEMO-7</span>');
+    expect(l).not.toContain("data-area-jira");
+    expect(l).not.toContain("href=");
   }
 });

@@ -226,6 +226,24 @@ describe("wiki read slice — routes", () => {
     expect("areasWiki" in slice).toBe(false);
   });
 
+  test("the areas page line (P5): the full page route carries it, the read slice's never does", async () => {
+    await Bun.write(path.join(ro, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "areas" } }));
+    await Bun.write(
+      path.join(ro, ".work-map.json"),
+      JSON.stringify({
+        version: 1, kind: "areas", runAtMs: 2, windows: { logDays: 45, jiraDays: 60 }, workWiki: { name: "w", runAtMs: 1 }, snapshotAt: null,
+        areas: [], wholeWiki: [], pageJira: { "Widgets.md": [{ key: "DEMO-1", summary: "Task", status: "Open" }] }, warnings: [],
+      }),
+    );
+    __resetWikiCacheForTest();
+    const full = (await (await appFor("default").request("/api/wiki/page?wiki=rowiki&relPath=Widgets.md")).json()) as Record<string, unknown>;
+    expect((full.areas as { issues: unknown[] }).issues).toHaveLength(1);
+    __resetWikiCacheForTest();
+    const slice = (await (await appFor("nais").request("/api/wiki/page?wiki=rowiki&relPath=Widgets.md")).json()) as Record<string, unknown>;
+    expect(typeof slice.html).toBe("string");
+    expect("areas" in slice).toBe(false);
+  });
+
   test("default (control): both wikis are served and listed", async () => {
     const app = appFor("default");
     expect((await app.request("/api/wiki/page?wiki=rwwiki&name=Widgets")).status).toBe(200);
