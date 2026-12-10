@@ -155,7 +155,7 @@ describe("slice R: counts, the change box, the recommendation and readable passa
     const dates = (h: string) => [...h.matchAll(/data-stale-date>([^<]*)</g)].map((m) => m[1]);
 
     test("1: an external URL or a same-stem page in another folder is not this page; a relative link that resolves to it is", () => {
-      for (const t of ["[docs](https://example.com/foo)", "[docs](//example.com/foo.md)", "[x](../archive/foo.md)", "[x](foo.html)", "[[archive/foo]]", "[x](/plans/foo.md)"]) {
+      for (const t of ["[docs](https://example.com/foo)", "[docs](//example.com/foo.md)", "[x](../archive/foo.md)", "[x](foo.html)", "[[archive/foo]]", "[x](/plans/foo.md)", "[x](mailto:/../foo.md)"]) {
         expect([t, selfMarks(stalePassageHtml(t, self, from))]).toEqual([t, 0]);
       }
       expect(selfMarks(stalePassageHtml("[the docs](https://example.com/guide/index.html)", { relPath: "plans/index.md", title: "I" }, from))).toBe(0);
@@ -189,6 +189,8 @@ describe("slice R: counts, the change box, the recommendation and readable passa
       const hostile = stalePassageHtml("<script>a</script> [<script>](foo.md) `<b>` [[x|<i>]]", self, from);
       expect(hostile).not.toMatch(/<script|<b>|<i>/);
       expect(hostile).toContain("→ &lt;script&gt;");
+      // Text before a date or code mark is escaped too.
+      expect(stalePassageHtml("<img src=x> 23.10 <i>`c`", self, from)).not.toMatch(/<img|<i>/);
     });
 
     // Parity (D37): the dates marked are exactly the dates the claim rule reads,
