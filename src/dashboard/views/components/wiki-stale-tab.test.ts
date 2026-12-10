@@ -307,3 +307,138 @@ describe("fix round 1 batch 4: a compact change box and one tone", () => {
     }
   });
 });
+
+// Fix round 2 batch 2: Check's bar shows only when Check has a page to read,
+// each fix names what it disagrees with, and an `unsure` page asks the reader
+// in every state.
+describe("fix round 2 batch 2: the bar, the wording and the reader's step", () => {
+  const AT = Date.UTC(2026, 11, 7, 12);
+  const PAGE = "plans/hub.md";
+  type Kind = "none" | "unsure" | "staleEdit" | "staleNoEdit" | "inReview" | "true" | "notStatus" | "fixed";
+  const KINDS: Kind[] = ["none", "unsure", "staleEdit", "staleNoEdit", "inReview", "true", "notStatus", "fixed"];
+  const mk = (kind: Kind, i: number): StaleLinkingView => {
+    const base = { relPath: `notes/${kind}${i}.md`, title: `${kind}${i}`, bucket: "toCheck", passages: [{ line: 3, text: "see [[hub]] on 23.05", claim: "date" }] } as StaleLinkingView;
+    const model = (verdict: string, edit: unknown) => ({ ...base, verdict: { verdict, checkedBy: "model:jarvis", edit } }) as StaleLinkingView;
+    switch (kind) {
+      case "none": return base;
+      case "unsure": return model("unsure", null);
+      case "staleEdit": return model("stale", { old: `old${i}`, new: "new" });
+      case "staleNoEdit": return model("stale", null);
+      case "inReview": return model("stale", { old: `rev${i}`, new: "new" });
+      case "true": return { ...base, verdict: { verdict: "true", checkedBy: "reader" } } as StaleLinkingView;
+      case "notStatus": return { ...base, verdict: { verdict: "not-status", checkedBy: "reader" } } as StaleLinkingView;
+      case "fixed": return { ...base, bucket: "changedSince", verdict: { verdict: "fixed", checkedBy: "reader" } } as StaleLinkingView;
+    }
+  };
+  const HIT = { line: 7, target: "plans/p.mdx", said: ["proposed"], now: "shipped", text: "- [[plans/p]] proposed", confirmation: { verdict: "stale", edit: { old: "proposed", new: "shipped" } } };
+  const build = (kinds: Kind[], o: { lines?: number; readonly?: "root" } = {}): StaleReportView => {
+    const rows = kinds.map(mk);
+    const edits = rows.filter((l, i) => kinds[i] === "inReview").map((l) => ({ kind: "passage", page: l.relPath, link: PAGE, old: (l.verdict!.edit as { old: string }).old }));
+    return {
+      page: { relPath: PAGE, title: "The Hub" },
+      hits: (o.lines ? [HIT] : []) as never,
+      buckets: { changedAtMs: AT, counts: { toCheck: rows.filter((l) => l.bucket === "toCheck").length }, linking: rows },
+      ...(edits.length ? { inReview: { fixes: edits.length, edits } } : {}),
+      ...(o.readonly ? { readonly: o.readonly } : {}),
+    };
+  };
+  const recOf = (html: string) => html.match(/<div class="wiki-stale-rec[^"]*" data-stale-rec="[^"]+"><div>([\s\S]*?)<\/div>/)?.[1] ?? "";
+  /** The line a finished Check leaves for `r`, streamed through the controller's tally. */
+  const leftLine = (r: StaleReportView): string => {
+    const t = tab.staleCheckTally(r);
+    const rows = r.buckets!.linking.filter((l) => l.bucket === "toCheck");
+    tab.tallyStaleCheckFrame(t, "start", { toCheck: rows.length });
+    for (const l of rows) if (l.verdict) tab.tallyStaleCheckFrame(t, "verdict", { verdict: l.verdict.verdict });
+    return tab.staleCheckTallyLine(t);
+  };
+
+  test("finding 1: an all-`unsure` page with the line Check left shows no Check button", () => {
+    const html = staleBodyHtml(build(["unsure"]), { progress: "0 of 1 checked · 1 unsure" });
+    expect(html).toContain('data-stale-rec="read"');
+    expect(html).not.toContain(">Check again</button>");
+    expect(html).not.toContain('id="wikiStaleCheckBtn"');
+  });
+
+  test("finding 2: a stale status line and an out-of-date page each name what they disagree with", () => {
+    const rec = recOf(staleBodyHtml(build(["staleEdit"], { lines: 1 })));
+    expect(rec).toContain("<b>Fix 1 stale status line and 1 page.</b>");
+    expect(rec).toContain("The status line no longer matches the status of the page it names, and the linking page no longer agrees with this change");
+    expect(rec).not.toContain("They no longer agree with this change");
+    const many = recOf(staleBodyHtml(build(["staleEdit", "staleNoEdit"], { lines: 1 })));
+    expect(many).toContain("The status line no longer matches the status of the page it names, and the 2 linking pages no longer agree with this change");
+  });
+
+  test("finding 3: an out-of-date page beside an `unsure` one asks the reader to mark it, and offers no Check", () => {
+    const html = staleBodyHtml(build(["staleEdit", "unsure"]), { progress: "1 of 2 checked · 1 unsure" });
+    expect(html).toContain('data-stale-rec="fix"');
+    expect(recOf(html)).toContain("Check read 1 and could not tell: read it against the change above and mark it Still true or Not a status.");
+    expect(recOf(html)).not.toContain("still unchecked");
+    expect(html).not.toContain(">Check again</button>");
+    expect(html).not.toContain('id="wikiStaleCheckBtn"');
+  });
+
+  test("Check's tally counts a streamed `unsure` verdict apart, and a fixed page as settled like the meter", () => {
+    const t = tab.staleCheckTally(build(["fixed"]));
+    tab.tallyStaleCheckFrame(t, "start", { toCheck: 3 });
+    tab.tallyStaleCheckFrame(t, "verdict", { verdict: "unsure" });
+    tab.tallyStaleCheckFrame(t, "verdict", { verdict: "true" });
+    tab.tallyStaleCheckFrame(t, "error", { message: "x" });
+    expect(tab.staleCheckTallyLine(t)).toBe("2 of 4 checked · 1 unsure · 1 failed");
+  });
+
+  test("a read-only root in the `read` state names no control: no mark step, no Check", () => {
+    const html = staleBodyHtml(build(["unsure", "true"], { readonly: "root" }));
+    expect(html).toContain('data-stale-rec="read"');
+    const rec = recOf(html);
+    expect(rec).toContain("<b>Read the passage.</b>");
+    expect(rec).toContain("read-only on this instance");
+    expect(rec).not.toContain("mark it Still true");
+    expect(html).not.toContain('id="wikiStaleCheckBtn"');
+  });
+
+  test("over the state space the recommendation, the Check button, the bar and the meter agree", () => {
+    const combos: Kind[][] = [];
+    for (let a = 0; a < KINDS.length; a++) for (let b = a; b < KINDS.length; b++) {
+      combos.push([KINDS[a]!, KINDS[b]!]);
+      for (let c = b; c < KINDS.length; c++) combos.push([KINDS[a]!, KINDS[b]!, KINDS[c]!]);
+    }
+    const bad: string[] = [];
+    let states = 0;
+    for (const kinds of combos) for (const lines of [0, 1]) for (const readonly of [undefined, "root"] as const) for (const checking of [false, true]) for (const withProgress of [false, true]) {
+      states++;
+      const r = build(kinds, { lines, readonly });
+      const html = staleBodyHtml(r, { checking, ...(withProgress ? { progress: leftLine(r) } : {}) });
+      const rec = recOf(html);
+      const ro = readonly === "root";
+      const id = `${kinds.join("+")} lines=${lines} ro=${ro} checking=${checking} progress=${withProgress}`;
+      const fail = (why: string) => bad.push(`${id}: ${why}`);
+      const btn = html.match(/<button[^>]*id="wikiStaleCheckBtn"[^>]*>([^<]*)<\/button>/);
+      const unread = kinds.filter((k) => k === "none").length;
+      // The button: only while a page has no verdict, or while Check runs; never «Check again».
+      if (!!btn !== (unread > 0 || checking)) fail(`button ${btn ? "shown" : "missing"} with ${unread} unread`);
+      if (btn && btn[1] !== (checking ? "Checking…" : `Check ${unread} page${unread === 1 ? "" : "s"}`)) fail(`button reads «${btn[1]}»`);
+      // The recommendation names only controls the tab renders, and none on a read-only root.
+      if (/Run Check|let Check read/.test(rec) && (ro || !btn)) fail("names Check");
+      if (/open the Draft fix/.test(rec) && (ro || !html.includes("data-stale-apply"))) fail("names the Draft fix");
+      if (/mark it Still true or Not a status/.test(rec) && (ro || !/data-stale-verdict="true" data-kind="passage"/.test(html))) fail("names the mark step");
+      if (/in review in the Gardener/.test(rec) && !html.includes("data-stale-in-review")) fail("names a fix in review");
+      if (ro && /Apply|Send to Gardener|Run Check|mark it/.test(rec.replace(/<b>[^<]*<\/b>/, "").replace(/This wiki is read-only[^]*$/, ""))) fail("names an action on a read-only root");
+      // Each unsure page gets the reader's step (none on a read-only root).
+      const unsure = kinds.filter((k) => k === "unsure").length;
+      if (unsure && !ro && !rec.includes("mark it Still true or Not a status")) fail("no mark step for an unsure page");
+      // The bar's numbers are the meter's, and the head's open count too.
+      const meter = html.match(/<span>(\d+) agree · (\d+) out of date · (\d+) unchecked<\/span>/);
+      if (!meter) { fail("no meter"); continue; }
+      const [agree, out, unchecked] = meter.slice(1).map(Number) as [number, number, number];
+      const bar = html.match(/id="wikiStaleProgress">(\d+) of (\d+) checked(?: · (\d+) unsure)?</);
+      if (bar) {
+        const [checked, total, u] = [Number(bar[1]), Number(bar[2]), Number(bar[3] ?? 0)];
+        if (checked !== agree + out || total !== agree + out + unchecked || u !== unsure) fail(`bar ${bar[0]} vs meter ${meter[0]}`);
+      }
+      const head = html.match(/data-stale-open="(\d+)"/);
+      if (Number(head?.[1]) !== lines + out + unchecked) fail(`head ${head?.[1]} vs meter`);
+    }
+    expect(bad.slice(0, 20)).toEqual([]);
+    expect(states).toBe(156 * 16);
+  });
+});

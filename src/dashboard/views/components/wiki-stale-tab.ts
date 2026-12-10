@@ -533,6 +533,26 @@ export function staleCheckProgress(p: { checked: number; unsure: number; total: 
   return `${p.checked - p.unsure} of ${p.total} checked` + (p.unsure ? ` · ${p.unsure} unsure` : "") + (p.failed ? ` · ${p.failed} failed` : "");
 }
 
+/** Check's running count, kept by the controller as the stream arrives.
+ *  `outside` is the `fixed` pages in Changed since: Check never streams them,
+ *  but the meter counts them as agreeing, so the line does too. */
+export interface StaleCheckTally { checked: number; unsure: number; total: number; failed: number; outside: number }
+export function staleCheckTally(r: StaleReportView | null): StaleCheckTally {
+  const outside = (r?.buckets?.linking ?? []).filter((l) => l.bucket !== "toCheck" && l.verdict?.verdict === "fixed").length;
+  return { checked: 0, unsure: 0, total: 0, failed: 0, outside };
+}
+/** Fold one Check stream frame into the tally. */
+export function tallyStaleCheckFrame(t: StaleCheckTally, event: string, d: Record<string, unknown>): void {
+  if (event === "start") t.total = Number(d.toCheck) || 0;
+  else if (event === "verdict") {
+    t.checked++;
+    if (d.verdict === "unsure") t.unsure++;
+  } else if (event === "error") t.failed++;
+}
+export function staleCheckTallyLine(t: StaleCheckTally): string {
+  return staleCheckProgress({ checked: t.checked + t.outside, unsure: t.unsure, total: t.total + t.outside, failed: t.failed });
+}
+
 const READONLY_NOTE = "This wiki is read-only on this instance, so Check, Still true, Not a status, Apply and Send to Gardener do not run here: do them where this wiki is written.";
 
 /** The recommendation's text for the open states (fix round 1): it names only
@@ -564,9 +584,18 @@ function recText(state: StaleRecState, c: StalePageCounts, r: StaleReportView, x
   const what = [c.staleLines ? plural(c.staleLines, "stale status line") : "", c.outOfDate ? plural(c.outOfDate, "page") : ""].filter(Boolean).join(" and ");
   const one = c.staleLines + c.outOfDate === 1;
   // A status line disagrees with the page it names; a linking page with this change.
-  const agrees = c.outOfDate ? `${one ? "It no longer agrees" : "They no longer agree"} with this change` : `${one ? "It no longer matches" : "They no longer match"} the status of the page ${one ? "it names" : "they name"}`;
+  const linesSay = c.staleLines === 1 ? "the status line no longer matches the status of the page it names" : `the ${c.staleLines} status lines no longer match the status of the pages they name`;
+  const pagesSay = c.outOfDate === 1 ? "the linking page no longer agrees with this change" : `the ${c.outOfDate} linking pages no longer agree with this change`;
+  const agrees =
+    c.staleLines && c.outOfDate
+      ? `T${linesSay.slice(1)}, and ${pagesSay}`
+      : c.outOfDate
+        ? `${one ? "It no longer agrees" : "They no longer agree"} with this change`
+        : `${one ? "It no longer matches" : "They no longer match"} the status of the page ${one ? "it names" : "they name"}`;
+  // The open pages besides: unread ones for Check, `unsure` ones for the reader.
+  const tail = (unread ? ` ${unread} still unchecked.` : "") + (x.unsure ? ` Check read ${x.unsure} and could not tell: ${ro ? `read ${x.unsure === 1 ? "it" : "each"} against the change above` : unsureWords(x.unsure)}.` : "");
   let text = `<b>Fix ${what}.</b> `;
-  if (ro) text += `${agrees}. ${READONLY_NOTE}`;
+  if (ro) return `${text}${agrees}.${tail} ${READONLY_NOTE}`;
   else {
     // Per item: a Draft fix with Apply and Send, a fix already in review, or no draft at all.
     type Item = { name: string; k: "draft" | "review" | "hand" };
@@ -589,7 +618,7 @@ function recText(state: StaleRecState, c: StalePageCounts, r: StaleReportView, x
     if (review) acts.push(`${review} already ${review === 1 ? "is" : "are"} in review in the Gardener`);
     text += `${agrees}${acts.length ? ": " + acts.join("; ") : ""}.`;
   }
-  return text + (c.unchecked ? ` ${c.unchecked} still unchecked.` : "");
+  return text + tail;
 }
 
 /**
@@ -648,22 +677,24 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
   const day = typeof r.buckets.changedAtMs === "number" ? staleDayMonth(r.buckets.changedAtMs) : "";
   const total = Math.max(toCheckRows.length, toCheck) + fixedRows.length;
   if (total || opts.checking) {
-    // The bar counts as the meter does: «checked» is agree or out of date; the rest is unchecked.
-    const answered = toCheckRows.filter((l) => staleOpenState(l.verdict?.verdict) !== "unchecked").length;
+    // The bar counts as the meter does: «checked» is agree (Changed since's `fixed` too) or out of date.
+    const answered = (counts.settled ?? 0) + counts.outOfDate;
     const unread = Math.max(0, counts.unchecked - unsure);
     const left = opts.capLeft ?? 0;
     const checkbar =
       `<div class="wiki-stale-checkbar"><button type="button" class="wiki-stale-btn primary" id="wikiStaleCheckBtn" data-stale-check data-stale-page="${esc(page)}"${opts.checking ? " disabled" : ""}>` +
-      `${opts.checking ? "Checking…" : unread ? `Check ${plural(unread, "page")}` : "Check again"}</button>` +
-      `<span class="wiki-stale-progress" id="wikiStaleProgress">${esc(opts.progress ?? (answered || unsure ? staleCheckProgress({ checked: answered + unsure, unsure, total: toCheck }) : ""))}</span></div>` +
+      `${opts.checking ? "Checking…" : `Check ${plural(unread, "page")}`}</button>` +
+      `<span class="wiki-stale-progress" id="wikiStaleProgress">${esc(opts.progress ?? (answered || unsure ? staleCheckProgress({ checked: answered + unsure, unsure, total: answered + counts.unchecked }) : ""))}</span></div>` +
       (left > 0
         ? `<div class="wiki-stale-note wiki-stale-cap" data-stale-cap="${left}">Check makes at most ${opts.capCalls ?? 10} calls at a time: ${left} page${left === 1 ? "" : "s"} still to check. Check again for the rest.</div>`
         : "");
     // ONE recommendation, by the open counts (D37); Check's bar rides along
-    // while a page is unread or out of date, and while it runs — not when only
-    // `unsure` pages are open, which Check would not read again.
+    // while a page has no verdict, and while Check runs. Check never asks
+    // again about a cached verdict, so with none unread there is nothing for
+    // it to do: a finished run's line does not bring the bar back (the meter
+    // carries the same numbers).
     const rec = recText(state, counts, r, { unsure, outRows: toCheckRows.filter((l) => staleOpenState(l.verdict?.verdict) === "outOfDate"), total, day });
-    const bar = (state !== "done" && state !== "read") || opts.checking || opts.progress ? checkbar : "";
+    const bar = unread > 0 || opts.checking ? checkbar : "";
     html += `<div class="wiki-stale-rec rec-${state}" data-stale-rec="${state}"><div>${rec}</div>${bar}</div>`;
     // The meter: agree · out of date · unchecked.
     const settled = counts.settled ?? 0;

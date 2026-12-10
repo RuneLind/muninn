@@ -10,7 +10,7 @@
  * `toggle` listener stood. This module never imports the shell: what it reads
  * and calls there arrives through {@link StaleDeps}.
  */
-import { confirmedHits, STALE_SHELL_HTML, staleBodyHtml, staleCheckProgress, staleCounts, staleFixKey, staleFixResultNotice, staleTabBadge, type StaleNotice, type StalePageCounts, type StaleReportView, type StaleVerdictView } from "./wiki-stale-tab.ts";
+import { confirmedHits, STALE_SHELL_HTML, staleBodyHtml, staleCheckTally, staleCheckTallyLine, staleCounts, staleFixKey, staleFixResultNotice, staleTabBadge, tallyStaleCheckFrame, type StaleNotice, type StalePageCounts, type StaleReportView, type StaleVerdictView } from "./wiki-stale-tab.ts";
 import { placeStaleMarks } from "./wiki-stale-marks.ts";
 import { makeStatusDateLoader, statusDatePillHtml } from "./wiki-status-date.ts";
 import { paintSlot, placeHeadFlags } from "./wiki-quiet-header.ts";
@@ -216,10 +216,8 @@ export async function runStaleCheckClient(relPath: string): Promise<void> {
   staleRowErrors = {};
   staleCapLeft = 0;
   renderStale();
-  let checked = 0;
-  let unsure = 0;
-  let failed = 0;
-  let total = 0;
+  // The count the meter shows: `fixed` pages in Changed since, which Check never streams, agree.
+  const tally = staleCheckTally(staleReport);
   try {
     const res = await fetch("/api/wiki/stale/check", {
       method: "POST",
@@ -244,23 +242,20 @@ export async function runStaleCheckClient(relPath: string): Promise<void> {
       try { d = JSON.parse(frame.data) as Record<string, unknown>; } catch { return; }
       if (!mine()) return;
       const rel = String(d.relPath ?? "");
+      tallyStaleCheckFrame(tally, frame.event, d);
       if (frame.event === "start") {
-        total = Number(d.toCheck) || 0;
         staleCapLeft = Number(d.left) || 0;
         staleCapCalls = Number(d.toCall) > 0 && staleCapLeft > 0 ? Number(d.toCall) : staleCapCalls;
       } else if (frame.event === "verdict") {
-        checked++;
-        if (d.verdict === "unsure") unsure++;
         delete staleRowErrors[rel];
         const l = staleReport?.buckets?.linking.find((x) => x.relPath === rel);
         if (l) l.verdict = { verdict: d.verdict, reason: d.reason, edit: d.edit } as StaleVerdictView;
       } else if (frame.event === "error") {
         // A failed call is not a checked page (A12): the row says why.
-        failed++;
         staleRowErrors[rel] = String(d.message ?? "the check call failed");
       } else if (frame.event === "done") staleCapLeft = Number(d.left) || 0;
       if (frame.event === "app_error") staleProgress = String(d.message ?? "Check failed");
-      else staleProgress = staleCheckProgress({ checked, unsure, total, failed });
+      else staleProgress = staleCheckTallyLine(tally);
       renderStale();
     });
     for (;;) {
