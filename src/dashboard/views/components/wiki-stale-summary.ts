@@ -22,6 +22,7 @@ import {
   staleDayMonth,
   staleLinesUnknown,
   staleOpenToken,
+  staleTone,
   staleWarns,
   toCheckUnknown,
   type StalePageCounts,
@@ -83,7 +84,7 @@ export function staleRailBadgeHtml(c: StalePageCounts | undefined): string {
   const stale = !!c && staleCountsShown(c);
   if (!c || (!stale && !review)) return "";
   const unknown = c.verdicts === "unavailable";
-  const warn = stale && staleWarns(c);
+  const warn = stale && staleTone(c) === "warn";
   const words = [stale ? staleCountsText(c).replace(/^⚠ /, "") : "", review ? `${inReviewText(review)} in the Gardener` : ""].filter(Boolean).join(" · ");
   return (
     `<span class="wiki-stale-rail${stale ? (warn ? "" : " unchecked-only") : " review-only"}${unknown ? " unavailable" : ""}" data-stale-rail="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""}${review ? ` data-stale-review="${review}"` : ""} title="${esc(words)}">` +
@@ -142,11 +143,13 @@ export function stalePillHtml(r: StaleReportView | null | undefined, lang: Quest
   // `none` already implies known verdicts; the check stays so the rule reads as D8 states it.
   const zero = none && !unknown && !settled;
   const w = ((zero || settled) && PILL_WORDS[lang]) || PILL_WORDS.en;
+  // One tone with the tab badge and the rail: unchecked pages alone are work, not a warning.
+  const open = staleTone(c) === "open";
   const day = c.changedAtMs !== undefined ? staleDayMonth(c.changedAtMs) : "";
   const title = zero ? `${w.zero} · ${w.toCheck(c.toCheck)} · ${w.open}` : settled ? `${w.agreeTitle(day)} · ${w.open}` : w.open;
   const text = zero ? w.zero : settled ? w.agree(c.settled ?? 0, day) : staleCountsText(c);
   return (
-    `<button type="button" class="wiki-stale-pill${none ? " none" : ""}${settled ? " settled" : ""}" data-stale-pill="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="${esc(title)}">` +
+    `<button type="button" class="wiki-stale-pill${none ? " none" : ""}${settled ? " settled" : ""}${open ? " unchecked-only" : ""}" data-stale-pill="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="${esc(title)}">` +
     esc(text) +
     (review ? ` <span class="wiki-stale-pill-review" data-stale-pill-review="${review}">⧗ ${esc(w.inReview(review))}</span>` : "") +
     `</button>`
@@ -247,6 +250,7 @@ export function wikiStaleSummaryStyles(): string {
     .wiki-stale-rail-review, .wiki-stale-pill-review { white-space: nowrap; }
     .wiki-stale-pill-slot:empty { display: none; }
     .wiki-stale-pill { font: inherit; font-size: 11.5px; padding: 1px 8px; border-radius: 10px; cursor: pointer; border: 1px solid color-mix(in srgb, var(--status-warning) 55%, transparent); background: color-mix(in srgb, var(--status-warning) 14%, transparent); color: var(--text-primary); }
+    .wiki-stale-pill.unchecked-only { border-color: var(--border-secondary); background: color-mix(in srgb, var(--text-dim) 12%, transparent); }
     .wiki-stale-pill.none { border-color: var(--border-primary); background: transparent; color: var(--text-dim); }
     .wiki-stale-pill.settled { border-color: color-mix(in srgb, var(--status-success) 40%, transparent); }
     .wiki-stale-pill:hover { border-color: var(--accent); }

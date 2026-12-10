@@ -148,6 +148,7 @@ function renderStale(): void {
   if (badge) {
     const b = staleTabBadge(staleReport);
     badge.textContent = b.text;
+    badge.classList.toggle("unchecked-only", b.tone === "open");
     badge.parentElement?.setAttribute("title", b.tabTitle);
   }
   paintStaleSurfaces();

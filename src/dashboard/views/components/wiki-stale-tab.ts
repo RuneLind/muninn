@@ -139,6 +139,15 @@ export function staleWarns(c: StalePageCounts): boolean {
   return c.staleLines > 0 || c.outOfDate > 0 || c.verdicts === "unavailable" || openUnknown(c);
 }
 
+/** One tone for the pill, the tab badge and the rail badge: `warn` when
+ *  something is wrong ({@link staleWarns}), `open` for unchecked pages alone
+ *  (work, shown in a neutral tint), `quiet` when nothing is open. */
+export type StaleTone = "warn" | "open" | "quiet";
+export function staleTone(c: StalePageCounts): StaleTone {
+  if (!staleCountsShown(c)) return "quiet";
+  return staleWarns(c) ? "warn" : "open";
+}
+
 const OSLO_DAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Oslo", day: "2-digit", month: "2-digit" });
 /** `DD.MM` in Oslo, the wikis' timezone. */
 export function staleDayMonth(ms: number): string {
@@ -235,11 +244,11 @@ export const STALE_TAB_TITLE = "Stale: what a change to this page may have made 
  *  lines, linking pages out of date and unchecked), or "" when nothing is
  *  open. `tabTitle` is the tab's tooltip: {@link STALE_TAB_TITLE}, then the
  *  counts in words when there are any. */
-export function staleTabBadge(r: StaleReportView | null | undefined): { text: string; title: string; tabTitle: string } {
+export function staleTabBadge(r: StaleReportView | null | undefined): { text: string; title: string; tabTitle: string; tone: StaleTone } {
   const c = staleCounts(r);
-  if (!staleCountsShown(c)) return { text: "", title: "Nothing open", tabTitle: STALE_TAB_TITLE };
+  if (!staleCountsShown(c)) return { text: "", title: "Nothing open", tabTitle: STALE_TAB_TITLE, tone: "quiet" };
   const title = staleCountsText(c).replace(/^⚠ /, "");
-  return { text: staleOpenToken(c), title, tabTitle: `${STALE_TAB_TITLE}\n${title}` };
+  return { text: staleOpenToken(c), title, tabTitle: `${STALE_TAB_TITLE}\n${title}`, tone: staleTone(c) };
 }
 
 /** What the client knows beyond the report: Check's state and what it left. */
@@ -592,31 +601,58 @@ const CHANGE_NOTES: Record<string, string> = {
   "diff unavailable": "The net diff is unavailable.",
 };
 
-/** The «What changed on this page» box (D37): the commits in the window, then
- *  the net −/+ lines from the window start to now, or a one-line note. */
-export function staleChangeHtml(change: StaleChangeView | undefined): string {
+/** Commits the box lists before folding the rest under «+N more commits». */
+export const CHANGE_COMMITS_SHOWN = 3;
+/** The net diff opens by default only when it is this small: at most 4 lines
+ *  and 480 characters in all, none beyond the server's cap. 480 characters
+ *  wrap to about 12 rows in a 300 px pane, so the recommendation stays on the
+ *  first screen; a larger diff is one summary line until the reader opens it. */
+export const CHANGE_DIFF_OPEN_LINES = 4;
+export const CHANGE_DIFF_OPEN_CHARS = 480;
+
+/** The «What changed on this page» box (D37), kept compact so the
+ *  recommendation below it is on the first screen: the first
+ *  {@link CHANGE_COMMITS_SHOWN} commits in the window and the rest folded, then
+ *  the net −/+ lines folded under «Net change: −R / +A lines», open by default
+ *  only when small; or a one-line note. Both folds keep the reader's state. */
+export function staleChangeHtml(change: StaleChangeView | undefined, opts: StaleBodyOpts = {}): string {
   if (!change) return "";
   let html = `<div class="wiki-stale-change" data-stale-change><div class="wiki-stale-k">What changed on this page (last 14 days)</div>`;
   if (change.commitsUnavailable) html += `<div class="wiki-stale-note">The commits could not be read.</div>`;
   else if (!change.commits.length) html += `<div class="wiki-stale-note">No commit in the window.</div>`;
-  for (const c of change.commits) {
-    html += `<div class="wiki-stale-commit" data-stale-commit><span class="wiki-stale-cdate">${esc(staleDayMonth(c.ms))}</span> <code>${esc(c.subject)}</code></div>`;
-  }
-  if (change.moreCommits) html += `<div class="wiki-stale-note">+${change.moreCommits} more ${change.moreCommits === 1 ? "commit" : "commits"}</div>`;
-  html += `<div class="wiki-stale-net"><div class="wiki-stale-k">Net change in the text</div>`;
+  const commit = (c: { ms: number; subject: string }) =>
+    `<div class="wiki-stale-commit" data-stale-commit><span class="wiki-stale-cdate">${esc(staleDayMonth(c.ms))}</span> <code>${esc(c.subject)}</code></div>`;
+  html += change.commits.slice(0, CHANGE_COMMITS_SHOWN).map(commit).join("");
+  const folded = change.commits.slice(CHANGE_COMMITS_SHOWN);
+  const more = folded.length + (change.moreCommits ?? 0);
+  if (folded.length) {
+    html +=
+      `<details class="wiki-stale-more" data-stale-more-commits${openAttr(opts, "change:commits", false)}><summary>+${more} more ${more === 1 ? "commit" : "commits"}</summary>` +
+      folded.map(commit).join("") +
+      (change.moreCommits ? `<div class="wiki-stale-note">+${change.moreCommits} not listed</div>` : "") +
+      `</details>`;
+  } else if (more) html += `<div class="wiki-stale-note">+${more} more ${more === 1 ? "commit" : "commits"}</div>`;
   const d = change.diff;
-  if (d) {
-    if (!d.removed.length && !d.added.length) html += `<div class="wiki-stale-note">No line changed outside the metadata.</div>`;
-    else {
-      html +=
-        `<div class="wiki-stale-diff" data-stale-diff>` +
-        d.removed.map((l) => `<div class="del">− ${esc(l)}</div>`).join("") +
-        d.added.map((l) => `<div class="ins">+ ${esc(l)}</div>`).join("") +
-        `</div>`;
-      if (d.more) html += `<div class="wiki-stale-note">+${d.more} more changed ${d.more === 1 ? "line" : "lines"}</div>`;
-    }
-  } else html += `<div class="wiki-stale-note" data-stale-change-note>${esc(CHANGE_NOTES[change.note ?? ""] ?? "The net diff is unavailable.")}</div>`;
-  return html + `</div></div>`;
+  if (d && (d.removed.length || d.added.length)) {
+    const shown = d.removed.length + d.added.length;
+    const chars = [...d.removed, ...d.added].reduce((n, l) => n + l.length, 0);
+    const small = !d.more && shown <= CHANGE_DIFF_OPEN_LINES && chars <= CHANGE_DIFF_OPEN_CHARS;
+    const label = d.more
+      ? `Net change: ${shown + d.more} lines (−${d.removed.length} / +${d.added.length} shown)`
+      : `Net change: −${d.removed.length} / +${d.added.length} ${shown === 1 ? "line" : "lines"}`;
+    html +=
+      `<details class="wiki-stale-net" data-stale-net${openAttr(opts, "change:diff", small)}><summary>${esc(label)}</summary>` +
+      `<div class="wiki-stale-diff" data-stale-diff>` +
+      d.removed.map((l) => `<div class="del">− ${esc(l)}</div>`).join("") +
+      d.added.map((l) => `<div class="ins">+ ${esc(l)}</div>`).join("") +
+      `</div>` +
+      (d.more ? `<div class="wiki-stale-note">+${d.more} more changed ${d.more === 1 ? "line" : "lines"}</div>` : "") +
+      `</details>`;
+  } else {
+    const note = d ? "No line changed outside the metadata." : (CHANGE_NOTES[change.note ?? ""] ?? "The net diff is unavailable.");
+    html += `<div class="wiki-stale-net"><div class="wiki-stale-k">Net change in the text</div><div class="wiki-stale-note"${d ? "" : " data-stale-change-note"}>${esc(note)}</div></div>`;
+  }
+  return html + `</div>`;
 }
 
 /** The one recommendation's state (D37): it follows the open counts. A
@@ -743,7 +779,7 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
     html += `<div class="wiki-stale-note">Not changed in the last 14 days, so no linking pages to check.</div>`;
     return html;
   }
-  html += staleChangeHtml(r.change);
+  html += staleChangeHtml(r.change, opts);
   const linking = r.buckets.linking;
   const toCheckRows = linking.filter((l) => l.bucket === "toCheck");
   // D35: a `fixed` page sits in Changed since on the report; it agrees.
@@ -826,6 +862,7 @@ export function wikiStaleTabStyles(): string {
   return `
     .wiki-stale-count { margin-left: 5px; padding: 0 5px; border-radius: 8px; font-size: 10px; white-space: nowrap; background: color-mix(in srgb, var(--status-warning) 22%, transparent); color: var(--text-primary); }
     .wiki-stale-count:empty { display: none; }
+    .wiki-stale-count.unchecked-only { background: color-mix(in srgb, var(--text-dim) 18%, transparent); }
     .wiki-stale-head { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); padding: 4px 4px 10px; }
     .wiki-stale-error { font-size: 12px; color: var(--status-error); padding: 3px 4px; line-height: 1.45; overflow-wrap: anywhere; }
     .wiki-stale-note { font-size: 12px; color: var(--text-dim); padding: 4px; line-height: 1.5; }
@@ -860,14 +897,17 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-checkbar { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
     .wiki-stale-progress { font-size: 11.5px; color: var(--text-dim); }
     .wiki-stale-change { font-size: 12px; color: var(--text-secondary); padding: 8px 10px; margin: 4px 0 8px; border-radius: 7px; background: var(--bg-surface); border: 1px solid var(--border-primary); overflow-wrap: anywhere; }
-    .wiki-stale-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-faint); margin-bottom: 3px; }
+    .wiki-stale-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-soft); margin-bottom: 3px; }
     .wiki-stale-commit { line-height: 1.5; }
     .wiki-stale-commit code { font-size: 11.5px; }
-    .wiki-stale-cdate { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    .wiki-stale-cdate { color: var(--text-soft); font-variant-numeric: tabular-nums; }
+    .wiki-stale-more > summary { cursor: pointer; font-size: 11.5px; color: var(--text-soft); }
     .wiki-stale-net { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-primary); }
+    .wiki-stale-net > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--text-soft); }
+    .wiki-stale-net[open] > summary { margin-bottom: 3px; }
     .wiki-stale-diff { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; line-height: 1.45; }
-    .wiki-stale-diff .del { color: var(--status-error); }
-    .wiki-stale-diff .ins { color: var(--status-success); }
+    .wiki-stale-diff .del { color: var(--tone-err); }
+    .wiki-stale-diff .ins { color: var(--tone-good); }
     .wiki-stale-rec { font-size: 12px; color: var(--text-secondary); padding: 8px 10px; margin: 0 0 8px; border-radius: 7px; line-height: 1.5; border: 1px solid color-mix(in srgb, var(--status-warning) 45%, transparent); background: color-mix(in srgb, var(--status-warning) 8%, transparent); }
     .wiki-stale-rec b { color: var(--text-primary); }
     .wiki-stale-rec.rec-done { border-color: var(--border-primary); background: transparent; color: var(--text-dim); }
@@ -878,10 +918,10 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-meter-bar i.agree { background: var(--status-success); }
     .wiki-stale-meter-bar i.out { background: var(--status-warning); }
     .wiki-stale-item.settled { opacity: 0.7; }
-    .wiki-stale-why { font-size: 11px; color: var(--text-faint); margin: 1px 0 3px; }
+    .wiki-stale-why { font-size: 11px; color: var(--text-soft); margin: 1px 0 3px; }
     .wiki-stale-wl { color: var(--accent-light); }
     .wiki-stale-self { color: var(--text-primary); background: color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 3px; padding: 0 2px; }
-    .wiki-stale-date { color: var(--status-warning); font-weight: 600; }
+    .wiki-stale-date { color: var(--tone-warn); font-weight: 600; }
     .wiki-stale-code { font-family: var(--font-mono, monospace); font-size: 0.92em; }
     .wiki-stale-bucket { margin: 6px 0; }
     .wiki-stale-bucket > summary { font-size: 12px; font-weight: 600; color: var(--text-muted); cursor: pointer; padding: 3px 0; }

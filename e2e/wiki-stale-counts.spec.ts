@@ -39,6 +39,7 @@ import path from "node:path";
 import postgres from "postgres";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
+import { paintedContrast, token } from "./contrast.ts";
 import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 
 const PORT = e2ePort("wiki-stale-counts");
@@ -333,6 +334,82 @@ test("the pill, the rail badge, the marks and the home show the STALE tab's numb
   await expect(pill(p)).toHaveText(HUB2_TEXT);
 });
 
+/** Where the pill sits: the status line beside «About this page», or the meta row. */
+const pillPlace = (p: Page) =>
+  p.evaluate(() => {
+    const el = document.querySelector("#wikiStalePill [data-stale-pill]");
+    if (!el) return "none";
+    return el.closest(".wiki-status-line") ? "status" : el.closest(".wiki-meta-row") ? "meta" : "elsewhere";
+  });
+
+// Fix round 1 batch 4: a large change keeps the recommendation and the meter
+// on the first screen; the box's −/+ lines fold under one summary line.
+test("a large change: the recommendation and the meter are on the first screen of a 1000 px viewport", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1500, height: 1000 });
+  const line = (k: string, i: number) => `${k} ${i}: `.padEnd(160, "lorem ipsum dolor sit amet ");
+  await p.route(
+    (u) => u.pathname === "/api/wiki/stale" && u.searchParams.get("page") === "hub3.md",
+    async (route: Route) => {
+      const body = await (await route.fetch()).json();
+      body.change = {
+        commits: Array.from({ length: 10 }, (_, i) => ({ ms: NOW - DAY - i * 3_600_000, subject: `plan: a long commit subject that wraps in a narrow pane, number ${i}` })),
+        moreCommits: 4,
+        diff: { removed: Array.from({ length: 12 }, (_, i) => line("old", i)), added: Array.from({ length: 12 }, (_, i) => line("new", i)), more: 40 },
+      };
+      await route.fulfill({ json: body });
+    },
+  );
+  await open(p, "hub3.md", "The third hub moved");
+  await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+  const body = p.locator("#staleBody");
+  await expect(body.locator("[data-stale-rec]")).toBeVisible();
+  const rec = await body.locator("[data-stale-rec]").boundingBox();
+  const meter = await body.locator("[data-stale-meter]").boundingBox();
+  expect(rec!.y).toBeGreaterThan(0);
+  expect.soft(rec!.y + rec!.height, "the recommendation's bottom").toBeLessThanOrEqual(1000);
+  expect.soft(meter!.y + meter!.height, "the meter's bottom").toBeLessThanOrEqual(1000);
+  await expect(body.locator("[data-stale-net] > summary")).toHaveText("Net change: 64 lines (−12 / +12 shown)");
+  await expect(body.locator("[data-stale-net]")).not.toHaveAttribute("open", "");
+  // Opened, the lines are there, and the fold stays open across a repaint.
+  // The page's loads settle first: a repaint between the click and its `toggle` event would drop the click.
+  await p.waitForLoadState("networkidle");
+  await body.locator("[data-stale-net] > summary").click();
+  await expect(body.locator("[data-stale-net]")).toHaveAttribute("open", "");
+  await expect(body.locator("[data-stale-diff] .ins")).toHaveCount(12);
+  await expect(body.locator("[data-stale-diff] .ins").first()).toBeVisible();
+  // Check fails at once, which reloads the report and repaints the tab.
+  await p.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  const reloaded = p.waitForResponse((r) => new URL(r.url()).pathname === "/api/wiki/stale" && new URL(r.url()).searchParams.get("page") === "hub3.md");
+  await p.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
+  await reloaded;
+  await expect(body.locator("[data-stale-net]")).toHaveAttribute("open", "");
+});
+
+// Fix round 1 batch 4: the date mark, a «+» line and the why line read at
+// ≥ 4.5:1 in every theme the reader offers, each on its token.
+test("the date mark, the «+» line and the why line reach 4.5:1 in light, dark and both palettes", async ({ page: p }) => {
+  await p.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  for (const theme of ["light", "dark", "paper-light", "reading"]) {
+    await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub3.md`);
+    await p.evaluate((t) => localStorage.setItem("muninn-theme", t), theme);
+    await open(p, "hub3.md", "The third hub moved");
+    await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+    const card = p.locator(`#staleBody [data-stale-linking="${HUB3_LINKS[0]}"]`);
+    const items: [string, ReturnType<Page["locator"]>, string][] = [
+      ["date mark", card.locator("[data-stale-date]").first(), "--tone-warn"],
+      ["why line", card.locator(".wiki-stale-why"), "--text-soft"],
+      ["+ line", p.locator("#staleBody [data-stale-diff] .ins").first(), "--tone-good"],
+      ["box label", p.locator("#staleBody [data-stale-change] .wiki-stale-k").first(), "--text-soft"],
+    ];
+    for (const [name, loc, tok] of items) {
+      await expect(loc, `${theme} ${name}`).toBeVisible();
+      expect.soft(await paintedContrast(loc), `${theme} ${name} contrast`).toBeGreaterThanOrEqual(4.5);
+      expect.soft(await loc.evaluate((el) => getComputedStyle(el).color), `${theme} ${name} token`).toBe(await token(p, tok));
+    }
+  }
+  await p.evaluate(() => localStorage.removeItem("muninn-theme"));
+});
+
 // Slice R's named acceptance test (D35–D37): a reader verdict lowers the
 // open count on every surface, and a page whose linking pages all agree
 // shows the settled form and «Done».
@@ -340,6 +417,11 @@ test("marking linking pages Still true lowers the pill and the badge, and all se
   await open(p, "hub3.md", "The third hub moved");
   await expect(pill(p)).toHaveText(`3 linking pages to check against the change on ${CHANGED}`);
   await expect(p.locator("#wikiStaleCount")).toHaveText("3");
+  // Unchecked pages alone: a neutral tone on the pill and the tab badge, as on the rail (batch 4).
+  await expect.soft(pill(p)).toHaveClass(/\bunchecked-only\b/);
+  await expect.soft(p.locator("#wikiStaleCount")).toHaveClass(/\bunchecked-only\b/);
+  await expect(railBadge(p, "hub3.md")).toHaveClass(/\bunchecked-only\b/);
+  expect(await pillPlace(p)).toBe("status");
   await expect(railBadge(p, "hub3.md")).toHaveText("3");
   await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
   const body = p.locator("#staleBody");
@@ -357,6 +439,7 @@ test("marking linking pages Still true lowers the pill and the badge, and all se
   await a.locator('[data-stale-verdict="true"]').click();
   await expect(pill(p)).toHaveText(`1 of 3 linking pages checked against the change on ${CHANGED}`);
   await expect(p.locator("#wikiStaleCount")).toHaveText("2");
+  expect(await pillPlace(p)).toBe("status");
   await expect(railBadge(p, "hub3.md")).toHaveText("2");
   await expect(body.locator('[data-bucket="agree"] > summary')).toHaveText("Agree (1)");
   await expect(body.locator("[data-stale-meter]")).toHaveAttribute("data-stale-meter", "1·0·2");
@@ -367,6 +450,8 @@ test("marking linking pages Still true lowers the pill and the badge, and all se
   }
   await expect(pill(p)).toHaveText(`3 linking pages agree with the change on ${CHANGED}`);
   await expect(pill(p)).toHaveClass(/\bsettled\b/);
+  // The settled pill stays where it was: one place across the states (batch 4).
+  expect.soft(await pillPlace(p)).toBe("status");
   await expect(pill(p)).not.toContainText(/[✓⚠]/);
   await expect(p.locator("#wikiStaleCount")).toHaveText("");
   await expect(railBadge(p, "hub3.md")).toHaveCount(0);

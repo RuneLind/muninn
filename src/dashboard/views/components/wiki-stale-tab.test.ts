@@ -300,3 +300,61 @@ describe("the shown page's one writer (A9)", () => {
     expect(ctl).toMatch(/export function staleFollowShownPage\(relPath: string \| null\): void \{\n  if \(staleCheckRun && staleCheckRun\.relPath !== relPath\) abortStaleCheck\(\);\n  staleFollowPage\(relPath\);\n\}/);
   });
 });
+
+// Fix round 1 batch 4: the change box is compact, so the recommendation is on
+// the first screen, and every surface speaks one tone.
+describe("fix round 1 batch 4: a compact change box and one tone", () => {
+  const AT = Date.UTC(2026, 11, 7, 12); // 07.12 in Oslo
+  const commits = (n: number) => Array.from({ length: n }, (_, i) => ({ ms: AT, subject: `c${i}` }));
+  const outside = (html: string) => html.replace(/<details[\s\S]*?<\/details>/g, "");
+  const diffFold = (html: string): (string | undefined)[] | undefined => html.match(/<details class="wiki-stale-net" data-stale-net data-stale-open="change:diff"( open)?><summary>([^<]*)<\/summary>/) ?? undefined;
+
+  test("three commits are listed; the rest fold under «+N more commits», with the ones the server did not list counted", () => {
+    const box = staleChangeHtml({ commits: commits(5), moreCommits: 2, diff: null, note: "new page" });
+    expect(outside(box).match(/data-stale-commit/g)).toHaveLength(3);
+    expect(box).toMatch(/<details class="wiki-stale-more" data-stale-more-commits data-stale-open="change:commits"><summary>\+4 more commits<\/summary>/);
+    expect(box.match(/data-stale-commit/g)).toHaveLength(5);
+    expect(box).toContain("+2 not listed");
+    // Three or fewer: no fold.
+    expect(staleChangeHtml({ commits: commits(3), diff: null, note: "new page" })).not.toContain("wiki-stale-more");
+    // The reader's fold state is kept.
+    expect(staleChangeHtml({ commits: commits(4), diff: null }, { open: { "change:commits": true } })).toContain('data-stale-open="change:commits" open>');
+  });
+
+  test("the net diff folds under «Net change: −R / +A lines», open only when small (≤ 4 lines, ≤ 480 characters, none beyond the cap)", () => {
+    const box = (removed: string[], added: string[], more = 0, open?: Record<string, boolean>) => staleChangeHtml({ commits: commits(1), diff: { removed, added, more } }, { open });
+    expect(diffFold(box(["a"], ["b"]))?.slice(1)).toEqual([" open", "Net change: −1 / +1 lines"]);
+    expect(diffFold(box([], ["b"]))?.slice(1)).toEqual([" open", "Net change: −0 / +1 line"]);
+    expect(diffFold(box(["a", "b"], ["c", "d"]))?.[1]).toBe(" open");
+    // Five lines, or 481 characters, or lines beyond the server's cap: folded.
+    expect(diffFold(box(["a", "b"], ["c", "d", "e"]))?.slice(1)).toEqual([undefined, "Net change: −2 / +3 lines"]);
+    expect(diffFold(box(["x".repeat(240)], ["y".repeat(241)]))?.[1]).toBeUndefined();
+    expect(diffFold(box(["x".repeat(240)], ["y".repeat(240)]))?.[1]).toBe(" open");
+    expect(diffFold(box(["a"], ["b"], 3))?.slice(1)).toEqual([undefined, "Net change: 5 lines (−1 / +1 shown)"]);
+    // The reader's last state wins both ways.
+    expect(diffFold(box(["a", "b"], ["c", "d", "e"], 0, { "change:diff": true }))?.[1]).toBe(" open");
+    expect(diffFold(box(["a"], ["b"], 0, { "change:diff": false }))?.[1]).toBeUndefined();
+    // The tab passes its fold state to the box.
+    const rep = { page: { relPath: "h.md", title: "H" }, hits: [], buckets: { changedAtMs: AT, counts: { toCheck: 0 }, linking: [] }, change: { commits: commits(1), diff: { removed: ["a"], added: ["b", "c", "d", "e"], more: 0 } } } as StaleReportView;
+    expect(diffFold(staleBodyHtml(rep))?.[1]).toBeUndefined();
+    expect(diffFold(staleBodyHtml(rep, { open: { "change:diff": true } }))?.[1]).toBe(" open");
+  });
+
+  test("one tone per state: warn when something is wrong, open for unchecked pages alone, quiet when nothing is open", () => {
+    const row = (verdict?: string) => ({ relPath: `n${verdict}.md`, title: "n", bucket: "toCheck", passages: [], ...(verdict ? { verdict: { verdict } } : {}) }) as unknown as StaleLinkingView;
+    const rep = (vs: (string | undefined)[], extra: Partial<StaleReportView> = {}): StaleReportView => ({ hits: [], buckets: { changedAtMs: AT, counts: { toCheck: vs.length }, linking: vs.map(row) }, ...extra });
+    const cases: [StaleReportView, tab.StaleTone][] = [
+      [rep([undefined, "unsure"]), "open"],
+      [rep(["true", undefined]), "open"],
+      [rep(["stale", undefined]), "warn"],
+      [rep([undefined], { hits: [{ line: 1, target: "a.md", text: "x", now: "shipped", confirmation: { verdict: "stale" } } as never] }), "warn"],
+      [rep([undefined], { verdicts: "unavailable" }), "warn"],
+      [rep(["true", "not-status"]), "quiet"],
+      [rep([]), "quiet"],
+    ];
+    for (const [r, tone] of cases) {
+      expect(tab.staleTone(staleCounts(r))).toBe(tone);
+      expect(staleTabBadge(r).tone).toBe(tone);
+    }
+  });
+});

@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { staleCountMap, staleHomeBodyHtml, staleHomeLineHtml, stalePillHtml, staleRailBadgeHtml } from "./wiki-stale-summary.ts";
-import { staleTabBadge } from "./wiki-stale-tab.ts";
+import { staleCounts, staleTabBadge } from "./wiki-stale-tab.ts";
 
 const HOSTILE = `<img src=x onerror=alert(1)>"'`;
 
@@ -172,4 +172,25 @@ describe("slice R: the pill's forms and the badges count open work", () => {
     // One out of date, one settled, one the counts miss: that one is unchecked.
     expect(staleCountMap({ pages: [{ relPath: "f.md", title: "F", staleLines: 0, toCheck: 3, unchecked: 0, outOfDate: 1, settled: 1 }] }).get("f.md")).toMatchObject({ unchecked: 1, outOfDate: 1 });
   });
+});
+
+// Fix round 1 batch 4: the pill, the tab badge and the rail badge share one
+// tone per state — warning tint only when something is wrong, a neutral tint
+// for unchecked pages alone, quiet when settled.
+test("one tone on the pill, the tab badge and the rail badge, per state", () => {
+  const AT = Date.UTC(2026, 11, 7, 12);
+  const report = (verdicts: (string | undefined)[], extra: Record<string, unknown> = {}) =>
+    ({ hits: [], buckets: { changedAtMs: AT, counts: { toCheck: verdicts.length }, linking: verdicts.map((v, i) => toCheckRow(`n${i}.md`, v)) }, ...extra }) as never;
+  const pillClass = (html: string) => html.match(/class="(wiki-stale-pill[^"]*)"/)?.[1];
+  const railClass = (r: never) => staleRailBadgeHtml(staleCounts(r)).match(/class="(wiki-stale-rail[^"]*)"/)?.[1];
+  const states: [string, never, { pill: string; tab: ReturnType<typeof staleTabBadge>["tone"]; rail: string | undefined }][] = [
+    ["unchecked only", report([undefined, undefined]), { pill: "wiki-stale-pill unchecked-only", tab: "open", rail: "wiki-stale-rail unchecked-only" }],
+    ["one settled, the rest unchecked", report(["true", undefined]), { pill: "wiki-stale-pill unchecked-only", tab: "open", rail: "wiki-stale-rail unchecked-only" }],
+    ["out of date", report(["stale", undefined]), { pill: "wiki-stale-pill", tab: "warn", rail: "wiki-stale-rail" }],
+    ["a stale status line", report([undefined], { hits: [hit("stale")] }), { pill: "wiki-stale-pill", tab: "warn", rail: "wiki-stale-rail" }],
+    ["all settled", report(["true", "not-status"]), { pill: "wiki-stale-pill none settled", tab: "quiet", rail: undefined }],
+  ];
+  for (const [name, r, want] of states) {
+    expect({ name, pill: pillClass(stalePillHtml(r)), tab: staleTabBadge(r).tone, rail: railClass(r) }).toEqual({ name, ...want });
+  }
 });
