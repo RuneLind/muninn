@@ -10,6 +10,7 @@ import {
   linkingBuckets,
   linkingCounts,
   movedWith,
+  pageLastChange,
   pageLastChangeMs,
   pageNetChange,
   parseStaleAsOf,
@@ -289,6 +290,16 @@ describe("pageLastChangeMs (D29)", () => {
   test("asOf drops newer signals and falls back to the stepped-back commit", () => {
     expect(pageLastChangeMs(p({ gitTouchedMs: T0 + 2 * DAY, workedMs: T0 + DAY }), T0, T0 - 3 * DAY)).toBe(T0 - 3 * DAY);
     expect(pageLastChangeMs(p({ gitTouchedMs: T0 + 2 * DAY }), T0)).toBeUndefined();
+  });
+});
+
+describe("pageLastChange: Check's date without the net round", () => {
+  test("reads the last change and never starts the net-change round", async () => {
+    const now = Date.UTC(2026, 5, 20);
+    // The round walks `index.pages` for its candidates; this index throws there.
+    const index = { scannedAt: now, root: "/nonexistent", get pages(): never { throw new Error("net round ran"); } } as unknown as WikiIndex;
+    const page = { relPath: "plans/a.md", gitTouchedMs: now - DAY } as WikiPageMeta;
+    expect(await pageLastChange(index, page)).toBe(now - DAY);
   });
 });
 
