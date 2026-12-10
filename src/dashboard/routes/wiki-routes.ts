@@ -85,7 +85,9 @@ import { realTriageStatusDeps, registerWikiDecisionTriageStatusRoutes } from "./
 import { realTriageRunDeps, registerWikiDecisionTriageRunRoute } from "./wiki-decision-triage-run.ts";
 import { findRowsWikiName, findSelfWikiName, registerWikiFindEverywhereRoute } from "./wiki-find-everywhere.ts";
 import { isModelWikiRoot, isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
-import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport } from "../../wiki/stale.ts";
+import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport, type LinkingPage } from "../../wiki/stale.ts";
+import { staleChange, type StaleChange } from "../../wiki/stale-change.ts";
+import { staleRowOpen } from "./wiki-stale-row-open.ts";
 import { placeStaleEdit } from "../../wiki/stale-fix.ts";
 import {
   carryPassageVerdicts,
@@ -2689,7 +2691,13 @@ export function registerWikiToolRoutes(
       // rows live in the verdict store: when it is down, a row's To check may
       // still hold fixed pages, so the row says `fixed: "unavailable"` (its M
       // an upper bound, shown as unknown) instead of passing as exact.
+      // Slice R (D35): each row's To-check pages by their verdicts, read as
+      // the page branch reads them (`passageVerdicts`), so the reader counts
+      // open work: `outOfDate` (stale) and `unchecked` (none or unsure). A row
+      // whose verdicts cannot be read says `passages: "unavailable"`: its open
+      // counts are unknown, never a false «agree».
       const fixedUnknown = new Set<string>();
+      const passagesUnknown = new Set<string>();
       let fixedPages: Set<string> | null = null;
       if (confirmations) {
         try {
@@ -2698,28 +2706,35 @@ export function registerWikiToolRoutes(
           log.warn("Stale fixed verdicts unavailable: {error}", { error: err instanceof Error ? err.message : String(err) });
         }
       }
-      if (!fixedPages) {
-        for (const r of pages) if (r.toCheck) fixedUnknown.add(r.relPath);
-      } else {
-        const fixedKeys = new Set([...fixedPages].map((p) => normalizeRelPath(p)));
-        for (const r of fixedKeys.size ? pages : []) {
-          if (!r.toCheck || !(index.backlinks.get(normalizeRelPath(r.relPath)) ?? []).some((k) => fixedKeys.has(k))) continue;
-          try {
-            const buckets = await linkingBuckets(index, r.relPath, { asOfMs });
-            if (!buckets) continue;
-            const fixed = await fixedLinkingPages({ wiki: entry.name, index, changed: buckets.relPath, linking: buckets.linking, fixedPages });
-            r.toCheck = Math.max(0, r.toCheck - fixed.size);
-          } catch (err) {
-            fixedUnknown.add(r.relPath);
-            log.warn("Stale fixed verdicts unavailable for {page}: {error}", { page: r.relPath, error: err instanceof Error ? err.message : String(err) });
-          }
+      const rowsOpen: (typeof pages[number] & { unchecked: number; outOfDate: number; settled: number })[] = pages.map((r) => ({ ...r, unchecked: 0, outOfDate: 0, settled: 0 }));
+      for (const r of rowsOpen) {
+        if (!r.toCheck) continue;
+        if (!fixedPages) fixedUnknown.add(r.relPath);
+        if (!confirmations) {
+          // The store is down: every To-check page counts as unchecked, shown as unknown.
+          r.unchecked = r.toCheck;
+          passagesUnknown.add(r.relPath);
+          continue;
         }
+        const o = await staleRowOpen(r.toCheck, {
+          buckets: () => linkingBuckets(index, r.relPath, { asOfMs }),
+          ...(fixedPages?.size ? { fixed: (changed: string, linking: readonly LinkingPage[]) => fixedLinkingPages({ wiki: entry.name, index, changed, linking, fixedPages: fixedPages! }) } : {}),
+          verdicts: (changed, open) => passageVerdicts(entry.name, index, changed, open),
+          warn: (what, err) =>
+            log.warn(`Stale ${what === "fixed" ? "fixed" : "passage"} verdicts unavailable for {page}: {error}`, { page: r.relPath, error: err instanceof Error ? err.message : String(err) }),
+        });
+        Object.assign(r, { toCheck: o.toCheck, unchecked: o.unchecked, outOfDate: o.outOfDate, settled: o.settled });
+        if (o.fixedUnknown) fixedUnknown.add(r.relPath);
+        if (o.passagesUnknown) passagesUnknown.add(r.relPath);
       }
       // PR 3 (D31): the fixes waiting in the Gardener, per changed page. A
       // page with fixes in review is a row even when nothing else is.
       const review = await inReviewFor(entry.name);
-      const rows: (typeof pages[number] & { inReview?: number; fixed?: "unavailable" })[] = pages;
-      for (const r of rows) if (fixedUnknown.has(r.relPath)) r.fixed = "unavailable";
+      const rows: (typeof rowsOpen[number] & { inReview?: number; fixed?: "unavailable"; passages?: "unavailable" })[] = rowsOpen;
+      for (const r of rows) {
+        if (fixedUnknown.has(r.relPath)) r.fixed = "unavailable";
+        if (passagesUnknown.has(r.relPath)) r.passages = "unavailable";
+      }
       if (review) {
         for (const r of rows) {
           const n = review.get(r.relPath)?.fixes;
@@ -2728,7 +2743,7 @@ export function registerWikiToolRoutes(
         for (const [rel, rv] of review) {
           if (rows.some((r) => r.relPath === rel)) continue;
           const m = index.resolveRelPath(rel);
-          rows.push({ relPath: rel, title: m ? (m.displayTitle ?? m.title) : rel, staleLines: 0, toCheck: 0, changed: false, dirty: m?.gitDirty === true, hits: 0, inReview: rv.fixes });
+          rows.push({ relPath: rel, title: m ? (m.displayTitle ?? m.title) : rel, staleLines: 0, toCheck: 0, unchecked: 0, outOfDate: 0, settled: 0, changed: false, dirty: m?.gitDirty === true, hits: 0, inReview: rv.fixes });
         }
       }
       // The summary's order, on the confirmed count (`staleSummary` sorted on the free hits).
@@ -2740,12 +2755,15 @@ export function registerWikiToolRoutes(
           ...summary.totals,
           staleLines: rows.reduce((n, r) => n + r.staleLines, 0),
           toCheck: rows.reduce((n, r) => n + r.toCheck, 0),
+          unchecked: rows.reduce((n, r) => n + r.unchecked, 0),
+          outOfDate: rows.reduce((n, r) => n + r.outOfDate, 0),
           hits: rows.reduce((n, r) => n + r.hits, 0),
           ...(review ? { inReview: rows.reduce((n, r) => n + (r.inReview ?? 0), 0) } : {}),
         },
         pages: rows,
         ...(confirmations ? {} : { verdicts: "unavailable" }),
         ...(fixedUnknown.size ? { fixed: "unavailable" } : {}),
+        ...(passagesUnknown.size ? { passages: "unavailable" } : {}),
         ...(review ? {} : { inReview: "unavailable" }),
       });
     }
@@ -2780,9 +2798,19 @@ export function registerWikiToolRoutes(
       }
     }
     const review = (await inReviewFor(entry.name))?.get(meta.relPath);
+    // Slice R (D37): what changed on the changed page, the tab's first box.
+    let change: StaleChange | undefined;
+    if (report.buckets) {
+      try {
+        change = await staleChange(index, meta, asOfMs);
+      } catch (err) {
+        log.warn("Stale change box unavailable for {page}: {error}", { page: meta.relPath, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
     return c.json({
       ...base,
       ...report,
+      ...(change ? { change } : {}),
       hits,
       staleLines: hits.filter((h) => h.confirmation !== "unconfirmed" && h.confirmation.verdict === "stale").length,
       buckets: report.buckets

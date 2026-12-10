@@ -30,8 +30,9 @@
  * - **Status line** (`.wiki-status-line`, first row under the title): the
  *   state dot and word with the state's age in words («Shipped today»,
  *   «Blocked for 81 days») and a blocked plan's reason (D6), the viewer's
- *   lane control (`wiki-report-blocks.ts` places it), the stale pill and the
- *   status-date line only while they flag something ({@link placeHeadFlags}),
+ *   lane control (`wiki-report-blocks.ts` places it), the stale pill while
+ *   not `.none` (never its zero or settled form, D39) and the status-date
+ *   line while late ({@link placeHeadFlags}),
  *   and «Om siden ▾». No date: the bar is the dates' one home.
  * - **«Om siden»** (`#wikiAboutPage`): the meta row and the provenance strip.
  *   Closed in Overview, open in All and while the pane shows the graph, set at
@@ -515,8 +516,11 @@ export function applyHeaderLens(
 
 // ── Flags in the status line ──────────────────────────────────────────────
 
-/** Whether a stale slot's current content flags something: the pill when it
- *  counts stale lines or has lines in review, the status-date line when late. */
+/** Whether a stale slot's current content belongs in the status line: the
+ *  pill while it is not `.none` (warning or unchecked only), or with fixes in
+ *  review. Its zero form and its settled form (`.none.settled`) stay in the
+ *  meta row: the status line lifts only warnings (reader-calm D12, D39). The
+ *  status-date line when late. */
 function flagged(slot: Element): boolean {
   if (slot.id === "wikiStatusDate") return slot.querySelector('[data-status-date="late"]') !== null;
   const pill = slot.querySelector(".wiki-stale-pill");
@@ -524,7 +528,7 @@ function flagged(slot: Element): boolean {
 }
 
 /** Move the stale pill and the status-date line to the status line while they
- *  flag something, and back to the meta row when quiet, the pill before the
+ *  belong there ({@link flagged}), and back to the meta row otherwise, the pill before the
  *  line in both. The same nodes, so their painter and its locators keep
  *  working; a slot already in place is not touched. A press held on the pill
  *  when a repaint flips whether it flags (which moves it) is lost, mouse or

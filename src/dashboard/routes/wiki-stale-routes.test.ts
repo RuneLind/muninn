@@ -111,8 +111,8 @@ describe("GET /api/wiki/stale", () => {
     const { status, body } = await get("wiki=stalewiki&asOf=2026-06-20");
     expect(status).toBe(200);
     // PR 2a: an unconfirmed hit is not a stale line (D11), but it is counted as a hit.
-    expect(body.totals).toEqual({ staleLines: 0, hits: 1, toCheck: 1, changedPages: 2, inReview: 0 });
-    expect(body.pages[0]).toMatchObject({ relPath: "hub.md", staleLines: 0, hits: 1, toCheck: 1, changed: true, dirty: false });
+    expect(body.totals).toEqual({ staleLines: 0, hits: 1, toCheck: 1, unchecked: 1, outOfDate: 0, changedPages: 2, inReview: 0 });
+    expect(body.pages[0]).toMatchObject({ relPath: "hub.md", staleLines: 0, hits: 1, toCheck: 1, unchecked: 1, outOfDate: 0, changed: true, dirty: false });
   });
 
   test("readonly names its cause: the instance, else this wiki's root (B4-3)", async () => {

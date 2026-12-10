@@ -428,6 +428,86 @@ describe("the Stale check's fix routes", () => {
     expect((await res.json()).error).toContain("no Gardener review page");
   });
 
+  /** Seed a reader verdict (`true`/`not-status`) on a passage, under the server's key. */
+  async function seedReaderVerdict(linking: string, verdict: "true" | "not-status"): Promise<void> {
+    const index = (await getWikiIndex({ root }))!;
+    const buckets = (await linkingBuckets(index, "hub.md"))!;
+    const l = buckets.linking.find((x) => x.relPath === linking)!;
+    const hash = (await changedHashOf(index, "hub.md"))!;
+    await verdicts.upsert({ wiki: "fixwiki", kind: "passage", page: linking, keyHash: passageVerdictKey(index, "hub.md", hash, l), verdict, reason: "", edit: null, checkedBy: "reader" });
+  }
+
+  test("slice R (D35): the summary row and totals count open work by verdict; `toCheck` keeps the bucket size", async () => {
+    await seedWiki();
+    const fresh = hubRow(await get("wiki=fixwiki"));
+    expect({ toCheck: fresh.toCheck, unchecked: fresh.unchecked, outOfDate: fresh.outOfDate }).toEqual({ toCheck: 3, unchecked: 3, outOfDate: 0 });
+    // a: stale, b: Still true by a reader; c: none.
+    await seedPassage("notes/a.md", { old: "landed on 23.05", new: "landed on 18.06" });
+    await seedReaderVerdict("notes/b.md", "true");
+    const s = await get("wiki=fixwiki");
+    expect({ toCheck: hubRow(s).toCheck, unchecked: hubRow(s).unchecked, outOfDate: hubRow(s).outOfDate }).toEqual({ toCheck: 3, unchecked: 1, outOfDate: 1 });
+    expect({ toCheck: s.totals.toCheck, unchecked: s.totals.unchecked, outOfDate: s.totals.outOfDate }).toEqual({ toCheck: 3, unchecked: 1, outOfDate: 1 });
+    // The page report and the summary agree on every surface's open count.
+    const report = await get("wiki=fixwiki&page=hub.md");
+    expect({ unchecked: staleCounts(report).unchecked, outOfDate: staleCounts(report).outOfDate, settled: staleCounts(report).settled }).toEqual({ unchecked: 1, outOfDate: 1, settled: 1 });
+    expect(staleCountMap(s).get("hub.md")).toMatchObject({ unchecked: 1, outOfDate: 1, staleLines: 0 });
+    // Apply on a: a `fixed` page leaves the bucket (toCheck 2) and counts as settled.
+    expect((await post("apply", { kind: "passage", linking: "notes/a.md", old: "landed on 23.05" })).status).toBe(200);
+    const after = await get("wiki=fixwiki");
+    expect({ toCheck: hubRow(after).toCheck, unchecked: hubRow(after).unchecked, outOfDate: hubRow(after).outOfDate }).toEqual({ toCheck: 2, unchecked: 1, outOfDate: 0 });
+    expect(staleCounts(await get("wiki=fixwiki&page=hub.md"))).toMatchObject({ toCheck: 2, unchecked: 1, outOfDate: 0, settled: 2 });
+    // c: Not a status. Every To-check page settled: no open work, no home row.
+    await seedReaderVerdict("notes/c.md", "not-status");
+    const done = await get("wiki=fixwiki");
+    expect({ toCheck: hubRow(done).toCheck, unchecked: hubRow(done).unchecked, outOfDate: hubRow(done).outOfDate }).toEqual({ toCheck: 2, unchecked: 0, outOfDate: 0 });
+    expect(staleRailBadgeHtml(staleCountMap(done).get("hub.md"))).toBe("");
+    expect(staleHomeLineHtml(done)).not.toContain("data-stale-home-open");
+    expect(stalePillHtml(await get("wiki=fixwiki&page=hub.md"))).toContain("3 linking pages agree with the change on");
+  });
+
+  test("slice R (D35): with the verdict store down, the open counts are unknown on the row, the summary and the page", async () => {
+    await seedWiki();
+    __setStaleVerdictStoreForTest(new Proxy(verdicts, { get: (t, k) => (typeof (t as any)[k] === "function" ? () => Promise.reject(new Error("db down")) : (t as any)[k]) }));
+    const s = await get("wiki=fixwiki");
+    expect({ passages: [s.passages, hubRow(s).passages], toCheck: hubRow(s).toCheck }).toEqual({ passages: ["unavailable", "unavailable"], toCheck: 3 });
+    const c = staleCountMap(s).get("hub.md")!;
+    expect(staleRailBadgeHtml(c)).toContain(">⚠ ?<");
+    const report = await get("wiki=fixwiki&page=hub.md");
+    expect(stalePillHtml(report)).not.toContain("agree");
+    expect(stalePillHtml(report)).toContain("linking pages to check unknown (at most 3");
+  });
+
+  test("slice R (D37): the page report carries what changed — the commits in the window and the net diff", async () => {
+    await seedWiki();
+    const report = await get("wiki=fixwiki&page=hub.md");
+    expect(report.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves"]);
+    expect(report.change.diff).toEqual({ removed: ["First."], added: [HUB_LINE, "The pin moved to 18.06."], more: 0 });
+    // A page with uncommitted edits: a note, no diff; the commits still listed.
+    await write("hub.md", page("Hub", `${HUB_LINE}\n\nThe pin moved to 19.06.`));
+    __resetWikiCacheForTest();
+    const dirty = await get("wiki=fixwiki&page=hub.md");
+    expect({ note: dirty.change.note, diff: dirty.change.diff, commits: dirty.change.commits.length }).toEqual({ note: "uncommitted edits", diff: null, commits: 1 });
+    // An unchanged page has no change box.
+    expect((await get("wiki=fixwiki&page=plans/p.md")).change).toBeUndefined();
+  });
+
+  test("slice R (D37): the change box's `git log` is read once per index, and again on a new one", async () => {
+    await seedWiki();
+    const first = await get("wiki=fixwiki&page=hub.md");
+    expect(first.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves"]);
+    // A commit the cached index does not know: a report on the same index
+    // (a verdict click's reload) does not run `git log` again, so it is not listed.
+    await write("hub.md", page("Hub", `${HUB_LINE}\n\nThe pin moved to 20.06.`));
+    await git(root, Date.now() - DAY / 2, "add", "-A");
+    await git(root, Date.now() - DAY / 2, "commit", "-q", "-m", "hub: the pin moves again");
+    const again = await get("wiki=fixwiki&page=hub.md");
+    expect(again.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves"]);
+    // A new index (after a write, or the TTL) reads it fresh.
+    __resetWikiCacheForTest();
+    const fresh = await get("wiki=fixwiki&page=hub.md");
+    expect(fresh.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves again", "hub: the pin moves"]);
+  });
+
   test("both POSTs are tool-half routes, and role `user` is denied them by default", () => {
     for (const p of ["/api/wiki/stale/apply", "/api/wiki/stale/send"]) {
       expect(wikiRouteTable("tools").some((r) => r.method === "POST" && r.path === p)).toBe(true);

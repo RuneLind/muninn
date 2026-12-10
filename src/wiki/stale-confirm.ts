@@ -50,6 +50,7 @@ import type { WikiRegistryEntry } from "./registry.ts";
 import { normalizeRelPath } from "./rel-path.ts";
 import { extractWikilinks } from "./wikilinks.ts";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
+import { CHECK_MAX_CALLS } from "./stale-open.ts";
 import { lineLinks, linkingBuckets, linkingPassageRows, pageLastChange, type LinkingPage, type StatusLineHit } from "./stale.ts";
 import { EDIT_TEXT_CAP, staleEditOnLine, windowPieces, type StaleFixVariant } from "./stale-fix.ts";
 
@@ -487,6 +488,15 @@ export async function commitSubjectsSince(root: string, relPath: string, sinceMs
     if (out.length >= COMMIT_SUBJECTS_MAX) break;
   }
   return out;
+}
+
+/** `relPath`'s commits authored from `sinceMs` (the window start, as
+ *  `isChangedPage` reads it) to `untilMs`, newest first, with their dates:
+ *  the STALE tab's «What changed» box (slice R, D37). The same one bounded
+ *  `git log` as {@link commitSubjectsSince}; null when it fails. */
+export async function commitLogSince(root: string, relPath: string, sinceMs: number, untilMs: number): Promise<{ ms: number; subject: string }[] | null> {
+  const all = await readCommitLog(root, relPath);
+  return all === null ? null : all.filter((c) => c.ms >= sinceMs && c.ms <= untilMs);
 }
 
 /** One request's `git log` reads, by root and page: Check reads the changed
@@ -1059,8 +1069,8 @@ export async function stopStaleConfirmLoop(waitMs = 5_000): Promise<void> {
 
 // ── Check (D6) and the verdicts on the GET answer ──────────────────────────
 
-/** Check makes at most this many calls a request. */
-export const CHECK_MAX_CALLS = 10;
+/** Check makes at most this many calls a request (one value with the reader's bundle). */
+export { CHECK_MAX_CALLS };
 /** Calls in flight at once during a Check. */
 export const CHECK_CONCURRENCY = 3;
 /** A Check request ends within this long of its arrival (each call's deadline). */

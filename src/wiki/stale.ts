@@ -21,6 +21,7 @@
  */
 import path from "node:path";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
+import { dateDMSpan, isoDaySpan } from "./date-dm.ts";
 import { classifyPageChange, newestEditAtOrBefore, pageOwnHistories, readCommitTexts, type OwnCommit, type PageChangeVerdict, type TouchRecord } from "./git-dates.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { stateExemptLines } from "./lint-state.ts";
@@ -28,6 +29,8 @@ import { normalizeRelPath } from "./rel-path.ts";
 import { extractWikilinks, WIKILINK_RE, wikilinkTarget } from "./wikilinks.ts";
 import { extractMarkdownLinks, markdownLinkSpans, resolveMarkdownTargets, type PlanStatus, type WikiIndex, type WikiPageMeta } from "./store.ts";
 import type { LintFinding } from "./lint.ts";
+
+export { hasDateDM } from "./date-dm.ts";
 
 export const STALE_LINT_CHECKS = ["status-line"] as const;
 
@@ -41,6 +44,7 @@ export const MOVED_WITH_WINDOW_MS = 28 * DAY_MS;
 /** At most this many *Moved with* rows per page. */
 export const MOVED_WITH_MAX = 10;
 
+import { claimMask, passageSegments, windowText, type PassageSegment, type WindowPieces } from "./stale-passage.ts";
 import { saidSpan as sharedSaidSpan, STATUS_WORDS, type StatusKind } from "./status-words.ts";
 
 /** {@link sharedSaidSpan} with `[0, 0]` for no match. A segment can run for
@@ -107,23 +111,28 @@ const SKIPPED_FM_KEY = /^(status_note|description|title):/;
  * always sees what it judges, and every piece is verbatim from the line.
  */
 export function hitWindow(source: string, linkStart: number, linkEnd: number, wordStart: number, wordEnd: number, cap = TEXT_CAP): string {
+  return windowText(source, hitWindowPieces(source, linkStart, linkEnd, wordStart, wordEnd, cap));
+}
+
+/** {@link hitWindow}'s window as pieces on the untrimmed `source`, so the
+ *  STALE tab's segments (`stale-passage.ts`) cut on the same bounds. */
+export function hitWindowPieces(source: string, linkStart: number, linkEnd: number, wordStart: number, wordEnd: number, cap = TEXT_CAP): WindowPieces {
   if (wordStart < linkStart) [linkStart, linkEnd, wordStart, wordEnd] = [wordStart, wordEnd, linkStart, linkEnd];
   wordEnd = Math.max(wordEnd, linkEnd);
   const lead = source.length - source.trimStart().length;
   const t = source.trim();
-  if (t.length <= cap) return t;
+  if (t.length <= cap) return { pieces: [[lead, lead + t.length]], head: false, tail: false };
   const at = (i: number) => Math.min(t.length, Math.max(0, i - lead));
   const s = at(linkStart);
   const e = at(wordEnd);
-  const cut = (a: number, b: number, body: string) => `${a > 0 ? "…" : ""}${body}${b < t.length ? "…" : ""}`;
   if (e - s <= cap) {
     const b = Math.min(t.length, Math.max(0, s - Math.floor((cap - (e - s)) / 2)) + cap);
     const a = Math.max(0, b - cap);
-    return cut(a, b, t.slice(a, b));
+    return { pieces: [[lead + a, lead + b]], head: a > 0, tail: b < t.length };
   }
   const left = Math.max(at(linkEnd), s + Math.floor(cap / 2));
   const right = Math.max(left, e - Math.max(e - at(wordStart), cap - (left - s)));
-  return cut(s, e, `${t.slice(s, left)} … ${t.slice(right, e)}`);
+  return { pieces: [[lead + s, lead + left], [lead + right, lead + e]], head: s > 0, tail: e < t.length };
 }
 
 
@@ -475,6 +484,10 @@ export interface LinkPassage {
   text: string;
   /** Why the passage is one to check, when it is: a status word, date, PR or count. */
   claim?: string;
+  /** The passage as the STALE tab draws it, on a claim passage of the page
+   *  report only (`stale-passage.ts`). Display only: `text` stays what a
+   *  verdict key, the Check prompt and the script read. */
+  segments?: PassageSegment[];
 }
 
 export interface LinkingPage {
@@ -511,54 +524,6 @@ const BARE_ITEM_TAIL_MAX = 30;
  *  three spaces of indent; group 1 is its level, group 2 its text. */
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 
-/**
- * A `D.M` date (F2; the class-check rule, stated in `src/wiki/CLAUDE.md`). D and
- * M are a whole number token's two parts (no digit or `.` before, no digit
- * after: `1.2.3` and `D.2.1` hold none), 1–31 and 1–12. `D.M.YYYY` is a date whatever precedes it. Otherwise
- * it is no date when followed by `.digit`, `%`, `+`, `×`, a letter, a unit word
- * after a space or a range to one (`9.5–10.6 min`), or, when D or M has one
- * digit, `-letter` (`4.4-versjon`; `08.09-sakene` is a date); when glued to a
- * letter or a letter-hyphen before it (`v1.2`, `GPT‑5.6`); when one space after
- * a whole version word (`section 4.2`, `art. 13.1`); or, both single digits,
- * one space after a capitalised word (`Opus 4.6`, `CDM 4.4`, `S4 2.1`).
- * Accepted: `bun 1.3`, `Node 22.12`, `sedVer 4.4` read as dates; `Mandag 4.6`
- * as a version. A missed date is a missed stale passage, a false one costs
- * one on-demand check.
- */
-const DM_RE = /(?<![\p{N}.])(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])(\.\d{4})?(?![\p{N}]|\.\p{N})/gu;
-/** The units a space may separate from the number: kept from fix round 2. */
-const DM_UNITS = "%|×|x|ms|s|sek|sec|min|minutter|minutes|h|t|timer|hours|kB|KB|MB|GB|TB|k|oz|px|pt|em|rem";
-const DM_AFTER = new RegExp(`^(?:\\s*[–—-]\\s*\\d+(?:[.,]\\d+)?)?(?:[\\p{L}%+×]|\\s+(?:${DM_UNITS})(?![\\p{L}\\p{N}]))`, "u");
-/** `-letter` after the match, past the same optional range: excludes only a single-digit day or month. */
-const DM_AFTER_HYPHEN_WORD = /^(?:\s*[–—-]\s*\d+(?:[.,]\d+)?)?[-‐‑]\p{L}/u;
-/** Glued on the left: a letter, or a letter and a hyphen (`GPT‑5.6`). */
-const DM_GLUED = /(?:\p{L}|\p{L}[-‐‑])$/u;
-/** A version word one space before, as a whole word only (`over 3.10` is a date). */
-const DM_VERSION_WORD = /(?<![\p{L}\p{N}])(?:version|versjon|ver|v|section|seksjon|kapittel|kap\.|art\.|artikkel) $/iu;
-/** A word one space before that starts with a capital or is caps and
- *  digits: `Opus`, `CDM`, `S4`, `5G`. */
-const DM_CAPITAL_WORD = /(?<![\p{L}\p{N}])(?:\p{Lu}[\p{L}\p{N}]*|[\p{Lu}\p{N}]*\p{Lu}[\p{Lu}\p{N}]*) $/u;
-
-export function hasDateDM(text: string): boolean {
-  return dateDMSpan(text) !== null;
-}
-
-/** The first `D.M` date in `text` per {@link hasDateDM}, as `[start, end]`. */
-function dateDMSpan(text: string): [number, number] | null {
-  for (const m of text.matchAll(DM_RE)) {
-    const span: [number, number] = [m.index!, m.index! + m[0].length];
-    if (m[3]) return span; // a year, whatever precedes it
-    const after = text.slice(m.index! + m[0].length);
-    if (DM_AFTER.test(after)) continue;
-    if ((m[1]!.length === 1 || m[2]!.length === 1) && DM_AFTER_HYPHEN_WORD.test(after)) continue;
-    const before = text.slice(0, m.index);
-    if (DM_GLUED.test(before) || DM_VERSION_WORD.test(before)) continue;
-    if (m[1]!.length === 1 && m[2]!.length === 1 && DM_CAPITAL_WORD.test(before)) continue;
-    return span;
-  }
-  return null;
-}
-
 const spanOf = (re: RegExp) => (t: string): [number, number] | null => {
   const m = re.exec(t);
   return m ? [m.index, m.index + m[0].length] : null;
@@ -569,14 +534,10 @@ const spanOf = (re: RegExp) => (t: string): [number, number] | null => {
  *  «N of M» count. */
 const CLAIMS: readonly (readonly [string, (text: string) => [number, number] | null])[] = [
   ["date", dateDMSpan],
-  ["date", spanOf(/(?<![\p{N}])20\d\d-[01]\d-[0-3]\d(?![\p{N}])/u)],
+  ["date", isoDaySpan],
   ["PR", spanOf(/(?<![\p{L}\p{N}&/#])#\d{2,}(?![\p{N}])|(?<![\p{L}\p{N}])PR[ -]?#?\d+(?![\p{N}])/u)],
   ["count", spanOf(/(?<![\p{L}\p{N}])\d+ (?:of|av) \d+(?![\p{N}])/u)],
 ];
-
-/** Links become `·` runs: no claim reads them, and a link still stands as a
- *  word before a capitalised one (`[[x]] Opus 4.6` is mid-sentence). */
-const filler = (s: string) => "·".repeat(s.length);
 
 /** The claim a passage's text makes, or undefined. Links are blanked first:
  *  a `[[plan#3]]` anchor or a `](x#12)` destination is not a PR. */
@@ -587,9 +548,7 @@ export function passageClaim(line: string): string | undefined {
 /** {@link passageClaim} with where its token sits on `line`: the masks keep
  *  every position, so the span is the line's own. */
 function passageClaimSpan(line: string): { kind: string; span: [number, number] } | undefined {
-  const text = maskLineCodeSpans(line)
-    .replace(/\[\[[^\]\n]*\]\]/g, filler)
-    .replace(/\]\([^)\n]*\)/g, filler);
+  const text = claimMask(line);
   const said = statusWordsIn(text);
   if (said.length) return { kind: said[0]!, span: saidSpan(text, [said[0]!]) };
   for (const [kind, at] of CLAIMS) {
@@ -693,9 +652,9 @@ function metadataBucket(page: PageFacts, lastChangeMs: number | undefined, chang
 type ParsedPage = ReturnType<typeof stateExemptLines>;
 
 /** Every line of a linking page that links to the target, with its context. */
-function linkPassages(parsed: ParsedPage, fromRelPath: string, targetKey: string, index: Pick<WikiIndex, "resolve">) {
+function linkPassages(parsed: ParsedPage, fromRelPath: string, targetKey: string, index: Pick<WikiIndex, "resolve">, withSegments = false) {
   const { lines, body, exempt } = parsed;
-  const out: { line: number; text: string; inFrontmatter: boolean; pointerHeading: boolean; claim?: string }[] = [];
+  const out: { line: number; text: string; inFrontmatter: boolean; pointerHeading: boolean; claim?: string; segments?: PassageSegment[] }[] = [];
   // The level of the pointer heading the line sits under, 0 for none: a
   // deeper heading keeps it, one of the same or a higher level ends it (F7c).
   let pointerLevel = 0;
@@ -715,7 +674,15 @@ function linkPassages(parsed: ParsedPage, fromRelPath: string, targetKey: string
     const c = inFrontmatter ? undefined : passageClaimSpan(l);
     const [ls, le] = linkSpanTo(masked, targetKey, fromRelPath, index);
     const [cs, ce] = c?.span ?? [ls, le];
-    out.push({ line: i + 1, text: hitWindow(l, ls, le, cs, ce), inFrontmatter, pointerHeading: !inFrontmatter && pointerHeading, ...(c ? { claim: c.kind } : {}) });
+    const w = hitWindowPieces(l, ls, le, cs, ce);
+    out.push({
+      line: i + 1,
+      text: windowText(l, w),
+      inFrontmatter,
+      pointerHeading: !inFrontmatter && pointerHeading,
+      ...(c ? { claim: c.kind } : {}),
+      ...(c && withSegments ? { segments: passageSegments(l, w, fromRelPath, targetKey, index) } : {}),
+    });
   }
   return out;
 }
@@ -825,7 +792,7 @@ async function computeBuckets(
   for (const from of linkingPagesOf(index, targetKey)) {
     const content = await readFile(path.join(index.root, from.relPath));
     if (content === null) continue;
-    const passages = linkPassages(stateExemptLines(content), from.relPath, targetKey, index);
+    const passages = linkPassages(stateExemptLines(content), from.relPath, targetKey, index, true);
     const lastChangeMs = await lastChangeIn(index, from, asOfMs ?? nowMs);
     const bucket = bucketFor({ page: from, lastChangeMs, changedAtMs, passages });
     counts[bucket]++;
@@ -836,7 +803,7 @@ async function computeBuckets(
       ...(from.plan_status ? { planStatus: from.plan_status } : {}),
       ...(lastChangeMs !== undefined ? { lastChangeMs } : {}),
       bucket,
-      passages: passages.map(({ line, text, claim }) => ({ line, text, ...(claim ? { claim } : {}) })),
+      passages: passages.map(({ line, text, claim, segments }) => ({ line, text, ...(claim ? { claim } : {}), ...(segments ? { segments } : {}) })),
     });
   }
   return { relPath: page.relPath, changedAtMs, counts, linking };
