@@ -445,6 +445,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
     });
   }
   epics.sort((a, b) => b.newest - a.newest);
+  const underPlacedEpic = new Set(epics.filter((e) => e.area).flatMap((e) => e.issues.map((i) => i.key)));
 
   const areas = config.areas.map((a) => {
     const own = recent.filter((i) => issueArea.get(i.key) === a.id).sort(newestFirst);
@@ -483,6 +484,9 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
     snapshotAt: Number.isFinite(newest) ? utcStamp(newest) : null,
     areas,
     wholeWiki: efforts.filter((e) => whole.has(e.id)).map(storedEffort),
+    // An issue an area draws under one of its epics is not «no area», though its
+    // own chain fit none (a catch-all epic is no group, D7, so its children are).
+    unplaced: recent.filter((i) => !issueArea.get(i.key) && !underPlacedEpic.has(i.key)).sort(newestFirst).map(storedIssue),
     pageJira,
     warnings,
   };

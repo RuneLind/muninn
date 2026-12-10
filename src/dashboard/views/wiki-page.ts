@@ -3378,6 +3378,32 @@ function buildWikiPageCss(): string {
     .wiki-area-key { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: var(--text-secondary); }
     a.wiki-area-key { color: var(--accent-light); }
     .wiki-area-list { margin: 6px 0; padding-left: 18px; }
+    /* P4b: «All areas» (rail entry and the home's table), an effort's fag pages, Jira links. */
+    .wiki-area-card.all .wiki-area-name { font-weight: 600; }
+    .wiki-areas-overview { margin: 4px 0 18px; }
+    .wiki-areas-ov-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+    .wiki-areas-ov-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-primary); }
+    .wiki-areas-ov-head .wiki-area-controls { margin-left: 0; }
+    .wiki-areas-ov-scroll { overflow-x: auto; }
+    .wiki-areas-ov { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--text-primary); }
+    .wiki-areas-ov th, .wiki-areas-ov td { padding: 5px 8px; border-top: 1px solid var(--border-primary); text-align: left; white-space: nowrap; }
+    .wiki-areas-ov thead th { border-top: 0; font-size: 11px; font-weight: 600; color: var(--text-soft); }
+    .wiki-areas-ov tbody th { font-weight: 600; }
+    .wiki-areas-ov tbody th a { color: var(--accent-light); text-decoration: none; }
+    .wiki-areas-ov tbody th a:hover { text-decoration: underline; }
+    .wiki-areas-ov td.n { text-align: right; font-variant-numeric: tabular-nums; }
+    /* Every column after the area name is a number: its head sits over the digits. */
+    .wiki-areas-ov thead th + th { text-align: right; }
+    .wiki-areas-ov-note { margin: 6px 0 0; font-size: 11.5px; color: var(--text-soft); }
+    .wiki-areas-ov td.dash, .wiki-areas-ov-none th { color: var(--text-soft); font-weight: 400; }
+    .wiki-areas-ov-people { display: inline-flex; align-items: center; gap: 6px; }
+    .wiki-area-effpages { margin-top: 4px; font-size: 12px; }
+    .wiki-area-effpages > summary { cursor: pointer; color: var(--text-secondary); }
+    .wiki-area-effpage-list { list-style: none; margin: 2px 0 0; padding: 0; }
+    .wiki-area-effpage-list .wiki-area-line { font-size: 12px; }
+    .wiki-area-viakind { color: var(--text-soft); }
+    .wiki-area-stub { font-size: 11px; }
+    .wiki-area-person { color: var(--text-primary); }
     /* Effort page (?effort=, work map P3). Text uses --text-primary/-secondary/
        -soft, --accent-light and the --tone-* inks, which clear 4.5:1 in every
        palette (e2e/wiki-effort-page.spec.ts measures each). */

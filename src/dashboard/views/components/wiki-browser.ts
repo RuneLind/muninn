@@ -327,7 +327,7 @@ import {
   type EffortDeps,
 } from "./wiki-effort-controller.ts";
 import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
-import { areaFromUrl, handleAreasClick, initAreas, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
+import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
@@ -1182,6 +1182,8 @@ function renderStart(): void {
   let html =
     '<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1>' +
     '<div class="wiki-meta-row"><span class="wiki-dates">Browse by search and filters on the left, or start from a hub below. Click any wikilink to follow connections.</span></div></div>' +
+    // An areas wiki's «All areas» table (plan muninn-fag-wiki-areas, P4b): `?wiki=` with no `?area=`.
+    areasOverviewSlotHtml() +
     '<div id="wikiWorkCard" class="wiki-whatsnew wiki-workcard" style="display:none"></div>' +
     '<div id="wikiWhatsNew" class="wiki-whatsnew" style="display:none"></div>' +
     '<div id="wikiIndexCard" class="wiki-index-card" style="display:none"></div>' +
@@ -1409,8 +1411,7 @@ function loadExplainer(m: WikiListing, push: boolean): void {
     })
     .catch(() => {
       if (!viewIsLive(view)) return;
-      document.getElementById("connBody")!.innerHTML =
-        '<div class="wiki-conn-empty">Connections unavailable.</div>';
+      connectionsForFailedPage();
       staleForFailedPage();
     });
   setRevealOnRender(true);
@@ -1537,6 +1538,7 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
         setDiscussHandoffEnabled(false); // and «Ask Claude Code», which would ask about it
         // Its stale report goes with it: the tab says the page did not load (A12).
         staleForFailedPage();
+        connectionsForFailedPage();
         // The PREVIOUS page's `currentName` deliberately survives a failed load, so
         // the view state keeps reading "article" and a refresh keeps deferring
         // until the reader navigates somewhere that succeeds or returns to start.
@@ -1723,8 +1725,19 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
       removeLensSwitch(document.getElementById("wikiBreadcrumb"));
       setDiscussHandoffEnabled(false);
       staleForFailedPage();
+      connectionsForFailedPage();
       renderList();
     });
+}
+
+/** A failed page load empties the right panel: what it held was the view left
+ *  (an area's or an effort's panel, the previous page's connections). On the
+ *  page-load paths the previous page stays the open one; on the explainer path
+ *  the explainer is already open. Either way a provenance load still out is
+ *  retired here, or its late answer writes Issues and the mini-graph back in. */
+function connectionsForFailedPage(): void {
+  abortProvLoad();
+  document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Connections unavailable.</div>';
 }
 
 // ── Graph mode ────────────────────────────────────────────────────────
@@ -2554,6 +2567,7 @@ function areasDeps(): AreasDeps {
       const sel = document.getElementById("wikiSelect") as HTMLSelectElement | null;
       return sel ? Array.from(sel.options, (o) => o.value).filter(Boolean) : [];
     },
+    goToStart,
   };
 }
 

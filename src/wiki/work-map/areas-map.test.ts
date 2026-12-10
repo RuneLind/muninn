@@ -19,7 +19,7 @@ import type { CrossWikiTarget } from "../cross-wiki.ts";
 import { clearCrossWikiAliasMemo } from "../cross-wiki-targets.ts";
 import { triageScope } from "../decision-triage/scope.ts";
 import { buildAreasMap, fagPathsIn, sourcesJiraKeys, type AreasInputs } from "./areas-build.ts";
-import { areasConfigFromReaderText, parseAreasConfig } from "./areas-config.ts";
+import { areasConfigFromReaderText, jiraBrowseUrlFromReaderText, parseAreasConfig } from "./areas-config.ts";
 import { parseAreasMap, type AreasMap } from "./areas-schema.ts";
 import { dryRunDeps } from "./dry-run.ts";
 import { workMapKindFromReaderText, workSurfaceRunAt } from "./kind.ts";
@@ -224,6 +224,80 @@ describe("the areas config", () => {
     expect(parseAreasConfig({ ...AREAS_BLOCK, catchAllEpics: ["("] })).toMatchObject({ ok: false, reason: expect.stringContaining("catchAllEpics") });
   });
 
+  test("jira.browseUrl (P4b): a path gets one trailing slash, a query or fragment form is kept as written; absent is null; the GET's reader takes it from the text", () => {
+    const jira = (browseUrl?: unknown) => parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, ...(browseUrl === undefined ? {} : { browseUrl }) } });
+    const url = (browseUrl: string) => {
+      const r = jira(browseUrl);
+      if (!r.ok) throw new Error(r.reason);
+      return r.config.jira.browseUrl;
+    };
+    expect(config().jira.browseUrl).toBeNull();
+    expect(url("https://jira.example.test/browse")).toBe("https://jira.example.test/browse/");
+    expect(url("https://jira.example.test/browse/")).toBe("https://jira.example.test/browse/");
+    expect(url("https://jira.example.test/browse//")).toBe("https://jira.example.test/browse/");
+    // A key appends to a query or fragment form as written, never after a slash.
+    expect(url("https://jira.example.test/secure/Browse?key=")).toBe("https://jira.example.test/secure/Browse?key=");
+    expect(url("https://jira.example.test/issues?")).toBe("https://jira.example.test/issues?");
+    expect(url("https://jira.example.test/app#")).toBe("https://jira.example.test/app#");
+    const text = (browseUrl?: string) => JSON.stringify({ workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, ...(browseUrl ? { browseUrl } : {}) } } });
+    expect(jiraBrowseUrlFromReaderText(text("http://jira.example.test/browse/"))).toBe("http://jira.example.test/browse/");
+    expect(jiraBrowseUrlFromReaderText(text("https://jira.example.test/secure/Browse?key="))).toBe("https://jira.example.test/secure/Browse?key=");
+    expect(jiraBrowseUrlFromReaderText(text())).toBeNull();
+    expect(jiraBrowseUrlFromReaderText(null)).toBeNull();
+    expect(jiraBrowseUrlFromReaderText("{ not json")).toBeNull();
+  });
+
+  test("jira.browseUrl (P4b): a value that is no http(s) URL is dropped with a warning; the rest of the block still parses", () => {
+    const jira = (browseUrl: unknown) => parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl } });
+    for (const bad of ["javascript:alert(1)", "ftp://jira.example.test/browse", "not a url", "jira.example.test/browse", 42]) {
+      const r = jira(bad);
+      if (!r.ok) throw new Error(`${String(bad)} refused the block: ${r.reason}`);
+      expect(r.config.jira.browseUrl).toBeNull();
+      expect(r.config.jira.projectKey).toBe("PROJ");
+      expect(r.config.warnings).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
+    }
+    expect(config().warnings).toEqual([]);
+    const text = JSON.stringify({ workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl: "jira.example.test/browse" } } });
+    expect(jiraBrowseUrlFromReaderText(text)).toBeNull();
+    // Whitespace-only trims to "", which is no http(s) URL: dropped with the same warning.
+    const blank = jira("   ");
+    if (!blank.ok) throw new Error(blank.reason);
+    expect(blank.config.jira.browseUrl).toBeNull();
+    expect(blank.config.warnings).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
+  });
+
+  test("jira.browseUrl (fix round 2): a non-string is dropped with the warning, never coerced; an http(s) prefix that no URL parser accepts is dropped too", () => {
+    const jira = (browseUrl: unknown) => parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl } });
+    // Each would pass the scheme check if coerced to a string (`String(["https://…"])` is the URL itself).
+    const nonStrings: unknown[] = [["https://jira.example.test/browse"], { toString: () => "https://jira.example.test/browse" }, true, 7];
+    // Each passes `^https?://` but `URL.canParse` refuses it.
+    const unparsable = ["https://", "http://exa mple.test/", "https://[bad"];
+    for (const bad of [...nonStrings, ...unparsable]) {
+      const r = jira(bad);
+      if (!r.ok) throw new Error(`${String(bad)} refused the block: ${r.reason}`);
+      expect(r.config.jira.browseUrl).toBeNull();
+      expect(r.config.warnings).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
+    }
+    const text = JSON.stringify({ workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl: ["https://jira.example.test/browse"] } } });
+    expect(jiraBrowseUrlFromReaderText(text)).toBeNull();
+  });
+
+  test("jira.browseUrl (F2 on #970): surrounding whitespace is trimmed before the URL is checked and stored", () => {
+    const url = (browseUrl: string) => {
+      const r = parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl } });
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.config.warnings).toEqual([]);
+      return r.config.jira.browseUrl;
+    };
+    // The link the controller builds: the stored URL plus the key.
+    const link = url("https://jira.example.test/browse ") + encodeURIComponent("DEMO-1");
+    expect(link).toBe("https://jira.example.test/browse/DEMO-1");
+    expect(link).not.toContain("%20");
+    expect(url("  https://jira.example.test/browse/\n")).toBe("https://jira.example.test/browse/");
+    // A trailing `=` under the whitespace still keeps the form as written.
+    expect(url("https://jira.example.test/secure/Browse?key= ")).toBe("https://jira.example.test/secure/Browse?key=");
+  });
+
   test("folders: a trailing slash is dropped; a duplicate, `..`, an absolute path or an empty segment refuses", () => {
     expect(config({ folders: ["topics/", "people//"] }).folders).toEqual(["topics", "people"]);
     expect(parseAreasConfig({ ...AREAS_BLOCK, folders: ["topics", "people", "topics"] })).toMatchObject({ ok: false, reason: expect.stringContaining("folder topics is listed twice") });
@@ -335,6 +409,55 @@ describe("buildAreasMap", () => {
     // A key in a summary counts, as the prototype read the block (PROJ-103 has no snapshot file).
     expect(map.pageJira["topics/Mixed.md"]!.map((i) => i.key)).toEqual(["PROJ-102"]);
     expect(sourcesJiraKeys(FAG_PAGES["topics/Mixed.md"]!, /PROJ-\d{2,5}/g)).toEqual(["PROJ-102", "PROJ-103"]);
+  });
+
+  test("unplaced: the window's issues no area fits, newest first, none of them an area's issue; in this fixture the two lists together hold every issue in the window (P4b)", () => {
+    const { map } = buildAreasMap(inputs());
+    // PROJ-105: no epic, page or words. PROJ-100: the epic's own issue, which no page cites and whose summary has no area word.
+    expect(map.unplaced!.map((i) => i.key)).toEqual(["PROJ-105", "PROJ-100"]);
+    const placed = map.areas.flatMap((a) => a.issues.map((i) => i.key));
+    expect(placed.filter((k) => map.unplaced!.some((i) => i.key === k))).toEqual([]);
+    // Every dated issue at most 60 days before the work map's run, and no other.
+    expect([...placed, ...map.unplaced!.map((i) => i.key)].sort()).toEqual(["PROJ-100", "PROJ-101", "PROJ-102", "PROJ-104", "PROJ-105", "PROJ-120", "PROJ-160"]);
+  });
+
+  test("unplaced: an issue an area draws under one of its epics is not unplaced; a catch-all epic's or an unplaced epic's child still is (P4b)", () => {
+    const base = inputs();
+    const { map } = buildAreasMap({
+      ...base,
+      jira: [
+        ...base.jira,
+        // In the alpha epic PROJ-100; no page cites it and its summary has no area word.
+        issueFile("PROJ-106", { summary: "Something quiet", epic: "PROJ-100", epicSummary: "Fruit epic" }),
+        // In the catch-all epic (D7): placed by its own rules, which fit none.
+        issueFile("PROJ-107", { summary: "Something routine", epic: "PROJ-900", epicSummary: "Team BAU 2026" }),
+        // In an epic no area holds.
+        issueFile("PROJ-110", { summary: "Loose epic", type: "Epic" }),
+        issueFile("PROJ-108", { summary: "Something loose", epic: "PROJ-110", epicSummary: "Loose epic" }),
+      ],
+    });
+    expect(area(map, "alpha").epics.find((e) => e.key === "PROJ-100")!.issues.map((i) => i.key)).toContain("PROJ-106");
+    // The area's own issues are unchanged: PROJ-106 is drawn under the epic, not counted in the area.
+    expect(area(map, "alpha").issues.map((i) => i.key)).not.toContain("PROJ-106");
+    const unplaced = map.unplaced!.map((i) => i.key);
+    expect(unplaced).not.toContain("PROJ-106");
+    expect(unplaced).toContain("PROJ-107");
+    expect(unplaced).toContain("PROJ-108");
+    // No issue an area pane draws, in its issues or under its epics, is unplaced.
+    const drawn = map.areas.flatMap((a) => [...a.issues, ...a.epics.flatMap((e) => e.issues)].map((i) => i.key));
+    expect(drawn.filter((k) => unplaced.includes(k))).toEqual([]);
+  });
+
+  test("the schema reads a map with `unplaced`, and one written before it (the field absent), alike (P4b)", () => {
+    const { map } = buildAreasMap(inputs());
+    expect(parseAreasMap(JSON.stringify(map))!.unplaced!.map((i) => i.key)).toEqual(["PROJ-105", "PROJ-100"]);
+    const { unplaced: _u, ...old } = map;
+    const read = parseAreasMap(JSON.stringify(old));
+    expect(read).not.toBeNull();
+    expect(read!.unplaced).toBeUndefined();
+    expect(read!.areas).toEqual(map.areas);
+    // A malformed field is still a mismatch, not a silent drop.
+    expect(parseAreasMap(JSON.stringify({ ...map, unplaced: [{ key: 1 }] }))).toBeNull();
   });
 
   test("the stored map: parses back, no Jira offset, no href, no fag wiki name, work wiki and its date", () => {
@@ -595,7 +718,7 @@ describe("the areas run", () => {
     const stored = readMapFile(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text());
     expect(stored?.kind).toBe("areas");
     const got = (await (await app.request("/api/wiki/areas?wiki=fag")).json()) as { map: AreasMap; withoutMe: string };
-    expect(Object.keys(got).sort()).toEqual(["map", "withoutMe"]);
+    expect(Object.keys(got).sort()).toEqual(["jiraBrowseUrl", "map", "withoutMe"]);
     expect(got.withoutMe).toBe("Ada Tester");
     expect(got.map.areas.map((a) => [a.id, a.name])).toEqual([
       ["alpha", "Alpha things"],
@@ -604,10 +727,29 @@ describe("the areas run", () => {
     ]);
     // The real matcher, with targets from the whole registry, reaches the same pages as the pure test.
     expect(got.map.areas.find((a) => a.id === "alpha")!.efforts[0]!.pages[0]).toEqual({ relPath: "topics/Apple pie.md", via: ["sister", "path", "jira:PROJ-101"] });
-    expect((await (await app.request("/api/wiki/areas?wiki=code")).json()) as unknown).toEqual({ map: null, withoutMe: "Ada Tester" });
+    expect((await (await app.request("/api/wiki/areas?wiki=code")).json()) as unknown).toEqual({ map: null, withoutMe: "Ada Tester", jiraBrowseUrl: null });
     expect((await app.request("/api/wiki/areas")).status).toBe(400);
     expect((await app.request("/api/wiki/areas?wiki=nope")).status).toBe(404);
     expect((await (await appFor(w.deps, null).request("/api/wiki/areas?wiki=fag")).json()) as { withoutMe: unknown }).toMatchObject({ withoutMe: null });
+  });
+
+  test("GET /api/wiki/areas serves the configured jira.browseUrl from .wiki-reader.json, never from the map (P4b)", async () => {
+    const w = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl: "https://jira.example.test/browse" } } } });
+    expect((await startWorkMapRun("fag", w.deps).promise).outcome).toBe("ok");
+    const got = (await (await appFor(w.deps).request("/api/wiki/areas?wiki=fag")).json()) as { jiraBrowseUrl: unknown };
+    expect(got.jiraBrowseUrl).toBe("https://jira.example.test/browse/");
+    expect(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text()).not.toContain("jira.example.test");
+  });
+
+  test("an invalid jira.browseUrl does not stop the run: a map warning names it and the GET serves no URL (P4b)", async () => {
+    const w = realWikis({ readerConfig: { workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl: "jira.example.test/browse" } } } });
+    expect((await startWorkMapRun("fag", w.deps).promise).outcome).toBe("ok");
+    const stored = parseAreasMap(await Bun.file(path.join(w.fagRoot, ".work-map.json")).text())!;
+    expect(stored.areas.map((a) => a.id)).toEqual(["alpha", "beta", "gamma"]);
+    expect(stored.warnings.filter((x) => x.includes("browseUrl"))).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
+    const got = (await (await appFor(w.deps).request("/api/wiki/areas?wiki=fag")).json()) as { map: AreasMap | null; jiraBrowseUrl: unknown };
+    expect(got.map).not.toBeNull();
+    expect(got.jiraBrowseUrl).toBeNull();
   });
 
   test("refuses before writing: no snapshot folder, no work map, a bad areas block", async () => {

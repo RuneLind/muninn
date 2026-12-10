@@ -389,7 +389,10 @@ export function withFocusKeys(html: string, pane: string): string {
     const attrs = (a1 ?? a2)!;
     const attr = (n: string) => attrs.match(new RegExp(`\\s${n}="([^"]*)"`))?.[1];
     const id = attr("id");
-    const target = attr("data-relpath") ?? attr("data-effort-link") ?? (/\sdata-effort-home\b/.test(attrs) ? "home" : "");
+    // `data-fk`: a stable key a view gives a row that names no page or effort
+    // (an area's Jira link, an effort's page list), so a repaint that reorders
+    // rows keeps focus on the same one rather than the same position.
+    const target = attr("data-fk") ?? attr("data-relpath") ?? attr("data-effort-link") ?? (/\sdata-effort-home\b/.test(attrs) ? "home" : "");
     const base = `${pane}:` + (id ? `#${id}` : `${name}.${(attr("class") ?? "").split(" ")[0]}|${target}`);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);

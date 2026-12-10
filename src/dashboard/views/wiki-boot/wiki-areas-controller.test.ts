@@ -11,6 +11,10 @@
  *  - An areas wiki whose stored map is of another kind says so, and fetches
  *    nothing.
  *  - `?area=` on a wiki that is no areas wiki never says «no map yet».
+ *  - P4b: the home's «All areas» slot fills when the GET answers and keeps
+ *    focus through a chip; an effort's page list stays open across rail
+ *    repaints; `?area=` fills the connections panel; Jira links take only an
+ *    http(s) browse URL; «All areas» goes home.
  *
  * Own process: it installs happy-dom's globals, so it is alone in its
  * `bun test` link.
@@ -74,6 +78,8 @@ const settle = async () => {
 };
 
 let wiki = "demo-fag";
+/** The listing's pages (P4b tests list one, so page links render). */
+let listed: { relPath: string; title: string; name: string }[] = [];
 const list = () => document.getElementById("wikiList")!;
 const wrap = () => document.getElementById("articleWrap")!;
 const renderList = () => {
@@ -88,7 +94,7 @@ const adopt = (declared: boolean, marker: { runAt?: unknown; kind?: unknown } | 
 
 const deps: AreasDeps = {
   WIKI: () => wiki,
-  allPages: () => [],
+  allPages: () => listed as never,
   filters: { q: "", domain: "", folder: "", type: "", tag: "", status: "", followups: "", waiting: "", project: "", jira: "" } as AreasDeps["filters"],
   withWiki: (u) => `${u}?wiki=${encodeURIComponent(wiki)}`,
   pageUrlByRelPath: (rel) => `/wiki?wiki=${wiki}&relPath=${encodeURIComponent(rel)}`,
@@ -96,7 +102,11 @@ const deps: AreasDeps = {
   applyPendingPages: () => {},
   renderList,
   registeredWikis: () => [],
+  goToStart: () => {
+    wentHome++;
+  },
 };
+let wentHome = 0;
 
 beforeAll(async () => {
   const win = new GlobalWindow({ url: "http://localhost:3011/wiki?wiki=demo-fag" });
@@ -129,6 +139,7 @@ beforeEach(() => {
   ctl.initAreas(deps);
   gets.length = 0;
   wiki = "demo-fag";
+  listed = [];
   document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
 });
 
@@ -300,4 +311,274 @@ test("Retry in the stale note refetches, and a good answer replaces the map and 
   expect(list().querySelector("[data-areas-stale]")).toBeNull();
   expect(list().querySelector('[data-area-link="alpha"]')?.textContent).toContain("Alpha renamed");
   expect(wrap().querySelector("h1")?.textContent).toBe("Alpha renamed");
+});
+
+// ── P4b ─────────────────────────────────────────────────────────────────
+/** areasBody with an area effort and a «Whole wiki» effort that reach pages. */
+function bodyWithPages(extra: Record<string, unknown> = {}) {
+  const b = areasBody("Alpha things") as ReturnType<typeof areasBody> & Record<string, unknown>;
+  const pages = [{ relPath: "concepts/One.md", via: ["sister", "jira:DEMO-1"] }];
+  (b.map.areas[0] as { efforts: unknown[] }).efforts = [{ id: "fx", name: "Fix things", oneLine: "", state: "active", pages }];
+  (b.map as { wholeWiki: unknown[] }).wholeWiki = [{ id: "sweep", name: "Sweep", oneLine: "", state: "active", pages }];
+  return { ...b, ...extra };
+}
+
+test("the home's «All areas» slot loads, fills when the GET answers, and a window chip keeps focus and recounts", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = ctl.areasOverviewSlotHtml();
+  expect(wrap().querySelector('#wikiAreasOverview [data-areas-state="loading"]')).not.toBeNull();
+  gets[0]!.answer(json({ ...areasBody("Alpha things"), map: { ...areasBody("Alpha things").map, unplaced: [{ key: "DEMO-9", summary: "s", status: "Open", updated: utc(RUN - 20 * DAY) }] } }));
+  await settle();
+  const cell = (row: string, col: string) => wrap().querySelector(`[data-area-row="${row}"] [data-col="${col}"]`)?.textContent;
+  expect(cell("alpha", "issues")).toBe("2");
+  expect(cell("none", "issues")).toBe("1");
+  // The rail marks «All areas» selected while the home's table is on screen.
+  renderList();
+  expect(list().querySelector("[data-areas-all]")?.getAttribute("aria-current")).toBe("page");
+  const chip = wrap().querySelector<HTMLButtonElement>('#wikiAreasOverview [data-area-window="14"]')!;
+  chip.focus();
+  expect(ctl.handleAreasClick(chip, new MouseEvent("click", { button: 0 }))).toBe(true);
+  const after = wrap().querySelector<HTMLButtonElement>('#wikiAreasOverview [data-area-window="14"]')!;
+  expect(after === chip).toBe(false);
+  expect(after.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement === after ? "chip" : String(document.activeElement?.getAttribute("data-focus-key"))).toBe("chip");
+  // 14 days: DEMO-9 (20 days old) leaves «No area».
+  expect(cell("none", "issues")).toBe("0");
+  // Opening an area repaints the rail before its pane replaces the home: «All areas» is no longer selected.
+  ctl.renderArea("alpha");
+  expect(list().querySelector("[data-areas-all]")?.hasAttribute("aria-current")).toBe(false);
+  expect(list().querySelector('[data-area-link="alpha"]')?.getAttribute("aria-current")).toBe("page");
+});
+
+test("«All areas» in the rail goes home on a plain click, and keeps its href on a modifier click", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  gets[0]!.answer(json(areasBody("Alpha things")));
+  await settle();
+  const all = list().querySelector<HTMLAnchorElement>("[data-areas-all]")!;
+  expect(all.getAttribute("href")).toBe("/wiki?wiki=demo-fag");
+  wentHome = 0;
+  const plain = new MouseEvent("click", { button: 0, cancelable: true });
+  expect(ctl.handleAreasClick(all, plain)).toBe(true);
+  expect([wentHome, plain.defaultPrevented]).toEqual([1, true]);
+  const meta = new MouseEvent("click", { button: 0, metaKey: true, cancelable: true });
+  expect(ctl.handleAreasClick(all, meta)).toBe(true);
+  expect([wentHome, meta.defaultPrevented]).toEqual([1, false]);
+});
+
+test("an effort's page list stays open, by effort id, across rail and pane repaints", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.renderArea("alpha");
+  gets[0]!.answer(json(bodyWithPages()));
+  await settle();
+  const toggle = (root: HTMLElement, id: string) => {
+    const d = root.querySelector<HTMLDetailsElement>(`details[data-area-pages="${id}"]`)!;
+    expect(ctl.handleAreasClick(d.querySelector("summary")!, new MouseEvent("click", { button: 0 }))).toBe(true);
+    d.open = !d.open; // what the browser's default action does after the click
+  };
+  toggle(list(), "sweep");
+  toggle(wrap(), "fx");
+  renderList();
+  ctl.repaintArea();
+  adopt(true, { runAt: RUN + 2 * 3_600_000, kind: "areas" });
+  gets[1]!.answer(json(bodyWithPages()));
+  await settle();
+  expect(list().querySelector('details[data-area-pages="sweep"]')?.hasAttribute("open")).toBe(true);
+  expect(wrap().querySelector('details[data-area-pages="fx"]')?.hasAttribute("open")).toBe(true);
+  // Closed again: stays closed.
+  toggle(list(), "sweep");
+  renderList();
+  expect(list().querySelector('details[data-area-pages="sweep"]')?.hasAttribute("open")).toBe(false);
+});
+
+test("?area= fills the connections panel with the area's pages, people and efforts; focus there survives a refetch that rewrites it", async () => {
+  listed = [{ relPath: "concepts/One.md", title: "One", name: "One" }];
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.renderArea("alpha");
+  gets[0]!.answer(json(bodyWithPages()));
+  await settle();
+  const conn = document.getElementById("connBody")!;
+  expect(conn.querySelector('[data-area-conn="pages"]')?.textContent).toContain("Pages in this area (1)");
+  expect(Array.from(conn.querySelectorAll(".wiki-area-person"), (e) => e.textContent)).toEqual(["Bo Byte", "Cy Cache", "Di Data"]);
+  expect(conn.querySelector('[data-area-conn="efforts"]')?.textContent).toContain("Fix things");
+  const link = conn.querySelector<HTMLAnchorElement>('a[data-relpath="concepts/One.md"]')!;
+  link.focus();
+  const key = link.getAttribute("data-focus-key");
+  // The refetched map renames the effort: the panel's markup changes and is rewritten.
+  const renamed = bodyWithPages();
+  (renamed.map.areas[0] as { efforts: { name: string }[] }).efforts[0]!.name = "Fix more things";
+  adopt(true, { runAt: RUN + 2 * 3_600_000, kind: "areas" });
+  gets[1]!.answer(json(renamed));
+  await settle();
+  expect(conn.querySelector('[data-area-conn="efforts"]')?.textContent).toContain("Fix more things");
+  const now = document.activeElement;
+  expect(now === link).toBe(false);
+  expect(now && conn.contains(now) ? now.getAttribute("data-focus-key") : "outside the panel").toBe(key);
+  // A status pane (a wiki with no areas) leaves the panel empty.
+  wiki = "demo-work";
+  adopt(false, { runAt: RUN });
+  ctl.renderArea("alpha");
+  expect(conn.innerHTML).toBe("");
+});
+
+test("Jira links: an http(s) jiraBrowseUrl links every key; any other scheme is ignored", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.renderArea("alpha");
+  gets[0]!.answer(json(bodyWithPages({ jiraBrowseUrl: "https://jira.example.test/browse/" })));
+  await settle();
+  expect(wrap().querySelector('[data-area-issue="DEMO-1"] a[data-area-jira]')?.getAttribute("href")).toBe("https://jira.example.test/browse/DEMO-1");
+  expect(list().querySelector('[data-area-pages="sweep"] a[data-area-jira="DEMO-1"]')?.getAttribute("href")).toBe("https://jira.example.test/browse/DEMO-1");
+  adopt(true, { runAt: RUN + 2 * 3_600_000, kind: "areas" });
+  gets[1]!.answer(json(bodyWithPages({ jiraBrowseUrl: "javascript:alert(1)//" })));
+  await settle();
+  expect(wrap().querySelectorAll("a[data-area-jira]")).toHaveLength(0);
+  expect(wrap().querySelector('[data-area-issue="DEMO-1"] .wiki-area-key')?.textContent).toBe("DEMO-1");
+});
+
+/** The home as `renderStart` draws it: the head, then the «All areas» slot. */
+const homeHtml = () => `<div class="wiki-start"><div class="wiki-article-head"><h1>Knowledge Wiki</h1></div>${ctl.areasOverviewSlotHtml()}<div id="wikiWorkCard"></div></div>`;
+
+test("a background repaint that changes nothing keeps the overview's table element, its horizontal scroll and selection", async () => {
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  gets[0]!.answer(json(areasBody("Alpha's things")));
+  await settle();
+  const table = wrap().querySelector("#wikiAreasOverview table")!;
+  expect(table).not.toBeNull();
+  const scroller = wrap().querySelector<HTMLElement>("#wikiAreasOverview .wiki-areas-ov-scroll")!;
+  scroller.scrollLeft = 40;
+  // A listing adopt with the same run, and a facet repaint: nothing to change.
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  ctl.repaintArea();
+  expect(wrap().querySelector("#wikiAreasOverview table") === table).toBe(true);
+  expect(wrap().querySelector<HTMLElement>("#wikiAreasOverview .wiki-areas-ov-scroll")!.scrollLeft).toBe(40);
+  // A real change (a window chip not pressed now; storage keeps an earlier test's) still repaints.
+  const chip = wrap().querySelector<HTMLButtonElement>('#wikiAreasOverview [data-area-window]:not([aria-pressed="true"])')!;
+  ctl.handleAreasClick(chip, new MouseEvent("click", { button: 0 }));
+  expect(wrap().querySelector("#wikiAreasOverview table") === table).toBe(false);
+  // The home drawn again from the cached map: its first background repaint keeps that table too.
+  wrap().innerHTML = homeHtml();
+  const drawn = wrap().querySelector("#wikiAreasOverview table")!;
+  ctl.repaintArea();
+  expect(wrap().querySelector("#wikiAreasOverview table") === drawn).toBe(true);
+});
+
+test("a wiki that becomes an areas wiki on a background listing gains the overview on the home, under the head", async () => {
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  const slot = wrap().querySelector("#wikiAreasOverview");
+  expect(slot).not.toBeNull();
+  expect(slot!.previousElementSibling?.classList.contains("wiki-article-head")).toBe(true);
+  gets[0]!.answer(json(areasBody("Alpha things")));
+  await settle();
+  expect(wrap().querySelector('#wikiAreasOverview [data-area-row="alpha"] [data-col="issues"]')?.textContent).toBe("2");
+  expect(list().querySelector("[data-areas-all]")?.getAttribute("aria-current")).toBe("page");
+  // The marker leaves and comes back with the map cached: the table returns at
+  // once, and the rail (drawn before the slot) marks «All areas» selected.
+  adopt(false, undefined);
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  expect(gets).toHaveLength(1);
+  expect(wrap().querySelector('#wikiAreasOverview [data-area-row="alpha"] [data-col="issues"]')?.textContent).toBe("2");
+  expect(list().querySelector("[data-areas-all]")?.getAttribute("aria-current")).toBe("page");
+});
+
+test("the areas marker arriving while another view is shown adds no overview to it", async () => {
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  // An effort page took the pane; its markup is not the home's (the home's head left in place here to pin the view check).
+  (await import("../components/wiki-pane-view.ts")).enterView("effort");
+  adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+});
+
+test("on a wiki that is no areas wiki, a repaint on the home inserts no overview and redraws no rail (fix round 2)", async () => {
+  let railDraws = 0;
+  ctl.initAreas({ ...deps, renderList: () => { railDraws++; renderList(); } });
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  const before = wrap().innerHTML;
+  railDraws = 0;
+  ctl.repaintArea();
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+  expect(wrap().innerHTML).toBe(before);
+  // The insert path's own guard: without it the slot's empty markup is inserted and the rail redrawn for nothing.
+  expect(railDraws).toBe(0);
+  expect(gets).toHaveLength(0);
+});
+
+// ── Fix round 1, batch 3: rail focus inside a «Whole wiki» fold ─────────
+/** Two «Whole wiki» efforts that reach the same page by the same key, one of
+ *  them through two pages, so `jira:DEMO-1` sits on three rows of the rail. */
+function bodyWithRepeatedKeys() {
+  const b = bodyWithPages({ jiraBrowseUrl: "https://jira.example.test/browse/" });
+  const one = { relPath: "concepts/One.md", via: ["sister", "jira:DEMO-1"] };
+  const two = { relPath: "concepts/Two.md", via: ["jira:DEMO-1"] };
+  (b.map as { wholeWiki: unknown[] }).wholeWiki = [
+    { id: "sweep", name: "Sweep", oneLine: "", state: "active", pages: [one, two] },
+    { id: "tidy", name: "Tidy", oneLine: "", state: "active", pages: [one] },
+  ];
+  return b;
+}
+
+/** The real rail's focus steps around this file's own repaint: the focused
+ *  control's selector, the swap, then the real `refocusRailControl`. */
+async function railRepaintKeepingFocus(): Promise<void> {
+  const { railControlSelector, refocusRailControl } = await import("../components/wiki-rail-controller.ts");
+  const pressed = document.activeElement;
+  const sel = railControlSelector(pressed);
+  renderList();
+  if (sel && pressed) refocusRailControl(sel, pressed);
+}
+
+/** Where focus is: the rail effort and page row it sits in, and its kind. */
+const railSpot = () => {
+  const f = document.activeElement;
+  if (!f || !list().contains(f)) return "outside the rail";
+  return `${f.closest("[data-area-whole]")?.getAttribute("data-area-whole")}|${f.closest("[data-area-page]")?.getAttribute("data-area-page")}|${f.getAttribute("data-area-jira") ?? "page link"}`;
+};
+
+test("a page link in a «Whole wiki» fold keeps keyboard focus through a rail repaint, in its own effort", async () => {
+  listed = [
+    { relPath: "concepts/One.md", title: "One", name: "One" },
+    { relPath: "concepts/Two.md", title: "Two", name: "Two" },
+  ];
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  gets[0]!.answer(json(bodyWithRepeatedKeys()));
+  await settle();
+  // The same page in the second effort, not the first.
+  const link = list().querySelector<HTMLAnchorElement>('[data-area-whole="tidy"] a.wiki-ef-plink[data-relpath="concepts/One.md"]')!;
+  expect(link).not.toBeNull();
+  link.focus();
+  await railRepaintKeepingFocus();
+  expect(document.activeElement === link).toBe(false);
+  expect(railSpot()).toBe("tidy|concepts/One.md|page link");
+});
+
+test("a Jira key that repeats across rows and efforts keeps focus on the same row's link through a rail repaint", async () => {
+  listed = [
+    { relPath: "concepts/One.md", title: "One", name: "One" },
+    { relPath: "concepts/Two.md", title: "Two", name: "Two" },
+  ];
+  adopt(true, { runAt: RUN + 3_600_000, kind: "areas" });
+  gets[0]!.answer(json(bodyWithRepeatedKeys()));
+  await settle();
+  expect(list().querySelectorAll('a[data-area-jira="DEMO-1"]')).toHaveLength(3);
+  // The second DEMO-1 of «Sweep» (its Two row), then the one in «Tidy».
+  for (const [effort, rel] of [
+    ["sweep", "concepts/Two.md"],
+    ["tidy", "concepts/One.md"],
+  ] as const) {
+    const key = list().querySelector<HTMLAnchorElement>(`[data-area-whole="${effort}"] [data-area-page="${rel}"] a[data-area-jira="DEMO-1"]`)!;
+    key.focus();
+    await railRepaintKeepingFocus();
+    expect(document.activeElement === key).toBe(false);
+    expect(railSpot()).toBe(`${effort}|${rel}|DEMO-1`);
+  }
 });

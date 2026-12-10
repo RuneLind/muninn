@@ -113,5 +113,7 @@ for (const a of map.areas) {
   console.log(`  epics:   ${a.epics.map((e) => e.key).join(",")}`);
 }
 console.log(`whole wiki: ${map.wholeWiki.map((e) => e.id).join(",")}`);
+const unplaced = map.unplaced ?? [];
+console.log(`no area: jira30 ${unplaced.filter((i) => in30(i.updated)).length} jira60 ${unplaced.length}`);
 console.log(`pageJira pages: ${Object.keys(map.pageJira).length}`);
 for (const w of map.warnings) console.log(`warning: ${w}`);

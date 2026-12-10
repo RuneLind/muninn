@@ -135,14 +135,39 @@ function restoreGlobals(): void {
   for (const k of ["__WIKI_NAME__", "__WIKI_ROOT__", "__WIKI_FIND_SELF__", "__WIKI_FIND_ROWS__"]) delete g[k];
 }
 
-/** A stub `/api/wiki/*` that answers the listing and one page; `{}` otherwise.
+/** How the next `/api/wiki/page` answers: as the page (null), with an
+ *  `{error}` body, or with a network failure. */
+let pageAnswer: null | "error" | "network" = null;
+const AREA_RUN = 1_700_000_000_000;
+/** One synthetic areas map: area alpha lists page beta. */
+const AREAS = {
+  map: {
+    version: 1,
+    kind: "areas",
+    runAtMs: AREA_RUN,
+    windows: { logDays: 45, jiraDays: 60 },
+    workWiki: { name: "demo-work", runAtMs: AREA_RUN },
+    snapshotAt: "2023-11-14T00:00:00Z",
+    areas: [{ id: "alpha", name: "Alpha area", pages: ["concepts/beta.md"], efforts: [], epics: [], issues: [], people: [], log: [] }],
+    wholeWiki: [],
+    pageJira: {},
+    warnings: [],
+  },
+  withoutMe: null,
+};
+
+/** A stub `/api/wiki/*` that answers the listing, one page (or the error
+ *  `pageAnswer` names), the areas map and index coverage; `{}` otherwise.
  *  The `Response` is happy-dom's — the one the page code sees after install. */
 async function stubFetch(input: unknown): Promise<unknown> {
   const raw = String(input);
   fetched.push(raw);
   const url = new URL(raw, "http://localhost:3011");
   let body: unknown = {};
-  if (url.pathname === "/api/wiki/pages") body = LISTING;
+  if (url.pathname === "/api/wiki/page" && pageAnswer === "network") throw new TypeError("Network down");
+  if (url.pathname === "/api/wiki/page" && pageAnswer === "error") body = { error: "Page not found" };
+  else if (url.pathname === "/api/wiki/areas") body = AREAS;
+  else if (url.pathname === "/api/wiki/pages") body = LISTING;
   else if (url.pathname === "/api/wiki/index-coverage") body = { totalMd: 3, indexed: 2, missing: ["entities/gamma.md"] };
   else if (url.pathname === "/api/wiki/page") {
     body = {
@@ -475,6 +500,36 @@ describe("the left pane (wiki-rail-controller.ts), driven through the booted she
     expect(new URLSearchParams((g.location as Location).search).get("page")).toBeNull();
     expect(doc().querySelector("#articleWrap #alphaBody")).toBeNull();
   });
+});
+
+describe("?area= then a page that fails to load (fix round 1, batch 3)", () => {
+  const doc = () => g.document as Document;
+  const conn = () => doc().getElementById("connBody")!;
+  const go = (url: string) => {
+    (g.history as History).pushState({}, "", url);
+    (g.window as Window).dispatchEvent(new (g.PopStateEvent as typeof PopStateEvent)("popstate", { state: {} }));
+  };
+
+  for (const mode of ["error", "network"] as const) {
+    test(`a ${mode === "error" ? "{error} answer" : "network failure"} clears the area's connections panel`, async () => {
+      const areas = await import("../components/wiki-areas-controller.ts");
+      areas.setAreasListing(true, { runAt: AREA_RUN, kind: "areas" });
+      try {
+        go("/wiki?wiki=w&area=alpha");
+        await until(() => !!conn().querySelector("[data-area-conn]"), "the area's connections panel");
+        pageAnswer = mode;
+        const link = conn().querySelector<HTMLAnchorElement>('a[data-relpath="concepts/beta.md"]')!;
+        // Primitives only: bun's diff printer crashes on a happy-dom node.
+        expect(link?.getAttribute("href") ?? "no link").toContain("relPath=concepts%2Fbeta.md");
+        link.click();
+        await until(() => !!doc().querySelector("#articleWrap > .wiki-empty-state"), "the page error");
+        expect(conn().querySelector("[data-area-conn]")?.getAttribute("data-area-conn") ?? "cleared").toBe("cleared");
+      } finally {
+        pageAnswer = null;
+        areas.setAreasListing(false, undefined);
+      }
+    });
+  }
 });
 
 describe("wiki-browser.ts — dispose", () => {

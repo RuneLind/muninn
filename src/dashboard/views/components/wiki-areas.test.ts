@@ -1,8 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  areaConnHtml,
   areaPaneHtml,
+  areaWords,
+  areasOverviewHtml,
   areasRailHtml,
   areaView,
+  overviewChangeDays,
+  overviewRows,
+  unplacedInView,
   issueInWindow,
   issueIsMine,
   parseAreaPrefs,
@@ -10,9 +16,11 @@ import {
   statusBand,
   type AreasCtx,
   type AreasGetBody,
+  type AreaWindow,
 } from "./wiki-areas.ts";
 import type { AreasIssue, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
-import { stateHtml } from "./wiki-effort-page.ts";
+import { escHtml as esc } from "./escape.ts";
+import { stateHtml, withFocusKeys } from "./wiki-effort-page.ts";
 
 const DAY = 86_400_000;
 const RUN = Date.parse("2026-03-20T12:00:00Z");
@@ -78,6 +86,10 @@ function ctx(over: Partial<AreasCtx> = {}): AreasCtx {
     effortHref: (id) => `/wiki?wiki=code-wiki&effort=${id}`,
     page: (rel) => (rel === "concepts/Invoice.md" ? { href: "/wiki?wiki=fag&relPath=x", title: "Invoice" } : null),
     keyPage: (key) => (key === "DEMO-11" ? { href: "/wiki?wiki=fag&relPath=s", relPath: "sources/jira/DEMO-11.md" } : null),
+    jiraHref: () => null,
+    pagesOpen: () => false,
+    startHref: "/wiki?wiki=fag",
+    overviewShown: false,
     ...over,
   };
 }
@@ -458,7 +470,7 @@ describe("change lines and age (fix round 2, batch 1)", () => {
     expect(col).toContain("+2 more");
     map.areas[0]!.log = [{ date: day(20), kind: "update", title: "c", pages: [] }, { date: day(1), kind: "lint", title: "lint sweep", pages: [] }];
     const empty = wikiCol(areaPaneHtml(body(map), ctx({ prefs: { days: 14, withoutMe: false } }), "billing", "/wiki?wiki=fag"));
-    expect(empty).toContain("No content changes in the last 14 days.");
+    expect(empty).toContain(esc("No content changes since 14 days before the work map's run."));
     expect(empty).not.toContain("wiki-area-line");
   });
 
@@ -482,7 +494,8 @@ describe("change lines and age (fix round 2, batch 1)", () => {
     const { ageDays, areasRailHtml } = await import(process.env.AREAS_MODULE);
     const map = JSON.parse(process.env.AREAS_MAP);
     const ctx = { lang: "en", wiki: "fag", prefs: { days: 30, withoutMe: false }, now: map.workWiki.runAtMs,
-      areaHref: (id) => id, effortHref: () => null, page: () => null, keyPage: () => null };
+      areaHref: (id) => id, effortHref: () => null, page: () => null, keyPage: () => null,
+      jiraHref: () => null, pagesOpen: () => false, startHref: "/", overviewShown: false };
     const title = (stamp) => {
       map.areas[0].issues = [{ key: "DEMO-1", summary: "s", status: "Open", updated: stamp }];
       return areasRailHtml({ kind: "map", body: { map, withoutMe: null } }, ctx, null).match(/class="wiki-area-age" title="([^"]*)"/)[1];
@@ -604,12 +617,12 @@ describe("one day model (class check)", () => {
       chip: minAge === null ? null : `${minAge}d`,
       chipTitle: newest ? label(nOf(newest.it)) : null,
       pencil: logs.length ? logs.length : null,
-      pencilTitle: logs.length ? `Content changes in the last ${eff("date")} days` : null,
+      pencilTitle: logs.length ? esc(`Content changes since ${eff("date")} days before the work map's run`) : null,
       cardIssues: issues.length,
       paneLogLines: logs.length,
       paneIssueLines: issues.length,
       issueAges: issues.map(({ it }) => `${Math.max(0, it.offset)}d`),
-      emptyText: logs.length ? null : `No content changes in the last ${eff("date")} days.`,
+      emptyText: logs.length ? null : esc(`No content changes since ${eff("date")} days before the work map's run.`),
       dates: vals.map(({ it, v }) => {
         if (!valid(it.kind)) return [v, v];
         const l = label(nOf(it));
@@ -628,7 +641,8 @@ describe("one day model (class check)", () => {
           issues: r.issues.map((u, k) => ({ key: "DEMO-" + (k + 1), summary: "s", status: "Open", updated: u })),
           log: r.logs.map((d) => ({ date: d, kind: "update", title: "t", pages: [] })) }] };
       const ctx = { lang: "en", wiki: "fag", prefs: { days: r.window, withoutMe: false }, now: r.now,
-        areaHref: (id) => id, effortHref: () => null, page: () => null, keyPage: () => null };
+        areaHref: (id) => id, effortHref: () => null, page: () => null, keyPage: () => null,
+        jiraHref: () => null, pagesOpen: () => false, startHref: "/", overviewShown: false };
       const body = { map, withoutMe: null };
       return { offset: new Date(r.run).getTimezoneOffset(), rail: m.areasRailHtml({ kind: "map", body }, ctx, null),
         pane: m.areaPaneHtml(body, ctx, "a", "/"), dates: r.values.map((v) => [m.areaDate(v, "no", r.now), m.areaDate(v, "en", r.now)]) };
@@ -667,7 +681,7 @@ describe("one day model (class check)", () => {
       paneLogLines: col("wiki").match(/<div class="wiki-area-line">/g)?.length ?? 0,
       paneIssueLines: col("jira").match(/data-area-issue=/g)?.length ?? 0,
       issueAges: [...col("jira").matchAll(/class="wiki-area-via">(?:[^<]*· )?(\d+d)</g)].map((x) => x[1]!),
-      emptyText: col("wiki").match(/No content changes in the last \d+ days\./)?.[0] ?? null,
+      emptyText: col("wiki").match(/No content changes since \d+ days before the work map&#39;s run\./)?.[0] ?? null,
       dates: g.dates,
     };
   }
@@ -697,4 +711,359 @@ describe("one day model (class check)", () => {
     expect(out.stderr.toString()).toBe("");
     expect(JSON.parse(out.stdout.toString())).toEqual(["28.02", "28 Feb", 1]);
   }, 30_000);
+});
+
+// ── P4b ─────────────────────────────────────────────────────────────────
+describe("the «All areas» overview (P4b)", () => {
+  const withUnplaced = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4, { assignee: "Ada Admin" }), iss("DEMO-8", 40), iss("DEMO-9", null)] });
+  const cell = (html: string, row: string, col: string) =>
+    html.match(new RegExp(`data-area-row="${row}"[\\s\\S]*?data-col="${col}">([^<]*)<`))?.[1];
+  const cardCounts = (html: string, id: string) => html.match(new RegExp(`data-area-link="${id}"[\\s\\S]*?data-area-counts>([\\s\\S]*?)</span><span class="wiki-area-people|data-area-link="${id}"[\\s\\S]*?data-area-counts>([\\s\\S]*?)</span></span>`));
+
+  test("each row counts what the area's card counts, in every window and with «Without me»", () => {
+    const map = withUnplaced();
+    for (const days of [14, 30, 60] as const) {
+      for (const withoutMe of [false, true]) {
+        const prefs = { days, withoutMe };
+        const rows = overviewRows(map, prefs, "Ada Admin");
+        for (const a of map.areas) {
+          const v = areaView(a, map, prefs, "Ada Admin");
+          const r = rows.find((x) => x.id === a.id)!;
+          // Changes count the stored log window, not the chip's (the test below).
+          const logged = areaView(a, map, { ...prefs, days: map.windows.logDays as AreaWindow }, "Ada Admin").changes.length;
+          expect([r.pages, r.changes, r.efforts, r.epics, r.issues, r.people]).toEqual([a.pages.length, logged, v.efforts.length, v.epics.length, v.issues.length, v.people]);
+          const rail = areasRailHtml({ kind: "map", body: body(map) }, ctx({ prefs }), null);
+          const card = cardCounts(rail, a.id);
+          const text = (card?.[1] ?? card?.[2] ?? "").replace(/<[^>]*>/g, "");
+          expect(text).toContain(v.issues.length === 1 ? "1 Jira issue" : `${v.issues.length} Jira issues`);
+          expect(text).toContain(v.epics.length === 1 ? "1 epic" : `${v.epics.length} epics`);
+        }
+      }
+    }
+  });
+
+  test("the table: one row per area with its counts, a «No area» row from `unplaced` in the window, «—» for a map without the field", () => {
+    const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx());
+    // Billing at 30 days: DEMO-1, DEMO-2, DEMO-5 (DEMO-3 is 45 days old, DEMO-4 undated).
+    expect(cell(html, "billing", "issues")).toBe("3");
+    expect(cell(html, "billing", "pages")).toBe("2");
+    expect(cell(html, "billing", "changes")).toBe("1");
+    expect(cell(html, "billing", "efforts")).toBe("2");
+    expect(cell(html, "empty", "issues")).toBe("0");
+    expect(html).toContain('href="/wiki?wiki=fag&amp;area=billing" data-area-link="billing"');
+    // DEMO-7 (4 d) is in; DEMO-8 (40 d) is out at 30 d, in at 60 d; DEMO-9 has no date.
+    expect(cell(html, "none", "issues")).toBe("1");
+    expect(cell(areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ prefs: { days: 60, withoutMe: false } })), "none", "issues")).toBe("2");
+    // «Without me» hides DEMO-7 (the owner's) there too.
+    expect(cell(areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ prefs: { days: 30, withoutMe: true } })), "none", "issues")).toBe("0");
+    const old = areasOverviewHtml({ kind: "map", body: body(fixture()) }, ctx());
+    expect(old).toMatch(/data-area-row="none"[\s\S]*?<td class="n dash" data-col="issues" title="Not in this map: the next areas run stores it"><span aria-hidden="true">—<\/span><span class="wiki-sr-only">not stored<\/span><\/td>/);
+    expect(unplacedInView(fixture(), { days: 30, withoutMe: false }, null)).toBeNull();
+  });
+
+  test("the window heads name their days; Norwegian chrome under language no; a no-map state says so", () => {
+    const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang: "no", prefs: { days: 60, withoutMe: false } }));
+    expect(html).toContain(">Alle områder</h2>");
+    // Changes the 45 stored log days; Jira the chip's 60.
+    expect(html).toContain(">Endret 45 d</th>");
+    expect(html).toContain(">Jira-saker 60 d</th>");
+    expect(html).toContain(">Uten område</th>");
+    expect(html).toContain('data-area-window="60" aria-pressed="true"');
+    const en = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ prefs: { days: 14, withoutMe: false } }));
+    expect(en).toContain(">Changed 45 d</th>");
+    expect(en).toContain(">No area</th>");
+    expect(areasOverviewHtml({ kind: "no-map" }, ctx())).toContain('data-areas-state="no-map"');
+  });
+
+  test("the change column counts the whole stored log window (lint lines apart) whatever the chip; the cards keep the chip's", () => {
+    const map = fixture();
+    const billing = map.areas.find((a) => a.id === "billing")!;
+    const entry = (d: number, kind = "update") => ({ date: ago(d).slice(0, 10), kind, title: `change ${d}`, pages: ["concepts/Invoice.md"] });
+    // In the 45 stored days: 2, 20, 40 and 45 (the oldest day); out: 46, and the lint line.
+    billing.log = [entry(2), entry(5, "lint"), entry(20), entry(40), entry(45), entry(46)];
+    for (const days of [14, 30, 60] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }));
+      expect(cell(html, "billing", "changes")).toBe("4");
+      expect(html).toContain(`title="${esc("Content changes since 45 days before the work map's run, lint lines left out; the window does not change it")}">Changed 45 d</th>`);
+      expect(overviewRows(map, { days, withoutMe: false }, null).find((r) => r.id === "billing")!.changes).toBe(4);
+    }
+    expect(areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ lang: "no", prefs: { days: 14, withoutMe: false } }))).toContain(">Endret 45 d</th>");
+    // The card's «✎ N» stays on the chip: 1 at 14 days, 2 at 30.
+    const pencil = (days: AreaWindow) => areasRailHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }), null).match(/data-area-link="billing"[\s\S]*?✎ (\d+)/)?.[1];
+    expect([pencil(14), pencil(30)]).toEqual(["1", "2"]);
+    // The column follows the stored days, not a literal.
+    const short = { ...map, windows: { ...map.windows, logDays: 10 } };
+    const shortHtml = areasOverviewHtml({ kind: "map", body: body(short) }, ctx({ prefs: { days: 60, withoutMe: false } }));
+    expect(cell(shortHtml, "billing", "changes")).toBe("1");
+    expect(shortHtml).toContain(">Changed 10 d</th>");
+  });
+
+  test("the rail heads its cards with «All areas», a link home, selected while the home shows", () => {
+    const rail = (overviewShown: boolean) => areasRailHtml({ kind: "map", body: body() }, ctx({ overviewShown, lang: "no" }), null);
+    expect(rail(false)).toContain('<a class="wiki-area-card all" href="/wiki?wiki=fag" data-areas-all><span class="wiki-area-head"><span class="wiki-area-name">Alle områder</span></span><span class="wiki-area-meta">2 områder</span></a>');
+    expect(rail(true)).toContain('class="wiki-area-card all sel" href="/wiki?wiki=fag" data-areas-all aria-current="page"');
+    expect(rail(false).indexOf("data-areas-all")).toBeLessThan(rail(false).indexOf('data-area-link="billing"'));
+  });
+});
+
+describe("the overview's change window falls back to the chip only on an unusable stored window (fix round 2)", () => {
+  const prefs = { days: 30 as AreaWindow, withoutMe: false };
+  const at = (logDays: number) => overviewChangeDays({ windows: { logDays, jiraDays: 60 } }, prefs);
+  test("a stored window of 0 days is usable and kept; below 0 or not finite, the chip's days", () => {
+    expect(at(0)).toBe(0);
+    expect(at(-1)).toBe(30);
+    expect(at(Number.NaN)).toBe(30);
+    expect(at(45)).toBe(45);
+  });
+});
+
+describe("the overview's window texts count back from the work map's run (P4b fix round 1, batch 6)", () => {
+  test("the change head's title, the «Uten område» head's title and the note under the table, in both languages", () => {
+    const map = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4)] });
+    for (const [lang, changes, none] of [
+      ["no", "Innholdsendringer fra 45 dager før arbeidskartet ble kjørt, lint-linjer holdt utenfor; vinduet endrer det ikke", "Jira-saker som ikke passer i noe område, endret fra 30 dager før arbeidskartet ble kjørt"],
+      ["en", "Content changes since 45 days before the work map's run, lint lines left out; the window does not change it", "Jira issues that fit no area, updated since 30 days before the work map's run"],
+    ] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(map()) }, ctx({ lang }));
+      expect(html).toContain(`title="${esc(changes)}">${lang === "no" ? "Endret" : "Changed"} 45 d</th>`);
+      expect(html).toContain(`aria-describedby="wikiAreasOvNone" title="${esc(none)}">`);
+      expect(html).toContain(`id="wikiAreasOvNone">${lang === "no" ? "Uten område" : "No area"}: ${esc(none)}.</p>`);
+      expect(html).not.toMatch(/siste \d+ dager|in the last \d+ days/);
+    }
+  });
+});
+
+describe("no word in either table counts the window back from today or ends it at the run (fix round 2, batch 6)", () => {
+  // Walks every entry, so a new key is checked without being listed here. A
+  // function gets 7 for each parameter: a day count where it takes one.
+  const texts = (v: unknown): string[] =>
+    typeof v === "function" ? [String(v(...Array.from({ length: v.length }, () => 7)))]
+    : v && typeof v === "object" ? Object.values(v).flatMap(texts)
+    : [String(v)];
+  test("every string and every function's text, in both languages", () => {
+    for (const lang of ["en", "no"] as const) {
+      const all = texts(areaWords(lang));
+      expect(all.length).toBeGreaterThan(50);
+      for (const text of all) {
+        expect(text).not.toMatch(/\blast \d+ days?\b/);
+        expect(text).not.toMatch(/\bsiste \d+/);
+        expect(text).not.toMatch(/\bin the \d+ days before\b/);
+        expect(text).not.toMatch(/dagene før/);
+      }
+    }
+  });
+});
+
+describe("the overview table's accessible names (fix round 1, batch 4)", () => {
+  const withUnplaced = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4)] });
+  const noneRow = (html: string) => html.match(/<tr class="wiki-areas-ov-none"[\s\S]*?<\/tr>/)?.[0] ?? "";
+  const dashCell = (col: string, sr: string) => `<td class="n dash" data-col="${col}"><span aria-hidden="true">—</span><span class="wiki-sr-only">${sr}</span></td>`;
+
+  test("each «—» in «Uten område» reads as words, and the row's explanation shows under the table", () => {
+    for (const [lang, notCounted, notStored, note, stored] of [
+      ["no", "telles ikke", "ikke lagret", "Uten område: Jira-saker som ikke passer i noe område, endret fra 30 dager før arbeidskartet ble kjørt.", "Ikke i dette kartet: neste områdekjøring lagrer det."],
+      ["en", "not counted", "not stored", "No area: Jira issues that fit no area, updated since 30 days before the work map's run.", "Not in this map: the next areas run stores it."],
+    ] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang }));
+      const row = noneRow(html);
+      for (const col of ["pages", "changes", "efforts", "epics", "people"]) expect(row).toContain(dashCell(col, notCounted));
+      // No bare dash left: every «—» is hidden from the accessibility tree beside its words.
+      expect(row.match(/—/g)?.length).toBe(5);
+      expect(row.match(/<span aria-hidden="true">—<\/span>/g)?.length).toBe(5);
+      expect(row).toContain('<th scope="row" aria-describedby="wikiAreasOvNone"');
+      expect(html).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${esc(note)}</p>`);
+      // A map without the field: the issues dash reads «not stored», and the note says why.
+      const old = areasOverviewHtml({ kind: "map", body: body(fixture()) }, ctx({ lang }));
+      expect(noneRow(old)).toContain(`<span aria-hidden="true">—</span><span class="wiki-sr-only">${notStored}</span></td>`);
+      expect(noneRow(old).match(/<span aria-hidden="true">—<\/span>/g)?.length).toBe(6);
+      expect(old).toContain(`<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${esc(note)} ${stored}</p>`);
+    }
+  });
+
+  test("the table is named by its «Alle områder» heading", () => {
+    for (const [lang, name] of [["no", "Alle områder"], ["en", "All areas"]] as const) {
+      const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang }));
+      expect(html).toContain(`<h2 id="wikiAreasOvTitle">${name}</h2>`);
+      expect(html).toContain('<table class="wiki-areas-ov" data-areas-overview aria-labelledby="wikiAreasOvTitle">');
+    }
+  });
+});
+
+describe("an effort's fag pages in place (P4b)", () => {
+  const withPages = (): AreasMap => {
+    const map = fixture();
+    map.areas[0]!.efforts[1]!.pages = [
+      { relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-11"] },
+      { relPath: "concepts/Gone.md", via: ["path", "log"] },
+    ];
+    return map;
+  };
+  const effortCard = (html: string, id: string) => html.match(new RegExp(`data-area-effort-card="${id}"[\\s\\S]*?</details>`))?.[0] ?? "";
+
+  test("an area effort opens to each page it reaches with how: sister, path, Jira key, log", () => {
+    const card = effortCard(areaPaneHtml(body(withPages()), ctx(), "billing", "/"), "invoices");
+    expect(card).toContain('<details class="wiki-area-effpages" data-area-pages="invoices">');
+    expect(card).toContain('<summary data-fk="pages:invoices" title="The pages in this wiki the effort reaches, and how"><span class="wiki-sr-only">Invoice rework: </span>2 pages</summary>');
+    expect(card).toContain('<li class="wiki-area-line" data-area-page="concepts/Invoice.md"><span><a class="wiki-ef-plink" href="/wiki?wiki=fag&amp;relPath=x" data-relpath="concepts/Invoice.md" data-fk="pages:invoices|concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">sister</span> · <span class="wiki-area-key">DEMO-11</span></span></li>');
+    // A page the listing lacks is its relPath, as text.
+    expect(card).toContain('<span>concepts/Gone.md</span><span class="wiki-area-via"><span class="wiki-area-viakind">path</span> · <span class="wiki-area-viakind">log</span></span>');
+    // The effort's own link to the work wiki stays.
+    expect(card).toContain('href="/wiki?wiki=code-wiki&amp;effort=invoices"');
+  });
+
+  test("open as the reader left it, by effort id; Norwegian via words; a Jira via links when a URL is set", () => {
+    const html = areaPaneHtml(body(withPages()), ctx({ lang: "no", pagesOpen: (id) => id === "invoices", jiraHref: (k) => `https://jira.example.test/browse/${k}` }), "billing", "/");
+    const card = effortCard(html, "invoices");
+    expect(card).toContain('data-area-pages="invoices" open>');
+    expect(card).toContain(">2 sider</summary>");
+    expect(card).toContain(">søster</span>");
+    expect(card).toContain(">sti</span>");
+    expect(card).toContain(">logg</span>");
+    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="pages:invoices|concepts/Invoice.md|jira:DEMO-11" title="Åpne DEMO-11 i Jira">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
+    // An effort with no pages says so and draws no fold.
+    expect(html).toMatch(/data-area-effort-card="quiet-one">[\s\S]*?<span class="wiki-area-meta">0 sider<\/span><\/div>/);
+  });
+
+  test("a «Whole wiki» row in the rail opens to its pages too", () => {
+    const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ pagesOpen: () => true }), null);
+    const row = rail.match(/data-area-whole="sweep"[\s\S]*?<\/details>/)![0];
+    expect(row).toContain('<details class="wiki-area-effpages" data-area-pages="sweep" open>');
+    expect(row).toContain('data-relpath="concepts/Invoice.md" data-fk="pages:sweep|concepts/Invoice.md">Invoice</a></span><span class="wiki-area-via"><span class="wiki-area-viakind">log</span>');
+  });
+});
+
+describe("Jira links (P4b)", () => {
+  const jiraCtx = (over: Partial<AreasCtx> = {}) => ctx({ jiraHref: (k) => `https://jira.example.test/browse/${encodeURIComponent(k)}`, ...over });
+  const jiraCol = (html: string) => html.match(/data-area-col="jira">[\s\S]*?<\/section>/)![0];
+
+  test("every issue key links to Jira; a stub page stays as a second link; the epic's body links too", () => {
+    // 60 days, so DEMO-10 (its one issue is 45 days old) shows.
+    const col = jiraCol(areaPaneHtml(body(), jiraCtx({ prefs: { days: 60, withoutMe: false } }), "billing", "/"));
+    expect(col).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-1" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-1" data-fk="jira:DEMO-1" title="Open DEMO-1 in Jira">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
+    // DEMO-11 has a stub page: Jira first, the page second.
+    expect(col).toContain('data-area-jira="DEMO-11" data-fk="jira:DEMO-11" title="Open DEMO-11 in Jira">DEMO-11<span class="wiki-sr-only"> (opens in a new tab)</span></a> <a class="wiki-ef-plink wiki-area-stub" href="/wiki?wiki=fag&amp;relPath=s" data-relpath="sources/jira/DEMO-11.md" title="This wiki&#39;s page for DEMO-11">page</a>');
+    // DEMO-10 has no stub, yet its body now links it to Jira.
+    expect(col).toMatch(/data-area-epic="DEMO-10">[\s\S]*?<div class="wiki-area-epic-page"><a class="wiki-area-key" href="https:\/\/jira\.example\.test\/browse\/DEMO-10"/);
+    // Never a link inside <summary>.
+    for (const sum of col.match(/<summary>[\s\S]*?<\/summary>/g)!) expect(sum).not.toContain("<a ");
+  });
+
+  test("no URL configured: keys are text, or the stub link alone, as before", () => {
+    const col = jiraCol(areaPaneHtml(body(), ctx({ prefs: { days: 60, withoutMe: false } }), "billing", "/"));
+    expect(col).toContain('data-area-epic="DEMO-10"');
+    expect(col).not.toContain("data-area-jira");
+    expect(col).toContain('<span class="wiki-area-key">DEMO-1</span>');
+    expect(col).toContain('<a class="wiki-ef-plink wiki-area-key" href="/wiki?wiki=fag&amp;relPath=s" data-relpath="sources/jira/DEMO-11.md">DEMO-11</a>');
+    expect(col).not.toMatch(/data-area-epic="DEMO-10">[\s\S]*?wiki-area-epic-page[\s\S]*?<\/details>/);
+  });
+});
+
+describe("the connections panel on ?area= (P4b)", () => {
+  test("the area's pages, its people in the window and its efforts", () => {
+    const html = areaConnHtml(body(), ctx({ lang: "no" }), "billing");
+    expect(html).toContain('data-area-conn="pages"><div class="wiki-ef-conn-title">Sider i området (2)</div>');
+    expect(html).toContain('<a class="wiki-ef-plink" href="/wiki?wiki=fag&amp;relPath=x" data-relpath="concepts/Invoice.md">Invoice</a>');
+    expect(html).toContain("<li class=\"wiki-ef-conn\">concepts/Gone.md</li>");
+    const v = areaView(fixture().areas[0]!, fixture(), { days: 30, withoutMe: false }, "Ada Admin");
+    expect(html).toContain(`Personer (${v.people.length})`);
+    for (const n of v.people) expect(html).toContain(`<span class="wiki-area-person">${n}</span>`);
+    expect(html).toContain("Innsatser (2)");
+    expect(html).toContain('data-area-effort="invoices">Invoice rework</a> ' + stateHtml("active"));
+    // «Without me» narrows the people as it does the pane.
+    expect(areaConnHtml(body(), ctx({ prefs: { days: 30, withoutMe: true } }), "billing")).not.toContain('class="wiki-area-person">Ada Admin<');
+    expect(areaConnHtml(body(), ctx(), "nope")).toBe("");
+    expect(areaConnHtml(body(), ctx(), "empty")).toContain('data-area-conn="people"><div class="wiki-ef-conn-title">People (0)</div><div class="wiki-ef-conn-empty">None</div>');
+  });
+});
+
+describe("what a screen reader hears (P4b)", () => {
+  const withPages = (): AreasMap => {
+    const map = fixture();
+    map.areas[0]!.efforts[1]!.pages = [
+      { relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-11"] },
+      { relPath: "concepts/Gone.md", via: ["path"] },
+    ];
+    return map;
+  };
+  const jira = (k: string) => `https://jira.example.test/browse/${k}`;
+
+  test("an effort's page fold is named by the effort, the count still the visible text", () => {
+    for (const [lang, name] of [["en", "Invoice rework: </span>2 pages</summary>"], ["no", "Invoice rework: </span>2 sider</summary>"]] as const) {
+      const pane = areaPaneHtml(body(withPages()), ctx({ lang }), "billing", "/");
+      expect(pane).toContain(`<summary data-fk="pages:invoices" title="${lang === "no" ? "Sidene i wikien innsatsen når, og hvordan" : "The pages in this wiki the effort reaches, and how"}"><span class="wiki-sr-only">${name}`);
+      // The rail's «Whole wiki» row names its effort the same way.
+      const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null);
+      expect(rail).toContain(`<span class="wiki-sr-only">Wiki sweep: </span>${lang === "no" ? "1 side" : "1 page"}</summary>`);
+    }
+  });
+
+  test("a Jira link says it opens a new tab in its name only: the title does not repeat it", () => {
+    const en = areaPaneHtml(body(), ctx({ jiraHref: jira, prefs: { days: 60, withoutMe: false } }), "billing", "/");
+    expect(en).toContain('title="Open DEMO-1 in Jira">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
+    const no = areaPaneHtml(body(withPages()), ctx({ lang: "no", jiraHref: jira }), "billing", "/");
+    expect(no).toContain('title="Åpne DEMO-11 i Jira">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
+    // Every Jira link carries it, the via links in a page list too.
+    for (const html of [en, no]) {
+      for (const a of html.match(/<a [^>]*data-area-jira[\s\S]*?<\/a>/g)!) {
+        expect(a).toContain('<span class="wiki-sr-only">');
+        // A screen reader reads the title as the description: the phrase once, in the name (F3 on #970).
+        const title = /title="([^"]*)"/.exec(a)![1]!;
+        expect(title).not.toContain("new tab");
+        expect(title).not.toContain("ny fane");
+      }
+    }
+  });
+
+  test("a panel person's initials are hidden from a screen reader, the written name follows; a card's avatars stay named", () => {
+    for (const lang of ["en", "no"] as const) {
+      const conn = areaConnHtml(body(), ctx({ lang }), "billing");
+      expect(conn).toContain('<li class="wiki-ef-conn"><span class="wiki-area-people" aria-hidden="true"><span class="wiki-area-av me" title="Ada Admin">AA</span></span> <span class="wiki-area-person">Ada Admin</span></li>');
+      expect(conn.match(/<span class="wiki-area-people"[^>]*>/g)!.every((s) => s.includes('aria-hidden="true"'))).toBe(true);
+      // Rail cards and the pane's lead show avatars with no written name: never hidden there.
+      const rail = areasRailHtml({ kind: "map", body: body() }, ctx({ lang }), null);
+      const pane = areaPaneHtml(body(), ctx({ lang }), "billing", "/");
+      for (const html of [rail, pane]) {
+        expect(html).toContain('<span class="wiki-area-people"><span class="wiki-area-av');
+        expect(html).not.toContain("aria-hidden=\"true\"><span class=\"wiki-area-av");
+        expect(html).not.toMatch(/wiki-area-av[^>]*aria-hidden/);
+      }
+    }
+  });
+});
+
+describe("focus keys by data-fk (P4b)", () => {
+  test("a data-fk names the control, so reordered rows keep their keys", () => {
+    const a = withFocusKeys('<a class="k" data-fk="jira:DEMO-1">1</a><a class="k" data-fk="jira:DEMO-2">2</a>', "a");
+    const b = withFocusKeys('<a class="k" data-fk="jira:DEMO-2">2</a><a class="k" data-fk="jira:DEMO-1">1</a>', "a");
+    const key = (html: string, k: string) => html.match(new RegExp(`data-fk="${k}" data-focus-key="([^"]*)"`))![1];
+    expect(key(a, "jira:DEMO-1")).toBe(key(b, "jira:DEMO-1"));
+    expect(key(a, "jira:DEMO-1")).toBe("a:a.k|jira:DEMO-1");
+  });
+});
+
+describe("names are escaped wherever this view prints them (fix round 2, batch 4)", () => {
+  const RAW = `<b>&"'`;
+  const SAFE = "&lt;b&gt;&amp;&quot;&#39;";
+  const hostile = (): AreasMap => {
+    const map = fixture();
+    const a = map.areas[0]!;
+    a.name = `Area ${RAW}`;
+    a.efforts[1]!.name = `Effort ${RAW}`;
+    a.efforts[1]!.pages = [{ relPath: "concepts/Invoice.md", via: ["sister"] }];
+    map.wholeWiki[0]!.name = `Sweep ${RAW}`;
+    return map;
+  };
+
+  test("an effort name in a page fold's summary, an area name in the overview, an effort name in the panel", () => {
+    const map = hostile();
+    const pane = areaPaneHtml(body(map), ctx(), "billing", "/");
+    expect(pane).toContain(`<span class="wiki-sr-only">Effort ${SAFE}: </span>1 page</summary>`);
+    const rail = areasRailHtml({ kind: "map", body: body(map) }, ctx(), null);
+    expect(rail).toContain(`<span class="wiki-sr-only">Sweep ${SAFE}: </span>1 page</summary>`);
+    const ov = areasOverviewHtml({ kind: "map", body: body(map) }, ctx());
+    expect(ov).toContain(`data-area-link="billing" data-fk="area:billing">Area ${SAFE}</a></th>`);
+    const conn = areaConnHtml(body(map), ctx(), "billing");
+    expect(conn).toContain(`data-area-effort="invoices">Effort ${SAFE}</a>`);
+    for (const html of [pane, rail, ov, conn]) expect(html).not.toContain("<b>");
+  });
 });

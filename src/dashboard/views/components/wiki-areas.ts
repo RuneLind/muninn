@@ -32,6 +32,8 @@ export interface AreasGetBody {
   withoutMe: string | null;
   /** Present when the file is there but reads as no map. */
   mapError?: string;
+  /** The wiki's configured Jira browse URL (P4b), or null: keys are text then. */
+  jiraBrowseUrl?: string | null;
 }
 
 /** The reader's choices: the window and whether «Without me» is on. */
@@ -92,6 +94,26 @@ interface Words {
   statusBar(done: number, work: number, open: number): string;
   controls(withoutMe: boolean): string;
   showAreas: { label: string; title: string };
+  allAreas: string;
+  areasCount(n: number): string;
+  cols: { area: string; pages: string; changes: string; efforts: string; epics: string; issues: string; people: string };
+  changesTitle(days: number): string;
+  noArea: string;
+  noAreaTitle(days: number): string;
+  notStored: string;
+  /** The words a screen reader gets for a «—» cell in «No area». */
+  dash: { notCounted: string; notStored: string };
+  via(kind: "sister" | "path" | "log"): string;
+  openJira(key: string): string;
+  /** Said after a Jira key, in its name and title: the link opens a new tab. */
+  newTab: string;
+  stub: string;
+  stubTitle(key: string): string;
+  effortPagesTitle: string;
+  connPages(n: number): string;
+  connPeople(n: number): string;
+  connEfforts(n: number): string;
+  connNone: string;
 }
 
 const WORDS: Record<QuestionLanguage, Words> = {
@@ -100,12 +122,12 @@ const WORDS: Record<QuestionLanguage, Words> = {
     wholeWiki: "Whole wiki",
     withoutMe: "Without me",
     withoutMeTitle: (n) => `Hide the Jira issues ${n} is assigned to or reported`,
-    windowTitle: (d) => `Jira issues updated in the ${d} days before the work map's run`,
+    windowTitle: (d) => `Jira issues updated since ${d} days before the work map's run`,
     efforts: (n) => (n === 1 ? "1 effort" : `${n} efforts`),
     epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
     issues: (n) => (n === 1 ? "1 Jira issue" : `${n} Jira issues`),
     changes: (n) => (n === 1 ? "1 content change" : `${n} content changes`),
-    changesIn: (d) => `Content changes in the last ${d} days`,
+    changesIn: (d) => `Content changes since ${d} days before the work map's run`,
     pages: (n) => (n === 1 ? "1 page" : `${n} pages`),
     asOf: (d) => `as of ${d}`,
     jiraAsOf: (d) => `Jira ${d}`,
@@ -122,7 +144,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     issuesInWindow: (n, d) => `${n === 1 ? "1 Jira issue" : `${n} Jira issues`} in ${d} d`,
     wikiCol: "Changes in this wiki",
     pagesHead: "Pages",
-    noChanges: (d) => `No content changes in the last ${d} days.`,
+    noChanges: (d) => `No content changes since ${d} days before the work map's run.`,
     effortsCol: (w) => `Efforts in ${w}`,
     noEfforts: "No efforts.",
     jiraCol: "Jira",
@@ -134,18 +156,36 @@ const WORDS: Record<QuestionLanguage, Words> = {
     statusBar: (d, w, o) => `${d} done · ${w} in progress · ${o} open`,
     controls: (m) => (m ? "Time window and filter" : "Time window"),
     showAreas: { label: "show areas", title: "Show the areas map's areas above Activity" },
+    allAreas: "All areas",
+    areasCount: (n) => (n === 1 ? "1 area" : `${n} areas`),
+    cols: { area: "Area", pages: "Pages", changes: "Changed", efforts: "Efforts", epics: "Epics", issues: "Jira issues", people: "People" },
+    changesTitle: (d) => `Content changes since ${d} days before the work map's run, lint lines left out; the window does not change it`,
+    noArea: "No area",
+    noAreaTitle: (d) => `Jira issues that fit no area, updated since ${d} days before the work map's run`,
+    notStored: "Not in this map: the next areas run stores it",
+    dash: { notCounted: "not counted", notStored: "not stored" },
+    via: (k) => ({ sister: "sister", path: "path", log: "log" })[k],
+    openJira: (k) => `Open ${k} in Jira`,
+    newTab: "(opens in a new tab)",
+    stub: "page",
+    stubTitle: (k) => `This wiki's page for ${k}`,
+    effortPagesTitle: "The pages in this wiki the effort reaches, and how",
+    connPages: (n) => `Pages in this area (${n})`,
+    connPeople: (n) => `People (${n})`,
+    connEfforts: (n) => `Efforts (${n})`,
+    connNone: "None",
   },
   no: {
     areas: "Områder",
     wholeWiki: "Hele wikien",
     withoutMe: "Uten meg",
     withoutMeTitle: (n) => `Skjul Jira-saker som ${n} er tildelt eller har meldt inn`,
-    windowTitle: (d) => `Jira-saker endret de siste ${d} dagene før arbeidskartet ble kjørt`,
+    windowTitle: (d) => `Jira-saker endret fra ${d} dager før arbeidskartet ble kjørt`,
     efforts: (n) => (n === 1 ? "1 innsats" : `${n} innsatser`),
     epics: (n) => (n === 1 ? "1 epic" : `${n} epics`),
     issues: (n) => (n === 1 ? "1 Jira-sak" : `${n} Jira-saker`),
     changes: (n) => (n === 1 ? "1 innholdsendring" : `${n} innholdsendringer`),
-    changesIn: (d) => `Innholdsendringer siste ${d} dager`,
+    changesIn: (d) => `Innholdsendringer fra ${d} dager før arbeidskartet ble kjørt`,
     pages: (n) => (n === 1 ? "1 side" : `${n} sider`),
     asOf: (d) => `per ${d}`,
     jiraAsOf: (d) => `Jira per ${d}`,
@@ -159,10 +199,10 @@ const WORDS: Record<QuestionLanguage, Words> = {
     stale: "Kunne ikke oppdatere områdene; viser forrige kart.",
     loadError: (d) => `Kunne ikke laste områdene${d ? `: ${d}` : "."}`,
     retry: "Prøv igjen",
-    issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} siste ${d} d`,
+    issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} i ${d} d`,
     wikiCol: "Endringer i wikien",
     pagesHead: "Sider",
-    noChanges: (d) => `Ingen innholdsendringer siste ${d} dager.`,
+    noChanges: (d) => `Ingen innholdsendringer fra ${d} dager før arbeidskartet ble kjørt.`,
     effortsCol: (w) => `Innsatser i ${w}`,
     noEfforts: "Ingen innsatser.",
     jiraCol: "Jira",
@@ -174,6 +214,24 @@ const WORDS: Record<QuestionLanguage, Words> = {
     statusBar: (d, w, o) => `${d} ferdig · ${w} under arbeid · ${o} ${o === 1 ? "åpen" : "åpne"}`,
     controls: (m) => (m ? "Tidsvindu og filter" : "Tidsvindu"),
     showAreas: { label: "vis områder", title: "Vis områdekartets områder over Activity" },
+    allAreas: "Alle områder",
+    areasCount: (n) => (n === 1 ? "1 område" : `${n} områder`),
+    cols: { area: "Område", pages: "Sider", changes: "Endret", efforts: "Innsatser", epics: "Epics", issues: "Jira-saker", people: "Personer" },
+    changesTitle: (d) => `Innholdsendringer fra ${d} dager før arbeidskartet ble kjørt, lint-linjer holdt utenfor; vinduet endrer det ikke`,
+    noArea: "Uten område",
+    noAreaTitle: (d) => `Jira-saker som ikke passer i noe område, endret fra ${d} dager før arbeidskartet ble kjørt`,
+    notStored: "Ikke i dette kartet: neste områdekjøring lagrer det",
+    dash: { notCounted: "telles ikke", notStored: "ikke lagret" },
+    via: (k) => ({ sister: "søster", path: "sti", log: "logg" })[k],
+    openJira: (k) => `Åpne ${k} i Jira`,
+    newTab: "(åpnes i ny fane)",
+    stub: "side",
+    stubTitle: (k) => `Wikiens side for ${k}`,
+    effortPagesTitle: "Sidene i wikien innsatsen når, og hvordan",
+    connPages: (n) => `Sider i området (${n})`,
+    connPeople: (n) => `Personer (${n})`,
+    connEfforts: (n) => `Innsatser (${n})`,
+    connNone: "Ingen",
   },
 };
 
@@ -291,6 +349,15 @@ export function areaView(area: AreasArea, map: Pick<AreasMap, "workWiki" | "wind
   return { area, issues, epics, people: peopleOf(issues), efforts, loose: issues.filter((i) => !inEpics.has(i.key)), changes, changeDays, last };
 }
 
+/** The «no area» issues in the window, «Without me» applied as an area's are;
+ *  null for a map written before the field. */
+export function unplacedInView(map: Pick<AreasMap, "workWiki" | "windows" | "unplaced">, prefs: AreaPrefs, me: string | null): AreasIssue[] | null {
+  if (!map.unplaced) return null;
+  const hideMe = prefs.withoutMe ? me : null;
+  const days = windowDays(prefs.days, map.windows.jiraDays);
+  return map.unplaced.filter((i) => issueInWindow(i, map.workWiki.runAtMs, days) && !issueIsMine(i, hideMe));
+}
+
 /** Done: the status's first word. Closed without doing (won't do, cancelled,
  *  henlagt) counts as done, since the work is off the table. */
 const DONE_WORDS = new Set([
@@ -344,6 +411,14 @@ export interface AreasCtx {
   page(relPath: string): { href: string; title: string } | null;
   /** A listed page named exactly as a Jira key (a stub), or null. */
   keyPage(key: string): { href: string; relPath: string } | null;
+  /** A key's Jira browse URL, or null with no URL configured (P4b). */
+  jiraHref(key: string): string | null;
+  /** Is this effort's fag-page list open? Kept across repaints by effort id. */
+  pagesOpen(effortId: string): boolean;
+  /** The wiki's home, where the «All areas» overview is. */
+  startHref: string;
+  /** The home is on screen: the rail's «All areas» entry is the selected one. */
+  overviewShown: boolean;
 }
 
 /** `dd.mm` in Norwegian, `8 Dec` in English; the year when it is not this one.
@@ -389,14 +464,16 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-export function peopleHtml(people: readonly string[], me: string | null, max: number, lang: QuestionLanguage): string {
+/** `named`: the written name follows each avatar, so the initials are hidden
+ *  from a screen reader; a card's avatars, with no name beside them, are not. */
+export function peopleHtml(people: readonly string[], me: string | null, max: number, lang: QuestionLanguage, named = false): string {
   if (!people.length) return "";
   const shown = people
     .slice(0, max)
     .map((n) => `<span class="wiki-area-av${n === me ? " me" : ""}" title="${esc(n)}">${esc(initials(n))}</span>`)
     .join("");
   const more = people.length > max ? `<span class="wiki-area-av-more">${esc(areaWords(lang).more(people.length - max))}</span>` : "";
-  return `<span class="wiki-area-people">${shown}${more}</span>`;
+  return `<span class="wiki-area-people"${named ? ' aria-hidden="true"' : ""}>${shown}${more}</span>`;
 }
 
 export function statusBarHtml(issues: readonly AreasIssue[], lang: QuestionLanguage): string {
@@ -503,8 +580,19 @@ export function areasRailHtml(state: AreasRailState, ctx: AreasCtx, openArea: st
     (state.stale
       ? `<div class="wiki-areas-note" data-areas-stale role="status">${esc(w.stale)} <button type="button" class="wiki-area-chip" data-areas-retry>${esc(w.retry)}</button></div>`
       : "") +
-    `<div class="wiki-areas-cards">${cards}</div>` +
+    `<div class="wiki-areas-cards">${allAreasCardHtml(map, ctx)}${cards}</div>` +
     whole
+  );
+}
+
+/** The head of the cards: the home, whose «All areas» table compares them. */
+function allAreasCardHtml(map: AreasMap, ctx: AreasCtx): string {
+  const w = areaWords(ctx.lang);
+  const sel = ctx.overviewShown;
+  return (
+    `<a class="wiki-area-card all${sel ? " sel" : ""}" href="${esc(ctx.startHref)}" data-areas-all${sel ? ' aria-current="page"' : ""}>` +
+    `<span class="wiki-area-head"><span class="wiki-area-name">${esc(w.allAreas)}</span></span>` +
+    `<span class="wiki-area-meta">${esc(w.areasCount(map.areas.length))}</span></a>`
   );
 }
 
@@ -542,13 +630,12 @@ function effortNameHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string
 }
 
 function wholeRowHtml(e: AreasEffort, ctx: AreasCtx, workWiki: string): string {
-  const w = areaWords(ctx.lang);
   return (
     `<div class="wiki-area-card whole" data-area-whole="${esc(e.id)}">` +
     `<span class="wiki-area-head"><span class="wiki-area-name">${effortNameHtml(e, ctx, workWiki)}</span>${stateHtml(e.state)}</span>` +
     // No «maintenance» label: the wiki-wide list (D6) holds revision and
     // code-vs-docs efforts too, and the map marks none as upkeep.
-    `<span class="wiki-area-meta">${esc(w.pages(e.pages.length))}</span>` +
+    effortPagesHtml(e, ctx) +
     `</div>`
   );
 }
@@ -648,6 +735,7 @@ function effortsColHtml(v: AreaView, ctx: AreasCtx, workWiki: string): string {
       `<div class="wiki-area-effort" data-area-effort-card="${esc(e.id)}">` +
       `<div class="wiki-area-head">${effortNameHtml(e, ctx, workWiki)}${stateHtml(e.state)}</div>` +
       (e.oneLine ? `<div class="wiki-area-oneline">${esc(cut(plainOneLine(e.oneLine), 140))}</div>` : "") +
+      effortPagesHtml(e, ctx) +
       `</div>`,
   );
   return (
@@ -657,9 +745,58 @@ function effortsColHtml(v: AreaView, ctx: AreasCtx, workWiki: string): string {
   );
 }
 
+/** A key: to Jira when a browse URL is configured, with the wiki's stub page,
+ *  where one exists, as a second link; else to the stub, else plain text. */
 function keyHtml(key: string, ctx: AreasCtx): string {
   const p = ctx.keyPage(key);
-  return p ? `<a class="wiki-ef-plink wiki-area-key" href="${esc(p.href)}" data-relpath="${esc(p.relPath)}">${esc(key)}</a>` : `<span class="wiki-area-key">${esc(key)}</span>`;
+  const jira = ctx.jiraHref(key);
+  if (!jira) return p ? `<a class="wiki-ef-plink wiki-area-key" href="${esc(p.href)}" data-relpath="${esc(p.relPath)}">${esc(key)}</a>` : `<span class="wiki-area-key">${esc(key)}</span>`;
+  const w = areaWords(ctx.lang);
+  return (
+    jiraLinkHtml(key, jira, ctx) +
+    (p ? ` <a class="wiki-ef-plink wiki-area-stub" href="${esc(p.href)}" data-relpath="${esc(p.relPath)}" title="${esc(w.stubTitle(key))}">${esc(w.stub)}</a>` : "")
+  );
+}
+
+/** `fk`: the link's focus key; a key that repeats (one Jira key on several
+ *  rows of an effort's page list) gets one scoped to its row. «New tab» is in
+ *  the name only: a screen reader reads the title too, as the description. */
+function jiraLinkHtml(key: string, href: string, ctx: AreasCtx, fk = `jira:${key}`): string {
+  const w = areaWords(ctx.lang);
+  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(w.openJira(key))}">${esc(key)}<span class="wiki-sr-only"> ${esc(w.newTab)}</span></a>`;
+}
+
+/** How an effort reaches a page: `sister`, `path`, `log`, or `jira:<KEY>` (the key linked as {@link keyHtml} would, minus the stub). `row`: the row's focus-key scope. */
+function viaHtml(via: string, ctx: AreasCtx, row: string): string {
+  const w = areaWords(ctx.lang);
+  if (via === "sister" || via === "path" || via === "log") return `<span class="wiki-area-viakind">${esc(w.via(via))}</span>`;
+  if (via.startsWith("jira:")) {
+    const key = via.slice(5);
+    const href = ctx.jiraHref(key);
+    return href ? jiraLinkHtml(key, href, ctx, `${row}|jira:${key}`) : `<span class="wiki-area-key">${esc(key)}</span>`;
+  }
+  return `<span class="wiki-area-viakind">${esc(via)}</span>`;
+}
+
+/** An effort's fag pages, folded: each page with how the effort reaches it
+ *  (P4b). Open state comes from {@link AreasCtx.pagesOpen}, by effort id. */
+function effortPagesHtml(e: AreasEffort, ctx: AreasCtx): string {
+  const w = areaWords(ctx.lang);
+  if (!e.pages.length) return `<span class="wiki-area-meta">${esc(w.pages(0))}</span>`;
+  const rows = e.pages.map(({ relPath, via }) => {
+    const p = ctx.page(relPath);
+    // Focus keys by effort and row: one page or Jira key can sit in several
+    // efforts' lists, and a rail repaint finds a control by its `data-fk`.
+    const row = `pages:${e.id}|${relPath}`;
+    const link = p ? `<a class="wiki-ef-plink" href="${esc(p.href)}" data-relpath="${esc(relPath)}" data-fk="${esc(row)}">${esc(p.title)}</a>` : esc(relPath);
+    return `<li class="wiki-area-line" data-area-page="${esc(relPath)}"><span>${link}</span><span class="wiki-area-via">${via.map((v) => viaHtml(v, ctx, row)).join(" · ")}</span></li>`;
+  });
+  return (
+    `<details class="wiki-area-effpages" data-area-pages="${esc(e.id)}"${ctx.pagesOpen(e.id) ? " open" : ""}>` +
+    // The effort's name sits outside the fold: a screen reader gets it here.
+    `<summary data-fk="pages:${esc(e.id)}" title="${esc(w.effortPagesTitle)}"><span class="wiki-sr-only">${esc(e.name)}: </span>${esc(w.pages(e.pages.length))}</summary>` +
+    `<ul class="wiki-area-effpage-list">${rows.join("")}</ul></details>`
+  );
 }
 
 function issueLineHtml(i: AreasIssue, ctx: AreasCtx, withStatus: boolean): string {
@@ -681,7 +818,7 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
       `<summary><span class="wiki-area-line"><span><span class="wiki-area-key">${esc(e.key)}</span> ${esc(cut(e.summary, 60))}</span><span class="wiki-area-n">${e.issues.length}</span></span>` +
       statusBarHtml(e.issues, ctx.lang) +
       `</summary>` +
-      (ctx.keyPage(e.key) ? `<div class="wiki-area-epic-page">${keyHtml(e.key, ctx)}</div>` : "") +
+      (ctx.keyPage(e.key) || ctx.jiraHref(e.key) ? `<div class="wiki-area-epic-page">${keyHtml(e.key, ctx)}</div>` : "") +
       e.issues.map((i) => issueLineHtml(i, ctx, true)).join("") +
       `</details>`,
   );
@@ -696,4 +833,102 @@ function jiraColHtml(v: AreaView, ctx: AreasCtx, map: AreasMap): string {
     (v.loose.length > 8 ? `<p class="wiki-area-empty">${esc(w.more(v.loose.length - 8))}</p>` : "") +
     `</section>`
   );
+}
+
+// ── The overview (P4b) ────────────────────────────────────────────────
+/** One row per area, counted by {@link areaView} as the cards are, so the two
+ *  always agree, except the changes: the stored log window, not the chip's
+ *  ({@link overviewChangeDays}); then the «no area» issues. */
+export interface OverviewRow {
+  id: string;
+  name: string;
+  pages: number;
+  changes: number;
+  efforts: number;
+  epics: number;
+  issues: number;
+  people: string[];
+}
+
+/** The overview's change column: the map's whole stored log window, whatever
+ *  the chip (P4b: «content changes in the log window»); the chip's days only
+ *  when the stored days are unusable. */
+export function overviewChangeDays(map: Pick<AreasMap, "windows">, prefs: AreaPrefs): number {
+  const stored = map.windows.logDays;
+  return Number.isFinite(stored) && stored >= 0 ? stored : prefs.days;
+}
+
+export function overviewRows(map: AreasMap, prefs: AreaPrefs, me: string | null): OverviewRow[] {
+  const changeDays = overviewChangeDays(map, prefs);
+  return map.areas.map((a) => {
+    const v = areaView(a, map, prefs, me);
+    const changes = a.log.filter((l) => logInWindow(l, map.workWiki.runAtMs, changeDays)).length;
+    return { id: a.id, name: a.name, pages: a.pages.length, changes, efforts: v.efforts.length, epics: v.epics.length, issues: v.issues.length, people: v.people };
+  });
+}
+
+/** The home's «All areas» table on an areas wiki: `?wiki=` with no `?area=`. */
+export function areasOverviewHtml(state: AreasRailState, ctx: AreasCtx): string {
+  const w = areaWords(ctx.lang);
+  const head = (controls: string) => `<div class="wiki-areas-ov-head"><h2 id="wikiAreasOvTitle">${esc(w.allAreas)}</h2>${controls}</div>`;
+  if (state.kind !== "map") {
+    return (
+      head("") +
+      `<p class="wiki-areas-note${state.kind === "map-error" || state.kind === "error" ? " warn" : ""}" data-areas-state="${state.kind}" role="status">${esc(statusText(state, w))}</p>`
+    );
+  }
+  const { map, withoutMe: me } = state.body;
+  const changeDays = overviewChangeDays(map, ctx.prefs);
+  const issueDays = windowDays(ctx.prefs.days, map.windows.jiraDays);
+  const c = w.cols;
+  const th = (label: string, title = "") => `<th scope="col"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}</th>`;
+  const num = (n: number, col: string) => `<td class="n" data-col="${col}">${n}</td>`;
+  const rows = overviewRows(map, ctx.prefs, me).map(
+    (r) =>
+      `<tr data-area-row="${esc(r.id)}"><th scope="row"><a href="${esc(ctx.areaHref(r.id))}" data-area-link="${esc(r.id)}" data-fk="area:${esc(r.id)}">${esc(r.name)}</a></th>` +
+      num(r.pages, "pages") + num(r.changes, "changes") + num(r.efforts, "efforts") + num(r.epics, "epics") + num(r.issues, "issues") +
+      `<td class="n" data-col="people"><span class="wiki-areas-ov-people"><span>${r.people.length}</span>${peopleHtml(r.people, me, 4, ctx.lang)}</span></td></tr>`,
+  );
+  const unplaced = unplacedInView(map, ctx.prefs, me);
+  // A «—» is read as words (the dash itself is hidden), and the row's
+  // explanation is a visible note the row header points at, not only a title.
+  const dash = (col: string, words: string, title = "") =>
+    `<td class="n dash" data-col="${col}"${title ? ` title="${esc(title)}"` : ""}><span aria-hidden="true">—</span><span class="wiki-sr-only">${esc(words)}</span></td>`;
+  const noArea =
+    `<tr class="wiki-areas-ov-none" data-area-row="none"><th scope="row" aria-describedby="wikiAreasOvNone" title="${esc(w.noAreaTitle(issueDays))}">${esc(w.noArea)}</th>` +
+    ["pages", "changes", "efforts", "epics"].map((col) => dash(col, w.dash.notCounted)).join("") +
+    (unplaced ? num(unplaced.length, "issues") : dash("issues", w.dash.notStored, w.notStored)) +
+    dash("people", w.dash.notCounted) +
+    `</tr>`;
+  const note = `${w.noArea}: ${w.noAreaTitle(issueDays)}.${unplaced ? "" : ` ${w.notStored}.`}`;
+  return (
+    head(areaControlsHtml(ctx, me)) +
+    `<p class="wiki-area-asof">${asOfHtml(map, ctx)}</p>` +
+    (state.stale ? `<p class="wiki-areas-note" data-areas-stale role="status">${esc(w.stale)}</p>` : "") +
+    `<div class="wiki-areas-ov-scroll"><table class="wiki-areas-ov" data-areas-overview aria-labelledby="wikiAreasOvTitle">` +
+    `<thead><tr>${th(c.area)}${th(c.pages)}${th(`${c.changes} ${changeDays} d`, w.changesTitle(changeDays))}${th(c.efforts)}${th(c.epics)}${th(`${c.issues} ${issueDays} d`, w.windowTitle(issueDays))}${th(c.people)}</tr></thead>` +
+    `<tbody>${rows.join("")}${noArea}</tbody></table></div>` +
+    `<p class="wiki-areas-ov-note" id="wikiAreasOvNone">${esc(note)}</p>`
+  );
+}
+
+// ── The connections panel on `?area=` (P4b) ──────────────────────────
+/** The right panel beside an area: its pages, its people in the window and
+ *  its efforts, as the effort page lists related efforts there. */
+export function areaConnHtml(body: AreasGetBody & { map: AreasMap }, ctx: AreasCtx, id: string): string {
+  const w = areaWords(ctx.lang);
+  const area = body.map.areas.find((a) => a.id === id);
+  if (!area) return "";
+  const v = areaView(area, body.map, ctx.prefs, body.withoutMe);
+  const section = (title: string, items: string[], key: string) =>
+    `<div class="wiki-conn-section" data-area-conn="${key}"><div class="wiki-ef-conn-title">${esc(title)}</div>` +
+    (items.length ? `<ul class="wiki-ef-conns">${items.map((i) => `<li class="wiki-ef-conn">${i}</li>`).join("")}</ul>` : `<div class="wiki-ef-conn-empty">${esc(w.connNone)}</div>`) +
+    `</div>`;
+  const pages = area.pages.map((rel) => {
+    const p = ctx.page(rel);
+    return p ? `<a class="wiki-ef-plink" href="${esc(p.href)}" data-relpath="${esc(rel)}">${esc(p.title)}</a>` : esc(rel);
+  });
+  const people = v.people.map((n) => `${peopleHtml([n], body.withoutMe, 1, ctx.lang, true)} <span class="wiki-area-person">${esc(n)}</span>`);
+  const efforts = v.efforts.map((e) => `${effortNameHtml(e, ctx, body.map.workWiki.name)} ${stateHtml(e.state)}`);
+  return section(w.connPages(pages.length), pages, "pages") + section(w.connPeople(people.length), people, "people") + section(w.connEfforts(efforts.length), efforts, "efforts");
 }
