@@ -8,8 +8,6 @@ import { CHAT_PALETTE_TOKENS, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS } fro
 import { confirmedHits, draftFixHtml, openUnknown, STALE_SHELL_HTML, STALE_TAB_TITLE, staleBodyHtml, staleChangeHtml, staleCounts, staleCountsShown, staleFixKey, staleFixResultNotice, staleOpenCount, staleOpenToken, stalePassageHtml, staleRecState, staleTabBadge, staleWhyLine, wikiStaleTabStyles, type StaleLinkingView, type StaleReportView } from "./wiki-stale-tab.ts";
 import * as tab from "./wiki-stale-tab.ts";
 import { staleOpenState } from "../../../wiki/stale-open.ts";
-import { dateSpans } from "../../../wiki/date-dm.ts";
-import { maskLineCodeSpans } from "../../../format/code-spans.ts";
 import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
 import {
   WIKI_READONLY_BLOCKED_SELECTOR,
@@ -132,99 +130,50 @@ describe("slice R: counts, the change box, the recommendation and readable passa
     expect(staleBodyHtml(rep([row("a")], { change: { commits: [{ ms: AT, subject: "s" }], diff: null, note: "new page" } }))).toContain("data-stale-change");
   });
 
-  test("a passage: links as labels, the link to this page marked, dates by the claim rule, all escaped", () => {
-    const self = { relPath: "plans/hub.md", title: "The Hub" };
-    expect(stalePassageHtml("Run [[plans/hub|the run]] on 23.10, see [[plans/other]] and [x](../plans/hub.md).", self, "notes/a.md")).toBe(
-      'Run <span class="wiki-stale-self" data-stale-self>→ the run</span> on <span class="wiki-stale-date" data-stale-date>23.10</span>, see <span class="wiki-stale-wl">other</span> and <span class="wiki-stale-self" data-stale-self>→ x</span>.',
+  // The server computes the segments (`src/wiki/stale-passage.ts`, pinned in
+  // `stale-passage.test.ts`); the tab only draws them, escaping every text.
+  test("a passage is drawn from its segments: labels, the link to this page, dates, code, cut links, the gap", () => {
+    const html = stalePassageHtml({
+      text: "ignored",
+      segments: [
+        { kind: "text", text: "Run " },
+        { kind: "self", text: "the run" },
+        { kind: "text", text: " on " },
+        { kind: "date", text: "23.10" },
+        { kind: "text", text: ", see " },
+        { kind: "link", text: "shipped 07.12", parts: [{ kind: "text", text: "shipped " }, { kind: "date", text: "07.12" }] },
+        { kind: "text", text: " " },
+        { kind: "code", text: "[[foo]]" },
+        { kind: "gap", text: " … " },
+        { kind: "cut", text: "simulering 03.07", parts: [{ kind: "date", text: "03.07" }] },
+        { kind: "text", text: "…" },
+      ],
+    });
+    expect(html).toBe(
+      'Run <span class="wiki-stale-self" data-stale-self>→ the run</span> on <span class="wiki-stale-date" data-stale-date>23.10</span>, see ' +
+        '<span class="wiki-stale-wl">shipped <span class="wiki-stale-date" data-stale-date>07.12</span></span> <code class="wiki-stale-code">[[foo]]</code>' +
+        '<span class="wiki-stale-gap"> … </span><span class="wiki-stale-wl wiki-stale-cut">simulering 03.07</span>…',
     );
-    // A bare stem link to this page shows its title; the claim rule's non-dates stay plain.
-    expect(stalePassageHtml("[[hub]] on Opus 4.6 and v1.2, kjørt 2026-10-23 og 4.11.2026", self)).toBe(
-      '<span class="wiki-stale-self" data-stale-self>→ The Hub</span> on Opus 4.6 and v1.2, kjørt <span class="wiki-stale-date" data-stale-date>2026-10-23</span> og <span class="wiki-stale-date" data-stale-date>4.11.2026</span>',
-    );
-    // Dates in code spans and link paths are not marked (masked as the claim rule masks them).
-    expect(stalePassageHtml("`23.10` [[plans/2026-10-23-x|x]]", self)).not.toContain("wiki-stale-date");
-    const hostile = stalePassageHtml(`<img src=x onerror=1> [[a|<b>"</b>]] [[hub|<i>]]`, self);
-    expect(hostile).not.toMatch(/<img|<b>|<i>/);
+  });
+
+  test("every segment text is escaped, and a passage without segments shows its text escaped", () => {
+    const hostile = stalePassageHtml({
+      text: "",
+      segments: [
+        { kind: "text", text: "<img src=x onerror=1> " },
+        { kind: "self", text: "<b>", parts: [{ kind: "code", text: "<i>" }, { kind: "date", text: "<s>" }] },
+        { kind: "link", text: '"<script>' },
+        { kind: "cut", text: "<u>" },
+        { kind: "gap", text: "<p>" },
+        { kind: "date", text: "<q>" },
+        { kind: "code", text: "<em>" },
+      ],
+    });
+    expect(hostile).not.toMatch(/<(img|b|i|s|script|u|p|q|em)[ >]/);
     expect(hostile).toContain("&lt;img src=x onerror=1&gt;");
+    expect(stalePassageHtml({ text: "[[a|<b>]] 23.10" })).toBe("[[a|&lt;b&gt;]] 23.10");
   });
 
-  describe("fix round 1 batch 2: the passage renderer", () => {
-    const self = { relPath: "plans/foo.mdx", title: "Foo" };
-    const from = "plans/bar.md";
-    const selfMarks = (h: string) => (h.match(/data-stale-self/g) ?? []).length;
-    const dates = (h: string) => [...h.matchAll(/data-stale-date>([^<]*)</g)].map((m) => m[1]);
-
-    test("1: an external URL or a same-stem page in another folder is not this page; a relative link that resolves to it is", () => {
-      for (const t of ["[docs](https://example.com/foo)", "[docs](//example.com/foo.md)", "[x](../archive/foo.md)", "[x](foo.html)", "[[archive/foo]]", "[x](/plans/foo.md)", "[x](mailto:/../foo.md)"]) {
-        expect([t, selfMarks(stalePassageHtml(t, self, from))]).toEqual([t, 0]);
-      }
-      expect(selfMarks(stalePassageHtml("[the docs](https://example.com/guide/index.html)", { relPath: "plans/index.md", title: "I" }, from))).toBe(0);
-      for (const t of ["[y](foo.md)", "[y](./foo.mdx#part)", "[y](../plans/foo.mdx)", "[y](foo%2Emdx)", "[[plans/foo]]", "[[foo]]"]) {
-        expect([t, selfMarks(stalePassageHtml(t, self, from))]).toEqual([t, 1]);
-      }
-      // A wikilink by the page's title is the page's own, as the index resolves titles.
-      expect(selfMarks(stalePassageHtml("[[the foo page]]", { relPath: "plans/foo.mdx", title: "The Foo Page" }, from))).toBe(1);
-      // Resolved from the LINKING page's folder: the same text from another folder is another page.
-      expect(selfMarks(stalePassageHtml("[y](foo.md)", self, "archive/bar.md"))).toBe(0);
-      expect(selfMarks(stalePassageHtml("[y](../plans/foo.md)", self, "archive/bar.md"))).toBe(1);
-    });
-
-    test("2: a wikilink the window cut off is a chip, never raw `[[`, and its path holds no date", () => {
-      const tail = stalePassageHtml("… slutter i [[plans/2026-10-13-melosys-8351-da…", self, from);
-      expect(tail).not.toContain("[[");
-      expect(tail).not.toContain("data-stale-date");
-      expect(tail).toContain('<span class="wiki-stale-wl wiki-stale-cut">2026-10-13-melosys-8351-da</span>…');
-      const head = stalePassageHtml("…45-inspeksjon-sql|første simulering 03.07]] til 13.10", self, from);
-      expect(head).not.toContain("]]");
-      expect(dates(head)).toEqual(["13.10"]);
-      // Not at a cut edge: a stray `[[` is the page's own text, left as it is.
-      expect(stalePassageHtml("a [[b 23.10", self, from)).toContain("[[b");
-    });
-
-    test("3: code spans are literal, a date in a markdown label is marked, a target with balanced parentheses is one link", () => {
-      const code = stalePassageHtml("kode `[[foo]]` og `23.10` her", self, from);
-      expect(code).toBe('kode <code class="wiki-stale-code">[[foo]]</code> og <code class="wiki-stale-code">23.10</code> her');
-      expect(dates(stalePassageHtml("[shipped 07.12](foo.mdx)", self, from))).toEqual(["07.12"]);
-      expect(stalePassageHtml("[x](https://ex.com/a_(b)_c) etter", self, from)).toBe('<span class="wiki-stale-wl">x</span> etter');
-      const hostile = stalePassageHtml("<script>a</script> [<script>](foo.md) `<b>` [[x|<i>]]", self, from);
-      expect(hostile).not.toMatch(/<script|<b>|<i>/);
-      expect(hostile).toContain("→ &lt;script&gt;");
-      // Text before a date or code mark is escaped too.
-      expect(stalePassageHtml("<img src=x> 23.10 <i>`c`", self, from)).not.toMatch(/<img|<i>/);
-    });
-
-    // Parity (D37): the dates marked are exactly the dates the claim rule reads,
-    // on the text masked as `passageClaimSpan` masks it (its own regexes, copied):
-    // code spans, whole wikilinks, `](target)`. A link the window cut was whole on
-    // the full line the claim rule read, so it is masked whole here too.
-    const claimMasked = (t: string) => {
-      const fill = (x: string) => "·".repeat(x.length);
-      let m = maskLineCodeSpans(t).replace(/\[\[[^\]\n]*\]\]/g, fill).replace(/\]\([^)\n]*\)/g, fill);
-      if (t.startsWith("…")) m = m.replace(/^…[^[\]\n]*\]\]/, (x) => "…" + fill(x.slice(1)));
-      if (t.endsWith("…")) m = m.replace(/(\[\[[^\]\n]*|\]\([^)\n]*)…$/, (x) => fill(x.slice(0, -1)) + "…");
-      return m;
-    };
-    const PASSAGES = [
-      "Run [[plans/foo|the run]] on 23.10, see [[plans/other]] and [x](../plans/foo.md).",
-      "[[foo]] on Opus 4.6 and v1.2, kjørt 2026-10-23 og 4.11.2026",
-      "… slutter i [[plans/2026-10-13-melosys-8351-da…",
-      "…45-inspeksjon-sql|første simulering 03.07]] til [[plans/2026-10-13-x|skarp kjøring 13.10]]. Det som gjenstår, 28.10: [[plans/foo|samlesiden]].",
-      "28.10.2026. Alle PR-ene fra 16.10 er i prod; hele bildet står på [[plans/foo]].",
-      "kode `[[foo]]` og `23.10` her, men 24.10 er en dato",
-      "[shipped 07.12](foo.mdx) og [v1.2](x.md) 08.12 [Opus 4.6](y.md)",
-      "[x](https://ex.com/a_(b)_c) 12.11 og [y](plans/2026-11-12-z.md)",
-      "…ny 03.07](../plans/foo.mdx) rest 2026-11-30",
-      "se [ny 03.07](../plans/2026-11-01-fo…",
-      "<script>1.2</script> [[a|<b>05.05</b>]] 05.06 `` `x` 06.06 ``",
-      "status 9.5–10.6 min, 4.4-versjon, 08.09-sakene, section 4.2, GPT‑5.6, over 3.10",
-    ];
-    test("parity: every date the claim rule reads gets a mark, and nothing else does", () => {
-      for (const t of PASSAGES) {
-        const want = dateSpans(claimMasked(t)).map(([s, e]) => t.slice(s, e));
-        expect([t, dates(stalePassageHtml(t, self, from))]).toEqual([t, want]);
-      }
-    });
-  });
 
   test("each card says why it is there", () => {
     expect(staleWhyLine({ passages: [{ line: 1, text: "", claim: "date" }], lastChangeMs: AT })).toBe("Names a date next to a link to this page · last changed 07.12");

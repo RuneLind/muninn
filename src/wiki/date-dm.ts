@@ -1,8 +1,7 @@
 /**
- * The Stale check's date rule, dependency-free so the reader's bundle can
- * mark the same dates in a passage that made it one to check
- * (`wiki-stale-tab.ts`). `stale.ts`'s claim rule reads it; it moved here
- * whole from there (plan muninn-wiki-drift-check, slice R).
+ * The Stale check's date rule, dependency-free. `stale.ts`'s claim rule reads
+ * it, and `stale-passage.ts` marks the same dates in a passage for the STALE
+ * tab; it moved here whole from `stale.ts` (plan muninn-wiki-drift-check, slice R).
  */
 
 /**

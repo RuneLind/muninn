@@ -44,6 +44,7 @@ export const MOVED_WITH_WINDOW_MS = 28 * DAY_MS;
 /** At most this many *Moved with* rows per page. */
 export const MOVED_WITH_MAX = 10;
 
+import { claimMask, passageSegments, windowText, type PassageSegment, type WindowPieces } from "./stale-passage.ts";
 import { saidSpan as sharedSaidSpan, STATUS_WORDS, type StatusKind } from "./status-words.ts";
 
 /** {@link sharedSaidSpan} with `[0, 0]` for no match. A segment can run for
@@ -110,23 +111,28 @@ const SKIPPED_FM_KEY = /^(status_note|description|title):/;
  * always sees what it judges, and every piece is verbatim from the line.
  */
 export function hitWindow(source: string, linkStart: number, linkEnd: number, wordStart: number, wordEnd: number, cap = TEXT_CAP): string {
+  return windowText(source, hitWindowPieces(source, linkStart, linkEnd, wordStart, wordEnd, cap));
+}
+
+/** {@link hitWindow}'s window as pieces on the untrimmed `source`, so the
+ *  STALE tab's segments (`stale-passage.ts`) cut on the same bounds. */
+export function hitWindowPieces(source: string, linkStart: number, linkEnd: number, wordStart: number, wordEnd: number, cap = TEXT_CAP): WindowPieces {
   if (wordStart < linkStart) [linkStart, linkEnd, wordStart, wordEnd] = [wordStart, wordEnd, linkStart, linkEnd];
   wordEnd = Math.max(wordEnd, linkEnd);
   const lead = source.length - source.trimStart().length;
   const t = source.trim();
-  if (t.length <= cap) return t;
+  if (t.length <= cap) return { pieces: [[lead, lead + t.length]], head: false, tail: false };
   const at = (i: number) => Math.min(t.length, Math.max(0, i - lead));
   const s = at(linkStart);
   const e = at(wordEnd);
-  const cut = (a: number, b: number, body: string) => `${a > 0 ? "…" : ""}${body}${b < t.length ? "…" : ""}`;
   if (e - s <= cap) {
     const b = Math.min(t.length, Math.max(0, s - Math.floor((cap - (e - s)) / 2)) + cap);
     const a = Math.max(0, b - cap);
-    return cut(a, b, t.slice(a, b));
+    return { pieces: [[lead + a, lead + b]], head: a > 0, tail: b < t.length };
   }
   const left = Math.max(at(linkEnd), s + Math.floor(cap / 2));
   const right = Math.max(left, e - Math.max(e - at(wordStart), cap - (left - s)));
-  return cut(s, e, `${t.slice(s, left)} … ${t.slice(right, e)}`);
+  return { pieces: [[lead + s, lead + left], [lead + right, lead + e]], head: s > 0, tail: e < t.length };
 }
 
 
@@ -478,6 +484,10 @@ export interface LinkPassage {
   text: string;
   /** Why the passage is one to check, when it is: a status word, date, PR or count. */
   claim?: string;
+  /** The passage as the STALE tab draws it, on a claim passage of the page
+   *  report only (`stale-passage.ts`). Display only: `text` stays what a
+   *  verdict key, the Check prompt and the script read. */
+  segments?: PassageSegment[];
 }
 
 export interface LinkingPage {
@@ -529,10 +539,6 @@ const CLAIMS: readonly (readonly [string, (text: string) => [number, number] | n
   ["count", spanOf(/(?<![\p{L}\p{N}])\d+ (?:of|av) \d+(?![\p{N}])/u)],
 ];
 
-/** Links become `·` runs: no claim reads them, and a link still stands as a
- *  word before a capitalised one (`[[x]] Opus 4.6` is mid-sentence). */
-const filler = (s: string) => "·".repeat(s.length);
-
 /** The claim a passage's text makes, or undefined. Links are blanked first:
  *  a `[[plan#3]]` anchor or a `](x#12)` destination is not a PR. */
 export function passageClaim(line: string): string | undefined {
@@ -542,9 +548,7 @@ export function passageClaim(line: string): string | undefined {
 /** {@link passageClaim} with where its token sits on `line`: the masks keep
  *  every position, so the span is the line's own. */
 function passageClaimSpan(line: string): { kind: string; span: [number, number] } | undefined {
-  const text = maskLineCodeSpans(line)
-    .replace(/\[\[[^\]\n]*\]\]/g, filler)
-    .replace(/\]\([^)\n]*\)/g, filler);
+  const text = claimMask(line);
   const said = statusWordsIn(text);
   if (said.length) return { kind: said[0]!, span: saidSpan(text, [said[0]!]) };
   for (const [kind, at] of CLAIMS) {
@@ -648,9 +652,9 @@ function metadataBucket(page: PageFacts, lastChangeMs: number | undefined, chang
 type ParsedPage = ReturnType<typeof stateExemptLines>;
 
 /** Every line of a linking page that links to the target, with its context. */
-function linkPassages(parsed: ParsedPage, fromRelPath: string, targetKey: string, index: Pick<WikiIndex, "resolve">) {
+function linkPassages(parsed: ParsedPage, fromRelPath: string, targetKey: string, index: Pick<WikiIndex, "resolve">, withSegments = false) {
   const { lines, body, exempt } = parsed;
-  const out: { line: number; text: string; inFrontmatter: boolean; pointerHeading: boolean; claim?: string }[] = [];
+  const out: { line: number; text: string; inFrontmatter: boolean; pointerHeading: boolean; claim?: string; segments?: PassageSegment[] }[] = [];
   // The level of the pointer heading the line sits under, 0 for none: a
   // deeper heading keeps it, one of the same or a higher level ends it (F7c).
   let pointerLevel = 0;
@@ -670,7 +674,15 @@ function linkPassages(parsed: ParsedPage, fromRelPath: string, targetKey: string
     const c = inFrontmatter ? undefined : passageClaimSpan(l);
     const [ls, le] = linkSpanTo(masked, targetKey, fromRelPath, index);
     const [cs, ce] = c?.span ?? [ls, le];
-    out.push({ line: i + 1, text: hitWindow(l, ls, le, cs, ce), inFrontmatter, pointerHeading: !inFrontmatter && pointerHeading, ...(c ? { claim: c.kind } : {}) });
+    const w = hitWindowPieces(l, ls, le, cs, ce);
+    out.push({
+      line: i + 1,
+      text: windowText(l, w),
+      inFrontmatter,
+      pointerHeading: !inFrontmatter && pointerHeading,
+      ...(c ? { claim: c.kind } : {}),
+      ...(c && withSegments ? { segments: passageSegments(l, w, fromRelPath, targetKey, index) } : {}),
+    });
   }
   return out;
 }
@@ -780,7 +792,7 @@ async function computeBuckets(
   for (const from of linkingPagesOf(index, targetKey)) {
     const content = await readFile(path.join(index.root, from.relPath));
     if (content === null) continue;
-    const passages = linkPassages(stateExemptLines(content), from.relPath, targetKey, index);
+    const passages = linkPassages(stateExemptLines(content), from.relPath, targetKey, index, true);
     const lastChangeMs = await lastChangeIn(index, from, asOfMs ?? nowMs);
     const bucket = bucketFor({ page: from, lastChangeMs, changedAtMs, passages });
     counts[bucket]++;
@@ -791,7 +803,7 @@ async function computeBuckets(
       ...(from.plan_status ? { planStatus: from.plan_status } : {}),
       ...(lastChangeMs !== undefined ? { lastChangeMs } : {}),
       bucket,
-      passages: passages.map(({ line, text, claim }) => ({ line, text, ...(claim ? { claim } : {}) })),
+      passages: passages.map(({ line, text, claim, segments }) => ({ line, text, ...(claim ? { claim } : {}), ...(segments ? { segments } : {}) })),
     });
   }
   return { relPath: page.relPath, changedAtMs, counts, linking };
