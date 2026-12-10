@@ -6,6 +6,7 @@ import {
   areasOverviewHtml,
   areasRailHtml,
   areaView,
+  overviewChangeDays,
   overviewRows,
   unplacedInView,
   issueInWindow,
@@ -802,6 +803,17 @@ describe("the «All areas» overview (P4b)", () => {
     expect(rail(false)).toContain('<a class="wiki-area-card all" href="/wiki?wiki=fag" data-areas-all><span class="wiki-area-head"><span class="wiki-area-name">Alle områder</span></span><span class="wiki-area-meta">2 områder</span></a>');
     expect(rail(true)).toContain('class="wiki-area-card all sel" href="/wiki?wiki=fag" data-areas-all aria-current="page"');
     expect(rail(false).indexOf("data-areas-all")).toBeLessThan(rail(false).indexOf('data-area-link="billing"'));
+  });
+});
+
+describe("the overview's change window falls back to the chip only on an unusable stored window (fix round 2)", () => {
+  const prefs = { days: 30 as AreaWindow, withoutMe: false };
+  const at = (logDays: number) => overviewChangeDays({ windows: { logDays, jiraDays: 60 } }, prefs);
+  test("a stored window of 0 days is usable and kept; below 0 or not finite, the chip's days", () => {
+    expect(at(0)).toBe(0);
+    expect(at(-1)).toBe(30);
+    expect(at(Number.NaN)).toBe(30);
+    expect(at(45)).toBe(45);
   });
 });
 

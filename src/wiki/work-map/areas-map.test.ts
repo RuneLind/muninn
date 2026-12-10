@@ -266,6 +266,22 @@ describe("the areas config", () => {
     expect(blank.config.warnings).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
   });
 
+  test("jira.browseUrl (fix round 2): a non-string is dropped with the warning, never coerced; an http(s) prefix that no URL parser accepts is dropped too", () => {
+    const jira = (browseUrl: unknown) => parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl } });
+    // Each would pass the scheme check if coerced to a string (`String(["https://…"])` is the URL itself).
+    const nonStrings: unknown[] = [["https://jira.example.test/browse"], { toString: () => "https://jira.example.test/browse" }, true, 7];
+    // Each passes `^https?://` but `URL.canParse` refuses it.
+    const unparsable = ["https://", "http://exa mple.test/", "https://[bad"];
+    for (const bad of [...nonStrings, ...unparsable]) {
+      const r = jira(bad);
+      if (!r.ok) throw new Error(`${String(bad)} refused the block: ${r.reason}`);
+      expect(r.config.jira.browseUrl).toBeNull();
+      expect(r.config.warnings).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
+    }
+    const text = JSON.stringify({ workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl: ["https://jira.example.test/browse"] } } });
+    expect(jiraBrowseUrlFromReaderText(text)).toBeNull();
+  });
+
   test("jira.browseUrl (F2 on #970): surrounding whitespace is trimmed before the URL is checked and stored", () => {
     const url = (browseUrl: string) => {
       const r = parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl } });

@@ -497,6 +497,22 @@ test("the areas marker arriving while another view is shown adds no overview to 
   expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
 });
 
+test("on a wiki that is no areas wiki, a repaint on the home inserts no overview and redraws no rail (fix round 2)", async () => {
+  let railDraws = 0;
+  ctl.initAreas({ ...deps, renderList: () => { railDraws++; renderList(); } });
+  adopt(false, undefined);
+  (await import("../components/wiki-pane-view.ts")).enterView("start");
+  wrap().innerHTML = homeHtml();
+  const before = wrap().innerHTML;
+  railDraws = 0;
+  ctl.repaintArea();
+  expect(wrap().querySelector("#wikiAreasOverview")).toBeNull();
+  expect(wrap().innerHTML).toBe(before);
+  // The insert path's own guard: without it the slot's empty markup is inserted and the rail redrawn for nothing.
+  expect(railDraws).toBe(0);
+  expect(gets).toHaveLength(0);
+});
+
 // ── Fix round 1, batch 3: rail focus inside a «Whole wiki» fold ─────────
 /** Two «Whole wiki» efforts that reach the same page by the same key, one of
  *  them through two pages, so `jira:DEMO-1` sits on three rows of the rail. */
