@@ -864,6 +864,74 @@ export async function newestEditAtOrBefore(
   return (await resolveMetadataOnlyTouches(root, top, "", touched, cut)).touched;
 }
 
+/** The two texts {@link pageTextsAt} read. */
+export interface PageTextsAt {
+  /** The repo's state at `fromMs`; null when no commit is that old. */
+  fromCommit: string | null;
+  /** The repo's state at `toMs`. */
+  toCommit: string;
+  /** Per wiki-relative path: the blob at each commit, null when the page is
+   *  not there (or is not text). `from` is null whenever `fromCommit` is. */
+  texts: Map<string, { from: string | null; to: string | null }>;
+}
+
+/**
+ * The repo's state at each instant, from one first-parent `git log` of
+ * `%H %at` lines (newest first; author dates, as every date in this module):
+ * the commit just older than the OLDEST commit dated after the instant. Not
+ * "the first commit dated at or before it": a commit re-dated into the past
+ * (an amend, a rebase) above a newer one would then hide that newer one.
+ * Null when every commit is dated after the instant.
+ */
+export function commitsAtInstants(logOut: string, instantsMs: readonly number[]): (string | null)[] {
+  const commits = logOut
+    .split("\n")
+    .map((line) => line.split(" "))
+    .filter((f): f is [string, string] => f.length === 2 && /^[0-9a-f]{7,64}$/.test(f[0]!) && /^\d+$/.test(f[1]!))
+    .map(([hash, at]) => ({ hash, ms: Number(at) * 1000 }));
+  return instantsMs.map((t) => {
+    let after = -1;
+    commits.forEach((c, i) => {
+      if (c.ms > t) after = i;
+    });
+    return commits[after + 1]?.hash ?? null;
+  });
+}
+
+/**
+ * Each page's text at two instants (the Stale check's net change, D34): the
+ * blob at the repo's state at `fromMs` and at `toMs` ({@link commitsAtInstants}),
+ * so a sweep that changed the page counts like any commit. Two concurrent
+ * `git` reads (the wiki's prefix, one log of hashes) and ONE `cat-file
+ * --batch` for every page, each bounded like the module's other reads. `null`
+ * when a read failed or timed out, or no commit is as old as `toMs`: the
+ * caller keeps its rule. A page renamed after `fromMs` reads as absent there.
+ */
+export async function pageTextsAt(
+  root: string,
+  relPaths: readonly string[],
+  fromMs: number,
+  toMs: number,
+): Promise<PageTextsAt | null> {
+  const [prefixOut, logOut] = await Promise.all([
+    git(root, ["rev-parse", "--show-prefix"]),
+    git(root, ["log", "--first-parent", "--format=%H %at", "HEAD"]),
+  ]);
+  if (prefixOut === null || logOut === null) return null;
+  const prefix = prefixOut.trim();
+  const [fromCommit = null, toCommit = null] = commitsAtInstants(logOut, [fromMs, toMs]);
+  if (!toCommit) return null;
+  const usable = relPaths.filter((p) => !p.includes("\n"));
+  // Two names per page, so answers pair by position; with no `fromCommit`
+  // the first asks for the `to` blob and is ignored.
+  const names = usable.flatMap((p) => [`${fromCommit ?? toCommit}:${prefix}${p}`, `${toCommit}:${prefix}${p}`]);
+  const read = names.length ? await readObjectTexts(root, names) : [];
+  if (read === null) return null;
+  const texts = new Map<string, { from: string | null; to: string | null }>();
+  usable.forEach((p, i) => texts.set(p, { from: fromCommit ? (read[2 * i] ?? null) : null, to: read[2 * i + 1] ?? null }));
+  return { fromCommit, toCommit, texts };
+}
+
 /**
  * Build the per-page date signals for the wiki rooted at `root`.
  *

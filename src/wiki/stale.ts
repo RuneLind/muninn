@@ -21,7 +21,7 @@
  */
 import path from "node:path";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
-import { newestEditAtOrBefore, type TouchRecord } from "./git-dates.ts";
+import { classifyPageChange, newestEditAtOrBefore, pageTextsAt, type PageChangeVerdict, type TouchRecord } from "./git-dates.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { stateExemptLines } from "./lint-state.ts";
 import { normalizeRelPath } from "./rel-path.ts";
@@ -316,6 +316,90 @@ async function lastChangeIn(index: WikiIndex, p: WikiPageMeta, asOfMs: number): 
 /** Whether a page is a changed page as of `nowMs`. */
 export function isChangedPage(lastChangeMs: number | undefined, nowMs: number): lastChangeMs is number {
   return lastChangeMs !== undefined && lastChangeMs <= nowMs && nowMs - lastChangeMs <= CHANGED_WINDOW_MS;
+}
+
+// ── Net change (D34) ───────────────────────────────────────────────────────
+
+/**
+ * A changed page's net change over the window: its text at the window start
+ * (`nowMs − CHANGED_WINDOW_MS`) against its text at «now», each the blob at
+ * the repo's state at that instant ({@link pageTextsAt}), so sweeps count.
+ * `created` when it had no blob at the window start. The texts are kept only
+ * when the change counts (`edit`, `created`), for the STALE tab's net diff.
+ */
+export interface NetChange {
+  verdict: PageChangeVerdict | "created";
+  fromCommit: string | null;
+  toCommit: string;
+  fromText?: string | null;
+  toText?: string;
+}
+
+/** Per index and «now»: the net change of every candidate changed page —
+ *  one bounded read round for all of them. */
+const netChangeCache = new WeakMap<WikiIndex, Map<number, Promise<Map<string, NetChange>>>>();
+
+/** Pages the net rule judges: not reserved, no uncommitted edit (a dirty
+ *  page's edit is a change, D34), and a changed page by its last change. */
+async function netChangeCandidate(index: WikiIndex, p: WikiPageMeta, nowMs: number): Promise<boolean> {
+  if (isReservedBasename(p.relPath) || p.gitDirty) return false;
+  return isChangedPage(await lastChangeIn(index, p, nowMs), nowMs);
+}
+
+function netChangeRound(index: WikiIndex, nowMs: number): Promise<Map<string, NetChange>> {
+  let cache = netChangeCache.get(index);
+  if (!cache) netChangeCache.set(index, (cache = new Map()));
+  const hit = cache.get(nowMs);
+  if (hit) return hit;
+  const out = (async () => {
+    const result = new Map<string, NetChange>();
+    const candidates: string[] = [];
+    for (const p of index.pages) if (await netChangeCandidate(index, p, nowMs)) candidates.push(p.relPath);
+    if (candidates.length === 0) return result;
+    const read = await pageTextsAt(index.root, candidates, nowMs - CHANGED_WINDOW_MS, nowMs).catch(() => null);
+    // A failed or timed-out read leaves every page on today's rule, and so
+    // does a window with no commit in it: the change came from a signal git
+    // does not carry (a worked write not yet committed).
+    if (!read || read.fromCommit === read.toCommit) return result;
+    for (const [relPath, { from, to }] of read.texts) {
+      if (to === null) continue; // no text at «now» to compare: today's rule
+      // Absent at the window start: created (or renamed) in the window. An
+      // unreadable blob is judged the same way (fail toward showing).
+      const verdict = from === null ? "created" : classifyPageChange(from, to);
+      const counts = verdict === "edit" || verdict === "created";
+      result.set(relPath, { verdict, fromCommit: read.fromCommit, toCommit: read.toCommit, ...(counts ? { fromText: from, toText: to } : {}) });
+    }
+    return result;
+  })();
+  cache.set(nowMs, out);
+  return out;
+}
+
+/**
+ * A changed page's net change as of `asOfMs` (else the index's build time),
+ * or undefined when the rule does not judge it: not a candidate (reserved,
+ * dirty, outside the window), or its git read failed. Cached with the round,
+ * so a caller after the summary reads nothing twice.
+ */
+export async function pageNetChange(index: WikiIndex, relPath: string, asOfMs?: number): Promise<NetChange | undefined> {
+  const page = index.resolveRelPath(relPath);
+  if (!page) return undefined;
+  const nowMs = staleNow(index, asOfMs);
+  if (!(await netChangeCandidate(index, page, nowMs))) return undefined;
+  return (await netChangeRound(index, nowMs)).get(page.relPath);
+}
+
+/**
+ * The one changed-page rule every reader shares (summary rows, buckets, the
+ * page report): a changed page by its last change whose net change over the
+ * window is more than metadata (D34). A dirty page, and a page the net read
+ * could not judge, keep the last-change rule alone.
+ */
+async function isChangedNet(index: WikiIndex, p: WikiPageMeta, lastChangeMs: number | undefined, nowMs: number): Promise<boolean> {
+  if (isReservedBasename(p.relPath) || !isChangedPage(lastChangeMs, nowMs)) return false;
+  if (p.gitDirty) return true;
+  const net = (await netChangeRound(index, nowMs)).get(p.relPath);
+  return !net || net.verdict === "edit" || net.verdict === "created";
 }
 
 // ── Linking-page buckets (D5) ──────────────────────────────────────────────
@@ -648,7 +732,7 @@ async function changedPageOf(index: WikiIndex, relPath: string, nowMs: number, a
   // and links everything, so it is never a changed page.
   if (!page || isReservedBasename(page.relPath)) return null;
   const changedAtMs = await lastChangeIn(index, page, asOfMs ?? nowMs);
-  if (!isChangedPage(changedAtMs, nowMs)) return null;
+  if (!isChangedPage(changedAtMs, nowMs) || !(await isChangedNet(index, page, changedAtMs, nowMs))) return null;
   return { page, changedAtMs, targetKey: normalizeRelPath(page.relPath) };
 }
 
@@ -770,7 +854,7 @@ export async function pageStaleFacts(index: WikiIndex, p: WikiPageMeta, asOfMs?:
   const lastChangeMs = await lastChangeIn(index, p, asOfMs ?? nowMs);
   return {
     hits: index.statusLineHits?.get(p.relPath) ?? [],
-    changed: !isReservedBasename(p.relPath) && isChangedPage(lastChangeMs, nowMs),
+    changed: await isChangedNet(index, p, lastChangeMs, nowMs),
     lastChangeMs,
   };
 }

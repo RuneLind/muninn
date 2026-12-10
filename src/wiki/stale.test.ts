@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -10,6 +10,7 @@ import {
   linkingCounts,
   movedWith,
   pageLastChangeMs,
+  pageNetChange,
   parseStaleAsOf,
   hasDateDM,
   passageClaim,
@@ -21,6 +22,7 @@ import {
   type StatusLineCandidate,
 } from "./stale.ts";
 import { buildWikiIndex, type WikiIndex, type WikiPageMeta } from "./store.ts";
+import { commitsAtInstants } from "./git-dates.ts";
 import { lintWiki } from "./lint.ts";
 import { renderWikiHtml } from "./render.ts";
 import { testTempDir } from "../test/temp-dir.ts";
@@ -1008,3 +1010,120 @@ export function prCrossProduct(): { text: string; code: boolean; line: boolean; 
   }
   return out;
 }
+
+describe("a changed page is one whose net change over the window is more than metadata (D34)", () => {
+  let root = "";
+  let index: WikiIndex;
+  const asOfMs = Date.parse("2026-06-20T23:59:59.999Z");
+  const HUBS = ["hub-revert", "hub-edit", "hub-meta", "hub-new", "hub-dirty", "hub-sweep"] as const;
+
+  const write = async (rel: string, text: string) => {
+    await mkdir(path.join(root, path.dirname(rel)), { recursive: true });
+    await writeFile(path.join(root, rel), text);
+  };
+  const commitAt = async (iso: string, msg: string) => {
+    await git(root, "add", "-A");
+    await git(root, "commit", "-q", "--date", iso, "-m", msg);
+  };
+
+  test("setup", async () => {
+    root = await testTempDir(path.join(tmpdir(), "wiki-stale-net-"));
+    await git(root, "init", "-q", "-b", "main");
+    for (const h of HUBS) if (h !== "hub-new") await write(`${h}.md`, page(h, "Body."));
+    // One older linking page per hub, each with a dated claim: To check while its hub is changed.
+    for (const h of HUBS) await write(`notes/${h}-link.md`, page(`L ${h}`, `The pin in [[${h}]] landed on 23.05.`));
+    await commitAt("2026-05-01T10:00:00Z", "seed");
+    // A sweep (over the threshold, so no touch) rewrites hub-sweep before the window.
+    await write("hub-sweep.md", page("hub-sweep", "Body, swept."));
+    for (let i = 0; i < 10; i++) await write(`filler/f${i}.md`, page(`F${i}`, "Filler."));
+    await commitAt("2026-06-01T10:00:00Z", "sweep");
+    // Add a See also link, then take it back: two edits, no net change.
+    await write("hub-revert.md", page("hub-revert", "Body.\n\n## See also\n\n- [[notes/hub-edit-link]]"));
+    await write("hub-dirty.md", page("hub-dirty", "Body.\n\nA line."));
+    await write("hub-sweep.md", page("hub-sweep", "Body, swept.\n\nA line."));
+    await commitAt("2026-06-10T10:00:00Z", "add see also");
+    await write("hub-revert.md", page("hub-revert", "Body."));
+    await write("hub-dirty.md", page("hub-dirty", "Body."));
+    await write("hub-sweep.md", page("hub-sweep", "Body, swept."));
+    await commitAt("2026-06-12T10:00:00Z", "roll back");
+    // A real edit.
+    await write("hub-edit.md", page("hub-edit", "Body, edited."));
+    // Two edits whose net is a metadata key alone.
+    await write("hub-meta.md", page("hub-meta", "Body.\n\nTemporary.", "series: s1\n"));
+    await write("hub-new.md", page("hub-new", "Created in the window."));
+    await commitAt("2026-06-14T10:00:00Z", "edit, meta 1, new");
+    await write("hub-meta.md", page("hub-meta", "Body.", "series: s1\n"));
+    await commitAt("2026-06-15T10:00:00Z", "meta 2");
+    // An uncommitted body edit: the dirty page keeps today's rule.
+    await write("hub-dirty.md", page("hub-dirty", "Body.\n\nUncommitted."));
+    index = await buildWikiIndex(root);
+  }, 30_000);
+
+  const changedOf = async (ix: WikiIndex, h: string, at = asOfMs) => {
+    const p = ix.resolveRelPath(`${h}.md`)!;
+    const report = await stalePageReport(ix, p, { asOfMs: at });
+    const buckets = await linkingBuckets(ix, `${h}.md`, { asOfMs: at });
+    const row = (await staleSummary(ix, { asOfMs: at })).pages.find((r) => r.relPath === `${h}.md`);
+    return { report: report.changed, buckets: buckets?.counts.toCheck ?? null, row: row?.changed ?? false, rowToCheck: row?.toCheck ?? 0 };
+  };
+
+  test("every reader agrees, page by page", async () => {
+    expect(index.resolveRelPath("hub-dirty.md")!.gitDirty).toBe(true);
+    const got: Record<string, unknown> = {};
+    for (const h of HUBS) got[h] = await changedOf(index, h);
+    expect(got).toEqual({
+      // Add then remove inside the window: no net change, no buckets.
+      "hub-revert": { report: false, buckets: null, row: false, rowToCheck: 0 },
+      "hub-edit": { report: true, buckets: 1, row: true, rowToCheck: 1 },
+      // The body came back; only `series:` differs from the window start.
+      "hub-meta": { report: false, buckets: null, row: false, rowToCheck: 0 },
+      // No commit at or before the window start: created in the window.
+      "hub-new": { report: true, buckets: 1, row: true, rowToCheck: 1 },
+      // Same net-empty history as hub-revert, but an uncommitted edit: changed.
+      "hub-dirty": { report: true, buckets: 1, row: true, rowToCheck: 1 },
+      // The window start reads the repo's state, so the sweep before it is in the old text.
+      "hub-sweep": { report: false, buckets: null, row: false, rowToCheck: 0 },
+    });
+  });
+
+  test("the state at an instant: a commit re-dated into the past above a newer one hides nothing", () => {
+    // Newest first, as `git log` prints it.
+    const log = ["aaaaaaa 100", "bbbbbbb 500", "ccccccc 90", "ddddddd 50"].join("\n");
+    expect(commitsAtInstants(log, [95_000, 600_000, 40_000, 499_000, 500_000])).toEqual(["ccccccc", "aaaaaaa", null, "ccccccc", "aaaaaaa"]);
+  });
+
+  test("the net change carries the two texts when it counts, and the verdict when it does not", async () => {
+    const edit = await pageNetChange(index, "hub-edit.md", asOfMs);
+    expect(edit).toMatchObject({ verdict: "edit", fromText: page("hub-edit", "Body."), toText: page("hub-edit", "Body, edited.") });
+    expect(await pageNetChange(index, "hub-new.md", asOfMs)).toMatchObject({ verdict: "created", fromText: null });
+    const revert = await pageNetChange(index, "hub-revert.md", asOfMs);
+    expect(revert?.verdict).toBe("identical");
+    expect(revert).not.toHaveProperty("toText");
+    expect((await pageNetChange(index, "hub-meta.md", asOfMs))?.verdict).toBe("metadata-only");
+    // Not judged: a dirty page, and a page outside the window.
+    expect(await pageNetChange(index, "hub-dirty.md", asOfMs)).toBeUndefined();
+    expect(await pageNetChange(index, "notes/hub-edit-link.md", asOfMs)).toBeUndefined();
+  });
+
+  test("asOf compares the window that ends at asOf: mid-way the added link is still there", async () => {
+    const mid = Date.parse("2026-06-11T23:59:59.999Z");
+    expect(await changedOf(index, "hub-revert", mid)).toEqual({ report: true, buckets: 1, row: true, rowToCheck: 1 });
+    expect((await pageNetChange(index, "hub-revert.md", mid))?.verdict).toBe("edit");
+  });
+
+  test("a failed git read keeps the last-change rule (fail toward showing)", async () => {
+    // A fresh index object (fresh caches) over a root whose repo git can no longer open.
+    const broken: WikiIndex = { ...index };
+    await rename(path.join(root, ".git"), path.join(root, ".git-away"));
+    try {
+      expect(await changedOf(broken, "hub-revert")).toEqual({ report: true, buckets: 1, row: true, rowToCheck: 1 });
+      expect(await pageNetChange(broken, "hub-revert.md", asOfMs)).toBeUndefined();
+    } finally {
+      await rename(path.join(root, ".git-away"), path.join(root, ".git"));
+    }
+  });
+
+  test("teardown", async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+});
