@@ -211,8 +211,8 @@ function ctx(body: AreasGetBody | null): AreasCtx {
 /** A fag page's line under its title (P5), from `GET /api/wiki/page`'s
  *  `areas` field: efforts link to the work wiki only where the picker offers
  *  it, keys to Jira only with a browse URL, as in the area pane. */
-export function pageAreasLineFor(line: PageAreasLine | undefined, lang: AreasCtx["lang"]): string {
-  if (!line || typeof line !== "object" || !Array.isArray(line.efforts) || !Array.isArray(line.issues)) return "";
+export function pageAreasLineFor(line: PageAreasLine | undefined, lang: AreasCtx["lang"]): { line: string; list: string } {
+  if (!line || typeof line !== "object" || !Array.isArray(line.efforts) || !Array.isArray(line.issues)) return { line: "", list: "" };
   const c = ctx({ map: null, withoutMe: null, jiraBrowseUrl: line.jiraBrowseUrl });
   const work = typeof line.workWiki === "string" ? registeredName(line.workWiki) : null;
   return pageAreasLineHtml(line, { ...c, lang, effortHref: (id) => (work ? effortUrl(work, id) : null) });

@@ -942,10 +942,16 @@ export const PAGE_LINE_EFFORTS = 3;
 /** Issues in the «I arbeid» fold, as the prototype's page view shows. */
 export const PAGE_LINE_ISSUES = 10;
 
+/** The id of the «I arbeid» list, which its toggle controls. */
+export const PAGE_WORK_LIST_ID = "wikiPageWork";
+
 /** A fag page's line in the status line (D9: the twin chip's row): one chip
  *  per effort that reaches the page, moving efforts first, then the «I
- *  arbeid» fold with the open issues it cites, newest first. "" with neither. */
-export function pageAreasLineHtml(line: PageAreasLine, ctx: LinkCtx): string {
+ *  arbeid» toggle (`line`), and the open issues it cites, newest first
+ *  (`list`), which `statusLineHtml` places after «Om siden»: opened, the list
+ *  is a row of its own below every control, so nothing above it moves and
+ *  focus order is reading order. Both "" with neither. */
+export function pageAreasLineHtml(line: PageAreasLine, ctx: LinkCtx): { line: string; list: string } {
   const w = areaWords(ctx.lang);
   const efforts = line.efforts
     .map((e, k) => ({ e, k }))
@@ -966,15 +972,17 @@ export function pageAreasLineHtml(line: PageAreasLine, ctx: LinkCtx): string {
         `<span class="wiki-sr-only">${esc(`${w.pageEffortsMore(rest.length)}: ${rest.map((e) => e.name).join(", ")}`)}</span></span>`
       : "");
   const issues = line.issues;
-  const fold = issues.length
-    ? `<details class="wiki-sl-work" data-page-work>` +
-      `<summary data-fk="page-work" title="${esc(w.inWorkTitle)}">${esc(w.inWork)} <span class="wiki-sl-work-n">· ${esc(w.openIssues(issues.length))}</span></summary>` +
-      `<div class="wiki-sl-work-list">${issues
+  const toggle = issues.length
+    ? `<button type="button" class="wiki-sl-work" data-page-work data-fk="page-work" aria-expanded="false" aria-controls="${PAGE_WORK_LIST_ID}" title="${esc(w.inWorkTitle)}">` +
+      `${esc(w.inWork)} <span class="wiki-sl-work-n">· ${esc(w.openIssues(issues.length))}</span></button>`
+    : "";
+  const list = issues.length
+    ? `<div class="wiki-sl-work-list" id="${PAGE_WORK_LIST_ID}" data-page-work-list hidden>${issues
         .slice(0, PAGE_LINE_ISSUES)
         .map((i) => issueLineHtml(i, ctx, true))
         .join("")}` +
       (issues.length > PAGE_LINE_ISSUES ? `<p class="wiki-area-empty" data-page-work-more>${esc(w.more(issues.length - PAGE_LINE_ISSUES))}</p>` : "") +
-      `</div></details>`
+      `</div>`
     : "";
-  return chips || fold ? `<span class="wiki-sl-areas" data-page-areas>${chips}${fold}</span>` : "";
+  return { line: chips || toggle ? `<span class="wiki-sl-areas" data-page-areas>${chips}${toggle}</span>` : "", list };
 }

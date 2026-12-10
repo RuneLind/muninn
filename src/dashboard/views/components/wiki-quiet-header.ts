@@ -94,8 +94,9 @@ export function statusLineHtml(
   lang: Lang,
   now: Date = new Date(),
   twins: readonly TwinLink[] = [],
-  /** An areas wiki's page line (P5, `pageAreasLineHtml`): after the twins, in their row (D9). */
-  areasLine = "",
+  /** An areas wiki's page line (P5, `pageAreasLineHtml`): `line` after the
+   *  twins, in their row (D9); `list`, the «I arbeid» issues, after «Om siden». */
+  areas: { line: string; list: string } = { line: "", list: "" },
 ): string {
   const word = planStateWord(m.plan_status, lang);
   // No date here: the page's dates have one home, the top bar (header
@@ -117,8 +118,9 @@ export function statusLineHtml(
         (since ? `<span class="${SL_SINCE_CLASS}">${since}</span>` : "") +
         `</span>`
       : "") +
-    `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span><span class="${SL_TWINS_CLASS}">${twinsHtml(twins, lang)}</span>${areasLine}` +
+    `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span><span class="${SL_TWINS_CLASS}">${twinsHtml(twins, lang)}</span>${areas.line}` +
     `<button type="button" class="${ABOUT_BTN_CLASS}" aria-expanded="true" aria-controls="${ABOUT_ID}" title="${esc(w.aboutTitle)}">${esc(w.about)} <span class="wiki-about-caret" aria-hidden="true">▾</span></button>` +
+    areas.list +
     `</div>`
   );
 }
@@ -196,10 +198,18 @@ export function setAboutForLens(articleRoot: ParentNode, lens: Lens | null, focu
   setAboutOpen(articleRoot, graph || lens !== "overview", focus);
 }
 
-/** The «Om siden» button's click and the twins' «+N» list, once per rendered head. */
+/** The «Om siden» button's click, the twins' «+N» list and P5's «I arbeid», once per rendered head. */
 export function wireAbout(root: ParentNode): void {
   const btn = root.querySelector<HTMLButtonElement>(`.${ABOUT_BTN_CLASS}`);
   btn?.addEventListener("click", () => setAboutOpen(root, btn.getAttribute("aria-expanded") !== "true"));
+  // P5's «I arbeid»: a disclosure button over the list it names.
+  const work = root.querySelector<HTMLButtonElement>(`.${STATUS_LINE_CLASS} button[data-page-work]`);
+  work?.addEventListener("click", () => {
+    const list = root.querySelector<HTMLElement>(`#${work.getAttribute("aria-controls")}`);
+    const open = work.getAttribute("aria-expanded") !== "true";
+    work.setAttribute("aria-expanded", open ? "true" : "false");
+    if (list) list.hidden = !open;
+  });
   wireTwinMenu(root, `.${STATUS_LINE_CLASS} > .${SL_TWINS_CLASS} > .wiki-sl-twin-more`);
   // The effort card was built before this head's lens was known (D3).
   syncHeadCardFold(root);

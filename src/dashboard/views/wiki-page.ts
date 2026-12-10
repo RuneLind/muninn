@@ -3405,7 +3405,8 @@ function buildWikiPageCss(): string {
     .wiki-area-stub { font-size: 11px; }
     .wiki-area-person { color: var(--text-primary); }
     /* P5: a fag page's line in the status line, the twins' row (D9): effort
-       chips, then «I arbeid», which opens to a row of its own under them. */
+       chips, then the «I arbeid» toggle. Its list follows «Om siden» in the
+       DOM, a full-width row below every control: opening it moves none of them. */
     .wiki-sl-areas { display: contents; }
     .wiki-sl-effort {
       display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%;
@@ -3414,16 +3415,15 @@ function buildWikiPageCss(): string {
     .wiki-sl-effort > span[aria-hidden] { color: var(--text-soft); }
     .wiki-sl-effort .wiki-area-effort-link, .wiki-sl-effort .wiki-area-effort-text { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
     .wiki-sl-effort-more { color: var(--text-soft); }
-    .wiki-sl-work > summary {
-      cursor: pointer; width: fit-content; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
+    .wiki-sl-work {
+      cursor: pointer; padding: 2px 9px; border-radius: 999px; white-space: nowrap; background: transparent; font: inherit;
       color: var(--text-primary); border: 1px solid color-mix(in srgb, var(--status-warning) 55%, transparent);
     }
-    .wiki-sl-work > summary:hover, .wiki-sl-work > summary:focus-visible { background: var(--tint-neutral); }
+    .wiki-sl-work:hover, .wiki-sl-work:focus-visible, .wiki-sl-work[aria-expanded="true"] { background: var(--tint-neutral); }
     .wiki-sl-work-n { color: var(--text-secondary); }
-    /* Open, it takes a row of its own at the line's end, so «Om siden» keeps its place. */
-    .wiki-sl-work[open] { flex: 1 0 100%; min-width: 0; order: 1; }
-    .wiki-sl-work[open] > summary { margin-bottom: 4px; }
-    .wiki-sl-work-list { max-width: 72ch; }
+    .wiki-sl-work-list { flex: 1 0 100%; min-width: 0; }
+    .wiki-sl-work-list[hidden] { display: none; }
+    .wiki-sl-work-list > * { max-width: 72ch; }
     /* Effort page (?effort=, work map P3). Text uses --text-primary/-secondary/
        -soft, --accent-light and the --tone-* inks, which clear 4.5:1 in every
        palette (e2e/wiki-effort-page.spec.ts measures each). */

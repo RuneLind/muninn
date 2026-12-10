@@ -46,6 +46,9 @@ interface StatKey {
 
 const sameStat = (a: StatKey, b: StatKey) => a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.size === b.size && a.ino === b.ino;
 
+const readUtf8 = (file: string) => readFile(file, "utf8");
+let readText: (file: string) => Promise<string> = readUtf8;
+
 /** One file's parsed value, re-read only when its stat moves. */
 function statCached<T>(parse: (text: string) => T, absent: T) {
   const cache = new Map<string, StatKey & { value: T }>();
@@ -61,9 +64,17 @@ function statCached<T>(parse: (text: string) => T, absent: T) {
       const key = { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino };
       const hit = cache.get(file);
       if (hit && sameStat(hit, key)) return hit.value;
+      let text: string;
+      try {
+        text = await readText(file);
+      } catch {
+        // A read failure (EMFILE, a race) may not recur: cache only what was read.
+        cache.delete(file);
+        return absent;
+      }
       let value = absent;
       try {
-        value = parse(await readFile(file, "utf8"));
+        value = parse(text);
       } catch {
         value = absent;
       }
@@ -127,6 +138,11 @@ export async function areasPageLine(root: string, relPath: string): Promise<Area
 export function __resetAreasPageLineCacheForTest(): void {
   maps.clear();
   browseUrls.clear();
+}
+
+/** Swaps the file reader (the read-failure test's seam); no argument restores it. */
+export function __setAreasPageLineReaderForTest(read?: (file: string) => Promise<string>): void {
+  readText = read ?? readUtf8;
 }
 
 /** How many times a map file has been parsed: the cache test's probe. */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { __areasPageLineParsesForTest, __resetAreasPageLineCacheForTest, areasPageLine, derivePageLines } from "./page-line.ts";
+import { __areasPageLineParsesForTest, __resetAreasPageLineCacheForTest, __setAreasPageLineReaderForTest, areasPageLine, derivePageLines } from "./page-line.ts";
 import { AREAS_MAP_VERSION, type AreasMap } from "./areas-schema.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 
@@ -50,6 +50,7 @@ function fixtureMap(over: Partial<AreasMap> = {}): AreasMap {
 let root = "";
 afterEach(async () => {
   __resetAreasPageLineCacheForTest();
+  __setAreasPageLineReaderForTest();
   if (root) await rm(root, { recursive: true, force: true });
   root = "";
 });
@@ -128,5 +129,36 @@ describe("areasPageLine", () => {
     await write(JSON.stringify(fixtureMap({ pageJira: {} })));
     expect((await areasPageLine(root, "concepts/Invoice.md"))?.issues).toEqual([]);
     expect(__areasPageLineParsesForTest() - before).toBe(2);
+  });
+
+  /** Each named file's first read fails like EMFILE; every later read succeeds. */
+  const failFirstRead = (...names: string[]) => {
+    const failing = new Set(names);
+    __setAreasPageLineReaderForTest(async (file) => {
+      if (failing.delete(path.basename(file))) throw Object.assign(new Error("too many open files"), { code: "EMFILE" });
+      return Bun.file(file).text();
+    });
+  };
+  const readerWithBrowseUrl = () => writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ workMap: { kind: "areas" }, areas: {
+    workWiki: "work-wiki", folders: ["concepts"], areas: [{ id: "billing", name: "Billing", tags: [], words: [] }], fallback: "billing",
+    jira: { projectKey: "DEMO", epicTypes: ["Epic"], doneStatuses: ["Done"], browseUrl: "https://jira.example.test/browse" },
+    logJoin: { minTokenLength: 8, prefixTrim: 3, tokenScore: 3, titleKeyScore: 3, bodyKeysScore: 1, bodyKeysMin: 2, minScore: 2 },
+  } }));
+
+  test("a map read failure is not cached: the next call with the stat unchanged gives the line", async () => {
+    root = await testTempDir("muninn-page-line-");
+    await write(JSON.stringify(fixtureMap()));
+    failFirstRead(".work-map.json");
+    expect(await areasPageLine(root, "concepts/Invoice.md")).toBeNull();
+    expect((await areasPageLine(root, "concepts/Invoice.md"))?.issues).toHaveLength(3);
+  });
+
+  test("a reader-config read failure is not cached: the next call gives the browse URL", async () => {
+    root = await testTempDir("muninn-page-line-");
+    await write(JSON.stringify(fixtureMap()));
+    await readerWithBrowseUrl();
+    failFirstRead(".wiki-reader.json");
+    expect((await areasPageLine(root, "concepts/Invoice.md"))?.jiraBrowseUrl).toBeNull();
+    expect((await areasPageLine(root, "concepts/Invoice.md"))?.jiraBrowseUrl).toBe("https://jira.example.test/browse/");
   });
 });
