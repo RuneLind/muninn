@@ -50,7 +50,7 @@ import type { WikiRegistryEntry } from "./registry.ts";
 import { normalizeRelPath } from "./rel-path.ts";
 import { extractWikilinks } from "./wikilinks.ts";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
-import { lineLinks, linkingBuckets, linkingPassageRows, pageStaleFacts, type LinkingPage, type StatusLineHit } from "./stale.ts";
+import { lineLinks, linkingBuckets, linkingPassageRows, pageLastChange, type LinkingPage, type StatusLineHit } from "./stale.ts";
 import { EDIT_TEXT_CAP, staleEditOnLine, windowPieces, type StaleFixVariant } from "./stale-fix.ts";
 
 export { EDIT_TEXT_CAP, linkingPassageRows };
@@ -532,7 +532,7 @@ export async function commitsFor(index: Pick<WikiIndex, "root">, target: WikiPag
 /** A linking page's last change as the GET without `asOf` reads it. */
 async function currentLastChangeOf(index: WikiIndex, relPath: string): Promise<number | undefined> {
   const meta = index.resolveRelPath(relPath);
-  return meta ? (await pageStaleFacts(index, meta)).lastChangeMs : undefined;
+  return meta ? pageLastChange(index, meta) : undefined;
 }
 
 /** The plans a passage links to other than `exclude`, with their status, at most 5. */

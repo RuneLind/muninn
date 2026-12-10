@@ -865,6 +865,106 @@ export async function newestEditAtOrBefore(
 }
 
 /**
+ * One commit on a page's own first-parent history (D34): `path` is the page's
+ * repo-relative path in that commit's tree; `deleted` when the commit removed it.
+ */
+export interface OwnCommit {
+  commit: string;
+  ms: number;
+  path: string;
+  deleted: boolean;
+}
+
+/**
+ * Each wanted page's own history from one first-parent `git log --name-status
+ * -M --format=%H %at` (newest first, as git prints it), returned oldest first.
+ * `wanted` maps a page's repo-relative path today to its key. Every commit that
+ * touched the file counts: touches, sweeps and `[stale-check] ` commits alike.
+ * A rename carries the page back to its old path; an add ends its history (an
+ * older file at that path is another page). Pure, so the rename and add rules
+ * are testable against literal git output.
+ */
+export function parseOwnHistories(logOut: string, wanted: ReadonlyMap<string, string>): Map<string, OwnCommit[]> {
+  const alias = new Map(wanted);
+  const out = new Map<string, OwnCommit[]>();
+  let commit = "";
+  let ms = 0;
+  let entries: FileEntry[] = [];
+  const flush = () => {
+    if (!commit) return;
+    const moves: { path: string; from?: string; key: string }[] = [];
+    for (const e of entries) {
+      const key = alias.get(e.path);
+      if (key === undefined) continue;
+      const list = out.get(key) ?? [];
+      list.push({ commit, ms, path: e.path, deleted: e.status === "D" });
+      out.set(key, list);
+      if (e.status === "R" && e.from !== undefined) moves.push({ path: e.path, from: e.from, key });
+      else if (e.status === "A" || e.status === "C") moves.push({ path: e.path, key });
+    }
+    // Applied after the whole commit is read, so a commit that renames a→b and
+    // b→c still maps each entry by the paths of the tree it produced.
+    for (const m of moves) {
+      if (alias.get(m.path) === m.key) alias.delete(m.path);
+      if (m.from !== undefined) alias.set(m.from, m.key);
+    }
+  };
+  for (const line of logOut.split("\n")) {
+    if (!line) continue;
+    const c = /^([0-9a-f]{7,64}) (\d+)$/.exec(line);
+    if (c) {
+      flush();
+      commit = c[1]!;
+      ms = Number(c[2]) * 1000;
+      entries = [];
+      continue;
+    }
+    const m = NAME_STATUS_RE.exec(line);
+    if (!m || !commit) continue;
+    const status = m[1]!;
+    const rest = m[3]!;
+    const tab = status === "R" || status === "C" ? rest.indexOf("\t") : -1;
+    entries.push(tab === -1 ? { status, path: rest } : { status, path: rest.slice(tab + 1), from: rest.slice(0, tab) });
+  }
+  flush();
+  for (const list of out.values()) list.reverse();
+  return out;
+}
+
+/**
+ * The own first-parent history ({@link parseOwnHistories}) of each wiki page in
+ * `relPaths`, from ONE bounded `git log` over the wiki subtree, plus the
+ * repo-relative prefix the wiki sits under. Null when a read failed or timed
+ * out: the caller keeps its rule.
+ */
+export async function pageOwnHistories(
+  root: string,
+  relPaths: readonly string[],
+): Promise<Map<string, OwnCommit[]> | null> {
+  const [prefixOut, logOut] = await Promise.all([
+    git(root, ["rev-parse", "--show-prefix"]),
+    // `-M` as the index's own walk reads renames; the pathspec `.` is the wiki
+    // subtree (the spawn's cwd), and the paths printed are repo-relative.
+    git(root, ["log", "--first-parent", "--diff-merges=first-parent", "--name-status", "-M", "--format=%H %at", "HEAD", "--", "."]),
+  ]);
+  if (prefixOut === null || logOut === null) return null;
+  const prefix = prefixOut.trim();
+  const wanted = new Map<string, string>();
+  for (const rel of relPaths) if (!rel.includes("\n")) wanted.set(`${prefix}${rel}`, rel);
+  return parseOwnHistories(logOut, wanted);
+}
+
+/** `<commit>:<repo-relative path>` blobs as text, in order, from ONE bounded
+ *  `cat-file --batch` (null per entry when absent or not text; null overall
+ *  when the read failed). */
+export async function readCommitTexts(root: string, objects: readonly { commit: string; path: string }[]): Promise<(string | null)[] | null> {
+  if (objects.length === 0) return [];
+  // A path a `cat-file --batch` line cannot carry reads as absent.
+  const names = objects.map((o) => (o.path.includes("\n") ? `${o.commit}:` : `${o.commit}:${o.path}`));
+  return readObjectTexts(root, names);
+}
+
+/**
  * Build the per-page date signals for the wiki rooted at `root`.
  *
  * The wiki root is often a SUBDIRECTORY of its repo (jarvis's wiki lives at
