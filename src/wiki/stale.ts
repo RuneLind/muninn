@@ -885,6 +885,12 @@ async function computeCounts(
 
 /** One page's free stale facts: its status-line hits, whether it is changed,
  *  and its last change. The summary route reads this for every page. */
+/** A page's last change alone, as {@link pageStaleFacts} reads it, without the
+ *  net-change round its `changed` waits on: Check needs only the date. */
+export function pageLastChange(index: WikiIndex, p: WikiPageMeta, asOfMs?: number): Promise<number | undefined> {
+  return lastChangeIn(index, p, asOfMs ?? staleNow(index, asOfMs));
+}
+
 export async function pageStaleFacts(index: WikiIndex, p: WikiPageMeta, asOfMs?: number) {
   const nowMs = staleNow(index, asOfMs);
   const lastChangeMs = await lastChangeIn(index, p, asOfMs ?? nowMs);
