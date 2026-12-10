@@ -621,3 +621,32 @@ test("page line: keys link to Jira only with an http(s) browse URL; a javascript
     expect(l).not.toContain("href=");
   }
 });
+
+test("the read slice (P6a): the listing's areas marker alone shows Areas; with no «Without me» in the GET there is no «Uten meg» and nothing is hidden", async () => {
+  // A «Without me» left on in this browser, and an issue with no assignee or
+  // reporter (the pod's copy drops a person with no alias).
+  localStorage.setItem("muninn.wiki.areas.demo-fag", JSON.stringify({ days: 30, withoutMe: true }));
+  try {
+    const body = areasBody("Alpha things");
+    const bare = { key: "DEMO-3", summary: "Task three", status: "Open", updated: utc(RUN - 2 * DAY) };
+    body.map.areas[0]!.issues.push(bare as never);
+    body.map.areas[0]!.epics[0]!.issues.push(bare as never);
+    const { withoutMe: _dropped, ...sliceBody } = body;
+    // As the read slice's listing gives it: no `areasWiki`, only the marker.
+    adopt(false, { runAt: RUN + 3_600_000, kind: "areas" });
+    ctl.renderArea("alpha");
+    expect(gets).toHaveLength(1);
+    gets[0]!.answer(json(sliceBody));
+    await settle();
+    expect(list().querySelectorAll("[data-area-link]")).toHaveLength(2);
+    expect(wrap().querySelector("h1")?.textContent).toBe("Alpha things");
+    expect(document.querySelectorAll("[data-area-without-me]")).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("Uten meg");
+    expect(document.body.textContent).not.toContain("Without me");
+    const epic = wrap().querySelector<HTMLDetailsElement>('details[data-area-epic="DEMO-100"]')!;
+    epic.setAttribute("open", "");
+    expect(epic.textContent).toContain("DEMO-3");
+  } finally {
+    localStorage.removeItem("muninn.wiki.areas.demo-fag");
+  }
+});

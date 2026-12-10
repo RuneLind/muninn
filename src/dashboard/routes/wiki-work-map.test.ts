@@ -14,7 +14,7 @@ import { fileStateStore } from "../../wiki/work-map/state.ts";
 import { writeFileSync } from "node:fs";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import path from "node:path";
-import { registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
+import { registerWikiAreasRoute, registerWikiWorkMapRoutes, WORK_MAP_REFRESH_COOLDOWN_MS } from "./wiki-work-map.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -59,6 +59,7 @@ function setup(over: Partial<WorkMapRunDeps> = {}, state: WorkMapState | null = 
   };
   const app = new Hono();
   registerWikiWorkMapRoutes(app, {} as Config, () => deps);
+  registerWikiAreasRoute(app, {} as Config, false, () => deps);
   const post = (q: string, json = true) =>
     app.request(`/api/wiki/work-map/refresh?${q}`, { method: "POST", headers: json ? { "content-type": "application/json" } : {}, body: json ? "{}" : "" });
   return { app, post, modelCalls: () => modelCalls, release, recorded };

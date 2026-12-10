@@ -66,12 +66,12 @@ import { readWikiAgentRules } from "../../wiki/discuss-agent.ts";
 import { egressRefusal, readonlyCandidateRoot } from "./wiki-egress.ts";
 import { agentLensFor, planCardConfigFromEnv } from "../../wiki/plan-card.ts";
 import { fellesPublishPayloadField } from "../../wiki/felles-publish.ts";
-import { workMapListingField } from "../../wiki/work-map/listing.ts";
+import { areasListingField, workMapListingField } from "../../wiki/work-map/listing.ts";
 import { areasPageLine } from "../../wiki/work-map/page-line.ts";
 import { registerWikiSeriesRoutes } from "./wiki-series-routes.ts";
 import { registerWikiGraphRoute } from "./wiki-graph.ts";
 import { registerWikiBoardRoute } from "./wiki-board.ts";
-import { registerWikiWorkMapRoutes } from "./wiki-work-map.ts";
+import { registerWikiAreasRoute, registerWikiWorkMapRoutes } from "./wiki-work-map.ts";
 import { registerWikiClaimCheckRoute } from "./wiki-claim-check.ts";
 import { registerWikiDecisionInboxRoute } from "./wiki-decision-inbox.ts";
 import { registerWikiStepDoneRoutes } from "./wiki-step-done.ts";
@@ -1453,6 +1453,9 @@ export function registerWikiReadRoutes(
 
   // Graph mode's read: it walks one registered wiki's index.
   registerWikiGraphRoute(app, provenanceCtx, readSliceOnly);
+  // The areas map (plan muninn-fag-wiki-areas, P6a): a local file read, the
+  // owner's «Without me» name left out under the slice.
+  registerWikiAreasRoute(app, config, readSliceOnly);
 
   // The HTTP `?refresh=1` bound. Under the read slice every team member reaches
   // the listing, and a rescan is a full index build on the event loop; there
@@ -1697,14 +1700,16 @@ export function registerWikiReadRoutes(
       ...bucketMirrorPayloadField(resolveWikiRoot(root)),
       // `{runAt}` only when the wiki has a readable `.work-map.json`, so the
       // start view picks the Your work card over What's new without a second
-      // fetch. Absent on the read slice, which serves no work-map route, and
-      // without a registry entry (the `WIKI_DIR` override): the GET is keyed
-      // by wiki name, like ⇪ Felles above.
-      ...(readSliceOnly || !entry ? {} : await workMapListingField(resolveWikiRoot(entry.root))),
+      // fetch. Absent without a registry entry (the `WIKI_DIR` override): the
+      // GET is keyed by wiki name, like ⇪ Felles above. On the read slice only
+      // an areas map is marked (P6a: the slice serves `GET /api/wiki/areas`
+      // and no work-map route), its kind read from the map itself.
+      ...(!entry ? {} : readSliceOnly ? await areasListingField(resolveWikiRoot(entry.root)) : await workMapListingField(resolveWikiRoot(entry.root))),
       // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail draws its
       // Areas section before the first areas run, so it can say there is no
-      // map yet or that the map could not be read. Off the read slice with
-      // the marker above (P6a serves it there).
+      // map yet or that the map could not be read. Off the read slice: the
+      // pod's wiki has no `.wiki-reader.json`, so there the marker above is
+      // what shows Areas (P6a).
       ...(readSliceOnly || !entry || index.readerConfig?.workMap?.kind !== "areas" ? {} : { areasWiki: true }),
     });
   });
@@ -1884,8 +1889,8 @@ export function registerWikiReadRoutes(
 
     const twins = resolveTwins(markdown, await pageCrossWiki(index, markdown));
     // The fag page's efforts and open issues from the stored areas map (plan
-    // muninn-fag-wiki-areas, P5): an areas wiki only, off the read slice with
-    // the listing's `areasWiki` (P6a opens the pod side), stat-cached.
+    // muninn-fag-wiki-areas, P5): an areas wiki only, stat-cached. Off the
+    // read slice: P6a opened the areas GET and marker there, not this field.
     const areasLine =
       readSliceOnly || !entry || index.readerConfig?.workMap?.kind !== "areas" ? null : await areasPageLine(resolveWikiRoot(entry.root), meta.relPath);
 

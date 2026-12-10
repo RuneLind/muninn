@@ -145,6 +145,7 @@ describe("the wiki read slice under nais", () => {
     expect(read.some((r) => r.path === "/api/wiki/related")).toBe(true);
     expect(read.some((r) => r.path === "/api/wiki/decision-chain")).toBe(true);
     expect(read.some((r) => r.path === "/api/wiki/ref")).toBe(true);
+    expect(read.some((r) => r.method === "GET" && r.path === "/api/wiki/areas")).toBe(true);
     const paths = registeredPaths(build("nais"));
     for (const { path } of read) {
       expect(`${path} → ${paths.has(path)}`).toBe(`${path} → true`);
@@ -156,11 +157,12 @@ describe("the wiki read slice under nais", () => {
     // answer is the route's own and does not depend on this machine's wikis.
     const app = build("nais");
     const answers: Record<string, number> = {};
-    for (const path of ["/api/wiki/page", "/api/wiki/page/provenance", "/api/wiki/related", "/api/wiki/decision-chain", "/api/wiki/ref", "/api/wiki/html", "/api/wiki/pages?wiki=__no_such_wiki__"]) {
+    for (const path of ["/api/wiki/page", "/api/wiki/page/provenance", "/api/wiki/related", "/api/wiki/decision-chain", "/api/wiki/ref", "/api/wiki/html", "/api/wiki/areas", "/api/wiki/pages?wiki=__no_such_wiki__"]) {
       answers[path] = (await app.request(path)).status;
     }
     expect(answers).toEqual({
       "/api/wiki/page": 400, "/api/wiki/page/provenance": 400, "/api/wiki/related": 400, "/api/wiki/decision-chain": 400, "/api/wiki/ref": 400, "/api/wiki/html": 400,
+      "/api/wiki/areas": 400,
       "/api/wiki/pages?wiki=__no_such_wiki__": 200,
     });
   });

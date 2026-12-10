@@ -1,7 +1,8 @@
 /**
- * The work map's four routes (`src/wiki/work-map/`), in the `wiki` tool group,
- * so `MUNINN_PROFILE=nais` drops them with the rest of the filesystem-bound
- * wiki surface.
+ * The work map's routes (`src/wiki/work-map/`). The first three are in the
+ * `wiki` tool group, so `MUNINN_PROFILE=nais` drops them with the rest of the
+ * filesystem-bound wiki surface; the areas GET is in `wiki-read` (P6a,
+ * {@link registerWikiAreasRoute}).
  *
  *  - `GET /api/wiki/work-map?wiki=` reads `.work-map.json` (a work or themes
  *    map; an `areas` map answers `map: null`, as no work map) and adds
@@ -24,7 +25,8 @@
  *    is committed, and `mapError` when the file is there but reads as no map of
  *    any kind (as the work-map GET), and `jiraBrowseUrl` from the wiki's
  *    `.wiki-reader.json` (P4b; config, not stored in the map, which holds no
- *    href). Nothing else: no `organizable`, no run state. A local read.
+ *    href). Nothing else: no `organizable`, no run state. A local read. On
+ *    the read slice it drops `withoutMe` (P6a).
  */
 
 import type { Context, Hono } from "hono";
@@ -88,24 +90,6 @@ export function registerWikiWorkMapRoutes(
       if (running) body.running = running;
     }
     return c.json(body);
-  });
-
-  // The areas map and the «Without me» name, and `mapError` for a file that
-  // reads as no map (P4 reads it).
-  app.get("/api/wiki/areas", async (c) => {
-    const deps = depsFor();
-    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
-    const entry = resolve(c, deps);
-    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
-    const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
-    const stored = text === null ? null : readMapFile(text);
-    const owner = config.wikiAnswers?.owner;
-    return c.json({
-      map: stored?.kind === "areas" ? stored.map : null,
-      withoutMe: owner ? (parseQuestionTarget(owner)?.name ?? null) : null,
-      jiraBrowseUrl: jiraBrowseUrlFromReaderText(await deps.readText(path.join(entry.root, WIKI_READER_FILE))),
-      ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read` } : {}),
-    });
   });
 
   // The card's GitHub check, outside `workMapCache`, so the map GET stays a file
@@ -176,5 +160,41 @@ export function registerWikiWorkMapRoutes(
     const run = startWorkMapRun(entry.name, deps);
     run.promise.catch(() => {});
     return c.json({ joined: run.joined, startedAt: run.startedAt }, 202);
+  });
+}
+
+/**
+ * `GET /api/wiki/areas?wiki=` — in the `wiki-read` group (P6a), so the `nais`
+ * pod serves it beside the reader, and in `WIKI_READ_SLICE_PATHS`.
+ *
+ * The kind is the map's own (`readMapFile`), never the reader config's: the
+ * pod's fag wiki has no `.wiki-reader.json`. A work or themes map is never
+ * served here (`map: null`). On the read slice (`readSliceOnly`) only a
+ * read-only root resolves, as on every read route (`wiki-read-scope.ts`), and
+ * the owner-derived `withoutMe` is left out; `jiraBrowseUrl` is read from the
+ * root's `.wiki-reader.json` as elsewhere, so it is null on the pod.
+ */
+export function registerWikiAreasRoute(
+  app: Hono,
+  config: Config,
+  readSliceOnly: boolean,
+  depsFor: () => WorkMapRunDeps = () => workMapRunDepsFor(config),
+): void {
+  app.get("/api/wiki/areas", async (c) => {
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const isReadonlyRoot = deps.isReadonlyRoot ?? isReadonlyWikiRoot;
+    const registry = readSliceOnly ? deps.registry().filter((e) => isReadonlyRoot(e.root)) : [...deps.registry()];
+    const { entry } = resolveWikiRequest(registry, c.req.query("wiki"), c.req.query("bot"), undefined);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
+    const stored = text === null ? null : readMapFile(text);
+    const owner = config.wikiAnswers?.owner;
+    return c.json({
+      map: stored?.kind === "areas" ? stored.map : null,
+      ...(readSliceOnly ? {} : { withoutMe: owner ? (parseQuestionTarget(owner)?.name ?? null) : null }),
+      jiraBrowseUrl: jiraBrowseUrlFromReaderText(await deps.readText(path.join(entry.root, WIKI_READER_FILE))),
+      ...(text !== null && stored === null ? { mapError: `${WORK_MAP_FILE} could not be read` } : {}),
+    });
   });
 }

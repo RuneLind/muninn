@@ -9,6 +9,8 @@ import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest, __setWikiIndexAnswerConfigForTest } from "../../wiki/store.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
+import { fixtureThemeMap } from "../../test/theme-map-fixture.ts";
+import { __resetWorkMapListingCacheForTest } from "../../wiki/work-map/listing.ts";
 
 /**
  * The wiki READ slice's own rules, at the route level:
@@ -242,6 +244,87 @@ describe("wiki read slice — routes", () => {
     const slice = (await (await appFor("nais").request("/api/wiki/page?wiki=rowiki&relPath=Widgets.md")).json()) as Record<string, unknown>;
     expect(typeof slice.html).toBe("string");
     expect("areas" in slice).toBe(false);
+  });
+
+  describe("the areas map on the read slice (P6a)", () => {
+    const OWNER = "Ada Tester (T000001)";
+    // A marker string in each map, so a response that served one shows it.
+    const AREAS = {
+      version: 1, kind: "areas", runAtMs: 1_800_000_000_000, windows: { logDays: 45, jiraDays: 60 }, workWiki: { name: "w", runAtMs: 1_799_990_000_000 }, snapshotAt: null,
+      areas: [{ id: "alpha", name: "AREAS-MARKER", pages: ["Widgets.md"], efforts: [], epics: [], issues: [], people: [], log: [] }],
+      wholeWiki: [], pageJira: {}, warnings: [],
+    };
+    const WORK = {
+      version: 1, wiki: "rowiki", runAtMs: 1_800_000_000_001, model: "m",
+      coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] },
+      summary: "WORK-MARKER", needsYou: [], themes: [], efforts: [], retired: [], loose: [],
+    };
+    const THEMES = fixtureThemeMap({ summary: "THEMES-MARKER" });
+
+    const appWithOwner = (profile: "default" | "nais") => {
+      const app = new Hono();
+      registerWikiReadRoutes(app, { profile, dashboardPort: 3010, wikiAnswers: { wikis: new Set(), owner: OWNER } } as unknown as Config, provenanceCtx);
+      return app;
+    };
+    const putMap = async (root: string, map: unknown) => {
+      await Bun.write(path.join(root, ".work-map.json"), JSON.stringify(map));
+      __resetWorkMapListingCacheForTest();
+      __resetWikiCacheForTest();
+    };
+    afterEach(() => __resetWorkMapListingCacheForTest());
+
+    test("nais: GET /api/wiki/areas serves an areas map by its own kind, with no .wiki-reader.json, and without «Without me»", async () => {
+      await putMap(ro, AREAS);
+      const res = await appWithOwner("nais").request("/api/wiki/areas?wiki=rowiki");
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(Object.keys(body).sort()).toEqual(["jiraBrowseUrl", "map"]);
+      expect((body.map as { areas: { name: string }[] }).areas.map((a) => a.name)).toEqual(["AREAS-MARKER"]);
+      expect(body.jiraBrowseUrl).toBeNull();
+    });
+
+    test("nais: a work or themes map is never served, and a writable wiki is unknown", async () => {
+      const app = appWithOwner("nais");
+      for (const [kind, map, marker] of [["work", WORK, "WORK-MARKER"], ["themes", THEMES, "THEMES-MARKER"]] as const) {
+        await putMap(ro, map);
+        const res = await app.request("/api/wiki/areas?wiki=rowiki");
+        const text = await res.text();
+        expect(`${kind} → ${res.status}`).toBe(`${kind} → 200`);
+        expect(JSON.parse(text), kind).toEqual({ map: null, jiraBrowseUrl: null });
+        expect(text.includes(marker), kind).toBe(false);
+      }
+      await putMap(rw, AREAS);
+      const res = await app.request("/api/wiki/areas?wiki=rwwiki");
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain("AREAS-MARKER");
+    });
+
+    test("nais: the listing marks an areas map (kind from the map, no areasWiki), and never a work or themes map", async () => {
+      const app = appWithOwner("nais");
+      const listing = async () => (await (await app.request("/api/wiki/pages?wiki=rowiki")).json()) as Record<string, unknown>;
+      await putMap(ro, AREAS);
+      const areas = await listing();
+      expect(areas.workMap).toEqual({ runAt: AREAS.runAtMs, kind: "areas" });
+      expect("areasWiki" in areas).toBe(false);
+      for (const [kind, map] of [["work", WORK], ["themes", THEMES]] as const) {
+        await putMap(ro, map);
+        expect(`${kind} → ${JSON.stringify((await listing()).workMap)}`).toBe(`${kind} → undefined`);
+      }
+    });
+
+    test("default (control): the GET keeps «Without me», and the listing marks every kind as before", async () => {
+      const app = appWithOwner("default");
+      await putMap(ro, AREAS);
+      const body = (await (await app.request("/api/wiki/areas?wiki=rowiki")).json()) as Record<string, unknown>;
+      expect(body.withoutMe).toBe("Ada Tester");
+      expect(body.map).not.toBeNull();
+      const listing = async () => ((await (await app.request("/api/wiki/pages?wiki=rowiki")).json()) as Record<string, unknown>).workMap;
+      expect(await listing()).toEqual({ runAt: AREAS.runAtMs, kind: "areas" });
+      await putMap(ro, WORK);
+      expect(await listing()).toEqual({ runAt: WORK.runAtMs });
+      await putMap(ro, THEMES);
+      expect(await listing()).toEqual({ runAt: THEMES.runAtMs, kind: "themes" });
+    });
   });
 
   test("default (control): both wikis are served and listed", async () => {
