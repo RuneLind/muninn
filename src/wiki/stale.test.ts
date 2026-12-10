@@ -1352,7 +1352,10 @@ describe("a page is judged on its own history only, never on the repo's order (D
     expect(await pageNetChange(index, "hubB.md", asOfMs)).toBeUndefined();
   });
 
-  test("a page whose own commits are out of date order across the window start keeps today's rule", async () => {
+  for (const [label, xAt] of [
+    ["in the window", "2026-06-10T10:00:00Z"],
+    ["exactly at the window start (inside it)", new Date(asOfMs - CHANGED_WINDOW_MS).toISOString()],
+  ] as const) test(`a page whose own commits are out of date order across the window start keeps today's rule: X dated ${label}`, async () => {
     // Its own repo: an order break across the start is the one thing this test may hold.
     const r = await testTempDir(path.join(tmpdir(), "wiki-stale-net-own-start-"));
     try {
@@ -1364,9 +1367,9 @@ describe("a page is judged on its own history only, never on the repo's order (D
       };
       await w("hubC.md", page("hubC", "Body."));
       await c("2026-05-01T10:00:00Z", "seed");
-      // X is dated in the window (start 06-06) and sits below Y, dated before it.
+      // X is dated in the window (it starts 06-06T00:00Z) and sits below Y, dated before it.
       await w("hubC.md", page("hubC", "Body, X."));
-      await c("2026-06-10T10:00:00Z", "X");
+      await c(xAt, "X");
       await w("hubC.md", page("hubC", "Body, Y."));
       await c("2026-06-01T10:00:00Z", "Y, rebased from the other machine");
       // A real edit Z, then a sweep that sets hubC back to Y.
@@ -1403,6 +1406,34 @@ describe("a page is judged on its own history only, never on the repo's order (D
       const ix = await buildWikiIndex(r);
       expect((await stalePageReport(ix, ix.resolveRelPath("hub.md")!, { asOfMs })).changed).toBe(true);
       expect(await pageNetChange(ix, "hub.md", asOfMs)).toBeUndefined();
+    } finally {
+      await rm(r, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("a side-branch edit merged in the window is a change: a page's own history is its first-parent one", async () => {
+    const r = await testTempDir(path.join(tmpdir(), "wiki-stale-net-own-merge-"));
+    try {
+      await git(r, "init", "-q", "-b", "main");
+      const w = async (rel: string, text: string) => writeFile(path.join(r, rel), text);
+      await w("hub.md", page("hub", "Body."));
+      await w("other.md", page("other", "Other."));
+      await git(r, "add", "-A");
+      await git(r, "commit", "-q", "--date", "2026-05-01T10:00:00Z", "-m", "seed");
+      // Authored before the window start on a side branch, landed on main by a merge in the window.
+      await git(r, "checkout", "-q", "-b", "side");
+      await w("hub.md", page("hub", "Body, from the side branch."));
+      await git(r, "add", "-A");
+      await git(r, "commit", "-q", "--date", "2026-06-01T10:00:00Z", "-m", "side edit");
+      await git(r, "checkout", "-q", "main");
+      await w("other.md", page("other", "Other, on main."));
+      await git(r, "add", "-A");
+      await git(r, "commit", "-q", "--date", "2026-06-02T10:00:00Z", "-m", "main moves on");
+      await git(r, "merge", "-q", "--no-ff", "side", "-m", "merge side");
+      await git(r, "commit", "-q", "--amend", "--no-edit", "--date", "2026-06-10T10:00:00Z");
+      const ix = await buildWikiIndex(r);
+      expect((await stalePageReport(ix, ix.resolveRelPath("hub.md")!, { asOfMs })).changed).toBe(true);
+      expect(await pageNetChange(ix, "hub.md", asOfMs)).toMatchObject({ verdict: "edit", fromText: page("hub", "Body.") });
     } finally {
       await rm(r, { recursive: true, force: true });
     }
