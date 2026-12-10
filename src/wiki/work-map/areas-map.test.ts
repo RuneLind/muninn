@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Config } from "../../config.ts";
-import { registerWikiWorkMapRoutes } from "../../dashboard/routes/wiki-work-map.ts";
+import { registerWikiAreasRoute, registerWikiWorkMapRoutes } from "../../dashboard/routes/wiki-work-map.ts";
 import { fixtureThemeMap } from "../../test/theme-map-fixture.ts";
 import { testTempDirSync } from "../../test/temp-dir.ts";
 import type { CrossWikiTarget } from "../cross-wiki.ts";
@@ -777,7 +777,9 @@ function realWikis(opts: { readerConfig?: unknown; jira?: boolean; workRunAtMs?:
 
 function appFor(deps: WorkMapRunDeps, owner: string | null = "Ada Tester (T000001)") {
   const app = new Hono();
-  registerWikiWorkMapRoutes(app, { wikiAnswers: { wikis: new Set(), owner } } as unknown as Config, () => deps);
+  const config = { wikiAnswers: { wikis: new Set(), owner } } as unknown as Config;
+  registerWikiWorkMapRoutes(app, config, () => deps);
+  registerWikiAreasRoute(app, config, false, () => deps);
   return app;
 }
 

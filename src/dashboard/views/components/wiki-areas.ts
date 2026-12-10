@@ -27,7 +27,8 @@ export const AREA_WINDOW_DEFAULT: AreaWindow = 30;
 /** What `GET /api/wiki/areas` answers. */
 export interface AreasGetBody {
   map: AreasMap | null;
-  /** `WIKI_ANSWER_OWNER` with its `(IDENT)` dropped, or null. */
+  /** `WIKI_ANSWER_OWNER` with its `(IDENT)` dropped, or null; absent on the
+   *  read slice, which the controller reads as null. */
   withoutMe: string | null;
   /** Present when the file is there but reads as no map. */
   mapError?: string;

@@ -51,8 +51,10 @@ export const MAX_OBJECTS = 2000;
 const MAX_LIST_PAGE_BYTES = 8 * 1024 * 1024;
 /** Cap on an error body read for the log line. */
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
-/** The only hidden file admitted, and only at the root. */
-const READER_CONFIG = ".wiki-reader.json";
+/** The only hidden files admitted, and only at the root: the reader config,
+ *  and the areas map the pod's reader serves (plan muninn-fag-wiki-areas, P6a).
+ *  Both take the page byte cap (`.json` is no data extension). */
+const ROOT_HIDDEN_FILES: ReadonlySet<string> = new Set([".wiki-reader.json", ".work-map.json"]);
 /** Pages, plus the data files a page's `<Query>`/`<CaseBoard>`/`<DeltaTable>`/`<Diagram>`/`<Steps>`
  *  reads beside itself (`page-files.ts`). No route serves wiki images, so an
  *  image would be unreachable bytes. */
@@ -114,7 +116,7 @@ export function validateMirrorRelPath(rel: string): RelPathResult {
       return { refused: `path segment longer than ${MAX_SEGMENT_BYTES} bytes` };
     }
   }
-  if (rel === READER_CONFIG) return { relPath: rel };
+  if (ROOT_HIDDEN_FILES.has(rel)) return { relPath: rel };
   if (segments.some((s) => s.startsWith("."))) return { refused: "hidden path segment" };
   const ext = pageFileExtension(rel);
   if (!ALLOWED_EXTENSIONS.has(ext)) return { refused: `extension "${ext || "(none)"}" not allowed` };

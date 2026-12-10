@@ -30,6 +30,12 @@
  * export, its confirm and the redact. Those rows write answer rows to the test
  * database, which is why the servers point `DATABASE_URL` at it.
  *
+ * A fourth, read-only wiki carries an areas map (`.work-map.json`, `kind:
+ * "areas"`) and no `.wiki-reader.json`, as the pod's fag wiki does (plan
+ * muninn-fag-wiki-areas, P6a): the listing's marker alone shows the Areas
+ * rail and pane, `GET /api/wiki/areas` is a read-slice path with no «Without
+ * me» field, and the first wiki's work map is neither marked nor served.
+ *
  * The browser drives 127.0.0.1, which takes the loopback bypass: the pinned
  * identity at role `user` with no credential — exactly the role under test.
  * The zone rows go through a forwarding header plus the token instead, as a
@@ -92,6 +98,32 @@ const ANSWERS_PAGE = [
   "</DecisionLog>",
   "",
 ].join("\n");
+// P6a: a read-only wiki with an areas map and no reader config.
+const AREAS_WIKI = "felles-omrader-e2e";
+const AREAS_RUN = Date.UTC(2026, 10, 2, 6, 0, 0);
+const areasIssue = (key: string, summary: string, days: number, assignee?: string) => ({
+  key, summary, status: "Open", ...(assignee ? { assignee } : {}),
+  updated: new Date(AREAS_RUN - days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+});
+const AREAS_MAP = {
+  version: 1, kind: "areas", runAtMs: AREAS_RUN + 3_600_000, windows: { logDays: 45, jiraDays: 60 },
+  workWiki: { name: "demo-work", runAtMs: AREAS_RUN }, snapshotAt: "2026-11-01T06:00:00Z",
+  areas: [
+    {
+      id: "alfa", name: "Område alfa", pages: ["sider/en.md"], efforts: [],
+      epics: [{ key: "DEMO-100", summary: "Alfa-epos", status: "Open", efforts: [], issues: [areasIssue("DEMO-1", "Sak en", 3, "Ola Alias"), areasIssue("DEMO-2", "Sak to", 4)] }],
+      issues: [areasIssue("DEMO-1", "Sak en", 3, "Ola Alias"), areasIssue("DEMO-2", "Sak to", 4)],
+      people: ["Ola Alias"], log: [],
+    },
+    { id: "beta", name: "Område beta", pages: [], efforts: [], epics: [], issues: [], people: [], log: [] },
+  ],
+  wholeWiki: [], unplaced: [], pageJira: {}, warnings: [],
+};
+const WORK_MAP = {
+  version: 1, wiki: WIKI, runAtMs: AREAS_RUN, model: "m",
+  coverage: { sessionsSinceMs: 0, sessionsAsOfMs: 0, touchWindowDays: 14, activePages: 0, threads: 0, logEntries: 0, digestChars: 0, warnings: [] },
+  summary: "WORK-MAP-MARKER", needsYou: [], themes: [], efforts: [], retired: [], loose: [],
+};
 const SCANNER_MARKER = "SYNTHETIC-SECRET-0000";
 const SCANNER_STUB = `export function scanAnswer(t) { return t.includes("${SCANNER_MARKER}") ? [{ reason: "stub marker" }] : []; }\n`;
 
@@ -227,6 +259,7 @@ let root = "";
 let writableRoot = "";
 let botsDir = "";
 let answersRoot = "";
+let areasRoot = "";
 let sql: ReturnType<typeof postgres> | null = null;
 
 function boot(port: number, role: "user" | "admin"): void {
@@ -249,8 +282,8 @@ function boot(port: number, role: "user" | "admin"): void {
         MUNINN_ALLOWED_ORIGINS: base,
         // The writable wiki FIRST: a bare request would default to it if the
         // read slice served every registered wiki.
-        WIKI_EXTRA: `${WRITABLE}=${writableRoot},${WIKI}=${root},${ANSWERS_WIKI}=${answersRoot}`,
-        WIKI_READONLY_ROOTS: `${root},${answersRoot}`,
+        WIKI_EXTRA: `${WRITABLE}=${writableRoot},${WIKI}=${root},${ANSWERS_WIKI}=${answersRoot},${AREAS_WIKI}=${areasRoot}`,
+        WIKI_READONLY_ROOTS: `${root},${answersRoot},${areasRoot}`,
         WIKI_ANSWER_WIKIS: ANSWERS_WIKI,
         WIKI_ANSWER_SCANNER: path.join(answersRoot, ".scanner", "stub.mjs"),
         DATABASE_URL: TEST_DB,
@@ -295,6 +328,14 @@ test.beforeAll(async ({}, info) => {
   await writeFile(path.join(root, "plans/andre-del.mdx"), SECOND, "utf8");
   await writeFile(path.join(root, "annen-side.md"), OTHER, "utf8");
   await writeFile(path.join(writableRoot, "hemmelig.md"), "# Hemmelig\n\nSkal ikke vises.\n", "utf8");
+  // A work map on the first wiki (never marked or served on the slice), an
+  // areas map on the writable one (never served), and the areas wiki itself.
+  await writeFile(path.join(root, ".work-map.json"), JSON.stringify(WORK_MAP), "utf8");
+  await writeFile(path.join(writableRoot, ".work-map.json"), JSON.stringify(AREAS_MAP), "utf8");
+  areasRoot = await mkdtemp(path.join(tmpdir(), "muninn-e2e-nais-areas-"));
+  await mkdir(path.join(areasRoot, "sider"), { recursive: true });
+  await writeFile(path.join(areasRoot, "sider/en.md"), "---\ntitle: Side en\n---\n\n# Side en\n\nEn fagside.\n", "utf8");
+  await writeFile(path.join(areasRoot, ".work-map.json"), JSON.stringify(AREAS_MAP), "utf8");
   answersRoot = await mkdtemp(path.join(tmpdir(), "muninn-e2e-nais-answers-"));
   await mkdir(path.join(answersRoot, "plans"), { recursive: true });
   await writeFile(path.join(answersRoot, ANSWERS_REL), ANSWERS_PAGE, "utf8");
@@ -316,6 +357,7 @@ test.afterAll(async () => {
   if (writableRoot) await rm(writableRoot, { recursive: true, force: true });
   if (botsDir) await rm(botsDir, { recursive: true, force: true });
   if (answersRoot) await rm(answersRoot, { recursive: true, force: true });
+  if (areasRoot) await rm(areasRoot, { recursive: true, force: true });
   if (sql) await sql`DELETE FROM wiki_answers WHERE wiki = ${ANSWERS_WIKI}`;
   await sql?.end();
 });
@@ -424,6 +466,14 @@ const READER_CONTROLS = [
   '.diagram-body[role="region"]',
   // Out to the tracker.
   'a[href^="https://"][target="_blank"]',
+  // The Areas rail and pane (P6a): links into the reader (`?area=`, «Alle
+  // områder», the area's pages), the window chips (localStorage) and an
+  // epic's fold. «Uten meg» is not here: the slice serves no owner name.
+  "[data-area-link]",
+  "[data-areas-all]",
+  "[data-area-window]",
+  "a.wiki-ef-plink",
+  "details[data-area-epic] > summary",
 ];
 
 /** Every visible interactive element inside the reader that is on no allowlist
@@ -458,6 +508,7 @@ async function apiLinksOutsideSlice(page: Page): Promise<string[]> {
       "/api/wiki/ref",
       "/api/wiki/html",
       "/api/wiki/graph",
+      "/api/wiki/areas",
     ];
     return Array.from(document.querySelectorAll<HTMLElement>("a[href], iframe[src], form[action]"))
       .map((el) => el.getAttribute("href") ?? el.getAttribute("src") ?? el.getAttribute("action") ?? "")
@@ -634,6 +685,30 @@ test("the find palette ranks locally and never asks for the Everywhere section",
   expect(seen.errors).toEqual([]);
 });
 
+test("P6a: an areas wiki with no reader config shows Areas from the listing's marker, with no «Uten meg»", async ({ page }) => {
+  const seen = watch(page);
+  const areasGets: number[] = [];
+  page.on("response", (res) => {
+    if (new URL(res.url()).pathname === "/api/wiki/areas") areasGets.push(res.status());
+  });
+  await page.goto(`${BASE}/wiki?wiki=${AREAS_WIKI}`);
+  await expect(page.locator('#wikiList a.wiki-area-card[data-area-link]')).toHaveCount(2);
+  await expect(page.locator('#wikiList [data-area-link="alfa"]')).toContainText("Område alfa");
+  await page.locator('#wikiList [data-area-link="alfa"]').click();
+  await expect(page.locator("#articleWrap h1")).toHaveText("Område alfa");
+  // The issue with no assignee is shown, not hidden as «mine».
+  await page.locator('#articleWrap details[data-area-epic="DEMO-100"] > summary').click();
+  await expect(page.locator('#articleWrap details[data-area-epic="DEMO-100"]')).toContainText("DEMO-2");
+  await expect(page.locator("[data-area-without-me]")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Uten meg");
+  expect(areasGets.length).toBeGreaterThan(0);
+  expect(areasGets.every((s) => s === 200)).toBe(true);
+  expect(await unexpectedControls(page)).toEqual([]);
+  expect(await apiLinksOutsideSlice(page)).toEqual([]);
+  expect(seen.failed).toEqual([]);
+  expect(seen.errors).toEqual([]);
+});
+
 // ---- the zone rows, both roles, through the proxy path -------------------
 
 /** A forwarding header takes a request out of the loopback bypass, so the
@@ -642,7 +717,7 @@ const VIA_PROXY = { "x-forwarded-for": "203.0.113.9", "x-muninn-token": SECRET }
 const ZONE_REFUSAL = { error: "forbidden", reason: "admin-only route" };
 const Q = `wiki=${WIKI}`;
 
-/** All nine read-slice paths, each with parameters that make it answer 200. */
+/** Every read-slice path, each with parameters that make it answer 200. */
 const READS = [
   `/wiki?${Q}`,
   `/api/wiki/pages?${Q}`,
@@ -653,6 +728,7 @@ const READS = [
   `/api/wiki/ref?${Q}&relPath=${encodeURIComponent(PAGE_REL)}&ids=D1`,
   `/api/wiki/html?${Q}&relPath=plans/testside.html`,
   `/api/wiki/graph?${Q}&scope=wiki&level=1&depth=0`,
+  `/api/wiki/areas?wiki=${AREAS_WIKI}`,
 ];
 const TOOL_GETS = [`/api/wiki/explain?${Q}`, `/api/wiki/ask?${Q}`, `/api/wiki/factcheck?${Q}`, `/api/wiki/similar?${Q}`];
 const TOOL_POSTS = [
@@ -689,7 +765,7 @@ test.describe("zone rows under nais — role `user`", () => {
     expect(res.headers.get("location")).toBe("/wiki");
   });
 
-  test("all nine read-slice paths pass the zone and answer 200", async () => {
+  test("every read-slice path passes the zone and answers 200", async () => {
     for (const p of READS) {
       expect(`${p} → ${(await probe(BASE, p)).status}`).toBe(`${p} → 200`);
     }
@@ -716,6 +792,26 @@ test.describe("zone rows under nais — role `user`", () => {
     }
   });
 
+  test("P6a: the areas GET serves an areas map without «Without me»; a work map is neither marked nor served", async () => {
+    const areas = await probe(BASE, `/api/wiki/areas?wiki=${AREAS_WIKI}`);
+    expect(areas.status).toBe(200);
+    const body = areas.body as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["jiraBrowseUrl", "map"]);
+    expect((body.map as { areas: { id: string }[] }).areas.map((a) => a.id)).toEqual(["alfa", "beta"]);
+    expect(((await probe(BASE, `/api/wiki/pages?wiki=${AREAS_WIKI}`)).body as Record<string, unknown>).workMap).toEqual({ runAt: AREAS_MAP.runAtMs, kind: "areas" });
+    const work = await probe(BASE, `/api/wiki/areas?${Q}`);
+    expect(work.body).toEqual({ map: null, jiraBrowseUrl: null });
+    expect(work.text).not.toContain("WORK-MAP-MARKER");
+    expect("workMap" in ((await probe(BASE, `/api/wiki/pages?${Q}`)).body as Record<string, unknown>)).toBe(false);
+    // The writable wiki's areas map is not served, and the work-map routes stay admin.
+    expect((await probe(BASE, `/api/wiki/areas?wiki=${WRITABLE}`)).status).toBe(404);
+    for (const p of [`/api/wiki/work-map?${Q}`, `/api/wiki/work-map/checks?${Q}`]) {
+      const r = await probe(BASE, p);
+      expect(`${p} → ${r.status}`).toBe(`${p} → 403`);
+    }
+    expect((await probe(BASE, `/api/wiki/areas?wiki=${AREAS_WIKI}`, "POST")).status).toBe(403);
+  });
+
   test("the writable wiki is not served, and the picker does not list it", async () => {
     const page = await probe(BASE, `/api/wiki/page?wiki=${WRITABLE}&name=hemmelig`);
     expect(page.status).toBe(404);
@@ -726,7 +822,7 @@ test.describe("zone rows under nais — role `user`", () => {
 });
 
 test.describe("zone rows under nais — role `admin`", () => {
-  test("all nine read-slice paths answer 200", async () => {
+  test("every read-slice path answers 200", async () => {
     for (const p of READS) {
       expect(`${p} → ${(await probe(ADMIN_BASE, p)).status}`).toBe(`${p} → 200`);
     }

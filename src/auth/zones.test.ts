@@ -261,6 +261,10 @@ describe("the wiki read slice in the user zone", () => {
     expect(asSliceUser("/api/wiki/related")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
     expect(asSliceUser("/api/wiki/decision-chain")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
     expect(asSliceUser("/api/wiki/ref")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    // The areas map (P6a) is in the read group and the slice; default stays admin.
+    expect(wikiRouteTable("read", "nais").some((r) => r.method === "GET" && r.path === "/api/wiki/areas")).toBe(true);
+    expect(asSliceUser("/api/wiki/areas")).toEqual({ allowed: true, zone: "user", reason: "wiki read slice" });
+    expect(asUser("/api/wiki/areas").allowed).toBe(false);
     for (const r of wikiRouteTable("read", "nais")) {
       const d = asSliceUser(r.path, r.method);
       expect(`${r.method} ${r.path} → ${d.allowed ? d.zone : d.reason}`).toBe(`${r.method} ${r.path} → user`);
@@ -279,9 +283,11 @@ describe("the wiki read slice in the user zone", () => {
   test("every other wiki route — Explain, Ask, Stamp and every POST — stays admin, slice or not", () => {
     const routes = wikiRouteTable("tools");
     // The ones the campaign's acceptance names, so an empty table cannot pass.
-    for (const must of ["/api/wiki/explain", "/api/wiki/ask", "/api/wiki/provenance/stamp", "/api/wiki/series"]) {
+    // The work map's own routes stay here when the areas GET moved out (P6a).
+    for (const must of ["/api/wiki/explain", "/api/wiki/ask", "/api/wiki/provenance/stamp", "/api/wiki/series", "/api/wiki/work-map", "/api/wiki/work-map/refresh", "/api/wiki/work-map/checks"]) {
       expect(routes.some((r) => r.path === must), must).toBe(true);
     }
+    expect(routes.some((r) => r.path === "/api/wiki/areas")).toBe(false);
     for (const r of routes) {
       for (const d of [asUser(r.path, r.method), asSliceUser(r.path, r.method)]) {
         expect(`${r.method} ${r.path} → ${d.allowed ? "allowed" : d.reason}`).toBe(`${r.method} ${r.path} → default deny`);
@@ -357,7 +363,7 @@ describe("the wiki read slice in the user zone", () => {
 
   test("the user zone itself carries no wiki path, and the slice entries are exact", () => {
     expect(USER_ZONE_PATHS.filter((p) => p.startsWith("/api/wiki") || p.startsWith("/wiki"))).toEqual([]);
-    for (const path of ["/api/wiki/pages/x", "/wiki/issues", "/wiki/gardener", "/api/wiki/page/provenance/x", "/api/wiki/related/x", "/api/wiki/decision-chain/x", "/api/wiki/ref/x", "/wiki/"]) {
+    for (const path of ["/api/wiki/pages/x", "/wiki/issues", "/wiki/gardener", "/api/wiki/page/provenance/x", "/api/wiki/related/x", "/api/wiki/decision-chain/x", "/api/wiki/ref/x", "/api/wiki/areas/x", "/wiki/"]) {
       expect(asSliceUser(path).allowed, path).toBe(false);
     }
   });

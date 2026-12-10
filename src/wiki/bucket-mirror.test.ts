@@ -98,6 +98,9 @@ describe("objectRelPath", () => {
     ["a/b/c.HTML", "", "a/b/c.HTML"],
     [".wiki-reader.json", "", ".wiki-reader.json"],
     ["p/.wiki-reader.json", "p/", ".wiki-reader.json"],
+    // The areas map the pod's reader reads (plan muninn-fag-wiki-areas, P6a).
+    [".work-map.json", "", ".work-map.json"],
+    ["p/.work-map.json", "p/", ".work-map.json"],
     ["norsk/æøå side.mdx", "", "norsk/æøå side.mdx"],
     // The data files a page's Query/CaseBoard/DeltaTable reads beside itself.
     ["plans/side-sql-resultat/Q-1.csv", "", "plans/side-sql-resultat/Q-1.csv"],
@@ -105,6 +108,11 @@ describe("objectRelPath", () => {
     ["felles/data/cases.yaml", "felles/", "data/cases.yaml"],
     ["data/cases.yml", "", "data/cases.yml"],
   ];
+  for (const [name, prefix, relPath] of ok) {
+    test(`admits ${JSON.stringify(name).slice(0, 40)}`, () => {
+      expect(objectRelPath(name, prefix)).toEqual({ relPath });
+    });
+  }
 
   const refused: [string, string, RegExp][] = [
     ["felles/", "felles/", /empty name/],
@@ -120,6 +128,10 @@ describe("objectRelPath", () => {
     [".git/config.md", "", /hidden/],
     ["plans/.secret.md", "", /hidden/],
     ["plans/.wiki-reader.json", "", /hidden/],
+    ["plans/.work-map.json", "", /hidden/],
+    ["p/sub/.work-map.json", "p/", /hidden/],
+    [".work-map.json.bak", "", /hidden/],
+    [".work-map.state.json", "", /hidden/],
     [".bucket-mirror", "", /hidden/],
     ["data.json", "", /extension/],
     ["data.tsv", "", /extension/],
@@ -194,10 +206,12 @@ describe("checkMirrorRoot / prepareMirrorRoot", () => {
     await mkdir(path.join(base, "plans"));
     await writeFile(path.join(base, "plans/a.mdx"), "a");
     await writeFile(path.join(base, ".wiki-reader.json"), "{}");
+    await writeFile(path.join(base, ".work-map.json"), "{}");
+    await writeFile(path.join(base, "plans/.work-map.json"), "{}");
     await writeFile(path.join(base, "plans/.a.mdx.bmtmp-123"), "partial");
     await writeFile(path.join(base, "notes.txt"), "not managed");
     const r = await prepareMirrorRoot(base, SRC);
-    expect("files" in r && r.files.sort()).toEqual([".wiki-reader.json", "plans/a.mdx"]);
+    expect("files" in r && r.files.sort()).toEqual([".wiki-reader.json", ".work-map.json", "plans/a.mdx"]);
     expect(existsSync(path.join(base, "plans/.a.mdx.bmtmp-123"))).toBe(false);
     expect(existsSync(path.join(base, "notes.txt"))).toBe(true);
   });

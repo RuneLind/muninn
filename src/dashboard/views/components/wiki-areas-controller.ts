@@ -149,7 +149,9 @@ function fetchAreas(key: string): void {
     .then(async (r) => {
       const body = (await r.json().catch(() => null)) as AreasGetBody | null;
       if (!r.ok || !body || typeof body !== "object") throw new Error(r.ok ? "malformed response" : `HTTP ${r.status}`);
-      if (body.map) settle({ kind: "map", body: body as AreasGetBody & { map: AreasMap } });
+      // The read slice leaves «Without me» out (P6a): absent is no name, never
+      // `undefined`, which `issueIsMine` would match against an issue with no assignee.
+      if (body.map) settle({ kind: "map", body: { ...body, withoutMe: typeof body.withoutMe === "string" ? body.withoutMe : null } as AreasGetBody & { map: AreasMap } });
       else settle({ kind: body.mapError ? "map-error" : "no-map" });
     })
     .catch((err: Error) => settle({ kind: "error", detail: err.message }));

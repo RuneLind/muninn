@@ -59,6 +59,13 @@ export async function workMapListingField(root: string | undefined): Promise<{ w
   return runAt === null ? {} : { workMap: { runAt, ...(kind ? { kind } : {}) } };
 }
 
+/** The read slice's listing field (P6a): the marker for an `areas` map only,
+ *  its kind from the map; a work or themes map is not marked. */
+export async function areasListingField(root: string | undefined): Promise<{ workMap?: { runAt: number; kind: "areas" } }> {
+  const field = await workMapListingField(root);
+  return field.workMap?.kind === "areas" ? { workMap: { runAt: field.workMap.runAt, kind: "areas" } } : {};
+}
+
 export function __resetWorkMapListingCacheForTest(): void {
   cache.clear();
 }
