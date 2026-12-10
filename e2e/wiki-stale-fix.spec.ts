@@ -63,6 +63,13 @@ const RO_BASE = `http://127.0.0.1:${RO_PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2estalefix";
 const DAY = 86_400_000;
+/** The spec's «now»; the hub changes 5 days before it. */
+const NOW = Date.now();
+/** `DD.MM` in Oslo of the hub's change, as the pill and the tab date it (slice R, D36). */
+const HUB_CHANGED = (() => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Oslo", day: "2-digit", month: "2-digit" }).formatToParts(NOW - 5 * DAY).map((x) => [x.type, x.value]));
+  return `${p.day}.${p.month}`;
+})();
 /** In a folder, so the group key `stale-check:repos/hub.md:<n>` carries a `/`. */
 const HUB = "repos/hub.md";
 
@@ -155,7 +162,7 @@ async function waitUp(base: string): Promise<void> {
 
 test.beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "muninn-e2e-stale-fix-"));
-  const now = Date.now();
+  const now = NOW;
   git(["init", "-q", "-b", "main"], now);
   // The server commits Apply and Accept with no `-c`; a CI runner has no global identity.
   git(["config", "user.email", "e2e@example.invalid"], now);
@@ -271,9 +278,10 @@ const liveRows = async () =>
 
 test("Apply on a linking page writes it, and the tab, the pill and the rail drop on the next read", async ({ page: p }) => {
   await openTab(p);
-  await expect(head(p)).toHaveText("⚠ 1 stale status line · 4 linking pages to check");
-  await expect(pill(p)).toHaveText("⚠ 1 stale status line · 4 linking pages to check");
-  await expect(railBadge(p)).toHaveText("⚠ 1 · 4");
+  // Slice R: the four seeded verdicts are `stale`, so the open work is out of date, and the rail counts 1 + 4.
+  await expect(head(p)).toHaveText("⚠ 1 stale status line · 4 linking pages out of date");
+  await expect(pill(p)).toHaveText("⚠ 1 stale status line · 4 linking pages out of date");
+  await expect(railBadge(p)).toHaveText("⚠ 5");
   expect(await wikiTotals()).toEqual({ toCheck: 4, changed: [HUB] });
   // Batch 6: the request is held, so the fix is in flight while the tab repaints.
   let release!: () => void;
@@ -322,9 +330,9 @@ test("Apply on a linking page writes it, and the tab, the pill and the rail drop
   await p.unroute("**/api/wiki/stale/apply");
   await expect(notice(p)).toHaveText("Applied to notes/d.md.");
   await expectNoticeTone(p, "--status-success");
-  await expect(head(p)).toHaveText("⚠ 1 stale status line · 3 linking pages to check");
-  await expect(pill(p)).toHaveText("⚠ 1 stale status line · 3 linking pages to check");
-  await expect(railBadge(p)).toHaveText("⚠ 1 · 3");
+  await expect(head(p)).toHaveText("⚠ 1 stale status line · 3 linking pages out of date");
+  await expect(pill(p)).toHaveText("⚠ 1 stale status line · 3 linking pages out of date");
+  await expect(railBadge(p)).toHaveText("⚠ 4");
   expect(await read("notes/d.md")).toBe(D_TEXT.replace("pinned it on 12.05", "pinned it on 18.06"));
   expect(await read("log.md")).toContain("stale-check | D");
   // D29: the `fixed` row on the new passage.
@@ -400,7 +408,7 @@ test("Send on two linking pages leaves ONE live Stale check card holding both, a
     [`stale-check:${HUB}:2`, "notes/b.md", "draft"],
   ]);
   await expect(p.locator("#wikiStalePill [data-stale-pill-review]")).toHaveText("⧗ 2 fixes in review");
-  await expect(railBadge(p)).toHaveText("⚠ 1 · 3 ⧗ 2");
+  await expect(railBadge(p)).toHaveText("⚠ 4 ⧗ 2");
   // A Send writes nothing.
   expect(await read("notes/a.md")).toBe(A_TEXT);
 });
@@ -422,10 +430,10 @@ test("Accept writes both pages in one section with one log.md entry, keeps the d
   expect((await sql!`SELECT page FROM wiki_stale_verdicts WHERE wiki = ${WIKI} AND kind = 'fixed' ORDER BY page`).map((r) => r.page)).toEqual(["notes/a.md", "notes/b.md", "notes/d.md"]);
 
   await openTab(p);
-  const words = "⚠ 1 stale status line · 1 linking page to check";
+  const words = "⚠ 1 stale status line · 1 linking page out of date";
   await expect(head(p)).toHaveText(words);
   await expect(pill(p)).toHaveText(words);
-  await expect(railBadge(p)).toHaveText("⚠ 1 · 1");
+  await expect(railBadge(p)).toHaveText("⚠ 2");
   await expect(p.locator("#wikiStalePill [data-stale-pill-review]")).toHaveCount(0);
   await p.goto(`${BASE}/wiki?wiki=${WIKI}&view=stale`);
   await expect(p.locator(`.wiki-stale-home-row[data-relpath="${HUB}"] .wiki-stale-home-counts`)).toHaveText(words);
@@ -481,12 +489,14 @@ test("Dismiss keeps the text as written; Apply on the status line drops the stal
   for (const b of await hitButtons.all()) await expect(b).toBeDisabled();
   await p.unroute(isReportGet);
   for (const g of heldGets.slice(1)) await g.go();
-  await expect(head(p)).toHaveText("⚠ 0 stale status lines · 1 linking page to check");
+  await expect(head(p)).toHaveText(`4 linking pages agree with the change on ${HUB_CHANGED}`);
   expect(applyPosts).toBe(1);
   await p.unroute("**/api/wiki/stale/apply");
   // The hub's content hash moved: a, b and d stay out of To check only
-  // because their `fixed` rows followed it (their fix commits date nothing).
-  await expect(head(p)).toHaveText("⚠ 0 stale status lines · 1 linking page to check");
+  // because their `fixed` rows followed it (their fix commits date nothing),
+  // and c's «kept as written» verdict followed it too: all four agree (slice R).
+  await expect(head(p)).toHaveText(`4 linking pages agree with the change on ${HUB_CHANGED}`);
+  await expect(p.locator("#staleBody [data-stale-rec]")).toHaveAttribute("data-stale-rec", "done");
   expect(await wikiTotals()).toEqual({ toCheck: 1, changed: [HUB] });
   await expect(p.locator(".wiki-article")).toContainText("is shipped");
   expect(await read(HUB)).toBe(HUB_TEXT.replace("is in-flight, two PRs open", "is shipped"));

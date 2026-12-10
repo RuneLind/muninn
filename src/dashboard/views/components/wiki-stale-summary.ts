@@ -14,13 +14,32 @@
  */
 import { escHtml as esc } from "./escape.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
-import { staleCounts, staleCountsShown, staleCountsText, staleCountsToken, staleLinesUnknown, toCheckUnknown, type StalePageCounts, type StaleReportView } from "./wiki-stale-tab.ts";
+import {
+  staleCounts,
+  staleCountsShown,
+  staleCountsText,
+  staleCountsToken,
+  staleDayMonth,
+  staleLinesUnknown,
+  staleOpenToken,
+  staleWarns,
+  toCheckUnknown,
+  type StalePageCounts,
+  type StaleReportView,
+} from "./wiki-stale-tab.ts";
 
 export interface StaleSummaryRow {
   relPath: string;
   title: string;
   staleLines: number;
   toCheck: number;
+  /** Slice R (D35): To-check pages with no verdict or `unsure`. */
+  unchecked?: number;
+  /** Slice R (D35): To-check pages with a `stale` verdict. */
+  outOfDate?: number;
+  /** The passage verdicts could not be read: `unchecked`/`outOfDate` are unknown. */
+  passages?: "unavailable";
+  lastChangeMs?: number;
   /** The free hit count: the status-line hits, confirmed or not. */
   hits?: number;
   changed?: boolean;
@@ -32,7 +51,8 @@ export interface StaleSummaryRow {
 
 export interface StaleSummaryView {
   pages?: StaleSummaryRow[];
-  totals?: { staleLines: number; toCheck: number; hits?: number; changedPages?: number; inReview?: number };
+  totals?: { staleLines: number; toCheck: number; unchecked?: number; outOfDate?: number; hits?: number; changedPages?: number; inReview?: number };
+  passages?: "unavailable";
   verdicts?: "unavailable";
   inReview?: "unavailable";
   error?: string;
@@ -51,34 +71,64 @@ const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? o
 /** «N fixes in review» (PR 3, D31). */
 export const inReviewText = (n: number) => `${plural(n, "fix", "fixes")} in review`;
 
-/** The rail row's badge: «⚠ N · M» with the words on hover, then «⧗ K» while
- *  K fixes wait in the Gardener (PR 3); "" when all are 0. */
+/** The rail row's badge (slice R): the open work — stale status lines,
+ *  linking pages out of date and unchecked — as one number, «⚠ K» when it
+ *  warns ({@link staleWarns}) and «K» for unchecked pages alone, the words on
+ *  hover; then «⧗ K» while K fixes wait in the Gardener (PR 3). "" when
+ *  nothing is open: settled pages give no badge. */
 export function staleRailBadgeHtml(c: StalePageCounts | undefined): string {
   const review = Number(c?.inReview) || 0;
-  const unknown = c?.verdicts === "unavailable";
-  if (!c || (!c.staleLines && !c.toCheck && !review && !unknown)) return "";
-  const stale = c.staleLines || c.toCheck || unknown;
+  const stale = !!c && staleCountsShown(c);
+  if (!c || (!stale && !review)) return "";
+  const unknown = c.verdicts === "unavailable";
+  const warn = stale && staleWarns(c);
   const words = [stale ? staleCountsText(c).replace(/^⚠ /, "") : "", review ? `${inReviewText(review)} in the Gardener` : ""].filter(Boolean).join(" · ");
   return (
-    `<span class="wiki-stale-rail${stale ? "" : " review-only"}${unknown ? " unavailable" : ""}" data-stale-rail="${staleCountsToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""}${review ? ` data-stale-review="${review}"` : ""} title="${esc(words)}">` +
-    (stale ? `⚠ ${staleCountsToken(c, " · ")}` : "") +
+    `<span class="wiki-stale-rail${stale ? (warn ? "" : " unchecked-only") : " review-only"}${unknown ? " unavailable" : ""}" data-stale-rail="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""}${review ? ` data-stale-review="${review}"` : ""} title="${esc(words)}">` +
+    (stale ? `${warn ? "⚠ " : ""}${staleOpenToken(c)}` : "") +
     (review ? `${stale ? " " : ""}<span class="wiki-stale-rail-review">⧗ ${review}</span>` : "") +
     `</span>`
   );
 }
 
 /** The pill's own words (D8 in mimir `plans/muninn-wiki-effort-line-and-page-chain`):
- *  its action, and the zero form with the linking-pages count it moves into the `title`. */
-const PILL_WORDS: Record<QuestionLanguage, { open: string; zero: string; toCheck: (n: number) => string; inReview: (n: number) => string }> = {
-  no: { open: "Åpne STALE-fanen", zero: "0 utdaterte statuslinjer", toCheck: (n) => `${n} lenkende ${n === 1 ? "side" : "sider"} å sjekke`, inReview: (n) => `${n} ${n === 1 ? "rettelse" : "rettelser"} til gjennomgang` },
-  en: { open: "Open the STALE tab", zero: "0 stale status lines", toCheck: (n) => `${n} linking page${n === 1 ? "" : "s"} to check`, inReview: inReviewText },
+ *  its action, the zero form with the linking-pages count it moves into the
+ *  `title`, and the settled form (slice R, D36) with what it compared. */
+const PILL_WORDS: Record<
+  QuestionLanguage,
+  { open: string; zero: string; toCheck: (n: number) => string; inReview: (n: number) => string; agree: (n: number, day: string) => string; agreeTitle: (day: string) => string }
+> = {
+  no: {
+    open: "Åpne STALE-fanen",
+    zero: "0 utdaterte statuslinjer",
+    toCheck: (n) => `${n} lenkende ${n === 1 ? "side" : "sider"} å sjekke`,
+    inReview: (n) => `${n} ${n === 1 ? "rettelse" : "rettelser"} til gjennomgang`,
+    agree: (n, day) => `${n} lenkende ${n === 1 ? "side" : "sider"} stemmer med endringen${day ? ` ${day}` : ""}`,
+    agreeTitle: (day) => `Sjekket mot denne endringen${day ? ` ${day}` : ""} og ingenting annet: det sier ikke noe om resten av siden`,
+  },
+  en: {
+    open: "Open the STALE tab",
+    zero: "0 stale status lines",
+    toCheck: (n) => `${n} linking page${n === 1 ? "" : "s"} to check`,
+    inReview: inReviewText,
+    agree: (n, day) => `${n} linking ${n === 1 ? "page agrees" : "pages agree"} with the change${day ? ` on ${day}` : ""}`,
+    agreeTitle: (day) => `Checked against this page's change${day ? ` on ${day}` : ""} only: it says nothing about the rest of the page`,
+  },
 };
 
-/** The article head's pill, from the open page's report: "" until it loads
- *  or when it failed, so the pill never shows another page's numbers. With
- *  nothing stale and the verdicts known it reads only «0 stale status lines»,
- *  never a ✓ (F15: a ✓ pill was read as proof of the whole page); the
- *  linking-pages count moves into its `title`. */
+/**
+ * The article head's pill, from the open page's report: "" until it loads or
+ * when it failed, so the pill never shows another page's numbers. It leads
+ * with the open number in words (slice R, D36): «⚠ N linking pages out of
+ * date · M unchecked», «M linking pages to check against the change on
+ * DD.MM», «K of M linking pages checked against the change on DD.MM», with
+ * the page's own stale status lines first. Two quiet forms, no ✓ and no ⚠
+ * (F15: a ✓ pill was read as proof of the whole page), in the wiki's language:
+ * the zero form «0 stale status lines» (nothing changed, nothing stale; the
+ * linking-pages count moves into its `title`), and the settled form «M
+ * linking pages agree with the change on DD.MM», whose `title` says it was
+ * checked against that change only. Every other form is English (F5 on #964).
+ */
 export function stalePillHtml(r: StaleReportView | null | undefined, lang: QuestionLanguage = "en"): string {
   if (!r || r.error) return "";
   // The rail row's own counts, so the two never disagree (F11).
@@ -86,37 +136,65 @@ export function stalePillHtml(r: StaleReportView | null | undefined, lang: Quest
   const unknown = c.verdicts === "unavailable";
   const none = !staleCountsShown(c);
   const review = Number(c.inReview) || 0;
+  const settled = none && (c.settled ?? 0) > 0;
   // `none` already implies known verdicts; the check stays so the rule reads as D8 states it.
-  const zero = none && !unknown;
-  // One pill, one language: only the zero form follows the wiki; every other
-  // form is today's English, text and title (F5 on #964).
-  const w = (zero && PILL_WORDS[lang]) || PILL_WORDS.en;
-  const title = zero ? `${w.zero} · ${w.toCheck(c.toCheck)} · ${w.open}` : w.open;
+  const zero = none && !unknown && !settled;
+  const w = ((zero || settled) && PILL_WORDS[lang]) || PILL_WORDS.en;
+  const day = c.changedAtMs !== undefined ? staleDayMonth(c.changedAtMs) : "";
+  const title = zero ? `${w.zero} · ${w.toCheck(c.toCheck)} · ${w.open}` : settled ? `${w.agreeTitle(day)} · ${w.open}` : w.open;
+  const text = zero ? w.zero : settled ? w.agree(c.settled ?? 0, day) : staleCountsText(c);
   return (
-    `<button type="button" class="wiki-stale-pill${none ? " none" : ""}" data-stale-pill="${staleCountsToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="${esc(title)}">` +
-    esc(zero ? w.zero : staleCountsText(c)) +
+    `<button type="button" class="wiki-stale-pill${none ? " none" : ""}${settled ? " settled" : ""}" data-stale-pill="${staleCountsToken(c)}" data-stale-open="${staleOpenToken(c)}"${unknown ? ` data-stale-verdicts="unavailable"` : ""} title="${esc(title)}">` +
+    esc(text) +
     (review ? ` <span class="wiki-stale-pill-review" data-stale-pill-review="${review}">⧗ ${esc(w.inReview(review))}</span>` : "") +
     `</button>`
   );
 }
 
-/** Every row with its two counts read as numbers once, in the summary's order. */
+/** Every row with its counts read as numbers once, in the summary's order. A
+ *  row from a server without `unchecked` counts its whole To check as
+ *  unchecked: fail toward showing. */
 const countedRows = (s: StaleSummaryView) =>
   (s.pages ?? []).map((r) => {
     const inReview = Number(r.inReview) || 0;
     const unknown = staleLinesUnknown(s.verdicts, r.hits);
-    const fixed = toCheckUnknown(r.fixed, r.toCheck);
-    return { r, c: { staleLines: Number(r.staleLines) || 0, toCheck: Number(r.toCheck) || 0, ...(inReview ? { inReview } : {}), ...(unknown ? { verdicts: "unavailable" } : {}), ...(fixed ? { fixed: "unavailable" } : {}) } as StalePageCounts };
+    const toCheck = Number(r.toCheck) || 0;
+    const fixed = toCheckUnknown(r.fixed, toCheck);
+    const passages = r.passages === "unavailable" && toCheck > 0;
+    const c: StalePageCounts = {
+      staleLines: Number(r.staleLines) || 0,
+      toCheck,
+      unchecked: typeof r.unchecked === "number" ? r.unchecked : toCheck,
+      outOfDate: Number(r.outOfDate) || 0,
+      ...(r.changed && typeof r.lastChangeMs === "number" ? { changedAtMs: r.lastChangeMs } : {}),
+      ...(inReview ? { inReview } : {}),
+      ...(unknown ? { verdicts: "unavailable" as const } : {}),
+      ...(fixed ? { fixed: "unavailable" as const } : {}),
+      ...(passages ? { passages: "unavailable" as const } : {}),
+    };
+    return { r, c };
   });
 
 const isStale = staleCountsShown;
 
-/** The wiki's totals as the route sends them (confirmed stale lines, D26),
- *  unknown when the wiki's hits or any row's are (`staleLinesUnknown`, F11). */
+/** The wiki's totals, summed from the rows the route sends (confirmed stale
+ *  lines, D26; open work, D35), unknown when the wiki's hits or any row's
+ *  are (`staleLinesUnknown`, F11). No date: they span many changes. */
 const totalsOf = (s: StaleSummaryView): StalePageCounts => {
-  const unknown = staleLinesUnknown(s.verdicts, s.totals?.hits) || countedRows(s).some((x) => x.c.verdicts === "unavailable");
-  const fixed = countedRows(s).some((x) => x.c.fixed === "unavailable");
-  return { staleLines: Number(s.totals?.staleLines) || 0, toCheck: Number(s.totals?.toCheck) || 0, ...(unknown ? { verdicts: "unavailable" as const } : {}), ...(fixed ? { fixed: "unavailable" as const } : {}) };
+  const rows = countedRows(s);
+  const unknown = staleLinesUnknown(s.verdicts, s.totals?.hits) || rows.some((x) => x.c.verdicts === "unavailable");
+  const fixed = rows.some((x) => x.c.fixed === "unavailable");
+  const passages = rows.some((x) => x.c.passages === "unavailable");
+  const sum = (k: "unchecked" | "outOfDate") => rows.reduce((n, x) => n + x.c[k], 0);
+  return {
+    staleLines: Number(s.totals?.staleLines) || 0,
+    toCheck: Number(s.totals?.toCheck) || 0,
+    unchecked: sum("unchecked"),
+    outOfDate: sum("outOfDate"),
+    ...(unknown ? { verdicts: "unavailable" as const } : {}),
+    ...(fixed ? { fixed: "unavailable" as const } : {}),
+    ...(passages ? { passages: "unavailable" as const } : {}),
+  };
 };
 
 /** The wiki home line: the wiki's totals and a way into the Stale tab. */
@@ -151,7 +229,7 @@ export function staleHomeBodyHtml(s: StaleSummaryView | null | undefined): strin
   }
   // An unchanged page with unconfirmed hits is a row too (`changed: false`).
   const quiet = rows.filter((x) => x.r.changed && !isStale(x.c)).length;
-  if (quiet > 0) html += `<div class="wiki-stale-note">+ ${plural(quiet, "changed page")} with nothing stale.</div>`;
+  if (quiet > 0) html += `<div class="wiki-stale-note">+ ${plural(quiet, "changed page")} with nothing open.</div>`;
   return html;
 }
 
@@ -160,11 +238,13 @@ export function wikiStaleSummaryStyles(): string {
   return `
     .wiki-stale-rail { font-size: 10px; line-height: 1.5; padding: 0 5px; border-radius: 8px; white-space: nowrap; background: color-mix(in srgb, var(--status-warning) 22%, transparent); color: var(--text-primary); }
     .wiki-stale-rail.review-only { background: color-mix(in srgb, var(--status-info) 18%, transparent); }
+    .wiki-stale-rail.unchecked-only { background: color-mix(in srgb, var(--text-dim) 18%, transparent); }
     .wiki-stale-rail.unavailable { background: color-mix(in srgb, var(--text-dim) 22%, transparent); }
     .wiki-stale-rail-review, .wiki-stale-pill-review { white-space: nowrap; }
     .wiki-stale-pill-slot:empty { display: none; }
     .wiki-stale-pill { font: inherit; font-size: 11.5px; padding: 1px 8px; border-radius: 10px; cursor: pointer; border: 1px solid color-mix(in srgb, var(--status-warning) 55%, transparent); background: color-mix(in srgb, var(--status-warning) 14%, transparent); color: var(--text-primary); }
     .wiki-stale-pill.none { border-color: var(--border-primary); background: transparent; color: var(--text-dim); }
+    .wiki-stale-pill.settled { border-color: color-mix(in srgb, var(--status-success) 40%, transparent); }
     .wiki-stale-pill:hover { border-color: var(--accent); }
     .wiki-status-date { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border-primary); color: var(--text-dim); }
     .wiki-status-date.late { border-color: color-mix(in srgb, var(--status-warning) 55%, transparent); background: color-mix(in srgb, var(--status-warning) 14%, transparent); color: var(--text-primary); }

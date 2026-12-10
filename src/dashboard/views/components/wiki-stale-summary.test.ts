@@ -4,8 +4,9 @@
  * deleted this file and with it the only escaping test (architecture review
  * 2026-12-07, F2).
  */
-import { expect, test } from "bun:test";
-import { staleHomeBodyHtml, stalePillHtml } from "./wiki-stale-summary.ts";
+import { describe, expect, test } from "bun:test";
+import { staleCountMap, staleHomeBodyHtml, staleHomeLineHtml, stalePillHtml, staleRailBadgeHtml } from "./wiki-stale-summary.ts";
+import { staleTabBadge } from "./wiki-stale-tab.ts";
 
 const HOSTILE = `<img src=x onerror=alert(1)>"'`;
 
@@ -25,6 +26,7 @@ test("the home tab escapes a page's title, path and the error text", () => {
 // D8 (mimir plans/muninn-wiki-effort-line-and-page-chain): the pill's zero
 // form names one count and moves the other into its title, in the wiki's
 // language; an unknown or non-zero count keeps the full words.
+const toCheckRow = (relPath: string, verdict?: string, checkedBy?: string) => ({ relPath, title: relPath, bucket: "toCheck", passages: [], ...(verdict ? { verdict: { verdict, checkedBy } } : {}) }) as never;
 const hit = (verdict: "stale" | "ok") => ({ line: 3, target: "a.md", text: "status", confirmation: { verdict } }) as never;
 const pillOf = (html: string) => ({
   text: html.replace(/<[^>]+>/g, ""),
@@ -53,20 +55,22 @@ test("the pill with verdicts unavailable keeps today's words, in both languages"
   // Text AND title as on base 47fa078c, so one pill speaks one language (F5).
   for (const lang of ["no", "en"] as const) {
     expect(pillOf(stalePillHtml(unknown, lang))).toEqual({
-      text: "⚠ stale status lines unknown (verdicts unavailable) · 0 linking pages to check",
+      text: "⚠ stale status lines unknown (verdicts unavailable)",
       title: "Open the STALE tab",
       none: false,
     });
   }
 });
 
-test("the pill with something stale keeps today's form, text and title, in both languages", () => {
-  const stale = { hits: [hit("stale")], buckets: { counts: { toCheck: 2 }, linking: [] } };
+test("the pill with something stale leads with the open numbers, English text and title, in both languages", () => {
+  // Linking rows carry the verdicts: two To-check pages with none.
+  const rows = [toCheckRow("a.md"), toCheckRow("b.md")];
+  const stale = { hits: [hit("stale")], buckets: { counts: { toCheck: 2 }, linking: rows } };
   expect(pillOf(stalePillHtml(stale, "no"))).toEqual({ text: "⚠ 1 stale status line · 2 linking pages to check", title: "Open the STALE tab", none: false });
   expect(pillOf(stalePillHtml(stale, "en"))).toEqual({ text: "⚠ 1 stale status line · 2 linking pages to check", title: "Open the STALE tab", none: false });
-  // A page to check and no stale line is not the zero form either.
-  const toCheck = { hits: [], buckets: { counts: { toCheck: 1 }, linking: [] } };
-  expect(pillOf(stalePillHtml(toCheck, "no")).text).toBe("⚠ 0 stale status lines · 1 linking page to check");
+  // A page to check and no stale line is not the zero form, and «0 stale status lines» is not printed beside it.
+  const toCheck = { hits: [], buckets: { counts: { toCheck: 1 }, linking: [toCheckRow("a.md")] } };
+  expect(pillOf(stalePillHtml(toCheck, "no")).text).toBe("1 linking page to check");
 });
 
 test("the zero form with fixes waiting in the Gardener speaks the wiki's language throughout (F5)", () => {
@@ -77,5 +81,84 @@ test("the zero form with fixes waiting in the Gardener speaks the wiki's languag
   expect(pillOf(stalePillHtml(one, "no")).text).toBe("0 utdaterte statuslinjer ⧗ 1 rettelse til gjennomgang");
   // A non-zero pill keeps today's English suffix on a `no` wiki, like its text.
   const stale = { hits: [hit("stale")], inReview: { fixes: 2 }, buckets: { counts: { toCheck: 0 }, linking: [] } } as never;
-  expect(pillOf(stalePillHtml(stale, "no")).text).toBe("⚠ 1 stale status line · 0 linking pages to check ⧗ 2 fixes in review");
+  expect(pillOf(stalePillHtml(stale, "no")).text).toBe("⚠ 1 stale status line ⧗ 2 fixes in review");
+});
+
+// Slice R (D36): the pill leads with the open number in words; the settled
+// form is quiet and in the wiki's language; every badge counts open work.
+describe("slice R: the pill's forms and the badges count open work", () => {
+  const AT = Date.UTC(2026, 11, 7, 12); // 07.12 in Oslo
+  const report = (verdicts: (string | undefined)[], extra: Record<string, unknown> = {}) =>
+    ({
+      hits: [],
+      buckets: { changedAtMs: AT, counts: { toCheck: verdicts.length }, linking: verdicts.map((v, i) => toCheckRow(`n${i}.md`, v)) },
+      ...extra,
+    }) as never;
+
+  test("each form, by the open counts", () => {
+    expect(pillOf(stalePillHtml(report([undefined, undefined, undefined]))).text).toBe("3 linking pages to check against the change on 07.12");
+    expect(pillOf(stalePillHtml(report(["true", undefined, undefined]))).text).toBe("1 of 3 linking pages checked against the change on 07.12");
+    expect(pillOf(stalePillHtml(report(["stale", "unsure", "true"]))).text).toBe("⚠ 1 linking page out of date · 1 unchecked");
+    expect(pillOf(stalePillHtml(report(["stale", "stale", "true"]))).text).toBe("⚠ 2 linking pages out of date");
+    // Confirmed stale status lines keep their own part.
+    expect(pillOf(stalePillHtml(report([undefined], { hits: [hit("stale")] }))).text).toBe("⚠ 1 stale status line · 1 linking page to check against the change on 07.12");
+  });
+
+  test("the settled form: quiet, no ✓ or ⚠, its title scoped to this change, in the wiki's language", () => {
+    const all = report(["true", "not-status", "fixed"]);
+    expect(pillOf(stalePillHtml(all, "en"))).toEqual({
+      text: "3 linking pages agree with the change on 07.12",
+      title: "Checked against this page&#39;s change on 07.12 only: it says nothing about the rest of the page · Open the STALE tab",
+      none: false,
+    });
+    expect(stalePillHtml(all, "en")).toContain('class="wiki-stale-pill none settled"');
+    expect(pillOf(stalePillHtml(all, "no")).text).toBe("3 lenkende sider stemmer med endringen 07.12");
+    expect(pillOf(stalePillHtml(report(["true"]), "no")).text).toBe("1 lenkende side stemmer med endringen 07.12");
+    expect(pillOf(stalePillHtml(report(["true"]), "en")).text).toBe("1 linking page agrees with the change on 07.12");
+    for (const lang of ["en", "no"] as const) expect(pillOf(stalePillHtml(all, lang)).text).not.toMatch(/[✓⚠]/);
+    // A stale status line beside settled pages is no settled form, and English.
+    expect(pillOf(stalePillHtml(report(["true"], { hits: [hit("stale")] }), "no")).text).toBe("⚠ 1 stale status line · 1 linking page agrees with the change on 07.12");
+  });
+
+  test("verdicts unavailable: the open counts are unknown, never «agree»", () => {
+    const down = report([undefined, undefined], { verdicts: "unavailable" });
+    expect(pillOf(stalePillHtml(down)).text).toBe("⚠ linking pages to check unknown (at most 2, verdicts unavailable)");
+    expect(staleTabBadge(down).text).toBe("?");
+    const fixedDown = report(["true", "true"], { fixed: "unavailable" });
+    expect(pillOf(stalePillHtml(fixedDown)).text).not.toContain("agree");
+  });
+
+  test("the tab badge counts stale lines + out of date + unchecked; nothing open ⇒ no badge", () => {
+    expect(staleTabBadge(report([undefined, undefined, undefined])).text).toBe("3");
+    expect(staleTabBadge(report(["true", undefined, undefined])).text).toBe("2");
+    expect(staleTabBadge(report(["stale", undefined, "true"], { hits: [hit("stale")] })).text).toBe("3");
+    expect(staleTabBadge(report(["true", "not-status", "fixed"]))).toMatchObject({ text: "", title: "Nothing open" });
+    expect(staleTabBadge(report(["true", undefined])).title).toBe("1 of 2 linking pages checked against the change on 07.12");
+  });
+
+  test("the rail badge and the home: open work only, words on hover", () => {
+    const summary = {
+      pages: [
+        { relPath: "a.md", title: "A", staleLines: 0, toCheck: 3, unchecked: 2, outOfDate: 0, changed: true, lastChangeMs: AT },
+        { relPath: "b.md", title: "B", staleLines: 1, toCheck: 2, unchecked: 0, outOfDate: 1, changed: true, lastChangeMs: AT },
+        { relPath: "c.md", title: "C", staleLines: 0, toCheck: 2, unchecked: 0, outOfDate: 0, changed: true, lastChangeMs: AT },
+      ],
+      totals: { staleLines: 1, toCheck: 7, unchecked: 2, outOfDate: 1 },
+    };
+    const m = staleCountMap(summary);
+    const a = staleRailBadgeHtml(m.get("a.md"));
+    expect(a.replace(/<[^>]+>/g, "")).toBe("2");
+    expect(a).toContain('title="2 linking pages to check against the change on 07.12"');
+    expect(staleRailBadgeHtml(m.get("b.md")).replace(/<[^>]+>/g, "")).toBe("⚠ 2");
+    // All settled: no badge.
+    expect(staleRailBadgeHtml(m.get("c.md"))).toBe("");
+    // A row from a server without the open counts fails toward showing its bucket.
+    expect(staleRailBadgeHtml(staleCountMap({ pages: [{ relPath: "d.md", title: "D", staleLines: 0, toCheck: 2 }] }).get("d.md")).replace(/<[^>]+>/g, "")).toBe("2");
+    const body = staleHomeBodyHtml(summary);
+    expect(body).toContain('data-relpath="a.md"');
+    expect(body).toContain('data-relpath="b.md"');
+    expect(body).not.toContain('data-relpath="c.md"');
+    expect(body).toContain("+ 1 changed page with nothing open.");
+    expect(staleHomeLineHtml(summary).replace(/<[^>]+>/g, "")).toContain("⚠ 1 stale status line · 1 linking page out of date · 2 unchecked on 2 pages");
+  });
 });

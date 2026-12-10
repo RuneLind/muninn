@@ -16,6 +16,10 @@
  *   Stale check card), PR 3. A fix already on a live card says so instead.
  */
 import { escHtml as esc } from "./escape.ts";
+import { maskLineCodeSpans } from "../../../format/code-spans.ts";
+import { scanWikilink } from "../../../utils/wikilink-scan.ts";
+import { dateSpans } from "../../../wiki/date-dm.ts";
+import { staleOpenCounts, staleOpenState } from "../../../wiki/stale-open.ts";
 
 export interface StaleVerdictView {
   verdict: "stale" | "unsure" | "true" | "not-status" | "fixed";
@@ -50,7 +54,9 @@ export interface StaleReportView {
   changed?: boolean;
   hits?: StaleHitView[];
   staleLines?: number;
-  buckets?: { counts: Record<string, number>; linking: StaleLinkingView[] } | null;
+  buckets?: { relPath?: string; changedAtMs?: number; counts: Record<string, number>; linking: StaleLinkingView[] } | null;
+  /** Slice R (D37): what changed on the changed page (`stale-change.ts`). */
+  change?: StaleChangeView;
   verdicts?: "unavailable";
   /** The `fixed` rows could not be read: To check may still count fixed pages. */
   fixed?: "unavailable";
@@ -60,6 +66,15 @@ export interface StaleReportView {
   error?: string;
 }
 
+/** The «What changed on this page» box's data (`StaleChange` in `src/wiki/stale-change.ts`). */
+export interface StaleChangeView {
+  commits: { ms: number; subject: string }[];
+  moreCommits?: number;
+  commitsUnavailable?: boolean;
+  diff: { removed: string[]; added: string[]; more: number } | null;
+  note?: string;
+}
+
 /** The fixes a page's live Stale check card holds (`GET /api/wiki/stale?page=`). */
 export interface StaleInReviewView {
   fixes: number;
@@ -67,14 +82,67 @@ export interface StaleInReviewView {
   edits?: { kind: string; page: string; link: string; old: string }[];
 }
 
-/** The two numbers (D26): confirmed stale status lines, linking pages to check. */
+/**
+ * The page's counts (D26, slice R D35): confirmed stale status lines, the To
+ * check bucket's size, and inside it the open work — out of date (a `stale`
+ * verdict) and unchecked (none or `unsure`) — and the settled pages, `fixed`
+ * ones included (the report moves those to Changed since). With the passage
+ * verdicts unread (`verdicts`/`fixed` unavailable) the open counts are
+ * unknown ({@link openUnknown}), never a false «agree».
+ */
 export function staleCounts(r: StaleReportView | null | undefined): StalePageCounts {
-  if (!r || r.error) return { staleLines: 0, toCheck: 0 };
+  if (!r || r.error) return { staleLines: 0, toCheck: 0, unchecked: 0, outOfDate: 0 };
   const staleLines = confirmedHits(r).length;
   const inReview = Number(r.inReview?.fixes) || 0;
   const unknown = staleLinesUnknown(r.verdicts, r.hits?.length);
   const toCheck = r.buckets?.counts?.toCheck ?? 0;
-  return { staleLines, toCheck, ...(inReview ? { inReview } : {}), ...(unknown ? { verdicts: "unavailable" as const } : {}), ...(toCheckUnknown(r.fixed, toCheck) ? { fixed: "unavailable" as const } : {}) };
+  const linking = r.buckets?.linking ?? [];
+  const open = staleOpenCounts(linking.filter((l) => l.bucket === "toCheck").map((l) => l.verdict?.verdict));
+  const fixedRows = linking.filter((l) => l.bucket !== "toCheck" && l.verdict?.verdict === "fixed").length;
+  const changedAtMs = r.buckets?.changedAtMs;
+  return {
+    staleLines,
+    toCheck,
+    // A bucket count the rows do not cover counts as unchecked: fail toward showing.
+    unchecked: Math.max(open.unchecked, toCheck - open.settled - open.outOfDate),
+    outOfDate: open.outOfDate,
+    settled: open.settled + fixedRows,
+    ...(typeof changedAtMs === "number" ? { changedAtMs } : {}),
+    ...(inReview ? { inReview } : {}),
+    ...(unknown ? { verdicts: "unavailable" as const } : {}),
+    ...(toCheckUnknown(r.fixed, toCheck) ? { fixed: "unavailable" as const } : {}),
+    ...(r.verdicts === "unavailable" && toCheck > 0 ? { passages: "unavailable" as const } : {}),
+  };
+}
+
+/** The open counts (out of date, unchecked) are unknown: the passage verdicts
+ *  or the `fixed` rows could not be read, and there are pages to check. */
+export function openUnknown(c: StalePageCounts): boolean {
+  return (c.passages === "unavailable" || c.fixed === "unavailable") && c.toCheck > 0;
+}
+
+/** The open work on a page (slice R): stale status lines, linking pages out of
+ *  date and linking pages unchecked. What every badge counts. */
+export function staleOpenCount(c: StalePageCounts): number {
+  return c.staleLines + c.outOfDate + c.unchecked;
+}
+
+/** The open count as a badge shows it: «?» when any part is unknown. */
+export function staleOpenToken(c: StalePageCounts): string {
+  return c.verdicts === "unavailable" || openUnknown(c) ? "?" : String(staleOpenCount(c));
+}
+
+/** Does the count warrant a ⚠: a stale status line, a linking page out of
+ *  date, or a count that is unknown. Unchecked pages alone are work, not a warning. */
+export function staleWarns(c: StalePageCounts): boolean {
+  return c.staleLines > 0 || c.outOfDate > 0 || c.verdicts === "unavailable" || openUnknown(c);
+}
+
+const OSLO_DAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Oslo", day: "2-digit", month: "2-digit" });
+/** `DD.MM` in Oslo, the wikis' timezone. */
+export function staleDayMonth(ms: number): string {
+  const p = Object.fromEntries(OSLO_DAY.formatToParts(ms).map((x) => [x.type, x.value]));
+  return `${p.day}.${p.month}`;
 }
 
 /** The one rule for «linking pages to check unknown»: the `fixed` rows that
@@ -97,32 +165,61 @@ export function staleCountsToken(c: StalePageCounts, sep = "·"): string {
   return `${c.verdicts === "unavailable" ? "?" : c.staleLines}${sep}${c.fixed === "unavailable" ? "?" : c.toCheck}`;
 }
 
-/** Is there anything to show: a stale line, a page to check, or an unknown count. */
+/** Is there anything open to show: a stale line, a linking page out of date
+ *  or unchecked, or an unknown count. Settled pages alone are not. */
 export function staleCountsShown(c: StalePageCounts): boolean {
-  return c.staleLines + c.toCheck > 0 || c.verdicts === "unavailable";
+  return staleOpenCount(c) > 0 || c.verdicts === "unavailable" || openUnknown(c);
 }
 
 export interface StalePageCounts {
   staleLines: number;
+  /** The To check bucket's size (fixed pages out): `scripts/wiki-stale.ts` reads it. */
   toCheck: number;
+  /** To-check pages with no verdict or `unsure` (D35). */
+  unchecked: number;
+  /** To-check pages with a `stale` verdict (D35). */
+  outOfDate: number;
+  /** The page report only: To-check pages that agree (`true`, `not-status`, `fixed`). */
+  settled?: number;
+  /** When the changed page changed, for «the change on DD.MM». */
+  changedAtMs?: number;
   /** PR 3 (D31): fixes waiting in the Gardener, shown as ⧗. */
   inReview?: number;
   /** `staleLines` is unknown, not 0 ({@link staleLinesUnknown}, F11). */
   verdicts?: "unavailable";
   /** `toCheck` is an upper bound, shown as unknown ({@link toCheckUnknown}). */
   fixed?: "unavailable";
+  /** The passage verdicts could not be read: the open counts are unknown. */
+  passages?: "unavailable";
 }
 
-/** The two numbers in words (D26): «N stale status lines · M linking pages
- *  to check», with a «⚠» in front unless both are 0. The tab's head, the
- *  article pill and the wiki home all read it. The zero case names the two
- *  things counted too: «✓ nothing stale» read as a verdict on the whole page
- *  (first-screen-claims F15). */
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+/** The linking pages in words, open work first (D36); "" when there are none. */
+function linkingWords(c: StalePageCounts): string {
+  if (openUnknown(c)) return `linking pages to check unknown (at most ${c.toCheck}, verdicts unavailable)`;
+  const day = c.changedAtMs !== undefined ? staleDayMonth(c.changedAtMs) : "";
+  if (c.outOfDate) return `${plural(c.outOfDate, "linking page")} out of date${c.unchecked ? ` · ${c.unchecked} unchecked` : ""}`;
+  const against = day ? ` against the change on ${day}` : "";
+  const settled = c.settled ?? 0;
+  if (c.unchecked) return settled ? `${settled} of ${settled + c.unchecked} linking pages checked${against}` : `${plural(c.unchecked, "linking page")} to check${against}`;
+  if (settled) return `${plural(settled, "linking page")} ${settled === 1 ? "agrees" : "agree"}${day ? ` with the change on ${day}` : ""}`;
+  return "";
+}
+
+/** The counts in words, the open number first (D36): «⚠ N stale status
+ *  lines · M linking pages out of date · U unchecked», «M linking pages to
+ *  check against the change on DD.MM», «K of M linking pages checked …»,
+ *  «M linking pages agree with the change on DD.MM». A «⚠» leads only a
+ *  warning ({@link staleWarns}); «0 stale status lines» never stands beside
+ *  another count. With nothing at all, the two zeros are named: «✓ nothing
+ *  stale» read as a verdict on the whole page (first-screen-claims F15). The
+ *  tab's head, the pill's non-zero forms, the badges' hover and the home read it. */
 export function staleCountsText(c: StalePageCounts): string {
-  const lines = c.verdicts === "unavailable" ? "stale status lines unknown (verdicts unavailable)" : `${c.staleLines} stale status line${c.staleLines === 1 ? "" : "s"}`;
-  const pages = c.fixed === "unavailable" ? `linking pages to check unknown (at most ${c.toCheck}, verdicts unavailable)` : `${c.toCheck} linking page${c.toCheck === 1 ? "" : "s"} to check`;
-  const words = `${lines} · ${pages}`;
-  return c.staleLines || c.toCheck || c.verdicts === "unavailable" ? `⚠ ${words}` : words;
+  const lines = c.verdicts === "unavailable" ? "stale status lines unknown (verdicts unavailable)" : c.staleLines ? plural(c.staleLines, "stale status line") : "";
+  const words = [lines, linkingWords(c)].filter(Boolean).join(" · ");
+  if (!words) return "0 stale status lines · 0 linking pages to check";
+  return staleWarns(c) ? `⚠ ${words}` : words;
 }
 
 /** The hits a reader sees: confirmed stale only (D11). */
@@ -133,13 +230,15 @@ export function confirmedHits(r: StaleReportView): StaleHitView[] {
 /** The STALE tab's own tooltip, opening with its name (the tab is an icon); the badge's counts are added to it, never put in its place (A12). */
 export const STALE_TAB_TITLE = "Stale: what a change to this page may have made untrue elsewhere";
 
-/** The tab's count badge: «N · M», or "" when both are 0. `tabTitle` is the
- *  tab's tooltip: {@link STALE_TAB_TITLE}, then the counts when there are any. */
+/** The tab's count badge: the open work ({@link staleOpenToken}: stale status
+ *  lines, linking pages out of date and unchecked), or "" when nothing is
+ *  open. `tabTitle` is the tab's tooltip: {@link STALE_TAB_TITLE}, then the
+ *  counts in words when there are any. */
 export function staleTabBadge(r: StaleReportView | null | undefined): { text: string; title: string; tabTitle: string } {
   const c = staleCounts(r);
-  if (!staleCountsShown(c)) return { text: "", title: "Nothing stale", tabTitle: STALE_TAB_TITLE };
+  if (!staleCountsShown(c)) return { text: "", title: "Nothing open", tabTitle: STALE_TAB_TITLE };
   const title = staleCountsText(c).replace(/^⚠ /, "");
-  return { text: staleCountsToken(c, " · "), title, tabTitle: `${STALE_TAB_TITLE}\n${title}` };
+  return { text: staleOpenToken(c), title, tabTitle: `${STALE_TAB_TITLE}\n${title}` };
 }
 
 /** What the client knows beyond the report: Check's state and what it left. */
@@ -294,6 +393,130 @@ function verdictButtons(attrs: string): string {
   );
 }
 
+// ── Slice R (D37): the change, the recommendation, readable passages ─────
+
+/** A link in a passage, `start`–`end` on its text: what it shows, and whether it points at the changed page. */
+interface PassageLink {
+  start: number;
+  end: number;
+  label: string;
+  self: boolean;
+}
+
+/** A link target as a comparable path: no `\`, `#anchor`, leading `./` or `/`, or page extension; lower case. */
+const linkKey = (raw: string) =>
+  raw.replace(/\\/g, "").replace(/#.*$/, "").trim().replace(/^\.?\//, "").replace(/\.(md|mdx|html)$/i, "").toLowerCase();
+
+/** Every wikilink and markdown link in `text`. A wikilink to the changed page
+ *  is the page's own (its path or its bare stem); a markdown link is when its
+ *  file is the page's file. Labels: the link's own, else the page's title for
+ *  the changed page, else the target's stem. */
+function passageLinks(text: string, self: { relPath: string; title: string }): PassageLink[] {
+  const selfKey = linkKey(self.relPath);
+  const selfStem = selfKey.replace(/^.*\//, "");
+  const out: PassageLink[] = [];
+  for (let at = 0, m = scanWikilink(text, 0); m; at = m.end, m = scanWikilink(text, at)) {
+    const key = linkKey(m.target);
+    const isSelf = key === selfKey || key === selfStem;
+    const label = m.label?.trim() || (isSelf ? self.title : key ? stem(m.target.replace(/#.*$/, "").trim()) : m.target);
+    out.push({ start: m.index, end: m.end, label, self: isSelf });
+  }
+  for (const m of text.matchAll(/!?\[([^\]\n]*)\]\(([^)\s]*)(?:\s+"[^"\n]*")?\)/g)) {
+    const start = m.index!;
+    if (out.some((l) => start < l.end && start + m[0].length > l.start)) continue;
+    let file = m[2]!;
+    try {
+      file = decodeURIComponent(file);
+    } catch { /* keep it raw */ }
+    const key = linkKey(file);
+    const isSelf = key !== "" && key.replace(/^.*\//, "") === selfStem;
+    out.push({ start, end: start + m[0].length, label: m[1]!.trim() || file, self: isSelf });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * A passage as the reader compares it (D37): wiki and markdown links shown as
+ * their labels, the link to the changed page marked, and the dates marked by
+ * the claim rule's own date rule (`dateSpans`, `src/wiki/date-dm.ts`), read on
+ * the text with links and code spans masked as the claim rule masks them.
+ * Everything else escaped.
+ */
+export function stalePassageHtml(text: string, self: { relPath: string; title: string }): string {
+  const links = passageLinks(text, self);
+  let masked = maskLineCodeSpans(text);
+  for (const l of links) masked = masked.slice(0, l.start) + "·".repeat(l.end - l.start) + masked.slice(l.end);
+  type Span = { start: number; end: number; html: string };
+  const spans: Span[] = links.map((l) => ({
+    start: l.start,
+    end: l.end,
+    html: l.self ? `<span class="wiki-stale-self" data-stale-self>→ ${esc(l.label)}</span>` : `<span class="wiki-stale-wl">${esc(l.label)}</span>`,
+  }));
+  for (const [s, e] of dateSpans(masked)) spans.push({ start: s, end: e, html: `<span class="wiki-stale-date" data-stale-date>${esc(text.slice(s, e))}</span>` });
+  spans.sort((a, b) => a.start - b.start);
+  let html = "";
+  let at = 0;
+  for (const s of spans) {
+    if (s.start < at) continue;
+    html += esc(text.slice(at, s.start)) + s.html;
+    at = s.end;
+  }
+  return html + esc(text.slice(at));
+}
+
+const CLAIM_WORDS: Record<string, string> = { date: "a date", PR: "a PR", count: "a count" };
+
+/** Why a To-check page is listed, in one line: the claims its passages make
+ *  beside a link to the changed page, and when it last changed. */
+export function staleWhyLine(l: Pick<StaleLinkingView, "passages" | "lastChangeMs">): string {
+  const kinds = [...new Set(l.passages.map((p) => p.claim).filter((k): k is string => !!k))];
+  const said = kinds.map((k) => CLAIM_WORDS[k] ?? `a status word («${k}»)`);
+  const what = said.length ? said.slice(0, -1).join(", ") + (said.length > 1 ? " and " : "") + said[said.length - 1] : "a claim";
+  return `Names ${what} next to a link to this page` + (typeof l.lastChangeMs === "number" ? ` · last changed ${staleDayMonth(l.lastChangeMs)}` : "");
+}
+
+const CHANGE_NOTES: Record<string, string> = {
+  "uncommitted edits": "Uncommitted edits: there is no diff until they are committed.",
+  "new page": "A new page: all of its text is new in the window.",
+  "diff unavailable": "The net diff is unavailable.",
+};
+
+/** The «What changed on this page» box (D37): the commits in the window, then
+ *  the net −/+ lines from the window start to now, or a one-line note. */
+export function staleChangeHtml(change: StaleChangeView | undefined): string {
+  if (!change) return "";
+  let html = `<div class="wiki-stale-change" data-stale-change><div class="wiki-stale-k">What changed on this page (last 14 days)</div>`;
+  if (change.commitsUnavailable) html += `<div class="wiki-stale-note">The commits could not be read.</div>`;
+  else if (!change.commits.length) html += `<div class="wiki-stale-note">No commit in the window.</div>`;
+  for (const c of change.commits) {
+    html += `<div class="wiki-stale-commit" data-stale-commit><span class="wiki-stale-cdate">${esc(staleDayMonth(c.ms))}</span> <code>${esc(c.subject)}</code></div>`;
+  }
+  if (change.moreCommits) html += `<div class="wiki-stale-note">+${change.moreCommits} more ${change.moreCommits === 1 ? "commit" : "commits"}</div>`;
+  html += `<div class="wiki-stale-net"><div class="wiki-stale-k">Net change in the text</div>`;
+  const d = change.diff;
+  if (d) {
+    if (!d.removed.length && !d.added.length) html += `<div class="wiki-stale-note">No line changed outside the metadata.</div>`;
+    else {
+      html +=
+        `<div class="wiki-stale-diff" data-stale-diff>` +
+        d.removed.map((l) => `<div class="del">− ${esc(l)}</div>`).join("") +
+        d.added.map((l) => `<div class="ins">+ ${esc(l)}</div>`).join("") +
+        `</div>`;
+      if (d.more) html += `<div class="wiki-stale-note">+${d.more} more changed ${d.more === 1 ? "line" : "lines"}</div>`;
+    }
+  } else html += `<div class="wiki-stale-note" data-stale-change-note>${esc(CHANGE_NOTES[change.note ?? ""] ?? "The net diff is unavailable.")}</div>`;
+  return html + `</div></div>`;
+}
+
+/** The one recommendation's state (D37): it follows the open counts. */
+export type StaleRecState = "unknown" | "fix" | "check" | "done";
+export function staleRecState(c: StalePageCounts): StaleRecState {
+  if (openUnknown(c)) return "unknown";
+  if (c.outOfDate) return "fix";
+  if (c.unchecked) return "check";
+  return "done";
+}
+
 /**
  * The tab's two parts, built once per tab: the unsaved-verdict notice and the
  * report. A repaint replaces the report only, so the `role="alert"` node stays
@@ -310,7 +533,7 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
   const counts = staleCounts(r);
   const { toCheck } = counts;
   let html =
-    `<div class="wiki-stale-head" data-stale-lines="${counts.verdicts === "unavailable" ? "?" : counts.staleLines}" data-stale-tocheck="${counts.fixed === "unavailable" ? "?" : toCheck}">` +
+    `<div class="wiki-stale-head" data-stale-lines="${counts.verdicts === "unavailable" ? "?" : counts.staleLines}" data-stale-tocheck="${counts.fixed === "unavailable" ? "?" : toCheck}" data-stale-open="${staleOpenToken(counts)}">` +
     esc(staleCountsText(counts)) +
     `</div>`;
   if (r.verdicts === "unavailable") html += `<div class="wiki-stale-note">Verdicts are unavailable right now, so no status line shows as confirmed.</div>`;
@@ -339,39 +562,86 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
     html += `<div class="wiki-stale-note">Not changed in the last 14 days, so no linking pages to check.</div>`;
     return html;
   }
-  const byBucket = new Map<string, StaleLinkingView[]>();
-  for (const l of r.buckets.linking) byBucket.set(l.bucket, [...(byBucket.get(l.bucket) ?? []), l]);
-  html += `<div class="wiki-conn-section"><div class="wiki-conn-title">Linking pages (${r.buckets.linking.length})</div>`;
-  if (toCheck) {
-    const done = (byBucket.get("toCheck") ?? []).filter((l) => l.verdict).length;
+  html += staleChangeHtml(r.change);
+  const linking = r.buckets.linking;
+  const toCheckRows = linking.filter((l) => l.bucket === "toCheck");
+  // D35: a `fixed` page sits in Changed since on the report; it agrees.
+  const fixedRows = linking.filter((l) => l.bucket !== "toCheck" && l.verdict?.verdict === "fixed");
+  const state = staleRecState(counts);
+  const day = typeof r.buckets.changedAtMs === "number" ? staleDayMonth(r.buckets.changedAtMs) : "";
+  const total = Math.max(toCheckRows.length, toCheck) + fixedRows.length;
+  if (total || opts.checking) {
+    const done = toCheckRows.filter((l) => l.verdict).length;
     const left = opts.capLeft ?? 0;
-    html +=
+    const checkbar =
       `<div class="wiki-stale-checkbar"><button type="button" class="wiki-stale-btn primary" id="wikiStaleCheckBtn" data-stale-check data-stale-page="${esc(page)}"${opts.checking ? " disabled" : ""}>` +
       `${opts.checking ? "Checking…" : done === toCheck ? "Check again" : `Check ${toCheck - done} page${toCheck - done === 1 ? "" : "s"}`}</button>` +
       `<span class="wiki-stale-progress" id="wikiStaleProgress">${esc(opts.progress ?? (done ? `${done} of ${toCheck} checked` : ""))}</span></div>` +
       (left > 0
         ? `<div class="wiki-stale-note wiki-stale-cap" data-stale-cap="${left}">Check makes at most ${opts.capCalls ?? 10} calls at a time: ${left} page${left === 1 ? "" : "s"} still to check. Check again for the rest.</div>`
         : "");
+    // ONE recommendation, by the open counts (D37); Check's bar rides along
+    // while a page is unchecked, after an out-of-date verdict, and while it runs.
+    let rec: string;
+    if (state === "unknown") rec = `<b>Verdicts are unavailable.</b> Which linking pages agree with the change is unknown until they can be read.`;
+    else if (state === "fix") {
+      rec =
+        `<b>Fix ${plural(counts.outOfDate, "page")}.</b> ${counts.outOfDate === 1 ? "It no longer agrees" : "They no longer agree"} with this change: open the Draft fix below, then Apply or Send to Gardener.` +
+        (counts.unchecked ? ` ${counts.unchecked} still unchecked.` : "");
+    } else if (state === "check") {
+      rec = `<b>Run Check.</b> Read each passage below against the change above, or let Check read ${counts.unchecked === 1 ? "it" : `all ${counts.unchecked}`} with the same evidence.`;
+    } else {
+      rec =
+        `<b>Done.</b> ${total === 1 ? "The linking page agrees" : `All ${total} linking pages agree`} with the change${day ? ` on ${day}` : ""}. ` +
+        `This compares the links with this change only: it says nothing about whether the rest of this page is right.`;
+    }
+    const bar = state !== "done" || opts.checking || opts.progress ? checkbar : "";
+    html += `<div class="wiki-stale-rec rec-${state}" data-stale-rec="${state}"><div>${rec}</div>${bar}</div>`;
+    // The meter: agree · out of date · unchecked.
+    const settled = counts.settled ?? 0;
+    const pct = (n: number) => `${total ? Math.round((1000 * n) / total) / 10 : 0}%`;
+    html +=
+      `<div class="wiki-stale-meter" data-stale-meter="${settled}·${counts.outOfDate}·${counts.unchecked}">` +
+      `<span class="wiki-stale-meter-bar"><i class="agree" style="width:${pct(settled)}"></i><i class="out" style="width:${pct(counts.outOfDate)}"></i></span>` +
+      `<span>${settled} agree · ${counts.outOfDate} out of date · ${counts.unchecked} unchecked</span></div>`;
+  }
+
+  const card = (l: StaleLinkingView, settledCard: boolean) => {
+    let h =
+      `<div class="wiki-stale-item${settledCard ? " settled" : ""}" data-stale-linking="${esc(l.relPath)}"><div class="wiki-stale-ltitle">${pageLink(l.relPath, l.title)}</div>` +
+      `<div class="wiki-stale-why">${esc(staleWhyLine(l))}</div>`;
+    const self = { relPath: page, title: r.page?.title ?? stem(page) };
+    for (const p of l.passages.filter((x) => x.claim)) h += `<div class="wiki-stale-line"><span class="wiki-stale-ln">L${p.line}</span> ${stalePassageHtml(p.text, self)}</div>`;
+    const failed = opts.rowErrors?.[l.relPath];
+    if (failed) h += `<div class="wiki-stale-error" data-stale-row-error>Not checked: ${esc(failed)}</div>`;
+    h += verdictHtml(l.verdict, opts, `fix:linking:${l.relPath}`, {
+      attrs: `data-kind="passage" data-stale-page="${esc(page)}" data-linking="${esc(l.relPath)}"`,
+      inReview: fixInReview(r, l.relPath, page, l.verdict?.edit?.old ?? undefined),
+      pending: opts.pendingFixes?.has(staleFixKey({ kind: "passage", page, linking: l.relPath })),
+    });
+    if (l.verdict?.checkedBy !== "reader" && l.verdict?.verdict !== "fixed") h += verdictButtons(`data-kind="passage" data-stale-page="${esc(page)}" data-linking="${esc(l.relPath)}"`);
+    return h + `</div>`;
+  };
+
+  html += `<div class="wiki-conn-section"><div class="wiki-conn-title">Linking pages (${linking.length})</div>`;
+  // Out of date first, then unchecked; the settled ones folded under «Agree».
+  const rank = (l: StaleLinkingView) => (staleOpenState(l.verdict?.verdict) === "outOfDate" ? 0 : 1);
+  const openRows = toCheckRows.filter((l) => staleOpenState(l.verdict?.verdict) !== "settled").sort((a, b) => rank(a) - rank(b));
+  const agreeRows = [...toCheckRows.filter((l) => staleOpenState(l.verdict?.verdict) === "settled"), ...fixedRows];
+  if (openRows.length) html += `<div class="wiki-stale-open-list" data-bucket="toCheck">${openRows.map((l) => card(l, false)).join("")}</div>`;
+  if (agreeRows.length) {
+    html += `<details class="wiki-stale-bucket" data-bucket="agree"${openAttr(opts, "bucket:agree", false)}><summary>Agree (${agreeRows.length})</summary>${agreeRows.map((l) => card(l, true)).join("")}</details>`;
+  }
+  const byBucket = new Map<string, StaleLinkingView[]>();
+  for (const l of linking) {
+    if (l.bucket === "toCheck" || fixedRows.includes(l)) continue;
+    byBucket.set(l.bucket, [...(byBucket.get(l.bucket) ?? []), l]);
   }
   for (const b of BUCKET_ORDER) {
     const rows = byBucket.get(b) ?? [];
     if (!rows.length) continue;
-    html += `<details class="wiki-stale-bucket" data-bucket="${b}"${openAttr(opts, `bucket:${b}`, b === "toCheck")}><summary>${BUCKET_LABEL[b]} (${rows.length})</summary>`;
-    for (const l of rows) {
-      html += `<div class="wiki-stale-item" data-stale-linking="${esc(l.relPath)}"><div class="wiki-stale-ltitle">${pageLink(l.relPath, l.title)}</div>`;
-      if (b === "toCheck") {
-        for (const p of l.passages.filter((x) => x.claim)) html += `<div class="wiki-stale-line"><span class="wiki-stale-ln">L${p.line}</span> ${esc(p.text)}</div>`;
-        const failed = opts.rowErrors?.[l.relPath];
-        if (failed) html += `<div class="wiki-stale-error" data-stale-row-error>Not checked: ${esc(failed)}</div>`;
-        html += verdictHtml(l.verdict, opts, `fix:linking:${l.relPath}`, {
-          attrs: `data-kind="passage" data-stale-page="${esc(page)}" data-linking="${esc(l.relPath)}"`,
-          inReview: fixInReview(r, l.relPath, page, l.verdict?.edit?.old ?? undefined),
-          pending: opts.pendingFixes?.has(staleFixKey({ kind: "passage", page, linking: l.relPath })),
-        });
-        if (l.verdict?.checkedBy !== "reader") html += verdictButtons(`data-kind="passage" data-stale-page="${esc(page)}" data-linking="${esc(l.relPath)}"`);
-      }
-      html += `</div>`;
-    }
+    html += `<details class="wiki-stale-bucket" data-bucket="${b}"${openAttr(opts, `bucket:${b}`, false)}><summary>${BUCKET_LABEL[b]} (${rows.length})</summary>`;
+    for (const l of rows) html += `<div class="wiki-stale-item" data-stale-linking="${esc(l.relPath)}"><div class="wiki-stale-ltitle">${pageLink(l.relPath, l.title)}</div></div>`;
     html += `</details>`;
   }
   return html + `</div>`;
@@ -415,6 +685,29 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-btn[disabled] { opacity: 0.6; cursor: progress; }
     .wiki-stale-checkbar { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
     .wiki-stale-progress { font-size: 11.5px; color: var(--text-dim); }
+    .wiki-stale-change { font-size: 12px; color: var(--text-secondary); padding: 8px 10px; margin: 4px 0 8px; border-radius: 7px; background: var(--bg-surface); border: 1px solid var(--border-primary); overflow-wrap: anywhere; }
+    .wiki-stale-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-faint); margin-bottom: 3px; }
+    .wiki-stale-commit { line-height: 1.5; }
+    .wiki-stale-commit code { font-size: 11.5px; }
+    .wiki-stale-cdate { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    .wiki-stale-net { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-primary); }
+    .wiki-stale-diff { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; line-height: 1.45; }
+    .wiki-stale-diff .del { color: var(--status-error); }
+    .wiki-stale-diff .ins { color: var(--status-success); }
+    .wiki-stale-rec { font-size: 12px; color: var(--text-secondary); padding: 8px 10px; margin: 0 0 8px; border-radius: 7px; line-height: 1.5; border: 1px solid color-mix(in srgb, var(--status-warning) 45%, transparent); background: color-mix(in srgb, var(--status-warning) 8%, transparent); }
+    .wiki-stale-rec b { color: var(--text-primary); }
+    .wiki-stale-rec.rec-done { border-color: var(--border-primary); background: transparent; color: var(--text-dim); }
+    .wiki-stale-rec .wiki-stale-checkbar { margin: 6px 0 0; }
+    .wiki-stale-meter { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 11.5px; color: var(--text-dim); }
+    .wiki-stale-meter-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--border-primary); overflow: hidden; display: flex; }
+    .wiki-stale-meter-bar i { display: block; height: 100%; }
+    .wiki-stale-meter-bar i.agree { background: var(--status-success); }
+    .wiki-stale-meter-bar i.out { background: var(--status-warning); }
+    .wiki-stale-item.settled { opacity: 0.7; }
+    .wiki-stale-why { font-size: 11px; color: var(--text-faint); margin: 1px 0 3px; }
+    .wiki-stale-wl { color: var(--accent-light); }
+    .wiki-stale-self { color: var(--text-primary); background: color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 3px; padding: 0 2px; }
+    .wiki-stale-date { color: var(--status-warning); font-weight: 600; }
     .wiki-stale-bucket { margin: 6px 0; }
     .wiki-stale-bucket > summary { font-size: 12px; font-weight: 600; color: var(--text-muted); cursor: pointer; padding: 3px 0; }
   `;

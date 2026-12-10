@@ -21,6 +21,7 @@
  */
 import path from "node:path";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
+import { dateDMSpan, isoDaySpan } from "./date-dm.ts";
 import { classifyPageChange, newestEditAtOrBefore, pageOwnHistories, readCommitTexts, type OwnCommit, type PageChangeVerdict, type TouchRecord } from "./git-dates.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { stateExemptLines } from "./lint-state.ts";
@@ -28,6 +29,8 @@ import { normalizeRelPath } from "./rel-path.ts";
 import { extractWikilinks, WIKILINK_RE, wikilinkTarget } from "./wikilinks.ts";
 import { extractMarkdownLinks, markdownLinkSpans, resolveMarkdownTargets, type PlanStatus, type WikiIndex, type WikiPageMeta } from "./store.ts";
 import type { LintFinding } from "./lint.ts";
+
+export { hasDateDM } from "./date-dm.ts";
 
 export const STALE_LINT_CHECKS = ["status-line"] as const;
 
@@ -511,54 +514,6 @@ const BARE_ITEM_TAIL_MAX = 30;
  *  three spaces of indent; group 1 is its level, group 2 its text. */
 const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 
-/**
- * A `D.M` date (F2; the class-check rule, stated in `src/wiki/CLAUDE.md`). D and
- * M are a whole number token's two parts (no digit or `.` before, no digit
- * after: `1.2.3` and `D.2.1` hold none), 1–31 and 1–12. `D.M.YYYY` is a date whatever precedes it. Otherwise
- * it is no date when followed by `.digit`, `%`, `+`, `×`, a letter, a unit word
- * after a space or a range to one (`9.5–10.6 min`), or, when D or M has one
- * digit, `-letter` (`4.4-versjon`; `08.09-sakene` is a date); when glued to a
- * letter or a letter-hyphen before it (`v1.2`, `GPT‑5.6`); when one space after
- * a whole version word (`section 4.2`, `art. 13.1`); or, both single digits,
- * one space after a capitalised word (`Opus 4.6`, `CDM 4.4`, `S4 2.1`).
- * Accepted: `bun 1.3`, `Node 22.12`, `sedVer 4.4` read as dates; `Mandag 4.6`
- * as a version. A missed date is a missed stale passage, a false one costs
- * one on-demand check.
- */
-const DM_RE = /(?<![\p{N}.])(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])(\.\d{4})?(?![\p{N}]|\.\p{N})/gu;
-/** The units a space may separate from the number: kept from fix round 2. */
-const DM_UNITS = "%|×|x|ms|s|sek|sec|min|minutter|minutes|h|t|timer|hours|kB|KB|MB|GB|TB|k|oz|px|pt|em|rem";
-const DM_AFTER = new RegExp(`^(?:\\s*[–—-]\\s*\\d+(?:[.,]\\d+)?)?(?:[\\p{L}%+×]|\\s+(?:${DM_UNITS})(?![\\p{L}\\p{N}]))`, "u");
-/** `-letter` after the match, past the same optional range: excludes only a single-digit day or month. */
-const DM_AFTER_HYPHEN_WORD = /^(?:\s*[–—-]\s*\d+(?:[.,]\d+)?)?[-‐‑]\p{L}/u;
-/** Glued on the left: a letter, or a letter and a hyphen (`GPT‑5.6`). */
-const DM_GLUED = /(?:\p{L}|\p{L}[-‐‑])$/u;
-/** A version word one space before, as a whole word only (`over 3.10` is a date). */
-const DM_VERSION_WORD = /(?<![\p{L}\p{N}])(?:version|versjon|ver|v|section|seksjon|kapittel|kap\.|art\.|artikkel) $/iu;
-/** A word one space before that starts with a capital or is caps and
- *  digits: `Opus`, `CDM`, `S4`, `5G`. */
-const DM_CAPITAL_WORD = /(?<![\p{L}\p{N}])(?:\p{Lu}[\p{L}\p{N}]*|[\p{Lu}\p{N}]*\p{Lu}[\p{Lu}\p{N}]*) $/u;
-
-export function hasDateDM(text: string): boolean {
-  return dateDMSpan(text) !== null;
-}
-
-/** The first `D.M` date in `text` per {@link hasDateDM}, as `[start, end]`. */
-function dateDMSpan(text: string): [number, number] | null {
-  for (const m of text.matchAll(DM_RE)) {
-    const span: [number, number] = [m.index!, m.index! + m[0].length];
-    if (m[3]) return span; // a year, whatever precedes it
-    const after = text.slice(m.index! + m[0].length);
-    if (DM_AFTER.test(after)) continue;
-    if ((m[1]!.length === 1 || m[2]!.length === 1) && DM_AFTER_HYPHEN_WORD.test(after)) continue;
-    const before = text.slice(0, m.index);
-    if (DM_GLUED.test(before) || DM_VERSION_WORD.test(before)) continue;
-    if (m[1]!.length === 1 && m[2]!.length === 1 && DM_CAPITAL_WORD.test(before)) continue;
-    return span;
-  }
-  return null;
-}
-
 const spanOf = (re: RegExp) => (t: string): [number, number] | null => {
   const m = re.exec(t);
   return m ? [m.index, m.index + m[0].length] : null;
@@ -569,7 +524,7 @@ const spanOf = (re: RegExp) => (t: string): [number, number] | null => {
  *  «N of M» count. */
 const CLAIMS: readonly (readonly [string, (text: string) => [number, number] | null])[] = [
   ["date", dateDMSpan],
-  ["date", spanOf(/(?<![\p{N}])20\d\d-[01]\d-[0-3]\d(?![\p{N}])/u)],
+  ["date", isoDaySpan],
   ["PR", spanOf(/(?<![\p{L}\p{N}&/#])#\d{2,}(?![\p{N}])|(?<![\p{L}\p{N}])PR[ -]?#?\d+(?![\p{N}])/u)],
   ["count", spanOf(/(?<![\p{L}\p{N}])\d+ (?:of|av) \d+(?![\p{N}])/u)],
 ];

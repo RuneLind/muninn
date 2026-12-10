@@ -340,11 +340,13 @@ test("Still true writes a reader row that survives a reload, and the count drops
   await openHub(p);
   await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
   await p.locator('[data-stale-hit] [data-stale-verdict="true"]').click();
-  await expect(p.locator("#wikiStaleCount")).toHaveText("0 · 1");
+  await expect(p.locator("#wikiStaleCount")).toHaveText("1");
   await p.reload();
-  await expect(p.locator("#wikiStaleCount")).toHaveText("0 · 1");
+  await expect(p.locator("#wikiStaleCount")).toHaveText("1");
   await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
-  await expect(p.locator("#staleBody")).not.toContainText(CONFIRMED_LINE);
+  // The line is no stale status line any more (slice R: it still shows in «What changed», as a diff line).
+  await expect(p.locator("#staleBody .wiki-stale-head")).toBeVisible();
+  await expect(p.locator("#staleBody [data-stale-hit]")).toHaveCount(0);
   const rows = await sql!`SELECT verdict, checked_by FROM wiki_stale_verdicts WHERE wiki = ${WIKI} AND kind = 'status-line'`;
   expect(rows.map((r) => ({ ...r }))).toEqual([{ verdict: "true", checked_by: "reader" }]);
 });
@@ -384,7 +386,7 @@ test("a read-only root keeps the tab, and Check and the verdict buttons send not
   await openHub(p, BASE, RO_WIKI);
   const tab = p.locator('.wiki-conn-tab[data-conntab="stale"]');
   await expect(tab).toBeVisible();
-  await expect(p.locator("#wikiStaleCount")).toHaveText("1 · 1");
+  await expect(p.locator("#wikiStaleCount")).toHaveText("2");
   await tab.click();
   await expect(p.locator("#staleBody")).toContainText(CONFIRMED_LINE);
   await p.locator("#wikiStaleCheckBtn").click();

@@ -64,8 +64,19 @@ const NEAR_LINE = "- [[p]] is a draft still";
 const HUB2_LINE = "- [[p]] is blocked now";
 
 /** hub.md: 6 confirmed stale lines (the twins count twice) and 1 page to check. */
-const HUB_TEXT = "⚠ 6 stale status lines · 1 linking page to check";
-const HUB2_TEXT = "⚠ 1 stale status line · 0 linking pages to check";
+/** The spec's «now»: the hubs change a day before it. */
+const NOW = Date.now();
+/** `DD.MM` in Oslo, as the pill dates a change (slice R, D36). */
+const ddmm = (ms: number) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Oslo", day: "2-digit", month: "2-digit" }).formatToParts(ms).map((x) => [x.type, x.value]));
+  return `${p.day}.${p.month}`;
+};
+const CHANGED = ddmm(NOW - DAY);
+const HUB_TEXT = `⚠ 6 stale status lines · 1 linking page to check against the change on ${CHANGED}`;
+/** hub2.md is not a changed page: its stale line alone, never «0 linking pages» beside it. */
+const HUB2_TEXT = "⚠ 1 stale status line";
+/** hub3.md: a changed page with three To-check linking pages (slice R's acceptance test). */
+const HUB3_LINKS = ["notes/h3a.md", "notes/h3b.md", "notes/h3c.md"];
 
 const page = (title: string, body: string, extra = "") => `---\ntitle: ${title}\n${extra}---\n\n${body}\n`;
 
@@ -140,8 +151,10 @@ test.beforeAll(async () => {
   await writeFile(path.join(botsRoot, BOT, "CLAUDE.md"), "# e2e stale counts bot\n");
   await writeFile(path.join(botsRoot, BOT, "config.json"), JSON.stringify({ connector: "claude-cli" }));
 
-  const now = Date.now();
+  const now = NOW;
   git(["init", "-q", "-b", "main"]);
+  await write("hub3.md", page("Hub three", "First."));
+  for (const l of HUB3_LINKS) await write(l, page(l, "The pin in [[hub3]] landed on 23.05."));
   await write("plans/p.md", page("P", "The plan.", "plan_status: shipped\n"));
   await write("plans/q.md", page("Q", "The other plan.", "plan_status: shipped\n"));
   await write("notes/old.md", page("Old", "The pin in [[hub]] landed on 23.05."));
@@ -176,6 +189,7 @@ test.beforeAll(async () => {
       ].join("\n"),
     ),
   );
+  await write("hub3.md", page("Hub three", "The third hub moved the pin to 18.06."));
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "hub: the pin moves"], now - DAY);
 
@@ -282,15 +296,16 @@ async function holdReport(p: Page, rel: string): Promise<() => void> {
 
 test("the pill, the rail badge, the marks and the home show the STALE tab's numbers (D26, D21)", async ({ page: p }) => {
   await open(p, "hub.md", "The pin moved.");
-  await expect(p.locator("#wikiStaleCount")).toHaveText("6 · 1");
+  // Slice R: the badges count open work — 6 stale lines and 1 unchecked page.
+  await expect(p.locator("#wikiStaleCount")).toHaveText("7");
   await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
   const head = p.locator("#staleBody .wiki-stale-head");
   await expect(head).toHaveText(HUB_TEXT);
   // The tab lists all six confirmed lines, the unmarked ones included.
   await expect(p.locator("#staleBody [data-stale-hit]")).toHaveCount(6);
   await expect(pill(p)).toHaveText(HUB_TEXT);
-  await expect(railBadge(p, "hub.md")).toHaveText("⚠ 6 · 1");
-  await expect(railBadge(p, "hub2.md")).toHaveText("⚠ 1 · 0");
+  await expect(railBadge(p, "hub.md")).toHaveText("⚠ 7");
+  await expect(railBadge(p, "hub2.md")).toHaveText("⚠ 1");
   // Four marks: two list items, a paragraph line and a table row. The near
   // line beats its decoy (exact over superset); the twins tie, so neither is
   // marked; nor are unconfirmed lines.
@@ -304,9 +319,10 @@ test("the pill, the rail badge, the marks and the home show the STALE tab's numb
 
   // The home: the line's totals and the Stale tab's rows say the same.
   await p.goto(`${BASE}/wiki?wiki=${WIKI}`);
-  await expect(p.locator("#wikiStaleHome [data-stale-home-totals]")).toHaveText("⚠ 7 stale status lines · 1 linking page to check on 2 pages");
+  // hub3.md's three unchecked pages count too, until the next test settles them.
+  await expect(p.locator("#wikiStaleHome [data-stale-home-totals]")).toHaveText("⚠ 7 stale status lines · 4 linking pages to check on 3 pages");
   // On the home no page report exists: the rail's badges come from the summary alone.
-  await expect(railBadge(p, "hub.md")).toHaveText("⚠ 6 · 1");
+  await expect(railBadge(p, "hub.md")).toHaveText("⚠ 7");
   await p.locator("#wikiStaleHome [data-stale-home-open]").click();
   await expect(p.locator('.wiki-tab[data-tab="stale"]')).toHaveClass(/\bactive\b/);
   await expect(p.locator('.wiki-stale-home-row[data-relpath="hub.md"] .wiki-stale-home-counts')).toHaveText(HUB_TEXT);
@@ -315,6 +331,51 @@ test("the pill, the rail badge, the marks and the home show the STALE tab's numb
   await p.locator('.wiki-stale-home-row[data-relpath="hub2.md"]').click();
   await expect(p.locator(".wiki-article")).toContainText("The second hub.");
   await expect(pill(p)).toHaveText(HUB2_TEXT);
+});
+
+// Slice R's named acceptance test (D35–D37): a reader verdict lowers the
+// open count on every surface, and a page whose linking pages all agree
+// shows the settled form and «Done».
+test("marking linking pages Still true lowers the pill and the badge, and all settled reads «agree» and «Done»", async ({ page: p }) => {
+  await open(p, "hub3.md", "The third hub moved");
+  await expect(pill(p)).toHaveText(`3 linking pages to check against the change on ${CHANGED}`);
+  await expect(p.locator("#wikiStaleCount")).toHaveText("3");
+  await expect(railBadge(p, "hub3.md")).toHaveText("3");
+  await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+  const body = p.locator("#staleBody");
+  // What changed on this page: its commit and the net −/+ lines.
+  await expect(body.locator("[data-stale-change] [data-stale-commit]")).toHaveText([`${CHANGED} hub: the pin moves`]);
+  await expect(body.locator("[data-stale-diff] .del")).toHaveText(["− First."]);
+  await expect(body.locator("[data-stale-diff] .ins")).toHaveText(["+ The third hub moved the pin to 18.06."]);
+  await expect(body.locator("[data-stale-rec]")).toHaveAttribute("data-stale-rec", "check");
+  // A passage reads as the reader compares it: the link to this page by title, the date marked.
+  const a = body.locator(`[data-stale-linking="${HUB3_LINKS[0]}"]`);
+  await expect(a.locator("[data-stale-self]")).toHaveText("→ Hub three");
+  await expect(a.locator("[data-stale-date]")).toHaveText("23.05");
+  await expect(a.locator(".wiki-stale-why")).toContainText("Names a date next to a link to this page");
+
+  await a.locator('[data-stale-verdict="true"]').click();
+  await expect(pill(p)).toHaveText(`1 of 3 linking pages checked against the change on ${CHANGED}`);
+  await expect(p.locator("#wikiStaleCount")).toHaveText("2");
+  await expect(railBadge(p, "hub3.md")).toHaveText("2");
+  await expect(body.locator('[data-bucket="agree"] > summary')).toHaveText("Agree (1)");
+  await expect(body.locator("[data-stale-meter]")).toHaveAttribute("data-stale-meter", "1·0·2");
+
+  for (const rel of HUB3_LINKS.slice(1)) {
+    await body.locator(`[data-stale-linking="${rel}"] [data-stale-verdict="not-status"]`).click();
+    await expect(body.locator(`.wiki-stale-open-list [data-stale-linking="${rel}"]`)).toHaveCount(0);
+  }
+  await expect(pill(p)).toHaveText(`3 linking pages agree with the change on ${CHANGED}`);
+  await expect(pill(p)).toHaveClass(/\bsettled\b/);
+  await expect(pill(p)).not.toContainText(/[✓⚠]/);
+  await expect(p.locator("#wikiStaleCount")).toHaveText("");
+  await expect(railBadge(p, "hub3.md")).toHaveCount(0);
+  await expect(body.locator("[data-stale-rec]")).toHaveAttribute("data-stale-rec", "done");
+  await expect(body.locator("[data-stale-rec]")).toContainText(`Done. All 3 linking pages agree with the change on ${CHANGED}. This compares the links with this change only`);
+  // The home no longer lists it.
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}&view=stale`);
+  await expect(p.locator('.wiki-stale-home-row[data-relpath="hub.md"]')).toBeVisible();
+  await expect(p.locator('.wiki-stale-home-row[data-relpath="hub3.md"]')).toHaveCount(0);
 });
 
 /** Hold the Stale check's report for `rel` until `gate`; with `fail`, answer it with a page that is no JSON. */

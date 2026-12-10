@@ -53,6 +53,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/wiki/digest.ts", "features"],
   ["src/wiki/discuss-engine.ts", "features"], // Discuss's fenced one-shot; both entry points (pane, /chat) call it
   ["src/wiki/integrate-oneshot.ts", "features"],
+  ["src/wiki/stale-change.ts", "features"], // reads stale-confirm's bounded git log
   ["src/wiki/stale-confirm.ts", "features"],
   ["src/wiki/stale-fix-verdicts.ts", "features"], // imports stale-confirm's verdict keys; only routes import it
   ["src/wiki/work-map/", "features"],

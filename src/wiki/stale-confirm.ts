@@ -489,6 +489,15 @@ export async function commitSubjectsSince(root: string, relPath: string, sinceMs
   return out;
 }
 
+/** `relPath`'s commits authored from `sinceMs` (the window start, as
+ *  `isChangedPage` reads it) to `untilMs`, newest first, with their dates:
+ *  the STALE tab's «What changed» box (slice R, D37). The same one bounded
+ *  `git log` as {@link commitSubjectsSince}; null when it fails. */
+export async function commitLogSince(root: string, relPath: string, sinceMs: number, untilMs: number): Promise<{ ms: number; subject: string }[] | null> {
+  const all = await readCommitLog(root, relPath);
+  return all === null ? null : all.filter((c) => c.ms >= sinceMs && c.ms <= untilMs);
+}
+
 /** One request's `git log` reads, by root and page: Check reads the changed
  *  page's log once for all its calls. */
 export type SubjectsMemo = Map<string, Promise<{ ms: number; subject: string }[] | null>>;
