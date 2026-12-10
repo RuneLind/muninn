@@ -16,7 +16,8 @@
  *   Stale check card), PR 3. A fix already on a live card says so instead.
  */
 import { escHtml as esc } from "./escape.ts";
-import { maskLineCodeSpans } from "../../../format/code-spans.ts";
+import { lineCodeSpanRanges, maskLineCodeSpans } from "../../../format/code-spans.ts";
+import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { scanWikilink } from "../../../utils/wikilink-scan.ts";
 import { dateSpans } from "../../../wiki/date-dm.ts";
 import { staleOpenCounts, staleOpenState } from "../../../wiki/stale-open.ts";
@@ -395,73 +396,183 @@ function verdictButtons(attrs: string): string {
 
 // ── Slice R (D37): the change, the recommendation, readable passages ─────
 
-/** A link in a passage, `start`–`end` on its text: what it shows, and whether it points at the changed page. */
+/** A link in a passage, `start`–`end` on its text: what it shows, and
+ *  whether it points at the changed page. A markdown link shows its label
+ *  from the text (`labelStart`–`labelEnd`, dates marked, as the claim rule
+ *  reads a label); any other shows `label`. `mask` is the part the claim rule
+ *  blanks before it reads dates. `cut`: a link a `…` window edge cut off. */
 interface PassageLink {
   start: number;
   end: number;
   label: string;
+  labelStart?: number;
+  labelEnd?: number;
   self: boolean;
+  cut?: boolean;
+  mask: [number, number];
 }
 
-/** A link target as a comparable path: no `\`, `#anchor`, leading `./` or `/`, or page extension; lower case. */
+const CUT = "…";
+
+/** A wikilink target as a comparable path: no `\`, `#anchor`, leading `./` or `/`, or page extension; lower case. */
 const linkKey = (raw: string) =>
   raw.replace(/\\/g, "").replace(/#.*$/, "").trim().replace(/^\.?\//, "").replace(/\.(md|mdx|html)$/i, "").toLowerCase();
 
-/** Every wikilink and markdown link in `text`. A wikilink to the changed page
- *  is the page's own (its path or its bare stem); a markdown link is when its
- *  file is the page's file. Labels: the link's own, else the page's title for
- *  the changed page, else the target's stem. */
-function passageLinks(text: string, self: { relPath: string; title: string }): PassageLink[] {
+/** A page path without its `.md`/`.mdx`, as the index keys it. */
+const pageKey = (relPath: string) => normalizeRelPath(relPath).replace(/^\/+/, "").replace(/\.mdx?$/, "");
+
+/** A markdown link target as the backlink graph reads it (`extractMarkdownLinks`
+ *  + `resolveMarkdownTargets`): title and `#anchor` dropped, decoded, joined
+ *  from the linking page's folder; null for a scheme or `//` URL, an absolute
+ *  path, a same-page anchor, a target that is not `.md`/`.mdx`, or one that
+ *  escapes the root. */
+function markdownTargetKey(raw: string, fromRelPath: string): string | null {
+  let t = raw.trim();
+  const sp = t.search(/\s/);
+  if (sp !== -1) t = t.slice(0, sp);
+  const hash = t.indexOf("#");
+  if (hash === 0) return null;
+  if (hash > 0) t = t.slice(0, hash);
+  if (!t || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(t) || t.startsWith("/")) return null;
+  try {
+    t = decodeURIComponent(t);
+  } catch { /* keep it raw */ }
+  if (!/\.mdx?$/i.test(t)) return null;
+  const slash = fromRelPath.lastIndexOf("/");
+  const joined = normalizeRelPath(slash > 0 ? `${fromRelPath.slice(0, slash)}/${t}` : t);
+  if (joined === ".." || joined.startsWith("../")) return null;
+  return joined.replace(/\.mdx?$/, "");
+}
+
+/** From `open` (the `(` after `]`), the end of a markdown target with
+ *  balanced parentheses (`a_(b)_c`): the index past its `)`, -1 when the
+ *  text ends first, -2 at a code span (masked to `\n`): no link there. */
+function targetEnd(cm: string, open: number): number {
+  let depth = 0;
+  for (let k = open; k < cm.length; k++) {
+    const ch = cm[k];
+    if (ch === "\n") return -2;
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return k + 1;
+  }
+  return -1;
+}
+
+/** Every link in `text`, read on the code-masked text (`cm`), so a link in a
+ *  code span is none. A wikilink to the changed page is the page's own (its
+ *  path, its bare stem or its title); a markdown link is when it resolves,
+ *  from `fromRelPath`'s folder, to the page's own file. A link the window's
+ *  `…` cut off at either end is a chip that names no page. Labels: the link's
+ *  own, else the page's title for the changed page, else the target's stem. */
+function passageLinks(text: string, cm: string, self: { relPath: string; title: string }, fromRelPath: string): PassageLink[] {
   const selfKey = linkKey(self.relPath);
   const selfStem = selfKey.replace(/^.*\//, "");
+  const selfTitle = self.title.trim().toLowerCase();
+  const selfPage = pageKey(self.relPath);
   const out: PassageLink[] = [];
-  for (let at = 0, m = scanWikilink(text, 0); m; at = m.end, m = scanWikilink(text, at)) {
+  const free = (s: number, e: number) => !out.some((l) => s < l.end && e > l.start);
+  for (let at = 0, m = scanWikilink(cm, 0); m; at = m.end, m = scanWikilink(cm, at)) {
     const key = linkKey(m.target);
-    const isSelf = key === selfKey || key === selfStem;
+    const isSelf = key !== "" && (key === selfKey || (!key.includes("/") && (key === selfStem || key === selfTitle)));
     const label = m.label?.trim() || (isSelf ? self.title : key ? stem(m.target.replace(/#.*$/, "").trim()) : m.target);
-    out.push({ start: m.index, end: m.end, label, self: isSelf });
+    out.push({ start: m.index, end: m.end, label, self: isSelf, mask: [m.index, m.end] });
   }
-  for (const m of text.matchAll(/!?\[([^\]\n]*)\]\(([^)\s]*)(?:\s+"[^"\n]*")?\)/g)) {
-    const start = m.index!;
-    if (out.some((l) => start < l.end && start + m[0].length > l.start)) continue;
-    let file = m[2]!;
+  // A wikilink the window cut: `…tail|label]]` at the head, `[[target|lab…` at the tail.
+  const head = text.startsWith(CUT) ? /^…([^[\]\n]*)\]\]/.exec(cm) : null;
+  if (head && free(1, head[0].length)) {
+    const [t, l] = head[1]!.split("|", 2);
+    out.push({ start: 1, end: head[0].length, label: l?.trim() || t!.replace(/^.*\//, "").trim() || CUT, self: false, cut: true, mask: [1, head[0].length] });
+  }
+  if (text.endsWith(CUT)) {
+    const open = cm.lastIndexOf("[[");
+    const end = text.length - CUT.length;
+    if (open !== -1 && open < end && !/[\]\n]/.test(cm.slice(open + 2, end)) && free(open, end)) {
+      const [t, l] = cm.slice(open + 2, end).split("|", 2);
+      out.push({ start: open, end, label: l?.trim() || t!.replace(/^.*\//, "").trim() || CUT, self: false, cut: true, mask: [open, end] });
+    }
+  }
+  // Markdown links: `[label](target)`, `![alt](src)`, a head cut `…label](target)`, a tail cut `[label](targ…`.
+  const md = (start: number, labelStart: number, close: number) => {
+    const te = targetEnd(cm, close + 1);
+    if (te === -2) return;
+    const cut = te === -1;
+    if (cut && !text.endsWith(CUT)) return;
+    const end = cut ? text.length - CUT.length : te;
+    if (end <= close + 1 || !free(start, end)) return;
+    const raw = text.slice(close + 2, cut ? end : end - 1);
+    let file = raw;
     try {
       file = decodeURIComponent(file);
     } catch { /* keep it raw */ }
-    const key = linkKey(file);
-    const isSelf = key !== "" && key.replace(/^.*\//, "") === selfStem;
-    out.push({ start, end: start + m[0].length, label: m[1]!.trim() || file, self: isSelf });
+    const key = cut ? null : markdownTargetKey(raw, fromRelPath);
+    let ls = labelStart;
+    let le = close;
+    while (ls < le && /\s/.test(text[ls]!)) ls++;
+    while (le > ls && /\s/.test(text[le - 1]!)) le--;
+    out.push({ start, end, label: file.trim() || CUT, labelStart: ls, labelEnd: le, self: key !== null && key === selfPage, cut, mask: [close, end] });
+  };
+  if (text.startsWith(CUT)) {
+    const h = /^…([^[\]]*)\]\(/.exec(cm);
+    if (h) md(1, 1, h[0].length - 2);
+  }
+  for (const m of cm.matchAll(/!?\[([^[\]]*)\]\(/g)) {
+    const start = m.index!;
+    const open = start + (m[0][0] === "!" ? 1 : 0);
+    md(start, open + 1, open + 1 + m[1]!.length);
   }
   return out.sort((a, b) => a.start - b.start);
 }
 
 /**
  * A passage as the reader compares it (D37): wiki and markdown links shown as
- * their labels, the link to the changed page marked, and the dates marked by
- * the claim rule's own date rule (`dateSpans`, `src/wiki/date-dm.ts`), read on
- * the text with links and code spans masked as the claim rule masks them.
+ * their labels, the link to the changed page marked, code spans shown as code,
+ * and the dates marked by the claim rule's own date rule (`dateSpans`,
+ * `src/wiki/date-dm.ts`) on the text masked as the claim rule masks it
+ * (`passageClaimSpan`, `src/wiki/stale.ts`): code spans, whole wikilinks and a
+ * markdown link's `](target)`, so a date in a markdown label is marked. A link
+ * the window cut off is masked whole: on the full line it was one.
+ * `fromRelPath` is the linking page, which a relative link resolves from.
  * Everything else escaped.
  */
-export function stalePassageHtml(text: string, self: { relPath: string; title: string }): string {
-  const links = passageLinks(text, self);
-  let masked = maskLineCodeSpans(text);
-  for (const l of links) masked = masked.slice(0, l.start) + "·".repeat(l.end - l.start) + masked.slice(l.end);
-  type Span = { start: number; end: number; html: string };
-  const spans: Span[] = links.map((l) => ({
-    start: l.start,
-    end: l.end,
-    html: l.self ? `<span class="wiki-stale-self" data-stale-self>→ ${esc(l.label)}</span>` : `<span class="wiki-stale-wl">${esc(l.label)}</span>`,
+export function stalePassageHtml(text: string, self: { relPath: string; title: string }, fromRelPath = ""): string {
+  const cm = maskLineCodeSpans(text);
+  const links = passageLinks(text, cm, self, fromRelPath);
+  let masked = cm;
+  for (const { mask: [s, e] } of links) masked = masked.slice(0, s) + "·".repeat(e - s) + masked.slice(e);
+  const marks: { start: number; end: number; html: string }[] = dateSpans(masked).map(([s, e]) => ({
+    start: s,
+    end: e,
+    html: `<span class="wiki-stale-date" data-stale-date>${esc(text.slice(s, e))}</span>`,
   }));
-  for (const [s, e] of dateSpans(masked)) spans.push({ start: s, end: e, html: `<span class="wiki-stale-date" data-stale-date>${esc(text.slice(s, e))}</span>` });
-  spans.sort((a, b) => a.start - b.start);
+  for (const r of lineCodeSpanRanges(text)) {
+    let inner = text.slice(r.start + r.runLen, r.end - r.runLen);
+    if (inner.length > 2 && inner.startsWith(" ") && inner.endsWith(" ") && inner.trim()) inner = inner.slice(1, -1);
+    marks.push({ start: r.start, end: r.end, html: `<code class="wiki-stale-code">${esc(inner)}</code>` });
+  }
+  marks.sort((a, b) => a.start - b.start);
+  /** `text[a, b)` escaped, with its code spans and dates. */
+  const plain = (a: number, b: number) => {
+    let html = "";
+    let at = a;
+    for (const m of marks) {
+      if (m.start < at || m.end > b) continue;
+      html += esc(text.slice(at, m.start)) + m.html;
+      at = m.end;
+    }
+    return html + esc(text.slice(at, b));
+  };
   let html = "";
   let at = 0;
-  for (const s of spans) {
-    if (s.start < at) continue;
-    html += esc(text.slice(at, s.start)) + s.html;
-    at = s.end;
+  for (const l of links) {
+    if (l.start < at) continue;
+    const label = l.labelStart !== undefined && l.labelEnd! > l.labelStart ? plain(l.labelStart, l.labelEnd!) : esc(l.label);
+    html += plain(at, l.start);
+    html += l.self
+      ? `<span class="wiki-stale-self" data-stale-self>→ ${label}</span>`
+      : `<span class="wiki-stale-wl${l.cut ? " wiki-stale-cut" : ""}">${label}</span>`;
+    at = l.end;
   }
-  return html + esc(text.slice(at));
+  return html + plain(at, text.length);
 }
 
 const CLAIM_WORDS: Record<string, string> = { date: "a date", PR: "a PR", count: "a count" };
@@ -674,7 +785,7 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
       `<div class="wiki-stale-item${settledCard ? " settled" : ""}" data-stale-linking="${esc(l.relPath)}"><div class="wiki-stale-ltitle">${pageLink(l.relPath, l.title)}</div>` +
       `<div class="wiki-stale-why">${esc(staleWhyLine(l))}</div>`;
     const self = { relPath: page, title: r.page?.title ?? stem(page) };
-    for (const p of l.passages.filter((x) => x.claim)) h += `<div class="wiki-stale-line"><span class="wiki-stale-ln">L${p.line}</span> ${stalePassageHtml(p.text, self)}</div>`;
+    for (const p of l.passages.filter((x) => x.claim)) h += `<div class="wiki-stale-line"><span class="wiki-stale-ln">L${p.line}</span> ${stalePassageHtml(p.text, self, l.relPath)}</div>`;
     const failed = opts.rowErrors?.[l.relPath];
     if (failed) h += `<div class="wiki-stale-error" data-stale-row-error>Not checked: ${esc(failed)}</div>`;
     h += verdictHtml(l.verdict, opts, `fix:linking:${l.relPath}`, {
@@ -771,6 +882,7 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-wl { color: var(--accent-light); }
     .wiki-stale-self { color: var(--text-primary); background: color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 3px; padding: 0 2px; }
     .wiki-stale-date { color: var(--status-warning); font-weight: 600; }
+    .wiki-stale-code { font-family: var(--font-mono, monospace); font-size: 0.92em; }
     .wiki-stale-bucket { margin: 6px 0; }
     .wiki-stale-bucket > summary { font-size: 12px; font-weight: 600; color: var(--text-muted); cursor: pointer; padding: 3px 0; }
   `;
