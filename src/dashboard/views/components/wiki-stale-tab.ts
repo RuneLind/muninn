@@ -543,10 +543,10 @@ function recText(state: StaleRecState, c: StalePageCounts, r: StaleReportView, x
       `This compares the links with this change only: it says nothing about whether the rest of this page is right.`
     );
   }
-  const unsureWords = (n: number) => `${n === 1 ? "read it and mark it" : "read each and mark it"} Still true or Not a status`;
+  const unsureWords = (n: number) => `read ${n === 1 ? "it" : "each"} against the change above and mark it Still true or Not a status`;
   if (state === "read") {
     const lead = `<b>Read ${x.unsure === 1 ? "the passage" : `the ${x.unsure} passages`}.</b> Check read ${x.unsure === 1 ? "it" : "them"} and could not tell: `;
-    return lead + (ro ? `read ${x.unsure === 1 ? "it" : "each"} against the change above. ${READONLY_NOTE}` : `${unsureWords(x.unsure)} against the change above.`);
+    return lead + (ro ? `read ${x.unsure === 1 ? "it" : "each"} against the change above. ${READONLY_NOTE}` : `${unsureWords(x.unsure)}.`);
   }
   if (state === "check") {
     const also = x.unsure ? ` Check read ${x.unsure} and could not tell: ${unsureWords(x.unsure)}.` : "";
@@ -557,7 +557,9 @@ function recText(state: StaleRecState, c: StalePageCounts, r: StaleReportView, x
   // fix: the stale status lines above and the out-of-date pages below.
   const hits = confirmedHits(r);
   const what = [c.staleLines ? plural(c.staleLines, "stale status line") : "", c.outOfDate ? plural(c.outOfDate, "page") : ""].filter(Boolean).join(" and ");
-  const agrees = `${c.staleLines + c.outOfDate === 1 ? "It no longer agrees" : "They no longer agree"} with this change`;
+  const one = c.staleLines + c.outOfDate === 1;
+  // A status line disagrees with the page it names; a linking page with this change.
+  const agrees = c.outOfDate ? `${one ? "It no longer agrees" : "They no longer agree"} with this change` : `${one ? "It no longer matches" : "They no longer match"} the status of the page ${one ? "it names" : "they name"}`;
   let text = `<b>Fix ${what}.</b> `;
   if (ro) text += `${agrees}. ${READONLY_NOTE}`;
   else {
@@ -577,7 +579,7 @@ function recText(state: StaleRecState, c: StalePageCounts, r: StaleReportView, x
     const acts: string[] = [];
     if (draftAt.length) acts.push(`open the Draft fix on ${draftAt.join(" and ")}, then Apply or Send to Gardener`);
     const hand = [...lines, ...pages].filter((i) => i.k === "hand").map((i) => esc(i.name));
-    if (hand.length) acts.push(`${hand.length === 1 ? hand[0] : hand.join(", ")} ${hand.length === 1 ? "has" : "have"} no draft fix: edit ${hand.length === 1 ? hand[0] : "them"} by hand`);
+    if (hand.length) acts.push(`edit ${hand.join(", ")} by hand (no draft fix)`);
     const review = count(lines, "review") + count(pages, "review");
     if (review) acts.push(`${review} already ${review === 1 ? "is" : "are"} in review in the Gardener`);
     text += `${agrees}${acts.length ? ": " + acts.join("; ") : ""}.`;

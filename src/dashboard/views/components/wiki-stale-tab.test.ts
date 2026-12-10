@@ -170,7 +170,7 @@ describe("slice R: counts, the change box, the recommendation and readable passa
     const mixed = staleBodyHtml(rep([row("a", undefined, model("unsure")), row("b"), row("c", "true")]));
     expect(mixed).toContain('data-stale-rec="check"');
     expect(recOf(mixed)).toContain("let Check read the 1 page it has not read");
-    expect(recOf(mixed)).toContain("Check read 1 and could not tell: read it and mark it Still true or Not a status");
+    expect(recOf(mixed)).toContain("Check read 1 and could not tell: read it against the change above and mark it Still true or Not a status");
     expect(mixed).toContain(">Check 1 page</button>");
     expect(mixed).toContain(">1 of 3 checked · 1 unsure</span>");
     // Check's live line counts an `unsure` verdict the same way.
