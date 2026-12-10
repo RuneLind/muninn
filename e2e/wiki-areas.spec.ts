@@ -257,11 +257,11 @@ test("a card opens ?area= with three columns; windows and «Uten meg» change th
   await expect(pane.locator('[data-area-col="jira"] h2')).toHaveText(/^Jira per \d\d\.\d\d$/);
   await expect(pane.locator('[data-area-epic="DEMO-100"] .wiki-area-bar')).toHaveAttribute("title", /^\d+ ferdig · \d+ under arbeid · \d+ åpne$/);
   await expect(card(page, "billing")).toHaveClass(/\bsel\b/);
-  await expect(pane.locator("[data-area-lead-counts]")).toContainText("2 Jira-saker siste 30 d");
+  await expect(pane.locator("[data-area-lead-counts]")).toContainText("2 Jira-saker i 30 d");
 
   await page.locator('#wikiList [data-area-window="14"]').click();
   await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 1 Jira-sak");
-  await expect(pane.locator("[data-area-lead-counts]")).toContainText("1 Jira-sak siste 14 d");
+  await expect(pane.locator("[data-area-lead-counts]")).toContainText("1 Jira-sak i 14 d");
   await page.locator('#wikiList [data-area-window="60"]').click();
   await expect(counts(page, "billing")).toHaveText("2 innsatser · 1 epic · 3 Jira-saker");
   // The epic lists its issues in the window; the owner's one goes with «Uten meg».
@@ -608,7 +608,7 @@ test("an effort opens to the fag pages it reaches, with how; it stays open throu
   await expect(page.locator('#wikiAreaPage a[data-area-effort="invoices"]')).toHaveAttribute("href", `/wiki?wiki=${WORK}&effort=invoices`);
   // A window change repaints the pane; the list stays open.
   await page.locator('#wikiList [data-area-window="14"]').click();
-  await expect(page.locator("[data-area-lead-counts]")).toContainText("siste 14 d");
+  await expect(page.locator("[data-area-lead-counts]")).toContainText("i 14 d");
   await expect(fold).toHaveAttribute("open", "");
   await page.locator('#wikiList [data-area-window="30"]').click();
   // «Hele wikien» in the rail opens the same way, and a page in it opens in the reader.

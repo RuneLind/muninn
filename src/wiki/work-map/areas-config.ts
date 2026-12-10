@@ -151,8 +151,9 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
 }
 
 /** The browse URL a key is appended to: null when absent, undefined when it
- *  is no http(s) URL. A value ending in `=`, `?` or `#` (a query or fragment
- *  form) is kept as written; any other gets exactly one trailing slash. */
+ *  is no http(s) URL. Edge whitespace is trimmed; a value then ending in `=`,
+ *  `?` or `#` (a query or fragment form) is kept as is; any other gets exactly
+ *  one trailing slash. */
 function browseUrlOf(raw: unknown): string | null | undefined {
   if (raw === undefined) return null;
   if (typeof raw !== "string") return undefined;

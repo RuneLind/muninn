@@ -1731,9 +1731,10 @@ function fetchAndRenderPage(url: string, target: string | null, push: boolean, r
 }
 
 /** A failed page load empties the right panel: what it held was the view left
- *  (an area's or an effort's panel, the previous page's connections). The
- *  previous page stays the open one, so its provenance load is retired here, or
- *  its late answer writes Issues and the mini-graph back into the panel. */
+ *  (an area's or an effort's panel, the previous page's connections). On the
+ *  page-load paths the previous page stays the open one; on the explainer path
+ *  the explainer is already open. Either way a provenance load still out is
+ *  retired here, or its late answer writes Issues and the mini-graph back in. */
 function connectionsForFailedPage(): void {
   abortProvLoad();
   document.getElementById("connBody")!.innerHTML = '<div class="wiki-conn-empty">Connections unavailable.</div>';

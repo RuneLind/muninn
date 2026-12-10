@@ -199,7 +199,7 @@ const WORDS: Record<QuestionLanguage, Words> = {
     stale: "Kunne ikke oppdatere områdene; viser forrige kart.",
     loadError: (d) => `Kunne ikke laste områdene${d ? `: ${d}` : "."}`,
     retry: "Prøv igjen",
-    issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} siste ${d} d`,
+    issuesInWindow: (n, d) => `${n === 1 ? "1 Jira-sak" : `${n} Jira-saker`} i ${d} d`,
     wikiCol: "Endringer i wikien",
     pagesHead: "Sider",
     noChanges: (d) => `Ingen innholdsendringer fra ${d} dager før arbeidskartet ble kjørt.`,

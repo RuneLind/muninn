@@ -833,17 +833,22 @@ describe("the overview's window texts count back from the work map's run (P4b fi
   });
 });
 
-describe("every window text counts from N days before the work map's run, with no upper end (fix round 2, batch 2)", () => {
-  test("none of the six says the window ends at the run or counts back from today, in either language", () => {
-    for (const [lang, from, endBound, fromToday] of [
-      ["en", "since 7 days before the work map's run", /\bin the \d+ days before\b/, /\blast \d+ days\b/],
-      ["no", "fra 7 dager før arbeidskartet ble kjørt", /dagene før/, /\bsiste \d+/],
-    ] as const) {
-      const w = areaWords(lang);
-      for (const text of [w.windowTitle(7), w.changesIn(7), w.noChanges(7), w.changesTitle(7), w.noAreaTitle(7)]) {
-        expect(text).toContain(from);
-        expect(text).not.toMatch(endBound);
-        expect(text).not.toMatch(fromToday);
+describe("no word in either table counts the window back from today or ends it at the run (fix round 2, batch 6)", () => {
+  // Walks every entry, so a new key is checked without being listed here. A
+  // function gets 7 for each parameter: a day count where it takes one.
+  const texts = (v: unknown): string[] =>
+    typeof v === "function" ? [String(v(...Array.from({ length: v.length }, () => 7)))]
+    : v && typeof v === "object" ? Object.values(v).flatMap(texts)
+    : [String(v)];
+  test("every string and every function's text, in both languages", () => {
+    for (const lang of ["en", "no"] as const) {
+      const all = texts(areaWords(lang));
+      expect(all.length).toBeGreaterThan(50);
+      for (const text of all) {
+        expect(text).not.toMatch(/\blast \d+ days?\b/);
+        expect(text).not.toMatch(/\bsiste \d+/);
+        expect(text).not.toMatch(/\bin the \d+ days before\b/);
+        expect(text).not.toMatch(/dagene før/);
       }
     }
   });
