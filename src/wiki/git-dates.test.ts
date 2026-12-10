@@ -14,6 +14,7 @@ import {
   parseGitLog,
   buildWikiGitDates,
   classifyPageChange,
+  commitsAtInstant,
   SWEEP_THRESHOLD,
   METADATA_TOUCH_MAX_STEPS,
   __setClassifyBudgetForTest,
@@ -1055,4 +1056,19 @@ test("newestEditAtOrBefore outside a git checkout answers each page's raw newest
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the state at a window start: low and high agree only when the dates are monotonic across it (D34)", () => {
+  // Newest first, as `git log` prints it: `aaaaaaa` (100 s) was rebased above `bbbbbbb` (500 s).
+  const log = ["aaaaaaa 100", "bbbbbbb 500", "ccccccc 90", "ddddddd 50"].join("\n");
+  const at = (ms: number) => commitsAtInstant(log, ms);
+  expect(at(95_000)).toEqual({ low: "ccccccc", high: "ccccccc" });
+  expect(at(600_000)).toEqual({ low: "aaaaaaa", high: "aaaaaaa" });
+  expect(at(40_000)).toEqual({ low: null, high: null });
+  // `aaaaaaa` is dated before the instant but sits above `bbbbbbb`, dated after it.
+  expect(at(499_000)).toEqual({ low: "ccccccc", high: "aaaaaaa" });
+  // A commit dated exactly at the instant is inside the window, never the state.
+  expect(at(500_000)).toEqual({ low: "ccccccc", high: "aaaaaaa" });
+  expect(at(100_000)).toEqual({ low: "ccccccc", high: "ccccccc" });
+  expect(at(90_000)).toEqual({ low: "ddddddd", high: "ddddddd" });
 });

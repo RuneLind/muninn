@@ -864,54 +864,72 @@ export async function newestEditAtOrBefore(
   return (await resolveMetadataOnlyTouches(root, top, "", touched, cut)).touched;
 }
 
-/** The two texts {@link pageTextsAt} read. */
-export interface PageTextsAt {
-  /** The repo's state at `fromMs`; null when no commit is that old. */
-  fromCommit: string | null;
-  /** The repo's state at `toMs`. */
-  toCommit: string;
-  /** Per wiki-relative path: the blob at each commit, null when the page is
-   *  not there (or is not text). `from` is null whenever `fromCommit` is. */
-  texts: Map<string, { from: string | null; to: string | null }>;
-}
-
 /**
- * The repo's state at each instant, from one first-parent `git log` of
- * `%H %at` lines (newest first; author dates, as every date in this module):
- * the commit just older than the OLDEST commit dated after the instant. Not
- * "the first commit dated at or before it": a commit re-dated into the past
- * (an amend, a rebase) above a newer one would then hide that newer one.
- * Null when every commit is dated after the instant.
+ * The repo's state at a window start, from one first-parent `git log` of
+ * `%H %at` lines (newest first; author dates, as every date in this module).
+ * A commit dated AT the instant is inside the window, as `isChangedPage`
+ * reads it, so it is never part of the state. `low` is the commit just older
+ * than the oldest commit dated at or after the instant; `high` is the newest
+ * commit dated before it. They differ when the dates are not monotonic across
+ * the instant (a commit rebased from the other machine, clock skew, a
+ * re-dated commit): then no one commit is the state, and the caller reads the
+ * page at both. Null when no commit qualifies.
  */
-export function commitsAtInstants(logOut: string, instantsMs: readonly number[]): (string | null)[] {
+export function commitsAtInstant(logOut: string, instantMs: number): { low: string | null; high: string | null } {
   const commits = logOut
     .split("\n")
     .map((line) => line.split(" "))
     .filter((f): f is [string, string] => f.length === 2 && /^[0-9a-f]{7,64}$/.test(f[0]!) && /^\d+$/.test(f[1]!))
     .map(([hash, at]) => ({ hash, ms: Number(at) * 1000 }));
-  return instantsMs.map((t) => {
-    let after = -1;
-    commits.forEach((c, i) => {
-      if (c.ms > t) after = i;
-    });
-    return commits[after + 1]?.hash ?? null;
+  let after = -1;
+  commits.forEach((c, i) => {
+    if (c.ms >= instantMs) after = i;
   });
+  return {
+    low: commits[after + 1]?.hash ?? null,
+    high: commits.find((c) => c.ms < instantMs)?.hash ?? null,
+  };
+}
+
+/** One page's texts as {@link pageTextsAt} reads them; null when the page is
+ *  not there (or is not text, or no such commit). */
+export interface PageTexts {
+  /** At the window start's `low` and `high` readings ({@link commitsAtInstant}). */
+  from: string | null;
+  fromHigh: string | null;
+  /** At the page's own «to» touch. */
+  to: string | null;
+  /** The repo's state at «now» (a commit dated at «now» included), both readings. */
+  now: string | null;
+  nowHigh: string | null;
+}
+
+/** What {@link pageTextsAt} reads. */
+export interface PageTextsAt {
+  fromCommit: string | null;
+  fromHighCommit: string | null;
+  nowCommit: string | null;
+  nowHighCommit: string | null;
+  texts: Map<string, PageTexts>;
 }
 
 /**
- * Each page's text at two instants (the Stale check's net change, D34): the
- * blob at the repo's state at `fromMs` and at `toMs` ({@link commitsAtInstants}),
- * so a sweep that changed the page counts like any commit. Two concurrent
- * `git` reads (the wiki's prefix, one log of hashes) and ONE `cat-file
- * --batch` for every page, each bounded like the module's other reads. `null`
- * when a read failed or timed out, or no commit is as old as `toMs`: the
- * caller keeps its rule. A page renamed after `fromMs` reads as absent there.
+ * Each page's text at a window start, at its own «to» touch and at «now»
+ * (the Stale check's net change, D34). The start and «now» are the repo's
+ * state at those instants, both readings ({@link commitsAtInstant}), so a
+ * sweep counts; the «to» touch is a commit the caller names per page (its
+ * newest touch at or before «now», `toPath` repo-relative as of that commit,
+ * as {@link TouchRecord} spells it). Two concurrent `git` reads (the wiki's
+ * prefix, one log of hashes) and ONE `cat-file --batch` for every page, each
+ * bounded like the module's other reads. `null` when a read failed or timed
+ * out: the caller keeps its rule. A page renamed after an instant reads as
+ * absent there.
  */
 export async function pageTextsAt(
   root: string,
-  relPaths: readonly string[],
+  pages: readonly { relPath: string; toCommit: string; toPath: string }[],
   fromMs: number,
-  toMs: number,
+  nowMs: number,
 ): Promise<PageTextsAt | null> {
   const [prefixOut, logOut] = await Promise.all([
     git(root, ["rev-parse", "--show-prefix"]),
@@ -919,17 +937,38 @@ export async function pageTextsAt(
   ]);
   if (prefixOut === null || logOut === null) return null;
   const prefix = prefixOut.trim();
-  const [fromCommit = null, toCommit = null] = commitsAtInstants(logOut, [fromMs, toMs]);
-  if (!toCommit) return null;
-  const usable = relPaths.filter((p) => !p.includes("\n"));
-  // Two names per page, so answers pair by position; with no `fromCommit`
-  // the first asks for the `to` blob and is ignored.
-  const names = usable.flatMap((p) => [`${fromCommit ?? toCommit}:${prefix}${p}`, `${toCommit}:${prefix}${p}`]);
+  const start = commitsAtInstant(logOut, fromMs);
+  // A commit dated exactly at «now» is part of «now» (`isChangedPage` reads
+  // `lastChangeMs <= nowMs`); author dates are whole seconds.
+  const now = commitsAtInstant(logOut, nowMs + 1);
+  const usable = pages.filter((p) => !p.relPath.includes("\n") && !p.toPath.includes("\n"));
+  const names: string[] = [];
+  const slots = new Map<string, number>();
+  const ask = (name: string | null): number => {
+    if (name === null) return -1;
+    let i = slots.get(name);
+    if (i === undefined) slots.set(name, (i = names.push(name) - 1));
+    return i;
+  };
+  const at = usable.map((p) => {
+    const blob = (c: string | null) => ask(c && `${c}:${prefix}${p.relPath}`);
+    return {
+      from: blob(start.low),
+      fromHigh: blob(start.high),
+      to: ask(`${p.toCommit}:${p.toPath}`),
+      now: blob(now.low),
+      nowHigh: blob(now.high),
+    };
+  });
   const read = names.length ? await readObjectTexts(root, names) : [];
   if (read === null) return null;
-  const texts = new Map<string, { from: string | null; to: string | null }>();
-  usable.forEach((p, i) => texts.set(p, { from: fromCommit ? (read[2 * i] ?? null) : null, to: read[2 * i + 1] ?? null }));
-  return { fromCommit, toCommit, texts };
+  const text = (i: number) => (i < 0 ? null : (read[i] ?? null));
+  const texts = new Map<string, PageTexts>();
+  usable.forEach((p, i) => {
+    const a = at[i]!;
+    texts.set(p.relPath, { from: text(a.from), fromHigh: text(a.fromHigh), to: text(a.to), now: text(a.now), nowHigh: text(a.nowHigh) });
+  });
+  return { fromCommit: start.low, fromHighCommit: start.high, nowCommit: now.low, nowHighCommit: now.high, texts };
 }
 
 /**

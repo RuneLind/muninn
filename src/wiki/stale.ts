@@ -321,15 +321,25 @@ export function isChangedPage(lastChangeMs: number | undefined, nowMs: number): 
 // ── Net change (D34) ───────────────────────────────────────────────────────
 
 /**
- * A changed page's net change over the window: its text at the window start
- * (`nowMs − CHANGED_WINDOW_MS`) against its text at «now», each the blob at
- * the repo's state at that instant ({@link pageTextsAt}), so sweeps count.
- * `created` when it had no blob at the window start. The texts are kept only
- * when the change counts (`edit`, `created`), for the STALE tab's net diff.
+ * A changed page's net change over the window. The start text is the repo's
+ * state at `nowMs − CHANGED_WINDOW_MS` (so a sweep before it counts). It is
+ * compared with two «to» texts, and the change counts only when it differs
+ * from both by more than metadata:
+ * - the page's own newest touch at or before «now» (`index.gitTouches`,
+ *   dated by author date like `pageLastChangeMs`). Sweeps and Stale check fix
+ *   commits are no touch, so a commit after the page's last real edit never
+ *   makes a change by itself (D29), and no commit's position in history can
+ *   pin this text below a real edit;
+ * - the repo's state at «now», so a commit after that touch can UNDO the
+ *   change (a sweep rolling back a `[lint] fix`). Read only when its two
+ *   readings agree for the page.
+ * `created` when the page had no blob at the window start. The texts are kept
+ * only when the change counts (`edit`, `created`), for the STALE tab's net diff.
  */
 export interface NetChange {
   verdict: PageChangeVerdict | "created";
   fromCommit: string | null;
+  /** The page's newest touch at or before «now». */
   toCommit: string;
   fromText?: string | null;
   toText?: string;
@@ -346,6 +356,13 @@ async function netChangeCandidate(index: WikiIndex, p: WikiPageMeta, nowMs: numb
   return isChangedPage(await lastChangeIn(index, p, nowMs), nowMs);
 }
 
+/** A page's newest touch at or before `nowMs`, in the walk's own order (the
+ *  `newestEditAtOrBefore` cut): its tree holds every touch below it. */
+function toTouch(index: WikiIndex, relPath: string, nowMs: number): TouchRecord | undefined {
+  const kept = (index.gitTouches?.get(relPath) ?? []).filter((r) => r.ts <= nowMs);
+  return kept[kept.length - 1];
+}
+
 function netChangeRound(index: WikiIndex, nowMs: number): Promise<Map<string, NetChange>> {
   let cache = netChangeCache.get(index);
   if (!cache) netChangeCache.set(index, (cache = new Map()));
@@ -353,21 +370,40 @@ function netChangeRound(index: WikiIndex, nowMs: number): Promise<Map<string, Ne
   if (hit) return hit;
   const out = (async () => {
     const result = new Map<string, NetChange>();
-    const candidates: string[] = [];
-    for (const p of index.pages) if (await netChangeCandidate(index, p, nowMs)) candidates.push(p.relPath);
+    const startMs = nowMs - CHANGED_WINDOW_MS;
+    const candidates: { relPath: string; toCommit: string; toPath: string }[] = [];
+    for (const p of index.pages) {
+      if (!(await netChangeCandidate(index, p, nowMs))) continue;
+      const touch = toTouch(index, p.relPath, nowMs);
+      // No touch in the window (the window as `isChangedPage` reads it): the
+      // change came from a signal git does not carry (a worked write not yet
+      // committed), so the page keeps today's rule.
+      if (!touch || touch.ts < startMs) continue;
+      candidates.push({ relPath: p.relPath, toCommit: touch.commit, toPath: touch.path });
+    }
     if (candidates.length === 0) return result;
-    const read = await pageTextsAt(index.root, candidates, nowMs - CHANGED_WINDOW_MS, nowMs).catch(() => null);
-    // A failed or timed-out read leaves every page on today's rule, and so
-    // does a window with no commit in it: the change came from a signal git
-    // does not carry (a worked write not yet committed).
-    if (!read || read.fromCommit === read.toCommit) return result;
-    for (const [relPath, { from, to }] of read.texts) {
-      if (to === null) continue; // no text at «now» to compare: today's rule
+    // A failed or timed-out read leaves every page on today's rule.
+    const read = await pageTextsAt(index.root, candidates, startMs, nowMs).catch(() => null);
+    if (!read) return result;
+    for (const { relPath, toCommit } of candidates) {
+      const t = read.texts.get(relPath);
+      if (!t || t.to === null) continue; // no text at its touch to compare: today's rule
+      // The window start's state is ambiguous for this page (the two readings
+      // of a non-monotonic history disagree on it): today's rule.
+      if (t.from !== t.fromHigh) continue;
       // Absent at the window start: created (or renamed) in the window. An
       // unreadable blob is judged the same way (fail toward showing).
-      const verdict = from === null ? "created" : classifyPageChange(from, to);
-      const counts = verdict === "edit" || verdict === "created";
-      result.set(relPath, { verdict, fromCommit: read.fromCommit, toCommit: read.toCommit, ...(counts ? { fromText: from, toText: to } : {}) });
+      if (t.from === null) {
+        result.set(relPath, { verdict: "created", fromCommit: read.fromCommit, toCommit, fromText: null, toText: t.to });
+        continue;
+      }
+      let verdict = classifyPageChange(t.from, t.to);
+      // Read «now» only when both readings agree for the page, so a position
+      // glitch at «now» can never hide a real edit.
+      const nowText = t.now !== null && t.now === t.nowHigh ? t.now : null;
+      if (verdict === "edit" && nowText !== null) verdict = classifyPageChange(t.from, nowText);
+      const counts = verdict === "edit";
+      result.set(relPath, { verdict, fromCommit: read.fromCommit, toCommit, ...(counts ? { fromText: t.from, toText: nowText ?? t.to } : {}) });
     }
     return result;
   })();
