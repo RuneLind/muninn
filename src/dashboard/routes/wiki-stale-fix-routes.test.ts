@@ -491,6 +491,23 @@ describe("the Stale check's fix routes", () => {
     expect((await get("wiki=fixwiki&page=plans/p.md")).change).toBeUndefined();
   });
 
+  test("slice R (D37): the change box's `git log` is read once per index, and again on a new one", async () => {
+    await seedWiki();
+    const first = await get("wiki=fixwiki&page=hub.md");
+    expect(first.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves"]);
+    // A commit the cached index does not know: a report on the same index
+    // (a verdict click's reload) does not run `git log` again, so it is not listed.
+    await write("hub.md", page("Hub", `${HUB_LINE}\n\nThe pin moved to 20.06.`));
+    await git(root, Date.now() - DAY / 2, "add", "-A");
+    await git(root, Date.now() - DAY / 2, "commit", "-q", "-m", "hub: the pin moves again");
+    const again = await get("wiki=fixwiki&page=hub.md");
+    expect(again.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves"]);
+    // A new index (after a write, or the TTL) reads it fresh.
+    __resetWikiCacheForTest();
+    const fresh = await get("wiki=fixwiki&page=hub.md");
+    expect(fresh.change.commits.map((c: { subject: string }) => c.subject)).toEqual(["hub: the pin moves again", "hub: the pin moves"]);
+  });
+
   test("both POSTs are tool-half routes, and role `user` is denied them by default", () => {
     for (const p of ["/api/wiki/stale/apply", "/api/wiki/stale/send"]) {
       expect(wikiRouteTable("tools").some((r) => r.method === "POST" && r.path === p)).toBe(true);

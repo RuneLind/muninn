@@ -38,6 +38,20 @@ describe("netDiff", () => {
     });
   });
 
+  test("a whole-page rewrite stays bounded in memory, shown whole on both sides with the rest counted", () => {
+    // 5,000 distinct lines each side: the old trace kept a 8,003-int frame a
+    // round for 4,000 rounds (measured +132 MB RSS).
+    const from = page(["title: x"], Array.from({ length: 5000 }, (_, i) => `old ${i}`));
+    const to = page(["title: x"], Array.from({ length: 5000 }, (_, i) => `new ${i}`));
+    Bun.gc(true);
+    const before = process.memoryUsage().rss;
+    const d = netDiff(from, to);
+    const grew = process.memoryUsage().rss - before;
+    expect({ removed: d.removed.length, added: d.added.length, more: d.more }).toEqual({ removed: CHANGE_DIFF_SIDE_MAX, added: CHANGE_DIFF_SIDE_MAX, more: 2 * (5000 - CHANGE_DIFF_SIDE_MAX) });
+    expect(d.removed[0]).toBe("old 0");
+    expect(grew).toBeLessThan(40 * 1024 * 1024);
+  });
+
   test("identical texts, and texts that differ only in metadata, have no changed line", () => {
     const t = page(["title: x", "code_at: abc"], ["Body."]);
     expect(netDiff(t, t)).toEqual({ removed: [], added: [], more: 0 });

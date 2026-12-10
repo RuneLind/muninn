@@ -52,6 +52,7 @@
       "src/chat/routes.test.ts",
       "src/chat/thread-connector.test.ts",
       "src/dashboard/routes/route-utils.test.ts",
+      "src/dashboard/routes/wiki-stale-row-open.test.ts",
       "src/dashboard/routes/url-gate.test.ts",
       "src/dashboard/routes/tiktok-url.test.ts",
       "src/dashboard/routes/graph-wikilink.test.ts",

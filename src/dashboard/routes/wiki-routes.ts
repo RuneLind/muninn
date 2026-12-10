@@ -87,7 +87,7 @@ import { findRowsWikiName, findSelfWikiName, registerWikiFindEverywhereRoute } f
 import { isModelWikiRoot, isReadonlyWikiRoot, isWikiReadonly } from "../../wiki/readonly.ts";
 import { linkingBuckets, movedWith, parseStaleAsOf, staleNow, staleSummary, stalePageReport, type LinkingPage } from "../../wiki/stale.ts";
 import { staleChange, type StaleChange } from "../../wiki/stale-change.ts";
-import { staleOpenCounts } from "../../wiki/stale-open.ts";
+import { staleRowOpen } from "./wiki-stale-row-open.ts";
 import { placeStaleEdit } from "../../wiki/stale-fix.ts";
 import {
   carryPassageVerdicts,
@@ -2706,7 +2706,7 @@ export function registerWikiToolRoutes(
           log.warn("Stale fixed verdicts unavailable: {error}", { error: err instanceof Error ? err.message : String(err) });
         }
       }
-      const rowsOpen: (typeof pages[number] & { unchecked: number; outOfDate: number })[] = pages.map((r) => ({ ...r, unchecked: 0, outOfDate: 0 }));
+      const rowsOpen: (typeof pages[number] & { unchecked: number; outOfDate: number; settled: number })[] = pages.map((r) => ({ ...r, unchecked: 0, outOfDate: 0, settled: 0 }));
       for (const r of rowsOpen) {
         if (!r.toCheck) continue;
         if (!fixedPages) fixedUnknown.add(r.relPath);
@@ -2716,35 +2716,16 @@ export function registerWikiToolRoutes(
           passagesUnknown.add(r.relPath);
           continue;
         }
-        let open: LinkingPage[];
-        let changed: string;
-        let fixed = new Set<string>();
-        try {
-          const buckets = await linkingBuckets(index, r.relPath, { asOfMs });
-          if (!buckets) continue;
-          changed = buckets.relPath;
-          if (fixedPages?.size) {
-            fixed = await fixedLinkingPages({ wiki: entry.name, index, changed, linking: buckets.linking, fixedPages });
-            r.toCheck = Math.max(0, r.toCheck - fixed.size);
-          }
-          open = buckets.linking.filter((l) => l.bucket === "toCheck" && !fixed.has(l.relPath));
-        } catch (err) {
-          fixedUnknown.add(r.relPath);
-          passagesUnknown.add(r.relPath);
-          r.unchecked = r.toCheck;
-          log.warn("Stale fixed verdicts unavailable for {page}: {error}", { page: r.relPath, error: err instanceof Error ? err.message : String(err) });
-          continue;
-        }
-        try {
-          const verdicts = await passageVerdicts(entry.name, index, changed, open);
-          const c = staleOpenCounts(open.map((l) => verdicts.get(l.relPath)?.verdict));
-          r.unchecked = c.unchecked;
-          r.outOfDate = c.outOfDate;
-        } catch (err) {
-          r.unchecked = open.length;
-          passagesUnknown.add(r.relPath);
-          log.warn("Stale passage verdicts unavailable for {page}: {error}", { page: r.relPath, error: err instanceof Error ? err.message : String(err) });
-        }
+        const o = await staleRowOpen(r.toCheck, {
+          buckets: () => linkingBuckets(index, r.relPath, { asOfMs }),
+          ...(fixedPages?.size ? { fixed: (changed: string, linking: readonly LinkingPage[]) => fixedLinkingPages({ wiki: entry.name, index, changed, linking, fixedPages: fixedPages! }) } : {}),
+          verdicts: (changed, open) => passageVerdicts(entry.name, index, changed, open),
+          warn: (what, err) =>
+            log.warn(`Stale ${what === "fixed" ? "fixed" : "passage"} verdicts unavailable for {page}: {error}`, { page: r.relPath, error: err instanceof Error ? err.message : String(err) }),
+        });
+        Object.assign(r, { toCheck: o.toCheck, unchecked: o.unchecked, outOfDate: o.outOfDate, settled: o.settled });
+        if (o.fixedUnknown) fixedUnknown.add(r.relPath);
+        if (o.passagesUnknown) passagesUnknown.add(r.relPath);
       }
       // PR 3 (D31): the fixes waiting in the Gardener, per changed page. A
       // page with fixes in review is a row even when nothing else is.
@@ -2762,7 +2743,7 @@ export function registerWikiToolRoutes(
         for (const [rel, rv] of review) {
           if (rows.some((r) => r.relPath === rel)) continue;
           const m = index.resolveRelPath(rel);
-          rows.push({ relPath: rel, title: m ? (m.displayTitle ?? m.title) : rel, staleLines: 0, toCheck: 0, unchecked: 0, outOfDate: 0, changed: false, dirty: m?.gitDirty === true, hits: 0, inReview: rv.fixes });
+          rows.push({ relPath: rel, title: m ? (m.displayTitle ?? m.title) : rel, staleLines: 0, toCheck: 0, unchecked: 0, outOfDate: 0, settled: 0, changed: false, dirty: m?.gitDirty === true, hits: 0, inReview: rv.fixes });
         }
       }
       // The summary's order, on the confirmed count (`staleSummary` sorted on the free hits).

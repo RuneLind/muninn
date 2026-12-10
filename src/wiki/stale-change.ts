@@ -3,7 +3,7 @@
  * the STALE tab's «What changed on this page» box. Its commits in the window,
  * each with its date and subject, then the net line diff from the window
  * start to now, from R1's {@link pageNetChange} texts. Bounded everywhere: one
- * `git log` (5 s, `commitLogSince`), a net-change read that is already cached
+ * `git log` (5 s, `commitLogSince`) kept per index, a net-change read cached
  * on the index by the report, at most {@link CHANGE_DIFF_SIDE_MAX} lines a side.
  * A failure drops the diff to a note; it never fails the report.
  */
@@ -78,18 +78,20 @@ export function netDiff(fromText: string, toText: string): StaleChangeDiff {
  * `b` not kept, in order. Null past {@link MYERS_D_MAX} edits, where the
  * caller shows both sides whole. Linear in the page for a small edit, where
  * an LCS table of a 2,000-line page is 4M cells (measured: the kode-wiki
- * fnr plan's frontmatter showed whole on both sides past the old cap).
+ * fnr plan's frontmatter showed whole on both sides past the old cap). Round
+ * d saves only its 2d+1 diagonals, so the trace is (D+1)² ints at most.
  */
 function myersDiff(a: readonly string[], b: readonly string[]): { removed: string[]; added: string[] } | null {
   const n = a.length;
   const m = b.length;
   const max = Math.min(n + m, MYERS_D_MAX);
   const off = max + 1;
-  let v: Int32Array = new Int32Array(2 * max + 3);
+  const v = new Int32Array(2 * max + 3);
+  // trace[d][k + d] = v[k] before round d, for k in -d..d.
   const trace: Int32Array[] = [];
   let found = -1;
   for (let d = 0; d <= max && found < 0; d++) {
-    trace.push(v.slice());
+    trace.push(v.slice(off - d, off + d + 1));
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1]! < v[off + k + 1]!) ? v[off + k + 1]! : v[off + k - 1]! + 1;
       let y = x - k;
@@ -105,17 +107,16 @@ function myersDiff(a: readonly string[], b: readonly string[]): { removed: strin
     }
   }
   if (found < 0) return null;
-  trace.push(v);
   // Walk back through the saved frontiers.
   const removed: string[] = [];
   const added: string[] = [];
   let x = n;
   let y = m;
   for (let d = found; d > 0; d--) {
-    v = trace[d]!;
+    const f = trace[d]!;
     const k = x - y;
-    const prevK = k === -d || (k !== d && v[off + k - 1]! < v[off + k + 1]!) ? k + 1 : k - 1;
-    const prevX = v[off + prevK]!;
+    const prevK = k === -d || (k !== d && f[k - 1 + d]! < f[k + 1 + d]!) ? k + 1 : k - 1;
+    const prevX = f[prevK + d]!;
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) {
       x--;
@@ -127,28 +128,65 @@ function myersDiff(a: readonly string[], b: readonly string[]): { removed: strin
   return { removed: removed.reverse(), added: added.reverse() };
 }
 
-/** Past this many edits the diff is not aligned. */
-const MYERS_D_MAX = 4_000;
+/** Past this many edits the diff is not aligned: the trace stays under
+ *  (D+1)² ints, 16 MB here. The largest real D measured is 1,253 (the
+ *  kode-wiki fnr plan, 10.12). */
+const MYERS_D_MAX = 2_000;
 
-/** `p`, or undefined after `ms`. */
-function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+const LATE = Symbol("late");
+
+/** `p`, or {@link LATE} after `ms`. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | typeof LATE> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((r) => {
-    timer = setTimeout(() => r(undefined), ms);
+  const late = new Promise<typeof LATE>((r) => {
+    timer = setTimeout(() => r(LATE), ms);
     (timer as { unref?: () => void }).unref?.();
   });
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
-/** The «What changed» box for a changed page, as of `asOfMs` (else the index's build time). */
-export async function staleChange(index: WikiIndex, page: WikiPageMeta, asOfMs?: number): Promise<StaleChange> {
+/** Per index: the built boxes, keyed `relPath\0now`. The report is read again
+ *  after every verdict click on the same index, and the `git log` was its
+ *  whole cost (measured 17–57 ms a report against 2–4 ms without it); a
+ *  rebuild (a write, the TTL) starts it empty. A box whose log or net-change
+ *  read failed or ran late is not kept ({@link retryable}), so the next
+ *  report tries again. */
+const changeCache = new WeakMap<WikiIndex, Map<string, Promise<StaleChange>>>();
+const retryable = new WeakSet<StaleChange>();
+
+/** The «What changed» box for a changed page, as of `asOfMs` (else the index's build time). Cached on the index. */
+export function staleChange(index: WikiIndex, page: WikiPageMeta, asOfMs?: number): Promise<StaleChange> {
   const nowMs = staleNow(index, asOfMs);
+  let cache = changeCache.get(index);
+  if (!cache) changeCache.set(index, (cache = new Map()));
+  const key = `${page.relPath}\0${nowMs}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const p = buildChange(index, page, nowMs, asOfMs);
+  cache.set(key, p);
+  void p.then(
+    (c) => {
+      if (retryable.has(c)) cache.delete(key);
+    },
+    () => cache.delete(key),
+  );
+  return p;
+}
+
+async function buildChange(index: WikiIndex, page: WikiPageMeta, nowMs: number, asOfMs: number | undefined): Promise<StaleChange> {
   const sinceMs = nowMs - CHANGED_WINDOW_MS;
   const dirty = page.gitDirty === true;
-  const [log, net] = await Promise.all([
+  const [log, read] = await Promise.all([
     commitLogSince(index.root, page.relPath, sinceMs, nowMs).catch(() => null),
-    dirty ? undefined : within(pageNetChange(index, page.relPath, asOfMs), COMMIT_SUBJECTS_TIMEOUT_MS).catch(() => undefined),
+    dirty ? undefined : within(pageNetChange(index, page.relPath, asOfMs), COMMIT_SUBJECTS_TIMEOUT_MS).catch((): typeof LATE => LATE),
   ]);
+  const net = read === LATE ? undefined : read;
+  const box = buildBox(dirty, log, net);
+  if (log === null || read === LATE) retryable.add(box);
+  return box;
+}
+
+function buildBox(dirty: boolean, log: { ms: number; subject: string }[] | null, net: Awaited<ReturnType<typeof pageNetChange>> | undefined): StaleChange {
   const commits = log ?? [];
   const out: StaleChange = {
     commits: commits.slice(0, CHANGE_COMMITS_MAX),

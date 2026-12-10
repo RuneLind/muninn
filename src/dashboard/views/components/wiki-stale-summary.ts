@@ -37,6 +37,8 @@ export interface StaleSummaryRow {
   unchecked?: number;
   /** Slice R (D35): To-check pages with a `stale` verdict. */
   outOfDate?: number;
+  /** To-check pages that agree; only the floor on `unchecked` reads it. */
+  settled?: number;
   /** The passage verdicts could not be read: `unchecked`/`outOfDate` are unknown. */
   passages?: "unavailable";
   lastChangeMs?: number;
@@ -153,9 +155,11 @@ export function stalePillHtml(r: StaleReportView | null | undefined, lang: Quest
 
 /** Every row with its counts read as numbers once, in the summary's order. A
  *  row from a server without `unchecked` counts its whole To check as
- *  unchecked: fail toward showing. */
+ *  unchecked, and a To check its counts do not cover counts as unchecked, the
+ *  floor `staleCounts` applies: fail toward showing. */
 const countedRows = (s: StaleSummaryView) =>
   (s.pages ?? []).map((r) => {
+    const outOfDate = Number(r.outOfDate) || 0;
     const inReview = Number(r.inReview) || 0;
     const unknown = staleLinesUnknown(s.verdicts, r.hits);
     const toCheck = Number(r.toCheck) || 0;
@@ -164,8 +168,8 @@ const countedRows = (s: StaleSummaryView) =>
     const c: StalePageCounts = {
       staleLines: Number(r.staleLines) || 0,
       toCheck,
-      unchecked: typeof r.unchecked === "number" ? r.unchecked : toCheck,
-      outOfDate: Number(r.outOfDate) || 0,
+      unchecked: typeof r.unchecked === "number" ? Math.max(r.unchecked, toCheck - (Number(r.settled) || 0) - outOfDate) : toCheck,
+      outOfDate,
       ...(r.changed && typeof r.lastChangeMs === "number" ? { changedAtMs: r.lastChangeMs } : {}),
       ...(inReview ? { inReview } : {}),
       ...(unknown ? { verdicts: "unavailable" as const } : {}),

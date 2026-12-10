@@ -139,9 +139,9 @@ describe("slice R: the pill's forms and the badges count open work", () => {
   test("the rail badge and the home: open work only, words on hover", () => {
     const summary = {
       pages: [
-        { relPath: "a.md", title: "A", staleLines: 0, toCheck: 3, unchecked: 2, outOfDate: 0, changed: true, lastChangeMs: AT },
-        { relPath: "b.md", title: "B", staleLines: 1, toCheck: 2, unchecked: 0, outOfDate: 1, changed: true, lastChangeMs: AT },
-        { relPath: "c.md", title: "C", staleLines: 0, toCheck: 2, unchecked: 0, outOfDate: 0, changed: true, lastChangeMs: AT },
+        { relPath: "a.md", title: "A", staleLines: 0, toCheck: 3, unchecked: 2, outOfDate: 0, settled: 1, changed: true, lastChangeMs: AT },
+        { relPath: "b.md", title: "B", staleLines: 1, toCheck: 2, unchecked: 0, outOfDate: 1, settled: 1, changed: true, lastChangeMs: AT },
+        { relPath: "c.md", title: "C", staleLines: 0, toCheck: 2, unchecked: 0, outOfDate: 0, settled: 2, changed: true, lastChangeMs: AT },
       ],
       totals: { staleLines: 1, toCheck: 7, unchecked: 2, outOfDate: 1 },
     };
@@ -160,5 +160,16 @@ describe("slice R: the pill's forms and the badges count open work", () => {
     expect(body).not.toContain('data-relpath="c.md"');
     expect(body).toContain("+ 1 changed page with nothing open.");
     expect(staleHomeLineHtml(summary).replace(/<[^>]+>/g, "")).toContain("⚠ 1 stale status line · 1 linking page out of date · 2 unchecked on 2 pages");
+  });
+
+  test("a To check the row's counts do not cover counts as unchecked, as the page report's floor does (no false «agree»)", () => {
+    // A row whose buckets could not be read: toCheck 2, nothing counted.
+    const summary = { pages: [{ relPath: "e.md", title: "E", staleLines: 0, toCheck: 2, unchecked: 0, outOfDate: 0, settled: 0, changed: true, lastChangeMs: AT }] };
+    expect(staleCountMap(summary).get("e.md")).toMatchObject({ toCheck: 2, unchecked: 2, outOfDate: 0 });
+    expect(staleRailBadgeHtml(staleCountMap(summary).get("e.md")).replace(/<[^>]+>/g, "")).toBe("2");
+    expect(staleHomeBodyHtml(summary)).toContain('data-relpath="e.md"');
+    expect(staleHomeBodyHtml(summary)).not.toContain("with nothing open");
+    // One out of date, one settled, one the counts miss: that one is unchecked.
+    expect(staleCountMap({ pages: [{ relPath: "f.md", title: "F", staleLines: 0, toCheck: 3, unchecked: 0, outOfDate: 1, settled: 1 }] }).get("f.md")).toMatchObject({ unchecked: 1, outOfDate: 1 });
   });
 });
