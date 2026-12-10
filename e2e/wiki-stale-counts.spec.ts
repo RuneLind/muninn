@@ -371,8 +371,6 @@ test("a large change: the recommendation and the meter are on the first screen o
   await expect(body.locator("[data-stale-net] > summary")).toHaveText("Net change: 64 lines (−12 / +12 shown)");
   await expect(body.locator("[data-stale-net]")).not.toHaveAttribute("open", "");
   // Opened, the lines are there, and the fold stays open across a repaint.
-  // The page's loads settle first: a repaint between the click and its `toggle` event would drop the click.
-  await p.waitForLoadState("networkidle");
   await body.locator("[data-stale-net] > summary").click();
   await expect(body.locator("[data-stale-net]")).toHaveAttribute("open", "");
   await expect(body.locator("[data-stale-diff] .ins")).toHaveCount(12);
@@ -383,6 +381,103 @@ test("a large change: the recommendation and the meter are on the first screen o
   await p.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
   await reloaded;
   await expect(body.locator("[data-stale-net]")).toHaveAttribute("open", "");
+});
+
+/** Serve `rel`'s report with a large change: its «Net change» fold starts closed. */
+async function largeChange(p: Page, rel: string): Promise<void> {
+  const line = (k: string, i: number) => `${k} ${i}: `.padEnd(160, "lorem ipsum dolor sit amet ");
+  await p.route(
+    (u) => u.pathname === "/api/wiki/stale" && u.searchParams.get("page") === rel,
+    async (route: Route) => {
+      const body = await (await route.fetch()).json();
+      body.change = {
+        commits: [{ ms: NOW - DAY, subject: "plan: the change" }],
+        moreCommits: 0,
+        diff: { removed: Array.from({ length: 12 }, (_, i) => line("old", i)), added: Array.from({ length: 12 }, (_, i) => line("new", i)), more: 40 },
+      };
+      await route.fulfill({ json: body });
+    },
+  );
+}
+
+/** The next report for `rel` to answer: Check's reload after it fails. */
+const nextReport = (p: Page, rel: string) =>
+  p.waitForResponse((r) => new URL(r.url()).pathname === "/api/wiki/stale" && new URL(r.url()).searchParams.get("page") === rel);
+
+// Fix round 3 (CI root cause): a repaint landing between a fold's click and its
+// queued `toggle` event replaced the node and dropped the click.
+test("a fold click survives a repaint that lands before its toggle event", async ({ page: p }) => {
+  await largeChange(p, "hub3.md");
+  await p.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await open(p, "hub3.md", "The third hub moved");
+  await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+  const net = p.locator("#staleBody [data-stale-net]");
+  await expect(net).not.toHaveAttribute("open", "");
+  await expect(p.locator("#wikiStaleCheckBtn")).toBeEnabled();
+  const reloaded = nextReport(p, "hub3.md");
+  // One task: the click, then Check's synchronous repaint, before `toggle` can run.
+  const replaced = await p.evaluate(() => {
+    const fold = document.querySelector("#staleBody [data-stale-net]")!;
+    (fold.querySelector(":scope > summary") as HTMLElement).click();
+    document.getElementById("wikiStaleCheckBtn")!.click();
+    return !fold.isConnected;
+  });
+  expect(replaced, "Check's repaint replaced the clicked fold in the same task").toBe(true);
+  await expect(net).toHaveAttribute("open", "");
+  await reloaded;
+  await expect(net).toHaveAttribute("open", "");
+});
+
+test("Enter on a fold's summary survives a repaint in the same task, and Space folds it back", async ({ page: p }) => {
+  await largeChange(p, "hub3.md");
+  await p.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await open(p, "hub3.md", "The third hub moved");
+  await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+  const net = p.locator("#staleBody [data-stale-net]");
+  await expect(net).not.toHaveAttribute("open", "");
+  await expect(p.locator("#wikiStaleCheckBtn")).toBeEnabled();
+  // Enter fires the summary's click; a listener after the tab's runs Check, whose
+  // repaint replaces the fold before its `toggle` event.
+  await p.evaluate(() => {
+    const hook = (e: Event) => {
+      if (!(e.target as Element).closest?.("[data-stale-net] > summary")) return;
+      document.removeEventListener("click", hook);
+      document.getElementById("wikiStaleCheckBtn")!.click();
+    };
+    document.addEventListener("click", hook);
+  });
+  const reloaded = nextReport(p, "hub3.md");
+  await net.locator(":scope > summary").focus();
+  await p.keyboard.press("Enter");
+  await expect(net).toHaveAttribute("open", "");
+  await reloaded;
+  await expect(net).toHaveAttribute("open", "");
+  // Space on the summary closes it, and a repaint keeps it closed.
+  await net.locator(":scope > summary").focus();
+  await p.keyboard.press("Space");
+  await expect(net).not.toHaveAttribute("open", "");
+  const again = nextReport(p, "hub3.md");
+  await p.evaluate(() => document.getElementById("wikiStaleCheckBtn")!.click());
+  await again;
+  await expect(net).not.toHaveAttribute("open", "");
+});
+
+test("a fold opened on one page does not open the same fold on the next page (R2B4)", async ({ page: p }) => {
+  await largeChange(p, "hub3.md");
+  await largeChange(p, "hub.md");
+  await open(p, "hub3.md", "The third hub moved");
+  await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+  const net = p.locator("#staleBody [data-stale-net]");
+  await net.locator(":scope > summary").click();
+  await expect(net).toHaveAttribute("open", "");
+  // In-app navigation: the module's state carries over, unlike a reload.
+  const hubReport = nextReport(p, "hub.md");
+  await p.locator('.wiki-list-item[data-relpath="hub.md"]').click();
+  await expect(p.locator(".wiki-article")).toContainText("The pin moved.");
+  await hubReport;
+  await expect(p.locator("#staleBody [data-stale-content]")).toHaveAttribute("data-stale-for", "hub.md");
+  await expect(net).toHaveCount(1);
+  await expect(net).not.toHaveAttribute("open", "");
 });
 
 // Fix round 1 batch 4: the date mark, a «+» line and the why line read at

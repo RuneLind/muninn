@@ -7,7 +7,7 @@
  *
  * Importing this module runs nothing. The shell's `boot()` calls
  * {@link initStale} beside `initRail` and {@link registerStale} where the tab's
- * `toggle` listener stood. This module never imports the shell: what it reads
+ * fold listeners stand. This module never imports the shell: what it reads
  * and calls there arrives through {@link StaleDeps}.
  */
 import { confirmedHits, STALE_SHELL_HTML, staleBodyHtml, staleCheckTally, staleCheckTallyLine, staleCounts, staleFixKey, staleFixResultNotice, staleTabBadge, tallyStaleCheckFrame, type StaleNotice, type StalePageCounts, type StaleReportView, type StaleVerdictView } from "./wiki-stale-tab.ts";
@@ -66,8 +66,8 @@ let staleRowErrors: Record<string, string> = {};
 let staleCapLeft = 0;
 /** Each `<details>`'s open state by its `data-stale-open` key, for the page
  *  in `staleFor` only: a repaint keeps it (A12), a new page starts clean.
- *  Written by the tab's `toggle` listener as the reader folds, never read back
- *  from the DOM at repaint, which may still be another page's (R2B4). */
+ *  Written as the reader folds (`registerStale`), never read back from the DOM
+ *  at repaint, which may still be another page's (R2B4). */
 let staleOpen: Record<string, boolean> = {};
 /** The report request in flight: an older one answering late is dropped. */
 let staleLoadSeq = 0;
@@ -130,7 +130,10 @@ function renderStale(): void {
     // Written only when it changes: the alert node announces its text once.
     if (notice.textContent !== staleNotice) notice.textContent = staleNotice;
     notice.setAttribute("data-tone", staleNotice ? staleNoticeTone : "");
-    body.querySelector(":scope > [data-stale-content]")!.innerHTML = staleFor === null
+    const content = body.querySelector(":scope > [data-stale-content]")!;
+    // The page this content was drawn for: a fold click counts only on it.
+    content.setAttribute("data-stale-for", staleFor ?? "");
+    content.innerHTML = staleFor === null
       ? '<div class="wiki-conn-empty">Select a page to see what may be stale.</div>'
       : staleBodyHtml(staleReport, {
         checking: staleChecking,
@@ -503,16 +506,37 @@ export function initStale(d: StaleDeps): void {
   deps = d;
 }
 
-/** The tab's `toggle` listener (capture: `toggle` does not bubble). */
+/** The `<details>` with a fold key, in content drawn for the page in the tab:
+ *  only its fold is the page's state (R2B4). */
+function staleFold(el: Element | null | undefined): HTMLDetailsElement | null {
+  if (!el || el.tagName !== "DETAILS" || !el.getAttribute("data-stale-open") || !el.isConnected) return null;
+  const drawnFor = el.closest("[data-stale-content]")?.getAttribute("data-stale-for");
+  return staleFor !== null && drawnFor === staleFor ? (el as HTMLDetailsElement) : null;
+}
+
+/** The tab's fold listeners. A summary's click (Enter and Space on it fire one
+ *  too) records the new state at once: `toggle` is a queued task, and a repaint
+ *  landing before it replaces the node and drops the click. `toggle` still
+ *  records a change no click made; it is ignored on a replaced node. */
 export function registerStale(): void {
-  /** The `<details>` the reader folds: its state is the page's from then on. */
-  document.getElementById("staleBody")?.addEventListener(
+  const body = document.getElementById("staleBody");
+  body?.addEventListener("click", (e) => {
+    // Bubble phase, before the summary's activation flips `open`.
+    if (e.defaultPrevented) return;
+    const t = e.target as Element;
+    const summary = t.closest?.("details[data-stale-open] > summary");
+    // A click on a link or control inside the summary does not fold it.
+    const control = t.closest?.("a, button, input, select, textarea, label");
+    if (!summary || (control && control !== summary && summary.contains(control))) return;
+    const d = staleFold(summary.parentElement);
+    if (d) staleOpen[d.getAttribute("data-stale-open")!] = !d.open;
+  });
+  // Capture: `toggle` does not bubble.
+  body?.addEventListener(
     "toggle",
     (e) => {
-      const d = e.target as HTMLElement;
-      const key = d.getAttribute?.("data-stale-open");
-      // A toggle queued by a body since replaced (another page's) is not this page's.
-      if (key && d.isConnected) staleOpen[key] = (d as HTMLDetailsElement).open;
+      const d = staleFold(e.target as Element);
+      if (d) staleOpen[d.getAttribute("data-stale-open")!] = d.open;
     },
     true,
   );
