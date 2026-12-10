@@ -67,6 +67,7 @@ import { egressRefusal, readonlyCandidateRoot } from "./wiki-egress.ts";
 import { agentLensFor, planCardConfigFromEnv } from "../../wiki/plan-card.ts";
 import { fellesPublishPayloadField } from "../../wiki/felles-publish.ts";
 import { workMapListingField } from "../../wiki/work-map/listing.ts";
+import { areasPageLine } from "../../wiki/work-map/page-line.ts";
 import { registerWikiSeriesRoutes } from "./wiki-series-routes.ts";
 import { registerWikiGraphRoute } from "./wiki-graph.ts";
 import { registerWikiBoardRoute } from "./wiki-board.ts";
@@ -1882,6 +1883,11 @@ export function registerWikiReadRoutes(
         .map((m) => toListing(index, m));
 
     const twins = resolveTwins(markdown, await pageCrossWiki(index, markdown));
+    // The fag page's efforts and open issues from the stored areas map (plan
+    // muninn-fag-wiki-areas, P5): an areas wiki only, off the read slice with
+    // the listing's `areasWiki` (P6a opens the pod side), stat-cached.
+    const areasLine =
+      readSliceOnly || !entry || index.readerConfig?.workMap?.kind !== "areas" ? null : await areasPageLine(resolveWikiRoot(entry.root), meta.relPath);
 
     // The provenance strip's data is NOT joined here. `pageProvenance` fans out
     // to claude-usage and huginn under a 10 s budget, and awaiting it made every
@@ -1918,6 +1924,8 @@ export function registerWikiReadRoutes(
       // request may read (`cross-wiki.ts`). Resolved here, never stored on the
       // index: the raw value is an absolute path on the author's machine.
       ...(twins.length ? { twins } : {}),
+      // Absent on a page with no effort and no open issue.
+      ...(areasLine ? { areas: areasLine } : {}),
       ...(liveFacts ? { facts: liveFacts } : {}),
       // The lens switch's inputs: language, id nouns, the page's default lens
       // (`WIKI_DEFAULT_LENS`, else the file's) and the Agent flag (D2, D24).

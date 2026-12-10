@@ -8,7 +8,9 @@ import {
   areaView,
   overviewChangeDays,
   overviewRows,
+  pageAreasLineHtml,
   unplacedInView,
+  type PageAreasLine,
   issueInWindow,
   issueIsMine,
   parseAreaPrefs,
@@ -1065,5 +1067,65 @@ describe("names are escaped wherever this view prints them (fix round 2, batch 4
     const conn = areaConnHtml(body(map), ctx(), "billing");
     expect(conn).toContain(`data-area-effort="invoices">Effort ${SAFE}</a>`);
     for (const html of [pane, rail, ov, conn]) expect(html).not.toContain("<b>");
+  });
+});
+
+describe("the page line (P5)", () => {
+  const line = (over: Partial<PageAreasLine> = {}): PageAreasLine => ({
+    workWiki: "code-wiki",
+    efforts: [
+      { id: "quiet-one", name: "Quiet one", state: "quiet" },
+      { id: "invoices", name: "Invoice rework", state: "active" },
+    ],
+    issues: Array.from({ length: 12 }, (_, k) => iss(`DEMO-${20 + k}`, k)),
+    jiraBrowseUrl: null,
+    ...over,
+  });
+  test("English: effort chips (moving first), the fold with ten issues and «+2 more»", () => {
+    const html = pageAreasLineHtml(line(), ctx());
+    const chips = [...html.matchAll(/data-page-effort="([^"]+)"/g)].map((m) => m[1]);
+    expect(chips).toEqual(["invoices", "quiet-one"]);
+    expect(html).toContain(`<a class="wiki-area-effort-link" href="/wiki?wiki=code-wiki&amp;effort=invoices" data-area-effort="invoices">Invoice rework</a>${stateHtml("active")}`);
+    expect(html).toMatch(/<details class="wiki-sl-work" data-page-work><summary data-fk="page-work" [^>]*>In the works <span class="wiki-sl-work-n">· 12 open Jira issues<\/span><\/summary>/);
+    expect([...html.matchAll(/data-area-issue="([^"]+)"/g)].map((m) => m[1])).toEqual(Array.from({ length: 10 }, (_, k) => `DEMO-${20 + k}`));
+    expect(html).toContain('<p class="wiki-area-empty" data-page-work-more>+2 more</p>');
+  });
+
+  test("Norwegian: «I arbeid», «åpne Jira-saker» and «+N til»; one issue reads singular", () => {
+    const html = pageAreasLineHtml(line(), ctx({ lang: "no" }));
+    expect(html).toContain(">I arbeid <span class=\"wiki-sl-work-n\">· 12 åpne Jira-saker</span></summary>");
+    expect(html).toContain("data-page-work-more>+2 til</p>");
+    expect(pageAreasLineHtml(line({ issues: [iss("DEMO-1", 1)] }), ctx({ lang: "no" }))).toContain("· 1 åpen Jira-sak</span>");
+  });
+
+  test("ten issues: no «more» line; status · assignee · age per row", () => {
+    const html = pageAreasLineHtml(line({ issues: line().issues.slice(0, 10) }), ctx());
+    expect(html).not.toContain("data-page-work-more");
+    expect(html).toContain('<span class="wiki-area-via">Open · Bo Byte · 0d</span>');
+  });
+
+  test("keys: plain text without a browse URL; a Jira link with one, its new-tab words once", () => {
+    const plain = pageAreasLineHtml(line({ issues: [iss("DEMO-5", 1)] }), ctx());
+    expect(plain).toContain('<span class="wiki-area-key">DEMO-5</span>');
+    expect(plain).not.toContain("<a class=\"wiki-area-key\"");
+    const linked = pageAreasLineHtml(line({ issues: [iss("DEMO-5", 1)] }), ctx({ lang: "no", jiraHref: (k) => `https://jira.example.test/browse/${k}` }));
+    expect(linked).toContain(
+      '<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-5" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-5" data-fk="jira:DEMO-5" title="Åpne DEMO-5 i Jira">DEMO-5<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>',
+    );
+    expect(linked.split("(åpnes i ny fane)").length - 1).toBe(1);
+  });
+
+  test("an unregistered work wiki: the effort is plain text; more than three efforts read «+N»", () => {
+    const efforts = ["a", "b", "c", "d"].map((id) => ({ id, name: `Effort ${id}`, state: "active" as const }));
+    const html = pageAreasLineHtml(line({ efforts, issues: [] }), ctx({ effortHref: () => null }));
+    expect(html).not.toContain("<a class=\"wiki-area-effort-link\"");
+    expect([...html.matchAll(/data-page-effort="([^"]+)"/g)].map((m) => m[1])).toEqual(["a", "b", "c"]);
+    expect(html).toContain('<span class="wiki-sl-effort-more" title="Effort d"><span aria-hidden="true">+1 more</span><span class="wiki-sr-only">+1 more: Effort d</span></span>');
+    // No issue: no fold.
+    expect(html).not.toContain("wiki-sl-work");
+  });
+
+  test("neither an effort nor an issue: nothing at all", () => {
+    expect(pageAreasLineHtml(line({ efforts: [], issues: [] }), ctx())).toBe("");
   });
 });

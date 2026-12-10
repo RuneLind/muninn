@@ -25,6 +25,8 @@
  *     a «Uten område» row (and «—» for a map without the field); an effort
  *     opens to its fag pages in place; keys link to the configured Jira
  *     browse URL (plain text without one); `?area=` fills the right panel.
+ *  9. P5: a fag page's status line carries its efforts (a wiki-wide one left
+ *     out) and «I arbeid» with ten open issues, Jira links or plain keys.
  *
  * One muninn on its own port over six temp wikis; `WIKI_ANSWER_OWNER` is a
  * synthetic name. `SCHEDULER_ENABLED=false` keeps every map run off. No model calls.
@@ -133,7 +135,8 @@ function areasMapJson(runAtMs: number, workWiki: string, withUnplaced = false): 
     wholeWiki: [{ ...effort("sweep", "Wiki sweep", "active"), pages: [{ relPath: "concepts/Invoice.md", via: ["sister", "jira:DEMO-7"] }, { relPath: "concepts/Refund.md", via: ["log", "jira:DEMO-7"] }] }],
     // P4b: issues no area fits, 10 and 40 days before the run (an older map has no field).
     ...(withUnplaced ? { unplaced: [issue("DEMO-8", 10, "Bo Byte", "Open"), issue("DEMO-9", 40, "Di Data", "Open")] } : {}),
-    pageJira: {},
+    // P5: twelve open issues Invoice cites, stored oldest first (DEMO-311); the page line sorts them newest first (DEMO-300).
+    pageJira: { "concepts/Invoice.md": Array.from({ length: 12 }, (_, k) => issue(`DEMO-${311 - k}`, 11 - k, "Bo Byte", "Open")) },
     warnings: [],
   });
 }
@@ -789,4 +792,52 @@ test("a page that fails to load from ?area= leaves no area panel beside its erro
   await expect(page.locator("#articleWrap > .wiki-empty-state")).toBeVisible();
   await expect(conn.locator("[data-area-conn]")).toHaveCount(0);
   await expect(conn).toHaveText("Connections unavailable.");
+});
+
+test("a fag page's status line shows its efforts and «I arbeid» with ten issues; keys link to Jira, plain without a URL (P5)", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&relPath=concepts%2FInvoice.md`);
+  const line = page.locator("#articleWrap .wiki-status-line > [data-page-areas]");
+  // The two billing efforts, moving first; the wiki-wide «Wiki sweep» reaches the page too but is left out.
+  await expect(line.locator("[data-page-effort]")).toHaveCount(2);
+  await expect(line.locator('[data-page-effort="sweep"]')).toHaveCount(0);
+  await expect(line.locator('[data-page-effort="invoices"] a[data-area-effort="invoices"]')).toHaveAttribute("href", `/wiki?wiki=${WORK}&effort=invoices`);
+  const fold = line.locator("details[data-page-work]");
+  await expect(fold.locator("summary")).toHaveText("I arbeid · 12 åpne Jira-saker");
+  await expect(fold).not.toHaveAttribute("open", "");
+  await fold.locator("summary").click();
+  await expect(fold).toHaveAttribute("open", "");
+  const rows = fold.locator("[data-area-issue]");
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first()).toHaveAttribute("data-area-issue", "DEMO-300");
+  await expect(fold.locator("[data-page-work-more]")).toHaveText("+2 til");
+  const key = rows.first().locator('a[data-area-jira="DEMO-300"]');
+  await expect(key).toHaveAttribute("href", `${BROWSE}DEMO-300`);
+  await expect(key).toHaveAttribute("target", "_blank");
+  await expect(key).toHaveAccessibleName("DEMO-300 (åpnes i ny fane)");
+  await expect(rows.first().locator(".wiki-area-via")).toHaveText(/^Open · Bo Byte · \d+d$/);
+  // Open, the fold takes a row of its own under the chips, the full width of
+  // the status line; «Om siden» stays on the chips' row.
+  const status = page.locator("#articleWrap .wiki-status-line");
+  const [chipBox, foldBox, aboutBox, lineBox] = await Promise.all([
+    line.locator("[data-page-effort]").first().boundingBox(),
+    fold.boundingBox(),
+    status.locator(".wiki-about-btn").boundingBox(),
+    status.boundingBox(),
+  ]);
+  expect(foldBox!.y).toBeGreaterThan(chipBox!.y + chipBox!.height - 1);
+  expect(Math.abs(aboutBox!.y + aboutBox!.height / 2 - (chipBox!.y + chipBox!.height / 2))).toBeLessThan(4);
+  expect(foldBox!.width).toBeGreaterThan(lineBox!.width - 2);
+  // A page with no effort and no open issue draws nothing.
+  await page.goto(`${BASE}/wiki?wiki=${FAG}&relPath=sources%2Fjira%2FDEMO-100.md`);
+  await expect(page.locator("#articleWrap .wiki-status-line")).toHaveCount(1);
+  await expect(page.locator("#articleWrap [data-page-areas]")).toHaveCount(0);
+  // English chrome, no browse URL and an unregistered work wiki: plain keys and plain effort names.
+  await page.goto(`${BASE}/wiki?wiki=${EN}&relPath=concepts%2FInvoice.md`);
+  const en = page.locator("#articleWrap .wiki-status-line > [data-page-areas]");
+  await expect(en.locator("details[data-page-work] summary")).toHaveText("In the works · 12 open Jira issues");
+  await expect(en.locator("a[data-area-effort]")).toHaveCount(0);
+  await expect(en.locator('[data-page-effort="invoices"] .wiki-area-effort-text')).toHaveText("Invoice rework");
+  await en.locator("details[data-page-work] summary").click();
+  await expect(en.locator("a[data-area-jira]")).toHaveCount(0);
+  await expect(en.locator('[data-area-issue="DEMO-300"] .wiki-area-key')).toHaveText("DEMO-300");
 });

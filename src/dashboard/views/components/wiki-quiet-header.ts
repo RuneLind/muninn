@@ -94,6 +94,8 @@ export function statusLineHtml(
   lang: Lang,
   now: Date = new Date(),
   twins: readonly TwinLink[] = [],
+  /** An areas wiki's page line (P5, `pageAreasLineHtml`): after the twins, in their row (D9). */
+  areasLine = "",
 ): string {
   const word = planStateWord(m.plan_status, lang);
   // No date here: the page's dates have one home, the top bar (header
@@ -115,7 +117,7 @@ export function statusLineHtml(
         (since ? `<span class="${SL_SINCE_CLASS}">${since}</span>` : "") +
         `</span>`
       : "") +
-    `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span><span class="${SL_TWINS_CLASS}">${twinsHtml(twins, lang)}</span>` +
+    `<span class="${SL_LANE_SLOT_CLASS}"></span><span class="${SL_FLAGS_CLASS}"></span><span class="${SL_TWINS_CLASS}">${twinsHtml(twins, lang)}</span>${areasLine}` +
     `<button type="button" class="${ABOUT_BTN_CLASS}" aria-expanded="true" aria-controls="${ABOUT_ID}" title="${esc(w.aboutTitle)}">${esc(w.about)} <span class="wiki-about-caret" aria-hidden="true">▾</span></button>` +
     `</div>`
   );
