@@ -759,10 +759,11 @@ function keyHtml(key: string, ctx: AreasCtx): string {
 }
 
 /** `fk`: the link's focus key; a key that repeats (one Jira key on several
- *  rows of an effort's page list) gets one scoped to its row. */
+ *  rows of an effort's page list) gets one scoped to its row. «New tab» is in
+ *  the name only: a screen reader reads the title too, as the description. */
 function jiraLinkHtml(key: string, href: string, ctx: AreasCtx, fk = `jira:${key}`): string {
   const w = areaWords(ctx.lang);
-  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(`${w.openJira(key)} ${w.newTab}`)}">${esc(key)}<span class="wiki-sr-only"> ${esc(w.newTab)}</span></a>`;
+  return `<a class="wiki-area-key" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-area-jira="${esc(key)}" data-fk="${esc(fk)}" title="${esc(w.openJira(key))}">${esc(key)}<span class="wiki-sr-only"> ${esc(w.newTab)}</span></a>`;
 }
 
 /** How an effort reaches a page: `sister`, `path`, `log`, or `jira:<KEY>` (the key linked as {@link keyHtml} would, minus the stub). `row`: the row's focus-key scope. */

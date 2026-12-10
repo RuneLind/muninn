@@ -72,9 +72,12 @@ const pages: Record<string, ReturnType<typeof page>> = {
   // A markdown page the wiki types `explainer`: it opens through `loadExplainer`
   // yet takes series writes (`canEditSeriesPage` tests the extension).
   "e.md": page("e.md", "Epsilon", { type: "explainer", series: "solo" }),
+  // A page whose provenance load the test holds, and one whose load fails.
+  "p.md": page("p.md", "Pi"),
+  "f.md": page("f.md", "Phi"),
 };
 /** Each page's raw-bytes hash; a series write moves the written page's. */
-const hashes: Record<string, string> = { "a.md": "h-a", "b.md": "h-b", "c.md": "h-c", "d.html": "h-d", "e.md": "h-e" };
+const hashes: Record<string, string> = { "a.md": "h-a", "b.md": "h-b", "c.md": "h-c", "d.html": "h-d", "e.md": "h-e", "p.md": "h-p", "f.md": "h-f" };
 /** Set while a case expects no series write at all: a write sent anyway is
  *  answered 409 and changes nothing, so that case's failure stays its own. */
 let refuseSeriesWrites = false;
@@ -86,6 +89,9 @@ function holdPage(rel: string): void {
   const gate = new Promise<void>((r) => (release = r));
   heldPage = { rel, gate, release };
 }
+/** p.md's provenance answer waits until the test releases it. */
+let releaseProv: (() => void) | null = null;
+const provGate = new Promise<void>((r) => (releaseProv = r));
 const listing = () => ({
   pages: Object.values(pages),
   scannedAt: NOW,
@@ -108,7 +114,13 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: string
   const url = new URL(raw, "http://localhost:3011");
   let body: unknown = {};
   if (url.pathname === "/api/wiki/pages") body = listing();
-  else if (url.pathname === "/api/wiki/page") {
+  else if (url.pathname === "/api/wiki/page/provenance") {
+    await provGate;
+    const issue = { ...ISSUE, relations: ["declared"] };
+    body = { provenance: { sessions: [], ghosts: [], handoffs: [], stampable: true, jira: [], issues: [issue], prs: [], merges: [], totalCost: 0, costedSessions: 0 } };
+  } else if (url.pathname === "/api/wiki/page" && url.searchParams.get("relPath") === "f.md") {
+    body = { error: "Page not found: f.md" };
+  } else if (url.pathname === "/api/wiki/page") {
     const rel = url.searchParams.get("relPath") ?? "a.md";
     // Read before any hold, as the server reads the file before it answers.
     const hashAtRead = hashes[rel];
@@ -126,6 +138,7 @@ async function stubFetch(input: unknown, init?: { method?: string; body?: string
       issueRows: rel === "a.md" ? [ISSUE] : undefined,
       issueStampable: true,
       hash: hashAtRead,
+      ...(rel === "p.md" ? { provenancePending: true, outgoing: [pages["b.md"]] } : {}),
     };
   } else if (url.pathname === "/api/wiki/series" && method === "POST" && refuseSeriesWrites) {
     const R = g.Response as typeof Response;
@@ -337,5 +350,24 @@ describe("an explainer's head dates (loadExplainer)", () => {
     const day = localDay(new Date(NOW - DAY));
     expect(span.getAttribute("data-head-dates")).toBe("no");
     expect(span.getAttribute("title")).toBe(`oppdatert ${day} · jobbet med ${day}`);
+  });
+});
+
+// F1 on #970: a failed load keeps the previous page as the open one, so its
+// provenance answer passed every guard and wrote back into the cleared panel.
+describe("a failed page load retires the previous page's provenance load", () => {
+  test("p.md's late provenance answer writes no Issues section or mini-graph after f.md fails", async () => {
+    doc().querySelector<HTMLElement>('#wikiList [data-relpath="p.md"]')!.click();
+    await until(() => doc().querySelector("#articleWrap h1")?.textContent === "Pi", "p.md");
+    await until(() => fetched.some((f) => f.url.includes("/api/wiki/page/provenance?relPath=p.md")), "p.md's provenance load");
+    doc().querySelector<HTMLElement>('#wikiList [data-relpath="f.md"]')!.click();
+    await until(() => connBody().textContent === "Connections unavailable.", "f.md's failed load");
+    releaseProv!();
+    // Several macrotasks for the late answer to land and (wrongly) write.
+    for (let i = 0; i < 10; i++) await new Promise((r) => (g.setTimeout as typeof setTimeout)(r, 5));
+    // Compared as booleans: a failed element match prints the whole DOM.
+    expect(connBody().querySelector("#wikiConnIssues") === null).toBe(true);
+    expect(connBody().querySelector(".wiki-mini-graph") === null).toBe(true);
+    expect(connBody().textContent).toBe("Connections unavailable.");
   });
 });

@@ -885,7 +885,7 @@ describe("an effort's fag pages in place (P4b)", () => {
     expect(card).toContain(">søster</span>");
     expect(card).toContain(">sti</span>");
     expect(card).toContain(">logg</span>");
-    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="pages:invoices|concepts/Invoice.md|jira:DEMO-11" title="Åpne DEMO-11 i Jira (åpnes i ny fane)">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
+    expect(card).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-11" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-11" data-fk="pages:invoices|concepts/Invoice.md|jira:DEMO-11" title="Åpne DEMO-11 i Jira">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
     // An effort with no pages says so and draws no fold.
     expect(html).toMatch(/data-area-effort-card="quiet-one">[\s\S]*?<span class="wiki-area-meta">0 sider<\/span><\/div>/);
   });
@@ -905,9 +905,9 @@ describe("Jira links (P4b)", () => {
   test("every issue key links to Jira; a stub page stays as a second link; the epic's body links too", () => {
     // 60 days, so DEMO-10 (its one issue is 45 days old) shows.
     const col = jiraCol(areaPaneHtml(body(), jiraCtx({ prefs: { days: 60, withoutMe: false } }), "billing", "/"));
-    expect(col).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-1" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-1" data-fk="jira:DEMO-1" title="Open DEMO-1 in Jira (opens in a new tab)">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
+    expect(col).toContain('<a class="wiki-area-key" href="https://jira.example.test/browse/DEMO-1" target="_blank" rel="noopener noreferrer" data-area-jira="DEMO-1" data-fk="jira:DEMO-1" title="Open DEMO-1 in Jira">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
     // DEMO-11 has a stub page: Jira first, the page second.
-    expect(col).toContain('data-area-jira="DEMO-11" data-fk="jira:DEMO-11" title="Open DEMO-11 in Jira (opens in a new tab)">DEMO-11<span class="wiki-sr-only"> (opens in a new tab)</span></a> <a class="wiki-ef-plink wiki-area-stub" href="/wiki?wiki=fag&amp;relPath=s" data-relpath="sources/jira/DEMO-11.md" title="This wiki&#39;s page for DEMO-11">page</a>');
+    expect(col).toContain('data-area-jira="DEMO-11" data-fk="jira:DEMO-11" title="Open DEMO-11 in Jira">DEMO-11<span class="wiki-sr-only"> (opens in a new tab)</span></a> <a class="wiki-ef-plink wiki-area-stub" href="/wiki?wiki=fag&amp;relPath=s" data-relpath="sources/jira/DEMO-11.md" title="This wiki&#39;s page for DEMO-11">page</a>');
     // DEMO-10 has no stub, yet its body now links it to Jira.
     expect(col).toMatch(/data-area-epic="DEMO-10">[\s\S]*?<div class="wiki-area-epic-page"><a class="wiki-area-key" href="https:\/\/jira\.example\.test\/browse\/DEMO-10"/);
     // Never a link inside <summary>.
@@ -963,13 +963,21 @@ describe("what a screen reader hears (P4b)", () => {
     }
   });
 
-  test("a Jira link says it opens a new tab, in its name and its title", () => {
+  test("a Jira link says it opens a new tab in its name only: the title does not repeat it", () => {
     const en = areaPaneHtml(body(), ctx({ jiraHref: jira, prefs: { days: 60, withoutMe: false } }), "billing", "/");
-    expect(en).toContain('title="Open DEMO-1 in Jira (opens in a new tab)">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
+    expect(en).toContain('title="Open DEMO-1 in Jira">DEMO-1<span class="wiki-sr-only"> (opens in a new tab)</span></a>');
     const no = areaPaneHtml(body(withPages()), ctx({ lang: "no", jiraHref: jira }), "billing", "/");
-    expect(no).toContain('title="Åpne DEMO-11 i Jira (åpnes i ny fane)">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
+    expect(no).toContain('title="Åpne DEMO-11 i Jira">DEMO-11<span class="wiki-sr-only"> (åpnes i ny fane)</span></a>');
     // Every Jira link carries it, the via links in a page list too.
-    for (const html of [en, no]) for (const a of html.match(/<a [^>]*data-area-jira[\s\S]*?<\/a>/g)!) expect(a).toContain('<span class="wiki-sr-only">');
+    for (const html of [en, no]) {
+      for (const a of html.match(/<a [^>]*data-area-jira[\s\S]*?<\/a>/g)!) {
+        expect(a).toContain('<span class="wiki-sr-only">');
+        // A screen reader reads the title as the description: the phrase once, in the name (F3 on #970).
+        const title = /title="([^"]*)"/.exec(a)![1]!;
+        expect(title).not.toContain("new tab");
+        expect(title).not.toContain("ny fane");
+      }
+    }
   });
 
   test("a panel person's initials are hidden from a screen reader, the written name follows; a card's avatars stay named", () => {

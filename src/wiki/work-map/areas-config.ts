@@ -155,8 +155,11 @@ export function parseAreasConfig(raw: unknown): { ok: true; config: AreasConfig 
  *  form) is kept as written; any other gets exactly one trailing slash. */
 function browseUrlOf(raw: unknown): string | null | undefined {
   if (raw === undefined) return null;
-  if (typeof raw !== "string" || !/^https?:\/\//i.test(raw) || !URL.canParse(raw)) return undefined;
-  return /[=?#]$/.test(raw) ? raw : raw.replace(/\/+$/, "") + "/";
+  if (typeof raw !== "string") return undefined;
+  // Trimmed first: `URL.canParse` ignores edge whitespace, so "…/browse " passed and linked `…/browse%20/KEY`.
+  const url = raw.trim();
+  if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) return undefined;
+  return /[=?#]$/.test(url) ? url : url.replace(/\/+$/, "") + "/";
 }
 
 /** The `areas` block from `.wiki-reader.json`'s text. */

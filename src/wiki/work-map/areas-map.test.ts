@@ -259,6 +259,27 @@ describe("the areas config", () => {
     expect(config().warnings).toEqual([]);
     const text = JSON.stringify({ workMap: { kind: "areas" }, areas: { ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl: "jira.example.test/browse" } } });
     expect(jiraBrowseUrlFromReaderText(text)).toBeNull();
+    // Whitespace-only trims to "", which is no http(s) URL: dropped with the same warning.
+    const blank = jira("   ");
+    if (!blank.ok) throw new Error(blank.reason);
+    expect(blank.config.jira.browseUrl).toBeNull();
+    expect(blank.config.warnings).toEqual([expect.stringContaining("areas.jira.browseUrl")]);
+  });
+
+  test("jira.browseUrl (F2 on #970): surrounding whitespace is trimmed before the URL is checked and stored", () => {
+    const url = (browseUrl: string) => {
+      const r = parseAreasConfig({ ...AREAS_BLOCK, jira: { ...AREAS_BLOCK.jira, browseUrl } });
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.config.warnings).toEqual([]);
+      return r.config.jira.browseUrl;
+    };
+    // The link the controller builds: the stored URL plus the key.
+    const link = url("https://jira.example.test/browse ") + encodeURIComponent("DEMO-1");
+    expect(link).toBe("https://jira.example.test/browse/DEMO-1");
+    expect(link).not.toContain("%20");
+    expect(url("  https://jira.example.test/browse/\n")).toBe("https://jira.example.test/browse/");
+    // A trailing `=` under the whitespace still keeps the form as written.
+    expect(url("https://jira.example.test/secure/Browse?key= ")).toBe("https://jira.example.test/secure/Browse?key=");
   });
 
   test("folders: a trailing slash is dropped; a duplicate, `..`, an absolute path or an empty segment refuses", () => {
