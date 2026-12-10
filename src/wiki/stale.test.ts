@@ -1254,7 +1254,7 @@ describe("the net change's two texts are dated by the page's own touches, not by
     }
   }, 30_000);
 
-  test("an ambiguous window start keeps today's rule for a page it touches, and judges one it does not", async () => {
+  test("another file's commits out of date order never make a page ambiguous: its own history judges it (fix round 2)", async () => {
     const r = await testTempDir(path.join(tmpdir(), "wiki-stale-net-amb-"));
     try {
       await git(r, "init", "-q", "-b", "main");
@@ -1270,21 +1270,148 @@ describe("the net change's two texts are dated by the page's own touches, not by
       // Dated before the window start (06-06), landed above an in-window commit.
       await w("hub.md", page("hub", "Body, P."));
       await c("2026-06-01T10:00:00Z", "rebased from the other machine");
-      // A real edit that takes hub back to its seed text: `low` (the seed) reads
-      // it as identical, `high` (P) as an edit.
+      // A real edit that takes hub back to its seed text. The repo's order is
+      // not its dates' order, but hub's own commits are: seed, P (before the
+      // start), this edit (in the window). Its start text is P's.
       await w("hub.md", page("hub", "Body."));
       await w("hub2.md", page("hub2", "Body, edited."));
       await c("2026-06-14T10:00:00Z", "two edits");
       const ix = await buildWikiIndex(r);
-      // hub reads differently at the two readings of the start: not judged, so changed.
-      expect(await pageNetChange(ix, "hub.md", asOfMs)).toBeUndefined();
+      expect(await pageNetChange(ix, "hub.md", asOfMs)).toMatchObject({ verdict: "edit", fromText: page("hub", "Body, P."), toText: page("hub", "Body.") });
       expect(await changed(ix, "hub.md", asOfMs)).toEqual({ report: true, row: true });
-      // hub2 reads the same at both: judged.
       expect((await pageNetChange(ix, "hub2.md", asOfMs))?.verdict).toBe("edit");
     } finally {
       await rm(r, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test("teardown", async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("a page is judged on its own history only, never on the repo's order (D34 fix round 2)", () => {
+  let root = "";
+  let index: WikiIndex;
+  const asOfMs = Date.parse("2026-06-20T00:00:00Z");
+  const write = async (rel: string, text: string) => {
+    await mkdir(path.join(root, path.dirname(rel)), { recursive: true });
+    await writeFile(path.join(root, rel), text);
+  };
+  const commitAt = async (when: string, msg: string) => {
+    await git(root, "add", "-A");
+    await git(root, "commit", "-q", "--date", when, "-m", msg);
+  };
+  const changed = async (rel: string) => {
+    const report = await stalePageReport(index, index.resolveRelPath(rel)!, { asOfMs });
+    const row = (await staleSummary(index, { asOfMs })).pages.find((r) => r.relPath === rel);
+    return { report: report.changed, row: row?.changed ?? false };
+  };
+
+  test("setup", async () => {
+    root = await testTempDir(path.join(tmpdir(), "wiki-stale-net-own-"));
+    await git(root, "init", "-q", "-b", "main");
+    for (const h of ["hubA", "hubB", "hubW", "other", "other2"]) await write(`${h}.md`, page(h, "Body."));
+    await commitAt("2026-05-01T10:00:00Z", "seed");
+    // Finding 1: hubA's only change at or before asOf is E (06-15), landed
+    // below a future-dated revert R; the repo's state at «now» reads the seed
+    // text whichever way its position is read.
+    await write("other.md", page("other", "Other, F."));
+    await commitAt("2026-06-25T10:00:00Z", "F future other");
+    await write("hubA.md", page("hubA", "Body, really edited."));
+    await commitAt("2026-06-15T10:00:00Z", "E hubA edit (late landed)");
+    await write("hubA.md", page("hubA", "Body."));
+    await commitAt("2026-06-26T10:00:00Z", "R hubA revert, future");
+    await write("other2.md", page("other2", "Other2, H."));
+    await commitAt("2026-06-16T10:00:00Z", "H other2");
+    // Finding 2: hubB's real edit E, a future-dated revert R, then a
+    // metadata-only touch G whose tree holds R. hubB's own dates are out of
+    // order across «now»: today's rule.
+    await write("hubB.md", page("hubB", "Body, really edited."));
+    await commitAt("2026-06-14T10:00:00Z", "E hubB edit");
+    await write("hubB.md", page("hubB", "Body."));
+    await commitAt("2026-06-27T10:00:00Z", "R hubB revert, future");
+    await write("hubB.md", page("hubB", "Body.", "priority: high\n"));
+    await commitAt("2026-06-17T10:00:00Z", "G hubB metadata");
+    index = await buildWikiIndex(root);
+    // hubW changed only by a worked write in the window; its newest touch (the seed) is older.
+    index.resolveRelPath("hubW.md")!.workedMs = Date.parse("2026-06-15T10:00:00Z");
+  }, 30_000);
+
+  test("finding 1: a real edit at or before asOf, reverted by a future-dated commit, is a change", async () => {
+    expect(await changed("hubA.md")).toEqual({ report: true, row: true });
+    expect(await pageNetChange(index, "hubA.md", asOfMs)).toMatchObject({
+      verdict: "edit",
+      fromText: page("hubA", "Body."),
+      toText: page("hubA", "Body, really edited."),
+    });
+  });
+
+  test("finding 2: a future-dated revert below the page's newest touch never leaks into its text; its own order breaks across «now»: today's rule", async () => {
+    expect(await changed("hubB.md")).toEqual({ report: true, row: true });
+    expect(await pageNetChange(index, "hubB.md", asOfMs)).toBeUndefined();
+  });
+
+  test("a page whose own commits are out of date order across the window start keeps today's rule", async () => {
+    // Its own repo: an order break across the start is the one thing this test may hold.
+    const r = await testTempDir(path.join(tmpdir(), "wiki-stale-net-own-start-"));
+    try {
+      await git(r, "init", "-q", "-b", "main");
+      const w = async (rel: string, text: string) => mkdir(path.join(r, path.dirname(rel)), { recursive: true }).then(() => writeFile(path.join(r, rel), text));
+      const c = async (when: string, msg: string) => {
+        await git(r, "add", "-A");
+        await git(r, "commit", "-q", "--date", when, "-m", msg);
+      };
+      await w("hubC.md", page("hubC", "Body."));
+      await c("2026-05-01T10:00:00Z", "seed");
+      // X is dated in the window (start 06-06) and sits below Y, dated before it.
+      await w("hubC.md", page("hubC", "Body, X."));
+      await c("2026-06-10T10:00:00Z", "X");
+      await w("hubC.md", page("hubC", "Body, Y."));
+      await c("2026-06-01T10:00:00Z", "Y, rebased from the other machine");
+      // A real edit Z, then a sweep that sets hubC back to Y.
+      await w("hubC.md", page("hubC", "Body, Z."));
+      await c("2026-06-12T10:00:00Z", "Z");
+      await w("hubC.md", page("hubC", "Body, Y."));
+      for (let i = 0; i < 10; i++) await w(`filler/f${i}.md`, page(`F${i}`, "Filler."));
+      await c("2026-06-13T10:00:00Z", "sweep");
+      const ix = await buildWikiIndex(r);
+      const report = await stalePageReport(ix, ix.resolveRelPath("hubC.md")!, { asOfMs });
+      expect(report.changed).toBe(true);
+      expect(await pageNetChange(ix, "hubC.md", asOfMs)).toBeUndefined();
+    } finally {
+      await rm(r, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("a commit exactly at «now» above one dated after it: its own order breaks across «now», today's rule", async () => {
+    const r = await testTempDir(path.join(tmpdir(), "wiki-stale-net-own-now-"));
+    try {
+      await git(r, "init", "-q", "-b", "main");
+      const w = async (rel: string, text: string) => writeFile(path.join(r, rel), text);
+      const c = async (when: string, msg: string) => {
+        await git(r, "add", "-A");
+        await git(r, "commit", "-q", "--date", when, "-m", msg);
+      };
+      await w("hub.md", page("hub", "Body."));
+      await c("2026-05-01T10:00:00Z", "seed");
+      await w("hub.md", page("hub", "Body, R."));
+      await c("2026-06-25T10:00:00Z", "R, dated after asOf");
+      // Back to the seed text, authored at asOf's own second: the tree holds R.
+      await w("hub.md", page("hub", "Body."));
+      await c(new Date(asOfMs).toISOString(), "E at asOf");
+      const ix = await buildWikiIndex(r);
+      expect((await stalePageReport(ix, ix.resolveRelPath("hub.md")!, { asOfMs })).changed).toBe(true);
+      expect(await pageNetChange(ix, "hub.md", asOfMs)).toBeUndefined();
+    } finally {
+      await rm(r, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("no touch in the window (a worked write only): today's rule", async () => {
+    expect(await changed("hubW.md")).toEqual({ report: true, row: true });
+    expect(await pageNetChange(index, "hubW.md", asOfMs)).toBeUndefined();
+  });
 
   test("teardown", async () => {
     await rm(root, { recursive: true, force: true });

@@ -865,110 +865,103 @@ export async function newestEditAtOrBefore(
 }
 
 /**
- * The repo's state at a window start, from one first-parent `git log` of
- * `%H %at` lines (newest first; author dates, as every date in this module).
- * A commit dated AT the instant is inside the window, as `isChangedPage`
- * reads it, so it is never part of the state. `low` is the commit just older
- * than the oldest commit dated at or after the instant; `high` is the newest
- * commit dated before it. They differ when the dates are not monotonic across
- * the instant (a commit rebased from the other machine, clock skew, a
- * re-dated commit): then no one commit is the state, and the caller reads the
- * page at both. Null when no commit qualifies.
+ * One commit on a page's own first-parent history (D34): `path` is the page's
+ * repo-relative path in that commit's tree; `deleted` when the commit removed it.
  */
-export function commitsAtInstant(logOut: string, instantMs: number): { low: string | null; high: string | null } {
-  const commits = logOut
-    .split("\n")
-    .map((line) => line.split(" "))
-    .filter((f): f is [string, string] => f.length === 2 && /^[0-9a-f]{7,64}$/.test(f[0]!) && /^\d+$/.test(f[1]!))
-    .map(([hash, at]) => ({ hash, ms: Number(at) * 1000 }));
-  let after = -1;
-  commits.forEach((c, i) => {
-    if (c.ms >= instantMs) after = i;
-  });
-  return {
-    low: commits[after + 1]?.hash ?? null,
-    high: commits.find((c) => c.ms < instantMs)?.hash ?? null,
-  };
-}
-
-/** One page's texts as {@link pageTextsAt} reads them; null when the page is
- *  not there (or is not text, or no such commit). */
-export interface PageTexts {
-  /** At the window start's `low` and `high` readings ({@link commitsAtInstant}). */
-  from: string | null;
-  fromHigh: string | null;
-  /** At the page's own «to» touch. */
-  to: string | null;
-  /** The repo's state at «now» (a commit dated at «now» included), both readings. */
-  now: string | null;
-  nowHigh: string | null;
-}
-
-/** What {@link pageTextsAt} reads. */
-export interface PageTextsAt {
-  fromCommit: string | null;
-  fromHighCommit: string | null;
-  nowCommit: string | null;
-  nowHighCommit: string | null;
-  texts: Map<string, PageTexts>;
+export interface OwnCommit {
+  commit: string;
+  ms: number;
+  path: string;
+  deleted: boolean;
 }
 
 /**
- * Each page's text at a window start, at its own «to» touch and at «now»
- * (the Stale check's net change, D34). The start and «now» are the repo's
- * state at those instants, both readings ({@link commitsAtInstant}), so a
- * sweep counts; the «to» touch is a commit the caller names per page (its
- * newest touch at or before «now», `toPath` repo-relative as of that commit,
- * as {@link TouchRecord} spells it). Two concurrent `git` reads (the wiki's
- * prefix, one log of hashes) and ONE `cat-file --batch` for every page, each
- * bounded like the module's other reads. `null` when a read failed or timed
- * out: the caller keeps its rule. A page renamed after an instant reads as
- * absent there.
+ * Each wanted page's own history from one first-parent `git log --name-status
+ * -M --format=%H %at` (newest first, as git prints it), returned oldest first.
+ * `wanted` maps a page's repo-relative path today to its key. Every commit that
+ * touched the file counts: touches, sweeps and `[stale-check] ` commits alike.
+ * A rename carries the page back to its old path; an add ends its history (an
+ * older file at that path is another page). Pure, so the rename and add rules
+ * are testable against literal git output.
  */
-export async function pageTextsAt(
+export function parseOwnHistories(logOut: string, wanted: ReadonlyMap<string, string>): Map<string, OwnCommit[]> {
+  const alias = new Map(wanted);
+  const out = new Map<string, OwnCommit[]>();
+  let commit = "";
+  let ms = 0;
+  let entries: FileEntry[] = [];
+  const flush = () => {
+    if (!commit) return;
+    const moves: { path: string; from?: string; key: string }[] = [];
+    for (const e of entries) {
+      const key = alias.get(e.path);
+      if (key === undefined) continue;
+      const list = out.get(key) ?? [];
+      list.push({ commit, ms, path: e.path, deleted: e.status === "D" });
+      out.set(key, list);
+      if (e.status === "R" && e.from !== undefined) moves.push({ path: e.path, from: e.from, key });
+      else if (e.status === "A" || e.status === "C") moves.push({ path: e.path, key });
+    }
+    // Applied after the whole commit is read, so a commit that renames a→b and
+    // b→c still maps each entry by the paths of the tree it produced.
+    for (const m of moves) {
+      if (alias.get(m.path) === m.key) alias.delete(m.path);
+      if (m.from !== undefined) alias.set(m.from, m.key);
+    }
+  };
+  for (const line of logOut.split("\n")) {
+    if (!line) continue;
+    const c = /^([0-9a-f]{7,64}) (\d+)$/.exec(line);
+    if (c) {
+      flush();
+      commit = c[1]!;
+      ms = Number(c[2]) * 1000;
+      entries = [];
+      continue;
+    }
+    const m = NAME_STATUS_RE.exec(line);
+    if (!m || !commit) continue;
+    const status = m[1]!;
+    const rest = m[3]!;
+    const tab = status === "R" || status === "C" ? rest.indexOf("\t") : -1;
+    entries.push(tab === -1 ? { status, path: rest } : { status, path: rest.slice(tab + 1), from: rest.slice(0, tab) });
+  }
+  flush();
+  for (const list of out.values()) list.reverse();
+  return out;
+}
+
+/**
+ * The own first-parent history ({@link parseOwnHistories}) of each wiki page in
+ * `relPaths`, from ONE bounded `git log` over the wiki subtree, plus the
+ * repo-relative prefix the wiki sits under. Null when a read failed or timed
+ * out: the caller keeps its rule.
+ */
+export async function pageOwnHistories(
   root: string,
-  pages: readonly { relPath: string; toCommit: string; toPath: string }[],
-  fromMs: number,
-  nowMs: number,
-): Promise<PageTextsAt | null> {
+  relPaths: readonly string[],
+): Promise<Map<string, OwnCommit[]> | null> {
   const [prefixOut, logOut] = await Promise.all([
     git(root, ["rev-parse", "--show-prefix"]),
-    git(root, ["log", "--first-parent", "--format=%H %at", "HEAD"]),
+    // `-M` as the index's own walk reads renames; the pathspec `.` is the wiki
+    // subtree (the spawn's cwd), and the paths printed are repo-relative.
+    git(root, ["log", "--first-parent", "--diff-merges=first-parent", "--name-status", "-M", "--format=%H %at", "HEAD", "--", "."]),
   ]);
   if (prefixOut === null || logOut === null) return null;
   const prefix = prefixOut.trim();
-  const start = commitsAtInstant(logOut, fromMs);
-  // A commit dated exactly at «now» is part of «now» (`isChangedPage` reads
-  // `lastChangeMs <= nowMs`); author dates are whole seconds.
-  const now = commitsAtInstant(logOut, nowMs + 1);
-  const usable = pages.filter((p) => !p.relPath.includes("\n") && !p.toPath.includes("\n"));
-  const names: string[] = [];
-  const slots = new Map<string, number>();
-  const ask = (name: string | null): number => {
-    if (name === null) return -1;
-    let i = slots.get(name);
-    if (i === undefined) slots.set(name, (i = names.push(name) - 1));
-    return i;
-  };
-  const at = usable.map((p) => {
-    const blob = (c: string | null) => ask(c && `${c}:${prefix}${p.relPath}`);
-    return {
-      from: blob(start.low),
-      fromHigh: blob(start.high),
-      to: ask(`${p.toCommit}:${p.toPath}`),
-      now: blob(now.low),
-      nowHigh: blob(now.high),
-    };
-  });
-  const read = names.length ? await readObjectTexts(root, names) : [];
-  if (read === null) return null;
-  const text = (i: number) => (i < 0 ? null : (read[i] ?? null));
-  const texts = new Map<string, PageTexts>();
-  usable.forEach((p, i) => {
-    const a = at[i]!;
-    texts.set(p.relPath, { from: text(a.from), fromHigh: text(a.fromHigh), to: text(a.to), now: text(a.now), nowHigh: text(a.nowHigh) });
-  });
-  return { fromCommit: start.low, fromHighCommit: start.high, nowCommit: now.low, nowHighCommit: now.high, texts };
+  const wanted = new Map<string, string>();
+  for (const rel of relPaths) if (!rel.includes("\n")) wanted.set(`${prefix}${rel}`, rel);
+  return parseOwnHistories(logOut, wanted);
+}
+
+/** `<commit>:<repo-relative path>` blobs as text, in order, from ONE bounded
+ *  `cat-file --batch` (null per entry when absent or not text; null overall
+ *  when the read failed). */
+export async function readCommitTexts(root: string, objects: readonly { commit: string; path: string }[]): Promise<(string | null)[] | null> {
+  if (objects.length === 0) return [];
+  // A path a `cat-file --batch` line cannot carry reads as absent.
+  const names = objects.map((o) => (o.path.includes("\n") ? `${o.commit}:` : `${o.commit}:${o.path}`));
+  return readObjectTexts(root, names);
 }
 
 /**

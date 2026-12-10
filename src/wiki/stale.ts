@@ -21,7 +21,7 @@
  */
 import path from "node:path";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
-import { classifyPageChange, newestEditAtOrBefore, pageTextsAt, type PageChangeVerdict, type TouchRecord } from "./git-dates.ts";
+import { classifyPageChange, newestEditAtOrBefore, pageOwnHistories, readCommitTexts, type OwnCommit, type PageChangeVerdict, type TouchRecord } from "./git-dates.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { stateExemptLines } from "./lint-state.ts";
 import { normalizeRelPath } from "./rel-path.ts";
@@ -321,23 +321,28 @@ export function isChangedPage(lastChangeMs: number | undefined, nowMs: number): 
 // ── Net change (D34) ───────────────────────────────────────────────────────
 
 /**
- * A changed page's net change over the window. The start text is the repo's
- * state at `nowMs − CHANGED_WINDOW_MS` (so a sweep before it counts). It is
- * compared with two «to» texts, and the change counts only when it differs
- * from both by more than metadata:
- * - the page's own newest touch at or before «now» (`index.gitTouches`,
- *   dated by author date like `pageLastChangeMs`). Sweeps and Stale check fix
- *   commits are no touch, so a commit after the page's last real edit never
- *   makes a change by itself (D29), and no commit's position in history can
- *   pin this text below a real edit;
- * - the repo's state at «now», so a commit after that touch can UNDO the
- *   change (a sweep rolling back a `[lint] fix`). Read only when its two
- *   readings agree for the page.
- * `created` when the page had no blob at the window start. The texts are kept
- * only when the change counts (`edit`, `created`), for the STALE tab's net diff.
+ * A changed page's net change over the window, judged on the page's OWN
+ * first-parent history only (every commit that touched the file, sweeps and
+ * `[stale-check] ` commits included; {@link pageOwnHistories}). Other files'
+ * commits never change this page's text, so their dates and positions cannot
+ * hide or invent its change. Three texts, each the blob after one own commit:
+ * - start: the newest own commit dated before `nowMs − CHANGED_WINDOW_MS`
+ *   (a commit at the start is inside the window, as `isChangedPage` reads it);
+ *   none, or a deletion, ⇒ `created`;
+ * - touch: the newest own commit at or before «now» that is a touch
+ *   (`index.gitTouches`: no sweep, no Stale check fix commit, D29);
+ * - «now»: the newest own commit at or before «now», so a later sweep can
+ *   UNDO the change (the kode-wiki 8371 rollback).
+ * The change counts only when the start differs by more than metadata from
+ * BOTH the touch text and the «now» text. Kept on today's rule (no entry):
+ * no touch in the window, an unreadable touch, and a page whose own commits
+ * are out of date order across the start or «now» (a commit dated on one side
+ * sits below one dated on the other), where no one commit is its text there.
+ * The texts are kept only when the change counts, for the STALE tab's net diff.
  */
 export interface NetChange {
   verdict: PageChangeVerdict | "created";
+  /** The own commit the start text is read at; null when created. */
   fromCommit: string | null;
   /** The page's newest touch at or before «now». */
   toCommit: string;
@@ -346,7 +351,7 @@ export interface NetChange {
 }
 
 /** Per index and «now»: the net change of every candidate changed page —
- *  one bounded read round for all of them. */
+ *  one `git log` and one `cat-file --batch` for all of them. */
 const netChangeCache = new WeakMap<WikiIndex, Map<number, Promise<Map<string, NetChange>>>>();
 
 /** Pages the net rule judges: not reserved, no uncommitted edit (a dirty
@@ -356,11 +361,29 @@ async function netChangeCandidate(index: WikiIndex, p: WikiPageMeta, nowMs: numb
   return isChangedPage(await lastChangeIn(index, p, nowMs), nowMs);
 }
 
-/** A page's newest touch at or before `nowMs`, in the walk's own order (the
- *  `newestEditAtOrBefore` cut): its tree holds every touch below it. */
-function toTouch(index: WikiIndex, relPath: string, nowMs: number): TouchRecord | undefined {
-  const kept = (index.gitTouches?.get(relPath) ?? []).filter((r) => r.ts <= nowMs);
-  return kept[kept.length - 1];
+/** Whether the commits dated before `instantMs` are a prefix of `own` (oldest
+ *  first): when one dated at or after it sits below one dated before it, the
+ *  page's text at that instant is no one commit's. */
+function ownOrderAgreesAt(own: readonly OwnCommit[], instantMs: number): boolean {
+  let sawLater = false;
+  for (const c of own) {
+    if (c.ms >= instantMs) sawLater = true;
+    else if (sawLater) return false;
+  }
+  return true;
+}
+
+/** The three commits a page's net change reads, or null for today's rule. */
+function netCommits(own: readonly OwnCommit[], touches: ReadonlySet<string>, startMs: number, nowMs: number) {
+  // A commit dated exactly at «now» is part of «now»; author dates are whole seconds.
+  if (!ownOrderAgreesAt(own, startMs) || !ownOrderAgreesAt(own, nowMs + 1)) return null;
+  const upToNow = own.filter((c) => c.ms <= nowMs);
+  const touch = upToNow.filter((c) => touches.has(c.commit)).at(-1);
+  // No touch in the window (the window as `isChangedPage` reads it): the
+  // change came from a signal git does not carry (a worked write not yet
+  // committed), so the page keeps today's rule.
+  if (!touch || touch.ms < startMs) return null;
+  return { from: own.filter((c) => c.ms < startMs).at(-1), touch, now: upToNow.at(-1)! };
 }
 
 function netChangeRound(index: WikiIndex, nowMs: number): Promise<Map<string, NetChange>> {
@@ -371,39 +394,41 @@ function netChangeRound(index: WikiIndex, nowMs: number): Promise<Map<string, Ne
   const out = (async () => {
     const result = new Map<string, NetChange>();
     const startMs = nowMs - CHANGED_WINDOW_MS;
-    const candidates: { relPath: string; toCommit: string; toPath: string }[] = [];
-    for (const p of index.pages) {
-      if (!(await netChangeCandidate(index, p, nowMs))) continue;
-      const touch = toTouch(index, p.relPath, nowMs);
-      // No touch in the window (the window as `isChangedPage` reads it): the
-      // change came from a signal git does not carry (a worked write not yet
-      // committed), so the page keeps today's rule.
-      if (!touch || touch.ts < startMs) continue;
-      candidates.push({ relPath: p.relPath, toCommit: touch.commit, toPath: touch.path });
-    }
+    const candidates: string[] = [];
+    for (const p of index.pages) if (await netChangeCandidate(index, p, nowMs)) candidates.push(p.relPath);
     if (candidates.length === 0) return result;
     // A failed or timed-out read leaves every page on today's rule.
-    const read = await pageTextsAt(index.root, candidates, startMs, nowMs).catch(() => null);
+    const histories = await pageOwnHistories(index.root, candidates).catch(() => null);
+    if (!histories) return result;
+    const plans: { relPath: string; from?: OwnCommit; touch: OwnCommit; now: OwnCommit; at: { from: number; touch: number; now: number } }[] = [];
+    const objects: { commit: string; path: string }[] = [];
+    const ask = (c: OwnCommit | undefined) => (c && !c.deleted ? objects.push(c) - 1 : -1);
+    for (const relPath of candidates) {
+      const touches = new Set((index.gitTouches?.get(relPath) ?? []).map((r) => r.commit));
+      const picked = netCommits(histories.get(relPath) ?? [], touches, startMs, nowMs);
+      if (!picked) continue;
+      plans.push({ relPath, ...picked, at: { from: ask(picked.from), touch: ask(picked.touch), now: ask(picked.now) } });
+    }
+    const read = await readCommitTexts(index.root, objects).catch(() => null);
     if (!read) return result;
-    for (const { relPath, toCommit } of candidates) {
-      const t = read.texts.get(relPath);
-      if (!t || t.to === null) continue; // no text at its touch to compare: today's rule
-      // The window start's state is ambiguous for this page (the two readings
-      // of a non-monotonic history disagree on it): today's rule.
-      if (t.from !== t.fromHigh) continue;
-      // Absent at the window start: created (or renamed) in the window. An
-      // unreadable blob is judged the same way (fail toward showing).
-      if (t.from === null) {
-        result.set(relPath, { verdict: "created", fromCommit: read.fromCommit, toCommit, fromText: null, toText: t.to });
+    const text = (i: number) => (i < 0 ? null : (read[i] ?? null));
+    for (const { relPath, from, touch, at } of plans) {
+      const fromText = text(at.from);
+      const touchText = text(at.touch);
+      const nowText = text(at.now);
+      if (touchText === null) continue; // no text at its touch to compare: today's rule
+      const fromCommit = at.from < 0 ? null : from!.commit;
+      // Absent at the window start: created (or renamed in from outside) in
+      // the window. An unreadable start blob is judged the same way (fail
+      // toward showing).
+      if (fromText === null) {
+        result.set(relPath, { verdict: "created", fromCommit: null, toCommit: touch.commit, fromText: null, toText: nowText ?? touchText });
         continue;
       }
-      let verdict = classifyPageChange(t.from, t.to);
-      // Read «now» only when both readings agree for the page, so a position
-      // glitch at «now» can never hide a real edit.
-      const nowText = t.now !== null && t.now === t.nowHigh ? t.now : null;
-      if (verdict === "edit" && nowText !== null) verdict = classifyPageChange(t.from, nowText);
+      let verdict = classifyPageChange(fromText, touchText);
+      if (verdict === "edit" && nowText !== null) verdict = classifyPageChange(fromText, nowText);
       const counts = verdict === "edit";
-      result.set(relPath, { verdict, fromCommit: read.fromCommit, toCommit, ...(counts ? { fromText: t.from, toText: nowText ?? t.to } : {}) });
+      result.set(relPath, { verdict, fromCommit, toCommit: touch.commit, ...(counts ? { fromText, toText: nowText ?? touchText } : {}) });
     }
     return result;
   })();
@@ -414,7 +439,9 @@ function netChangeRound(index: WikiIndex, nowMs: number): Promise<Map<string, Ne
 /**
  * A changed page's net change as of `asOfMs` (else the index's build time),
  * or undefined when the rule does not judge it: not a candidate (reserved,
- * dirty, outside the window), or its git read failed. Cached with the round,
+ * dirty, outside the window), or kept on today's rule ({@link NetChange}: no
+ * touch in the window, its own order broken across the start or «now», a
+ * failed read). Cached with the round,
  * so a caller after the summary reads nothing twice.
  */
 export async function pageNetChange(index: WikiIndex, relPath: string, asOfMs?: number): Promise<NetChange | undefined> {

@@ -14,7 +14,7 @@ import {
   parseGitLog,
   buildWikiGitDates,
   classifyPageChange,
-  commitsAtInstant,
+  parseOwnHistories,
   SWEEP_THRESHOLD,
   METADATA_TOUCH_MAX_STEPS,
   __setClassifyBudgetForTest,
@@ -1058,17 +1058,39 @@ test("newestEditAtOrBefore outside a git checkout answers each page's raw newest
   }
 });
 
-test("the state at a window start: low and high agree only when the dates are monotonic across it (D34)", () => {
-  // Newest first, as `git log` prints it: `aaaaaaa` (100 s) was rebased above `bbbbbbb` (500 s).
-  const log = ["aaaaaaa 100", "bbbbbbb 500", "ccccccc 90", "ddddddd 50"].join("\n");
-  const at = (ms: number) => commitsAtInstant(log, ms);
-  expect(at(95_000)).toEqual({ low: "ccccccc", high: "ccccccc" });
-  expect(at(600_000)).toEqual({ low: "aaaaaaa", high: "aaaaaaa" });
-  expect(at(40_000)).toEqual({ low: null, high: null });
-  // `aaaaaaa` is dated before the instant but sits above `bbbbbbb`, dated after it.
-  expect(at(499_000)).toEqual({ low: "ccccccc", high: "aaaaaaa" });
-  // A commit dated exactly at the instant is inside the window, never the state.
-  expect(at(500_000)).toEqual({ low: "ccccccc", high: "aaaaaaa" });
-  expect(at(100_000)).toEqual({ low: "ccccccc", high: "ccccccc" });
-  expect(at(90_000)).toEqual({ low: "ddddddd", high: "ddddddd" });
+test("a page's own history: newest-first log in, oldest first out; a rename carries it, an add ends it (D34)", () => {
+  // Newest first, as `git log --first-parent --name-status -M` prints it.
+  const log = [
+    "eeeeeee 500",
+    "M\tw/b.md",
+    "M\tw/x.md",
+    "ddddddd 400",
+    "R090\tw/a.md\tw/b.md",
+    "ccccccc 300",
+    "M\tw/a.md",
+    "M\tw/c.md",
+    "bbbbbbb 200",
+    "A\tw/a.md",
+    "D\tw/b.md",
+    "D\tw/c.md",
+    "aaaaaaa 100",
+    "M\tw/a.md",
+    "A\tw/c.md",
+  ].join("\n");
+  const got = parseOwnHistories(log, new Map([["w/b.md", "b.md"], ["w/c.md", "c.md"]]));
+  // b.md was a.md before the rename; its history ends at a.md's add (aaaaaaa is
+  // an older file), and the file deleted at w/b.md before the rename is another page.
+  expect(got.get("b.md")).toEqual([
+    { commit: "bbbbbbb", ms: 200_000, path: "w/a.md", deleted: false },
+    { commit: "ccccccc", ms: 300_000, path: "w/a.md", deleted: false },
+    { commit: "ddddddd", ms: 400_000, path: "w/b.md", deleted: false },
+    { commit: "eeeeeee", ms: 500_000, path: "w/b.md", deleted: false },
+  ]);
+  // c.md today: its newest commit (a modify) and, below it, the delete and the add.
+  expect(got.get("c.md")).toEqual([
+    { commit: "aaaaaaa", ms: 100_000, path: "w/c.md", deleted: false },
+    { commit: "bbbbbbb", ms: 200_000, path: "w/c.md", deleted: true },
+    { commit: "ccccccc", ms: 300_000, path: "w/c.md", deleted: false },
+  ]);
+  expect(got.has("x.md")).toBe(false);
 });
