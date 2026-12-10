@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { CHAT_PALETTE_TOKENS, PALETTE_ONLY_TOKENS, PALETTE_REQUIRED_TOKENS } from "./palettes.ts";
 import { confirmedHits, draftFixHtml, openUnknown, STALE_SHELL_HTML, STALE_TAB_TITLE, staleBodyHtml, staleChangeHtml, staleCounts, staleCountsShown, staleFixKey, staleFixResultNotice, staleOpenCount, staleOpenToken, stalePassageHtml, staleRecState, staleTabBadge, staleWhyLine, wikiStaleTabStyles, type StaleLinkingView, type StaleReportView } from "./wiki-stale-tab.ts";
+import * as tab from "./wiki-stale-tab.ts";
 import { staleOpenState } from "../../../wiki/stale-open.ts";
 import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
 import {
@@ -150,6 +151,58 @@ describe("slice R: counts, the change box, the recommendation and readable passa
     expect(staleWhyLine({ passages: [{ line: 1, text: "", claim: "in-flight" }, { line: 2, text: "", claim: "PR" }, { line: 3, text: "", claim: "count" }] })).toBe(
       "Names a status word («in-flight»), a PR and a count next to a link to this page",
     );
+  });
+
+  // Fix round 1: the recommendation names only an action the reader can take.
+  const recOf = (html: string) => html.match(/<div class="wiki-stale-rec[^"]*" data-stale-rec="[^"]+"><div>([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const model = (verdict: string, extra: Record<string, unknown> = {}) => ({ verdict: { verdict, checkedBy: "model:jarvis", ...extra } }) as Partial<StaleLinkingView>;
+
+  test("fix 1: an `unsure` row Check already read asks the reader, and the bar counts it unchecked like the meter", () => {
+    const html = staleBodyHtml(rep([row("a", undefined, model("unsure"))]));
+    expect(html).toContain('data-stale-meter="0·0·1"');
+    expect(html).toContain('data-stale-rec="read"');
+    expect(recOf(html)).not.toContain("Run Check");
+    expect(recOf(html)).toContain("mark it Still true or Not a status");
+    // Check would not ask again: no «Check again» button, no «1 of 1 checked».
+    expect(html).not.toContain('id="wikiStaleCheckBtn"');
+    expect(html).not.toContain("1 of 1 checked");
+    // Mixed: Check reads the unread one, the reader the unsure one; the bar counts the same.
+    const mixed = staleBodyHtml(rep([row("a", undefined, model("unsure")), row("b"), row("c", "true")]));
+    expect(mixed).toContain('data-stale-rec="check"');
+    expect(recOf(mixed)).toContain("let Check read the 1 page it has not read");
+    expect(recOf(mixed)).toContain("Check read 1 and could not tell: read it and mark it Still true or Not a status");
+    expect(mixed).toContain(">Check 1 page</button>");
+    expect(mixed).toContain(">1 of 3 checked · 1 unsure</span>");
+    // Check's live line counts an `unsure` verdict the same way.
+    expect(typeof tab.staleCheckProgress === "function" && tab.staleCheckProgress({ checked: 2, unsure: 1, total: 2, failed: 0 })).toBe("1 of 2 checked · 1 unsure");
+  });
+
+  test("fix 2: a confirmed stale status line keeps the recommendation open with every linking page settled", () => {
+    const hit = { line: 7, target: "plans/p.mdx", said: ["proposed"], now: "shipped", text: "- [[plans/p]] proposed", confirmation: { verdict: "stale", edit: { old: "proposed", new: "shipped" } } } as const;
+    const html = staleBodyHtml(rep([row("a", "true")], { hits: [hit] as never }));
+    expect(html).not.toContain('data-stale-rec="done"');
+    expect(html).toContain('data-stale-rec="fix"');
+    expect(recOf(html)).toContain("<b>Fix 1 stale status line.</b>");
+    expect(recOf(html)).toContain("open the Draft fix on 1 status line above");
+  });
+
+  test("fix 3: a `stale` verdict with no draft says edit by hand, not the Draft fix", () => {
+    const noDraft = staleBodyHtml(rep([row("a", undefined, { title: "Alpha", ...model("stale", { edit: null }) })]));
+    expect(noDraft).not.toContain("<summary>Draft fix</summary>");
+    expect(recOf(noDraft)).not.toContain("Draft fix");
+    expect(recOf(noDraft)).not.toContain("Apply");
+    expect(recOf(noDraft)).toContain("edit Alpha by hand");
+  });
+
+  test("fix 3: a read-only root or instance recommends no Apply, Send or Check", () => {
+    for (const readonly of ["root", "instance"] as const) {
+      const fix = recOf(staleBodyHtml(rep([row("a", undefined, model("stale", { edit: { old: "x", new: "y" } }))], { readonly })));
+      expect(fix).not.toMatch(/Apply or Send|open the Draft fix/);
+      expect(fix).toContain("read-only on this instance");
+      const check = recOf(staleBodyHtml(rep([row("a")], { readonly })));
+      expect(check).not.toMatch(/Run Check|let Check read/);
+      expect(check).toContain("read-only on this instance");
+    }
   });
 });
 
