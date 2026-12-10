@@ -70,6 +70,7 @@ const DAY = 86_400_000;
 
 const CONFIRMED_LINE = "- [[p]] is in-flight, two PRs open";
 const UNCONFIRMED_LINE = "- [[p]] is a draft of the lock design";
+const UNSURE_ANSWER = '{"verdict":"unsure","reason":"E2E: cannot tell"}';
 const MODEL_ANSWER = '{"verdict":"stale","reason":"E2E: the pin moved on","edit":{"old":"landed on 23.05","new":"landed on 18.06","home":""}}';
 
 /** The ways off a page other than opening another page (test 6b). */
@@ -108,6 +109,9 @@ let slow = new Promise<void>((r) => (releaseSlow = r));
 let holdCalls = 0;
 let releaseHold: () => void = () => {};
 let hold = new Promise<void>((r) => (releaseHold = r));
+/** The model call on `notes/gate-u.md` waits for this (fix round 2 batch 2). */
+let releaseGateU: () => void = () => {};
+const gateU = new Promise<void>((r) => (releaseGateU = r));
 /** Who sent each model request: the SDK (`Anthropic/JS …`) or the Claude CLI. */
 const modelAgents: string[] = [];
 
@@ -209,6 +213,7 @@ test.beforeAll(async () => {
     ["hub-race", "The race hub moved.", ["notes/race-a", "notes/race-b"]],
     ["hub-recon", "The recon hub moved.", ["notes/recon-a", "notes/recon-b"]],
     ["hub-same", "The same hub moved.", ["notes/same-link"]],
+    ["hub-unsure", "The unsure hub moved.", ["notes/unsure-a", "notes/gate-u"]],
   ];
   for (const [hub, , links] of hubs) {
     await write(`${hub}.md`, page(hub, "First."));
@@ -255,8 +260,9 @@ test.beforeAll(async () => {
           slowCalls++;
           await Promise.race([slow, new Promise((r) => setTimeout(r, 20_000))]);
         }
+        if (body.includes("notes/gate-u")) await Promise.race([gateU, new Promise((r) => setTimeout(r, 15_000))]);
         // `notes/bad*.md` gets an answer with no verdict: a failed call (A12).
-        const text = body.includes("notes/bad") ? "I cannot tell." : MODEL_ANSWER;
+        const text = body.includes("notes/bad") ? "I cannot tell." : body.includes("notes/unsure-a") ? UNSURE_ANSWER : MODEL_ANSWER;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
           id: "msg_e2e", type: "message", role: "assistant", model: "claude-haiku-e2e",
@@ -329,11 +335,29 @@ test("Check streams one model verdict into the tab and writes its row", async ({
   expect(modelCalls).toBe(1);
   const rows = await sql!`SELECT kind, page, verdict, checked_by FROM wiki_stale_verdicts WHERE wiki = ${WIKI} AND kind = 'passage'`;
   expect(rows.map((r) => ({ ...r }))).toEqual([{ kind: "passage", page: "notes/old.md", verdict: "stale", checked_by: `model:${BOT}` }]);
-  // A second Check reads the cached verdict: no second call.
-  await expect(p.locator("#wikiStaleCheckBtn")).toHaveText("Check again");
-  await p.locator("#wikiStaleCheckBtn").click();
-  await expect(p.locator("#wikiStaleProgress")).toHaveText("1 of 1 checked");
+  // Check has no page left to read, so the tab offers no Check (fix round 2
+  // batch 2): a second Check would only replay the cached verdict, no call.
+  await expect(p.locator("#staleBody [data-stale-rec]")).toHaveAttribute("data-stale-rec", "fix");
+  await expect(p.locator("#wikiStaleCheckBtn")).toHaveCount(0);
+  const again = await p.request.post(`${BASE}/api/wiki/stale/check`, {
+    headers: { "content-type": "application/json", origin: BASE, accept: "text/event-stream" },
+    data: { wiki: WIKI, page: "hub.md" },
+  });
+  expect(await again.text()).toContain('"cached":true');
   expect(modelCalls).toBe(1);
+});
+
+test("Check's live line counts a streamed `unsure` apart; after the run the reader is asked, and no Check is offered", async ({ page: p }) => {
+  await openPage(p, "hub-unsure.md", "The unsure hub moved.");
+  await p.locator("#wikiStaleCheckBtn").click();
+  // One page answered `unsure`, the other is held: the controller's line, while Check runs.
+  await expect(p.locator("#wikiStaleProgress")).toHaveText("0 of 2 checked · 1 unsure", { timeout: 20_000 });
+  releaseGateU();
+  const rec = p.locator("#staleBody [data-stale-rec]");
+  await expect(rec).toHaveAttribute("data-stale-rec", "fix", { timeout: 20_000 });
+  await expect(rec).toContainText("Check read 1 and could not tell: read it against the change above and mark it Still true or Not a status.");
+  await expect(p.locator("#wikiStaleCheckBtn")).toHaveCount(0);
+  await expect(p.locator("#staleBody .wiki-stale-meter")).toContainText("0 agree · 1 out of date · 1 unchecked");
 });
 
 test("Still true writes a reader row that survives a reload, and the count drops", async ({ page: p }) => {
