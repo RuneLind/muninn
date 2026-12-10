@@ -16,7 +16,7 @@
  *   Stale check card), PR 3. A fix already on a live card says so instead.
  */
 import { escHtml as esc } from "./escape.ts";
-import { staleOpenCounts, staleOpenState } from "../../../wiki/stale-open.ts";
+import { CHECK_MAX_CALLS, staleOpenCounts, staleOpenState } from "../../../wiki/stale-open.ts";
 
 export interface StaleVerdictView {
   verdict: "stale" | "unsure" | "true" | "not-status" | "fixed";
@@ -256,8 +256,6 @@ export interface StaleBodyOpts {
   rowErrors?: Record<string, string>;
   /** Pages the last Check left for the next one at its call limit. */
   capLeft?: number;
-  /** Check's per-request call limit, for the cap line. */
-  capCalls?: number;
   /** Open state of each `<details>` by its `data-stale-open` key, kept across re-renders. */
   open?: Record<string, boolean>;
   /** Fixes whose Apply or Send is in flight, by {@link staleFixKey}: their buttons render disabled. */
@@ -576,8 +574,13 @@ function recText(state: StaleRecState, c: StalePageCounts, r: StaleReportView, x
   if (state === "check") {
     const also = x.unsure ? ` Check read ${x.unsure} and could not tell: ${unsureWords(x.unsure)}.` : "";
     if (ro) return `<b>Read the passages.</b> Read each passage below against the change above. ${READONLY_NOTE}`;
-    const which = x.unsure ? `the ${plural(unread, "page")} it has not read` : unread === 1 ? "it" : `all ${unread}`;
-    return `<b>Run Check.</b> Read each passage below against the change above, or let Check read ${which} with the same evidence.${also}`;
+    // At most CHECK_MAX_CALLS a run: past it the recommendation names the cap (fix round 2 batch 3).
+    const capped = unread > CHECK_MAX_CALLS;
+    const which = capped
+      ? `${CHECK_MAX_CALLS} of the ${unread}${x.unsure ? " it has not read" : ""}`
+      : x.unsure ? `the ${plural(unread, "page")} it has not read` : unread === 1 ? "it" : `all ${unread}`;
+    const cap = capped ? ` (at most ${CHECK_MAX_CALLS} a run)` : "";
+    return `<b>Run Check.</b> Read each passage below against the change above, or let Check read ${which} with the same evidence${cap}.${also}`;
   }
   // fix: the stale status lines above and the out-of-date pages below.
   const hits = confirmedHits(r);
@@ -681,12 +684,17 @@ export function staleBodyHtml(r: StaleReportView | null, opts: StaleBodyOpts = {
     const answered = (counts.settled ?? 0) + counts.outOfDate;
     const unread = Math.max(0, counts.unchecked - unsure);
     const left = opts.capLeft ?? 0;
+    // The label names what one run reads: at most CHECK_MAX_CALLS pages.
+    const label = unread > CHECK_MAX_CALLS ? `Check ${CHECK_MAX_CALLS} of ${unread} pages` : `Check ${plural(unread, "page")}`;
+    const capNote = opts.checking
+      ? `${left} page${left === 1 ? "" : "s"} will be left to check after this run.`
+      : `${left} page${left === 1 ? "" : "s"} still to check. «${label}» reads ${unread > CHECK_MAX_CALLS ? `the next ${CHECK_MAX_CALLS}` : "the rest"}.`;
     const checkbar =
       `<div class="wiki-stale-checkbar"><button type="button" class="wiki-stale-btn primary" id="wikiStaleCheckBtn" data-stale-check data-stale-page="${esc(page)}"${opts.checking ? " disabled" : ""}>` +
-      `${opts.checking ? "Checking…" : `Check ${plural(unread, "page")}`}</button>` +
+      `${opts.checking ? "Checking…" : label}</button>` +
       `<span class="wiki-stale-progress" id="wikiStaleProgress">${esc(opts.progress ?? (answered || unsure ? staleCheckProgress({ checked: answered + unsure, unsure, total: answered + counts.unchecked }) : ""))}</span></div>` +
       (left > 0
-        ? `<div class="wiki-stale-note wiki-stale-cap" data-stale-cap="${left}">Check makes at most ${opts.capCalls ?? 10} calls at a time: ${left} page${left === 1 ? "" : "s"} still to check. Check again for the rest.</div>`
+        ? `<div class="wiki-stale-note wiki-stale-cap" data-stale-cap="${left}">Check makes at most ${CHECK_MAX_CALLS} calls a run: ${capNote}</div>`
         : "");
     // ONE recommendation, by the open counts (D37); Check's bar rides along
     // while a page has no verdict, and while Check runs. Check never asks
@@ -793,6 +801,8 @@ export function wikiStaleTabStyles(): string {
     .wiki-stale-net { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-primary); }
     .wiki-stale-net > summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--text-soft); }
     .wiki-stale-net[open] > summary { margin-bottom: 3px; }
+    /* --text-dim is under 4.5:1 on the box's --bg-surface in every theme; --text-soft is not. */
+    .wiki-stale-change .wiki-stale-note { color: var(--text-soft); }
     .wiki-stale-diff { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; line-height: 1.45; }
     .wiki-stale-diff .del { color: var(--tone-err); }
     .wiki-stale-diff .ins { color: var(--tone-good); }

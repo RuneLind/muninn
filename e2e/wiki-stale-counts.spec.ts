@@ -410,6 +410,43 @@ test("the date mark, the «+» line and the why line reach 4.5:1 in light, dark 
   await p.evaluate(() => localStorage.removeItem("muninn-theme"));
 });
 
+// Fix round 2 batch 3: the «+N not listed» and «+N more changed lines» notes
+// inside the change box read at ≥ 4.5:1 on its --bg-surface in every theme.
+test("the change box's two fold notes reach 4.5:1 in light, dark and both palettes", async ({ page: p }) => {
+  await p.route("**/api/wiki/stale/check", (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await p.route(
+    (u) => u.pathname === "/api/wiki/stale" && u.searchParams.get("page") === "hub3.md",
+    async (route: Route) => {
+      const body = await (await route.fetch()).json();
+      body.change = {
+        commits: Array.from({ length: 5 }, (_, i) => ({ ms: NOW - DAY - i * 3_600_000, subject: `plan: commit ${i}` })),
+        moreCommits: 4,
+        diff: { removed: ["old line"], added: ["new line"], more: 7 },
+      };
+      await route.fulfill({ json: body });
+    },
+  );
+  for (const theme of ["light", "dark", "paper-light", "reading"]) {
+    await p.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=hub3.md`);
+    await p.evaluate((t) => localStorage.setItem("muninn-theme", t), theme);
+    await open(p, "hub3.md", "The third hub moved");
+    await p.locator('.wiki-conn-tab[data-conntab="stale"]').click();
+    const box = p.locator("#staleBody [data-stale-change]");
+    await expect(box).toBeVisible();
+    await p.evaluate(() => document.querySelectorAll<HTMLDetailsElement>("#staleBody [data-stale-change] details").forEach((d) => (d.open = true)));
+    const items: [string, ReturnType<Page["locator"]>][] = [
+      ["not listed", box.locator("[data-stale-more-commits] .wiki-stale-note", { hasText: "+4 not listed" })],
+      ["more changed lines", box.locator("[data-stale-net] .wiki-stale-note", { hasText: "+7 more changed lines" })],
+    ];
+    for (const [name, loc] of items) {
+      await expect(loc, `${theme} ${name}`).toBeVisible();
+      expect.soft(await paintedContrast(loc), `${theme} ${name} contrast`).toBeGreaterThanOrEqual(4.5);
+      expect.soft(await loc.evaluate((el) => getComputedStyle(el).color), `${theme} ${name} token`).toBe(await token(p, "--text-soft"));
+    }
+  }
+  await p.evaluate(() => localStorage.removeItem("muninn-theme"));
+});
+
 // Slice R's named acceptance test (D35–D37): a reader verdict lowers the
 // open count on every surface, and a page whose linking pages all agree
 // shows the settled form and «Done».
@@ -450,8 +487,8 @@ test("marking linking pages Still true lowers the pill and the badge, and all se
   }
   await expect(pill(p)).toHaveText(`3 linking pages agree with the change on ${CHANGED}`);
   await expect(pill(p)).toHaveClass(/\bsettled\b/);
-  // The settled pill stays where it was: one place across the states (batch 4).
-  expect.soft(await pillPlace(p)).toBe("status");
+  // D39: the settled pill is no warning, so it leaves the status line (reader-calm D12).
+  expect.soft(await pillPlace(p)).toBe("meta");
   await expect(pill(p)).not.toContainText(/[✓⚠]/);
   await expect(p.locator("#wikiStaleCount")).toHaveText("");
   await expect(railBadge(p, "hub3.md")).toHaveCount(0);

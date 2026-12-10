@@ -38,8 +38,18 @@ import {
 } from "./stale-confirm.ts";
 import { __resetWikiCacheForTest, getWikiIndex, type WikiPageMeta } from "./store.ts";
 import { linkingBuckets } from "./stale.ts";
+import * as confirmModule from "./stale-confirm.ts";
+import * as openModule from "./stale-open.ts";
 
 const page = (title: string, body: string, extra = "") => `---\ntitle: ${title}\n${extra}---\n\n${body}\n`;
+
+describe("Check's call limit (fix round 2 batch 3)", () => {
+  test("the route and the reader's bundle read one CHECK_MAX_CALLS", () => {
+    // The bundle cannot import stale-confirm.ts; it reads the dependency-free copy in stale-open.ts.
+    expect((openModule as Record<string, unknown>).CHECK_MAX_CALLS).toBe(10);
+    expect(confirmModule.CHECK_MAX_CALLS).toBe((openModule as Record<string, unknown>).CHECK_MAX_CALLS as number);
+  });
+});
 
 describe("changedPageContentHash (D22)", () => {
   const base = page("P", "Body text.", "plan_status: in-flight\nstatus_note: two PRs open\n");

@@ -50,6 +50,7 @@ import type { WikiRegistryEntry } from "./registry.ts";
 import { normalizeRelPath } from "./rel-path.ts";
 import { extractWikilinks } from "./wikilinks.ts";
 import { maskLineCodeSpans } from "../format/code-spans.ts";
+import { CHECK_MAX_CALLS } from "./stale-open.ts";
 import { lineLinks, linkingBuckets, linkingPassageRows, pageLastChange, type LinkingPage, type StatusLineHit } from "./stale.ts";
 import { EDIT_TEXT_CAP, staleEditOnLine, windowPieces, type StaleFixVariant } from "./stale-fix.ts";
 
@@ -1068,8 +1069,8 @@ export async function stopStaleConfirmLoop(waitMs = 5_000): Promise<void> {
 
 // ── Check (D6) and the verdicts on the GET answer ──────────────────────────
 
-/** Check makes at most this many calls a request. */
-export const CHECK_MAX_CALLS = 10;
+/** Check makes at most this many calls a request (one value with the reader's bundle). */
+export { CHECK_MAX_CALLS };
 /** Calls in flight at once during a Check. */
 export const CHECK_CONCURRENCY = 3;
 /** A Check request ends within this long of its arrival (each call's deadline). */

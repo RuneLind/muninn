@@ -64,7 +64,6 @@ function settleStaleFixes(seq: number): void {
 let staleRowErrors: Record<string, string> = {};
 /** Pages the last Check left at its call limit (A12). */
 let staleCapLeft = 0;
-let staleCapCalls = 10;
 /** Each `<details>`'s open state by its `data-stale-open` key, for the page
  *  in `staleFor` only: a repaint keeps it (A12), a new page starts clean.
  *  Written by the tab's `toggle` listener as the reader folds, never read back
@@ -139,7 +138,6 @@ function renderStale(): void {
         progress: staleProgress || undefined,
         rowErrors: staleRowErrors,
         capLeft: staleCapLeft,
-        capCalls: staleCapCalls,
         open: staleOpen,
         pendingFixes: new Set(staleFixPending.keys()),
       });
@@ -243,10 +241,8 @@ export async function runStaleCheckClient(relPath: string): Promise<void> {
       if (!mine()) return;
       const rel = String(d.relPath ?? "");
       tallyStaleCheckFrame(tally, frame.event, d);
-      if (frame.event === "start") {
-        staleCapLeft = Number(d.left) || 0;
-        staleCapCalls = Number(d.toCall) > 0 && staleCapLeft > 0 ? Number(d.toCall) : staleCapCalls;
-      } else if (frame.event === "verdict") {
+      if (frame.event === "start") staleCapLeft = Number(d.left) || 0;
+      else if (frame.event === "verdict") {
         delete staleRowErrors[rel];
         const l = staleReport?.buckets?.linking.find((x) => x.relPath === rel);
         if (l) l.verdict = { verdict: d.verdict, reason: d.reason, edit: d.edit } as StaleVerdictView;

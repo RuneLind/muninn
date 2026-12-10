@@ -11,6 +11,10 @@
  */
 export type StaleOpenState = "settled" | "outOfDate" | "unchecked";
 
+/** Check makes at most this many model calls a request. Here, dependency-free,
+ *  so the route (`stale-confirm.ts`) and the reader's bundle read one value. */
+export const CHECK_MAX_CALLS = 10;
+
 export function staleOpenState(verdict: string | undefined | null): StaleOpenState {
   if (verdict === "true" || verdict === "not-status" || verdict === "fixed") return "settled";
   if (verdict === "stale") return "outOfDate";

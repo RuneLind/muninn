@@ -441,4 +441,45 @@ describe("fix round 2 batch 2: the bar, the wording and the reader's step", () =
     expect(bad.slice(0, 20)).toEqual([]);
     expect(states).toBe(156 * 16);
   });
+
+  // Fix round 2 batch 3: Check reads at most CHECK_MAX_CALLS pages a run, so
+  // no phrase names more, and every «Check …» phrase is the button's label.
+  test("past the call limit, the button, the recommendation and the cap note name what one run reads", () => {
+    const CAP = 10;
+    const twelve = staleBodyHtml(build(Array(12).fill("none")));
+    expect(twelve).toContain(">Check 10 of 12 pages</button>");
+    expect(recOf(twelve)).toContain("let Check read 10 of the 12 with the same evidence (at most 10 a run).");
+    expect(recOf(twelve)).not.toContain("all 12");
+    // After a capped run: the note names the button as it is labelled.
+    const after = staleBodyHtml(build(Array(2).fill("none")), { capLeft: 2 });
+    expect(after).toContain(">Check 2 pages</button>");
+    expect(after).toContain("2 pages still to check. «Check 2 pages» reads the rest.");
+    expect(after).not.toContain("Check again");
+    const bad: string[] = [];
+    let states = 0;
+    for (const unread of [1, 2, 9, 10, 11, 12, 25]) for (const extra of [[], ["unsure"], ["staleEdit"], ["unsure", "true"]] as Kind[][]) for (const capLeft of [0, 2, 15]) for (const checking of [false, true]) {
+      states++;
+      const html = staleBodyHtml(build([...Array(unread).fill("none"), ...extra]), { capLeft, checking });
+      const id = `unread=${unread} +${extra.join("+")} capLeft=${capLeft} checking=${checking}`;
+      const fail = (why: string) => bad.push(`${id}: ${why}`);
+      const btn = html.match(/<button[^>]*id="wikiStaleCheckBtn"[^>]*>([^<]*)<\/button>/)?.[1];
+      const want = checking ? "Checking…" : unread > CAP ? `Check ${CAP} of ${unread} pages` : `Check ${unread} page${unread === 1 ? "" : "s"}`;
+      if (btn !== want) fail(`button reads «${btn}», want «${want}»`);
+      const n = Number(btn?.match(/^Check (\d+)/)?.[1] ?? 0);
+      if (n > CAP) fail(`button names ${n} pages`);
+      const rec = recOf(html);
+      const named = rec.match(/let Check read (?:all |the )?(\d+)/);
+      if (named && Number(named[1]) > CAP) fail(`recommendation lets Check read ${named[1]}`);
+      if (/let Check read/.test(rec) && unread > CAP && !rec.includes(`at most ${CAP} a run`)) fail("recommendation omits the cap");
+      // Every «Check …» phrase is the rendered button; no «Check again» anywhere.
+      for (const m of html.matchAll(/«(Check[^»]*)»/g)) if (m[1] !== btn) fail(`names «${m[1]}» beside «${btn}»`);
+      if (/Check again/.test(html)) fail("names «Check again»");
+      const note = html.match(/data-stale-cap="\d+">([^<]*)</)?.[1];
+      if (capLeft > 0 && !note) fail("no cap note");
+      if (note && !note.includes(`at most ${CAP} calls`)) fail(`cap note «${note}»`);
+      if (note && !checking && !note.includes(`«${btn}»`)) fail(`cap note does not name «${btn}»`);
+    }
+    expect(bad.slice(0, 20)).toEqual([]);
+    expect(states).toBe(7 * 4 * 3 * 2);
+  });
 });
