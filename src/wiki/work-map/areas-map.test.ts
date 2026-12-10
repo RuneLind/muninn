@@ -18,7 +18,7 @@ import { testTempDirSync } from "../../test/temp-dir.ts";
 import type { CrossWikiTarget } from "../cross-wiki.ts";
 import { clearCrossWikiAliasMemo } from "../cross-wiki-targets.ts";
 import { triageScope } from "../decision-triage/scope.ts";
-import { buildAreasMap, fagPathsIn, sourcesJiraKeys, type AreasInputs } from "./areas-build.ts";
+import { buildAreasMap, fagPathsIn, inAreasWindow, sourcesJiraKeys, type AreasInputs } from "./areas-build.ts";
 import { areasConfigFromReaderText, jiraBrowseUrlFromReaderText, parseAreasConfig } from "./areas-config.ts";
 import { parseAreasMap, type AreasMap } from "./areas-schema.ts";
 import { dryRunDeps } from "./dry-run.ts";
@@ -640,6 +640,82 @@ describe("buildAreasMap", () => {
     const { map } = buildAreasMap(inputs({ workMap: { ...base, efforts }, workPages }));
     expect(map.areas.flatMap((a) => a.epics.flatMap((e) => e.efforts))).toEqual(["pie-work"]);
     expect(map.wholeWiki.map((e) => e.id)).toEqual(["upkeep"]);
+  });
+});
+
+// ── the windows count calendar days (D14, P4c) ──────────────────────────────
+
+describe("the build's windows count Europe/Oslo calendar days, as the reader does (D14)", () => {
+  /** Which of these issues (by `updated`) and log entries (by heading date)
+   *  the build keeps for a work map run at `runAt`. */
+  const keep = (runAt: string, updated: readonly string[], dates: readonly string[]) => {
+    const jira = updated.map((u, k) => issueFile(`PROJ-${2000 + k}`, { summary: `Item ${k}`, updated: u }));
+    const logText = ["# Log", ...dates.map((d, k) => `\n## [${d}] update | Grape juice ${k}\nTouched [[Somebody]].`)].join("\n");
+    const { map } = buildAreasMap(inputs({ jira, logText, workMap: workMap({ runAtMs: Date.parse(runAt) }) }));
+    const keys = new Set([...map.areas.flatMap((a) => a.issues), ...(map.unplaced ?? [])].map((i) => i.key));
+    const titles = new Set(map.areas.flatMap((a) => a.log.map((l) => l.title)));
+    return {
+      issues: updated.map((_, k) => keys.has(`PROJ-${2000 + k}`)),
+      log: dates.map((_, k) => titles.has(`Grape juice ${k}`)),
+    };
+  };
+
+  // [run, its oldest Jira day's 00:30, the day before's 23:30, the log's oldest day, the day before]
+  test.each([
+    ["winter", "2026-12-31T23:30:00+01:00", "2026-11-01T00:30:00+01:00", "2026-10-31T23:30:00+01:00", "2026-11-16", "2026-11-15"],
+    ["across the spring DST change", "2026-04-30T23:30:00+02:00", "2026-03-01T00:30:00+01:00", "2026-02-28T23:30:00+01:00", "2026-03-16", "2026-03-15"],
+    ["across the autumn DST change", "2026-11-30T23:30:00+01:00", "2026-10-01T00:30:00+02:00", "2026-09-30T23:30:00+02:00", "2026-10-16", "2026-10-15"],
+    // 00:30 in Oslo is the day before in UTC: the Oslo day is the anchor.
+    ["a run just after Oslo midnight", "2027-01-01T00:30:00+01:00", "2026-11-02T00:30:00+01:00", "2026-11-01T23:30:00+01:00", "2026-11-17", "2026-11-16"],
+  ] as const)("%s: the oldest calendar day of the 60-day Jira and 45-day log windows is in, the day before is out", (_, runAt, jiraIn, jiraOut, logIn, logOut) => {
+    expect(keep(runAt, [jiraIn, jiraOut], [logIn, logOut])).toEqual({ issues: [true, false], log: [true, false] });
+  });
+
+  test("an impossible log date is in no window; a real one beside it is", () => {
+    expect(keep("2026-03-10T12:00:00+01:00", [], ["2026-02-30", "2026-02-28"]).log).toEqual([false, true]);
+  });
+
+  test("the build and the reader's issueInWindow / logInWindow agree on every pair around the boundary, the reader run in Europe/Oslo", () => {
+    const H = 3_600_000;
+    const anchors = [
+      "2026-12-31T23:30:00+01:00",
+      "2027-01-01T00:30:00+01:00",
+      "2026-04-30T23:30:00+02:00",
+      "2026-05-01T00:10:00+02:00",
+      "2026-03-29T03:30:00+02:00", // the spring DST day
+      "2026-10-25T02:30:00+01:00", // the autumn DST day
+    ];
+    const cases = anchors.map((runAt) => {
+      const a = Date.parse(runAt);
+      // Every hour from 61 days and a day back to 59 days back.
+      const updated = Array.from({ length: 3 * 24 + 1 }, (_, h) => new Date(a - (59 * 24 + h) * H).toISOString());
+      const dates = Array.from({ length: 5 }, (_, d) => new Date(a - (43 + d) * 24 * H).toISOString().slice(0, 10));
+      return { runAt, anchor: a, updated, dates: [...dates, "2026-02-30"], build: keep(runAt, updated, [...dates, "2026-02-30"]) };
+    });
+    const PROBE = `
+      const { issueInWindow, logInWindow } = await import(process.env.AREAS_MODULE);
+      const cases = JSON.parse(process.env.AREAS_CASES);
+      console.log(JSON.stringify({
+        offset: new Date(Date.parse("2026-06-01T12:00:00Z")).getTimezoneOffset(),
+        verdicts: cases.map((c) => ({
+          issues: c.updated.map((u) => issueInWindow({ updated: u }, c.anchor, 60)),
+          log: c.dates.map((d) => logInWindow({ date: d, kind: "update" }, c.anchor, 45)),
+        })),
+      }));
+    `;
+    // A child process: TZ cannot be set and restored inside this one.
+    const out = Bun.spawnSync([process.execPath, "-e", PROBE], {
+      cwd: import.meta.dir,
+      env: { ...process.env, TZ: "Europe/Oslo", AREAS_MODULE: path.join(import.meta.dir, "../../dashboard/views/components/wiki-areas.ts"), AREAS_CASES: JSON.stringify(cases) },
+    });
+    expect(out.stderr.toString()).toBe("");
+    const reader = JSON.parse(out.stdout.toString());
+    expect(reader.offset).toBe(-120);
+    expect(reader.verdicts).toEqual(cases.map((c) => c.build));
+    // Both verdicts occur in every case, so the pairs straddle the boundary.
+    for (const c of cases) expect(new Set(c.build.issues).size + new Set(c.build.log).size).toBe(4);
+    // inAreasWindow is the rule the build and scripts/areas-dry-run.ts's jira30 read.
+    expect(cases.map((c) => ({ issues: c.updated.map((u) => inAreasWindow(u, c.anchor, 60)), log: c.dates.map((d) => inAreasWindow(d, c.anchor, 45)) }))).toEqual(cases.map((c) => c.build));
   });
 });
 

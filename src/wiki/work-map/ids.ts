@@ -11,6 +11,49 @@ const OSLO_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo", yea
 /** `YYYY-MM-DD` of `ms` in Europe/Oslo: the day key of an effort's `daily`. */
 export const osloDay = (ms: number) => OSLO_DAY.format(new Date(ms));
 
+// ── The areas day model (plan muninn-fag-wiki-areas, D14) ─────────────────
+// Shared by the areas build (Europe/Oslo) and the reader (its local zone): a
+// date-only value is that day as written, an instant its day in the zone, an
+// impossible date (`2026-02-30`) or unreadable value none. `n` numbers the day
+// by `Date.UTC` of its parts, so a day difference never sees a 23- or 25-hour day.
+const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})(T|$)/;
+
+export interface CalDay { y: number; m: number; d: number; n: number }
+
+export function calOf(y: number, m: number, d: number): CalDay {
+  return { y, m, d, n: Date.UTC(y, m - 1, d) / 86_400_000 };
+}
+
+/** An instant's day in the process's local zone (the reader's calendar). */
+export const localCalDay = (t: Date): CalDay => calOf(t.getFullYear(), t.getMonth() + 1, t.getDate());
+
+/** An instant's day in Europe/Oslo (the build's calendar). */
+export const osloCalDay = (t: Date): CalDay => {
+  const [y, m, d] = osloDay(t.getTime()).split("-").map(Number) as [number, number, number];
+  return calOf(y, m, d);
+};
+
+/** A value's calendar day, reading an instant through `dayOf`; null for an
+ *  impossible or unreadable value. */
+export function calDayIn(v: string | number, dayOf: (t: Date) => CalDay): CalDay | null {
+  if (typeof v === "string") {
+    const p = DATE_PART.exec(v);
+    if (!p) return null;
+    const [y, m, d] = [Number(p[1]), Number(p[2]), Number(p[3])];
+    const check = new Date(Date.UTC(y, m - 1, d));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
+    if (!p[4]) return calOf(y, m, d);
+  }
+  const t = new Date(typeof v === "number" ? v : Date.parse(v));
+  return Number.isNaN(t.getTime()) ? null : dayOf(t);
+}
+
+/** Days from `v`'s day back to the anchor's day; null without a day. */
+export function daysBackIn(v: string | number, anchorMs: number, dayOf: (t: Date) => CalDay): number | null {
+  const day = calDayIn(v, dayOf);
+  return day && calDayIn(anchorMs, dayOf)!.n - day.n;
+}
+
 /** An effort id, as the stored map's schema accepts it. Numeric slugs are
  *  valid. An `?effort=` value it accepts is kept as typed; any other value is
  *  slugged. Here rather than in `schema.ts` so the client bundle reads it

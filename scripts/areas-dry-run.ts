@@ -12,8 +12,9 @@
  *     [--config <file>]   a `.wiki-reader.json` to read the areas block and `rootAliases`
  *                         from, in place of the wiki's own (for a wiki that has none yet)
  *     [--now <ms>]        the map's stored `runAtMs` (the run's own time); default: the
- *                         work wiki's map's `runAtMs`. The windows always count back
- *                         from the work map's `runAtMs` (no upper end), as in the run
+ *                         work wiki's map's `runAtMs`. The windows (and `jira30`) count
+ *                         Europe/Oslo calendar days back from the work map's `runAtMs`
+ *                         (no upper end), as in the run
  *     <name>=<root> ...   the registry, every entry in `buildWikiRegistry` order (bot
  *                         wikis, then WIKI_EXTRA): a root's tail depends on all of them
  */
@@ -21,6 +22,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { inAreasWindow } from "../src/wiki/work-map/areas-build.ts";
 import { areasConfigFromReaderText } from "../src/wiki/work-map/areas-config.ts";
 import { parseAreasMap } from "../src/wiki/work-map/areas-schema.ts";
 import { dryRunDeps } from "../src/wiki/work-map/dry-run.ts";
@@ -97,8 +99,8 @@ if (res.outcome !== "ok") {
 const map = parseAreasMap(await readFile(out, "utf8"));
 if (!map) throw new Error(`the run wrote no areas map to ${out}`);
 
-const DAY = 86_400_000;
-const in30 = (updated: string | undefined) => updated !== undefined && map.workWiki.runAtMs - Date.parse(updated) <= 30 * DAY;
+// Calendar days in Europe/Oslo, by the build's own window rule (D14).
+const in30 = (updated: string | undefined) => updated !== undefined && inAreasWindow(updated, map.workWiki.runAtMs, 30);
 console.log(`runAt ${new Date(nowMs).toISOString()} · snapshot ${map.snapshotAt} · work map ${new Date(map.workWiki.runAtMs).toISOString()}`);
 console.log("area      pages efforts epics jira30 jira60 people60 people30 log");
 for (const a of map.areas) {
