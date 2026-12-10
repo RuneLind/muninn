@@ -672,13 +672,13 @@ test("the «Alle områder» table is named by its heading, each «—» reads as
   await expect(overview(page).locator("table")).toHaveAccessibleName("Alle områder");
   for (const col of ["pages", "changes", "efforts", "epics", "people"]) await expect(ovCell(page, "none", col)).toHaveAccessibleName("telles ikke");
   await expect(overview(page).locator("#wikiAreasOvNone")).toBeVisible();
-  await expect(overview(page).locator("#wikiAreasOvNone")).toHaveText("Uten område: Jira-saker som ikke passer i noe område, endret de siste 30 dagene før arbeidskartet ble kjørt.");
-  await expect(overview(page).locator('[data-area-row="none"] th')).toHaveAccessibleDescription("Uten område: Jira-saker som ikke passer i noe område, endret de siste 30 dagene før arbeidskartet ble kjørt.");
+  await expect(overview(page).locator("#wikiAreasOvNone")).toHaveText("Uten område: Jira-saker som ikke passer i noe område, endret fra 30 dager før arbeidskartet ble kjørt.");
+  await expect(overview(page).locator('[data-area-row="none"] th')).toHaveAccessibleDescription("Uten område: Jira-saker som ikke passer i noe område, endret fra 30 dager før arbeidskartet ble kjørt.");
   await page.goto(`${BASE}/wiki?wiki=${EN}`);
   await expect(overview(page).locator("table")).toHaveAccessibleName("All areas");
   await expect(ovCell(page, "none", "pages")).toHaveAccessibleName("not counted");
   await expect(ovCell(page, "none", "issues")).toHaveAccessibleName("not stored");
-  await expect(overview(page).locator("#wikiAreasOvNone")).toHaveText("No area: Jira issues that fit no area, updated in the 30 days before the work map's run. Not in this map: the next areas run stores it.");
+  await expect(overview(page).locator("#wikiAreasOvNone")).toHaveText("No area: Jira issues that fit no area, updated since 30 days before the work map's run. Not in this map: the next areas run stores it.");
 });
 
 test("the numeric column heads line up with their numbers; the area column stays left", async ({ page }) => {

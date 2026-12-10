@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   areaConnHtml,
   areaPaneHtml,
+  areaWords,
   areasOverviewHtml,
   areasRailHtml,
   areaView,
@@ -468,7 +469,7 @@ describe("change lines and age (fix round 2, batch 1)", () => {
     expect(col).toContain("+2 more");
     map.areas[0]!.log = [{ date: day(20), kind: "update", title: "c", pages: [] }, { date: day(1), kind: "lint", title: "lint sweep", pages: [] }];
     const empty = wikiCol(areaPaneHtml(body(map), ctx({ prefs: { days: 14, withoutMe: false } }), "billing", "/wiki?wiki=fag"));
-    expect(empty).toContain("No content changes in the last 14 days.");
+    expect(empty).toContain(esc("No content changes since 14 days before the work map's run."));
     expect(empty).not.toContain("wiki-area-line");
   });
 
@@ -615,12 +616,12 @@ describe("one day model (class check)", () => {
       chip: minAge === null ? null : `${minAge}d`,
       chipTitle: newest ? label(nOf(newest.it)) : null,
       pencil: logs.length ? logs.length : null,
-      pencilTitle: logs.length ? `Content changes in the last ${eff("date")} days` : null,
+      pencilTitle: logs.length ? esc(`Content changes since ${eff("date")} days before the work map's run`) : null,
       cardIssues: issues.length,
       paneLogLines: logs.length,
       paneIssueLines: issues.length,
       issueAges: issues.map(({ it }) => `${Math.max(0, it.offset)}d`),
-      emptyText: logs.length ? null : `No content changes in the last ${eff("date")} days.`,
+      emptyText: logs.length ? null : esc(`No content changes since ${eff("date")} days before the work map's run.`),
       dates: vals.map(({ it, v }) => {
         if (!valid(it.kind)) return [v, v];
         const l = label(nOf(it));
@@ -679,7 +680,7 @@ describe("one day model (class check)", () => {
       paneLogLines: col("wiki").match(/<div class="wiki-area-line">/g)?.length ?? 0,
       paneIssueLines: col("jira").match(/data-area-issue=/g)?.length ?? 0,
       issueAges: [...col("jira").matchAll(/class="wiki-area-via">(?:[^<]*· )?(\d+d)</g)].map((x) => x[1]!),
-      emptyText: col("wiki").match(/No content changes in the last \d+ days\./)?.[0] ?? null,
+      emptyText: col("wiki").match(/No content changes since \d+ days before the work map&#39;s run\./)?.[0] ?? null,
       dates: g.dates,
     };
   }
@@ -782,7 +783,7 @@ describe("the «All areas» overview (P4b)", () => {
     for (const days of [14, 30, 60] as const) {
       const html = areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ prefs: { days, withoutMe: false } }));
       expect(cell(html, "billing", "changes")).toBe("4");
-      expect(html).toContain(`title="${esc("Content changes in the 45 days before the work map's run, lint lines left out; the window does not change it")}">Changed 45 d</th>`);
+      expect(html).toContain(`title="${esc("Content changes since 45 days before the work map's run, lint lines left out; the window does not change it")}">Changed 45 d</th>`);
       expect(overviewRows(map, { days, withoutMe: false }, null).find((r) => r.id === "billing")!.changes).toBe(4);
     }
     expect(areasOverviewHtml({ kind: "map", body: body(map) }, ctx({ lang: "no", prefs: { days: 14, withoutMe: false } }))).toContain(">Endret 45 d</th>");
@@ -808,14 +809,30 @@ describe("the overview's window texts count back from the work map's run (P4b fi
   test("the change head's title, the «Uten område» head's title and the note under the table, in both languages", () => {
     const map = (): AreasMap => ({ ...fixture(), unplaced: [iss("DEMO-7", 4)] });
     for (const [lang, changes, none] of [
-      ["no", "Innholdsendringer de siste 45 dagene før arbeidskartet ble kjørt, lint-linjer holdt utenfor; vinduet endrer det ikke", "Jira-saker som ikke passer i noe område, endret de siste 30 dagene før arbeidskartet ble kjørt"],
-      ["en", "Content changes in the 45 days before the work map's run, lint lines left out; the window does not change it", "Jira issues that fit no area, updated in the 30 days before the work map's run"],
+      ["no", "Innholdsendringer fra 45 dager før arbeidskartet ble kjørt, lint-linjer holdt utenfor; vinduet endrer det ikke", "Jira-saker som ikke passer i noe område, endret fra 30 dager før arbeidskartet ble kjørt"],
+      ["en", "Content changes since 45 days before the work map's run, lint lines left out; the window does not change it", "Jira issues that fit no area, updated since 30 days before the work map's run"],
     ] as const) {
       const html = areasOverviewHtml({ kind: "map", body: body(map()) }, ctx({ lang }));
       expect(html).toContain(`title="${esc(changes)}">${lang === "no" ? "Endret" : "Changed"} 45 d</th>`);
       expect(html).toContain(`aria-describedby="wikiAreasOvNone" title="${esc(none)}">`);
       expect(html).toContain(`id="wikiAreasOvNone">${lang === "no" ? "Uten område" : "No area"}: ${esc(none)}.</p>`);
       expect(html).not.toMatch(/siste \d+ dager|in the last \d+ days/);
+    }
+  });
+});
+
+describe("every window text counts from N days before the work map's run, with no upper end (fix round 2, batch 2)", () => {
+  test("none of the six says the window ends at the run or counts back from today, in either language", () => {
+    for (const [lang, from, endBound, fromToday] of [
+      ["en", "since 7 days before the work map's run", /\bin the \d+ days before\b/, /\blast \d+ days\b/],
+      ["no", "fra 7 dager før arbeidskartet ble kjørt", /dagene før/, /\bsiste \d+/],
+    ] as const) {
+      const w = areaWords(lang);
+      for (const text of [w.windowTitle(7), w.changesIn(7), w.noChanges(7), w.changesTitle(7), w.noAreaTitle(7)]) {
+        expect(text).toContain(from);
+        expect(text).not.toMatch(endBound);
+        expect(text).not.toMatch(fromToday);
+      }
     }
   });
 });
@@ -827,8 +844,8 @@ describe("the overview table's accessible names (fix round 1, batch 4)", () => {
 
   test("each «—» in «Uten område» reads as words, and the row's explanation shows under the table", () => {
     for (const [lang, notCounted, notStored, note, stored] of [
-      ["no", "telles ikke", "ikke lagret", "Uten område: Jira-saker som ikke passer i noe område, endret de siste 30 dagene før arbeidskartet ble kjørt.", "Ikke i dette kartet: neste områdekjøring lagrer det."],
-      ["en", "not counted", "not stored", "No area: Jira issues that fit no area, updated in the 30 days before the work map's run.", "Not in this map: the next areas run stores it."],
+      ["no", "telles ikke", "ikke lagret", "Uten område: Jira-saker som ikke passer i noe område, endret fra 30 dager før arbeidskartet ble kjørt.", "Ikke i dette kartet: neste områdekjøring lagrer det."],
+      ["en", "not counted", "not stored", "No area: Jira issues that fit no area, updated since 30 days before the work map's run.", "Not in this map: the next areas run stores it."],
     ] as const) {
       const html = areasOverviewHtml({ kind: "map", body: body(withUnplaced()) }, ctx({ lang }));
       const row = noneRow(html);

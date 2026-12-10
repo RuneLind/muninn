@@ -395,7 +395,7 @@ describe("buildAreasMap", () => {
     expect(sourcesJiraKeys(FAG_PAGES["topics/Mixed.md"]!, /PROJ-\d{2,5}/g)).toEqual(["PROJ-102", "PROJ-103"]);
   });
 
-  test("unplaced: the window's issues no area fits, newest first; with the areas' issues they are the whole window set (P4b)", () => {
+  test("unplaced: the window's issues no area fits, newest first, none of them an area's issue; in this fixture the two lists together hold every issue in the window (P4b)", () => {
     const { map } = buildAreasMap(inputs());
     // PROJ-105: no epic, page or words. PROJ-100: the epic's own issue, which no page cites and whose summary has no area word.
     expect(map.unplaced!.map((i) => i.key)).toEqual(["PROJ-105", "PROJ-100"]);
