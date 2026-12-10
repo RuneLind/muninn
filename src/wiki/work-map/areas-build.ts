@@ -40,15 +40,16 @@ import {
   type AreasLogEntry,
   type AreasMap,
 } from "./areas-schema.ts";
+import { daysBackIn, osloCalDay } from "./ids.ts";
 import type { WorkMap } from "./schema.ts";
 
-const DAY_MS = 86_400_000;
 const UNASSIGNED = "Unassigned";
 
 export interface AreasInputs {
   config: AreasConfig;
   /** The areas run's own clock, stored as the map's `runAtMs`. The windows
-   *  count back from `workMap.runAtMs` instead, with no upper end. */
+   *  count Europe/Oslo calendar days back from `workMap.runAtMs`'s day
+   *  instead, with no upper end (D14). */
   nowMs: number;
   /** Warnings from reading the inputs (a folder that could not be listed). */
   warnings?: readonly string[];
@@ -250,6 +251,15 @@ export function fagPathsIn(text: string, targets: readonly CrossWikiTarget[]): s
   return [...out];
 }
 
+/** In an areas window of `days`: the value's Europe/Oslo calendar day is at
+ *  most `days` before the anchor's (no upper end), as the reader's
+ *  `issueInWindow`/`logInWindow` count on its local calendar (D14). A date-only
+ *  value is its day as written; an impossible or unreadable one is in no window. */
+export function inAreasWindow(v: string | number, anchorMs: number, days: number): boolean {
+  const back = daysBackIn(v, anchorMs, osloCalDay);
+  return back !== null && back <= days;
+}
+
 export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: string[] } {
   const { config, nowMs } = input;
   // The windows count back from the work map's run, so a run after a failed or
@@ -320,7 +330,7 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   for (const part of (input.logText ?? "").replace(/\r\n/g, "\n").split(/\n(?=## \[)/)) {
     const m = /^## \[(\d{4}-\d{2}-\d{2})\] (\w[\w-]*) \| (.*)/.exec(part);
     if (!m) continue;
-    if (windowAnchor - Date.parse(m[1]!) > AREAS_LOG_WINDOW_DAYS * DAY_MS) continue;
+    if (!inAreasWindow(m[1]!, windowAnchor, AREAS_LOG_WINDOW_DAYS)) continue;
     const links = [...part.matchAll(/\[\[([^\]|#]+)/g)].map((x) => fagByTitle.get(foldText(x[1]!.trim()))).filter((r): r is string => !!r);
     log.push({ date: m[1]!, kind: m[2]!, title: m[3]!.trim(), pages: [...new Set(links)], jira: keysIn(part, keyRe) });
   }
@@ -333,8 +343,8 @@ export function buildAreasMap(input: AreasInputs): { map: AreasMap; warnings: st
   }
   let newest = -Infinity;
   for (const i of issues.values()) if (Number.isFinite(i.updatedMs) && i.updatedMs > newest) newest = i.updatedMs;
-  // NaN fails the comparison: an undated issue is in no window.
-  const recent = [...issues.values()].filter((i) => windowAnchor - i.updatedMs <= AREAS_JIRA_WINDOW_DAYS * DAY_MS);
+  // An undated issue (NaN) has no day, so it is in no window.
+  const recent = [...issues.values()].filter((i) => inAreasWindow(i.updatedMs, windowAnchor, AREAS_JIRA_WINDOW_DAYS));
   const newestFirst = (a: Issue, b: Issue) => b.updatedMs - a.updatedMs;
 
   const NO_EPIC = "\u0000";

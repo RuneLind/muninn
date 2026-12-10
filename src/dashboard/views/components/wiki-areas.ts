@@ -15,6 +15,7 @@ import { escHtml as esc } from "./escape.ts";
 import { stateHtml } from "./wiki-effort-page.ts";
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import type { AreasArea, AreasEffort, AreasEpic, AreasIssue, AreasLogEntry, AreasMap } from "../../../wiki/work-map/areas-schema.ts";
+import { calDayIn, daysBackIn, localCalDay, type CalDay } from "../../../wiki/work-map/ids.ts";
 
 /** The pane's query parameter. */
 export const AREA_PARAM = "area";
@@ -22,8 +23,6 @@ export const AREA_PARAM = "area";
 export const AREA_WINDOWS = [14, 30, 60] as const;
 export type AreaWindow = (typeof AREA_WINDOWS)[number];
 export const AREA_WINDOW_DEFAULT: AreaWindow = 30;
-
-const DAY = 86_400_000;
 
 /** What `GET /api/wiki/areas` answers. */
 export interface AreasGetBody {
@@ -244,34 +243,14 @@ export function areaWords(lang: QuestionLanguage): Words {
 // that label, a timestamp its local day, an impossible date (`2026-02-30`)
 // none. A window of N days holds the days at most N before the run's local day
 // (no upper end); an age is the reader's local today minus the day, at least 0;
-// `last` is the latest day. So at the run, in the window ⇔ age ≤ N.
-const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})(T|$)/;
-
-interface CalDay { y: number; m: number; d: number; n: number }
-
-function calOf(y: number, m: number, d: number): CalDay {
-  return { y, m, d, n: Date.UTC(y, m - 1, d) / DAY };
-}
+// `last` is the latest day. So at the run, in the window ⇔ age ≤ N. The build
+// counts its windows by the same helpers in Europe/Oslo (`ids.ts`, D14).
 
 /** A value's local calendar day, or null for an impossible or unreadable one. */
-function calDay(v: string | number): CalDay | null {
-  if (typeof v === "string") {
-    const p = DATE_PART.exec(v);
-    if (!p) return null;
-    const [y, m, d] = [Number(p[1]), Number(p[2]), Number(p[3])];
-    const check = new Date(Date.UTC(y, m - 1, d));
-    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
-    if (!p[4]) return calOf(y, m, d);
-  }
-  const t = new Date(typeof v === "number" ? v : Date.parse(v));
-  return Number.isNaN(t.getTime()) ? null : calOf(t.getFullYear(), t.getMonth() + 1, t.getDate());
-}
+const calDay = (v: string | number): CalDay | null => calDayIn(v, localCalDay);
 
 /** Days from `v`'s day back from the anchor's local day; null without a day. */
-function daysBefore(v: string, anchorMs: number): number | null {
-  const day = calDay(v);
-  return day && calDay(anchorMs)!.n - day.n;
-}
+const daysBefore = (v: string, anchorMs: number): number | null => daysBackIn(v, anchorMs, localCalDay);
 
 /** The window a list really has: the chip's days, at most the days the map stores. */
 export function windowDays(chip: number, stored: number): number {
