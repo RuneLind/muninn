@@ -1035,3 +1035,30 @@ describe("focus keys by data-fk (P4b)", () => {
     expect(key(a, "jira:DEMO-1")).toBe("a:a.k|jira:DEMO-1");
   });
 });
+
+describe("names are escaped wherever this view prints them (fix round 2, batch 4)", () => {
+  const RAW = `<b>&"'`;
+  const SAFE = "&lt;b&gt;&amp;&quot;&#39;";
+  const hostile = (): AreasMap => {
+    const map = fixture();
+    const a = map.areas[0]!;
+    a.name = `Area ${RAW}`;
+    a.efforts[1]!.name = `Effort ${RAW}`;
+    a.efforts[1]!.pages = [{ relPath: "concepts/Invoice.md", via: ["sister"] }];
+    map.wholeWiki[0]!.name = `Sweep ${RAW}`;
+    return map;
+  };
+
+  test("an effort name in a page fold's summary, an area name in the overview, an effort name in the panel", () => {
+    const map = hostile();
+    const pane = areaPaneHtml(body(map), ctx(), "billing", "/");
+    expect(pane).toContain(`<span class="wiki-sr-only">Effort ${SAFE}: </span>1 page</summary>`);
+    const rail = areasRailHtml({ kind: "map", body: body(map) }, ctx(), null);
+    expect(rail).toContain(`<span class="wiki-sr-only">Sweep ${SAFE}: </span>1 page</summary>`);
+    const ov = areasOverviewHtml({ kind: "map", body: body(map) }, ctx());
+    expect(ov).toContain(`data-area-link="billing" data-fk="area:billing">Area ${SAFE}</a></th>`);
+    const conn = areaConnHtml(body(map), ctx(), "billing");
+    expect(conn).toContain(`data-area-effort="invoices">Effort ${SAFE}</a>`);
+    for (const html of [pane, rail, ov, conn]) expect(html).not.toContain("<b>");
+  });
+});

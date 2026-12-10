@@ -663,6 +663,18 @@ test("a screen reader hears the effort on a page fold, «ny fane» on a Jira lin
   // The issue sits in its epic's fold: a closed fold's content has no name.
   await page.locator('#wikiAreaPage [data-area-epic="DEMO-100"] > summary').click();
   await expect.soft(page.locator('#wikiAreaPage [data-area-issue="DEMO-2"] a[data-area-jira="DEMO-2"]')).toHaveAccessibleName("DEMO-2 (åpnes i ny fane)");
+  // Those names hold words nobody sees: the .wiki-sr-only rule must clip them to a 1 px box.
+  for (const sr of [
+    page.locator('#wikiAreaPage [data-area-issue="DEMO-2"] a[data-area-jira="DEMO-2"] .wiki-sr-only'),
+    page.locator('#wikiAreaPage details[data-area-pages="invoices"] > summary .wiki-sr-only'),
+  ]) {
+    const hidden = await sr.evaluate((el) => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return { position: s.position, overflow: s.overflow, clipPath: s.clipPath, w: r.width, h: r.height };
+    });
+    expect.soft(hidden).toEqual({ position: "absolute", overflow: "hidden", clipPath: "inset(50%)", w: 1, h: 1 });
+  }
   const person = page.locator("#connBody [data-area-conn=\"people\"] li").filter({ hasText: "Bo Byte" });
   await expect.soft(person).toMatchAriaSnapshot("- listitem: Bo Byte");
 });
