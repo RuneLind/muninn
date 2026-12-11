@@ -104,6 +104,13 @@ export function readerKeyEventOf(e: KeyboardEvent): ReaderKeyEvent & { shiftKey:
   };
 }
 
+/** `h` (or `H` under Caps Lock, never with Shift) goes to the wiki's start
+ *  view, as the breadcrumb's wiki crumb does; refused where every reader key is. */
+export function homeKeyGoes(e: ReaderKeyEvent & { shiftKey?: boolean }): boolean {
+  if (readerKeyRefused(e) || e.shiftKey) return false;
+  return e.key === "h" || e.key === "H";
+}
+
 /**
  * Which action a keydown maps to, or null. `]` toggles the right pane, `F`
  * toggles focus, `Escape` leaves focus. Every one of them is refused while the

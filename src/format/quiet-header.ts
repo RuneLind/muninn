@@ -263,6 +263,7 @@ export const PAGE_MARK_WORDS: Record<
  *  `wiki-panes.ts`, `theme.ts`, `shared-styles.ts`). */
 export const READER_KEYS: readonly { keys: readonly string[]; what: Record<Lang, string> }[] = [
   { keys: ["/", "⌘K"], what: { no: "Finn en side", en: "Find a page" } },
+  { keys: ["h"], what: { no: "Forsiden", en: "Home" } },
   { keys: ["v"], what: { no: `${LENS_LABELS.no.overview} ⇄ ${LENS_LABELS.no.all}`, en: `${LENS_LABELS.en.overview} ⇄ ${LENS_LABELS.en.all}` } },
   { keys: ["m"], what: { no: "Mer", en: "More" } },
   { keys: ["g"], what: { no: "Graf", en: "Graph" } },
