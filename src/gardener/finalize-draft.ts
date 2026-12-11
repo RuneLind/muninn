@@ -1,0 +1,197 @@
+/**
+ * The post-draft sequence a drafted page goes through before it becomes a
+ * `wiki_proposals` row: shape gate, alias-hijack strip, `sources:` repair,
+ * body-link containment, the optional pending-ingestion callout, the
+ * related-pages pick, then the insert.
+ *
+ * Extracted from the weekly gardener runner so a second caller (the hub-draft
+ * route) runs the exact same containment. The caller keeps the model call and
+ * `normalizeDraftOutput`; `sourceDocs` is the caller's, never derived here.
+ */
+
+import type { WikiIndex } from "../wiki/store.ts";
+import { parseFrontmatter } from "../wiki/store.ts";
+import type {
+  InsertWikiProposalParams,
+  WikiProposal,
+  WikiProposalKind,
+  WikiProposalMode,
+  WikiProposalSourceDoc,
+} from "../db/wiki-proposals.ts";
+import type { ClusterDomain } from "./types.ts";
+import {
+  appendPendingIngestionCallout,
+  containDraftBodyLinks,
+  isHttpUrl,
+  replaceUnresolvedSourceLinks,
+  shapeGate,
+  stripOwnedAliases,
+} from "./draft.ts";
+import { getLog } from "../logging.ts";
+
+type Logger = ReturnType<typeof getLog>;
+
+export interface FinalizeDraftParams {
+  /** The model's page, already through `normalizeDraftOutput`. */
+  draftText: string;
+  botName: string;
+  /** Proposal topic key; also the `topic` property on every log line. */
+  topicKey: string;
+  kind: WikiProposalKind;
+  domain: ClusterDomain;
+  mode: WikiProposalMode;
+  targetPath: string;
+  /** The page an update rewrites: exact-path confinement and its own aliases kept. */
+  existingRelPath?: string;
+  baseHash: string | null;
+  wikiDir: string;
+  index: WikiIndex | null;
+  sourceDocs: WikiProposalSourceDoc[];
+  /** Append the "Source pending ingestion" callout for source docs with no public URL. */
+  pendingCallout: boolean;
+  rationale: string | null;
+  /** Possibly-related existing pages; the first three become `related_pages`. */
+  related: { title: string }[];
+  insertProposal: (params: InsertWikiProposalParams) => Promise<WikiProposal | null>;
+  /** The caller's logger, so its log category stays the same. */
+  log: Logger;
+}
+
+export type FinalizeDraftResult =
+  /** `row` is null when a live proposal for the topic already exists. */
+  | { outcome: "inserted"; row: WikiProposal | null }
+  | { outcome: "refused"; reason: string }
+  | { outcome: "insert-failed"; error: unknown };
+
+export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDraftResult> {
+  const { botName, topicKey, index, log } = p;
+  const draftText = p.draftText;
+
+  const gate = shapeGate(draftText, {
+    kind: p.kind,
+    targetPath: p.targetPath,
+    wikiDir: p.wikiDir,
+    domain: p.domain,
+    existingRelPath: p.existingRelPath,
+  });
+  if (!gate.ok) {
+    log.warn("Gardener draft dropped for topic {topic}: {reason}", {
+      botName,
+      topic: topicKey,
+      reason: gate.reason,
+    });
+    return { outcome: "refused", reason: gate.reason ?? "shape gate refused" };
+  }
+
+  // Alias-hijack guard: drop aliases another page already owns, so a new
+  // page can't steal wikilink resolution from the canonical one.
+  const dealiased = stripOwnedAliases(draftText, {
+    index,
+    selfRelPath: p.existingRelPath,
+  });
+  if (dealiased.stripped.length > 0) {
+    log.warn("Gardener draft for {topic}: stripped alias(es) owned by other pages: {aliases}", {
+      botName,
+      topic: topicKey,
+      aliases: dealiased.stripped.join(", "),
+    });
+  }
+
+  // Source-link guard: replace unresolved `[[source page]]` refs in the
+  // frontmatter `sources:` list with the source docs' real URLs — the drafter
+  // can't see which source pages exist, so an invented ref is a broken link.
+  // Only PUBLIC (http/https) URLs may be appended into `sources:`: huginn stores
+  // a machine-local `file://…` path for a not-yet-ingested local doc, and
+  // filtering it here (and again inside replaceUnresolvedSourceLinks) stops that
+  // path leaking into a shipped page's citation trail.
+  const sourceUrls = p.sourceDocs.map((d) => d.url).filter((u): u is string => isHttpUrl(u));
+  const relinked = replaceUnresolvedSourceLinks(dealiased.draft, { index, urls: sourceUrls });
+  if (relinked.replaced.length > 0) {
+    log.warn("Gardener draft for {topic}: replaced unresolved source link(s) with URLs: {links}", {
+      botName,
+      topic: topicKey,
+      links: relinked.replaced.join(", "),
+    });
+  }
+  if (relinked.droppedLiterals.length > 0) {
+    // Model-authored non-http(s) literals (e.g. a file:// path copied from a
+    // summary header) dropped from `sources:` — the pending-ingestion callout
+    // below names the affected docs, so the citation stays honest.
+    log.warn("Gardener draft for {topic}: dropped non-http(s) source literal(s): {literals}", {
+      botName,
+      topic: topicKey,
+      literals: relinked.droppedLiterals.join(", "),
+    });
+  }
+
+  // Body-link containment: de-link unresolvable body `[[wikilinks]]` to bold.
+  // With a NULL index we can't tell resolvable from phantom, so containment is
+  // SKIPPED rather than de-linking a whole draft on an index outage. selfTitle
+  // comes from the draft's own frontmatter so an update-mode page linking
+  // itself is de-linked too.
+  let containedDraft = relinked.draft;
+  let containedLinks: string[] = [];
+  if (index) {
+    const fm = parseFrontmatter(containedDraft);
+    const selfTitle = Array.isArray(fm.title) ? fm.title[0] : fm.title;
+    const contained = containDraftBodyLinks(containedDraft, {
+      resolve: index.resolve,
+      selfTitle,
+    });
+    containedDraft = contained.draft;
+    containedLinks = contained.delinked;
+    if (containedLinks.length > 0) {
+      log.warn("Gardener draft for {topic}: de-linked unresolvable body link(s): {links}", {
+        botName,
+        topic: topicKey,
+        links: containedLinks.join(", "),
+      });
+    }
+  } else {
+    log.warn("Gardener draft for {topic}: null wiki index — skipping body-link containment", {
+      botName,
+      topic: topicKey,
+    });
+  }
+
+  // Pending-ingestion callout (after containment, before insert): one callout
+  // listing every source doc with no public URL. A no-op when every doc has one.
+  let finalDraft = containedDraft;
+  if (p.pendingCallout) {
+    const pendingDocs = p.sourceDocs.filter((d) => !isHttpUrl(d.url));
+    finalDraft = appendPendingIngestionCallout(containedDraft, pendingDocs);
+    if (pendingDocs.length > 0) {
+      log.info("Gardener draft for {topic}: {count} source(s) pending ingestion (no public URL)", {
+        botName,
+        topic: topicKey,
+        count: pendingDocs.length,
+      });
+    }
+  }
+
+  // The top-3 related existing pages (titles resolved to relPaths where the
+  // index can) — the apply-time wire stage adds inbound See-also links from them.
+  const relatedPages = p.related.slice(0, 3).map((r) => {
+    const page = index?.resolve(r.title);
+    return page ? { title: r.title, relPath: page.relPath } : { title: r.title };
+  });
+
+  try {
+    const row = await p.insertProposal({
+      botName,
+      topicKey,
+      kind: p.kind,
+      mode: p.mode,
+      targetPath: p.targetPath,
+      baseHash: p.baseHash,
+      draft: finalDraft.trim(),
+      sourceDocs: p.sourceDocs,
+      rationale: p.rationale,
+      containedLinks: containedLinks.length > 0 ? { delinked: containedLinks } : null,
+      relatedPages,
+    });
+    return { outcome: "inserted", row };
+  } catch (error) {
+    return { outcome: "insert-failed", error };
+  }
+}
