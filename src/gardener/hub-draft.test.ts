@@ -175,6 +175,17 @@ describe("runHubDraft", () => {
     expect(calls.check).toHaveLength(1);
   });
 
+  test("an existing sources: item that no longer resolves is kept, never relinked to URLs", async () => {
+    const fx = fixture(5);
+    fx.index.pages = fx.index.pages.filter((p) => p.relPath !== "sources/Old Source.mdx");
+    const resolve = fx.index.resolve;
+    fx.index.resolve = (t) => (t.toLowerCase() === "old source" ? undefined : resolve(t));
+    const { d, calls } = deps({}, fx);
+    expect((await runHubDraft(await plan(d, { kind: "drift", relPath: HUB }), d)).status).toBe(200);
+    expect(calls.inserted[0]!.draft).toContain('sources: ["[[Old Source]]", "[[Source 0]]"]');
+    expect(calls.inserted[0]!.draft).not.toContain("https://e.x/");
+  });
+
   test("an 83-input hub drafts and checks within the 12 + 30 caps", async () => {
     const { d, calls } = deps({}, fixture(83));
     const p = await plan(d, { kind: "drift", relPath: HUB });

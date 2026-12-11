@@ -22,7 +22,7 @@
 
 import path from "node:path";
 import type { LivePageHolder, ReplaceDraftOutcome, InsertWikiProposalParams, WikiProposal, WikiProposalKind } from "../db/wiki-proposals.ts";
-import type { WikiIndex } from "../wiki/store.ts";
+import { parseFrontmatter, type WikiIndex } from "../wiki/store.ts";
 import { getLog } from "../logging.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import type { ThemeMap, ThemeNeedsYou } from "../wiki/work-map/theme-schema.ts";
@@ -52,6 +52,11 @@ export function gapTopicKey(title: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
   return `hub:gap:${slug || "untitled"}`;
+}
+
+/** The `[[…]]` targets in a text (a `sources:` value). */
+function wikilinkTargetsOf(text: string): string[] {
+  return [...text.matchAll(/\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g)].map((m) => m[1]!.trim());
 }
 
 /** What the click names: a drifting hub, or a gap item of the current map. */
@@ -249,6 +254,8 @@ export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promi
       wikiDir: deps.wikiDir,
       index: plan.index,
       sourceDocs: inputs.sourceDocs,
+      // An update keeps its existing sources, resolving or not: never relinked.
+      keepSourceTargets: plan.current === null ? [] : wikilinkTargetsOf(String(parseFrontmatter(plan.current).sources ?? "")),
       // Every input is a wiki page: nothing is pending ingestion.
       pendingCallout: false,
       rationale: checkRationale(`${plan.lead} Read ${inputs.read.length} in full, listed ${inputs.listed.length} of ${inputs.total}.`, checked.findings),

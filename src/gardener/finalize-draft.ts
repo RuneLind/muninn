@@ -9,7 +9,7 @@
  * `normalizeDraftOutput`; `sourceDocs` is the caller's, never derived here.
  */
 
-import type { WikiIndex } from "../wiki/store.ts";
+import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
 import { parseFrontmatter } from "../wiki/store.ts";
 import type {
   InsertWikiProposalParams,
@@ -32,6 +32,9 @@ import { getLog } from "../logging.ts";
 
 type Logger = ReturnType<typeof getLog>;
 
+/** What a kept source target resolves to for the repair: it reads only truthiness. */
+const KEPT_SOURCE = { relPath: "", name: "", title: "" } as unknown as WikiPageMeta;
+
 export interface FinalizeDraftParams<R = WikiProposal | null> {
   /** The model's page, already through `normalizeDraftOutput`. */
   draftText: string;
@@ -51,6 +54,12 @@ export interface FinalizeDraftParams<R = WikiProposal | null> {
   /** Append the "Source pending ingestion" callout for source docs with no public URL. */
   pendingCallout: boolean;
   rationale: string | null;
+  /**
+   * `[[…]]` targets the source-link repair must keep even when they no longer
+   * resolve: a hub update's existing `sources:` items, which it may never
+   * replace. Absent (the weekly runner), every unresolved item is repaired.
+   */
+  keepSourceTargets?: readonly string[];
   /** Possibly-related existing pages; the first three become `related_pages`. */
   related: { title: string }[];
   /**
@@ -121,7 +130,10 @@ export async function finalizeDraft<R = WikiProposal | null>(p: FinalizeDraftPar
   // filtering it here (and again inside replaceUnresolvedSourceLinks) stops that
   // path leaking into a shipped page's citation trail.
   const sourceUrls = p.sourceDocs.map((d) => d.url).filter((u): u is string => isHttpUrl(u));
-  const relinked = replaceUnresolvedSourceLinks(dealiased.draft, { index, urls: sourceUrls });
+  const kept = new Set((p.keepSourceTargets ?? []).map((t) => t.trim().toLowerCase()));
+  const relinkIndex: WikiIndex | null =
+    index && kept.size > 0 ? { ...index, resolve: (t: string) => index.resolve(t) ?? (kept.has(t.trim().toLowerCase()) ? KEPT_SOURCE : undefined) } : index;
+  const relinked = replaceUnresolvedSourceLinks(dealiased.draft, { index: relinkIndex, urls: sourceUrls });
   if (relinked.replaced.length > 0) {
     log.warn("Gardener draft for {topic}: replaced unresolved source link(s) with URLs: {links}", {
       botName,
