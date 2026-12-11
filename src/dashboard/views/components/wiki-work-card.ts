@@ -138,10 +138,11 @@ export function needHubControlHtml(n: { kind: string; title: string; hubs?: read
   return hub ? hubDraftControlHtml(`hub:${hub}`, "Draft update", view) : "";
 }
 
-/** Every drifting hub with its count and its Draft update control. */
+/** Every drifting hub with its count, and its Draft update control on the
+ *  write owner only: the list itself shows on every instance. */
 export function driftHubsHtml(map: ThemeMap, view: HubDraftView | undefined, byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string): string {
   const list = map.coverage.driftHubList ?? [];
-  if (!view || !list.length) return "";
+  if (!list.length) return "";
   return (
     `<div class="wiki-wm-drifthubs"><div class="wiki-wm-subtitle">Drifting hubs <span class="wiki-wm-count">${list.length}</span></div><ul class="wiki-wm-drifthub-list">` +
     list
@@ -149,7 +150,7 @@ export function driftHubsHtml(map: ThemeMap, view: HubDraftView | undefined, byK
         (h) =>
           `<li class="wiki-wm-drifthub" data-wm-drifthub="${esc(h.relPath)}"><span class="wiki-wm-drifthub-name">${pageLinkHtml(h.relPath, byKey, hrefFor)}</span>` +
           needCountHtml("drift", h.sinceUpdate) +
-          hubDraftControlHtml(`hub:${h.relPath}`, "Draft update", view) +
+          (view ? hubDraftControlHtml(`hub:${h.relPath}`, "Draft update", view) : "") +
           "</li>",
       )
       .join("") +

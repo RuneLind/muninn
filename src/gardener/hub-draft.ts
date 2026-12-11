@@ -216,6 +216,19 @@ async function resolveGapTarget(plan: HubDraftPlan, title: string, deps: HubDraf
   return { targetPath };
 }
 
+type PersistOutcome = ReplaceDraftOutcome | { outcome: "held"; holder: LivePageHolder; message: string };
+
+/** A live row other than this run's own that holds `targetPath` now: any page
+ *  holder (`heldBy`), and for a create the live create rows at the path. */
+async function holderAtPersist(plan: HubDraftPlan, targetPath: string, deps: HubDraftDeps): Promise<{ holder: LivePageHolder; message: string } | undefined> {
+  const mine = new Set(plan.replaceId ? [plan.replaceId] : []);
+  const held = heldBy(await deps.liveHolders(), targetPath, mine);
+  if (held) return { holder: held, message: heldMessage(held) };
+  if (plan.mode !== "create") return undefined;
+  const creating = (await deps.liveCreatesAt(targetPath)).find((h) => !mine.has(h.id));
+  return creating ? { holder: creating, message: `a live Gardener draft already creates ${targetPath}` } : undefined;
+}
+
 /** The model calls and the persist. Never throws. */
 export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promise<HubDraftAnswer> {
   const props = { botName: deps.botName, topic: plan.topicKey };
@@ -275,7 +288,7 @@ export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promi
       if (lost) return refuse(422, lost);
     } else draft = stampHubUpdated(draft, today);
 
-    const result = await finalizeDraft<ReplaceDraftOutcome>({
+    const result = await finalizeDraft<PersistOutcome>({
       draftText: draft,
       botName: deps.botName,
       topicKey: plan.topicKey,
@@ -302,6 +315,11 @@ export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promi
       ),
       related: [],
       persist: async (params) => {
+        // Re-checked here, not only in planHubDraft: a lint or Stale check card
+        // can be seeded on the page during the model calls, and those writers
+        // do not take the gardener lock.
+        const held = await holderAtPersist(plan, targetPath, deps);
+        if (held) return { outcome: "held", ...held };
         if (plan.replaceId) return deps.replace(plan.replaceId, params);
         const row = await deps.insert(params);
         return row ? { outcome: "drafted", row } : { outcome: "covered" };
@@ -313,6 +331,7 @@ export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promi
       return refuse(500, `saving the draft failed: ${result.error instanceof Error ? result.error.message : String(result.error)}`);
     }
     const out = result.row;
+    if (out.outcome === "held") return refuse(409, out.message, { proposalId: out.holder.id });
     if (out.outcome === "superseded_meanwhile") return refuse(409, "the draft this run replaces was settled meanwhile");
     if (out.outcome === "covered") return refuse(409, "another live draft took this key meanwhile");
     log.info("Hub draft {id} for {topic} → {path}", { ...props, id: out.row.id, path: targetPath });

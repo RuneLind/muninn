@@ -315,6 +315,7 @@ export async function renderWikiGardenerPage(opts?: {
       margin-bottom: 16px; overflow: hidden;
     }
     .gard-card-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .gard-hash-note { margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--border-primary); border-radius: 8px; color: var(--text-muted); font-size: 13px; }
     .gard-card-head { padding: 14px 18px; border-bottom: 1px solid var(--border-primary); }
     .gard-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
     .gard-title { font-size: 15.5px; color: var(--text-primary); font-weight: 600; }

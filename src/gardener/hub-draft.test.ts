@@ -317,3 +317,38 @@ describe("a gap row's rationale reads as titles, never as raw page markers", () 
     expect(rationale).toContain("Read in Source 0 · Source 1 and Gone Page.");
   });
 });
+
+// ── Fix round 1 batch 5 (PR #977 review) ─────────────────────────────
+
+describe("the page-holder dedup runs again at persist", () => {
+  test("a lint card seeded on the hub during the draft answers 409 with its id; nothing is inserted", async () => {
+    const lint: LivePageHolder = { id: "lint-late", groupKey: "lint:8:abc", topicKey: `lint:8:abc:${HUB}`, targetPath: HUB, kind: "lint", status: "draft" };
+    let call = 0;
+    const { d, calls } = deps({ liveHolders: async () => (call++ === 0 ? [] : [lint]) });
+    const out = await runHubDraft(await plan(d, { kind: "drift", relPath: HUB }), d);
+    expect(out).toMatchObject({ status: 409, body: { proposalId: "lint-late", error: expect.stringContaining("held by another Gardener card") } });
+    expect(calls.inserted).toHaveLength(0);
+    expect(calls.replaced).toHaveLength(0);
+  });
+
+  test("a redraft refuses the same way at persist, and its own row does not block it", async () => {
+    const stale: LivePageHolder = { id: "stale-late", groupKey: "stale:xyz", topicKey: `stale:xyz:${HUB}`, targetPath: HUB, kind: "stale-check", status: "draft" };
+    const own: LivePageHolder = { id: "old-row", groupKey: null, topicKey: hubTopicKey(HUB), targetPath: HUB, kind: "concept", status: "draft" };
+    let call = 0;
+    const { d, calls } = deps({ liveHubRows: async () => [liveRow({ baseHash: sha256("older") })], liveHolders: async () => (call++ === 0 ? [own] : [own, stale]) });
+    const out = await runHubDraft(await plan(d, { kind: "drift", relPath: HUB }), d);
+    expect(out).toMatchObject({ status: 409, body: { proposalId: "stale-late" } });
+    expect(calls.replaced).toHaveLength(0);
+  });
+
+  test("a gap: a live create row that appears at the target after the title resolved answers 409 at persist", async () => {
+    const GAP: ThemeNeedsYou = { title: "Nothing on kite safety", kind: "gap", why: "Three sources.", action: "", pages: ["sources/s000.mdx"], effort: "life-t", hubs: [], count: 1 };
+    const body = `---\ntype: concept\ntitle: Kite Safety\naliases: []\ncreated: 2026-10-31\nupdated: 2026-10-31\ntags: [kites]\nsources: ["[[Source 0]]"]\n---\n# Kite Safety\n\nKite safety matters.\n\n## See also\n- [[Kites]]\n`;
+    const late: LivePageHolder = { id: "weekly-late", groupKey: null, topicKey: "kite-safety", targetPath: "life/concepts/Kite Safety.md", kind: "concept", status: "draft" };
+    let call = 0;
+    const { d, calls } = deps({ callDraft: async () => body, callCheck: async () => checkReply(body), liveCreatesAt: async () => (call++ === 0 ? [] : [late]) });
+    const out = await runHubDraft(await plan(d, { kind: "gap", item: GAP }, themeMap([GAP])), d);
+    expect(out).toMatchObject({ status: 409, body: { proposalId: "weekly-late", error: "a live Gardener draft already creates life/concepts/Kite Safety.md" } });
+    expect(calls.inserted).toHaveLength(0);
+  });
+});

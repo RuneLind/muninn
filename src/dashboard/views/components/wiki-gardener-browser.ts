@@ -140,6 +140,8 @@ function withBot(url: string): string {
 }
 
 let allProposals: ProposalView[] = [];
+/** Set once the first proposal list arrived: before it, a hashed row is not missing. */
+let proposalsLoaded = false;
 let statusFilter = "";
 /** The kind filter beside the status chips (D28): "", a kind, or "pages"
  *  for the drafted kinds. */
@@ -402,6 +404,7 @@ function render(): void {
       '<div class="gard-empty">' +
       (allProposals.length ? "No proposals in this view." : "No wiki proposals yet. The gardener drafts them on its weekly run.") +
       "</div>";
+    focusHashCard();
     return;
   }
   // A grouped row is rendered ONCE, at the position of its first member, so the
@@ -439,16 +442,53 @@ function render(): void {
   focusHashCard();
 }
 
-/** `#proposal-<id>` (the theme card's «Draft waiting» link): scroll to that
- *  card and mark it, once, on the first render that holds it. */
-let hashCardPending = /^#proposal-/.test(location.hash) ? decodeURIComponent(location.hash.slice("#proposal-".length)) : "";
+/** `#proposal-<id>` (the theme card's «Draft waiting» link): once the list has
+ *  loaded, focus that card (a grouped row's group card) and mark it until the
+ *  next interaction or a few seconds; a row the list no longer holds live gets
+ *  a short note. A malformed hash is ignored. */
+let hashCardPending = proposalIdOfHash(location.hash);
+function proposalIdOfHash(hash: string): string {
+  if (!hash.startsWith("#proposal-")) return "";
+  try {
+    return decodeURIComponent(hash.slice("#proposal-".length));
+  } catch {
+    return "";
+  }
+}
 function focusHashCard(): void {
-  if (!hashCardPending) return;
-  const card = cardById(hashCardPending);
+  if (!hashCardPending || !proposalsLoaded) return;
+  const row = allProposals.find((p) => p.id === hashCardPending);
+  if (!row || !isLiveGroupStatus(row.status)) {
+    hashCardPending = "";
+    showHashNote();
+    return;
+  }
+  const card = row.groupKey
+    ? (document.querySelector(`#gardList .gard-card[data-group="${cssEscape(row.groupKey)}"]`) as HTMLElement | null)
+    : cardById(row.id);
+  // Live but filtered out of this view: wait for a render that shows it.
   if (!card) return;
   hashCardPending = "";
   card.classList.add("gard-card-target");
+  if (!card.hasAttribute("tabindex")) card.setAttribute("tabindex", "-1");
   card.scrollIntoView({ block: "start" });
+  card.focus({ preventScroll: true });
+  const clear = () => {
+    card.classList.remove("gard-card-target");
+    clearTimeout(timer);
+    for (const ev of ["pointerdown", "keydown", "wheel"]) document.removeEventListener(ev, clear, true);
+  };
+  const timer = setTimeout(clear, 4000);
+  for (const ev of ["pointerdown", "keydown", "wheel"]) document.addEventListener(ev, clear, true);
+}
+function showHashNote(): void {
+  const list = document.getElementById("gardList");
+  if (!list || document.querySelector(".gard-hash-note")) return;
+  const note = document.createElement("div");
+  note.className = "gard-hash-note";
+  note.setAttribute("role", "status");
+  note.textContent = "That proposal is no longer waiting.";
+  list.parentElement?.insertBefore(note, list);
 }
 
 /** The last outcome note per group, so it survives the re-render a stopped
@@ -1901,6 +1941,7 @@ function loadProposals(): void {
         return;
       }
       allProposals = data.proposals || [];
+      proposalsLoaded = true;
       render();
       // The strip's "drafts awaiting review" count + re-render depend on the
       // proposal list — refresh it now that the count is known.

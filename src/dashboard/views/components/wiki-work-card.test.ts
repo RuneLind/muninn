@@ -781,6 +781,15 @@ describe("hub-draft buttons (theme map hub drafts, P2)", () => {
     expect(hubDraftViewOf({ organizable: true, wiki: "jarvis" }, fixtureThemeMap(), new Map())).toBeUndefined();
   });
 
+  test("off the write owner the Drifting hubs list still renders, without its Draft controls", () => {
+    const html = card(withList(), { organizable: false });
+    expect(html).toContain('Drifting hubs <span class="wiki-wm-count">2</span>');
+    expect(html).toContain('data-wm-drifthub="concepts/Hub Y.md"');
+    expect(html).toContain(">30 new since update</span>");
+    expect(html).not.toContain("data-wm-hub-draft");
+    expect(html).not.toContain("wiki-wm-hubdraft-row");
+  });
+
   test("a gap item gets Draft hub, a drift item Draft update on its hub ranked first, and Drifting hubs lists every hub", () => {
     const html = card(withList());
     expect(html).toContain(`data-wm-hub-draft="gap|Nothing on gamma's cost"`.replace("'", "&#39;"));

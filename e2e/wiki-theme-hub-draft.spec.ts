@@ -250,6 +250,31 @@ test("the theme page carries the gap item's Draft hub, and Draft waiting opens i
   await expect(page.locator(`.gard-card[data-id="${ids.lark}"]`)).toHaveClass(/gard-card-target/);
 });
 
+test("the gate page ignores a malformed #proposal- hash and still loads its list", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}#proposal-%E0`);
+  await expect(page.locator(`.gard-card[data-id="${ids.lark}"]`)).toBeVisible();
+  expect(errors).toEqual([]);
+  await expect(page.locator(".gard-hash-note")).toHaveCount(0);
+});
+
+test("the hashed gate card takes focus, and its outline clears on the next interaction", async ({ page }) => {
+  const lark = page.locator(`.gard-card[data-id="${ids.lark}"]`);
+  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}#proposal-${ids.lark}`);
+  await expect(lark).toHaveClass(/gard-card-target/);
+  await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? "")).toBe(ids.lark);
+  await page.keyboard.press("Shift");
+  // Well inside the 4 s fallback timer: the keypress cleared it.
+  await expect(lark).not.toHaveClass(/gard-card-target/, { timeout: 1000 });
+});
+
+test("a #proposal- hash for a row the list does not hold says it is no longer waiting", async ({ page }) => {
+  await page.goto(`${BASE}/wiki/gardener?bot=${BOT}#proposal-00000000-0000-4000-8000-000000000000`);
+  await expect(page.locator(`.gard-card[data-id="${ids.lark}"]`)).toBeVisible();
+  await expect(page.locator(".gard-hash-note")).toHaveText("That proposal is no longer waiting.");
+});
+
 test("a refusal because another Gardener card holds the hub links that card", async ({ page }) => {
   // Wren's own hub rows go; an update row of another kind (a Stale check fix, say) holds its page.
   await sql!`DELETE FROM wiki_proposals WHERE bot_name = ${BOT} AND topic_key = 'hub:concepts/Hub Wren.md'`;
