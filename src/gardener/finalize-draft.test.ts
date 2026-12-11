@@ -30,7 +30,7 @@ function params(draftText: string, over: Partial<FinalizeDraftParams> = {}): Fin
     pendingCallout: true,
     rationale: null,
     related: [],
-    insertProposal: async (p) => {
+    persist: async (p) => {
       inserted.push(p);
       return { id: "row-1", ...p } as unknown as WikiProposal;
     },
@@ -75,7 +75,7 @@ describe("finalizeDraft — frontmatter both parsers read the same", () => {
 
   test("an insert error is returned, not thrown", async () => {
     const p = params(`---\ntype: concept\ntitle: Plain\n---\n\n# Plain\n\nLead.\n`, {
-      insertProposal: async () => {
+      persist: async () => {
         throw new Error("db down");
       },
     });

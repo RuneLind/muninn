@@ -32,7 +32,7 @@ import { getLog } from "../logging.ts";
 
 type Logger = ReturnType<typeof getLog>;
 
-export interface FinalizeDraftParams {
+export interface FinalizeDraftParams<R = WikiProposal | null> {
   /** The model's page, already through `normalizeDraftOutput`. */
   draftText: string;
   botName: string;
@@ -53,18 +53,25 @@ export interface FinalizeDraftParams {
   rationale: string | null;
   /** Possibly-related existing pages; the first three become `related_pages`. */
   related: { title: string }[];
-  insertProposal: (params: InsertWikiProposalParams) => Promise<WikiProposal | null>;
+  /**
+   * The persist seam, which ends the sequence. The weekly runner passes
+   * `insertWikiProposal` (its result: the row, or null on a live-topic
+   * conflict); the hub-draft route passes an insert or a `replaceDraftProposal`
+   * and gets that call's own result back.
+   */
+  persist: (params: InsertWikiProposalParams) => Promise<R>;
   /** The caller's logger, so its log category stays the same. */
   log: Logger;
 }
 
-export type FinalizeDraftResult =
-  /** `row` is null when a live proposal for the topic already exists. */
-  | { outcome: "inserted"; row: WikiProposal | null }
+export type FinalizeDraftResult<R = WikiProposal | null> =
+  /** `row` is the persist seam's result: for an insert, null when a live
+   *  proposal for the topic already exists. */
+  | { outcome: "inserted"; row: R }
   | { outcome: "refused"; reason: string }
   | { outcome: "insert-failed"; error: unknown };
 
-export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDraftResult> {
+export async function finalizeDraft<R = WikiProposal | null>(p: FinalizeDraftParams<R>): Promise<FinalizeDraftResult<R>> {
   const { botName, topicKey, index, log } = p;
   // Quote the frontmatter values a strict YAML parser would misread, before
   // anything else reads the page. `replaceUnresolvedSourceLinks` below rewrites
@@ -202,7 +209,7 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
   finalDraft = normalizeFrontmatterScalars(finalDraft, { log, props: { botName, topic: topicKey } }).draft;
 
   try {
-    const row = await p.insertProposal({
+    const row = await p.persist({
       botName,
       topicKey,
       kind: p.kind,

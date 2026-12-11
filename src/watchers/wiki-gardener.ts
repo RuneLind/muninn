@@ -29,6 +29,7 @@ import {
   getRejectedTopicKeys,
   getRecentlyRejectedTopicKeys,
   insertWikiProposal,
+  listLivePageHolders,
 } from "../db/wiki-proposals.ts";
 import { resolveGardenerConfig, GARDENER_DEFAULTS } from "../gardener/types.ts";
 import { runGardener, type GardenerDeps } from "../gardener/runner.ts";
@@ -68,6 +69,7 @@ export type SharedGardenerSeams = Pick<
   | "rejectedTopicKeys"
   | "recentlyRejectedTopicKeys"
   | "insertProposal"
+  | "liveHolders"
   // Optional content-dedup seam — threaded through here so both the weekly
   // checker and the backlog drain wire it identically. Without this member the
   // optional seam would silently never reach `runGardener` and the feature would
@@ -281,6 +283,7 @@ export function buildGardenerSeams(ctx: GardenerSeamContext): SharedGardenerSeam
     recentlyRejectedTopicKeys: () =>
       getRecentlyRejectedTopicKeys(name, GARDENER_DEFAULTS.rejectedSkipDays),
     insertProposal: (params) => insertWikiProposal(params),
+    liveHolders: () => listLivePageHolders(name),
   };
 
   // Omit the seam entirely when the bot has no backing collections — an absent

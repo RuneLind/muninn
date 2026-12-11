@@ -401,6 +401,36 @@ describe("runGardener", () => {
     expect(tallies[0]!.clusters_dropped).toBe(1);
   });
 
+  test("an update target another live row holds is skipped before its draft call (liveHolders)", async () => {
+    const index: WikiIndex = {
+      pages: [{ name: "Context Compaction", title: "Context Compaction", type: "concept", domain: "ai", tags: [], aliases: [], relPath: "concepts/Context Compaction.md" }],
+      outgoing: new Map(),
+      backlinks: new Map(),
+      resolve: () => undefined,
+      resolveRelPath: () => undefined,
+      scannedAt: NOW,
+      root: WIKI,
+    };
+    const run = async (holderPath: string) => {
+      let drafts = 0;
+      const { deps, inserted } = makeDeps({
+        getWikiIndex: async () => index,
+        callCluster: async () =>
+          JSON.stringify([{ topicKey: "context-compaction", kind: "concept", domain: "ai", label: "Context Compaction", docIds: KEYS, rationale: "r" }]),
+        readWikiFile: async () => "# Context Compaction\n\nExisting body.",
+        callDraft: async () => {
+          drafts++;
+          return validDraft();
+        },
+        liveHolders: async () => [{ id: "h1", groupKey: null, topicKey: "hub:concepts/Context Compaction.md", targetPath: holderPath, kind: "concept", status: "draft" }],
+      });
+      await runGardener(deps);
+      return { drafts, inserted: inserted.length };
+    };
+    expect(await run("concepts/Context Compaction.md")).toEqual({ drafts: 0, inserted: 0 });
+    expect(await run("concepts/Other.md")).toEqual({ drafts: 1, inserted: 1 });
+  });
+
   test("cross-kind title match re-kinds the cluster and updates the canonical page", async () => {
     const index: WikiIndex = {
       pages: [

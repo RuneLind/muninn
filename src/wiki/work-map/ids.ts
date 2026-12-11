@@ -131,3 +131,9 @@ export function pageNewestMs(p: DatedPage, now: number = Date.now()): number {
 export function pageNewerThanRun(p: DatedPage, runAtMs: number, now: number = Date.now()): boolean {
   return p.gitDirty === true || pageNewestMs(p, Math.max(now, runAtMs)) > runAtMs;
 }
+
+/** A Needs-you (or Worth-a-look) item's key: the stored item's kind and title.
+ *  The card's dismiss key, and the hub-draft route's key for a gap item. */
+export function needKey(n: { kind: string; title: string }): string {
+  return `${n.kind}|${n.title}`;
+}

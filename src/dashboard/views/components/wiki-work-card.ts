@@ -20,7 +20,7 @@ import {
   type JoinedThemeMap,
   type JoinedWorkMap,
 } from "../../../wiki/work-map/join.ts";
-import { osloDay } from "../../../wiki/work-map/ids.ts";
+import { needKey, osloDay } from "../../../wiki/work-map/ids.ts";
 import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
@@ -118,10 +118,7 @@ export function isWorkMapStale(runAtMs: number, now: number): boolean {
   return now - runAtMs > WORK_MAP_STALE_MS;
 }
 
-/** A Needs-you item's dismiss key: the stored item's kind and title. */
-export function needKey(n: { kind: string; title: string }): string {
-  return `${n.kind}|${n.title}`;
-}
+export { needKey };
 
 /** The map's Needs-you items for effort `id`: index into `needsYou` and key. */
 export function effortNeedItems(needsYou: readonly { kind: string; title: string; effort?: string }[], id: string): { i: number; key: string }[] {

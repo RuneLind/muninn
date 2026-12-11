@@ -14,9 +14,11 @@ import type { WikiIndex } from "../wiki/store.ts";
 import type { Tracer } from "../tracing/index.ts";
 import type {
   InsertWikiProposalParams,
+  LivePageHolder,
   WikiProposal,
   WikiProposalSourceDoc,
 } from "../db/wiki-proposals.ts";
+import { heldBy } from "./stale-proposals.ts";
 import type { Cluster, HarvestedDoc, ListedDoc, RawFetchedDoc } from "./types.ts";
 import { harvestDocs } from "./harvest.ts";
 import {
@@ -97,6 +99,14 @@ export interface GardenerDeps {
   recentlyRejectedTopicKeys: () => Promise<string[]>;
   consumedDocIds: () => Promise<Set<string>>;
   insertProposal: (params: InsertWikiProposalParams) => Promise<WikiProposal | null>;
+  /**
+   * Target dedup (plan `muninn-theme-map-hub-drafts`, P2): the wiki's live page
+   * holders (`listLivePageHolders` — live update and grouped rows of any kind,
+   * a hub draft, a lint or Stale check card included). An UPDATE target one of
+   * them holds is skipped before its draft call. Read once per run; absent, or
+   * a failed read, skips nothing.
+   */
+  liveHolders?: () => Promise<LivePageHolder[]>;
 
   // Progress + soft-cancel seams (backlog drain only — the weekly checker passes
   // none, so behavior is byte-identical). `onProgress` reports at the same points
@@ -379,6 +389,17 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // aborts at iteration 0, before any per-iteration progress has carried
   // `draftsTotal` — without this the outcome would record 0/0.
   deps.onProgress?.({ stage: "drafting", draftsDone: 0, draftsTotal: resolved.length });
+  let holders: LivePageHolder[] = [];
+  if (deps.liveHolders) {
+    try {
+      holders = await deps.liveHolders();
+    } catch (err) {
+      log.warn("Gardener: reading the live page holders failed — no target dedup this run: {error}", {
+        botName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
   const persisted: WikiProposal[] = [];
   // Docs whose cluster already produced a proposal — subtracted from the aborted
   // set so a doc a proposal already covers never returns to the queue on cancel.
@@ -427,6 +448,20 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
         to: effective.kind,
         path: target.existingRelPath,
       });
+    }
+
+    // Another live row holds the page this update would rewrite: a second
+    // draft on it would race that row's CAS, so skip before the model call.
+    const holder = target.mode === "update" ? heldBy(holders, target.targetPath) : undefined;
+    if (holder) {
+      log.info("Gardener skipped topic {topic}: {path} is held by live proposal {id} ({holderTopic})", {
+        botName,
+        topic: cluster.topicKey,
+        path: target.targetPath,
+        id: holder.id,
+        holderTopic: holder.topicKey,
+      });
+      continue;
     }
 
     const clusterDocs = effective.docIds
@@ -499,7 +534,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       pendingCallout: true,
       rationale: cluster.rationale ?? null,
       related,
-      insertProposal: deps.insertProposal,
+      persist: deps.insertProposal,
       log,
     });
     if (result.outcome === "refused") continue;
