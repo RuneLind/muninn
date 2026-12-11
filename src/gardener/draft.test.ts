@@ -1102,3 +1102,35 @@ describe("fix round 2", () => {
     });
   });
 });
+
+describe("fix round 2 batch 2 — the title guard and a non-standard gap", () => {
+  const quiet = { log: { warn() {} } as never };
+
+  // muninn reads these with a leading or trailing space; `yamlSafeScalar` trims,
+  // so the quoting it offers reads differently. The title branch's guard and the
+  // closing check's `quoted` undo each keep the line out of `quoted`.
+  test.each([[`title: ' a' b'`], [`title: "x" y "`]])("%p stays unchanged and is reported", (line) => {
+    const input = fm(line);
+    const out = normalizeFrontmatterScalars(input, quiet);
+    expect(out.draft).toBe(input);
+    expect(out.cannotQuote).toEqual([line]);
+    expect(out.quoted).toEqual([]);
+    expect(parseFrontmatter(out.draft).title).toBe(parseFrontmatter(input).title!);
+  });
+
+  // A line both parsers already read the same keeps its own gap byte for byte.
+  test.each([
+    ["title:  Foo"],
+    ["title:\tFoo"],
+    ["aliases:  [Foo, Bar]"],
+    ["aliases:\t[Foo, Bar]"],
+    ["sources:  [https://a.test/1]"],
+    ["sources:\t[https://a.test/1]"],
+  ])("%p is kept byte-identical", (line) => {
+    const input = fm(line);
+    const out = normalizeFrontmatterScalars(input, quiet);
+    expect(out.draft).toBe(input);
+    expect(out.quoted).toEqual([]);
+    expect(out.cannotQuote).toEqual([]);
+  });
+});

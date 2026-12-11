@@ -619,9 +619,10 @@ const SOURCES_WIKILINK_SCALAR = /^\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/;
  * re-quoted from `parseFrontmatter`'s reading when they do not (`'It's here'`,
  * `"Foo" vs "Bar"`), so a second run changes nothing; a line needing no change
  * is kept byte for byte. Every covered line ends with a closing check of the
- * line as written, key included: when it still reads differently, `key:` with
- * no gap is rewritten as `key: `, and otherwise the line is restored and
- * reported. `log` defaults to this module's logger; `props` (the caller's
+ * line as written, key included: when it still reads differently with its own
+ * gap after the colon, whatever that gap is (none, a tab, a non-breaking
+ * space), the line is tried again as `key: <value>` with one space, and when
+ * that fails too it is restored and reported. `log` defaults to this module's logger; `props` (the caller's
  * `botName`, `topic`) go onto its warn line.
  */
 export function normalizeFrontmatterScalars(
