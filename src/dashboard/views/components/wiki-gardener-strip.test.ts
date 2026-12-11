@@ -359,3 +359,36 @@ describe("draftAttemptHtml — why a queued doc has no wiki page", () => {
     expect(html).toContain("&lt;img");
   });
 });
+
+describe("held update targets in the run notes (fix round 1, finding 1)", () => {
+  const tally = (over: Partial<import("./wiki-gardener-strip.ts").BacklogDropTally> = {}) => ({
+    clusters_dropped: 0,
+    clusters_dropped_size: 0,
+    clusters_dropped_skip: 0,
+    clusters_dropped_hallucinated: 0,
+    clusters_dropped_duplicate: 0,
+    clusters_dropped_cap: 0,
+    clusters_dropped_reserved: 0,
+    clusters_dropped_topics: "",
+    ...over,
+  });
+
+  test("an all-held drain names the hold, not a draft failure or a size floor", () => {
+    const html = backlogOutcomeHtml({
+      finishedAt: 1, offered: 2, drafted: 0, attemptedDocs: 3, minClusterSize: 3, keptClusters: 0,
+      dropTally: tally({ clusters_dropped: 1, clusters_dropped_held: 1 }),
+    });
+    expect(html).toContain("1 held by a live proposal on its page");
+    expect(html).not.toContain("no drafts survived");
+    expect(html).not.toContain("below cluster size");
+  });
+
+  test("a weekly run dominated by held drops says so", () => {
+    const html = weeklyRunHtml({
+      finishedAt: 1, clustersFound: 3, kept: 1, dropped: 2,
+      dropTally: tally({ clusters_dropped: 2, clusters_dropped_held: 2 }),
+      evictedTopics: [],
+    });
+    expect(html).toContain("1 kept (held by a live proposal)");
+  });
+});

@@ -221,7 +221,8 @@ class RollbackReplace extends Error {
  * Redraft's persist (D6): ONE transaction, because the partial unique index on
  * live rows rejects the new row while the old one is still a draft. CAS the old
  * row `draft → stale`, insert the new row, and point the doc's attempt row at
- * it. A 0-row CAS or an insert conflict rolls the whole transaction back.
+ * it (when there is an attempt row: a hub draft has none). A 0-row CAS or an
+ * insert conflict rolls the whole transaction back.
  * The old row's `resolved_at` and the new row's `created_at` are the same
  * `now()`, which is how the gate tells a replaced row from a stale one
  * (`redraftReplacements`).
@@ -229,7 +230,8 @@ class RollbackReplace extends Error {
 export async function replaceDraftProposal(
   oldId: string,
   params: InsertWikiProposalParams,
-  attempt: (newProposalId: string) => RecordSourceDraftAttemptParams,
+  /** The source drafter's attempt row; absent for a hub draft, which has none. */
+  attempt?: (newProposalId: string) => RecordSourceDraftAttemptParams,
 ): Promise<ReplaceDraftOutcome> {
   try {
     return await getDb().begin(async (_tx) => {
@@ -242,7 +244,7 @@ export async function replaceDraftProposal(
       if (staled.length !== 1) throw new RollbackReplace("superseded_meanwhile");
       const row = await insertWikiProposalWith(tx, params);
       if (!row) throw new RollbackReplace("covered");
-      await recordSourceDraftAttemptIn(tx, attempt(row.id));
+      if (attempt) await recordSourceDraftAttemptIn(tx, attempt(row.id));
       return { outcome: "drafted" as const, row };
     });
   } catch (err) {
@@ -992,6 +994,33 @@ export async function listLivePageHolders(wikiName: string): Promise<LivePageHol
     WHERE COALESCE(wiki_name, bot_name) = ${wikiName} AND status IN ('draft', 'approved') AND (group_key IS NOT NULL OR mode = 'update')
   `;
   return rows.map(mapHolder);
+}
+
+/**
+ * Live ungrouped CREATE rows of a wiki whose `target_path` is `targetPath` —
+ * the claim {@link listLivePageHolders} leaves out. A hub gap draft resolves its
+ * target after the model call and is refused when one of these already names it.
+ */
+export async function listLiveCreatesAtTarget(wikiName: string, targetPath: string): Promise<LivePageHolder[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT id, group_key, topic_key, target_path, kind, status FROM wiki_proposals
+    WHERE COALESCE(wiki_name, bot_name) = ${wikiName} AND status IN ('draft', 'approved')
+      AND group_key IS NULL AND mode = 'create' AND target_path = ${targetPath}
+  `;
+  return rows.map(mapHolder);
+}
+
+/** Live rows of a wiki whose topic key starts with `hub:` — the hub drafts the
+ *  theme card marks «Draft waiting» or Redraft. */
+export async function listLiveHubProposals(wikiName: string): Promise<WikiProposal[]> {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT * FROM wiki_proposals
+    WHERE COALESCE(wiki_name, bot_name) = ${wikiName} AND status IN ('draft', 'approved') AND topic_key LIKE 'hub:%'
+    ORDER BY created_at DESC
+  `;
+  return rows.map(mapRow);
 }
 
 /**

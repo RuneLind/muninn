@@ -552,6 +552,19 @@ describe("applyWikiProposal", () => {
     expect(rag).toContain("- [[Context Compaction]]");
   });
 
+  // PR #977 fix round 1 batch 2: a hub draft's rationale is review bookkeeping
+  // (the theme-map lead, the read count, the check tally), never a page summary.
+  test("a hub:gap create catalogs the page's first paragraph, not its rationale", async () => {
+    await writeFile(path.join(wikiDir, "index.md"), INDEX_MD);
+    const proposal = makeProposal({
+      topicKey: "hub:gap:no-hub-for-compaction",
+      rationale: "Gap: No hub for compaction — ⟦sources/A.md⟧ ⟦sources/B.md⟧ Read 2 in full, listed 0 of 2.\nCheck pass: 1 claim checked (1 supported).",
+    });
+    expect((await applyWikiProposal(proposal, deps())).outcome).toBe("applied");
+    const line = (await readFile(path.join(wikiDir, "index.md"), "utf8")).split("\n").find((l) => l.includes("[[Context Compaction]]"));
+    expect(line).toBe("- [[Context Compaction]] — A technique for shrinking context.");
+  });
+
   test("second approve is idempotent — no duplicate index line or See also", async () => {
     await writeFile(path.join(wikiDir, "index.md"), INDEX_MD);
     await seedRelated("concepts/RAG.md", "RAG");

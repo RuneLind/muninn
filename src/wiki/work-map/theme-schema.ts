@@ -131,6 +131,17 @@ const retiredTheme = z.object({
   members: z.array(z.string()).optional(),
 });
 
+/** One drifting hub, as the digest counted it. */
+const driftHub = z.object({
+  relPath: z.string(),
+  /** The hub's `updated:` (else `created:`), `YYYY-MM-DD`. */
+  updated: z.string(),
+  /** Active linking sources created after `updated`. */
+  sinceUpdate: z.number().int().nonnegative(),
+  /** Active sources linking it. */
+  links: z.number().int().nonnegative(),
+});
+
 const themeCoverage = z.object({
   /** Source pages created in the window. */
   activeSources: z.number(),
@@ -138,6 +149,10 @@ const themeCoverage = z.object({
   hubs: z.number(),
   /** Of those, the hubs that qualify as drift. */
   driftHubs: z.number(),
+  /** The drifting hubs a hub draft can update (concept and entity pages only),
+   *  most `sinceUpdate` first. Optional: a map written before it still loads,
+   *  and its drift items then get no Draft button. */
+  driftHubList: z.array(driftHub).optional(),
   /** Active sources some theme holds after normalize. */
   placed: z.number(),
   digestChars: z.number(),
@@ -189,6 +204,7 @@ export type ThemeMapTheme = ThemeMap["efforts"][number];
 export type ThemeMapRetired = ThemeMap["retired"][number];
 export type ThemeWeek = z.infer<typeof weeklyCount>;
 export type ThemeNeedsYou = ThemeMap["needsYou"][number];
+export type ThemeDriftHub = z.infer<typeof driftHub>;
 
 /** Parse stored JSON text; null on any mismatch. */
 export function parseThemeMap(text: string): ThemeMap | null {

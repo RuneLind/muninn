@@ -30,10 +30,16 @@ import {
   themeActiveLabel,
   themeConnections,
   weeklyStripHtml,
+  driftItemHub,
+  hubDraftControlHtml,
+  hubDraftViewOf,
+  needHubControlHtml,
+  type HubJobView,
   type WorkMapGetBody,
 } from "./wiki-work-card.ts";
 import { fixtureTheme, fixtureThemeMap, fixtureThemePages, THEME_RUN_AT } from "../../../test/theme-map-fixture.ts";
 import type { ThemeMap } from "../../../wiki/work-map/theme-schema.ts";
+import { themeView } from "./wiki-theme-page.ts";
 
 const NOW = Date.parse("2026-10-29T12:00:00");
 const HOUR = 3_600_000;
@@ -747,6 +753,113 @@ describe("What you're following (a themes map, theme map P2)", () => {
     expect(html).toContain('<span class="wiki-wn-title">Your work</span>');
     expect(html).toContain("Needs you");
     expect(html).not.toContain("wiki-wm-need-count");
+  });
+});
+
+describe("hub-draft buttons (theme map hub drafts, P2)", () => {
+  const LIST = [
+    { relPath: "concepts/Hub Y.md", updated: "2026-10-01", sinceUpdate: 30, links: 31 },
+    { relPath: "concepts/Hub X.md", updated: "2026-10-02", sinceUpdate: 21, links: 40 },
+  ];
+  const withList = (over: Partial<ThemeMap> = {}) => fixtureThemeMap({ coverage: { ...fixtureThemeMap().coverage, driftHubList: LIST }, ...over });
+  const card = (m: ThemeMap, body: Partial<WorkMapGetBody> = {}, jobs: ReadonlyMap<string, HubJobView> = new Map()) => {
+    const b = { organizable: true, wiki: "jarvis", ...body, map: m };
+    return workCardHtml({
+      body: b,
+      pages: fixtureThemePages(),
+      now: THEME_RUN_AT + 2 * HOUR,
+      done: new Set(),
+      hrefFor: href,
+      refresh: { phase: "idle" },
+      hub: hubDraftViewOf(b, m, jobs),
+    });
+  };
+
+  test("no buttons until the map carries driftHubList, and none off the write owner", () => {
+    expect(card(fixtureThemeMap())).not.toContain("data-wm-hub-draft");
+    expect(card(withList(), { organizable: false })).not.toContain("data-wm-hub-draft");
+    expect(hubDraftViewOf({ organizable: true, wiki: "jarvis" }, fixtureThemeMap(), new Map())).toBeUndefined();
+  });
+
+  test("off the write owner the Drifting hubs list still renders, without its Draft controls", () => {
+    const html = card(withList(), { organizable: false });
+    expect(html).toContain('Drifting hubs <span class="wiki-wm-count">2</span>');
+    expect(html).toContain('data-wm-drifthub="concepts/Hub Y.md"');
+    expect(html).toContain(">30 new since update</span>");
+    expect(html).not.toContain("data-wm-hub-draft");
+    expect(html).not.toContain("wiki-wm-hubdraft-row");
+  });
+
+  test("a gap item gets Draft hub, a drift item Draft update on its hub ranked first, and Drifting hubs lists every hub", () => {
+    const html = card(withList());
+    expect(html).toContain(`data-wm-hub-draft="gap|Nothing on gamma's cost"`.replace("'", "&#39;"));
+    expect(html).toMatch(/data-wm-need="0"[^]*?data-wm-hub-draft="hub:concepts\/Hub X.md"[^>]*>Draft update<\/button>[^]*?data-wm-need="1"/);
+    expect(html).toContain('Drifting hubs <span class="wiki-wm-count">2</span>');
+    expect(html).toContain('data-wm-drifthub="concepts/Hub Y.md"');
+    expect(html).toContain(">30 new since update</span>");
+    // Ranked by sinceUpdate, not the item's first hub.
+    expect(driftItemHub(["concepts/Hub X.md", "concepts/Hub Y.md"], LIST)).toBe("concepts/Hub Y.md");
+    expect(driftItemHub(["concepts/Other.md"], LIST)).toBeUndefined();
+  });
+
+  test("a live row shows Draft waiting linking its gate card, a drifted one Redraft, a running job Drafting…", () => {
+    const view = { wiki: "jarvis", drafts: { "hub:concepts/Hub X.md": { proposalId: "p1", drifted: false }, "hub:concepts/Hub Y.md": { proposalId: "p2", drifted: true } }, jobs: new Map<string, HubJobView>([["gap|g", { phase: "running" }], ["gap|h", { phase: "message", text: "no sources since updated: 2026-10-01", tone: "warn" }]]) };
+    expect(hubDraftControlHtml("hub:concepts/Hub X.md", "Draft update", view)).toContain('<a class="wiki-wm-hubdraft-waiting" href="/wiki/gardener?bot=jarvis#proposal-p1"');
+    expect(hubDraftControlHtml("hub:concepts/Hub Y.md", "Draft update", view)).toContain(">Redraft</button>");
+    expect(hubDraftControlHtml("gap|g", "Draft hub", view)).toContain("Drafting…");
+    const failed = hubDraftControlHtml("gap|h", "Draft hub", view);
+    expect(failed).toContain(">Draft hub</button>");
+    expect(failed).toContain('class="wiki-wm-hubdraft-note warn">no sources since updated: 2026-10-01');
+  });
+
+  test("the theme page's Worth a look carries the same control", () => {
+    const m = withList();
+    const view = themeView({ map: m, pages: fixtureThemePages(), id: "beta", wiki: "jarvis", startHref: "/wiki", hrefFor: href, effortHref: (id) => `/wiki?effort=${id}`, now: THEME_RUN_AT, hub: { wiki: "jarvis", drafts: { "hub:concepts/Hub X.md": { proposalId: "p9", drifted: false } }, jobs: new Map() } });
+    expect(view.article).toContain('href="/wiki/gardener?bot=jarvis#proposal-p9"');
+    expect(themeView({ map: m, pages: fixtureThemePages(), id: "beta", wiki: "jarvis", startHref: "/wiki", hrefFor: href, effortHref: (id) => `/wiki?effort=${id}`, now: THEME_RUN_AT }).article).not.toContain("wiki-wm-hubdraft");
+  });
+
+  test("the theme page keys each item's control by its item, so a started draft keeps focus on its own row (fix round 1, finding 1a)", () => {
+    const gap = (title: string) => ({ title, kind: "gap" as const, why: "", action: "", pages: [], effort: "gamma", hubs: [], count: 2 });
+    const m = withList({ needsYou: [gap("Gap one"), gap("Gap two")] });
+    const page = (jobs: Map<string, HubJobView>) =>
+      themeView({ map: m, pages: fixtureThemePages(), id: "gamma", wiki: "jarvis", startHref: "/wiki", hrefFor: href, effortHref: (id) => `/wiki?effort=${id}`, now: THEME_RUN_AT, hub: { wiki: "jarvis", drafts: {}, jobs } }).article;
+    // The focus key of the control in item `title`'s row, whatever its tag.
+    const keyOf = (html: string, title: string) => {
+      const li = html.split('<li class="wiki-ef-need"').find((s) => s.includes(`>${title}<`)) ?? "";
+      return li.match(/class="wiki-wm-hubdraft-row"><\w+[^>]*data-focus-key="([^"]*)"/)?.[1] ?? "no keyed control";
+    };
+    const before = page(new Map());
+    const after = page(new Map([["gap|Gap one", { phase: "running" }]]));
+    expect(after).toContain("Drafting…");
+    expect(keyOf(after, "Gap two")).toBe(keyOf(before, "Gap two"));
+    // The clicked row's Drafting… takes its button's key, so a repaint focuses it.
+    expect(keyOf(after, "Gap one")).toBe(keyOf(before, "Gap one"));
+    expect(keyOf(before, "Gap one")).not.toBe(keyOf(before, "Gap two"));
+  });
+
+  test("a refusal that names the row or page holding the target links it (fix round 1, finding 2)", () => {
+    const view = {
+      wiki: "jarvis",
+      drafts: {},
+      hrefFor: href,
+      jobs: new Map<string, HubJobView>([
+        ["gap|held", { phase: "message", text: "concepts/G.md is held by another Gardener card", tone: "warn", proposalId: "p7" }],
+        ["gap|page", { phase: "message", text: '"G" is already the page concepts/G.md', tone: "warn", page: "concepts/G.md" }],
+      ]),
+    };
+    const held = hubDraftControlHtml("gap|held", "Draft hub", view);
+    expect(held).toContain('href="/wiki/gardener?bot=jarvis#proposal-p7"');
+    expect(held).toContain("is held by another Gardener card");
+    const page = hubDraftControlHtml("gap|page", "Draft hub", view);
+    expect(page).toContain(`href="${href("concepts/G.md")}"`);
+    expect(page).toContain('data-relpath="concepts/G.md"');
+  });
+
+  test("contradiction and shift items get no button", () => {
+    const view = { wiki: "jarvis", drafts: {}, jobs: new Map() };
+    expect(needHubControlHtml({ kind: "contradiction", title: "t", hubs: ["concepts/Hub X.md"] }, withList(), view)).toBe("");
+    expect(needHubControlHtml({ kind: "shift", title: "t" }, withList(), view)).toBe("");
   });
 });
 

@@ -33,6 +33,7 @@ import {
   STRIP_ROWS_SHOWN,
   stripKey,
   workCardHtml,
+  hubDraftViewOf,
   type CardPage,
   type StripCell,
   type GhFoldedGroup,
@@ -44,6 +45,7 @@ import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
+import { currentHubDrafts, hubDraftJobs, noteHubDrafts, onHubDraftChange, startHubDraft } from "./wiki-hub-draft-state.ts";
 import { askBootLine, bootLineChanged, placeBootLine } from "./wiki-boot-line.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 
@@ -94,6 +96,9 @@ let deps: StartCardsDeps = {
 /** Wire the cards to the shell. Called once, from `boot()` in `wiki-browser.ts`. */
 export function initStartCards(d: StartCardsDeps): void {
   deps = d;
+  // A hub draft's state moved (started, settled, a fresh hubDrafts): only the
+  // card changes, so a press or a selection on it holds the paint as usual.
+  onHubDraftChange(() => paintWorkCardIfChanged());
   initInbox((focusSel, passive) => {
     const focus = focusSel ? { sel: focusSel } : undefined;
     if (!passive) return paintWorkCard(focus);
@@ -796,7 +801,7 @@ let stripView: StripView = { open: null, expanded: false };
 const whyObserved = new WeakSet<HTMLElement>();
 
 /** A card control to re-focus after a repaint, by what survives one. */
-type FocusKey = { sel: string } | { doneAt: number } | { why: string } | { link: string; nth: number } | { href: string; nth: number } | { heading: true };
+type FocusKey = { sel: string } | { doneAt: number } | { why: string } | { link: string; nth: number } | { href: string; nth: number } | { slot: string; nth: number } | { heading: true };
 /** A control that could not take focus back (↻ disabled while running): focus
  *  waits on the card's heading, and the next paint tries the control again. */
 let pendingFocus: FocusKey | null = null;
@@ -981,6 +986,10 @@ function focusCandidates(el: HTMLElement, key: FocusKey): (HTMLElement | null | 
   // A themes lane is not one: there focus parks on the heading and the next paint retries.
   const orFold = (t: HTMLElement | null | undefined) => [t, t?.closest(".wiki-wm-col")?.querySelector<HTMLElement>(":scope > summary"), heading];
   if ("sel" in key) return orFold(el.querySelector<HTMLElement>(key.sel));
+  if ("slot" in key) {
+    const same = slotControls(el, key.slot);
+    return orFold(same[key.nth] ?? same[0]);
+  }
   if ("link" in key) return orFold(cardLinks(el, key.link)[key.nth]);
   if ("href" in key) return orFold(hrefLinks(el, key.href)[key.nth]);
   return [heading];
@@ -995,6 +1004,9 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
   if (doneAt !== null) return { doneAt: Number(doneAt) };
   const whyKey = active.getAttribute("data-wm-why") ?? (active.classList.contains("wiki-wm-why-text") ? active.parentElement?.querySelector("[data-wm-why]")?.getAttribute("data-wm-why") : null);
   if (whyKey != null) return { why: whyKey };
+  // A hub-draft control turns into its Drafting… span and then its link: the slot names its row.
+  const slot = active.getAttribute("data-fk-slot");
+  if (slot !== null) return { slot, nth: slotControls(el, slot).indexOf(active) };
   // An effort id matches EFFORT_ID_RE, so it needs no escaping in a selector.
   // A themes card names a theme in its lane and in 0..N Connected rows: the
   // key picks the same copy, a Connected one by its row's pair.
@@ -1017,6 +1029,11 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
   if (active.classList.contains("wiki-wn-title")) return { heading: true };
   const lane = active.tagName === "SUMMARY" ? active.parentElement?.getAttribute("data-wm-lane") : null;
   return lane ? { sel: `[data-wm-lane="${lane}"] > summary` } : null;
+}
+
+/** The card's controls in slot `slot`: a key repeats when two rows draft the same hub. */
+function slotControls(el: HTMLElement, slot: string): HTMLElement[] {
+  return Array.from(el.querySelectorAll<HTMLElement>("[data-fk-slot]")).filter((c) => c.getAttribute("data-fk-slot") === slot);
 }
 
 function cardLinks(el: HTMLElement, rel: string): HTMLElement[] {
@@ -1114,6 +1131,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
       failed: !!workChecks?.failed,
       retrying: workChecksTimer !== null || workChecksGen === slot.gen,
     },
+    ...(isThemeMap(workBody.map) ? { hub: hubDraftViewOf(workBody, workBody.map, hubDraftJobs(), currentHubDrafts(runAt, workBody.hubDrafts), pageHref) } : {}),
   }) + inboxHtml(pageHref, now);
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
@@ -1271,7 +1289,12 @@ class WorkMapHttpError extends Error {
 async function fetchWorkMapBody(fresh = false): Promise<WorkMapGetBody> {
   const r = deps.fetchWorkMap
     ? await deps.fetchWorkMap(fresh)
-    : await fetch(withWiki("/api/wiki/work-map")).then(async (res) => ({ ok: res.ok, status: res.status, body: (await res.json().catch(() => null)) as unknown }));
+    : await fetch(withWiki("/api/wiki/work-map")).then(async (res) => {
+        const body = (await res.json().catch(() => null)) as unknown;
+        // A real GET (`deps.fetchWorkMap` may answer from the cache, which notes its own GETs).
+        if (res.ok) noteHubDrafts(body);
+        return { ok: res.ok, status: res.status, body };
+      });
   if (!r.ok) throw new WorkMapHttpError(r.status);
   const body = r.body;
   if (!body || typeof body !== "object") throw new WorkMapHttpError(r.status);
@@ -1403,6 +1426,12 @@ export function handleWorkCardClick(target: Element): boolean {
   }
   if (target.closest("#wikiWorkMapRetry")) {
     loadWorkMap();
+    return true;
+  }
+  // The card's and the theme page's hub-draft buttons (theme map hub drafts, P2).
+  const hubDraft = target.closest("[data-wm-hub-draft]");
+  if (hubDraft) {
+    startHubDraft(hubDraft.getAttribute("data-wm-hub-draft") ?? "", withWiki);
     return true;
   }
   const done = target.closest("[data-wm-done]");

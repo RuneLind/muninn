@@ -206,6 +206,14 @@ export function buildIndexEntry(
   return { line, section: CONCEPT_SECTION[input.domain], headingLevel: 3 };
 }
 
+/** The rationale {@link buildIndexEntry} may read for a row's catalog line. A
+ *  hub draft's (`hub:` topic key) is review bookkeeping (the theme-map lead,
+ *  the read count, the check tally), never a summary of the page, so its line
+ *  comes from the page's first body paragraph, as a hand-written page's does. */
+export function catalogRationale(p: { topicKey: string; rationale: string | null }): string | null {
+  return p.topicKey.startsWith("hub:") ? null : p.rationale;
+}
+
 /**
  * Rationale (first non-empty line) → first body paragraph, whitespace-collapsed,
  * cut to ≤120 code units at a wikilink-safe boundary.

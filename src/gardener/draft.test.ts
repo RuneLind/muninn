@@ -505,6 +505,16 @@ describe("containDraftBodyLinks", () => {
     expect(out.draft).toContain("See **Missing**.");
     expect(out.draft).not.toContain("[[Missing]]");
   });
+
+  // PR #977 fix round 1 batch 2: a pipe table escapes a link's alias pipe
+  // (`[[Page\|alias]]`); the reader drops the backslash, so must containment.
+  test("a table-cell link with an escaped alias pipe whose page resolves is left unchanged", () => {
+    const table = "| Idea | Where |\n|---|---|\n| Dumb zone | [[CRISPY Methodology\\|40% dumb zone]] |\n| Gone | [[Nowhere\\|lost]] |";
+    const out = containDraftBodyLinks(draft(`# New Page\n\n${table}\n`), { resolve: resolveFrom(["CRISPY Methodology"]) });
+    expect(out.draft).toContain("| Dumb zone | [[CRISPY Methodology\\|40% dumb zone]] |");
+    expect(out.draft).toContain("| Gone | **lost** |");
+    expect(out.delinked).toEqual(["Nowhere"]);
+  });
 });
 
 describe("normalizeDraftOutput", () => {

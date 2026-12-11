@@ -4,7 +4,7 @@ import { renderWikiGardenerPage } from "../views/wiki-gardener-page.ts";
 import { renderWikiHtml, stripFrontmatter } from "../../wiki/render.ts";
 import { getWikiIndex, wikiPageStem, type WikiIndex } from "../../wiki/store.ts";
 import { scanUnresolvedBodyLinks } from "../../gardener/draft.ts";
-import { buildIndexEntry, catalogPage, selectWirablePages } from "../../gardener/wire.ts";
+import { buildIndexEntry, catalogPage, catalogRationale, selectWirablePages } from "../../gardener/wire.ts";
 import type { WiringPreview } from "../views/components/wiki-gardener-wiring.ts";
 import type { BacklogWatcherInfo } from "../views/components/wiki-gardener-strip.ts";
 import { computeWatcherNextRun } from "../agents-overview.ts";
@@ -1571,7 +1571,7 @@ export function registerWikiGardenerRoutes(
               title,
               kind: p.kind,
               domain,
-              rationale: p.rationale,
+              rationale: catalogRationale(p),
               body: stripFrontmatter(p.draft),
             },
             catalogKinds,

@@ -12,6 +12,22 @@
  * delays the re-draft by that window.
  */
 
+import { escHtml as esc } from "./escape.ts";
+
+/** A stale single card's note: replaced by a redraft (named), else why it
+ *  went stale and where a fresh draft comes from. The weekly run never
+ *  proposes a `hub:` key, so an unreplaced hub row points at the theme card. */
+export function staleNoteHtml(p: { status: string; replacedBy?: string | null; topicKey: string }): string {
+  if (p.status !== "stale") return "";
+  if (p.replacedBy) {
+    return `<div class="gard-stale-note" data-replaced-by="${esc(p.replacedBy)}">Replaced by a redraft — the new draft is listed separately.</div>`;
+  }
+  const again = p.topicKey.startsWith("hub:")
+    ? "Draft it again with Draft hub or Draft update on its theme card."
+    : "The topic becomes eligible again on the next weekly gardener run.";
+  return `<div class="gard-stale-note">Target changed since drafting — this proposal was not applied. ${again}</div>`;
+}
+
 /** The note above a drifted single card's diff. */
 export function singleDriftNote(drifted: string): string {
   return (

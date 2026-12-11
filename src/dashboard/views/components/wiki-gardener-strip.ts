@@ -42,6 +42,8 @@ export interface BacklogDropTally {
   clusters_dropped_duplicate: number;
   clusters_dropped_cap: number;
   clusters_dropped_reserved: number;
+  /** Absent on records persisted before `held` drops existed. */
+  clusters_dropped_held?: number;
   clusters_dropped_topics: string;
 }
 
@@ -1160,6 +1162,7 @@ const WEEKLY_REASON_SHORT: Record<string, string> = {
   duplicate: "duplicates",
   hallucinated: "unknown docs",
   "reserved-path": "reserved path",
+  held: "held by a live proposal",
 };
 
 /**
@@ -1194,6 +1197,7 @@ export function weeklyRunHtml(run: WeeklyGardenerRun | null | undefined): string
         ["duplicate", t.clusters_dropped_duplicate],
         ["hallucinated", t.clusters_dropped_hallucinated],
         ["reserved-path", t.clusters_dropped_reserved],
+        ["held", t.clusters_dropped_held ?? 0],
       ]
     : [];
   const dominant = counts.reduce<[string, number] | null>(
@@ -1248,6 +1252,8 @@ function backlogZeroDraftReasonHtml(run: LastBacklogRun): string {
       extras.push(`${t.clusters_dropped_hallucinated} referenced unknown docs`);
     if (t.clusters_dropped_reserved > 0)
       extras.push(`${t.clusters_dropped_reserved} targeted a reserved path`);
+    if ((t.clusters_dropped_held ?? 0) > 0)
+      extras.push(`${t.clusters_dropped_held} held by a live proposal on its page`);
   }
   let reason: string;
   if (extras.length === 0) {

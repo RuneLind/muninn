@@ -30,7 +30,7 @@ import { lstat } from "node:fs/promises";
 import type { WikiProposal } from "../db/wiki-proposals.ts";
 import type { WikiIndex } from "../wiki/store.ts";
 import { containDraftBodyLinks, isPathConfined, stripOwnedAliases } from "./draft.ts";
-import { buildIndexEntry, buildSeeAlsoEdit, insertIndexLine, selectWirablePages } from "./wire.ts";
+import { buildIndexEntry, buildSeeAlsoEdit, catalogRationale, insertIndexLine, selectWirablePages } from "./wire.ts";
 import { parseFrontmatter, wikiPageStem } from "../wiki/store.ts";
 import { findStemTwin, stemCollisionMessage } from "./source-drafter.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
@@ -1202,7 +1202,7 @@ async function runWireStage(
           title,
           kind: proposal.kind,
           domain,
-          rationale: proposal.rationale,
+          rationale: catalogRationale(proposal),
           body: stripFrontmatter(proposal.draft),
         },
         deps.catalogKinds,

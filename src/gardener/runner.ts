@@ -14,9 +14,11 @@ import type { WikiIndex } from "../wiki/store.ts";
 import type { Tracer } from "../tracing/index.ts";
 import type {
   InsertWikiProposalParams,
+  LivePageHolder,
   WikiProposal,
   WikiProposalSourceDoc,
 } from "../db/wiki-proposals.ts";
+import { heldBy } from "./stale-proposals.ts";
 import type { Cluster, HarvestedDoc, ListedDoc, RawFetchedDoc } from "./types.ts";
 import { harvestDocs } from "./harvest.ts";
 import {
@@ -97,6 +99,14 @@ export interface GardenerDeps {
   recentlyRejectedTopicKeys: () => Promise<string[]>;
   consumedDocIds: () => Promise<Set<string>>;
   insertProposal: (params: InsertWikiProposalParams) => Promise<WikiProposal | null>;
+  /**
+   * Target dedup (plan `muninn-theme-map-hub-drafts`, P2): the wiki's live page
+   * holders (`listLivePageHolders` — live update and grouped rows of any kind,
+   * a hub draft, a lint or Stale check card included). An UPDATE target one of
+   * them holds is dropped as `held` before the cap gate, so it takes no slot.
+   * Read once per run; absent, or a failed read, drops nothing.
+   */
+  liveHolders?: () => Promise<LivePageHolder[]>;
 
   // Progress + soft-cancel seams (backlog drain only — the weekly checker passes
   // none, so behavior is byte-identical). `onProgress` reports at the same points
@@ -110,7 +120,7 @@ export interface GardenerDeps {
   onAborted?: (skippedClusterDocKeys: string[]) => void;
   /**
    * Fires once per run with the AGGREGATE cluster-drop tally over ALL drop sites
-   * (pre-resolve filter + pass-1 map skips + post-resolve size/cap gate) — the same
+   * (pre-resolve filter + pass-1 map skips + held targets + post-resolve size/cap gate) — the same
    * `dropTally` the per-run log line prints, not the span-scoped partials. Emitted
    * right after that log line, so it covers the completed-but-all-dropped case (a run
    * that clustered nothing draftable). The backlog drain persists it so the review
@@ -293,14 +303,52 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // pass at ≥1 doc); the cap is shared across modes with one slot reserved for the
   // largest update. This is the fix — a doc referencing an existing page's topic now
   // becomes a kept update-mode cluster instead of dying at a pre-resolve size floor.
-  const { kept: resolved, dropped: gateDropped } = gateResolvedClusters(resolvedAll, {
+  // Held update targets leave HERE, before the cap: another live row holds the
+  // page, so a second draft would race that row's CAS. Dropped before the gate so
+  // a held update takes no cap slot, and tallied as `held` like any other drop.
+  let holders: LivePageHolder[] = [];
+  if (deps.liveHolders) {
+    try {
+      holders = await deps.liveHolders();
+    } catch (err) {
+      log.warn("Gardener: reading the live page holders failed — no target dedup this run: {error}", {
+        botName,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  const unheld: typeof resolvedAll = [];
+  const heldDropped: ClusterDropEntry[] = [];
+  for (const r of resolvedAll) {
+    const holder = r.target.mode === "update" ? heldBy(holders, r.target.targetPath) : undefined;
+    if (!holder) {
+      unheld.push(r);
+      continue;
+    }
+    log.info("Gardener skipped topic {topic}: {path} is held by live proposal {id} ({holderTopic})", {
+      botName,
+      topic: r.cluster.topicKey,
+      path: r.target.targetPath,
+      id: holder.id,
+      holderTopic: holder.topicKey,
+    });
+    heldDropped.push({
+      topicKey: r.cluster.topicKey,
+      kind: r.cluster.kind,
+      size: r.cluster.docIds.length,
+      reason: "held",
+      docIds: [...r.cluster.docIds],
+    });
+  }
+
+  const { kept: resolved, dropped: gateDropped } = gateResolvedClusters(unheld, {
     minClusterSize: deps.minClusterSize,
     maxProposalsPerRun: deps.maxProposalsPerRun,
   });
   // reserved-path (pass-0) + size/cap drops attach to the `resolve` span (the
   // `cluster` span already ended before resolve ran; pass-1 map reserved drops ride
   // the `map` span). creates/updates count the reserved-free resolved set, pre-gate.
-  const resolveTally = summarizeClusterDrops([...reservedDropped, ...gateDropped]);
+  const resolveTally = summarizeClusterDrops([...reservedDropped, ...heldDropped, ...gateDropped]);
   tracer?.end("resolve", {
     creates: resolvedAll.filter((r) => r.target.mode === "create").length,
     updates: resolvedAll.filter((r) => r.target.mode === "update").length,
@@ -328,11 +376,11 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
   // the record even though its span attrs are now split across spans. The pass-1
   // map's own `skip` drops (a synthesized update whose topic is live/recently
   // rejected) join the aggregate so the run-level skip count stays complete.
-  const allDropped = [...clusterDropped, ...reservedDropped, ...mapSkipDrops, ...mapReservedDrops, ...gateDropped];
+  const allDropped = [...clusterDropped, ...reservedDropped, ...mapSkipDrops, ...mapReservedDrops, ...heldDropped, ...gateDropped];
   const dropTally = summarizeClusterDrops(allDropped);
   log.info(
     "Gardener cluster filter: {kept} kept, {dropped} dropped " +
-      "(size {size}, skip {skip}, hallucinated {hallucinated}, duplicate {duplicate}, cap {cap}, reserved {reserved}){topicsSuffix}",
+      "(size {size}, skip {skip}, hallucinated {hallucinated}, duplicate {duplicate}, cap {cap}, reserved {reserved}, held {held}){topicsSuffix}",
     {
       botName,
       kept: resolved.length,
@@ -343,6 +391,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       duplicate: dropTally.clusters_dropped_duplicate,
       cap: dropTally.clusters_dropped_cap,
       reserved: dropTally.clusters_dropped_reserved,
+      held: dropTally.clusters_dropped_held,
       topics: dropTally.clusters_dropped_topics,
       topicsSuffix: dropTally.clusters_dropped_topics ? ` — ${dropTally.clusters_dropped_topics}` : "",
     },
@@ -499,7 +548,7 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       pendingCallout: true,
       rationale: cluster.rationale ?? null,
       related,
-      insertProposal: deps.insertProposal,
+      persist: deps.insertProposal,
       log,
     });
     if (result.outcome === "refused") continue;

@@ -36,7 +36,7 @@ import {
 } from "./wiki-gardener-strip.ts";
 import { sourcesHtml } from "./wiki-gardener-sources.ts";
 import { groupAcceptCount, isLiveGroupStatus, groupStatusSummary, groupChipTone, groupDriftNote, groupKindTag, groupNumber, groupStopNote, kindMatches } from "./wiki-gardener-group.ts";
-import { approveButtonFor, FACTCHECK_UNKNOWN_NOTE, singleDriftNote } from "./wiki-gardener-drift.ts";
+import { approveButtonFor, FACTCHECK_UNKNOWN_NOTE, singleDriftNote, staleNoteHtml } from "./wiki-gardener-drift.ts";
 import {
   BATCH_SECTIONS,
   batchHeadHtml,
@@ -140,6 +140,8 @@ function withBot(url: string): string {
 }
 
 let allProposals: ProposalView[] = [];
+/** Set once the first proposal list arrived: before it, a hashed row is not missing. */
+let proposalsLoaded = false;
 let statusFilter = "";
 /** The kind filter beside the status chips (D28): "", a kind, or "pages"
  *  for the drafted kinds. */
@@ -198,12 +200,7 @@ function cardHtml(p: ProposalView): string {
 
   // Body
   html += '<div class="gard-body">';
-  if (p.status === "stale" && p.replacedBy) {
-    html += `<div class="gard-stale-note" data-replaced-by="${esc(p.replacedBy)}">Replaced by a redraft — the new draft for this source is listed separately.</div>`;
-  } else if (p.status === "stale") {
-    html +=
-      '<div class="gard-stale-note">Target changed since drafting — this proposal was not applied. The topic becomes eligible again on the next weekly gardener run.</div>';
-  }
+  html += staleNoteHtml(p);
   if (p.drifted && p.status === "draft") {
     html += `<div class="gard-stale-note" data-drifted>${esc(singleDriftNote(p.drifted))}</div>`;
   }
@@ -407,6 +404,7 @@ function render(): void {
       '<div class="gard-empty">' +
       (allProposals.length ? "No proposals in this view." : "No wiki proposals yet. The gardener drafts them on its weekly run.") +
       "</div>";
+    focusHashCard();
     return;
   }
   // A grouped row is rendered ONCE, at the position of its first member, so the
@@ -441,6 +439,56 @@ function render(): void {
     const card = list.querySelector(`.gard-card[data-group="${cssEscape(groupKey)}"]`);
     if (card) setOutcome(card as HTMLElement, note.text, note.kind);
   }
+  focusHashCard();
+}
+
+/** `#proposal-<id>` (the theme card's «Draft waiting» link): once the list has
+ *  loaded, focus that card (a grouped row's group card) and mark it until the
+ *  next interaction or a few seconds; a row the list no longer holds live gets
+ *  a short note. A malformed hash is ignored. */
+let hashCardPending = proposalIdOfHash(location.hash);
+function proposalIdOfHash(hash: string): string {
+  if (!hash.startsWith("#proposal-")) return "";
+  try {
+    return decodeURIComponent(hash.slice("#proposal-".length));
+  } catch {
+    return "";
+  }
+}
+function focusHashCard(): void {
+  if (!hashCardPending || !proposalsLoaded) return;
+  const row = allProposals.find((p) => p.id === hashCardPending);
+  if (!row || !isLiveGroupStatus(row.status)) {
+    hashCardPending = "";
+    showHashNote();
+    return;
+  }
+  const card = row.groupKey
+    ? (document.querySelector(`#gardList .gard-card[data-group="${cssEscape(row.groupKey)}"]`) as HTMLElement | null)
+    : cardById(row.id);
+  // Live but filtered out of this view: wait for a render that shows it.
+  if (!card) return;
+  hashCardPending = "";
+  card.classList.add("gard-card-target");
+  if (!card.hasAttribute("tabindex")) card.setAttribute("tabindex", "-1");
+  card.scrollIntoView({ block: "start" });
+  card.focus({ preventScroll: true });
+  const clear = () => {
+    card.classList.remove("gard-card-target");
+    clearTimeout(timer);
+    for (const ev of ["pointerdown", "keydown", "wheel"]) document.removeEventListener(ev, clear, true);
+  };
+  const timer = setTimeout(clear, 4000);
+  for (const ev of ["pointerdown", "keydown", "wheel"]) document.addEventListener(ev, clear, true);
+}
+function showHashNote(): void {
+  const list = document.getElementById("gardList");
+  if (!list || document.querySelector(".gard-hash-note")) return;
+  const note = document.createElement("div");
+  note.className = "gard-hash-note";
+  note.setAttribute("role", "status");
+  note.textContent = "That proposal is no longer waiting.";
+  list.parentElement?.insertBefore(note, list);
 }
 
 /** The last outcome note per group, so it survives the re-render a stopped
@@ -1893,6 +1941,7 @@ function loadProposals(): void {
         return;
       }
       allProposals = data.proposals || [];
+      proposalsLoaded = true;
       render();
       // The strip's "drafts awaiting review" count + re-render depend on the
       // proposal list — refresh it now that the count is known.
