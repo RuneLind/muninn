@@ -12,6 +12,7 @@ import { railEffortIndex, type RailEffort } from "./wiki-effort-rail.ts";
 import { effortUrl } from "./wiki-effort-page.ts";
 import { urlWithJira, urlWithProject, type WikiFilters, type WikiListing } from "./wiki-filter.ts";
 import { getWorkMapRunAt, setWorkMapRunAt } from "./wiki-shell-state.ts";
+import { noteHubDrafts } from "./wiki-hub-draft-state.ts";
 
 export type WorkMapGet = { ok: boolean; status: number; body: WorkMapGetBody | null };
 type CachedMap = { runAt: number; body: WorkMapGetBody & { map: AnyWorkMap } };
@@ -38,11 +39,12 @@ export function getRailMapFailedAt(): number | null {
 }
 
 export function getWorkMap(withWiki: (url: string) => string): Promise<WorkMapGet> {
-  return fetch(withWiki("/api/wiki/work-map")).then(async (r) => ({
-    ok: r.ok,
-    status: r.status,
-    body: (await r.json().catch(() => null)) as WorkMapGetBody | null,
-  }));
+  return fetch(withWiki("/api/wiki/work-map")).then(async (r) => {
+    const body = (await r.json().catch(() => null)) as WorkMapGetBody | null;
+    // The hub-draft buttons read the newest rows, not the cached body's.
+    if (r.ok) noteHubDrafts(body);
+    return { ok: r.ok, status: r.status, body };
+  });
 }
 
 /** The map for one run time: the cache, else the GET in flight, else a new

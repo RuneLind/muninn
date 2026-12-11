@@ -1,9 +1,10 @@
 /**
  * The hub-draft buttons' client state (plan `muninn-theme-map-hub-drafts`,
  * P2), shared by the What you're following card and the theme page: the jobs
- * this tab started, and the newest `hubDrafts` read after one settled (the
- * work-map cache keys on the run time, which a draft does not move). A
- * listener repaints each surface. Nothing runs at import.
+ * this tab started, and the newest `hubDrafts` any work-map GET read (the
+ * work-map cache keys on the run time, which a draft does not move, so its
+ * body goes stale while a newer read does not). A listener repaints each
+ * surface. Nothing runs at import.
  */
 import type { HubDrafts, HubJobView } from "./wiki-work-card.ts";
 
@@ -12,16 +13,26 @@ const HUB_POLL_MS = 2_000;
 const HUB_POLL_MAX_MS = 15 * 60_000;
 
 const jobs = new Map<string, HubJobView>();
-let fresh: { runAt: number; drafts: HubDrafts } | null = null;
+/** The `hubDrafts` of the last work-map GET this tab read, whichever surface read it. */
+let latest: { runAt: number; drafts: HubDrafts } | null = null;
 const listeners = new Set<() => void>();
+/** Set once this tab started a draft: a return to the tab reads the rows again. */
+let rereadWiki: ((url: string) => string) | null = null;
+let listening = false;
 
 export function hubDraftJobs(): ReadonlyMap<string, HubJobView> {
   return jobs;
 }
 
-/** The newest `hubDrafts` for the map run `runAt`: one read after a job, else the body's. */
+/** Record a work-map GET's `hubDrafts`; every GET site calls it as the body arrives. */
+export function noteHubDrafts(body: unknown): void {
+  const b = body as { map?: { runAtMs?: unknown } | null; hubDrafts?: unknown } | null;
+  if (b && typeof b.map?.runAtMs === "number" && b.hubDrafts && typeof b.hubDrafts === "object") latest = { runAt: b.map.runAtMs, drafts: b.hubDrafts as HubDrafts };
+}
+
+/** The newest `hubDrafts` for the map run `runAt`: the last GET read, else the body's. */
 export function currentHubDrafts(runAt: number, fromBody: HubDrafts | undefined): HubDrafts {
-  return fresh && fresh.runAt === runAt ? fresh.drafts : (fromBody ?? {});
+  return latest && latest.runAt === runAt ? latest.drafts : (fromBody ?? {});
 }
 
 /** Repaint `fn` on every change; returns the unsubscribe. */
@@ -43,21 +54,39 @@ function setJob(key: string, view: HubJobView): void {
 async function refreshDrafts(withWiki: (url: string) => string): Promise<void> {
   try {
     const r = await fetch(withWiki("/api/wiki/work-map"));
-    const body = (await r.json()) as { map?: { runAtMs?: number } | null; hubDrafts?: HubDrafts };
-    if (r.ok && body.map && typeof body.map.runAtMs === "number" && body.hubDrafts) fresh = { runAt: body.map.runAtMs, drafts: body.hubDrafts };
+    if (r.ok) noteHubDrafts(await r.json());
   } catch {
     // The buttons keep what they showed; a reload reads them again.
   }
 }
 
-function errorOf(body: Record<string, unknown>, status: number): string {
-  return typeof body.error === "string" && body.error ? body.error : `failed (${status})`;
+/** A refusal's note: its text and what holds the target (a gate card, a page), linked by the control. */
+function refusalOf(body: Record<string, unknown>, status: number): HubJobView {
+  const text = typeof body.error === "string" && body.error ? body.error : `failed (${status})`;
+  return {
+    phase: "message",
+    text,
+    tone: "warn",
+    ...(typeof body.proposalId === "string" && body.proposalId ? { proposalId: body.proposalId } : {}),
+    ...(typeof body.page === "string" && body.page ? { page: body.page } : {}),
+  };
+}
+
+/** After this tab's first draft, coming back to it (from the gate, say) reads the rows again. */
+function watchReturns(withWiki: (url: string) => string): void {
+  rereadWiki = withWiki;
+  if (listening || typeof document === "undefined") return;
+  listening = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && rereadWiki) void refreshDrafts(rereadWiki).then(emit);
+  });
 }
 
 /** Start a hub draft for `key` and follow it to its end. */
 export function startHubDraft(key: string, withWiki: (url: string) => string): void {
   if (jobs.get(key)?.phase === "running") return;
   setJob(key, { phase: "running" });
+  watchReturns(withWiki);
   const finish = async (view: HubJobView) => {
     await refreshDrafts(withWiki);
     setJob(key, view);
@@ -69,7 +98,7 @@ export function startHubDraft(key: string, withWiki: (url: string) => string): v
   })
     .then(async (r) => {
       const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-      if (r.status !== 202 || typeof body.job !== "string") return finish({ phase: "message", text: errorOf(body, r.status), tone: "warn" });
+      if (r.status !== 202 || typeof body.job !== "string") return finish(refusalOf(body, r.status));
       const job = body.job;
       const since = Date.now();
       const poll = (): void => {
@@ -82,7 +111,7 @@ export function startHubDraft(key: string, withWiki: (url: string) => string): v
                 return poll();
               }
               if (st.state === "done" && st.status === 200) return finish({ phase: "message", text: "Drafted: waiting in the Gardener.", tone: "info" });
-              return finish({ phase: "message", text: errorOf(st, typeof st.status === "number" ? st.status : res.status), tone: "warn" });
+              return finish(refusalOf(st, typeof st.status === "number" ? st.status : res.status));
             })
             .catch(() => finish({ phase: "message", text: "Couldn’t check on the draft — reload to see it.", tone: "warn" }));
         }, HUB_POLL_MS);

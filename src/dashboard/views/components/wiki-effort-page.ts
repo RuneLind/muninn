@@ -393,7 +393,10 @@ export function withFocusKeys(html: string, pane: string): string {
     // (an area's Jira link, an effort's page list), so a repaint that reorders
     // rows keeps focus on the same one rather than the same position.
     const target = attr("data-fk") ?? attr("data-relpath") ?? attr("data-effort-link") ?? (/\sdata-effort-home\b/.test(attrs) ? "home" : "");
-    const base = `${pane}:` + (id ? `#${id}` : `${name}.${(attr("class") ?? "").split(" ")[0]}|${target}`);
+    // `data-fk-slot`: a row whose control changes tag between paints (a
+    // button that becomes a status span or a link) keys on the slot alone.
+    const slot = attr("data-fk-slot");
+    const base = `${pane}:` + (id ? `#${id}` : slot !== undefined ? `slot|${slot}` : `${name}.${(attr("class") ?? "").split(" ")[0]}|${target}`);
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return `<${name}${attrs} data-focus-key="${n ? `${base}~${n}` : base}">`;

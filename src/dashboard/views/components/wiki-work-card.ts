@@ -58,13 +58,18 @@ export interface WorkMapGetBody {
 export type HubDrafts = Record<string, { proposalId: string; drifted: boolean }>;
 
 /** A hub draft the reader started from this tab, held by the DOM half. */
-export type HubJobView = { phase: "running" } | { phase: "message"; text: string; tone: "info" | "warn" };
+export type HubJobView =
+  | { phase: "running" }
+  /** A refusal names what holds the target: `proposalId` a gate card, `page` a wiki page. */
+  | { phase: "message"; text: string; tone: "info" | "warn"; proposalId?: string; page?: string };
 
 /** What the hub-draft buttons read: absent, no button renders. */
 export interface HubDraftView {
   wiki: string;
   drafts: HubDrafts;
   jobs: ReadonlyMap<string, HubJobView>;
+  /** The reader href of a page a refusal names; absent, `/wiki?wiki=…&relPath=…`. */
+  hrefFor?: (rel: string) => string;
 }
 
 /** The gate card of a proposal: `/wiki/gardener` focuses `#proposal-<id>`. */
@@ -77,9 +82,15 @@ export function gateCardHref(wiki: string, proposalId: string): string {
  * write owner (`organizable`) and only once the map carries `driftHubList`
  * (until then every `hub:` key is a 404).
  */
-export function hubDraftViewOf(body: Pick<WorkMapGetBody, "wiki" | "organizable" | "hubDrafts">, map: ThemeMap, jobs: ReadonlyMap<string, HubJobView>, drafts?: HubDrafts): HubDraftView | undefined {
+export function hubDraftViewOf(
+  body: Pick<WorkMapGetBody, "wiki" | "organizable" | "hubDrafts">,
+  map: ThemeMap,
+  jobs: ReadonlyMap<string, HubJobView>,
+  drafts?: HubDrafts,
+  hrefFor?: (rel: string) => string,
+): HubDraftView | undefined {
   if (!body.organizable || !map.coverage.driftHubList || !body.wiki) return undefined;
-  return { wiki: body.wiki, drafts: drafts ?? body.hubDrafts ?? {}, jobs };
+  return { wiki: body.wiki, drafts: drafts ?? body.hubDrafts ?? {}, jobs, ...(hrefFor ? { hrefFor } : {}) };
 }
 
 /** The drifting hub a drift item's button drafts: of the item's hubs, the one
@@ -90,18 +101,31 @@ export function driftItemHub(hubs: readonly string[], list: ThemeMap["coverage"]
 }
 
 /** The control for one key: Drafting…, «Draft waiting» linking the gate card,
- *  Redraft on a drifted row, else the Draft button; then the last job's note. */
+ *  Redraft on a drifted row, else the Draft button; then the last job's note,
+ *  linking what a refusal says holds the target. Every form of the control
+ *  carries one `data-fk-slot`, so a repaint that swaps a button for its
+ *  Drafting… span or its link puts focus back on the same row. */
 export function hubDraftControlHtml(key: string, label: string, view: HubDraftView): string {
   const job = view.jobs.get(key);
   const live = view.drafts[key];
+  const slot = `data-fk-slot="${esc(`hubdraft:${key}`)}"`;
   let control: string;
-  if (job?.phase === "running") control = '<span class="wiki-wm-hubdraft-busy" role="status">Drafting…</span>';
+  if (job?.phase === "running") control = `<span class="wiki-wm-hubdraft-busy" role="status" tabindex="-1" ${slot}>Drafting…</span>`;
   else if (live && !live.drifted)
-    control = `<a class="wiki-wm-hubdraft-waiting" href="${esc(gateCardHref(view.wiki, live.proposalId))}" data-wm-hub-waiting="${esc(key)}">Draft waiting</a>`;
+    control = `<a class="wiki-wm-hubdraft-waiting" href="${esc(gateCardHref(view.wiki, live.proposalId))}" data-wm-hub-waiting="${esc(key)}" ${slot}>Draft waiting</a>`;
   else
-    control = `<button type="button" class="wiki-wm-hubdraft" data-wm-hub-draft="${esc(key)}" title="${esc(live ? "The page changed since this draft: draft it again" : "Draft a page for review in the Gardener")}">${esc(live ? "Redraft" : label)}</button>`;
-  const note = job?.phase === "message" ? `<span class="wiki-wm-hubdraft-note ${job.tone}">${esc(job.text)}</span>` : "";
+    control = `<button type="button" class="wiki-wm-hubdraft" data-wm-hub-draft="${esc(key)}" ${slot} title="${esc(live ? "The page changed since this draft: draft it again" : "Draft a page for review in the Gardener")}">${esc(live ? "Redraft" : label)}</button>`;
+  const note = job?.phase === "message" ? `<span class="wiki-wm-hubdraft-note ${job.tone}">${esc(job.text)}${heldLinkHtml(key, job, view)}</span>` : "";
   return `<div class="wiki-wm-hubdraft-row">${control}${note}</div>`;
+}
+
+/** A refusal's link to what holds its target: the gate card, else the page. */
+function heldLinkHtml(key: string, job: { proposalId?: string; page?: string }, view: HubDraftView): string {
+  const slot = `data-fk-slot="${esc(`hubheld:${key}`)}"`;
+  if (job.proposalId) return ` <a class="wiki-wm-hubdraft-held" href="${esc(gateCardHref(view.wiki, job.proposalId))}" ${slot}>Open its Gardener card</a>`;
+  if (!job.page) return "";
+  const href = view.hrefFor ? view.hrefFor(job.page) : `/wiki?wiki=${encodeURIComponent(view.wiki)}&relPath=${encodeURIComponent(job.page)}`;
+  return ` <a class="wiki-wm-hubdraft-held" href="${esc(href)}" data-relpath="${esc(job.page)}" ${slot}>Open the page</a>`;
 }
 
 /** The Worth-a-look button for item `n`: Draft hub on a gap, Draft update on a

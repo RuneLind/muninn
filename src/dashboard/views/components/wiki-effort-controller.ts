@@ -155,7 +155,7 @@ function paintEffort(id: string, background: boolean): void {
         effortHref: effortHrefFor,
         done: workMapDoneSet(map.runAtMs),
         now: Date.now(),
-        hub: hubDraftViewOf(body, map, hubDraftJobs(), currentHubDrafts(map.runAtMs, body.hubDrafts)),
+        hub: hubDraftViewOf(body, map, hubDraftJobs(), currentHubDrafts(map.runAtMs, body.hubDrafts), deps.pageUrlByRelPath),
       });
       writeEffortPanes(wrap, view.article, view.connections, background);
       return;

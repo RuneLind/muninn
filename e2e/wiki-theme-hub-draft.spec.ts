@@ -24,7 +24,7 @@
  * ENV PREREQUISITE: `bun run db:setup:test`.
  */
 
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -215,10 +215,52 @@ test("the card shows Draft hub, Draft update, Draft waiting and Redraft, and a c
   expect(rows[0]!.rationale).toContain("Check pass: 1 claim checked (1 supported).");
 });
 
+/** Where focus is, as the class of the focused element when `row` holds it. */
+const focusIn = (row: Locator) => () =>
+  row.evaluate((r) => {
+    const a = document.activeElement as HTMLElement | null;
+    return a && a !== document.body && r.contains(a) ? a.className : `outside the row (${a?.tagName ?? "none"})`;
+  });
+
+test("a keyboard press on the card keeps focus on its row through start and settle", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${BOT}`);
+  const wren = page.locator('#wikiWorkCard [data-wm-drifthub="concepts/Hub Wren.md"]');
+  await expect(wren.locator("[data-wm-hub-draft]")).toHaveText("Redraft");
+  await wren.locator("[data-wm-hub-draft]").focus();
+  await page.keyboard.press("Enter");
+  await expect(wren.locator(".wiki-wm-hubdraft-busy")).toBeVisible();
+  await expect.poll(focusIn(wren)).toBe("wiki-wm-hubdraft-busy");
+  await expect(wren.locator(".wiki-wm-hubdraft-note")).toBeVisible({ timeout: 20_000 });
+  await expect.poll(focusIn(wren)).toMatch(/^wiki-wm-hubdraft(-waiting)?$/);
+});
+
 test("the theme page carries the gap item's Draft hub, and Draft waiting opens its gate card", async ({ page }) => {
   await page.goto(`${BASE}/wiki?wiki=${BOT}&effort=kites`);
   await expect(page.locator(`#wikiEffortPage [data-wm-hub-draft="gap|${GAP_TITLE}"]`)).toHaveText("Draft hub");
 
+  // A keyboard press keeps focus on the gap item's row through start and settle.
+  const gapRow = page.locator("#wikiEffortPage .wiki-ef-need", { hasText: GAP_TITLE });
+  await gapRow.locator("[data-wm-hub-draft]").focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(focusIn(gapRow)).toMatch(/^wiki-wm-hubdraft(-busy)?$/);
+  await expect(gapRow.locator(".wiki-wm-hubdraft-note")).toBeVisible({ timeout: 20_000 });
+  await expect.poll(focusIn(gapRow)).toMatch(/^wiki-wm-hubdraft(-waiting)?$/);
+
   await page.goto(`${BASE}/wiki/gardener?bot=${BOT}#proposal-${ids.lark}`);
   await expect(page.locator(`.gard-card[data-id="${ids.lark}"]`)).toHaveClass(/gard-card-target/);
+});
+
+test("a refusal because another Gardener card holds the hub links that card", async ({ page }) => {
+  // Wren's own hub rows go; an update row of another kind (a Stale check fix, say) holds its page.
+  await sql!`DELETE FROM wiki_proposals WHERE bot_name = ${BOT} AND topic_key = 'hub:concepts/Hub Wren.md'`;
+  const [held] = await sql!`
+    INSERT INTO wiki_proposals (bot_name, topic_key, kind, mode, target_path, base_hash, draft, source_docs, status)
+    VALUES (${BOT}, 'e2e-holder', 'concept', 'update', 'concepts/Hub Wren.md', ${sha(hubText("Hub Wren"))}, ${hubText("Hub Wren")}, ${sql!.json([])}, 'draft')
+    RETURNING id`;
+  await page.goto(`${BASE}/wiki?wiki=${BOT}`);
+  const wren = page.locator('#wikiWorkCard [data-wm-drifthub="concepts/Hub Wren.md"]');
+  await wren.locator("[data-wm-hub-draft]").click();
+  const link = wren.locator(".wiki-wm-hubdraft-note .wiki-wm-hubdraft-held");
+  await expect(link).toHaveAttribute("href", `/wiki/gardener?bot=${BOT}#proposal-${held!.id}`);
+  await expect(wren.locator(".wiki-wm-hubdraft-note")).toContainText("Open its Gardener card");
 });
