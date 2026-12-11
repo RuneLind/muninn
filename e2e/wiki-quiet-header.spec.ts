@@ -983,3 +983,25 @@ test.describe("Wiki reader: page header PR 941 fix round 2", () => {
     expect(new Set(tops).size).toBe(9);
   });
 });
+
+test.describe("Wiki reader: h goes to the start view", () => {
+  test("h from an article opens the start view, Back returns, and h typed in the search box stays put", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    await page.keyboard.press("h");
+    await expect(page.locator(".wiki-start")).toBeVisible();
+    expect(new URL(page.url()).searchParams.has("relPath")).toBe(false);
+    await page.goBack();
+    await expect(page.locator(".wiki-article")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("relPath")).toBe(MARKS_REL);
+    await page.locator("#wikiSearch").focus();
+    await page.keyboard.press("h");
+    await expect(page.locator("#wikiSearch")).toHaveValue("h");
+    await expect(page.locator(".wiki-start")).toHaveCount(0);
+  });
+
+  test("the ? sheet lists h", async ({ page }) => {
+    await open(page, { rel: MARKS_REL });
+    await page.keyboard.press("?");
+    await expect(page.locator("#wikiKeySheet .wiki-key-row", { hasText: "Forsiden" }).locator("kbd")).toHaveText("h");
+  });
+});

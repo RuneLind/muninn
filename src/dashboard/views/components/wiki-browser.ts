@@ -251,7 +251,7 @@ import {
   graphToggleHtml,
   type GraphAdjacency,
 } from "./wiki-graph-view.ts";
-import { modalOpen, navMenuOpen, readerKeyEventOf } from "./wiki-panes.ts";
+import { homeKeyGoes, modalOpen, navMenuOpen, readerKeyEventOf } from "./wiki-panes.ts";
 import { graphDefaults, parseIssueRoot, type GraphLevel, type GraphPayload } from "../../../wiki/graph-types.ts";
 // The provenance strip: one collapsed line under the title that opens into the
 // chain. Its strings and markup live in that module (pure, `bun test`-covered);
@@ -2753,6 +2753,12 @@ export function boot(): { dispose(): void } {
   });
   // `m` opens «Mer», `?` the keys and marks sheet (wiki-key-sheet.ts).
   document.addEventListener("keydown", onHeaderKey);
+  // `h` goes home: the start view, as the wiki crumb does.
+  document.addEventListener("keydown", (e) => {
+    if (!homeKeyGoes(readerKeyEventOf(e)) || navMenuOpen(document)) return;
+    e.preventDefault();
+    goToStart();
+  });
   // ── Event wiring (all clicks delegated) ───────────────────────────────
   document.body.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;

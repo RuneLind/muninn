@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { modalOpen, paneKeyAction, parseStoredRightCollapsed, readerKeyRefused } from "./wiki-panes.ts";
+import { homeKeyGoes, modalOpen, paneKeyAction, parseStoredRightCollapsed, readerKeyRefused } from "./wiki-panes.ts";
 
 describe("stored right-pane preference", () => {
   test("only the exact literal reads as collapsed", () => {
@@ -91,5 +91,25 @@ describe("modalOpen (fix round 2)", () => {
     expect(modalOpen(rootOf([el(0)]))).toBe(false);
     expect(modalOpen(rootOf([el(1)]))).toBe(true);
     expect(modalOpen(rootOf([el(0), el(2)]))).toBe(true);
+  });
+});
+
+describe("homeKeyGoes", () => {
+  test("h and Caps-Lock H go home on a plain target", () => {
+    expect(homeKeyGoes({ key: "h", targetTag: "BODY" })).toBe(true);
+    expect(homeKeyGoes({ key: "H", targetTag: "A" })).toBe(true);
+  });
+  test("refused with Shift, while typing, with a modifier, on repeat and in a dialog", () => {
+    expect(homeKeyGoes({ key: "H", targetTag: "BODY", shiftKey: true })).toBe(false);
+    expect(homeKeyGoes({ key: "h", targetTag: "INPUT" })).toBe(false);
+    expect(homeKeyGoes({ key: "h", targetTag: "TEXTAREA" })).toBe(false);
+    expect(homeKeyGoes({ key: "h", targetTag: "DIV", targetEditable: true })).toBe(false);
+    expect(homeKeyGoes({ key: "h", targetTag: "BODY", metaKey: true })).toBe(false);
+    expect(homeKeyGoes({ key: "h", targetTag: "BODY", repeat: true })).toBe(false);
+    expect(homeKeyGoes({ key: "h", targetTag: "BUTTON", targetInDialog: true })).toBe(false);
+  });
+  test("other keys do nothing", () => {
+    expect(homeKeyGoes({ key: "g", targetTag: "BODY" })).toBe(false);
+    expect(homeKeyGoes({ key: "Home", targetTag: "BODY" })).toBe(false);
   });
 });
