@@ -125,6 +125,7 @@
     "wiki-steps.spec.ts": 2.3,
     "wiki-system-map.spec.ts": 2.3,
     "wiki-theme-card.spec.ts": 1.1,
+    "wiki-theme-hub-draft.spec.ts": 1.5,
     "wiki-theme-page.spec.ts": 0.4,
     "wiki-trace.spec.ts": 15.9,
     "wiki-tracker-board.spec.ts": 1.9,

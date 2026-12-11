@@ -25,7 +25,18 @@ import {
   withFocusKeys,
   type EffortView,
 } from "./wiki-effort-page.ts";
-import { effortNeedItems, lastActiveDays, needCountHtml, openNeeds, proseHtml, themeActiveLabel, weeklyStripHtml, type CardPage } from "./wiki-work-card.ts";
+import {
+  effortNeedItems,
+  lastActiveDays,
+  needCountHtml,
+  needHubControlHtml,
+  openNeeds,
+  proseHtml,
+  themeActiveLabel,
+  weeklyStripHtml,
+  type CardPage,
+  type HubDraftView,
+} from "./wiki-work-card.ts";
 
 /** The listing fields the theme page reads: a source's `created:` dates it. */
 export interface ThemePageListing extends CardPage {
@@ -44,6 +55,8 @@ export interface ThemeViewInput<P extends ThemePageListing> {
   done?: ReadonlySet<string>;
   /** The reader's clock: the strip marks the run's week as running only while it has not ended. */
   now: number;
+  /** The hub-draft buttons on gap and drift items (`hubDraftViewOf`); absent, none. */
+  hub?: HubDraftView;
 }
 
 /** The crumb for a theme no domain group names. */
@@ -148,7 +161,7 @@ export function themeView<P extends ThemePageListing>(input: ThemeViewInput<P>):
     `<div class="wiki-meta-row wiki-ef-metarow">${meta.join("")}</div>` +
     "</div>" +
     inShort +
-    worthALookHtml(joined, input.map, e.id, input.done ?? new Set(), prose, byKey, input.hrefFor) +
+    worthALookHtml(joined, input.map, e.id, input.done ?? new Set(), prose, byKey, input.hrefFor, input.hub) +
     readFirst +
     disagreement +
     hubs +
@@ -169,10 +182,11 @@ function worthALookHtml<P>(
   prose: (s: string) => string,
   byKey: ReadonlyMap<string, CardPage>,
   hrefFor: (rel: string) => string,
+  hub?: HubDraftView,
 ): string {
   // Keys from the raw map: the join rewrites titles. Same selection and done
   // filter as the rail's ✋.
-  const items = effortNeedItems(raw.needsYou, id).map(({ i, key }) => ({ n: map.needsYou[i]!, key }));
+  const items = effortNeedItems(raw.needsYou, id).map(({ i, key }) => ({ n: map.needsYou[i]!, key, stored: raw.needsYou[i]! }));
   if (!items.length) return "";
   const open = openNeeds(items, done);
   const doneCount = items.length - open.length;
@@ -181,7 +195,7 @@ function worthALookHtml<P>(
     (open.length
       ? '<ul class="wiki-ef-needs">' +
         open
-          .map(({ n }) => {
+          .map(({ n, stored }) => {
             const cited = new Set([...`${n.title} ${n.why} ${n.action}`.matchAll(/⟦([^⟧]+)⟧/g)].map((m) => normalizeRelPath(m[1]!)));
             const pages = n.pages.filter((r) => !cited.has(normalizeRelPath(r)));
             return (
@@ -190,6 +204,7 @@ function worthALookHtml<P>(
               (n.why ? `<div class="wiki-ef-need-why">${prose(n.why)}</div>` : "") +
               (n.action ? `<div class="wiki-ef-need-action">${prose(n.action)}</div>` : "") +
               hubChipsHtml(n.hubs, byKey, hrefFor) +
+              needHubControlHtml(stored, raw, hub) +
               (pages.length ? `<div class="wiki-wm-pages">${pages.map((r) => pageRowLink(r, byKey, hrefFor)).join('<span class="wiki-wm-sep"> · </span>')}</div>` : "") +
               "</li>"
             );

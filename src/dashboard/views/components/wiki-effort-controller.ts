@@ -13,7 +13,8 @@
 import { EFFORT_PARAM, canonicalEffortParam, effortStatusHtml, effortView } from "./wiki-effort-page.ts";
 import { focusKeySelector } from "./wiki-focus-key.ts";
 import { themeView } from "./wiki-theme-page.ts";
-import type { WorkMapGetBody } from "./wiki-work-card.ts";
+import { hubDraftViewOf, type WorkMapGetBody } from "./wiki-work-card.ts";
+import { currentHubDrafts, hubDraftJobs, onHubDraftChange } from "./wiki-hub-draft-state.ts";
 import { isThemeMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { adoptIfNewer, effortHrefFor as cacheEffortHref, getWorkMapCache, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import type { WikiFilters, WikiListing } from "./wiki-filter.ts";
@@ -140,7 +141,7 @@ function paintEffort(id: string, background: boolean): void {
   // status panes say theme.
   const head = () => ({ wiki: deps.WIKI(), startHref: deps.currentStartUrl(), id, themes: deps.workMapThemes() });
   const noMapConn = `<div class="wiki-ef-conn-empty">No ${deps.workMapThemes() ? "theme" : "work"} map.</div>`;
-  const paint = (map: AnyWorkMap) => {
+  const paint = (map: AnyWorkMap, body: WorkMapGetBody) => {
     // A themes map draws the theme page (theme map P3) on the reader's clock,
     // so the run's week reads as running only while it has not ended.
     if (isThemeMap(map)) {
@@ -154,6 +155,7 @@ function paintEffort(id: string, background: boolean): void {
         effortHref: effortHrefFor,
         done: workMapDoneSet(map.runAtMs),
         now: Date.now(),
+        hub: hubDraftViewOf(body, map, hubDraftJobs(), currentHubDrafts(map.runAtMs, body.hubDrafts)),
       });
       writeEffortPanes(wrap, view.article, view.connections, background);
       return;
@@ -179,7 +181,7 @@ function paintEffort(id: string, background: boolean): void {
   }
   const cached = getWorkMapCache();
   if (cached?.runAt === runAt) {
-    paint(cached.body.map);
+    paint(cached.body.map, cached.body);
     return;
   }
   if (!background) writeEffortPanes(wrap, effortStatusHtml(head(), "loading"), '<div class="wiki-ef-conn-empty">Loading…</div>', false);
@@ -193,7 +195,7 @@ function paintEffort(id: string, background: boolean): void {
         writeEffortPanes(wrap, effortStatusHtml(head(), "no-map"), noMapConn, background);
         return;
       }
-      paint(body.map);
+      paint(body.map, body);
     })
     .catch((err: Error) => {
       if (!current()) return;
@@ -221,4 +223,6 @@ export function getEffortOpen(): string | null {
 /** Take the port. */
 export function initEffort(d: EffortDeps): void {
   deps = d;
+  // A hub draft started on the theme page moved: repaint it in place.
+  onHubDraftChange(() => refreshEffortFromListing());
 }

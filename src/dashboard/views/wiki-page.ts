@@ -3268,6 +3268,22 @@ function buildWikiPageCss(): string {
       font-size: 10px; padding: 1px 6px; border-radius: 999px; white-space: nowrap;
       background: var(--tint-warning); color: var(--tone-warn);
     }
+    /* Hub drafts (theme map hub drafts, P2): Draft hub / Draft update / Redraft, Draft waiting, Drafting…, the job's note. */
+    .wiki-wm-hubdraft-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; font-size: 11.5px; }
+    .wiki-wm-hubdraft {
+      background: transparent; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent-light);
+      font: inherit; font-size: 11.5px; line-height: 1; padding: 4px 8px; cursor: pointer;
+    }
+    .wiki-wm-hubdraft:hover { background: var(--tint-purple); }
+    .wiki-wm-hubdraft-waiting { color: var(--accent-light); text-decoration: underline; text-underline-offset: 2px; }
+    .wiki-wm-hubdraft-busy { color: var(--text-soft); font-style: italic; }
+    .wiki-wm-hubdraft-note { color: var(--text-soft); overflow-wrap: anywhere; }
+    .wiki-wm-hubdraft-note.warn { color: var(--tone-warn); }
+    .wiki-wm-drifthubs { margin-top: 10px; }
+    .wiki-wm-subtitle { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+    .wiki-wm-drifthub-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    .wiki-wm-drifthub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
+    .wiki-wm-drifthub .wiki-wm-hubdraft-row { margin-top: 0; }
     .wiki-wm-hubs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; font-size: 11.5px; }
     .wiki-wm-hub { padding: 1px 7px; border-radius: 999px; background: var(--tint-neutral); min-width: 0; overflow-wrap: anywhere; }
     .wiki-wm-weeks { display: flex; align-items: flex-end; gap: 5px; height: 18px; margin: 6px 0 2px 2px; }

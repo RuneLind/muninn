@@ -441,6 +441,19 @@ function render(): void {
     const card = list.querySelector(`.gard-card[data-group="${cssEscape(groupKey)}"]`);
     if (card) setOutcome(card as HTMLElement, note.text, note.kind);
   }
+  focusHashCard();
+}
+
+/** `#proposal-<id>` (the theme card's «Draft waiting» link): scroll to that
+ *  card and mark it, once, on the first render that holds it. */
+let hashCardPending = /^#proposal-/.test(location.hash) ? decodeURIComponent(location.hash.slice("#proposal-".length)) : "";
+function focusHashCard(): void {
+  if (!hashCardPending) return;
+  const card = cardById(hashCardPending);
+  if (!card) return;
+  hashCardPending = "";
+  card.classList.add("gard-card-target");
+  card.scrollIntoView({ block: "start" });
 }
 
 /** The last outcome note per group, so it survives the re-render a stopped

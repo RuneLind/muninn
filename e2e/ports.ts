@@ -399,6 +399,9 @@ export const E2E_PORTS = {
   "wiki-theme-card": 3194,
   // Theme map P3: the theme page (`?effort=<id>` on a themes map).
   "wiki-theme-page": 3195,
+  // Theme map hub drafts P2: Draft hub / Draft update / Draft waiting / Redraft on the card and the theme page, a click against a fake model.
+  "wiki-theme-hub-draft": 3430,
+  "wiki-theme-hub-draft/model": 8801,
   // Decision inbox P3a: the Decisions section on the Your work card.
   "wiki-decision-inbox": 3196,
   // Decision triage visibility PR 3: Run now on a server whose pass is on, model off.

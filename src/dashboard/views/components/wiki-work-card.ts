@@ -49,6 +49,88 @@ export interface WorkMapGetBody {
   lastAttempt?: WorkMapAttempt;
   lastSuccessAt?: number;
   running?: { startedAt: number };
+  /** Theme maps on the write owner: each key with a live `hub:` draft row
+   *  (`needKey` for a gap item, `hub:<relPath>` for a drifting hub). */
+  hubDrafts?: HubDrafts;
+}
+
+/** The GET's `hubDrafts`. */
+export type HubDrafts = Record<string, { proposalId: string; drifted: boolean }>;
+
+/** A hub draft the reader started from this tab, held by the DOM half. */
+export type HubJobView = { phase: "running" } | { phase: "message"; text: string; tone: "info" | "warn" };
+
+/** What the hub-draft buttons read: absent, no button renders. */
+export interface HubDraftView {
+  wiki: string;
+  drafts: HubDrafts;
+  jobs: ReadonlyMap<string, HubJobView>;
+}
+
+/** The gate card of a proposal: `/wiki/gardener` focuses `#proposal-<id>`. */
+export function gateCardHref(wiki: string, proposalId: string): string {
+  return `/wiki/gardener?bot=${encodeURIComponent(wiki)}#proposal-${encodeURIComponent(proposalId)}`;
+}
+
+/**
+ * The hub-draft view for a themes map, or undefined: the buttons show on the
+ * write owner (`organizable`) and only once the map carries `driftHubList`
+ * (until then every `hub:` key is a 404).
+ */
+export function hubDraftViewOf(body: Pick<WorkMapGetBody, "wiki" | "organizable" | "hubDrafts">, map: ThemeMap, jobs: ReadonlyMap<string, HubJobView>, drafts?: HubDrafts): HubDraftView | undefined {
+  if (!body.organizable || !map.coverage.driftHubList || !body.wiki) return undefined;
+  return { wiki: body.wiki, drafts: drafts ?? body.hubDrafts ?? {}, jobs };
+}
+
+/** The drifting hub a drift item's button drafts: of the item's hubs, the one
+ *  `driftHubList` ranks first (most sources since its update). */
+export function driftItemHub(hubs: readonly string[], list: ThemeMap["coverage"]["driftHubList"]): string | undefined {
+  const mine = new Set(hubs);
+  return (list ?? []).find((h) => mine.has(h.relPath))?.relPath;
+}
+
+/** The control for one key: Drafting…, «Draft waiting» linking the gate card,
+ *  Redraft on a drifted row, else the Draft button; then the last job's note. */
+export function hubDraftControlHtml(key: string, label: string, view: HubDraftView): string {
+  const job = view.jobs.get(key);
+  const live = view.drafts[key];
+  let control: string;
+  if (job?.phase === "running") control = '<span class="wiki-wm-hubdraft-busy" role="status">Drafting…</span>';
+  else if (live && !live.drifted)
+    control = `<a class="wiki-wm-hubdraft-waiting" href="${esc(gateCardHref(view.wiki, live.proposalId))}" data-wm-hub-waiting="${esc(key)}">Draft waiting</a>`;
+  else
+    control = `<button type="button" class="wiki-wm-hubdraft" data-wm-hub-draft="${esc(key)}" title="${esc(live ? "The page changed since this draft: draft it again" : "Draft a page for review in the Gardener")}">${esc(live ? "Redraft" : label)}</button>`;
+  const note = job?.phase === "message" ? `<span class="wiki-wm-hubdraft-note ${job.tone}">${esc(job.text)}</span>` : "";
+  return `<div class="wiki-wm-hubdraft-row">${control}${note}</div>`;
+}
+
+/** The Worth-a-look button for item `n`: Draft hub on a gap, Draft update on a
+ *  drift item with a listed hub; contradiction and shift get none. */
+export function needHubControlHtml(n: { kind: string; title: string; hubs?: readonly string[] }, map: ThemeMap, view: HubDraftView | undefined): string {
+  if (!view) return "";
+  if (n.kind === "gap") return hubDraftControlHtml(needKey(n), "Draft hub", view);
+  if (n.kind !== "drift") return "";
+  const hub = driftItemHub(n.hubs ?? [], map.coverage.driftHubList);
+  return hub ? hubDraftControlHtml(`hub:${hub}`, "Draft update", view) : "";
+}
+
+/** Every drifting hub with its count and its Draft update control. */
+export function driftHubsHtml(map: ThemeMap, view: HubDraftView | undefined, byKey: ReadonlyMap<string, CardPage>, hrefFor: (rel: string) => string): string {
+  const list = map.coverage.driftHubList ?? [];
+  if (!view || !list.length) return "";
+  return (
+    `<div class="wiki-wm-drifthubs"><div class="wiki-wm-subtitle">Drifting hubs <span class="wiki-wm-count">${list.length}</span></div><ul class="wiki-wm-drifthub-list">` +
+    list
+      .map(
+        (h) =>
+          `<li class="wiki-wm-drifthub" data-wm-drifthub="${esc(h.relPath)}"><span class="wiki-wm-drifthub-name">${pageLinkHtml(h.relPath, byKey, hrefFor)}</span>` +
+          needCountHtml("drift", h.sinceUpdate) +
+          hubDraftControlHtml(`hub:${h.relPath}`, "Draft update", view) +
+          "</li>",
+      )
+      .join("") +
+    "</ul></div>"
+  );
 }
 
 /** Just the listing fields the card reads: the title, and what `joinWorkMap`
@@ -89,6 +171,8 @@ export interface WorkCardInput<P extends CardPage> {
   strip?: StripView;
   /** The GitHub check's fifth cell and the Needs you marks; absent, neither renders. */
   checks?: ChecksView;
+  /** A themes map's hub-draft buttons (`hubDraftViewOf`); absent, none render. */
+  hub?: HubDraftView;
 }
 
 /** Where the card's GitHub check stands, held by the DOM half. */
@@ -334,10 +418,12 @@ function needsYouHtml<P>(
   hrefFor: (rel: string) => string,
   title: string,
   marks: NeedMarks = () => ({ struck: false, notes: [] }),
+  /** A theme card's hub-draft control for item `i` and the Drifting hubs block. */
+  hub?: { control: (i: number) => string; tail: string },
 ): string {
   // A theme item also carries `hubs` and the runner's `count`.
   const needs = map.needsYou as readonly { kind: string; title: string; why: string; action: string; pages: string[]; hubs?: string[]; count?: number }[];
-  if (!needs.length) return "";
+  if (!needs.length && !hub?.tail) return "";
   // Keyed on the STORED item, so the key survives a page rename between renders.
   const open = needs.map((n, i) => ({ n, i })).filter(({ i }) => !done.has(needKey(raw[i]!)));
   const doneCount = needs.length - open.length;
@@ -355,6 +441,7 @@ function needsYouHtml<P>(
           .notes.map((note) => `<div class="wiki-wm-ghnote ${note.tone}">${esc(note.text)}</div>`)
           .join("") +
         (n.hubs?.length ? hubsHtml(n.hubs, byKey, hrefFor) : "") +
+        (hub ? hub.control(i) : "") +
         // Pages the item's own prose already links are not repeated.
         pagesHtml(
           n.pages.filter((r) => !citedIn(`${n.title} ${n.why} ${n.action}`).has(normalizeRelPath(r))),
@@ -369,6 +456,7 @@ function needsYouHtml<P>(
     (doneCount ? ` <button class="wiki-wm-restore" id="wikiWorkMapRestore" title="Show the items marked done">${doneCount} done · show</button>` : "") +
     "</div>" +
     (cards ? `<div class="wiki-wm-needs">${cards}</div>` : '<div class="wiki-wm-empty">Nothing left for this run.</div>') +
+    (hub?.tail ?? "") +
     "</div>"
   );
 }
@@ -1121,7 +1209,10 @@ function themeCardHtml<P extends CardPage>(input: WorkCardInput<P>, map: ThemeMa
   return (
     headHtml(joined, body, now, input.refresh, "What you’re following") +
     (joined.summary.trim() ? `<div class="wiki-wm-summary">${prose(joined.summary)}</div>` : "") +
-    needsYouHtml(joined, map.needsYou, input.done, input.openWhy ?? new Set(), prose, byKey, hrefFor, "Worth a look") +
+    needsYouHtml(joined, map.needsYou, input.done, input.openWhy ?? new Set(), prose, byKey, hrefFor, "Worth a look", undefined, {
+      control: (i) => needHubControlHtml(map.needsYou[i]!, map, input.hub),
+      tail: driftHubsHtml(map, input.hub, byKey, hrefFor),
+    }) +
     connectedHtml(listed, prose, input.effortHref) +
     lanes +
     themeLaneHtml("life", lifeLabel, true, life, render, " wiki-wm-life") +

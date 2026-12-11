@@ -33,6 +33,7 @@ import {
   STRIP_ROWS_SHOWN,
   stripKey,
   workCardHtml,
+  hubDraftViewOf,
   type CardPage,
   type StripCell,
   type GhFoldedGroup,
@@ -44,6 +45,7 @@ import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
+import { currentHubDrafts, hubDraftJobs, onHubDraftChange, startHubDraft } from "./wiki-hub-draft-state.ts";
 import { askBootLine, bootLineChanged, placeBootLine } from "./wiki-boot-line.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 
@@ -94,6 +96,9 @@ let deps: StartCardsDeps = {
 /** Wire the cards to the shell. Called once, from `boot()` in `wiki-browser.ts`. */
 export function initStartCards(d: StartCardsDeps): void {
   deps = d;
+  // A hub draft's state moved (started, settled, a fresh hubDrafts): only the
+  // card changes, so a press or a selection on it holds the paint as usual.
+  onHubDraftChange(() => paintWorkCardIfChanged());
   initInbox((focusSel, passive) => {
     const focus = focusSel ? { sel: focusSel } : undefined;
     if (!passive) return paintWorkCard(focus);
@@ -1114,6 +1119,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
       failed: !!workChecks?.failed,
       retrying: workChecksTimer !== null || workChecksGen === slot.gen,
     },
+    ...(isThemeMap(workBody.map) ? { hub: hubDraftViewOf(workBody, workBody.map, hubDraftJobs(), currentHubDrafts(runAt, workBody.hubDrafts)) } : {}),
   }) + inboxHtml(pageHref, now);
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
@@ -1403,6 +1409,12 @@ export function handleWorkCardClick(target: Element): boolean {
   }
   if (target.closest("#wikiWorkMapRetry")) {
     loadWorkMap();
+    return true;
+  }
+  // The card's and the theme page's hub-draft buttons (theme map hub drafts, P2).
+  const hubDraft = target.closest("[data-wm-hub-draft]");
+  if (hubDraft) {
+    startHubDraft(hubDraft.getAttribute("data-wm-hub-draft") ?? "", withWiki);
     return true;
   }
   const done = target.closest("[data-wm-done]");
