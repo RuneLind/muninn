@@ -10,7 +10,7 @@ import { workMapKindFromReaderText, parseWorkMapReaderConfig } from "./kind.ts";
 import { previousMapOf, readMapFile } from "./map-file.ts";
 import { __resetWorkMapRunsForTest, startWorkMapRun, type ModelRequest, type WorkMapRunDeps } from "./run.ts";
 import { WORK_MAP_VERSION } from "./schema.ts";
-import { addDays, buildThemeMapDigest, printedHubNames, THEME_DRIFT_MIN_SINCE, THEME_SOURCES_MAX, type ThemeDigestPage, type ThemeSource } from "./theme-digest.ts";
+import { addDays, buildThemeMapDigest, driftHubListOf, printedHubNames, THEME_DRIFT_MIN_SINCE, THEME_SOURCES_MAX, type ThemeDigestPage, type ThemeSource } from "./theme-digest.ts";
 import {
   firstRecountedMonday,
   isoMonday,
@@ -118,6 +118,30 @@ describe("theme digest", () => {
     expect(atShare).toMatchObject({ sinceUpdate: n, share: 0.5, drift: true });
     const fewer = buildThemeMapDigest({ wiki: "w", nowMs: NOW, pages: pages.filter((p) => p.relPath !== "sources/s0.md"), outgoing, previous: null }).hubs[0]!;
     expect(fewer.drift).toBe(false);
+  });
+
+  test("driftHubList keeps the drifting concept and entity hubs, most sinceUpdate first, and names the kinds it leaves out", () => {
+    const hubs = [
+      { relPath: "concepts/A.md", name: "A", folder: "concepts", links: 30, updated: "2026-10-01", sinceUpdate: 21, share: 0.7, drift: true },
+      { relPath: "analyses/B.md", name: "B", folder: "analyses", links: 40, updated: "2026-10-01", sinceUpdate: 30, share: 0.75, drift: true },
+      { relPath: "entities/C.md", name: "C", folder: "entities", links: 25, updated: "2026-10-02", sinceUpdate: 24, share: 0.96, drift: true },
+      { relPath: "concepts/D.md", name: "D", folder: "concepts", links: 50, updated: "2026-10-03", sinceUpdate: 2, share: 0.04, drift: false },
+    ];
+    const types: Record<string, string> = { "concepts/A.md": "concept", "analyses/B.md": "analysis", "entities/C.md": "entity", "concepts/D.md": "concept" };
+    const { list, filtered } = driftHubListOf(hubs, (r) => types[r]);
+    expect(list).toEqual([
+      { relPath: "entities/C.md", updated: "2026-10-02", sinceUpdate: 24, links: 25 },
+      { relPath: "concepts/A.md", updated: "2026-10-01", sinceUpdate: 21, links: 30 },
+    ]);
+    expect(filtered).toEqual([{ relPath: "analyses/B.md", type: "analysis" }]);
+  });
+
+  test("a stored map without driftHubList still loads, and one with it reads it back", () => {
+    const old = themeMap();
+    expect(parseThemeMap(JSON.stringify(old))?.coverage.driftHubList).toBeUndefined();
+    const list = [{ relPath: "concepts/A.md", updated: "2026-10-01", sinceUpdate: 21, links: 30 }];
+    const withList = themeMap({ coverage: { ...old.coverage, driftHubList: list } });
+    expect(parseThemeMap(JSON.stringify(withList))?.coverage.driftHubList).toEqual(list);
   });
 
   test("past the source cap, a previous member that is active but cut reads +N not listed, not +N not active now", () => {
@@ -705,7 +729,7 @@ describe("the themes run", () => {
     const stored = readMapFile(written[0]!);
     expect(stored?.kind).toBe("themes");
     const map = stored!.map as ThemeMap;
-    expect(map.coverage).toMatchObject({ activeSources: 9, placed: 9, hubs: 2, windowDays: 28 });
+    expect(map.coverage).toMatchObject({ activeSources: 9, placed: 9, hubs: 2, windowDays: 28, driftHubList: [] });
     expect(map.efforts.map((e) => [e.id, e.domain, e.hubs, e.related])).toEqual([
       ["agents", "ai", ["concepts/Hub A.md"], [{ id: "health", why: "w" }]],
       ["health", "life", [], [{ id: "agents", why: "w" }]],

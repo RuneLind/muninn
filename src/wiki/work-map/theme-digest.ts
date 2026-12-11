@@ -14,7 +14,7 @@ import { isMetaStem, pageStemOf } from "../core/wiki-filter.ts";
 import { normalizeRelPath } from "../rel-path.ts";
 import type { WikiPageMeta } from "../store.ts";
 import { osloDay } from "./ids.ts";
-import type { ThemeMap } from "./theme-schema.ts";
+import type { ThemeDriftHub, ThemeMap } from "./theme-schema.ts";
 
 const DAY = 86_400_000;
 /** Sources created in this many days (the run day included) are active. */
@@ -108,6 +108,34 @@ export function isThemeSource(p: ThemeDigestPage): boolean {
 /** A page a source's link may name as a hub: not a source, not a bookkeeping page. */
 export function isHubCandidate(p: ThemeDigestPage): boolean {
   return p.type !== "source" && !/^(life\/)?sources\//.test(p.relPath) && !isMetaStem(pageStemOf(p.relPath)) && !p.culled;
+}
+
+/** The page types a hub draft writes: `ClusterKind`, the only kinds `shapeGate`
+ *  takes. `isHubCandidate` also admits analysis pages, which get no button. */
+export const HUB_DRAFT_TYPES: readonly string[] = ["concept", "entity"];
+
+/**
+ * The drifting hubs a hub draft can update: every `drift` hub whose page type
+ * is in {@link HUB_DRAFT_TYPES}, most `sinceUpdate` first (then most links,
+ * then relPath). `filtered` names the drift hubs left out, with their type.
+ */
+export function driftHubListOf(
+  hubs: readonly ThemeHub[],
+  typeOf: (relPath: string) => string | undefined,
+): { list: ThemeDriftHub[]; filtered: { relPath: string; type: string }[] } {
+  const list: ThemeDriftHub[] = [];
+  const filtered: { relPath: string; type: string }[] = [];
+  for (const h of hubs) {
+    if (!h.drift || h.updated === undefined) continue;
+    const type = typeOf(h.relPath) ?? "unknown";
+    if (!HUB_DRAFT_TYPES.includes(type)) {
+      filtered.push({ relPath: h.relPath, type });
+      continue;
+    }
+    list.push({ relPath: h.relPath, updated: h.updated, sinceUpdate: h.sinceUpdate, links: h.links });
+  }
+  list.sort((a, b) => b.sinceUpdate - a.sinceUpdate || b.links - a.links || a.relPath.localeCompare(b.relPath));
+  return { list, filtered };
 }
 
 const clip = (s: string | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);

@@ -11,7 +11,7 @@ import type { WikiRegistryEntry } from "../registry.ts";
 import { previousMapOf } from "./map-file.ts";
 import type { RunOutcomes, WorkMapRunDeps } from "./run.ts";
 import { callWorkMapModel, usageOf, type Built } from "./run-shared.ts";
-import { buildThemeMapDigest, createdDayOf, isHubCandidate, THEME_MAP_SYSTEM_PROMPT, THEME_WINDOW_DAYS } from "./theme-digest.ts";
+import { buildThemeMapDigest, createdDayOf, driftHubListOf, isHubCandidate, THEME_MAP_SYSTEM_PROMPT, THEME_WINDOW_DAYS } from "./theme-digest.ts";
 import { normalizeThemeAnswer } from "./theme-normalize.ts";
 import { THEME_MAP_VERSION, themeAnswerSchema, type ThemeMap } from "./theme-schema.ts";
 import { WORK_MAP_FILE } from "./write.ts";
@@ -84,6 +84,7 @@ export async function buildThemeMap(
       activeSources: digest.active.length,
       hubs: digest.hubs.length,
       driftHubs: digest.hubs.filter((h) => h.drift).length,
+      driftHubList: driftHubListOf(digest.hubs, (rel) => byRel.get(rel)?.type).list,
       placed,
       digestChars: digest.text.length,
       windowDays: THEME_WINDOW_DAYS,
