@@ -9,11 +9,15 @@ import { normalizeFrontmatterScalars } from "./draft.ts";
 import {
   buildCheckPrompt,
   checkRationale,
+  h2Headings,
   hubRetentionRefusal,
   keepHubFrontmatter,
   parseCheckReply,
   runHubCheck,
+  seeAlsoTargets,
 } from "./hub-check.ts";
+import { maskFencedCode } from "../utils/markdown-scan.ts";
+import { splitFrontmatter } from "../wiki/page-text.ts";
 import type { HarvestedDoc } from "./types.ts";
 
 const SOURCES: HarvestedDoc[] = [
@@ -227,5 +231,40 @@ describe("frontmatter keep reads every sources form (fix round 1)", () => {
     const noUpdated = DRAFT.replace("updated: 2026-10-31\n", "");
     expect(parseFrontmatter(keep(CURRENT, noUpdated)!).updated).toBe("2026-12-11");
     expect(parseFrontmatter(keep(CURRENT, DRAFT)!).updated).toBe("2026-12-11");
+  });
+});
+
+describe("retention reads prose by the repo's fence scanner (fix round 1, finding 3)", () => {
+  const F = "```";
+  const PAGES: Record<string, string> = {
+    "info-string fence inside a fence": `---\ntitle: T\n---\n# T\n\n## Real\n\n${F}md\nx\n${F}ts\n## Inside code\n${F}\n\n## After\n`,
+    "tilde fence holding a backtick line": `# T\n\n~~~\n${F}\n## In tilde\n~~~\n\n## Real\n`,
+    "a longer backtick fence around a shorter one": `# T\n\n${F}\`\n${F}\n## Nested\n${F}\n${F}\`\n\n## Real\n`,
+    "an unclosed fence stays text": `# T\n\n## One\n\n${F}\n## Two\n`,
+    "a four-space indented fence is not a fence": `# T\n\n    ${F}\n## Shown\n    ${F}\n`,
+  };
+  const maskedH2 = (page: string) =>
+    maskFencedCode(splitFrontmatter(page).body)
+      .split("\n")
+      .flatMap((l) => {
+        const m = /^##\s+(.+?)\s*#*\s*$/.exec(l);
+        return m ? [m[1]!] : [];
+      });
+
+  for (const [name, page] of Object.entries(PAGES)) {
+    test(`h2Headings matches maskFencedCode: ${name}`, () => {
+      expect(h2Headings(page)).toEqual(maskedH2(page));
+    });
+  }
+
+  test("a draft that rewrites a code block holding a ## line is not refused for it", () => {
+    const current = PAGES["info-string fence inside a fence"]!;
+    const draft = current.replace("## Inside code", "## Rewritten in code");
+    expect(hubRetentionRefusal(current, draft, () => undefined)).toBeNull();
+  });
+
+  test("a See also link inside an info-string block is not a See also target", () => {
+    const page = `# T\n\n## See also\n\n- [[A]]\n${F}md\nx\n${F}ts\n- [[In code]]\n${F}\n- [[B]]\n`;
+    expect(seeAlsoTargets(page)).toEqual(["A", "B"]);
   });
 });

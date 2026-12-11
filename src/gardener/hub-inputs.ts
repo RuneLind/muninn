@@ -16,6 +16,7 @@
  */
 
 import { normalizeRelPath } from "../wiki/rel-path.ts";
+import { fenceOpener, maskFencedCode } from "../utils/markdown-scan.ts";
 import { stripFrontmatter } from "../wiki/render.ts";
 import { activeSources, createdDayOf, isHubCandidate, type ThemeDigestPage } from "../wiki/work-map/theme-digest.ts";
 import type { WikiProposalSourceDoc } from "../db/wiki-proposals.ts";
@@ -107,14 +108,11 @@ export interface HubInputs {
 /** The first sentence of a page body: headings, fences, callouts and list
  *  markers skipped, wikilink and emphasis syntax reduced to their words. */
 export function firstSentence(body: string): string {
-  let fence = false;
-  for (const raw of body.split("\n")) {
+  for (const raw of maskFencedCode(body).split("\n")) {
     const line = raw.trim();
-    if (/^(```|~~~)/.test(line)) {
-      fence = !fence;
-      continue;
-    }
-    if (fence || !line || line.startsWith("#") || line.startsWith(">") || line.startsWith("<") || line.startsWith("|") || line === "---") continue;
+    // An unclosed fence's opener stays in the mask as text; it is no sentence.
+    if (fenceOpener(raw)) continue;
+    if (!line || line.startsWith("#") || line.startsWith(">") || line.startsWith("<") || line.startsWith("|") || line === "---") continue;
     const text = line
       .replace(/^[-*+]\s+|^\d+\.\s+/, "")
       .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")

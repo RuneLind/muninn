@@ -23,8 +23,11 @@
  *    answers 202 with a job id, and `GET …/draft-hub/status?wiki=&job=` answers
  *    the job, because a draft plus its check can pass Bun's 255 s idle timeout.
  *    Guards in order: 415, the instance and per-root read-only refusals (403),
- *    the gardener bot (400), `organizable` (403), the map and the key (404),
- *    then the plan's refusals (409) and a gardener run in flight (409). The
+ *    the gardener bot (400), `organizable` (403), a missing key (400), a
+ *    gardener run in flight (409, an advisory look at the lock that takes
+ *    nothing), the map and the key (404), then the plan's refusals (409). The
+ *    job itself still takes the lock; a run that starts in between answers 409
+ *    there. The
  *    GET adds `hubDrafts` on the write owner: each key with a live `hub:` row,
  *    `{proposalId, drifted}`.
  *  - `GET /api/wiki/work-map/checks?wiki=` is the card's GitHub check
@@ -56,7 +59,7 @@ import { parseQuestionTarget } from "../../utils/config-parsers.ts";
 import { WORK_MAP_FILE } from "../../wiki/work-map/write.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { discoverAllBots, type BotConfig } from "../../bots/config.ts";
-import { runExclusive } from "../../gardener/backlog.ts";
+import { gardenerLockBusy, runExclusive } from "../../gardener/backlog.ts";
 import { listingDrift } from "../../gardener/apply.ts";
 import { gapTopicKey, planHubDraft, runHubDraft, type HubDraftAnswer, type HubDraftDeps, type HubDraftTarget } from "../../gardener/hub-draft.ts";
 import { defaultHubDraftDeps, readWikiRel } from "../../gardener/hub-draft-run.ts";
@@ -78,6 +81,8 @@ export const WORK_MAP_REFRESH_COOLDOWN_MS = 10 * 60_000;
 export interface HubDraftRouteDeps {
   bots: () => readonly BotConfig[];
   runExclusive: <T>(botName: string, work: () => Promise<T>) => Promise<T> | null;
+  /** Whether `runExclusive` would refuse now; read before any index or DB read. */
+  inFlight: (botName: string) => boolean;
   draftDeps: (bot: BotConfig, wiki: string, root: string) => HubDraftDeps;
   /** The GET's `hubDrafts`: the live `hub:` rows, the index and page reads `listingDrift` needs. */
   liveHubRows: (wiki: string) => Promise<WikiProposal[]>;
@@ -92,6 +97,7 @@ function defaultHubDraftRouteDeps(config: Config): HubDraftRouteDeps {
   return {
     bots: () => (cachedBots ??= discoverAllBots()),
     runExclusive,
+    inFlight: (botName) => gardenerLockBusy(botName),
     draftDeps: (bot, wiki, root) => defaultHubDraftDeps(config, bot, wiki, root),
     liveHubRows: (wiki) => listLiveHubProposals(wiki),
     getIndex: (root) => getWikiIndex({ root }),
@@ -220,6 +226,8 @@ export function registerWikiWorkMapRoutes(
       return c.json({ error: "the body must be JSON" }, 400);
     }
     if (typeof key !== "string" || !key.trim()) return c.json({ error: "key is required" }, 400);
+    const busy = { error: "a gardener run is already in flight for this bot" };
+    if (h.inFlight(bot.name)) return c.json(busy, 409);
     const text = await deps.readText(path.join(entry.root, WORK_MAP_FILE));
     const stored = text === null ? null : readMapFile(text);
     if (stored?.kind !== "themes") return c.json({ error: "this wiki has no theme map" }, 404);
@@ -232,7 +240,7 @@ export function registerWikiWorkMapRoutes(
       // Two model calls under the bot's gardener lock: a weekly run that fires
       // meanwhile skips its week, as it does behind a source-draft run-now.
       const run = h.runExclusive(bot.name, () => runHubDraft(plan, draftDeps));
-      if (run === null) return c.json({ error: "a gardener run is already in flight for this bot" }, 409);
+      if (run === null) return c.json(busy, 409);
       const id = randomUUID();
       const job: HubDraftJob = { wiki: entry.name, key, startedAt: Date.now() };
       hubDraftJobs.set(id, job);

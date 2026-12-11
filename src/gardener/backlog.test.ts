@@ -829,6 +829,67 @@ describe("startBacklogRun", () => {
     expect(recorded!.drafted).toBe(0);
   });
 
+  test("every surviving cluster held by a live proposal → held docs stay offered, no fallback, no full rollback", async () => {
+    // Fix round 1, finding 1(c): a batch whose clusters were all held must not loop —
+    // rolling the whole batch back re-offers it, held again next drain. The held
+    // clusters' docs stay offered (as a drafting run's declined docs do); the rest
+    // return; the fallback does not turn cluster-worthy held docs into source pages.
+    let fallbackCalls = 0;
+    const persists: string[][] = [];
+    let recorded: import("./backlog.ts").LastBacklogRun | null = null;
+    const batch: AssembledBacklog = {
+      listedBySource: {},
+      batchKeys: ["c/a", "c/b", "c/c"],
+      batch: [cand("c", "a"), cand("c", "b"), cand("c", "c")],
+      consumedComplement: new Set(),
+      offeredBefore: new Set(["c/z"]),
+      queuedCount: 3,
+    };
+    startBacklogRun({
+      ...NOOP_JOURNAL,
+      minClusterSize: 1,
+      botName: "jarvis",
+      gardenerEnabled: true,
+      hasWatcher: true,
+      assemble: async () => batch,
+      persistOffered: async (keys) => {
+        persists.push([...keys].sort());
+      },
+      runGardener: async (_assembled, hooks) => {
+        hooks.onTally?.(
+          {
+            clusters_dropped: 1,
+            clusters_dropped_size: 0,
+            clusters_dropped_skip: 0,
+            clusters_dropped_hallucinated: 0,
+            clusters_dropped_duplicate: 0,
+            clusters_dropped_cap: 0,
+            clusters_dropped_reserved: 0,
+            clusters_dropped_held: 1,
+            clusters_dropped_topics: "t(held,n:2)",
+          },
+          0,
+          [{ topicKey: "t", kind: "concept", size: 2, reason: "held", docIds: ["c/a", "c/b"] }],
+        );
+        return [];
+      },
+      draftSourceFallback: async () => {
+        fallbackCalls++;
+        return { outcome: "drafted" };
+      },
+      recordLastRun: (rec) => {
+        recorded = rec;
+      },
+    });
+    await new Promise((res) => setTimeout(res, 10));
+
+    expect(fallbackCalls).toBe(0);
+    expect(persists[persists.length - 1]).toEqual(["c/a", "c/b", "c/z"]);
+    expect(recorded!.offered).toBe(2);
+    expect(recorded!.keptClusters).toBe(0);
+    expect(recorded!.dropTally?.clusters_dropped_held).toBe(1);
+  });
+
   test("fallback failure tolerance: one doc's draft error doesn't abort the rest", async () => {
     const seen: string[] = [];
     let recorded: import("./backlog.ts").LastBacklogRun | null = null;

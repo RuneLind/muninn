@@ -50,6 +50,7 @@ const draft = HUB_TEXT.replace("updated: 2026-10-01", "updated: 2026-10-31").rep
 
 function setup(o: { over?: Partial<WorkMapRunDeps>; bot?: Partial<BotConfig> | null; stored?: ThemeMap | null; sources?: number; busy?: boolean; rows?: WikiProposal[] } = {}) {
   let modelCalls = 0;
+  let indexReads = 0;
   const deps: WorkMapRunDeps = {
     config: { workMapWikis: ["jarvis"], workMapModel: "m", schedulerEnabled: true, profile: "default" },
     now: () => NOW,
@@ -66,7 +67,10 @@ function setup(o: { over?: Partial<WorkMapRunDeps>; bot?: Partial<BotConfig> | n
   for (let i = 0; i < (o.sources ?? 3); i++) files[`sources/s${i}.mdx`] = `---\ntitle: Source ${i}\n---\nSource ${i} says kites fly high.`;
   const draftDeps: HubDraftDeps = {
     botName: "jarvis", wiki: "jarvis", wikiDir: "/w/jarvis", now: () => NOW,
-    getIndex: async () => index(o.sources ?? 3),
+    getIndex: async () => {
+      indexReads++;
+      return index(o.sources ?? 3);
+    },
     readText: async (r) => files[r] ?? null,
     callDraft: async () => {
       modelCalls++;
@@ -86,6 +90,7 @@ function setup(o: { over?: Partial<WorkMapRunDeps>; bot?: Partial<BotConfig> | n
   const hub: HubDraftRouteDeps = {
     bots: () => bots,
     runExclusive: (_b, work) => (o.busy ? null : work()),
+    inFlight: () => !!o.busy,
     draftDeps: () => draftDeps,
     liveHubRows: async () => o.rows ?? [],
     getIndex: async () => index(o.sources ?? 3),
@@ -95,7 +100,7 @@ function setup(o: { over?: Partial<WorkMapRunDeps>; bot?: Partial<BotConfig> | n
   registerWikiWorkMapRoutes(app, {} as Config, () => deps, () => hub);
   const post = (key: unknown, q = "wiki=jarvis", json = true) =>
     app.request(`/api/wiki/work-map/draft-hub?${q}`, { method: "POST", headers: json ? { "content-type": "application/json" } : {}, body: JSON.stringify({ key }) });
-  return { app, post, modelCalls: () => modelCalls };
+  return { app, post, modelCalls: () => modelCalls, indexReads: () => indexReads };
 }
 
 describe("POST /api/wiki/work-map/draft-hub", () => {
@@ -133,6 +138,21 @@ describe("POST /api/wiki/work-map/draft-hub", () => {
     __setWikiReadonlyForTest(true);
     const ro = setup();
     expect((await ro.post(`hub:${HUB}`)).status).toBe(403);
+  });
+
+  test("a gardener run in flight refuses 409 before the map, the key and planHubDraft (fix round 1, finding 2)", async () => {
+    for (const [key, sources] of [["hub:concepts/Other.md", 3], [`hub:${HUB}`, 0]] as const) {
+      const s = setup({ busy: true, sources });
+      const res = await s.post(key);
+      expect({ key, status: res.status, error: ((await res.json()) as { error: string }).error }).toEqual({
+        key,
+        status: 409,
+        error: "a gardener run is already in flight for this bot",
+      });
+      expect(s.indexReads()).toBe(0);
+    }
+    // An unknown key with the lock free still answers 404.
+    expect((await setup().post("hub:concepts/Other.md")).status).toBe(404);
   });
 
   test("a drift click answers 202 and the poll reports the drafted row", async () => {

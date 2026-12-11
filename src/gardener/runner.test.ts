@@ -431,6 +431,61 @@ describe("runGardener", () => {
     expect(await run("concepts/Other.md")).toEqual({ drafts: 1, inserted: 1 });
   });
 
+  describe("held update targets leave before the cap (fix round 1, finding 1)", () => {
+    const page = (title: string): WikiPageMeta => ({ name: title, title, type: "concept", domain: "ai", tags: [], aliases: [], relPath: `concepts/${title}.md` });
+    const index: WikiIndex = {
+      pages: [page("Context Compaction"), page("Kites")],
+      outgoing: new Map(),
+      backlinks: new Map(),
+      resolve: () => undefined,
+      resolveRelPath: () => undefined,
+      scannedAt: NOW,
+      root: WIKI,
+    };
+    const holder = { id: "h1", groupKey: null, topicKey: "hub:concepts/Context Compaction.md", targetPath: "concepts/Context Compaction.md", kind: "concept", status: "draft" } as const;
+    const held = { topicKey: "context-compaction", kind: "concept", domain: "ai", label: "Context Compaction", docIds: [KEYS[0], KEYS[1]], rationale: "r" };
+    const free = { topicKey: "kites", kind: "concept", domain: "ai", label: "Kites", docIds: [KEYS[2]], rationale: "r" };
+
+    test("cap 1: the held update takes no slot, the free one drafts, and the drop is tallied", async () => {
+      const tallies: { t: ClusterDropTally; kept: number }[] = [];
+      const spans: Record<string, Record<string, unknown>> = {};
+      const tracer = { start: () => {}, end: (name: string, attrs?: Record<string, unknown>) => { spans[name] = attrs ?? {}; } } as unknown as import("../tracing/index.ts").Tracer;
+      const { deps, inserted } = makeDeps({
+        maxProposalsPerRun: 1,
+        getWikiIndex: async () => index,
+        callCluster: async () => JSON.stringify([held, free]),
+        readWikiFile: async () => "# Page\n\nExisting body.",
+        liveHolders: async () => [holder],
+        onTally: (t, kept) => tallies.push({ t, kept }),
+        tracer,
+      });
+      await runGardener(deps);
+      expect(inserted.map((p) => p.targetPath)).toEqual(["concepts/Kites.md"]);
+      expect(tallies).toHaveLength(1);
+      expect(tallies[0]!.kept).toBe(1);
+      expect(tallies[0]!.t.clusters_dropped_held).toBe(1);
+      expect(tallies[0]!.t.clusters_dropped_cap).toBe(0);
+      expect(spans.resolve?.clusters_dropped_held).toBe(1);
+    });
+
+    test("every surviving cluster held: kept 0, and the held drop names its docs", async () => {
+      let tally: { kept: number; dropped: import("./cluster.ts").ClusterDropEntry[] } | undefined;
+      const { deps, inserted } = makeDeps({
+        getWikiIndex: async () => index,
+        callCluster: async () => JSON.stringify([held]),
+        readWikiFile: async () => "# Page\n\nExisting body.",
+        liveHolders: async () => [holder],
+        onTally: (_t, kept, dropped) => {
+          tally = { kept, dropped };
+        },
+      });
+      await runGardener(deps);
+      expect(inserted).toHaveLength(0);
+      expect(tally!.kept).toBe(0);
+      expect(tally!.dropped).toEqual([{ topicKey: "context-compaction", kind: "concept", size: 2, reason: "held", docIds: [KEYS[0]!, KEYS[1]!] }]);
+    });
+  });
+
   test("cross-kind title match re-kinds the cluster and updates the canonical page", async () => {
     const index: WikiIndex = {
       pages: [

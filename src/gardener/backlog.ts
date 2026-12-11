@@ -22,7 +22,7 @@
 
 import type { WatcherAlert } from "../types.ts";
 import type { GardenerProgress } from "./runner.ts";
-import type { ClusterDropTally, ClusterDropReason } from "./cluster.ts";
+import type { ClusterDropEntry, ClusterDropTally, ClusterDropReason } from "./cluster.ts";
 import type { QueuedDoc, ListedDoc as WikiListedDoc, WikiRefs } from "../wiki/ingest-backlog.ts";
 import type { SummaryCollectionListings } from "../summaries/list-collections.ts";
 import { computeIngestBacklog } from "../wiki/ingest-backlog.ts";
@@ -120,6 +120,16 @@ export const GARDENER_MUTEX_MAX_HOLD_MS = 90 * 60_000;
 /** True when a gardener run (backlog or weekly) is in flight for the bot. */
 export function gardenerRunInFlight(botName: string): boolean {
   return gardenerRuns.has(botName);
+}
+
+/**
+ * True when {@link runExclusive} would refuse right now: a holder younger than
+ * {@link GARDENER_MUTEX_MAX_HOLD_MS} (an older one it would reclaim). Advisory —
+ * an early refusal that takes nothing; `runExclusive` stays the authority.
+ */
+export function gardenerLockBusy(botName: string, now: number = Date.now()): boolean {
+  const held = gardenerRuns.get(botName);
+  return held !== undefined && now - held.startedAt < GARDENER_MUTEX_MAX_HOLD_MS;
 }
 
 /**
@@ -226,8 +236,8 @@ export interface GardenerRunHooks {
   onProgress?: (p: GardenerProgress) => void;
   shouldAbort?: () => boolean;
   onAborted?: (skippedClusterDocKeys: string[]) => void;
-  /** Aggregate cluster-drop tally + post-gate survivor count (mirrors {@link GardenerDeps.onTally}). */
-  onTally?: (tally: ClusterDropTally, keptClusters: number) => void;
+  /** Aggregate cluster-drop tally, post-gate survivor count and the raw drops (mirrors {@link GardenerDeps.onTally}); the drain reads the drops for `held` doc keys. */
+  onTally?: (tally: ClusterDropTally, keptClusters: number, dropped?: ClusterDropEntry[]) => void;
 }
 
 // ── Batch selection ──────────────────────────────────────────────────────────
@@ -894,6 +904,8 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
     // Post-gate survivor count — lets the zero-draft reason line tell "nothing
     // clustered" (0) apart from "clusters formed but every draft failed" (>0).
     let keptClusters: number | undefined;
+    // Docs of clusters dropped because a live proposal holds their target page.
+    const heldKeys = new Set<string>();
     const hooks: GardenerRunHooks = {
       onTraceId: (traceId) => {
         drainTraceId = traceId;
@@ -928,9 +940,10 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
         aborted = true;
         skippedKeys = keys;
       },
-      onTally: (t, kept) => {
+      onTally: (t, kept, dropped) => {
         dropTally = t;
         keptClusters = kept;
+        for (const d of dropped ?? []) if (d.reason === "held") for (const k of d.docIds ?? []) heldKeys.add(k);
       },
     };
 
@@ -965,7 +978,10 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
     // on the harvest-floor early return (no tally fired) — the fallback SHOULD still
     // fire there, so the guard is `!(keptClusters > 0)`, not `=== 0`. (The insufficient
     // path is a separate short-circuit above and is unaffected.)
-    const clustersFormed = (keptClusters ?? 0) > 0;
+    //
+    // A held cluster formed too: its docs are cluster-worthy, and the hold clears
+    // when its holder is reviewed, so it suppresses the fallback the same way.
+    const clustersFormed = (keptClusters ?? 0) > 0 || heldKeys.size > 0;
     let fallbackDrafted = 0;
     if (zeroDraftBurn && !clustersFormed) {
       fallbackDrafted = await maybeRunFallback(deps, assembled);
@@ -978,7 +994,11 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
       for (const k of skippedKeys) offeredAfter.delete(k);
       await deps.persistOffered([...offeredAfter]);
     } else if (zeroDraftBurn) {
-      await deps.persistOffered([...assembled.offeredBefore]);
+      // Held docs stay offered, as a drafting run's declined docs do: rolling them
+      // back re-offers the same batch, held again, on every drain until the hold
+      // clears. Everything else returns to the pool.
+      const heldInBatch = assembled.batchKeys.filter((k) => heldKeys.has(k));
+      await deps.persistOffered([...assembled.offeredBefore, ...heldInBatch]);
       log.info(
         "Backlog run: drafted 0 of {n} offered doc(s) for {bot} — offered set rolled back, batch stays eligible{fb}",
         {
@@ -990,8 +1010,9 @@ export function startBacklogRun(deps: StartBacklogRunDeps): StartBacklogRunResul
     }
 
     return {
-      // A rolled-back zero-draft run reports offered:0 — nothing stayed burned.
-      offered: zeroDraftBurn ? 0 : assembled.batchKeys.length,
+      // A rolled-back zero-draft run reports only its held docs as offered — the
+      // rest returned to the pool.
+      offered: zeroDraftBurn ? assembled.batchKeys.filter((k) => heldKeys.has(k)).length : assembled.batchKeys.length,
       drafted,
       ...(aborted ? { cancelled: { drafted, of: lastTotal } } : {}),
       // Persist the drop reason so the review gate can explain a zero-draft run.

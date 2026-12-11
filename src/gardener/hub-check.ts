@@ -17,6 +17,7 @@
  */
 
 import { splitFrontmatter } from "../wiki/page-text.ts";
+import { maskFencedCode } from "../utils/markdown-scan.ts";
 import { parseFrontmatter, type WikiPageMeta } from "../wiki/store.ts";
 import {
   boundDocText,
@@ -475,20 +476,9 @@ function fieldAgrees(fieldText: string, values: readonly string[]): boolean {
 
 // ── Retention ────────────────────────────────────────────────────────
 
-/** A page body's lines outside fenced code. */
+/** A page body's lines, fenced code blanked by the repo's one fence scanner. */
 function proseLines(text: string): string[] {
-  const out: string[] = [];
-  let fence: string | null = null;
-  for (const line of splitFrontmatter(text).body.split("\n")) {
-    const m = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (m) {
-      if (fence === null) fence = m[1]!;
-      else if (m[1]!.charAt(0) === fence.charAt(0) && m[1]!.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence === null) out.push(line);
-  }
-  return out;
+  return maskFencedCode(splitFrontmatter(text).body).split("\n");
 }
 
 const headingKey = (h: string) => h.replace(/\s+/g, " ").trim().toLowerCase();

@@ -179,4 +179,11 @@ describe("hub mode in buildDraftPrompt", () => {
     expect(firstSentence("# T\n\n> [!note] x\n```\ncode.\n```\n- A [[Page|label]] and **bold** text. More.")).toBe("A label and bold text.");
     expect(firstSentence("")).toBe("");
   });
+
+  test("firstSentence finds code by the repo's fence scanner (fix round 1, finding 3)", () => {
+    expect(firstSentence("```md\nx\n```ts\nInside code.\n```\nReal sentence.")).toBe("Real sentence.");
+    expect(firstSentence("~~~\n```\nIn tilde.\n~~~\nReal sentence.")).toBe("Real sentence.");
+    // An unclosed fence is no fence (CommonMark), and its opener line is no sentence.
+    expect(firstSentence("```ts\nReal sentence.")).toBe("Real sentence.");
+  });
 });

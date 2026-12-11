@@ -145,6 +145,10 @@ const VALID_DOMAINS: ClusterDomain[] = ["ai", "life"];
  *  - `reserved-path`: the resolved target is a reserved wiki-infrastructure file
  *    (`entities/Claude.md`, log/index/CLAUDE — either extension), dropped at resolve
  *    time so the doomed cluster never consumes a cap slot or reaches the drafter.
+ *  - `held`: an UPDATE whose target page another live proposal holds (a hub draft,
+ *    a lint or Stale check card, another update), dropped before the cap gate for
+ *    the same reason; the entry carries its `docIds` so the backlog drain can keep
+ *    exactly those docs offered.
  */
 export type ClusterDropReason =
   | "size"
@@ -152,7 +156,8 @@ export type ClusterDropReason =
   | "hallucinated"
   | "duplicate"
   | "cap"
-  | "reserved-path";
+  | "reserved-path"
+  | "held";
 
 /** One dropped-cluster tally entry (see {@link ClusterDropReason}). */
 export interface ClusterDropEntry {
@@ -163,6 +168,8 @@ export interface ClusterDropEntry {
   reason: ClusterDropReason;
   /** Count of invalid docIds the strip removed — present only when > 0. */
   stripped?: number;
+  /** The cluster's doc keys — present only on a `held` drop. */
+  docIds?: string[];
 }
 
 /** The result of {@link filterClusters}: the survivors plus a per-drop tally. */
@@ -398,6 +405,8 @@ export interface ClusterDropTally {
   clusters_dropped_duplicate: number;
   clusters_dropped_cap: number;
   clusters_dropped_reserved: number;
+  /** Optional: absent on records persisted before `held` drops existed. */
+  clusters_dropped_held?: number;
   clusters_dropped_topics: string;
 }
 
@@ -415,6 +424,7 @@ export function summarizeClusterDrops(dropped: ClusterDropEntry[]): ClusterDropT
     clusters_dropped_duplicate: count("duplicate"),
     clusters_dropped_cap: count("cap"),
     clusters_dropped_reserved: count("reserved-path"),
+    clusters_dropped_held: count("held"),
     clusters_dropped_topics: topics,
   };
 }
