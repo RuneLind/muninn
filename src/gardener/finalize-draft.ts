@@ -67,9 +67,10 @@ export type FinalizeDraftResult =
 export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDraftResult> {
   const { botName, topicKey, index, log } = p;
   // Quote the frontmatter values a strict YAML parser would misread, before
-  // anything else reads the page. The steps below keep surviving items raw or
-  // re-quote them (`replaceUnresolvedSourceLinks`), so the quoting survives.
-  const draftText = normalizeFrontmatterScalars(p.draftText).draft;
+  // anything else reads the page. `replaceUnresolvedSourceLinks` below rewrites
+  // `sources:` (and leaves the scalar wikilink form to it), so a second pass
+  // runs again just before the insert.
+  const draftText = normalizeFrontmatterScalars(p.draftText, { log }).draft;
 
   const gate = shapeGate(draftText, {
     kind: p.kind,
@@ -179,6 +180,11 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
     const page = index?.resolve(r.title);
     return page ? { title: r.title, relPath: page.relPath } : { title: r.title };
   });
+
+  // Second pass over what the steps above wrote into `sources:` (an appended URL,
+  // a relinked line): the stored frontmatter agrees under both parsers, or the
+  // values it cannot fix are logged.
+  finalDraft = normalizeFrontmatterScalars(finalDraft, { log }).draft;
 
   try {
     const row = await p.insertProposal({

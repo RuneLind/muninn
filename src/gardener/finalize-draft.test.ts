@@ -83,3 +83,85 @@ describe("finalizeDraft — frontmatter both parsers read the same", () => {
     expect(out.outcome).toBe("insert-failed");
   });
 });
+
+/** A logger that records its warn lines (`{name}` placeholders filled in). */
+function recordingLog(): { log: FinalizeDraftParams["log"]; warns: string[] } {
+  const warns: string[] = [];
+  const fill = (msg: string, props?: Record<string, unknown>) =>
+    msg.replace(/\{(\w+)\}/g, (_, k: string) => String(props?.[k] ?? ""));
+  const log = {
+    warn: (msg: string, props?: Record<string, unknown>) => void warns.push(fill(msg, props)),
+    info: () => {},
+    error: () => {},
+    debug: () => {},
+  } as unknown as FinalizeDraftParams["log"];
+  return { log, warns };
+}
+
+/** The stored frontmatter: each of title/aliases/sources agrees under both
+ *  parsers, or a warn line names it as one they read differently. */
+function expectStoredSettled(stored: string, warns: string[]) {
+  const block = stored.slice(4, stored.indexOf("\n---", 3));
+  let strict: Record<string, unknown> | undefined;
+  try {
+    strict = Bun.YAML.parse(block) as Record<string, unknown>;
+  } catch {
+    strict = undefined;
+  }
+  const ours = parseFrontmatter(stored);
+  for (const key of ["title", "aliases", "sources"] as const) {
+    const agrees = strict !== undefined && JSON.stringify(strict[key] ?? null) === JSON.stringify(ours[key] ?? null);
+    if (!agrees) expect(warns.some((w) => w.includes("reads differently") && w.includes(`${key}: `))).toBe(true);
+  }
+}
+
+describe("finalizeDraft — frontmatter written after the first normalizer pass (fix round 1)", () => {
+  const page = (sources: string) =>
+    `---\ntype: concept\ntitle: Plain\naliases: []\ntags: []\nsources: ${sources}\n---\n\n# Plain\n\nLead.\n`;
+
+  test("the multi-link scalar `sources: [[A]], [[B]]` with a null index is relinked as on main", async () => {
+    for (const [raw, targets] of [
+      ["[[A]], [[B]]", "A, B"],
+      ["[[A|x]], [[B|y]]", "A, B"],
+      ["[[A]], [[B]], [[C]]", "A, B, C"],
+    ] as const) {
+      const { log, warns } = recordingLog();
+      const p = params(page(raw), { index: null, log, sourceDocs: [{ collection: "c", docId: "d", title: "D", url: "https://u.test/1" }] });
+      await finalizeDraft(p);
+      expect(warns).toContain(`Gardener draft for t: replaced unresolved source link(s) with URLs: ${targets}`);
+      expect(p.inserted[0]!.draft).toContain("sources: [https://u.test/1]\n");
+    }
+  });
+
+  test("an appended source URL holding `[]` and `,` is stored so both parsers read it", async () => {
+    const url = "https://ex.com/p?ids[]=1,2";
+    const { log, warns } = recordingLog();
+    const p = params(page("[[[Missing]]]"), { log, sourceDocs: [{ collection: "c", docId: "d", title: "D", url }] });
+    await finalizeDraft(p);
+    const stored = p.inserted[0]!.draft;
+    expect(parseFrontmatter(stored).sources).toEqual([url]);
+    expectStoredSettled(stored, warns);
+  });
+
+  test("a URL literal the relink step keeps raw on a rebuild is quoted by the pass before the insert", async () => {
+    const { log, warns } = recordingLog();
+    const p = params(page("[[A]], https://ex.test/a#x: y, [[B]]"), { index: null, log });
+    await finalizeDraft(p);
+    const stored = p.inserted[0]!.draft;
+    expect(parseFrontmatter(stored).sources).toEqual(["https://ex.test/a#x: y", "https://x.test/b"]);
+    const strict = Bun.YAML.parse(stored.slice(4, stored.indexOf("\n---", 3))) as Record<string, unknown>;
+    expect(strict.sources).toEqual(["https://ex.test/a#x: y", "https://x.test/b"]);
+    expectStoredSettled(stored, warns);
+  });
+
+  test("a resolved link no quoting can hold never swallows the items after it, and is logged", async () => {
+    const { log, warns } = recordingLog();
+    const p = params(page(`[https://k.test/a, [[Rune's "x"]], [[Z]]]`), { log, index: index([`Rune's "x"`]) });
+    await finalizeDraft(p);
+    const stored = p.inserted[0]!.draft;
+    const sources = parseFrontmatter(stored).sources as string[];
+    expect(sources).toContain("https://k.test/a");
+    expect(sources).toContain("https://x.test/b");
+    expectStoredSettled(stored, warns);
+  });
+});

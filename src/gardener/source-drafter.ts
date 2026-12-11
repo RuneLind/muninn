@@ -947,7 +947,7 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
         draftText = keepCurrentFrontmatter(update.currentText, draftText);
       }
       // Creates and updates alike: quote what a strict YAML parser would misread.
-      draftText = normalizeFrontmatterScalars(draftText).draft;
+      draftText = normalizeFrontmatterScalars(draftText, { log }).draft;
 
       const stem = sanitizeFilename(title);
       if (!stem)
@@ -1055,7 +1055,9 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
     // The block goes on after persist-time containment, which therefore never
     // de-links inside it; the apply-time pass (`containDraftBodyLinks` in
     // `apply.ts`) reads the whole persisted draft, block included (D6).
-    const persistedDraft = factcheck ? appendFactcheckBlock(finalDraft, factcheck) : finalDraft;
+    // Second normalizer pass over what the relink step wrote into `sources:`.
+    const settledDraft = normalizeFrontmatterScalars(finalDraft, { log }).draft;
+    const persistedDraft = factcheck ? appendFactcheckBlock(settledDraft, factcheck) : settledDraft;
 
     const row = await deps.insertProposal({
       botName,

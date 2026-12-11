@@ -512,25 +512,36 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       continue;
     }
     const row = result.row;
-    if (row) {
-      persisted.push(row);
-      for (const k of cluster.docIds) draftedDocKeys.add(k);
-      deps.onProgress?.({
-        stage: "drafting",
-        draftsDone: persisted.length,
-        draftsTotal: resolved.length,
-        currentTopic: cluster.label,
-      });
-      log.info("Gardener persisted proposal {id} for topic {topic} ({mode})", {
+    // The bookkeeping after the insert stays inside a catch, as it was before
+    // finalizeDraft was extracted: a throwing progress hook (the backlog drain's)
+    // logs and moves on to the next cluster instead of aborting the run.
+    try {
+      if (row) {
+        persisted.push(row);
+        for (const k of cluster.docIds) draftedDocKeys.add(k);
+        deps.onProgress?.({
+          stage: "drafting",
+          draftsDone: persisted.length,
+          draftsTotal: resolved.length,
+          currentTopic: cluster.label,
+        });
+        log.info("Gardener persisted proposal {id} for topic {topic} ({mode})", {
+          botName,
+          id: row.id,
+          topic: cluster.topicKey,
+          mode: target.mode,
+        });
+      } else {
+        log.info("Gardener proposal for topic {topic} skipped (live proposal already exists)", {
+          botName,
+          topic: cluster.topicKey,
+        });
+      }
+    } catch (err) {
+      log.error("Gardener failed to persist proposal for topic {topic}: {error}", {
         botName,
-        id: row.id,
         topic: cluster.topicKey,
-        mode: target.mode,
-      });
-    } else {
-      log.info("Gardener proposal for topic {topic} skipped (live proposal already exists)", {
-        botName,
-        topic: cluster.topicKey,
+        error: err instanceof Error ? err.message : String(err),
       });
     }
   }

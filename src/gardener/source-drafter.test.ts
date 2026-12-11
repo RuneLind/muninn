@@ -1548,3 +1548,24 @@ describe("draftSourcePage — frontmatter a strict YAML parser reads", () => {
     expect(ours.sources).toEqual(strict.sources as string[]);
   });
 });
+
+describe("draftSourcePage — the pass before the insert (fix round 1)", () => {
+  test("a URL literal the relink step keeps raw is persisted quoted, both parsers agree", async () => {
+    let captured: InsertWikiProposalParams | null = null;
+    await draftSourcePage(
+      baseDeps({
+        callDrafter: async () =>
+          `---\ntype: source\ntitle: Pod Show\naliases: []\ncreated: 2026-12-11\nupdated: 2026-12-11\ntags: [ai]\nurl: ${SOURCE_URL}\nsources: [[Phantom A]], https://ex.test/a#x: y, [[Phantom B]]\n---\n\n# Pod Show\n\nSwarms.`,
+        insertProposal: async (params) => {
+          captured = params;
+          return { id: "row-1", ...params } as unknown as WikiProposal;
+        },
+      }),
+    );
+    const draft = captured!.draft;
+    const want = ["https://ex.test/a#x: y", SOURCE_URL];
+    expect(parseFrontmatter(draft).sources).toEqual(want);
+    const strict = Bun.YAML.parse(draft.slice(4, draft.indexOf("\n---", 3))) as Record<string, unknown>;
+    expect(strict.sources).toEqual(want);
+  });
+});

@@ -777,3 +777,68 @@ describe("pinFrontmatterTitle quotes the title it writes", () => {
     expect(pinFrontmatterTitle(base, "Plain Title")).toContain("title: Plain Title\n");
   });
 });
+
+describe("normalizeFrontmatterScalars — wrapped values and the multi-link scalar (fix round 1)", () => {
+  /** muninn's reading of title/aliases must not move; the result agrees under
+   *  both parsers or names the key in cannotQuote. */
+  function expectSettled(input: string) {
+    const out = normalizeFrontmatterScalars(input);
+    const before = parseFrontmatter(input);
+    const after = parseFrontmatter(out.draft);
+    for (const key of ["title", "aliases", "sources"] as const) expect(after[key]).toEqual(before[key]!);
+    const block = out.draft.slice(4, out.draft.indexOf("\n---", 3));
+    let strict: Record<string, unknown> | undefined;
+    try {
+      strict = Bun.YAML.parse(block) as Record<string, unknown>;
+    } catch {
+      strict = undefined;
+    }
+    for (const key of ["title", "aliases", "sources"] as const) {
+      const agrees = strict !== undefined && JSON.stringify(strict[key] ?? null) === JSON.stringify(after[key] ?? null);
+      if (!agrees) expect(out.cannotQuote.some((c) => c.startsWith(`${key}: `))).toBe(true);
+    }
+    return out;
+  }
+
+  test.each([
+    [`title: 'It's here'`, "It's here"],
+    [`title: "Foo" vs "Bar"`, 'Foo" vs "Bar'],
+    [`title: 'a' and 'b'`, "a' and 'b"],
+    [`title: "The "X" Effect"`, 'The "X" Effect'],
+    [`title: "C:\\new \\u0041 path"`, "C:\\new \\u0041 path"],
+    [`title: "claude-usage — "last hour by model" panel, and the pivot to project×model"`, 'claude-usage — "last hour by model" panel, and the pivot to project×model'],
+  ])("wrapped title %p is re-quoted from muninn's reading %p", (line, want) => {
+    const out = expectSettled(fm(line));
+    expect(out.cannotQuote).toEqual([]);
+    expectBothParsersAgree(out.draft, { title: want });
+    expect(normalizeFrontmatterScalars(out.draft).draft).toBe(out.draft);
+  });
+
+  test.each([
+    [`aliases: ["A "b"", c]`, ["A b", "c"]],
+    [`aliases: ['x''y']`, ["xy"]],
+  ])("wrapped alias items %p are re-quoted from muninn's reading", (line, want) => {
+    const out = expectSettled(fm(`title: Plain\n${line}`));
+    expect(out.cannotQuote).toEqual([]);
+    expectBothParsersAgree(out.draft, { aliases: want });
+    expect(normalizeFrontmatterScalars(out.draft).draft).toBe(out.draft);
+  });
+
+  test("a wrapped value both parsers agree on is skipped byte for byte", () => {
+    const input = fm(`title: "Weekly Digest: Robots"\naliases: ["Pod Show #310", '@helper', Plain]`);
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toBe(input);
+    expect(out.quoted).toEqual([]);
+  });
+
+  test("the multi-link scalar `sources: [[A]], [[B]]` is left for the relink step", () => {
+    for (const raw of ["[[A]], [[B]]", "[[A|x]], [[B|y]]", "[[A]], [[B]], [[C]]"]) {
+      const input = fm(`title: Plain\nsources: ${raw}`);
+      const out = normalizeFrontmatterScalars(input);
+      expect(out.draft).toBe(input);
+      const relinked = replaceUnresolvedSourceLinks(out.draft, { index: null, urls: ["https://u.test/1"] });
+      expect(relinked.replaced).toEqual(raw.match(/\[\[([^|\]]+)/g)!.map((s) => s.slice(2)));
+      expect(relinked.draft).toContain("sources: [https://u.test/1]\n");
+    }
+  });
+});
