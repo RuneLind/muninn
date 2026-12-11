@@ -23,6 +23,7 @@ import {
   appendPendingIngestionCallout,
   containDraftBodyLinks,
   isHttpUrl,
+  normalizeFrontmatterScalars,
   replaceUnresolvedSourceLinks,
   shapeGate,
   stripOwnedAliases,
@@ -65,7 +66,10 @@ export type FinalizeDraftResult =
 
 export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDraftResult> {
   const { botName, topicKey, index, log } = p;
-  const draftText = p.draftText;
+  // Quote the frontmatter values a strict YAML parser would misread, before
+  // anything else reads the page. The steps below keep surviving items raw or
+  // re-quote them (`replaceUnresolvedSourceLinks`), so the quoting survives.
+  const draftText = normalizeFrontmatterScalars(p.draftText).draft;
 
   const gate = shapeGate(draftText, {
     kind: p.kind,

@@ -22,6 +22,7 @@ import { sanitizeFilename } from "./target-resolve.ts";
 import { selectWirablePages } from "./wire.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
+import { parseFrontmatter } from "../wiki/store.ts";
 import type { WikiRefs } from "../wiki/ingest-backlog.ts";
 import type { InsertWikiProposalParams, WikiProposal } from "../db/wiki-proposals.ts";
 
@@ -1514,5 +1515,36 @@ describe("labelNamesHost", () => {
     ["non-ASCII word", "Lütke", ["Tobi Lütke"], true],
   ])("%s: %s", (_class, label, names, expected) => {
     expect(labelNamesHost(label, names)).toBe(expected);
+  });
+});
+
+describe("draftSourcePage — frontmatter a strict YAML parser reads", () => {
+  test("create path: a `: ` title and `@`/`#` aliases are persisted quoted, both parsers agree", async () => {
+    const title = "Pod Show EP 283: Swarms and the Slow Takeoff";
+    let captured: InsertWikiProposalParams | null = null;
+    const out = await draftSourcePage(
+      baseDeps({
+        callDrafter: async () =>
+          `---\ntype: source\ntitle: ${title}\naliases: [Pod Show EP 283, @podshow, Pod Show #283]\ncreated: 2026-12-11\nupdated: 2026-12-11\ntags: [ai]\nurl: ${SOURCE_URL}\nsources: [${SOURCE_URL}]\n---\n\n# Pod Show\n\nSwarms, see [[Model Context Protocol]].`,
+        insertProposal: async (params) => {
+          captured = params;
+          return { id: "row-1", ...params } as unknown as WikiProposal;
+        },
+      }),
+    );
+    expect(out.outcome).toBe("drafted");
+    if (out.outcome !== "drafted") throw new Error("expected drafted");
+    expect(out.title).toBe(title);
+    const draft = captured!.draft;
+    expect(draft).toContain(`title: '${title}'\n`);
+    expect(draft).toContain("aliases: [Pod Show EP 283, '@podshow', 'Pod Show #283']\n");
+    const block = draft.slice(4, draft.indexOf("\n---", 3));
+    const strict = Bun.YAML.parse(block) as Record<string, unknown>;
+    const ours = parseFrontmatter(draft);
+    expect(strict.title).toBe(title);
+    expect(ours.title).toBe(title);
+    expect(strict.aliases).toEqual(["Pod Show EP 283", "@podshow", "Pod Show #283"]);
+    expect(ours.aliases).toEqual(strict.aliases as string[]);
+    expect(ours.sources).toEqual(strict.sources as string[]);
   });
 });

@@ -13,9 +13,12 @@ import {
   containBodyLinks,
   containDraftBodyLinks,
   pinFrontmatterUrl,
+  pinFrontmatterTitle,
+  normalizeFrontmatterScalars,
   WIKI_CONVENTIONS_DIGEST,
 } from "./draft.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
+import { parseFrontmatter } from "../wiki/store.ts";
 import type { Cluster, HarvestedDoc } from "./types.ts";
 
 const WIKI = "/tmp/wiki-root";
@@ -288,7 +291,7 @@ describe("replaceUnresolvedSourceLinks", () => {
     );
     expect(out.replaced).toEqual(["Phantom"]);
     // keep.me already present (not duplicated); new.url appended; Phantom gone.
-    expect(out.draft).toContain("sources: [https://keep.me, [[Real Page]], https://new.url]");
+    expect(out.draft).toContain("sources: [https://keep.me, \"[[Real Page]]\", https://new.url]");
   });
 
   test("null index → every wikilink is unresolved (no wiki ⇒ broken ref)", () => {
@@ -317,7 +320,7 @@ describe("replaceUnresolvedSourceLinks", () => {
     );
     expect(out.replaced).toEqual(["Phantom"]);
     // Re-serialized without the display label, but the valid citation is kept.
-    expect(out.draft).toContain("sources: [[[Real Page]], https://a.com/x]");
+    expect(out.draft).toContain("sources: [\"[[Real Page]]\", https://a.com/x]");
   });
 
   test("multi-link scalar list `[[A]], [[B]]` replaces both phantoms", () => {
@@ -371,7 +374,7 @@ describe("replaceUnresolvedSourceLinks", () => {
     expect(out.replaced).toEqual(["Phantom"]);
     expect(out.droppedLiterals).toEqual(["file:///Users/rune/x.md"]);
     // file:// gone; resolved wikilink kept; phantom replaced by the backfill URL.
-    expect(out.draft).toContain("sources: [[[Real Page]], https://backfill.url]");
+    expect(out.draft).toContain("sources: [\"[[Real Page]]\", https://backfill.url]");
     expect(out.draft).not.toContain("file://");
   });
 });
@@ -615,5 +618,162 @@ describe("stripOwnedAliases", () => {
     expect(out.draft).toContain("aliases: [Fresh]");
     expect(out.draft).toContain("aliases: []");
     expect(out.draft).not.toContain("aliases: [Taken]");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// normalizeFrontmatterScalars — shapes measured 2026-12-11 on a live wiki
+// (6 titles with `: `, 2 alias lists with a leading `@`, 3 with `#`, the
+// unquoted `sources: [[[…]]]` rebuild). Synthetic text, same shapes.
+// ---------------------------------------------------------------------------
+
+/** Both parsers on the WHOLE frontmatter block: title/aliases/sources must agree. */
+function expectBothParsersAgree(draft: string, want?: { title?: string; aliases?: string[]; sources?: string[] }) {
+  const end = draft.indexOf("\n---", 3);
+  const block = draft.slice(4, end);
+  const strict = Bun.YAML.parse(block) as Record<string, unknown>; // throws on invalid YAML
+  const ours = parseFrontmatter(draft);
+  for (const key of ["title", "aliases", "sources"] as const) {
+    expect(strict[key] ?? undefined).toEqual(ours[key] ?? undefined);
+  }
+  if (want?.title !== undefined) expect(ours.title).toBe(want.title);
+  if (want?.aliases !== undefined) expect(ours.aliases).toEqual(want.aliases);
+  if (want?.sources !== undefined) expect(ours.sources).toEqual(want.sources);
+}
+
+const fm = (lines: string) => `---\ntype: source\n${lines}\ncreated: 2026-12-11\ntags: [x]\n---\n\n# Body\n\nText.\n`;
+
+describe("normalizeFrontmatterScalars", () => {
+  const colonTitles = [
+    "Weekly Digest: Robots, Rockets, and the Rain Debate",
+    "Checkable Loops: Cost, Cheating, and Adoption Evidence",
+    "Graph tooling, minus the buzz: what moved",
+    "Pod Show EP 283: Swarms and the Slow Takeoff",
+    "Pod Roundup: Pace-Setting, Doe's Exit, and Roe's Delay",
+    "Form Builder Face-Off: Tool A vs Tool B",
+  ];
+  for (const title of colonTitles) {
+    test(`title with ": " → quoted, both parsers read it: ${title}`, () => {
+      const input = fm(`title: ${title}\naliases: [Plain Alias]`);
+      expect(() => Bun.YAML.parse(input.slice(4, input.indexOf("\n---", 3)))).toThrow();
+      const out = normalizeFrontmatterScalars(input);
+      expect(out.cannotQuote).toEqual([]);
+      expectBothParsersAgree(out.draft, { title, aliases: ["Plain Alias"] });
+      // A `'` in the value takes double quotes, otherwise single.
+      expect(out.draft).toContain(title.includes("'") ? `title: "${title}"` : `title: '${title}'`);
+    });
+  }
+
+  test("aliases with a leading @ → only those items quoted", () => {
+    for (const aliases of [
+      ["Helper Agent", "@helper-agent", "Built-in Docs Sub-Agent"],
+      ["Graphy", "@acme/graphy", "Code Graph for Agents"],
+    ]) {
+      const out = normalizeFrontmatterScalars(fm(`title: Plain\naliases: [${aliases.join(", ")}]`));
+      expect(out.draft).toContain(`'${aliases[1]}'`);
+      expect(out.draft).toContain(`[${aliases[0]}, '${aliases[1]}', ${aliases[2]}]`);
+      expectBothParsersAgree(out.draft, { aliases });
+    }
+  });
+
+  test("alias lists holding ` #` → quoted", () => {
+    for (const aliases of [
+      ["Pod Show #310", "Pod Show 310", "Chip Scandal Panel"],
+      ["Pod Show EP 313", "Pod Show #313", "Pod Show 313", "Flight 15 Catch"],
+      ["Pod Show EP 315", "Pod Show #315", "Math Is Cooked"],
+    ]) {
+      const out = normalizeFrontmatterScalars(fm(`title: Plain\naliases: [${aliases.join(", ")}]`));
+      expect(out.cannotQuote).toEqual([]);
+      expectBothParsersAgree(out.draft, { aliases });
+    }
+  });
+
+  test("replaceUnresolvedSourceLinks' rebuild → quoted kept links, then both parsers agree", () => {
+    const idx = {
+      pages: [],
+      resolve: (t: string) => (["Sources — Tools", "Sources — Models"].includes(t) ? ({ title: t } as WikiPageMeta) : undefined),
+    } as unknown as WikiIndex;
+    const input = fm("title: Plain\nsources: [[[Sources — Tools]], [[Sources — Models]], [[Phantom]], https://x.test/a]");
+    const out = replaceUnresolvedSourceLinks(input, { index: idx, urls: ["https://x.test/b"] });
+    expect(out.draft).toContain('sources: [https://x.test/a, "[[Sources — Tools]]", "[[Sources — Models]]", https://x.test/b]');
+    expectBothParsersAgree(out.draft, {
+      sources: ["https://x.test/a", "[[Sources — Tools]]", "[[Sources — Models]]", "https://x.test/b"],
+    });
+  });
+
+  test("an all-resolved `sources:` line written without quotes → the normalizer quotes it", () => {
+    const input = fm("title: Plain\nsources: [[[Sources — Tools]], https://x.test/a, [[Other]]]");
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toContain("sources: ['[[Sources — Tools]]', https://x.test/a, '[[Other]]']");
+    expectBothParsersAgree(out.draft, { sources: ["[[Sources — Tools]]", "https://x.test/a", "[[Other]]"] });
+  });
+
+  test.each([
+    ['The "Best" Tool: A Review', `'The "Best" Tool: A Review'`],
+    ["Episode #7 recap", "'Episode #7 recap'"],
+    ["[WIP] Agent Loops", "'[WIP] Agent Loops'"],
+    ["What changed:", "'What changed:'"],
+    ["Paths like C:\\tmp: a note", "'Paths like C:\\tmp: a note'"],
+    ["@handle on loops", "'@handle on loops'"],
+    ["`code` first", "'`code` first'"],
+    ["1984", "'1984'"],
+  ])("title %p → %p", (title, written) => {
+    const out = normalizeFrontmatterScalars(fm(`title: ${title}`));
+    expect(out.draft).toContain(`title: ${written}\n`);
+    expectBothParsersAgree(out.draft, { title });
+  });
+
+  test("a value no quoting fixes is left alone and reported", () => {
+    const input = fm(`title: Doe's "Law": a note\naliases: [Doe's Law, Other]`);
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toBe(input);
+    expect(out.cannotQuote).toEqual([`title: Doe's "Law": a note`, "aliases: Doe's Law, Other"]);
+  });
+
+  test("the scalar wikilink form `sources: [[Page]]` is left alone and reported", () => {
+    const input = fm("title: Plain\nsources: [[Page]]");
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toBe(input);
+    expect(out.cannotQuote).toEqual(["sources: [[Page]]"]);
+  });
+
+  test("already-quoted titles and alias items are left unchanged; a second run changes nothing", () => {
+    const quoted = fm(`title: "Weekly Digest: Robots"\naliases: ["Pod Show #310", '@helper', Plain]`);
+    expect(normalizeFrontmatterScalars(quoted).draft).toBe(quoted);
+    const once = normalizeFrontmatterScalars(fm("title: A: B\naliases: [@x, y #z, w]\nsources: [[[S]]]")).draft;
+    expect(normalizeFrontmatterScalars(once).draft).toBe(once);
+    expectBothParsersAgree(once, { title: "A: B", aliases: ["@x", "y #z", "w"], sources: ["[[S]]"] });
+  });
+
+  test("a clean page passes byte-identical (URLs in flow lists left bare)", () => {
+    const clean = fm("title: Retrieval-Augmented Generation\naliases: [RAG, Retrieval Augmentation]\nurl: https://x.test/a#frag\nsources: [https://x.test/a#frag, https://x.test/b]");
+    const out = normalizeFrontmatterScalars(clean);
+    expect(out.draft).toBe(clean);
+    expect(out.quoted).toEqual([]);
+    expect(out.cannotQuote).toEqual([]);
+  });
+
+  test("only frontmatter lines are touched — a body `title: A: B` stays", () => {
+    const input = `---\ntype: source\ntitle: Plain\n---\n\ntitle: A: B\n`;
+    expect(normalizeFrontmatterScalars(input).draft).toBe(input);
+  });
+
+  test("stripOwnedAliases after the normalizer keeps the quoting", () => {
+    const owned = { pages: [{ title: "Taken", name: "Taken", aliases: [], relPath: "concepts/Taken.md" }] } as unknown as WikiIndex;
+    const normalized = normalizeFrontmatterScalars(fm("title: Plain\naliases: [Taken, @helper, Pod #3]")).draft;
+    const out = stripOwnedAliases(normalized, { index: owned });
+    expect(out.stripped).toEqual(["Taken"]);
+    expect(out.draft).toContain("aliases: ['@helper', 'Pod #3']");
+    expectBothParsersAgree(out.draft, { aliases: ["@helper", "Pod #3"] });
+  });
+});
+
+describe("pinFrontmatterTitle quotes the title it writes", () => {
+  test("a title with `: ` is written quoted; a plain one bare", () => {
+    const base = fm("title: draft title");
+    const pinned = pinFrontmatterTitle(base, "Weekly Digest: Robots");
+    expect(pinned).toContain("title: 'Weekly Digest: Robots'\n");
+    expectBothParsersAgree(pinned, { title: "Weekly Digest: Robots" });
+    expect(pinFrontmatterTitle(base, "Plain Title")).toContain("title: Plain Title\n");
   });
 });

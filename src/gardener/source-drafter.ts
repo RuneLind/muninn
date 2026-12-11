@@ -35,6 +35,7 @@ import {
   hasForbiddenBasename,
   isHttpUrl,
   normalizeDraftOutput,
+  normalizeFrontmatterScalars,
   pinFrontmatterTitle,
   pinFrontmatterUrl,
   replaceUnresolvedSourceLinks,
@@ -945,6 +946,8 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
         // model output, before the persist-time alias strip and url pin run.
         draftText = keepCurrentFrontmatter(update.currentText, draftText);
       }
+      // Creates and updates alike: quote what a strict YAML parser would misread.
+      draftText = normalizeFrontmatterScalars(draftText).draft;
 
       const stem = sanitizeFilename(title);
       if (!stem)
