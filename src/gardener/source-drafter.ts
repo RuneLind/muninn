@@ -35,6 +35,7 @@ import {
   hasForbiddenBasename,
   isHttpUrl,
   normalizeDraftOutput,
+  normalizeFrontmatterScalars,
   pinFrontmatterTitle,
   pinFrontmatterUrl,
   replaceUnresolvedSourceLinks,
@@ -945,6 +946,12 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
         // model output, before the persist-time alias strip and url pin run.
         draftText = keepCurrentFrontmatter(update.currentText, draftText);
       }
+      // Creates and updates alike: quote what a strict YAML parser would misread.
+      draftText = normalizeFrontmatterScalars(draftText, {
+        log,
+        props: { botName, topic: topicKey },
+        relinkPending: true,
+      }).draft;
 
       const stem = sanitizeFilename(title);
       if (!stem)
@@ -1029,6 +1036,13 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
       : dealiased.draft;
     const sourceUrls = isHttpUrl(groundTruthUrl) ? [groundTruthUrl] : [];
     const relinked = replaceUnresolvedSourceLinks(pinned, { index, urls: sourceUrls });
+    if (relinked.unwritable.length > 0) {
+      log.warn("Source draft for {topic}: left out source(s) no YAML quoting holds: {values}", {
+        botName,
+        topic: topicKey,
+        values: relinked.unwritable.join(" | "),
+      });
+    }
 
     let containedDraft = relinked.draft;
     let containedLinks: string[] = [];
@@ -1052,7 +1066,9 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
     // The block goes on after persist-time containment, which therefore never
     // de-links inside it; the apply-time pass (`containDraftBodyLinks` in
     // `apply.ts`) reads the whole persisted draft, block included (D6).
-    const persistedDraft = factcheck ? appendFactcheckBlock(finalDraft, factcheck) : finalDraft;
+    // Second normalizer pass over what the relink step wrote into `sources:`.
+    const settledDraft = normalizeFrontmatterScalars(finalDraft, { log, props: { botName, topic: topicKey } }).draft;
+    const persistedDraft = factcheck ? appendFactcheckBlock(settledDraft, factcheck) : settledDraft;
 
     const row = await deps.insertProposal({
       botName,

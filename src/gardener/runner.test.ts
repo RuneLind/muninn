@@ -657,6 +657,29 @@ describe("runGardener — progress + soft cancel", () => {
     expect(totals).toContain(2); // the pre-loop emit carried the real total
   });
 
+  test("onProgress throwing after an insert is contained; the next cluster still drafts and persists", async () => {
+    let draftCalls = 0;
+    let thrown = 0;
+    const { deps, inserted } = makeTwoClusterDeps({
+      callDraft: async () => {
+        draftCalls += 1;
+        return validDraft();
+      },
+      onProgress: (p) => {
+        if (p.stage === "drafting" && p.draftsDone === 1 && thrown === 0) {
+          thrown += 1;
+          throw new Error("progress hook down");
+        }
+      },
+    });
+    const alerts = await runGardener(deps);
+    expect(thrown).toBe(1);
+    expect(draftCalls).toBe(2);
+    expect(inserted).toHaveLength(2);
+    // The row inserted before the throw still counts toward the alert.
+    expect(alerts[0]!.id).toBe("wiki-gardener:1,2");
+  });
+
   test("all three seams omitted → identical behavior (one proposal, one alert)", async () => {
     const { deps, inserted } = makeTwoClusterDeps();
     const alerts = await runGardener(deps);

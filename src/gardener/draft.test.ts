@@ -13,9 +13,14 @@ import {
   containBodyLinks,
   containDraftBodyLinks,
   pinFrontmatterUrl,
+  pinFrontmatterTitle,
+  normalizeFrontmatterScalars,
+  flowItems,
+  flowItemValue,
   WIKI_CONVENTIONS_DIGEST,
 } from "./draft.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
+import { parseFrontmatter } from "../wiki/store.ts";
 import type { Cluster, HarvestedDoc } from "./types.ts";
 
 const WIKI = "/tmp/wiki-root";
@@ -288,7 +293,7 @@ describe("replaceUnresolvedSourceLinks", () => {
     );
     expect(out.replaced).toEqual(["Phantom"]);
     // keep.me already present (not duplicated); new.url appended; Phantom gone.
-    expect(out.draft).toContain("sources: [https://keep.me, [[Real Page]], https://new.url]");
+    expect(out.draft).toContain("sources: [https://keep.me, \"[[Real Page]]\", https://new.url]");
   });
 
   test("null index → every wikilink is unresolved (no wiki ⇒ broken ref)", () => {
@@ -317,7 +322,7 @@ describe("replaceUnresolvedSourceLinks", () => {
     );
     expect(out.replaced).toEqual(["Phantom"]);
     // Re-serialized without the display label, but the valid citation is kept.
-    expect(out.draft).toContain("sources: [[[Real Page]], https://a.com/x]");
+    expect(out.draft).toContain("sources: [\"[[Real Page]]\", https://a.com/x]");
   });
 
   test("multi-link scalar list `[[A]], [[B]]` replaces both phantoms", () => {
@@ -371,7 +376,7 @@ describe("replaceUnresolvedSourceLinks", () => {
     expect(out.replaced).toEqual(["Phantom"]);
     expect(out.droppedLiterals).toEqual(["file:///Users/rune/x.md"]);
     // file:// gone; resolved wikilink kept; phantom replaced by the backfill URL.
-    expect(out.draft).toContain("sources: [[[Real Page]], https://backfill.url]");
+    expect(out.draft).toContain("sources: [\"[[Real Page]]\", https://backfill.url]");
     expect(out.draft).not.toContain("file://");
   });
 });
@@ -615,5 +620,681 @@ describe("stripOwnedAliases", () => {
     expect(out.draft).toContain("aliases: [Fresh]");
     expect(out.draft).toContain("aliases: []");
     expect(out.draft).not.toContain("aliases: [Taken]");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// normalizeFrontmatterScalars — shapes measured 2026-12-11 on a live wiki
+// (6 titles with `: `, 2 alias lists with a leading `@`, 3 with `#`, the
+// unquoted `sources: [[[…]]]` rebuild). Synthetic text, same shapes.
+// ---------------------------------------------------------------------------
+
+/** Both parsers on the WHOLE frontmatter block: title/aliases/sources must agree. */
+function expectBothParsersAgree(draft: string, want?: { title?: string; aliases?: string[]; sources?: string[] }) {
+  const end = draft.indexOf("\n---", 3);
+  const block = draft.slice(4, end);
+  const strict = Bun.YAML.parse(block) as Record<string, unknown>; // throws on invalid YAML
+  const ours = parseFrontmatter(draft);
+  for (const key of ["title", "aliases", "sources"] as const) {
+    expect(strict[key] ?? undefined).toEqual(ours[key] ?? undefined);
+  }
+  if (want?.title !== undefined) expect(ours.title).toBe(want.title);
+  if (want?.aliases !== undefined) expect(ours.aliases).toEqual(want.aliases);
+  if (want?.sources !== undefined) expect(ours.sources).toEqual(want.sources);
+}
+
+const fm = (lines: string) => `---\ntype: source\n${lines}\ncreated: 2026-12-11\ntags: [x]\n---\n\n# Body\n\nText.\n`;
+
+describe("normalizeFrontmatterScalars", () => {
+  const colonTitles = [
+    "Weekly Digest: Robots, Rockets, and the Rain Debate",
+    "Checkable Loops: Cost, Cheating, and Adoption Evidence",
+    "Graph tooling, minus the buzz: what moved",
+    "Pod Show EP 283: Swarms and the Slow Takeoff",
+    "Pod Roundup: Pace-Setting, Doe's Exit, and Roe's Delay",
+    "Form Builder Face-Off: Tool A vs Tool B",
+  ];
+  for (const title of colonTitles) {
+    test(`title with ": " → quoted, both parsers read it: ${title}`, () => {
+      const input = fm(`title: ${title}\naliases: [Plain Alias]`);
+      expect(() => Bun.YAML.parse(input.slice(4, input.indexOf("\n---", 3)))).toThrow();
+      const out = normalizeFrontmatterScalars(input);
+      expect(out.cannotQuote).toEqual([]);
+      expectBothParsersAgree(out.draft, { title, aliases: ["Plain Alias"] });
+      // A `'` in the value takes double quotes, otherwise single.
+      expect(out.draft).toContain(title.includes("'") ? `title: "${title}"` : `title: '${title}'`);
+    });
+  }
+
+  test("aliases with a leading @ → only those items quoted", () => {
+    for (const aliases of [
+      ["Helper Agent", "@helper-agent", "Built-in Docs Sub-Agent"],
+      ["Graphy", "@acme/graphy", "Code Graph for Agents"],
+    ]) {
+      const out = normalizeFrontmatterScalars(fm(`title: Plain\naliases: [${aliases.join(", ")}]`));
+      expect(out.draft).toContain(`'${aliases[1]}'`);
+      expect(out.draft).toContain(`[${aliases[0]}, '${aliases[1]}', ${aliases[2]}]`);
+      expectBothParsersAgree(out.draft, { aliases });
+    }
+  });
+
+  test("alias lists holding ` #` → quoted", () => {
+    for (const aliases of [
+      ["Pod Show #310", "Pod Show 310", "Chip Scandal Panel"],
+      ["Pod Show EP 313", "Pod Show #313", "Pod Show 313", "Flight 15 Catch"],
+      ["Pod Show EP 315", "Pod Show #315", "Math Is Cooked"],
+    ]) {
+      const out = normalizeFrontmatterScalars(fm(`title: Plain\naliases: [${aliases.join(", ")}]`));
+      expect(out.cannotQuote).toEqual([]);
+      expectBothParsersAgree(out.draft, { aliases });
+    }
+  });
+
+  test("replaceUnresolvedSourceLinks' rebuild → quoted kept links, then both parsers agree", () => {
+    const idx = {
+      pages: [],
+      resolve: (t: string) => (["Sources — Tools", "Sources — Models"].includes(t) ? ({ title: t } as WikiPageMeta) : undefined),
+    } as unknown as WikiIndex;
+    const input = fm("title: Plain\nsources: [[[Sources — Tools]], [[Sources — Models]], [[Phantom]], https://x.test/a]");
+    const out = replaceUnresolvedSourceLinks(input, { index: idx, urls: ["https://x.test/b"] });
+    expect(out.draft).toContain('sources: [https://x.test/a, "[[Sources — Tools]]", "[[Sources — Models]]", https://x.test/b]');
+    expectBothParsersAgree(out.draft, {
+      sources: ["https://x.test/a", "[[Sources — Tools]]", "[[Sources — Models]]", "https://x.test/b"],
+    });
+  });
+
+  test("an all-resolved `sources:` line written without quotes → the normalizer quotes it", () => {
+    const input = fm("title: Plain\nsources: [[[Sources — Tools]], https://x.test/a, [[Other]]]");
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toContain("sources: ['[[Sources — Tools]]', https://x.test/a, '[[Other]]']");
+    expectBothParsersAgree(out.draft, { sources: ["[[Sources — Tools]]", "https://x.test/a", "[[Other]]"] });
+  });
+
+  test.each([
+    ['The "Best" Tool: A Review', `'The "Best" Tool: A Review'`],
+    ["Episode #7 recap", "'Episode #7 recap'"],
+    ["[WIP] Agent Loops", "'[WIP] Agent Loops'"],
+    ["What changed:", "'What changed:'"],
+    ["Paths like C:\\tmp: a note", "'Paths like C:\\tmp: a note'"],
+    ["@handle on loops", "'@handle on loops'"],
+    ["`code` first", "'`code` first'"],
+    ["1984", "'1984'"],
+  ])("title %p → %p", (title, written) => {
+    const out = normalizeFrontmatterScalars(fm(`title: ${title}`));
+    expect(out.draft).toContain(`title: ${written}\n`);
+    expectBothParsersAgree(out.draft, { title });
+  });
+
+  test("a value no quoting fixes is left alone and reported", () => {
+    const input = fm(`title: Doe's "Law": a note\naliases: [Doe's Law, Other]`);
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toBe(input);
+    expect(out.cannotQuote).toEqual([`title: Doe's "Law": a note`, "aliases: Doe's Law, Other"]);
+  });
+
+  test("the scalar wikilink form `sources: [[Page]]` is left for the relink step on the first pass", () => {
+    const input = fm("title: Plain\nsources: [[Page]]");
+    const out = normalizeFrontmatterScalars(input, { relinkPending: true });
+    expect(out.draft).toBe(input);
+    expect(out.deferred).toEqual(["sources: [[Page]]"]);
+    expect(out.cannotQuote).toEqual([]);
+  });
+
+  test("already-quoted titles and alias items are left unchanged; a second run changes nothing", () => {
+    const quoted = fm(`title: "Weekly Digest: Robots"\naliases: ["Pod Show #310", '@helper', Plain]`);
+    expect(normalizeFrontmatterScalars(quoted).draft).toBe(quoted);
+    const once = normalizeFrontmatterScalars(fm("title: A: B\naliases: [@x, y #z, w]\nsources: [[[S]]]")).draft;
+    expect(normalizeFrontmatterScalars(once).draft).toBe(once);
+    expectBothParsersAgree(once, { title: "A: B", aliases: ["@x", "y #z", "w"], sources: ["[[S]]"] });
+  });
+
+  test("a clean page passes byte-identical (URLs in flow lists left bare)", () => {
+    const clean = fm("title: Retrieval-Augmented Generation\naliases: [RAG, Retrieval Augmentation]\nurl: https://x.test/a#frag\nsources: [https://x.test/a#frag, https://x.test/b]");
+    const out = normalizeFrontmatterScalars(clean);
+    expect(out.draft).toBe(clean);
+    expect(out.quoted).toEqual([]);
+    expect(out.cannotQuote).toEqual([]);
+  });
+
+  test("only frontmatter lines are touched — a body `title: A: B` stays", () => {
+    const input = `---\ntype: source\ntitle: Plain\n---\n\ntitle: A: B\n`;
+    expect(normalizeFrontmatterScalars(input).draft).toBe(input);
+  });
+
+  test("stripOwnedAliases after the normalizer keeps the quoting", () => {
+    const owned = { pages: [{ title: "Taken", name: "Taken", aliases: [], relPath: "concepts/Taken.md" }] } as unknown as WikiIndex;
+    const normalized = normalizeFrontmatterScalars(fm("title: Plain\naliases: [Taken, @helper, Pod #3]")).draft;
+    const out = stripOwnedAliases(normalized, { index: owned });
+    expect(out.stripped).toEqual(["Taken"]);
+    expect(out.draft).toContain("aliases: ['@helper', 'Pod #3']");
+    expectBothParsersAgree(out.draft, { aliases: ["@helper", "Pod #3"] });
+  });
+});
+
+describe("pinFrontmatterTitle quotes the title it writes", () => {
+  test("a title with `: ` is written quoted; a plain one bare", () => {
+    const base = fm("title: draft title");
+    const pinned = pinFrontmatterTitle(base, "Weekly Digest: Robots");
+    expect(pinned).toContain("title: 'Weekly Digest: Robots'\n");
+    expectBothParsersAgree(pinned, { title: "Weekly Digest: Robots" });
+    expect(pinFrontmatterTitle(base, "Plain Title")).toContain("title: Plain Title\n");
+  });
+});
+
+describe("normalizeFrontmatterScalars — wrapped values and the multi-link scalar (fix round 1)", () => {
+  /** muninn's reading of title/aliases must not move; the result agrees under
+   *  both parsers or names the key in cannotQuote. */
+  function expectSettled(input: string) {
+    const out = normalizeFrontmatterScalars(input);
+    const before = parseFrontmatter(input);
+    const after = parseFrontmatter(out.draft);
+    for (const key of ["title", "aliases", "sources"] as const) expect(after[key]).toEqual(before[key]!);
+    const block = out.draft.slice(4, out.draft.indexOf("\n---", 3));
+    let strict: Record<string, unknown> | undefined;
+    try {
+      strict = Bun.YAML.parse(block) as Record<string, unknown>;
+    } catch {
+      strict = undefined;
+    }
+    for (const key of ["title", "aliases", "sources"] as const) {
+      const agrees = strict !== undefined && JSON.stringify(strict[key] ?? null) === JSON.stringify(after[key] ?? null);
+      if (!agrees) expect(out.cannotQuote.some((c) => c.startsWith(`${key}: `))).toBe(true);
+    }
+    return out;
+  }
+
+  test.each([
+    [`title: 'It's here'`, "It's here"],
+    [`title: "Foo" vs "Bar"`, 'Foo" vs "Bar'],
+    [`title: 'a' and 'b'`, "a' and 'b"],
+    [`title: "The "X" Effect"`, 'The "X" Effect'],
+    [`title: "C:\\new \\u0041 path"`, "C:\\new \\u0041 path"],
+    [`title: "claude-usage — "last hour by model" panel, and the pivot to project×model"`, 'claude-usage — "last hour by model" panel, and the pivot to project×model'],
+  ])("wrapped title %p is re-quoted from muninn's reading %p", (line, want) => {
+    const out = expectSettled(fm(line));
+    expect(out.cannotQuote).toEqual([]);
+    expectBothParsersAgree(out.draft, { title: want });
+    expect(normalizeFrontmatterScalars(out.draft).draft).toBe(out.draft);
+  });
+
+  test.each([
+    [`aliases: ["A "b"", c]`, ["A b", "c"]],
+    [`aliases: ['x''y']`, ["xy"]],
+  ])("wrapped alias items %p are re-quoted from muninn's reading", (line, want) => {
+    const out = expectSettled(fm(`title: Plain\n${line}`));
+    expect(out.cannotQuote).toEqual([]);
+    expectBothParsersAgree(out.draft, { aliases: want });
+    expect(normalizeFrontmatterScalars(out.draft).draft).toBe(out.draft);
+  });
+
+  test("a wrapped value both parsers agree on is skipped byte for byte", () => {
+    const input = fm(`title: "Weekly Digest: Robots"\naliases: ["Pod Show #310", '@helper', Plain]`);
+    const out = normalizeFrontmatterScalars(input);
+    expect(out.draft).toBe(input);
+    expect(out.quoted).toEqual([]);
+  });
+
+  test("the multi-link scalar `sources: [[A]], [[B]]` is left for the relink step", () => {
+    for (const raw of ["[[A]], [[B]]", "[[A|x]], [[B|y]]", "[[A]], [[B]], [[C]]"]) {
+      const input = fm(`title: Plain\nsources: ${raw}`);
+      const out = normalizeFrontmatterScalars(input, { relinkPending: true });
+      expect(out.draft).toBe(input);
+      const relinked = replaceUnresolvedSourceLinks(out.draft, { index: null, urls: ["https://u.test/1"] });
+      expect(relinked.replaced).toEqual(raw.match(/\[\[([^|\]]+)/g)!.map((s) => s.slice(2)));
+      expect(relinked.draft).toContain("sources: [https://u.test/1]\n");
+    }
+  });
+});
+
+describe("normalizeFrontmatterScalars — every covered line settles (fix round 1 batch 2)", () => {
+  /** A covered line as a one-line block: strict YAML reads exactly `{key: muninn's reading}`. */
+  function lineAgrees(line: string): boolean {
+    const key = line.match(/^(\w+):/)![1]!;
+    let strict: unknown;
+    try {
+      strict = Bun.YAML.parse(line);
+    } catch {
+      return false;
+    }
+    return JSON.stringify(strict) === JSON.stringify({ [key]: parseFrontmatter(`---\n${line}\n---\n`)[key] });
+  }
+
+  function run(line: string) {
+    const key = line.match(/^(\w+):/)![1]!;
+    const warns: string[] = [];
+    const input = fm(line);
+    const out = normalizeFrontmatterScalars(input, { log: { warn: ((_m: string, p?: Record<string, unknown>) => void warns.push(String(p?.values))) as never } });
+    const outLine = out.draft.split("\n").find((l) => l.startsWith(`${key}:`))!;
+    // muninn's reading never moves.
+    expect(parseFrontmatter(out.draft)[key]).toEqual(parseFrontmatter(input)[key]!);
+    const reported = out.cannotQuote.some((c) => c.startsWith(`${key}: `));
+    if (!lineAgrees(outLine)) {
+      expect(reported).toBe(true);
+      expect(warns.some((w) => w.includes(`${key}: `))).toBe(true);
+      expect(out.quoted.filter((q) => q.startsWith(`${key}: `))).toEqual([]);
+    }
+    return { out, outLine, reported };
+  }
+
+  test.each([
+    ["aliases: [a, , b]"],
+    ["title: [WIP] Foo [beta]"],
+  ])("%p, which no rewrite keeps muninn's reading for, is reported", (line) => {
+    const { out, outLine, reported } = run(line);
+    expect(outLine).toBe(line);
+    expect(reported).toBe(true);
+    expect(out.quoted).toEqual([]);
+  });
+
+  test.each([
+    ["title:@foo", "title: '@foo'"],
+    ["title:Foo: bar", "title: 'Foo: bar'"],
+    ["title:Foo", "title: Foo"],
+    ["aliases:[@x, y]", "aliases: ['@x', y]"],
+  ])("a key with no gap after its colon is rewritten as `key: `: %p", (line, want) => {
+    const { out, outLine } = run(line);
+    expect(outLine).toBe(want);
+    expect(lineAgrees(outLine)).toBe(true);
+    expect(out.cannotQuote).toEqual([]);
+  });
+
+  // The class: every gap × value × key either agrees as a line or is reported.
+  const values = [
+    "Foo", "@foo", "Foo: bar", "a #b", "x:", "- y", "{a}", "&anc", "*ref", "!tag", "|", ">", "%x", "`tick`", "1984",
+    "'q'", `"d"`, "Rune's Law", "[WIP] Foo [beta]", "[a, , b]", "[@x, y]", "[a, [b, c]]", "[2,500]", "[Rune's Law, X]",
+    "[a: b]", "[a #b, c]", "[,]", "[a,]", "[{x}]",
+  ];
+  for (const key of ["title", "aliases", "sources"]) {
+    for (const gap of ["", " ", "  ", "\t"]) {
+      test(`${key} gap ${JSON.stringify(gap)}: each value agrees as a line or is reported`, () => {
+        for (const v of values) run(`${key}:${gap}${v}`);
+      });
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Fix round 2: the relink rebuild never merges or drops an item; the scalar
+// wikilink skip is `sources:`-only and first-pass-only; a covered line holding
+// a JS line terminator (U+2028, U+2029, a lone \r) is matched, not skipped.
+// ---------------------------------------------------------------------------
+
+describe("fix round 2", () => {
+  const resolving = (targets: string[]) =>
+    ({ pages: [], resolve: (t: string) => (targets.includes(t) ? ({ title: t } as WikiPageMeta) : undefined) }) as unknown as WikiIndex;
+  const sourcesLine = (draft: string) => draft.split("\n").find((l) => l.startsWith("sources:"))!;
+  /** The `sources:` line alone, both parsers: muninn's list, and whether YAML reads the same. */
+  function readSources(draft: string): { ours: unknown; yamlAgrees: boolean } {
+    const line = sourcesLine(draft);
+    const ours = parseFrontmatter(`---\n${line}\n---\n`).sources;
+    let y: unknown;
+    try {
+      y = (Bun.YAML.parse(line) as Record<string, unknown>).sources;
+    } catch {
+      y = Symbol("throw");
+    }
+    return { ours, yamlAgrees: JSON.stringify(y) === JSON.stringify(ours) };
+  }
+
+  describe("finding 1 — replaceUnresolvedSourceLinks' rebuilt items stay apart", () => {
+    test("an appended URL no quoting holds is dropped and reported, not written raw mid-list", () => {
+      const out = replaceUnresolvedSourceLinks(fm("title: Plain\nsources: [[[Gone]]]"), {
+        index: null,
+        urls: [`https://e.com/a"b's`, "https://u/2"],
+      });
+      expect(readSources(out.draft)).toEqual({ ours: ["https://u/2"], yamlAgrees: true });
+      expect(out.unwritable).toEqual([`https://e.com/a"b's`]);
+    });
+
+    test("two resolved links no quoting holds do not swallow each other", () => {
+      const out = replaceUnresolvedSourceLinks(fm(`title: Plain\nsources: [[[A's "x"]], [[B's "y"]], [[Gone]]]`), {
+        index: resolving([`A's "x"`, `B's "y"`]),
+        urls: ["https://u/1"],
+      });
+      expect(readSources(out.draft)).toEqual({ ours: ["https://u/1"], yamlAgrees: true });
+      expect(out.unwritable).toEqual([`[[A's "x"]]`, `[[B's "y"]]`]);
+    });
+
+    test("a kept URL holding a quote does not take the items after it", () => {
+      const out = replaceUnresolvedSourceLinks(fm(`title: Plain\nsources: [https://e.com/a"b, https://u/2, [[Gone]]]`), {
+        index: null,
+        urls: ["https://u/1"],
+      });
+      expect(readSources(out.draft)).toEqual({ ours: [`https://e.com/a"b`, "https://u/2", "https://u/1"], yamlAgrees: true });
+    });
+
+    // The class: every mix of kept URLs, resolved/unresolved links and appended
+    // URLs, nasty characters included — each intended value is one item of its
+    // own under both parsers, or reported as unwritable; nothing else.
+    const urlVals = ["https://a/1", "https://a/it's", `https://a/"q"`, `https://a/x"y's`, "https://a/c,d", "https://a/b\\c", "https://a/b #c"];
+    const targets = ["P", "P's", `P "q"`, `P's "q"`, "P\\x", "P, Q", "P #c"];
+    test("every rebuilt item reads as itself under both parsers, or is reported", () => {
+      let cases = 0;
+      for (const kept of [[], [urlVals[0]!], [urlVals[1]!], [urlVals[2]!]]) {
+        for (const t1 of targets) {
+          for (const t2 of targets) {
+            for (const appended of [[urlVals[3]!, urlVals[0]!], [urlVals[4]!, urlVals[5]!], [urlVals[6]!, urlVals[2]!]]) {
+              const raw = [
+                ...kept.map((u) => (u.includes("'") ? `"${u}"` : `'${u}'`)),
+                `[[${t1}]]`,
+                `[[${t2}]]`,
+                "[[Gone]]",
+              ].join(", ");
+              const idx = resolving([t1, t2]);
+              const out = replaceUnresolvedSourceLinks(fm(`title: Plain\nsources: [${raw}]`), { index: idx, urls: appended });
+              const want = [...new Set([...kept, `[[${t1}]]`, `[[${t2}]]`, ...appended])];
+              const { ours, yamlAgrees } = readSources(out.draft);
+              expect(yamlAgrees).toBe(true);
+              const read = ours as string[];
+              expect([...read, ...out.unwritable].sort()).toEqual([...want].sort());
+              cases++;
+            }
+          }
+        }
+      }
+      expect(cases).toBe(4 * targets.length * targets.length * 3);
+    });
+  });
+
+  describe("finding 2 — only the `sources:` wikilink scalar is skipped, and only before the relink", () => {
+    test.each([
+      ["aliases: [[Foo], Bar]", "aliases: ['[Foo]', Bar]", ["[Foo]", "Bar"]],
+      ["aliases: [[A]], [[B]]", "aliases: ['[A]]', '[[B]']", ["[A]]", "[[B]"]],
+    ])("%p is normalized on either pass", (line, written, aliases) => {
+      for (const relinkPending of [false, true]) {
+        const out = normalizeFrontmatterScalars(fm(`title: Plain\n${line}`), { relinkPending });
+        expect(out.draft).toContain(`${written}\n`);
+        expectBothParsersAgree(out.draft, { aliases });
+      }
+    });
+
+    test("`sources: [[A], https://x]` is not a wikilink form and is normalized on the first pass", () => {
+      const out = normalizeFrontmatterScalars(fm("title: Plain\nsources: [[A], https://x.test/a]"), { relinkPending: true });
+      expect(out.draft).toContain("sources: ['[A]', https://x.test/a]\n");
+      expectBothParsersAgree(out.draft, { sources: ["[A]", "https://x.test/a"] });
+    });
+
+    test("the scalar wikilink forms are deferred, unlogged, on the first pass and settled on the second", () => {
+      for (const raw of ["[[A]]", "[[A]], [[B]]", "[[A|x]], [[B|y]]", "[[A]], [[B]], [[C]]"]) {
+        const input = fm(`title: Plain\nsources: ${raw}`);
+        const warns: string[] = [];
+        const first = normalizeFrontmatterScalars(input, { relinkPending: true, log: { warn: (() => void warns.push("w")) as never } });
+        expect(first.draft).toBe(input);
+        expect(first.deferred).toEqual([`sources: ${raw}`]);
+        expect(first.cannotQuote).toEqual([]);
+        expect(warns).toEqual([]);
+        // Every link resolves: the relink keeps the line raw, so the second pass must settle it.
+        const relinked = replaceUnresolvedSourceLinks(first.draft, { index: resolving(["A", "B"]), urls: [] });
+        const second = normalizeFrontmatterScalars(relinked.draft);
+        expect(second.deferred).toEqual([]);
+        expect(parseFrontmatter(second.draft).sources).toEqual(parseFrontmatter(relinked.draft).sources!);
+        const { yamlAgrees } = readSources(second.draft);
+        expect(yamlAgrees || second.cannotQuote.some((c) => c.startsWith("sources: "))).toBe(true);
+      }
+    });
+
+    // The class: a `[`-led value under every key and both passes agrees, is
+    // reported, or (first pass, `sources:` wikilink scalar only) is deferred.
+    const fixable = ["[[A]]", "[[A]], [[B]]", "[[A], B]", "[[A|b]]", "[[A], [B]]", "[[x, y]]", "[[[A]]]"];
+    const bracketLed = ["[[A]]", "[[A]], [[B]]", "[[A], B]", "[[A]], x", "[[A|b]]", "[[[A]]]", "[[A], [B]]", "[[A]] tail", "[[x, y]]", "[[A]], [[B"];
+    test("every `[[`-led value under every key, both passes: agrees, reported, or deferred as a sources wikilink scalar", () => {
+      for (const key of ["title", "aliases", "sources"]) {
+        for (const v of bracketLed) {
+          for (const relinkPending of [false, true]) {
+            const line = `${key}: ${v}`;
+            const input = fm(line);
+            const out = normalizeFrontmatterScalars(input, { relinkPending });
+            const outLine = out.draft.split("\n").find((l) => l.startsWith(`${key}:`))!;
+            expect(parseFrontmatter(out.draft)[key]).toEqual(parseFrontmatter(input)[key]!);
+            const wikilinkScalar = key === "sources" && /^\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/.test(v) && v.endsWith("]");
+            const deferred = out.deferred ?? [];
+            let agrees = false;
+            try {
+              agrees = JSON.stringify(Bun.YAML.parse(outLine)) === JSON.stringify({ [key]: parseFrontmatter(out.draft)[key] });
+            } catch {}
+            // A list-key value ac94b184 quoted item by item must agree when not deferred.
+            if (key !== "title" && fixable.includes(v) && !(relinkPending && wikilinkScalar)) expect(agrees).toBe(true);
+            expect(deferred.length > 0).toBe(relinkPending && wikilinkScalar);
+            if (deferred.length > 0) continue;
+            expect(agrees || out.cannotQuote.some((c) => c.startsWith(`${key}: `))).toBe(true);
+          }
+        }
+      }
+    });
+  });
+
+  describe("finding 3 — a covered line holding a JS line terminator is matched", () => {
+    function settled(line: string) {
+      const key = line.match(/^(\w+):/)![1]!;
+      const warns: string[] = [];
+      const input = fm(line);
+      const out = normalizeFrontmatterScalars(input, {
+        log: { warn: ((_m: string, p?: Record<string, unknown>) => void warns.push(String(p?.values))) as never },
+      });
+      expect(parseFrontmatter(out.draft)[key]).toEqual(parseFrontmatter(input)[key]!);
+      const outLine = out.draft.split("\n").find((l) => l.startsWith(`${key}:`))!;
+      let agrees = false;
+      try {
+        agrees = JSON.stringify(Bun.YAML.parse(outLine)) === JSON.stringify({ [key]: parseFrontmatter(out.draft)[key] });
+      } catch {}
+      if (!agrees) {
+        expect(out.cannotQuote.some((c) => c.startsWith(`${key}: `))).toBe(true);
+        expect(warns.some((w) => w.includes(`${key}: `))).toBe(true);
+      }
+      return { out, agrees };
+    }
+
+    test.each([["title: x y"], ["title: x "], ["title: a\rb"], ["title: a\r\r"], ["aliases: [a b, c]"]])(
+      "%p (muninn drops the key) is reported",
+      (line) => {
+        const { out, agrees } = settled(line);
+        expect(agrees).toBe(false);
+        expect(out.cannotQuote.length).toBe(1);
+      },
+    );
+
+    test("every key × terminator × position agrees or is reported", () => {
+      for (const key of ["title", "aliases", "sources"]) {
+        for (const t of [" ", " ", "\r"]) {
+          for (const v of [`x${t}y`, `x${t}`, `${t}x`, `[a${t}b, c]`, `[a, b]${t}`, `'a${t}b'`, `@x${t}y`]) {
+            for (const gap of [" ", ""]) settled(`${key}:${gap}${v}`);
+          }
+        }
+      }
+    });
+  });
+});
+
+describe("fix round 2 batch 2 — the title guard and a non-standard gap", () => {
+  const quiet = { log: { warn() {} } as never };
+
+  // muninn reads these with a leading or trailing space; `yamlSafeScalar` trims,
+  // so the quoting it offers reads differently. The title branch's guard and the
+  // closing check's `quoted` undo each keep the line out of `quoted`.
+  test.each([[`title: ' a' b'`], [`title: "x" y "`]])("%p stays unchanged and is reported", (line) => {
+    const input = fm(line);
+    const out = normalizeFrontmatterScalars(input, quiet);
+    expect(out.draft).toBe(input);
+    expect(out.cannotQuote).toEqual([line]);
+    expect(out.quoted).toEqual([]);
+    expect(parseFrontmatter(out.draft).title).toBe(parseFrontmatter(input).title!);
+  });
+
+  // A line both parsers already read the same keeps its own gap byte for byte.
+  test.each([
+    ["title:  Foo"],
+    ["title:\tFoo"],
+    ["aliases:  [Foo, Bar]"],
+    ["aliases:\t[Foo, Bar]"],
+    ["sources:  [https://a.test/1]"],
+    ["sources:\t[https://a.test/1]"],
+  ])("%p is kept byte-identical", (line) => {
+    const input = fm(line);
+    const out = normalizeFrontmatterScalars(input, quiet);
+    expect(out.draft).toBe(input);
+    expect(out.quoted).toEqual([]);
+    expect(out.cannotQuote).toEqual([]);
+  });
+});
+
+// The relink's item cut, enumerated over the grammar of a flow-list item (class
+// check, fix round 2 batch 2). `flowItems` + `flowItemValue` must cut and read
+// a line exactly as Bun.YAML does whenever YAML reads it as a list of strings;
+// on every line, the full pipeline (first pass, relink with a null index, second
+// pass) keeps each item or reports it whole, and reports no fragment.
+describe("flowItems — the relink's item cut, enumerated", () => {
+  type Spec = { text: string; parts: string[]; link?: string };
+  const bare = (text: string, parts = [text.trim()]): Spec => ({ text, parts });
+  const link = (text: string, target: string): Spec => ({ text, parts: [], link: target });
+  const SPECS: Spec[] = [
+    bare("https://a/1"),
+    bare("x"),
+    bare("file:///x"),
+    bare(" https://a/sp "),
+    bare(""),
+    bare("https://a/b,c", ["https://a/b", "c"]),
+    bare("https://a/[b]"),
+    bare("https://a/b["),
+    bare("https://a/b]"),
+    bare("https://a/{b}"),
+    bare("https://a/b #c"),
+    bare("https://a/b#c"),
+    bare("https://a/b: c"),
+    bare("https://a/b:c"),
+    bare("https://a/it's"),
+    bare('https://a/a"b'),
+    bare("'https://a/q'"),
+    bare("'https://a/it''s'"),
+    bare("'https://a/it''s,x'"),
+    bare("'https://a/x,y'"),
+    bare("' https://a/s '"),
+    bare("'file:///x,y'"),
+    bare("'a'b"),
+    bare('"https://a/d"'),
+    bare('"https://a/x,y"'),
+    bare('"https://a/a\\"b"'),
+    bare('"https://a/a\\\\b"'),
+    bare('"https://a/a\\nb"'),
+    bare('"https://a/\\x41"'),
+    bare('"https://a/\\u00e9"'),
+    bare('"https://a/é"'),
+    bare('"https://a/\\q"'),
+    bare(`"https://a/it's"`),
+    bare('"https://a/a\\"b,c"'),
+    bare("https://a/nb\u00a0", ["https://a/nb\u00a0"]),
+    bare("['x]', y]"),
+    bare("{a: 'x}, y'}"),
+    link("[[Gone]]", "Gone"),
+    link("[[Gone|label]]", "Gone"),
+    link('"[[Gone2]]"', "Gone2"),
+    link("[[x, y]]", "x, y"),
+  ];
+  const THIRD = [SPECS[0]!, SPECS[19]!, SPECS.find((s) => s.link === "Gone")!];
+  const lists: Spec[][] = [];
+  for (const a of SPECS) {
+    lists.push([a]);
+    for (const b of SPECS) {
+      lists.push([a, b]);
+      for (const c of THIRD) lists.push([a, b, c]);
+    }
+  }
+  const quiet = { log: { warn() {} } as never };
+  const one = (v: unknown): string | undefined => (Array.isArray(v) && v.length === 1 && typeof v[0] === "string" ? v[0] : undefined);
+  /** The readings an item may be kept or reported under: YAML's and muninn's,
+   *  each of the item alone; its whole text when neither reads one string. */
+  function readings(part: string): string[] {
+    const out: string[] = [];
+    try {
+      const y = one((Bun.YAML.parse(`k: [${part}]`) as Record<string, unknown>).k);
+      if (y !== undefined) out.push(y);
+    } catch {}
+    const m = one(parseFrontmatter(`---\nk: [${part}]\n---\n`).k);
+    if (m !== undefined) out.push(m);
+    return out.length > 0 ? out : [part];
+  }
+
+  test("every enumerated line: YAML's cut when YAML reads strings; kept or reported whole by the pipeline", () => {
+    let stringsLines = 0;
+    let otherLines = 0;
+    const failures: string[] = [];
+    for (const list of lists) {
+      const body = list.map((s) => s.text).join(", ");
+      let yaml: unknown;
+      try {
+        yaml = (Bun.YAML.parse(`k: [${body}]`) as Record<string, unknown>).k;
+      } catch {
+        yaml = undefined;
+      }
+      if (Array.isArray(yaml) && yaml.every((v) => typeof v === "string")) {
+        stringsLines++;
+        const cut = flowItems(body).map(flowItemValue);
+        if (JSON.stringify(cut) !== JSON.stringify(yaml)) failures.push(`cut ${body} → ${JSON.stringify(cut)} vs YAML ${JSON.stringify(yaml)}`);
+      } else otherLines++;
+
+      const input = fm(`title: Plain\nsources: [${body}]`);
+      const first = normalizeFrontmatterScalars(input, { ...quiet, relinkPending: true });
+      const rel = replaceUnresolvedSourceLinks(first.draft, { index: null, urls: [] });
+      const second = normalizeFrontmatterScalars(rel.draft, quiet);
+      const before = parseFrontmatter(input).sources;
+      const after = parseFrontmatter(second.draft).sources;
+      if (rel.draft === first.draft) {
+        if (JSON.stringify(after) !== JSON.stringify(before)) failures.push(`moved ${body}`);
+        continue;
+      }
+      const kept = Array.isArray(after) ? after : after === undefined ? [] : [after];
+      const reported = [...rel.droppedLiterals, ...rel.unwritable];
+      const all = new Set<string>();
+      for (const s of list) {
+        if (s.link !== undefined) {
+          if (!rel.replaced.includes(s.link)) failures.push(`link ${s.link} unreported in ${body}`);
+          continue;
+        }
+        for (const part of s.parts) {
+          if (!part) continue;
+          const ok = readings(part);
+          for (const r of ok) all.add(r);
+          if (!ok.some((r) => kept.includes(r) || reported.includes(r))) {
+            failures.push(`lost ${part} in ${body} → kept ${JSON.stringify(kept)} reported ${JSON.stringify(reported)}`);
+          }
+        }
+      }
+      for (const d of rel.droppedLiterals) if (!all.has(d)) failures.push(`fragment ${JSON.stringify(d)} in ${body}`);
+    }
+    expect(lists.length).toBe(SPECS.length + SPECS.length ** 2 * (1 + THIRD.length));
+    expect(stringsLines).toBeGreaterThan(0);
+    expect(otherLines).toBeGreaterThan(0);
+    expect({ count: failures.length, first: failures.slice(0, 12) }).toEqual({ count: 0, first: [] });
+  }, 120_000);
+
+  test("a quoted item opens a run: `\"https://a/x,y\"` is one item", () => {
+    expect(flowItems(`"https://a/x,y", 'https://a/p,q'`).map(flowItemValue)).toEqual(["https://a/x,y", "https://a/p,q"]);
+  });
+
+  test("the round-2 verify's reproduction keeps the URL, its escape read the YAML way", () => {
+    const input = fm(`title: Plain\nsources: ['https://a/it''s,x', https://e/a"b, [[Gone]]]`);
+    const first = normalizeFrontmatterScalars(input, { ...quiet, relinkPending: true });
+    const rel = replaceUnresolvedSourceLinks(first.draft, { index: null, urls: [] });
+    expect(rel.droppedLiterals).toEqual([]);
+    expect(rel.replaced).toEqual(["Gone"]);
+    const second = normalizeFrontmatterScalars(rel.draft, quiet);
+    const kept = parseFrontmatter(second.draft).sources as string[];
+    expect(kept.some((v) => v === "https://a/it's,x" || v === "https://a/its,x")).toBe(true);
+    expect(kept).toContain('https://e/a"b');
+  });
+});
+
+describe("replaceUnresolvedSourceLinks — the whole-list check (listAgrees)", () => {
+  // A resolved target holding U+0000: each item agrees alone, but the list with
+  // it is one Bun.YAML refuses. (U+000D, U+2028 and U+2029 never reach this
+  // check: the relink's `.` line match stops at them and leaves the line alone.)
+  test("a resolved link the whole list cannot hold is left out and reported", () => {
+    const target = "A\0B";
+    const index = { pages: [], resolve: (t: string) => (t === target ? ({ title: t } as WikiPageMeta) : undefined) } as unknown as WikiIndex;
+    const out = replaceUnresolvedSourceLinks(fm(`title: Plain\nsources: [[[${target}]], [[Gone]]]`), { index, urls: ["https://u/1"] });
+    const line = out.draft.split("\n").find((l) => l.startsWith("sources:"))!;
+    expect(line).toBe("sources: [https://u/1]");
+    expect(Bun.YAML.parse(line)).toEqual({ sources: ["https://u/1"] });
+    expect(out.unwritable).toEqual([`[[${target}]]`]);
+    expect(out.replaced).toEqual(["Gone"]);
   });
 });

@@ -38,17 +38,8 @@ import {
   parseDocPageMap,
   type MapMergeOutcome,
 } from "./doc-page-map.ts";
-import {
-  appendPendingIngestionCallout,
-  buildDraftPrompt,
-  containDraftBodyLinks,
-  isHttpUrl,
-  normalizeDraftOutput,
-  replaceUnresolvedSourceLinks,
-  shapeGate,
-  stripOwnedAliases,
-} from "./draft.ts";
-import { parseFrontmatter } from "../wiki/store.ts";
+import { buildDraftPrompt, normalizeDraftOutput } from "./draft.ts";
+import { finalizeDraft } from "./finalize-draft.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import { getLog } from "../logging.ts";
 
@@ -492,138 +483,39 @@ export async function runGardener(deps: GardenerDeps): Promise<WatcherAlert[]> {
       continue;
     }
 
-    const gate = shapeGate(draftText, {
+    const result = await finalizeDraft({
+      draftText,
+      botName,
+      topicKey: cluster.topicKey,
       kind: effective.kind,
-      targetPath: target.targetPath,
-      wikiDir: deps.wikiDir,
       domain: effective.domain,
+      mode: target.mode,
+      targetPath: target.targetPath,
       existingRelPath: target.existingRelPath,
+      baseHash,
+      wikiDir: deps.wikiDir,
+      index,
+      sourceDocs: sourceDocsFor(cluster, byKey),
+      pendingCallout: true,
+      rationale: cluster.rationale ?? null,
+      related,
+      insertProposal: deps.insertProposal,
+      log,
     });
-    if (!gate.ok) {
-      log.warn("Gardener draft dropped for topic {topic}: {reason}", {
+    if (result.outcome === "refused") continue;
+    if (result.outcome === "insert-failed") {
+      log.error("Gardener failed to persist proposal for topic {topic}: {error}", {
         botName,
         topic: cluster.topicKey,
-        reason: gate.reason,
+        error: result.error instanceof Error ? result.error.message : String(result.error),
       });
       continue;
     }
-
-    // Alias-hijack guard: drop aliases another page already owns, so a new
-    // page can't steal wikilink resolution from the canonical one.
-    const dealiased = stripOwnedAliases(draftText, {
-      index,
-      selfRelPath: target.existingRelPath,
-    });
-    if (dealiased.stripped.length > 0) {
-      log.warn("Gardener draft for {topic}: stripped alias(es) owned by other pages: {aliases}", {
-        botName,
-        topic: cluster.topicKey,
-        aliases: dealiased.stripped.join(", "),
-      });
-    }
-
-    // Source-link guard: replace unresolved `[[source page]]` refs in the
-    // frontmatter `sources:` list with the cluster's real source_docs URLs — the
-    // drafter can't see which source pages exist, so an invented ref is a broken
-    // link. Mutates the stored draft, so it must run before insert.
-    // Only PUBLIC (http/https) URLs may be appended into `sources:`. huginn
-    // stores a machine-local `file://…` path for a not-yet-ingested local doc
-    // (harvest.ts flows it straight into HarvestedDoc.url); filtering it here —
-    // and again inside replaceUnresolvedSourceLinks — stops that path leaking
-    // into a shipped page's citation trail. An empty `sources: []` is fine.
-    const sourceDocs = sourceDocsFor(cluster, byKey);
-    const sourceUrls = sourceDocs.map((d) => d.url).filter((u): u is string => isHttpUrl(u));
-    const relinked = replaceUnresolvedSourceLinks(dealiased.draft, { index, urls: sourceUrls });
-    if (relinked.replaced.length > 0) {
-      log.warn("Gardener draft for {topic}: replaced unresolved source link(s) with URLs: {links}", {
-        botName,
-        topic: cluster.topicKey,
-        links: relinked.replaced.join(", "),
-      });
-    }
-    if (relinked.droppedLiterals.length > 0) {
-      // Model-authored non-http(s) literals (e.g. a file:// path copied from a
-      // summary header) dropped from `sources:` — the pending-ingestion callout
-      // below names the affected docs, so the citation stays honest.
-      log.warn("Gardener draft for {topic}: dropped non-http(s) source literal(s): {literals}", {
-        botName,
-        topic: cluster.topicKey,
-        literals: relinked.droppedLiterals.join(", "),
-      });
-    }
-
-    // Body-link containment (symmetric with the source-link guard above): de-link
-    // unresolvable body `[[wikilinks]]` to plain bold text — a wikilink is a claim
-    // that a page exists, and only the index can make that claim. With a NULL index
-    // we can't tell resolvable from phantom, so we SKIP containment entirely rather
-    // than de-link a whole draft on an index outage (the read-time scan chip still
-    // surfaces the links on the review gate). selfTitle comes from the draft's own
-    // frontmatter so an update-mode page linking itself is de-linked too.
-    let containedDraft = relinked.draft;
-    let containedLinks: string[] = [];
-    if (index) {
-      const fm = parseFrontmatter(containedDraft);
-      const selfTitle = Array.isArray(fm.title) ? fm.title[0] : fm.title;
-      const contained = containDraftBodyLinks(containedDraft, {
-        resolve: index.resolve,
-        selfTitle,
-      });
-      containedDraft = contained.draft;
-      containedLinks = contained.delinked;
-      if (containedLinks.length > 0) {
-        log.warn("Gardener draft for {topic}: de-linked unresolvable body link(s): {links}", {
-          botName,
-          topic: cluster.topicKey,
-          links: containedLinks.join(", "),
-        });
-      }
-    } else {
-      log.warn("Gardener draft for {topic}: null wiki index — skipping body-link containment", {
-        botName,
-        topic: cluster.topicKey,
-      });
-    }
-
-    // Pending-ingestion callout (after containment, before insert): for any
-    // cluster doc whose URL was filtered out above (non-http/https or empty),
-    // append ONE callout listing them so the citation is honest — the source
-    // exists but has no public URL yet. Byte-identical to today when every doc
-    // has a real URL (the common case): appendPendingIngestionCallout no-ops.
-    const pendingDocs = sourceDocs.filter((d) => !isHttpUrl(d.url));
-    const finalDraft = appendPendingIngestionCallout(containedDraft, pendingDocs);
-    if (pendingDocs.length > 0) {
-      log.info("Gardener draft for {topic}: {count} source(s) pending ingestion (no public URL)", {
-        botName,
-        topic: cluster.topicKey,
-        count: pendingDocs.length,
-      });
-    }
-
-    // Persist the top-3 related existing pages (resolving titles to relPaths via
-    // the fresh index where possible) so the apply-time wire stage can add
-    // inbound See-also links back from them — the retrieval that only fed the
-    // draft prompt before is now durable. Empty array (seam absent / no hits) is
-    // stored as [] and reads back as "no inbound links, but not pre-migration";
-    // a genuine NULL only appears on rows drafted before this column.
-    const relatedPages = related.slice(0, 3).map((r) => {
-      const page = index?.resolve(r.title);
-      return page ? { title: r.title, relPath: page.relPath } : { title: r.title };
-    });
-
+    const row = result.row;
+    // The bookkeeping after the insert stays inside a catch, as it was before
+    // finalizeDraft was extracted: a throwing progress hook (the backlog drain's)
+    // logs and moves on to the next cluster instead of aborting the run.
     try {
-      const row = await deps.insertProposal({
-        botName,
-        topicKey: cluster.topicKey,
-        kind: effective.kind,
-        mode: target.mode,
-        targetPath: target.targetPath,
-        baseHash,
-        draft: finalDraft.trim(),
-        sourceDocs,
-        rationale: cluster.rationale ?? null,
-        containedLinks: containedLinks.length > 0 ? { delinked: containedLinks } : null,
-        relatedPages,
-      });
       if (row) {
         persisted.push(row);
         for (const k of cluster.docIds) draftedDocKeys.add(k);

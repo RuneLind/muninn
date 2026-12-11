@@ -1,4 +1,5 @@
-import { test, expect, describe } from "bun:test";
+import { test, expect, describe, beforeEach, afterEach } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   draftSourcePage,
   sourceTopicKey,
@@ -22,6 +23,7 @@ import { sanitizeFilename } from "./target-resolve.ts";
 import { selectWirablePages } from "./wire.ts";
 import { sha256 } from "../utils/date-hash.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
+import { parseFrontmatter } from "../wiki/store.ts";
 import type { WikiRefs } from "../wiki/ingest-backlog.ts";
 import type { InsertWikiProposalParams, WikiProposal } from "../db/wiki-proposals.ts";
 
@@ -1514,5 +1516,87 @@ describe("labelNamesHost", () => {
     ["non-ASCII word", "Lütke", ["Tobi Lütke"], true],
   ])("%s: %s", (_class, label, names, expected) => {
     expect(labelNamesHost(label, names)).toBe(expected);
+  });
+});
+
+describe("draftSourcePage — frontmatter a strict YAML parser reads", () => {
+  test("create path: a `: ` title and `@`/`#` aliases are persisted quoted, both parsers agree", async () => {
+    const title = "Pod Show EP 283: Swarms and the Slow Takeoff";
+    let captured: InsertWikiProposalParams | null = null;
+    const out = await draftSourcePage(
+      baseDeps({
+        callDrafter: async () =>
+          `---\ntype: source\ntitle: ${title}\naliases: [Pod Show EP 283, @podshow, Pod Show #283]\ncreated: 2026-12-11\nupdated: 2026-12-11\ntags: [ai]\nurl: ${SOURCE_URL}\nsources: [${SOURCE_URL}]\n---\n\n# Pod Show\n\nSwarms, see [[Model Context Protocol]].`,
+        insertProposal: async (params) => {
+          captured = params;
+          return { id: "row-1", ...params } as unknown as WikiProposal;
+        },
+      }),
+    );
+    expect(out.outcome).toBe("drafted");
+    if (out.outcome !== "drafted") throw new Error("expected drafted");
+    expect(out.title).toBe(title);
+    const draft = captured!.draft;
+    expect(draft).toContain(`title: '${title}'\n`);
+    expect(draft).toContain("aliases: [Pod Show EP 283, '@podshow', 'Pod Show #283']\n");
+    const block = draft.slice(4, draft.indexOf("\n---", 3));
+    const strict = Bun.YAML.parse(block) as Record<string, unknown>;
+    const ours = parseFrontmatter(draft);
+    expect(strict.title).toBe(title);
+    expect(ours.title).toBe(title);
+    expect(strict.aliases).toEqual(["Pod Show EP 283", "@podshow", "Pod Show #283"]);
+    expect(ours.aliases).toEqual(strict.aliases as string[]);
+    expect(ours.sources).toEqual(strict.sources as string[]);
+  });
+});
+
+describe("draftSourcePage — the pass before the insert (fix round 1)", () => {
+  test("a URL literal the relink step keeps raw is persisted quoted, both parsers agree", async () => {
+    let captured: InsertWikiProposalParams | null = null;
+    await draftSourcePage(
+      baseDeps({
+        callDrafter: async () =>
+          `---\ntype: source\ntitle: Pod Show\naliases: []\ncreated: 2026-12-11\nupdated: 2026-12-11\ntags: [ai]\nurl: ${SOURCE_URL}\nsources: [[Phantom A]], https://ex.test/a#x: y, [[Phantom B]]\n---\n\n# Pod Show\n\nSwarms.`,
+        insertProposal: async (params) => {
+          captured = params;
+          return { id: "row-1", ...params } as unknown as WikiProposal;
+        },
+      }),
+    );
+    const draft = captured!.draft;
+    const want = ["https://ex.test/a#x: y", SOURCE_URL];
+    expect(parseFrontmatter(draft).sources).toEqual(want);
+    const strict = Bun.YAML.parse(draft.slice(4, draft.indexOf("\n---", 3))) as Record<string, unknown>;
+    expect(strict.sources).toEqual(want);
+  });
+});
+
+describe("draftSourcePage — the normalizer's warn line carries botName and topic (fix round 1 batch 2)", () => {
+  let records: LogRecord[] = [];
+  beforeEach(async () => {
+    records = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [
+        { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
+        { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
+      ],
+      reset: true,
+    });
+  });
+  afterEach(async () => {
+    await reset();
+  });
+
+  test("a cannot-quote alias is logged with botName and the source topic, on both passes", async () => {
+    const draft = mdxDraft().replace("aliases: [RAG]", "aliases: [Doe's Law, RAG]");
+    const out = await draftSourcePage(baseDeps({ callDrafter: async () => draft }));
+    expect(out.outcome).toBe("drafted");
+    const lines = records.filter((r) => r.message.map(String).join("").includes("reads differently"));
+    expect(lines.length).toBe(2);
+    for (const r of lines) {
+      expect(r.properties.botName).toBe("jarvis");
+      expect(r.properties.topic).toBe(sourceTopicKey("youtube-summaries", "abc12345678"));
+    }
   });
 });
