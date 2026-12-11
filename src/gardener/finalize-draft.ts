@@ -9,7 +9,7 @@
  * `normalizeDraftOutput`; `sourceDocs` is the caller's, never derived here.
  */
 
-import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
+import type { WikiIndex } from "../wiki/store.ts";
 import { parseFrontmatter } from "../wiki/store.ts";
 import type {
   InsertWikiProposalParams,
@@ -32,8 +32,13 @@ import { getLog } from "../logging.ts";
 
 type Logger = ReturnType<typeof getLog>;
 
-/** What a kept source target resolves to for the repair: it reads only truthiness. */
-const KEPT_SOURCE = { relPath: "", name: "", title: "" } as unknown as WikiPageMeta;
+/** The comparison key of a `sources:` value: a wikilink by its target (label
+ *  aside, case-folded), anything else by its trimmed text. */
+export function sourceValueKey(value: string): string {
+  const v = value.trim();
+  const m = /^\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]$/.exec(v);
+  return m ? `wl:${m[1]!.trim().toLowerCase()}` : `lit:${v}`;
+}
 
 export interface FinalizeDraftParams<R = WikiProposal | null> {
   /** The model's page, already through `normalizeDraftOutput`. */
@@ -55,11 +60,18 @@ export interface FinalizeDraftParams<R = WikiProposal | null> {
   pendingCallout: boolean;
   rationale: string | null;
   /**
-   * `[[…]]` targets the source-link repair must keep even when they no longer
-   * resolve: a hub update's existing `sources:` items, which it may never
-   * replace. Absent (the weekly runner), every unresolved item is repaired.
+   * `sources:` values (`[[Title]]`, a URL, a plain literal) the source-link
+   * repair keeps as they are even when unresolved or not http: a hub update's
+   * existing items, which it may never drop or replace. Compared by
+   * `sourceValueKey`. Absent (the weekly runner), every item is repaired.
    */
-  keepSourceTargets?: readonly string[];
+  keepSources?: readonly string[];
+  /**
+   * Whether an unresolved `[[…]]` item is replaced by the source docs' URLs.
+   * Default true (the weekly runner). A hub draft passes false: its `sources:`
+   * cite wiki pages only, so an unresolved item is dropped, never backfilled.
+   */
+  appendSourceUrls?: boolean;
   /** Possibly-related existing pages; the first three become `related_pages`. */
   related: { title: string }[];
   /**
@@ -129,11 +141,13 @@ export async function finalizeDraft<R = WikiProposal | null>(p: FinalizeDraftPar
   // a machine-local `file://…` path for a not-yet-ingested local doc, and
   // filtering it here (and again inside replaceUnresolvedSourceLinks) stops that
   // path leaking into a shipped page's citation trail.
-  const sourceUrls = p.sourceDocs.map((d) => d.url).filter((u): u is string => isHttpUrl(u));
-  const kept = new Set((p.keepSourceTargets ?? []).map((t) => t.trim().toLowerCase()));
-  const relinkIndex: WikiIndex | null =
-    index && kept.size > 0 ? { ...index, resolve: (t: string) => index.resolve(t) ?? (kept.has(t.trim().toLowerCase()) ? KEPT_SOURCE : undefined) } : index;
-  const relinked = replaceUnresolvedSourceLinks(dealiased.draft, { index: relinkIndex, urls: sourceUrls });
+  const sourceUrls = p.appendSourceUrls === false ? [] : p.sourceDocs.map((d) => d.url).filter((u): u is string => isHttpUrl(u));
+  const keepKeys = new Set((p.keepSources ?? []).map(sourceValueKey));
+  const relinked = replaceUnresolvedSourceLinks(dealiased.draft, {
+    index,
+    urls: sourceUrls,
+    ...(keepKeys.size > 0 ? { keep: (v: string) => keepKeys.has(sourceValueKey(v)) } : {}),
+  });
   if (relinked.replaced.length > 0) {
     log.warn("Gardener draft for {topic}: replaced unresolved source link(s) with URLs: {links}", {
       botName,

@@ -74,7 +74,7 @@ function setup(o: { over?: Partial<WorkMapRunDeps>; bot?: Partial<BotConfig> | n
     },
     callCheck: async () => {
       modelCalls++;
-      return `${draft}\n\`\`\`json\n[]\n\`\`\``;
+      return `${draft}\n\`\`\`json\n[{"claim":"Kites rise","verdict":"supported","change":""}]\n\`\`\``;
     },
     liveHolders: async () => [],
     liveHubRows: async () => o.rows ?? [],

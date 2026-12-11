@@ -10,7 +10,8 @@
  *    for an update, any other live row holding the page (`heldBy`);
  *  - `runHubDraft`: the draft call → `normalizeDraftOutput` → resolve the
  *    target (gap only, before the second call is spent) → the check pass →
- *    frontmatter keep and retention (updates only) → `finalizeDraft`, whose
+ *    citations cut to resolving pages → frontmatter keep and retention (updates
+ *    only; a create gets `updated:` today) → `finalizeDraft`, whose
  *    persist inserts, or replaces the drifted row in one transaction.
  *
  * Rows are bot-keyed like the weekly gardener's: `kind` is the hub's own type
@@ -22,14 +23,23 @@
 
 import path from "node:path";
 import type { LivePageHolder, ReplaceDraftOutcome, InsertWikiProposalParams, WikiProposal, WikiProposalKind } from "../db/wiki-proposals.ts";
-import { parseFrontmatter, type WikiIndex } from "../wiki/store.ts";
+import type { WikiIndex } from "../wiki/store.ts";
 import { getLog } from "../logging.ts";
 import { sha256, todayOslo } from "../utils/date-hash.ts";
 import type { ThemeMap, ThemeNeedsYou } from "../wiki/work-map/theme-schema.ts";
 import { listingDrift } from "./apply.ts";
 import { buildDraftPrompt, normalizeDraftOutput } from "./draft.ts";
 import { finalizeDraft } from "./finalize-draft.ts";
-import { checkRationale, frontmatterTitleOf, hubRetentionRefusal, keepHubFrontmatter, runHubCheck } from "./hub-check.ts";
+import {
+  checkRationale,
+  frontmatterTitleOf,
+  hubRetentionRefusal,
+  hubSourceValues,
+  keepHubFrontmatter,
+  runHubCheck,
+  settleHubCitations,
+  stampHubUpdated,
+} from "./hub-check.ts";
 import { driftInputRels, gapInputRels, hubInputs, hubUpdatedDay, type HubInputPage } from "./hub-inputs.ts";
 import { findStemTwin } from "./source-drafter.ts";
 import { heldBy, heldMessage } from "./stale-proposals.ts";
@@ -52,11 +62,6 @@ export function gapTopicKey(title: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
   return `hub:gap:${slug || "untitled"}`;
-}
-
-/** The `[[…]]` targets in a text (a `sources:` value). */
-function wikilinkTargetsOf(text: string): string[] {
-  return [...text.matchAll(/\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g)].map((m) => m[1]!.trim());
 }
 
 /** What the click names: a drifting hub, or a gap item of the current map. */
@@ -235,11 +240,25 @@ export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promi
     }
     draft = checked.draft;
 
+    // The current page's sources: every one survives, whatever its form.
+    const existing = plan.current === null ? [] : hubSourceValues(plan.current);
+    if (existing === null) return refuse(422, "the current page's sources: cannot be read whole");
+    const today = todayOslo(deps.now());
+    const cited = settleHubCitations(draft, {
+      resolve: (t) => plan.index.resolve(t),
+      existing,
+    });
+    if (!cited.ok) return refuse(422, cited.reason);
+    if (cited.dropped.length) log.warn("Hub draft for {topic}: dropped source(s) that are no wiki page: {dropped}", { ...props, dropped: cited.dropped.join(" | ") });
+    draft = cited.text;
+
     if (plan.mode === "update" && plan.current !== null) {
-      draft = keepHubFrontmatter(plan.current, draft);
+      const kept = keepHubFrontmatter(plan.current, draft, today);
+      if (!kept.ok) return refuse(422, kept.reason);
+      draft = kept.text;
       const lost = hubRetentionRefusal(plan.current, draft, (t) => plan.index.resolve(t));
       if (lost) return refuse(422, lost);
-    }
+    } else draft = stampHubUpdated(draft, today);
 
     const result = await finalizeDraft<ReplaceDraftOutcome>({
       draftText: draft,
@@ -254,11 +273,18 @@ export async function runHubDraft(plan: HubDraftPlan, deps: HubDraftDeps): Promi
       wikiDir: deps.wikiDir,
       index: plan.index,
       sourceDocs: inputs.sourceDocs,
-      // An update keeps its existing sources, resolving or not: never relinked.
-      keepSourceTargets: plan.current === null ? [] : wikilinkTargetsOf(String(parseFrontmatter(plan.current).sources ?? "")),
+      // An update keeps its existing sources, resolving or not, and a hub's
+      // sources: cite wiki pages only: nothing is relinked to URLs.
+      keepSources: existing,
+      appendSourceUrls: false,
       // Every input is a wiki page: nothing is pending ingestion.
       pendingCallout: false,
-      rationale: checkRationale(`${plan.lead} Read ${inputs.read.length} in full, listed ${inputs.listed.length} of ${inputs.total}.`, checked.findings),
+      rationale: checkRationale(
+        `${plan.lead} Read ${inputs.read.length} in full, listed ${inputs.listed.length} of ${inputs.total}.${
+          cited.dropped.length ? ` Dropped from sources: (no wiki page): ${cited.dropped.join("; ")}.` : ""
+        }`,
+        checked.findings,
+      ),
       related: [],
       persist: async (params) => {
         if (plan.replaceId) return deps.replace(plan.replaceId, params);

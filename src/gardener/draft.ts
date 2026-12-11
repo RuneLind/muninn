@@ -365,6 +365,17 @@ function quotedEnd(body: string, i: number): number {
 /** End of the nested flow collection opening at `body[i]` (`[` or `{`); a
  *  quoted run at the start of a nested item is skipped whole. */
 function nestedEnd(body: string, i: number): number {
+  const end = nestedClose(body, i);
+  return end === -1 ? body.length : end;
+}
+
+/** End of the flow collection opening at `body[0]` (just past its closing
+ *  bracket), or -1 when it never closes: a multi-line list's reader. */
+export function flowCollectionEnd(body: string): number {
+  return nestedClose(body, 0);
+}
+
+function nestedClose(body: string, i: number): number {
   let depth = 0;
   let atStart = true;
   let j = i;
@@ -386,7 +397,7 @@ function nestedEnd(body: string, i: number): number {
     else if (ch !== " " && ch !== "\t") atStart = false;
     j++;
   }
-  return body.length;
+  return -1;
 }
 
 /**
@@ -396,7 +407,7 @@ function nestedEnd(body: string, i: number): number {
  * to the next comma, so a quote inside an unquoted item (`https://a"b`) is
  * plain text. Raw items with their offsets in `body`; empty items dropped.
  */
-function flowItemSpans(body: string): { raw: string; start: number; end: number }[] {
+export function flowItemSpans(body: string): { raw: string; start: number; end: number }[] {
   const out: { raw: string; start: number; end: number }[] = [];
   let i = 0;
   while (i < body.length) {
@@ -570,7 +581,14 @@ export function pinFrontmatterUrl(draft: string, url: string): string {
  */
 export function replaceUnresolvedSourceLinks(
   draft: string,
-  opts: { index: WikiIndex | null; urls: string[] },
+  opts: {
+    index: WikiIndex | null;
+    urls: string[];
+    /** Items to keep as they are even when unresolved or not http: called with
+     *  `[[target]]` for a wikilink and the bare value for a literal. Absent
+     *  (the weekly runner), nothing is kept beyond the rules below. */
+    keep?: (value: string) => boolean;
+  },
 ): { draft: string; replaced: string[]; droppedLiterals: string[]; unwritable: string[] } {
   const empty = { draft, replaced: [] as string[], droppedLiterals: [] as string[], unwritable: [] as string[] };
   if (!draft.startsWith("---")) return empty;
@@ -620,7 +638,7 @@ export function replaceUnresolvedSourceLinks(
         if (wlSpans.some(([a, b]) => bodyAt + start < b && a < bodyAt + end)) continue;
         const bare = flowItemValue(item);
         // Plain literal: keep ONLY public http(s) URLs; drop file://… & friends.
-        if (isHttpUrl(bare)) {
+        if (isHttpUrl(bare) || opts.keep?.(bare)) {
           values.push(bare);
           if (!written.has(bare)) written.set(bare, item);
         } else {
@@ -630,7 +648,7 @@ export function replaceUnresolvedSourceLinks(
       }
       for (const target of wlTargets) {
         // A resolved [[source page]] survives (guard (a) softens, not bans).
-        if (opts.index?.resolve(target)) values.push(`[[${target}]]`);
+        if (opts.index?.resolve(target) || opts.keep?.(`[[${target}]]`)) values.push(`[[${target}]]`);
         else {
           hadUnresolved = true;
           replaced.push(target);
@@ -706,7 +724,7 @@ function itemAgrees(item: string, want: string): boolean {
 }
 
 /** Do both parsers read the flow list `k: [<items>]` as exactly `want`? */
-function listAgrees(items: string[], want: string[]): boolean {
+export function listAgrees(items: string[], want: string[]): boolean {
   const raw = `[${items.join(", ")}]`;
   const w = JSON.stringify(want);
   if (JSON.stringify(muninnRead(raw)) !== w) return false;
@@ -723,7 +741,7 @@ function quoteText(value: string): string | null {
 
 /** `value` as a flow-list item both parsers read as `value`: bare when they
  *  already do, else quoted; `null` when no quoting makes them agree. */
-function yamlSafeListItem(value: string): string | null {
+export function yamlSafeListItem(value: string): string | null {
   if (itemAgrees(value, value)) return value;
   const q = quoteText(value);
   return q !== null && itemAgrees(q, value) ? q : null;
@@ -744,7 +762,7 @@ export function yamlSafeScalar(value: string): string | null {
 
 /** A resolved `sources:` wikilink as a quoted flow-list item; `null` when the
  *  target holds `'` and also `"` or `\`, which no quoting carries to both parsers. */
-function quoteWikilinkItem(target: string): string | null {
+export function quoteWikilinkItem(target: string): string | null {
   const link = `[[${target}]]`;
   if (!/["\\]/.test(link)) return `"${link}"`;
   if (!link.includes("'")) return `'${link}'`;

@@ -256,3 +256,50 @@ describe("gap drafts", () => {
     expect(calls.check).toHaveLength(0);
   });
 });
+
+// ── Fix round 1 (PR #977 review) ─────────────────────────────────────
+
+/** The stored row's `sources:`, read by both parsers (they must agree). */
+function rowSources(draft: string): unknown {
+  const fm = draft.split("\n---")[0]!.replace(/^---\n/, "");
+  const y = (Bun.YAML.parse(fm) as Record<string, unknown>).sources;
+  return y;
+}
+
+describe("fix round 1: existing sources survive, no URL is appended, the findings block ends the reply", () => {
+  test("an existing plain-literal source and the scalar [[Gone]] form both survive a hub update", async () => {
+    for (const [line, want] of [
+      ['sources: ["[[Old Source]]", Claude Code + NotebookLM = CHEAT CODE]', ["[[Old Source]]", "Claude Code + NotebookLM = CHEAT CODE", "[[Source 0]]"]],
+      ["sources: [[Gone]]", ["[[Gone]]", "[[Source 0]]"]],
+    ] as const) {
+      const fx = fixture(5);
+      fx.files[HUB] = HUB_TEXT.replace('sources: ["[[Old Source]]"]', line);
+      const { d, calls } = deps({}, fx);
+      const out = await runHubDraft(await plan(d, { kind: "drift", relPath: HUB }), d);
+      expect(out.status).toBe(200);
+      const draft = calls.inserted[0]!.draft;
+      expect(rowSources(draft)).toEqual([...want]);
+      expect(draft).not.toContain("https://");
+    }
+  });
+
+  test("a misspelled cited title is dropped and reported, never replaced by the read pages' URLs", async () => {
+    const cited = UPDATED_DRAFT.replace('sources: ["[[Source 0]]"]', 'sources: ["[[Source 0]]", "[[Sorce 1]]"]');
+    const { d, calls } = deps({ callDraft: async () => cited, callCheck: async () => checkReply(cited) });
+    const out = await runHubDraft(await plan(d, { kind: "drift", relPath: HUB }), d);
+    expect(out.status).toBe(200);
+    const row = calls.inserted[0]!;
+    expect(row.draft).not.toContain("https://");
+    expect(rowSources(row.draft)).toEqual(["[[Old Source]]", "[[Source 0]]"]);
+    expect(row.rationale).toContain("Sorce 1");
+  });
+
+  test("a gap create whose check reply is the page with its own json fence and no findings block is refused", async () => {
+    const shaped = `---\ntype: concept\ntitle: Kite Safety\naliases: []\ncreated: 2026-10-31\nupdated: 2026-10-31\ntags: [kites]\nsources: ["[[Source 0]]"]\n---\n# Kite Safety\n\n## Shape\nA reply looks like:\n\n\`\`\`json\n[{"name":"search","args":{}}]\n\`\`\`\n\nThe tool runs once.\n\n## See also\n- [[Kites]]\n`;
+    const GAP: ThemeNeedsYou = { title: "Nothing on kite safety", kind: "gap", why: "", action: "", pages: ["sources/s000.mdx"], effort: "life-t", hubs: [], count: 1 };
+    const { d, calls } = deps({ callDraft: async () => shaped, callCheck: async () => shaped });
+    const out = await runHubDraft(await plan(d, { kind: "gap", item: GAP }, themeMap([GAP])), d);
+    expect(out.status).toBe(422);
+    expect(calls.inserted).toHaveLength(0);
+  });
+});
