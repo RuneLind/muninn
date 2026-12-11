@@ -1064,7 +1064,9 @@ export function containBodyLinks(
   const seen = new Set<string>();
   const out = body.replace(CONTAIN_BODY_RE, (match, code, target, label) => {
     if (code !== undefined) return match; // code region — leave verbatim
-    const t = (target as string).trim();
+    // Backslashes dropped as the reader does (`wikilinkTarget`): a pipe table
+    // escapes the alias pipe (`[[Page\|alias]]`), which leaves `Page\` here.
+    const t = (target as string).replace(/\\/g, "").trim();
     const isSelf = self !== "" && normalizeLabel(t) === self;
     // Resolvable AND not a self-link → keep the wikilink unchanged.
     if (!isSelf && opts.resolve(t)) return match;

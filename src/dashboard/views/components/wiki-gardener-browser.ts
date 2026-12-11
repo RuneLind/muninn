@@ -36,7 +36,7 @@ import {
 } from "./wiki-gardener-strip.ts";
 import { sourcesHtml } from "./wiki-gardener-sources.ts";
 import { groupAcceptCount, isLiveGroupStatus, groupStatusSummary, groupChipTone, groupDriftNote, groupKindTag, groupNumber, groupStopNote, kindMatches } from "./wiki-gardener-group.ts";
-import { approveButtonFor, FACTCHECK_UNKNOWN_NOTE, singleDriftNote } from "./wiki-gardener-drift.ts";
+import { approveButtonFor, FACTCHECK_UNKNOWN_NOTE, singleDriftNote, staleNoteHtml } from "./wiki-gardener-drift.ts";
 import {
   BATCH_SECTIONS,
   batchHeadHtml,
@@ -198,12 +198,7 @@ function cardHtml(p: ProposalView): string {
 
   // Body
   html += '<div class="gard-body">';
-  if (p.status === "stale" && p.replacedBy) {
-    html += `<div class="gard-stale-note" data-replaced-by="${esc(p.replacedBy)}">Replaced by a redraft — the new draft for this source is listed separately.</div>`;
-  } else if (p.status === "stale") {
-    html +=
-      '<div class="gard-stale-note">Target changed since drafting — this proposal was not applied. The topic becomes eligible again on the next weekly gardener run.</div>';
-  }
+  html += staleNoteHtml(p);
   if (p.drifted && p.status === "draft") {
     html += `<div class="gard-stale-note" data-drifted>${esc(singleDriftNote(p.drifted))}</div>`;
   }

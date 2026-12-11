@@ -303,3 +303,17 @@ describe("fix round 1: existing sources survive, no URL is appended, the finding
     expect(calls.inserted).toHaveLength(0);
   });
 });
+
+// ── Fix round 1 batch 2 (PR #977) ────────────────────────────────────
+
+describe("a gap row's rationale reads as titles, never as raw page markers", () => {
+  test("each ⟦relPath⟧ in the item's why becomes its page's title, an unknown one its stem", async () => {
+    const created = `---\ntype: concept\ntitle: Kite Safety\naliases: []\ncreated: 2026-10-31\nupdated: 2026-10-31\ntags: [kites]\nsources: ["[[Source 0]]"]\n---\n# Kite Safety\n\nKite safety matters.\n\n## See also\n- [[Kites]]\n`;
+    const GAP: ThemeNeedsYou = { title: "Nothing on kite safety", kind: "gap", why: "Read in ⟦sources/s000.mdx⟧ ⟦sources/s001.mdx⟧ and ⟦sources/Gone Page.mdx⟧.", action: "", pages: ["sources/s000.mdx", "sources/s001.mdx"], effort: "life-t", hubs: [], count: 2 };
+    const { d, calls } = deps({ callDraft: async () => created, callCheck: async () => checkReply(created) });
+    expect((await runHubDraft(await plan(d, { kind: "gap", item: GAP }, themeMap([GAP])), d)).status).toBe(200);
+    const rationale = calls.inserted[0]!.rationale!;
+    expect(rationale).not.toContain("⟦");
+    expect(rationale).toContain("Read in Source 0 · Source 1 and Gone Page.");
+  });
+});

@@ -310,6 +310,15 @@ describe("redraftTitle and redraftReplacements (pure)", () => {
     expect([...sourceRedraft.redraftReplacements([stale(), fresh()])]).toEqual([["old", "new"]]);
   });
 
+  // PR #977 fix round 1 batch 2: a hub draft's redraft replaces its row the
+  // same way (`replaceDraftProposal`), and its kind is the hub's own.
+  test("links a staled hub: row to the hub: row that replaced it, whatever its page kind", () => {
+    for (const topicKey of ["hub:concepts/Kites.md", "hub:gap:nothing-on-kites"]) {
+      const rows = [stale({ topicKey, kind: "concept" }), fresh({ topicKey, kind: "concept" })];
+      expect([...sourceRedraft.redraftReplacements(rows)]).toEqual([["old", "new"]]);
+    }
+  });
+
   test("does not link across topic keys, non-stale rows, or non-source kinds", () => {
     const cases: [string, Row[]][] = [
       ["another topic key", [stale(), fresh({ topicKey: "source:c:other" })]],

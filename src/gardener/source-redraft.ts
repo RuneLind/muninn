@@ -84,19 +84,21 @@ export function redraftTitle(old: Pick<WikiProposal, "draft" | "targetPath">): s
  * in one transaction, so the old row's `resolved_at` and the new row's
  * `created_at` are the same `now()`. `supersedeStaleCheckGroup` writes the
  * same pair (it stales group n and inserts group n+1 in one transaction, and
- * a carried-over row keeps its topic key); the `kind === "source"` filter
- * below keeps those `stale-check` rows out of this map.
+ * a carried-over row keeps its topic key); the filter below keeps those
+ * `stale-check` rows out of this map. A hub draft (`hub:` topic key, the hub's
+ * own page kind) is replaced through `replaceDraftProposal` too.
  */
 export function redraftReplacements(
   rows: Pick<WikiProposal, "id" | "botName" | "wikiName" | "topicKey" | "kind" | "status" | "createdAt" | "resolvedAt">[],
 ): Map<string, string> {
   const key = (r: Pick<WikiProposal, "botName" | "wikiName" | "topicKey">, at: number) =>
     `${r.wikiName ?? ""}\u0000${r.botName}\u0000${r.topicKey}\u0000${at}`;
+  const redrafted = (r: Pick<WikiProposal, "kind" | "topicKey">) => r.kind === "source" || r.topicKey.startsWith("hub:");
   const byCreated = new Map<string, string>();
-  for (const r of rows) if (r.kind === "source") byCreated.set(key(r, r.createdAt), r.id);
+  for (const r of rows) if (redrafted(r)) byCreated.set(key(r, r.createdAt), r.id);
   const out = new Map<string, string>();
   for (const r of rows) {
-    if (r.kind !== "source" || r.status !== "stale" || r.resolvedAt === null) continue;
+    if (!redrafted(r) || r.status !== "stale" || r.resolvedAt === null) continue;
     const next = byCreated.get(key(r, r.resolvedAt));
     if (next && next !== r.id) out.set(r.id, next);
   }

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { setupTestDb } from "../../test/setup-db.ts";
-import { approveWikiProposal, getWikiProposalById, insertWikiProposal } from "../../db/wiki-proposals.ts";
+import { approveWikiProposal, getWikiProposalById, insertWikiProposal, replaceDraftProposal } from "../../db/wiki-proposals.ts";
 import { getDb } from "../../db/client.ts";
 import { runGit } from "../../wiki/commit.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
@@ -123,6 +123,52 @@ describe("GET /api/wiki/proposals — a preview resolves a <PageChain> path from
     expect(at).toBeGreaterThanOrEqual(0);
     const chain = html.slice(at, html.indexOf("</section>", at));
     expect(/data-relpath="([^"]*)"/.exec(chain)?.[1]).toBe("plans/y.mdx");
+  });
+});
+
+// PR #977 fix round 1 batch 2: hub rows on the gate.
+describe("GET /api/wiki/proposals — hub draft rows", () => {
+  test("a hub row a redraft replaced names its replacement; a gap create's index line is the page's first paragraph", async () => {
+    await Bun.write(path.join(root, "concepts/kites.md"), page("Kites"));
+    __resetWikiCacheForTest();
+    const current = await Bun.file(path.join(root, "concepts/kites.md")).text();
+    const hub = {
+      botName: "jarvis",
+      wikiName: WIKI,
+      topicKey: "hub:concepts/kites.md",
+      kind: "concept" as const,
+      mode: "update" as const,
+      targetPath: "concepts/kites.md",
+      baseHash: sha256(current),
+      draft: current.replace("Body.", "Body, revised."),
+      sourceDocs: [],
+    };
+    const old = (await insertWikiProposal(hub))!;
+    const replaced = await replaceDraftProposal(old.id, { ...hub, draft: current.replace("Body.", "Body, redrafted.") });
+    expect(replaced.outcome).toBe("drafted");
+    const gapDraft = "---\ntype: concept\ntitle: Kite Safety\n---\n\n# Kite Safety\n\nKite safety is how a flyer keeps the line off people.\n";
+    await insertWikiProposal({
+      botName: "jarvis",
+      wikiName: WIKI,
+      topicKey: "hub:gap:nothing-on-kite-safety",
+      kind: "concept",
+      mode: "create",
+      targetPath: "concepts/Kite Safety.md",
+      baseHash: null,
+      draft: gapDraft,
+      sourceDocs: [],
+      rationale: "Gap: Nothing on kite safety — ⟦sources/a.md⟧ Read 1 in full, listed 0 of 1.\nCheck pass: 1 claim checked (1 supported).",
+      relatedPages: [],
+    });
+    const app = new Hono();
+    registerWikiGardenerRoutes(app, {} as Parameters<typeof registerWikiGardenerRoutes>[1]);
+    const res = await app.request(`/api/wiki/proposals?wiki=${WIKI}`);
+    expect(res.status).toBe(200);
+    const { proposals } = (await res.json()) as { proposals: { id: string; replacedBy: string | null; wiring: { indexLine: string | null } | null }[] };
+    const newId = replaced.outcome === "drafted" ? replaced.row.id : "";
+    expect(proposals.find((x) => x.id === old.id)?.replacedBy).toBe(newId);
+    const gap = proposals.find((x) => x.wiring?.indexLine?.includes("[[Kite Safety]]"));
+    expect(gap?.wiring?.indexLine).toBe("- [[Kite Safety]] — Kite safety is how a flyer keeps the line off people.");
   });
 });
 

@@ -180,8 +180,23 @@ export async function planHubDraft(map: ThemeMap, target: HubDraftTarget, deps: 
     inputRels,
     ...(keyRow.replaceId ? { replaceId: keyRow.replaceId } : {}),
     index,
-    lead: `Gap: ${item.title}${item.why ? ` — ${item.why}` : ""}`,
+    lead: `Gap: ${markerTitles(item.title, index)}${item.why ? ` — ${markerTitles(item.why, index)}` : ""}`,
   };
+}
+
+/** Map prose with each `⟦relPath⟧` marker read as its page's title, else its
+ *  file stem, and ` · ` between back-to-back markers: the card's `proseText`
+ *  rule, so the gate's plain-text rationale shows no raw marker. */
+function markerTitles(text: string, index: WikiIndex): string {
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(/⟦([^⟦⟧]+)⟧/g)) {
+    const gap = text.slice(last, m.index);
+    out += last > 0 && gap.trim() === "" ? " · " : gap;
+    out += index.resolveRelPath(m[1]!)?.title || path.posix.basename(m[1]!).replace(/\.[^.]+$/, "");
+    last = m.index! + m[0].length;
+  }
+  return out + text.slice(last);
 }
 
 /** Where a gap draft's title lands, or the refusal naming what holds it. */
