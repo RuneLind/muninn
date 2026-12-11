@@ -947,7 +947,11 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
         draftText = keepCurrentFrontmatter(update.currentText, draftText);
       }
       // Creates and updates alike: quote what a strict YAML parser would misread.
-      draftText = normalizeFrontmatterScalars(draftText, { log, props: { botName, topic: topicKey } }).draft;
+      draftText = normalizeFrontmatterScalars(draftText, {
+        log,
+        props: { botName, topic: topicKey },
+        relinkPending: true,
+      }).draft;
 
       const stem = sanitizeFilename(title);
       if (!stem)
@@ -1032,6 +1036,13 @@ export async function draftSourcePage(deps: DraftSourcePageDeps): Promise<Source
       : dealiased.draft;
     const sourceUrls = isHttpUrl(groundTruthUrl) ? [groundTruthUrl] : [];
     const relinked = replaceUnresolvedSourceLinks(pinned, { index, urls: sourceUrls });
+    if (relinked.unwritable.length > 0) {
+      log.warn("Source draft for {topic}: left out source(s) no YAML quoting holds: {values}", {
+        botName,
+        topic: topicKey,
+        values: relinked.unwritable.join(" | "),
+      });
+    }
 
     let containedDraft = relinked.draft;
     let containedLinks: string[] = [];

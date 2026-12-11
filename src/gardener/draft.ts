@@ -249,6 +249,32 @@ function rawInlineItems(body: string): string[] {
   return items;
 }
 
+/**
+ * Split an inline-array body on top-level commas as YAML's flow list does: a
+ * quote opens a quoted run only as an item's first character, so a quote
+ * inside an unquoted item (`https://a"b`) is plain text there. Raw items, quotes
+ * kept, empty items dropped.
+ */
+function flowItems(body: string): string[] {
+  const items: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (const ch of body) {
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === ",") {
+      if (current.trim()) items.push(current.trim());
+      current = "";
+      continue;
+    } else if ((ch === '"' || ch === "'") && !current.trim()) {
+      quote = ch;
+    }
+    current += ch;
+  }
+  if (current.trim()) items.push(current.trim());
+  return items;
+}
+
 /** The comparison view of a raw item: surrounding matching quotes removed. */
 function unquoteItem(raw: string): string {
   const t = raw.trim();
@@ -381,14 +407,18 @@ export function pinFrontmatterUrl(draft: string, url: string): string {
  * line, so the scalar form `sources: [[Page]]`, the array form `[[[Page]]]`, and
  * multi-link lists all count.
  *
+ * A rebuilt list holds each value once, and each goes in only when the list
+ * with it still reads as exactly its values under both parsers; a value no
+ * quoting holds (a `'` with a `"` or `\`) is left out and listed in `unwritable`.
+ *
  * `replaced` lists dropped unresolved wikilink targets; `droppedLiterals` lists
- * dropped non-http(s) plain literals — both are review/log reports.
+ * dropped non-http(s) plain literals — all three are review/log reports.
  */
 export function replaceUnresolvedSourceLinks(
   draft: string,
   opts: { index: WikiIndex | null; urls: string[] },
-): { draft: string; replaced: string[]; droppedLiterals: string[] } {
-  const empty = { draft, replaced: [] as string[], droppedLiterals: [] as string[] };
+): { draft: string; replaced: string[]; droppedLiterals: string[]; unwritable: string[] } {
+  const empty = { draft, replaced: [] as string[], droppedLiterals: [] as string[], unwritable: [] as string[] };
   if (!draft.startsWith("---")) return empty;
   const fenceEnd = draft.indexOf("\n---", 3);
   if (fenceEnd === -1) return empty;
@@ -400,6 +430,7 @@ export function replaceUnresolvedSourceLinks(
   const urls = opts.urls.filter((u) => isHttpUrl(u));
   const replaced: string[] = [];
   const droppedLiterals: string[] = [];
+  const unwritable: string[] = [];
   let changed = false;
   const head = draft
     .slice(0, fenceEnd)
@@ -418,31 +449,31 @@ export function replaceUnresolvedSourceLinks(
       }
       let hadUnresolved = false;
       let droppedHere = false;
-      const kept: string[] = [];
-      // Resolved links no quoting can hold go last: written bare, a quote in
-      // them opens a run in parseFrontmatter's splitter that swallows the rest.
-      const unquotable: string[] = [];
-      for (const item of rawInlineItems(m[2]!)) {
+      // The values the rebuilt list should hold, in order; serialized below.
+      const values: string[] = [];
+      // A kept URL's own text, reused when it already reads as the URL.
+      const written = new Map<string, string>();
+      // YAML's item cut, not parseFrontmatter's: a quote opens a run only at the
+      // start of an item, so `https://a"b, https://c` stays two URLs instead of
+      // one bracket-free run that swallows the rest of the line.
+      for (const item of flowItems(m[2]!)) {
         const bare = unquoteItem(item);
         // Bracket-bearing fragments are wikilink debris from the outer regex —
         // re-serialized from `wlTargets` below, so skip them here.
         if (/[\[\]]/.test(bare)) continue;
         // Plain literal: keep ONLY public http(s) URLs; drop file://… & friends.
         if (isHttpUrl(bare)) {
-          kept.push(item);
+          values.push(bare);
+          if (!written.has(bare)) written.set(bare, item);
         } else {
           droppedLiterals.push(bare);
           droppedHere = true;
         }
       }
       for (const target of wlTargets) {
-        if (opts.index?.resolve(target)) {
-          // A resolved [[source page]] survives (guard (a) softens, not bans),
-          // quoted: a bare `[[A]]` item is a nested list to a strict YAML parser.
-          const q = quoteWikilinkItem(target);
-          if (q === null) unquotable.push(`[[${target}]]`);
-          else kept.push(q);
-        } else {
+        // A resolved [[source page]] survives (guard (a) softens, not bans).
+        if (opts.index?.resolve(target)) values.push(`[[${target}]]`);
+        else {
           hadUnresolved = true;
           replaced.push(target);
         }
@@ -452,18 +483,34 @@ export function replaceUnresolvedSourceLinks(
       // Only backfill cluster URLs when an invented wikilink was dropped — a bare
       // file:// drop shouldn't manufacture citations the model never wrote.
       if (hadUnresolved) {
-        for (const u of urls) {
-          if (!kept.some((k) => unquoteItem(k) === u)) kept.push(yamlSafeListItem(u) ?? u);
-        }
+        for (const u of urls) if (!values.includes(u)) values.push(u);
       }
-      kept.push(...unquotable);
+      // Each value goes in only when the list so far, with it, still reads as
+      // exactly those values under both parsers. A value no quoting holds (a `'`
+      // with a `"` or `\`) is left out and reported: written bare, its quote
+      // opens a run in parseFrontmatter's splitter that merges the items after it.
+      const kept: string[] = [];
+      const keptValues: string[] = [];
+      for (const v of new Set(values)) {
+        const own = written.get(v);
+        const item =
+          own !== undefined && itemAgrees(own, v)
+            ? own
+            : v.startsWith("[[")
+              ? quoteWikilinkItem(v.slice(2, -2))
+              : yamlSafeListItem(v);
+        if (item !== null && listAgrees([...kept, item], [...keptValues, v])) {
+          kept.push(item);
+          keptValues.push(v);
+        } else unwritable.push(v);
+      }
       changed = true;
       return `${m[1]}[${kept.join(", ")}]`;
     })
     .join("\n");
 
   if (!changed) return empty;
-  return { draft: head + draft.slice(fenceEnd), replaced, droppedLiterals };
+  return { draft: head + draft.slice(fenceEnd), replaced, droppedLiterals, unwritable };
 }
 
 // ---------------------------------------------------------------------------
@@ -498,6 +545,15 @@ function itemAgrees(item: string, want: string): boolean {
   if (!Array.isArray(m) || m.length !== 1 || m[0] !== want) return false;
   const y = yamlRead(`[${item}]`);
   return y !== undefined && Array.isArray(y.value) && y.value.length === 1 && y.value[0] === want;
+}
+
+/** Do both parsers read the flow list `k: [<items>]` as exactly `want`? */
+function listAgrees(items: string[], want: string[]): boolean {
+  const raw = `[${items.join(", ")}]`;
+  const w = JSON.stringify(want);
+  if (JSON.stringify(muninnRead(raw)) !== w) return false;
+  const y = yamlRead(raw);
+  return y !== undefined && JSON.stringify(y.value) === w;
 }
 
 /** Single quotes, or double when the value holds `'` and no `"` or `\`. */
@@ -539,6 +595,11 @@ function quoteWikilinkItem(target: string): string | null {
 
 const QUOTED_LIST_KEYS = new Set(["aliases", "sources"]);
 
+/** A `sources:` value opening with a whole `[[wikilink]]` (and, at the call,
+ *  ending in `]`, as the relink's line match needs): the scalar forms
+ *  `replaceUnresolvedSourceLinks` reads its links off and may rebuild. */
+const SOURCES_WIKILINK_SCALAR = /^\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/;
+
 /**
  * Quote the frontmatter values a strict YAML parser reads differently from
  * `parseFrontmatter`: a `title:` value, and each inline-array item of `aliases:`
@@ -548,10 +609,12 @@ const QUOTED_LIST_KEYS = new Set(["aliases", "sources"]);
  *
  * `parseFrontmatter`'s reading is the one kept: the quoted text is the raw text.
  * Left alone and logged (`cannotQuote`): a value no quoting makes both parsers
- * agree on, an unquoted item holding a quote character (the two parsers' list
- * splitters cut `[Rune's Law, X]` into different items), and the scalar
- * wikilink forms `sources: [[Page]]` and `sources: [[A]], [[B]]` (left for
- * `replaceUnresolvedSourceLinks`, which reads wikilinks off the whole line).
+ * agree on, and an unquoted item holding a quote character (the two parsers'
+ * list splitters cut `[Rune's Law, X]` into different items). With
+ * `relinkPending` (the pass before `replaceUnresolvedSourceLinks`), the
+ * `sources:` scalar wikilink forms `[[Page]]` and `[[A]], [[B]]` are skipped
+ * and listed in `deferred`, unlogged: the relink reads links off them, and the
+ * pass after it settles whatever it kept.
  * A value already in quotes is kept when both parsers read it the same, and
  * re-quoted from `parseFrontmatter`'s reading when they do not (`'It's here'`,
  * `"Foo" vs "Bar"`), so a second run changes nothing; a line needing no change
@@ -563,32 +626,43 @@ const QUOTED_LIST_KEYS = new Set(["aliases", "sources"]);
  */
 export function normalizeFrontmatterScalars(
   draft: string,
-  opts: { log?: Pick<typeof log, "warn">; props?: Record<string, unknown> } = {},
-): { draft: string; quoted: string[]; cannotQuote: string[] } {
-  const none = { draft, quoted: [] as string[], cannotQuote: [] as string[] };
+  opts: { log?: Pick<typeof log, "warn">; props?: Record<string, unknown>; relinkPending?: boolean } = {},
+): { draft: string; quoted: string[]; cannotQuote: string[]; deferred: string[] } {
+  const none = { draft, quoted: [] as string[], cannotQuote: [] as string[], deferred: [] as string[] };
   if (!draft.startsWith("---")) return none;
   const fenceEnd = draft.indexOf("\n---", 3);
   if (fenceEnd === -1) return none;
 
   const quoted: string[] = [];
   const cannotQuote: string[] = [];
+  const deferred: string[] = [];
   const lines = draft.slice(0, fenceEnd).split("\n");
   let changed = false;
   for (let i = 1; i < lines.length; i++) {
     const full = lines[i]!;
     const cr = full.endsWith("\r") ? "\r" : "";
     const line = cr ? full.slice(0, -1) : full;
-    const m = line.match(/^(title|aliases|sources):(\s*)(.*?)\s*$/);
+    // `s`: a value holding U+2028, U+2029 or a lone `\r` is still a covered line.
+    // parseFrontmatter's `.` stops there and drops the key, so it is judged below.
+    const m = line.match(/^(title|aliases|sources):(\s*)(.*?)\s*$/s);
     if (!m) continue;
     const [, key, gap, raw] = m as unknown as [string, string, string, string];
     if (!raw) continue;
+    // The scalar wikilink forms `sources: [[Page]]` and `sources: [[A]], [[B]]`
+    // (not the list `[[[A]]]`): parseFrontmatter cuts them into bracket debris,
+    // and quoting that debris before the relink step would hide the links from
+    // it. Deferred, not reported: the pass after the relink settles the line.
+    if (opts.relinkPending && key === "sources" && SOURCES_WIKILINK_SCALAR.test(raw) && raw.endsWith("]")) {
+      deferred.push(`${key}: ${raw}`);
+      continue;
+    }
     const quotedBefore = quoted.length;
     const cannotBefore = cannotQuote.length;
     const value = normalizeLineValue(key, raw, quoted, cannotQuote);
     // Closing check on the line as written, key included: a value judged as
     // `k: <value>` can still misread as a line (`title:@foo` is one plain scalar
     // to YAML), and a value left alone can still disagree (`aliases: [a, , b]`).
-    const want = muninnLineRead(key, line);
+    const want = muninnLineRead(key, full);
     let next: string | null = null;
     const candidates = value === null ? [line, `${key}: ${raw}`] : [`${key}:${gap}${value}`, `${key}: ${value}`];
     for (const candidate of candidates) {
@@ -614,8 +688,8 @@ export function normalizeFrontmatterScalars(
       values: cannotQuote.join(" | "),
     });
   }
-  if (!changed) return { draft, quoted, cannotQuote };
-  return { draft: lines.join("\n") + draft.slice(fenceEnd), quoted, cannotQuote };
+  if (!changed) return { draft, quoted, cannotQuote, deferred };
+  return { draft: lines.join("\n") + draft.slice(fenceEnd), quoted, cannotQuote, deferred };
 }
 
 /** What `parseFrontmatter` reads for the frontmatter line `line`, as JSON. */
@@ -659,13 +733,6 @@ function normalizeLineValue(key: string, raw: string, quoted: string[], cannotQu
   }
 
   if (!QUOTED_LIST_KEYS.has(key) || !raw.startsWith("[") || !raw.endsWith("]")) return null;
-  // The scalar wikilink forms `sources: [[Page]]` and `sources: [[A]], [[B]]`
-  // (not the list `[[[A]]]`): parseFrontmatter cuts them into bracket debris,
-  // and quoting that debris would hide the links from the relink step.
-  if (/^\[\[[^\[\]]/.test(raw)) {
-    cannotQuote.push(`${key}: ${raw}`);
-    return null;
-  }
   const body = raw.slice(1, -1);
   const items = rawInlineItems(body);
   const read = splitInlineArray(body);

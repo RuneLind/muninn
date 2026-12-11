@@ -70,7 +70,11 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
   // anything else reads the page. `replaceUnresolvedSourceLinks` below rewrites
   // `sources:` (and leaves the scalar wikilink form to it), so a second pass
   // runs again just before the insert.
-  const draftText = normalizeFrontmatterScalars(p.draftText, { log, props: { botName, topic: topicKey } }).draft;
+  const draftText = normalizeFrontmatterScalars(p.draftText, {
+    log,
+    props: { botName, topic: topicKey },
+    relinkPending: true,
+  }).draft;
 
   const gate = shapeGate(draftText, {
     kind: p.kind,
@@ -126,6 +130,15 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
       botName,
       topic: topicKey,
       literals: relinked.droppedLiterals.join(", "),
+    });
+  }
+  if (relinked.unwritable.length > 0) {
+    // A value no quoting holds in a flow list: left out of `sources:` so it
+    // cannot merge the items after it. The proposal row's sourceDocs keeps it.
+    log.warn("Gardener draft for {topic}: left out source(s) no YAML quoting holds: {values}", {
+      botName,
+      topic: topicKey,
+      values: relinked.unwritable.join(" | "),
     });
   }
 
