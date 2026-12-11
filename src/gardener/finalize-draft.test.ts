@@ -165,3 +165,22 @@ describe("finalizeDraft — frontmatter written after the first normalizer pass 
     expectStoredSettled(stored, warns);
   });
 });
+
+describe("finalizeDraft — the normalizer's warn line carries botName and topic (fix round 1 batch 2)", () => {
+  test("a cannot-quote value is logged with the proposal's botName and topic, on both passes", async () => {
+    const props: Record<string, unknown>[] = [];
+    const log = {
+      warn: (msg: string, p?: Record<string, unknown>) => void (msg.includes("reads differently") && props.push(p ?? {})),
+      info: () => {},
+      error: () => {},
+      debug: () => {},
+    } as unknown as FinalizeDraftParams["log"];
+    const draft = `---\ntype: concept\ntitle: Plain\naliases: [Doe's Law, Other]\ntags: []\nsources: []\n---\n\n# Plain\n\nLead.\n`;
+    await finalizeDraft(params(draft, { log, botName: "jarvis", topicKey: "topic-42" }));
+    expect(props.length).toBe(2);
+    for (const p of props) {
+      expect(p.botName).toBe("jarvis");
+      expect(p.topic).toBe("topic-42");
+    }
+  });
+});

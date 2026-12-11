@@ -70,7 +70,7 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
   // anything else reads the page. `replaceUnresolvedSourceLinks` below rewrites
   // `sources:` (and leaves the scalar wikilink form to it), so a second pass
   // runs again just before the insert.
-  const draftText = normalizeFrontmatterScalars(p.draftText, { log }).draft;
+  const draftText = normalizeFrontmatterScalars(p.draftText, { log, props: { botName, topic: topicKey } }).draft;
 
   const gate = shapeGate(draftText, {
     kind: p.kind,
@@ -184,7 +184,7 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
   // Second pass over what the steps above wrote into `sources:` (an appended URL,
   // a relinked line): the stored frontmatter agrees under both parsers, or the
   // values it cannot fix are logged.
-  finalDraft = normalizeFrontmatterScalars(finalDraft, { log }).draft;
+  finalDraft = normalizeFrontmatterScalars(finalDraft, { log, props: { botName, topic: topicKey } }).draft;
 
   try {
     const row = await p.insertProposal({

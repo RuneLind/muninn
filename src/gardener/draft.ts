@@ -555,11 +555,15 @@ const QUOTED_LIST_KEYS = new Set(["aliases", "sources"]);
  * A value already in quotes is kept when both parsers read it the same, and
  * re-quoted from `parseFrontmatter`'s reading when they do not (`'It's here'`,
  * `"Foo" vs "Bar"`), so a second run changes nothing; a line needing no change
- * is kept byte for byte. `log` defaults to this module's logger.
+ * is kept byte for byte. Every covered line ends with a closing check of the
+ * line as written, key included: when it still reads differently, `key:` with
+ * no gap is rewritten as `key: `, and otherwise the line is restored and
+ * reported. `log` defaults to this module's logger; `props` (the caller's
+ * `botName`, `topic`) go onto its warn line.
  */
 export function normalizeFrontmatterScalars(
   draft: string,
-  opts: { log?: Pick<typeof log, "warn"> } = {},
+  opts: { log?: Pick<typeof log, "warn">; props?: Record<string, unknown> } = {},
 ): { draft: string; quoted: string[]; cannotQuote: string[] } {
   const none = { draft, quoted: [] as string[], cannotQuote: [] as string[] };
   if (!draft.startsWith("---")) return none;
@@ -578,82 +582,131 @@ export function normalizeFrontmatterScalars(
     if (!m) continue;
     const [, key, gap, raw] = m as unknown as [string, string, string, string];
     if (!raw) continue;
-
-    if (key === "title") {
-      // A `[…]`-wrapped title is a list to parseFrontmatter: not a scalar to quote.
-      const want = muninnRead(raw);
-      if (typeof want !== "string") continue;
-      if (scalarAgrees(raw, want)) continue;
-      const q = yamlSafeScalar(want);
-      if (q === null || !scalarAgrees(q, want)) {
-        cannotQuote.push(`title: ${raw}`);
-        continue;
-      }
-      lines[i] = `${key}:${gap}${q}${cr}`;
-      quoted.push(`title: ${raw}`);
-      changed = true;
-      continue;
-    }
-
-    if (!QUOTED_LIST_KEYS.has(key) || !raw.startsWith("[") || !raw.endsWith("]")) continue;
-    // The scalar wikilink forms `sources: [[Page]]` and `sources: [[A]], [[B]]`
-    // (not the list `[[[A]]]`): parseFrontmatter cuts them into bracket debris,
-    // and quoting that debris would hide the links from the relink step.
-    if (/^\[\[[^\[\]]/.test(raw)) {
-      cannotQuote.push(`${key}: ${raw}`);
-      continue;
-    }
-    const body = raw.slice(1, -1);
-    const items = rawInlineItems(body);
-    const read = splitInlineArray(body);
-    if (items.length !== read.length) {
-      cannotQuote.push(`${key}: ${raw}`);
-      continue;
-    }
-    let lineChanged = false;
     const quotedBefore = quoted.length;
-    const out = items.map((item, j) => {
-      const want = read[j]!;
-      if (itemAgrees(item, want)) return item;
-      if (unquoteItem(item) === item && /['"]/.test(item)) {
-        // A quote inside an unquoted item: parseFrontmatter's splitter opens a
-        // quoted run there and YAML's does not, so the items they cut differ.
-        cannotQuote.push(`${key}: ${item}`);
-        return item;
+    const cannotBefore = cannotQuote.length;
+    const value = normalizeLineValue(key, raw, quoted, cannotQuote);
+    // Closing check on the line as written, key included: a value judged as
+    // `k: <value>` can still misread as a line (`title:@foo` is one plain scalar
+    // to YAML), and a value left alone can still disagree (`aliases: [a, , b]`).
+    const want = muninnLineRead(key, line);
+    let next: string | null = null;
+    const candidates = value === null ? [line, `${key}: ${raw}`] : [`${key}:${gap}${value}`, `${key}: ${value}`];
+    for (const candidate of candidates) {
+      if (lineAgrees(key, candidate, want)) {
+        next = candidate;
+        break;
       }
-      const q = yamlSafeListItem(want);
-      if (q === null) {
-        cannotQuote.push(`${key}: ${item}`);
-        return item;
-      }
-      quoted.push(`${key}: ${item}`);
-      lineChanged = true;
-      return q;
-    });
-    if (!lineChanged) continue;
-    const rebuilt = `[${out.join(", ")}]`;
-    // Belt: the rebuilt line as a whole must read as the old items under both.
-    const whole = yamlRead(rebuilt);
-    if (
-      JSON.stringify(muninnRead(rebuilt)) !== JSON.stringify(read) ||
-      whole === undefined ||
-      JSON.stringify(whole.value) !== JSON.stringify(read)
-    ) {
-      cannotQuote.push(`${key}: ${raw}`);
+    }
+    if (next === null) {
       quoted.length = quotedBefore;
+      if (cannotQuote.length === cannotBefore) cannotQuote.push(`${key}: ${raw}`);
       continue;
     }
-    lines[i] = `${key}:${gap}${rebuilt}${cr}`;
+    if (next === line) continue;
+    if (quoted.length === quotedBefore) quoted.push(`${key}: ${raw}`);
+    lines[i] = `${next}${cr}`;
     changed = true;
   }
 
   if (cannotQuote.length > 0) {
     (opts.log ?? log).warn("Frontmatter value(s) a strict YAML parser reads differently, left unquoted: {values}", {
+      ...opts.props,
       values: cannotQuote.join(" | "),
     });
   }
   if (!changed) return { draft, quoted, cannotQuote };
   return { draft: lines.join("\n") + draft.slice(fenceEnd), quoted, cannotQuote };
+}
+
+/** What `parseFrontmatter` reads for the frontmatter line `line`, as JSON. */
+function muninnLineRead(key: string, line: string): string {
+  return JSON.stringify(parseFrontmatter(`---\n${line}\n---\n`)[key] ?? null);
+}
+
+/** Does a strict YAML parse of `line` alone read exactly `{ key: <want> }`,
+ *  and `parseFrontmatter` still read `want`? */
+function lineAgrees(key: string, line: string, want: string): boolean {
+  if (muninnLineRead(key, line) !== want) return false;
+  let doc: unknown;
+  try {
+    doc = Bun.YAML.parse(line);
+  } catch {
+    return false;
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return false;
+  const keys = Object.keys(doc);
+  return keys.length === 1 && keys[0] === key && JSON.stringify((doc as Record<string, unknown>)[key] ?? null) === want;
+}
+
+/**
+ * The value for one covered `key: raw` line: the rewritten text, or `null` to
+ * keep `raw`. Values it cannot fix are pushed to `cannotQuote`, rewritten ones
+ * to `quoted`; the caller's closing check judges the whole line.
+ */
+function normalizeLineValue(key: string, raw: string, quoted: string[], cannotQuote: string[]): string | null {
+  if (key === "title") {
+    // A `[…]`-wrapped title is a list to parseFrontmatter: not a scalar to quote.
+    const want = muninnRead(raw);
+    if (typeof want !== "string") return null;
+    if (scalarAgrees(raw, want)) return null;
+    const q = yamlSafeScalar(want);
+    if (q === null || !scalarAgrees(q, want)) {
+      cannotQuote.push(`title: ${raw}`);
+      return null;
+    }
+    quoted.push(`title: ${raw}`);
+    return q;
+  }
+
+  if (!QUOTED_LIST_KEYS.has(key) || !raw.startsWith("[") || !raw.endsWith("]")) return null;
+  // The scalar wikilink forms `sources: [[Page]]` and `sources: [[A]], [[B]]`
+  // (not the list `[[[A]]]`): parseFrontmatter cuts them into bracket debris,
+  // and quoting that debris would hide the links from the relink step.
+  if (/^\[\[[^\[\]]/.test(raw)) {
+    cannotQuote.push(`${key}: ${raw}`);
+    return null;
+  }
+  const body = raw.slice(1, -1);
+  const items = rawInlineItems(body);
+  const read = splitInlineArray(body);
+  if (items.length !== read.length) {
+    cannotQuote.push(`${key}: ${raw}`);
+    return null;
+  }
+  let lineChanged = false;
+  const quotedBefore = quoted.length;
+  const out = items.map((item, j) => {
+    const want = read[j]!;
+    if (itemAgrees(item, want)) return item;
+    if (unquoteItem(item) === item && /['"]/.test(item)) {
+      // A quote inside an unquoted item: parseFrontmatter's splitter opens a
+      // quoted run there and YAML's does not, so the items they cut differ.
+      cannotQuote.push(`${key}: ${item}`);
+      return item;
+    }
+    const q = yamlSafeListItem(want);
+    if (q === null) {
+      cannotQuote.push(`${key}: ${item}`);
+      return item;
+    }
+    quoted.push(`${key}: ${item}`);
+    lineChanged = true;
+    return q;
+  });
+  if (!lineChanged) return null;
+  const rebuilt = `[${out.join(", ")}]`;
+  // Belt: the rebuilt line as a whole must read as the old items under both.
+  const whole = yamlRead(rebuilt);
+  if (
+    JSON.stringify(muninnRead(rebuilt)) !== JSON.stringify(read) ||
+    whole === undefined ||
+    JSON.stringify(whole.value) !== JSON.stringify(read)
+  ) {
+    cannotQuote.push(`${key}: ${raw}`);
+    quoted.length = quotedBefore;
+    return null;
+  }
+  return rebuilt;
 }
 
 /**

@@ -842,3 +842,70 @@ describe("normalizeFrontmatterScalars — wrapped values and the multi-link scal
     }
   });
 });
+
+describe("normalizeFrontmatterScalars — every covered line settles (fix round 1 batch 2)", () => {
+  /** A covered line as a one-line block: strict YAML reads exactly `{key: muninn's reading}`. */
+  function lineAgrees(line: string): boolean {
+    const key = line.match(/^(\w+):/)![1]!;
+    let strict: unknown;
+    try {
+      strict = Bun.YAML.parse(line);
+    } catch {
+      return false;
+    }
+    return JSON.stringify(strict) === JSON.stringify({ [key]: parseFrontmatter(`---\n${line}\n---\n`)[key] });
+  }
+
+  function run(line: string) {
+    const key = line.match(/^(\w+):/)![1]!;
+    const warns: string[] = [];
+    const input = fm(line);
+    const out = normalizeFrontmatterScalars(input, { log: { warn: ((_m: string, p?: Record<string, unknown>) => void warns.push(String(p?.values))) as never } });
+    const outLine = out.draft.split("\n").find((l) => l.startsWith(`${key}:`))!;
+    // muninn's reading never moves.
+    expect(parseFrontmatter(out.draft)[key]).toEqual(parseFrontmatter(input)[key]!);
+    const reported = out.cannotQuote.some((c) => c.startsWith(`${key}: `));
+    if (!lineAgrees(outLine)) {
+      expect(reported).toBe(true);
+      expect(warns.some((w) => w.includes(`${key}: `))).toBe(true);
+      expect(out.quoted.filter((q) => q.startsWith(`${key}: `))).toEqual([]);
+    }
+    return { out, outLine, reported };
+  }
+
+  test.each([
+    ["aliases: [a, , b]"],
+    ["title: [WIP] Foo [beta]"],
+  ])("%p, which no rewrite keeps muninn's reading for, is reported", (line) => {
+    const { out, outLine, reported } = run(line);
+    expect(outLine).toBe(line);
+    expect(reported).toBe(true);
+    expect(out.quoted).toEqual([]);
+  });
+
+  test.each([
+    ["title:@foo", "title: '@foo'"],
+    ["title:Foo: bar", "title: 'Foo: bar'"],
+    ["title:Foo", "title: Foo"],
+    ["aliases:[@x, y]", "aliases: ['@x', y]"],
+  ])("a key with no gap after its colon is rewritten as `key: `: %p", (line, want) => {
+    const { out, outLine } = run(line);
+    expect(outLine).toBe(want);
+    expect(lineAgrees(outLine)).toBe(true);
+    expect(out.cannotQuote).toEqual([]);
+  });
+
+  // The class: every gap × value × key either agrees as a line or is reported.
+  const values = [
+    "Foo", "@foo", "Foo: bar", "a #b", "x:", "- y", "{a}", "&anc", "*ref", "!tag", "|", ">", "%x", "`tick`", "1984",
+    "'q'", `"d"`, "Rune's Law", "[WIP] Foo [beta]", "[a, , b]", "[@x, y]", "[a, [b, c]]", "[2,500]", "[Rune's Law, X]",
+    "[a: b]", "[a #b, c]", "[,]", "[a,]", "[{x}]",
+  ];
+  for (const key of ["title", "aliases", "sources"]) {
+    for (const gap of ["", " ", "  ", "\t"]) {
+      test(`${key} gap ${JSON.stringify(gap)}: each value agrees as a line or is reported`, () => {
+        for (const v of values) run(`${key}:${gap}${v}`);
+      });
+    }
+  }
+});

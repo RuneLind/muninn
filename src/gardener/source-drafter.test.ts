@@ -1,4 +1,5 @@
-import { test, expect, describe } from "bun:test";
+import { test, expect, describe, beforeEach, afterEach } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import {
   draftSourcePage,
   sourceTopicKey,
@@ -1567,5 +1568,35 @@ describe("draftSourcePage — the pass before the insert (fix round 1)", () => {
     expect(parseFrontmatter(draft).sources).toEqual(want);
     const strict = Bun.YAML.parse(draft.slice(4, draft.indexOf("\n---", 3))) as Record<string, unknown>;
     expect(strict.sources).toEqual(want);
+  });
+});
+
+describe("draftSourcePage — the normalizer's warn line carries botName and topic (fix round 1 batch 2)", () => {
+  let records: LogRecord[] = [];
+  beforeEach(async () => {
+    records = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [
+        { category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" },
+        { category: ["logtape", "meta"], sinks: [], lowestLevel: "error" },
+      ],
+      reset: true,
+    });
+  });
+  afterEach(async () => {
+    await reset();
+  });
+
+  test("a cannot-quote alias is logged with botName and the source topic, on both passes", async () => {
+    const draft = mdxDraft().replace("aliases: [RAG]", "aliases: [Doe's Law, RAG]");
+    const out = await draftSourcePage(baseDeps({ callDrafter: async () => draft }));
+    expect(out.outcome).toBe("drafted");
+    const lines = records.filter((r) => r.message.map(String).join("").includes("reads differently"));
+    expect(lines.length).toBe(2);
+    for (const r of lines) {
+      expect(r.properties.botName).toBe("jarvis");
+      expect(r.properties.topic).toBe(sourceTopicKey("youtube-summaries", "abc12345678"));
+    }
   });
 });
