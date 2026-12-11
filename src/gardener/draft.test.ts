@@ -15,6 +15,8 @@ import {
   pinFrontmatterUrl,
   pinFrontmatterTitle,
   normalizeFrontmatterScalars,
+  flowItems,
+  flowItemValue,
   WIKI_CONVENTIONS_DIGEST,
 } from "./draft.ts";
 import type { WikiIndex, WikiPageMeta } from "../wiki/store.ts";
@@ -1132,5 +1134,167 @@ describe("fix round 2 batch 2 — the title guard and a non-standard gap", () =>
     expect(out.draft).toBe(input);
     expect(out.quoted).toEqual([]);
     expect(out.cannotQuote).toEqual([]);
+  });
+});
+
+// The relink's item cut, enumerated over the grammar of a flow-list item (class
+// check, fix round 2 batch 2). `flowItems` + `flowItemValue` must cut and read
+// a line exactly as Bun.YAML does whenever YAML reads it as a list of strings;
+// on every line, the full pipeline (first pass, relink with a null index, second
+// pass) keeps each item or reports it whole, and reports no fragment.
+describe("flowItems — the relink's item cut, enumerated", () => {
+  type Spec = { text: string; parts: string[]; link?: string };
+  const bare = (text: string, parts = [text.trim()]): Spec => ({ text, parts });
+  const link = (text: string, target: string): Spec => ({ text, parts: [], link: target });
+  const SPECS: Spec[] = [
+    bare("https://a/1"),
+    bare("x"),
+    bare("file:///x"),
+    bare(" https://a/sp "),
+    bare(""),
+    bare("https://a/b,c", ["https://a/b", "c"]),
+    bare("https://a/[b]"),
+    bare("https://a/b["),
+    bare("https://a/b]"),
+    bare("https://a/{b}"),
+    bare("https://a/b #c"),
+    bare("https://a/b#c"),
+    bare("https://a/b: c"),
+    bare("https://a/b:c"),
+    bare("https://a/it's"),
+    bare('https://a/a"b'),
+    bare("'https://a/q'"),
+    bare("'https://a/it''s'"),
+    bare("'https://a/it''s,x'"),
+    bare("'https://a/x,y'"),
+    bare("' https://a/s '"),
+    bare("'file:///x,y'"),
+    bare("'a'b"),
+    bare('"https://a/d"'),
+    bare('"https://a/x,y"'),
+    bare('"https://a/a\\"b"'),
+    bare('"https://a/a\\\\b"'),
+    bare('"https://a/a\\nb"'),
+    bare('"https://a/\\x41"'),
+    bare('"https://a/\\u00e9"'),
+    bare('"https://a/é"'),
+    bare('"https://a/\\q"'),
+    bare(`"https://a/it's"`),
+    bare('"https://a/a\\"b,c"'),
+    bare("https://a/nb\u00a0", ["https://a/nb\u00a0"]),
+    bare("['x]', y]"),
+    bare("{a: 'x}, y'}"),
+    link("[[Gone]]", "Gone"),
+    link("[[Gone|label]]", "Gone"),
+    link('"[[Gone2]]"', "Gone2"),
+    link("[[x, y]]", "x, y"),
+  ];
+  const THIRD = [SPECS[0]!, SPECS[19]!, SPECS.find((s) => s.link === "Gone")!];
+  const lists: Spec[][] = [];
+  for (const a of SPECS) {
+    lists.push([a]);
+    for (const b of SPECS) {
+      lists.push([a, b]);
+      for (const c of THIRD) lists.push([a, b, c]);
+    }
+  }
+  const quiet = { log: { warn() {} } as never };
+  const one = (v: unknown): string | undefined => (Array.isArray(v) && v.length === 1 && typeof v[0] === "string" ? v[0] : undefined);
+  /** The readings an item may be kept or reported under: YAML's and muninn's,
+   *  each of the item alone; its whole text when neither reads one string. */
+  function readings(part: string): string[] {
+    const out: string[] = [];
+    try {
+      const y = one((Bun.YAML.parse(`k: [${part}]`) as Record<string, unknown>).k);
+      if (y !== undefined) out.push(y);
+    } catch {}
+    const m = one(parseFrontmatter(`---\nk: [${part}]\n---\n`).k);
+    if (m !== undefined) out.push(m);
+    return out.length > 0 ? out : [part];
+  }
+
+  test("every enumerated line: YAML's cut when YAML reads strings; kept or reported whole by the pipeline", () => {
+    let stringsLines = 0;
+    let otherLines = 0;
+    const failures: string[] = [];
+    for (const list of lists) {
+      const body = list.map((s) => s.text).join(", ");
+      let yaml: unknown;
+      try {
+        yaml = (Bun.YAML.parse(`k: [${body}]`) as Record<string, unknown>).k;
+      } catch {
+        yaml = undefined;
+      }
+      if (Array.isArray(yaml) && yaml.every((v) => typeof v === "string")) {
+        stringsLines++;
+        const cut = flowItems(body).map(flowItemValue);
+        if (JSON.stringify(cut) !== JSON.stringify(yaml)) failures.push(`cut ${body} → ${JSON.stringify(cut)} vs YAML ${JSON.stringify(yaml)}`);
+      } else otherLines++;
+
+      const input = fm(`title: Plain\nsources: [${body}]`);
+      const first = normalizeFrontmatterScalars(input, { ...quiet, relinkPending: true });
+      const rel = replaceUnresolvedSourceLinks(first.draft, { index: null, urls: [] });
+      const second = normalizeFrontmatterScalars(rel.draft, quiet);
+      const before = parseFrontmatter(input).sources;
+      const after = parseFrontmatter(second.draft).sources;
+      if (rel.draft === first.draft) {
+        if (JSON.stringify(after) !== JSON.stringify(before)) failures.push(`moved ${body}`);
+        continue;
+      }
+      const kept = Array.isArray(after) ? after : after === undefined ? [] : [after];
+      const reported = [...rel.droppedLiterals, ...rel.unwritable];
+      const all = new Set<string>();
+      for (const s of list) {
+        if (s.link !== undefined) {
+          if (!rel.replaced.includes(s.link)) failures.push(`link ${s.link} unreported in ${body}`);
+          continue;
+        }
+        for (const part of s.parts) {
+          if (!part) continue;
+          const ok = readings(part);
+          for (const r of ok) all.add(r);
+          if (!ok.some((r) => kept.includes(r) || reported.includes(r))) {
+            failures.push(`lost ${part} in ${body} → kept ${JSON.stringify(kept)} reported ${JSON.stringify(reported)}`);
+          }
+        }
+      }
+      for (const d of rel.droppedLiterals) if (!all.has(d)) failures.push(`fragment ${JSON.stringify(d)} in ${body}`);
+    }
+    expect(lists.length).toBe(SPECS.length + SPECS.length ** 2 * (1 + THIRD.length));
+    expect(stringsLines).toBeGreaterThan(0);
+    expect(otherLines).toBeGreaterThan(0);
+    expect({ count: failures.length, first: failures.slice(0, 12) }).toEqual({ count: 0, first: [] });
+  }, 120_000);
+
+  test("a quoted item opens a run: `\"https://a/x,y\"` is one item", () => {
+    expect(flowItems(`"https://a/x,y", 'https://a/p,q'`).map(flowItemValue)).toEqual(["https://a/x,y", "https://a/p,q"]);
+  });
+
+  test("the round-2 verify's reproduction keeps the URL, its escape read the YAML way", () => {
+    const input = fm(`title: Plain\nsources: ['https://a/it''s,x', https://e/a"b, [[Gone]]]`);
+    const first = normalizeFrontmatterScalars(input, { ...quiet, relinkPending: true });
+    const rel = replaceUnresolvedSourceLinks(first.draft, { index: null, urls: [] });
+    expect(rel.droppedLiterals).toEqual([]);
+    expect(rel.replaced).toEqual(["Gone"]);
+    const second = normalizeFrontmatterScalars(rel.draft, quiet);
+    const kept = parseFrontmatter(second.draft).sources as string[];
+    expect(kept.some((v) => v === "https://a/it's,x" || v === "https://a/its,x")).toBe(true);
+    expect(kept).toContain('https://e/a"b');
+  });
+});
+
+describe("replaceUnresolvedSourceLinks — the whole-list check (listAgrees)", () => {
+  // A resolved target holding U+0000: each item agrees alone, but the list with
+  // it is one Bun.YAML refuses. (U+000D, U+2028 and U+2029 never reach this
+  // check: the relink's `.` line match stops at them and leaves the line alone.)
+  test("a resolved link the whole list cannot hold is left out and reported", () => {
+    const target = "A\0B";
+    const index = { pages: [], resolve: (t: string) => (t === target ? ({ title: t } as WikiPageMeta) : undefined) } as unknown as WikiIndex;
+    const out = replaceUnresolvedSourceLinks(fm(`title: Plain\nsources: [[[${target}]], [[Gone]]]`), { index, urls: ["https://u/1"] });
+    const line = out.draft.split("\n").find((l) => l.startsWith("sources:"))!;
+    expect(line).toBe("sources: [https://u/1]");
+    expect(Bun.YAML.parse(line)).toEqual({ sources: ["https://u/1"] });
+    expect(out.unwritable).toEqual([`[[${target}]]`]);
+    expect(out.replaced).toEqual(["Gone"]);
   });
 });

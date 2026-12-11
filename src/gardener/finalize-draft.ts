@@ -134,7 +134,9 @@ export async function finalizeDraft(p: FinalizeDraftParams): Promise<FinalizeDra
   }
   if (relinked.unwritable.length > 0) {
     // A value no quoting holds in a flow list: left out of `sources:` so it
-    // cannot merge the items after it. The proposal row's sourceDocs keeps it.
+    // cannot merge the items after it. Only an appended cluster URL is still
+    // in the proposal row's sourceDocs; a model-written URL or a resolved link
+    // left out here survives only in this log line.
     log.warn("Gardener draft for {topic}: left out source(s) no YAML quoting holds: {values}", {
       botName,
       topic: topicKey,

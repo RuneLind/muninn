@@ -249,30 +249,89 @@ function rawInlineItems(body: string): string[] {
   return items;
 }
 
-/**
- * Split an inline-array body on top-level commas as YAML's flow list does: a
- * quote opens a quoted run only as an item's first character, so a quote
- * inside an unquoted item (`https://a"b`) is plain text there. Raw items, quotes
- * kept, empty items dropped.
- */
-function flowItems(body: string): string[] {
-  const items: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  for (const ch of body) {
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === ",") {
-      if (current.trim()) items.push(current.trim());
-      current = "";
-      continue;
-    } else if ((ch === '"' || ch === "'") && !current.trim()) {
-      quote = ch;
-    }
-    current += ch;
+/** End of the quoted run opening at `body[i]` (`'` or `"`), read with YAML's
+ *  escapes: `''` inside single quotes, a backslash and the next character
+ *  inside double. The body's length when the run never closes. */
+function quotedEnd(body: string, i: number): number {
+  const q = body[i];
+  let j = i + 1;
+  while (j < body.length) {
+    const ch = body[j];
+    if (q === "'" && ch === "'") {
+      if (body[j + 1] !== "'") return j + 1;
+      j += 2;
+    } else if (q === '"' && ch === "\\") j += 2;
+    else if (q === '"' && ch === '"') return j + 1;
+    else j++;
   }
-  if (current.trim()) items.push(current.trim());
-  return items;
+  return body.length;
+}
+
+/** End of the nested flow collection opening at `body[i]` (`[` or `{`); a
+ *  quoted run at the start of a nested item is skipped whole. */
+function nestedEnd(body: string, i: number): number {
+  let depth = 0;
+  let atStart = true;
+  let j = i;
+  while (j < body.length) {
+    const ch = body[j]!;
+    if (atStart && (ch === "'" || ch === '"')) {
+      j = quotedEnd(body, j);
+      atStart = false;
+      continue;
+    }
+    if (ch === "[" || ch === "{") {
+      depth++;
+      atStart = true;
+    } else if (ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) return j + 1;
+      atStart = false;
+    } else if (ch === "," || (ch === ":" && /[ \t]/.test(body[j + 1] ?? ""))) atStart = true;
+    else if (ch !== " " && ch !== "\t") atStart = false;
+    j++;
+  }
+  return body.length;
+}
+
+/**
+ * Cut an inline-array body into items as YAML's flow list does: a quote opens
+ * a run only as an item's first character and closes by YAML's escapes (`''`,
+ * `\"`), a `[` or `{` there opens a nested collection, and anything else runs
+ * to the next comma, so a quote inside an unquoted item (`https://a"b`) is
+ * plain text. Raw items with their offsets in `body`; empty items dropped.
+ */
+function flowItemSpans(body: string): { raw: string; start: number; end: number }[] {
+  const out: { raw: string; start: number; end: number }[] = [];
+  let i = 0;
+  while (i < body.length) {
+    while (body[i] === " " || body[i] === "\t") i++;
+    const start = i;
+    const ch = body[i];
+    if (ch === "'" || ch === '"') i = quotedEnd(body, i);
+    else if (ch === "[" || ch === "{") i = nestedEnd(body, i);
+    while (i < body.length && body[i] !== ",") i++;
+    const raw = body.slice(start, i).replace(/[ \t]+$/, "");
+    if (raw) out.push({ raw, start, end: start + raw.length });
+    i++;
+  }
+  return out;
+}
+
+/** {@link flowItemSpans}' raw items. */
+export function flowItems(body: string): string[] {
+  return flowItemSpans(body).map((s) => s.raw);
+}
+
+/** The value of one raw flow-list item: YAML's reading of it alone when that
+ *  is a string, else `parseFrontmatter`'s when that is one string, else the
+ *  raw text (an item neither reads as one string, such as a lone `'`). */
+export function flowItemValue(raw: string): string {
+  const y = yamlRead(`[${raw}]`);
+  if (y !== undefined && Array.isArray(y.value) && y.value.length === 1 && typeof y.value[0] === "string") return y.value[0];
+  const m = muninnRead(`[${raw}]`);
+  if (Array.isArray(m) && m.length === 1) return m[0]!;
+  return raw;
 }
 
 /** The comparison view of a raw item: surrounding matching quotes removed. */
@@ -443,7 +502,9 @@ export function replaceUnresolvedSourceLinks(
       // splits into non-wikilink fragments and would slip past an item-level
       // match. Pipe-aware: `[[Page|label]]` resolves by its target.
       const wlTargets: string[] = [];
+      const wlSpans: [number, number][] = [];
       for (const wl of line.matchAll(/\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]/g)) {
+        wlSpans.push([wl.index, wl.index + wl[0].length]);
         const target = wl[1]!.trim();
         if (target && !wlTargets.includes(target)) wlTargets.push(target);
       }
@@ -454,13 +515,15 @@ export function replaceUnresolvedSourceLinks(
       // A kept URL's own text, reused when it already reads as the URL.
       const written = new Map<string, string>();
       // YAML's item cut, not parseFrontmatter's: a quote opens a run only at the
-      // start of an item, so `https://a"b, https://c` stays two URLs instead of
-      // one bracket-free run that swallows the rest of the line.
-      for (const item of flowItems(m[2]!)) {
-        const bare = unquoteItem(item);
-        // Bracket-bearing fragments are wikilink debris from the outer regex —
-        // re-serialized from `wlTargets` below, so skip them here.
-        if (/[\[\]]/.test(bare)) continue;
+      // start of an item and closes by YAML's escapes, so `https://a"b, https://c`
+      // stays two URLs and `'it''s,x'` one item. Each item is read the YAML way.
+      const bodyAt = m[1]!.length + 1;
+      for (const { raw: item, start, end } of flowItemSpans(m[2]!)) {
+        // An item overlapping a `[[wikilink]]` (whole, quoted, or debris of the
+        // outer regex) is re-serialized from `wlTargets` below; any other
+        // bracket-bearing item is a literal like the rest.
+        if (wlSpans.some(([a, b]) => bodyAt + start < b && a < bodyAt + end)) continue;
+        const bare = flowItemValue(item);
         // Plain literal: keep ONLY public http(s) URLs; drop file://… & friends.
         if (isHttpUrl(bare)) {
           values.push(bare);
@@ -596,9 +659,24 @@ function quoteWikilinkItem(target: string): string | null {
 const QUOTED_LIST_KEYS = new Set(["aliases", "sources"]);
 
 /** A `sources:` value opening with a whole `[[wikilink]]` (and, at the call,
- *  ending in `]`, as the relink's line match needs): the scalar forms
- *  `replaceUnresolvedSourceLinks` reads its links off and may rebuild. */
+ *  ending in `]`): the scalar forms `replaceUnresolvedSourceLinks` reads its
+ *  links off and may rebuild. A deferred line holding U+2028, U+2029 or a lone
+ *  `\r` is one the relink's `.` line match never sees: it reaches the second
+ *  pass unchanged, and that pass reports it. */
 const SOURCES_WIKILINK_SCALAR = /^\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/;
+
+/** A `[[wikilink]]` anywhere in a value. */
+const ANY_WIKILINK = /\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/;
+
+/** Does `parseFrontmatter`'s splitter cut the inline-array `body` into the
+ *  items YAML's flow list does, each read the same alone as in the line? */
+function cutsAgree(body: string): boolean {
+  const lone = flowItems(body).map((raw) => {
+    const m = muninnRead(`[${raw}]`);
+    return Array.isArray(m) && m.length === 1 ? m[0] : null;
+  });
+  return JSON.stringify(lone) === JSON.stringify(splitInlineArray(body));
+}
 
 /**
  * Quote the frontmatter values a strict YAML parser reads differently from
@@ -612,7 +690,9 @@ const SOURCES_WIKILINK_SCALAR = /^\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/;
  * agree on, and an unquoted item holding a quote character (the two parsers'
  * list splitters cut `[Rune's Law, X]` into different items). With
  * `relinkPending` (the pass before `replaceUnresolvedSourceLinks`), the
- * `sources:` scalar wikilink forms `[[Page]]` and `[[A]], [[B]]` are skipped
+ * `sources:` scalar wikilink forms `[[Page]]` and `[[A]], [[B]]`, and a
+ * `sources:` list holding a wikilink that `parseFrontmatter`'s splitter cuts
+ * differently from YAML's, are skipped
  * and listed in `deferred`, unlogged: the relink reads links off them, and the
  * pass after it settles whatever it kept.
  * A value already in quotes is kept when both parsers read it the same, and
@@ -622,8 +702,8 @@ const SOURCES_WIKILINK_SCALAR = /^\[\[[^\[\]|]+(?:\|[^\[\]]*)?\]\]/;
  * line as written, key included: when it still reads differently with its own
  * gap after the colon, whatever that gap is (none, a tab, a non-breaking
  * space), the line is tried again as `key: <value>` with one space, and when
- * that fails too it is restored and reported. `log` defaults to this module's logger; `props` (the caller's
- * `botName`, `topic`) go onto its warn line.
+ * that fails too it is restored and reported. `log` defaults to this module's
+ * logger; `props` (the caller's `botName`, `topic`) go onto its warn line.
  */
 export function normalizeFrontmatterScalars(
   draft: string,
@@ -652,8 +732,18 @@ export function normalizeFrontmatterScalars(
     // The scalar wikilink forms `sources: [[Page]]` and `sources: [[A]], [[B]]`
     // (not the list `[[[A]]]`): parseFrontmatter cuts them into bracket debris,
     // and quoting that debris before the relink step would hide the links from
-    // it. Deferred, not reported: the pass after the relink settles the line.
-    if (opts.relinkPending && key === "sources" && SOURCES_WIKILINK_SCALAR.test(raw) && raw.endsWith("]")) {
+    // it. Deferred, not reported: the pass after the relink settles the line,
+    // or reports it (one the relink's line match cannot see, above).
+    // So is a list holding a wikilink that parseFrontmatter's splitter cuts
+    // differently from YAML's (`[x, [[a, b]]]`, `["a\"b", "[[B]]"]`): quoting
+    // its items would garble the link or bury an item in the link's debris.
+    if (
+      opts.relinkPending &&
+      key === "sources" &&
+      raw.endsWith("]") &&
+      (SOURCES_WIKILINK_SCALAR.test(raw) ||
+        (raw.startsWith("[") && ANY_WIKILINK.test(raw) && !cutsAgree(raw.slice(1, -1))))
+    ) {
       deferred.push(`${key}: ${raw}`);
       continue;
     }
