@@ -244,6 +244,7 @@ describe("one run", () => {
       [async () => ({ stdout: JSON.stringify({ ...fixture, version: 3 }), stderr: "", exitCode: 0 }), "the sweep printed JSON version 3; muninn reads version 1"],
       [async () => ({ stdout: "", stderr: "usage: sweep.ts", exitCode: 2 }), "the sweep printed no JSON (exit 2): usage: sweep.ts"],
       [async () => Promise.reject(new ProcTimeoutError("status sweep mimir", STATUS_SWEEP_TIMEOUT_MS)), "the sweep timed out after 900 s"],
+      [async () => Promise.reject(new ProcTimeoutError("status sweep mimir", STATUS_SWEEP_TIMEOUT_MS, "\n searching TEST-7\nmore")), "the sweep timed out after 900 s: searching TEST-7"],
       [async () => Promise.reject(new Error("ENOENT")), "the sweep could not start: ENOENT"],
     ];
     for (const [answer, error] of cases) {
@@ -302,6 +303,7 @@ async function sleeperStub(tmp: string): Promise<{ bin: string; pids: () => Prom
   await writeFile(
     bin,
     `const kid = Bun.spawn(["sleep", "60"], { stdio: ["ignore", "ignore", "ignore"] });
+process.stderr.write("sweeping 2 pages\\n");
 await Bun.write(${JSON.stringify(pidFile)}, process.pid + " " + kid.pid);
 await Bun.sleep(60_000);
 `,
@@ -347,7 +349,8 @@ describe("real children", () => {
     expect(pids.every(alive)).toBe(true);
     const res = await p;
     expect(res.outcome).toBe("failed");
-    expect((res as Extract<StatusSweepRunResult, { attempt: unknown }>).attempt.error).toBe("the sweep timed out after 2 s");
+    // What the child wrote before the kill survives the timeout.
+    expect((res as Extract<StatusSweepRunResult, { attempt: unknown }>).attempt.error).toBe("the sweep timed out after 2 s: sweeping 2 pages");
     expect(await waitGone(pids)).toBe(true);
     expect((await store.read("mimir"))?.attempts[0]?.outcome).toBe("failed");
   }, 15_000);

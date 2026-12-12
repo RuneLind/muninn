@@ -7,6 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import fixture from "../__fixtures__/status-sweep-output.json";
+import { RUN_PROC_TRUNCATED_MARKER } from "../../utils/run-proc.ts";
 import { firstLine, readSweepEnding, SWEEP_JSON_VERSION } from "./parse.ts";
 
 const text = JSON.stringify(fixture);
@@ -62,6 +63,19 @@ describe("readSweepEnding", () => {
       error: "the sweep printed JSON version 2; muninn reads version 1",
     });
     expect(readSweepEnding(JSON.stringify({ meta: {}, report: [] }), "", 0)).toMatchObject({ outcome: "failed", error: expect.stringContaining("version null") });
+  });
+
+  test("an unknown version carries the first stderr line", () => {
+    expect(readSweepEnding(JSON.stringify({ ...fixture, version: 2 }), "\n warn: old script\nmore", 0)).toEqual({
+      outcome: "failed",
+      error: "the sweep printed JSON version 2; muninn reads version 1: warn: old script",
+    });
+  });
+
+  test("output cut at runProc's cap says so, not «no JSON»", () => {
+    const cut = text.slice(0, 1000) + RUN_PROC_TRUNCATED_MARKER;
+    expect(readSweepEnding(cut, "", 0)).toEqual({ outcome: "failed", error: "the sweep's output passed the 8 MB cap and was cut (exit 0)" });
+    expect(readSweepEnding(cut, "late: x", 1)).toEqual({ outcome: "failed", error: "the sweep's output passed the 8 MB cap and was cut (exit 1): late: x" });
   });
 
   test("a report row without a page, or no meta, is a failure", () => {

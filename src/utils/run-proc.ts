@@ -84,6 +84,7 @@ export const RUN_PROC_TRUNCATED_MARKER = "\n[output truncated]";
 async function readCapped(
   stream: ReadableStream<Uint8Array> | null | undefined,
   maxBytes: number,
+  sofar?: { text: string },
 ): Promise<string> {
   if (!stream) return "";
   const reader = stream.getReader();
@@ -103,6 +104,7 @@ async function readCapped(
       }
       seen += value.byteLength;
       out += decoder.decode(value, { stream: true });
+      if (sofar) sofar.text = out;
     }
   } finally {
     reader.releaseLock();
@@ -124,11 +126,15 @@ async function readCapped(
 export class ProcTimeoutError extends Error {
   readonly label: string;
   readonly timeoutMs: number;
-  constructor(label: string, timeoutMs: number) {
+  /** What the child wrote to stderr before the kill, as far as it was read
+   *  (capped like the stream); "" when nothing was. */
+  readonly stderr: string;
+  constructor(label: string, timeoutMs: number, stderr = "") {
     super(`${label} timed out after ${timeoutMs}ms`);
     this.name = "ProcTimeoutError";
     this.label = label;
     this.timeoutMs = timeoutMs;
+    this.stderr = stderr;
   }
 }
 
@@ -245,6 +251,7 @@ export async function runProc(
     liveGroups.delete(proc.pid);
   });
 
+  const stderrSoFar = { text: "" };
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
   let aborted = false;
@@ -273,7 +280,7 @@ export async function runProc(
       }, grace);
       const fail = () => {
         clearTimeout(killTimer);
-        reject(why === "timeout" ? new ProcTimeoutError(label, timeoutMs) : new ProcAbortedError(label));
+        reject(why === "timeout" ? new ProcTimeoutError(label, timeoutMs, stderrSoFar.text) : new ProcAbortedError(label));
       };
       void Promise.race([proc.exited, Bun.sleep(grace + POST_KILL_WAIT_MS)]).then(() => {
         // A group leader that died on SIGTERM may leave members that trap
@@ -295,7 +302,7 @@ export async function runProc(
     const maxBytes = opts.maxOutputBytes ?? RUN_PROC_MAX_OUTPUT_BYTES;
     const [stdout, stderr, exitCode] = await Promise.all([
       readCapped(proc.stdout as ReadableStream<Uint8Array> | null, maxBytes),
-      readCapped(proc.stderr as ReadableStream<Uint8Array> | null, maxBytes),
+      readCapped(proc.stderr as ReadableStream<Uint8Array> | null, maxBytes, stderrSoFar),
       proc.exited,
     ]);
     return { stdout, stderr, exitCode };

@@ -27,7 +27,7 @@ import { planCardMuninnUrl } from "../plan-card.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import { stampInterpreterArgv } from "../stamp-roots.ts";
-import { readSweepEnding } from "./parse.ts";
+import { firstLine, readSweepEnding } from "./parse.ts";
 import type { StatusSweepAttempt, StatusSweepStore } from "./state.ts";
 
 const log = getLog("wiki", "status-sweep");
@@ -313,7 +313,12 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
       log.info("Status run for {wiki} stopped", { wiki: entry.name });
       return { outcome: "aborted" };
     }
-    const error = err instanceof ProcTimeoutError ? `the sweep timed out after ${Math.round(timeoutMs / 1000)} s` : `the sweep could not start: ${err instanceof Error ? err.message : String(err)}`;
+    let error: string;
+    if (err instanceof ProcTimeoutError) {
+      // What the child wrote to stderr before the kill, so a hung run says where it was.
+      const said = firstLine(err.stderr);
+      error = `the sweep timed out after ${Math.round(timeoutMs / 1000)} s${said ? `: ${said}` : ""}`;
+    } else error = `the sweep could not start: ${err instanceof Error ? err.message : String(err)}`;
     return record({ outcome: "failed", error, pages: pages.length }, undefined);
   }
   lastChildEndedAt = deps.now();

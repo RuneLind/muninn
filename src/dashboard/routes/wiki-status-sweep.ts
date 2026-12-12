@@ -4,15 +4,23 @@
  * filesystem-bound wiki surface.
  *
  *  - `GET /api/wiki/status-sweep?wiki=` — `{ wiki, configured, off?, state,
- *    result, running? }`: whether both variables are set, why no run may start
- *    here (absent when one may), the run state and the stored sweep JSON (null
- *    when there is none). A file read: no spawn, no GitHub.
+ *    result, running?, busyWith? }`: whether both variables are set, why no
+ *    run may start here (absent when one may), the run state and the stored
+ *    sweep JSON (null when there is none). `running` (`{wiki, startedAt}`) is
+ *    present only while THIS wiki's run is in flight; `busyWith` names the
+ *    other wiki whose run is in flight, which a POST for this one would meet
+ *    with 409. At most one of the two is present. A file read: no spawn, no
+ *    GitHub.
  *  - `POST /api/wiki/status-sweep/run?wiki=[&force=1]` — starts a run and
  *    answers 202 at once (a run takes minutes). The checks, in order: a JSON
  *    request (415), the readonly instance (403), the wiki (400/404), a readonly
  *    root (403 `{error, readonly: true}`), the off gates and the list (403),
  *    a run in flight (202 joined for this wiki, 409 for another), and a
- *    10-minute cooldown after the last run (429) unless `force=1`.
+ *    10-minute cooldown after the last run (429) unless `force=1`. A 202 means
+ *    the run is in flight, not that its child has started: the child starts
+ *    no sooner than `STATUS_SWEEP_RUN_GAP_MS` (60 s) after the last child
+ *    ended, so it may start up to 60 s after the 202. The run is in flight
+ *    through that gap, so another wiki's POST gets 409 during it.
  */
 
 import type { Context, Hono } from "hono";
@@ -43,14 +51,16 @@ export function registerWikiStatusSweepRoutes(app: Hono, config: Config, depsFor
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const configured = !!deps.config.bin && deps.config.wikis.length > 0;
     const gate = statusSweepRunnable(entry.name, deps);
-    const running = statusSweepInFlight();
+    const flight = statusSweepInFlight();
+    const mine = !!flight && flight.wiki.toLowerCase() === entry.name.toLowerCase();
     return c.json({
       wiki: entry.name,
       configured,
       ...(gate.ok ? {} : { off: gate.reason }),
       state: await deps.store.read(entry.name),
       result: await deps.store.readResult(entry.name),
-      ...(running ? { running } : {}),
+      ...(flight && mine ? { running: flight } : {}),
+      ...(flight && !mine ? { busyWith: flight.wiki } : {}),
     });
   });
 

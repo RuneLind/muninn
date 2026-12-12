@@ -8,11 +8,16 @@
  * untracked PRs went unchecked. `meta.facts.missing` does not count: it lists
  * refs that resolve to no PR, which every run has.
  *
+ * Output cut at runProc's cap (it ends with `RUN_PROC_TRUNCATED_MARKER`) is a
+ * failure that says so, not «no JSON».
+ *
  * Only the parts muninn reads are checked: `version`, `meta` being an object,
  * and `report` being an array whose rows each carry a string `page`. Every
  * other field passes through untouched, so a field the script adds later is
  * kept, not refused.
  */
+
+import { RUN_PROC_MAX_OUTPUT_BYTES, RUN_PROC_TRUNCATED_MARKER } from "../../utils/run-proc.ts";
 
 /** The `version` this reader understands. */
 export const SWEEP_JSON_VERSION = 1;
@@ -61,6 +66,10 @@ export function readSweepEnding(stdout: string, stderr: string, exitCode: number
     const err = firstLine(stderr);
     return err ? `${what}: ${err}` : what;
   };
+  if (stdout.endsWith(RUN_PROC_TRUNCATED_MARKER)) {
+    const mb = Math.round(RUN_PROC_MAX_OUTPUT_BYTES / (1024 * 1024));
+    return { outcome: "failed", error: why(`the sweep's output passed the ${mb} MB cap and was cut (exit ${exitCode})`) };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -69,7 +78,7 @@ export function readSweepEnding(stdout: string, stderr: string, exitCode: number
   }
   if (!isObject(parsed)) return { outcome: "failed", error: why(`the sweep printed no JSON object (exit ${exitCode})`) };
   if (parsed.version !== SWEEP_JSON_VERSION) {
-    return { outcome: "failed", error: `the sweep printed JSON version ${JSON.stringify(parsed.version ?? null)}; muninn reads version ${SWEEP_JSON_VERSION}` };
+    return { outcome: "failed", error: why(`the sweep printed JSON version ${JSON.stringify(parsed.version ?? null)}; muninn reads version ${SWEEP_JSON_VERSION}`) };
   }
   if (!isObject(parsed.meta) || !Array.isArray(parsed.report) || !parsed.report.every((r) => isObject(r) && typeof r.page === "string")) {
     return { outcome: "failed", error: why(`the sweep's JSON lacks meta or a report of pages (exit ${exitCode})`) };

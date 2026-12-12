@@ -152,13 +152,21 @@ describe("POST /api/wiki/status-sweep/run", () => {
     const other = await s.post("wiki=kode");
     expect(other.status).toBe(409);
     expect(await other.json()).toMatchObject({ running: { wiki: "mimir", startedAt: NOW } });
-    expect((await s.get("wiki=mimir")).body.running).toEqual({ wiki: "mimir", startedAt: NOW });
+    const mine = (await s.get("wiki=mimir")).body;
+    expect(mine.running).toEqual({ wiki: "mimir", startedAt: NOW });
+    expect(mine.busyWith).toBeUndefined();
+    // Another wiki's GET does not read as running: it names the wiki it waits for.
+    const theirs = (await s.get("wiki=kode")).body;
+    expect(theirs.running).toBeUndefined();
+    expect(theirs.busyWith).toBe("mimir");
     await s.go();
     await s.settle();
     const { body } = await s.get("wiki=mimir");
     expect(body.state).toMatchObject({ wiki: "mimir", lastSuccessAt: NOW, attempts: [{ startedAt: NOW, outcome: "success", staleError: "muninn not reachable", pages: 1 }] });
     expect((body.result as { version: number }).version).toBe(1);
     expect(body.running).toBeUndefined();
+    expect(body.busyWith).toBeUndefined();
+    expect((await s.get("wiki=kode")).body.busyWith).toBeUndefined();
   });
 
   test("exit 1 is kept as partial; the cooldown answers 429 until force=1", async () => {

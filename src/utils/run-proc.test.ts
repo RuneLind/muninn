@@ -69,6 +69,12 @@ describe("runProc", () => {
     expect((err as Error).message).toMatch(/timed out after 120ms/);
   });
 
+  test("a timeout keeps what the child wrote to stderr before the kill", async () => {
+    const err = await runProc(["bash", "-c", "echo 'step 3 of 9' >&2; echo out; sleep 5"], 400, "slow").catch((e) => e);
+    expect(err).toBeInstanceOf(ProcTimeoutError);
+    expect((err as ProcTimeoutError).stderr).toBe("step 3 of 9\n");
+  });
+
   describe("the output cap", () => {
     // The drain is `new Response(stream).text()`, which buffers the WHOLE stream
     // in this process — so an endlessly-printing child is an unbounded
