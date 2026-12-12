@@ -10,6 +10,7 @@ import {
   cleanupOldStaleVerdicts,
   getStaleVerdicts,
   getStaleVerdictPages,
+  newestStaleVerdictAt,
   STALE_VERDICT_RETENTION_DAYS,
   upsertStaleVerdict,
   type StaleVerdictInput,
@@ -30,6 +31,18 @@ const row = (over: Partial<StaleVerdictInput> = {}): StaleVerdictInput => ({
 });
 
 describe("wiki_stale_verdicts", () => {
+  test("the newest verdict's time is per wiki, and null with none (the Sync tab's Stale check row)", async () => {
+    expect(await newestStaleVerdictAt("w")).toBeNull();
+    await upsertStaleVerdict(row({ keyHash: "n1" }));
+    await getDb()`UPDATE wiki_stale_verdicts SET checked_at = now() - interval '3 days' WHERE key_hash = 'n1'`;
+    await upsertStaleVerdict(row({ keyHash: "n2" }));
+    await upsertStaleVerdict(row({ wiki: "other", keyHash: "n3" }));
+    await getDb()`UPDATE wiki_stale_verdicts SET checked_at = now() + interval '1 day' WHERE key_hash = 'n3'`;
+    const at = await newestStaleVerdictAt("w");
+    expect(at).not.toBeNull();
+    expect(Math.abs(Date.now() - at!)).toBeLessThan(60_000);
+  });
+
   test("PR 3: a `fixed` row writes, and the pages with one are listed per wiki and kind", async () => {
     await upsertStaleVerdict(row({ kind: "fixed", verdict: "fixed", page: "notes/a.md", keyHash: "f1", edit: null, checkedBy: "reader" }));
     await upsertStaleVerdict(row({ kind: "fixed", verdict: "fixed", page: "notes/b.md", keyHash: "f2", edit: null, checkedBy: "reader" }));

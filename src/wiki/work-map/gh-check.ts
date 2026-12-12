@@ -537,6 +537,22 @@ export function __pagePrsSettledForTest(wiki: string): Promise<void> {
 }
 
 /**
+ * The card's own cache for `wiki`, with no ask and no spawn: the newest time
+ * GitHub answered one of its PRs in this process, and the reason the newest
+ * failed query for a repo could not be read, or null. The Sync tab's GitHub row
+ * (status-loop plan, PR 2) reads it.
+ */
+export function cardCheckCacheView(wiki: string): { lastAnswerAt: number | null; failure: string | null } {
+  const c = caches.get(wiki.toLowerCase());
+  if (!c) return { lastAnswerAt: null, failure: null };
+  let last: number | null = null;
+  for (const s of c.states.values()) if (last === null || s.at > last) last = s.at;
+  let fail: { repo: string; reason: string; at: number } | null = null;
+  for (const f of c.failures.values()) if (!fail || f.at > fail.at) fail = f;
+  return { lastAnswerAt: last, failure: fail && (last === null || fail.at >= last) ? `${fail.repo}: ${fail.reason}` : null };
+}
+
+/**
  * What the wiki's three caches hold for `refs`, with no ask and no spawn.
  * `facts` has an entry per PR GitHub answered for within the hour: its state,
  * or null for a number that is no PR; where several caches hold one, the newer

@@ -107,6 +107,10 @@ export const WIKI_READONLY_BLOCKED_SELECTOR = [
   "[data-discuss-apply]",
   "#wikiFcIntAccept",
   ".wiki-atlas-cdraft",
+  // The Sync tab's Run now (status-loop PR 2): the status run and the work map's
+  // ↻ refuse a read-only instance and root. The row offers no button where its
+  // gates fail; this is the backstop.
+  "[data-src-run]",
 ].join(",");
 
 /**

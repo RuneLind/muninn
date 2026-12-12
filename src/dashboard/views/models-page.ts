@@ -210,6 +210,34 @@ export async function renderModelsPage(): Promise<string> {
       white-space: pre-wrap; margin: 2px 12px 8px; line-height: 1.5;
     }
 
+    /* --- Sources card (status-loop PR 2): the /wiki card's Sync tab list, per wiki --- */
+    .src-wiki { padding: 6px 12px 10px; }
+    .src-wiki + .src-wiki { border-top: 1px solid var(--border-primary); }
+    .src-wiki-head { display: flex; align-items: center; gap: 10px; margin: 4px 0 4px; }
+    .src-wiki-name { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+    .src-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border-primary); border-radius: 999px; padding: 1px 8px; }
+    .src-pill.amber { color: var(--tone-warn); }
+    .src-pill.red { color: var(--tone-err); }
+    .wiki-src-list { list-style: none; margin: 0; padding: 0; }
+    .wiki-src-row { padding: 6px 0; border-top: 1px solid var(--border-primary); font-size: 12px; }
+    .wiki-src-row:first-child { border-top: 0; }
+    .wiki-src-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .wiki-src-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: var(--text-faint); }
+    .wiki-src-dot.good { background: var(--tone-good); }
+    .wiki-src-dot.amber { background: var(--tone-warn); }
+    .wiki-src-dot.red { background: var(--tone-err); }
+    .wiki-src-name { font-weight: 600; color: var(--text-primary); }
+    .wiki-src-tone { font-size: 10px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--text-secondary); border: 1px solid var(--border-primary); }
+    .wiki-src-row.good .wiki-src-tone { color: var(--tone-good); }
+    .wiki-src-row.amber .wiki-src-tone { color: var(--tone-warn); }
+    .wiki-src-row.red .wiki-src-tone { color: var(--tone-err); }
+    .wiki-src-when { font-size: 11px; color: var(--text-secondary); }
+    .wiki-src-run { margin-left: auto; background: var(--bg-surface); border: 1px solid var(--border-primary); color: var(--text-secondary); font-size: 11px; padding: 2px 9px; border-radius: 6px; cursor: pointer; }
+    .wiki-src-run:hover { border-color: var(--accent); color: var(--text-primary); }
+    .wiki-src-run:disabled { opacity: 0.5; cursor: default; }
+    .wiki-src-note { color: var(--text-primary); margin: 2px 0 0 16px; overflow-wrap: anywhere; }
+    .wiki-src-meta { font-size: 11px; color: var(--text-secondary); margin: 1px 0 0 16px; }
+
     /* --- Decision triage card (decision triage visibility PR 2) --- */
     .tri-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; padding: 10px 12px; font-size: 12px; }
     /* --text-secondary, not --text-dim: dim measured 3.7:1 in Light. */
@@ -311,6 +339,16 @@ export async function renderModelsPage(): Promise<string> {
         </div>
         <div class="lc-body" id="syncBody"><div class="empty-msg">Loading…</div></div>
         <div class="sync-out" id="syncOut" hidden></div>
+      </div>
+    </div>
+
+    <div class="section" id="sourcesSection" hidden>
+      <div class="list-card">
+        <div class="lc-head">
+          <h3>Sources</h3>
+          <div class="lc-sub">Every source a wiki's Your work card is built from: when it last ran well, its age against its budget, and how to refresh it. The same list as the card's Sync tab. A source not set up on this machine is off.</div>
+        </div>
+        <div class="lc-body" id="sourcesBody"><div class="empty-msg">Loading…</div></div>
       </div>
     </div>
 
@@ -1144,6 +1182,47 @@ export async function renderModelsPage(): Promise<string> {
       } catch (e) { /* leave the last good render */ }
     }
 
+    // ---- Sources card (status-loop PR 2) -------------------------------------
+    // The server renders each wiki's list with the Sync tab's own renderer; this paints it.
+    function renderSources(data) {
+      var section = document.getElementById('sourcesSection');
+      var body = document.getElementById('sourcesBody');
+      if (!section || !body) return;
+      if (!data || !data.wikis || !data.wikis.length) { section.hidden = true; return; }
+      section.hidden = false;
+      body.innerHTML = data.wikis.map(function (w) {
+        return '<div class="src-wiki" data-src-wikiname="' + esc(w.wiki) + '"><div class="src-wiki-head"><span class="src-wiki-name">' + esc(w.wiki) + '</span>' +
+          '<span class="src-pill ' + esc(w.pill.tone) + '" id="srcPill-' + esc(w.wiki) + '"><span class="wiki-src-dot ' + esc(w.pill.tone) + '"></span>' + esc(w.pill.label) + '</span></div>' +
+          w.html + '</div>';
+      }).join('');
+    }
+    async function loadSources() {
+      try {
+        var res = await fetch('/api/wiki/sources/overview');
+        renderSources(res.ok ? await res.json() : null);
+      } catch (e) { /* leave the last good render */ }
+    }
+    var SOURCE_RUN_PATH = { 'status-sweep': '/api/wiki/status-sweep/run', 'work-map': '/api/wiki/work-map/refresh' };
+    document.getElementById('sourcesBody').addEventListener('click', async function (e) {
+      var btn = e.target.closest('[data-src-run]');
+      var box = btn && btn.closest('[data-src-wikiname]');
+      var path = btn && SOURCE_RUN_PATH[btn.dataset.srcRun];
+      if (!btn || !box || !path) return;
+      var wiki = box.getAttribute('data-src-wikiname');
+      btn.disabled = true;
+      try {
+        var res = await fetch(path + '?wiki=' + encodeURIComponent(wiki), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        var data = await res.json().catch(function () { return {}; });
+        if (res.status === 202) showToast('ok', wiki + ': ' + (data.joined ? 'joined the run in flight' : 'started'));
+        else if (res.status === 429) showToast('warn', wiki + ': ran less than 10 minutes ago');
+        else showToast('bad', wiki + ': ' + (data.error || ('HTTP ' + res.status)));
+      } catch (err) {
+        showToast('bad', wiki + ': the server did not answer');
+      } finally {
+        loadSources();
+      }
+    });
+
     async function loadSync() {
       try {
         var data = await fetch('/api/sync/status').then(r => r.json());
@@ -1208,6 +1287,8 @@ export async function renderModelsPage(): Promise<string> {
     setInterval(loadSync, 60000);
     loadTriage();
     setInterval(loadTriage, 300000);
+    loadSources();
+    setInterval(loadSources, 60000);
     // The ledger is rebuilt by claude-usage on its own cadence; a 5-min poll is
     // plenty and keeps the ~170 KB upstream payload off a per-minute loop.
     loadUsage();

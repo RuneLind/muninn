@@ -46,6 +46,19 @@ import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
 import { askBootLine, bootLineChanged, placeBootLine } from "./wiki-boot-line.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
+import type { SourcesBody } from "../../../wiki/sources/entries.ts";
+import {
+  parseWorkTab,
+  pillHtml,
+  sourceRunText,
+  syncTabHtml,
+  tabForKey,
+  workTabId,
+  workTabsHtml,
+  WORK_TAB_KEY_PREFIX,
+  type SourceRunView,
+  type WorkTab,
+} from "./wiki-sync-tab.ts";
 
 export interface StartCardsDeps {
   /** The shell's `withWiki`: append the active `wiki` param to a URL so every
@@ -128,6 +141,17 @@ export function initStartCards(d: StartCardsDeps): void {
       },
       true,
     );
+    // The tab row's keys (status-loop PR 2): arrows, Home and End move along the tabs and open the one reached.
+    document.addEventListener("keydown", (e) => {
+      const t = e.target as HTMLElement | null;
+      const tab = t && typeof t.closest === "function" ? t.closest<HTMLElement>("#wikiWorkCard [data-wm-tab]") : null;
+      if (!tab || e.altKey || e.ctrlKey || e.metaKey) return;
+      const next = tabForKey(parseWorkTab(tab.getAttribute("data-wm-tab")), e.key);
+      if (!next) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setWorkTab(next);
+    });
     document.addEventListener("selectionchange", flushWaitingPaint);
     // A release can miss this document (over an iframe, into a context menu), so a
     // hover with no button down and `contextmenu` end the press too.
@@ -855,6 +879,7 @@ function transition(e: SlotEvent): void {
     if (workPollTimer) clearTimeout(workPollTimer);
     workPollTimer = null;
     resetWorkChecks();
+    resetSources();
   }
   if (isCardKind(slot.kind)) wnFocusPending = false;
   applySlot();
@@ -1097,7 +1122,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const runAt = workBody.map.runAtMs;
   const pages = deps.pages ? deps.pages() : [];
   const now = Date.now();
-  const html = workCardHtml({
+  const overview = workCardHtml({
     body: workBody,
     pages,
     now,
@@ -1115,6 +1140,12 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
       retrying: workChecksTimer !== null || workChecksGen === slot.gen,
     },
   }) + inboxHtml(pageHref, now);
+  // A themes card gets no tabs; a work map's card wraps today's markup as its Overview panel, unchanged.
+  const themes = isThemeMap(workBody.map);
+  const tab = themes ? "overview" : readWorkTab();
+  const html = themes
+    ? overview
+    : workTabsHtml({ tab, pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body), overview, sync: tab === "sync" ? syncTabHtml(sources.body, { runs: sourceRuns }, sources.failed, now) : "" });
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
@@ -1123,6 +1154,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionTouchesCard(el))) {
     paintWaiting = paintedCardHtml !== html;
     ensureWorkChecks();
+    if (!themes) ensureSources();
     return;
   }
   paintWaiting = false;
@@ -1137,6 +1169,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   placeBootLine(el);
   bootLineWaiting = false;
   ensureWorkChecks();
+  if (!themes) ensureSources();
   if (typeof el.querySelectorAll === "function") {
     el.querySelectorAll<HTMLDetailsElement>("details[data-wm-lane]").forEach((d) => {
       const open = laneOpen.get(d.getAttribute("data-wm-lane") ?? "");
@@ -1257,6 +1290,123 @@ function fetchWorkChecks(): void {
       workChecksGen = null;
       workChecks = { body: workChecks?.body ?? null, fetchedAt: Date.now(), startedAt, runAt, answerRunAt: workChecks?.answerRunAt ?? null, failed: true };
       paintWorkCardIfChanged();
+    });
+}
+
+// ── The tab row and the Sync tab (plan muninn-wiki-status-loop, PR 2) ──
+/** The tab per storage key when storage fails: a choice then lasts the page's life. */
+const tabMemory = new Map<string, WorkTab>();
+function tabStorageKey(): string {
+  return WORK_TAB_KEY_PREFIX + readActiveWikiName();
+}
+function readWorkTab(): WorkTab {
+  const key = tabStorageKey();
+  if (tabMemory.has(key)) return tabMemory.get(key)!;
+  try {
+    return parseWorkTab(localStore()?.getItem(key));
+  } catch {
+    return "overview";
+  }
+}
+/** Open `tab`, keep it for this wiki, and focus its tab. */
+function setWorkTab(tab: WorkTab): void {
+  const key = tabStorageKey();
+  try {
+    const store = localStore();
+    if (!store) throw new Error("no storage");
+    store.setItem(key, tab);
+    tabMemory.delete(key);
+  } catch {
+    tabMemory.set(key, tab);
+  }
+  // Sync reads the sources again when it opens and its answer is older than a minute.
+  if (tab === "sync" && (!sources.body || Date.now() - sources.fetchedAt > SOURCES_FRESH_MS)) fetchSources();
+  paintWorkCard({ sel: "#" + workTabId(tab) });
+}
+
+/** The last `GET /api/wiki/sources` answer for the card on the slot. */
+let sources: { body: SourcesBody | null; failed: boolean; fetchedAt: number; gen: number | null } = { body: null, failed: false, fetchedAt: 0, gen: null };
+/** The generation of the sources GET in flight, if any. */
+let sourcesGen: number | null = null;
+/** Run now's state per source id. */
+let sourceRuns: Partial<Record<string, SourceRunView>> = {};
+let sourcesPollTimer: ReturnType<typeof setTimeout> | null = null;
+let sourcesPollUntil = 0;
+/** An answer younger than this is not read again when Sync opens. */
+const SOURCES_FRESH_MS = 60_000;
+/** While a run is in flight the open Sync tab reads the sources this often, for at most `SOURCES_POLL_MAX_MS`. */
+const SOURCES_POLL_MS = 4_000;
+const SOURCES_POLL_MAX_MS = 20 * 60_000;
+
+function resetSources(): void {
+  sources = { body: null, failed: false, fetchedAt: 0, gen: null };
+  sourcesGen = null;
+  sourceRuns = {};
+  if (sourcesPollTimer) clearTimeout(sourcesPollTimer);
+  sourcesPollTimer = null;
+}
+
+/** Read the sources once per card on the slot: the pill shows on every tab. */
+function ensureSources(): void {
+  if (sources.gen === slot.gen || sourcesGen === slot.gen) return;
+  fetchSources();
+}
+
+function fetchSources(): void {
+  const gen = slot.gen;
+  sourcesGen = gen;
+  fetch(withWiki("/api/wiki/sources"))
+    .then(async (res) => {
+      const body = (await res.json().catch(() => null)) as SourcesBody | null;
+      if (!res.ok || !body || !Array.isArray(body.entries)) throw new Error("HTTP " + res.status);
+      return body;
+    })
+    .then((body) => {
+      if (!slotLive(slot, gen)) return;
+      if (sourcesGen === gen) sourcesGen = null;
+      sources = { body, failed: false, fetchedAt: Date.now(), gen };
+      scheduleSourcesPoll();
+      paintWorkCardIfChanged();
+    })
+    .catch(() => {
+      if (!slotLive(slot, gen)) return;
+      if (sourcesGen === gen) sourcesGen = null;
+      sources = { ...sources, failed: true, fetchedAt: Date.now(), gen };
+      paintWorkCardIfChanged();
+    });
+}
+
+/** Read again while a run is in flight and Sync shows. */
+function scheduleSourcesPoll(): void {
+  if (sourcesPollTimer) return;
+  const running = !!sources.body?.entries.some((e) => e.running);
+  if (!running || readWorkTab() !== "sync" || Date.now() > sourcesPollUntil) return;
+  const gen = slot.gen;
+  sourcesPollTimer = setTimeout(() => {
+    sourcesPollTimer = null;
+    if (slotLive(slot, gen)) fetchSources();
+  }, SOURCES_POLL_MS);
+}
+
+/** Run now on the Status sweep row. */
+function runStatusSweep(): void {
+  if (sourceRuns["status-sweep"]?.phase === "posting") return;
+  const gen = slot.gen;
+  sourceRuns = { ...sourceRuns, "status-sweep": { phase: "posting" } };
+  paintWorkCard({ sel: "#wikiSourcesRun-status-sweep" });
+  fetch(withWiki("/api/wiki/status-sweep/run"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+    .then(async (r) => {
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!slotLive(slot, gen)) return;
+      sourceRuns = { ...sourceRuns, "status-sweep": { phase: "message", ...sourceRunText(r.status, body) } };
+      if (r.status === 202) sourcesPollUntil = Date.now() + SOURCES_POLL_MAX_MS;
+      paintWorkCard();
+      fetchSources();
+    })
+    .catch(() => {
+      if (!slotLive(slot, gen)) return;
+      sourceRuns = { ...sourceRuns, "status-sweep": { phase: "message", text: "Run now failed: the server did not answer.", tone: "warn" } };
+      paintWorkCard();
     });
 }
 
@@ -1397,6 +1547,25 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
  *  the click was the card's. */
 export function handleWorkCardClick(target: Element): boolean {
   if (handleInboxClick(target, pageHref)) return true;
+  const tabBtn = target.closest("#wikiWorkCard [data-wm-tab], #wikiWorkCard [data-wm-tab-go]");
+  if (tabBtn) {
+    setWorkTab(parseWorkTab(tabBtn.getAttribute("data-wm-tab") ?? tabBtn.getAttribute("data-wm-tab-go")));
+    return true;
+  }
+  if (target.closest("#wikiSourcesReload")) {
+    fetchSources();
+    return true;
+  }
+  const srcRun = target.closest("[data-src-run]");
+  if (srcRun) {
+    const action = srcRun.getAttribute("data-src-run");
+    if (action === "status-sweep") runStatusSweep();
+    else if (action === "work-map") {
+      startWorkMapRefresh();
+      fetchSources();
+    }
+    return true;
+  }
   if (target.closest("#wikiWorkMapRefresh")) {
     startWorkMapRefresh();
     return true;

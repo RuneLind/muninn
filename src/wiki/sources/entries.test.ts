@@ -1,0 +1,206 @@
+/**
+ * The Sync tab's entries (status-loop plan, PR 2): each row's shape from plain
+ * facts, the rows a machine does not have (`off`, never red), the ages against
+ * each budget, the Jira row's amber at 2 days, and the pill's worst-of rule.
+ */
+
+import { describe, expect, test } from "bun:test";
+import {
+  ageTone,
+  buildSources,
+  budgetText,
+  JIRA_SNAPSHOT_AMBER_MS,
+  NIGHTLY_AMBER_MS,
+  NIGHTLY_RED_MS,
+  parseJiraSnapshot,
+  sourcesPill,
+  type SourceEntry,
+  type SourceFacts,
+  type SourceId,
+} from "./entries.ts";
+
+const NOW = Date.parse("2026-12-12T12:00:00Z");
+const H = 3_600_000;
+
+/** Every source set up and fresh. */
+function facts(over: Partial<SourceFacts> = {}): SourceFacts {
+  return {
+    wiki: "w",
+    workMap: { organizable: true, mapRunAt: NOW - 2 * H, lastSuccessAt: NOW - 2 * H, lastAttempt: { at: NOW - 2 * H, outcome: "ok" } },
+    github: { off: null, lastAnswerAt: NOW - 10 * 60_000 },
+    facts: { mtimeMs: NOW - 3 * H, writer: true, prs: 9, keys: 15, error: null },
+    sweep: { off: null, runnable: true, running: false, lastSuccessAt: NOW - 3 * H, lastAttempt: { startedAt: NOW - 3 * H, finishedAt: NOW - 3 * H + 90_000, outcome: "success", pages: 14 } },
+    jira: { snapshot: new Date(NOW - 5 * H).toISOString().slice(0, 19) },
+    triage: { off: null, lastRun: { at: NOW - 6 * H, outcome: "ok", reason: "MODEL_OFF", cards: 4 }, nextDueAt: NOW + 17 * H },
+    stale: { off: null, newestAt: NOW - 30 * H },
+    muninn: { start: { known: true, commit: "e5f4123ea411", pr: 979, at: NOW - 5 * H }, line: { text: "started from #979, up to date", restart: false, readAt: NOW - 60_000 } },
+    repoSync: { repo: "w", ledger: { state: "ok", lastSuccessMs: NOW - 5 * 60_000, lastRunMs: NOW - 5 * 60_000 } },
+    index: { collections: ["w-wiki"] },
+    ...over,
+  };
+}
+
+const byId = (entries: SourceEntry[], id: SourceId) => entries.find((e) => e.id === id)!;
+
+describe("buildSources", () => {
+  test("one entry per source, in the plan's table order, each with every field", () => {
+    const entries = buildSources(facts(), NOW);
+    expect(entries.map((e) => e.id)).toEqual(["work-map", "github", "facts", "status-sweep", "jira", "triage", "stale", "muninn", "repo-sync", "index"]);
+    for (const e of entries) {
+      expect(typeof e.name).toBe("string");
+      expect(typeof e.feeds).toBe("string");
+      expect(typeof e.clock).toBe("string");
+      expect(typeof e.atLabel).toBe("string");
+      expect(typeof e.note).toBe("string");
+      expect(["good", "amber", "red", "off"]).toContain(e.tone);
+      expect(e.ageMs === null ? e.at === null : e.ageMs === NOW - e.at!).toBe(true);
+      expect(["run", "text"]).toContain(e.refresh.kind);
+    }
+    // Fresh everywhere: every recorded source is good, the index has no time.
+    expect(entries.filter((e) => e.tone !== "good").map((e) => e.id)).toEqual(["index"]);
+    expect(byId(entries, "status-sweep").refresh).toEqual({ kind: "run", action: "status-sweep", label: "Run now" });
+    expect(byId(entries, "work-map").refresh).toEqual({ kind: "run", action: "work-map", label: "Re-organize" });
+    expect(byId(entries, "jira").refresh).toEqual({ kind: "text", text: "by hand: refresh huginn's Jira snapshot" });
+    expect(byId(entries, "muninn").note).toBe("runs e5f4123e (#979); started from #979, up to date");
+  });
+
+  test("a source this machine does not have is off and says so, and never counts as red", () => {
+    const entries = buildSources(
+      facts({
+        workMap: { organizable: false, reason: "WORK_MAP_WIKIS does not list w on this instance", mapRunAt: null },
+        github: { off: "WORK_MAP_GH_CHECK is off", lastAnswerAt: null },
+        facts: { mtimeMs: null, writer: false },
+        sweep: { off: "STATUS_SWEEP_BIN is not set", runnable: false, running: false },
+        jira: null,
+        triage: { off: "no decision triage here: not in WORK_MAP_WIKIS", lastRun: null, nextDueAt: null },
+        stale: { off: null, newestAt: null },
+        muninn: { start: { known: false, reason: "this process took no boot record", at: NOW }, line: null },
+        repoSync: { repo: null, ledger: null },
+        index: { collections: [] },
+      }),
+      NOW,
+    );
+    for (const e of entries) {
+      expect(e.tone).toBe("off");
+      expect(e.at).toBeNull();
+      expect(e.ageMs).toBeNull();
+      expect(e.note).toMatch(/^(not set up on this machine|not recorded)/);
+    }
+    expect(byId(entries, "facts").note).toBe("not recorded: this wiki has no facts file");
+    expect(byId(entries, "status-sweep").refresh).toEqual({ kind: "text", text: "off here: STATUS_SWEEP_BIN is not set" });
+    expect(byId(entries, "repo-sync").note).toBe("not set up on this machine: SYNC_REPOS does not cover this wiki");
+    expect(sourcesPill(entries)).toEqual({ tone: "off", label: "no source recorded", red: 0, amber: 0 });
+  });
+
+  test("ages turn amber and red at each budget", () => {
+    const old = (ms: number) => NOW - ms;
+    const entries = buildSources(
+      facts({
+        workMap: { organizable: true, mapRunAt: old(NIGHTLY_AMBER_MS + H), lastSuccessAt: old(NIGHTLY_AMBER_MS + H) },
+        sweep: { off: null, runnable: true, running: false, lastSuccessAt: old(NIGHTLY_RED_MS + H) },
+        facts: { mtimeMs: old(80 * H), writer: true },
+        github: { off: null, lastAnswerAt: old(30 * H) },
+        repoSync: { repo: "w", ledger: { state: "ok", lastSuccessMs: old(2 * H), lastRunMs: old(2 * H) } },
+      }),
+      NOW,
+    );
+    expect(byId(entries, "work-map").tone).toBe("amber");
+    expect(byId(entries, "status-sweep").tone).toBe("red");
+    expect(byId(entries, "facts").tone).toBe("red");
+    // The card's check is asked again whenever the card loads: amber at most.
+    expect(byId(entries, "github").tone).toBe("amber");
+    expect(byId(entries, "repo-sync").tone).toBe("amber");
+    // A facts file no status run here writes says so rather than «ok».
+    expect(byId(buildSources(facts({ facts: { mtimeMs: old(H), writer: false } }), NOW), "facts")).toMatchObject({ tone: "good", note: "the status run does not write it here", refresh: { kind: "text", text: "by hand: the plan-status sweep with --write-facts" } });
+    expect(byId(entries, "status-sweep").ageMs).toBe(NIGHTLY_RED_MS + H);
+    expect(budgetText(byId(entries, "status-sweep").budget)).toBe("amber after 26 h, red after 50 h");
+    expect(budgetText(byId(entries, "jira").budget)).toBe("amber after 2 d");
+    expect(budgetText(byId(entries, "stale").budget)).toBe("");
+  });
+
+  test("the Jira row is the snapshot's newest issue change, named so, amber after 2 days and never red", () => {
+    const at = (ms: number) => new Date(NOW - ms).toISOString().slice(0, 19);
+    const jira = (snapshot: string | null) => byId(buildSources(facts({ jira: { snapshot } }), NOW), "jira");
+    // The snapshot has no zone: read as this machine's local time.
+    const under = jira(at(JIRA_SNAPSHOT_AMBER_MS - 15 * H).replace("T", " "));
+    expect(under.atLabel).toBe("newest issue change");
+    expect(under.tone).toBe("good");
+    expect(under.budget).toEqual({ amberMs: JIRA_SNAPSHOT_AMBER_MS, redMs: null });
+    const local = new Date(NOW - JIRA_SNAPSHOT_AMBER_MS - H);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const localStamp = `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}T${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`;
+    const over = jira(localStamp);
+    expect(over.tone).toBe("amber");
+    expect(over.ageMs).toBe(JIRA_SNAPSHOT_AMBER_MS + H);
+    expect(jira(new Date(NOW - 40 * 24 * H).toISOString().slice(0, 19)).tone).toBe("amber");
+    expect(jira(null)).toMatchObject({ tone: "off", note: "not recorded: the sweep read no Jira snapshot" });
+    expect(jira("not a date")).toMatchObject({ tone: "off" });
+    expect(byId(buildSources(facts({ jira: null }), NOW), "jira")).toMatchObject({ tone: "off", note: "not recorded: no status sweep result to read it from" });
+    expect(parseJiraSnapshot(localStamp)).toBe(NOW - JIRA_SNAPSHOT_AMBER_MS - H);
+  });
+
+  test("a failed or partial newest run is at least amber; a run in flight is said", () => {
+    const failedAfter = buildSources(
+      facts({
+        sweep: {
+          off: null,
+          runnable: true,
+          running: true,
+          lastSuccessAt: NOW - 3 * H,
+          lastAttempt: { startedAt: NOW - H, finishedAt: NOW - H + 1000, outcome: "failed", error: "no JSON", pages: 14, staleError: "muninn not reachable" },
+        },
+        workMap: { organizable: true, mapRunAt: NOW - 3 * H, lastSuccessAt: NOW - 3 * H, lastAttempt: { at: NOW - H, outcome: "failed", error: "timeout" } },
+      }),
+      NOW,
+    );
+    const sweep = byId(failedAfter, "status-sweep");
+    expect(sweep.tone).toBe("amber");
+    expect(sweep.running).toBe(true);
+    expect(sweep.note).toBe("a run is in flight; the newest run failed 1 h ago: no JSON; the Stale check could not be read: muninn not reachable");
+    expect(byId(failedAfter, "work-map")).toMatchObject({ tone: "amber", note: "the newest run failed 1 h ago: timeout; the card shows the last good map" });
+    const partial = byId(
+      buildSources(facts({ sweep: { off: null, runnable: true, running: false, lastSuccessAt: NOW - H, lastAttempt: { startedAt: NOW - H, finishedAt: NOW, outcome: "partial", error: "1 search failed", pages: 3 } } }), NOW),
+      "status-sweep",
+    );
+    expect(partial).toMatchObject({ tone: "amber", note: "partial: 1 search failed" });
+    // Failed with no good run ever: a fault, amber, not an unset source.
+    const never = byId(buildSources(facts({ sweep: { off: null, runnable: true, running: false, lastAttempt: { startedAt: NOW - H, finishedAt: NOW - H, outcome: "failed", error: "x", pages: 1 } } }), NOW), "status-sweep");
+    expect(never).toMatchObject({ tone: "amber", at: null });
+  });
+
+  test("restart, a triage failure, a broken sync and an unreadable Stale check are amber", () => {
+    const entries = buildSources(
+      facts({
+        muninn: { start: { known: true, commit: "abcdef123456", pr: null, at: NOW - H }, line: { text: "restart: 2 merges since start", restart: true, readAt: NOW } },
+        triage: { off: null, lastRun: { at: NOW - H, outcome: "failed", reason: "no card gathered", cards: 0 }, nextDueAt: null },
+        repoSync: { repo: "w", ledger: { state: "error", lastSuccessMs: NOW - 10 * 60_000, lastRunMs: NOW, lastError: "push refused" } },
+        stale: { off: null, newestAt: null, error: "db down" },
+      }),
+      NOW,
+    );
+    expect(byId(entries, "muninn")).toMatchObject({ tone: "amber", note: "runs abcdef12; restart: 2 merges since start" });
+    expect(byId(entries, "triage")).toMatchObject({ tone: "amber", note: "failed (no card gathered): 0 cards" });
+    expect(byId(entries, "repo-sync")).toMatchObject({ tone: "amber", note: "error: push refused" });
+    expect(byId(entries, "stale")).toMatchObject({ tone: "amber", note: "could not be read: db down" });
+  });
+});
+
+describe("sourcesPill", () => {
+  const e = (tone: SourceEntry["tone"]) => ({ tone }) as SourceEntry;
+  test("the worst entry wins; off never counts", () => {
+    expect(sourcesPill([e("good"), e("off"), e("good")])).toEqual({ tone: "good", label: "sources fresh", red: 0, amber: 0 });
+    expect(sourcesPill([e("good"), e("amber"), e("off")])).toEqual({ tone: "amber", label: "1 source to look at", red: 0, amber: 1 });
+    expect(sourcesPill([e("amber"), e("red"), e("amber"), e("red")])).toEqual({ tone: "red", label: "2 sources out of date", red: 2, amber: 2 });
+    expect(sourcesPill([e("off"), e("off")]).tone).toBe("off");
+  });
+
+  test("ageTone: no time is off; the bounds are strict", () => {
+    const b = { amberMs: 10, redMs: 20 };
+    expect(ageTone(null, 100, b)).toBe("off");
+    expect(ageTone(90, 100, b)).toBe("good");
+    expect(ageTone(89, 100, b)).toBe("amber");
+    expect(ageTone(80, 100, b)).toBe("amber");
+    expect(ageTone(79, 100, b)).toBe("red");
+    expect(ageTone(0, 100, { amberMs: null, redMs: null })).toBe("good");
+  });
+});
