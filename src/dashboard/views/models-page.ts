@@ -5,6 +5,7 @@ import { helpersClientScript } from "./components/helpers-client.ts";
 import { pageHeaderHtml, pageHeaderScript, pageHeaderStyles } from "./components/page-header.ts";
 import { summaryTilesHtml, summaryTilesScript } from "./components/summary-tiles.ts";
 import { statusChipsScript } from "./components/status-chips.ts";
+import { decideSourcesRefresh } from "./components/sources-refresh.ts";
 
 /**
  * Models overview page (dashboard redesign, PR 3). The effective model /
@@ -1184,6 +1185,10 @@ export async function renderModelsPage(): Promise<string> {
 
     // ---- Sources card (status-loop PR 2) -------------------------------------
     // The server renders each wiki's list with the Sync tab's own renderer; this paints it.
+    // When to read again is the /wiki card's table (sources-refresh.ts), carried here whole.
+    var decideSourcesRefresh = ${decideSourcesRefresh.toString()};
+    // waiting: "wiki|action" -> -1 while its POST is out, then the read number when it answered.
+    var srcState = { seq: 0, inFlight: null, settledAt: 0, failures: 0, hasBody: false, running: false, timer: null, waiting: {} };
     function renderSources(data) {
       var section = document.getElementById('sourcesSection');
       var body = document.getElementById('sourcesBody');
@@ -1195,12 +1200,45 @@ export async function renderModelsPage(): Promise<string> {
           '<span class="src-pill ' + esc(w.pill.tone) + '" id="srcPill-' + esc(w.wiki) + '"><span class="wiki-src-dot ' + esc(w.pill.tone) + '"></span>' + esc(w.pill.label) + '</span></div>' +
           w.html + '</div>';
       }).join('');
+      // A Run now still waiting on the read after its answer keeps its button disabled.
+      body.querySelectorAll('[data-src-run]').forEach(function (btn) {
+        var box = btn.closest('[data-src-wikiname]');
+        if (box && (box.getAttribute('data-src-wikiname') + '|' + btn.getAttribute('data-src-run')) in srcState.waiting) btn.disabled = true;
+      });
+    }
+    function refreshSourcesCard(trigger) {
+      if (srcState.timer) clearTimeout(srcState.timer);
+      srcState.timer = null;
+      var d = decideSourcesRefresh({
+        now: Date.now(), onScreen: document.visibilityState !== 'hidden', inFlight: srcState.inFlight !== null,
+        hasBody: srcState.hasBody, settledAt: srcState.settledAt, failures: srcState.failures,
+        running: srcState.running || Object.keys(srcState.waiting).length > 0, idleMs: 60000, trigger: trigger,
+      });
+      if (d.act === 'fetch') loadSources();
+      else if (d.act === 'poll') srcState.timer = setTimeout(function () { srcState.timer = null; refreshSourcesCard('tick'); }, d.inMs);
     }
     async function loadSources() {
+      var seq = ++srcState.seq;
+      srcState.inFlight = seq;
+      var data = null;
       try {
         var res = await fetch('/api/wiki/sources/overview');
-        renderSources(res.ok ? await res.json() : null);
-      } catch (e) { /* leave the last good render */ }
+        data = res.ok ? await res.json() : null;
+      } catch (e) { data = null; }
+      if (seq !== srcState.seq) return;
+      srcState.inFlight = null;
+      srcState.settledAt = Date.now();
+      if (data && Array.isArray(data.wikis)) {
+        srcState.failures = 0;
+        srcState.hasBody = true;
+        srcState.running = data.wikis.some(function (w) { return (w.entries || []).some(function (e) { return !!e.running; }); });
+        Object.keys(srcState.waiting).forEach(function (k) { var after = srcState.waiting[k]; if (after >= 0 && seq > after) delete srcState.waiting[k]; });
+        renderSources(data);
+      } else {
+        // Leave the last good render; the table backs off.
+        srcState.failures++;
+      }
+      refreshSourcesCard('tick');
     }
     var SOURCE_RUN_PATH = { 'status-sweep': '/api/wiki/status-sweep/run', 'work-map': '/api/wiki/work-map/refresh' };
     document.getElementById('sourcesBody').addEventListener('click', async function (e) {
@@ -1209,6 +1247,9 @@ export async function renderModelsPage(): Promise<string> {
       var path = btn && SOURCE_RUN_PATH[btn.dataset.srcRun];
       if (!btn || !box || !path) return;
       var wiki = box.getAttribute('data-src-wikiname');
+      var key = wiki + '|' + btn.dataset.srcRun;
+      if (key in srcState.waiting) return;
+      srcState.waiting[key] = -1;
       btn.disabled = true;
       try {
         var res = await fetch(path + '?wiki=' + encodeURIComponent(wiki), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
@@ -1219,9 +1260,11 @@ export async function renderModelsPage(): Promise<string> {
       } catch (err) {
         showToast('bad', wiki + ': the server did not answer');
       } finally {
-        loadSources();
+        srcState.waiting[key] = srcState.seq;
+        refreshSourcesCard('run-answered');
       }
     });
+    document.addEventListener('visibilitychange', function () { refreshSourcesCard(document.visibilityState === 'visible' ? 'visible' : 'tick'); });
 
     async function loadSync() {
       try {
@@ -1287,8 +1330,7 @@ export async function renderModelsPage(): Promise<string> {
     setInterval(loadSync, 60000);
     loadTriage();
     setInterval(loadTriage, 300000);
-    loadSources();
-    setInterval(loadSources, 60000);
+    refreshSourcesCard('mount');
     // The ledger is rebuilt by claude-usage on its own cadence; a 5-min poll is
     // plenty and keeps the ~170 KB upstream payload off a per-minute loop.
     loadUsage();

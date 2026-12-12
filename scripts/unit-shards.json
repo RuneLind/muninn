@@ -269,7 +269,8 @@
       "src/youtube/summarizer.test.ts",
       "src/vimeo/captions.test.ts",
       "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-areas-controller.test.ts"
+      "src/dashboard/views/wiki-boot/wiki-areas-controller.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-sources-refresh-boot.test.ts"
     ],
     [
       "unit-3",

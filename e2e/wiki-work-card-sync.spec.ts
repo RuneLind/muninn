@@ -15,6 +15,8 @@
  * snapshot three days old); no test reaches GitHub or Jira. `HOME` is a temp
  * dir, so the run's state lands there; the second wiki's state reads a success
  * a minute ago, so the loop's first check (2 min after boot) finds it not due.
+ * The stub takes 5 s for the second wiki, so the last test can watch a run it
+ * did not start turn both surfaces good without a reload.
  * Set `E2E_SHOTS_DIR` to save light and dark screenshots of both surfaces.
  * ENV PREREQUISITE: `bun run db:setup:test`.
  */
@@ -43,6 +45,8 @@ let tmp = "";
 
 const STUB = `const args = process.argv.slice(2);
 const root = args[args.indexOf("--wiki") + 1];
+// ${B}'s run takes 5 s, so a page can watch it run and end.
+if (root.endsWith("/${B}")) await Bun.sleep(5000);
 await Bun.write(root + "/.wiki-facts.json", "{}");
 const d = new Date(Date.now() - 3 * 86_400_000);
 const p = (n) => String(n).padStart(2, "0");
@@ -239,4 +243,35 @@ test("the /models Sources card lists each status-run wiki with the same rows", a
   await expect(boxes.nth(1).locator('[data-src="status-sweep"]')).toContainText("last good run");
   await expect(boxes.nth(1).locator(".src-pill")).toBeVisible();
   await shots(page, "models-sources", section);
+});
+
+test("a run started elsewhere turns the open Sync row and the /models row good without a reload, within 10 s of its end", async ({ page, context }) => {
+  // The run waits out the 60 s gap after the earlier test's run, then takes 5 s.
+  test.setTimeout(150_000);
+  const started = await page.request.post(`${BASE}/api/wiki/status-sweep/run?wiki=${B}&force=1`, { data: {}, headers: { "content-type": "application/json" } });
+  expect(started.status()).toBe(202);
+  await openStart(page, B);
+  await tab(page, "Sync").click();
+  const button = card(page).locator('[data-src="status-sweep"] .wiki-src-run');
+  await expect(button).toHaveText("Running…");
+  await expect(button).toBeDisabled();
+  const models = await context.newPage();
+  await models.goto(`${BASE}/models`);
+  const modelsButton = models.locator(`[data-src-wikiname="${B}"] [data-src="status-sweep"] .wiki-src-run`);
+  await expect(modelsButton).toHaveText("Running…");
+  // The server's own word for the run's end; the pages have 10 s from there.
+  await expect
+    .poll(
+      async () => {
+        const body = (await (await page.request.get(`${BASE}/api/wiki/sources?wiki=${B}`)).json()) as { entries: { id: string; running?: boolean }[] };
+        return !!body.entries.find((e) => e.id === "status-sweep")?.running;
+      },
+      { timeout: 120_000, intervals: [500] },
+    )
+    .toBe(false);
+  await expect(button).toHaveText("Run now", { timeout: 10_000 });
+  await expect(button).toBeEnabled();
+  await expect(card(page).locator('[data-src="status-sweep"]')).toContainText(/last good run (just now|1 min ago)/);
+  await expect(modelsButton).toHaveText("Run now", { timeout: 10_000 });
+  await expect(modelsButton).toBeEnabled();
 });

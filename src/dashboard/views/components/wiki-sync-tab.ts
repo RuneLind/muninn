@@ -40,8 +40,9 @@ export function tabForKey(from: WorkTab, key: string): WorkTab | null {
 export const workTabId = (t: WorkTab) => `wikiWorkTab-${t}`;
 export const workPanelId = (t: WorkTab) => `wikiWorkPanel-${t}`;
 
-/** What a Run now on the Sync tab is doing, per source, held by the DOM half. */
-export type SourceRunView = { phase: "posting" } | { phase: "message"; text: string; tone: "info" | "warn" };
+/** What a Run now on the Sync tab is doing, per source, held by the DOM half. `busy` holds the button
+ *  disabled from the click until the read that follows the POST's answer lands (`sources-refresh.ts`). */
+export type SourceRunView = { phase: "posting" } | { phase: "message"; text: string; tone: "info" | "warn"; busy?: boolean };
 
 export interface SyncView {
   runs: Partial<Record<string, SourceRunView>>;
@@ -73,8 +74,9 @@ function refreshHtml(e: SourceEntry, view: SyncView): string {
   const r = e.refresh;
   if (r.kind === "text") return "";
   const run = view.runs[e.id];
-  const busy = run?.phase === "posting" || !!e.running;
-  const label = e.running ? "Running…" : run?.phase === "posting" ? "Starting…" : r.label;
+  const waiting = run?.phase === "posting" || (run?.phase === "message" && !!run.busy);
+  const busy = waiting || !!e.running;
+  const label = e.running ? "Running…" : waiting ? "Starting…" : r.label;
   return `<button type="button" class="wiki-src-run" id="wikiSourcesRun-${esc(e.id)}" data-src-run="${esc(r.action)}"${busy ? " disabled" : ""}>${esc(label)}</button>`;
 }
 

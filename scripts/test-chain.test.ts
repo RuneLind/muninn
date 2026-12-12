@@ -129,6 +129,7 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-page-marks.test.ts",
       "src/dashboard/views/wiki-boot/wiki-selection-menu.test.ts",
       "src/dashboard/views/wiki-boot/wiki-shell-boot.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-sources-refresh-boot.test.ts",
     ];
     const t = readTree();
     expect(t.ownProcessFiles).toBeDefined();

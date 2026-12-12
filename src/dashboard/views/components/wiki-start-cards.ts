@@ -44,7 +44,8 @@ import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
-import { askBootLine, bootLineChanged, placeBootLine } from "./wiki-boot-line.ts";
+import { askBootLine, bootLineChanged, bootLineHtml, placeBootLine } from "./wiki-boot-line.ts";
+import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
 import {
@@ -923,6 +924,7 @@ function syncCard(e: SlotEvent & { type: "mount" | "adopt" }): void {
   if ((slot.kind === "card" || slot.kind === "card-loading") && (!workBody || workBody.map.runAtMs < slot.runAt!)) loadWorkMap();
   // The card shown again from the cached body (a return from an article) loads no map, so the line asks here.
   else if (e.type === "mount" && slot.kind === "card" && workBody) askBootLine(placeLandedBootLine, workCardShowing);
+  refreshSources(e.type === "mount" ? "mount" : "adopt");
 }
 
 /** `declarationKey` of the listing the card last painted from (P6). */
@@ -1095,6 +1097,12 @@ let bootLineWaiting = false;
 function placeLandedBootLine(): void {
   const el = document.getElementById("wikiWorkCard");
   bootLineWaiting = false;
+  // The Running muninn row reads the last line the server answered: a new one is read again (table row 2).
+  const lineKey = bootLineHtml();
+  if (lineKey && lineKey !== sourcesBootKey) {
+    sourcesBootKey = lineKey;
+    refreshSources("boot-line");
+  }
   if (slot.kind !== "card" || !el || !bootLineChanged(el)) return;
   if (pointerHeld || selectionTouchesCard(el)) bootLineWaiting = true;
   else placeBootLine(el);
@@ -1154,7 +1162,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionTouchesCard(el))) {
     paintWaiting = paintedCardHtml !== html;
     ensureWorkChecks();
-    if (!themes) ensureSources();
+    refreshSources("tick");
     return;
   }
   paintWaiting = false;
@@ -1169,7 +1177,6 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   placeBootLine(el);
   bootLineWaiting = false;
   ensureWorkChecks();
-  if (!themes) ensureSources();
   if (typeof el.querySelectorAll === "function") {
     el.querySelectorAll<HTMLDetailsElement>("details[data-wm-lane]").forEach((d) => {
       const open = laneOpen.get(d.getAttribute("data-wm-lane") ?? "");
@@ -1177,6 +1184,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     });
   }
   applySlot();
+  refreshSources("tick");
   // Before focus: a why control hidden here must not be the focus target.
   syncWhyControls(el);
   if (typeof ResizeObserver !== "undefined" && !whyObserved.has(el)) {
@@ -1319,42 +1327,97 @@ function setWorkTab(tab: WorkTab): void {
   } catch {
     tabMemory.set(key, tab);
   }
-  // Sync reads the sources again when it opens and its answer is older than a minute.
-  if (tab === "sync" && (!sources.body || Date.now() - sources.fetchedAt > SOURCES_FRESH_MS)) fetchSources();
   paintWorkCard({ sel: "#" + workTabId(tab) });
+  if (tab === "sync") refreshSources("tab-sync");
 }
 
-/** The last `GET /api/wiki/sources` answer for the card on the slot. */
-let sources: { body: SourcesBody | null; failed: boolean; fetchedAt: number; gen: number | null } = { body: null, failed: false, fetchedAt: 0, gen: null };
-/** The generation of the sources GET in flight, if any. */
-let sourcesGen: number | null = null;
-/** Run now's state per source id. */
-let sourceRuns: Partial<Record<string, SourceRunView>> = {};
-let sourcesPollTimer: ReturnType<typeof setTimeout> | null = null;
-let sourcesPollUntil = 0;
-/** An answer younger than this is not read again when Sync opens. */
-const SOURCES_FRESH_MS = 60_000;
-/** While a run is in flight the open Sync tab reads the sources this often, for at most `SOURCES_POLL_MAX_MS`. */
-const SOURCES_POLL_MS = 4_000;
-const SOURCES_POLL_MAX_MS = 20 * 60_000;
+/** The last `GET /api/wiki/sources` answer for the card on the slot; `fetchedAt` is when the last read settled. */
+let sources: { body: SourcesBody | null; failed: boolean; fetchedAt: number } = { body: null, failed: false, fetchedAt: 0 };
+/** Every read gets the next number; only the newest one's answer is used. */
+let sourcesSeq = 0;
+/** The number of the read in flight, if any. */
+let sourcesInFlight: number | null = null;
+/** Failed reads in a row since the last good one. */
+let sourcesFailures = 0;
+/** Run now's state per source id; `after` is the read number when the POST answered. */
+let sourceRuns: Partial<Record<string, SourceRunView & { after?: number; clearWhenIdle?: boolean }>> = {};
+let sourcesTimer: ReturnType<typeof setTimeout> | null = null;
+/** The boot line the sources were last read again for. */
+let sourcesBootKey = "";
+let sourcesVisibilityListening = false;
+/** Table row 7 for the card: a pill left open for a day ages. */
+const SOURCES_IDLE_MS = 5 * 60_000;
 
 function resetSources(): void {
-  sources = { body: null, failed: false, fetchedAt: 0, gen: null };
-  sourcesGen = null;
+  sources = { body: null, failed: false, fetchedAt: 0 };
+  sourcesInFlight = null;
+  sourcesFailures = 0;
   sourceRuns = {};
-  if (sourcesPollTimer) clearTimeout(sourcesPollTimer);
-  sourcesPollTimer = null;
+  if (sourcesTimer) clearTimeout(sourcesTimer);
+  sourcesTimer = null;
 }
 
-/** Read the sources once per card on the slot: the pill shows on every tab. */
-function ensureSources(): void {
-  if (sources.gen === slot.gen || sourcesGen === slot.gen) return;
-  fetchSources();
+/** The card shows a work map's tabs: in the slot, in the document, laid out, and the browser tab visible. */
+function sourcesOnScreen(): boolean {
+  if (slot.kind !== "card" || !workBody || isThemeMap(workBody.map)) return false;
+  if (typeof document === "undefined" || document.visibilityState === "hidden") return false;
+  const el = document.getElementById("wikiWorkCard") as (HTMLElement & { checkVisibility?: () => boolean }) | null;
+  if (!el || !el.isConnected) return false;
+  return typeof el.checkVisibility === "function" ? el.checkVisibility() : el.getClientRects().length > 0;
+}
+
+function sourcesRunning(): boolean {
+  if (sources.body?.entries.some((e) => e.running)) return true;
+  return Object.values(sourceRuns).some((r) => r?.phase === "posting" || (r?.phase === "message" && !!r.busy));
+}
+
+/** Feed the refresh table (`sources-refresh.ts`) one event and do what it answers. */
+function refreshSources(trigger: SourcesTrigger): void {
+  if (!sourcesVisibilityListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    sourcesVisibilityListening = true;
+    document.addEventListener("visibilitychange", () => refreshSources(document.visibilityState === "visible" ? "visible" : "tick"));
+  }
+  if (sourcesTimer) clearTimeout(sourcesTimer);
+  sourcesTimer = null;
+  const d = decideSourcesRefresh({
+    now: Date.now(),
+    onScreen: sourcesOnScreen(),
+    inFlight: sourcesInFlight !== null,
+    hasBody: !!sources.body,
+    settledAt: sources.fetchedAt,
+    failures: sourcesFailures,
+    running: sourcesRunning(),
+    idleMs: SOURCES_IDLE_MS,
+    trigger,
+  });
+  if (d.act === "fetch") fetchSources();
+  else if (d.act === "poll") {
+    const gen = slot.gen;
+    sourcesTimer = setTimeout(() => {
+      sourcesTimer = null;
+      if (slotLive(slot, gen)) refreshSources("tick");
+    }, d.inMs);
+  }
+}
+
+/** A good answer to read `seq` settles each Run now answered before it was sent: the button is the
+ *  server's again, and a start's message goes once its row no longer runs. */
+function settleSourceRuns(body: SourcesBody, seq: number): void {
+  let next: typeof sourceRuns | null = null;
+  for (const [id, run] of Object.entries(sourceRuns)) {
+    if (!run || run.phase !== "message" || run.after === undefined || seq <= run.after) continue;
+    next ??= { ...sourceRuns };
+    const running = !!body.entries.find((e) => e.id === id)?.running;
+    if (run.clearWhenIdle && !running) delete next[id];
+    else if (run.busy) next[id] = { ...run, busy: false };
+  }
+  if (next) sourceRuns = next;
 }
 
 function fetchSources(): void {
   const gen = slot.gen;
-  sourcesGen = gen;
+  const seq = ++sourcesSeq;
+  sourcesInFlight = seq;
   fetch(withWiki("/api/wiki/sources"))
     .then(async (res) => {
       const body = (await res.json().catch(() => null)) as SourcesBody | null;
@@ -1362,35 +1425,29 @@ function fetchSources(): void {
       return body;
     })
     .then((body) => {
-      if (!slotLive(slot, gen)) return;
-      if (sourcesGen === gen) sourcesGen = null;
-      sources = { body, failed: false, fetchedAt: Date.now(), gen };
-      scheduleSourcesPoll();
+      if (!slotLive(slot, gen) || seq !== sourcesSeq) return;
+      sourcesInFlight = null;
+      sourcesFailures = 0;
+      sources = { body, failed: false, fetchedAt: Date.now() };
+      settleSourceRuns(body, seq);
       paintWorkCardIfChanged();
+      refreshSources("tick");
     })
     .catch(() => {
-      if (!slotLive(slot, gen)) return;
-      if (sourcesGen === gen) sourcesGen = null;
-      sources = { ...sources, failed: true, fetchedAt: Date.now(), gen };
+      if (!slotLive(slot, gen) || seq !== sourcesSeq) return;
+      sourcesInFlight = null;
+      sourcesFailures++;
+      sources = { ...sources, failed: true, fetchedAt: Date.now() };
+      // The button waits on a read that failed: it is the server's again on the next good one.
       paintWorkCardIfChanged();
+      refreshSources("tick");
     });
-}
-
-/** Read again while a run is in flight and Sync shows. */
-function scheduleSourcesPoll(): void {
-  if (sourcesPollTimer) return;
-  const running = !!sources.body?.entries.some((e) => e.running);
-  if (!running || readWorkTab() !== "sync" || Date.now() > sourcesPollUntil) return;
-  const gen = slot.gen;
-  sourcesPollTimer = setTimeout(() => {
-    sourcesPollTimer = null;
-    if (slotLive(slot, gen)) fetchSources();
-  }, SOURCES_POLL_MS);
 }
 
 /** Run now on the Status sweep row. */
 function runStatusSweep(): void {
-  if (sourceRuns["status-sweep"]?.phase === "posting") return;
+  const cur = sourceRuns["status-sweep"];
+  if (cur?.phase === "posting" || (cur?.phase === "message" && cur.busy)) return;
   const gen = slot.gen;
   sourceRuns = { ...sourceRuns, "status-sweep": { phase: "posting" } };
   paintWorkCard({ sel: "#wikiSourcesRun-status-sweep" });
@@ -1398,10 +1455,9 @@ function runStatusSweep(): void {
     .then(async (r) => {
       const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       if (!slotLive(slot, gen)) return;
-      sourceRuns = { ...sourceRuns, "status-sweep": { phase: "message", ...sourceRunText(r.status, body) } };
-      if (r.status === 202) sourcesPollUntil = Date.now() + SOURCES_POLL_MAX_MS;
+      sourceRuns = { ...sourceRuns, "status-sweep": { phase: "message", ...sourceRunText(r.status, body), busy: true, after: sourcesSeq, clearWhenIdle: r.status === 202 } };
       paintWorkCard();
-      fetchSources();
+      refreshSources("run-answered");
     })
     .catch(() => {
       if (!slotLive(slot, gen)) return;
@@ -1454,8 +1510,10 @@ function loadWorkMap(): void {
       if (!body.map) return transition({ type: "get-refused", gen });
       transition({ type: "get-map", gen });
       if (slot.kind !== "card") return;
+      const prevRunAt = workBody?.map.runAtMs ?? null;
       workBody = body as WorkMapGetBody & { map: AnyWorkMap };
       paintWorkCard();
+      if (prevRunAt !== null && prevRunAt !== workBody.map.runAtMs) refreshSources("adopt");
       askBootLine(placeLandedBootLine, workCardShowing);
       // A wiki outside the decision triage's scope answers 404: the card shows no Decisions section.
       if (!isThemeMap(workBody.map)) loadInbox(withWiki("/api/wiki/decision-inbox"));
@@ -1495,6 +1553,7 @@ function startWorkMapRefresh(): void {
       const startedAt = typeof body.startedAt === "number" ? body.startedAt : Date.now();
       workRefresh = { phase: "running", startedAt };
       paintWorkCard();
+      refreshSources("run-answered");
       pollWorkMap(prevRunAt, startedAt, Date.now());
     })
     .catch(() => {
@@ -1530,6 +1589,7 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
           return pollWorkMap(prevRunAt, startedAt, since);
         }
         paintWorkCard();
+        refreshSources("adopt");
       })
       .catch(() => {
         if (!slotLive(slot, gen)) return;
@@ -1553,17 +1613,14 @@ export function handleWorkCardClick(target: Element): boolean {
     return true;
   }
   if (target.closest("#wikiSourcesReload")) {
-    fetchSources();
+    refreshSources("reload");
     return true;
   }
   const srcRun = target.closest("[data-src-run]");
   if (srcRun) {
     const action = srcRun.getAttribute("data-src-run");
     if (action === "status-sweep") runStatusSweep();
-    else if (action === "work-map") {
-      startWorkMapRefresh();
-      fetchSources();
-    }
+    else if (action === "work-map") startWorkMapRefresh();
     return true;
   }
   if (target.closest("#wikiWorkMapRefresh")) {
