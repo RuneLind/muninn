@@ -31,12 +31,16 @@ const registry: WikiRegistryEntry[] = [
   { name: "kode", root: "/w/kode", source: "extra" } as WikiRegistryEntry,
 ];
 
-/** A stub sweep: waits for `go` to exist (when given), prints the fixture, exits `code`. */
+/** A stub sweep: waits for `go` to exist (when given), prints the fixture as a plain
+ *  success with muninn unreachable (no failed search, `meta.stale.error`), exits `code`. */
 async function stub(dir: string, code: number, go?: string): Promise<string> {
   const bin = path.join(dir, `stub-${code}.ts`);
   await writeFile(
     bin,
-    `${go ? `while (!(await Bun.file(${JSON.stringify(go)}).exists())) await Bun.sleep(10);\n` : ""}process.stdout.write(await Bun.file(${JSON.stringify(FIXTURE)}).text());
+    `${go ? `while (!(await Bun.file(${JSON.stringify(go)}).exists())) await Bun.sleep(10);\n` : ""}const f = JSON.parse(await Bun.file(${JSON.stringify(FIXTURE)}).text());
+f.meta.facts.searchFailures = {};
+f.meta.stale = { error: "muninn not reachable" };
+process.stdout.write(JSON.stringify(f));
 process.exit(${code});
 `,
   );

@@ -10,13 +10,26 @@ import fixture from "../__fixtures__/status-sweep-output.json";
 import { RUN_PROC_TRUNCATED_MARKER } from "../../utils/run-proc.ts";
 import { firstLine, readSweepEnding, SWEEP_JSON_VERSION } from "./parse.ts";
 
-const text = JSON.stringify(fixture);
+/** The contract fixture pins every field, so its own run has a failed search
+ *  (partial here) and a reachable muninn; the cases below start from a plain
+ *  success with muninn unreachable. */
+const clean = {
+  ...fixture,
+  meta: { ...fixture.meta, facts: { ...fixture.meta.facts, searchFailures: {} }, stale: { error: "muninn not reachable" } },
+};
+const text = JSON.stringify(clean);
 
 describe("readSweepEnding", () => {
   test("the copied fixture is version 1 with a report of pages", () => {
     expect(fixture.version).toBe(SWEEP_JSON_VERSION);
     expect(fixture.report.length).toBeGreaterThan(0);
     expect(fixture.meta.missingPages).toEqual(["plans/deleted-since-the-index.mdx"]);
+  });
+
+  test("the contract fixture as printed reads as partial: its run has a failed search", () => {
+    const e = readSweepEnding(JSON.stringify(fixture), "", 0);
+    expect(e.outcome).toBe("partial");
+    expect(e.outcome === "partial" && e.searchError).toContain("TEST-702");
   });
 
   test("exit 0 with JSON is a success, with meta.stale.error surfaced", () => {
@@ -29,14 +42,14 @@ describe("readSweepEnding", () => {
   });
 
   test("exit 1 with JSON is partial: the result is kept, the facts error named", () => {
-    const withErr = JSON.stringify({ ...fixture, meta: { ...fixture.meta, facts: { ...fixture.meta.facts, error: "lock held by pid 42" } } });
+    const withErr = JSON.stringify({ ...clean, meta: { ...clean.meta, facts: { ...clean.meta.facts, error: "lock held by pid 42" } } });
     const e = readSweepEnding(withErr, "", 1);
     expect(e).toMatchObject({ outcome: "partial", factsError: "lock held by pid 42" });
     expect(readSweepEnding(text, "", 1)).toMatchObject({ outcome: "partial", factsError: "the facts write failed (exit 1)" });
   });
 
   test("failed PR searches make a run partial, by count and first message; missing refs do not", () => {
-    const facts = (over: Record<string, unknown>) => JSON.stringify({ ...fixture, meta: { ...fixture.meta, facts: { ...fixture.meta.facts, ...over } } });
+    const facts = (over: Record<string, unknown>) => JSON.stringify({ ...clean, meta: { ...clean.meta, facts: { ...clean.meta.facts, ...over } } });
     const limited = facts({ searchFailures: { "TEST-101": "GraphQL: API rate limit already exceeded for user ID 1.", "TEST-102": "GraphQL: API rate limit already exceeded" } });
     expect(readSweepEnding(limited, "", 0)).toMatchObject({
       outcome: "partial",

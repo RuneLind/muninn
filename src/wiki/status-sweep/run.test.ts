@@ -34,7 +34,14 @@ import { fileStatusSweepStore, type StatusSweepAttempt, type StatusSweepState } 
 // 2027-01-15 09:00 Europe/Oslo: past the default hour 5.
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
-const OUT = JSON.stringify(fixture);
+/** The contract fixture pins every field, so its own run has a failed search
+ *  (partial here) and a reachable muninn; the cases below start from a plain
+ *  success with muninn unreachable. */
+const clean = {
+  ...fixture,
+  meta: { ...fixture.meta, facts: { ...fixture.meta.facts, searchFailures: {} }, stale: { error: "muninn not reachable" } },
+};
+const OUT = JSON.stringify(clean);
 /** This process, as its start records name it. */
 const OWNER = { pid: process.pid, boot: STATUS_SWEEP_BOOT };
 
@@ -203,7 +210,7 @@ describe("one run", () => {
   });
 
   test("partial: failed PR searches keep the result, with the count and first message", async () => {
-    const meta = (over: Record<string, unknown>) => JSON.stringify({ ...fixture, meta: { ...fixture.meta, facts: { ...fixture.meta.facts, ...over } } });
+    const meta = (over: Record<string, unknown>) => JSON.stringify({ ...clean, meta: { ...clean.meta, facts: { ...clean.meta.facts, ...over } } });
     const searchFailures = { "TEST-101": "GraphQL: API rate limit already exceeded", "TEST-102": "GraphQL: API rate limit already exceeded" };
     const s = setup({}, async () => ({ stdout: meta({ searchFailures }), stderr: "", exitCode: 0 }));
     expect((await s.run()).outcome).toBe("partial");
@@ -296,7 +303,7 @@ describe("one run", () => {
   test("failures keep the stored result: no JSON, unknown version, exit 2, timeout, a spawn error", async () => {
     const cases: [() => Promise<ProcResult>, string][] = [
       [async () => ({ stdout: "", stderr: "TypeError: x is undefined\n  at y", exitCode: 1 }), "the sweep printed no JSON (exit 1): TypeError: x is undefined"],
-      [async () => ({ stdout: JSON.stringify({ ...fixture, version: 3 }), stderr: "", exitCode: 0 }), "the sweep printed JSON version 3; muninn reads version 1"],
+      [async () => ({ stdout: JSON.stringify({ ...clean, version: 3 }), stderr: "", exitCode: 0 }), "the sweep printed JSON version 3; muninn reads version 1"],
       [async () => ({ stdout: "", stderr: "usage: sweep.ts", exitCode: 2 }), "the sweep printed no JSON (exit 2): usage: sweep.ts"],
       [async () => Promise.reject(new ProcTimeoutError("status sweep mimir", STATUS_SWEEP_TIMEOUT_MS)), "the sweep timed out after 900 s"],
       [async () => Promise.reject(new ProcTimeoutError("status sweep mimir", STATUS_SWEEP_TIMEOUT_MS, "\n searching TEST-7\nmore")), "the sweep timed out after 900 s: searching TEST-7"],
