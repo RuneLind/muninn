@@ -1,0 +1,285 @@
+/**
+ * One status run: the plan-status-sweep script (claude-skills) over a wiki's
+ * open plan pages, with `--write-facts`, its JSON kept under
+ * `~/.muninn/status-sweep/` (mimir plan `muninn-wiki-status-loop`, PR 1).
+ *
+ * The loop and `POST /api/wiki/status-sweep/run` both start runs here, through
+ * one single-flight across wikis: the sweep's PR search is held to 25 calls a
+ * minute per process, and two sweeps at once would share GitHub's 30.
+ *
+ * The child is `bun --no-env-file <bin> --json --write-facts --wiki <root>
+ * --wiki-name <name> --muninn <this instance> [--jira-dir <dir>] <pages>`, in
+ * its own process group, with an allowlisted env: `gh` uses its stored login
+ * and no token of muninn's. The facts file it writes is git-ignored in the
+ * wikis, so the run joins no write queue and makes no commit.
+ */
+
+import path from "node:path";
+import type { Config } from "../../config.ts";
+import { getLog } from "../../logging.ts";
+import { ProcAbortedError, ProcTimeoutError, runProc } from "../../utils/run-proc.ts";
+import { planCardMuninnUrl } from "../plan-card.ts";
+import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
+import type { WikiRegistryEntry } from "../registry.ts";
+import { stampInterpreterArgv } from "../stamp-roots.ts";
+import { readSweepEnding } from "./parse.ts";
+import type { StatusSweepAttempt, StatusSweepStore } from "./state.ts";
+
+const log = getLog("wiki", "status-sweep");
+
+/** One run's wall clock. Measured 2026-12-12, read-only over every open plan:
+ *  mimir 72 pages in 98 s, melosys-kode-wiki 53 in 165 s. */
+export const STATUS_SWEEP_TIMEOUT_MS = 15 * 60_000;
+
+/** The nightly run and Run now both write the facts file (D3, ruled yes). */
+export const STATUS_SWEEP_WRITE_FACTS = true;
+
+/** The plan statuses a run sweeps. */
+export const OPEN_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "ready", "in-flight", "blocked"]);
+
+/** What the child gets of this process's env: where `bun` and `gh` are, the
+ *  home (`gh`'s stored login), the temp dir, and `gh`'s config location when set. */
+export const STATUS_SWEEP_CHILD_ENV = ["PATH", "HOME", "TMPDIR", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"] as const;
+
+export interface StatusSweepConfig {
+  /** `STATUS_SWEEP_BIN`, `~/` already expanded. */
+  bin: string | null;
+  /** `STATUS_SWEEP_WIKIS`. */
+  wikis: readonly string[];
+  profile: Config["profile"];
+  schedulerEnabled: boolean;
+  /** `WORK_MAP_HOUR`: the Europe/Oslo hour a day's run may start from. */
+  hour: number;
+  /** This instance's dashboard port and `DASHBOARD_HOST`, for `--muninn`. */
+  port: number;
+  host: string | undefined;
+  /** `WIKI_JIRA_SNAPSHOT_DIR`, passed as `--jira-dir`; null leaves the script's default. */
+  jiraDir: string | null;
+}
+
+export interface StatusSweepDeps {
+  config: StatusSweepConfig;
+  now: () => number;
+  registry: () => readonly WikiRegistryEntry[];
+  isReadonly?: () => boolean;
+  isReadonlyRoot?: (root: string) => boolean;
+  /** Is there a file at this absolute path? */
+  binExists: (abs: string) => boolean;
+  /** The wiki's open plan pages, as paths relative to its root. */
+  openPlans: (entry: WikiRegistryEntry) => Promise<string[]>;
+  /** The process runner; default `runProc`. */
+  runProc?: typeof runProc;
+  store: StatusSweepStore;
+  /** The env the allowlist is read from; default this process's. */
+  env?: Record<string, string | undefined>;
+  timeoutMs?: number;
+  killGraceMs?: number;
+  /** The interpreter argv before the script; default the running Bun with `--no-env-file`. */
+  interpreter?: string[];
+}
+
+export type StatusSweepOffKind = "unset" | "nais" | "scheduler" | "readonly" | "bin";
+
+/** Why no status run may start on this instance, before any wiki is looked at;
+ *  null when one may. `isReadonly` is read only when the earlier gates pass. */
+export function statusSweepOff(
+  config: Pick<StatusSweepConfig, "bin" | "wikis" | "profile" | "schedulerEnabled">,
+  isReadonly: () => boolean,
+  binExists: (abs: string) => boolean,
+): { kind: StatusSweepOffKind; why: string } | null {
+  if (!config.bin) return { kind: "unset", why: "STATUS_SWEEP_BIN is not set" };
+  if (config.wikis.length === 0) return { kind: "unset", why: "STATUS_SWEEP_WIKIS is not set" };
+  if (config.profile === "nais") return { kind: "nais", why: "the profile is nais" };
+  if (!config.schedulerEnabled) return { kind: "scheduler", why: "SCHEDULER_ENABLED is off" };
+  if (isReadonly()) return { kind: "readonly", why: "the instance is readonly" };
+  if (!path.isAbsolute(config.bin)) return { kind: "bin", why: "STATUS_SWEEP_BIN is not an absolute path" };
+  if (!binExists(config.bin)) return { kind: "bin", why: "STATUS_SWEEP_BIN names no file" };
+  return null;
+}
+
+/** The listed wikis a run covers (registered, no readonly root) in the list's
+ *  order, and the rest with why: the work map's coverage rule. */
+export function statusSweepCoverage(
+  listed: readonly string[],
+  registry: readonly WikiRegistryEntry[],
+  isReadonlyRoot: (root: string) => boolean,
+): { covered: WikiRegistryEntry[]; skipped: { wiki: string; reason: string }[] } {
+  const byName = new Map(registry.map((e) => [e.name.toLowerCase(), e]));
+  const out = { covered: [] as WikiRegistryEntry[], skipped: [] as { wiki: string; reason: string }[] };
+  for (const name of new Set(listed.map((n) => n.toLowerCase()))) {
+    const entry = byName.get(name);
+    if (!entry) out.skipped.push({ wiki: name, reason: "not a registered wiki" });
+    else if (isReadonlyRoot(entry.root)) out.skipped.push({ wiki: entry.name, reason: "a readonly root (WIKI_READONLY_ROOTS)" });
+    else out.covered.push(entry);
+  }
+  return out;
+}
+
+/** May a run start for `wiki` here? The off gates, then the wiki's coverage. */
+export function statusSweepRunnable(
+  wiki: string,
+  deps: Pick<StatusSweepDeps, "config" | "registry" | "isReadonly" | "isReadonlyRoot" | "binExists">,
+): { ok: true; entry: WikiRegistryEntry } | { ok: false; reason: string } {
+  const off = statusSweepOff(deps.config, deps.isReadonly ?? isWikiReadonly, deps.binExists);
+  if (off) return { ok: false, reason: off.why };
+  if (!deps.config.wikis.some((w) => w.toLowerCase() === wiki.toLowerCase())) {
+    return { ok: false, reason: "STATUS_SWEEP_WIKIS does not list this wiki" };
+  }
+  const { covered, skipped } = statusSweepCoverage([wiki], deps.registry(), deps.isReadonlyRoot ?? isReadonlyWikiRoot);
+  const entry = covered[0];
+  return entry ? { ok: true, entry } : { ok: false, reason: skipped[0]?.reason ?? "not a registered wiki" };
+}
+
+/** The child's allowlisted environment. */
+export function statusSweepChildEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of STATUS_SWEEP_CHILD_ENV) {
+    const value = source[name];
+    if (typeof value === "string" && value) env[name] = value;
+  }
+  return env;
+}
+
+/** The child's argv after the interpreter. */
+export function statusSweepArgs(
+  bin: string,
+  entry: Pick<WikiRegistryEntry, "name" | "root">,
+  muninnUrl: string,
+  jiraDir: string | null,
+  pages: readonly string[],
+): string[] {
+  return [
+    bin,
+    "--json",
+    ...(STATUS_SWEEP_WRITE_FACTS ? ["--write-facts"] : []),
+    "--wiki",
+    entry.root,
+    "--wiki-name",
+    entry.name,
+    "--muninn",
+    muninnUrl,
+    ...(jiraDir ? ["--jira-dir", jiraDir] : []),
+    ...pages,
+  ];
+}
+
+export type StatusSweepRunResult =
+  | { outcome: "success" | "partial" | "failed"; attempt: StatusSweepAttempt }
+  /** No run: a gate closed between the check and the start. Nothing recorded. */
+  | { outcome: "refused"; reason: string }
+  /** The run was stopped (shutdown): nothing recorded, so it is due again. */
+  | { outcome: "aborted" };
+
+export interface StatusSweepFlight {
+  wiki: string;
+  startedAt: number;
+  promise: Promise<StatusSweepRunResult>;
+}
+
+let inFlight: StatusSweepFlight | null = null;
+/** Aborts every run, the route's included, on stop. Replaced by `armStatusSweepRuns`. */
+let runsAbort = new AbortController();
+
+/** The run in flight, whichever wiki it is for. */
+export function statusSweepInFlight(): { wiki: string; startedAt: number } | null {
+  return inFlight && { wiki: inFlight.wiki, startedAt: inFlight.startedAt };
+}
+
+/** Abort the run in flight (its child's process group is killed); returns its promise. */
+export function abortStatusSweepRuns(): Promise<unknown>[] {
+  runsAbort.abort();
+  return inFlight ? [inFlight.promise] : [];
+}
+
+/** A fresh abort for runs started after a stop (a loop restart). */
+export function armStatusSweepRuns(): void {
+  if (runsAbort.signal.aborted) runsAbort = new AbortController();
+}
+
+export function __resetStatusSweepRunsForTest(): void {
+  inFlight = null;
+  runsAbort = new AbortController();
+}
+
+/**
+ * Start a run for `wiki`, or join the one in flight for it. A run in flight for
+ * another wiki answers `busy`: one run at a time across wikis.
+ */
+export function startStatusSweepRun(
+  wiki: string,
+  deps: StatusSweepDeps,
+  signal?: AbortSignal,
+): { joined: boolean; flight: StatusSweepFlight } | { busy: { wiki: string; startedAt: number } } {
+  if (inFlight) {
+    if (inFlight.wiki.toLowerCase() === wiki.toLowerCase()) return { joined: true, flight: inFlight };
+    return { busy: { wiki: inFlight.wiki, startedAt: inFlight.startedAt } };
+  }
+  const startedAt = deps.now();
+  const abort = signal ? AbortSignal.any([signal, runsAbort.signal]) : runsAbort.signal;
+  const flight: StatusSweepFlight = { wiki, startedAt, promise: Promise.resolve({ outcome: "aborted" }) };
+  flight.promise = runOnce(wiki, startedAt, deps, abort).finally(() => {
+    if (inFlight === flight) inFlight = null;
+  });
+  inFlight = flight;
+  return { joined: false, flight };
+}
+
+async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, signal: AbortSignal): Promise<StatusSweepRunResult> {
+  const gate = statusSweepRunnable(wiki, deps);
+  if (!gate.ok) return { outcome: "refused", reason: gate.reason };
+  const { entry } = gate;
+  const bin = deps.config.bin as string; // statusSweepOff refused a null bin
+  const record = async (a: Omit<StatusSweepAttempt, "startedAt" | "finishedAt">, result: string | null | undefined) => {
+    const attempt: StatusSweepAttempt = { startedAt, finishedAt: deps.now(), ...a };
+    try {
+      await deps.store.record(entry.name, attempt, result);
+    } catch (err) {
+      log.warn("Status run: could not store {wiki}'s result: {error}", { wiki: entry.name, error: err instanceof Error ? err.message : String(err) });
+    }
+    if (a.outcome === "failed") log.warn("Status run for {wiki} failed: {error}", { wiki: entry.name, error: a.error ?? "" });
+    else log.info("Status run for {wiki}: {outcome}, {pages} page(s)", { wiki: entry.name, outcome: a.outcome, pages: a.pages });
+    return { outcome: a.outcome, attempt } as StatusSweepRunResult;
+  };
+
+  let pages: string[];
+  try {
+    pages = await deps.openPlans(entry);
+  } catch (err) {
+    return record({ outcome: "failed", error: `the wiki index could not be read: ${err instanceof Error ? err.message : String(err)}`, pages: 0 }, undefined);
+  }
+  if (signal.aborted) return { outcome: "aborted" };
+  // The script takes no empty page list (exit 2): nothing to sweep is a success with no result.
+  if (pages.length === 0) return record({ outcome: "success", pages: 0 }, null);
+
+  const muninnUrl = planCardMuninnUrl(deps.config.port, deps.config.host);
+  const argv = [...(deps.interpreter ?? stampInterpreterArgv(process.execPath)), ...statusSweepArgs(bin, entry, muninnUrl, deps.config.jiraDir, pages)];
+  const timeoutMs = deps.timeoutMs ?? STATUS_SWEEP_TIMEOUT_MS;
+  let proc: { stdout: string; stderr: string; exitCode: number };
+  try {
+    proc = await (deps.runProc ?? runProc)(argv, timeoutMs, `status sweep ${entry.name}`, {
+      ...(deps.killGraceMs !== undefined ? { killGraceMs: deps.killGraceMs } : {}),
+      env: statusSweepChildEnv(deps.env ?? process.env),
+      processGroup: true,
+      signal,
+      quietTimeout: true,
+    });
+  } catch (err) {
+    if (err instanceof ProcAbortedError) {
+      log.info("Status run for {wiki} stopped", { wiki: entry.name });
+      return { outcome: "aborted" };
+    }
+    const error = err instanceof ProcTimeoutError ? `the sweep timed out after ${Math.round(timeoutMs / 1000)} s` : `the sweep could not start: ${err instanceof Error ? err.message : String(err)}`;
+    return record({ outcome: "failed", error, pages: pages.length }, undefined);
+  }
+  const ending = readSweepEnding(proc.stdout, proc.stderr, proc.exitCode);
+  if (ending.outcome === "failed") return record({ outcome: "failed", error: ending.error, pages: pages.length }, undefined);
+  return record(
+    {
+      outcome: ending.outcome,
+      ...(ending.outcome === "partial" && ending.factsError ? { error: ending.factsError } : {}),
+      ...(ending.staleError ? { staleError: ending.staleError } : {}),
+      pages: pages.length,
+    },
+    proc.stdout,
+  );
+}

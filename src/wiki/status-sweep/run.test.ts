@@ -1,0 +1,331 @@
+/**
+ * The status run: its off gates, coverage, due rule, each ending of a run with
+ * a fake runner, the single flight, and — with real children — the timeout and
+ * the stop killing the child's whole process group.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { testTempDir } from "../../test/temp-dir.ts";
+import { ProcAbortedError, ProcTimeoutError, runProc, type ProcResult } from "../../utils/run-proc.ts";
+import fixture from "../__fixtures__/status-sweep-output.json";
+import type { WikiRegistryEntry } from "../registry.ts";
+import { startStatusSweepLoop, statusSweepDue, stopStatusSweepLoop, STATUS_SWEEP_FIRST_DELAY_MS } from "./loop.ts";
+import {
+  __resetStatusSweepRunsForTest,
+  abortStatusSweepRuns,
+  startStatusSweepRun,
+  statusSweepArgs,
+  statusSweepChildEnv,
+  statusSweepCoverage,
+  statusSweepInFlight,
+  statusSweepOff,
+  statusSweepRunnable,
+  STATUS_SWEEP_TIMEOUT_MS,
+  type StatusSweepDeps,
+  type StatusSweepRunResult,
+} from "./run.ts";
+import { fileStatusSweepStore, type StatusSweepAttempt, type StatusSweepState } from "./state.ts";
+
+// 2027-01-15 09:00 Europe/Oslo: past the default hour 5.
+const NOW = 1_800_000_000_000;
+const HOUR = 60 * 60_000;
+const OUT = JSON.stringify(fixture);
+
+afterEach(async () => {
+  await stopStatusSweepLoop();
+  __resetStatusSweepRunsForTest();
+});
+
+const registry: WikiRegistryEntry[] = [
+  { name: "mimir", root: "/w/mimir", source: "extra" } as WikiRegistryEntry,
+  { name: "kode", root: "/w/kode", source: "extra" } as WikiRegistryEntry,
+  { name: "locked", root: "/w/locked", source: "extra" } as WikiRegistryEntry,
+];
+
+interface Call {
+  argv: string[];
+  timeoutMs: number;
+  env: Record<string, string | undefined> | undefined;
+  processGroup: boolean | undefined;
+}
+
+function setup(over: Partial<StatusSweepDeps> = {}, answer: () => Promise<ProcResult> = async () => ({ stdout: OUT, stderr: "", exitCode: 0 })) {
+  const calls: Call[] = [];
+  const recorded: { wiki: string; attempt: StatusSweepAttempt; result: string | null | undefined }[] = [];
+  let state: StatusSweepState | null = null;
+  const deps: StatusSweepDeps = {
+    config: { bin: "/s/sweep.ts", wikis: ["mimir", "kode"], profile: "default", schedulerEnabled: true, hour: 5, port: 3010, host: undefined, jiraDir: null },
+    now: () => NOW,
+    registry: () => registry,
+    isReadonly: () => false,
+    isReadonlyRoot: (root) => root === "/w/locked",
+    binExists: () => true,
+    openPlans: async () => ["plans/a.mdx", "plans/b.md"],
+    runProc: (async (argv: string[], timeoutMs: number, _label: string, opts: { env?: Record<string, string | undefined>; processGroup?: boolean } = {}) => {
+      calls.push({ argv, timeoutMs, env: opts.env, processGroup: opts.processGroup });
+      return answer();
+    }) as typeof runProc,
+    store: {
+      read: async () => state,
+      readResult: async () => null,
+      record: async (wiki, attempt, result) => {
+        recorded.push({ wiki, attempt, result });
+        state = { wiki, attempts: [attempt, ...(state?.attempts ?? [])] };
+        return state;
+      },
+    },
+    env: { PATH: "/bin", HOME: "/h", TMPDIR: "/t", GH_TOKEN: "secret", ANTHROPIC_API_KEY: "secret", GH_CONFIG_DIR: "/h/.gh" },
+    interpreter: ["bun", "--no-env-file"],
+    ...over,
+  };
+  const run = async (wiki = "mimir") => {
+    const s = startStatusSweepRun(wiki, deps);
+    if ("busy" in s) throw new Error("busy");
+    return s.flight.promise;
+  };
+  return { deps, calls, recorded, run };
+}
+
+describe("off gates and coverage", () => {
+  const base = { bin: "/s/sweep.ts", wikis: ["mimir"], profile: "default" as const, schedulerEnabled: true };
+  test("each gate, in order", () => {
+    const yes = () => true;
+    expect(statusSweepOff({ ...base, bin: null }, () => false, yes)?.why).toBe("STATUS_SWEEP_BIN is not set");
+    expect(statusSweepOff({ ...base, wikis: [] }, () => false, yes)?.why).toBe("STATUS_SWEEP_WIKIS is not set");
+    expect(statusSweepOff({ ...base, profile: "nais" }, () => false, yes)?.kind).toBe("nais");
+    expect(statusSweepOff({ ...base, schedulerEnabled: false }, () => false, yes)?.kind).toBe("scheduler");
+    expect(statusSweepOff(base, () => true, yes)?.kind).toBe("readonly");
+    expect(statusSweepOff({ ...base, bin: "rel/sweep.ts" }, () => false, yes)?.why).toBe("STATUS_SWEEP_BIN is not an absolute path");
+    expect(statusSweepOff(base, () => false, () => false)?.why).toBe("STATUS_SWEEP_BIN names no file");
+    expect(statusSweepOff(base, () => false, yes)).toBeNull();
+  });
+
+  test("coverage keeps the list's order and skips unregistered and readonly roots", () => {
+    const c = statusSweepCoverage(["kode", "nope", "LOCKED", "Mimir", "mimir"], registry, (r) => r === "/w/locked");
+    expect(c.covered.map((e) => e.name)).toEqual(["kode", "mimir"]);
+    expect(c.skipped).toEqual([
+      { wiki: "nope", reason: "not a registered wiki" },
+      { wiki: "locked", reason: "a readonly root (WIKI_READONLY_ROOTS)" },
+    ]);
+  });
+
+  test("runnable: an unlisted wiki and a readonly root are refused with their reason", () => {
+    const { deps } = setup({ config: { ...setup().deps.config, wikis: ["mimir", "locked"] } });
+    expect(statusSweepRunnable("mimir", deps)).toMatchObject({ ok: true });
+    expect(statusSweepRunnable("kode", deps)).toEqual({ ok: false, reason: "STATUS_SWEEP_WIKIS does not list this wiki" });
+    expect(statusSweepRunnable("locked", deps)).toEqual({ ok: false, reason: "a readonly root (WIKI_READONLY_ROOTS)" });
+  });
+});
+
+describe("due rule", () => {
+  const a = (startedAt: number, outcome: StatusSweepAttempt["outcome"]): StatusSweepAttempt => ({ startedAt, finishedAt: startedAt, outcome, pages: 1 });
+  test("due after the hour with no recent success; partial counts as a success", () => {
+    expect(statusSweepDue(null, NOW, 5).due).toBe(true);
+    expect(statusSweepDue(null, NOW, 23)).toEqual({ due: false, why: "before the day's hour" });
+    expect(statusSweepDue({ wiki: "w", lastSuccessAt: NOW - 19 * HOUR, attempts: [a(NOW - 19 * HOUR, "partial")] }, NOW, 5).due).toBe(false);
+    expect(statusSweepDue({ wiki: "w", lastSuccessAt: NOW - 21 * HOUR, attempts: [a(NOW - 21 * HOUR, "success")] }, NOW, 5).due).toBe(true);
+  });
+  test("two failures since the day's hour wait for the next day; one retries", () => {
+    expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - HOUR, "failed")] }, NOW, 5).due).toBe(true);
+    expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - HOUR, "failed"), a(NOW - 2 * HOUR, "failed")] }, NOW, 5).due).toBe(false);
+  });
+});
+
+describe("one run", () => {
+  test("the child: bun --no-env-file, the script's flags, --muninn, the pages, an allowlisted env, its own group", async () => {
+    const s = setup();
+    const res = await s.run();
+    expect(res.outcome).toBe("success");
+    expect(s.calls).toHaveLength(1);
+    const call = s.calls[0]!;
+    expect(call.argv).toEqual(["bun", "--no-env-file", "/s/sweep.ts", "--json", "--write-facts", "--wiki", "/w/mimir", "--wiki-name", "mimir", "--muninn", "http://127.0.0.1:3010", "plans/a.mdx", "plans/b.md"]);
+    expect(call.env).toEqual({ PATH: "/bin", HOME: "/h", TMPDIR: "/t", GH_CONFIG_DIR: "/h/.gh" });
+    expect(call.processGroup).toBe(true);
+    expect(call.timeoutMs).toBe(STATUS_SWEEP_TIMEOUT_MS);
+  });
+
+  test("--jira-dir when WIKI_JIRA_SNAPSHOT_DIR is set; the muninn URL follows DASHBOARD_HOST", () => {
+    expect(statusSweepArgs("/b", { name: "w", root: "/r" }, "http://[::1]:3011", "/jira", ["p.md"])).toEqual([
+      "/b", "--json", "--write-facts", "--wiki", "/r", "--wiki-name", "w", "--muninn", "http://[::1]:3011", "--jira-dir", "/jira", "p.md",
+    ]);
+    expect(statusSweepChildEnv({ PATH: "/p", XDG_CONFIG_HOME: "/x", DATABASE_URL: "postgres://" })).toEqual({ PATH: "/p", XDG_CONFIG_HOME: "/x" });
+  });
+
+  test("success: the result and meta.stale.error are recorded", async () => {
+    const s = setup();
+    await s.run();
+    expect(s.recorded).toHaveLength(1);
+    expect(s.recorded[0]!.attempt).toEqual({ startedAt: NOW, finishedAt: NOW, outcome: "success", staleError: "muninn not reachable", pages: 2 });
+    expect(s.recorded[0]!.result).toBe(OUT);
+  });
+
+  test("partial: exit 1 with JSON keeps the result, with the facts error", async () => {
+    const s = setup({}, async () => ({ stdout: OUT, stderr: "", exitCode: 1 }));
+    expect((await s.run()).outcome).toBe("partial");
+    expect(s.recorded[0]!.attempt).toMatchObject({ outcome: "partial", error: "the facts write failed (exit 1)" });
+    expect(s.recorded[0]!.result).toBe(OUT);
+  });
+
+  test("failures keep the stored result: no JSON, unknown version, exit 2, timeout, a spawn error", async () => {
+    const cases: [() => Promise<ProcResult>, string][] = [
+      [async () => ({ stdout: "", stderr: "TypeError: x is undefined\n  at y", exitCode: 1 }), "the sweep printed no JSON (exit 1): TypeError: x is undefined"],
+      [async () => ({ stdout: JSON.stringify({ ...fixture, version: 3 }), stderr: "", exitCode: 0 }), "the sweep printed JSON version 3; muninn reads version 1"],
+      [async () => ({ stdout: "", stderr: "usage: sweep.ts", exitCode: 2 }), "the sweep printed no JSON (exit 2): usage: sweep.ts"],
+      [async () => Promise.reject(new ProcTimeoutError("status sweep mimir", STATUS_SWEEP_TIMEOUT_MS)), "the sweep timed out after 900 s"],
+      [async () => Promise.reject(new Error("ENOENT")), "the sweep could not start: ENOENT"],
+    ];
+    for (const [answer, error] of cases) {
+      const s = setup({}, answer);
+      expect((await s.run()).outcome).toBe("failed");
+      expect(s.recorded[0]!.attempt).toMatchObject({ outcome: "failed", error });
+      expect(s.recorded[0]!.result).toBeUndefined();
+    }
+  });
+
+  test("a stopped run is not recorded", async () => {
+    const s = setup({}, async () => Promise.reject(new ProcAbortedError("status sweep mimir")));
+    expect(await s.run()).toEqual({ outcome: "aborted" });
+    expect(s.recorded).toEqual([]);
+  });
+
+  test("no open plan: no child, a success with no result", async () => {
+    const s = setup({ openPlans: async () => [] });
+    expect((await s.run()).outcome).toBe("success");
+    expect(s.calls).toEqual([]);
+    expect(s.recorded[0]).toMatchObject({ attempt: { outcome: "success", pages: 0 }, result: null });
+  });
+
+  test("a gate closed since the check: refused, nothing recorded", async () => {
+    const s = setup({ binExists: () => false });
+    expect(await s.run()).toEqual({ outcome: "refused", reason: "STATUS_SWEEP_BIN names no file" });
+    expect(s.recorded).toEqual([]);
+  });
+
+  test("one run at a time across wikis: the same wiki joins, another is busy", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const s = setup({}, async () => {
+      await gate;
+      return { stdout: OUT, stderr: "", exitCode: 0 };
+    });
+    const first = startStatusSweepRun("mimir", s.deps);
+    const again = startStatusSweepRun("MIMIR", s.deps);
+    const other = startStatusSweepRun("kode", s.deps);
+    expect("flight" in first && first.joined).toBe(false);
+    expect("flight" in again && again.joined).toBe(true);
+    expect(other).toEqual({ busy: { wiki: "mimir", startedAt: NOW } });
+    expect(statusSweepInFlight()).toEqual({ wiki: "mimir", startedAt: NOW });
+    release();
+    if ("flight" in first) await first.flight.promise;
+    expect(statusSweepInFlight()).toBeNull();
+    expect(s.calls).toHaveLength(1);
+  });
+});
+
+/** A stub sweep that starts a grandchild, writes both pids, and sleeps. */
+async function sleeperStub(tmp: string): Promise<{ bin: string; pids: () => Promise<number[]> }> {
+  const dir = path.resolve(tmp);
+  const bin = path.join(dir, "sleeper.ts");
+  const pidFile = path.join(dir, "pids");
+  await writeFile(
+    bin,
+    `const kid = Bun.spawn(["sleep", "60"], { stdio: ["ignore", "ignore", "ignore"] });
+await Bun.write(${JSON.stringify(pidFile)}, process.pid + " " + kid.pid);
+await Bun.sleep(60_000);
+`,
+  );
+  return {
+    bin,
+    pids: async () => {
+      for (let i = 0; i < 100; i++) {
+        const t = await readFile(pidFile, "utf8").catch(() => "");
+        if (t.includes(" ")) return t.split(" ").map(Number);
+        await Bun.sleep(20);
+      }
+      throw new Error("the stub wrote no pids");
+    },
+  };
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function waitGone(pids: number[]): Promise<boolean> {
+  for (let i = 0; i < 100; i++) {
+    if (pids.every((p) => !alive(p))) return true;
+    await Bun.sleep(20);
+  }
+  return false;
+}
+
+describe("real children", () => {
+  test("a timeout kills the child's whole process group and records a failure", async () => {
+    const dir = await testTempDir(path.join(tmpdir(), "status-sweep-run-"));
+    const stub = await sleeperStub(dir);
+    const store = fileStatusSweepStore(path.join(dir, "state"));
+    const s = setup({ runProc: undefined, store, interpreter: undefined, timeoutMs: 1_500, killGraceMs: 200, config: { ...setup().deps.config, bin: stub.bin }, env: process.env });
+    const p = s.run();
+    const pids = await stub.pids();
+    expect(pids.every(alive)).toBe(true);
+    const res = await p;
+    expect(res.outcome).toBe("failed");
+    expect((res as Extract<StatusSweepRunResult, { attempt: unknown }>).attempt.error).toBe("the sweep timed out after 2 s");
+    expect(await waitGone(pids)).toBe(true);
+    expect((await store.read("mimir"))?.attempts[0]?.outcome).toBe("failed");
+  }, 15_000);
+
+  test("stopping kills a running child's group and records nothing", async () => {
+    const dir = await testTempDir(path.join(tmpdir(), "status-sweep-run-"));
+    const stub = await sleeperStub(dir);
+    const store = fileStatusSweepStore(path.join(dir, "state"));
+    const s = setup({ runProc: undefined, store, interpreter: undefined, killGraceMs: 200, config: { ...setup().deps.config, bin: stub.bin }, env: process.env });
+    const p = s.run();
+    const pids = await stub.pids();
+    await Promise.all(abortStatusSweepRuns());
+    expect(await p).toEqual({ outcome: "aborted" });
+    expect(await waitGone(pids)).toBe(true);
+    expect(await store.read("mimir")).toBeNull();
+  }, 15_000);
+});
+
+describe("the loop", () => {
+  function fakeTimers() {
+    const fns: (() => void)[] = [];
+    return {
+      fire: () => fns.forEach((f) => f()),
+      timers: {
+        setTimeout: (fn: () => void) => fns.push(fn),
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        clearInterval: () => {},
+      },
+    };
+  }
+
+  test("off: no loop, no wikis", () => {
+    const s = setup({ config: { ...setup().deps.config, bin: null } });
+    expect(startStatusSweepLoop({} as never, { deps: s.deps })).toEqual([]);
+  });
+
+  test("a tick runs each covered due wiki in order; a fresh one is skipped", async () => {
+    const t = fakeTimers();
+    const fresh: StatusSweepState = { wiki: "kode", lastSuccessAt: NOW - HOUR, attempts: [] };
+    const s = setup({ config: { ...setup().deps.config, wikis: ["kode", "mimir", "locked", "nope"] } });
+    s.deps.store.read = async (w) => (w === "kode" ? fresh : null);
+    expect(startStatusSweepLoop({} as never, { deps: s.deps, timers: t.timers })).toEqual(["kode", "mimir"]);
+    expect(STATUS_SWEEP_FIRST_DELAY_MS).toBeGreaterThan(0);
+    t.fire();
+    for (let i = 0; i < 50 && s.calls.length === 0; i++) await Bun.sleep(5);
+    await Bun.sleep(10);
+    expect(s.calls.map((c) => c.argv[c.argv.indexOf("--wiki-name") + 1])).toEqual(["mimir"]);
+  });
+});

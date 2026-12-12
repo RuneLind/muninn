@@ -1,6 +1,6 @@
 # Wiki: rules, traps and an index
 
-Detail lives in `src/wiki/reference/notes.md`, which Claude Code does not load automatically. Rules and traps that apply to one function stay there, in that function's section.
+Detail lives in `src/wiki/reference/notes.md`, which Claude Code does not auto-load. Rules and traps for one function stay there, in its section.
 
 How to reach it (measured 2026-11-03):
 
@@ -141,6 +141,7 @@ Pages and routes:
 - Discuss who answers (`discuss-engine.ts`)
 - Discuss follow-up (`discuss-engine.ts`, migration 095)
 - Work map (`src/wiki/work-map/`, `.work-map.json`, `WORK_MAP_WIKIS`) [trap]
+- Status run (`status-sweep/`) [trap]
 - Decision triage (`src/wiki/decision-triage/`, `DECISION_TRIAGE_REPO_ROOTS`)
 - Owner-step checks (`src/wiki/step-checks/`, `GET /api/wiki/step-checks`, `MUNINN_MACHINE`) [trap]
 - Related work (`related.ts`, `prRefs`, the Connections panel's top block)

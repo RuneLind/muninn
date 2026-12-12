@@ -14,6 +14,7 @@ import { readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  ProcAbortedError,
   ProcTimeoutError,
   runProc,
   RUN_PROC_KILL_GRACE_MS,
@@ -234,6 +235,38 @@ describe("runProc: the timeout's kill", () => {
       const deadline = performance.now() + 1_000;
       while (alive(member) && performance.now() < deadline) await Bun.sleep(20);
       expect(alive(member)).toBe(false);
+    } finally {
+      try {
+        process.kill(pidAt(pidFile), "SIGKILL");
+      } catch {}
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("signal: an abort kills the group as the timeout does and rejects with ProcAbortedError", async () => {
+    const dir = testTempDirSync(path.join(tmpdir(), "run-proc-abort-"));
+    const pidFile = path.join(dir, "pid");
+    try {
+      const ac = new AbortController();
+      const p = runProc(["/bin/bash", "-c", `sleep 30 & echo $! > ${pidFile}; wait`], 30_000, "abort", {
+        processGroup: true,
+        killGraceMs: 300,
+        signal: ac.signal,
+      }).catch((e) => e);
+      for (let i = 0; i < 100; i++) {
+        if (readFileSync(pidFile, { encoding: "utf8", flag: "a+" }).trim()) break;
+        await Bun.sleep(10);
+      }
+      const t0 = performance.now();
+      ac.abort();
+      const err = await p;
+      expect(err).toBeInstanceOf(ProcAbortedError);
+      expect(performance.now() - t0).toBeLessThan(2_000);
+      await Bun.sleep(50);
+      expect(alive(pidAt(pidFile))).toBe(false);
+      // An already-aborted signal kills at once; a never-aborted one changes nothing.
+      expect(await runProc(["/bin/bash", "-c", "sleep 30"], 30_000, "pre", { signal: AbortSignal.abort() }).catch((e) => e)).toBeInstanceOf(ProcAbortedError);
+      expect((await runProc(["/bin/bash", "-c", "echo ok"], 5_000, "never", { signal: new AbortController().signal })).stdout.trim()).toBe("ok");
     } finally {
       try {
         process.kill(pidAt(pidFile), "SIGKILL");

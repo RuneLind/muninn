@@ -1,0 +1,93 @@
+/**
+ * The status run's routes (`src/wiki/status-sweep/`), in the `wiki` tool
+ * group, so `MUNINN_PROFILE=nais` drops them with the rest of the
+ * filesystem-bound wiki surface.
+ *
+ *  - `GET /api/wiki/status-sweep?wiki=` — `{ wiki, configured, off?, state,
+ *    result, running? }`: whether both variables are set, why no run may start
+ *    here (absent when one may), the run state and the stored sweep JSON (null
+ *    when there is none). A file read: no spawn, no GitHub.
+ *  - `POST /api/wiki/status-sweep/run?wiki=[&force=1]` — starts a run and
+ *    answers 202 at once (a run takes minutes). The checks, in order: a JSON
+ *    request (415), the readonly instance (403), the wiki (400/404), a readonly
+ *    root (403 `{error, readonly: true}`), the off gates and the list (403),
+ *    a run in flight (202 joined for this wiki, 409 for another), and a
+ *    10-minute cooldown after the last run (429) unless `force=1`.
+ */
+
+import type { Context, Hono } from "hono";
+import type { Config } from "../../config.ts";
+import { getLog } from "../../logging.ts";
+import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
+import { resolveWikiRequest } from "../../wiki/registry.ts";
+import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
+import { startStatusSweepRun, statusSweepInFlight, statusSweepRunnable, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+import { requireJsonRequest } from "./json-request.ts";
+import { readonlyRefusal } from "./route-utils.ts";
+
+const log = getLog("dashboard", "wiki-status-sweep");
+
+/** Run now's cooldown: a POST under this long after the start of the last run,
+ *  whatever its outcome, needs `force=1`. */
+export const STATUS_SWEEP_RUN_COOLDOWN_MS = 10 * 60_000;
+
+function resolve(c: Context, deps: StatusSweepDeps) {
+  return resolveWikiRequest([...deps.registry()], c.req.query("wiki"), c.req.query("bot"), undefined).entry;
+}
+
+export function registerWikiStatusSweepRoutes(app: Hono, config: Config, depsFor: () => StatusSweepDeps = () => statusSweepDepsFor(config)): void {
+  app.get("/api/wiki/status-sweep", async (c) => {
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const entry = resolve(c, deps);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    const configured = !!deps.config.bin && deps.config.wikis.length > 0;
+    const gate = statusSweepRunnable(entry.name, deps);
+    const running = statusSweepInFlight();
+    return c.json({
+      wiki: entry.name,
+      configured,
+      ...(gate.ok ? {} : { off: gate.reason }),
+      state: await deps.store.read(entry.name),
+      result: await deps.store.readResult(entry.name),
+      ...(running ? { running } : {}),
+    });
+  });
+
+  app.post("/api/wiki/status-sweep/run", async (c) => {
+    const notJson = requireJsonRequest(c);
+    if (notJson) return notJson;
+    const readonly = readonlyRefusal(c, log);
+    if (readonly) return readonly;
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const entry = resolve(c, deps);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    if ((deps.isReadonlyRoot ?? isReadonlyWikiRoot)(entry.root)) {
+      log.info("Read-only wiki {wiki} refused POST /api/wiki/status-sweep/run", { wiki: entry.name });
+      return c.json({ error: wikiNoEgressReason(entry.name, entry.root), readonly: true }, 403);
+    }
+    const gate = statusSweepRunnable(entry.name, deps);
+    if (!gate.ok) return c.json({ error: gate.reason, off: true }, 403);
+    const running = statusSweepInFlight();
+    if (running) {
+      if (running.wiki.toLowerCase() === entry.name.toLowerCase()) return c.json({ joined: true, startedAt: running.startedAt }, 202);
+      return c.json({ error: `a status run for ${running.wiki} is in flight`, running }, 409);
+    }
+    if (c.req.query("force") !== "1") {
+      const last = (await deps.store.read(entry.name))?.attempts[0];
+      const now = deps.now();
+      if (last && now - last.startedAt < STATUS_SWEEP_RUN_COOLDOWN_MS) {
+        return c.json(
+          { error: "a status run started less than 10 minutes ago", lastStartedAt: last.startedAt, retryAfterMs: STATUS_SWEEP_RUN_COOLDOWN_MS - (now - last.startedAt) },
+          429,
+        );
+      }
+    }
+    const started = startStatusSweepRun(entry.name, deps);
+    if ("busy" in started) return c.json({ error: `a status run for ${started.busy.wiki} is in flight`, running: started.busy }, 409);
+    started.flight.promise.catch(() => {});
+    return c.json({ joined: started.joined, startedAt: started.flight.startedAt }, 202);
+  });
+}
+

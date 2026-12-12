@@ -52,6 +52,10 @@ export interface RunProcOptions {
   /** Leave the timeout's own ERROR line to the caller, which reports the
    *  {@link ProcTimeoutError} itself (a probe whose failure is one warn). */
   quietTimeout?: boolean;
+  /** Abort the child as the timeout does (SIGTERM, then SIGKILL after the
+   *  grace), and reject with {@link ProcAbortedError} once it has exited. A
+   *  loop's `stop()` passes its signal here. */
+  signal?: AbortSignal;
 }
 
 export { RUN_PROC_KILL_GRACE_MS };
@@ -125,6 +129,16 @@ export class ProcTimeoutError extends Error {
     this.name = "ProcTimeoutError";
     this.label = label;
     this.timeoutMs = timeoutMs;
+  }
+}
+
+/** The rejection for a child killed because its {@link RunProcOptions.signal} aborted. */
+export class ProcAbortedError extends Error {
+  readonly label: string;
+  constructor(label: string) {
+    super(`${label} was aborted`);
+    this.name = "ProcAbortedError";
+    this.label = label;
   }
 }
 
@@ -233,10 +247,16 @@ export async function runProc(
 
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
+  let aborted = false;
+  let onAbort: (() => void) | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutTimer = setTimeout(() => {
-      timedOut = true;
-      if (!opts.quietTimeout) {
+    // The timeout and the abort share one kill path; the first to fire owns it.
+    const expire = (why: "timeout" | "abort") => {
+      if (timedOut || aborted) return;
+      if (why === "timeout") timedOut = true;
+      else aborted = true;
+      if (why === "abort") log.info("{label} aborted — killing PID {pid}", { label, pid: proc.pid });
+      else if (!opts.quietTimeout) {
         log.error("{label} timed out after {timeoutMs}ms — killing PID {pid}", {
           label,
           timeoutMs,
@@ -253,7 +273,7 @@ export async function runProc(
       }, grace);
       const fail = () => {
         clearTimeout(killTimer);
-        reject(new ProcTimeoutError(label, timeoutMs));
+        reject(why === "timeout" ? new ProcTimeoutError(label, timeoutMs) : new ProcAbortedError(label));
       };
       void Promise.race([proc.exited, Bun.sleep(grace + POST_KILL_WAIT_MS)]).then(() => {
         // A group leader that died on SIGTERM may leave members that trap
@@ -262,7 +282,13 @@ export async function runProc(
         if (opts.processGroup && exited) signal("SIGKILL");
         fail();
       });
-    }, timeoutMs);
+    };
+    timeoutTimer = setTimeout(() => expire("timeout"), timeoutMs);
+    if (opts.signal) {
+      onAbort = () => expire("abort");
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
   });
 
   const workPromise = (async (): Promise<ProcResult> => {
@@ -278,9 +304,10 @@ export async function runProc(
   try {
     const result = await Promise.race([workPromise, timeoutPromise]);
     // The SIGTERM's own exit can drain first: it is still the timeout.
-    if (timedOut) await timeoutPromise;
+    if (timedOut || aborted) await timeoutPromise;
     return result;
   } finally {
     if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (onAbort) opts.signal?.removeEventListener("abort", onAbort);
   }
 }

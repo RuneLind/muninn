@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "meta": {
+    "checkedAt": "2026-12-12 05:00",
+    "wiki": "/wiki",
+    "jiraSnapshot": "2026-12-02T10:00:00",
+    "missingPages": [
+      "plans/deleted-since-the-index.mdx"
+    ],
+    "jiraDir": "/jira",
+    "releases": {
+      "example/app": "prod 26.338.1 (published 2026-12-04)"
+    },
+    "pages": 5,
+    "staleLimits": {
+      "callMs": 8000,
+      "totalMs": 20000
+    },
+    "stale": {
+      "error": "muninn not reachable"
+    },
+    "grammar": {
+      "owner": "example",
+      "projects": [
+        "TEST"
+      ],
+      "prGrammar": true,
+      "warnings": []
+    },
+    "facts": {
+      "file": "/wiki/.wiki-facts.json",
+      "error": null,
+      "prs": 4,
+      "keys": 6,
+      "written": 4,
+      "kept": [],
+      "missing": [],
+      "searched": [
+        "TEST-101",
+        "TEST-102",
+        "TEST-301",
+        "TEST-401",
+        "TEST-501"
+      ],
+      "searchFailures": {},
+      "gitIgnored": false
+    }
+  },
+  "report": [
+    {
+      "page": "plans/two-own-keys.mdx",
+      "title": "Two own keys",
+      "plan_status": "in-flight",
+      "status_date": "2026-12-01",
+      "status_note": "app #11 merget",
+      "contentHash": "e55588cf37296ad69794002c2110c0f661238fee9d313aff94d195fb5277943d",
+      "jira": [
+        {
+          "key": "TEST-101",
+          "mentions": 999,
+          "primary": true,
+          "own": true,
+          "source": "owns",
+          "status": "Ferdig",
+          "title": "TEST-101 made-up issue",
+          "type": "Oppgave",
+          "created": "2026-10-01T10:00:00",
+          "updated": "2026-11-20T10:00:00",
+          "file": "/jira/TEST-101_x.md"
+        },
+        {
+          "key": "TEST-102",
+          "mentions": 999,
+          "primary": true,
+          "own": true,
+          "source": "owns",
+          "status": "Under utvikling",
+          "title": "TEST-102 made-up issue",
+          "type": "Oppgave",
+          "created": "2026-10-01T10:00:00",
+          "updated": "2026-11-25T10:00:00",
+          "file": "/jira/TEST-102_x.md"
+        }
+      ],
+      "prs": [
+        {
+          "repo": "example/app",
+          "number": 11,
+          "state": "MERGED",
+          "isDraft": false,
+          "title": "TEST-101: first part",
+          "mergedAt": "2026-12-03T10:00:00Z",
+          "reviewDecision": "APPROVED",
+          "mergeSha": "sha110000000",
+          "updatedAt": "2026-12-03T10:00:00Z",
+          "url": "https://github.com/example/app/pull/11",
+          "checks": "green",
+          "prod": "26.338.1",
+          "inProd": true,
+          "draftTag": null,
+          "firstProd": {
+            "tag": "26.338.1",
+            "publishedAt": "2026-12-04T08:00:00Z"
+          },
+          "failure": null,
+          "noRelease": false,
+          "noProd": false,
+          "assumed": false
+        }
+      ],
+      "untracked": [
+        {
+          "repo": "example/app",
+          "number": 14,
+          "state": "open",
+          "updated": "2026-12-05",
+          "title": "TEST-101 follow-up the page does not name"
+        }
+      ],
+      "drafts": [],
+      "code": null,
+      "answers": null,
+      "stale": null,
+      "flags": [
+        {
+          "kind": "jira-done",
+          "text": "Jira TEST-101 is «Ferdig» but plan_status is in-flight",
+          "line": null,
+          "key": "TEST-101",
+          "pr": null,
+          "says": null
+        },
+        {
+          "kind": "after-status-date",
+          "text": "app#11 merged 2026-12-03, after status_date 2026-12-01",
+          "line": null,
+          "key": null,
+          "pr": "example/app#11",
+          "says": null
+        },
+        {
+          "kind": "untracked-pr",
+          "text": "untracked PR app#14 (open, 2026-12-05): TEST-101 follow-up the page does not name",
+          "line": null,
+          "key": null,
+          "pr": "example/app#14",
+          "says": null
+        }
+      ]
+    },
+    {
+      "page": "plans/no-key.mdx",
+      "title": "No key at all",
+      "plan_status": "proposed",
+      "status_date": "2026-12-01",
+      "contentHash": "267c635ed967159bc6f16caa4a97c19c6d8f536e9ff77cd0ec00feaf5070864f",
+      "jira": [],
+      "prs": [],
+      "untracked": [],
+      "drafts": [],
+      "code": null,
+      "answers": null,
+      "stale": null,
+      "flags": []
+    },
+    {
+      "page": "plans/fallback-key.mdx",
+      "title": "Only a fallback key",
+      "plan_status": "in-flight",
+      "status_date": "2026-12-01",
+      "contentHash": "71ea4bfee1e94103244899d38ccf6e8066b1a98395ab8eef142b733fbeccaa91",
+      "jira": [
+        {
+          "key": "TEST-301",
+          "mentions": 2,
+          "primary": true,
+          "own": true,
+          "source": "fallback",
+          "status": "Ferdig",
+          "title": "TEST-301 made-up issue",
+          "type": "Oppgave",
+          "created": "2026-10-01T10:00:00",
+          "updated": "2026-12-02T10:00:00",
+          "file": "/jira/TEST-301_x.md"
+        },
+        {
+          "key": "TEST-302",
+          "mentions": 1,
+          "primary": true,
+          "own": false,
+          "source": "mention",
+          "status": "Ny",
+          "title": "TEST-302 made-up issue",
+          "type": "Oppgave",
+          "created": "2026-10-01T10:00:00",
+          "updated": "2026-10-01T10:00:00",
+          "file": "/jira/TEST-302_x.md"
+        }
+      ],
+      "prs": [],
+      "untracked": [],
+      "drafts": [],
+      "code": null,
+      "answers": null,
+      "stale": null,
+      "flags": [
+        {
+          "kind": "after-status-date",
+          "text": "Jira TEST-301 changed 2026-12-02 (status «Ferdig»), after status_date 2026-12-01",
+          "line": null,
+          "key": "TEST-301",
+          "pr": null,
+          "says": null
+        },
+        {
+          "kind": "jira-done",
+          "text": "Jira TEST-301 is «Ferdig» but plan_status is in-flight",
+          "line": null,
+          "key": "TEST-301",
+          "pr": null,
+          "says": null
+        }
+      ]
+    },
+    {
+      "page": "plans/prod-claim.mdx",
+      "title": "Prod claim",
+      "plan_status": "in-flight",
+      "status_date": "2026-12-01",
+      "status_note": "TEST-401: app #12 er i prod",
+      "contentHash": "1d7d96d3dc6dab30c81de4fef8cfc66c57a3aec97e0186cda357d448149b44a4",
+      "jira": [
+        {
+          "key": "TEST-401",
+          "mentions": 999,
+          "primary": true,
+          "own": true,
+          "source": "strong",
+          "status": "Under utvikling",
+          "title": "TEST-401 made-up issue",
+          "type": "Oppgave",
+          "created": "2026-10-01T10:00:00",
+          "updated": "2026-11-01T10:00:00",
+          "file": "/jira/TEST-401_x.md"
+        }
+      ],
+      "prs": [
+        {
+          "repo": "example/app",
+          "number": 12,
+          "state": "MERGED",
+          "isDraft": false,
+          "title": "TEST-401: the change the note calls in prod",
+          "mergedAt": "2026-12-03T10:00:00Z",
+          "reviewDecision": "APPROVED",
+          "mergeSha": "sha120000000",
+          "updatedAt": "2026-12-03T10:00:00Z",
+          "url": "https://github.com/example/app/pull/12",
+          "checks": "green",
+          "prod": "26.338.1",
+          "inProd": false,
+          "draftTag": null,
+          "firstProd": null,
+          "failure": null,
+          "noRelease": false,
+          "noProd": false,
+          "assumed": false
+        }
+      ],
+      "untracked": [],
+      "drafts": [],
+      "code": null,
+      "answers": null,
+      "stale": null,
+      "flags": [
+        {
+          "kind": "prod-claim",
+          "text": "status_note says app#12 is «i prod», but the newest published release 26.338.1 does not hold it — «TEST-401: app #12 er i prod»",
+          "line": null,
+          "key": null,
+          "pr": "example/app#12",
+          "says": "i prod"
+        },
+        {
+          "kind": "after-status-date",
+          "text": "app#12 merged 2026-12-03, after status_date 2026-12-01",
+          "line": null,
+          "key": null,
+          "pr": "example/app#12",
+          "says": null
+        }
+      ]
+    },
+    {
+      "page": "plans/line-says.mdx",
+      "title": "Line says",
+      "plan_status": "blocked",
+      "status_date": "2026-12-01",
+      "contentHash": "70eb38155372e92ffdbf1dbba96e7bda07029d530e52e7f4b771dee7e1717818",
+      "jira": [
+        {
+          "key": "TEST-501",
+          "mentions": 999,
+          "primary": true,
+          "own": true,
+          "source": "strong",
+          "status": "Under utvikling",
+          "title": "TEST-501 made-up issue",
+          "type": "Oppgave",
+          "created": "2026-10-01T10:00:00",
+          "updated": "2026-11-01T10:00:00",
+          "file": "/jira/TEST-501_x.md"
+        }
+      ],
+      "prs": [
+        {
+          "repo": "example/app",
+          "number": 13,
+          "state": "MERGED",
+          "isDraft": false,
+          "title": "TEST-501: merged while the page says open",
+          "mergedAt": "2026-12-03T10:00:00Z",
+          "reviewDecision": "APPROVED",
+          "mergeSha": "sha130000000",
+          "updatedAt": "2026-12-03T10:00:00Z",
+          "url": "https://github.com/example/app/pull/13",
+          "checks": "green",
+          "prod": "26.338.1",
+          "inProd": true,
+          "draftTag": null,
+          "firstProd": {
+            "tag": "26.338.1",
+            "publishedAt": "2026-12-04T08:00:00Z"
+          },
+          "failure": null,
+          "noRelease": false,
+          "noProd": false,
+          "assumed": false
+        }
+      ],
+      "untracked": [],
+      "drafts": [],
+      "code": null,
+      "answers": null,
+      "stale": null,
+      "flags": [
+        {
+          "kind": "line-says",
+          "text": "L11: app#13 is MERGED 2026-12-03 but the line says «åpen» — …# Line says app #13 er fortsatt åpen.…",
+          "line": 11,
+          "key": null,
+          "pr": "example/app#13",
+          "says": "open"
+        },
+        {
+          "kind": "after-status-date",
+          "text": "app#13 merged 2026-12-03, after status_date 2026-12-01",
+          "line": null,
+          "key": null,
+          "pr": "example/app#13",
+          "says": null
+        }
+      ]
+    }
+  ]
+}

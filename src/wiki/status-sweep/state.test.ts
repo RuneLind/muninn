@@ -1,0 +1,61 @@
+import { expect, test } from "bun:test";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { testTempDir } from "../../test/temp-dir.ts";
+import { fileStatusSweepStore, statusSweepFiles, type StatusSweepAttempt } from "./state.ts";
+
+const attempt = (startedAt: number, outcome: StatusSweepAttempt["outcome"], extra: Partial<StatusSweepAttempt> = {}): StatusSweepAttempt => ({
+  startedAt,
+  finishedAt: startedAt + 5,
+  outcome,
+  pages: 3,
+  ...extra,
+});
+
+test("a success writes the result and the state; a failure keeps the result and the last success", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  const store = fileStatusSweepStore(dir);
+  await store.record("Mimir", attempt(100, "success", { staleError: "muninn not reachable" }), '{"version":1,"meta":{},"report":[]}');
+  expect(await store.readResult("mimir")).toEqual({ version: 1, meta: {}, report: [] });
+  const failed = await store.record("Mimir", attempt(200, "failed", { error: "boom" }), undefined);
+  expect(failed.lastSuccessAt).toBe(100);
+  expect(failed.attempts.map((a) => a.outcome)).toEqual(["failed", "success"]);
+  expect(await store.readResult("mimir")).toEqual({ version: 1, meta: {}, report: [] });
+  // A fresh store reads the files, not the memory.
+  const again = await fileStatusSweepStore(dir).read("mimir");
+  expect(again).toEqual(failed);
+  expect(again?.attempts[1]?.staleError).toBe("muninn not reachable");
+  // Written through a rename: no temp file is left beside them.
+  expect((await readdir(dir)).sort()).toEqual(["mimir.json", "mimir.state.json"]);
+});
+
+test("a partial run counts as a success; a null result removes the stored one", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  const store = fileStatusSweepStore(dir);
+  await store.record("w", attempt(10, "success"), "{}");
+  const partial = await store.record("w", attempt(20, "partial", { error: "lock held" }), '{"v":2}');
+  expect(partial.lastSuccessAt).toBe(20);
+  expect(await store.readResult("w")).toEqual({ v: 2 });
+  await store.record("w", attempt(30, "success", { pages: 0 }), null);
+  expect(await store.readResult("w")).toBeNull();
+});
+
+test("a state file that does not parse reads as none; attempts are capped at 10", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  await writeFile(statusSweepFiles(dir, "w").state, "{nope");
+  const store = fileStatusSweepStore(dir);
+  expect(await store.read("w")).toBeNull();
+  for (let i = 0; i < 12; i++) await store.record("w", attempt(i, "failed"), undefined);
+  const s = JSON.parse(await readFile(statusSweepFiles(dir, "w").state, "utf8")) as { attempts: unknown[] };
+  expect(s.attempts.length).toBe(10);
+});
+
+test("an unwritable directory still answers from memory", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  const file = `${dir}/not-a-dir`;
+  await writeFile(file, "x");
+  const store = fileStatusSweepStore(file);
+  await expect(store.record("w", attempt(1, "failed"), undefined)).rejects.toThrow();
+  expect((await store.read("w"))?.attempts.length).toBe(1);
+});

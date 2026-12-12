@@ -28,6 +28,7 @@ import { answerRetentionBootLines, startAnswerRetentionSweep, stopAnswerRetentio
 import { retentionCleanupBootLine, startRetentionCleanup, stopRetentionCleanup } from "./scheduler/retention-cleanup.ts";
 import { startStaleConfirmLoop, stopStaleConfirmLoop } from "./wiki/stale-confirm.ts";
 import { startWorkMapLoop, stopWorkMapLoop } from "./wiki/work-map/loop.ts";
+import { startStatusSweepLoop, stopStatusSweepLoop } from "./wiki/status-sweep/loop.ts";
 import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
@@ -351,6 +352,16 @@ if (workMapWikis.length) {
   });
 }
 
+// The status run (`src/wiki/status-sweep/`): the plan-status-sweep script over
+// each STATUS_SWEEP_WIKIS wiki's open plans, daily, on the write owner only.
+const statusSweepWikis = startStatusSweepLoop(config);
+if (statusSweepWikis.length) {
+  log.info("Status run loop on (daily from {hour}:00 Europe/Oslo): {wikis}", {
+    hour: config.workMapHour,
+    wikis: statusSweepWikis.join(", "),
+  });
+}
+
 // Start research_knowledge MCP server. Bots opt in by adding the server to their
 // .mcp.json — bots without it just don't see the tool.
 try {
@@ -635,6 +646,7 @@ async function shutdown() {
   const retentionCleanupStopped = stopRetentionCleanup();
   const staleConfirmStopped = stopStaleConfirmLoop();
   const workMapStopped = stopWorkMapLoop();
+  const statusSweepStopped = stopStatusSweepLoop();
   await wikiBucketMirrors?.stop();
   await waitForPendingTicks(10_000);
   // Let in-flight memory/goal/schedule extractions finish their DB writes
@@ -645,6 +657,7 @@ async function shutdown() {
   await retentionCleanupStopped;
   await staleConfirmStopped;
   await workMapStopped;
+  await statusSweepStopped;
 
   for (const bot of telegramBotMap.values()) {
     bot.stop();
