@@ -30,12 +30,19 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 let fakeNow = Date.now();
 let timers: { id: number; at: number; fn: () => void }[] = [];
 let nextTimer = 1;
+/** Timer firings one advance may run: a timer that re-arms at 0 ms would loop forever on a fake clock. */
+const MAX_FIRINGS = 1_000;
+/** Firings at one fake instant: a timer re-armed at 0 ms trips this within bun's 5 s test timeout
+ *  (each firing settles over 20 real turns), which the total alone would not. */
+const MAX_SAME_INSTANT = 50;
 async function advance(ms: number): Promise<void> {
   const end = fakeNow + ms;
-  for (;;) {
+  for (let fired = 0, still = 0; ; fired++) {
+    if (fired > MAX_FIRINGS || still > MAX_SAME_INSTANT) throw new Error(`advance(${ms}): ${fired} timer firings, ${still} at one instant: a timer re-arms without moving the clock`);
     await settle();
     const due = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
     if (!due) break;
+    still = due.at > fakeNow ? 0 : still + 1;
     fakeNow = Math.max(fakeNow, due.at);
     timers = timers.filter((t) => t !== due);
     due.fn();
@@ -49,6 +56,8 @@ let RUN = fakeNow - 3_600_000;
 let sweepRunning = false;
 let failNextSources = 0;
 let holdSources: ((r: Response) => void)[] | null = null;
+/** A held read answers even after its abort, as a response already on the wire can. */
+let ignoreAbort = false;
 /** The abort signal of each held read, in order (null: sent without one). */
 const heldSignals: (AbortSignal | null)[] = [];
 let workRefreshAnswer: { status: number; body: unknown } = { status: 403, body: { error: "not organizable here", organizable: false } };
@@ -123,7 +132,7 @@ beforeAll(async () => {
         heldSignals.push(signal);
         return new Promise<Response>((r, reject) => {
           holdSources!.push(r);
-          signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          if (!ignoreAbort) signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
         });
       }
       return Promise.resolve(json(sourcesBody()));
@@ -164,6 +173,7 @@ beforeEach(async () => {
   sweepRunning = false;
   failNextSources = 0;
   holdSources = null;
+  ignoreAbort = false;
   const start = document.querySelector<HTMLElement>(".wiki-start")!;
   start.style.display = "";
   if (!document.getElementById("wikiWorkCard")) {
@@ -385,4 +395,104 @@ test("a read that never answers is aborted at 30 s as a failed one, and the card
   await advance(0);
   expect(heldSignals.at(-2)?.aborted).toBe(true);
   holdSources = null;
+});
+
+/** The browser tab's visibility, as the card reads it; `undefined` puts happy-dom's own back. */
+function setVisibility(state: DocumentVisibilityState | undefined): void {
+  if (state === undefined) delete (document as unknown as Record<string, unknown>).visibilityState;
+  else Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+test("the tab becoming visible reads at once when the answer is 15 s old, not at the 5 min idle read", async () => {
+  setVisibility("hidden");
+  try {
+    await advance(20_000);
+    const before = srcGets();
+    setVisibility("visible");
+    await advance(0);
+    expect(srcGets()).toBe(before + 1); // row 4's soft trigger; a plain re-plan would wait for row 7
+  } finally {
+    setVisibility(undefined);
+  }
+});
+
+test("a Run now's message stays through a read sent before its POST answered", async () => {
+  sweepRunning = false;
+  holdSources = [];
+  click("#wikiSourcesReload"); // read N, sent before the POST
+  await advance(0);
+  const held = holdSources;
+  sweepBtn()!.click();
+  // Hidden as the POST answers: no forced read replaces read N, so N is the one that lands.
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+  try {
+    await advance(0);
+    const msg = () => card().querySelector('[data-src="status-sweep"] .wiki-src-msg')?.textContent ?? null;
+    expect(msg()).toContain("Started.");
+    expect(held.length).toBe(1);
+    holdSources = null;
+    sweepRunning = false; // read N was built before the run started
+    held[0]!(json(sourcesBody()));
+    await advance(0);
+    expect(msg()).toContain("Started."); // read N says idle, but it says nothing about the run started after it
+  } finally {
+    setVisibility(undefined);
+    await advance(0);
+  }
+});
+
+test("an older read's late answer, good or failed, never replaces a newer read", async () => {
+  ignoreAbort = true;
+  holdSources = [];
+  click("#wikiSourcesReload"); // A
+  await advance(0);
+  click("#wikiSourcesReload"); // B replaces A
+  await advance(0);
+  const [a, b] = holdSources;
+  sweepRunning = false;
+  b!(json(sourcesBody()));
+  await advance(0);
+  expect(sweepBtn()!.textContent).toBe("Run now");
+  sweepRunning = true;
+  a!(json(sourcesBody())); // A's answer says running, but it is older than B's
+  await advance(0);
+  expect(sweepBtn()!.textContent).toBe("Run now");
+  // A failed older read does not end the newer one's wait: C fails while D is in flight.
+  sweepRunning = false;
+  holdSources = [];
+  click("#wikiSourcesReload"); // C
+  await advance(0);
+  click("#wikiSourcesReload"); // D
+  await advance(0);
+  const [c] = holdSources;
+  const before = srcGets();
+  c!(json({ error: "down" }, 500));
+  await advance(15_000);
+  expect(srcGets()).toBe(before); // D is still waited on (row 3), not counted failed with row 6's 15 s
+  holdSources = null;
+  ignoreAbort = false;
+  await advance(30_000);
+});
+
+test("a mount whose map run time moved re-reads the sources once the new map is in", async () => {
+  click("#wikiSourcesReload");
+  await advance(0); // a fresh answer: the mount alone reads nothing (row 4)
+  const before = srcGets();
+  RUN = Date.now();
+  cards.mountStartCards();
+  await advance(0);
+  expect(srcGets()).toBe(before + 1);
+  expect(card().querySelector('[data-src="work-map"] .wiki-src-when')!.textContent).toContain("just now");
+});
+
+test("a Re-organize whose new map is adopted re-reads the sources", async () => {
+  workRefreshAnswer = { status: 202, body: { joined: false, startedAt: Date.now() } };
+  card().querySelector<HTMLButtonElement>("#wikiSourcesRun-work-map")!.click();
+  await advance(0);
+  const before = srcGets(); // the read Re-organize's answer forced (row 2)
+  RUN = Date.now();
+  await advance(5_000); // the poll adopts the new map
+  expect(srcGets()).toBe(before + 1);
+  expect(card().querySelector('[data-src="work-map"] .wiki-src-when')!.textContent).toContain("just now");
 });

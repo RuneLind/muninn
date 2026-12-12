@@ -62,6 +62,38 @@ async function renderMachineCard(machine: Record<string, unknown>): Promise<stri
   return body.innerHTML;
 }
 
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+/** Timer firings one advance may run: a timer re-armed at 0 ms would loop on the fake clock without
+ *  ever yielding to bun's per-test timeout, so the run would hang instead of failing. */
+const MAX_FIRINGS = 1_000;
+/** Firings at one fake instant: a timer re-armed at 0 ms trips this long before the total. */
+const MAX_SAME_INSTANT = 50;
+/** A fake clock's `advance`: fire every timer due by `now + ms`, in order, settling promises between. */
+function boundedAdvance(
+  getNow: () => number,
+  setNow: (t: number) => void,
+  getTimers: () => { at: number; fn: () => void; id: number }[],
+  setTimers: (t: { at: number; fn: () => void; id: number }[]) => void,
+): (ms: number) => Promise<void> {
+  return async (ms) => {
+    const end = getNow() + ms;
+    for (let fired = 0, still = 0; ; fired++) {
+      if (fired > MAX_FIRINGS || still > MAX_SAME_INSTANT) throw new Error(`advance(${ms}): ${fired} timer firings, ${still} at one instant: a timer re-arms without moving the clock`);
+      await settle();
+      const due = getTimers().filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      still = due.at > getNow() ? 0 : still + 1;
+      setNow(due.at);
+      setTimers(getTimers().filter((t) => t !== due));
+      due.fn();
+    }
+    setNow(end);
+    await settle();
+  };
+}
+
 /**
  * The Sources card's re-read loop, run from the page's own inline script with a fake clock
  * and a `/api/wiki/sources/overview` that never answers: the read is aborted at the table's
@@ -108,22 +140,12 @@ test("/models' Sources card aborts a read that never answers and reads again", a
     (id: number) => (timers = timers.filter((t) => t.id !== id)),
     { now: () => now },
   ) as (trigger: string) => void;
-  const settle = async () => {
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-  };
-  const advance = async (ms: number) => {
-    const end = now + ms;
-    for (;;) {
-      await settle();
-      const due = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
-      if (!due) break;
-      now = due.at;
-      timers = timers.filter((t) => t !== due);
-      due.fn();
-    }
-    now = end;
-    await settle();
-  };
+  const advance = boundedAdvance(
+    () => now,
+    (t) => (now = t),
+    () => timers,
+    (next) => (timers = next),
+  );
   refresh("mount");
   await advance(0);
   const start = now;
@@ -137,4 +159,110 @@ test("/models' Sources card aborts a read that never answers and reads again", a
   await advance(0);
   expect(reads.length).toBe(3);
   expect(reads[1]!.abortedAt).toBe(now);
+});
+
+/**
+ * The Sources card's inline script from its table through its listeners (Run now's click, the
+ * tab's visibility), run with a fake clock and a stub DOM. Reads answer at once with an empty
+ * good list unless `hold` is set; a Run now's POST answers 202.
+ */
+async function loadSourcesCard() {
+  const html = await renderModelsPage();
+  const block = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+    .map((m) => m[1] as string)
+    .find((b) => b.includes("function loadSources("))!;
+  const from = block.indexOf("var decideSourcesRefresh");
+  const anchor = "document.addEventListener('visibilitychange'";
+  const at = block.indexOf(anchor);
+  expect(from).toBeGreaterThan(-1);
+  expect(at).toBeGreaterThan(from);
+  const to = block.indexOf("\n", at);
+  const h = {
+    now: 1_000_000,
+    timers: [] as { at: number; fn: () => void; id: number }[],
+    nextId: 1,
+    reads: 0,
+    /** Held reads' answers: each takes the list's `running` flag. */
+    hold: null as ((running: boolean) => void)[] | null,
+    visibility: "visible" as "visible" | "hidden",
+    docListeners: {} as Record<string, () => void>,
+    click: null as ((e: unknown) => Promise<void>) | null,
+  };
+  const list = (running: boolean) => ({ ok: true, json: async () => ({ wikis: [{ wiki: "w", pill: { tone: "good", label: "ok" }, html: "", entries: [{ running }] }] }) });
+  const fakeFetch = (url: string, init?: { method?: string }) => {
+    if (init?.method === "POST") return Promise.resolve({ status: 202, json: async () => ({ joined: false }) });
+    expect(url).toBe("/api/wiki/sources/overview");
+    h.reads++;
+    if (!h.hold) return Promise.resolve(list(false));
+    return new Promise((r) => h.hold!.push((running) => r(list(running))));
+  };
+  const el = { hidden: false, innerHTML: "", querySelectorAll: () => [], addEventListener: (_t: string, fn: (e: unknown) => Promise<void>) => (h.click = fn) };
+  const doc = {
+    get visibilityState() {
+      return h.visibility;
+    },
+    getElementById: () => el,
+    addEventListener: (type: string, fn: () => void) => (h.docListeners[type] = fn),
+  };
+  const run = new Function("document", "esc", "showToast", "fetch", "setTimeout", "clearTimeout", "Date", block.slice(from, to) + "\nreturn refreshSourcesCard;");
+  const refresh = run(
+    doc,
+    (v: unknown) => String(v),
+    () => {},
+    fakeFetch,
+    (fn: () => void, ms: number) => (h.timers.push({ at: h.now + ms, fn, id: h.nextId }), h.nextId++),
+    (id: number) => (h.timers = h.timers.filter((t) => t.id !== id)),
+    { now: () => h.now },
+  ) as (trigger: string) => void;
+  const advance = boundedAdvance(
+    () => h.now,
+    (t) => (h.now = t),
+    () => h.timers,
+    (next) => (h.timers = next),
+  );
+  const setVisibility = (v: "visible" | "hidden") => {
+    h.visibility = v;
+    h.docListeners.visibilitychange!();
+  };
+  /** Run now on wiki `w`'s status sweep row. */
+  const runNow = () => {
+    const box = { getAttribute: () => "w" };
+    const btn = { dataset: { srcRun: "status-sweep" }, disabled: false, closest: () => box };
+    return h.click!({ target: { closest: () => btn } });
+  };
+  return { h, refresh, advance, setVisibility, runNow };
+}
+
+test("/models' Sources card reads at once when the tab becomes visible with an answer 15 s old", async () => {
+  const { h, refresh, advance, setVisibility } = await loadSourcesCard();
+  refresh("mount");
+  await advance(0);
+  expect(h.reads).toBe(1);
+  setVisibility("hidden");
+  await advance(20_000);
+  expect(h.reads).toBe(1);
+  setVisibility("visible");
+  await advance(0);
+  expect(h.reads).toBe(2); // row 4's soft trigger; a plain re-plan would wait for the 60 s idle read
+});
+
+test("/models' Run now keeps waiting through a read sent before its POST answered", async () => {
+  const { h, refresh, advance, setVisibility, runNow } = await loadSourcesCard();
+  refresh("mount");
+  await advance(0);
+  h.hold = [];
+  refresh("reload"); // read 2, sent before the POST
+  await advance(0);
+  const held = h.hold;
+  h.visibility = "hidden"; // as the POST answers: no forced read replaces read 2
+  await runNow();
+  await advance(0);
+  expect(held.length).toBe(1);
+  h.hold = null;
+  held[0]!(false); // read 2 says idle, but it was sent before the run started
+  await advance(0);
+  setVisibility("visible");
+  const before = h.reads;
+  await advance(4_000);
+  expect(h.reads).toBe(before + 1); // still waiting on the read after the answer: row 5's 4 s, not the idle 60 s
 });

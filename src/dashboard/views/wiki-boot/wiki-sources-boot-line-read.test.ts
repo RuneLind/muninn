@@ -27,12 +27,19 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 let fakeNow = Date.now();
 let timers: { id: number; at: number; fn: () => void }[] = [];
 let nextTimer = 1;
+/** Timer firings one advance may run: a timer that re-arms at 0 ms would loop forever on a fake clock. */
+const MAX_FIRINGS = 1_000;
+/** Firings at one fake instant: a timer re-armed at 0 ms trips this within bun's 5 s test timeout
+ *  (each firing settles over 20 real turns), which the total alone would not. */
+const MAX_SAME_INSTANT = 50;
 async function advance(ms: number): Promise<void> {
   const end = fakeNow + ms;
-  for (;;) {
+  for (let fired = 0, still = 0; ; fired++) {
+    if (fired > MAX_FIRINGS || still > MAX_SAME_INSTANT) throw new Error(`advance(${ms}): ${fired} timer firings, ${still} at one instant: a timer re-arms without moving the clock`);
     await settle();
     const due = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
     if (!due) break;
+    still = due.at > fakeNow ? 0 : still + 1;
     fakeNow = Math.max(fakeNow, due.at);
     timers = timers.filter((t) => t !== due);
     due.fn();
