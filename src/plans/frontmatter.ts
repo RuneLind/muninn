@@ -386,7 +386,7 @@ export function setFrontmatterScalar(
   content: string,
   key: string,
   value: string | null,
-  opts: { after?: string } = {},
+  opts: { after?: string; bareDay?: boolean } = {},
 ): PlanPriorityEdit {
   const bounds = fenceBounds(content);
   if (!bounds) {
@@ -430,7 +430,12 @@ export function setFrontmatterScalar(
   // The literal is resolved ONCE, up front, so an unwritable value refuses
   // instead of half-editing the fence.
   let literal = "";
-  if (value !== null) {
+  if (value !== null && opts.bareDay) {
+    // A calendar day written bare, as `setPlanStatus` writes `status_date`: a
+    // quoted day would read the same but break the wiki's own spelling.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return { kind: "refused", reason: "the value is not a YYYY-MM-DD day" };
+    literal = value;
+  } else if (value !== null) {
     const lit = scalarLiteral(value);
     if ("refused" in lit) return { kind: "refused", reason: lit.refused };
     literal = lit.literal;

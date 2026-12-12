@@ -919,6 +919,16 @@ export function statusSweepEnv(
   };
 }
 
+/**
+ * `STATUS_PROD_CLAIM_WIKIS`: the comma-separated wiki names (case-insensitive)
+ * whose Status tab shows the «Prod claim to check» verdict (mimir plan
+ * `muninn-wiki-status-loop`, PR 3). Off everywhere by default: the verdict is
+ * shown on a wiki only after a hand check of its rows finds none false.
+ */
+export function statusProdClaimEnv(env: Record<string, string | undefined> = process.env): { statusProdClaimWikis: string[] } {
+  return { statusProdClaimWikis: (env.STATUS_PROD_CLAIM_WIKIS ?? "").split(",").map((s) => s.trim()).filter(Boolean) };
+}
+
 export function optionalEnvInt(name: string, defaultValue: number): number {
   const raw = process.env[name];
   if (!raw) return defaultValue;
@@ -1135,6 +1145,7 @@ export function loadConfig() {
     wikiJiraSnapshotDir: (process.env.WIKI_JIRA_SNAPSHOT_DIR ?? "").trim() || null,
     // The status run's script and wikis (`src/wiki/status-sweep/`); either unset means off.
     ...statusSweepEnv(),
+    ...statusProdClaimEnv(),
     // The decision triage's repo roots (`src/wiki/decision-triage/`), and its
     // switch: unset, the nightly pass stays off.
     decisionTriageRepoRoots: (process.env.DECISION_TRIAGE_REPO_ROOTS ?? "").trim() || null,

@@ -1,0 +1,322 @@
+/**
+ * The Status tab's verdicts (mimir plan `muninn-wiki-status-loop`, PR 3,
+ * «Design» → «Verdicts»). Pure: one row in, its verdicts out.
+ *
+ * A row has two halves. The SWEPT half is the stored sweep result's row for the
+ * page (up to a day old, shape: claude-skills `plan-status-sweep` SKILL.md «The
+ * JSON contract»). The CURRENT half is read from the page file each time the
+ * list is built: `plan_status`, `status_date`, the decoded `status_note`, the
+ * content hash (`page-hash.ts`) and the whole file's hash a write is checked
+ * against. Every verdict reads raw dates, statuses and flag fields, never a
+ * flag's `text`: the sweep's own «after status_date» flags were built against
+ * the date the page had when it was swept.
+ *
+ * {@link VERDICT_TABLE} is the plan's table, one entry per verdict, in its order:
+ *
+ * | Verdict | Reads | Hidden or off |
+ * |---|---|---|
+ * | Close the plan? | current status in-flight/blocked/ready; swept own keys (source `owns`/`strong`): at least one, every one done, none missing from the snapshot | Jira off |
+ * | Jira task done | current status as above; swept: no own key, a `fallback` key, done | Jira off |
+ * | A line is behind | swept `line-says` flags | hidden once the content hash changed |
+ * | Prod claim to check | swept `prod-claim` flags | off unless the wiki is opted in; hidden once the status note changed |
+ * | Jira is behind | swept: an own key not done, last changed before the newest merge | Jira off |
+ * | Facts moved | swept merge days (and, Jira on, own keys' change days) vs the current `status_date` | — |
+ * | PR not on the page | swept `untracked[]`: merged, its title carries an own key's number | Jira off; hidden once the content hash changed |
+ * | Quiet | current status in-flight, `status_date` over 30 days old, no other verdict | — |
+ *
+ * «Done» is «Ferdig», «Lukket» or «Produksjonsatt»; a key the snapshot lacks
+ * has status `?`. A swept field a verdict needs that is missing or of another
+ * type makes that verdict `unknown`, never «nothing behind». A plan with no
+ * swept row is «not swept yet» and gets no verdict, Quiet included.
+ */
+
+export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
+export type VerdictId = (typeof VERDICT_IDS)[number];
+
+export const VERDICT_LABELS: Readonly<Record<VerdictId, string>> = {
+  "close-plan": "Close the plan?",
+  "jira-done": "Jira task done",
+  "line-behind": "A line is behind",
+  "prod-claim": "Prod claim to check",
+  "jira-behind": "Jira is behind",
+  "facts-moved": "Facts moved",
+  "pr-not-on-page": "PR not on the page",
+  quiet: "Quiet",
+};
+
+export interface Verdict {
+  id: VerdictId;
+  label: string;
+  /** Why, from the raw fields: shown on demand. */
+  reason: string;
+}
+
+/** The page as read now. A field the page lacks, or a page that could not be read, is null. */
+export interface CurrentHalf {
+  planStatus: string | null;
+  statusDate: string | null;
+  /** Decoded as the sweep decodes it (`decodedStatusNote`); null when absent. */
+  statusNote: string | null;
+  contentHash: string | null;
+}
+
+export interface VerdictContext {
+  /** The wiki declares a Jira project (`.wiki-reader.json` `trackers`). */
+  jiraOn: boolean;
+  /** The wiki is listed in `STATUS_PROD_CLAIM_WIKIS`. */
+  prodClaimOn: boolean;
+  /** Today, YYYY-MM-DD (Europe/Oslo). */
+  today: string;
+}
+
+export interface RowVerdicts {
+  swept: boolean;
+  verdicts: Verdict[];
+  /** Verdicts a missing or unknown swept field kept from deciding. */
+  unknown: Verdict[];
+  /** The content hash differs from the swept one: page-text verdicts are hidden. */
+  pageChanged: boolean;
+  /** The status note differs from the swept one, on a wiki with the prod claim on: that verdict is hidden. */
+  noteChanged: boolean;
+}
+
+type Decision = { kind: "yes"; reason: string } | { kind: "no" } | { kind: "unknown"; reason: string } | { kind: "off" } | { kind: "hidden"; by: "page" | "note" };
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+export const DONE_STATUSES: ReadonlySet<string> = new Set(["Ferdig", "Lukket", "Produksjonsatt"]);
+/** The statuses Close and Jira task done may fire on (never `proposed`). */
+const CLOSABLE: ReadonlySet<string> = new Set(["in-flight", "blocked", "ready"]);
+/** The Jira row sources that are own keys to muninn; `fallback` and `mention` are not. */
+export const OWN_SOURCES: ReadonlySet<string> = new Set(["owns", "strong"]);
+/** A key the Jira snapshot does not hold. */
+const NOT_IN_SNAPSHOT = "?";
+export const QUIET_AFTER_DAYS = 30;
+
+const day = (iso: string | null): string | null => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : null);
+const shortPr = (repo: string, n: number | string) => `${repo.split("/").pop()}#${n}`;
+/** `owner/repo#n` as `repo#n`. */
+export const shortPrId = (id: string) => id.replace(/^[^#]*\//, "");
+
+interface JiraRow {
+  key: string;
+  source: string;
+  status: string | null;
+  changed: string | null;
+}
+interface MergedPr {
+  id: string;
+  mergedDay: string;
+}
+
+/** The swept Jira rows, or null when the field is missing or not a list of keyed rows. */
+function jiraRows(swept: Obj): JiraRow[] | null {
+  if (!Array.isArray(swept.jira)) return null;
+  const out: JiraRow[] = [];
+  for (const r of swept.jira) {
+    if (!isObj(r) || !str(r.key) || !str(r.source)) return null;
+    out.push({ key: r.key as string, source: r.source as string, status: str(r.status), changed: day(str(r.updated)) });
+  }
+  return out;
+}
+
+/** The swept merged PRs, or a reason they cannot be read. */
+function mergedPrs(swept: Obj): MergedPr[] | { unknown: string } {
+  if (!Array.isArray(swept.prs)) return { unknown: "the sweep kept no PR list" };
+  const out: MergedPr[] = [];
+  for (const p of swept.prs) {
+    if (!isObj(p) || p.state !== "MERGED") continue;
+    const id = str(p.repo) && (typeof p.number === "number" || typeof p.number === "string") ? shortPr(p.repo as string, p.number as number) : "a PR";
+    const d = day(str(p.mergedAt));
+    if (!d) return { unknown: `${id} is merged with no merge day` };
+    out.push({ id, mergedDay: d });
+  }
+  return out;
+}
+
+const ownRows = (rows: JiraRow[]) => rows.filter((r) => OWN_SOURCES.has(r.source));
+const statusWords = (r: JiraRow) => `${r.key} «${r.status}»`;
+
+/** `titleCarriesKey` (sweep-lib.ts): the key's number as a whole number in the title. */
+export function titleCarriesKey(title: string, key: string): boolean {
+  const n = key.match(/-(\d+)$/)?.[1];
+  return !!n && new RegExp(`(?<![0-9A-Za-z_])${n}(?![0-9A-Za-z_])`).test(title);
+}
+
+/** The swept flags of one kind, or null when the field is missing. */
+function flagsOf(swept: Obj, kind: string): Obj[] | null {
+  if (!Array.isArray(swept.flags)) return null;
+  return swept.flags.filter((f): f is Obj => isObj(f) && f.kind === kind);
+}
+
+/** Has the page text changed since the sweep? null when either hash is missing. */
+function pageChanged(swept: Obj, cur: CurrentHalf): boolean | null {
+  const before = str(swept.contentHash);
+  if (!before || !cur.contentHash) return null;
+  return before !== cur.contentHash;
+}
+
+interface DecideInput {
+  swept: Obj;
+  cur: CurrentHalf;
+  ctx: VerdictContext;
+}
+
+function closeRule(want: "own" | "fallback") {
+  return ({ swept, cur, ctx }: DecideInput): Decision => {
+    if (!ctx.jiraOn) return { kind: "off" };
+    if (!cur.planStatus) return { kind: "unknown", reason: "the page's plan_status could not be read" };
+    if (!CLOSABLE.has(cur.planStatus)) return { kind: "no" };
+    const rows = jiraRows(swept);
+    if (!rows) return { kind: "unknown", reason: "the sweep kept no Jira rows" };
+    const own = ownRows(rows);
+    const keys = want === "own" ? own : own.length ? [] : rows.filter((r) => r.source === "fallback");
+    if (!keys.length) return { kind: "no" };
+    const unread = keys.find((r) => r.status === null);
+    if (unread) return { kind: "unknown", reason: `${unread.key} has no status in the sweep` };
+    if (keys.some((r) => r.status === NOT_IN_SNAPSHOT)) return { kind: "no" };
+    if (!keys.every((r) => DONE_STATUSES.has(r.status!))) return { kind: "no" };
+    const words = keys.map(statusWords).join(", ");
+    return want === "own"
+      ? { kind: "yes", reason: `${words} in Jira, and the plan is ${cur.planStatus}` }
+      : { kind: "yes", reason: `${words} in Jira: the page names no key of its own, and this is its most-mentioned key` };
+  };
+}
+
+const SAYS: Record<string, string> = { open: "open", merged: "merged", "not-in-prod": "not in prod" };
+
+/** The plan's table, in its order. Quiet reads the others' answers and is decided last. */
+export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: DecideInput) => Decision>> = {
+  "close-plan": closeRule("own"),
+  "jira-done": closeRule("fallback"),
+  "line-behind": ({ swept, cur }) => {
+    const flags = flagsOf(swept, "line-says");
+    if (!flags) return { kind: "unknown", reason: "the sweep kept no flags" };
+    if (!flags.length) return { kind: "no" };
+    const changed = pageChanged(swept, cur);
+    if (changed === null) return { kind: "unknown", reason: "no content hash to tell whether the page changed since the sweep" };
+    if (changed) return { kind: "hidden", by: "page" };
+    const parts = flags.map((f) => {
+      const pr = str(f.pr);
+      const says = SAYS[str(f.says) ?? ""] ?? str(f.says) ?? "?";
+      return `${typeof f.line === "number" ? `L${f.line}` : "a line"} says ${pr ? `${shortPrId(pr)} is ` : ""}«${says}»`;
+    });
+    return { kind: "yes", reason: `${parts.join("; ")}, which its PR state contradicts` };
+  },
+  "prod-claim": ({ swept, cur, ctx }) => {
+    if (!ctx.prodClaimOn) return { kind: "off" };
+    const flags = flagsOf(swept, "prod-claim");
+    if (!flags) return { kind: "unknown", reason: "the sweep kept no flags" };
+    if (!flags.length) return { kind: "no" };
+    const before = str(swept.status_note);
+    if (before === null) return { kind: "unknown", reason: "the sweep kept no status note" };
+    if ((cur.statusNote ?? "") !== before) return { kind: "hidden", by: "note" };
+    // The claim's PR is read from the flag alone: it can be a PR prs[] does not hold (a note-only PR).
+    const prs = flags.map((f) => str(f.pr)).filter((p): p is string => !!p).map(shortPrId);
+    return { kind: "yes", reason: `the status note says ${prs.join(", ") || "a PR"} is «${str(flags[0]!.says) ?? "in prod"}», and no published release holds it` };
+  },
+  "jira-behind": ({ swept, ctx }) => {
+    if (!ctx.jiraOn) return { kind: "off" };
+    const rows = jiraRows(swept);
+    if (!rows) return { kind: "unknown", reason: "the sweep kept no Jira rows" };
+    const own = ownRows(rows);
+    if (!own.length) return { kind: "no" };
+    const merged = mergedPrs(swept);
+    if ("unknown" in merged) return { kind: "unknown", reason: merged.unknown };
+    if (!merged.length) return { kind: "no" };
+    const newest = merged.reduce((a, b) => (b.mergedDay > a.mergedDay ? b : a));
+    let unknown: string | null = null;
+    const behind: string[] = [];
+    for (const r of own) {
+      if (r.status === null || r.status === NOT_IN_SNAPSHOT) {
+        unknown ??= `${r.key} ${r.status === null ? "has no status in the sweep" : "is not in the Jira snapshot"}`;
+        continue;
+      }
+      if (DONE_STATUSES.has(r.status)) continue;
+      if (!r.changed) {
+        unknown ??= `${r.key} has no last-changed day`;
+        continue;
+      }
+      if (r.changed < newest.mergedDay) behind.push(`${statusWords(r)} last changed ${r.changed}`);
+    }
+    if (behind.length) return { kind: "yes", reason: `${behind.join("; ")}, before ${newest.id} merged ${newest.mergedDay}` };
+    return unknown ? { kind: "unknown", reason: unknown } : { kind: "no" };
+  },
+  "facts-moved": ({ swept, cur, ctx }) => {
+    if (!cur.statusDate) return { kind: "unknown", reason: "the page has no status_date" };
+    const merged = mergedPrs(swept);
+    if ("unknown" in merged) return { kind: "unknown", reason: merged.unknown };
+    const after = merged.filter((p) => p.mergedDay > cur.statusDate!).map((p) => `${p.id} merged ${p.mergedDay}`);
+    if (ctx.jiraOn) {
+      const rows = jiraRows(swept);
+      if (!rows) return { kind: "unknown", reason: "the sweep kept no Jira rows" };
+      for (const r of ownRows(rows)) {
+        if (r.status === NOT_IN_SNAPSHOT) continue;
+        if (!r.changed) return { kind: "unknown", reason: `${r.key} has no last-changed day` };
+        if (r.changed > cur.statusDate) after.push(`${r.key} changed ${r.changed}`);
+      }
+    }
+    if (!after.length) return { kind: "no" };
+    const shown = after.slice(0, 3).join(", ") + (after.length > 3 ? ` and ${after.length - 3} more` : "");
+    return { kind: "yes", reason: `${shown}, after status_date ${cur.statusDate}` };
+  },
+  "pr-not-on-page": ({ swept, cur, ctx }) => {
+    if (!ctx.jiraOn) return { kind: "off" };
+    const rows = jiraRows(swept);
+    if (!rows) return { kind: "unknown", reason: "the sweep kept no Jira rows" };
+    if (!Array.isArray(swept.untracked)) return { kind: "unknown", reason: "the sweep kept no list of PRs off the page" };
+    const own = ownRows(rows);
+    if (!own.length) return { kind: "no" };
+    const hits: string[] = [];
+    for (const u of swept.untracked) {
+      if (!isObj(u) || String(u.state ?? "").toLowerCase() !== "merged") continue;
+      const title = str(u.title) ?? "";
+      const key = own.find((r) => titleCarriesKey(title, r.key));
+      if (key && str(u.repo)) hits.push(`${shortPr(u.repo as string, u.number as number)} names ${key.key}`);
+    }
+    if (!hits.length) return { kind: "no" };
+    const changed = pageChanged(swept, cur);
+    if (changed === null) return { kind: "unknown", reason: "no content hash to tell whether the page changed since the sweep" };
+    if (changed) return { kind: "hidden", by: "page" };
+    return { kind: "yes", reason: `merged ${hits.join("; ")}, and the page does not name it` };
+  },
+};
+
+/** Whole days from `from` to `to` (both YYYY-MM-DD), or null. */
+export function daysBetween(from: string, to: string): number | null {
+  const a = Date.parse(`${from}T00:00:00Z`);
+  const b = Date.parse(`${to}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86_400_000) : null;
+}
+
+function quiet(cur: CurrentHalf, ctx: VerdictContext, others: number): Decision {
+  if (cur.planStatus !== "in-flight") return { kind: "no" };
+  if (!cur.statusDate) return { kind: "unknown", reason: "the page has no status_date" };
+  const age = daysBetween(cur.statusDate, ctx.today);
+  if (age === null || age <= QUIET_AFTER_DAYS || others > 0) return { kind: "no" };
+  return { kind: "yes", reason: `in-flight, status_date ${cur.statusDate} is ${age} days old, and nothing else moved` };
+}
+
+/** One row's verdicts. `swept` is the stored sweep result's row for the page, or null when the page was not swept. */
+export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictContext): RowVerdicts {
+  if (!isObj(swept)) return { swept: false, verdicts: [], unknown: [], pageChanged: false, noteChanged: false };
+  const verdicts: Verdict[] = [];
+  const unknown: Verdict[] = [];
+  const take = (id: VerdictId, d: Decision) => {
+    if (d.kind === "yes") verdicts.push({ id, label: VERDICT_LABELS[id], reason: d.reason });
+    else if (d.kind === "unknown") unknown.push({ id, label: VERDICT_LABELS[id], reason: d.reason });
+  };
+  for (const id of VERDICT_IDS) if (id !== "quiet") take(id, VERDICT_TABLE[id]({ swept, cur, ctx }));
+  take("quiet", quiet(cur, ctx, verdicts.length));
+  const before = str(swept.status_note);
+  return {
+    swept: true,
+    verdicts,
+    unknown,
+    pageChanged: pageChanged(swept, cur) === true,
+    // Only the prod claim reads the note, so a changed note is news only where that verdict is on.
+    noteChanged: ctx.prodClaimOn && before !== null && (cur.statusNote ?? "") !== before,
+  };
+}
