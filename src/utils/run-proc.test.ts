@@ -281,6 +281,13 @@ describe("runProc: the timeout's kill", () => {
     }
   });
 
+  test("onSpawn: called with the child's pid, which leads its group", async () => {
+    const pids: number[] = [];
+    const res = await runProc(["sh", "-c", "ps -o pgid= -p $$"], 5_000, "t", { processGroup: true, onSpawn: (pid) => pids.push(pid) });
+    expect(pids).toHaveLength(1);
+    expect(Number(res.stdout.trim())).toBe(pids[0]!);
+  });
+
   test("cwd: the child runs where it is told", async () => {
     const dir = testTempDirSync(path.join(tmpdir(), "run-proc-cwd-"));
     try {

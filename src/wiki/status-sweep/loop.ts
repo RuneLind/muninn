@@ -40,8 +40,10 @@ export const STATUS_SWEEP_TICK_MS = 10 * 60_000;
 export const STATUS_SWEEP_FIRST_DELAY_MS = 2 * 60_000;
 
 /** No new start this soon after the last one, whatever its outcome. A
- *  `--watch` restart aborts the run in flight and the next boot finds the wiki
- *  due again 2 min later; each start spends ~400 GraphQL calls. */
+ *  `--watch` restart leaves the run's child running with its start recorded,
+ *  and the next boot's first check comes 2 min later; each start spends ~400
+ *  GraphQL calls. (The next child for any wiki first kills that leftover
+ *  child: `run.ts`.) */
 export const STATUS_SWEEP_RESTART_SPACING_MS = 30 * 60_000;
 
 /**
@@ -52,7 +54,8 @@ export const STATUS_SWEEP_RESTART_SPACING_MS = 30 * 60_000;
  */
 export function statusSweepDue(state: StatusSweepState | null, nowMs: number, hour: number): { due: boolean; why: string } {
   const lastStart = state?.attempts.reduce((max, a) => Math.max(max, a.startedAt), -Infinity) ?? -Infinity;
-  if (nowMs - lastStart < STATUS_SWEEP_RESTART_SPACING_MS) return { due: false, why: "a run started in the last 30 min" };
+  // Either side of now: a start in the future (the clock moved back) holds no longer than the spacing.
+  if (Math.abs(nowMs - lastStart) < STATUS_SWEEP_RESTART_SPACING_MS) return { due: false, why: "a run started in the last 30 min" };
   const asWorkMap: WorkMapState | null = state && {
     wiki: state.wiki,
     ...(state.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),

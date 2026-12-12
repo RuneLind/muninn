@@ -56,6 +56,9 @@ export interface RunProcOptions {
    *  grace), and reject with {@link ProcAbortedError} once it has exited. A
    *  loop's `stop()` passes its signal here. */
   signal?: AbortSignal;
+  /** Called with the child's pid as soon as it is spawned (with
+   *  `processGroup`, also its process group id), so a caller can record it. */
+  onSpawn?: (pid: number) => void;
 }
 
 export { RUN_PROC_KILL_GRACE_MS };
@@ -246,6 +249,7 @@ export async function runProc(
     installGroupHooks();
     liveGroups.add(proc.pid);
   }
+  opts.onSpawn?.(proc.pid);
   void proc.exited.then(() => {
     exited = true;
     liveGroups.delete(proc.pid);

@@ -11,7 +11,8 @@
  * A run records an `aborted` attempt (no `finishedAt`) just before its child
  * starts, and its ending replaces it (same `startedAt`). A run that never
  * ends — stopped at shutdown, or the process killed — leaves it, so the due
- * rule counts that start without a write at stop.
+ * rule counts that start without a write at stop. Once the child is spawned
+ * the attempt is recorded again with its `pgid`.
  *
  * Both are written through a temp file and a rename.
  */
@@ -35,6 +36,10 @@ const attemptSchema = z.object({
   staleError: z.string().optional(),
   /** Open plan pages the run was given. */
   pages: z.number(),
+  /** On an unfinished attempt: the child's pid, which leads its process
+   *  group, recorded once it is spawned. A later boot kills a group still
+   *  alive (`run.ts`). */
+  pgid: z.number().optional(),
 });
 
 const stateSchema = z.object({

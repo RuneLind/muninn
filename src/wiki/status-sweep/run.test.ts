@@ -141,6 +141,10 @@ describe("due rule", () => {
     expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - 29 * 60_000, "failed")] }, NOW, 5)).toEqual({ due: false, why });
     expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - 31 * 60_000, "failed")] }, NOW, 5).due).toBe(true);
   });
+  test("a start in the future (the clock moved back) holds only within the spacing", () => {
+    expect(statusSweepDue({ wiki: "w", attempts: [a(NOW + 10 * 60_000, "failed")] }, NOW, 5).due).toBe(false);
+    expect(statusSweepDue({ wiki: "w", attempts: [a(NOW + HOUR, "failed")] }, NOW, 5).due).toBe(true);
+  });
   test("aborted starts count toward the two-a-day cap with failures", () => {
     const ab = (at: number): StatusSweepAttempt => ({ startedAt: at, outcome: "aborted", pages: 1 });
     expect(statusSweepDue({ wiki: "w", attempts: [ab(NOW - HOUR)] }, NOW, 5).due).toBe(true);
@@ -214,6 +218,47 @@ describe("one run", () => {
     await s.run("mimir");
     expect(slept).toEqual([45_000]);
     expect(s.calls).toHaveLength(3);
+  });
+
+  test("a clock moved back does not stretch the gap past a minute", async () => {
+    let now = NOW + HOUR;
+    const slept: number[] = [];
+    const s = setup({ now: () => now, sleep: async (ms) => void slept.push(ms) });
+    await s.run("mimir");
+    now = NOW;
+    await s.run("kode");
+    expect(slept).toEqual([60_000]);
+  });
+
+  test("a child that timed out also starts the gap", async () => {
+    let now = NOW;
+    let first = true;
+    const slept: number[] = [];
+    const s = setup({ now: () => now, sleep: async (ms) => void slept.push(ms) }, async () => {
+      if (!first) return { stdout: OUT, stderr: "", exitCode: 0 };
+      first = false;
+      now += STATUS_SWEEP_TIMEOUT_MS;
+      throw new ProcTimeoutError("status sweep mimir", STATUS_SWEEP_TIMEOUT_MS);
+    });
+    expect((await s.run("mimir")).outcome).toBe("failed");
+    now += 10_000;
+    expect((await s.run("kode")).outcome).toBe("success");
+    expect(slept).toEqual([50_000]);
+  });
+
+  test("the start is recorded again with the child's group once it is spawned", async () => {
+    const s = setup({
+      runProc: (async (_argv: string[], _t: number, _l: string, opts: { onSpawn?: (pid: number) => void } = {}) => {
+        opts.onSpawn?.(4242);
+        return { stdout: OUT, stderr: "", exitCode: 0 };
+      }) as typeof runProc,
+    });
+    await s.run();
+    expect(s.recorded.map((r) => r.attempt)).toEqual([
+      { startedAt: NOW, outcome: "aborted", pages: 2 },
+      { startedAt: NOW, outcome: "aborted", pages: 2, pgid: 4242 },
+      { startedAt: NOW, finishedAt: NOW, outcome: "success", staleError: "muninn not reachable", pages: 2 },
+    ]);
   });
 
   test("the gap's default timer ends at a stop: shutdown does not wait the minute out", async () => {
@@ -365,7 +410,59 @@ describe("real children", () => {
     await Promise.all(abortStatusSweepRuns());
     expect(await p).toEqual({ outcome: "aborted" });
     expect(await waitGone(pids)).toBe(true);
-    expect(await store.read("mimir")).toEqual({ wiki: "mimir", attempts: [{ startedAt: NOW, outcome: "aborted", pages: 2 }] });
+    // The start carries the child's group, the stub's own pid.
+    expect(await store.read("mimir")).toEqual({ wiki: "mimir", attempts: [{ startedAt: NOW, outcome: "aborted", pages: 2, pgid: pids[0] }] });
+  }, 15_000);
+});
+
+describe("a child an earlier boot left running", () => {
+  // A `bun --watch` restart: the child lives on, the in-memory gap and flight are gone.
+  async function orphanSetup(startedAt: number) {
+    const dir = await testTempDir(path.join(tmpdir(), "status-sweep-orphan-"));
+    const store = fileStatusSweepStore(path.join(dir, "state"));
+    const orphan = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
+    await store.record("kode", { startedAt, outcome: "aborted", pages: 3, pgid: orphan.pid }, undefined);
+    __resetStatusSweepRunsForTest();
+    const orphanAliveAtStart: boolean[] = [];
+    const slept: number[] = [];
+    const s = setup({ store, sleep: async (ms) => void slept.push(ms) }, async () => {
+      orphanAliveAtStart.push(alive(-orphan.pid));
+      return { stdout: OUT, stderr: "", exitCode: 0 };
+    });
+    const cleanup = () => {
+      try {
+        process.kill(-orphan.pid, "SIGKILL");
+      } catch {
+        /* gone */
+      }
+    };
+    return { s, store, orphan, orphanAliveAtStart, slept, cleanup };
+  }
+
+  test("its group is killed before the next child starts, its start ended, and the gap counts from then", async () => {
+    const o = await orphanSetup(NOW - 5 * 60_000);
+    try {
+      expect(alive(-o.orphan.pid)).toBe(true);
+      expect((await o.s.run("mimir")).outcome).toBe("success");
+      expect(o.orphanAliveAtStart).toEqual([false]);
+      expect(o.slept).toEqual([60_000]);
+      expect((await o.store.read("kode"))?.attempts).toEqual([
+        { startedAt: NOW - 5 * 60_000, finishedAt: NOW, outcome: "aborted", error: "left running by an earlier boot; its process group was killed", pages: 3 },
+      ]);
+    } finally {
+      o.cleanup();
+    }
+  }, 15_000);
+
+  test("a record older than the timeout plus the margin is not trusted: its pid may be another process", async () => {
+    const o = await orphanSetup(NOW - 25 * 60_000);
+    try {
+      await o.s.run("mimir");
+      expect(o.orphanAliveAtStart).toEqual([true]);
+      expect(o.slept).toEqual([]);
+    } finally {
+      o.cleanup();
+    }
   }, 15_000);
 });
 

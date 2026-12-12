@@ -12,6 +12,12 @@
  * had 5 searches refused for the rate limit). The gap does not cover a `gh`
  * call outside muninn.
  *
+ * The gap and the flight live in memory, and a `bun --watch` restart re-boots
+ * the process in place with no exit hook, so the child it had keeps running
+ * with no parent run. The start record therefore carries the child's process
+ * group, and before any child starts a group an unfinished record names that
+ * is still alive is killed and its record ended (`stopOrphanedChildren`).
+ *
  * The child is `bun --no-env-file <bin> --json --write-facts --wiki <root>
  * --wiki-name <name> --muninn <this instance> [--jira-dir <dir>] <pages>`, in
  * its own process group, with an allowlisted env: `gh` uses its stored login
@@ -40,6 +46,10 @@ export const STATUS_SWEEP_TIMEOUT_MS = 15 * 60_000;
  *  wikis: one of GitHub's search windows (a minute), so a run does not start
  *  inside the last run's searches. */
 export const STATUS_SWEEP_RUN_GAP_MS = 60_000;
+
+/** How far from its start an unfinished attempt's pgid is still trusted: the
+ *  timeout plus a margin. Past it the pid may name an unrelated process. */
+export const STATUS_SWEEP_ORPHAN_TRUST_MS = STATUS_SWEEP_TIMEOUT_MS + 5 * 60_000;
 
 /** The nightly run and Run now both write the facts file (D3, ruled yes). */
 export const STATUS_SWEEP_WRITE_FACTS = true;
@@ -88,6 +98,53 @@ export interface StatusSweepDeps {
   interpreter?: string[];
   /** Wait `ms`, or less when `signal` aborts; default a timer. The run gap uses it. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** Is a process group with this id alive and ours to signal? */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Kill the group of any child an earlier boot of this process left running
+ * (an unfinished attempt with a `pgid`, started within the trust window, whose
+ * group is alive), end its attempt as `aborted`, and count the gap from then.
+ * Killed rather than waited for: the orphan has lost its timeout and its
+ * abort, and its result can no longer be recorded, so only a kill bounds it.
+ */
+async function stopOrphanedChildren(deps: StatusSweepDeps): Promise<void> {
+  for (const wiki of new Set(deps.config.wikis.map((w) => w.toLowerCase()))) {
+    let state: Awaited<ReturnType<StatusSweepStore["read"]>>;
+    try {
+      state = await deps.store.read(wiki);
+    } catch {
+      continue;
+    }
+    for (const a of state?.attempts ?? []) {
+      if (a.finishedAt !== undefined || a.pgid === undefined) continue;
+      if (Math.abs(deps.now() - a.startedAt) > STATUS_SWEEP_ORPHAN_TRUST_MS || !groupAlive(a.pgid)) continue;
+      log.warn("Status run: killing the sweep an earlier boot left running for {wiki} (group {pgid})", { wiki, pgid: a.pgid });
+      try {
+        process.kill(-a.pgid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      // A killed leader stays a zombie until reaped; its group spends no call, so the wait is bounded.
+      for (let i = 0; i < 50 && groupAlive(a.pgid); i++) await Bun.sleep(100);
+      const { pgid: _pgid, ...ended } = a;
+      try {
+        await deps.store.record(state!.wiki, { ...ended, finishedAt: deps.now(), error: "left running by an earlier boot; its process group was killed" }, undefined);
+      } catch (err) {
+        log.warn("Status run: could not store {wiki}'s ended start: {error}", { wiki, error: err instanceof Error ? err.message : String(err) });
+      }
+      lastChildEndedAt = deps.now();
+    }
+  }
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -281,7 +338,9 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
   // The script takes no empty page list (exit 2): nothing to sweep is a success with no result.
   if (pages.length === 0) return record({ outcome: "success", pages: 0 }, null);
 
-  const gap = lastChildEndedAt === null ? 0 : STATUS_SWEEP_RUN_GAP_MS - (deps.now() - lastChildEndedAt);
+  await stopOrphanedChildren(deps);
+  // Clamped to the gap: a clock moved back must not hold the flight for longer.
+  const gap = lastChildEndedAt === null ? 0 : Math.min(STATUS_SWEEP_RUN_GAP_MS, STATUS_SWEEP_RUN_GAP_MS - (deps.now() - lastChildEndedAt));
   if (gap > 0) {
     log.info("Status run for {wiki}: waiting {seconds} s after the last run", { wiki: entry.name, seconds: Math.ceil(gap / 1000) });
     await (deps.sleep ?? abortableSleep)(gap, signal);
@@ -299,6 +358,8 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
   const argv = [...(deps.interpreter ?? stampInterpreterArgv(process.execPath)), ...statusSweepArgs(bin, entry, muninnUrl, deps.config.jiraDir, pages)];
   const timeoutMs = deps.timeoutMs ?? STATUS_SWEEP_TIMEOUT_MS;
   let proc: { stdout: string; stderr: string; exitCode: number };
+  // The start again with the child's group, so a later boot can find it.
+  let spawned: Promise<unknown> = Promise.resolve();
   try {
     proc = await (deps.runProc ?? runProc)(argv, timeoutMs, `status sweep ${entry.name}`, {
       ...(deps.killGraceMs !== undefined ? { killGraceMs: deps.killGraceMs } : {}),
@@ -306,9 +367,13 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
       processGroup: true,
       signal,
       quietTimeout: true,
+      onSpawn: (pid) => {
+        spawned = deps.store.record(entry.name, { startedAt, outcome: "aborted", pages: pages.length, pgid: pid }, undefined).catch(() => undefined);
+      },
     });
   } catch (err) {
     lastChildEndedAt = deps.now();
+    await spawned;
     if (err instanceof ProcAbortedError) {
       log.info("Status run for {wiki} stopped", { wiki: entry.name });
       return { outcome: "aborted" };
@@ -322,6 +387,7 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
     return record({ outcome: "failed", error, pages: pages.length }, undefined);
   }
   lastChildEndedAt = deps.now();
+  await spawned;
   const ending = readSweepEnding(proc.stdout, proc.stderr, proc.exitCode);
   if (ending.outcome === "failed") return record({ outcome: "failed", error: ending.error, pages: pages.length }, undefined);
   const errors = [proc.exitCode === 1 ? ending.factsError : null, ending.searchError].filter((e): e is string => !!e);
