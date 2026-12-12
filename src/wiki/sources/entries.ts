@@ -29,6 +29,7 @@ export interface SourceEntry {
   at: number | null;
   /** What `at` is: «last good run», «newest issue change», … */
   atLabel: string;
+  /** `now - at`; negative only when `at` is past the clock-skew tolerance ahead. */
   ageMs: number | null;
   /** Ages at which the entry turns amber and red; null where that colour does not apply. */
   budget: { amberMs: number | null; redMs: number | null };
@@ -132,10 +133,15 @@ export interface SourceFacts {
 }
 
 // ── Building ──────────────────────────────────────────────────────────
-/** The tone an age earns against its budget; no time reads `off`. */
+/** How far ahead of this clock a time may be before it reads as a clock or zone
+ *  mismatch: sources come from the other machine and from zone-less strings. */
+export const CLOCK_SKEW_TOLERANCE_MS = 2 * 60_000;
+
+/** The tone an age earns against its budget; no time reads `off`, a time ahead amber. */
 export function ageTone(at: number | null, now: number, budget: { amberMs: number | null; redMs: number | null }): SourceTone {
   if (at === null) return "off";
   const age = now - at;
+  if (-age > CLOCK_SKEW_TOLERANCE_MS) return "amber";
   if (budget.redMs !== null && age > budget.redMs) return "red";
   if (budget.amberMs !== null && age > budget.amberMs) return "amber";
   return "good";
@@ -148,14 +154,19 @@ export function worseTone(a: SourceTone, b: SourceTone): SourceTone {
   return RANK[a] >= RANK[b] ? a : b;
 }
 
-/** "just now" / "N min" / "N h" / "N d" for the age column. */
-export function ageText(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 60_000) return "just now";
+function spanText(ms: number): string {
   const min = Math.floor(ms / 60_000);
-  if (min < 60) return `${min} min ago`;
+  if (min < 60) return `${min} min`;
   const h = Math.floor(min / 60);
-  if (h < 48) return `${h} h ago`;
-  return `${Math.floor(h / 24)} d ago`;
+  if (h < 48) return `${h} h`;
+  return `${Math.floor(h / 24)} d`;
+}
+
+/** "just now" / "N min ago" / … for the age column; "N min ahead" past the skew tolerance. */
+export function ageText(ms: number): string {
+  if (Number.isFinite(ms) && -ms > CLOCK_SKEW_TOLERANCE_MS) return `${spanText(-ms)} ahead`;
+  if (!Number.isFinite(ms) || ms < 60_000) return "just now";
+  return `${spanText(ms)} ago`;
 }
 
 function hoursText(ms: number): string {
@@ -181,6 +192,11 @@ export function parseJiraSnapshot(s: string | null | undefined): number | null {
 
 function entry(e: Omit<SourceEntry, "ageMs" | "tone"> & { tone?: SourceTone }, now: number): SourceEntry {
   const tone = e.tone ?? ageTone(e.at, now, e.budget);
+  const ahead = e.at === null ? 0 : e.at - now;
+  if (ahead > CLOCK_SKEW_TOLERANCE_MS) {
+    // A future time is a clock or zone mismatch, not freshness: every entry is at least amber.
+    return { ...e, ageMs: -ahead, tone: worseTone(tone, "amber"), note: `${e.note}; the time is ${spanText(ahead)} ahead of this machine's clock` };
+  }
   return { ...e, ageMs: e.at === null ? null : Math.max(0, now - e.at), tone };
 }
 
@@ -215,7 +231,11 @@ function factsEntry(f: SourceFacts["facts"], now: number): SourceEntry {
   const budget = { amberMs: FACTS_AMBER_MS, redMs: FACTS_RED_MS };
   const base = { id: "facts" as const, name: "Facts file (.wiki-facts.json)", feeds: "the PR and release chips in the reader", clock: "written by the status run, nightly and on Run now", atLabel: "file written", budget };
   const refresh: SourceRefresh = { kind: "text", text: f.writer ? "written by the status run: Run now on its row" : "by hand: the plan-status sweep with --write-facts" };
-  if (f.mtimeMs === null) return entry({ ...base, at: null, tone: "off", note: "not recorded: this wiki has no facts file", refresh }, now);
+  if (f.mtimeMs === null) {
+    // The status run writes it here and failed: a fault, not an absent source.
+    if (f.writer && f.error) return entry({ ...base, at: null, tone: "amber", note: `the last write failed: ${f.error}`, refresh }, now);
+    return entry({ ...base, at: null, tone: "off", note: "not recorded: this wiki has no facts file", refresh }, now);
+  }
   const counts = f.prs !== undefined ? `${f.prs} PRs and ${f.keys ?? 0} Jira keys in the last run` : "";
   const err = f.error ? `the last write failed: ${f.error}` : "";
   const note = [err, counts].filter(Boolean).join("; ") || (f.writer ? "ok" : "the status run does not write it here");
@@ -302,8 +322,12 @@ function repoSyncEntry(f: SourceFacts["repoSync"], now: number): SourceEntry {
   const bad = l.state === "error" || l.state === "blocked" || l.state === "conflict";
   const t = ageTone(l.lastSuccessMs, now, budget);
   const note = bad ? `${l.state}${l.lastError ? `: ${l.lastError}` : ""}` : l.state;
-  // A repo that ran but never succeeded has no good time: amber, not off.
-  return entry({ ...base, at: l.lastSuccessMs, tone: l.lastSuccessMs === null ? "amber" : bad ? worseTone(t, "amber") : t, note }, now);
+  if (l.lastSuccessMs === null) {
+    // `decide.ts` (SyncState): only error and blocked are faults; the rest resolve themselves.
+    if (!bad) return entry({ ...base, at: null, tone: "off", note: `not recorded: ${f.repo} has no good sync yet (${l.state})` }, now);
+    return entry({ ...base, at: null, tone: "amber", note }, now);
+  }
+  return entry({ ...base, at: l.lastSuccessMs, tone: bad ? worseTone(t, "amber") : t, note }, now);
 }
 
 function indexEntry(f: SourceFacts["index"], now: number): SourceEntry {

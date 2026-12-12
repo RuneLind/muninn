@@ -6,6 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  ageText,
   ageTone,
   buildSources,
   budgetText,
@@ -182,6 +183,46 @@ describe("buildSources", () => {
     expect(byId(entries, "triage")).toMatchObject({ tone: "amber", note: "failed (no card gathered): 0 cards" });
     expect(byId(entries, "repo-sync")).toMatchObject({ tone: "amber", note: "error: push refused" });
     expect(byId(entries, "stale")).toMatchObject({ tone: "amber", note: "could not be read: db down" });
+  });
+});
+
+describe("fix round 1 batch 2: faults vs unset sources, and clocks ahead", () => {
+  test("a repo with no good sync yet is off in a self-resolving state and amber in a fault state", () => {
+    const sync = (state: string, lastError?: string) =>
+      byId(buildSources(facts({ repoSync: { repo: "w", ledger: { state, lastSuccessMs: null, lastRunMs: NOW - 60_000, ...(lastError ? { lastError } : {}) } } }), NOW), "repo-sync");
+    for (const s of ["deferred", "transient", "retrying", "running", "status-only", "paused"]) {
+      expect(sync(s)).toMatchObject({ tone: "off", at: null, note: `not recorded: w has no good sync yet (${s})` });
+    }
+    expect(sync("blocked", "no upstream")).toMatchObject({ tone: "amber", note: "blocked: no upstream" });
+    expect(sync("error", "push refused")).toMatchObject({ tone: "amber", note: "error: push refused" });
+  });
+
+  test("a time more than the skew tolerance ahead of this clock is amber and never «just now»", () => {
+    const ahead = byId(buildSources(facts({ github: { off: null, lastAnswerAt: NOW + 20 * 60_000 } }), NOW), "github");
+    expect(ahead.tone).toBe("amber");
+    expect(ahead.note).toContain("the time is 20 min ahead of this machine's clock");
+    expect(ageText(ahead.ageMs!)).not.toBe("just now");
+    expect(ageText(ahead.ageMs!)).toBe("20 min ahead");
+    // A facts file written on the other machine, 3 h ahead: amber even though it is young.
+    const facts3h = byId(buildSources(facts({ facts: { mtimeMs: NOW + 3 * H, writer: true, error: null } }), NOW), "facts");
+    expect(facts3h).toMatchObject({ tone: "amber" });
+    expect(facts3h.note).toContain("3 h ahead of this machine's clock");
+    // Within the tolerance a small skew is still good and «just now».
+    const near = byId(buildSources(facts({ github: { off: null, lastAnswerAt: NOW + 30_000 } }), NOW), "github");
+    expect(near).toMatchObject({ tone: "good", note: "answering" });
+    expect(ageText(near.ageMs!)).toBe("just now");
+    expect(ageTone(NOW + 20 * 60_000, NOW, { amberMs: null, redMs: null })).toBe("amber");
+  });
+
+  test("no facts file is off, unless the status run writes it here and its last write failed", () => {
+    expect(byId(buildSources(facts({ facts: { mtimeMs: null, writer: true, error: "EACCES" } }), NOW), "facts")).toMatchObject({
+      tone: "amber",
+      at: null,
+      note: "the last write failed: EACCES",
+    });
+    expect(byId(buildSources(facts({ facts: { mtimeMs: null, writer: true, error: null } }), NOW), "facts")).toMatchObject({ tone: "off", note: "not recorded: this wiki has no facts file" });
+    // Not the writer here: an error is someone else's run, so the file is simply absent.
+    expect(byId(buildSources(facts({ facts: { mtimeMs: null, writer: false, error: "EACCES" } }), NOW), "facts")).toMatchObject({ tone: "off" });
   });
 });
 
