@@ -11,6 +11,7 @@
 
 import { ageText, budgetText, type SourceEntry, type SourcesBody, type SourcesPill } from "../../../wiki/sources/entries.ts";
 import { escHtml as esc } from "./escape.ts";
+import type { RefreshView } from "./wiki-work-card.ts";
 
 export type WorkTab = "overview" | "sync";
 export const WORK_TABS: readonly { id: WorkTab; label: string }[] = [
@@ -42,7 +43,14 @@ export const workPanelId = (t: WorkTab) => `wikiWorkPanel-${t}`;
 
 /** What a Run now on the Sync tab is doing, per source, held by the DOM half. `busy` holds the button
  *  disabled from the click until the read that follows the POST's answer lands (`sources-refresh.ts`). */
-export type SourceRunView = { phase: "posting" } | { phase: "message"; text: string; tone: "info" | "warn"; busy?: boolean };
+export type SourceRunView = { phase: "posting" } | { phase: "running"; text: string } | { phase: "message"; text: string; tone: "info" | "warn"; busy?: boolean };
+
+/** The Work map row's view of the card's own Re-organize (`workRefresh`), so Sync shows the run Overview shows. */
+export function workMapRunView(refresh: RefreshView, now: number): SourceRunView | undefined {
+  if (refresh.phase === "running") return { phase: "running", text: `Organizing… started ${ageText(Math.max(0, now - refresh.startedAt))}` };
+  if (refresh.phase === "message") return { phase: "message", text: refresh.text, tone: refresh.tone };
+  return undefined;
+}
 
 export interface SyncView {
   runs: Partial<Record<string, SourceRunView>>;
@@ -57,16 +65,19 @@ export function pillHtml(pill: SourcesPill | null, failed = false): string {
   return `<button type="button" class="wiki-src-pill ${pill.tone}" id="wikiSourcesPill" data-wm-tab-go="sync" title="${esc(title)}"><span class="wiki-src-dot ${pill.tone}" aria-hidden="true"></span>${esc(pill.label)}</button>`;
 }
 
-/** The tab row, the pill, and the chosen tab's panel. */
+/** The tab row, the pill, the chosen tab's panel, and an empty hidden panel for each other tab,
+ *  so every tab's `aria-controls` names an element (WAI-ARIA tabs). Only the chosen one carries `data-wm-panel`. */
 export function workTabsHtml(o: { tab: WorkTab; pill: string; overview: string; sync: string }): string {
   const tabs = WORK_TABS.map(({ id, label }) => {
     const on = id === o.tab;
     return `<button type="button" role="tab" class="wiki-wm-tab${on ? " on" : ""}" id="${workTabId(id)}" data-wm-tab="${id}" aria-selected="${on}" aria-controls="${workPanelId(id)}" tabindex="${on ? 0 : -1}">${esc(label)}</button>`;
   }).join("");
-  return (
-    `<div class="wiki-wm-tabbar"><div class="wiki-wm-tabs" role="tablist" aria-label="Your work views">${tabs}</div>${o.pill}</div>` +
-    `<div role="tabpanel" class="wiki-wm-panel" id="${workPanelId(o.tab)}" aria-labelledby="${workTabId(o.tab)}" data-wm-panel="${o.tab}">${o.tab === "overview" ? o.overview : o.sync}</div>`
-  );
+  const panels = WORK_TABS.map(({ id }) =>
+    id === o.tab
+      ? `<div role="tabpanel" class="wiki-wm-panel" id="${workPanelId(id)}" aria-labelledby="${workTabId(id)}" data-wm-panel="${id}">${id === "overview" ? o.overview : o.sync}</div>`
+      : `<div role="tabpanel" class="wiki-wm-panel" id="${workPanelId(id)}" aria-labelledby="${workTabId(id)}" hidden></div>`,
+  ).join("");
+  return `<div class="wiki-wm-tabbar"><div class="wiki-wm-tabs" role="tablist" aria-label="Your work views">${tabs}</div>${o.pill}</div>` + panels;
 }
 
 /** The Run now button for the row's head; a sentence goes under the row instead ({@link rowHtml}). */
@@ -74,9 +85,10 @@ function refreshHtml(e: SourceEntry, view: SyncView): string {
   const r = e.refresh;
   if (r.kind === "text") return "";
   const run = view.runs[e.id];
+  const running = !!e.running || run?.phase === "running";
   const waiting = run?.phase === "posting" || (run?.phase === "message" && !!run.busy);
-  const busy = waiting || !!e.running;
-  const label = e.running ? "Running…" : waiting ? "Starting…" : r.label;
+  const busy = waiting || running;
+  const label = running ? "Running…" : waiting ? "Starting…" : r.label;
   return `<button type="button" class="wiki-src-run" id="wikiSourcesRun-${esc(e.id)}" data-src-run="${esc(r.action)}"${busy ? " disabled" : ""}>${esc(label)}</button>`;
 }
 
@@ -87,7 +99,12 @@ function rowHtml(e: SourceEntry, view: SyncView): string {
       : `<span class="wiki-src-when" title="${esc(new Date(e.at).toLocaleString())}">${esc(e.atLabel)} ${esc(ageText(e.ageMs ?? 0))}</span>`;
   const budget = budgetText(e.budget);
   const run = view.runs[e.id];
-  const msg = run?.phase === "message" ? `<div class="wiki-src-msg${run.tone === "warn" ? " warn" : ""}" role="status">${esc(run.text)}</div>` : "";
+  const msg =
+    run?.phase === "message"
+      ? `<div class="wiki-src-msg${run.tone === "warn" ? " warn" : ""}" role="status">${esc(run.text)}</div>`
+      : run?.phase === "running"
+        ? `<div class="wiki-src-msg" role="status">${esc(run.text)}</div>`
+        : "";
   return (
     `<li class="wiki-src-row ${e.tone}" data-src="${esc(e.id)}">` +
     `<div class="wiki-src-head"><span class="wiki-src-dot ${e.tone}" aria-hidden="true"></span><span class="wiki-src-name">${esc(e.name)}</span>` +

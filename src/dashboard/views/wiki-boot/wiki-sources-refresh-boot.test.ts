@@ -4,7 +4,8 @@
  * driven through the real card on happy-dom with a fake clock: a run started
  * elsewhere, a tab trip during a run, a failed read, the card leaving the
  * document, an adopted map, the boot line landing late, Run now's button and
- * message. The table's rows are unit-tested beside it; this pins the wiring.
+ * message, Re-organize's run and outcome on Sync. The table's rows are
+ * unit-tested beside it; this pins the wiring.
  *
  * Isolation (load-bearing, pinned by `src/test/mock-isolation.test.ts`): this
  * file installs happy-dom's globals over Bun's own for the life of the process,
@@ -48,6 +49,7 @@ let RUN = fakeNow - 3_600_000;
 let sweepRunning = false;
 let failNextSources = 0;
 let holdSources: ((r: Response) => void)[] | null = null;
+let workRefreshAnswer: { status: number; body: unknown } = { status: 403, body: { error: "not organizable here", organizable: false } };
 let serverLine: { text: string; restart: boolean; readAt: number } | null = null;
 let heldBootLine: ((r: Response) => void) | null = null;
 const calls: string[] = [];
@@ -118,6 +120,7 @@ beforeAll(async () => {
       return Promise.resolve(json(sourcesBody()));
     }
     if (url.startsWith("/api/wiki/work-map/checks")) return Promise.resolve(json({}, 404));
+    if (url.startsWith("/api/wiki/work-map/refresh")) return Promise.resolve(json(workRefreshAnswer.body, workRefreshAnswer.status));
     if (url.startsWith("/api/wiki/work-map")) return Promise.resolve(json(workBody(RUN)));
     if (url.startsWith("/api/wiki/status-sweep/run")) {
       sweepRunning = true;
@@ -330,4 +333,27 @@ test("the «Started…» message goes when the run ends", async () => {
   await advance(4_000);
   expect(sweepBtn()!.textContent).toBe("Run now");
   expect(card().querySelector('[data-src="status-sweep"] .wiki-src-msg')?.textContent ?? null).toBeNull();
+});
+
+test("Re-organize on the Sync tab shows its run and its outcome there", async () => {
+  const btn = () => card().querySelector<HTMLButtonElement>("#wikiSourcesRun-work-map")!;
+  const msg = () => card().querySelector('[data-wm-panel="sync"] [data-src="work-map"] .wiki-src-msg')?.textContent ?? null;
+  // Refused: the route's words under the Work map row, and the button back.
+  workRefreshAnswer = { status: 403, body: { error: "not organizable here", organizable: false } };
+  btn().click();
+  await advance(0);
+  expect(msg()).toBe("Can’t re-organize here: not organizable here.");
+  expect(btn().disabled).toBe(false);
+  // Started: the button is held as running until the new map lands, then the message goes.
+  workRefreshAnswer = { status: 202, body: { joined: false, startedAt: Date.now() } };
+  btn().click();
+  await advance(0);
+  expect(btn().disabled).toBe(true);
+  expect(btn().textContent).toBe("Running…");
+  expect(msg()).toContain("Organizing…");
+  RUN = Date.now();
+  await advance(5_000);
+  expect(btn().disabled).toBe(false);
+  expect(btn().textContent).toBe("Re-organize");
+  expect(msg()).toBeNull();
 });

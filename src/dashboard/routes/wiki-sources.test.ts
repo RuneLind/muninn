@@ -86,6 +86,13 @@ async function setup(over: Partial<SourcesDeps> = {}) {
 const row = (b: SourcesBody, id: string) => b.entries.find((e) => e.id === id)!;
 
 describe("GET /api/wiki/sources", () => {
+  test("the unfinished attempt a killed run leaves in the real store reads amber, never «no run yet»", async () => {
+    const { get, store } = await setup();
+    // What run.ts records just before its child starts; a process that dies leaves it.
+    await store.record("w", { startedAt: NOW - 2 * H, outcome: "aborted", pages: 3 }, undefined);
+    expect(row((await get("?wiki=w")).body, "status-sweep")).toMatchObject({ tone: "amber", at: null, note: "a run started 2 h ago and never finished" });
+  });
+
   test("400 without a wiki, 404 for an unknown one", async () => {
     const { get } = await setup();
     expect((await get("")).status).toBe(400);

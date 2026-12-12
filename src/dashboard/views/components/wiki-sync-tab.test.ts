@@ -49,13 +49,27 @@ describe("the stored tab", () => {
   });
 });
 
+/** The attribute values and tabpanel ids in a markup string. */
+class Markup {
+  constructor(private html: string) {}
+  attrs(name: string): string[] {
+    return [...this.html.matchAll(new RegExp(`${name}="([^"]*)"`, "g"))].map((m) => m[1]!);
+  }
+  panelIds(): string[] {
+    return [...this.html.matchAll(/<div role="tabpanel"[^>]* id="([^"]*)"/g)].map((m) => m[1]!);
+  }
+}
+
 describe("workTabsHtml", () => {
   const overview = '<div class="wiki-wn-head"><span class="wiki-wn-title">Your work</span></div><div class="wiki-wm-strip">x</div>';
 
-  test("Overview's panel holds the card's markup byte for byte, and only the chosen panel renders", () => {
+  test("Overview's panel holds the card's markup byte for byte, and only the chosen panel has content", () => {
     const html = workTabsHtml({ tab: "overview", pill: "", overview, sync: "SYNC" });
     const panel = html.slice(html.indexOf('<div role="tabpanel"'));
-    expect(panel).toBe(`<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-overview" aria-labelledby="wikiWorkTab-overview" data-wm-panel="overview">${overview}</div>`);
+    expect(panel).toBe(
+      `<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-overview" aria-labelledby="wikiWorkTab-overview" data-wm-panel="overview">${overview}</div>` +
+        `<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-sync" aria-labelledby="wikiWorkTab-sync" hidden></div>`,
+    );
     expect(html).not.toContain("SYNC");
     const sync = workTabsHtml({ tab: "sync", pill: "", overview, sync: "SYNC" });
     expect(sync).toContain('data-wm-panel="sync">SYNC</div>');
@@ -68,6 +82,18 @@ describe("workTabsHtml", () => {
     expect(html).toContain('<button type="button" role="tab" class="wiki-wm-tab" id="wikiWorkTab-overview" data-wm-tab="overview" aria-selected="false" aria-controls="wikiWorkPanel-overview" tabindex="-1">Overview</button>');
     expect(html).toContain('<button type="button" role="tab" class="wiki-wm-tab on" id="wikiWorkTab-sync" data-wm-tab="sync" aria-selected="true" aria-controls="wikiWorkPanel-sync" tabindex="0">Sync</button>');
     expect(html).toContain("</div><b>P</b></div>");
+  });
+
+  test("every tab's aria-controls names a tabpanel in the markup; the unchosen one is an empty hidden placeholder", () => {
+    for (const tab of ["overview", "sync"] as const) {
+      const html = workTabsHtml({ tab, pill: "", overview, sync: "SYNC" });
+      const doc = new Markup(html);
+      for (const id of doc.attrs("aria-controls")) expect(doc.panelIds()).toContain(id);
+      const other = tab === "overview" ? "sync" : "overview";
+      expect(html).toContain(`<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-${other}" aria-labelledby="wikiWorkTab-${other}" hidden></div>`);
+      // Only the chosen panel carries data-wm-panel (the boot-line rule keys on it).
+      expect(html.match(/data-wm-panel=/g)).toHaveLength(1);
+    }
   });
 });
 

@@ -162,6 +162,32 @@ test("the tab row: Overview first, Sync by click and back by arrow key, focus on
   await expect(tab(page, "Sync")).toBeFocused();
   // Only the chosen tab is in the tab order.
   await expect(tab(page, "Overview")).toHaveAttribute("tabindex", "-1");
+  // Every tab's aria-controls names a panel in the page; the unchosen one is hidden.
+  for (const name of ["Overview", "Sync"]) {
+    const id = await tab(page, name).getAttribute("aria-controls");
+    await expect(card(page).locator(`#${id}[role="tabpanel"]`)).toHaveCount(1);
+  }
+  await expect(card(page).locator("#wikiWorkPanel-overview")).toBeHidden();
+});
+
+test("Re-organize on the Sync tab shows the route's answer on the Work map row", async ({ page }) => {
+  // This instance organizes no wiki, so its row offers no button: the read is patched to offer one,
+  // and the real POST answers with its refusal.
+  await page.route("**/api/wiki/sources?*", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { entries: { id: string; refresh: unknown }[] };
+    for (const e of body.entries) if (e.id === "work-map") e.refresh = { kind: "run", action: "work-map", label: "Re-organize" };
+    await route.fulfill({ response: res, json: body });
+  });
+  await openStart(page, A);
+  await tab(page, "Sync").click();
+  const row = card(page).locator('[data-wm-panel="sync"] [data-src="work-map"]');
+  const posted = page.waitForRequest((r) => r.url().includes("/api/wiki/work-map/refresh") && r.method() === "POST");
+  await row.getByRole("button", { name: "Re-organize" }).click();
+  await posted;
+  await expect(row.locator(".wiki-src-msg")).toContainText("Can’t re-organize here:");
+  await expect(row.getByRole("button", { name: "Re-organize" })).toBeEnabled();
+  await expect(tab(page, "Sync")).toHaveAttribute("aria-selected", "true");
 });
 
 test("the chosen tab is kept per wiki across a reload", async ({ page }) => {

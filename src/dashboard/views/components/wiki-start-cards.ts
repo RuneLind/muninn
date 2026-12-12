@@ -54,10 +54,12 @@ import {
   sourceRunText,
   syncTabHtml,
   tabForKey,
+  workMapRunView,
   workTabId,
   workTabsHtml,
   WORK_TAB_KEY_PREFIX,
   type SourceRunView,
+  type SyncView,
   type WorkTab,
 } from "./wiki-sync-tab.ts";
 
@@ -1153,7 +1155,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const tab = themes ? "overview" : readWorkTab();
   const html = themes
     ? overview
-    : workTabsHtml({ tab, pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body), overview, sync: tab === "sync" ? syncTabHtml(sources.body, { runs: sourceRuns }, sources.failed, now) : "" });
+    : workTabsHtml({ tab, pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body), overview, sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "" });
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
@@ -1316,6 +1318,12 @@ function readWorkTab(): WorkTab {
     return "overview";
   }
 }
+/** The Sync rows' run views: Run now's own, and the Work map row from the card's Re-organize. */
+function syncRuns(now: number): SyncView["runs"] {
+  const wm = workMapRunView(workRefresh, now);
+  return wm ? { ...sourceRuns, "work-map": wm } : sourceRuns;
+}
+
 /** Open `tab`, keep it for this wiki, and focus its tab. */
 function setWorkTab(tab: WorkTab): void {
   const key = tabStorageKey();

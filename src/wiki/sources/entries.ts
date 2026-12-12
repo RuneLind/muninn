@@ -252,21 +252,26 @@ function sweepEntry(f: SourceFacts["sweep"], now: number): SourceEntry {
   if (f.off && f.lastSuccessAt === undefined) return entry({ ...base, at: null, tone: "off", note: `not set up on this machine: ${f.off}`, refresh }, now);
   const a = f.lastAttempt;
   const at = f.lastSuccessAt ?? null;
+  // An attempt with no end that is not running here was aborted or its process died: a fault.
+  const unfinished = !!a && a.finishedAt === undefined && !f.running;
+  const unfinishedText = unfinished ? `started ${ageText(now - a!.startedAt)} and never finished${a!.error ? `: ${a!.error}` : ""}` : "";
   if (at === null) {
-    const note = f.running ? "a run is in flight" : a && a.finishedAt !== undefined ? `no good run yet; the newest ${a.outcome}${a.error ? `: ${a.error}` : ""}` : "not recorded: no run yet";
-    // A run that failed and never succeeded is a fault, not an unset source.
-    return entry({ ...base, at: null, tone: a && a.finishedAt !== undefined && a.outcome === "failed" ? "amber" : "off", note: note + busy, refresh, ...running }, now);
+    const note = f.running ? "a run is in flight" : unfinished ? `a run ${unfinishedText}` : a && a.finishedAt !== undefined ? `no good run yet; the newest ${a.outcome}${a.error ? `: ${a.error}` : ""}` : "not recorded: no run yet";
+    // A run that failed or never ended, and never succeeded, is a fault, not an unset source.
+    const fault = unfinished || (!!a && a.finishedAt !== undefined && a.outcome === "failed");
+    return entry({ ...base, at: null, tone: fault ? "amber" : "off", note: note + busy, refresh, ...running }, now);
   }
   const failed = !!a && a.finishedAt !== undefined && a.startedAt > at && a.outcome === "failed";
   const partial = !!a && a.startedAt === at && a.outcome === "partial";
   const parts: string[] = [];
   if (f.running) parts.push("a run is in flight");
   if (failed) parts.push(`the newest run failed ${ageText(now - a!.startedAt)}${a!.error ? `: ${a!.error}` : ""}`);
+  else if (unfinished) parts.push(`the newest run ${unfinishedText}`);
   else if (partial) parts.push(`partial${a!.error ? `: ${a!.error}` : ""}`);
   else if (a?.outcome === "success" && a.startedAt === at) parts.push(`${a.pages} open plan${a.pages === 1 ? "" : "s"}`);
   if (a?.staleError) parts.push(`the Stale check could not be read: ${a.staleError}`);
   const t = ageTone(at, now, budget);
-  return entry({ ...base, at, tone: failed || partial ? worseTone(t, "amber") : t, note: (parts.join("; ") || "ok") + busy, refresh, ...running }, now);
+  return entry({ ...base, at, tone: failed || partial || unfinished ? worseTone(t, "amber") : t, note: (parts.join("; ") || "ok") + busy, refresh, ...running }, now);
 }
 
 function jiraEntry(f: SourceFacts["jira"], now: number): SourceEntry {

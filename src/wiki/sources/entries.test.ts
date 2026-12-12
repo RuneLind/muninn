@@ -226,6 +226,25 @@ describe("fix round 1 batch 2: faults vs unset sources, and clocks ahead", () =>
   });
 });
 
+describe("fix round 1 batch 3: an unfinished status run", () => {
+  const sweep = (s: Partial<SourceFacts["sweep"]>) => byId(buildSources(facts({ sweep: { off: null, runnable: true, running: false, ...s } }), NOW), "status-sweep");
+  const unfinished = { startedAt: NOW - 2 * H, outcome: "aborted", pages: 0 };
+
+  test("a first run that started and never finished is amber and says so, not «no run yet»", () => {
+    expect(sweep({ lastAttempt: unfinished })).toMatchObject({ tone: "amber", at: null, note: "a run started 2 h ago and never finished" });
+    expect(sweep({ lastAttempt: { ...unfinished, error: "killed" } }).note).toBe("a run started 2 h ago and never finished: killed");
+    // In flight here: the same unfinished row is the live run, not a fault.
+    expect(sweep({ running: true, lastAttempt: unfinished })).toMatchObject({ tone: "off", note: "a run is in flight" });
+    expect(sweep({})).toMatchObject({ tone: "off", note: "not recorded: no run yet" });
+  });
+
+  test("an unfinished run after a good one is amber; in flight it is not", () => {
+    const after = sweep({ lastSuccessAt: NOW - 5 * H, lastAttempt: unfinished });
+    expect(after).toMatchObject({ tone: "amber", at: NOW - 5 * H, note: "the newest run started 2 h ago and never finished" });
+    expect(sweep({ running: true, lastSuccessAt: NOW - 5 * H, lastAttempt: unfinished })).toMatchObject({ tone: "good", note: "a run is in flight" });
+  });
+});
+
 describe("sourcesPill", () => {
   const e = (tone: SourceEntry["tone"]) => ({ tone }) as SourceEntry;
   test("the worst entry wins; off never counts", () => {
