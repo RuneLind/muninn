@@ -282,7 +282,8 @@ test("wikiClientScript bundles to a non-empty IIFE", async () => {
 // 2026-12-07, effort line PR 1 (the ARBEIDET line, its fold and cost, both cards and the cost line in the wiki's language, `wiki-head-card-input.ts`): +8,371 bytes from 2d4c8ae9 (1,092,799, already over the pin, whose test the #948 purge removed) to 1,101,170 (372,992 gzipped), so 1,101,400.
 // 2026-12-08, effort line PR 3 (D8–D12: the stale pill's zero form, the head's dates in `wiki-head-dates.ts`, «On this page»'s ✓ and Jira chips): +3,128 bytes from 47fa078c (1,110,794, already over the pin after PR 2) to 1,113,922 (377,307 gzipped), so 1,114,000.
 // 2026-12-12, status loop PR 2 (the Your work card's tab row, its Sync tab and pill, `wiki-sync-tab.ts` and `src/wiki/sources/entries.ts`): +7,588 bytes from e5f4123e (1,161,893, already over the pin, whose test the #948 purge removed) to 1,169,481 (395,151 gzipped), so 1,169,500.
-const WIKI_CLIENT_MAX_BYTES = 1_169_500;
+// 2026-12-12, status loop PR 3 (the Status tab: `wiki-status-tab.ts`, its rows, writes and Copy Jira comment in `wiki-start-cards.ts`): +7,459 bytes from db5a3e7e (1,169,998, measured the same way) to 1,177,457 (398,484 gzipped), so 1,177,500.
+const WIKI_CLIENT_MAX_BYTES = 1_177_500;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

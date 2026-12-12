@@ -3048,6 +3048,33 @@ function buildWikiPageCss(): string {
     .wiki-src-meta { font-size: 11px; color: var(--text-soft); margin: 1px 0 0 16px; }
     .wiki-src-msg { font-size: 12px; color: var(--text-soft); margin: 3px 0 0 16px; }
     .wiki-src-msg.warn { color: var(--tone-warn); }
+    /* The Status tab (status-loop PR 3). */
+    .wiki-st-list { list-style: none; margin: 0; padding: 0; }
+    .wiki-st-row { padding: 8px 0; border-top: 1px solid var(--border-primary); font-size: 12.5px; }
+    .wiki-st-row:first-child { border-top: 0; }
+    .wiki-st-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .wiki-st-title { font-weight: 600; color: var(--text-primary); text-decoration: none; }
+    .wiki-st-title:hover { text-decoration: underline; }
+    .wiki-st-dim { font-size: 11.5px; color: var(--text-soft); }
+    .wiki-st-chips, .wiki-st-facts, .wiki-st-acts { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+    .wiki-st-chip { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--tone-warn); background: var(--tint-warning); }
+    .wiki-st-chip.none { color: var(--text-soft); background: none; border: 1px solid var(--border-secondary); font-weight: 400; }
+    .wiki-st-chip.unknown { color: var(--text-soft); background: var(--bg-surface); border: 1px dashed var(--border-secondary); font-weight: 400; }
+    .wiki-st-chip.v-close-plan { color: var(--tone-good); background: var(--tint-success); }
+    .wiki-st-chip.v-quiet { color: var(--text-soft); background: var(--bg-surface); }
+    .wiki-st-why, .wiki-st-act {
+      font: inherit; font-size: 11.5px; color: var(--text-soft); background: transparent;
+      border: 1px solid var(--border-secondary); border-radius: 6px; padding: 1px 8px; cursor: pointer; text-decoration: none;
+    }
+    .wiki-st-why { border: 0; text-decoration: underline; padding: 0 4px; }
+    .wiki-st-act:not(:disabled):hover, .wiki-st-why:hover { color: var(--accent-light); border-color: var(--accent); }
+    .wiki-st-act:disabled { opacity: 0.6; cursor: default; }
+    .wiki-st-why:focus-visible, .wiki-st-act:focus-visible, .wiki-st-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wiki-st-reasons { margin: 4px 0 0 0; padding-left: 18px; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .wiki-st-fact { font-size: 11.5px; color: var(--text-secondary); border: 1px solid var(--border-primary); border-radius: 6px; padding: 0 6px; text-decoration: none; }
+    .wiki-st-fact.fb { border-style: dashed; }
+    .wiki-st-msg { font-size: 12px; color: var(--text-soft); margin-top: 3px; }
+    .wiki-st-msg.warn { color: var(--tone-warn); }
     /* Equal cells. The floor is "follow-ups", the strip's longest word, plus the cell's padding, and five fit the 485 px a 1265 viewport leaves.
        P1's 112 px does not. A wider fallback font runs a word into the padding; a cell's words never break. */
     .wiki-wm-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 2px 0 8px; }

@@ -48,6 +48,9 @@ import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLi
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
+import type { StatusListBody } from "../../../wiki/status-sweep/status-row.ts";
+import { statusTabHtml, statusWriteText, type StatusRowRun } from "./wiki-status-tab.ts";
+import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import {
   parseWorkTab,
   pillHtml,
@@ -154,6 +157,12 @@ export function initStartCards(d: StartCardsDeps): void {
       e.preventDefault();
       e.stopPropagation();
       setWorkTab(next);
+    });
+    // The Status tab's Set status select (status-loop PR 3): a choice is the write.
+    document.addEventListener("change", (e) => {
+      const t = e.target as HTMLSelectElement | null;
+      const rel = t && typeof t.closest === "function" && t.closest("#wikiWorkCard") ? t.getAttribute("data-st-set") : null;
+      if (rel !== null && t!.value) statusWrite(rel, "set-status", t!.value);
     });
     document.addEventListener("selectionchange", flushWaitingPaint);
     // A release can miss this document (over an iframe, into a context menu), so a
@@ -883,6 +892,7 @@ function transition(e: SlotEvent): void {
     workPollTimer = null;
     resetWorkChecks();
     resetSources();
+    resetStatus();
   }
   if (isCardKind(slot.kind)) wnFocusPending = false;
   applySlot();
@@ -1033,6 +1043,8 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
     const pair = active.parentElement?.getAttribute("data-wm-conn");
     if (pair != null) return { sel: `[data-wm-conn="${pair}"] [data-effort-link="${effort}"]` };
   }
+  const st = ["data-st-still", "data-st-set", "data-st-copy", "data-st-why"].find((a) => active.hasAttribute(a));
+  if (st) return { sel: `[${st}="${(active.getAttribute(st) ?? "").replace(/["\\]/g, "\\$&")}"]` };
   const rel = active.getAttribute("data-relpath");
   const cell = active.getAttribute("data-wm-cell");
   if (cell !== null) return { sel: `[data-wm-cell="${cell}"]` };
@@ -1161,7 +1173,14 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const tab = themes ? "overview" : readWorkTab();
   const html = themes
     ? overview
-    : workTabsHtml({ tab, pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body), overview, sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "" });
+    : workTabsHtml({
+        tab,
+        pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body),
+        overview,
+        sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "",
+        status: tab === "status" ? statusTabHtml(statusList.body, { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), reading: statusLoading }, statusList.failed, pageHref) : "",
+      });
+  if (tab === "status" && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
@@ -1343,6 +1362,102 @@ function setWorkTab(tab: WorkTab): void {
   }
   paintWorkCard({ sel: "#" + workTabId(tab) });
   if (tab === "sync") refreshSources("tab-sync");
+}
+
+// ── The Status tab (plan muninn-wiki-status-loop, PR 3) ──
+/** The last `GET /api/wiki/status` answer for the card on the slot. */
+let statusList: { body: StatusListBody | null; failed: boolean } = { body: null, failed: false };
+let statusLoading = false;
+let statusSeq = 0;
+/** A write's or a copy's state per row (relPath). */
+let statusRuns: Partial<Record<string, StatusRowRun>> = {};
+/** Rows whose reasons are open. */
+const statusOpen = new Set<string>();
+
+function resetStatus(): void {
+  statusList = { body: null, failed: false };
+  statusLoading = false;
+  statusSeq++;
+  statusRuns = {};
+  statusOpen.clear();
+}
+
+/** Read the list again; the newest read wins. */
+function loadStatus(): void {
+  const gen = slot.gen;
+  const seq = ++statusSeq;
+  statusLoading = true;
+  // Writes wait for the read: they would send the hashes it is about to replace.
+  if (statusList.body) paintWorkCardIfChanged();
+  fetch(withWiki("/api/wiki/status"))
+    .then(async (res) => {
+      const body = (await res.json().catch(() => null)) as StatusListBody | null;
+      if (!res.ok || !body || !Array.isArray(body.rows)) throw new Error("HTTP " + res.status);
+      return body;
+    })
+    .then((body) => {
+      if (!slotLive(slot, gen) || seq !== statusSeq) return;
+      statusLoading = false;
+      statusList = { body, failed: false };
+      paintWorkCardIfChanged();
+    })
+    .catch(() => {
+      if (!slotLive(slot, gen) || seq !== statusSeq) return;
+      statusLoading = false;
+      statusList = { ...statusList, failed: true };
+      paintWorkCardIfChanged();
+    });
+}
+
+const OPEN_STATUSES = new Set(["proposed", "ready", "in-flight", "blocked"]);
+
+/** Still right or Set status on one row, with the whole-file hash the row was drawn with. */
+function statusWrite(rel: string, action: "still-right" | "set-status", status?: string): void {
+  const row = statusList.body?.rows.find((r) => r.relPath === rel);
+  if (!row?.fileHash || statusRuns[rel]?.phase === "posting") return;
+  const gen = slot.gen;
+  statusRuns = { ...statusRuns, [rel]: { phase: "posting" } };
+  paintWorkCard();
+  fetch(withWiki("/api/wiki/plan-status"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ relPath: rel, action, ...(status ? { status } : {}), baseHash: row.fileHash }),
+  })
+    .then(async (r) => {
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!slotLive(slot, gen)) return;
+      const said = statusWriteText(r.status, body);
+      const closed = r.ok && typeof body.planStatus === "string" && !OPEN_STATUSES.has(body.planStatus);
+      statusRuns = { ...statusRuns, [rel]: { phase: "message", ...(closed ? { ...said, text: `${said.text} The plan is ${body.planStatus} now and leaves this list at the next read (↻).` } : said) } };
+      if (r.ok && statusList.body) {
+        // The row's own answer: its new status, date and hash, until the list is read again.
+        const rows = statusList.body.rows.map((x) => (x.relPath === rel ? { ...x, planStatus: (body.planStatus as string) ?? x.planStatus, statusDate: (body.statusDate as string) ?? x.statusDate, fileHash: (body.hash as string) ?? x.fileHash } : x));
+        statusList = { ...statusList, body: { ...statusList.body, rows } };
+      }
+      paintWorkCard();
+      if (r.ok && !closed) loadStatus();
+    })
+    .catch(() => {
+      if (!slotLive(slot, gen)) return;
+      statusRuns = { ...statusRuns, [rel]: { phase: "message", text: "Not saved: the server did not answer.", tone: "warn" } };
+      paintWorkCard();
+    });
+}
+
+/** Copy Jira comment: the row's fixed text to the clipboard. */
+function copyJiraComment(rel: string): void {
+  const text = statusList.body?.rows.find((r) => r.relPath === rel)?.jiraComment;
+  if (!text) return;
+  const said = (ok: boolean): StatusRowRun => ({ phase: "message", text: ok ? "Copied the Jira comment." : "Couldn’t copy: the browser refused the clipboard.", tone: ok ? "info" : "warn" });
+  const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  if (!clip) {
+    statusRuns = { ...statusRuns, [rel]: said(false) };
+    return paintWorkCard();
+  }
+  clip.writeText(text).then(
+    () => { statusRuns = { ...statusRuns, [rel]: said(true) }; paintWorkCard(); },
+    () => { statusRuns = { ...statusRuns, [rel]: said(false) }; paintWorkCard(); },
+  );
 }
 
 /** The last `GET /api/wiki/sources` answer for the card on the slot; `fetchedAt` is when the last read settled. */
@@ -1658,6 +1773,20 @@ export function handleWorkCardClick(target: Element): boolean {
   const tabBtn = target.closest("#wikiWorkCard [data-wm-tab], #wikiWorkCard [data-wm-tab-go]");
   if (tabBtn) {
     setWorkTab(parseWorkTab(tabBtn.getAttribute("data-wm-tab") ?? tabBtn.getAttribute("data-wm-tab-go")));
+    return true;
+  }
+  const st = target.closest("#wikiWorkCard [data-st-still], #wikiWorkCard [data-st-copy], #wikiWorkCard [data-st-why], #wikiWorkCard #wikiStatusReload");
+  if (st) {
+    if (st.id === "wikiStatusReload") {
+      statusRuns = {};
+      loadStatus();
+    } else if (st.hasAttribute("data-st-still")) statusWrite(st.getAttribute("data-st-still")!, "still-right");
+    else if (st.hasAttribute("data-st-copy")) copyJiraComment(st.getAttribute("data-st-copy")!);
+    else {
+      const rel = st.getAttribute("data-st-why")!;
+      if (!statusOpen.delete(rel)) statusOpen.add(rel);
+      paintWorkCard();
+    }
     return true;
   }
   if (target.closest("#wikiSourcesReload")) {

@@ -1,0 +1,101 @@
+/**
+ * The Your work card's Status tab (mimir plan `muninn-wiki-status-loop`, PR 3).
+ * Pure and DOM-free: `wiki-start-cards.ts` fetches `GET /api/wiki/status`, keeps
+ * the row state and sends the writes. One row per open plan: its title (Open the
+ * page), its verdicts as chips whose reasons open on demand, its PRs and Jira
+ * keys, and four actions: Open the page, Still right, Set status, Copy Jira comment.
+ */
+
+import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
+import { escHtml as esc } from "./escape.ts";
+
+/** What a write or a copy on one row is doing, held by the DOM half. */
+export type StatusRowRun = { phase: "posting" } | { phase: "message"; text: string; tone: "info" | "warn" };
+
+export interface StatusView {
+  runs: Partial<Record<string, StatusRowRun>>;
+  /** Rows whose reasons are open. */
+  open: ReadonlySet<string>;
+  /** Write controls render disabled (a read-only instance or wiki). */
+  readonly: boolean;
+  /** A read of the list is in flight: the rows' hashes may be about to change, so writes wait. */
+  reading?: boolean;
+}
+
+/** The statuses Set status offers, the plan lifecycle's. */
+export const SET_STATUS_CHOICES = ["proposed", "ready", "in-flight", "blocked", "shipped", "superseded", "abandoned"] as const;
+
+const hhmm = (sweptAt: string | null) => (sweptAt && /\d{2}:\d{2}$/.test(sweptAt) ? sweptAt.slice(-5) : null);
+const dm = (d: string | null) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : "?");
+const shortId = (id: string) => id.replace(/^[^#]*\//, "");
+
+function prHtml(p: StatusRow["prs"][number]): string {
+  const state = p.state === "MERGED" ? `merged ${dm(p.mergedDay)}${p.inProd === true ? ` · ${p.release ?? "released"}` : p.inProd === false ? " · no release" : ""}` : p.state.toLowerCase();
+  const label = `${esc(shortId(p.id))} <span class="wiki-st-dim">${esc(state)}</span>`;
+  return p.url && /^https:\/\//.test(p.url) ? `<a class="wiki-st-fact" href="${esc(p.url)}" target="_blank" rel="noopener">${label}</a>` : `<span class="wiki-st-fact">${label}</span>`;
+}
+
+function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string {
+  if (!r.swept) return `<span class="wiki-st-chip none">not swept yet</span>`;
+  const chips = r.verdicts.map((v) => `<span class="wiki-st-chip v-${esc(v.id)}">${esc(v.label)}</span>`);
+  if (r.unknown.length) chips.push(`<span class="wiki-st-chip unknown">unknown: ${esc(r.unknown.map((v) => v.label).join(", "))}</span>`);
+  if (r.pageChanged) chips.push(`<span class="wiki-st-chip none">page changed since the sweep${hhmm(sweptAt) ? ` at ${esc(hhmm(sweptAt)!)}` : ""}</span>`);
+  else if (r.noteChanged) chips.push(`<span class="wiki-st-chip none">status note changed since the sweep</span>`);
+  if (!chips.length) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
+  const reasons = [...r.verdicts, ...r.unknown];
+  if (!reasons.length) return chips.join("");
+  return (
+    chips.join("") +
+    `<button type="button" class="wiki-st-why" data-st-why="${esc(r.relPath)}" aria-expanded="${open}">${open ? "Hide why" : "Why"}</button>`
+  );
+}
+
+function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor: (rel: string) => string): string {
+  const rel = esc(r.relPath);
+  const open = view.open.has(r.relPath);
+  const run = view.runs[r.relPath];
+  const busy = run?.phase === "posting" || view.readonly || !!view.reading || !r.fileHash;
+  const dis = busy ? " disabled" : "";
+  const href = esc(hrefFor(r.relPath));
+  const reasons = open
+    ? `<ul class="wiki-st-reasons">${[...r.verdicts, ...r.unknown].map((v) => `<li><b>${esc(v.label)}</b> ${esc(v.reason)}</li>`).join("")}</ul>`
+    : "";
+  const facts = [...r.prs.map(prHtml), ...r.jira.map((j) => `<span class="wiki-st-fact${j.own ? "" : " fb"}">${esc(j.key)} <span class="wiki-st-dim">${esc(j.status)} ${esc(dm(j.changedDay))}</span></span>`)];
+  const options = SET_STATUS_CHOICES.map((s) => `<option value="${s}"${s === r.planStatus ? " disabled" : ""}>${s}</option>`).join("");
+  const msg = run?.phase === "message" ? `<div class="wiki-st-msg${run.tone === "warn" ? " warn" : ""}" role="status">${esc(run.text)}</div>` : run?.phase === "posting" ? '<div class="wiki-st-msg" role="status">Saving…</div>' : "";
+  return (
+    `<li class="wiki-st-row" data-st-row="${rel}">` +
+    `<div class="wiki-st-head"><a class="wiki-st-title" href="${href}">${esc(r.title)}</a>` +
+    `<span class="wiki-st-dim">${esc(r.planStatus ?? "?")} · ${esc(r.statusDate ?? "no status_date")}</span></div>` +
+    `<div class="wiki-st-chips">${chipsHtml(r, open, sweptAt)}</div>` +
+    reasons +
+    (facts.length ? `<div class="wiki-st-facts">${facts.join("")}</div>` : "") +
+    `<div class="wiki-st-acts"><a class="wiki-st-act" href="${href}">Open the page</a>` +
+    `<button type="button" class="wiki-st-act" data-st-still="${rel}"${dis}>Still right</button>` +
+    `<select class="wiki-st-act" data-st-set="${rel}" aria-label="Set status"${dis}><option value="" selected>Set status…</option>${options}</select>` +
+    (r.jiraComment ? `<button type="button" class="wiki-st-act" data-st-copy="${rel}">Copy Jira comment</button>` : "") +
+    `</div>${msg}</li>`
+  );
+}
+
+/** The Status tab's panel. */
+export function statusTabHtml(body: StatusListBody | null, view: StatusView, failed: boolean, hrefFor: (rel: string) => string): string {
+  const head = `<div class="wiki-wn-head"><span class="wiki-wn-title">Status</span>${body?.sweptAt ? `<span class="wiki-wm-age">swept ${esc(body.sweptAt)}</span>` : ""}<button type="button" class="wiki-wn-refresh" id="wikiStatusReload" title="Read the pages again">↻</button></div>`;
+  if (!body) return head + `<div class="wiki-wm-empty">${failed ? "Couldn’t read the plans’ status." : "Reading the plans’ status…"}</div>`;
+  if (!body.rows.length) return head + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
+  const intro = `<p class="wiki-src-intro">Every open plan against the last status sweep${body.jiraOn ? ", GitHub and the Jira snapshot" : " and GitHub"}. You make every change: Still right sets today's status_date, Set status the plan_status.</p>`;
+  return head + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor)).join("")}</ul>`;
+}
+
+/** The words for a write's answer. */
+export function statusWriteText(status: number, body: Record<string, unknown>): { text: string; tone: "info" | "warn" } {
+  const err = typeof body.error === "string" ? body.error : "";
+  if (status === 200) {
+    if (typeof body.warning === "string") return { text: body.warning, tone: "warn" };
+    if (body.written === false) return { text: "Nothing to change: the page already says so.", tone: "info" };
+    return { text: `Saved${body.committed === true ? " and committed" : ""}.`, tone: "info" };
+  }
+  if (status === 409) return { text: body.stale === true ? "The page changed since this row was drawn: reload (↻) and try again." : err || "Another write holds the page: try again.", tone: "warn" };
+  if (status === 403) return { text: body.readonly === true ? `Read-only here: ${err}` : err || "Refused here.", tone: "warn" };
+  return { text: `Not saved${err ? `: ${err}` : ` (HTTP ${status})`}.`, tone: "warn" };
+}
