@@ -22,6 +22,7 @@ import {
   type SourceEntry,
   type SourceFacts,
   type SourceId,
+  type RepoSyncTone as RepoSyncToneT,
 } from "./entries.ts";
 
 const NOW = Date.parse("2026-12-12T12:00:00Z");
@@ -231,7 +232,7 @@ describe("fix round 1 batch 3: an unfinished status run", () => {
     expect(sweep({ lastAttempt: unfinished })).toMatchObject({ tone: "amber", at: null, note: "a run started 2 h ago and never finished" });
     expect(sweep({ lastAttempt: { ...unfinished, error: "killed" } }).note).toBe("a run started 2 h ago and never finished: killed");
     // In flight here: the same unfinished row is the live run, not a fault.
-    expect(sweep({ live: "here", lastAttempt: unfinished })).toMatchObject({ tone: "off", note: "a run is in flight" });
+    expect(sweep({ live: "here", lastAttempt: unfinished })).toMatchObject({ tone: "off", note: "not recorded: no good run yet; a run is in flight" });
     expect(sweep({})).toMatchObject({ tone: "off", note: "not recorded: no run yet" });
   });
 
@@ -283,8 +284,8 @@ describe("fix round 2 batch 1: the status sweep row's table, one test per row", 
   // [key, tone, note, running]: written from the plan's rule, not read off the table.
   const expected: Record<string, [string, string, boolean]> = {
     "none/none": ["off", "not recorded: no run yet", false],
-    "none/live-here": ["off", "a run is in flight", true],
-    "none/live-elsewhere": ["off", "a run is in flight in another process", true],
+    "none/live-here": ["off", "not recorded: no good run yet; a run is in flight", true],
+    "none/live-elsewhere": ["off", "not recorded: no good run yet; a run is in flight in another process", true],
     "none/unfinished-dead": ["amber", "a run started 2 h ago and never finished: killed", false],
     "none/success/newer": ["amber", "no good run yet; the newest success: e", false],
     "none/partial/newer": ["amber", "no good run yet; the newest partial: e", false],
@@ -311,12 +312,13 @@ describe("fix round 2 batch 1: the status sweep row's table, one test per row", 
         test(`gate ${gate}, ${c.key}`, () => {
           const f = { ...c.attempt, ...(success ? { lastSuccessAt: SUCCESS } : {}), ...(gate === "off" ? { off: "STATUS_SWEEP_BIN is not set", runnable: false } : {}) };
           const r = row(f);
-          if (gate === "off" && !success) {
+          // Gate off with no success: only a row with nothing to say is unset here (R3: off never hides a fault).
+          if (gate === "off" && !success && expected[c.key]![0] === "off") {
             expect(sweepKey({ off: "x", live: null, ...f })).toBeNull();
             expect(r).toMatchObject({ tone: "off", note: "not set up on this machine: STATUS_SWEEP_BIN is not set", at: null });
             return;
           }
-          expect(sweepKey({ off: null, live: null, ...f })).toBe(c.key as never);
+          expect(sweepKey({ off: gate === "off" ? "x" : null, live: null, ...f })).toBe(c.key as never);
           const [tone, note, running] = expected[c.key]!;
           expect(r).toMatchObject({ tone, note, at: success ? SUCCESS : null });
           expect(!!r.running).toBe(running);
@@ -325,12 +327,8 @@ describe("fix round 2 batch 1: the status sweep row's table, one test per row", 
     }
   }
 
-  test("every key the table holds is expected, and the unreachable none/*/older rows read as their newer row", () => {
-    for (const k of Object.keys(SWEEP_TABLE)) {
-      const reach = k.startsWith("none/") && k.endsWith("/older") ? k.replace("/older", "/newer") : k;
-      expect([k, expected[reach] !== undefined]).toEqual([k, true]);
-      expect(SWEEP_TABLE[k as keyof typeof SWEEP_TABLE]).toEqual(SWEEP_TABLE[reach as keyof typeof SWEEP_TABLE]);
-    }
+  test("the table holds exactly the reachable keys: no none/*/older row (nothing to be older than)", () => {
+    expect(Object.keys(SWEEP_TABLE).sort()).toEqual(Object.keys(expected).sort());
   });
 
   test("an `age+amber` row keeps the age's red; an `age` row is the age alone", () => {
@@ -346,7 +344,7 @@ describe("fix round 2 batch 1: the repo sync row's table, one test per row", () 
   const SUCCESS = NOW - 10 * 60_000;
   const rows: [string, Ledger, string, string][] = [
     ["none/neutral", { state: "unknown", syncTone: "neutral", label: "not synced yet", lastSuccessMs: null, lastRunMs: null }, "off", "not recorded: w has not synced since this muninn started"],
-    ["none/ok", { state: "deferred", syncTone: "ok", label: "deferred", lastSuccessMs: null, lastRunMs: NOW - 60_000 }, "good", "deferred; no good sync yet since this muninn started"],
+    ["none/ok", { state: "deferred", syncTone: "ok", label: "deferred", lastSuccessMs: null, lastRunMs: NOW - 60_000 }, "off", "not recorded: w deferred; no good sync yet since this muninn started"],
     ["none/warn", { state: "retrying", syncTone: "warn", label: "retrying", lastSuccessMs: null, lastRunMs: NOW - 60_000, lastError: "remote moved" }, "amber", "retrying: remote moved"],
     ["none/bad", { state: "error", syncTone: "bad", label: "error", lastSuccessMs: null, lastRunMs: NOW - 60_000, lastError: "push refused" }, "amber", "error: push refused"],
     ["some/neutral", { state: "unknown", syncTone: "neutral", label: "not synced yet", lastSuccessMs: SUCCESS, lastRunMs: SUCCESS }, "good", "not synced yet"],
@@ -360,7 +358,7 @@ describe("fix round 2 batch 1: the repo sync row's table, one test per row", () 
       expect(sync(l)).toMatchObject({ tone, note, at: l.lastSuccessMs });
     });
   }
-  test("the rows cover the table; no SYNC_REPOS entry is off; age+amber keeps the age's red", () => {
+  test("the rows cover the table; age+amber keeps the age's red", () => {
     expect(rows.map((r) => r[0]).sort()).toEqual(Object.keys(REPO_SYNC_TABLE).sort());
     // An error the label already says is not said twice.
     expect(sync({ state: "blocked", syncTone: "bad", label: "blocked: no upstream", lastSuccessMs: null, lastRunMs: NOW, lastError: "no upstream" }).note).toBe("blocked: no upstream");
@@ -401,5 +399,85 @@ describe("fix round 2 batch 2: a clock ahead is the source's age only", () => {
   test("a muninn start ahead of this clock is amber with the ahead note, though its own tone is good", () => {
     const m = byId(buildSources(facts({ muninn: { start: { known: true, commit: "e5f4123ea411", pr: 979, at: NOW + 10 * 60_000 }, line: { text: "up to date", restart: false, readAt: NOW } } }), NOW), "muninn");
     expect(m).toMatchObject({ tone: "amber", note: "runs e5f4123e (#979); up to date; the time is 10 min ahead of this machine's clock" });
+  });
+});
+
+describe("fix round 3: every cell of both tables against the plan's rules R1-R4", () => {
+  // R1: no time → «not recorded»/«not set up», tone off, unless a fault. R2: a fault is at least amber.
+  // R3: off never hides a fault. R4: a time → its age tone, worsened to amber by a fault.
+  const breaks = (e: SourceEntry, fault: boolean): string[] => {
+    const out: string[] = [];
+    if (fault && e.tone !== "amber" && e.tone !== "red") out.push(`R2: fault reads ${e.tone}`);
+    if (!fault && e.at === null && (e.tone !== "off" || !/^not (recorded|set up)/.test(e.note))) out.push(`R1: no time reads ${e.tone} «${e.note}»`);
+    if (e.at !== null) {
+      const age = ageTone(e.at, NOW, e.budget);
+      const want = fault ? (age === "red" ? "red" : "amber") : age;
+      if (e.tone !== want) out.push(`R4: ${e.tone}, want ${want}`);
+    }
+    return out;
+  };
+  // `success/newer` is a store that contradicts itself (record() sets the last success to a success's start):
+  // a fault with no success to show, and only a newer success beside a shown one.
+  const SWEEP_FAULT = (state: string, success: boolean) => ["unfinished-dead", "partial/newer", "partial/older", "failed/newer", "aborted/newer"].includes(state) || (!success && state === "success/newer");
+  const ended = (outcome: string, startedAt: number) => ({ startedAt, finishedAt: startedAt + 1000, outcome, pages: 2, error: "e" });
+
+  test("the status sweep row: every reachable cell, gate on and off, fresh and past both budgets", () => {
+    const wrong: string[] = [];
+    for (const success of [undefined, NOW - 3 * H, NOW - NIGHTLY_RED_MS - H]) {
+      const attempts: [string, Partial<SourceFacts["sweep"]>][] = [
+        ["none", {}],
+        ["live-here", { live: "here", lastAttempt: { startedAt: NOW - 60_000, outcome: "aborted", pages: 2 } }],
+        ["live-elsewhere", { live: "elsewhere", lastAttempt: { startedAt: NOW - 60_000, outcome: "aborted", pages: 2 } }],
+        ["unfinished-dead", { lastAttempt: { startedAt: NOW - 2 * H, outcome: "aborted", pages: 2 } }],
+        ...(["success", "partial", "failed", "aborted"] as const).flatMap((o): [string, Partial<SourceFacts["sweep"]>][] => [
+          [`${o}/newer`, { lastAttempt: ended(o, NOW - H) }],
+          ...(success !== undefined ? ([[`${o}/older`, { lastAttempt: ended(o, success - (o === "success" || o === "partial" ? 0 : H)) }]] as [string, Partial<SourceFacts["sweep"]>][]) : []),
+        ]),
+      ];
+      for (const off of [null, "STATUS_SWEEP_BIN is not set"]) {
+        for (const [state, f] of attempts) {
+          const e = byId(buildSources(facts({ sweep: { off, runnable: !off, live: null, ...f, ...(success !== undefined ? { lastSuccessAt: success } : {}) } }), NOW), "status-sweep");
+          for (const b of breaks(e, SWEEP_FAULT(state, success !== undefined))) wrong.push(`success=${success !== undefined} off=${!!off} ${state}: ${b}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("the repo sync row: every SyncState the ledger can hold, with and without a success", () => {
+    type Ledger = NonNullable<SourceFacts["repoSync"]["ledger"]>;
+    // [state, syncTone] pairs syncTone gives (src/sync/decide.ts); `running` is never recorded and `unknown` never has a success.
+    const pairs: [string, RepoSyncToneT][] = [["unknown", "neutral"], ["ok", "ok"], ["status-only", "ok"], ["deferred", "ok"], ["transient", "ok"], ["deferred", "warn"], ["paused", "warn"], ["retrying", "warn"], ["blocked", "bad"], ["error", "bad"]];
+    const wrong: string[] = [];
+    for (const success of [null, NOW - 10 * 60_000, NOW - 7 * H]) {
+      for (const [state, tone] of pairs) {
+        if (state === "unknown" && success !== null) continue;
+        // ok and status-only set the last success (recordLedger): never without one.
+        if ((state === "ok" || state === "status-only") && success === null) continue;
+        const l: Ledger = { state, syncTone: tone, label: state, lastSuccessMs: success, lastRunMs: state === "unknown" ? null : NOW - 60_000 };
+        const e = byId(buildSources(facts({ repoSync: { repo: "w", ledger: l } }), NOW), "repo-sync");
+        for (const b of breaks(e, tone === "warn" || tone === "bad")) wrong.push(`success=${success} ${state}/${tone}: ${b}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("a sync that has run but never succeeded is off and not recorded, and alone never makes the pill fresh", () => {
+    for (const state of ["deferred", "transient"]) {
+      const f = facts({ repoSync: { repo: "w", ledger: { state, syncTone: "ok", label: state === "transient" ? "busy: index.lock" : state, lastSuccessMs: null, lastRunMs: NOW - 60_000 } } });
+      const e = byId(buildSources(f, NOW), "repo-sync");
+      expect(e).toMatchObject({ tone: "off", at: null, note: `not recorded: w ${state === "transient" ? "busy: index.lock" : state}; no good sync yet since this muninn started` });
+      const onlyIt = buildSources(f, NOW).map((x) => (x.id === "repo-sync" ? x : { ...x, tone: "off" as const }));
+      expect(sourcesPill(onlyIt)).toMatchObject({ tone: "off", label: "no source recorded" });
+    }
+  });
+
+  test("gate off with no success: a stored fault still reads amber with its note; nothing stored reads not set up", () => {
+    const off = { off: "STATUS_SWEEP_WIKIS does not list this wiki", runnable: false, live: null } as const;
+    const row = (f: Partial<SourceFacts["sweep"]>) => byId(buildSources(facts({ sweep: { ...off, ...f } }), NOW), "status-sweep");
+    expect(row({ lastAttempt: ended("failed", NOW - H) })).toMatchObject({ tone: "amber", at: null, note: "no good run yet; the newest failed: e", refresh: { kind: "text", text: "off here: STATUS_SWEEP_WIKIS does not list this wiki" } });
+    expect(row({ lastAttempt: { startedAt: NOW - 2 * H, outcome: "aborted", pages: 2 } })).toMatchObject({ tone: "amber", note: "a run started 2 h ago and never finished" });
+    expect(row({})).toMatchObject({ tone: "off", note: "not set up on this machine: STATUS_SWEEP_WIKIS does not list this wiki" });
+    expect(row({ live: "elsewhere", lastAttempt: { startedAt: NOW - 60_000, outcome: "aborted", pages: 2 } })).toMatchObject({ tone: "off", note: "not set up on this machine: STATUS_SWEEP_WIKIS does not list this wiki" });
   });
 });

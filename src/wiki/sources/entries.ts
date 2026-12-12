@@ -259,11 +259,15 @@ function factsEntry(f: SourceFacts["facts"], now: number): SourceEntry {
 export type SweepAttemptKind = "none" | "live-here" | "live-elsewhere" | "unfinished-dead" | "success" | "partial" | "failed" | "aborted";
 /** An ended attempt is `newer` when it started after the last success (or there is none). */
 export type SweepAttemptState = Exclude<SweepAttemptKind, "success" | "partial" | "failed" | "aborted"> | `${"success" | "partial" | "failed" | "aborted"}/${"newer" | "older"}`;
-export type SweepKey = `${"none" | "some"}/${SweepAttemptState}`;
+/** No `none/…/older` key: with no success there is nothing to be older than. */
+type OlderState = `${"success" | "partial" | "failed" | "aborted"}/older`;
+export type SweepKey = `none/${Exclude<SweepAttemptState, OlderState>}` | `some/${SweepAttemptState}`;
 /** `off`, or `amber`: no age (no success); `age`: the success's age; `age+amber`: that, at least amber. */
 export type SweepTone = "off" | "amber" | "age" | "age+amber";
 export type SweepNote =
   | "no-run-yet"
+  | "first-in-flight"
+  | "first-in-flight-elsewhere"
   | "in-flight"
   | "in-flight-elsewhere"
   | "first-unfinished"
@@ -275,21 +279,18 @@ export type SweepNote =
   | "failed-after"
   | "aborted-after";
 
-/** Gate on, or a success to show. `none/*-older` cannot happen (no success to be older than) and reads as its `newer` row. */
+/** Every row the store can reach; with the gate off and no success, only a fault row is shown (R3). */
 export const SWEEP_TABLE: Record<SweepKey, { tone: SweepTone; note: SweepNote }> = {
   "none/none": { tone: "off", note: "no-run-yet" },
-  "none/live-here": { tone: "off", note: "in-flight" },
-  "none/live-elsewhere": { tone: "off", note: "in-flight-elsewhere" },
+  // No time: «not recorded» even while a run is in flight (plan: a row with no recorded time says so).
+  "none/live-here": { tone: "off", note: "first-in-flight" },
+  "none/live-elsewhere": { tone: "off", note: "first-in-flight-elsewhere" },
   "none/unfinished-dead": { tone: "amber", note: "first-unfinished" },
   // Cannot happen (a success or partial sets the last success): a store that says so is faulty.
   "none/success/newer": { tone: "amber", note: "no-good-run-newest" },
-  "none/success/older": { tone: "amber", note: "no-good-run-newest" },
   "none/partial/newer": { tone: "amber", note: "no-good-run-newest" },
-  "none/partial/older": { tone: "amber", note: "no-good-run-newest" },
   "none/failed/newer": { tone: "amber", note: "no-good-run-newest" },
-  "none/failed/older": { tone: "amber", note: "no-good-run-newest" },
   "none/aborted/newer": { tone: "amber", note: "no-good-run-newest" },
-  "none/aborted/older": { tone: "amber", note: "no-good-run-newest" },
   "some/none": { tone: "age", note: "ok" },
   "some/live-here": { tone: "age", note: "in-flight" },
   "some/live-elsewhere": { tone: "age", note: "in-flight-elsewhere" },
@@ -305,11 +306,13 @@ export const SWEEP_TABLE: Record<SweepKey, { tone: SweepTone; note: SweepNote }>
   "some/aborted/older": { tone: "age", note: "ok" },
 };
 
-/** The table's key for these facts; null when the gate is off and nothing succeeded (the row is unset here). */
+/** The table's key for these facts; null when the gate is off, nothing succeeded and the row has no fault to show (unset here). */
 export function sweepKey(f: Pick<SourceFacts["sweep"], "off" | "lastSuccessAt" | "lastAttempt" | "live">): SweepKey | null {
-  if (f.off && f.lastSuccessAt === undefined) return null;
-  const success = f.lastSuccessAt === undefined ? "none" : "some";
-  return `${success}/${sweepAttemptState(f)}`;
+  const state = sweepAttemptState(f);
+  if (f.lastSuccessAt !== undefined) return `some/${state}`;
+  // With no success every ended attempt is `newer` (sweepAttemptState), so no `none/*/older` key forms.
+  const key = `none/${state}` as Extract<SweepKey, `none/${string}`>;
+  return f.off && SWEEP_TABLE[key].tone === "off" ? null : key;
 }
 
 const ENDED_OUTCOMES = ["success", "partial", "failed", "aborted"] as const;
@@ -331,6 +334,10 @@ function sweepNoteText(note: SweepNote, a: SourceFacts["sweep"]["lastAttempt"], 
   switch (note) {
     case "no-run-yet":
       return "not recorded: no run yet";
+    case "first-in-flight":
+      return "not recorded: no good run yet; a run is in flight";
+    case "first-in-flight-elsewhere":
+      return "not recorded: no good run yet; a run is in flight in another process";
     case "in-flight":
       return "a run is in flight";
     case "in-flight-elsewhere":
@@ -428,13 +435,15 @@ export type RepoSyncKey = `${"none" | "some"}/${RepoSyncTone}`;
  * The row's tone from the ledger's last success (none | some) and /models'
  * own `syncTone`: never a second classification of the ledger. `age` is the
  * last success against REPO_SYNC_AMBER_MS / REPO_SYNC_RED_MS; `age+amber`
- * is that, at least amber. A repo that has run is never `off`.
+ * is that, at least amber. With no success the row has no time: `off` and
+ * «not recorded» unless the card calls it `warn`/`bad` (R1, R2).
  */
 export const REPO_SYNC_TABLE: Record<RepoSyncKey, { tone: "off" | "good" | "amber" | "age" | "age+amber"; note: "not-synced" | "label" | "label-no-good" | "label-error" }> = {
-  // `neutral` is `unknown`: no tick since boot.
+  // `neutral` is `unknown`: no tick since boot. `some/neutral` cannot form (`unknown` is never recorded).
   "none/neutral": { tone: "off", note: "not-synced" },
-  // Running, deferred, transient: the card's ok, converging, nothing good recorded yet.
-  "none/ok": { tone: "good", note: "label-no-good" },
+  // Deferred or transient (ok and status-only set the last success; running is never recorded):
+  // converging, but no time to age, so not recorded and never fresh.
+  "none/ok": { tone: "off", note: "label-no-good" },
   "none/warn": { tone: "amber", note: "label-error" },
   "none/bad": { tone: "amber", note: "label-error" },
   "some/neutral": { tone: "age", note: "label" },
@@ -457,7 +466,7 @@ function repoSyncEntry(f: SourceFacts["repoSync"], now: number): SourceEntry {
     rule.note === "not-synced" || !l
       ? `not recorded: ${f.repo} has not synced since this muninn started`
       : rule.note === "label-no-good"
-        ? `${l.label}; no good sync yet since this muninn started`
+        ? `not recorded: ${f.repo} ${l.label}; no good sync yet since this muninn started`
         : rule.note === "label-error"
           ? `${l.label}${errText}`
           : l.label;

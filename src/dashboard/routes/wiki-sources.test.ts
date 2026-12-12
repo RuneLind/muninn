@@ -17,7 +17,7 @@ import { testTempDir } from "../../test/temp-dir.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import type { SourcesBody } from "../../wiki/sources/entries.ts";
 import type { SyncLedgerEntry, SyncState } from "../../sync/decide.ts";
-import { __resetStatusSweepRunsForTest, startStatusSweepRun, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+import { __resetStatusSweepRunsForTest, startStatusSweepRun, statusSweepLiveness, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
 import { fileStatusSweepStore } from "../../wiki/status-sweep/state.ts";
 import type { WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import { registerWikiSourcesRoutes, type SourcesDeps } from "./wiki-sources.ts";
@@ -187,7 +187,40 @@ describe("fix round 2 batch 1: the sweep and repo sync rows read their sources' 
     const { get } = await setup({ repoSync: () => ({ repo: "w", ledger: ledger({ state: "paused", reason: "on branch feature" }) }) as never });
     const r = row((await get("?wiki=w")).body, "repo-sync");
     expect(r.tone).toBe("amber");
-    expect(r.note).toContain("paused");
+    // The route passes the ledger's reason to describeSyncState, as /models' card does.
+    expect(r.note).toBe("paused: on branch feature");
+  });
+
+  test("fix round 3: an error ledger's lastError reaches the note through the route's facts", async () => {
+    const { get } = await setup({ repoSync: () => ({ repo: "w", ledger: ledger({ state: "error", lastError: "push refused" }) }) as never });
+    expect(row((await get("?wiki=w")).body, "repo-sync")).toMatchObject({ tone: "amber", note: "error: push refused" });
+  });
+
+  test("fix round 3: this boot's flight for another wiki leaves a dead unfinished run here amber, never in flight", async () => {
+    const { app, get, store, sweepDeps } = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    Object.assign(sweepDeps, {
+      config: { ...sweepDeps.config, wikis: ["w", "other"] },
+      openPlans: async (e: WikiRegistryEntry) => {
+        if (e.name === "other") await held;
+        return [];
+      },
+      pidAlive: () => false,
+      groupAlive: () => false,
+    });
+    await store.record("w", { startedAt: NOW - 2 * 60_000, outcome: "aborted", pages: 3, pgid: 424242, owner: { pid: 424242, boot: "another-boot" } }, undefined);
+    const flight = startStatusSweepRun("other", sweepDeps);
+    expect("flight" in flight).toBe(true);
+    const live = await statusSweepLiveness("w", sweepDeps);
+    const r = row((await get("?wiki=w")).body, "status-sweep");
+    const html = ((await (await app.request("/api/wiki/sources/overview")).json()) as { wikis: { wiki: string; html: string }[] }).wikis.find((w) => w.wiki === "w")!.html;
+    release();
+    if ("flight" in flight) await flight.flight.promise;
+    expect(live).toBeNull();
+    expect(r).toMatchObject({ tone: "amber", note: "a run started 2 min ago and never finished; a run for other is in flight" });
+    expect(r.running).toBeUndefined();
+    expect(html).toMatch(/<button type="button" class="wiki-src-run" id="wikiSourcesRun-status-sweep" data-src-run="status-sweep">Run now<\/button>/);
   });
 
   test("finding 1: parity with syncTone for every SyncState, with and without a success", async () => {
@@ -202,7 +235,9 @@ describe("fix round 2 batch 1: the sweep and repo sync rows read their sources' 
           const label = `${state} success=${lastSuccessMs !== null} deferrals=${consecutiveDeferrals}`;
           const card = syncTone(l, NOW);
           if ((card === "warn" || card === "bad") && r.tone !== "amber" && r.tone !== "red") wrong.push(`${label}: card ${card}, row ${r.tone}`);
-          else if (l.lastRunMs !== null && r.tone === "off") wrong.push(`${label}: has run, row off`);
+          // R1: a run with no good sync has no time: off and «not recorded», never green. With a success, never off.
+          else if (l.lastSuccessMs === null && card !== "warn" && card !== "bad" && (r.tone !== "off" || !r.note.startsWith("not recorded: w "))) wrong.push(`${label}: no success, row ${r.tone} «${r.note}»`);
+          else if (l.lastSuccessMs !== null && r.tone === "off") wrong.push(`${label}: has a success, row off`);
         }
       }
     }
@@ -242,7 +277,7 @@ describe("fix round 2 batch 1: the sweep and repo sync rows read their sources' 
     const r = row((await get("?wiki=w")).body, "status-sweep");
     release();
     if ("flight" in flight) await flight.flight.promise;
-    expect(r).toMatchObject({ tone: "off", note: "a run is in flight", running: true });
+    expect(r).toMatchObject({ tone: "off", note: "not recorded: no good run yet; a run is in flight", running: true });
   });
 
   test("finding 2: the same record whose owner is gone reads never finished", async () => {
