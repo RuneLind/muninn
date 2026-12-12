@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
 import { buildSources, sourcesPill, type SourceFacts } from "../../../wiki/sources/entries.ts";
-import { parseWorkTab, pillHtml, sourceRunText, syncListHtml, syncTabHtml, tabForKey, workTabsHtml, WORK_TAB_KEY_PREFIX } from "./wiki-sync-tab.ts";
+import { parseWorkTab, pillHtml, sourceRunText, syncListHtml, syncTabHtml, tabForKey, workMapRunView, workTabsHtml, WORK_TAB_KEY_PREFIX } from "./wiki-sync-tab.ts";
 
 const NOW = Date.parse("2026-12-12T12:00:00Z");
 
@@ -139,6 +139,25 @@ describe("the Sync tab", () => {
     expect(html).toContain('<span class="wiki-wn-title">Sources</span><span class="wiki-wm-age">read 2 min ago</span>');
     expect(html).toContain('id="wikiSourcesReload"');
     expect(html).toContain('<ul class="wiki-src-list" data-src-wiki="w">');
+  });
+});
+
+describe("fix round 2 batch 2: clocks behind the server, and the Work map row's Re-organize", () => {
+  test("the header reads «just now» when this browser's clock is behind the server's read", () => {
+    const html = syncTabHtml(body(), { runs: {} }, false, NOW - 3 * 60_000);
+    expect(html).toContain('<span class="wiki-wm-age">read just now</span>');
+  });
+
+  test("a Re-organize started ahead of this clock reads «started just now»", () => {
+    expect(workMapRunView({ phase: "running", startedAt: NOW + 5 * 60_000 }, NOW)).toEqual({ phase: "running", text: "Organizing… started just now" });
+    expect(workMapRunView({ phase: "running", startedAt: NOW - 5 * 60_000 }, NOW)).toEqual({ phase: "running", text: "Organizing… started 5 min ago" });
+  });
+
+  test("a refused Re-organize shows its warn message on the Work map row", () => {
+    const run = workMapRunView({ phase: "message", text: "Refused here.", tone: "warn" }, NOW)!;
+    const html = syncListHtml(body(), { runs: { "work-map": run } });
+    expect(html).toContain('<div class="wiki-src-msg warn" role="status">Refused here.</div>');
+    expect(workMapRunView({ phase: "idle" }, NOW)).toBeUndefined();
   });
 });
 

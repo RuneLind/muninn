@@ -173,6 +173,12 @@ export function ageText(ms: number): string {
   return `${spanText(ms)} ago`;
 }
 
+/** {@link ageText} for a time that is not a source's own (an attempt, a read): a clock ahead
+ *  reads «just now», because only `entry()` reports skew, and only for the source's time. */
+export function agoText(ms: number): string {
+  return ageText(Math.max(0, ms));
+}
+
 function hoursText(ms: number): string {
   return ms % DAY === 0 ? `${ms / DAY} d` : `${Math.round(ms / HOUR)} h`;
 }
@@ -215,7 +221,7 @@ function workMapEntry(f: SourceFacts["workMap"], now: number): SourceEntry {
   const failed = !!f.lastAttempt && f.lastAttempt.outcome !== "ok" && f.lastAttempt.at > at;
   const ageT = ageTone(at, now, budget);
   const note = failed
-    ? `the newest run ${f.lastAttempt!.outcome} ${ageText(now - f.lastAttempt!.at)}${f.lastAttempt!.error ? `: ${f.lastAttempt!.error}` : ""}; the card shows the last good map`
+    ? `the newest run ${f.lastAttempt!.outcome} ${agoText(now - f.lastAttempt!.at)}${f.lastAttempt!.error ? `: ${f.lastAttempt!.error}` : ""}; the card shows the last good map`
     : f.running
       ? "a run is in flight"
       : "ok";
@@ -321,7 +327,7 @@ function sweepAttemptState(f: Pick<SourceFacts["sweep"], "lastSuccessAt" | "last
 
 function sweepNoteText(note: SweepNote, a: SourceFacts["sweep"]["lastAttempt"], now: number): string {
   const err = a?.error ? `: ${a.error}` : "";
-  const ago = a ? ageText(now - a.startedAt) : "";
+  const ago = a ? agoText(now - a.startedAt) : "";
   switch (note) {
     case "no-run-yet":
       return "not recorded: no run yet";

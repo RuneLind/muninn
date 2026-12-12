@@ -9,7 +9,7 @@
  * markup and never rewrites it. A themes card gets no tabs.
  */
 
-import { ageText, budgetText, type SourceEntry, type SourcesBody, type SourcesPill } from "../../../wiki/sources/entries.ts";
+import { ageText, agoText, budgetText, type SourceEntry, type SourcesBody, type SourcesPill } from "../../../wiki/sources/entries.ts";
 import { escHtml as esc } from "./escape.ts";
 import type { RefreshView } from "./wiki-work-card.ts";
 
@@ -47,7 +47,7 @@ export type SourceRunView = { phase: "posting" } | { phase: "running"; text: str
 
 /** The Work map row's view of the card's own Re-organize (`workRefresh`), so Sync shows the run Overview shows. */
 export function workMapRunView(refresh: RefreshView, now: number): SourceRunView | undefined {
-  if (refresh.phase === "running") return { phase: "running", text: `Organizing… started ${ageText(Math.max(0, now - refresh.startedAt))}` };
+  if (refresh.phase === "running") return { phase: "running", text: `Organizing… started ${agoText(now - refresh.startedAt)}` };
   if (refresh.phase === "message") return { phase: "message", text: refresh.text, tone: refresh.tone };
   return undefined;
 }
@@ -126,7 +126,7 @@ export function syncListHtml(body: SourcesBody, view: SyncView): string {
 export function syncTabHtml(body: SourcesBody | null, view: SyncView, failed: boolean, now: number): string {
   const head =
     '<div class="wiki-wn-head"><span class="wiki-wn-title">Sources</span>' +
-    (body ? `<span class="wiki-wm-age">read ${esc(ageText(now - body.now))}</span>` : "") +
+    (body ? `<span class="wiki-wm-age">read ${esc(agoText(now - body.now))}</span>` : "") +
     '<button type="button" class="wiki-wn-refresh" id="wikiSourcesReload" title="Read the sources again">↻</button></div>';
   const intro = '<p class="wiki-src-intro">Every source this card is built from, when it last ran well, and how to refresh it. A source not set up on this machine is off and does not colour the pill.</p>';
   if (!body) {

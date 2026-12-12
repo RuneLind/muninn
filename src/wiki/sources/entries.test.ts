@@ -10,6 +10,7 @@ import {
   ageTone,
   buildSources,
   budgetText,
+  CLOCK_SKEW_TOLERANCE_MS,
   JIRA_SNAPSHOT_AMBER_MS,
   NIGHTLY_AMBER_MS,
   NIGHTLY_RED_MS,
@@ -368,5 +369,37 @@ describe("fix round 2 batch 1: the repo sync row's table, one test per row", () 
     expect(sync({ state: "ok", syncTone: "ok", label: "in sync", lastSuccessMs: old, lastRunMs: old }).tone).toBe("red");
     expect(sync({ state: "paused", syncTone: "warn", label: "paused", lastSuccessMs: old, lastRunMs: NOW }).tone).toBe("red");
     expect(sync({ state: "ok", syncTone: "ok", label: "in sync", lastSuccessMs: NOW - 2 * H, lastRunMs: NOW }).tone).toBe("amber");
+  });
+});
+
+describe("fix round 2 batch 2: a clock ahead is the source's age only", () => {
+  // An attempt time ahead of this clock is reported by no note: «just now», never «ahead».
+  test("the work map's failed-run note reads «just now» for an attempt time ahead of this clock", () => {
+    const wm = byId(buildSources(facts({ workMap: { organizable: true, mapRunAt: NOW - 3 * H, lastSuccessAt: NOW - 3 * H, lastAttempt: { at: NOW + 10 * 60_000, outcome: "failed", error: "boom" } } }), NOW), "work-map");
+    expect(wm.note).toBe("the newest run failed just now: boom; the card shows the last good map");
+  });
+
+  test("the status sweep's attempt notes read «just now» for a start ahead of this clock", () => {
+    const sweep = (s: Partial<SourceFacts["sweep"]>) => byId(buildSources(facts({ sweep: { off: null, runnable: true, live: null, ...s } }), NOW), "status-sweep");
+    expect(sweep({ lastAttempt: { startedAt: NOW + 30 * 60_000, outcome: "aborted", pages: 0 } }).note).toBe("a run started just now and never finished");
+    expect(sweep({ lastSuccessAt: NOW - 5 * H, lastAttempt: { startedAt: NOW + 30 * 60_000, finishedAt: NOW + 31 * 60_000, outcome: "failed", error: "x", pages: 1 } }).note).toBe("the newest run failed just now: x");
+  });
+
+  test("ageText's skew boundary: at the tolerance and just under read «just now», just over reads ahead", () => {
+    expect(ageText(-CLOCK_SKEW_TOLERANCE_MS)).toBe("just now");
+    expect(ageText(-(CLOCK_SKEW_TOLERANCE_MS - 1))).toBe("just now");
+    expect(ageText(-(CLOCK_SKEW_TOLERANCE_MS + 1))).toBe("2 min ahead");
+  });
+
+  test("entry()'s tone at the skew boundary: good at and under the tolerance, amber with the note just over", () => {
+    const gh = (at: number) => byId(buildSources(facts({ github: { off: null, lastAnswerAt: at } }), NOW), "github");
+    expect(gh(NOW + CLOCK_SKEW_TOLERANCE_MS)).toMatchObject({ tone: "good", note: "answering" });
+    expect(gh(NOW + CLOCK_SKEW_TOLERANCE_MS - 1)).toMatchObject({ tone: "good", note: "answering" });
+    expect(gh(NOW + CLOCK_SKEW_TOLERANCE_MS + 1)).toMatchObject({ tone: "amber", note: "answering; the time is 2 min ahead of this machine's clock" });
+  });
+
+  test("a muninn start ahead of this clock is amber with the ahead note, though its own tone is good", () => {
+    const m = byId(buildSources(facts({ muninn: { start: { known: true, commit: "e5f4123ea411", pr: 979, at: NOW + 10 * 60_000 }, line: { text: "up to date", restart: false, readAt: NOW } } }), NOW), "muninn");
+    expect(m).toMatchObject({ tone: "amber", note: "runs e5f4123e (#979); up to date; the time is 10 min ahead of this machine's clock" });
   });
 });
