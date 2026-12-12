@@ -5,14 +5,15 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { ProcAbortedError, ProcTimeoutError, runProc, type ProcResult } from "../../utils/run-proc.ts";
 import fixture from "../__fixtures__/status-sweep-output.json";
+import type { Config } from "../../config.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
-import { startStatusSweepLoop, statusSweepDue, stopStatusSweepLoop, STATUS_SWEEP_FIRST_DELAY_MS } from "./loop.ts";
+import { realStatusSweepDeps, startStatusSweepLoop, statusSweepDue, stopStatusSweepLoop, STATUS_SWEEP_FIRST_DELAY_MS } from "./loop.ts";
 import {
   __resetStatusSweepRunsForTest,
   abortStatusSweepRuns,
@@ -79,6 +80,8 @@ function setup(over: Partial<StatusSweepDeps> = {}, answer: () => Promise<ProcRe
     },
     env: { PATH: "/bin", HOME: "/h", TMPDIR: "/t", GH_TOKEN: "secret", ANTHROPIC_API_KEY: "secret", GH_CONFIG_DIR: "/h/.gh" },
     interpreter: ["bun", "--no-env-file"],
+    // The run gap waits on a real timer by default; tests that run twice skip it.
+    sleep: async () => {},
     ...over,
   };
   const run = async (wiki = "mimir") => {
@@ -132,6 +135,20 @@ describe("due rule", () => {
     expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - HOUR, "failed")] }, NOW, 5).due).toBe(true);
     expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - HOUR, "failed"), a(NOW - 2 * HOUR, "failed")] }, NOW, 5).due).toBe(false);
   });
+  test("no start within 30 min of the last one, whatever its outcome", () => {
+    const why = "a run started in the last 30 min";
+    expect(statusSweepDue({ wiki: "w", attempts: [{ startedAt: NOW - 2 * 60_000, outcome: "aborted", pages: 1 }] }, NOW, 5)).toEqual({ due: false, why });
+    expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - 29 * 60_000, "failed")] }, NOW, 5)).toEqual({ due: false, why });
+    expect(statusSweepDue({ wiki: "w", attempts: [a(NOW - 31 * 60_000, "failed")] }, NOW, 5).due).toBe(true);
+  });
+  test("aborted starts count toward the two-a-day cap with failures", () => {
+    const ab = (at: number): StatusSweepAttempt => ({ startedAt: at, outcome: "aborted", pages: 1 });
+    expect(statusSweepDue({ wiki: "w", attempts: [ab(NOW - HOUR)] }, NOW, 5).due).toBe(true);
+    expect(statusSweepDue({ wiki: "w", attempts: [ab(NOW - HOUR), ab(NOW - 2 * HOUR)] }, NOW, 5).due).toBe(false);
+    expect(statusSweepDue({ wiki: "w", attempts: [ab(NOW - HOUR), a(NOW - 2 * HOUR, "failed")] }, NOW, 5).due).toBe(false);
+    // An aborted start is no success: it does not hold off the next day.
+    expect(statusSweepDue({ wiki: "w", attempts: [ab(NOW - 21 * HOUR)] }, NOW, 5).due).toBe(true);
+  });
 });
 
 describe("one run", () => {
@@ -157,16 +174,68 @@ describe("one run", () => {
   test("success: the result and meta.stale.error are recorded", async () => {
     const s = setup();
     await s.run();
-    expect(s.recorded).toHaveLength(1);
-    expect(s.recorded[0]!.attempt).toEqual({ startedAt: NOW, finishedAt: NOW, outcome: "success", staleError: "muninn not reachable", pages: 2 });
-    expect(s.recorded[0]!.result).toBe(OUT);
+    // The start first (before the child), then the ending.
+    expect(s.recorded).toHaveLength(2);
+    expect(s.recorded[0]).toEqual({ wiki: "mimir", attempt: { startedAt: NOW, outcome: "aborted", pages: 2 }, result: undefined });
+    expect(s.recorded[1]!.attempt).toEqual({ startedAt: NOW, finishedAt: NOW, outcome: "success", staleError: "muninn not reachable", pages: 2 });
+    expect(s.recorded[1]!.result).toBe(OUT);
   });
 
   test("partial: exit 1 with JSON keeps the result, with the facts error", async () => {
     const s = setup({}, async () => ({ stdout: OUT, stderr: "", exitCode: 1 }));
     expect((await s.run()).outcome).toBe("partial");
-    expect(s.recorded[0]!.attempt).toMatchObject({ outcome: "partial", error: "the facts write failed (exit 1)" });
-    expect(s.recorded[0]!.result).toBe(OUT);
+    expect(s.recorded.at(-1)!.attempt).toMatchObject({ outcome: "partial", error: "the facts write failed (exit 1)" });
+    expect(s.recorded.at(-1)!.result).toBe(OUT);
+  });
+
+  test("partial: failed PR searches keep the result, with the count and first message", async () => {
+    const meta = (over: Record<string, unknown>) => JSON.stringify({ ...fixture, meta: { ...fixture.meta, facts: { ...fixture.meta.facts, ...over } } });
+    const searchFailures = { "TEST-101": "GraphQL: API rate limit already exceeded", "TEST-102": "GraphQL: API rate limit already exceeded" };
+    const s = setup({}, async () => ({ stdout: meta({ searchFailures }), stderr: "", exitCode: 0 }));
+    expect((await s.run()).outcome).toBe("partial");
+    expect(s.recorded.at(-1)!.attempt).toMatchObject({ outcome: "partial", error: "2 PR searches failed, first TEST-101: GraphQL: API rate limit already exceeded" });
+    expect(s.recorded.at(-1)!.result).toContain('"TEST-102"');
+    // With the facts write failed too, both are named.
+    const both = setup({}, async () => ({ stdout: meta({ searchFailures, error: "lock held" }), stderr: "", exitCode: 1 }));
+    await both.run();
+    expect(both.recorded.at(-1)!.attempt.error).toBe("lock held; 2 PR searches failed, first TEST-101: GraphQL: API rate limit already exceeded");
+  });
+
+  test("a child starts no sooner than a minute after the last one ended, across wikis", async () => {
+    let now = NOW;
+    const slept: number[] = [];
+    const s = setup({ now: () => now, sleep: async (ms) => void slept.push(ms) });
+    await s.run("mimir");
+    expect(slept).toEqual([]);
+    now += 15_000;
+    await s.run("kode");
+    expect(slept).toEqual([45_000]);
+    now += 61_000;
+    await s.run("mimir");
+    expect(slept).toEqual([45_000]);
+    expect(s.calls).toHaveLength(3);
+  });
+
+  test("the gap's default timer ends at a stop: shutdown does not wait the minute out", async () => {
+    const s = setup({ sleep: undefined });
+    await s.run("mimir");
+    const t0 = performance.now();
+    const p = s.run("kode");
+    const stop = setTimeout(() => void abortStatusSweepRuns(), 50);
+    const res = await p;
+    clearTimeout(stop); // a run that did not wait must not stop a later test's run
+    expect(res).toEqual({ outcome: "aborted" });
+    expect(performance.now() - t0).toBeLessThan(2_000);
+    expect(s.calls).toHaveLength(1);
+  });
+
+  test("a stop during the gap starts no child and records nothing", async () => {
+    const s = setup({ sleep: async () => void abortStatusSweepRuns() });
+    await s.run("mimir");
+    const before = s.recorded.length;
+    expect(await s.run("kode")).toEqual({ outcome: "aborted" });
+    expect(s.calls).toHaveLength(1);
+    expect(s.recorded).toHaveLength(before);
   });
 
   test("failures keep the stored result: no JSON, unknown version, exit 2, timeout, a spawn error", async () => {
@@ -180,15 +249,15 @@ describe("one run", () => {
     for (const [answer, error] of cases) {
       const s = setup({}, answer);
       expect((await s.run()).outcome).toBe("failed");
-      expect(s.recorded[0]!.attempt).toMatchObject({ outcome: "failed", error });
-      expect(s.recorded[0]!.result).toBeUndefined();
+      expect(s.recorded.at(-1)!.attempt).toMatchObject({ outcome: "failed", error });
+      expect(s.recorded.at(-1)!.result).toBeUndefined();
     }
   });
 
-  test("a stopped run is not recorded", async () => {
+  test("a stopped run leaves the aborted attempt it recorded before its child started", async () => {
     const s = setup({}, async () => Promise.reject(new ProcAbortedError("status sweep mimir")));
     expect(await s.run()).toEqual({ outcome: "aborted" });
-    expect(s.recorded).toEqual([]);
+    expect(s.recorded).toEqual([{ wiki: "mimir", attempt: { startedAt: NOW, outcome: "aborted", pages: 2 }, result: undefined }]);
   });
 
   test("no open plan: no child, a success with no result", async () => {
@@ -283,7 +352,7 @@ describe("real children", () => {
     expect((await store.read("mimir"))?.attempts[0]?.outcome).toBe("failed");
   }, 15_000);
 
-  test("stopping kills a running child's group and records nothing", async () => {
+  test("stopping kills a running child's group and leaves its aborted start", async () => {
     const dir = await testTempDir(path.join(tmpdir(), "status-sweep-run-"));
     const stub = await sleeperStub(dir);
     const store = fileStatusSweepStore(path.join(dir, "state"));
@@ -293,7 +362,7 @@ describe("real children", () => {
     await Promise.all(abortStatusSweepRuns());
     expect(await p).toEqual({ outcome: "aborted" });
     expect(await waitGone(pids)).toBe(true);
-    expect(await store.read("mimir")).toBeNull();
+    expect(await store.read("mimir")).toEqual({ wiki: "mimir", attempts: [{ startedAt: NOW, outcome: "aborted", pages: 2 }] });
   }, 15_000);
 });
 
@@ -327,5 +396,21 @@ describe("the loop", () => {
     for (let i = 0; i < 50 && s.calls.length === 0; i++) await Bun.sleep(5);
     await Bun.sleep(10);
     expect(s.calls.map((c) => c.argv[c.argv.indexOf("--wiki-name") + 1])).toEqual(["mimir"]);
+  });
+});
+
+describe("the script gate", () => {
+  test("a directory is not the script: the real deps refuse it, a regular file passes", async () => {
+    const dir = path.resolve(await testTempDir(path.join(tmpdir(), "status-sweep-bin-")));
+    const sub = path.join(dir, "plan-status-sweep");
+    await mkdir(sub);
+    const file = path.join(dir, "sweep.ts");
+    await writeFile(file, "");
+    const deps = realStatusSweepDeps({ statusSweepBin: sub, statusSweepWikis: ["mimir"], profile: "default", schedulerEnabled: true } as Config);
+    expect(deps.binExists(sub)).toBe(false);
+    expect(deps.binExists(dir)).toBe(false);
+    expect(deps.binExists(file)).toBe(true);
+    expect(deps.binExists(path.join(dir, "absent.ts"))).toBe(false);
+    expect(statusSweepOff(deps.config, () => false, deps.binExists)?.why).toBe("STATUS_SWEEP_BIN names no file");
   });
 });

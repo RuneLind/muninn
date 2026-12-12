@@ -34,6 +34,18 @@ describe("readSweepEnding", () => {
     expect(readSweepEnding(text, "", 1)).toMatchObject({ outcome: "partial", factsError: "the facts write failed (exit 1)" });
   });
 
+  test("failed PR searches make a run partial, by count and first message; missing refs do not", () => {
+    const facts = (over: Record<string, unknown>) => JSON.stringify({ ...fixture, meta: { ...fixture.meta, facts: { ...fixture.meta.facts, ...over } } });
+    const limited = facts({ searchFailures: { "TEST-101": "GraphQL: API rate limit already exceeded for user ID 1.", "TEST-102": "GraphQL: API rate limit already exceeded" } });
+    expect(readSweepEnding(limited, "", 0)).toMatchObject({
+      outcome: "partial",
+      searchError: "2 PR searches failed, first TEST-101: GraphQL: API rate limit already exceeded for user ID 1.",
+    });
+    expect(readSweepEnding(facts({ searchFailures: { "TEST-9": "boom" } }), "", 1)).toMatchObject({ outcome: "partial", searchError: "1 PR search failed, first TEST-9: boom" });
+    const missing = facts({ missing: [{ id: "o/r#1", failure: "no such PR" }], searchFailures: {} });
+    expect(readSweepEnding(missing, "", 0)).toMatchObject({ outcome: "success", searchError: null });
+  });
+
   test("no JSON is a failure with the first stderr line", () => {
     expect(readSweepEnding("", "\n  boom: gh not found\nstack…", 1)).toEqual({ outcome: "failed", error: "the sweep printed no JSON (exit 1): boom: gh not found" });
     expect(readSweepEnding("not json", "", 0)).toEqual({ outcome: "failed", error: "the sweep printed no JSON (exit 0)" });

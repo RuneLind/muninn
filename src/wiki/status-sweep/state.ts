@@ -8,6 +8,11 @@
  *    outcome, error, the Stale check error the script reported) and the last
  *    success. The loop's due rule and the GET read it.
  *
+ * A run records an `aborted` attempt (no `finishedAt`) just before its child
+ * starts, and its ending replaces it (same `startedAt`). A run that never
+ * ends — stopped at shutdown, or the process killed — leaves it, so the due
+ * rule counts that start without a write at stop.
+ *
  * Both are written through a temp file and a rename.
  */
 
@@ -18,12 +23,13 @@ import { z } from "zod";
 
 export const STATUS_SWEEP_STATE_DIR = path.join(homedir(), ".muninn", "status-sweep");
 
-export type StatusSweepOutcome = "success" | "partial" | "failed";
+export type StatusSweepOutcome = "success" | "partial" | "failed" | "aborted";
 
 const attemptSchema = z.object({
   startedAt: z.number(),
-  finishedAt: z.number(),
-  outcome: z.enum(["success", "partial", "failed"]),
+  /** Absent on an `aborted` attempt: the run never ended. */
+  finishedAt: z.number().optional(),
+  outcome: z.enum(["success", "partial", "failed", "aborted"]),
   error: z.string().optional(),
   /** `meta.stale.error`: the sweep could not read muninn's Stale check. */
   staleError: z.string().optional(),
@@ -42,7 +48,7 @@ const stateSchema = z.object({
 export type StatusSweepAttempt = z.infer<typeof attemptSchema>;
 export type StatusSweepState = z.infer<typeof stateSchema>;
 
-/** Attempts kept per wiki. The due rule counts at most two failures a day. */
+/** Attempts kept per wiki. The due rule counts at most two failed or aborted starts a day. */
 const ATTEMPTS_KEPT = 10;
 
 export interface StatusSweepStore {
@@ -50,9 +56,11 @@ export interface StatusSweepStore {
   /** The stored sweep JSON, or null when there is none or it does not parse. */
   readResult(wiki: string): Promise<unknown>;
   /**
-   * Record one finished run. `result` is the sweep's stdout to keep (a
-   * success or partial run); `undefined` keeps the stored one (a failure);
-   * `null` removes it (a run that had no page to sweep).
+   * Record one run's attempt. `result` is the sweep's stdout to keep (a
+   * success or partial run); `undefined` keeps the stored one (a failure, or
+   * the `aborted` attempt a run records before its child starts); `null`
+   * removes it (a run that had no page to sweep). An attempt replaces an
+   * `aborted` one with the same `startedAt`: the run that recorded it ended.
    */
   record(wiki: string, attempt: StatusSweepAttempt, result: string | null | undefined): Promise<StatusSweepState>;
 }
@@ -107,11 +115,12 @@ export function fileStatusSweepStore(dir: string = STATUS_SWEEP_STATE_DIR): Stat
       const key = wiki.toLowerCase();
       const run = (chains.get(key) ?? Promise.resolve()).then(async () => {
         const prev = (await read(wiki)) ?? { wiki, attempts: [] };
-        const ok = attempt.outcome !== "failed";
+        const ok = attempt.outcome === "success" || attempt.outcome === "partial";
+        const older = prev.attempts.filter((a) => !(a.outcome === "aborted" && a.startedAt === attempt.startedAt));
         const next: StatusSweepState = {
           wiki,
           ...(ok ? { lastSuccessAt: attempt.startedAt } : prev.lastSuccessAt !== undefined ? { lastSuccessAt: prev.lastSuccessAt } : {}),
-          attempts: [attempt, ...prev.attempts].slice(0, ATTEMPTS_KEPT),
+          attempts: [attempt, ...older].slice(0, ATTEMPTS_KEPT),
         };
         memory.set(key, { state: next, dirty: true });
         await mkdir(dir, { recursive: true });

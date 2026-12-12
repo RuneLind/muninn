@@ -6,12 +6,13 @@
  * or has a readonly root is skipped with a warning.
  *
  * Each tick reads every covered wiki's state and runs the due ones one after
- * another, by the work map's due rule (`workMapDue`): past `WORK_MAP_HOUR`
- * (Europe/Oslo), no success in the last 20 h, and fewer than two failed runs
- * since the day's hour.
+ * another (the run gap in `run.ts` spaces their children), by the work map's
+ * due rule (`workMapDue`): past `WORK_MAP_HOUR` (Europe/Oslo), no success in
+ * the last 20 h, and fewer than two failed or aborted starts since the day's
+ * hour; and no start of any outcome in the last 30 min.
  */
 
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import type { Config } from "../../config.ts";
 import { getLog } from "../../logging.ts";
 import { createLoop, type LoopHandle } from "../../utils/loop.ts";
@@ -38,14 +39,35 @@ export const STATUS_SWEEP_TICK_MS = 10 * 60_000;
 /** The first check after boot. */
 export const STATUS_SWEEP_FIRST_DELAY_MS = 2 * 60_000;
 
-/** The status state as the work map's due rule reads it: a success or partial run is `ok`. */
+/** No new start this soon after the last one, whatever its outcome. A
+ *  `--watch` restart aborts the run in flight and the next boot finds the wiki
+ *  due again 2 min later; each start spends ~400 GraphQL calls. */
+export const STATUS_SWEEP_RESTART_SPACING_MS = 30 * 60_000;
+
+/**
+ * Is `state`'s wiki due? Not within `STATUS_SWEEP_RESTART_SPACING_MS` of the
+ * last start; otherwise the work map's due rule, with a success or partial run
+ * `ok` and a failed or aborted one `failed`: an aborted start spent its GitHub
+ * calls as a failure does, so both share the two-a-day cap.
+ */
 export function statusSweepDue(state: StatusSweepState | null, nowMs: number, hour: number): { due: boolean; why: string } {
+  const lastStart = state?.attempts.reduce((max, a) => Math.max(max, a.startedAt), -Infinity) ?? -Infinity;
+  if (nowMs - lastStart < STATUS_SWEEP_RESTART_SPACING_MS) return { due: false, why: "a run started in the last 30 min" };
   const asWorkMap: WorkMapState | null = state && {
     wiki: state.wiki,
     ...(state.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
-    attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: a.outcome === "failed" ? ("failed" as const) : ("ok" as const) })),
+    attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: a.outcome === "success" || a.outcome === "partial" ? ("ok" as const) : ("failed" as const) })),
   };
   return workMapDue(asWorkMap, nowMs, hour);
+}
+
+/** Is there a regular file at `abs`? A directory is not the script. */
+export function isRegularFile(abs: string): boolean {
+  try {
+    return statSync(abs).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** A wiki's open plan pages from its index, `.md` and `.mdx`, as relPaths. */
@@ -73,7 +95,7 @@ export function realStatusSweepDeps(config: Config): StatusSweepDeps {
     },
     now: Date.now,
     registry: getWikiRegistry,
-    binExists: (abs) => existsSync(abs),
+    binExists: isRegularFile,
     openPlans: (entry) => openPlanPages(entry.root),
     store: fileStatusSweepStore(),
   };

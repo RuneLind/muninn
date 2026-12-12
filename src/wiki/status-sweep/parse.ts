@@ -3,6 +3,10 @@
  * contract in claude-skills `plan-status-sweep/SKILL.md` («The JSON contract»):
  * exit 0 with JSON is a success, exit 1 with JSON means only the facts write
  * failed, and anything else (exit 2, no JSON, another `version`) is a failure.
+ * A run whose `meta.facts.searchFailures` names a key is partial too, whatever
+ * its exit: those keys' PR searches failed (a rate limit, seen live), so their
+ * untracked PRs went unchecked. `meta.facts.missing` does not count: it lists
+ * refs that resolve to no PR, which every run has.
  *
  * Only the parts muninn reads are checked: `version`, `meta` being an object,
  * and `report` being an array whose rows each carry a string `page`. Every
@@ -20,7 +24,7 @@ export interface SweepOutput {
 }
 
 export type SweepEnding =
-  | { outcome: "success" | "partial"; output: SweepOutput; staleError: string | null; factsError: string | null }
+  | { outcome: "success" | "partial"; output: SweepOutput; staleError: string | null; factsError: string | null; searchError: string | null }
   | { outcome: "failed"; error: string };
 
 /** The first non-blank line of `text`, trimmed, or null. */
@@ -38,6 +42,17 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 function nestedError(meta: Record<string, unknown>, key: string): string | null {
   const v = meta[key];
   return isObject(v) && typeof v.error === "string" && v.error ? v.error : null;
+}
+
+/** `meta.facts.searchFailures` as one error (the count and the first key's
+ *  message), or null when no search failed. */
+function searchFailuresError(meta: Record<string, unknown>): string | null {
+  const facts = meta.facts;
+  const failures = isObject(facts) && isObject(facts.searchFailures) ? Object.entries(facts.searchFailures) : [];
+  const first = failures[0];
+  if (!first) return null;
+  const n = failures.length;
+  return `${n} PR search${n === 1 ? "" : "es"} failed, first ${first[0]}: ${firstLine(String(first[1])) ?? "no message"}`;
 }
 
 /** Read one sweep's output; stdout is parsed whatever the exit code. */
@@ -62,10 +77,12 @@ export function readSweepEnding(stdout: string, stderr: string, exitCode: number
   if (exitCode !== 0 && exitCode !== 1) return { outcome: "failed", error: why(`the sweep exited ${exitCode}`) };
   const output = parsed as unknown as SweepOutput;
   const factsError = nestedError(output.meta, "facts");
+  const searchError = searchFailuresError(output.meta);
   return {
-    outcome: exitCode === 0 ? "success" : "partial",
+    outcome: exitCode === 0 && !searchError ? "success" : "partial",
     output,
     staleError: nestedError(output.meta, "stale"),
     factsError: exitCode === 1 ? (factsError ?? "the facts write failed (exit 1)") : factsError,
+    searchError,
   };
 }

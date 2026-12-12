@@ -4,8 +4,13 @@
  * `~/.muninn/status-sweep/` (mimir plan `muninn-wiki-status-loop`, PR 1).
  *
  * The loop and `POST /api/wiki/status-sweep/run` both start runs here, through
- * one single-flight across wikis: the sweep's PR search is held to 25 calls a
- * minute per process, and two sweeps at once would share GitHub's 30.
+ * one single-flight across wikis, and a child starts no sooner than
+ * `STATUS_SWEEP_RUN_GAP_MS` after the last one ended. The sweep holds its PR
+ * search to 25 calls in any minute, but only within its own process: two
+ * sweeps at once, or one started inside the last one's final minute, would
+ * share GitHub's 30 a minute (seen live: a run started straight after another
+ * had 5 searches refused for the rate limit). The gap does not cover a `gh`
+ * call outside muninn.
  *
  * The child is `bun --no-env-file <bin> --json --write-facts --wiki <root>
  * --wiki-name <name> --muninn <this instance> [--jira-dir <dir>] <pages>`, in
@@ -30,6 +35,11 @@ const log = getLog("wiki", "status-sweep");
 /** One run's wall clock. Measured 2026-12-12, read-only over every open plan:
  *  mimir 72 pages in 98 s, melosys-kode-wiki 53 in 165 s. */
 export const STATUS_SWEEP_TIMEOUT_MS = 15 * 60_000;
+
+/** The least time between one child's end and the next child's start, across
+ *  wikis: one of GitHub's search windows (a minute), so a run does not start
+ *  inside the last run's searches. */
+export const STATUS_SWEEP_RUN_GAP_MS = 60_000;
 
 /** The nightly run and Run now both write the facts file (D3, ruled yes). */
 export const STATUS_SWEEP_WRITE_FACTS = true;
@@ -63,7 +73,7 @@ export interface StatusSweepDeps {
   registry: () => readonly WikiRegistryEntry[];
   isReadonly?: () => boolean;
   isReadonlyRoot?: (root: string) => boolean;
-  /** Is there a file at this absolute path? */
+  /** Is there a regular file at this absolute path? (A directory is not.) */
   binExists: (abs: string) => boolean;
   /** The wiki's open plan pages, as paths relative to its root. */
   openPlans: (entry: WikiRegistryEntry) => Promise<string[]>;
@@ -76,6 +86,21 @@ export interface StatusSweepDeps {
   killGraceMs?: number;
   /** The interpreter argv before the script; default the running Bun with `--no-env-file`. */
   interpreter?: string[];
+  /** Wait `ms`, or less when `signal` aborts; default a timer. The run gap uses it. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
 
 export type StatusSweepOffKind = "unset" | "nais" | "scheduler" | "readonly" | "bin";
@@ -167,7 +192,9 @@ export type StatusSweepRunResult =
   | { outcome: "success" | "partial" | "failed"; attempt: StatusSweepAttempt }
   /** No run: a gate closed between the check and the start. Nothing recorded. */
   | { outcome: "refused"; reason: string }
-  /** The run was stopped (shutdown): nothing recorded, so it is due again. */
+  /** The run was stopped (shutdown). A run stopped after its child started
+   *  leaves the `aborted` attempt it recorded at the start; one stopped before
+   *  leaves nothing. */
   | { outcome: "aborted" };
 
 export interface StatusSweepFlight {
@@ -177,6 +204,8 @@ export interface StatusSweepFlight {
 }
 
 let inFlight: StatusSweepFlight | null = null;
+/** When the last child ended (any outcome), for the run gap; null before the first. */
+let lastChildEndedAt: number | null = null;
 /** Aborts every run, the route's included, on stop. Replaced by `armStatusSweepRuns`. */
 let runsAbort = new AbortController();
 
@@ -198,6 +227,7 @@ export function armStatusSweepRuns(): void {
 
 export function __resetStatusSweepRunsForTest(): void {
   inFlight = null;
+  lastChildEndedAt = null;
   runsAbort = new AbortController();
 }
 
@@ -251,6 +281,20 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
   // The script takes no empty page list (exit 2): nothing to sweep is a success with no result.
   if (pages.length === 0) return record({ outcome: "success", pages: 0 }, null);
 
+  const gap = lastChildEndedAt === null ? 0 : STATUS_SWEEP_RUN_GAP_MS - (deps.now() - lastChildEndedAt);
+  if (gap > 0) {
+    log.info("Status run for {wiki}: waiting {seconds} s after the last run", { wiki: entry.name, seconds: Math.ceil(gap / 1000) });
+    await (deps.sleep ?? abortableSleep)(gap, signal);
+  }
+  if (signal.aborted) return { outcome: "aborted" };
+  // The start, recorded before the child spends any GitHub call: a run stopped
+  // or killed from here on leaves it, so the due rule counts the start.
+  try {
+    await deps.store.record(entry.name, { startedAt, outcome: "aborted", pages: pages.length }, undefined);
+  } catch (err) {
+    log.warn("Status run: could not store {wiki}'s start: {error}", { wiki: entry.name, error: err instanceof Error ? err.message : String(err) });
+  }
+
   const muninnUrl = planCardMuninnUrl(deps.config.port, deps.config.host);
   const argv = [...(deps.interpreter ?? stampInterpreterArgv(process.execPath)), ...statusSweepArgs(bin, entry, muninnUrl, deps.config.jiraDir, pages)];
   const timeoutMs = deps.timeoutMs ?? STATUS_SWEEP_TIMEOUT_MS;
@@ -264,6 +308,7 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
       quietTimeout: true,
     });
   } catch (err) {
+    lastChildEndedAt = deps.now();
     if (err instanceof ProcAbortedError) {
       log.info("Status run for {wiki} stopped", { wiki: entry.name });
       return { outcome: "aborted" };
@@ -271,12 +316,15 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
     const error = err instanceof ProcTimeoutError ? `the sweep timed out after ${Math.round(timeoutMs / 1000)} s` : `the sweep could not start: ${err instanceof Error ? err.message : String(err)}`;
     return record({ outcome: "failed", error, pages: pages.length }, undefined);
   }
+  lastChildEndedAt = deps.now();
   const ending = readSweepEnding(proc.stdout, proc.stderr, proc.exitCode);
   if (ending.outcome === "failed") return record({ outcome: "failed", error: ending.error, pages: pages.length }, undefined);
+  const errors = [proc.exitCode === 1 ? ending.factsError : null, ending.searchError].filter((e): e is string => !!e);
+  if (ending.searchError) log.warn("Status run for {wiki}: {error}", { wiki: entry.name, error: ending.searchError });
   return record(
     {
       outcome: ending.outcome,
-      ...(ending.outcome === "partial" && ending.factsError ? { error: ending.factsError } : {}),
+      ...(errors.length > 0 ? { error: errors.join("; ") } : {}),
       ...(ending.staleError ? { staleError: ending.staleError } : {}),
       pages: pages.length,
     },

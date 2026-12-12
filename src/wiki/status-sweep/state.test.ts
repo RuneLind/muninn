@@ -59,3 +59,17 @@ test("an unwritable directory still answers from memory", async () => {
   await expect(store.record("w", attempt(1, "failed"), undefined)).rejects.toThrow();
   expect((await store.read("w"))?.attempts.length).toBe(1);
 });
+
+test("an aborted start does not move the last success, and the run's ending replaces it", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  const store = fileStatusSweepStore(dir);
+  await store.record("w", attempt(10, "success"), "{}");
+  const started = await store.record("w", { startedAt: 20, outcome: "aborted", pages: 3 }, undefined);
+  expect(started.lastSuccessAt).toBe(10);
+  expect(await store.readResult("w")).toEqual({});
+  const ended = await store.record("w", attempt(20, "failed", { error: "boom" }), undefined);
+  expect(ended.attempts.map((a) => [a.startedAt, a.outcome])).toEqual([[20, "failed"], [10, "success"]]);
+  // One left by a stopped run stays, and a fresh store reads it back.
+  await store.record("w", { startedAt: 30, outcome: "aborted", pages: 3 }, undefined);
+  expect((await fileStatusSweepStore(dir).read("w"))?.attempts[0]).toEqual({ startedAt: 30, outcome: "aborted", pages: 3 });
+});
