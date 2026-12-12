@@ -38,6 +38,7 @@ import { firstLine, readSweepEnding } from "./parse.ts";
 import {
   __resetStatusSweepSpacingForTest,
   decideStatusSweepStart,
+  leftoverLiveElsewhere,
   STATUS_SWEEP_BOOT,
   STATUS_SWEEP_RUN_GAP_MS,
   STATUS_SWEEP_TIMEOUT_MS,
@@ -45,6 +46,8 @@ import {
   type StatusSweepLeftover,
   type StatusSweepOwner,
   type StatusSweepRequest,
+  type StatusSweepWorld,
+  statusSweepLeftovers,
 } from "./spacing.ts";
 import type { StatusSweepAttempt, StatusSweepState, StatusSweepStore } from "./state.ts";
 
@@ -284,17 +287,37 @@ async function readStates(wiki: string, deps: StatusSweepDeps): Promise<{ wiki: 
  * endings and waits of a `start` happen in the run.
  */
 export async function decideStatusSweepRequest(request: StatusSweepRequest, deps: StatusSweepDeps): Promise<StatusSweepDecision> {
-  const states = await readStates(request.wiki, deps);
-  return decideStatusSweepStart(request, {
+  return decideStatusSweepStart(request, await sweepWorld(request.wiki, request.kind === "spawn" ? null : statusSweepInFlight(), deps));
+}
+
+async function sweepWorld(wiki: string, flight: StatusSweepWorld["flight"], deps: StatusSweepDeps): Promise<StatusSweepWorld> {
+  return {
     now: deps.now(),
     self: SELF,
-    flight: request.kind === "spawn" ? null : statusSweepInFlight(),
-    states,
+    flight,
+    states: await readStates(wiki, deps),
     lastChildEndedAt,
     hour: deps.config.hour,
     groupAlive: deps.groupAlive ?? groupAlive,
     pidAlive: deps.pidAlive ?? pidAlive,
-  });
+  };
+}
+
+/**
+ * Is a run for `wiki` live now? `here`: this boot's flight is for it. `elsewhere`:
+ * its newest attempt is unfinished and another live process owns it, by the
+ * spacing rule's own rows 3-4 test (`leftoverLiveElsewhere`). Otherwise null:
+ * an unfinished newest attempt is then dead. Only decides; probes, no writes.
+ */
+export async function statusSweepLiveness(wiki: string, deps: StatusSweepDeps): Promise<"here" | "elsewhere" | null> {
+  const same = (w: string) => w.toLowerCase() === wiki.toLowerCase();
+  const flight = statusSweepInFlight();
+  if (flight && same(flight.wiki)) return "here";
+  const world = await sweepWorld(wiki, flight, deps);
+  const newest = world.states.find((s) => same(s.wiki))?.state?.attempts[0];
+  if (!newest || newest.finishedAt !== undefined) return null;
+  const live = statusSweepLeftovers(world).some((l) => same(l.wiki) && l.attempt.startedAt === newest.startedAt && leftoverLiveElsewhere(l));
+  return live ? "elsewhere" : null;
 }
 
 /** Kill (rows 7) and end (rows 7-8) what the decision names; the gap counts from now. */

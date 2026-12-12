@@ -222,6 +222,12 @@ export function statusSweepLeftovers(world: StatusSweepWorld): StatusSweepLeftov
   return out;
 }
 
+/** Rows 3-4's test: a leftover another live process owns (its pid alive), or
+ *  one with no owner whose group is alive. Never killed; the Sources row reads it as live. */
+export function leftoverLiveElsewhere(l: StatusSweepLeftover): boolean {
+  return l.situation === "other" || (l.situation === "unowned" && l.groupAlive);
+}
+
 /** The run-spacing table above, as one decision. */
 export function decideStatusSweepStart(request: StatusSweepRequest, world: StatusSweepWorld): StatusSweepDecision {
   const seen = world.seen ?? anchors;
@@ -237,7 +243,7 @@ export function decideStatusSweepStart(request: StatusSweepRequest, world: Statu
   // Rows 3-4: another live process's run, or one whose owner is unknown.
   const leftovers = statusSweepLeftovers(world);
   const theirs = leftovers
-    .filter((l) => l.situation === "other" || (l.situation === "unowned" && l.groupAlive))
+    .filter(leftoverLiveElsewhere)
     .sort((a, b) => b.attempt.startedAt - a.attempt.startedAt)[0];
   if (theirs) return { verdict: "busy", running: { wiki: theirs.wiki, startedAt: theirs.attempt.startedAt }, owner: "another process" };
 

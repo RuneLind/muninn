@@ -44,8 +44,24 @@ import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
-import { askBootLine, bootLineChanged, placeBootLine } from "./wiki-boot-line.ts";
+import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
+import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
+import type { SourcesBody } from "../../../wiki/sources/entries.ts";
+import {
+  parseWorkTab,
+  pillHtml,
+  sourceRunText,
+  syncTabHtml,
+  tabForKey,
+  workMapRunView,
+  workTabId,
+  workTabsHtml,
+  WORK_TAB_KEY_PREFIX,
+  type SourceRunView,
+  type SyncView,
+  type WorkTab,
+} from "./wiki-sync-tab.ts";
 
 export interface StartCardsDeps {
   /** The shell's `withWiki`: append the active `wiki` param to a URL so every
@@ -128,6 +144,17 @@ export function initStartCards(d: StartCardsDeps): void {
       },
       true,
     );
+    // The tab row's keys (status-loop PR 2): arrows, Home and End move along the tabs and open the one reached.
+    document.addEventListener("keydown", (e) => {
+      const t = e.target as HTMLElement | null;
+      const tab = t && typeof t.closest === "function" ? t.closest<HTMLElement>("#wikiWorkCard [data-wm-tab]") : null;
+      if (!tab || e.altKey || e.ctrlKey || e.metaKey) return;
+      const next = tabForKey(parseWorkTab(tab.getAttribute("data-wm-tab")), e.key);
+      if (!next) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setWorkTab(next);
+    });
     document.addEventListener("selectionchange", flushWaitingPaint);
     // A release can miss this document (over an iframe, into a context menu), so a
     // hover with no button down and `contextmenu` end the press too.
@@ -855,6 +882,7 @@ function transition(e: SlotEvent): void {
     if (workPollTimer) clearTimeout(workPollTimer);
     workPollTimer = null;
     resetWorkChecks();
+    resetSources();
   }
   if (isCardKind(slot.kind)) wnFocusPending = false;
   applySlot();
@@ -898,6 +926,7 @@ function syncCard(e: SlotEvent & { type: "mount" | "adopt" }): void {
   if ((slot.kind === "card" || slot.kind === "card-loading") && (!workBody || workBody.map.runAtMs < slot.runAt!)) loadWorkMap();
   // The card shown again from the cached body (a return from an article) loads no map, so the line asks here.
   else if (e.type === "mount" && slot.kind === "card" && workBody) askBootLine(placeLandedBootLine, workCardShowing);
+  refreshSources(e.type === "mount" ? "mount" : "adopt");
 }
 
 /** `declarationKey` of the listing the card last painted from (P6). */
@@ -1070,6 +1099,18 @@ let bootLineWaiting = false;
 function placeLandedBootLine(): void {
   const el = document.getElementById("wikiWorkCard");
   bootLineWaiting = false;
+  // The Running muninn row reads the last line the server answered: a changed one is read again (table row 2).
+  // The key leaves out a row's tooltip; the first line this page sees is checked against the answer instead.
+  const lineKey = bootLineKey();
+  if (lineKey && lineKey !== sourcesBootKey) {
+    const first = sourcesBootKey === "";
+    sourcesBootKey = lineKey;
+    if (!first) refreshSources("boot-line");
+    else {
+      sourcesBootCheck = true;
+      checkFirstBootLine();
+    }
+  }
   if (slot.kind !== "card" || !el || !bootLineChanged(el)) return;
   if (pointerHeld || selectionTouchesCard(el)) bootLineWaiting = true;
   else placeBootLine(el);
@@ -1097,7 +1138,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const runAt = workBody.map.runAtMs;
   const pages = deps.pages ? deps.pages() : [];
   const now = Date.now();
-  const html = workCardHtml({
+  const overview = workCardHtml({
     body: workBody,
     pages,
     now,
@@ -1115,6 +1156,12 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
       retrying: workChecksTimer !== null || workChecksGen === slot.gen,
     },
   }) + inboxHtml(pageHref, now);
+  // A themes card gets no tabs; a work map's card wraps today's markup as its Overview panel, unchanged.
+  const themes = isThemeMap(workBody.map);
+  const tab = themes ? "overview" : readWorkTab();
+  const html = themes
+    ? overview
+    : workTabsHtml({ tab, pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body), overview, sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "" });
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
@@ -1123,6 +1170,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionTouchesCard(el))) {
     paintWaiting = paintedCardHtml !== html;
     ensureWorkChecks();
+    refreshSources("tick");
     return;
   }
   paintWaiting = false;
@@ -1144,6 +1192,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     });
   }
   applySlot();
+  refreshSources("tick");
   // Before focus: a why control hidden here must not be the focus target.
   syncWhyControls(el);
   if (typeof ResizeObserver !== "undefined" && !whyObserved.has(el)) {
@@ -1260,6 +1309,211 @@ function fetchWorkChecks(): void {
     });
 }
 
+// ── The tab row and the Sync tab (plan muninn-wiki-status-loop, PR 2) ──
+/** The tab per storage key when storage fails: a choice then lasts the page's life. */
+const tabMemory = new Map<string, WorkTab>();
+function tabStorageKey(): string {
+  return WORK_TAB_KEY_PREFIX + readActiveWikiName();
+}
+function readWorkTab(): WorkTab {
+  const key = tabStorageKey();
+  if (tabMemory.has(key)) return tabMemory.get(key)!;
+  try {
+    return parseWorkTab(localStore()?.getItem(key));
+  } catch {
+    return "overview";
+  }
+}
+/** The Sync rows' run views: Run now's own, and the Work map row from the card's Re-organize. */
+function syncRuns(now: number): SyncView["runs"] {
+  const wm = workMapRunView(workRefresh, now);
+  return wm ? { ...sourceRuns, "work-map": wm } : sourceRuns;
+}
+
+/** Open `tab`, keep it for this wiki, and focus its tab. */
+function setWorkTab(tab: WorkTab): void {
+  const key = tabStorageKey();
+  try {
+    const store = localStore();
+    if (!store) throw new Error("no storage");
+    store.setItem(key, tab);
+    tabMemory.delete(key);
+  } catch {
+    tabMemory.set(key, tab);
+  }
+  paintWorkCard({ sel: "#" + workTabId(tab) });
+  if (tab === "sync") refreshSources("tab-sync");
+}
+
+/** The last `GET /api/wiki/sources` answer for the card on the slot; `fetchedAt` is when the last read settled. */
+let sources: { body: SourcesBody | null; failed: boolean; fetchedAt: number } = { body: null, failed: false, fetchedAt: 0 };
+/** Every read gets the next number; only the newest one's answer is used. */
+let sourcesSeq = 0;
+/** The number of the read in flight, if any. */
+let sourcesInFlight: number | null = null;
+/** Failed reads in a row since the last good one. */
+let sourcesFailures = 0;
+/** Run now's state per source id; `after` is the read number when the POST answered. */
+let sourceRuns: Partial<Record<string, SourceRunView & { after?: number; clearWhenIdle?: boolean }>> = {};
+let sourcesTimer: ReturnType<typeof setTimeout> | null = null;
+/** The boot line the sources were last read again for; "" before the first this page saw. */
+let sourcesBootKey = "";
+/** The first boot line waits on the read in flight: its answer tells whether the line needs a read of its own. */
+let sourcesBootCheck = false;
+/** The read in flight's abort and when it was sent (table row 3's bound). */
+let sourcesCtl: AbortController | null = null;
+let sourcesSentAt = 0;
+let sourcesVisibilityListening = false;
+/** Table row 7 for the card: a pill left open for a day ages. */
+const SOURCES_IDLE_MS = 5 * 60_000;
+
+function resetSources(): void {
+  sources = { body: null, failed: false, fetchedAt: 0 };
+  sourcesInFlight = null;
+  sourcesFailures = 0;
+  sourceRuns = {};
+  if (sourcesTimer) clearTimeout(sourcesTimer);
+  sourcesTimer = null;
+}
+
+/** The card shows a work map's tabs: in the slot, in the document, laid out, and the browser tab visible. */
+function sourcesOnScreen(): boolean {
+  if (slot.kind !== "card" || !workBody || isThemeMap(workBody.map)) return false;
+  if (typeof document === "undefined" || document.visibilityState === "hidden") return false;
+  const el = document.getElementById("wikiWorkCard") as (HTMLElement & { checkVisibility?: () => boolean }) | null;
+  if (!el || !el.isConnected) return false;
+  return typeof el.checkVisibility === "function" ? el.checkVisibility() : el.getClientRects().length > 0;
+}
+
+function sourcesRunning(): boolean {
+  if (sources.body?.entries.some((e) => e.running)) return true;
+  return Object.values(sourceRuns).some((r) => r?.phase === "posting" || (r?.phase === "message" && !!r.busy));
+}
+
+/** Feed the refresh table (`sources-refresh.ts`) one event and do what it answers. */
+function refreshSources(trigger: SourcesTrigger): void {
+  if (!sourcesVisibilityListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    sourcesVisibilityListening = true;
+    document.addEventListener("visibilitychange", () => refreshSources(document.visibilityState === "visible" ? "visible" : "tick"));
+  }
+  if (sourcesTimer) clearTimeout(sourcesTimer);
+  sourcesTimer = null;
+  const d = decideSourcesRefresh({
+    now: Date.now(),
+    onScreen: sourcesOnScreen(),
+    inFlight: sourcesInFlight !== null,
+    hasBody: !!sources.body,
+    settledAt: sources.fetchedAt,
+    failures: sourcesFailures,
+    running: sourcesRunning(),
+    idleMs: SOURCES_IDLE_MS,
+    sentAt: sourcesSentAt,
+    trigger,
+  });
+  if (d.act === "fetch") {
+    fetchSources();
+    refreshSources("tick"); // row 3: the bound's timer for the read just sent
+  } else if (d.act === "abort") {
+    sourcesCtl?.abort();
+    sourcesReadFailed();
+  } else if (d.act === "poll" || d.act === "wait-answer") {
+    const gen = slot.gen;
+    sourcesTimer = setTimeout(() => {
+      sourcesTimer = null;
+      if (slotLive(slot, gen)) refreshSources("tick");
+    }, d.inMs);
+  }
+}
+
+/** A good answer to read `seq` settles each Run now answered before it was sent: the button is the
+ *  server's again, and a start's message goes once its row no longer runs. */
+function settleSourceRuns(body: SourcesBody, seq: number): void {
+  let next: typeof sourceRuns | null = null;
+  for (const [id, run] of Object.entries(sourceRuns)) {
+    if (!run || run.phase !== "message" || run.after === undefined || seq <= run.after) continue;
+    next ??= { ...sourceRuns };
+    const running = !!body.entries.find((e) => e.id === id)?.running;
+    if (run.clearWhenIdle && !running) delete next[id];
+    else if (run.busy) next[id] = { ...run, busy: false };
+  }
+  if (next) sourceRuns = next;
+}
+
+/** The first boot line this page saw: read again (row 2) unless the answer in hand shows it; a read in flight decides on landing. */
+function checkFirstBootLine(): void {
+  if (!sourcesBootCheck || sourcesInFlight !== null) return;
+  sourcesBootCheck = false;
+  const text = currentBootLine()?.text;
+  // `muninnEntry` (src/wiki/sources/entries.ts) ends the row's note with "; " and the line's text.
+  const note = sources.body?.entries.find((e) => e.id === "muninn")?.note ?? "";
+  if (text !== undefined && !note.endsWith("; " + text)) refreshSources("boot-line");
+}
+
+/** A read failed or was aborted past its bound: count it, then plan again (rows 5/6). */
+function sourcesReadFailed(): void {
+  sourcesCtl = null;
+  sourcesInFlight = null;
+  sourcesFailures++;
+  sources = { ...sources, failed: true, fetchedAt: Date.now() };
+  // The button waits on a read that failed: it is the server's again on the next good one.
+  paintWorkCardIfChanged();
+  refreshSources("tick");
+}
+
+function fetchSources(): void {
+  const gen = slot.gen;
+  const seq = ++sourcesSeq;
+  sourcesInFlight = seq;
+  sourcesCtl?.abort(); // a forced read (row 2) replaces the one in flight
+  const ctl = new AbortController();
+  sourcesCtl = ctl;
+  sourcesSentAt = Date.now();
+  fetch(withWiki("/api/wiki/sources"), { signal: ctl.signal })
+    .then(async (res) => {
+      const body = (await res.json().catch(() => null)) as SourcesBody | null;
+      if (!res.ok || !body || !Array.isArray(body.entries)) throw new Error("HTTP " + res.status);
+      return body;
+    })
+    .then((body) => {
+      if (!slotLive(slot, gen) || seq !== sourcesSeq || ctl.signal.aborted) return;
+      sourcesCtl = null;
+      sourcesInFlight = null;
+      sourcesFailures = 0;
+      sources = { body, failed: false, fetchedAt: Date.now() };
+      settleSourceRuns(body, seq);
+      checkFirstBootLine();
+      paintWorkCardIfChanged();
+      refreshSources("tick");
+    })
+    .catch(() => {
+      // An abort was counted where it was decided (row 3), or replaced by a newer read.
+      if (!slotLive(slot, gen) || seq !== sourcesSeq || ctl.signal.aborted) return;
+      sourcesReadFailed();
+    });
+}
+
+/** Run now on the Status sweep row. */
+function runStatusSweep(): void {
+  const cur = sourceRuns["status-sweep"];
+  if (cur?.phase === "posting" || (cur?.phase === "message" && cur.busy)) return;
+  const gen = slot.gen;
+  sourceRuns = { ...sourceRuns, "status-sweep": { phase: "posting" } };
+  paintWorkCard({ sel: "#wikiSourcesRun-status-sweep" });
+  fetch(withWiki("/api/wiki/status-sweep/run"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+    .then(async (r) => {
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!slotLive(slot, gen)) return;
+      sourceRuns = { ...sourceRuns, "status-sweep": { phase: "message", ...sourceRunText(r.status, body), busy: true, after: sourcesSeq, clearWhenIdle: r.status === 202 } };
+      paintWorkCard();
+      refreshSources("run-answered");
+    })
+    .catch(() => {
+      if (!slotLive(slot, gen)) return;
+      sourceRuns = { ...sourceRuns, "status-sweep": { phase: "message", text: "Run now failed: the server did not answer.", tone: "warn" } };
+      paintWorkCard();
+    });
+}
+
 /** A GET this instance answered without a map body: an HTTP error, or a 2xx
  *  whose body is not a JSON object (a proxy's login page). */
 class WorkMapHttpError extends Error {
@@ -1304,8 +1558,10 @@ function loadWorkMap(): void {
       if (!body.map) return transition({ type: "get-refused", gen });
       transition({ type: "get-map", gen });
       if (slot.kind !== "card") return;
+      const prevRunAt = workBody?.map.runAtMs ?? null;
       workBody = body as WorkMapGetBody & { map: AnyWorkMap };
       paintWorkCard();
+      if (prevRunAt !== null && prevRunAt !== workBody.map.runAtMs) refreshSources("adopt");
       askBootLine(placeLandedBootLine, workCardShowing);
       // A wiki outside the decision triage's scope answers 404: the card shows no Decisions section.
       if (!isThemeMap(workBody.map)) loadInbox(withWiki("/api/wiki/decision-inbox"));
@@ -1345,6 +1601,7 @@ function startWorkMapRefresh(): void {
       const startedAt = typeof body.startedAt === "number" ? body.startedAt : Date.now();
       workRefresh = { phase: "running", startedAt };
       paintWorkCard();
+      refreshSources("run-answered");
       pollWorkMap(prevRunAt, startedAt, Date.now());
     })
     .catch(() => {
@@ -1380,6 +1637,7 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
           return pollWorkMap(prevRunAt, startedAt, since);
         }
         paintWorkCard();
+        refreshSources("adopt");
       })
       .catch(() => {
         if (!slotLive(slot, gen)) return;
@@ -1397,6 +1655,22 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
  *  the click was the card's. */
 export function handleWorkCardClick(target: Element): boolean {
   if (handleInboxClick(target, pageHref)) return true;
+  const tabBtn = target.closest("#wikiWorkCard [data-wm-tab], #wikiWorkCard [data-wm-tab-go]");
+  if (tabBtn) {
+    setWorkTab(parseWorkTab(tabBtn.getAttribute("data-wm-tab") ?? tabBtn.getAttribute("data-wm-tab-go")));
+    return true;
+  }
+  if (target.closest("#wikiSourcesReload")) {
+    refreshSources("reload");
+    return true;
+  }
+  const srcRun = target.closest("[data-src-run]");
+  if (srcRun) {
+    const action = srcRun.getAttribute("data-src-run");
+    if (action === "status-sweep") runStatusSweep();
+    else if (action === "work-map") startWorkMapRefresh();
+    return true;
+  }
   if (target.closest("#wikiWorkMapRefresh")) {
     startWorkMapRefresh();
     return true;

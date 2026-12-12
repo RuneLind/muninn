@@ -3004,6 +3004,50 @@ function buildWikiPageCss(): string {
     .wiki-boot-line.restart, .wiki-boot-row.restart { color: var(--tone-warn); }
     /* «no answer»: the calm row's colour, quieter by italics alone; --text-faint measured 2.3:1 on the card (AA is 4.5:1). */
     .wiki-boot-row.muted { color: var(--text-soft); font-style: italic; }
+    /* The card's tab row and Sync tab (status-loop PR 2). Overview's panel holds the card as it was. */
+    .wiki-wm-tabbar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--border-primary); margin: -4px 0 10px; }
+    .wiki-wm-tabs { display: flex; gap: 2px; }
+    .wiki-wm-tab {
+      background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+      font: inherit; font-size: 12.5px; color: var(--text-soft); padding: 5px 10px; cursor: pointer;
+    }
+    .wiki-wm-tab:hover { color: var(--text-primary); }
+    .wiki-wm-tab.on { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent); }
+    .wiki-wm-tab:focus-visible, .wiki-src-pill:focus-visible, .wiki-src-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wiki-src-pill {
+      margin: 0 0 5px auto; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 11.5px;
+      color: var(--text-soft); background: var(--bg-surface); border: 1px solid var(--border-secondary); border-radius: 999px; padding: 2px 9px; cursor: pointer;
+    }
+    .wiki-src-pill:hover { border-color: var(--accent); }
+    .wiki-src-pill.amber { color: var(--tone-warn); }
+    .wiki-src-pill.red { color: var(--tone-err); }
+    .wiki-src-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: var(--text-faint); }
+    .wiki-src-dot.good { background: var(--tone-good); }
+    .wiki-src-dot.amber { background: var(--tone-warn); }
+    .wiki-src-dot.red { background: var(--tone-err); }
+    /* The boot line is the card's last child: Overview's, as before; Sync lists Running muninn itself. */
+    #wikiWorkCard:has(> [data-wm-panel="sync"]) > .wiki-boot-line { display: none; }
+    .wiki-src-intro { font-size: 12px; color: var(--text-soft); margin: 0 0 8px; }
+    .wiki-src-list { list-style: none; margin: 0; padding: 0; }
+    .wiki-src-row { padding: 7px 0; border-top: 1px solid var(--border-primary); font-size: 12.5px; }
+    .wiki-src-row:first-child { border-top: 0; }
+    .wiki-src-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .wiki-src-name { font-weight: 600; color: var(--text-primary); }
+    .wiki-src-tone { font-size: 10.5px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--text-soft); border: 1px solid var(--border-secondary); }
+    .wiki-src-row.good .wiki-src-tone { color: var(--tone-good); }
+    .wiki-src-row.amber .wiki-src-tone { color: var(--tone-warn); background: var(--tint-warning); border-color: transparent; }
+    .wiki-src-row.red .wiki-src-tone { color: var(--tone-err); background: var(--tint-error); border-color: transparent; }
+    .wiki-src-when { font-size: 11.5px; color: var(--text-soft); }
+    .wiki-src-run {
+      margin-left: auto; font: inherit; font-size: 11.5px; color: var(--text-soft); background: transparent;
+      border: 1px solid var(--border-secondary); border-radius: 6px; padding: 2px 9px; cursor: pointer;
+    }
+    .wiki-src-run:not(:disabled):hover { color: var(--accent-light); border-color: var(--accent); }
+    .wiki-src-run:disabled { opacity: 0.6; cursor: default; }
+    .wiki-src-note { color: var(--text-secondary); margin: 2px 0 0 16px; overflow-wrap: anywhere; }
+    .wiki-src-meta { font-size: 11px; color: var(--text-soft); margin: 1px 0 0 16px; }
+    .wiki-src-msg { font-size: 12px; color: var(--text-soft); margin: 3px 0 0 16px; }
+    .wiki-src-msg.warn { color: var(--tone-warn); }
     /* Equal cells. The floor is "follow-ups", the strip's longest word, plus the cell's padding, and five fit the 485 px a 1265 viewport leaves.
        P1's 112 px does not. A wider fallback font runs a word into the padding; a cell's words never break. */
     .wiki-wm-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 2px 0 8px; }

@@ -68,6 +68,7 @@
       "src/dashboard/routes/wiki-provenance.test.ts",
       "src/dashboard/routes/wiki-work-map.test.ts",
       "src/dashboard/routes/wiki-status-sweep.test.ts",
+      "src/dashboard/routes/wiki-sources.test.ts",
       "src/dashboard/routes/wiki-work-map-checks.test.ts",
       "src/dashboard/routes/wiki-claim-check.test.ts",
       "src/dashboard/routes/wiki-step-checks.test.ts",
@@ -268,7 +269,9 @@
       "src/youtube/summarizer.test.ts",
       "src/vimeo/captions.test.ts",
       "src/dashboard/views/wiki-boot/wiki-explained-others.test.ts",
-      "src/dashboard/views/wiki-boot/wiki-areas-controller.test.ts"
+      "src/dashboard/views/wiki-boot/wiki-areas-controller.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-sources-refresh-boot.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-sources-boot-line-read.test.ts"
     ],
     [
       "unit-3",

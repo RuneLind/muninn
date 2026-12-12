@@ -108,6 +108,14 @@ export async function getStaleVerdictPages(wiki: string, kind: StaleVerdictKind)
   return new Set(rows.map((r) => r.page as string));
 }
 
+/** The newest verdict's time for `wiki` (any kind, model or reader), or null
+ *  with none: the Sync tab's Stale check row (status-loop plan, PR 2). */
+export async function newestStaleVerdictAt(wiki: string): Promise<number | null> {
+  const rows = await getDb()`SELECT max(checked_at) AS at FROM wiki_stale_verdicts WHERE wiki = ${wiki}`;
+  const at = rows[0]?.at;
+  return at ? new Date(at).getTime() : null;
+}
+
 /** Model rows checked more than `retentionDays` ago, batched, oldest first,
  *  on `idx_wiki_stale_verdicts_checked`. A reader's row is never aged out
  *  (A5): its key changes when what it judged does, so a row whose key no page

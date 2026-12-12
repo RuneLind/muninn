@@ -64,11 +64,17 @@ export const realBootLineDeps = (config?: Pick<Config, "machine" | "peers">): Bo
   return { record: bootRecord, git: realGit, slots: sharedGitSlots, cache: sharedCache, machine: config?.machine ?? null, ...(peers ? { peers } : {}) };
 };
 
+/** The last line {@link readOwnBootLine} read in this process: the Sync tab's Running muninn row reads it, so the sources route spawns no git. */
+let lastOwnLine: BootLine | null = null;
+export function lastOwnBootLine(): BootLine | null {
+  return lastOwnLine;
+}
+
 /** This instance's own line: the local reads, origin through the route's cache. The peer route answers with it too. */
-export function readOwnBootLine(deps: BootLineRouteDeps): Promise<BootLine> {
+export async function readOwnBootLine(deps: BootLineRouteDeps): Promise<BootLine> {
   const read = deps.originHead ?? readOriginHead;
   const cachedOrigin: OriginHeadRead = (dir, git) => deps.cache.getKey(ORIGIN_KEY, () => read(dir, git));
-  return readBootLine(deps.record(), {
+  const line = await readBootLine(deps.record(), {
     git: deps.git,
     slots: deps.slots,
     originHead: cachedOrigin,
@@ -76,6 +82,8 @@ export function readOwnBootLine(deps: BootLineRouteDeps): Promise<BootLine> {
     ...(deps.expiry ? { expiry: deps.expiry() } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   });
+  lastOwnLine = line;
+  return line;
 }
 
 export function registerWikiBootLineRoute(app: Hono, depsFor: () => BootLineRouteDeps = realBootLineDeps): void {

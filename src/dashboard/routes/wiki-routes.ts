@@ -73,6 +73,7 @@ import { registerWikiGraphRoute } from "./wiki-graph.ts";
 import { registerWikiBoardRoute } from "./wiki-board.ts";
 import { registerWikiAreasRoute, registerWikiWorkMapRoutes } from "./wiki-work-map.ts";
 import { registerWikiStatusSweepRoutes } from "./wiki-status-sweep.ts";
+import { registerWikiSourcesRoutes } from "./wiki-sources.ts";
 import { registerWikiClaimCheckRoute } from "./wiki-claim-check.ts";
 import { registerWikiDecisionInboxRoute } from "./wiki-decision-inbox.ts";
 import { registerWikiStepDoneRoutes } from "./wiki-step-done.ts";
@@ -2245,6 +2246,8 @@ export function registerWikiToolRoutes(
   // The status run (`src/wiki/status-sweep/`): its stored sweep and Run now,
   // bound to a script and a wiki root on this machine, so dropped on nais.
   registerWikiStatusSweepRoutes(app, config);
+  // The Sync tab's sources and the /models card (status-loop PR 2): reads of this machine's state, no spawn.
+  registerWikiSourcesRoutes(app, config);
   // The decision inbox on the Your work card: bound to a wiki root on this machine.
   registerWikiDecisionInboxRoute(app, config, undefined, {
     readonlyRefusal,

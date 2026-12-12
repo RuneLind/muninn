@@ -56,6 +56,26 @@ async function wikiStatus(wiki: string, deps: TriageStatusDeps): Promise<TriageW
   return triageWikiStatus(wiki, parsed, state, deps.now(), deps.config().workMapHour);
 }
 
+/**
+ * What `GET /api/wiki/decision-triage/status` answers for `wiki`, as a value:
+ * `off` is the 404's reason or the pass's own, else null. The Sync tab's
+ * Decision triage row (status-loop plan, PR 2) reads it.
+ */
+export async function triageStatusFor(wiki: string, deps: TriageStatusDeps): Promise<{ off: string | null; status: TriageWikiStatus | null }> {
+  const registry = deps.registry();
+  const scope = await triageScope({
+    workMapWikis: deps.config().workMapWikis,
+    answerWikis: deps.answerWikis(),
+    entryOf: (name) => registry.find((e) => e.name.toLowerCase() === name.toLowerCase()),
+    isReadonlyRoot: deps.isReadonlyRoot,
+  });
+  const verdict = scopeVerdict(scope, wiki);
+  if ("reason" in verdict) return { off: `no decision triage here: ${verdict.reason}`, status: null };
+  const [status, pass] = await Promise.all([wikiStatus(verdict.entry.name, deps), triagePassView(deps.config(), deps)]);
+  const why = pass.why ?? (pass.covered.includes(verdict.entry.name) ? null : "the pass does not cover this wiki");
+  return { off: why, status };
+}
+
 export function registerWikiDecisionTriageStatusRoutes(app: Hono, depsFor: () => TriageStatusDeps): void {
   app.get(TRIAGE_STATUS_PATH, async (c) => {
     const wiki = c.req.query("wiki")?.trim();
