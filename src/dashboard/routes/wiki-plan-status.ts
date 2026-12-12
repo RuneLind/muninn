@@ -1,0 +1,270 @@
+/**
+ * The Your work card's Status tab (mimir plan `muninn-wiki-status-loop`, PR 3),
+ * in the `wiki` tool group, so `MUNINN_PROFILE=nais` drops both routes.
+ *
+ *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, sweptAt, rows }`
+ *    (`StatusListBody`): one row per open plan by the index (`proposed`, `ready`,
+ *    `in-flight`, `blocked`; `.md`/`.mdx`), each with its swept facts, its
+ *    current half read from the page file now, its verdicts (`verdicts.ts`), the
+ *    whole-file hash a write from the row sends, and the Copy Jira comment. File
+ *    reads only: the index, the stored sweep result, the plan pages. No spawn,
+ *    no git, no write, no outbound call.
+ *  - `POST /api/wiki/plan-status?wiki=` — `{ relPath, action, status?, baseHash }`:
+ *    `still-right` sets `status_date` to today; `set-status` sets `plan_status`
+ *    and `status_date` (`setPlanStatus`: the same status is a noop that leaves
+ *    the date). `writeWikiPage` in no-log mode with `baseHash`, so a page that
+ *    changed since the row was drawn answers 409. Checks in order: a JSON request
+ *    (415), the readonly instance (403), the wiki (400/404), a readonly root
+ *    (403 `{error, readonly: true}`), the body (400), the page (404/400).
+ *
+ * Who commits the write: the series editor's rule, whole
+ * (`wiki-series-routes.ts`, `src/wiki/series-committer.ts`). Where a `wiki`-mode
+ * `SYNC_REPOS` entry or an enabled `wiki-committer` sweeper covers the wiki, that
+ * commits it. Where neither does, the route commits the page itself (`[status]
+ * <action>: <relPath>`, never pushed) only when the wiki root is its repo's
+ * toplevel and the repo has no remote (`seriesSelfCommitBlocker`); otherwise the
+ * write stays uncommitted and the 200 carries the warning. The plan's premise
+ * that every wiki here has a remote does not hold (melosys-kode-wiki has none).
+ */
+
+import path from "node:path";
+import type { Context, Hono } from "hono";
+import type { Config } from "../../config.ts";
+import { getLog } from "../../logging.ts";
+import { PLAN_STATUSES, type PlanStatus } from "../../plans/constants.ts";
+import { setFrontmatterScalar, setPlanStatus } from "../../plans/frontmatter.ts";
+import type { SyncRepo } from "../../sync/config.ts";
+import { getSyncRepos } from "../../sync/config.ts";
+import { todayOslo, sha256 } from "../../utils/date-hash.ts";
+import { commitWikiChange, type CommitWikiResult } from "../../wiki/commit.ts";
+import { PAGE_GONE_REASON, defaultPageWriteIo, pageWriteConfined, writeWikiPage, type PageWriteCommitOptions } from "../../wiki/page-write.ts";
+import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
+import { getWikiRegistry } from "../../wiki/registry-memo.ts";
+import { resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
+import { seriesCommitterWarning, seriesSelfCommitBlocker, seriesUncommittedReason } from "../../wiki/series-committer.ts";
+import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
+import { contentHash, decodedStatusNote } from "../../wiki/status-sweep/page-hash.ts";
+import { OPEN_PLAN_STATUSES } from "../../wiki/status-sweep/run.ts";
+import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
+import { getWikiIndex, parseFrontmatter, readPlanStatus, readStatusDate, type WikiIndex } from "../../wiki/store.ts";
+import { sweptWikiDirs } from "../../watchers/wiki-committer.ts";
+import { discoverActiveBots } from "../../bots/config.ts";
+import { requireJsonRequest } from "./json-request.ts";
+import { readonlyRefusal } from "./route-utils.ts";
+
+const log = getLog("dashboard", "wiki-plan-status");
+
+export const STATUS_LIST_PATH = "/api/wiki/status";
+export const PLAN_STATUS_WRITE_PATH = "/api/wiki/plan-status";
+export const PLAN_STATUS_ACTIONS = ["still-right", "set-status"] as const;
+export type PlanStatusAction = (typeof PLAN_STATUS_ACTIONS)[number];
+
+/** Who commits a write, as the series editor decides it. Tests stub all three: none may touch a real repo. */
+export interface PlanStatusCommitter {
+  /** `seriesCommitterWarning`: null when a sync loop or sweeper commits this wiki. */
+  warning: (entry: WikiRegistryEntry) => Promise<string | null>;
+  /** `seriesSelfCommitBlocker`: null when the route may commit the page itself. */
+  blocker: (root: string) => Promise<string | null>;
+  commit: (root: string, paths: string[], message: string) => Promise<CommitWikiResult>;
+}
+
+export interface PlanStatusDeps {
+  now: () => number;
+  registry: () => readonly WikiRegistryEntry[];
+  index: (root: string) => Promise<WikiIndex | null>;
+  /** The stored sweep result for a wiki (`~/.muninn/status-sweep/<wiki>.json`), or null. */
+  sweepResult: (wiki: string) => Promise<unknown>;
+  /** `STATUS_PROD_CLAIM_WIKIS`. */
+  prodClaimWikis: () => readonly string[];
+  /** A page's text as `writeWikiPage` reads it (`Bun.file().text()`), or null. */
+  readFile: (abs: string) => Promise<string | null>;
+  isReadonlyRoot: (root: string) => boolean;
+  committer: PlanStatusCommitter;
+  /** Shortens the cross-process lockfile wait in tests. */
+  lockWaitMs?: number;
+}
+
+async function sweptDirsOrNone(): Promise<string[]> {
+  try {
+    return await sweptWikiDirs(discoverActiveBots());
+  } catch (err) {
+    log.warn("Plan status: the wiki-committer watcher rows could not be read: {error}", { error: err instanceof Error ? err.message : String(err) });
+    return [];
+  }
+}
+
+export function realPlanStatusDeps(config: Config): PlanStatusDeps {
+  const io = defaultPageWriteIo("/");
+  return {
+    now: Date.now,
+    registry: getWikiRegistry,
+    index: (root) => getWikiIndex({ root }),
+    sweepResult: (wiki) => statusSweepDepsFor(config).store.readResult(wiki),
+    prodClaimWikis: () => config.statusProdClaimWikis,
+    readFile: io.readFile,
+    isReadonlyRoot: isReadonlyWikiRoot,
+    committer: {
+      warning: async (entry) => {
+        const repos: readonly SyncRepo[] = getSyncRepos().repos;
+        return seriesCommitterWarning({ name: entry.name, root: entry.root, source: entry.source }, repos, await sweptDirsOrNone());
+      },
+      blocker: seriesSelfCommitBlocker,
+      commit: (root, paths, message) => commitWikiChange(root, paths, message, { push: false }),
+    },
+  };
+}
+
+/** Does the wiki declare a Jira project? The Jira verdicts read only there. */
+export function wikiHasJira(index: Pick<WikiIndex, "readerConfig"> | null): boolean {
+  return (index?.readerConfig?.trackers ?? []).some((t) => t.id === "jira" && t.projects.length > 0);
+}
+
+function resolveEntry(c: Context, deps: PlanStatusDeps): WikiRegistryEntry | undefined {
+  return resolveWikiRequest([...deps.registry()], c.req.query("wiki"), c.req.query("bot"), undefined).entry;
+}
+
+/** The GET's body for one wiki. */
+export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDeps): Promise<StatusListBody | null> {
+  const index = await deps.index(entry.root);
+  if (!index) return null;
+  const result = await deps.sweepResult(entry.name);
+  const jiraOn = wikiHasJira(index);
+  const prodClaimOn = deps.prodClaimWikis().some((w) => w.toLowerCase() === entry.name.toLowerCase());
+  const ctx = { jiraOn, prodClaimOn, today: todayOslo(deps.now()) };
+  const pages = index.pages.filter((p) => p.plan_status !== undefined && OPEN_PLAN_STATUSES.has(p.plan_status) && /\.mdx?$/i.test(p.relPath));
+  const rows = await Promise.all(
+    pages.map(async (p) => {
+      const text = await deps.readFile(path.join(entry.root, p.relPath));
+      const fm = text === null ? null : parseFrontmatter(text);
+      const cur = {
+        planStatus: fm ? (readPlanStatus(fm) ?? null) : null,
+        statusDate: fm ? (readStatusDate(fm.status_date) ?? null) : null,
+        statusNote: text === null ? null : (decodedStatusNote(text) ?? null),
+        contentHash: text === null ? null : contentHash(text),
+        fileHash: text === null ? null : sha256(text),
+      };
+      return statusRow({ relPath: p.relPath, title: p.title }, cur, sweptRowFor(result, p.relPath), ctx);
+    }),
+  );
+  return { wiki: entry.name, jiraOn, prodClaimOn, sweptAt: sweptAtOf(result), rows: sortStatusRows(rows) };
+}
+
+export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor: () => PlanStatusDeps = () => realPlanStatusDeps(config)): void {
+  app.get(STATUS_LIST_PATH, async (c) => {
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const entry = resolveEntry(c, deps);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    try {
+      const body = await statusListFor(entry, deps);
+      if (!body) return c.json({ error: "wiki directory not found" }, 503);
+      return c.json(body);
+    } catch (err) {
+      log.error("Status list for {wiki} failed: {error}", { wiki: entry.name, error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "internal error" }, 500);
+    }
+  });
+
+  app.post(PLAN_STATUS_WRITE_PATH, async (c) => {
+    const notJson = requireJsonRequest(c);
+    if (notJson) return notJson;
+    const readonly = readonlyRefusal(c, log);
+    if (readonly) return readonly;
+    const deps = depsFor();
+    if (!c.req.query("wiki")?.trim()) return c.json({ error: "wiki is required" }, 400);
+    const entry = resolveEntry(c, deps);
+    if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
+    if (deps.isReadonlyRoot(entry.root)) {
+      log.info("Read-only wiki {wiki} refused POST {path}", { wiki: entry.name, path: PLAN_STATUS_WRITE_PATH });
+      return c.json({ error: wikiNoEgressReason(entry.name, entry.root), readonly: true }, 403);
+    }
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "a JSON object body is required" }, 400);
+    const relPath = typeof body.relPath === "string" ? body.relPath.trim() : "";
+    const baseHash = typeof body.baseHash === "string" ? body.baseHash.trim() : "";
+    const action = body.action;
+    if (!relPath) return c.json({ error: "relPath is required" }, 400);
+    if (!baseHash) return c.json({ error: "baseHash is required" }, 400);
+    if (typeof action !== "string" || !(PLAN_STATUS_ACTIONS as readonly string[]).includes(action)) {
+      return c.json({ error: `action must be one of ${PLAN_STATUS_ACTIONS.join(", ")}` }, 400);
+    }
+    let status: PlanStatus | null = null;
+    if (action === "set-status") {
+      if (typeof body.status !== "string" || !(PLAN_STATUSES as readonly string[]).includes(body.status)) {
+        return c.json({ error: `status must be one of ${PLAN_STATUSES.join(", ")}` }, 400);
+      }
+      status = body.status as PlanStatus;
+    }
+
+    try {
+      const index = await deps.index(entry.root);
+      if (!index) return c.json({ error: "wiki directory not found" }, 503);
+      const meta = index.resolveRelPath(relPath);
+      if (!meta) return c.json({ error: `no wiki page for relPath "${relPath}"` }, 404);
+      if (!pageWriteConfined(entry.root, meta.relPath)) return c.json({ error: "only a markdown page, never index/log/CLAUDE, takes a status write" }, 400);
+
+      const today = todayOslo(deps.now());
+      const noCommitter = await deps.committer.warning(entry);
+      const blocker = noCommitter !== null ? await deps.committer.blocker(entry.root) : null;
+      const selfCommit = noCommitter !== null && blocker === null;
+      const commitTail: PageWriteCommitOptions = selfCommit
+        ? { commit: (paths, message) => deps.committer.commit(entry.root, paths, message), commitMessage: `[status] ${action}: ${meta.relPath}` }
+        : {};
+      let written: string | null = null;
+      let refused: string | null = null;
+      const io = defaultPageWriteIo(entry.root);
+      const result = await writeWikiPage({
+        wikiDir: entry.root,
+        relPath: meta.relPath,
+        baseHash,
+        staleReason: `${meta.relPath} changed since the Status row was drawn`,
+        ...(deps.lockWaitMs !== undefined ? { lockWaitMs: deps.lockWaitMs } : {}),
+        collections: [],
+        logKind: null,
+        ...commitTail,
+        now: deps.now,
+        transform: (raw) => {
+          const edit = status ? setPlanStatus(raw, status, today) : setFrontmatterScalar(raw, "status_date", today, { bareDay: true });
+          refused = edit.kind === "refused" ? edit.reason : null;
+          written = edit.kind === "changed" ? edit.content : null;
+          return written;
+        },
+        readFile: deps.readFile,
+        writeFile: io.writeFile,
+        refreshIndex: io.refreshIndex,
+        reindex: async () => {},
+      });
+
+      if (refused) {
+        log.warn("Plan status: refused {path}: {reason}", { path: meta.relPath, reason: refused });
+        return c.json({ error: refused }, 422);
+      }
+      if (result.outcome === "forbidden") return c.json({ error: result.reason, readonly: true }, 403);
+      if (result.outcome === "stale") {
+        if (result.reason === PAGE_GONE_REASON) return c.json({ error: `no wiki page for relPath "${meta.relPath}"` }, 404);
+        return c.json({ error: result.reason, stale: true }, 409);
+      }
+      if (result.outcome === "locked") return c.json({ error: result.reason, locked: true }, 409);
+      if (result.outcome === "error") {
+        log.error("Plan status: write failed for {path}: {error}", { path: meta.relPath, error: result.reason });
+        return c.json({ error: result.reason }, 500);
+      }
+      const changed = result.outcome === "written" && written !== null;
+      const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, result.outcome === "written" ? result.commit : undefined) : null;
+      if (uncommitted) log.warn("Plan status: {warning} ({reason})", { warning: noCommitter, reason: uncommitted, path: meta.relPath });
+      const after = parseFrontmatter(changed ? written! : ((await deps.readFile(path.join(entry.root, meta.relPath))) ?? ""));
+      return c.json({
+        relPath: meta.relPath,
+        written: changed,
+        hash: changed ? sha256(written!) : baseHash,
+        planStatus: readPlanStatus(after) ?? null,
+        statusDate: readStatusDate(after.status_date) ?? null,
+        ...(changed && selfCommit && !uncommitted ? { committed: true } : {}),
+        ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
+      });
+    } catch (err) {
+      log.error("Plan status: unexpected failure: {error}", { error: err instanceof Error ? err.message : String(err) });
+      return c.json({ error: "internal error" }, 500);
+    }
+  });
+}
