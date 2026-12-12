@@ -17,7 +17,7 @@ function body(over: Partial<SourceFacts> = {}): SourcesBody {
     workMap: { organizable: false, reason: "off", mapRunAt: NOW - 3_600_000 },
     github: { off: null, lastAnswerAt: null },
     facts: { mtimeMs: null, writer: true },
-    sweep: { off: null, runnable: true, running: false, lastSuccessAt: NOW - 30 * 3_600_000 },
+    sweep: { off: null, runnable: true, live: null, lastSuccessAt: NOW - 30 * 3_600_000 },
     jira: { snapshot: null },
     triage: { off: "x", lastRun: null, nextDueAt: null },
     stale: { off: null, newestAt: null },
@@ -118,13 +118,13 @@ describe("the Sync tab", () => {
     expect(html).toContain('<button type="button" class="wiki-src-run" id="wikiSourcesRun-status-sweep" data-src-run="status-sweep">Run now</button>');
     expect(html).toContain('<div class="wiki-src-meta wiki-src-how">To refresh: by hand: refresh huginn&#39;s Jira snapshot</div>');
     expect(html).not.toContain('data-src-run="work-map"');
-    const off = syncListHtml(body({ sweep: { off: "STATUS_SWEEP_BIN is not set", runnable: false, running: false } }), { runs: {} });
+    const off = syncListHtml(body({ sweep: { off: "STATUS_SWEEP_BIN is not set", runnable: false, live: null } }), { runs: {} });
     expect(off).not.toContain("data-src-run");
     expect(off).toContain("not set up on this machine: STATUS_SWEEP_BIN is not set");
   });
 
   test("a run in flight or being posted disables Run now; its message shows under the row", () => {
-    const running = syncListHtml(body({ sweep: { off: null, runnable: true, running: true, lastSuccessAt: NOW - 3_600_000 } }), { runs: {} });
+    const running = syncListHtml(body({ sweep: { off: null, runnable: true, live: "here", lastSuccessAt: NOW - 3_600_000 } }), { runs: {} });
     expect(running).toContain('data-src-run="status-sweep" disabled>Running…</button>');
     const posting = syncListHtml(body(), { runs: { "status-sweep": { phase: "posting" } } });
     expect(posting).toContain('data-src-run="status-sweep" disabled>Starting…</button>');

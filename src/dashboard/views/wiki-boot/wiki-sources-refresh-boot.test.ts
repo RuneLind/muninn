@@ -78,7 +78,7 @@ function sourcesBody() {
     workMap: { organizable: true, mapRunAt: RUN, lastSuccessAt: RUN },
     github: { off: null, lastAnswerAt: null },
     facts: { mtimeMs: null, writer: true },
-    sweep: { off: null, runnable: true, running: sweepRunning, lastSuccessAt: now - 3_600_000 },
+    sweep: { off: null, runnable: true, live: sweepRunning ? "here" : null, lastSuccessAt: now - 3_600_000 },
     jira: { snapshot: null },
     triage: { off: "x", lastRun: null, nextDueAt: null },
     stale: { off: null, newestAt: null },

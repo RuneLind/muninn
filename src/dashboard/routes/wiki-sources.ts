@@ -30,13 +30,14 @@ import { newestStaleVerdictAt } from "../../db/wiki-stale-verdicts.ts";
 import { getLog } from "../../logging.ts";
 import { getSyncLedgerEntry } from "../../sync/run.ts";
 import { getSyncRepos } from "../../sync/config.ts";
+import { describeSyncState, syncTone, type SyncLedgerEntry } from "../../sync/decide.ts";
 import { WIKI_FACTS_FILE } from "../../wiki/live-facts.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, sameWikiRoot } from "../../wiki/readonly.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import { buildSources, sourcesPill, type SourceFacts, type SourcesBody } from "../../wiki/sources/entries.ts";
 import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
-import { decideStatusSweepRequest, statusSweepRunnable, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+import { decideStatusSweepRequest, statusSweepLiveness, statusSweepRunnable, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
 import { bootRecord } from "../../wiki/step-checks/boot-record.ts";
 import { cardCheckCacheView, ghCheckDisabled } from "../../wiki/work-map/gh-check.ts";
 import { workMapRunDepsFor } from "../../wiki/work-map/loop.ts";
@@ -70,7 +71,8 @@ export interface SourcesDeps {
   staleNewestAt: (wiki: string) => Promise<number | null>;
   boot: () => Promise<SourceFacts["muninn"]["start"]>;
   bootLine: () => SourceFacts["muninn"]["line"];
-  repoSync: (root: string) => SourceFacts["repoSync"];
+  /** The SYNC_REPOS entry covering the wiki and its raw ledger entry; the route reads `decide.ts`'s verdicts off it. */
+  repoSync: (root: string) => { repo: string | null; ledger: SyncLedgerEntry | null };
 }
 
 export function realSourcesDeps(config: Config): SourcesDeps {
@@ -108,8 +110,7 @@ export function realSourcesDeps(config: Config): SourcesDeps {
     repoSync: (root) => {
       const repo = getSyncRepos().repos.find((r) => (r.wikiRoot && sameWikiRoot(r.wikiRoot, root)) || (r.containedWikiRoots ?? []).some((w) => sameWikiRoot(w, root)));
       if (!repo) return { repo: null, ledger: null };
-      const l = getSyncLedgerEntry(repo.name);
-      return { repo: repo.name, ledger: { state: l.state, lastSuccessMs: l.lastSuccessMs, lastRunMs: l.lastRunMs, ...(l.lastError ? { lastError: l.lastError } : {}) } };
+      return { repo: repo.name, ledger: getSyncLedgerEntry(repo.name) };
     },
   };
 }
@@ -160,14 +161,15 @@ export async function readSourceFacts(entry: WikiRegistryEntry, deps: SourcesDep
       const gate = statusSweepRunnable(wiki, sd);
       const d = await decideStatusSweepRequest({ kind: "run-now", wiki, force: true }, sd);
       const runningWiki = d.verdict === "join" ? wiki : d.verdict === "busy" ? d.running.wiki : null;
-      const mine = runningWiki !== null && runningWiki.toLowerCase() === wiki.toLowerCase();
+      // Per wiki, not from the one verdict: a flight here for Y says nothing of X's child in another process.
+      const live = await statusSweepLiveness(wiki, sd);
       const [state, result] = await Promise.all([sd.store.read(wiki), sd.store.readResult(wiki)]);
       const a = state?.attempts[0];
       const sweep: SourceFacts["sweep"] = {
         off: gate.ok ? null : gate.reason,
         runnable: gate.ok,
-        running: mine,
-        ...(runningWiki && !mine ? { busyWith: runningWiki } : {}),
+        live,
+        ...(runningWiki && runningWiki.toLowerCase() !== wiki.toLowerCase() ? { busyWith: runningWiki } : {}),
         ...(state?.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
         ...(a
           ? {
@@ -184,7 +186,7 @@ export async function readSourceFacts(entry: WikiRegistryEntry, deps: SourcesDep
       };
       return { sweep, meta: metaOf(result) };
     },
-    (msg) => ({ sweep: { off: `could not be read: ${msg}`, runnable: false, running: false } as SourceFacts["sweep"], meta: null }),
+    (msg) => ({ sweep: { off: `could not be read: ${msg}`, runnable: false, live: null } as SourceFacts["sweep"], meta: null }),
   );
 
   const factsMtime = await deps.mtime(path.join(entry.root, WIKI_FACTS_FILE));
@@ -221,8 +223,25 @@ export async function readSourceFacts(entry: WikiRegistryEntry, deps: SourcesDep
     triage,
     stale,
     muninn: { start, line: deps.bootLine() },
-    repoSync: deps.repoSync(entry.root),
+    repoSync: repoSyncFacts(deps.repoSync(entry.root), deps.now()),
     index: { collections: entry.collections ?? [] },
+  };
+}
+
+/** The row's facts: /models' card tone (`syncTone`) and label (`describeSyncState`) for the same ledger. */
+function repoSyncFacts(r: { repo: string | null; ledger: SyncLedgerEntry | null }, now: number): SourceFacts["repoSync"] {
+  const l = r.ledger;
+  if (!r.repo || !l) return { repo: r.repo, ledger: null };
+  return {
+    repo: r.repo,
+    ledger: {
+      state: l.state,
+      syncTone: syncTone(l, now),
+      label: describeSyncState(l.state, l.reason),
+      lastSuccessMs: l.lastSuccessMs,
+      lastRunMs: l.lastRunMs,
+      ...(l.lastError ? { lastError: l.lastError } : {}),
+    },
   };
 }
 

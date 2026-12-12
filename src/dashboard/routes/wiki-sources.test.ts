@@ -7,7 +7,7 @@
  * Nothing spawns, and no test calls GitHub.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +16,8 @@ import type { Config } from "../../config.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
 import type { SourcesBody } from "../../wiki/sources/entries.ts";
-import type { StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+import type { SyncLedgerEntry, SyncState } from "../../sync/decide.ts";
+import { __resetStatusSweepRunsForTest, startStatusSweepRun, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
 import { fileStatusSweepStore } from "../../wiki/status-sweep/state.ts";
 import type { WorkMapRunDeps } from "../../wiki/work-map/run.ts";
 import { registerWikiSourcesRoutes, type SourcesDeps } from "./wiki-sources.ts";
@@ -80,7 +81,7 @@ async function setup(over: Partial<SourcesDeps> = {}) {
     const res = await app.request(`/api/wiki/sources${q}`);
     return { status: res.status, body: (await res.json()) as SourcesBody & { error?: string } };
   };
-  return { app, get, root, store, dir };
+  return { app, get, root, store, dir, sweepDeps };
 }
 
 const row = (b: SourcesBody, id: string) => b.entries.find((e) => e.id === id)!;
@@ -164,5 +165,110 @@ describe("GET /api/wiki/sources/overview", () => {
     expect(wikis.map((w) => w.wiki)).toEqual(["w", "other"]);
     expect(wikis[0]!.html.startsWith('<ul class="wiki-src-list" data-src-wiki="w">')).toBe(true);
     expect(wikis[0]!.html.match(/<li class="wiki-src-row /g)).toHaveLength(10);
+  });
+});
+
+describe("fix round 2 batch 1: the sweep and repo sync rows read their sources' own verdicts", () => {
+  afterEach(() => __resetStatusSweepRunsForTest());
+
+  const ledger = (over: Partial<SyncLedgerEntry>): SyncLedgerEntry => ({
+    state: "ok",
+    consecutiveDeferrals: 0,
+    lastSuccessMs: null,
+    lastRunMs: NOW - 60_000,
+    lastLocalSectionMs: null,
+    lastCommitStep: "not-reached",
+    ...over,
+  });
+  // Every SyncState: a Record over the union fails to compile when one is added.
+  const STATES: Record<SyncState, true> = { unknown: true, ok: true, "status-only": true, deferred: true, paused: true, transient: true, retrying: true, blocked: true, running: true, error: true };
+
+  test("finding 1: a paused repo with no good sync yet is amber, as /models' card says warn", async () => {
+    const { get } = await setup({ repoSync: () => ({ repo: "w", ledger: ledger({ state: "paused", reason: "on branch feature" }) }) as never });
+    const r = row((await get("?wiki=w")).body, "repo-sync");
+    expect(r.tone).toBe("amber");
+    expect(r.note).toContain("paused");
+  });
+
+  test("finding 1: parity with syncTone for every SyncState, with and without a success", async () => {
+    const { syncTone } = await import("../../sync/decide.ts");
+    const wrong: string[] = [];
+    for (const state of Object.keys(STATES) as SyncState[]) {
+      for (const lastSuccessMs of [null, NOW - 10 * 60_000]) {
+        for (const consecutiveDeferrals of state === "deferred" ? [1, 4] : [0]) {
+          const l = ledger({ state, lastSuccessMs: state === "unknown" ? null : lastSuccessMs, lastRunMs: state === "unknown" ? null : NOW - 60_000, consecutiveDeferrals, reason: "why" });
+          const { get } = await setup({ repoSync: () => ({ repo: "w", ledger: l }) as never });
+          const r = row((await get("?wiki=w")).body, "repo-sync");
+          const label = `${state} success=${lastSuccessMs !== null} deferrals=${consecutiveDeferrals}`;
+          const card = syncTone(l, NOW);
+          if ((card === "warn" || card === "bad") && r.tone !== "amber" && r.tone !== "red") wrong.push(`${label}: card ${card}, row ${r.tone}`);
+          else if (l.lastRunMs !== null && r.tone === "off") wrong.push(`${label}: has run, row off`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("finding 2: a run another live process owns reads in flight while this boot runs another wiki", async () => {
+    const { get, store, sweepDeps } = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    Object.assign(sweepDeps, {
+      config: { ...sweepDeps.config, wikis: ["w", "other"] },
+      openPlans: async (e: WikiRegistryEntry) => {
+        if (e.name === "other") await held;
+        return [];
+      },
+      pidAlive: () => true,
+      groupAlive: () => true,
+    });
+    await store.record("w", { startedAt: NOW - 2 * 60_000, outcome: "aborted", pages: 3, pgid: 424242, owner: { pid: 424242, boot: "another-boot" } }, undefined);
+    const flight = startStatusSweepRun("other", sweepDeps);
+    expect("flight" in flight).toBe(true);
+    const r = row((await get("?wiki=w")).body, "status-sweep");
+    release();
+    if ("flight" in flight) await flight.flight.promise;
+    expect(r.note).not.toContain("never finished");
+    expect(r.tone).not.toBe("amber");
+    expect(r.running).toBe(true);
+  });
+
+  test("finding 2: this boot's flight for the wiki reads in flight before its start is recorded", async () => {
+    const { get, sweepDeps } = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    Object.assign(sweepDeps, { openPlans: async () => (await held, []) });
+    const flight = startStatusSweepRun("w", sweepDeps);
+    const r = row((await get("?wiki=w")).body, "status-sweep");
+    release();
+    if ("flight" in flight) await flight.flight.promise;
+    expect(r).toMatchObject({ tone: "off", note: "a run is in flight", running: true });
+  });
+
+  test("finding 2: the same record whose owner is gone reads never finished", async () => {
+    const { get, store, sweepDeps } = await setup();
+    Object.assign(sweepDeps, { pidAlive: () => false, groupAlive: () => false });
+    await store.record("w", { startedAt: NOW - 2 * 60_000, outcome: "aborted", pages: 3, pgid: 424242, owner: { pid: 424242, boot: "another-boot" } }, undefined);
+    const r = row((await get("?wiki=w")).body, "status-sweep");
+    expect(r).toMatchObject({ tone: "amber", note: "a run started 2 min ago and never finished" });
+    expect(r.running).toBeUndefined();
+  });
+
+  test("finding 3: a killed run a later run settled is amber with its error, before and after a success", async () => {
+    const killed = "left running by an earlier boot; its process group was killed";
+    const first = await setup();
+    // What settleLeftovers writes: the leftover with an end and outcome aborted.
+    await first.store.record("w", { startedAt: NOW - 2 * H, outcome: "aborted", pages: 3 }, undefined);
+    await first.store.record("w", { startedAt: NOW - 2 * H, finishedAt: NOW - H, outcome: "aborted", pages: 3, error: killed }, undefined);
+    const r1 = row((await first.get("?wiki=w")).body, "status-sweep");
+    expect(r1.tone).toBe("amber");
+    expect(r1.note).toContain(killed);
+
+    const after = await setup();
+    await after.store.record("w", { startedAt: NOW - 5 * H, finishedAt: NOW - 5 * H + 1000, outcome: "success", pages: 4 }, undefined);
+    await after.store.record("w", { startedAt: NOW - 2 * H, finishedAt: NOW - H, outcome: "aborted", pages: 3, error: killed }, undefined);
+    const r2 = row((await after.get("?wiki=w")).body, "status-sweep");
+    expect(r2).toMatchObject({ tone: "amber", at: NOW - 5 * H });
+    expect(r2.note).toContain(killed);
   });
 });

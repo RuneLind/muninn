@@ -103,7 +103,9 @@ export interface SourceFacts {
     runnable: boolean;
     lastSuccessAt?: number;
     lastAttempt?: { startedAt: number; finishedAt?: number; outcome: string; error?: string; staleError?: string; pages: number };
-    running: boolean;
+    /** A run for this wiki is live now: this boot's flight (`here`), or its newest
+     *  attempt unfinished and owned by another live process (`elsewhere`). */
+    live: "here" | "elsewhere" | null;
     busyWith?: string;
   };
   /** From the stored sweep result; null when there is none. */
@@ -127,7 +129,9 @@ export interface SourceFacts {
   repoSync: {
     /** The SYNC_REPOS entry that covers this wiki, or null. */
     repo: string | null;
-    ledger: { state: string; lastSuccessMs: number | null; lastRunMs: number | null; lastError?: string } | null;
+    /** `syncTone` and `describeSyncState` (`src/sync/decide.ts`) for the ledger,
+     *  computed by the route: /models' card reads the same two. */
+    ledger: { state: string; syncTone: RepoSyncTone; label: string; lastSuccessMs: number | null; lastRunMs: number | null; lastError?: string } | null;
   };
   index: { collections: readonly string[] };
 }
@@ -243,35 +247,126 @@ function factsEntry(f: SourceFacts["facts"], now: number): SourceEntry {
   return entry({ ...base, at: f.mtimeMs, tone: err ? worseTone(t, "amber") : t, note, refresh }, now);
 }
 
+// ── The status sweep row's table ──────────────────────────────────────
+/** The newest attempt, as the table reads it. `live-here` wins over any record:
+ *  this boot's flight is newer than every attempt stored. */
+export type SweepAttemptKind = "none" | "live-here" | "live-elsewhere" | "unfinished-dead" | "success" | "partial" | "failed" | "aborted";
+/** An ended attempt is `newer` when it started after the last success (or there is none). */
+export type SweepAttemptState = Exclude<SweepAttemptKind, "success" | "partial" | "failed" | "aborted"> | `${"success" | "partial" | "failed" | "aborted"}/${"newer" | "older"}`;
+export type SweepKey = `${"none" | "some"}/${SweepAttemptState}`;
+/** `off`, or `amber`: no age (no success); `age`: the success's age; `age+amber`: that, at least amber. */
+export type SweepTone = "off" | "amber" | "age" | "age+amber";
+export type SweepNote =
+  | "no-run-yet"
+  | "in-flight"
+  | "in-flight-elsewhere"
+  | "first-unfinished"
+  | "newest-unfinished"
+  | "no-good-run-newest"
+  | "ok"
+  | "pages"
+  | "partial"
+  | "failed-after"
+  | "aborted-after";
+
+/** Gate on, or a success to show. `none/*-older` cannot happen (no success to be older than) and reads as its `newer` row. */
+export const SWEEP_TABLE: Record<SweepKey, { tone: SweepTone; note: SweepNote }> = {
+  "none/none": { tone: "off", note: "no-run-yet" },
+  "none/live-here": { tone: "off", note: "in-flight" },
+  "none/live-elsewhere": { tone: "off", note: "in-flight-elsewhere" },
+  "none/unfinished-dead": { tone: "amber", note: "first-unfinished" },
+  // Cannot happen (a success or partial sets the last success): a store that says so is faulty.
+  "none/success/newer": { tone: "amber", note: "no-good-run-newest" },
+  "none/success/older": { tone: "amber", note: "no-good-run-newest" },
+  "none/partial/newer": { tone: "amber", note: "no-good-run-newest" },
+  "none/partial/older": { tone: "amber", note: "no-good-run-newest" },
+  "none/failed/newer": { tone: "amber", note: "no-good-run-newest" },
+  "none/failed/older": { tone: "amber", note: "no-good-run-newest" },
+  "none/aborted/newer": { tone: "amber", note: "no-good-run-newest" },
+  "none/aborted/older": { tone: "amber", note: "no-good-run-newest" },
+  "some/none": { tone: "age", note: "ok" },
+  "some/live-here": { tone: "age", note: "in-flight" },
+  "some/live-elsewhere": { tone: "age", note: "in-flight-elsewhere" },
+  "some/unfinished-dead": { tone: "age+amber", note: "newest-unfinished" },
+  // A success or partial attempt sets the last success: `older` is that attempt itself.
+  "some/success/newer": { tone: "age", note: "pages" },
+  "some/success/older": { tone: "age", note: "pages" },
+  "some/partial/newer": { tone: "age+amber", note: "partial" },
+  "some/partial/older": { tone: "age+amber", note: "partial" },
+  "some/failed/newer": { tone: "age+amber", note: "failed-after" },
+  "some/failed/older": { tone: "age", note: "ok" },
+  "some/aborted/newer": { tone: "age+amber", note: "aborted-after" },
+  "some/aborted/older": { tone: "age", note: "ok" },
+};
+
+/** The table's key for these facts; null when the gate is off and nothing succeeded (the row is unset here). */
+export function sweepKey(f: Pick<SourceFacts["sweep"], "off" | "lastSuccessAt" | "lastAttempt" | "live">): SweepKey | null {
+  if (f.off && f.lastSuccessAt === undefined) return null;
+  const success = f.lastSuccessAt === undefined ? "none" : "some";
+  return `${success}/${sweepAttemptState(f)}`;
+}
+
+const ENDED_OUTCOMES = ["success", "partial", "failed", "aborted"] as const;
+
+function sweepAttemptState(f: Pick<SourceFacts["sweep"], "lastSuccessAt" | "lastAttempt" | "live">): SweepAttemptState {
+  if (f.live === "here") return "live-here";
+  const a = f.lastAttempt;
+  if (!a) return "none";
+  if (a.finishedAt === undefined) return f.live === "elsewhere" ? "live-elsewhere" : "unfinished-dead";
+  const age = f.lastSuccessAt === undefined || a.startedAt > f.lastSuccessAt ? "newer" : "older";
+  // An outcome the store's schema does not know is a fault, read as `failed`.
+  const outcome = ENDED_OUTCOMES.find((o) => o === a.outcome) ?? "failed";
+  return `${outcome}/${age}`;
+}
+
+function sweepNoteText(note: SweepNote, a: SourceFacts["sweep"]["lastAttempt"], now: number): string {
+  const err = a?.error ? `: ${a.error}` : "";
+  const ago = a ? ageText(now - a.startedAt) : "";
+  switch (note) {
+    case "no-run-yet":
+      return "not recorded: no run yet";
+    case "in-flight":
+      return "a run is in flight";
+    case "in-flight-elsewhere":
+      return "a run is in flight in another process";
+    case "first-unfinished":
+      return `a run started ${ago} and never finished${err}`;
+    case "newest-unfinished":
+      return `the newest run started ${ago} and never finished${err}`;
+    case "no-good-run-newest":
+      return `no good run yet; the newest ${a?.outcome ?? "run"}${err}`;
+    case "ok":
+      return "ok";
+    case "pages":
+      return `${a!.pages} open plan${a!.pages === 1 ? "" : "s"}`;
+    case "partial":
+      return `partial${err}`;
+    case "failed-after":
+      return `the newest run failed ${ago}${err}`;
+    case "aborted-after":
+      return `the newest run was aborted ${ago}${err}`;
+    default: {
+      const never: never = note;
+      return never;
+    }
+  }
+}
+
 function sweepEntry(f: SourceFacts["sweep"], now: number): SourceEntry {
   const budget = { amberMs: NIGHTLY_AMBER_MS, redMs: NIGHTLY_RED_MS };
   const base = { id: "status-sweep" as const, name: "Status sweep result", feeds: "the Status and Respond tabs", clock: "nightly after the work map hour, or Run now", atLabel: "last good run", budget };
   const refresh: SourceRefresh = f.runnable ? { kind: "run", action: "status-sweep", label: "Run now" } : { kind: "text", text: f.off ? `off here: ${f.off}` : "the status run is off here" };
-  const running = f.running ? { running: true } : {};
-  const busy = f.busyWith ? `; a run for ${f.busyWith} is in flight` : "";
-  if (f.off && f.lastSuccessAt === undefined) return entry({ ...base, at: null, tone: "off", note: `not set up on this machine: ${f.off}`, refresh }, now);
-  const a = f.lastAttempt;
+  const key = sweepKey(f);
+  if (key === null) return entry({ ...base, at: null, tone: "off", note: `not set up on this machine: ${f.off}`, refresh }, now);
+  const rule = SWEEP_TABLE[key];
   const at = f.lastSuccessAt ?? null;
-  // An attempt with no end that is not running here was aborted or its process died: a fault.
-  const unfinished = !!a && a.finishedAt === undefined && !f.running;
-  const unfinishedText = unfinished ? `started ${ageText(now - a!.startedAt)} and never finished${a!.error ? `: ${a!.error}` : ""}` : "";
-  if (at === null) {
-    const note = f.running ? "a run is in flight" : unfinished ? `a run ${unfinishedText}` : a && a.finishedAt !== undefined ? `no good run yet; the newest ${a.outcome}${a.error ? `: ${a.error}` : ""}` : "not recorded: no run yet";
-    // A run that failed or never ended, and never succeeded, is a fault, not an unset source.
-    const fault = unfinished || (!!a && a.finishedAt !== undefined && a.outcome === "failed");
-    return entry({ ...base, at: null, tone: fault ? "amber" : "off", note: note + busy, refresh, ...running }, now);
-  }
-  const failed = !!a && a.finishedAt !== undefined && a.startedAt > at && a.outcome === "failed";
-  const partial = !!a && a.startedAt === at && a.outcome === "partial";
-  const parts: string[] = [];
-  if (f.running) parts.push("a run is in flight");
-  if (failed) parts.push(`the newest run failed ${ageText(now - a!.startedAt)}${a!.error ? `: ${a!.error}` : ""}`);
-  else if (unfinished) parts.push(`the newest run ${unfinishedText}`);
-  else if (partial) parts.push(`partial${a!.error ? `: ${a!.error}` : ""}`);
-  else if (a?.outcome === "success" && a.startedAt === at) parts.push(`${a.pages} open plan${a.pages === 1 ? "" : "s"}`);
-  if (a?.staleError) parts.push(`the Stale check could not be read: ${a.staleError}`);
+  const a = f.lastAttempt;
   const t = ageTone(at, now, budget);
-  return entry({ ...base, at, tone: failed || partial || unfinished ? worseTone(t, "amber") : t, note: (parts.join("; ") || "ok") + busy, refresh, ...running }, now);
+  const tone: SourceTone = rule.tone === "off" ? "off" : rule.tone === "amber" ? "amber" : rule.tone === "age" ? t : worseTone(t, "amber");
+  const parts = [sweepNoteText(rule.note, a, now)];
+  if (at !== null && a?.staleError) parts.push(`the Stale check could not be read: ${a.staleError}`);
+  const busy = f.busyWith ? `; a run for ${f.busyWith} is in flight` : "";
+  return entry({ ...base, at, tone, note: parts.join("; ") + busy, refresh, ...(f.live ? { running: true } : {}) }, now);
 }
 
 function jiraEntry(f: SourceFacts["jira"], now: number): SourceEntry {
@@ -318,21 +413,49 @@ function muninnEntry(f: SourceFacts["muninn"], now: number): SourceEntry {
   return entry({ ...base, at: f.start.at, tone: f.line?.restart ? "amber" : "good", note: from + line }, now);
 }
 
+// ── The repo sync row's table ─────────────────────────────────────────
+/** `SyncTone` in `src/sync/decide.ts`, restated so this module stays dependency-free. */
+export type RepoSyncTone = "ok" | "warn" | "bad" | "neutral";
+export type RepoSyncKey = `${"none" | "some"}/${RepoSyncTone}`;
+
+/**
+ * The row's tone from the ledger's last success (none | some) and /models'
+ * own `syncTone`: never a second classification of the ledger. `age` is the
+ * last success against REPO_SYNC_AMBER_MS / REPO_SYNC_RED_MS; `age+amber`
+ * is that, at least amber. A repo that has run is never `off`.
+ */
+export const REPO_SYNC_TABLE: Record<RepoSyncKey, { tone: "off" | "good" | "amber" | "age" | "age+amber"; note: "not-synced" | "label" | "label-no-good" | "label-error" }> = {
+  // `neutral` is `unknown`: no tick since boot.
+  "none/neutral": { tone: "off", note: "not-synced" },
+  // Running, deferred, transient: the card's ok, converging, nothing good recorded yet.
+  "none/ok": { tone: "good", note: "label-no-good" },
+  "none/warn": { tone: "amber", note: "label-error" },
+  "none/bad": { tone: "amber", note: "label-error" },
+  "some/neutral": { tone: "age", note: "label" },
+  "some/ok": { tone: "age", note: "label" },
+  "some/warn": { tone: "age+amber", note: "label-error" },
+  "some/bad": { tone: "age+amber", note: "label-error" },
+};
+
 function repoSyncEntry(f: SourceFacts["repoSync"], now: number): SourceEntry {
   const budget = { amberMs: REPO_SYNC_AMBER_MS, redMs: REPO_SYNC_RED_MS };
   const base = { id: "repo-sync" as const, name: "Repo sync", feeds: "this wiki's pages on both machines", clock: "every 15 minutes (SYNC_REPOS)", atLabel: "last sync", budget, refresh: { kind: "text" as const, text: "Sync now on /models" } };
   if (!f.repo) return entry({ ...base, at: null, tone: "off", note: "not set up on this machine: SYNC_REPOS does not cover this wiki" }, now);
   const l = f.ledger;
-  if (!l || l.lastRunMs === null) return entry({ ...base, at: null, tone: "off", note: `not recorded: ${f.repo} has not synced since this muninn started` }, now);
-  const bad = l.state === "error" || l.state === "blocked" || l.state === "conflict";
-  const t = ageTone(l.lastSuccessMs, now, budget);
-  const note = bad ? `${l.state}${l.lastError ? `: ${l.lastError}` : ""}` : l.state;
-  if (l.lastSuccessMs === null) {
-    // `decide.ts` (SyncState): only error and blocked are faults; the rest resolve themselves.
-    if (!bad) return entry({ ...base, at: null, tone: "off", note: `not recorded: ${f.repo} has no good sync yet (${l.state})` }, now);
-    return entry({ ...base, at: null, tone: "amber", note }, now);
-  }
-  return entry({ ...base, at: l.lastSuccessMs, tone: bad ? worseTone(t, "amber") : t, note }, now);
+  const key: RepoSyncKey = l ? `${l.lastSuccessMs === null ? "none" : "some"}/${l.syncTone}` : "none/neutral";
+  const rule = REPO_SYNC_TABLE[key];
+  const t = ageTone(l?.lastSuccessMs ?? null, now, budget);
+  const tone: SourceTone = rule.tone === "age" ? t : rule.tone === "age+amber" ? worseTone(t, "amber") : rule.tone;
+  const errText = l?.lastError && !l.label.includes(l.lastError) ? `: ${l.lastError}` : "";
+  const note =
+    rule.note === "not-synced" || !l
+      ? `not recorded: ${f.repo} has not synced since this muninn started`
+      : rule.note === "label-no-good"
+        ? `${l.label}; no good sync yet since this muninn started`
+        : rule.note === "label-error"
+          ? `${l.label}${errText}`
+          : l.label;
+  return entry({ ...base, at: l?.lastSuccessMs ?? null, tone, note }, now);
 }
 
 function indexEntry(f: SourceFacts["index"], now: number): SourceEntry {
