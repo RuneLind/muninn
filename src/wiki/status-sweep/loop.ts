@@ -5,11 +5,12 @@
  * readonly and the profile is not `nais`; a listed wiki that is not registered
  * or has a readonly root is skipped with a warning.
  *
- * Each tick reads every covered wiki's state and runs the due ones one after
- * another (the run gap in `run.ts` spaces their children), by the work map's
- * due rule (`workMapDue`): past `WORK_MAP_HOUR` (Europe/Oslo), no success in
- * the last 20 h, and fewer than two failed or aborted starts since the day's
- * hour; and no start of any outcome in the last 30 min.
+ * Each tick asks the run-spacing rule (`spacing.ts`) for each covered wiki in
+ * turn and runs the due ones one after another: `statusSweepDue` (no start of
+ * any outcome in the last 30 min, then the work map's `workMapDue`: past
+ * `WORK_MAP_HOUR` Europe/Oslo, no success in the last 20 h, fewer than two
+ * failed or aborted starts since the day's hour). A run in flight elsewhere,
+ * in this boot for another wiki or in another process, ends the tick.
  */
 
 import { statSync } from "node:fs";
@@ -19,50 +20,26 @@ import { createLoop, type LoopHandle } from "../../utils/loop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { getWikiRegistry } from "../registry-memo.ts";
 import { getWikiIndex } from "../store.ts";
-import { workMapDue } from "../work-map/loop.ts";
-import type { WorkMapState } from "../work-map/state.ts";
 import {
   abortStatusSweepRuns,
   armStatusSweepRuns,
+  decideStatusSweepRequest,
   OPEN_PLAN_STATUSES,
   startStatusSweepRun,
   statusSweepCoverage,
   statusSweepOff,
   type StatusSweepDeps,
 } from "./run.ts";
-import { fileStatusSweepStore, type StatusSweepState } from "./state.ts";
+import { fileStatusSweepStore } from "./state.ts";
+
+export { STATUS_SWEEP_RESTART_SPACING_MS, statusSweepDue } from "./spacing.ts";
 
 const log = getLog("wiki", "status-sweep");
 
-/** How often the loop checks whether a wiki is due; a check reads two small files. */
+/** How often the loop checks whether a wiki is due; a check reads each listed wiki's small state file. */
 export const STATUS_SWEEP_TICK_MS = 10 * 60_000;
 /** The first check after boot. */
 export const STATUS_SWEEP_FIRST_DELAY_MS = 2 * 60_000;
-
-/** No new start this soon after the last one, whatever its outcome. A
- *  `--watch` restart leaves the run's child running with its start recorded,
- *  and the next boot's first check comes 2 min later; each start spends ~400
- *  GraphQL calls. (The next child for any wiki first kills that leftover
- *  child: `run.ts`.) */
-export const STATUS_SWEEP_RESTART_SPACING_MS = 30 * 60_000;
-
-/**
- * Is `state`'s wiki due? Not within `STATUS_SWEEP_RESTART_SPACING_MS` of the
- * last start; otherwise the work map's due rule, with a success or partial run
- * `ok` and a failed or aborted one `failed`: an aborted start spent its GitHub
- * calls as a failure does, so both share the two-a-day cap.
- */
-export function statusSweepDue(state: StatusSweepState | null, nowMs: number, hour: number): { due: boolean; why: string } {
-  const lastStart = state?.attempts.reduce((max, a) => Math.max(max, a.startedAt), -Infinity) ?? -Infinity;
-  // Either side of now: a start in the future (the clock moved back) holds no longer than the spacing.
-  if (Math.abs(nowMs - lastStart) < STATUS_SWEEP_RESTART_SPACING_MS) return { due: false, why: "a run started in the last 30 min" };
-  const asWorkMap: WorkMapState | null = state && {
-    wiki: state.wiki,
-    ...(state.lastSuccessAt !== undefined ? { lastSuccessAt: state.lastSuccessAt } : {}),
-    attempts: state.attempts.map((a) => ({ at: a.startedAt, outcome: a.outcome === "success" || a.outcome === "partial" ? ("ok" as const) : ("failed" as const) })),
-  };
-  return workMapDue(asWorkMap, nowMs, hour);
-}
 
 /** Is there a regular file at `abs`? A directory is not the script. */
 export function isRegularFile(abs: string): boolean {
@@ -147,9 +124,15 @@ export function startStatusSweepLoop(
     run: async (signal) => {
       for (const wiki of wikis) {
         if (signal.aborted) return;
-        if (!statusSweepDue(await deps.store.read(wiki), deps.now(), deps.config.hour).due) continue;
+        // A `--watch` restart leaves its run's child running with its start
+        // recorded; the next boot's first tick comes 2 min later. Whichever run
+        // of this process first reaches its spawn check (a due wiki here, or a
+        // Run now) kills that child before its own starts (`spacing.ts`, row 7).
+        const d = await decideStatusSweepRequest({ kind: "tick", wiki }, deps);
+        if (d.verdict === "not-due") continue;
+        // A run in flight for another wiki, here or in another process: the next tick tries again.
+        if (d.verdict === "busy" || d.verdict === "cooldown") return;
         const started = startStatusSweepRun(wiki, deps, signal);
-        // A Run now for another wiki holds the single flight: the next tick tries again.
         if ("busy" in started) return;
         await started.flight.promise;
       }

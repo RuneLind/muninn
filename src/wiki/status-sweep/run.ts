@@ -12,11 +12,12 @@
  * had 5 searches refused for the rate limit). The gap does not cover a `gh`
  * call outside muninn.
  *
- * The gap and the flight live in memory, and a `bun --watch` restart re-boots
- * the process in place with no exit hook, so the child it had keeps running
- * with no parent run. The start record therefore carries the child's process
- * group, and before any child starts a group an unfinished record names that
- * is still alive is killed and its record ended (`stopOrphanedChildren`).
+ * When a child may start — the gap, a child an earlier boot left running
+ * (a `bun --watch` restart re-boots in place with no exit hook), another
+ * process's child, the clock moved back — is one rule, the state table in
+ * `spacing.ts`. The route and the loop ask it before a run starts; the run
+ * asks it again just before its child, and only there kills or ends what an
+ * earlier boot left behind and waits out the gap.
  *
  * The child is `bun --no-env-file <bin> --json --write-facts --wiki <root>
  * --wiki-name <name> --muninn <this instance> [--jira-dir <dir>] <pages>`, in
@@ -34,22 +35,22 @@ import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import { stampInterpreterArgv } from "../stamp-roots.ts";
 import { firstLine, readSweepEnding } from "./parse.ts";
-import type { StatusSweepAttempt, StatusSweepStore } from "./state.ts";
+import {
+  __resetStatusSweepSpacingForTest,
+  decideStatusSweepStart,
+  STATUS_SWEEP_BOOT,
+  STATUS_SWEEP_RUN_GAP_MS,
+  STATUS_SWEEP_TIMEOUT_MS,
+  type StatusSweepDecision,
+  type StatusSweepLeftover,
+  type StatusSweepOwner,
+  type StatusSweepRequest,
+} from "./spacing.ts";
+import type { StatusSweepAttempt, StatusSweepState, StatusSweepStore } from "./state.ts";
+
+export { STATUS_SWEEP_ORPHAN_TRUST_MS, STATUS_SWEEP_RUN_GAP_MS, STATUS_SWEEP_TIMEOUT_MS } from "./spacing.ts";
 
 const log = getLog("wiki", "status-sweep");
-
-/** One run's wall clock. Measured 2026-12-12, read-only over every open plan:
- *  mimir 72 pages in 98 s, melosys-kode-wiki 53 in 165 s. */
-export const STATUS_SWEEP_TIMEOUT_MS = 15 * 60_000;
-
-/** The least time between one child's end and the next child's start, across
- *  wikis: one of GitHub's search windows (a minute), so a run does not start
- *  inside the last run's searches. */
-export const STATUS_SWEEP_RUN_GAP_MS = 60_000;
-
-/** How far from its start an unfinished attempt's pgid is still trusted: the
- *  timeout plus a margin. Past it the pid may name an unrelated process. */
-export const STATUS_SWEEP_ORPHAN_TRUST_MS = STATUS_SWEEP_TIMEOUT_MS + 5 * 60_000;
 
 /** The nightly run and Run now both write the facts file (D3, ruled yes). */
 export const STATUS_SWEEP_WRITE_FACTS = true;
@@ -98,10 +99,14 @@ export interface StatusSweepDeps {
   interpreter?: string[];
   /** Wait `ms`, or less when `signal` aborts; default a timer. The run gap uses it. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Process probes for the run-spacing rule; default `kill(…, 0)`. */
+  groupAlive?: (pgid: number) => boolean;
+  pidAlive?: (pid: number) => boolean;
 }
 
-/** Is a process group with this id alive and ours to signal? */
-function groupAlive(pgid: number): boolean {
+/** Does a process group with this id have a member this process may signal?
+ *  EPERM is gone too: a zombie leader no one reaps answers so, and spends nothing. */
+export function groupAlive(pgid: number): boolean {
   try {
     process.kill(-pgid, 0);
     return true;
@@ -110,42 +115,19 @@ function groupAlive(pgid: number): boolean {
   }
 }
 
-/**
- * Kill the group of any child an earlier boot of this process left running
- * (an unfinished attempt with a `pgid`, started within the trust window, whose
- * group is alive), end its attempt as `aborted`, and count the gap from then.
- * Killed rather than waited for: the orphan has lost its timeout and its
- * abort, and its result can no longer be recorded, so only a kill bounds it.
- */
-async function stopOrphanedChildren(deps: StatusSweepDeps): Promise<void> {
-  for (const wiki of new Set(deps.config.wikis.map((w) => w.toLowerCase()))) {
-    let state: Awaited<ReturnType<StatusSweepStore["read"]>>;
-    try {
-      state = await deps.store.read(wiki);
-    } catch {
-      continue;
-    }
-    for (const a of state?.attempts ?? []) {
-      if (a.finishedAt !== undefined || a.pgid === undefined) continue;
-      if (Math.abs(deps.now() - a.startedAt) > STATUS_SWEEP_ORPHAN_TRUST_MS || !groupAlive(a.pgid)) continue;
-      log.warn("Status run: killing the sweep an earlier boot left running for {wiki} (group {pgid})", { wiki, pgid: a.pgid });
-      try {
-        process.kill(-a.pgid, "SIGKILL");
-      } catch {
-        /* already gone */
-      }
-      // A killed leader stays a zombie until reaped; its group spends no call, so the wait is bounded.
-      for (let i = 0; i < 50 && groupAlive(a.pgid); i++) await Bun.sleep(100);
-      const { pgid: _pgid, ...ended } = a;
-      try {
-        await deps.store.record(state!.wiki, { ...ended, finishedAt: deps.now(), error: "left running by an earlier boot; its process group was killed" }, undefined);
-      } catch (err) {
-        log.warn("Status run: could not store {wiki}'s ended start: {error}", { wiki, error: err instanceof Error ? err.message : String(err) });
-      }
-      lastChildEndedAt = deps.now();
-    }
+/** Is there a process with this pid? EPERM counts as alive: a pid of another
+ *  user exists, and its owner is unknown, so its child is never killed. */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }
+
+/** This process, as start records name it. */
+const SELF: StatusSweepOwner = { pid: process.pid, boot: STATUS_SWEEP_BOOT };
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -286,7 +268,72 @@ export function __resetStatusSweepRunsForTest(): void {
   inFlight = null;
   lastChildEndedAt = null;
   runsAbort = new AbortController();
+  __resetStatusSweepSpacingForTest();
 }
+
+/** Every listed wiki's state, and `wiki`'s when it is not listed. A state that
+ *  cannot be read counts as none. */
+async function readStates(wiki: string, deps: StatusSweepDeps): Promise<{ wiki: string; state: StatusSweepState | null }[]> {
+  const names = [...new Set([...deps.config.wikis, wiki].map((w) => w.toLowerCase()))];
+  return Promise.all(names.map(async (name) => ({ wiki: name, state: await deps.store.read(name).catch(() => null) })));
+}
+
+/**
+ * The run-spacing rule (`spacing.ts`) for `request`, against the stored
+ * attempts, this boot's flight and live probes. It only decides: the kills,
+ * endings and waits of a `start` happen in the run.
+ */
+export async function decideStatusSweepRequest(request: StatusSweepRequest, deps: StatusSweepDeps): Promise<StatusSweepDecision> {
+  const states = await readStates(request.wiki, deps);
+  return decideStatusSweepStart(request, {
+    now: deps.now(),
+    self: SELF,
+    flight: request.kind === "spawn" ? null : statusSweepInFlight(),
+    states,
+    lastChildEndedAt,
+    hour: deps.config.hour,
+    groupAlive: deps.groupAlive ?? groupAlive,
+    pidAlive: deps.pidAlive ?? pidAlive,
+  });
+}
+
+/** Kill (rows 7) and end (rows 7-8) what the decision names; the gap counts from now. */
+async function settleLeftovers(kill: readonly StatusSweepLeftover[], end: readonly StatusSweepLeftover[], deps: StatusSweepDeps): Promise<void> {
+  const alive = deps.groupAlive ?? groupAlive;
+  for (const l of kill) {
+    const pgid = l.attempt.pgid as number; // only a leftover with a live group is killed
+    log.warn("Status run: killing the sweep {situation} left running for {wiki} (group {pgid})", {
+      situation: l.situation === "orphan" ? "an earlier boot" : "a process now gone",
+      wiki: l.wiki,
+      pgid,
+    });
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+    // A killed leader stays a zombie until reaped (EPERM, read as gone); the wait is bounded.
+    for (let i = 0; i < 50 && alive(pgid); i++) await Bun.sleep(100);
+  }
+  const killed = new Set(kill);
+  for (const l of [...kill, ...end]) {
+    const { pgid: _pgid, owner: _owner, ...rest } = l.attempt;
+    const error = killed.has(l)
+      ? l.situation === "orphan"
+        ? "left running by an earlier boot; its process group was killed"
+        : "left running by a process now gone; its process group was killed"
+      : "its run ended without recording an end; ended when a later run found its group gone";
+    try {
+      await deps.store.record(l.wiki, { ...rest, finishedAt: deps.now(), error }, undefined);
+    } catch (err) {
+      log.warn("Status run: could not store {wiki}'s ended start: {error}", { wiki: l.wiki, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  lastChildEndedAt = deps.now();
+}
+
+/** At most this many spawn checks per run: a kill, a wait and the start take three. */
+const SPAWN_CHECKS = 5;
 
 /**
  * Start a run for `wiki`, or join the one in flight for it. A run in flight for
@@ -338,18 +385,28 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
   // The script takes no empty page list (exit 2): nothing to sweep is a success with no result.
   if (pages.length === 0) return record({ outcome: "success", pages: 0 }, null);
 
-  await stopOrphanedChildren(deps);
-  // Clamped to the gap: a clock moved back must not hold the flight for longer.
-  const gap = lastChildEndedAt === null ? 0 : Math.min(STATUS_SWEEP_RUN_GAP_MS, STATUS_SWEEP_RUN_GAP_MS - (deps.now() - lastChildEndedAt));
-  if (gap > 0) {
-    log.info("Status run for {wiki}: waiting {seconds} s after the last run", { wiki: entry.name, seconds: Math.ceil(gap / 1000) });
-    await (deps.sleep ?? abortableSleep)(gap, signal);
+  // The run-spacing rule's spawn check (`spacing.ts`), again after every kill and wait.
+  for (let check = 0; ; check++) {
+    if (check === SPAWN_CHECKS) return { outcome: "refused", reason: "the run spacing did not settle" };
+    const d = await decideStatusSweepRequest({ kind: "spawn", wiki: entry.name }, deps);
+    if (d.verdict === "busy") {
+      log.info("Status run for {wiki}: a run for {other} is in flight in another process", { wiki: entry.name, other: d.running.wiki });
+      return { outcome: "refused", reason: `a status run for ${d.running.wiki} is in flight in another process` };
+    }
+    if (d.verdict !== "start") return { outcome: "refused", reason: "the run spacing refused the start" };
+    if (d.kill.length > 0 || d.end.length > 0) {
+      await settleLeftovers(d.kill, d.end, deps);
+      continue;
+    }
+    if (d.waitMs <= 0) break;
+    log.info("Status run for {wiki}: waiting {seconds} s after the last run", { wiki: entry.name, seconds: Math.ceil(d.waitMs / 1000) });
+    await (deps.sleep ?? abortableSleep)(Math.min(d.waitMs, STATUS_SWEEP_RUN_GAP_MS), signal);
+    if (signal.aborted) return { outcome: "aborted" };
   }
-  if (signal.aborted) return { outcome: "aborted" };
   // The start, recorded before the child spends any GitHub call: a run stopped
   // or killed from here on leaves it, so the due rule counts the start.
   try {
-    await deps.store.record(entry.name, { startedAt, outcome: "aborted", pages: pages.length }, undefined);
+    await deps.store.record(entry.name, { startedAt, outcome: "aborted", pages: pages.length, owner: SELF }, undefined);
   } catch (err) {
     log.warn("Status run: could not store {wiki}'s start: {error}", { wiki: entry.name, error: err instanceof Error ? err.message : String(err) });
   }
@@ -368,7 +425,7 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
       signal,
       quietTimeout: true,
       onSpawn: (pid) => {
-        spawned = deps.store.record(entry.name, { startedAt, outcome: "aborted", pages: pages.length, pgid: pid }, undefined).catch(() => undefined);
+        spawned = deps.store.record(entry.name, { startedAt, outcome: "aborted", pages: pages.length, pgid: pid, owner: SELF }, undefined).catch(() => undefined);
       },
     });
   } catch (err) {
@@ -380,7 +437,8 @@ async function runOnce(wiki: string, startedAt: number, deps: StatusSweepDeps, s
     }
     let error: string;
     if (err instanceof ProcTimeoutError) {
-      // What the child wrote to stderr before the kill, so a hung run says where it was.
+      // The first line the child wrote to stderr before the kill: it tells where
+      // the run started (its first step), not where it hung.
       const said = firstLine(err.stderr);
       error = `the sweep timed out after ${Math.round(timeoutMs / 1000)} s${said ? `: ${said}` : ""}`;
     } else error = `the sweep could not start: ${err instanceof Error ? err.message : String(err)}`;

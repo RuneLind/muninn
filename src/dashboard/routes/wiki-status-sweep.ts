@@ -9,14 +9,18 @@
  *    sweep JSON (null when there is none). `running` (`{wiki, startedAt}`) is
  *    present only while THIS wiki's run is in flight; `busyWith` names the
  *    other wiki whose run is in flight, which a POST for this one would meet
- *    with 409. At most one of the two is present. A file read: no spawn, no
- *    GitHub.
+ *    with 409. A run in flight in another process on this machine counts too
+ *    (the run-spacing rule, `spacing.ts`). At most one of the two is present.
+ *    File reads and `kill(…, 0)` probes: no spawn, no write, no GitHub.
  *  - `POST /api/wiki/status-sweep/run?wiki=[&force=1]` — starts a run and
  *    answers 202 at once (a run takes minutes). The checks, in order: a JSON
  *    request (415), the readonly instance (403), the wiki (400/404), a readonly
  *    root (403 `{error, readonly: true}`), the off gates and the list (403),
- *    a run in flight (202 joined for this wiki, 409 for another), and a
- *    10-minute cooldown after the last run (429) unless `force=1`. A 202 means
+ *    then the run-spacing rule (`spacing.ts`): a run in flight (202 joined for
+ *    this wiki's run in this process; 409 for another wiki's, or any run of
+ *    another process) and a 10-minute cooldown after the wiki's last start
+ *    (429, a start in the future counted from when it was first seen) unless
+ *    `force=1`. A 202 means
  *    the run is in flight, not that its child has started: the child starts
  *    no sooner than `STATUS_SWEEP_RUN_GAP_MS` (60 s) after the last child
  *    ended, so it may start up to 60 s after the 202. The run is in flight
@@ -29,15 +33,13 @@ import { getLog } from "../../logging.ts";
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "../../wiki/readonly.ts";
 import { resolveWikiRequest } from "../../wiki/registry.ts";
 import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
-import { startStatusSweepRun, statusSweepInFlight, statusSweepRunnable, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+import { decideStatusSweepRequest, startStatusSweepRun, statusSweepInFlight, statusSweepRunnable, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+
+export { STATUS_SWEEP_RUN_COOLDOWN_MS } from "../../wiki/status-sweep/spacing.ts";
 import { requireJsonRequest } from "./json-request.ts";
 import { readonlyRefusal } from "./route-utils.ts";
 
 const log = getLog("dashboard", "wiki-status-sweep");
-
-/** Run now's cooldown: a POST under this long after the start of the last run,
- *  whatever its outcome, needs `force=1`. */
-export const STATUS_SWEEP_RUN_COOLDOWN_MS = 10 * 60_000;
 
 function resolve(c: Context, deps: StatusSweepDeps) {
   return resolveWikiRequest([...deps.registry()], c.req.query("wiki"), c.req.query("bot"), undefined).entry;
@@ -51,16 +53,18 @@ export function registerWikiStatusSweepRoutes(app: Hono, config: Config, depsFor
     if (!entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const configured = !!deps.config.bin && deps.config.wikis.length > 0;
     const gate = statusSweepRunnable(entry.name, deps);
-    const flight = statusSweepInFlight();
-    const mine = !!flight && flight.wiki.toLowerCase() === entry.name.toLowerCase();
+    // Who runs now: the spacing rule's answer to a forced Run now, which only decides.
+    const d = await decideStatusSweepRequest({ kind: "run-now", wiki: entry.name, force: true }, deps);
+    const running = d.verdict === "join" ? statusSweepInFlight() : d.verdict === "busy" ? d.running : null;
+    const mine = !!running && running.wiki.toLowerCase() === entry.name.toLowerCase();
     return c.json({
       wiki: entry.name,
       configured,
       ...(gate.ok ? {} : { off: gate.reason }),
       state: await deps.store.read(entry.name),
       result: await deps.store.readResult(entry.name),
-      ...(flight && mine ? { running: flight } : {}),
-      ...(flight && !mine ? { busyWith: flight.wiki } : {}),
+      ...(running && mine ? { running } : {}),
+      ...(running && !mine ? { busyWith: running.wiki } : {}),
     });
   });
 
@@ -79,21 +83,12 @@ export function registerWikiStatusSweepRoutes(app: Hono, config: Config, depsFor
     }
     const gate = statusSweepRunnable(entry.name, deps);
     if (!gate.ok) return c.json({ error: gate.reason, off: true }, 403);
-    const running = statusSweepInFlight();
-    if (running) {
-      if (running.wiki.toLowerCase() === entry.name.toLowerCase()) return c.json({ joined: true, startedAt: running.startedAt }, 202);
-      return c.json({ error: `a status run for ${running.wiki} is in flight`, running }, 409);
+    const d = await decideStatusSweepRequest({ kind: "run-now", wiki: entry.name, force: c.req.query("force") === "1" }, deps);
+    if (d.verdict === "busy") return c.json({ error: `a status run for ${d.running.wiki} is in flight`, running: d.running }, 409);
+    if (d.verdict === "cooldown") {
+      return c.json({ error: "a status run started less than 10 minutes ago", lastStartedAt: d.lastStartedAt, retryAfterMs: d.retryAfterMs }, 429);
     }
-    if (c.req.query("force") !== "1") {
-      const last = (await deps.store.read(entry.name))?.attempts[0];
-      const now = deps.now();
-      if (last && now - last.startedAt < STATUS_SWEEP_RUN_COOLDOWN_MS) {
-        return c.json(
-          { error: "a status run started less than 10 minutes ago", lastStartedAt: last.startedAt, retryAfterMs: STATUS_SWEEP_RUN_COOLDOWN_MS - (now - last.startedAt) },
-          429,
-        );
-      }
-    }
+    // "join" and "start" both go through the single flight, which joins or starts.
     const started = startStatusSweepRun(entry.name, deps);
     if ("busy" in started) return c.json({ error: `a status run for ${started.busy.wiki} is in flight`, running: started.busy }, 409);
     started.flight.promise.catch(() => {});

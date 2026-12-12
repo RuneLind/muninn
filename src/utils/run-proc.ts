@@ -57,7 +57,8 @@ export interface RunProcOptions {
    *  loop's `stop()` passes its signal here. */
   signal?: AbortSignal;
   /** Called with the child's pid as soon as it is spawned (with
-   *  `processGroup`, also its process group id), so a caller can record it. */
+   *  `processGroup`, also its process group id), so a caller can record it.
+   *  A throw is logged and ignored: the child keeps its timeout and abort. */
   onSpawn?: (pid: number) => void;
 }
 
@@ -249,11 +250,17 @@ export async function runProc(
     installGroupHooks();
     liveGroups.add(proc.pid);
   }
-  opts.onSpawn?.(proc.pid);
   void proc.exited.then(() => {
     exited = true;
     liveGroups.delete(proc.pid);
   });
+  // Wrapped: a throw here would leave runProc before the timeout is armed, and
+  // the child with no bound.
+  try {
+    opts.onSpawn?.(proc.pid);
+  } catch (err) {
+    log.warn("{label}: onSpawn threw: {error}", { label, error: err instanceof Error ? err.message : String(err) });
+  }
 
   const stderrSoFar = { text: "" };
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined;

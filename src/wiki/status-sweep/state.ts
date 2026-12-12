@@ -12,7 +12,10 @@
  * starts, and its ending replaces it (same `startedAt`). A run that never
  * ends — stopped at shutdown, or the process killed — leaves it, so the due
  * rule counts that start without a write at stop. Once the child is spawned
- * the attempt is recorded again with its `pgid`.
+ * the attempt is recorded again with its `pgid`. Every start carries its
+ * `owner` (pid and boot), which the run-spacing rule reads (`spacing.ts`).
+ * There is one row per `startedAt`: a write replaces every row with its
+ * `startedAt`, except that an unfinished write never replaces an ending.
  *
  * Both are written through a temp file and a rename.
  */
@@ -40,6 +43,10 @@ const attemptSchema = z.object({
    *  group, recorded once it is spawned. A later boot kills a group still
    *  alive (`run.ts`). */
   pgid: z.number().optional(),
+  /** On an unfinished attempt: the process that started it (`process.pid`)
+   *  and that process's boot (a random id per module load), so a later boot
+   *  tells its own orphan from another live process's child (`spacing.ts`). */
+  owner: z.object({ pid: z.number(), boot: z.string() }).optional(),
 });
 
 const stateSchema = z.object({
@@ -64,8 +71,9 @@ export interface StatusSweepStore {
    * Record one run's attempt. `result` is the sweep's stdout to keep (a
    * success or partial run); `undefined` keeps the stored one (a failure, or
    * the `aborted` attempt a run records before its child starts); `null`
-   * removes it (a run that had no page to sweep). An attempt replaces an
-   * `aborted` one with the same `startedAt`: the run that recorded it ended.
+   * removes it (a run that had no page to sweep). An attempt replaces every
+   * row with its `startedAt`, so two writers ending one start leave one row;
+   * an unfinished attempt is dropped when that start already has an ending.
    */
   record(wiki: string, attempt: StatusSweepAttempt, result: string | null | undefined): Promise<StatusSweepState>;
 }
@@ -120,8 +128,9 @@ export function fileStatusSweepStore(dir: string = STATUS_SWEEP_STATE_DIR): Stat
       const key = wiki.toLowerCase();
       const run = (chains.get(key) ?? Promise.resolve()).then(async () => {
         const prev = (await read(wiki)) ?? { wiki, attempts: [] };
+        if (attempt.finishedAt === undefined && prev.attempts.some((a) => a.startedAt === attempt.startedAt && a.finishedAt !== undefined)) return prev;
         const ok = attempt.outcome === "success" || attempt.outcome === "partial";
-        const older = prev.attempts.filter((a) => !(a.outcome === "aborted" && a.startedAt === attempt.startedAt));
+        const older = prev.attempts.filter((a) => a.startedAt !== attempt.startedAt);
         const next: StatusSweepState = {
           wiki,
           ...(ok ? { lastSuccessAt: attempt.startedAt } : prev.lastSuccessAt !== undefined ? { lastSuccessAt: prev.lastSuccessAt } : {}),

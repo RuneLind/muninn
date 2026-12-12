@@ -288,6 +288,23 @@ describe("runProc: the timeout's kill", () => {
     expect(Number(res.stdout.trim())).toBe(pids[0]!);
   });
 
+  test("onSpawn that throws: the child keeps its timeout and is killed by it", async () => {
+    let pid = 0;
+    const t0 = performance.now();
+    const err = await runProc(["sleep", "30"], 300, "throws", {
+      processGroup: true,
+      killGraceMs: 100,
+      onSpawn: (p) => {
+        pid = p;
+        throw new Error("record failed");
+      },
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(ProcTimeoutError);
+    expect(performance.now() - t0).toBeLessThan(5_000);
+    await Bun.sleep(50);
+    expect(alive(pid)).toBe(false);
+  });
+
   test("cwd: the child runs where it is told", async () => {
     const dir = testTempDirSync(path.join(tmpdir(), "run-proc-cwd-"));
     try {

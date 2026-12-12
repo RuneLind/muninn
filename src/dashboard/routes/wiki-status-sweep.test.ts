@@ -14,7 +14,7 @@ import type { Config } from "../../config.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
 import type { WikiRegistryEntry } from "../../wiki/registry.ts";
-import { __resetStatusSweepRunsForTest, statusSweepInFlight, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
+import { __resetStatusSweepRunsForTest, startStatusSweepRun, statusSweepInFlight, type StatusSweepDeps } from "../../wiki/status-sweep/run.ts";
 import { fileStatusSweepStore } from "../../wiki/status-sweep/state.ts";
 import { registerWikiStatusSweepRoutes, STATUS_SWEEP_RUN_COOLDOWN_MS } from "./wiki-status-sweep.ts";
 
@@ -191,5 +191,53 @@ describe("POST /api/wiki/status-sweep/run", () => {
     const { body } = await s.get("wiki=mimir");
     expect(body.state).toMatchObject({ attempts: [{ outcome: "failed", error: "the sweep exited 2" }] });
     expect(body.result).toBeNull();
+  });
+
+  // Defect 3 (class check): a start in the future (the clock moved back).
+  test("a start in the future holds Run now for at most the cooldown, counted from when it is first seen", async () => {
+    // The run then waits out the gap from that future end: a sleep that moves the clock.
+    let t = NOW;
+    const s = await setup({ over: { now: () => t, sleep: async (ms) => void (t += ms) } });
+    await s.deps.store.record("mimir", { startedAt: NOW + 60 * 60_000, finishedAt: NOW + 61 * 60_000, outcome: "failed", error: "x", pages: 1 }, undefined);
+    const first = await s.post("wiki=mimir");
+    expect(first.status).toBe(429);
+    expect(((await first.json()) as { retryAfterMs: number }).retryAfterMs).toBe(STATUS_SWEEP_RUN_COOLDOWN_MS);
+    t = NOW + STATUS_SWEEP_RUN_COOLDOWN_MS + 60_000;
+    expect((await s.post("wiki=mimir")).status).toBe(202);
+    await s.settle();
+    expect(((await s.get("wiki=mimir")).body.state as { attempts: { outcome: string }[] }).attempts[0]?.outcome).toBe("success");
+  });
+
+  test("a run in flight is matched to the wiki case-insensitively", async () => {
+    const s = await setup({ gated: true });
+    const started = startStatusSweepRun("MIMIR", s.deps);
+    expect("flight" in started).toBe(true);
+    const mine = (await s.get("wiki=mimir")).body;
+    expect(mine.running).toEqual({ wiki: "MIMIR", startedAt: NOW });
+    expect(mine.busyWith).toBeUndefined();
+    const again = await s.post("wiki=mimir");
+    expect(again.status).toBe(202);
+    expect(await again.json()).toEqual({ joined: true, startedAt: NOW });
+    expect((await s.get("wiki=kode")).body.busyWith).toBe("MIMIR");
+    await s.go();
+    await s.settle();
+  });
+
+  test("another live process's run: the GET names it and a POST answers 409; nothing is killed", async () => {
+    const other = Bun.spawn(["sleep", "30"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
+    try {
+      const s = await setup();
+      await s.deps.store.record("kode", { startedAt: NOW - 60_000, outcome: "aborted", pages: 1, pgid: other.pid, owner: { pid: other.pid, boot: "theirs" } }, undefined);
+      expect((await s.get("wiki=kode")).body.running).toEqual({ wiki: "kode", startedAt: NOW - 60_000 });
+      expect((await s.get("wiki=mimir")).body.busyWith).toBe("kode");
+      const res = await s.post("wiki=mimir");
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ running: { wiki: "kode", startedAt: NOW - 60_000 } });
+      expect(statusSweepInFlight()).toBeNull();
+      expect(other.killed).toBe(false);
+      expect(other.exitCode).toBeNull();
+    } finally {
+      other.kill("SIGKILL");
+    }
   });
 });

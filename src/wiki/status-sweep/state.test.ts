@@ -73,3 +73,20 @@ test("an aborted start does not move the last success, and the run's ending repl
   await store.record("w", { startedAt: 30, outcome: "aborted", pages: 3 }, undefined);
   expect((await fileStatusSweepStore(dir).read("w"))?.attempts[0]).toEqual({ startedAt: 30, outcome: "aborted", pages: 3 });
 });
+
+// Defect 2 (class check): two writers ending one start leave one row.
+test("one row per start: a second ending for a startedAt replaces the first, and a late unfinished write never replaces an ending", async () => {
+  const dir = await testTempDir(path.join(tmpdir(), "status-sweep-state-"));
+  const store = fileStatusSweepStore(dir);
+  await store.record("w", { startedAt: 40, outcome: "aborted", pages: 3, owner: { pid: 1, boot: "b" } }, undefined);
+  // The owner's own ending, then another writer's: one row, the last.
+  await store.record("w", attempt(40, "failed", { error: "timed out" }), undefined);
+  const both = await store.record("w", attempt(40, "aborted", { error: "killed by a later boot" }), undefined);
+  expect(both.attempts.map((a) => [a.startedAt, a.outcome])).toEqual([[40, "aborted"]]);
+  const twice = await store.record("w", attempt(40, "success"), "{}");
+  expect(twice.attempts.map((a) => [a.startedAt, a.outcome])).toEqual([[40, "success"]]);
+  // The start with its pgid, landing after the ending (a slow onSpawn write): dropped.
+  const late = await store.record("w", { startedAt: 40, outcome: "aborted", pages: 3, pgid: 9 }, undefined);
+  expect(late.attempts).toEqual([attempt(40, "success")]);
+  expect((await fileStatusSweepStore(dir).read("w"))?.attempts).toEqual([attempt(40, "success")]);
+});
