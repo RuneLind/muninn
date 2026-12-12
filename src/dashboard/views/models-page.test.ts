@@ -61,3 +61,80 @@ async function renderMachineCard(machine: Record<string, unknown>): Promise<stri
   run({ getElementById: () => body }, esc, { machine: { hostname: "h", schedulerEnabled: true, wikiWriteOwner: true, bots: [], wikis: [], wikisKnown: true, readonlyRootsUnmatched: [], ...machine } });
   return body.innerHTML;
 }
+
+/**
+ * The Sources card's re-read loop, run from the page's own inline script with a fake clock
+ * and a `/api/wiki/sources/overview` that never answers: the read is aborted at the table's
+ * 30 s bound as a failed one, and the card reads again on row 6's 15 s.
+ */
+test("/models' Sources card aborts a read that never answers and reads again", async () => {
+  const html = await renderModelsPage();
+  const block = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)]
+    .map((m) => m[1] as string)
+    .find((b) => b.includes("function loadSources("))!;
+  const from = block.indexOf("var decideSourcesRefresh");
+  const to = block.indexOf("var SOURCE_RUN_PATH");
+  expect(from).toBeGreaterThan(-1);
+  expect(to).toBeGreaterThan(from);
+  let now = 1_000_000;
+  let timers: { at: number; fn: () => void; id: number }[] = [];
+  let nextId = 1;
+  /** When each read was sent, and when it was aborted (null: not, or sent without a signal). */
+  const reads: { sentAt: number; abortedAt: number | null }[] = [];
+  const fakeFetch = (_url: string, init?: { signal?: AbortSignal }) => {
+    const read = { sentAt: now, abortedAt: null as number | null };
+    reads.push(read);
+    return new Promise((_r, reject) =>
+      init?.signal?.addEventListener("abort", () => {
+        read.abortedAt = now;
+        reject(new Error("aborted"));
+      }),
+    );
+  };
+  const run = new Function(
+    "document",
+    "esc",
+    "fetch",
+    "setTimeout",
+    "clearTimeout",
+    "Date",
+    block.slice(from, to) + "\nreturn refreshSourcesCard;",
+  );
+  const refresh = run(
+    { visibilityState: "visible", getElementById: () => null },
+    (v: unknown) => String(v),
+    fakeFetch,
+    (fn: () => void, ms: number) => (timers.push({ at: now + ms, fn, id: nextId }), nextId++),
+    (id: number) => (timers = timers.filter((t) => t.id !== id)),
+    { now: () => now },
+  ) as (trigger: string) => void;
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  const advance = async (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      await settle();
+      const due = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      now = due.at;
+      timers = timers.filter((t) => t !== due);
+      due.fn();
+    }
+    now = end;
+    await settle();
+  };
+  refresh("mount");
+  await advance(0);
+  const start = now;
+  await advance(44_999);
+  expect(reads.length).toBe(1); // aborted at 30 s and counted failed: row 6's 15 s, not the 60 s idle read
+  await advance(1);
+  expect(reads.length).toBe(2);
+  expect(reads[0]!.abortedAt).toBe(start + 30_000); // not at 29.999 s
+  expect(reads[1]!.abortedAt).toBeNull();
+  refresh("reload"); // a forced read replaces the one in flight, and aborts it
+  await advance(0);
+  expect(reads.length).toBe(3);
+  expect(reads[1]!.abortedAt).toBe(now);
+});

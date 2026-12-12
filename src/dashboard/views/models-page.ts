@@ -1188,7 +1188,8 @@ export async function renderModelsPage(): Promise<string> {
     // When to read again is the /wiki card's table (sources-refresh.ts), carried here whole.
     var decideSourcesRefresh = ${decideSourcesRefresh.toString()};
     // waiting: "wiki|action" -> -1 while its POST is out, then the read number when it answered.
-    var srcState = { seq: 0, inFlight: null, settledAt: 0, failures: 0, hasBody: false, running: false, timer: null, waiting: {} };
+    // ctl and sentAt: the read in flight's abort and when it was sent (the table's row 3 bound).
+    var srcState = { seq: 0, inFlight: null, ctl: null, sentAt: 0, settledAt: 0, failures: 0, hasBody: false, running: false, timer: null, waiting: {} };
     function renderSources(data) {
       var section = document.getElementById('sourcesSection');
       var body = document.getElementById('sourcesBody');
@@ -1212,32 +1213,43 @@ export async function renderModelsPage(): Promise<string> {
       var d = decideSourcesRefresh({
         now: Date.now(), onScreen: document.visibilityState !== 'hidden', inFlight: srcState.inFlight !== null,
         hasBody: srcState.hasBody, settledAt: srcState.settledAt, failures: srcState.failures,
-        running: srcState.running || Object.keys(srcState.waiting).length > 0, idleMs: 60000, trigger: trigger,
+        running: srcState.running || Object.keys(srcState.waiting).length > 0, idleMs: 60000, sentAt: srcState.sentAt, trigger: trigger,
       });
-      if (d.act === 'fetch') loadSources();
-      else if (d.act === 'poll') srcState.timer = setTimeout(function () { srcState.timer = null; refreshSourcesCard('tick'); }, d.inMs);
+      if (d.act === 'fetch') { loadSources(); refreshSourcesCard('tick'); }
+      else if (d.act === 'abort') { if (srcState.ctl) srcState.ctl.abort(); sourcesReadFailed(); }
+      else if (d.act === 'poll' || d.act === 'wait-answer') srcState.timer = setTimeout(function () { srcState.timer = null; refreshSourcesCard('tick'); }, d.inMs);
+    }
+    // A failed read, or one aborted past its bound: count it; the table backs off.
+    function sourcesReadFailed() {
+      srcState.ctl = null;
+      srcState.inFlight = null;
+      srcState.settledAt = Date.now();
+      srcState.failures++;
+      refreshSourcesCard('tick');
     }
     async function loadSources() {
       var seq = ++srcState.seq;
       srcState.inFlight = seq;
+      if (srcState.ctl) srcState.ctl.abort(); // a forced read (row 2) replaces the one in flight
+      var ctl = new AbortController();
+      srcState.ctl = ctl;
+      srcState.sentAt = Date.now();
       var data = null;
       try {
-        var res = await fetch('/api/wiki/sources/overview');
+        var res = await fetch('/api/wiki/sources/overview', { signal: ctl.signal });
         data = res.ok ? await res.json() : null;
       } catch (e) { data = null; }
-      if (seq !== srcState.seq) return;
+      // An abort was counted where it was decided, or replaced by a newer read.
+      if (seq !== srcState.seq || ctl.signal.aborted) return;
+      if (!(data && Array.isArray(data.wikis))) return sourcesReadFailed(); // leave the last good render
+      srcState.ctl = null;
       srcState.inFlight = null;
       srcState.settledAt = Date.now();
-      if (data && Array.isArray(data.wikis)) {
-        srcState.failures = 0;
-        srcState.hasBody = true;
-        srcState.running = data.wikis.some(function (w) { return (w.entries || []).some(function (e) { return !!e.running; }); });
-        Object.keys(srcState.waiting).forEach(function (k) { var after = srcState.waiting[k]; if (after >= 0 && seq > after) delete srcState.waiting[k]; });
-        renderSources(data);
-      } else {
-        // Leave the last good render; the table backs off.
-        srcState.failures++;
-      }
+      srcState.failures = 0;
+      srcState.hasBody = true;
+      srcState.running = data.wikis.some(function (w) { return (w.entries || []).some(function (e) { return !!e.running; }); });
+      Object.keys(srcState.waiting).forEach(function (k) { var after = srcState.waiting[k]; if (after >= 0 && seq > after) delete srcState.waiting[k]; });
+      renderSources(data);
       refreshSourcesCard('tick');
     }
     var SOURCE_RUN_PATH = { 'status-sweep': '/api/wiki/status-sweep/run', 'work-map': '/api/wiki/work-map/refresh' };

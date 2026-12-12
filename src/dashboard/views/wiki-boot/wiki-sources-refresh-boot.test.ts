@@ -2,7 +2,7 @@
  * When the Your work card reads `GET /api/wiki/sources` again
  * (`components/sources-refresh.ts`'s table, wired in `wiki-start-cards.ts`),
  * driven through the real card on happy-dom with a fake clock: a run started
- * elsewhere, a tab trip during a run, a failed read, the card leaving the
+ * elsewhere, a tab trip during a run, a failed read, a read that never answers, the card leaving the
  * document, an adopted map, the boot line landing late, Run now's button and
  * message, Re-organize's run and outcome on Sync. The table's rows are
  * unit-tested beside it; this pins the wiring.
@@ -49,6 +49,8 @@ let RUN = fakeNow - 3_600_000;
 let sweepRunning = false;
 let failNextSources = 0;
 let holdSources: ((r: Response) => void)[] | null = null;
+/** The abort signal of each held read, in order (null: sent without one). */
+const heldSignals: (AbortSignal | null)[] = [];
 let workRefreshAnswer: { status: number; body: unknown } = { status: 403, body: { error: "not organizable here", organizable: false } };
 let serverLine: { text: string; restart: boolean; readAt: number } | null = null;
 let heldBootLine: ((r: Response) => void) | null = null;
@@ -116,7 +118,14 @@ beforeAll(async () => {
         failNextSources--;
         return Promise.resolve(json({ error: "down" }, 500));
       }
-      if (holdSources) return new Promise<Response>((r) => holdSources!.push(r));
+      if (holdSources) {
+        const signal = init?.signal ?? null;
+        heldSignals.push(signal);
+        return new Promise<Response>((r, reject) => {
+          holdSources!.push(r);
+          signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }
       return Promise.resolve(json(sourcesBody()));
     }
     if (url.startsWith("/api/wiki/work-map/checks")) return Promise.resolve(json({}, 404));
@@ -356,4 +365,24 @@ test("Re-organize on the Sync tab shows its run and its outcome there", async ()
   expect(btn().disabled).toBe(false);
   expect(btn().textContent).toBe("Re-organize");
   expect(msg()).toBeNull();
+});
+
+test("a read that never answers is aborted at 30 s as a failed one, and the card reads again 15 s later", async () => {
+  holdSources = [];
+  click("#wikiSourcesReload");
+  await advance(0);
+  const before = srcGets();
+  await advance(29_999);
+  expect(srcGets()).toBe(before); // still waiting: a slow read is not a dead one
+  await advance(1);
+  await advance(14_999);
+  expect(srcGets()).toBe(before); // aborted at 30 s and counted failed: row 6's 15 s, not the 5 min idle read
+  await advance(1);
+  expect(srcGets()).toBe(before + 1);
+  expect(heldSignals.at(-2)?.aborted).toBe(true);
+  expect(heldSignals.at(-1)?.aborted).toBe(false);
+  click("#wikiSourcesReload"); // a forced read replaces the one in flight, and aborts it
+  await advance(0);
+  expect(heldSignals.at(-2)?.aborted).toBe(true);
+  holdSources = null;
 });

@@ -83,6 +83,16 @@ const keyOf = (v: BootLineView) => (v.rows ? JSON.stringify(v.rows.map(({ why: _
 const textOf = (v: BootLineView) => (v.rows ? v.rows.map((r) => r.text).join("") : v.text);
 const outerRestart = (v: BootLineView) => !v.rows && v.restart;
 
+/** What {@link bootLineChanged} compares, as one string: "" without a line. A row's `why` and `title` are not in it. */
+export function bootLineKey(view: BootLineView | null = line): string {
+  return view ? JSON.stringify([view.row, keyOf(view), textOf(view), outerRestart(view)]) : "";
+}
+
+/** The current line, as last answered; null before one, or after a failed ask. */
+export function currentBootLine(): BootLineView | null {
+  return line;
+}
+
 const TITLE = "What this muninn started from, and what moved in its checkout since";
 
 function rowHtml(r: BootLineRowView): string {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { decideSourcesRefresh, type SourcesRefreshState } from "./sources-refresh.ts";
 
 const NOW = 10_000_000;
-const base: SourcesRefreshState = { now: NOW, onScreen: true, inFlight: false, hasBody: true, settledAt: NOW - 1_000, failures: 0, running: false, idleMs: 300_000, trigger: "tick" };
+const base: SourcesRefreshState = { now: NOW, onScreen: true, inFlight: false, hasBody: true, settledAt: NOW - 1_000, failures: 0, running: false, idleMs: 300_000, trigger: "tick", sentAt: 0 };
 const d = (o: Partial<SourcesRefreshState>) => decideSourcesRefresh({ ...base, ...o });
 
 // One case per row of the table in sources-refresh.ts's header.
@@ -19,9 +19,16 @@ describe("the sources refresh table", () => {
     }
   });
 
-  test("row 3: a read in flight waits for its answer", () => {
-    expect(d({ inFlight: true, settledAt: 0 })).toEqual({ act: "wait-answer" });
-    expect(d({ inFlight: true, trigger: "mount", hasBody: false })).toEqual({ act: "wait-answer" });
+  test("row 3: a read in flight waits for its answer until it is 30 s old, then is aborted as a failed read", () => {
+    expect(d({ inFlight: true, settledAt: 0, sentAt: NOW })).toEqual({ act: "wait-answer", inMs: 30_000 });
+    expect(d({ inFlight: true, trigger: "mount", hasBody: false, sentAt: NOW - 10_000 })).toEqual({ act: "wait-answer", inMs: 20_000 });
+    expect(d({ inFlight: true, sentAt: NOW - 29_999 })).toEqual({ act: "wait-answer", inMs: 1 });
+    expect(d({ inFlight: true, sentAt: NOW - 30_000 })).toEqual({ act: "abort" });
+    for (const trigger of ["tick", "mount", "tab-sync", "visible"] as const) {
+      expect(d({ inFlight: true, trigger, running: true, sentAt: NOW - 30_001 })).toEqual({ act: "abort" });
+    }
+    // Row 2 still comes first: a forced read replaces the one in flight, however old.
+    expect(d({ inFlight: true, trigger: "reload", sentAt: NOW - 60_000 })).toEqual({ act: "fetch" });
   });
 
   test("row 4: a soft trigger reads when there is no answer or it is 15 s old, else plans as usual", () => {
@@ -60,5 +67,6 @@ describe("the sources refresh table", () => {
     const copy = new Function(`return (${src});`)() as typeof decideSourcesRefresh;
     expect(copy({ ...base, running: true, settledAt: NOW })).toEqual({ act: "poll", inMs: 4_000 });
     expect(copy({ ...base, onScreen: false })).toEqual({ act: "stop" });
+    expect(copy({ ...base, inFlight: true, sentAt: NOW - 30_000 })).toEqual({ act: "abort" });
   });
 });

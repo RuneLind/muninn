@@ -44,7 +44,7 @@ import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
 import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
-import { askBootLine, bootLineChanged, bootLineHtml, placeBootLine } from "./wiki-boot-line.ts";
+import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
@@ -1099,11 +1099,17 @@ let bootLineWaiting = false;
 function placeLandedBootLine(): void {
   const el = document.getElementById("wikiWorkCard");
   bootLineWaiting = false;
-  // The Running muninn row reads the last line the server answered: a new one is read again (table row 2).
-  const lineKey = bootLineHtml();
+  // The Running muninn row reads the last line the server answered: a changed one is read again (table row 2).
+  // The key leaves out a row's tooltip; the first line this page sees is checked against the answer instead.
+  const lineKey = bootLineKey();
   if (lineKey && lineKey !== sourcesBootKey) {
+    const first = sourcesBootKey === "";
     sourcesBootKey = lineKey;
-    refreshSources("boot-line");
+    if (!first) refreshSources("boot-line");
+    else {
+      sourcesBootCheck = true;
+      checkFirstBootLine();
+    }
   }
   if (slot.kind !== "card" || !el || !bootLineChanged(el)) return;
   if (pointerHeld || selectionTouchesCard(el)) bootLineWaiting = true;
@@ -1350,8 +1356,13 @@ let sourcesFailures = 0;
 /** Run now's state per source id; `after` is the read number when the POST answered. */
 let sourceRuns: Partial<Record<string, SourceRunView & { after?: number; clearWhenIdle?: boolean }>> = {};
 let sourcesTimer: ReturnType<typeof setTimeout> | null = null;
-/** The boot line the sources were last read again for. */
+/** The boot line the sources were last read again for; "" before the first this page saw. */
 let sourcesBootKey = "";
+/** The first boot line waits on the read in flight: its answer tells whether the line needs a read of its own. */
+let sourcesBootCheck = false;
+/** The read in flight's abort and when it was sent (table row 3's bound). */
+let sourcesCtl: AbortController | null = null;
+let sourcesSentAt = 0;
 let sourcesVisibilityListening = false;
 /** Table row 7 for the card: a pill left open for a day ages. */
 const SOURCES_IDLE_MS = 5 * 60_000;
@@ -1396,10 +1407,16 @@ function refreshSources(trigger: SourcesTrigger): void {
     failures: sourcesFailures,
     running: sourcesRunning(),
     idleMs: SOURCES_IDLE_MS,
+    sentAt: sourcesSentAt,
     trigger,
   });
-  if (d.act === "fetch") fetchSources();
-  else if (d.act === "poll") {
+  if (d.act === "fetch") {
+    fetchSources();
+    refreshSources("tick"); // row 3: the bound's timer for the read just sent
+  } else if (d.act === "abort") {
+    sourcesCtl?.abort();
+    sourcesReadFailed();
+  } else if (d.act === "poll" || d.act === "wait-answer") {
     const gen = slot.gen;
     sourcesTimer = setTimeout(() => {
       sourcesTimer = null;
@@ -1422,33 +1439,56 @@ function settleSourceRuns(body: SourcesBody, seq: number): void {
   if (next) sourceRuns = next;
 }
 
+/** The first boot line this page saw: read again (row 2) unless the answer in hand shows it; a read in flight decides on landing. */
+function checkFirstBootLine(): void {
+  if (!sourcesBootCheck || sourcesInFlight !== null) return;
+  sourcesBootCheck = false;
+  const text = currentBootLine()?.text;
+  // `muninnEntry` (src/wiki/sources/entries.ts) ends the row's note with "; " and the line's text.
+  const note = sources.body?.entries.find((e) => e.id === "muninn")?.note ?? "";
+  if (text !== undefined && !note.endsWith("; " + text)) refreshSources("boot-line");
+}
+
+/** A read failed or was aborted past its bound: count it, then plan again (rows 5/6). */
+function sourcesReadFailed(): void {
+  sourcesCtl = null;
+  sourcesInFlight = null;
+  sourcesFailures++;
+  sources = { ...sources, failed: true, fetchedAt: Date.now() };
+  // The button waits on a read that failed: it is the server's again on the next good one.
+  paintWorkCardIfChanged();
+  refreshSources("tick");
+}
+
 function fetchSources(): void {
   const gen = slot.gen;
   const seq = ++sourcesSeq;
   sourcesInFlight = seq;
-  fetch(withWiki("/api/wiki/sources"))
+  sourcesCtl?.abort(); // a forced read (row 2) replaces the one in flight
+  const ctl = new AbortController();
+  sourcesCtl = ctl;
+  sourcesSentAt = Date.now();
+  fetch(withWiki("/api/wiki/sources"), { signal: ctl.signal })
     .then(async (res) => {
       const body = (await res.json().catch(() => null)) as SourcesBody | null;
       if (!res.ok || !body || !Array.isArray(body.entries)) throw new Error("HTTP " + res.status);
       return body;
     })
     .then((body) => {
-      if (!slotLive(slot, gen) || seq !== sourcesSeq) return;
+      if (!slotLive(slot, gen) || seq !== sourcesSeq || ctl.signal.aborted) return;
+      sourcesCtl = null;
       sourcesInFlight = null;
       sourcesFailures = 0;
       sources = { body, failed: false, fetchedAt: Date.now() };
       settleSourceRuns(body, seq);
+      checkFirstBootLine();
       paintWorkCardIfChanged();
       refreshSources("tick");
     })
     .catch(() => {
-      if (!slotLive(slot, gen) || seq !== sourcesSeq) return;
-      sourcesInFlight = null;
-      sourcesFailures++;
-      sources = { ...sources, failed: true, fetchedAt: Date.now() };
-      // The button waits on a read that failed: it is the server's again on the next good one.
-      paintWorkCardIfChanged();
-      refreshSources("tick");
+      // An abort was counted where it was decided (row 3), or replaced by a newer read.
+      if (!slotLive(slot, gen) || seq !== sourcesSeq || ctl.signal.aborted) return;
+      sourcesReadFailed();
     });
 }
 
