@@ -12,6 +12,7 @@ src/wiki/decision-triage/test-repo.ts 4
 src/wiki/find-log.ts 2
 src/wiki/lockfile.ts 3
 src/wiki/page-write.ts 1
+src/wiki/status-sweep/state.ts 4
 src/wiki/step-checks/probes.ts 2
 src/wiki/work-map/dry-run.ts 4
 src/wiki/work-map/state.ts 3

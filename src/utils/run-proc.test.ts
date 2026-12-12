@@ -14,6 +14,7 @@ import { readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  ProcAbortedError,
   ProcTimeoutError,
   runProc,
   RUN_PROC_KILL_GRACE_MS,
@@ -66,6 +67,12 @@ describe("runProc", () => {
     const err = await runProc(["bash", "-c", "sleep 5"], 120, "slow").catch((e) => e);
     expect(err).toBeInstanceOf(ProcTimeoutError);
     expect((err as Error).message).toMatch(/timed out after 120ms/);
+  });
+
+  test("a timeout keeps what the child wrote to stderr before the kill", async () => {
+    const err = await runProc(["bash", "-c", "echo 'step 3 of 9' >&2; echo out; sleep 5"], 400, "slow").catch((e) => e);
+    expect(err).toBeInstanceOf(ProcTimeoutError);
+    expect((err as ProcTimeoutError).stderr).toBe("step 3 of 9\n");
   });
 
   describe("the output cap", () => {
@@ -240,6 +247,62 @@ describe("runProc: the timeout's kill", () => {
       } catch {}
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("signal: an abort kills the group as the timeout does and rejects with ProcAbortedError", async () => {
+    const dir = testTempDirSync(path.join(tmpdir(), "run-proc-abort-"));
+    const pidFile = path.join(dir, "pid");
+    try {
+      const ac = new AbortController();
+      const p = runProc(["/bin/bash", "-c", `sleep 30 & echo $! > ${pidFile}; wait`], 30_000, "abort", {
+        processGroup: true,
+        killGraceMs: 300,
+        signal: ac.signal,
+      }).catch((e) => e);
+      for (let i = 0; i < 100; i++) {
+        if (readFileSync(pidFile, { encoding: "utf8", flag: "a+" }).trim()) break;
+        await Bun.sleep(10);
+      }
+      const t0 = performance.now();
+      ac.abort();
+      const err = await p;
+      expect(err).toBeInstanceOf(ProcAbortedError);
+      expect(performance.now() - t0).toBeLessThan(2_000);
+      await Bun.sleep(50);
+      expect(alive(pidAt(pidFile))).toBe(false);
+      // An already-aborted signal kills at once; a never-aborted one changes nothing.
+      expect(await runProc(["/bin/bash", "-c", "sleep 30"], 30_000, "pre", { signal: AbortSignal.abort() }).catch((e) => e)).toBeInstanceOf(ProcAbortedError);
+      expect((await runProc(["/bin/bash", "-c", "echo ok"], 5_000, "never", { signal: new AbortController().signal })).stdout.trim()).toBe("ok");
+    } finally {
+      try {
+        process.kill(pidAt(pidFile), "SIGKILL");
+      } catch {}
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("onSpawn: called with the child's pid, which leads its group", async () => {
+    const pids: number[] = [];
+    const res = await runProc(["sh", "-c", "ps -o pgid= -p $$"], 5_000, "t", { processGroup: true, onSpawn: (pid) => pids.push(pid) });
+    expect(pids).toHaveLength(1);
+    expect(Number(res.stdout.trim())).toBe(pids[0]!);
+  });
+
+  test("onSpawn that throws: the child keeps its timeout and is killed by it", async () => {
+    let pid = 0;
+    const t0 = performance.now();
+    const err = await runProc(["sleep", "30"], 300, "throws", {
+      processGroup: true,
+      killGraceMs: 100,
+      onSpawn: (p) => {
+        pid = p;
+        throw new Error("record failed");
+      },
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(ProcTimeoutError);
+    expect(performance.now() - t0).toBeLessThan(5_000);
+    await Bun.sleep(50);
+    expect(alive(pid)).toBe(false);
   });
 
   test("cwd: the child runs where it is told", async () => {

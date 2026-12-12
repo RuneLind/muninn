@@ -222,6 +222,11 @@ const WIKI_FIND_LOG_FLAGS = ["WIKI_FIND_LOG_DIR"];
  *  `WIKI_JIRA_SNAPSHOT_DIR` is what an `areas` run reads Jira from. */
 const WORK_MAP_FLAGS = ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WORK_MAP_EFFORT", "WORK_MAP_GH_CHECK", "WIKI_JIRA_SNAPSHOT_DIR"];
 
+/** The status run (`src/wiki/status-sweep/`): both set would start a daily
+ *  sweep loop, with GitHub calls and a facts-file write, in every spawned
+ *  server on that machine only. Its tests pass their config explicitly. */
+const STATUS_SWEEP_FLAGS = ["STATUS_SWEEP_BIN", "STATUS_SWEEP_WIKIS"];
+
 /**
  * Instance-profile env families that are open-ended PREFIXES rather than names.
  *
@@ -252,6 +257,7 @@ export const AMBIENT_INSTANCE_ENV: readonly string[] = [
   ...WIKI_LENS_FLAGS,
   ...WIKI_STALE_FLAGS,
   ...WORK_MAP_FLAGS,
+  ...STATUS_SWEEP_FLAGS,
   ...DECISION_TRIAGE_FLAGS,
   ...WIKI_FIND_LOG_FLAGS,
   // `MUNINN_PROFILE` — the instance-profile flag by definition: its whole job

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { getLog } from "./logging.ts";
 // The group-name grammar is a role key's (`<Lane role=>`, `roleKeys`): one copy.
 import {
@@ -898,6 +900,25 @@ export function workMapEnv(env: Record<string, string | undefined> = process.env
   };
 }
 
+/**
+ * The status run (`src/wiki/status-sweep/`): `STATUS_SWEEP_BIN`, the
+ * plan-status-sweep script (a leading `~/` is the home directory; a relative
+ * path is left as written and refused at run time), and `STATUS_SWEEP_WIKIS`,
+ * the comma-separated wiki names it runs for. Either unset: no loop, and the
+ * routes say so.
+ */
+export function statusSweepEnv(
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+): { statusSweepBin: string | null; statusSweepWikis: string[] } {
+  const raw = (env.STATUS_SWEEP_BIN ?? "").trim();
+  const bin = raw === "" ? null : raw === "~" ? home : raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw;
+  return {
+    statusSweepBin: bin,
+    statusSweepWikis: (env.STATUS_SWEEP_WIKIS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  };
+}
+
 export function optionalEnvInt(name: string, defaultValue: number): number {
   const raw = process.env[name];
   if (!raw) return defaultValue;
@@ -1112,6 +1133,8 @@ export function loadConfig() {
     // The Jira snapshot folder an `areas` work map reads (plan muninn-fag-wiki-areas, P3):
     // one `<KEY>.md` per issue. Unset, an areas run refuses.
     wikiJiraSnapshotDir: (process.env.WIKI_JIRA_SNAPSHOT_DIR ?? "").trim() || null,
+    // The status run's script and wikis (`src/wiki/status-sweep/`); either unset means off.
+    ...statusSweepEnv(),
     // The decision triage's repo roots (`src/wiki/decision-triage/`), and its
     // switch: unset, the nightly pass stays off.
     decisionTriageRepoRoots: (process.env.DECISION_TRIAGE_REPO_ROOTS ?? "").trim() || null,

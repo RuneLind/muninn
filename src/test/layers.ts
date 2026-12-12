@@ -57,6 +57,7 @@ export const LAYER_MAP: readonly (readonly [prefix: string, layer: Layer])[] = [
   ["src/wiki/stale-confirm.ts", "features"],
   ["src/wiki/stale-fix-verdicts.ts", "features"], // imports stale-confirm's verdict keys; only routes import it
   ["src/wiki/work-map/", "features"],
+  ["src/wiki/status-sweep/", "features"], // spawns the sweep script and reads the work map's due rule
 
   ["src/ai/", "features"],
   ["src/anthropic/", "features"],
