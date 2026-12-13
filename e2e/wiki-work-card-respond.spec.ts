@@ -380,7 +380,7 @@ test.describe.serial("the Respond tab", () => {
     expect(posts).toEqual(["O1", "O2", "O3"]);
     const rows = await sql!`SELECT question_id FROM wiki_answers WHERE wiki = ${WIKI} ORDER BY question_id`;
     expect(rows.map((r) => r.question_id)).toEqual(["O1", "O2", "O3"]);
-    // Fix round 2 (MD): the guard is for the send's click sequence only; a double click on the card selects a word again.
+    // MD: the guard swallows only a sequence a step change crossed; a double click begun after the summary selects a word again.
     await batch.getByRole("button", { name: "Close" }).click();
     await card(page).locator(".wiki-src-intro").dblclick({ position: { x: 30, y: 8 } });
     expect(await page.evaluate(() => getSelection()!.toString().trim())).not.toBe("");
