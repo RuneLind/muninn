@@ -68,15 +68,20 @@ async function testGit(cwd: string, ...args: string[]) {
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
 }
 
-/** A PATH whose `git` is this script (none when null), plus /bin for sh and sleep. */
+/** A PATH of one directory: `git` is this script (none when null), and the
+ *  bodies' `sleep` and `rm` are links. Never a system dir: on a merged-/usr
+ *  Linux /bin/git is the real git, so "git missing" ran it (CI, PR #986). */
 async function fakeGitPath(name: string, body: string | null): Promise<string> {
   const dir = path.join(base, name);
   await mkdir(dir, { recursive: true });
+  for (const tool of ["sleep", "rm"]) await symlink(Bun.which(tool)!, path.join(dir, tool));
   if (body !== null) {
     await writeFile(path.join(dir, "git"), `#!/bin/sh\n${body}\n`);
     await chmod(path.join(dir, "git"), 0o755);
   }
-  return `${dir}:/bin`;
+  const PATH = dir;
+  expect(Bun.which("git", { PATH }), "the git this PATH finds").toBe(body === null ? null : path.join(dir, "git"));
+  return PATH;
 }
 
 /** The script in its own process, with `extra` over this process's env. */
@@ -200,6 +205,7 @@ describe("quiz-confirm", () => {
     const started = Date.now();
     const refusal = await exportRefusal(exp, bank, { gitTimeoutMs: 300, env });
     expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started, "the fake git really slept (its PATH has sleep)").toBeGreaterThanOrEqual(250);
     expect(refusal).toContain("cannot tell whether");
   }, 20_000);
 
