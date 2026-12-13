@@ -144,6 +144,36 @@ describe("quiz-confirm", () => {
     expect(await readFile(path.join(scratch, "harbour.md"), "utf8")).toContain("confirmed: {hash: ");
   });
 
+  test("a block the writer cannot edit is refused alone: the other file is written, the exit code is 1, and the last line holds the confirm back", async () => {
+    const dir = await bankAt(path.join(base, "scratch", "quiz"));
+    const bad = quizBankFile([quizBlock({ id: "b", extra: '"confirmed": {hash: 0000000000000000, group: fag, date: 2026-12-01, verdicts: 1}' })]);
+    await writeFile(path.join(dir, "bad.md"), bad);
+    const bank = [...parseBankFile("harbour.md", TEXT).questions, ...parseBankFile("bad.md", bad).questions];
+    const rows = bank.map((q, i) => ({
+      id: `00000000-0000-4000-8000-00000000001${i}`,
+      revision: 1,
+      bankFile: q.file,
+      questionId: q.id,
+      questionHash: q.hash,
+      verdict: "stemmer",
+      pickedOption: null,
+      comment: "",
+      authorName: `Person ${i}`,
+      authorGroups: ["fag"],
+      updatedAt: 0,
+    }));
+    const file = path.join(base, "export-two.md");
+    await writeFile(file, formatQuizExport(buildQuizExport({ wiki: "w", exportedAt: Date.parse("2026-12-13T11:00:00Z"), instance: LAPTOP, rows, bank, storedObjections: new Map() })));
+    const res = await run([file, dir]);
+    expect(res.code).toBe(1);
+    expect(res.err).toContain("quiz-confirm: refused bad.md [b]: the edit changed the question; nothing written for it");
+    expect(await readFile(path.join(dir, "bad.md"), "utf8")).toBe(bad);
+    expect(await readFile(path.join(dir, "harbour.md"), "utf8")).toContain("confirmed: {hash: ");
+    expect(res.out).toContain("1 confirmed, 0 objection(s), 0 picks update(s) in 1 file(s); 1 question(s) refused");
+    expect(res.out).not.toContain("next: the bank must be published");
+    expect(res.out.split("\n").at(-1)).toMatch(/^next: do NOT take the export's confirm yet/);
+  });
+
   test("usage, and a file that is not an export", async () => {
     expect((await run([])).code).toBe(2);
     const junk = path.join(base, "junk.md");

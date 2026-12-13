@@ -23,7 +23,7 @@ type RowSpec = { id: string; verdict?: string; option?: number; groups?: string[
 
 /** An export over `text`'s questions with these rows (each on the current hash unless given). */
 type Stored = number | { count: number; verdict: "feil" | "bred" };
-function exportFor(text: string, specs: RowSpec[], stored: Record<string, Stored> = {}): QuizExport {
+function exportFor(text: string, specs: RowSpec[], stored: Record<string, Stored> = {}, at = AT): QuizExport {
   const bank = parseBank([{ file: FILE, text }]).questions;
   const rows: QuizExportSourceRow[] = specs.map((s) => {
     const q = bank.find((x) => x.id === s.id)!;
@@ -45,7 +45,7 @@ function exportFor(text: string, specs: RowSpec[], stored: Record<string, Stored
     Object.entries(stored).map(([id, v]) => [`${FILE}#${id}@${bank.find((q) => q.id === id)!.hash}`, typeof v === "number" ? { count: v, verdict: "feil" as const } : v]),
   );
   // Through the text form and back, as the script reads it.
-  return parseQuizExport(formatQuizExport(buildQuizExport({ wiki: "w", exportedAt: AT, instance: POD, rows, bank, storedObjections })));
+  return parseQuizExport(formatQuizExport(buildQuizExport({ wiki: "w", exportedAt: at, instance: POD, rows, bank, storedObjections })));
 }
 
 const apply = (text: string, exp: QuizExport) => applyQuizExport([{ file: FILE, text }], exp);
@@ -166,7 +166,7 @@ describe("applyQuizExport", () => {
     const hash = question(text, "d").hash;
     const res = apply(text, exportFor(text, [{ id: "d", option: 1 }, { id: "d", option: 1 }]));
     const after = question(res.files[0]!.text, "d");
-    expect(after.picks).toEqual([{ hash, option: "B", date: "2026-12-13", authors: "2" }]);
+    expect(after.picks).toEqual([{ hash, option: "B", date: "2026-12-13", authors: "2", export: "20261213T110000.000Z" }]);
     expect(after.fagDecides).toBe(true);
     expect(after.options.some((o) => o.right)).toBe(false);
     expect(res.notes.join("\n")).toContain("KEY READY — 2 authors picked B");
@@ -210,5 +210,58 @@ describe("applyQuizExport", () => {
     const res = apply(text, exportFor(text, [{ id: "d", option: 1 }, { id: "d", option: 1 }]));
     expect(res.files[0]!.changed).toBe(false);
     expect(res.notes.join("\n")).toContain("picks: holds an entry this script cannot rewrite");
+  });
+
+  test("D9: two exports taken the same day each keep their picks: entry; a re-run of either adds nothing", () => {
+    const text = bankText([quizBlock({ id: "d", fagDecides: true })]);
+    const first = apply(text, exportFor(text, [{ id: "d", option: 1 }]));
+    const later = Date.parse("2026-12-13T15:00:00Z");
+    const second = apply(first.files[0]!.text, exportFor(first.files[0]!.text, [{ id: "d", option: 1 }], {}, later));
+    const picks = question(second.files[0]!.text, "d").picks as Record<string, string>[];
+    expect(picks.map((p) => [p.option, p.date, p.authors])).toEqual([["B", "2026-12-13", "1"], ["B", "2026-12-13", "1"]]);
+    expect(new Set(picks.map((p) => p.export)).size).toBe(2);
+    expect(second.counts.picks).toBe(1);
+    expect(apply(second.files[0]!.text, exportFor(second.files[0]!.text, [{ id: "d", option: 1 }], {}, later)).files[0]!.changed).toBe(false);
+  });
+
+  test("D9: a picks: entry written before entries named their export is kept and re-emitted as it was", () => {
+    const text0 = bankText([quizBlock({ id: "d", fagDecides: true })]);
+    const hash = question(text0, "d").hash;
+    const legacy = `{hash: ${hash}, option: B, date: 2026-12-01, authors: 2}`;
+    const text = bankText([quizBlock({ id: "d", fagDecides: true, extra: `picks: [${legacy}]` })]);
+    const res = apply(text, exportFor(text, [{ id: "d", option: 0 }]));
+    expect(res.files[0]!.text).toContain(`picks: [${legacy}, {hash: ${hash}, option: A, date: 2026-12-13, authors: 1, export: `);
+    expect(question(res.files[0]!.text, "d").picks.length).toBe(2);
+  });
+
+  test("a bred never weakens a stored feil objection: on the same hash", () => {
+    const hash = question(bankText([quizBlock({ id: "q" })]), "q").hash;
+    const text = bankText([quizBlock({ id: "q", objectionHash: hash })]);
+    expect(question(text, "q").objection?.verdict).toBe("feil");
+    for (const exp of [exportFor(text, [{ id: "q", verdict: "bred" }]), exportFor(text, [{ id: "q" }], { q: { count: 1, verdict: "bred" } })]) {
+      const res = apply(text, exp);
+      expect(question(res.files[0]!.text, "q").objection?.verdict).toBe("feil");
+      expect(res.files[0]!.changed).toBe(false);
+    }
+  });
+
+  test("one block the writer cannot edit is refused alone: the other blocks and files are written, that block is untouched", () => {
+    const other = "other.md";
+    // A quoted key the writer does not see: a second `confirmed:` would make the block unreadable.
+    const bad = quizBlock({ id: "b", extra: '"confirmed": {hash: 0000000000000000, group: fag, date: 2026-12-01, verdicts: 1}' });
+    const text = bankText([quizBlock({ id: "a" }), bad, quizBlock({ id: "c" })]);
+    const otherText = bankText([quizBlock({ id: "o" })]);
+    const exp = exportFor(text, [{ id: "a" }, { id: "b" }, { id: "c" }]);
+    const fromOther = exportFor(otherText, [{ id: "o" }]);
+    exp.questions.push(...fromOther.questions.map((q) => ({ ...q, file: other })));
+    const res = applyQuizExport([{ file: FILE, text }, { file: other, text: otherText }], exp);
+    const out = res.files[0]!.text;
+    expect(question(out, "a").confirmed?.verdicts).toBe(1);
+    expect(question(out, "c").confirmed?.verdicts).toBe(1);
+    expect(out).toContain(bad);
+    expect(question(res.files[1]!.text, "o").confirmed?.verdicts).toBe(1);
+    expect(res.refused).toEqual([`${FILE} [b]: the edit changed the question; nothing written for it`]);
+    expect(res.counts.confirmed).toBe(3);
+    expect(res.changes.map((c) => c.id)).toEqual(["a", "b", "c", "o"].filter((id) => id !== "b"));
   });
 });

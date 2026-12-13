@@ -15,7 +15,9 @@
  * names profile `nais` with `NAIS_APP_NAME` and `NAIS_CLUSTER_NAME` set. A
  * laptop export goes only into a scratch copy.
  *
- * Exit: 0 done (or nothing to do), 1 refused or a check failed, 2 usage.
+ * Exit: 0 done (or nothing to do), 1 refused or a check failed, 2 usage. A
+ * question whose edit fails a check is refused alone (a `refused` line on
+ * stderr, exit 1): the other questions are still written.
  * It ends by saying what comes next: publish the bank, THEN take the export's
  * confirm, so an objection is on the pod before its row can expire.
  */
@@ -117,7 +119,9 @@ export async function main(argv: string[], out: (line: string) => void = console
   for (const c of result.changes) out(`${c.kind.padEnd(9)} ${c.file} [${c.id}] ${c.detail}`);
   for (const n of result.notes) out(`note      ${n}`);
   const changed = result.files.filter((f) => f.changed);
-  out(`${result.counts.confirmed} confirmed, ${result.counts.objections} objection(s), ${result.counts.picks} picks update(s) in ${changed.length} file(s)${dryRun ? " (dry run: nothing written)" : ""}`);
+  for (const r of result.refused) err(`quiz-confirm: refused ${r}`);
+  const refused = result.refused.length ? `; ${result.refused.length} question(s) refused` : "";
+  out(`${result.counts.confirmed} confirmed, ${result.counts.objections} objection(s), ${result.counts.picks} picks update(s) in ${changed.length} file(s)${refused}${dryRun ? " (dry run: nothing written)" : ""}`);
   if (!dryRun) {
     for (const f of changed) {
       const full = path.join(bankDir, f.file);
@@ -126,7 +130,9 @@ export async function main(argv: string[], out: (line: string) => void = console
       renameSync(tmp, full);
     }
   }
-  if (changed.length > 0 && !dryRun) {
+  if (result.refused.length && !dryRun) {
+    out(`next: do NOT take the export's confirm yet: it marks the refused questions' rows exported too. Fix those blocks, run this export again (what is written stays as it is), then publish and confirm.`);
+  } else if (changed.length > 0 && !dryRun) {
     out(
       `next: the bank must be published (the fag publisher copies it to the pod's .quiz/). Only after that, take the export's confirm ` +
         `(POST /api/wiki/quiz/export/confirm {"wiki": "${exp.wiki}", "rows": <the export's confirmRows, ${exp.confirmRows.length}>}), ` +
@@ -135,7 +141,7 @@ export async function main(argv: string[], out: (line: string) => void = console
   } else if (!dryRun) {
     out(`next: nothing changed in the bank. Once the bank as it stands is published, take the export's confirm (${exp.confirmRows.length} row(s)).`);
   }
-  return 0;
+  return result.refused.length ? 1 : 0;
 }
 
 if (import.meta.main) process.exit(await main(process.argv.slice(2)));
