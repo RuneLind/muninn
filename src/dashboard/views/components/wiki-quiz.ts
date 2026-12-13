@@ -57,7 +57,7 @@ export interface QuizQuestionView {
 export type QuizSaveState =
   | { state: "saving" }
   | { state: "saved" }
-  /** The verdict was saved, the comment was not: no scanner on this instance. */
+  /** The verdict was saved, the comment was not: this instance never stores comment text (no scanner on `nais`). */
   | { state: "comment-refused" }
   /** The verdict was saved, the comment was not: the scanner refused it. */
   | { state: "comment-scanner-refused" }
@@ -241,7 +241,8 @@ const NO: QuizWords = {
     question_changed: "Spørsmålet er endret siden quizen ble lastet. Last den på nytt.",
     bad_verdict: "Vurderingen ble avvist: den passer ikke til dette spørsmålet. Last quizen på nytt.",
     bad_option: "Svaret ble avvist: alternativet passer ikke til dette spørsmålet. Last quizen på nytt.",
-    scanner_unavailable: "Innholdssjekken er ikke tilgjengelig, så kommentaren kan ikke lagres nå.",
+    comments_not_stored: "Denne instansen lagrer ikke kommentartekst, så kommentaren ble ikke lagret.",
+    scanner_unavailable: "Innholdssjekken svarte ikke, så verken vurderingen eller kommentaren ble lagret. Prøv igjen, eller lagre uten kommentar.",
     rate_limited: "For mange lagringer på kort tid. Vent noen minutter.",
     scanner_refused: "Kommentaren ble avvist av innholdssjekken, og vurderingen ble ikke lagret.",
     stale: "Vurderingen ble endret i en annen fane. Last quizen på nytt.",
@@ -342,7 +343,8 @@ const EN: QuizWords = {
     question_changed: "The question changed since the quiz loaded. Reload it.",
     bad_verdict: "The verdict was refused: it does not fit this question. Reload the quiz.",
     bad_option: "The answer was refused: the option does not fit this question. Reload the quiz.",
-    scanner_unavailable: "The content check is unavailable, so the comment cannot be saved now.",
+    comments_not_stored: "This instance stores no comment text, so the comment was not saved.",
+    scanner_unavailable: "The content check did not answer, so neither the verdict nor the comment was saved. Try again, or save without the comment.",
     rate_limited: "Too many saves in a short time. Wait a few minutes.",
     scanner_refused: "The comment was refused by the content check, and the verdict was not saved.",
     stale: "The verdict was changed in another tab. Reload the quiz.",
@@ -561,6 +563,9 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       confluenceHtml(q, w) +
       sourcesHtml(q, ui, w) +
       (ui.mode === "kontroll" ? verdictHtml(q, ui, w) : "");
+  } else if (changeable && ui.saves[key]) {
+    // A refused first pick is un-pressed (nothing is stored): its save line still says why.
+    after = saveLineHtml(q, ui, w);
   }
   const last = ui.at === list.length - 1;
   return (

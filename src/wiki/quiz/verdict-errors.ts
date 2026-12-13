@@ -21,6 +21,7 @@ export const QUIZ_VERDICT_ERROR_CODES = [
   "question_changed",
   "bad_verdict",
   "bad_option",
+  "comments_not_stored",
   "scanner_unavailable",
   "rate_limited",
   "scanner_refused",

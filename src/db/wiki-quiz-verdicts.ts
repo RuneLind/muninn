@@ -9,7 +9,8 @@ import { authorKeyOf, type WikiAnswerAuthor } from "./wiki-answers.ts";
  *
  * A re-save on the same hash replaces the row in place (D6, D9): same `id`,
  * `revision` + 1, `exported_at` cleared, so the next export lists it again and
- * a confirm marks only the revision it exported. Rows leave only through
+ * a confirm marks only the revision it exported. A re-save whose verdict, pick
+ * and comment equal the stored row writes nothing and returns that row. Rows leave only through
  * {@link sweepWikiQuizVerdictRetention}, on the answer retention's windows.
  */
 
@@ -60,7 +61,7 @@ function rowToVerdict(r: any): WikiQuizVerdict {
 
 /** Store a verdict: a new row, or the author's row on this hash replaced. */
 export async function upsertWikiQuizVerdict(input: WikiQuizVerdictInput): Promise<WikiQuizVerdict> {
-  return rowToVerdict(await upsertRow(input, null));
+  return rowToVerdict((await upsertRow(input, null)) ?? (await currentRow(input)));
 }
 
 export type WikiQuizVerdictSave = { saved: WikiQuizVerdict } | { stale: WikiQuizVerdict | null };
@@ -69,20 +70,29 @@ export type WikiQuizVerdictSave = { saved: WikiQuizVerdict } | { stale: WikiQuiz
  * A save with an optimistic-concurrency precondition (fix round 1 batch 2): the
  * author's row on this hash is replaced only while its revision is still
  * `expectedRevision`; 0 expects no row. A row missing despite a revision > 0
- * (the retention sweep took it) is inserted. Otherwise nothing is written and
+ * (the retention sweep took it) is inserted. A row at that revision that
+ * already holds this verdict, pick and comment is returned as saved, unwritten
+ * (no revision bump, `exported_at` kept). Otherwise nothing is written and
  * the stored row comes back as `stale`, so a tab loaded before another tab's
  * save cannot silently replace it.
  */
 export async function saveWikiQuizVerdictAt(input: WikiQuizVerdictInput, expectedRevision: number): Promise<WikiQuizVerdictSave> {
   const row = await upsertRow(input, expectedRevision);
   if (row) return { saved: rowToVerdict(row) };
+  const cur = await currentRow(input);
+  if (cur && cur.revision === expectedRevision) return { saved: rowToVerdict(cur) };
+  return { stale: cur ? rowToVerdict(cur) : null };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function currentRow(input: WikiQuizVerdictInput): Promise<any> {
   const sql = getDb();
   const [cur] = await sql`
     SELECT * FROM wiki_quiz_verdicts
     WHERE wiki = ${input.wiki} AND bank_file = ${input.bankFile} AND question_id = ${input.questionId}
       AND question_hash = ${input.questionHash} AND author_key = ${authorKeyOf(input.author)}
   `;
-  return { stale: cur ? rowToVerdict(cur) : null };
+  return cur;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -107,7 +117,10 @@ async function upsertRow(input: WikiQuizVerdictInput, expectedRevision: number |
       revision = wiki_quiz_verdicts.revision + 1,
       updated_at = now(),
       exported_at = NULL
-    ${expectedRevision === null ? sql`` : sql`WHERE wiki_quiz_verdicts.revision = ${expectedRevision}`}
+    -- An identical re-save writes nothing: no revision bump, export kept.
+    WHERE (wiki_quiz_verdicts.verdict, wiki_quiz_verdicts.picked_option, wiki_quiz_verdicts.comment)
+      IS DISTINCT FROM (EXCLUDED.verdict, EXCLUDED.picked_option, EXCLUDED.comment)
+    ${expectedRevision === null ? sql`` : sql`AND wiki_quiz_verdicts.revision = ${expectedRevision}`}
     RETURNING *
   `;
   return row;

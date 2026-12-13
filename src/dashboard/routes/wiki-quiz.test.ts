@@ -47,7 +47,8 @@ let prevExtra: string | undefined;
 let prevDir: string | undefined;
 
 /** An in-memory store with the table's rules: one row per author, question and
- *  hash; a re-save replaces it (revision + 1, export cleared). */
+ *  hash; a re-save replaces it (revision + 1, export cleared), and an identical
+ *  one at the expected revision writes nothing. */
 let rows: WikiQuizVerdict[] = [];
 let storeFails = false;
 const memoryStore: WikiQuizStore = {
@@ -57,6 +58,7 @@ const memoryStore: WikiQuizStore = {
       (r) => r.wiki === input.wiki && r.bankFile === input.bankFile && r.questionId === input.questionId && r.questionHash === input.questionHash && authorKeyOf(r.author) === key,
     );
     if (old && old.revision !== expectedRevision) return { stale: old };
+    if (old && old.verdict === input.verdict && old.pickedOption === input.pickedOption && old.comment === input.comment) return { saved: old };
     const row: WikiQuizVerdict = old
       ? { ...old, ...input, revision: old.revision + 1, updatedAt: Date.now(), exportedAt: null }
       : { ...input, id: crypto.randomUUID(), revision: 1, createdAt: Date.now(), updatedAt: Date.now(), exportedAt: null };
@@ -412,9 +414,33 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     const q = await target(app, "draft");
     const base = { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: "feil" };
     const refused = await post(app, { ...base, comment: "the key is wrong" });
-    expect([refused.status, refused.body.code]).toEqual([503, "scanner_unavailable"]);
+    // Class check S4: its own code, which tells the view this instance never stores comment text.
+    expect([refused.status, refused.body.code]).toEqual([503, "comments_not_stored"]);
     expect(rows).toEqual([]);
     expect((await post(app, base)).status).toBe(200);
+  });
+
+  test("class check S5: a configured scanner that fails is scanner_unavailable, never comments_not_stored", async () => {
+    const scanner = path.join(base, "throwing-scanner.ts");
+    await writeFile(scanner, 'export function scanAnswer(_t: string): never { throw new Error("scanner down"); }\n');
+    for (const profile of ["nais", "default"] as const) {
+      const app = appFor({ profile, groups: FAG, scanner });
+      const q = await target(app, "draft");
+      const res = await post(app, { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: "feil", comment: "the key is wrong" });
+      expect([profile, res.status, res.body.code]).toEqual([profile, 503, "scanner_unavailable"]);
+    }
+    expect(rows).toEqual([]);
+  });
+
+  test("class check V1 (I3): a re-save equal to the stored row answers 200 with that row, unwritten, its export kept", async () => {
+    const app = appFor({ groups: FAG });
+    const q = await target(app, "draft");
+    const at = { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: "feil", comment: "the key is wrong" };
+    const first = await post(app, { ...at, expectedRevision: 0 });
+    rows = rows.map((r) => ({ ...r, exportedAt: 1 }));
+    const again = await post(app, { ...at, expectedRevision: 1 });
+    expect([again.status, again.body.revision, again.body.verdict, again.body.comment, again.body.savedAt]).toEqual([200, 1, "feil", "the key is wrong", first.body.savedAt]);
+    expect(rows.map((r) => [r.revision, r.exportedAt])).toEqual([[1, 1]]);
   });
 
   test("the scanner runs on the comment before it is stored", async () => {

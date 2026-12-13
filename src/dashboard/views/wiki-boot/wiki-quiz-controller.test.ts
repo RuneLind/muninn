@@ -65,9 +65,13 @@ const settle = async () => {
 
 const filters = { project: "", jira: "" };
 let pageHref: ((rel: string) => string | null) = () => null;
+/** The reader's wiki: a test switches it. */
+let wikiName = WIKI;
+/** The GET's reply per wiki; a promise holds it. */
+let getReply: (wiki: string) => unknown = (wiki) => ({ state: "ok", wiki, groups, questions: qs });
 const deps = {
-  WIKI: () => WIKI,
-  withWiki: (u: string) => `${u}?wiki=${encodeURIComponent(WIKI)}`,
+  WIKI: () => wikiName,
+  withWiki: (u: string) => `${u}?wiki=${encodeURIComponent(wikiName)}`,
   pageHrefIfListed: (rel: string) => pageHref(rel),
   applyPendingPages: () => {},
   renderList: () => {},
@@ -111,8 +115,8 @@ beforeAll(async () => {
       return Promise.resolve(postReply(sent)).then((reply) => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
     }
     if (!String(input).startsWith("/api/wiki/quiz")) return Promise.resolve(new Response("{}", { status: 404 }));
-    const body = { state: "ok", wiki: WIKI, groups, questions: qs };
-    return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
+    const wiki = new URL(String(input), "http://localhost").searchParams.get("wiki") ?? "";
+    return Promise.resolve(getReply(wiki)).then((body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
   }) as typeof fetch;
   ctl = await import("../components/wiki-quiz-controller.ts");
   lensMod = await import("../components/wiki-rail-lens.ts");
@@ -136,6 +140,8 @@ beforeEach(() => {
   qs = QS;
   posts = [];
   postReply = () => ({ status: 200, body: { id: "x", revision: 1 } });
+  wikiName = WIKI;
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: qs });
   pageHref = () => null;
   localStorage.clear();
   document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
@@ -257,7 +263,7 @@ test("P2: a Kontroll verdict is saved as it is given, with the comment typed so 
 
 test("P2: with no scanner the comment is refused, and the verdict is saved alone", async () => {
   groups = ["fag"];
-  postReply = (b) => (b.comment ? { status: 503, body: { code: "scanner_unavailable", error: "no scanner" } } : { status: 200, body: { id: "x", revision: 1 } });
+  postReply = (b) => (b.comment ? { status: 503, body: { code: "comments_not_stored", error: "no scanner" } } : { status: 200, body: { id: "x", revision: 1 } });
   await openQuiz();
   press('[data-quiz-pick="0"]');
   const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
@@ -645,4 +651,277 @@ test("round 2 batch 2: the same «fag must decide» pick sends again after its s
   click(el('[data-quiz-pick="0"]'));
   await settle();
   expect(posts.length).toBe(2);
+});
+
+// Class check, save protocol: one test per cell group of the table in PR #986
+// (K = an event in the tab, Q = a queued save reaching its turn, S = the reply,
+// Z = the chain settling). Invariants I1–I5 are named where a test pins one.
+const pressedVerdict = () => wrap().querySelector('[data-quiz-verdict][aria-pressed="true"]')?.getAttribute("data-quiz-verdict") ?? null;
+const pressedPick = () => wrap().querySelector('[data-quiz-pick][aria-pressed="true"]')?.getAttribute("data-quiz-pick") ?? null;
+const lineState = () => el("[data-quiz-save-state]").getAttribute("data-quiz-save-state");
+const boxText = () => (el("[data-quiz-comment]") as HTMLTextAreaElement).value;
+const typeText = (text: string) => {
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = text;
+  ctl.handleQuizInput(box);
+};
+const mineRow = (verdict: string, comment: string, revision: number) => ({ verdict, option: null, comment, savedAt: 1, revision });
+/** Replies in order; a held one is a promise. */
+const replyQueue =
+  (...replies: (PostReply | Promise<PostReply> | (() => Promise<PostReply>))[]) =>
+  () => {
+    const r = replies.shift() ?? { status: 599, body: { code: "test_ran_out" } };
+    return typeof r === "function" ? r() : r;
+  };
+const OK = (revision: number): PostReply => ({ status: 200, body: { id: "x", revision } });
+
+test("class check S6/Z1 (I1): a refused save settles on the stored verdict; the stored one then sends nothing", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("bred", "", 1) }, question("q2")];
+  postReply = () => ({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["bred", "error"]);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["feil"]);
+});
+
+test("class check S6/Z1 (I1): a refused «fag must decide» pick un-presses back to the stored none", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  postReply = () => ({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await openQuiz();
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect([pressedPick(), lineState()]).toEqual([null, "error"]);
+});
+
+test("class check S7 (I1): a network failure settles on the stored verdict and says the browser's words", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = () => Promise.reject(new TypeError("Failed to fetch"));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), saveLine()]).toEqual(["stemmer", "error", "Failed to fetch"]);
+});
+
+test("class check S3c (I1, I5): a 422 whose retry fails on the network settles on the stored verdict, the refused text kept", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = replyQueue({ status: 422, body: { code: "scanner_refused", error: "x" } }, () => Promise.reject(new TypeError("Failed to fetch")));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("see 12345678901");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "error", "see 12345678901"]);
+});
+
+test("class check Z1 (I1): a pending chain shows its latest click; [200, 429] settles on the first save's stored verdict", async () => {
+  groups = ["fag"];
+  const first = deferred();
+  const second = deferred();
+  postReply = replyQueue(first.reply, second.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  first.release(OK(1));
+  await settle();
+  // One save still in flight: the latest click stays pressed.
+  expect([pressedVerdict(), lineState()]).toEqual(["bred", "saving"]);
+  second.release({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["stemmer", 0], ["bred", 1]]);
+});
+
+test("class check S3 then S1 (defect A, I1): an earlier 422 whose retry fails does not hide the queued click that then saves", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "stored text", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(
+    held.reply,
+    { status: 500, body: { code: "store_failed", error: "x" } },
+    { status: 422, body: { code: "scanner_refused", error: "x" } },
+    OK(2),
+  );
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("see 12345678901");
+  press('[data-quiz-verdict="bred"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  held.release({ status: 422, body: { code: "scanner_refused", error: "x" } });
+  await settle();
+  // Each 422 is retried with the stored comment, never an empty one.
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["bred", "see 12345678901", 1],
+    ["bred", "stored text", 1],
+    ["feil", "see 12345678901", 1],
+    ["feil", "stored text", 1],
+  ]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-scanner-refused", "see 12345678901"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ verdict: "stemmer", expectedRevision: 2 });
+});
+
+test("class check K2: the verdict of a save still in flight, clicked again, sends nothing more", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = () => held.reply;
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  held.release(OK(1));
+  await settle();
+  expect(posts.length).toBe(1);
+});
+
+test("class check K5/Q1 (defect C, I4): a wiki switch drops the queued save and ignores the in-flight reply", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(1));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  wikiName = "other-wiki";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  held.release(OK(7));
+  await settle();
+  expect(posts.map((p) => [p.wiki, p.verdict])).toEqual([[WIKI, "stemmer"]]);
+  // The other wiki's question shares the key: nothing from the first wiki leaks into it.
+  press('[data-quiz-pick="0"]');
+  expect([pressedVerdict(), wrap().querySelector("[data-quiz-save-state]")?.getAttribute("data-quiz-save-state")]).toEqual([null, "none"]);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ wiki: "other-wiki", verdict: "feil", expectedRevision: 0 });
+});
+
+test("class check K5/K6 (I4): a GET answered after a wiki switch seeds nothing", async () => {
+  groups = ["fag"];
+  let releaseGet!: () => void;
+  const heldGet = new Promise<void>((r) => (releaseGet = r));
+  getReply = (wiki) =>
+    wiki === WIKI ? heldGet.then(() => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), mine: mineRow("stemmer", "from A", 3) }] })) : { state: "ok", wiki, groups, questions: [question("q1")] };
+  ctl.renderQuiz();
+  await settle();
+  wikiName = "other-wiki";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  releaseGet();
+  await settle();
+  press('[data-quiz-pick="0"]');
+  expect([pressedVerdict(), boxText()]).toEqual([null, ""]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.wiki, p.verdict, p.expectedRevision])).toEqual([["other-wiki", "stemmer", 0]]);
+});
+
+test("class check S5 (defect D, I5): a configured scanner that fails is an error: no retry, nothing stored, the text kept", async () => {
+  groups = ["fag"];
+  postReply = () => ({ status: 503, body: { code: "scanner_unavailable", error: "the answer scanner failed" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("a reason");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  const { quizWords } = await import("../components/wiki-quiz.ts");
+  expect(posts.length).toBe(1);
+  expect([pressedVerdict(), lineState(), saveLine(), boxText()]).toEqual([null, "error", quizWords("en").saveErrors.scanner_unavailable, "a reason"]);
+});
+
+test("class check S4a (defect E, I5): text typed while the never-stores refusal was in flight is kept", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(1));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("a reason");
+  press('[data-quiz-verdict="feil"]');
+  typeText("a reason, and more");
+  held.release({ status: 503, body: { code: "comments_not_stored", error: "x" } });
+  await settle();
+  expect(posts.map((p) => p.comment)).toEqual(["a reason", ""]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-refused", "a reason, and more"]);
+  expect(wrap().querySelector("[data-quiz-save]")).not.toBeNull();
+});
+
+test("class check S2 (I5): a 409 adopt keeps text this tab typed; «Lagre kommentaren» offers it again", async () => {
+  groups = ["fag"];
+  postReply = () => ({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 3, savedAt: 1 } } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("my reason");
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "stale", "my reason"]);
+  expect(wrap().querySelector("[data-quiz-save]")).not.toBeNull();
+});
+
+test("class check K5 (I4): replies to a switched-away wiki change nothing: no 422 retry, no error line, no un-press", async () => {
+  groups = ["fag"];
+  const h1 = deferred();
+  let failH2!: (e: Error) => void;
+  const h2 = new Promise<PostReply>((_, reject) => (failH2 = reject));
+  const h3 = deferred();
+  postReply = replyQueue(h1.reply, h2, h3.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-step="1"]');
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  wikiName = "other-wiki";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  h1.release({ status: 422, body: { code: "scanner_refused", error: "x" } });
+  failH2(new TypeError("Failed to fetch"));
+  await settle();
+  expect(posts.map((p) => [p.wiki, p.id, p.verdict])).toEqual([[WIKI, "q1", "stemmer"], [WIKI, "q2", "stemmer"], ["other-wiki", "q1", "feil"]]);
+  expect([pressedVerdict(), lineState()]).toEqual(["feil", "saving"]);
+  h3.release(OK(1));
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["feil", "saved"]);
+  press('[data-quiz-step="1"]');
+  press('[data-quiz-pick="0"]');
+  expect(lineState()).toBe("none");
+});
+
+test("class check K5 (I4): a 422 retry answered after a wiki switch is not applied", async () => {
+  groups = ["fag"];
+  const retry = deferred();
+  postReply = replyQueue({ status: 422, body: { code: "scanner_refused", error: "x" } }, retry.reply, OK(1));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("see 12345678901");
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.length).toBe(2);
+  wikiName = "other-wiki";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  retry.release(OK(7));
+  await settle();
+  press('[data-quiz-pick="0"]');
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual([null, "none", ""]);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ wiki: "other-wiki", verdict: "feil", comment: "", expectedRevision: 0 });
 });

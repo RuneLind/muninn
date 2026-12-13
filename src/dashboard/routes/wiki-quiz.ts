@@ -31,8 +31,8 @@
  * must decide» question takes an option and stores the verdict `usikker` (D8).
  * The comment is optional and goes through the answer scanner
  * (`WIKI_ANSWER_SCANNER`) before it is stored; with no scanner on `nais` a
- * comment is refused (503 `scanner_unavailable`) and a POST without one is
- * stored, as for answer cards. A role user's saves are rated per user: at most
+ * comment is refused (503 `comments_not_stored`) and a POST without one is
+ * stored. A scanner that is set but fails is 503 `scanner_unavailable`. A role user's saves are rated per user: at most
  * twice the bank's question count per 10 minutes. A re-save on the same hash
  * replaces that author's row, but only from the revision the tab saw
  * (`expectedRevision`, absent = 0 = no row yet): a row saved since by another
@@ -317,7 +317,8 @@ export function registerWikiQuizVerdictRoutes(
     // Before the rate slot: a comment this instance cannot store costs no slot.
     const scanner = cfg.scanner ?? null;
     if (comment !== "" && scanner === null && scannerRequired(profile)) {
-      return err(c, 503, "scanner_unavailable", "WIKI_ANSWER_SCANNER is not set: this instance stores no comment text");
+      // Its own code: only this refusal means "never", so only it lets the view drop the text.
+      return err(c, 503, "comments_not_stored", "WIKI_ANSWER_SCANNER is not set: this instance stores no comment text");
     }
 
     // D6: the quiz's own rate, keyed per user; admins and the auth-off owner are exempt.

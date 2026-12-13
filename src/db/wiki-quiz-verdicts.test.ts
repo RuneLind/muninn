@@ -68,6 +68,28 @@ describe("wiki_quiz_verdicts", () => {
     expect((await listWikiQuizVerdicts(WIKI)).map((r) => [r.verdict, r.revision])).toEqual([["bred", 2]]);
   });
 
+  test("class check V1 (I3): a re-save equal to the stored row writes nothing: no revision bump, export and updated_at kept", async () => {
+    const first = await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong" }), 0);
+    if (!("saved" in first)) throw new Error("first save refused");
+    expect(await markWikiQuizVerdictsExported(WIKI, [[first.saved.id, 1]])).toBe(1);
+    await age(first.saved.id, "updated_at", 1);
+    const [before] = await listWikiQuizVerdicts(WIKI);
+    const again = await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong" }), 1);
+    expect("saved" in again && [again.saved.revision, again.saved.exportedAt, again.saved.updatedAt]).toEqual([1, before!.exportedAt, before!.updatedAt]);
+    // The unconditional upsert is a no-op on an equal row too.
+    expect((await upsertWikiQuizVerdict(input({ verdict: "feil", comment: "the key is wrong" }))).revision).toBe(1);
+    expect((await listWikiQuizVerdicts(WIKI, { unexportedOnly: true })).length).toBe(0);
+    // Equal content at another revision is still stale; any changed field writes.
+    expect("stale" in (await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong" }), 0))).toBe(true);
+    const changed = await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong." }), 1);
+    expect("saved" in changed && [changed.saved.revision, changed.saved.exportedAt]).toEqual([2, null]);
+    const pick = await saveWikiQuizVerdictAt(input({ questionId: "q2", verdict: "usikker", pickedOption: 1 }), 0);
+    expect("saved" in pick && pick.saved.revision).toBe(1);
+    const samePick = await saveWikiQuizVerdictAt(input({ questionId: "q2", verdict: "usikker", pickedOption: 1 }), 1);
+    const otherPick = await saveWikiQuizVerdictAt(input({ questionId: "q2", verdict: "usikker", pickedOption: 0 }), 1);
+    expect(["saved" in samePick && samePick.saved.revision, "saved" in otherPick && otherPick.saved.revision]).toEqual([1, 2]);
+  });
+
   test("another hash, another author: rows of their own", async () => {
     await upsertWikiQuizVerdict(input());
     await upsertWikiQuizVerdict(input({ questionHash: "bbbbbbbbbbbbbbbb" }));
