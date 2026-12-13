@@ -15,7 +15,7 @@ const REL = "plans/ferry.mdx";
 const TEXT = "---\ntitle: Ferry plan\nplan_status: in-flight\nstatus_date: 2026-11-01\nowns: [TEST-11]\n---\n\n# Ferry plan\n\napp #21 is open.\n";
 const CTX: VerdictContext = { jiraOn: true, prodClaimOn: false, lineBehindOn: true, today: "2026-12-12" };
 const pr = (n: number, title = `Ferry change ${n}`) => ({ repo: "example/app", number: n, state: "MERGED", mergedAt: "2026-12-05T10:00:00Z", url: `https://github.com/example/app/pull/${n}`, title, inProd: false, firstProd: null });
-const sweptRow = (prs = [pr(21)]) => ({
+const sweptRow = (prs: unknown[] = [pr(21)]) => ({
   page: REL,
   plan_status: "in-flight",
   status_date: "2026-11-01",
@@ -167,5 +167,57 @@ describe("times: Oslo, labelled, and the Jira snapshot's own", () => {
   test("no Jira lines: no snapshot line", () => {
     const text = statusFactsText(input({ ctx: { ...CTX, jiraOn: false }, result: { version: 1, meta: { checkedAt: "2026-12-13 04:46", jiraSnapshot: "2026-12-11T08:56:40.380+0100" }, report: [sweptRow()] } }));
     expect(text).not.toContain("Jira snapshot");
+  });
+});
+
+// Fix round 1 batch 2: the facts that decide «can this plan close» survive the cut.
+describe("what the cut keeps", () => {
+  const at = (n: number, state: string, mergedAt: string | null, title = `A long made-up title for change ${n} that runs on and on`) => ({ repo: "example/app", number: n, state, mergedAt, url: null, title, inProd: state === "MERGED" ? false : null, firstProd: null });
+  // Page order: merges oldest first, then the open PR last, as a long plan reads.
+  const day = (k: number) => new Date(Date.parse("2026-09-01T10:00:00Z") + k * 86_400_000).toISOString();
+  const long = [...Array.from({ length: 80 }, (_, k) => at(100 + k, "MERGED", day(k))), at(999, "OPEN", null)];
+  test("an open PR last in page order survives the cut, and the summary by state stands before the list", () => {
+    const text = statusFactsText(input({ result: result([sweptRow(long)]) }));
+    expect(text.endsWith(STATUS_FACTS_CUT)).toBe(true);
+    expect(text).toContain("PRs (81): 80 merged, 1 open, 0 closed; 80 not in a published release yet. Listed open and unmerged first, then merges newest first:");
+    expect(text).toContain("- example/app#999 OPEN");
+  });
+  test("the cut takes the oldest merges: the newest merge is kept, the oldest is not", () => {
+    const text = statusFactsText(input({ result: result([sweptRow(long)]) }));
+    expect(text).toContain("- example/app#179 MERGED 2026-11-19");
+    expect(text).not.toContain("- example/app#100 MERGED");
+  });
+  test("merges newest first, unmerged before them, whatever the page order", () => {
+    const text = statusFactsText(input({ result: result([sweptRow([at(1, "MERGED", "2026-11-01T10:00:00Z", "a"), at(2, "MERGED", "2026-12-08T10:00:00Z", "b"), at(3, "CLOSED", null, "c"), at(4, "MERGED", "2026-11-17T10:00:00Z", "d")])]) }));
+    const order = [...text.matchAll(/^- example\/app#(\d+) /gm)].map((m) => m[1]);
+    expect(order).toEqual(["3", "2", "4", "1"]);
+    expect(text).toContain("PRs (4): 3 merged, 0 open, 1 closed; 3 not in a published release yet.");
+  });
+});
+
+describe("a stored result this muninn cannot read", () => {
+  test("an unknown shape is said as unreadable, never as «not swept yet»", () => {
+    for (const bad of [{ garbage: true }, "a string", { version: 1, meta: {}, report: { rows: [] } }, { version: 2, meta: {}, entries: [sweptRow()] }]) {
+      const text = statusFactsText(input({ result: bad }));
+      expect(text).not.toContain("not swept yet");
+      expect(text).toContain("The stored sweep result cannot be read");
+      expect(text).toContain("The page now: plan_status in-flight");
+    }
+  });
+});
+
+describe("a partial run is named", () => {
+  test("the run's failed PR searches are said beside the sweep's time", () => {
+    const text = statusFactsText(input({ result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: { searchFailures: { "TEST-98": "rate limit", "TEST-99": "rate limit" } } }, report: [sweptRow()] } }));
+    const lines = text.split("\n");
+    const asOf = lines.findIndex((l) => l.startsWith("Status sweep as of"));
+    expect(lines[asOf + 1]).toBe("This sweep was a partial run (2 PR searches failed, first TEST-98: rate limit): PRs that name a failed key but not the page were not checked.");
+    expect(text).not.toContain("The PR search for this page");
+  });
+  test("a row whose own PR search failed says its PR list may be incomplete", () => {
+    const row = { ...sweptRow(), flags: [{ kind: "line-says", line: 10, pr: "example/app#21", says: "open" }, { kind: "search-failed", key: "TEST-11", text: "PR search for TEST-11 failed" }] };
+    const text = statusFactsText(input({ result: result([row]) }));
+    expect(text).toContain("The PR search for this page failed (TEST-11), so its PR list may be incomplete: PRs that name that key but not the page were not checked.");
+    expect(text).not.toContain("partial run");
   });
 });
