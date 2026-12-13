@@ -10,7 +10,9 @@
 
 import { sha256, todayOslo } from "../../utils/date-hash.ts";
 import { STATUS_FACTS_MAX } from "../discuss-bounds.ts";
-import { parseFrontmatter, readPlanStatus, type WikiIndex } from "../store.ts";
+import { pageHomeRepo, prMentions } from "../live-facts.ts";
+import type { PrGrammar } from "../pr-grammar.ts";
+import { parseFrontmatter, readPlanStatus, stripFrontmatter, type WikiIndex } from "../store.ts";
 import { OPEN_PLAN_STATUSES } from "./open-statuses.ts";
 import { contentHash, decodedStatusNote } from "./page-hash.ts";
 import { searchFailuresError, SWEEP_JSON_VERSION } from "./parse.ts";
@@ -52,6 +54,8 @@ export interface StatusFactsInput {
   ctx: VerdictContext;
   /** Why no status run may start for this wiki now, or null when one may. */
   runOff: string | null;
+  /** The wiki's `prGrammar`: how the page's short PR forms resolve, to match a failed lookup to the page. */
+  prGrammar?: PrGrammar | null;
 }
 
 /** The facts' cut marker: what a reader of a cut text is told. */
@@ -85,7 +89,8 @@ function sweptAtText(at: string | null): string {
   return Number.isNaN(ms) ? `${clean(at, 40)} (zone not stored)` : osloMinute(ms);
 }
 
-/** `meta.jiraSnapshot` ("…T08:56:40.380+0100") in Oslo time; as stored when it has no zone; null when missing or "none". */
+/** `meta.jiraSnapshot` ("…T08:56:40.380+0100") in Oslo time; as stored when it has no zone; null when missing or "none".
+ *  It is the newest `updated` across the snapshot's issues, not when the snapshot was read. */
 function snapshotText(at: string | null): string | null {
   const raw = at?.trim() ?? "";
   if (!raw || raw === "none") return null;
@@ -111,6 +116,37 @@ function searchFailedKeys(swept: Obj): string[] {
   return flags.flatMap((f) => (isObj(f) && f.kind === "search-failed" && typeof f.key === "string" ? [clean(f.key, 40)] : []));
 }
 
+/** The run's failed PR lookups (`owner/repo#n` → why): the sweep's facts report lists them under
+ *  `missing` (no older facts entry) and `kept` (one). Null when the result does not record them. */
+function failedLookups(meta: unknown): Map<string, string> | null {
+  const facts = isObj(meta) ? meta.facts : null;
+  if (!isObj(facts) || (!Array.isArray(facts.missing) && !Array.isArray(facts.kept))) return null;
+  const out = new Map<string, string>();
+  for (const e of [...(Array.isArray(facts.missing) ? facts.missing : []), ...(Array.isArray(facts.kept) ? facts.kept : [])]) {
+    if (isObj(e) && typeof e.id === "string" && !out.has(e.id)) out.set(e.id, typeof e.failure === "string" ? e.failure : "no message");
+  }
+  return out;
+}
+
+/** The PRs the page names, as the sweep reads them (`prRefs`, mirrored by `prMentions`): its body's
+ *  forms but a bare `#n` (a failed one is not known to be the page's), plus frontmatter `prs:`. */
+function pagePrIds(text: string, grammar: PrGrammar | null): Set<string> {
+  const fm = parseFrontmatter(text) ?? {};
+  const ids = new Set(prMentions(stripFrontmatter(text), grammar, pageHomeRepo(fm)).filter((m) => m.form !== "bare").map((m) => m.id));
+  for (const p of [fm.prs ?? []].flat()) {
+    const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(String(p).trim());
+    if (m) ids.add(`${m[1]}#${+m[2]!}`);
+  }
+  return ids;
+}
+
+/** The run line's lookup clause: the count and the first failure, or null when none failed. */
+function lookupFailuresText(failed: ReadonlyMap<string, string> | null): string | null {
+  const first = failed ? [...failed][0] : undefined;
+  if (!first) return null;
+  return `${failed!.size} PR lookup${failed!.size === 1 ? "" : "s"} failed, first ${clean(first[0], 80)}: ${clean(first[1], 160)}`;
+}
+
 const PR_RANK = (p: StatusRow["prs"][number]) => (p.state === "OPEN" ? 0 : p.state !== "MERGED" ? 1 : 2);
 
 /** Open, then other unmerged, then merges newest first (no day first: it may be new), so the cut takes the oldest merges. */
@@ -119,22 +155,39 @@ function prsForText(prs: readonly StatusRow["prs"][number][]): StatusRow["prs"][
 }
 
 /** The PR counts by state, so «can this close» survives a cut list. */
-function prSummary(prs: readonly StatusRow["prs"][number][]): string {
+function prSummary(prs: readonly StatusRow["prs"][number][], failed: number): string {
   const n = (state: string) => prs.filter((p) => p.state === state).length;
   const merged = n("MERGED");
   const other = prs.length - merged - n("OPEN") - n("CLOSED");
   const notOut = prs.filter((p) => p.state === "MERGED" && p.inProd === false).length;
   const unknown = prs.filter((p) => p.state === "MERGED" && p.inProd === null).length;
   const release = merged ? `; ${notOut} not in a published release yet${unknown ? `, ${unknown} release unknown` : ""}` : "";
-  return `PRs (${prs.length}): ${merged} merged, ${n("OPEN")} open, ${n("CLOSED")} closed${other ? `, ${other} in another state` : ""}${release}. Listed open and unmerged first, then merges newest first:`;
+  const lost = failed ? `, ${failed} lookup failed (state unknown)` : "";
+  return `PRs (${prs.length + failed}): ${merged} merged, ${n("OPEN")} open, ${n("CLOSED")} closed${other ? `, ${other} in another state` : ""}${lost}${release}. Listed open and unmerged first${failed ? ", then failed lookups" : ""}, then merges newest first:`;
 }
 
-/** The row as text, uncut. `partial`: the run's failed PR searches; `failedKeys`: this page's. */
-function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null, partial: string | null, failedKeys: readonly string[]): string[] {
+interface RunGaps {
+  /** The run's failed PR searches (`searchFailuresError`), or null. */
+  searches: string | null;
+  /** The run's failed PR lookups, or null when the result does not record them. */
+  lookups: ReadonlyMap<string, string> | null;
+  /** This page's PRs whose lookup failed: named by the page, not in the row. */
+  pageLost: readonly string[];
+}
+
+/** The row as text, uncut. `failedKeys`: this page's failed key searches. */
+function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null, gaps: RunGaps, failedKeys: readonly string[]): string[] {
   const out = [`Status sweep as of ${sweptAtText(sweptAt)}: the facts below are as of then; the page's status lines above are read now.`];
-  if (partial) out.push(`This sweep was a partial run (${clean(partial, 300)}): PRs that name a failed key but not the page were not checked.`);
+  const lookups = lookupFailuresText(gaps.lookups);
+  if (gaps.searches || lookups) {
+    const what = [gaps.searches && clean(gaps.searches, 300), lookups].filter(Boolean).join("; ");
+    const means = [gaps.searches ? "PRs that name a failed key but not the page were not searched." : "", lookups ? "A PR whose lookup failed has no state here." : ""].filter(Boolean).join(" ");
+    out.push(`This sweep was a partial run: ${what}. ${means}`);
+  }
+  // A failed key search touches only PRs off the page (`untracked`), which this text never lists.
   if (failedKeys.length) {
-    out.push(`The PR search for this page failed (${failedKeys.join(", ")}), so its PR list may be incomplete: PRs that name ${failedKeys.length === 1 ? "that key" : "those keys"} but not the page were not checked.`);
+    const one = failedKeys.length === 1;
+    out.push(`The PR search for this page's ${one ? "key" : "keys"} ${failedKeys.join(", ")} failed: PRs that name ${one ? "that key" : "those keys"} but not the page were not searched. The PRs below are only the ones the page names.`);
   }
   if (r.verdicts.length) {
     out.push("Verdicts (the Status tab's):");
@@ -150,13 +203,22 @@ function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null
   if (r.noteChanged) out.push("The status note changed since the sweep: the prod claim verdict is hidden.");
   // Jira keys before PRs: a plan can name dozens of PRs, and the cut takes the end.
   if (r.jira.length) {
-    // Jira statuses come from huginn's snapshot, which can be days older than the sweep.
+    // The stored time is the snapshot's newest issue change, not when it was read: never its age.
     const snap = snapshotText(snapshotAt);
-    out.push(snap ? `Jira keys (${r.jira.length}), as of the Jira snapshot ${snap}, not the sweep's time:` : `Jira keys (${r.jira.length}), from a Jira snapshot whose time the sweep did not store:`);
+    out.push(snap
+      ? `Jira keys (${r.jira.length}), from huginn's Jira snapshot, whose newest Jira change is from ${snap}; when the snapshot was read is not stored, and Jira changes after it are not visible:`
+      : `Jira keys (${r.jira.length}), from huginn's Jira snapshot; the sweep stored no newest Jira change for it, and Jira changes after the snapshot was read are not visible:`);
     for (const j of r.jira) out.push(`- ${clean(j.key, 40)} (${j.own ? "own" : "fallback"}) ${clean(j.status, 40)}, last changed ${j.changedDay ?? "(unknown)"}`);
   }
-  out.push(r.prs.length ? prSummary(r.prs) : "PRs: none named by the page.");
-  for (const p of prsForText(r.prs)) out.push(prLine(p));
+  const lost = gaps.pageLost;
+  if (r.prs.length || lost.length) out.push(prSummary(r.prs, lost.length));
+  else out.push(gaps.lookups ? "PRs: none named by the page." : "PRs: none found by the sweep; this result does not record failed PR lookups, so the page may name PRs not listed.");
+  const listed = prsForText(r.prs);
+  const unmerged = listed.filter((p) => p.state !== "MERGED");
+  for (const p of unmerged) out.push(prLine(p));
+  // A failed lookup may be open: before the merges, which the cut takes first.
+  for (const id of lost) out.push(`- ${clean(id, 80)}: named by the page, lookup failed, state unknown`);
+  for (const p of listed.slice(unmerged.length)) out.push(prLine(p));
   return out;
 }
 
@@ -197,7 +259,12 @@ export function statusFactsText(input: StatusFactsInput): string {
   }
   const row = statusRow({ relPath: input.relPath, title: input.title }, cur, swept, input.ctx);
   const meta = (input.result as Obj).meta;
-  out.push(...rowText(row, sweptAt, jiraSnapshotOf(input.result), isObj(meta) ? searchFailuresError(meta) : null, searchFailedKeys(swept)));
+  const lookups = failedLookups(meta);
+  const inRow = new Set(row.prs.map((p) => p.id));
+  const named = lookups && lookups.size ? pagePrIds(input.text, input.prGrammar ?? null) : new Set<string>();
+  const pageLost = lookups ? [...lookups.keys()].filter((id) => named.has(id) && !inRow.has(id)) : [];
+  const gaps = { searches: isObj(meta) ? searchFailuresError(meta) : null, lookups, pageLost };
+  out.push(...rowText(row, sweptAt, jiraSnapshotOf(input.result), gaps, searchFailedKeys(swept)));
   return boundStatusFacts(out.join("\n"));
 }
 
@@ -232,6 +299,7 @@ export async function statusFactsFor(
       result: await deps.sweepResult(page.wiki),
       ctx: { jiraOn: wikiHasJira(page.index), prodClaimOn: named(deps.prodClaimWikis), lineBehindOn: named(deps.lineBehindWikis), today: todayOslo(deps.now()) },
       runOff,
+      prGrammar: page.index?.readerConfig?.prGrammar ?? null,
     });
   } catch (err) {
     return boundStatusFacts(`Status row of ${page.wiki}:${page.relPath}: the facts could not be read (${clean(err instanceof Error ? err.message : String(err), 300)}).`);

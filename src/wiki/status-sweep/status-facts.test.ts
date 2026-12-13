@@ -170,18 +170,21 @@ describe("times: Oslo, labelled, and the Jira snapshot's own", () => {
     expect(at("2026-07-01 21:01")).toContain("Status sweep as of 2026-07-01 23:01 Oslo time (UTC+02:00)");
     expect(at("2026-07-01 22:30")).toContain("Status sweep as of 2026-07-02 00:30 Oslo time (UTC+02:00)");
   });
-  test("a Jira snapshot older than the sweep: its own time stands with the Jira lines", () => {
+  // `meta.jiraSnapshot` is the newest `updated` across the snapshot's issues, not when it was read (fix round 2).
+  test("the Jira snapshot's time is named as its newest change, never as the snapshot's own time or age", () => {
     const text = at("2026-12-13 04:46", { jiraSnapshot: "2026-12-11T08:56:40.380+0100" });
-    expect(text).toContain("Jira keys (1), as of the Jira snapshot 2026-12-11 08:56 Oslo time (UTC+01:00), not the sweep's time:");
+    expect(text).toContain("Jira keys (1), from huginn's Jira snapshot, whose newest Jira change is from 2026-12-11 08:56 Oslo time (UTC+01:00); when the snapshot was read is not stored, and Jira changes after it are not visible:");
+    expect(text).not.toContain("as of the Jira snapshot");
+    expect(text).not.toContain("not the sweep's time");
     expect(text).toContain("- TEST-11 (own) Under utvikling, last changed 2026-11-20");
   });
   test("a snapshot time missing or «none»: said with the Jira lines", () => {
     for (const extra of [{}, { jiraSnapshot: "none" }]) {
-      expect(at("2026-12-13 04:46", extra)).toContain("Jira keys (1), from a Jira snapshot whose time the sweep did not store:");
+      expect(at("2026-12-13 04:46", extra)).toContain("Jira keys (1), from huginn's Jira snapshot; the sweep stored no newest Jira change for it, and Jira changes after the snapshot was read are not visible:");
     }
   });
   test("a snapshot time stored with no zone: shown as stored, said to have no zone", () => {
-    expect(at("2026-12-13 04:46", { jiraSnapshot: "2026-12-11T08:56:40" })).toContain("Jira keys (1), as of the Jira snapshot 2026-12-11T08:56:40 (zone not stored), not the sweep's time:");
+    expect(at("2026-12-13 04:46", { jiraSnapshot: "2026-12-11T08:56:40" })).toContain("Jira keys (1), from huginn's Jira snapshot, whose newest Jira change is from 2026-12-11T08:56:40 (zone not stored); when the snapshot was read is not stored");
   });
   test("no Jira lines: no snapshot line", () => {
     const text = statusFactsText(input({ ctx: { ...CTX, jiraOn: false }, result: { version: 1, meta: { checkedAt: "2026-12-13 04:46", jiraSnapshot: "2026-12-11T08:56:40.380+0100" }, report: [sweptRow()] } }));
@@ -230,13 +233,68 @@ describe("a partial run is named", () => {
     const text = statusFactsText(input({ result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: { searchFailures: { "TEST-98": "rate limit", "TEST-99": "rate limit" } } }, report: [sweptRow()] } }));
     const lines = text.split("\n");
     const asOf = lines.findIndex((l) => l.startsWith("Status sweep as of"));
-    expect(lines[asOf + 1]).toBe("This sweep was a partial run (2 PR searches failed, first TEST-98: rate limit): PRs that name a failed key but not the page were not checked.");
+    expect(lines[asOf + 1]).toBe("This sweep was a partial run: 2 PR searches failed, first TEST-98: rate limit. PRs that name a failed key but not the page were not searched.");
     expect(text).not.toContain("The PR search for this page");
   });
-  test("a row whose own PR search failed says its PR list may be incomplete", () => {
+  // Fix round 2: a failed key search touches only PRs OFF the page, which this text never lists.
+  test("a row whose own PR search failed says the off-page PRs were not searched, not that its list is incomplete", () => {
     const row = { ...sweptRow(), flags: [{ kind: "line-says", line: 10, pr: "example/app#21", says: "open" }, { kind: "search-failed", key: "TEST-11", text: "PR search for TEST-11 failed" }] };
     const text = statusFactsText(input({ result: result([row]) }));
-    expect(text).toContain("The PR search for this page failed (TEST-11), so its PR list may be incomplete: PRs that name that key but not the page were not checked.");
+    expect(text).toContain("The PR search for this page's key TEST-11 failed: PRs that name that key but not the page were not searched. The PRs below are only the ones the page names.");
+    expect(text).not.toContain("may be incomplete");
     expect(text).not.toContain("partial run");
+  });
+});
+
+// Fix round 2: a PR the page names whose `gh pr view` failed is dropped from the row's `prs`;
+// the stored result records it only in `meta.facts.missing` (no older facts entry) or `kept` (one).
+describe("PRs whose lookup failed", () => {
+  const GRAMMAR = { owner: "example", aliases: { app: "app" }, noProd: [] };
+  const PAGE = "---\ntitle: Ferry plan\nplan_status: in-flight\nstatus_date: 2026-11-01\nowns: [TEST-11]\nprs: [example/lib#5]\n---\n\n# Ferry plan\n\napp #21 and https://github.com/example/app/pull/22 and example/app#23.\n";
+  const VIEW = "gh pr view failed: error connecting to api.github.com";
+  const facts = (missing: string[], kept: string[] = []) => ({ missing: missing.map((id) => ({ id, failure: VIEW })), kept: kept.map((id) => ({ id, failure: VIEW })), searchFailures: {} });
+  const withFacts = (prs: unknown[], f: unknown) => input({ text: PAGE, prGrammar: GRAMMAR, result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: f }, report: [{ ...sweptRow(prs), contentHash: contentHash(PAGE) }] } });
+  test("named by the page, lookup failed, state unknown: listed and counted, never «none named»", () => {
+    const text = statusFactsText(withFacts([], facts(["example/app#21", "example/app#77", "example/lib#5"], ["example/app#22"])));
+    expect(text).not.toContain("none named by the page");
+    for (const id of ["example/app#21", "example/app#22", "example/lib#5"]) expect(text).toContain(`- ${id}: named by the page, lookup failed, state unknown`);
+    // Not on the page: another page's failure.
+    expect(text).not.toContain("example/app#77");
+    expect(text).toContain("PRs (3): 0 merged, 0 open, 0 closed, 3 lookup failed (state unknown).");
+  });
+  test("the run line names the lookup failures as a partial run, with the first one", () => {
+    const text = statusFactsText(withFacts([], facts(["example/app#21", "example/app#77"], ["example/app#22"])));
+    expect(text).toContain("This sweep was a partial run: 3 PR lookups failed, first example/app#21: gh pr view failed: error connecting to api.github.com. A PR whose lookup failed has no state here.");
+  });
+  test("beside PRs that were read: counted with them; a recorded failure whose PR the row holds (its release lookup failed) is not one", () => {
+    const text = statusFactsText(withFacts([pr(21)], facts(["example/app#21", "example/app#23"])));
+    expect(text).toContain("PRs (2): 1 merged, 0 open, 0 closed, 1 lookup failed (state unknown); 1 not in a published release yet.");
+    expect(text).toContain("- example/app#23: named by the page, lookup failed, state unknown");
+    expect(text).not.toContain("- example/app#21: named by the page");
+    expect(text).toContain("- example/app#21 MERGED 2026-12-05");
+  });
+  test("a result that does not record PR lookups: an empty list is «none found», never «none named»", () => {
+    const text = statusFactsText(input({ result: result([sweptRow([])]) }));
+    expect(text).toContain("PRs: none found by the sweep; this result does not record failed PR lookups, so the page may name PRs not listed.");
+    expect(text).not.toContain("none named by the page");
+  });
+  test("statusFactsFor reads the page's short forms through the wiki's prGrammar", async () => {
+    const f = facts(["example/app#21"]);
+    const built = (index: unknown) => statusFactsFor(
+      { wiki: "e2e", relPath: REL, title: "Ferry plan", text: PAGE, index: index as never },
+      { sweepResult: async () => ({ version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: f }, report: [{ ...sweptRow([]), contentHash: contentHash(PAGE) }] }), prodClaimWikis: [], lineBehindWikis: [], runOff: () => null, now: () => Date.parse("2026-12-12T12:00:00Z") },
+    );
+    expect(await built({ readerConfig: { prGrammar: GRAMMAR } })).toContain("- example/app#21: named by the page, lookup failed, state unknown");
+    // Without the grammar `app #21` is not a reference the page makes.
+    expect(await built({ readerConfig: {} })).not.toContain("- example/app#21: named by the page");
+  });
+  test("a bare #n is not known to be the page's: its failed lookup is not listed (the sweep records none for it)", () => {
+    const bare = PAGE.replace("prs: [example/lib#5]", "repos: [app]").replace("example/app#23.", "#310.");
+    const text = statusFactsText(input({ text: bare, prGrammar: GRAMMAR, result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: facts(["example/app#310", "example/app#21"]) }, report: [{ ...sweptRow([]), contentHash: contentHash(bare) }] } }));
+    expect(text).toContain("- example/app#21: named by the page, lookup failed, state unknown");
+    expect(text).not.toContain("- example/app#310:");
+  });
+  test("no failure on the page and lookups recorded: «none named by the page» still holds", () => {
+    expect(statusFactsText(withFacts([], facts(["example/app#77"])))).toContain("PRs: none named by the page.");
   });
 });

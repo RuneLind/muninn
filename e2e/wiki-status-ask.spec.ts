@@ -303,7 +303,7 @@ test("Ask on a Status row: Discuss on the plan page with the row's facts; the bo
   // The sweep writes checkedAt in UTC; the facts give it as Oslo time with its offset.
   const sweptOslo = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(`${daysAgo(0)}T${SWEPT_AT_CLOCK}:00Z`)).replace(", ", " ");
   expect(prompt).toContain(`Status sweep as of ${sweptOslo} Oslo time (UTC+0`);
-  expect(prompt).toContain(`as of the Jira snapshot ${daysAgo(1)}T10:00:00 (zone not stored), not the sweep's time:`);
+  expect(prompt).toContain(`from huginn's Jira snapshot, whose newest Jira change is from ${daysAgo(1)}T10:00:00 (zone not stored); when the snapshot was read is not stored`);
   expect(prompt).toContain("- Close the plan?: TEST-11 «Ferdig» in Jira, and the plan is in-flight");
   expect(prompt).toContain(`- example/app#21 MERGED ${daysAgo(3)}, in no published release yet — «Ferry change»`);
   expect(prompt).toContain(`- TEST-11 (own) Ferdig, last changed ${daysAgo(2)}`);
