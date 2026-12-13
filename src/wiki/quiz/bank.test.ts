@@ -61,6 +61,25 @@ describe("parseBankFile", () => {
     expect(problems).toEqual([{ file: "x.md", line: 1, id: null, message: "the quiz block is never closed" }]);
   });
 
+  test("a quiz block inside an outer fence is an example, not a question; a top-level block after it parses", () => {
+    // Two examples: an inner ``` that wrongly closed the outer fence would make the second one live.
+    const examples = `${quizBlock({ id: "example" })}\n\n${quizBlock({ id: "example-two" })}`;
+    for (const outer of ["````markdown", "~~~"]) {
+      const close = outer.startsWith("`") ? "````" : "~~~";
+      // An inner ``` cannot close a 4-backtick fence, and ``` cannot close a ~~~ fence.
+      const text = quizBankFile([`${outer}\n${examples}\n${close}`, quizBlock({ id: "live" })]);
+      const { questions, problems } = parseBankFile("readme.md", text);
+      expect(questions.map((q) => q.id)).toEqual(["live"]);
+      expect(problems).toEqual([]);
+    }
+  });
+
+  test("an outer fence never closed runs to the end, CommonMark's rule, and is a problem", () => {
+    const { questions, problems } = parseBankFile("x.md", `\`\`\`\`md\n${quizBlock({ id: "example" })}\n`);
+    expect(questions).toEqual([]);
+    expect(problems).toEqual([{ file: "x.md", line: 1, id: null, message: "a fenced block is never closed, so nothing after it is read" }]);
+  });
+
   test("utdatert needs a quote, a url must be http(s)", () => {
     expect(one(quizBlock({ id: "a" }).replace("  quote: ferries pay the full fee\n", "")).problems[0]!.message).toBe("confluence.status utdatert needs a quote");
     expect(one(quizBlock({ id: "b" }).replace("https://example.org/tariff", "javascript:alert(1)")).problems[0]!.message).toBe("source 2: url must be http(s)");

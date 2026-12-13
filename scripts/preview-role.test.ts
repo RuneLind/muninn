@@ -28,6 +28,10 @@ describe("previewRoleEnv", () => {
     expect(() => previewRoleEnv({ ...base, role: "fag", roleKeys: ["fag", "none"] })).toThrow("no-group role");
     expect(() => previewRoleEnv({ ...base, role: "fag", roleKeys: ["fag"], quizBank: "rel/quiz" })).toThrow("--quiz-bank");
     expect(() => previewRoleEnv({ ...base, role: "fag", roleKeys: ["fag"], quizBank: "/a,b" })).toThrow("--quiz-bank");
+    // D4: a bank inside the previewed wiki's root is refused; its dot-folder is not.
+    expect(() => previewRoleEnv({ ...base, role: "fag", roleKeys: ["fag"], quizBank: "/tmp/fag/wiki/bank" })).toThrow("inside a wiki root");
+    expect(() => previewRoleEnv({ ...base, role: "fag", roleKeys: ["fag"], quizBank: "/tmp/fag/wiki" })).toThrow("inside a wiki root");
+    expect(previewRoleEnv({ ...base, role: "fag", roleKeys: ["fag"], quizBank: "/tmp/fag/wiki/.quiz" }).WIKI_QUIZ_BANKS).toBe("fagwiki=/tmp/fag/wiki/.quiz");
     expect(() => previewRoleEnv({ ...base, role: "jurist", roleKeys: ["fag"] })).toThrow("is not a role key");
     expect(() => previewRoleEnv({ ...base, role: "fag", roleKeys: [] })).toThrow("no roleKeys");
   });

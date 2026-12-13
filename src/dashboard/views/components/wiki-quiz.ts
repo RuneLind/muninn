@@ -44,7 +44,7 @@ export interface QuizQuestionView {
 export type QuizBody =
   | { state: "none" | "loading"; wiki?: string }
   | { state: "error"; wiki?: string; error?: string }
-  | { state: "ok"; wiki: string; groups: string[]; questions: QuizQuestionView[]; skipped: number };
+  | { state: "ok"; wiki: string; groups: string[]; questions: QuizQuestionView[]; skipped?: number };
 
 /** What the view draws from: the fetch's state, and the reader's own state. */
 export type QuizFetchState = { kind: "loading" } | { kind: "failed"; detail: string } | { kind: "body"; body: QuizBody };
@@ -489,7 +489,7 @@ export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
     return shell(`<p class="wiki-quiz-note warn" role="status" data-quiz-state="failed">${esc(w.failed)} <button type="button" data-quiz-retry>${esc(w.retry)}</button></p>`);
   }
   const list = quizList(body.questions, ui.mode);
-  const skipped = body.skipped > 0 && kontrollOffered(body) ? `<p class="wiki-quiz-note warn">${esc(w.skipped(body.skipped))}</p>` : "";
+  const skipped = body.skipped && kontrollOffered(body) ? `<p class="wiki-quiz-note warn">${esc(w.skipped(body.skipped))}</p>` : "";
   if (list.length === 0) {
     return shell(
       tabsHtml(body, ui, w) + skipped + `<p class="wiki-quiz-note" data-quiz-state="empty">${esc(ui.mode === "kontroll" ? w.emptyKontroll : w.emptyOv)}</p>`,

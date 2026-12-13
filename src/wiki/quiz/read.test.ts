@@ -6,7 +6,7 @@ import { testTempDir } from "../../test/temp-dir.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../../test/quiz-fixture.ts";
 import { parseBankFile } from "./bank.ts";
 import { evaluateQuiz, questionsForViewer } from "./evaluate.ts";
-import { readQuizBank, readRestsOnPage, unpublishedPageReason } from "./read.ts";
+import { quizBankPlacementProblem, readQuizBank, readRestsOnPage, unpublishedPageReason } from "./read.ts";
 
 let base = "";
 let wiki = "";
@@ -116,5 +116,30 @@ describe("evaluateQuiz and questionsForViewer", () => {
       ["ok", false],
       ["dev", true],
     ]);
+  });
+});
+
+describe("quizBankPlacementProblem (D4)", () => {
+  test("at or under a root is refused, a dot-folder directly below it and a sibling are not", () => {
+    const roots = ["/w/fag", "/w/other/"];
+    for (const bad of ["/w/fag", "/w/fag/bank", "/w/fag/concepts/.quiz", "/w/other/x/../bank", "/w/fag/./bank/"]) {
+      expect(quizBankPlacementProblem(bad, roots)).toContain("inside a wiki root");
+    }
+    for (const ok of ["/w/fag/.quiz", "/w/fag/.quiz/sub", "/w/quiz", "/w/fag-quiz", "/elsewhere"]) {
+      expect(quizBankPlacementProblem(ok, roots)).toBeNull();
+    }
+  });
+
+  test("compares through realpath: a symlinked spelling of the root is the root", async () => {
+    const base = await testTempDir(path.join(tmpdir(), "muninn-quiz-place-"));
+    try {
+      await mkdir(path.join(base, "wiki"));
+      await symlink(path.join(base, "wiki"), path.join(base, "link"));
+      expect(quizBankPlacementProblem(path.join(base, "link", "bank"), [path.join(base, "wiki")])).toContain("inside a wiki root");
+      expect(quizBankPlacementProblem(path.join(base, "wiki", "bank"), [path.join(base, "link")])).toContain("inside a wiki root");
+      expect(quizBankPlacementProblem(path.join(base, "link", ".quiz"), [path.join(base, "wiki")])).toBeNull();
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });

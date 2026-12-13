@@ -14,6 +14,7 @@
  */
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { rootForms } from "../readonly.ts";
 import { stripFrontmatter } from "../store.ts";
 import { parseBank, type ParsedBankFile } from "./bank.ts";
 
@@ -24,6 +25,29 @@ export type BankRead =
   | { state: "loading" }
   | { state: "error"; error: string }
   | ({ state: "ok"; files: string[] } & ParsedBankFile);
+
+/**
+ * D4: a bank lives beside the wiki, never in it, or its unconfirmed keys and
+ * distractors reach the page list, the index and every model reader. Why
+ * `bankDir` may not be served, or null. Refused at or under any of `wikiRoots`,
+ * except under a dot-folder directly below a root (the pod's
+ * `<mirror>/.quiz`), which the index scan and search skip. Compared in every
+ * spelling {@link rootForms} gives, so a symlinked path is the root it names.
+ */
+export function quizBankPlacementProblem(bankDir: string, wikiRoots: readonly string[]): string | null {
+  const banks = rootForms(path.resolve(bankDir));
+  for (const root of wikiRoots) {
+    for (const r of rootForms(path.resolve(root))) {
+      for (const b of banks) {
+        const rel = path.relative(r, b);
+        if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
+        if (rel !== "" && rel.split(path.sep)[0]!.startsWith(".")) continue;
+        return "the quiz bank is inside a wiki root: move it beside the wiki, or into a dot-folder directly below its root";
+      }
+    }
+  }
+  return null;
+}
 
 /** The bank at `dir`, parsed. Never throws. */
 export async function readQuizBank(dir: string): Promise<BankRead> {

@@ -5,7 +5,7 @@
  * the viewer's groups are `WIKI_ANSWER_OWNER`'s (`viewerGroupKeys`).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
@@ -108,12 +108,14 @@ describe("GET /api/wiki/quiz", () => {
     expect(body.state).toBe("ok");
     expect(body.groups).toEqual([]);
     expect(body.questions!.map((q) => [q.id, q.ov, q.kontroll])).toEqual([["confirmed", true, false]]);
-    expect(body.skipped).toBe(1);
+    // Only a group member learns that the bank holds blocks it could not read.
+    expect("skipped" in body).toBe(false);
   });
 
   test("a fag member gets the fag Kontroll set plus the Øv set", async () => {
     const { body } = await get(appFor({ groups: { fag: ["A123456"] } }), "rowiki");
     expect(body.groups).toEqual(["fag"]);
+    expect(body.skipped).toBe(1);
     expect(body.questions!.map((q) => [q.id, q.status, q.ov, q.kontroll])).toEqual([
       ["confirmed", "confirmed", true, true],
       ["draft", "draft", false, true],
@@ -146,5 +148,26 @@ describe("GET /api/wiki/quiz", () => {
     expect(JSON.stringify(withBank)).not.toContain(bank);
     const without = (await (await app.request("/api/wiki/pages?wiki=nobank")).json()) as Record<string, unknown>;
     expect("quiz" in without).toBe(false);
+  });
+
+  test("D4: a bank at or under any registered wiki root is refused, also through another spelling", async () => {
+    for (const inside of [path.join(await realpath(ro), "bank"), path.join(rw, "bank"), ro, path.join(ro, "concepts", ".quiz")]) {
+      if (inside !== ro) await cp(bank, inside, { recursive: true });
+      const { status, body } = await get(appFor({ banks: { rowiki: inside }, groups: { fag: ["A123456"] } }), "rowiki");
+      expect(status).toBe(200);
+      expect(body.state).toBe("error");
+      expect((body as { error?: string }).error).toContain("inside a wiki root");
+      expect(JSON.stringify(body)).not.toContain(inside);
+      expect("questions" in body).toBe(false);
+    }
+  });
+
+  test("D4: a bank in a dot-folder directly below the root, or beside the root, is served", async () => {
+    const dotted = path.join(ro, ".quiz");
+    await cp(bank, dotted, { recursive: true });
+    const res = await get(appFor({ banks: { rowiki: dotted } }), "rowiki");
+    expect(res.body.state).toBe("ok");
+    expect(res.body.questions!.map((q) => q.id)).toEqual(["confirmed"]);
+    expect((await get(appFor({ banks: { rowiki: bank } }), "rowiki")).body.state).toBe("ok");
   });
 });

@@ -138,8 +138,10 @@ function realRoot(p: string): string | null {
   }
 }
 
-/** Every spelling of one configured root we are willing to match on. */
-function rootForms(resolved: string): string[] {
+/** Every spelling of one configured root we are willing to match on: the
+ *  normalized form and, when it differs, the symlink-resolved one. Exported
+ *  for containment checks that must agree with {@link sameWikiRoot}. */
+export function rootForms(resolved: string): string[] {
   const norm = normalizeRoot(resolved);
   const real = realRoot(norm);
   return real && real !== norm ? [norm, real] : [norm];

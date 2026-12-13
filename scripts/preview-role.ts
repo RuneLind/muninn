@@ -41,6 +41,7 @@ import { constants as osConstants, tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "../e2e/e2e-env.ts";
 import { parseRoleKeys } from "../src/format/lane-roles.ts";
+import { quizBankPlacementProblem } from "../src/wiki/quiz/read.ts";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
 
 export const PREVIEW_DEFAULT_PORT = 3013;
@@ -76,6 +77,8 @@ export function previewRoleEnv(o: PreviewRoleOptions): Record<string, string> {
   if (o.quizBank !== undefined && (o.quizBank.includes(",") || !path.isAbsolute(o.quizBank))) {
     throw new Error("--quiz-bank takes an absolute directory with no comma");
   }
+  const misplaced = o.quizBank === undefined ? null : quizBankPlacementProblem(o.quizBank, [o.root]);
+  if (misplaced) throw new Error(`--quiz-bank: ${misplaced}`);
   if (o.roleKeys.includes(PREVIEW_NO_GROUP_ROLE)) throw new Error(`"${PREVIEW_NO_GROUP_ROLE}" is the no-group role, not a role key`);
   const at = o.role === PREVIEW_NO_GROUP_ROLE ? -2 : o.roleKeys.indexOf(o.role);
   if (at === -1) {

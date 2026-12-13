@@ -33,6 +33,7 @@ import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
 import { getWikiRegistry } from "./wiki/registry-memo.ts";
+import { quizBankPlacementProblem } from "./wiki/quiz/read.ts";
 import { botWikis } from "./wiki/registry.ts";
 import { AuthConfigError, resolveAuthConfig, isAuthenticatingMode, type AuthConfig } from "./auth/mode.ts";
 import { createAuthMiddleware } from "./auth/middleware.ts";
@@ -322,6 +323,19 @@ if (answerGroupLines.info) log.info("{line}", { line: answerGroupLines.info });
 for (const line of config.wikiDefaultLens.warnings) log.warn("{line}", { line });
 // `WIKI_QUIZ_BANKS`: entries the parse dropped, by position.
 for (const line of config.wikiQuizBanks.warnings) log.warn("{line}", { line });
+// D4: a bank inside a registered wiki root. The GET refuses it per request;
+// this is the operator's early notice.
+if (config.wikiQuizBanks.byWiki.size) {
+  try {
+    const roots = getWikiRegistry().map((e) => e.root);
+    for (const [wiki, dir] of config.wikiQuizBanks.byWiki) {
+      const problem = quizBankPlacementProblem(dir, roots);
+      if (problem) log.warn("WIKI_QUIZ_BANKS {wiki}: {problem}; the quiz is not served", { wiki, problem });
+    }
+  } catch (err) {
+    log.warn("WIKI_QUIZ_BANKS placement not checked: {error}", { error: err instanceof Error ? err.message : String(err) });
+  }
+}
 
 // `MUNINN_MACHINE` set to something that is not a machine name: the parse logs nothing.
 const machineLine = machineBootWarning();

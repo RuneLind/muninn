@@ -17,9 +17,11 @@
  *
  * Answers: `{state: "none"}` for a wiki with no bank configured,
  * `{state: "loading"}` while the bank directory does not exist yet,
- * `{state: "error"}` when it cannot be read, else `{state: "ok", questions,
+ * `{state: "error"}` when it cannot be read or sits inside a registered wiki
+ * root (D4, `quizBankPlacementProblem`), else `{state: "ok", questions,
  * groups, skipped}`. `skipped` counts blocks the bank could not read as
- * questions; their text never leaves the server.
+ * questions, and goes to a group member only; their text never leaves the
+ * server.
  */
 import type { Hono } from "hono";
 import { resolveServingProfile, resolveWikiAnswerConfig, resolveWikiQuizBanks, type Config } from "../../config.ts";
@@ -29,7 +31,8 @@ import { viewerGroupKeys } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
 import { resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, questionsForViewer } from "../../wiki/quiz/evaluate.ts";
-import { readQuizBank, readRestsOnPage } from "../../wiki/quiz/read.ts";
+import { quizBankPlacementProblem, readQuizBank, readRestsOnPage } from "../../wiki/quiz/read.ts";
+import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import { resolveReadRequest } from "./wiki-read-scope.ts";
 
@@ -52,6 +55,10 @@ export function registerWikiQuizRoutes(app: Hono, config: Config): void {
     if (unknownWiki || !entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const dir = quizBankDirFor(entry.name, config);
     if (!dir) return c.json({ state: "none", wiki: entry.name });
+    // D4, checked per request against the whole registry, since it can change at runtime.
+    const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
+    const misplaced = quizBankPlacementProblem(dir, roots);
+    if (misplaced) return c.json({ state: "error", wiki: entry.name, error: misplaced });
     try {
       const bank = await readQuizBank(dir);
       if (bank.state === "loading") return c.json({ state: "loading", wiki: entry.name });
@@ -65,7 +72,8 @@ export function registerWikiQuizRoutes(app: Hono, config: Config): void {
         wiki: entry.name,
         groups,
         questions: questionsForViewer(bank.questions, states, groups),
-        skipped: bank.problems.length,
+        // Only a group member learns the bank holds blocks it could not read.
+        ...(groups.length ? { skipped: bank.problems.length } : {}),
       });
     } catch (e) {
       log.error("quiz read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });

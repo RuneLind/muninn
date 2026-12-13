@@ -6,7 +6,8 @@
  *
  * A script, so the publisher can run it on the built copy (P3b). Two kinds of
  * finding; the exit code reflects errors only (1 with any error, else 0;
- * 2 for a usage problem or a bank that cannot be read):
+ * 2 for a usage problem, a bank that cannot be read, or a bank inside the
+ * wiki root, which D4 refuses — `quizBankPlacementProblem`):
  *
  *  - **error:** a malformed block (not YAML, a field missing, two ids alike);
  *    no option marked right outside «fag must decide» (`fag_decides: true`);
@@ -23,7 +24,7 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { quoteOccurs } from "../src/wiki/quiz/normalise.ts";
-import { readQuizBank, readRestsOnPage, unpublishedPageReason } from "../src/wiki/quiz/read.ts";
+import { quizBankPlacementProblem, readQuizBank, readRestsOnPage, unpublishedPageReason } from "../src/wiki/quiz/read.ts";
 
 export interface QuizLintFinding {
   level: "error" | "warning";
@@ -43,6 +44,8 @@ export function quoteReferenceProblem(quote: string): string | null {
 }
 
 export async function lintQuizBank(bankDir: string, wikiRoot: string): Promise<{ findings: QuizLintFinding[]; questions: number; files: number } | { unreadable: string }> {
+  const misplaced = quizBankPlacementProblem(bankDir, [wikiRoot]);
+  if (misplaced) return { unreadable: `${misplaced}: ${bankDir}` };
   const bank = await readQuizBank(bankDir);
   if (bank.state === "loading") return { unreadable: `no bank directory at ${bankDir}` };
   if (bank.state === "error") return { unreadable: `${bank.error}: ${bankDir}` };

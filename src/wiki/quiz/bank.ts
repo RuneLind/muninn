@@ -112,8 +112,10 @@ export interface ParsedBankFile {
   problems: QuizBlockProblem[];
 }
 
-/** The opening fence of a quiz block: three or more backticks or tildes, then `quiz`. */
-const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*quiz[ \t]*$/;
+/** Any opening fence, CommonMark's rule: up to three spaces, three or more
+ *  backticks or tildes, then the info string (`quiz` for a quiz block). */
+const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const QUIZ_INFO = /^[ \t]*quiz[ \t]*$/;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const nonEmpty = (v: unknown): string | undefined => {
@@ -241,9 +243,14 @@ function readBlock(doc: unknown, file: string, line: number): QuizQuestion | Qui
   };
 }
 
-/** Every `quiz` block in one bank file. A block that is not a question is a
- *  problem; an unclosed fence is one too. Ids are not checked across files
- *  here: {@link parseBank} does that. */
+/** Every top-level `quiz` block in one bank file. A block that is not a
+ *  question is a problem; an unclosed fence is one too. Fences follow
+ *  CommonMark, not the reader's `readerFencedLines` (backticks only, an
+ *  unclosed opener stays prose): a fence of N backticks or tildes closes only
+ *  on the same character, N or more, so a `quiz` example inside a
+ *  ````markdown fence is text, and an outer fence never closed runs to the end
+ *  of the file. Ids are not checked across files here: {@link parseBank} does
+ *  that. */
 export function parseBankFile(file: string, text: string): ParsedBankFile {
   const out: ParsedBankFile = { questions: [], problems: [] };
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
@@ -251,12 +258,20 @@ export function parseBankFile(file: string, text: string): ParsedBankFile {
     const open = OPEN_FENCE.exec(lines[i]!);
     if (!open) continue;
     const fence = open[1]!;
+    // A backtick fence's info string holds no backtick (CommonMark), else it is inline code.
+    if (fence[0] === "`" && open[2]!.includes("`")) continue;
+    const isQuiz = QUIZ_INFO.test(open[2]!);
     const close = new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`);
     let end = i + 1;
     while (end < lines.length && !close.test(lines[end]!)) end++;
     if (end >= lines.length) {
-      out.problems.push({ file, line: i + 1, id: null, message: "the quiz block is never closed" });
+      const message = isQuiz ? "the quiz block is never closed" : "a fenced block is never closed, so nothing after it is read";
+      out.problems.push({ file, line: i + 1, id: null, message });
       break;
+    }
+    if (!isQuiz) {
+      i = end;
+      continue;
     }
     let doc: unknown;
     try {

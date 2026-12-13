@@ -83,6 +83,20 @@ describe("quiz-lint", () => {
     expect((await run(path.join(base, "nope"))).code).toBe(2);
   });
 
+  test("D4: a bank under the wiki root is refused — exit 2; one in a dot-folder of the root lints", async () => {
+    await mkdir(path.join(wiki, "bank"), { recursive: true });
+    await writeFile(path.join(wiki, "bank", "harbour.md"), quizBankFile([quizBlock({ id: "a" })]));
+    const inside = await run(path.join(wiki, "bank"));
+    expect(inside.code).toBe(2);
+    expect(inside.out).toContain("inside a wiki root");
+    expect(await lintQuizBank(path.join(wiki, "bank"), wiki)).toEqual({ unreadable: expect.stringContaining("inside a wiki root") });
+    await mkdir(path.join(wiki, ".quiz"), { recursive: true });
+    await writeFile(path.join(wiki, ".quiz", "harbour.md"), quizBankFile([quizBlock({ id: "a" })]));
+    expect(await lintQuizBank(path.join(wiki, ".quiz"), wiki)).toMatchObject({ questions: 1 });
+    await rm(path.join(wiki, "bank"), { recursive: true });
+    await rm(path.join(wiki, ".quiz"), { recursive: true });
+  });
+
   test("quoteReferenceProblem", () => {
     expect(quoteReferenceProblem("Plain sentence.")).toBeNull();
     expect(quoteReferenceProblem("See assets/map.png here.")).toBe("the quote holds an asset reference");
