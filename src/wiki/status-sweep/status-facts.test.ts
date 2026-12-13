@@ -161,6 +161,9 @@ describe("times: Oslo, labelled, and the Jira snapshot's own", () => {
       expect(at("2026-12-13 04:46", extra)).toContain("Jira keys (1), from a Jira snapshot whose time the sweep did not store:");
     }
   });
+  test("a snapshot time stored with no zone: shown as stored, said to have no zone", () => {
+    expect(at("2026-12-13 04:46", { jiraSnapshot: "2026-12-11T08:56:40" })).toContain("Jira keys (1), as of the Jira snapshot 2026-12-11T08:56:40 (zone not stored), not the sweep's time:");
+  });
   test("no Jira lines: no snapshot line", () => {
     const text = statusFactsText(input({ ctx: { ...CTX, jiraOn: false }, result: { version: 1, meta: { checkedAt: "2026-12-13 04:46", jiraSnapshot: "2026-12-11T08:56:40.380+0100" }, report: [sweptRow()] } }));
     expect(text).not.toContain("Jira snapshot");

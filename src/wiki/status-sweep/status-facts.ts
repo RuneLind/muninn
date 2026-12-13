@@ -84,12 +84,13 @@ function sweptAtText(at: string | null): string {
   return Number.isNaN(ms) ? `${clean(at, 40)} (zone not stored)` : osloMinute(ms);
 }
 
-/** `meta.jiraSnapshot` ("…T08:56:40.380+0100"), or null when it is missing, "none" or carries no zone to read it by. */
+/** `meta.jiraSnapshot` ("…T08:56:40.380+0100") in Oslo time; as stored when it has no zone; null when missing or "none". */
 function snapshotText(at: string | null): string | null {
-  const zoned = at?.trim().replace(/([+-]\d{2})(\d{2})$/, "$1:$2") ?? "";
-  if (!/(Z|[+-]\d{2}:\d{2})$/.test(zoned)) return null;
-  const ms = Date.parse(zoned);
-  return Number.isNaN(ms) ? null : osloMinute(ms);
+  const raw = at?.trim() ?? "";
+  if (!raw || raw === "none") return null;
+  const zoned = raw.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  const ms = /(Z|[+-]\d{2}:\d{2})$/.test(zoned) ? Date.parse(zoned) : NaN;
+  return Number.isNaN(ms) ? `${clean(raw, 40)} (zone not stored)` : osloMinute(ms);
 }
 
 /** The row as text, uncut. */
