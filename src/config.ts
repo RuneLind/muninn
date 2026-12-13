@@ -223,6 +223,44 @@ export function resolveWikiAnswerConfig(env: Record<string, string | undefined> 
   };
 }
 
+/** `WIKI_QUIZ_BANKS` (plan muninn-fag-quiz, P1): each wiki's quiz bank
+ *  directory, by lower-cased wiki name. Dropped entries are carried and warned
+ *  about at boot. */
+export interface WikiQuizBanks {
+  byWiki: ReadonlyMap<string, string>;
+  warnings: string[];
+}
+
+/**
+ * `WIKI_QUIZ_BANKS` — `melosys=/path/to/quiz,other=~/quiz`. Names are matched
+ * without case; a directory is absolute or starts with `~/`. A relative path
+ * is dropped with a warning, since it would read against whatever directory
+ * muninn was started from. A wiki named twice warns and the last entry wins.
+ */
+export function parseWikiQuizBanks(raw: string | undefined, home: string = homedir()): WikiQuizBanks {
+  const byWiki = new Map<string, string>();
+  const warnings: string[] = [];
+  (raw ?? "").split(",").forEach((segment, i) => {
+    const entry = segment.trim();
+    if (!entry) return;
+    const at = `WIKI_QUIZ_BANKS entry ${i + 1}`;
+    const eq = entry.indexOf("=");
+    const name = eq === -1 ? "" : entry.slice(0, eq).trim().toLowerCase();
+    if (!name) return void warnings.push(`${at} dropped: expected wiki=<bank directory>`);
+    const rawDir = entry.slice(eq + 1).trim();
+    const dir = rawDir === "~" || rawDir.startsWith("~/") ? path.join(home, rawDir.slice(1)) : rawDir;
+    if (!dir || !path.isAbsolute(dir)) return void warnings.push(`${at} dropped: the bank directory must be absolute or start with ~/`);
+    if (byWiki.has(name)) warnings.push(`${at}: "${name}" is named again — this entry wins`);
+    byWiki.set(name, path.resolve(dir));
+  });
+  return { byWiki, warnings };
+}
+
+/** The {@link resolveServingProfile} pair rule: a `Config` field and this getter. */
+export function resolveWikiQuizBanks(env: Record<string, string | undefined> = process.env): WikiQuizBanks {
+  return parseWikiQuizBanks(env.WIKI_QUIZ_BANKS);
+}
+
 /** `WIKI_DEFAULT_LENS` (D24): a per-wiki default lens on this instance,
  *  beating the wiki's own `defaultLens`. A `Config` field and a getter, the
  *  {@link resolveServingProfile} pair rule. Dropped entries are carried and
@@ -1141,6 +1179,8 @@ export function loadConfig() {
     wikiAnswers: resolveWikiAnswerConfig(),
     wikiAnswerRetention: resolveWikiAnswerRetention(),
     wikiDefaultLens: resolveWikiDefaultLens(),
+    // The fag quiz's bank directories (plan muninn-fag-quiz): `wiki=dir`, comma-separated.
+    wikiQuizBanks: resolveWikiQuizBanks(),
     // The Stale check's confirm loop (D16): the wikis whose status-line hits
     // it confirms. Unset or empty means off. Names are matched against the
     // registry when the loop starts; an unregistered name is skipped with a

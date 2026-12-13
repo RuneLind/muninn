@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { quizBankFile, quizBlock } from "../../test/quiz-fixture.ts";
+import { parseBank, parseBankFile, quizHash } from "./bank.ts";
+
+const one = (block: string) => parseBankFile("harbour.md", quizBankFile([block]));
+
+describe("parseBankFile", () => {
+  test("reads a full block: fields, key, sources, rests_on, line", () => {
+    const { questions, problems } = one(quizBlock({ id: "ferry-fee", codeNote: "fees.kt line 12" }));
+    expect(problems).toEqual([]);
+    const q = questions[0]!;
+    expect(q).toMatchObject({
+      file: "harbour.md",
+      line: 3,
+      id: "ferry-fee",
+      topic: "Harbour",
+      audience: "fag",
+      fagDecides: false,
+      codeNote: "fees.kt line 12",
+      confluence: { status: "utdatert", quote: "ferries pay the full fee" },
+      restsOn: { page: "concepts/Harbour fees.md" },
+    });
+    expect(q.options.map((o) => o.right)).toEqual([false, true, false]);
+    expect(q.options[1]!.note).toBe("Ferries under six hours.");
+    expect(q.explanation).toContain("\n\nCargo ships");
+    expect(q.sources[1]).toEqual({ kind: "confluence", title: "Port tariff", url: "https://example.org/tariff" });
+    expect(q.hash).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  test("a hash of digits and one e stays a string: the YAML is read failsafe", () => {
+    const { questions } = one(quizBlock({ id: "x", confirmedHash: "1234e56789012345" }));
+    expect(questions[0]!.confirmed).toEqual({ hash: "1234e56789012345", group: "fag", date: "2026-12-13", verdicts: 2 });
+  });
+
+  test("a fag_decides question marks no option right", () => {
+    const { questions, problems } = one(quizBlock({ id: "age-rule", fagDecides: true }));
+    expect(problems).toEqual([]);
+    expect(questions[0]!.fagDecides).toBe(true);
+    expect(questions[0]!.options.some((o) => o.right)).toBe(false);
+  });
+
+  test("malformed blocks are problems with their line and id, never their text", () => {
+    const noKey = quizBlock({ id: "no-key" }).replace("\n    right: true", "");
+    const twoKeys = quizBlock({ id: "two-keys" }).replace("  - text: No fee", "  - text: No fee\n    right: true");
+    const decidedWithKey = quizBlock({ id: "decided", extra: "fag_decides: true" });
+    const badYaml = "```quiz\nid: [unclosed\n```";
+    const file = quizBankFile([noKey, twoKeys, decidedWithKey, badYaml]);
+    const { questions, problems } = parseBankFile("harbour.md", file);
+    expect(questions).toEqual([]);
+    expect(problems.map((p) => [p.id, p.message])).toEqual([
+      ["no-key", "no option is marked right, and the question is not fag_decides"],
+      ["two-keys", "more than one option is marked right"],
+      ["decided", "a fag_decides question marks no option right"],
+      [null, expect.stringContaining("not valid YAML")],
+    ]);
+    for (const p of problems) expect(p.message).not.toContain("ferry");
+  });
+
+  test("an unclosed fence is a problem", () => {
+    const { problems } = parseBankFile("x.md", "```quiz\nid: a\n");
+    expect(problems).toEqual([{ file: "x.md", line: 1, id: null, message: "the quiz block is never closed" }]);
+  });
+
+  test("utdatert needs a quote, a url must be http(s)", () => {
+    expect(one(quizBlock({ id: "a" }).replace("  quote: ferries pay the full fee\n", "")).problems[0]!.message).toBe("confluence.status utdatert needs a quote");
+    expect(one(quizBlock({ id: "b" }).replace("https://example.org/tariff", "javascript:alert(1)")).problems[0]!.message).toBe("source 2: url must be http(s)");
+  });
+});
+
+describe("parseBank", () => {
+  test("an id used twice across files keeps the first and reports the second", () => {
+    const { questions, problems } = parseBank([
+      { file: "a.md", text: quizBankFile([quizBlock({ id: "dup" })]) },
+      { file: "b.md", text: quizBankFile([quizBlock({ id: "dup" })]) },
+    ]);
+    expect(questions.map((q) => q.file)).toEqual(["a.md"]);
+    expect(problems).toEqual([{ file: "b.md", line: 3, id: "dup", message: 'id "dup" is already used in a.md:3' }]);
+  });
+});
+
+describe("quizHash (D8)", () => {
+  const base = one(quizBlock({ id: "h" })).questions[0]!;
+  test("ignores the code note, confirmed, objection and picks", () => {
+    const other = one(quizBlock({ id: "h2", codeNote: "x", confirmedHash: "aa", objectionHash: "bb", extra: "picks: [{hash: aa, option: 1}]" })).questions[0]!;
+    expect(other.hash).toBe(base.hash);
+  });
+  test("ignores white space, emphasis and the form of a wikilink (D5)", () => {
+    const reflowed = one(quizBlock({ id: "h3", question: "Which  fee does a **ferry** pay for a four-hour stay?", quote: "A ferry that docks for less than six hours pays the short-stay fee, as set out in [[entities/Port office|the port office]] rules." })).questions[0]!;
+    expect(reflowed.hash).toBe(base.hash);
+  });
+  test("moves with everything Øv shows: question, key, option note, explanation, Confluence, sources, quote", () => {
+    const h = quizHash(base);
+    const variants = [
+      { ...base, question: base.question + "!" },
+      { ...base, options: base.options.map((o, i) => ({ ...o, right: i === 0 })) },
+      { ...base, options: base.options.map((o) => ({ ...o, note: "changed" })) },
+      { ...base, explanation: "Other." },
+      { ...base, confluence: { ...base.confluence, status: "stemmer" as const } },
+      { ...base, confluence: { ...base.confluence, note: "Other." } },
+      { ...base, sources: base.sources.slice(0, 1) },
+      { ...base, restsOn: { ...base.restsOn, quote: "Cargo ships always pay the full fee." } },
+    ];
+    for (const v of variants) expect(quizHash(v)).not.toBe(h);
+    // Not the page path: the quote is what Øv shows.
+    expect(quizHash({ ...base, restsOn: { ...base.restsOn, page: "concepts/Other.md" } })).toBe(h);
+  });
+});

@@ -93,6 +93,8 @@ export interface WikiPagesResponse {
    *  `muninn-fag-wiki-areas`, P4): the rail draws its Areas section, with or
    *  without a map yet. Absent on the read slice. */
   areasWiki?: boolean;
+  /** `WIKI_QUIZ_BANKS` names a quiz bank for this wiki: the rail shows «Quiz». */
+  quiz?: boolean;
   error?: string;
 }
 

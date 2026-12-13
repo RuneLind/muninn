@@ -320,6 +320,8 @@ if (answerGroupLines.info) log.info("{line}", { line: answerGroupLines.info });
 
 // `WIKI_DEFAULT_LENS`: entries the parse dropped, by position.
 for (const line of config.wikiDefaultLens.warnings) log.warn("{line}", { line });
+// `WIKI_QUIZ_BANKS`: entries the parse dropped, by position.
+for (const line of config.wikiQuizBanks.warnings) log.warn("{line}", { line });
 
 // `MUNINN_MACHINE` set to something that is not a machine name: the parse logs nothing.
 const machineLine = machineBootWarning();

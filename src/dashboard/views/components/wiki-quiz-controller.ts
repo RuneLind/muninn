@@ -1,0 +1,295 @@
+/// <reference lib="dom" />
+/**
+ * The fag quiz's DOM glue (plan muninn-fag-quiz, P1): the listing's word on
+ * whether this wiki has a bank, the one `GET /api/wiki/quiz` per wiki, the
+ * `?quiz=1` pane, the rail's «Quiz» link, and Øv's score in localStorage (D7).
+ * The markup is `wiki-quiz.ts`.
+ *
+ * Importing this module runs nothing. The shell calls {@link initQuiz} at boot
+ * and {@link setQuizListing} on every listing; what it needs from the shell
+ * arrives through {@link QuizDeps}, so it imports neither the shell nor the rail.
+ */
+import { localStore } from "./wiki-local-store.ts";
+import { closeRailPanel } from "./wiki-pane-toggle.ts";
+import { enterView, viewIsLive } from "./wiki-pane-view.ts";
+import { railLanguage } from "./wiki-rail-lens.ts";
+import {
+  kontrollOffered,
+  QUIZ_PARAM,
+  QUIZ_VERDICTS,
+  quizList,
+  quizPaneHtml,
+  quizRailLinkHtml,
+  questionKey,
+  type QuizBody,
+  type QuizFetchState,
+  type QuizMode,
+  type QuizVerdict,
+} from "./wiki-quiz.ts";
+
+export interface QuizDeps {
+  WIKI(): string;
+  withWiki(url: string): string;
+  /** A reader link to a page in the listing, or null when it is not there. */
+  pageHrefIfListed(relPath: string): string | null;
+  applyPendingPages(): void;
+  renderList(): void;
+}
+
+let deps!: QuizDeps;
+
+/** The listing's word: this wiki has a bank (`WIKI_QUIZ_BANKS`). */
+let listing: { wiki: string; on: boolean } = { wiki: "", on: false };
+/** The fetch state for one wiki, or the GET in flight. */
+let fetched: { wiki: string; state: QuizFetchState } | null = null;
+let inFlight: string | null = null;
+/** The quiz pane's `enterView` token, while it is shown. */
+let open: { view: number } | null = null;
+/** The reader's state in the pane. Kontroll's picks, verdicts and comments
+ *  live in memory only: P1 saves nothing to the server. */
+let mode: QuizMode | null = null;
+let at = 0;
+let kontrollPicked: Record<string, number> = {};
+let verdicts: Record<string, QuizVerdict> = {};
+let comments: Record<string, string> = {};
+
+const SCORE_KEY = (wiki: string) => `muninn.wiki.quiz.${wiki}`;
+
+/** Øv's picks for this wiki, by question key: the score is in this browser only (D7). */
+function readOvPicks(): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStore()?.getItem(SCORE_KEY(deps.WIKI())) ?? "null") as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (Number.isInteger(v) && (v as number) >= 0) out[k] = v as number;
+    return out;
+  } catch {
+    return {};
+  }
+}
+/** Held in memory too, so a refused storage write still applies in this tab. */
+let ovHeld: { wiki: string; picks: Record<string, number> } | null = null;
+function ovPicks(): Record<string, number> {
+  if (ovHeld?.wiki !== deps.WIKI()) ovHeld = { wiki: deps.WIKI(), picks: readOvPicks() };
+  return ovHeld.picks;
+}
+function writeOvPicks(next: Record<string, number>): void {
+  ovHeld = { wiki: deps.WIKI(), picks: next };
+  try {
+    if (Object.keys(next).length === 0) localStore()?.removeItem(SCORE_KEY(deps.WIKI()));
+    else localStore()?.setItem(SCORE_KEY(deps.WIKI()), JSON.stringify(next));
+  } catch {
+    /* kept in memory for this tab */
+  }
+}
+
+/** From each listing: does this wiki have a quiz bank? */
+export function setQuizListing(on: boolean): void {
+  if (listing.wiki !== deps.WIKI()) {
+    fetched = null;
+    mode = null;
+    at = 0;
+    kontrollPicked = {};
+    verdicts = {};
+    comments = {};
+  }
+  listing = { wiki: deps.WIKI(), on };
+}
+
+export function quizWikiOn(): boolean {
+  return listing.on && listing.wiki === deps.WIKI();
+}
+
+export function quizHref(): string {
+  const w = deps.WIKI();
+  return "/wiki?" + (w ? "wiki=" + encodeURIComponent(w) + "&" : "") + QUIZ_PARAM + "=1";
+}
+
+function shown(): boolean {
+  return open !== null && viewIsLive(open.view);
+}
+
+/** The rail's «Quiz» link, or "" when this wiki has no bank. */
+export function quizRailLinkSectionHtml(): string {
+  if (!quizWikiOn()) return "";
+  return quizRailLinkHtml(quizHref(), shown(), railLanguage());
+}
+
+/** `?quiz=1` (any value but `0`) opens the quiz. */
+export function quizFromUrl(params: URLSearchParams): boolean {
+  const v = params.get(QUIZ_PARAM);
+  return v !== null && v !== "0";
+}
+
+function currentState(): QuizFetchState {
+  const wiki = deps.WIKI();
+  if (fetched?.wiki === wiki) return fetched.state;
+  if (inFlight !== wiki) fetchQuiz(wiki);
+  return { kind: "loading" };
+}
+
+function fetchQuiz(wiki: string): void {
+  inFlight = wiki;
+  const settle = (state: QuizFetchState) => {
+    if (inFlight !== wiki) return;
+    inFlight = null;
+    if (wiki !== deps.WIKI()) return;
+    fetched = { wiki, state };
+    paint();
+  };
+  fetch(deps.withWiki("/api/wiki/quiz"))
+    .then(async (r) => {
+      const body = (await r.json().catch(() => null)) as QuizBody | null;
+      if (!r.ok || !body || typeof body !== "object" || typeof body.state !== "string") throw new Error(r.ok ? "malformed response" : `HTTP ${r.status}`);
+      if (body.state === "ok" && !Array.isArray(body.questions)) throw new Error("malformed response");
+      settle({ kind: "body", body });
+    })
+    .catch((err: Error) => settle({ kind: "failed", detail: err.message }));
+}
+
+/** The mode on screen: Kontroll first for a group member, else Øv. */
+function modeFor(state: QuizFetchState): QuizMode {
+  const offered = state.kind === "body" && kontrollOffered(state.body);
+  if (mode === "kontroll" && !offered) return "ov";
+  return mode ?? (offered ? "kontroll" : "ov");
+}
+
+function paint(): void {
+  const wrap = document.getElementById("articleWrap");
+  if (!wrap || !shown()) return;
+  const state = currentState();
+  const m = modeFor(state);
+  const focusedComment = document.activeElement?.matches?.("[data-quiz-comment]") ?? false;
+  wrap.innerHTML = quizPaneHtml(state, {
+    lang: railLanguage(),
+    mode: m,
+    at,
+    picked: m === "ov" ? ovPicks() : kontrollPicked,
+    verdicts,
+    comments,
+    pageHref: (rel) => deps.pageHrefIfListed(rel),
+  });
+  if (focusedComment) wrap.querySelector<HTMLTextAreaElement>("[data-quiz-comment]")?.focus({ preventScroll: true });
+}
+
+/** Open the quiz from a click: push its URL (unless already there), render. */
+export function openQuiz(): void {
+  const target = quizHref();
+  if (location.pathname + location.search !== target) history.pushState({}, "", target);
+  renderQuiz();
+}
+
+/** `?quiz=1` fills the article pane, as `?area=` does. */
+export function renderQuiz(): void {
+  closeRailPanel();
+  deps.applyPendingPages();
+  if (!document.getElementById("articleWrap")) return;
+  open = { view: enterView("quiz") };
+  const conn = document.getElementById("connBody");
+  if (conn) conn.innerHTML = "";
+  deps.renderList();
+  paint();
+  document.getElementById("articleWrap")?.scrollTo?.(0, 0);
+}
+
+function list() {
+  const state = currentState();
+  if (state.kind !== "body" || state.body.state !== "ok") return [];
+  return quizList(state.body.questions, modeFor(state));
+}
+
+/** The quiz's own clicks. True when the click was one of them. */
+export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
+  if (!target.closest) return false;
+  const link = target.closest<HTMLElement>("[data-quiz-open]");
+  if (link) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return true;
+    e.preventDefault();
+    openQuiz();
+    return true;
+  }
+  if (!target.closest("#wikiQuizPage")) return false;
+  const modeBtn = target.closest<HTMLElement>("[data-quiz-mode]");
+  if (modeBtn) {
+    mode = modeBtn.getAttribute("data-quiz-mode") === "kontroll" ? "kontroll" : "ov";
+    at = 0;
+    paint();
+    return true;
+  }
+  const go = target.closest<HTMLElement>("[data-quiz-go]");
+  if (go) {
+    at = Number(go.getAttribute("data-quiz-go")) || 0;
+    paint();
+    return true;
+  }
+  const step = target.closest<HTMLElement>("[data-quiz-step]");
+  if (step && !(step as HTMLButtonElement).disabled) {
+    at = Math.max(0, Math.min(list().length, at + Number(step.getAttribute("data-quiz-step"))));
+    paint();
+    document.getElementById("articleWrap")?.scrollTo?.(0, 0);
+    return true;
+  }
+  const pick = target.closest<HTMLElement>("[data-quiz-pick]");
+  if (pick && !(pick as HTMLButtonElement).disabled) {
+    const q = list()[at];
+    if (!q) return true;
+    const n = Number(pick.getAttribute("data-quiz-pick"));
+    if (modeFor(currentState()) === "ov") writeOvPicks({ ...ovPicks(), [questionKey(q)]: n });
+    else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
+    paint();
+    return true;
+  }
+  const verdict = target.closest<HTMLElement>("[data-quiz-verdict]");
+  if (verdict) {
+    const q = list()[at];
+    const v = verdict.getAttribute("data-quiz-verdict") as QuizVerdict;
+    if (q && (QUIZ_VERDICTS as readonly string[]).includes(v)) {
+      const key = questionKey(q);
+      const next = { ...verdicts };
+      if (next[key] === v) delete next[key];
+      else next[key] = v;
+      verdicts = next;
+      paint();
+    }
+    return true;
+  }
+  if (target.closest("[data-quiz-restart]")) {
+    writeOvPicks({});
+    at = 0;
+    paint();
+    return true;
+  }
+  if (target.closest("[data-quiz-retry]")) {
+    fetched = null;
+    inFlight = null;
+    paint();
+    return true;
+  }
+  return false;
+}
+
+/** A comment typed in Kontroll: kept in memory with the question. */
+export function handleQuizInput(target: HTMLElement): boolean {
+  if (!target.matches?.("#wikiQuizPage [data-quiz-comment]")) return false;
+  const q = list()[at];
+  if (q) comments = { ...comments, [questionKey(q)]: (target as HTMLTextAreaElement).value };
+  return true;
+}
+
+export function initQuiz(d: QuizDeps): void {
+  deps = d;
+}
+
+/** For tests: forget the state. */
+export function resetQuizForTest(): void {
+  listing = { wiki: "", on: false };
+  fetched = null;
+  inFlight = null;
+  open = null;
+  mode = null;
+  at = 0;
+  kontrollPicked = {};
+  verdicts = {};
+  comments = {};
+  ovHeld = null;
+}

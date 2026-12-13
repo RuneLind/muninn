@@ -1,6 +1,6 @@
 import { test, expect, describe, afterEach } from "bun:test";
 import { configure, reset, type LogRecord } from "@logtape/logtape";
-import { loadConfig, optionalEnvFlag, __resetEnvFlagWarningsForTest, adminIdentsFromEnv, allowedOriginsFromEnv, resolveServingProfile, resolveWikiAnswerRetention, ConfigError, parseAnswerGroups, answerGroupsBootLines, resolveWikiAnswerConfig, resolveMachineName, parsePeers } from "./config.ts";
+import { loadConfig, optionalEnvFlag, __resetEnvFlagWarningsForTest, adminIdentsFromEnv, allowedOriginsFromEnv, resolveServingProfile, resolveWikiAnswerRetention, ConfigError, parseAnswerGroups, answerGroupsBootLines, resolveWikiAnswerConfig, resolveMachineName, parsePeers, parseWikiQuizBanks } from "./config.ts";
 
 /**
  * `optionalEnvFlag` is how the instance-profile switches (`MUNINN_WIKI_READONLY`)
@@ -611,5 +611,26 @@ describe("parsePeers (MUNINN_PEERS)", () => {
     const src = await Bun.file(new URL("./index.ts", import.meta.url)).text();
     const at = src.indexOf("parsePeers().warnings");
     expect(at).toBeGreaterThan(src.indexOf("await setupLogging("));
+  });
+});
+
+describe("parseWikiQuizBanks (WIKI_QUIZ_BANKS)", () => {
+  test("wiki=dir pairs, names lower-cased, ~ expanded, relative and blank entries dropped with their position", () => {
+    const { byWiki, warnings } = parseWikiQuizBanks(" Melosys=/tmp/quiz/ , other=~/q,,bad=rel/dir,noeq,=/x ", "/home/u");
+    expect([...byWiki]).toEqual([
+      ["melosys", "/tmp/quiz"],
+      ["other", "/home/u/q"],
+    ]);
+    expect(warnings).toEqual([
+      "WIKI_QUIZ_BANKS entry 4 dropped: the bank directory must be absolute or start with ~/",
+      "WIKI_QUIZ_BANKS entry 5 dropped: expected wiki=<bank directory>",
+      "WIKI_QUIZ_BANKS entry 6 dropped: expected wiki=<bank directory>",
+    ]);
+  });
+  test("a wiki named twice warns, the last entry wins; unset is empty", () => {
+    const { byWiki, warnings } = parseWikiQuizBanks("a=/one,A=/two");
+    expect(byWiki.get("a")).toBe("/two");
+    expect(warnings).toEqual(['WIKI_QUIZ_BANKS entry 2: "a" is named again — this entry wins']);
+    expect(parseWikiQuizBanks(undefined).byWiki.size).toBe(0);
   });
 });

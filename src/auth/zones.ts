@@ -188,6 +188,9 @@ export const WIKI_READ_SLICE_PATHS: readonly string[] = [
   "/api/wiki/html",
   "/api/wiki/graph",
   "/api/wiki/areas",
+  // The fag quiz's bank, filtered for the viewer on the server (plan
+  // muninn-fag-quiz, P1). P2's verdict POST goes into the method entries.
+  "/api/wiki/quiz",
 ];
 
 /**

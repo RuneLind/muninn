@@ -2,6 +2,7 @@
  * See a wiki the way one answer group sees it on the pod, on this machine.
  *
  *   bun run preview:role <role> --wiki <name>=<root> [--port 3013] [--lens overview|all]
+ *                        [--role-keys fag,utvikler] [--quiz-bank <dir>]
  *
  * Boots a second muninn shaped like the nais pod for a colleague in `<role>`:
  * `MUNINN_PROFILE=nais`, `MUNINN_AUTH=local` at role `user`, and a pinned
@@ -10,6 +11,13 @@
  * gets. `--lens` sets `WIKI_DEFAULT_LENS` for the wiki, as the pod's env does;
  * without it the wiki's own `defaultLens` applies. «Se som rolle» on the pod replays
  * the lanes for an admin; this shows the rest of the page as the role sees it.
+ *
+ * `--role-keys` names the groups for a wiki whose `.wiki-reader.json` has no
+ * `roleKeys` (the fag wiki), and replaces them where it has. The role `none`
+ * is a colleague in no group: an ident no group holds. `--quiz-bank` points
+ * the wiki's fag quiz at a bank directory (`WIKI_QUIZ_BANKS`), set after
+ * `e2eEnv()` blanks the instance variables; give it a scratch copy, never the
+ * real bank.
  *
  * What makes it safe to run beside `bun run dev`:
  *  - the groups are synthetic (`X9000NN`, one per `roleKeys` entry in
@@ -41,6 +49,10 @@ export const PREVIEW_DEFAULT_PORT = 3013;
 const syntheticIdent = (n: number) => `X9${String(n + 1).padStart(5, "0")}`;
 /** On the admin allowlist an authenticating mode requires, and in no group. */
 const PREVIEW_ADMIN_IDENT = "X999999";
+/** The role that previews a colleague in no answer group. */
+export const PREVIEW_NO_GROUP_ROLE = "none";
+/** The ident `none` carries: in no group, not an admin. */
+const PREVIEW_NO_GROUP_IDENT = "X999998";
 
 export interface PreviewRoleOptions {
   role: string;
@@ -51,6 +63,8 @@ export interface PreviewRoleOptions {
   port: number;
   botsDir: string;
   lens?: "overview" | "all";
+  /** The fag quiz's bank directory for this wiki (`WIKI_QUIZ_BANKS`). */
+  quizBank?: string;
 }
 
 /** The env overrides for one preview muninn. Spread after `...process.env`
@@ -59,12 +73,16 @@ export interface PreviewRoleOptions {
 export function previewRoleEnv(o: PreviewRoleOptions): Record<string, string> {
   const problem = previewRootProblem(o.wiki, o.root);
   if (problem) throw new Error(problem);
-  const at = o.roleKeys.indexOf(o.role);
-  if (at < 0) {
+  if (o.quizBank !== undefined && (o.quizBank.includes(",") || !path.isAbsolute(o.quizBank))) {
+    throw new Error("--quiz-bank takes an absolute directory with no comma");
+  }
+  if (o.roleKeys.includes(PREVIEW_NO_GROUP_ROLE)) throw new Error(`"${PREVIEW_NO_GROUP_ROLE}" is the no-group role, not a role key`);
+  const at = o.role === PREVIEW_NO_GROUP_ROLE ? -2 : o.roleKeys.indexOf(o.role);
+  if (at === -1) {
     throw new Error(
       o.roleKeys.length
         ? `"${o.role}" is not a role key of ${o.wiki}; its roleKeys are ${o.roleKeys.join(", ")}`
-        : `${o.wiki} has no roleKeys in .wiki-reader.json, so there is no role to preview`,
+        : `${o.wiki} has no roleKeys in .wiki-reader.json, so there is no role to preview: name them with --role-keys`,
     );
   }
   const base = `http://127.0.0.1:${o.port}`;
@@ -82,7 +100,7 @@ export function previewRoleEnv(o: PreviewRoleOptions): Record<string, string> {
     MUNINN_LOCAL_USER: `preview-${o.role}`,
     MUNINN_LOCAL_NAME: `Preview (${o.role})`,
     MUNINN_LOCAL_ROLE: "user",
-    MUNINN_LOCAL_IDENT: syntheticIdent(at),
+    MUNINN_LOCAL_IDENT: at === -2 ? PREVIEW_NO_GROUP_IDENT : syntheticIdent(at),
     MUNINN_ADMIN_IDENTS: PREVIEW_ADMIN_IDENT,
     MUNINN_ALLOWED_ORIGINS: `${base},http://localhost:${o.port}`,
     WIKI_EXTRA: `${o.wiki}=${o.root}`,
@@ -90,6 +108,7 @@ export function previewRoleEnv(o: PreviewRoleOptions): Record<string, string> {
     WIKI_ANSWER_WIKIS: o.wiki,
     WIKI_ANSWER_GROUPS: o.roleKeys.map((k, i) => `${k}=${syntheticIdent(i)}`).join(";"),
     ...(o.lens ? { WIKI_DEFAULT_LENS: `${o.wiki}=${o.lens}` } : {}),
+    ...(o.quizBank ? { WIKI_QUIZ_BANKS: `${o.wiki}=${o.quizBank}` } : {}),
   };
 }
 
@@ -129,7 +148,9 @@ export function makePreviewBotsDir(): string {
 
 function usage(message?: string): never {
   if (message) console.error(`preview-role: ${message}`);
-  console.error("usage: bun run preview:role <role> --wiki <name>=<root> [--port 3013] [--lens overview|all]");
+  console.error(
+    "usage: bun run preview:role <role|none> --wiki <name>=<root> [--port 3013] [--lens overview|all] [--role-keys a,b] [--quiz-bank <dir>]",
+  );
   process.exit(2);
 }
 
@@ -138,9 +159,13 @@ function main(argv: string[]): void {
   let wikiArg = "";
   let port = PREVIEW_DEFAULT_PORT;
   let lens: "overview" | "all" | undefined;
+  let roleKeysArg: string | undefined;
+  let quizBankArg: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? "";
     if (a === "--wiki") wikiArg = argv[++i] ?? "";
+    else if (a === "--role-keys") roleKeysArg = argv[++i] ?? "";
+    else if (a === "--quiz-bank") quizBankArg = argv[++i] ?? "";
     else if (a === "--port") port = Number(argv[++i]);
     else if (a === "--lens") {
       const v = argv[++i];
@@ -156,11 +181,17 @@ function main(argv: string[]): void {
   const wiki = wikiArg.slice(0, eq);
   const root = path.resolve(wikiArg.slice(eq + 1).replace(/^~(?=\/|$)/, process.env.HOME ?? "~"));
   if (!existsSync(root)) usage(`no wiki root at ${root}`);
+  const home = (p: string) => path.resolve(p.replace(/^~(?=\/|$)/, process.env.HOME ?? "~"));
+  const quizBank = quizBankArg === undefined ? undefined : home(quizBankArg);
+  if (quizBankArg !== undefined && !quizBankArg.trim()) usage("--quiz-bank takes a directory");
+  // `--role-keys` read as the reader reads `roleKeys`, so a key it would drop is dropped here too.
+  const roleKeys = roleKeysArg === undefined ? readRoleKeys(root) : parseRoleKeys(roleKeysArg.split(",").map((k) => k.trim()).filter(Boolean)).keys;
+  if (roleKeysArg !== undefined && roleKeys.length === 0) usage("--role-keys names no usable key");
 
   const botsDir = makePreviewBotsDir();
   let env: Record<string, string>;
   try {
-    env = previewRoleEnv({ role, wiki, root, roleKeys: readRoleKeys(root), port, botsDir, lens });
+    env = previewRoleEnv({ role, wiki, root, roleKeys, port, botsDir, lens, quizBank });
   } catch (e) {
     rmSync(botsDir, { recursive: true, force: true });
     usage((e as Error).message);
@@ -170,7 +201,8 @@ function main(argv: string[]): void {
   console.log(
     [
       `Preview as ${role}: ${url}`,
-      `  pod surface (MUNINN_PROFILE=nais), role user, ${role} = ${env.MUNINN_LOCAL_IDENT} (synthetic), default lens ${lens ?? "from the wiki"}`,
+      `  pod surface (MUNINN_PROFILE=nais), role user, ${role} = ${env.MUNINN_LOCAL_IDENT} (synthetic${role === PREVIEW_NO_GROUP_ROLE ? ", in no group" : ""}), default lens ${lens ?? "from the wiki"}`,
+      ...(quizBank ? [`  quiz: ${url}&quiz=1, bank ${quizBank}`] : []),
       `  ${root} is read-only; answers go to the _test database, and one with text is refused (no scanner).`,
       `  Ctrl-C stops it.`,
     ].join("\n"),
