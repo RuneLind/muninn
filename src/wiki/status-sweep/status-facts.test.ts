@@ -38,6 +38,9 @@ describe("the facts text", () => {
     for (const v of row.verdicts) expect(text).toContain(`- ${v.label}: ${v.reason}`);
     expect(text).toContain("- example/app#21 MERGED 2026-12-05, in no published release yet — «Ferry change 21»");
     expect(text).toContain("- TEST-11 (own) Under utvikling, last changed 2026-11-20");
+    // Jira keys before PRs, so a cut that takes the end never drops the keys.
+    expect(text.indexOf("Jira keys (1)")).toBeGreaterThan(-1);
+    expect(text.indexOf("Jira keys (1)")).toBeLessThan(text.indexOf("PRs (1)"));
     expect(text.length).toBeLessThanOrEqual(STATUS_FACTS_MAX);
     expect(text).not.toContain(STATUS_FACTS_CUT);
   });
@@ -95,6 +98,22 @@ describe("missing facts are said", () => {
     );
     expect(text).toContain("A line is behind");
     expect(text).toContain("TEST-11 (own)");
+  });
+  // Fix round 1 batch 4: the context statusFactsFor builds, each switch both ways.
+  test("Jira is on only where the wiki declares a Jira project; the prod claim only where its list names the wiki", async () => {
+    const noted = { ...sweptRow(), status_note: "a note from before" };
+    const facts = (index: unknown, prodClaimWikis: string[]) =>
+      statusFactsFor(
+        { wiki: "e2e", relPath: REL, title: "Ferry plan", text: TEXT, index: index as never },
+        { sweepResult: async () => result([noted]), prodClaimWikis, lineBehindWikis: [], runOff: () => null, now: () => Date.parse("2026-12-12T12:00:00Z") },
+      );
+    const off = await facts({ readerConfig: { trackers: [{ id: "jira", projects: [] }] } }, ["other"]);
+    expect(off).not.toContain("TEST-11");
+    expect(off).not.toContain("The status note changed since the sweep");
+    expect(await facts(null, [])).not.toContain("TEST-11");
+    const on = await facts({ readerConfig: { trackers: [{ id: "jira", projects: ["TEST"] }] } }, ["E2E"]);
+    expect(on).toContain("TEST-11 (own)");
+    expect(on).toContain("The status note changed since the sweep");
   });
 });
 

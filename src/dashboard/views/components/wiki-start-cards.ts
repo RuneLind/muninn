@@ -59,7 +59,7 @@ import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent,
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
 import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
 import { OPEN_PLAN_STATUSES, STATUS_REQUEST_TIMEOUT_MS, statusRowWritable, statusTabHtml, statusWriteText, type StatusRowRun, type StatusView } from "./wiki-status-tab.ts";
-import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
+import { wikiDiscussRefused, wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import {
   parseWorkTab,
   pillHtml,
@@ -1571,7 +1571,7 @@ function resetStatus(): void {
 
 /** What the tab is drawn from, and what the write guard reads: one rule for both. */
 function statusView(): StatusView {
-  return { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), reading: statusLoading, unsure: new Set(statusUnsure.keys()) };
+  return { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), askOff: wikiDiscussRefused(), reading: statusLoading, unsure: new Set(statusUnsure.keys()) };
 }
 
 /** A request the Status tab bounds at {@link STATUS_REQUEST_TIMEOUT_MS}; `done()` clears the bound once the body is read. */

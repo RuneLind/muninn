@@ -8,7 +8,9 @@
  * with the row's question, the POST carrying the flag and no facts text, the
  * model receiving the facts the server built from the stored sweep, the
  * proposed body edit applied through `POST /api/wiki/discuss/apply`, and a
- * frontmatter edit still refused there.
+ * frontmatter edit still refused there. Since fix round 1 batch 4: an in-app
+ * move off the asked page and a passage card on it send no flag, and a second
+ * muninn on the same HOME with `MUNINN_WIKI_READONLY` still offers Ask.
  *
  * Its own muninn with `e2eEnv()` and a temp `HOME` whose
  * `~/.muninn/status-sweep/<wiki>.json` holds a sweep result built here
@@ -34,9 +36,13 @@ import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { contentHashText, pageText } from "../src/wiki/status-sweep/page-hash.ts";
 import { STATUS_ASK_QUESTION } from "../src/wiki/discuss-bounds.ts";
 import { commitAll, mapJson, stubBootLine } from "./wiki-work-card-fixture.ts";
+import { DISCUSS_HANDOFF_PANEL_ID } from "../src/dashboard/views/components/wiki-discuss-handoff.ts";
+import { SEL_HANDOFF_BTN_ID } from "../src/dashboard/views/components/wiki-selection-menu-model.ts";
 
 const PORT = e2ePort("wiki-status-ask");
 const BASE = `http://127.0.0.1:${PORT}`;
+const RO_PORT = e2ePort("wiki-status-ask/readonly");
+const RO_BASE = `http://127.0.0.1:${RO_PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2e-status-ask";
 /** A wiki with no `.wiki-agent.md`: Discuss is off there. */
@@ -81,7 +87,10 @@ const ANSWER = [
 ];
 
 let server: ChildProcess | undefined;
+let roServer: ChildProcess | undefined;
 let fake: ChildProcess | undefined;
+let fakeUrl = "";
+let home = "";
 let requestsUrl = "";
 let scratch = "";
 let root = "";
@@ -150,9 +159,44 @@ async function modelPromptsWith(marker: string): Promise<string[]> {
   return all.map((r) => JSON.stringify(r.body)).filter((b) => b.includes(marker));
 }
 
+/** This spec's muninn on `port`, over the temp HOME, the two wikis and the fake Messages API; `extra` last. */
+function spawnMuninn(port: number, extra: Record<string, string>): ChildProcess {
+  return spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      HOME: home,
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(port),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      WIKI_DIR: "",
+      WORK_MAP_WIKIS: "",
+      WIKI_EXTRA: `${WIKI}=${root},${OFF_WIKI}=${offRoot}`,
+      MUNINN_BOTS_DIR: path.join(scratch, "bots"),
+      RESEARCH_BOT: BOT,
+      PLAN_CARD_BIN: "",
+      DECISION_TRIAGE_REPO_ROOTS: "",
+      MUNINN_AGENT_CWD: path.join(scratch, "agent-home"),
+      // The Agent SDK's CLI: the fake API, a dummy key, no user settings, no real credential.
+      ANTHROPIC_BASE_URL: fakeUrl,
+      ANTHROPIC_API_KEY: "sk-e2e-dummy",
+      ANTHROPIC_AUTH_TOKEN: "",
+      CLAUDE_CODE_OAUTH_TOKEN: "",
+      CLAUDE_CODE_USE_VERTEX: "",
+      CLAUDE_CONFIG_DIR: path.join(scratch, "claude-config"),
+      ...GIT_IDENT,
+      ...extra,
+    },
+    stdio: process.env.E2E_DEBUG_SERVER ? "inherit" : "ignore",
+    detached: true,
+  });
+}
+
 test.beforeAll(async () => {
   scratch = await mkdtemp(path.join(tmpdir(), "muninn-e2e-status-ask-"));
-  const home = path.join(scratch, "home");
+  home = path.join(scratch, "home");
   root = path.join(scratch, "wiki");
   await mkdir(path.join(home, ".muninn", "status-sweep"), { recursive: true });
   await mkdir(path.join(root, "plans"), { recursive: true });
@@ -176,7 +220,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(bot, "config.json"), JSON.stringify({ connector: "claude-sdk", model: "claude-sonnet-4-5", timeoutMs: 120000 }));
   await mkdir(path.join(scratch, "claude-config"), { recursive: true });
   await mkdir(path.join(scratch, "agent-home"), { recursive: true });
-  const fakeUrl = await startFake();
+  fakeUrl = await startFake();
 
   sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
   await sql`INSERT INTO users (id, username, platform) VALUES ('e2e-ask-user', 'E2E Ask', 'web') ON CONFLICT (id) DO NOTHING`;
@@ -184,41 +228,12 @@ test.beforeAll(async () => {
   await sql`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
 
   await assertPortFree(PORT);
-  server = spawn("bun", ["run", "src/index.ts"], {
-    cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      ...e2eEnv(),
-      HOME: home,
-      DATABASE_URL: TEST_DB,
-      DASHBOARD_PORT: String(PORT),
-      DASHBOARD_HOST: "127.0.0.1",
-      SCHEDULER_ENABLED: "false",
-      WIKI_DIR: "",
-      WORK_MAP_WIKIS: "",
-      WIKI_EXTRA: `${WIKI}=${root},${OFF_WIKI}=${offRoot}`,
-      MUNINN_BOTS_DIR: path.join(scratch, "bots"),
-      RESEARCH_BOT: BOT,
-      PLAN_CARD_BIN: "",
-      DECISION_TRIAGE_REPO_ROOTS: "",
-      MUNINN_AGENT_CWD: path.join(scratch, "agent-home"),
-      // The Agent SDK's CLI: the fake API, a dummy key, no user settings, no real credential.
-      ANTHROPIC_BASE_URL: fakeUrl,
-      ANTHROPIC_API_KEY: "sk-e2e-dummy",
-      ANTHROPIC_AUTH_TOKEN: "",
-      CLAUDE_CODE_OAUTH_TOKEN: "",
-      CLAUDE_CODE_USE_VERTEX: "",
-      CLAUDE_CONFIG_DIR: path.join(scratch, "claude-config"),
-      ...GIT_IDENT,
-    },
-    stdio: process.env.E2E_DEBUG_SERVER ? "inherit" : "ignore",
-    detached: true,
-  });
+  server = spawnMuninn(PORT, {});
   await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${WIKI}`);
 });
 
 test.afterAll(async () => {
-  for (const p of [server, fake]) {
+  for (const p of [server, roServer, fake]) {
     if (!p?.pid) continue;
     try {
       process.kill(-p.pid, "SIGTERM");
@@ -322,19 +337,26 @@ test("Ask on a Status row: Discuss on the plan page with the row's facts; the bo
   expect(await readFile(path.join(root, REL), "utf8")).toBe(after);
 });
 
-test("a page opened without ask sends no flag; a reload after Ask opens no card", async ({ page }) => {
+test("after Ask, an in-app move to another page sends no flag there; a reload after Ask opens no card", async ({ page }) => {
   test.setTimeout(120_000);
   await sql!`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
-  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(OTHER_REL)}`);
+  // Ask on the plan page: the flag is on for this document.
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&ask=status`);
+  await expect(pageCard(page).locator("[data-sel-followup-input]")).toHaveValue(STATUS_ASK_QUESTION);
+  await page.evaluate(() => ((window as unknown as { __askDoc?: number }).__askDoc = 1));
+  // The rail moves in-app to another page of the same wiki: the same document, so the same flag state.
+  await page.locator(`.wiki-list-item[data-relpath="${OTHER_REL}"]`).first().click();
   await expect(page.locator("#articleWrap .wiki-article")).toContainText("The harbour opens at six.");
-  await expect(pageCard(page)).toHaveCount(0);
-  await page.locator("#wikiDiscussBtn").click();
+  expect(await page.evaluate(() => (window as unknown as { __askDoc?: number }).__askDoc)).toBe(1);
+  if (!(await pageCard(page).isVisible())) await page.locator("#wikiDiscussBtn").click();
   const input = pageCard(page).locator("[data-sel-followup-input]");
   await expect(input).toHaveValue("");
   await input.fill("When does it open?");
   const posted = page.waitForRequest((r) => r.url().endsWith("/api/wiki/discuss") && r.method() === "POST");
   await input.press("Enter");
-  expect((await posted).postDataJSON()).not.toHaveProperty("statusRow");
+  const body = (await posted).postDataJSON() as Record<string, unknown>;
+  expect(body).toMatchObject({ wiki: WIKI, relPath: OTHER_REL });
+  expect(body).not.toHaveProperty("statusRow");
 
   // Ask's address, then a reload once the card has opened: the reload's address has no ask, so no card is opened for it.
   await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&ask=status`);
@@ -346,6 +368,40 @@ test("a page opened without ask sends no flag; a reload after Ask opens no card"
   await page.waitForTimeout(1500);
   const box = await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("#articleWrap .wiki-sel-card[data-sel-page] [data-sel-followup-input]")?.value ?? null);
   expect(box).not.toBe(STATUS_ASK_QUESTION);
+});
+
+test("on the asked plan page a passage card's turn carries no flag", async ({ page }) => {
+  test.setTimeout(120_000);
+  await sql!`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&ask=status`);
+  await expect(pageCard(page).locator("[data-sel-followup-input]")).toHaveValue(STATUS_ASK_QUESTION);
+  // Select a passage and «Ask here» on it: a passage turn, whatever the page card holds.
+  await page.evaluate((text) => {
+    const article = document.querySelector("#articleWrap .wiki-article")!;
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+      const at = n.data.indexOf(text);
+      if (at === -1) continue;
+      const r = document.createRange();
+      r.setStart(n, at);
+      r.setEnd(n, at + text.length);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+      (n.parentElement as Element).scrollIntoView({ block: "center" });
+      document.getElementById("articleWrap")!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      return;
+    }
+    throw new Error(`no ${text}`);
+  }, "The night route is unchanged.");
+  await page.locator(`#wikiSelBar #${SEL_HANDOFF_BTN_ID}`).click();
+  const panel = page.locator(`#${DISCUSS_HANDOFF_PANEL_ID}`);
+  await expect(panel).toBeVisible();
+  await panel.locator("textarea.wiki-handoff-q").fill("Is the night route still right?");
+  const posted = page.waitForRequest((r) => r.url().endsWith("/api/wiki/discuss") && r.method() === "POST");
+  await panel.locator("[data-handoff=ask-here]").click();
+  const body = (await posted).postDataJSON() as Record<string, unknown>;
+  expect(body).toMatchObject({ wiki: WIKI, relPath: REL, selection: "The night route is unchanged." });
+  expect(body).not.toHaveProperty("statusRow");
 });
 
 test("at 390 px wide the whole row question shows in the box", async ({ page }) => {
@@ -374,4 +430,33 @@ test("on a wiki whose Discuss is off, Ask's parameter leaves the address and not
   await page.waitForTimeout(1000);
   expect(new URL(page.url()).searchParams.get("ask")).toBeNull();
   await expect(pageCard(page)).toHaveCount(0);
+});
+
+// Fix round 1 batch 4: a read-only instance refuses writes but still runs Discuss, so Ask is offered there and works.
+test.describe("on a read-only instance", () => {
+  test.beforeAll(async () => {
+    await assertPortFree(RO_PORT);
+    roServer = spawnMuninn(RO_PORT, { MUNINN_WIKI_READONLY: "1" });
+    await waitForOwnServer(roServer, `${RO_BASE}/api/wiki/pages?wiki=${WIKI}`);
+  });
+
+  test("the Status row offers Ask, and Ask opens Discuss with the flag", async ({ page }) => {
+    test.setTimeout(150_000);
+    await sql!`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
+    await page.goto(`${RO_BASE}/wiki?wiki=${WIKI}`);
+    expect(await page.evaluate(() => (window as unknown as { __WIKI_READONLY__?: unknown }).__WIKI_READONLY__)).toBe(true);
+    await card(page).getByRole("tab", { name: "Status" }).click();
+    const row = card(page).locator(`[data-st-row="${REL}"]`);
+    // The writes are disabled here; Ask is not.
+    await expect(row.locator(`[data-st-still="${REL}"]`)).toBeDisabled();
+    const ask = row.locator(`[data-st-ask="${REL}"]`);
+    await expect(ask).toHaveCount(1);
+    await ask.click();
+    const input = pageCard(page).locator("[data-sel-followup-input]");
+    await expect(input).toHaveValue(STATUS_ASK_QUESTION);
+    const posted = page.waitForRequest((r) => r.url().endsWith("/api/wiki/discuss") && r.method() === "POST");
+    await input.press("Enter");
+    expect((await posted).postDataJSON()).toMatchObject({ wiki: WIKI, relPath: REL, statusRow: true });
+    await expect(pageCard(page).locator(".wiki-sel-turn").first().locator(".wiki-discuss-answer")).toContainText("use the row's Set status", { timeout: 90_000 });
+  });
 });

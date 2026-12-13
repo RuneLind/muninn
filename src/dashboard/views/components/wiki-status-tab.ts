@@ -22,6 +22,9 @@ export interface StatusView {
   open: ReadonlySet<string>;
   /** Write controls render disabled (a read-only instance or wiki). */
   readonly: boolean;
+  /** Ask is left out: Discuss is refused on this wiki (`wikiDiscussRefused`). A read-only
+   *  instance still has Discuss, so Ask stays there though the writes are disabled. */
+  askOff: boolean;
   /** A read of the list is in flight: the rows' hashes may be about to change, so writes wait. */
   reading?: boolean;
   /** Rows whose last write got no answer within the bound: it may have been written, so writes wait for a fresh read. */
@@ -105,8 +108,8 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
     reasons +
     (facts.length ? `<div class="wiki-st-facts">${facts.join("")}</div>` : "") +
     `<div class="wiki-st-acts"><a class="wiki-st-act" href="${href}">Open the page</a>` +
-    // A read-only wiki sends nothing to a model, so its page has no Discuss to ask in.
-    (view.readonly ? "" : `<a class="wiki-st-act" href="${esc(statusAskHref(hrefFor(r.relPath)))}" data-st-ask="${rel}" title="Discuss this plan's status with the wiki agent, on its page">Ask</a>`) +
+    // Where the plan page's Discuss is refused (a read-only wiki), Ask has nothing to open.
+    (view.askOff ? "" : `<a class="wiki-st-act" href="${esc(statusAskHref(hrefFor(r.relPath)))}" data-st-ask="${rel}" title="Discuss this plan's status with the wiki agent, on its page">Ask</a>`) +
     `<button type="button" class="wiki-st-act" data-st-still="${rel}"${dis}>Still right</button>` +
     `<select class="wiki-st-act" data-st-set="${rel}" aria-label="Set status"${dis}><option value="" selected>Set status…</option>${options}</select>` +
     (r.jiraComment ? `<button type="button" class="wiki-st-act" data-st-copy="${rel}">Copy Jira comment</button>` : "") +

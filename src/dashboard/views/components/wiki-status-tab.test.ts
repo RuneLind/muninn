@@ -17,7 +17,7 @@ function rowOf(page: string, over: Partial<StatusRow> = {}): StatusRow {
   return { ...statusRow({ relPath: `plans/${page}.mdx`, title: r.title as string }, cur, r, KODE), ...over };
 }
 const body = (rows: StatusRow[]): StatusListBody => ({ wiki: "kode", jiraOn: true, prodClaimOn: false, lineBehindOn: true, sweptAt: "2026-12-12 05:00", rows });
-const view = (o: Partial<StatusView> = {}): StatusView => ({ runs: {}, open: new Set(), readonly: false, ...o });
+const view = (o: Partial<StatusView> = {}): StatusView => ({ runs: {}, open: new Set(), readonly: false, askOff: false, ...o });
 const href = (rel: string) => `/wiki?wiki=kode&relPath=${encodeURIComponent(rel)}`;
 
 describe("statusAskHref", () => {
@@ -37,9 +37,11 @@ describe("statusTabHtml", () => {
     expect(html).toContain("app#11 <span class=\"wiki-st-dim\">merged 03.12 · 26.338.1</span>");
     expect(html).toContain("TEST-102 <span class=\"wiki-st-dim\">Under utvikling 25.11</span>");
     expect(html).toContain(">Open the page</a>");
-    // Ask (PR 5): the plan page with `ask=status`, a link the reader follows; none on a read-only view.
+    // Ask (PR 5): the plan page with `ask=status`, a link the reader follows; none where Discuss is refused.
     expect(html).toContain('href="/wiki?wiki=kode&amp;relPath=plans%2Ftwo-own-keys.mdx&amp;ask=status" data-st-ask="plans/two-own-keys.mdx"');
-    expect(statusTabHtml(body([rowOf("two-own-keys")]), view({ readonly: true }), false, href)).not.toContain("data-st-ask");
+    expect(statusTabHtml(body([rowOf("two-own-keys")]), view({ readonly: true, askOff: true }), false, href)).not.toContain("data-st-ask");
+    // A read-only instance disables the writes but keeps Discuss, so Ask stays (fix round 1 batch 4).
+    expect(statusTabHtml(body([rowOf("two-own-keys")]), view({ readonly: true }), false, href)).toContain('data-st-ask="plans/two-own-keys.mdx"');
     expect(html).toContain('data-st-still="plans/two-own-keys.mdx">Still right</button>');
     expect(html).toContain('<select class="wiki-st-act" data-st-set="plans/two-own-keys.mdx" aria-label="Set status">');
     // The row's own status is not offered again.

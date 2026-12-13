@@ -28,6 +28,7 @@ import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { WIKI_AGENT_RULES_FILE } from "../../wiki/discuss-agent.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { registerWikiDiscussRoute, WIKI_DISCUSS_PATH, type DiscussStore } from "./wiki-discuss.ts";
+import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
 
 setupTestDb();
 
@@ -253,4 +254,34 @@ test("status loop PR 5: statusRow adds the server's facts to the prompt; no flag
   expect(await res.text()).toContain("event: done");
   expect(prompts[2]).toContain("This page is not an open plan");
   expect(prompts[2]).toContain("The status run is off for this wiki (STATUS_SWEEP_BIN is not set)");
+
+  // Fix round 1 batch 4: the default builder reads the stored sweep through the status run's store for
+  // this config (the one the Status list reads), so an open plan's PRs reach the prompt.
+  const planRel = "plans/ferry.mdx";
+  await Bun.write(path.join(dir, "harbour", planRel), "---\ntitle: Ferry plan\nplan_status: in-flight\nstatus_date: 2026-11-01\n---\n\n# Ferry plan\n\nThe ferry change is open.\n");
+  __resetWikiCacheForTest();
+  const cfg = { ...config, statusProdClaimWikis: [], statusLineBehindWikis: [], statusSweepBin: null, statusSweepWikis: [] } as unknown as Config;
+  const store = statusSweepDepsFor(cfg).store;
+  const readResult = store.readResult;
+  const read: string[] = [];
+  store.readResult = async (w) => {
+    read.push(w);
+    return {
+      version: 1,
+      meta: { checkedAt: "2026-12-12 05:00" },
+      report: [{ page: planRel, plan_status: "in-flight", status_date: "2026-11-01", contentHash: "x", jira: [], prs: [{ repo: "example/ferry", number: 77, state: "OPEN", url: "https://github.com/example/ferry/pull/77", title: "Ferry change" }], untracked: [], flags: [] }],
+    };
+  };
+  try {
+    const real1 = new Hono();
+    registerWikiDiscussRoute(real1, cfg, engineDeps());
+    const res1 = await post(real1, { wiki: "harbour", relPath: planRel, question: "Can it close?", statusRow: true });
+    expect(res1.status).toBe(200);
+    expect(await res1.text()).toContain("event: done");
+    expect(read).toEqual(["harbour"]);
+    expect(prompts[3]).toContain("Status sweep as of 2026-12-12 06:00 Oslo time");
+    expect(prompts[3]).toContain("- example/ferry#77 OPEN");
+  } finally {
+    store.readResult = readResult;
+  }
 });
