@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { STATUS_FACTS_MAX } from "../discuss-bounds.ts";
 import { contentHash } from "./page-hash.ts";
 import { statusRow } from "./status-row.ts";
+import { nothingBehind } from "./nothing-behind.ts";
 import { currentHalfOf, STATUS_FACTS_CUT, statusFactsFor, statusFactsText, type StatusFactsInput } from "./status-facts.ts";
 import type { VerdictContext } from "./verdicts.ts";
 
@@ -33,7 +34,7 @@ describe("the facts text", () => {
     const row = statusRow({ relPath: REL, title: "Ferry plan" }, currentHalfOf(TEXT), sweptRow(), CTX);
     expect(row.verdicts.length).toBeGreaterThan(1);
     expect(text).toContain("The page now: plan_status in-flight, status_date 2026-11-01.");
-    expect(text).toContain("Status sweep as of 2026-12-12 05:00: the facts below are as of then");
+    expect(text).toContain("Status sweep as of 2026-12-12 06:00 Oslo time (UTC+01:00): the facts below are as of then");
     for (const v of row.verdicts) expect(text).toContain(`- ${v.label}: ${v.reason}`);
     expect(text).toContain("- example/app#21 MERGED 2026-12-05, in no published release yet — «Ferry change 21»");
     expect(text).toContain("- TEST-11 (own) Under utvikling, last changed 2026-11-20");
@@ -66,7 +67,7 @@ describe("missing facts are said", () => {
   });
   test("the page not in the sweep: not swept yet, with the sweep's time", () => {
     const text = statusFactsText(input({ result: result([]) }));
-    expect(text).toContain("The stored sweep (as of 2026-12-12 05:00) has no row for this page: it is not swept yet");
+    expect(text).toContain("The stored sweep (as of 2026-12-12 06:00 Oslo time (UTC+01:00)) has no row for this page: it is not swept yet");
   });
   test("the run off for the wiki: said, beside the stored facts", () => {
     const text = statusFactsText(input({ runOff: "STATUS_SWEEP_WIKIS does not list this wiki" }));
@@ -94,5 +95,74 @@ describe("missing facts are said", () => {
     );
     expect(text).toContain("A line is behind");
     expect(text).toContain("TEST-11 (own)");
+  });
+});
+
+// Fix round 1 batch 1: the text says «nothing behind» exactly when the tab's chip does.
+describe("«nothing behind» only on a clean row", () => {
+  const CALM = "---\ntitle: Calm plan\nplan_status: in-flight\nstatus_date: 2026-12-10\nowns: [TEST-12]\n---\n\n# Calm plan\n\nNothing named.\n";
+  const calmRow = (o: Record<string, unknown> = {}) => ({ page: REL, plan_status: "in-flight", status_date: "2026-12-10", contentHash: contentHash(CALM), jira: [{ key: "TEST-12", source: "strong", status: "Under utvikling", updated: "2026-12-09T10:00:00" }], prs: [], untracked: [], flags: [], ...o });
+  const calm = (row: unknown) => statusFactsText(input({ text: CALM, title: "Calm plan", result: result([row]) }));
+  const rowOf = (row: unknown) => statusRow({ relPath: REL, title: "Calm plan" }, currentHalfOf(CALM), row, CTX);
+  test("a clean row still says nothing behind", () => {
+    const r = rowOf(calmRow());
+    expect([r.verdicts.length, r.unknown.length, r.pageChanged, r.noteChanged]).toEqual([0, 0, false, false]);
+    expect(nothingBehind(r)).toBe(true);
+    expect(calm(calmRow())).toContain("Verdicts: none (nothing behind).");
+  });
+  test("no decided verdict but an undecided one: not «nothing behind», the undecided one named", () => {
+    const { flags: _f, ...noFlags } = calmRow();
+    const r = rowOf(noFlags);
+    expect(r.verdicts.length).toBe(0);
+    expect(r.unknown.length).toBeGreaterThan(0);
+    expect(nothingBehind(r)).toBe(false);
+    const text = calm(noFlags);
+    expect(text).not.toContain("nothing behind)");
+    expect(text).toContain("Verdicts: none decided, but the Status tab does not say nothing is behind:");
+    expect(text).toContain("- A line is behind: the sweep kept no flags");
+  });
+  test("the page changed since the sweep: not «nothing behind», the hidden verdicts said", () => {
+    const changed = calmRow({ contentHash: "a-hash-from-before" });
+    const r = rowOf(changed);
+    expect([r.verdicts.length, r.unknown.length, r.pageChanged]).toEqual([0, 0, true]);
+    expect(nothingBehind(r)).toBe(false);
+    const text = calm(changed);
+    expect(text).not.toContain("nothing behind)");
+    expect(text).toContain("Verdicts: none decided, but the Status tab does not say nothing is behind:");
+    expect(text).toContain("The page's text changed since the sweep");
+  });
+  test("the status note changed since the sweep (prod claim on): not «nothing behind»", () => {
+    const noted = calmRow({ status_note: "a note from before" });
+    const ctx = { ...CTX, prodClaimOn: true };
+    const r = statusRow({ relPath: REL, title: "Calm plan" }, currentHalfOf(CALM), noted, ctx);
+    expect([r.verdicts.length, r.unknown.length, r.pageChanged, r.noteChanged]).toEqual([0, 0, false, true]);
+    const text = statusFactsText(input({ text: CALM, title: "Calm plan", result: result([noted]), ctx }));
+    expect(text).not.toContain("nothing behind)");
+    expect(text).toContain("The status note changed since the sweep");
+  });
+});
+
+describe("times: Oslo, labelled, and the Jira snapshot's own", () => {
+  const at = (checkedAt: string, extra: Record<string, unknown> = {}) => statusFactsText(input({ result: { version: 1, meta: { checkedAt, ...extra }, report: [sweptRow()] } }));
+  test("winter: the UTC sweep time is shown as Oslo time, UTC+01:00", () => {
+    expect(at("2026-12-12 21:01")).toContain("Status sweep as of 2026-12-12 22:01 Oslo time (UTC+01:00)");
+  });
+  test("summer: UTC+02:00, and a time past midnight in Oslo moves the day", () => {
+    expect(at("2026-07-01 21:01")).toContain("Status sweep as of 2026-07-01 23:01 Oslo time (UTC+02:00)");
+    expect(at("2026-07-01 22:30")).toContain("Status sweep as of 2026-07-02 00:30 Oslo time (UTC+02:00)");
+  });
+  test("a Jira snapshot older than the sweep: its own time stands with the Jira lines", () => {
+    const text = at("2026-12-13 04:46", { jiraSnapshot: "2026-12-11T08:56:40.380+0100" });
+    expect(text).toContain("Jira keys (1), as of the Jira snapshot 2026-12-11 08:56 Oslo time (UTC+01:00), not the sweep's time:");
+    expect(text).toContain("- TEST-11 (own) Under utvikling, last changed 2026-11-20");
+  });
+  test("a snapshot time missing or «none»: said with the Jira lines", () => {
+    for (const extra of [{}, { jiraSnapshot: "none" }]) {
+      expect(at("2026-12-13 04:46", extra)).toContain("Jira keys (1), from a Jira snapshot whose time the sweep did not store:");
+    }
+  });
+  test("no Jira lines: no snapshot line", () => {
+    const text = statusFactsText(input({ ctx: { ...CTX, jiraOn: false }, result: { version: 1, meta: { checkedAt: "2026-12-13 04:46", jiraSnapshot: "2026-12-11T08:56:40.380+0100" }, report: [sweptRow()] } }));
+    expect(text).not.toContain("Jira snapshot");
   });
 });

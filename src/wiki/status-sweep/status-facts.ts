@@ -14,7 +14,8 @@ import { parseFrontmatter, readPlanStatus, type WikiIndex } from "../store.ts";
 import { OPEN_PLAN_STATUSES } from "./open-statuses.ts";
 import { contentHash, decodedStatusNote } from "./page-hash.ts";
 import { statusDayOfPage } from "./status-day.ts";
-import { statusRow, sweptAtOf, sweptRowFor, type StatusRow } from "./status-row.ts";
+import { nothingBehind } from "./nothing-behind.ts";
+import { jiraSnapshotOf, statusRow, sweptAtOf, sweptRowFor, type StatusRow } from "./status-row.ts";
 import type { CurrentHalf, VerdictContext } from "./verdicts.ts";
 
 /** Does the wiki declare a Jira project? The Jira verdicts read only there. */
@@ -67,13 +68,39 @@ function prLine(p: StatusRow["prs"][number]): string {
   return `- ${clean(p.id, 80)} ${clean(p.state, 20)}${merged}${release}${p.title ? ` — «${clean(p.title, 80)}»` : ""}`;
 }
 
+const OSLO_MINUTE = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "longOffset" });
+
+/** An instant as Oslo wall time with its offset, so the model can set it beside the page's Oslo dates. */
+function osloMinute(ms: number): string {
+  const p = Object.fromEntries(OSLO_MINUTE.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} Oslo time (${(p.timeZoneName ?? "GMT").replace(/^GMT/, "UTC")})`;
+}
+
+/** `meta.checkedAt`: the sweep writes UTC as "YYYY-MM-DD HH:MM" with no zone (`toISOString().slice(0, 16)`). */
+function sweptAtText(at: string | null): string {
+  if (!at) return "(no time stored)";
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})$/.exec(at.trim());
+  const ms = m ? Date.parse(`${m[1]}T${m[2]}:00Z`) : NaN;
+  return Number.isNaN(ms) ? `${clean(at, 40)} (zone not stored)` : osloMinute(ms);
+}
+
+/** `meta.jiraSnapshot` ("…T08:56:40.380+0100"), or null when it is missing, "none" or carries no zone to read it by. */
+function snapshotText(at: string | null): string | null {
+  const zoned = at?.trim().replace(/([+-]\d{2})(\d{2})$/, "$1:$2") ?? "";
+  if (!/(Z|[+-]\d{2}:\d{2})$/.test(zoned)) return null;
+  const ms = Date.parse(zoned);
+  return Number.isNaN(ms) ? null : osloMinute(ms);
+}
+
 /** The row as text, uncut. */
-function rowText(r: StatusRow, sweptAt: string | null): string[] {
-  const out = [`Status sweep as of ${sweptAt ?? "(no time stored)"}: the facts below are as of then; the page's status lines above are read now.`];
+function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null): string[] {
+  const out = [`Status sweep as of ${sweptAtText(sweptAt)}: the facts below are as of then; the page's status lines above are read now.`];
   if (r.verdicts.length) {
     out.push("Verdicts (the Status tab's):");
     for (const v of r.verdicts) out.push(`- ${v.label}: ${clean(v.reason, 300)}`);
-  } else out.push("Verdicts: none (nothing behind).");
+  } else if (nothingBehind(r)) out.push("Verdicts: none (nothing behind).");
+  // The tab's chip rule: an undecided verdict or a changed page/note is not «nothing behind».
+  else out.push("Verdicts: none decided, but the Status tab does not say nothing is behind:");
   if (r.unknown.length) {
     out.push("Undecided (a fact the verdict needs is missing):");
     for (const v of r.unknown) out.push(`- ${v.label}: ${clean(v.reason, 300)}`);
@@ -82,7 +109,9 @@ function rowText(r: StatusRow, sweptAt: string | null): string[] {
   if (r.noteChanged) out.push("The status note changed since the sweep: the prod claim verdict is hidden.");
   // Jira keys before PRs: a plan can name dozens of PRs, and the cut takes the end.
   if (r.jira.length) {
-    out.push(`Jira keys (${r.jira.length}):`);
+    // Jira statuses come from huginn's snapshot, which can be days older than the sweep.
+    const snap = snapshotText(snapshotAt);
+    out.push(snap ? `Jira keys (${r.jira.length}), as of the Jira snapshot ${snap}, not the sweep's time:` : `Jira keys (${r.jira.length}), from a Jira snapshot whose time the sweep did not store:`);
     for (const j of r.jira) out.push(`- ${clean(j.key, 40)} (${j.own ? "own" : "fallback"}) ${clean(j.status, 40)}, last changed ${j.changedDay ?? "(unknown)"}`);
   }
   out.push(r.prs.length ? `PRs (${r.prs.length}):` : "PRs: none named by the page.");
@@ -116,11 +145,11 @@ export function statusFactsText(input: StatusFactsInput): string {
   const sweptAt = sweptAtOf(input.result);
   const swept = sweptRowFor(input.result, input.relPath);
   if (!swept) {
-    out.push(`The stored sweep (as of ${sweptAt ?? "(no time stored)"}) has no row for this page: it is not swept yet, so there are no PR, Jira or verdict facts.`);
+    out.push(`The stored sweep (as of ${sweptAtText(sweptAt)}) has no row for this page: it is not swept yet, so there are no PR, Jira or verdict facts.`);
     return boundStatusFacts(out.join("\n"));
   }
   const row = statusRow({ relPath: input.relPath, title: input.title }, cur, swept, input.ctx);
-  out.push(...rowText(row, sweptAt));
+  out.push(...rowText(row, sweptAt, jiraSnapshotOf(input.result)));
   return boundStatusFacts(out.join("\n"));
 }
 

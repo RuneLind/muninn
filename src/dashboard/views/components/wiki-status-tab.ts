@@ -9,6 +9,7 @@
 
 import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
 import { OPEN_PLAN_STATUSES } from "../../../wiki/status-sweep/open-statuses.ts";
+import { nothingBehind } from "../../../wiki/status-sweep/nothing-behind.ts";
 import { escHtml as esc } from "./escape.ts";
 import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
 
@@ -75,7 +76,7 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   if (r.unknown.length) chips.push(`<span class="wiki-st-chip unknown">unknown: ${esc(r.unknown.map((v) => v.label).join(", "))}</span>`);
   if (r.pageChanged) chips.push(`<span class="wiki-st-chip none">page changed since the sweep${hhmm(sweptAt) ? ` at ${esc(hhmm(sweptAt)!)}` : ""}</span>`);
   else if (r.noteChanged) chips.push(`<span class="wiki-st-chip none">status note changed since the sweep</span>`);
-  if (!chips.length) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
+  if (nothingBehind(r)) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
   const reasons = [...r.verdicts, ...r.unknown];
   if (!reasons.length) return chips.join("");
   return (
