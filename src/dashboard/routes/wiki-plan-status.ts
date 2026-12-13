@@ -15,7 +15,11 @@
  *    the date). `writeWikiPage` in no-log mode with `baseHash`, so a page that
  *    changed since the row was drawn answers 409. Checks in order: a JSON request
  *    (415), the readonly instance (403), the wiki (400/404), a readonly root
- *    (403 `{error, readonly: true}`), the body (400), the page (404/400).
+ *    (403 `{error, readonly: true}`), the body (400), the page (404/400), then
+ *    under the lock: the hash (409), a page the Status list would not show (422,
+ *    the frontmatter refusals' code: the request is well-formed, the page is not
+ *    one this route writes). A leading BOM is kept; `committed: true` only when a
+ *    commit was made.
  *
  * Who commits the write: the series editor's rule, whole
  * (`wiki-series-routes.ts`, `src/wiki/series-committer.ts`). Where a `wiki`-mode
@@ -119,6 +123,21 @@ export function wikiHasJira(index: Pick<WikiIndex, "readerConfig"> | null): bool
   return (index?.readerConfig?.trackers ?? []).some((t) => t.id === "jira" && t.projects.length > 0);
 }
 
+/** A page the Status list shows, and the only page the write takes: an open plan, `.md`/`.mdx`. */
+export function isStatusListPlan(planStatus: string | null | undefined, relPath: string): boolean {
+  return planStatus != null && OPEN_PLAN_STATUSES.has(planStatus) && /\.mdx?$/i.test(relPath);
+}
+
+/** Does the file start with a UTF-8 BOM? `Bun.file().text()` drops it, so the transform never sees it. */
+async function startsWithBom(abs: string): Promise<boolean> {
+  try {
+    const b = new Uint8Array(await Bun.file(abs).slice(0, 3).arrayBuffer());
+    return b.length === 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf;
+  } catch {
+    return false;
+  }
+}
+
 function resolveEntry(c: Context, deps: PlanStatusDeps): WikiRegistryEntry | undefined {
   return resolveWikiRequest([...deps.registry()], c.req.query("wiki"), c.req.query("bot"), undefined).entry;
 }
@@ -131,7 +150,7 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   const jiraOn = wikiHasJira(index);
   const prodClaimOn = deps.prodClaimWikis().some((w) => w.toLowerCase() === entry.name.toLowerCase());
   const ctx = { jiraOn, prodClaimOn, today: todayOslo(deps.now()) };
-  const pages = index.pages.filter((p) => p.plan_status !== undefined && OPEN_PLAN_STATUSES.has(p.plan_status) && /\.mdx?$/i.test(p.relPath));
+  const pages = index.pages.filter((p) => isStatusListPlan(p.plan_status, p.relPath));
   const rows = await Promise.all(
     pages.map(async (p) => {
       const text = await deps.readFile(path.join(entry.root, p.relPath));
@@ -224,13 +243,19 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         ...commitTail,
         now: deps.now,
         transform: (raw) => {
+          // Judged on the page under the lock, not the index, which can lag a page edited a moment ago.
+          if (!isStatusListPlan(readPlanStatus(parseFrontmatter(raw)), meta.relPath)) {
+            refused = "only an open plan (proposed, ready, in-flight, blocked) takes a status write";
+            return null;
+          }
           const edit = status ? setPlanStatus(raw, status, today) : setFrontmatterScalar(raw, "status_date", today, { bareDay: true });
           refused = edit.kind === "refused" ? edit.reason : null;
           written = edit.kind === "changed" ? edit.content : null;
           return written;
         },
         readFile: deps.readFile,
-        writeFile: io.writeFile,
+        // The CAS and the returned hash stay on the decoded text, which is what the next read sees.
+        writeFile: async (abs, content) => io.writeFile(abs, (await startsWithBom(abs)) ? `\uFEFF${content}` : content),
         refreshIndex: io.refreshIndex,
         reindex: async () => {},
       });
@@ -259,7 +284,7 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         hash: changed ? sha256(written!) : baseHash,
         planStatus: readPlanStatus(after) ?? null,
         statusDate: readStatusDate(after.status_date) ?? null,
-        ...(changed && selfCommit && !uncommitted ? { committed: true } : {}),
+        ...(changed && result.outcome === "written" && result.commit?.committed === true ? { committed: true } : {}),
         ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
       });
     } catch (err) {

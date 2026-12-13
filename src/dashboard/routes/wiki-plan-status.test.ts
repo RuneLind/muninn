@@ -198,6 +198,33 @@ describe("POST /api/wiki/plan-status", () => {
     expect((await s.post({ relPath: "plans/nope.mdx", action: "still-right", baseHash: h })).status).toBe(404);
   });
 
+  test("422 for a page the Status list would not show (a concept page, a shipped plan); nothing written", async () => {
+    const s = await setup();
+    const concept = ["---", "title: A concept", "type: concept", "---", "", "Body.", ""].join("\n");
+    await mkdir(path.join(s.root, "concepts"), { recursive: true });
+    await writeFile(path.join(s.root, "concepts/topic.md"), concept);
+    const onConcept = await s.post({ relPath: "concepts/topic.md", action: "set-status", status: "shipped", baseHash: sha256(concept) });
+    expect(onConcept.status).toBe(422);
+    expect(await s.page("concepts/topic.md")).toBe(concept);
+    const onShipped = await s.post({ relPath: "plans/shipped.mdx", action: "still-right", baseHash: sha256(SHIPPED) });
+    expect(onShipped.status).toBe(422);
+    expect(await s.page("plans/shipped.mdx")).toBe(SHIPPED);
+  });
+
+  test("a leading BOM survives both writes, and the returned hash is the next write's baseHash", async () => {
+    const s = await setup();
+    const abs = path.join(s.root, "plans/bom.mdx");
+    await writeFile(abs, "﻿" + LINE_SAYS);
+    const first = await s.post({ relPath: "plans/bom.mdx", action: "still-right", baseHash: sha256(LINE_SAYS) });
+    expect(first.status).toBe(200);
+    expect(await readFile(abs, "utf8")).toBe("﻿" + LINE_SAYS.replace("status_date: 2026-12-01", "status_date: 2026-12-12"));
+    expect(first.body.hash).toBe(sha256(await Bun.file(abs).text()));
+    const second = await s.post({ relPath: "plans/bom.mdx", action: "set-status", status: "in-flight", baseHash: first.body.hash });
+    expect(second.status).toBe(200);
+    expect(await readFile(abs, "utf8")).toStartWith("﻿---\n");
+    expect(await readFile(abs, "utf8")).toContain("plan_status: in-flight\n");
+  });
+
   test("the same status again is a noop that leaves status_date", async () => {
     const s = await setup();
     const res = await s.post({ relPath: "plans/line-says.mdx", action: "set-status", status: "blocked", baseHash: sha256(LINE_SAYS) });
@@ -238,6 +265,15 @@ describe("POST /api/wiki/plan-status: who commits, the series editor's rule", ()
     expect(s.commits.calls).toHaveLength(1);
     expect(res.body.committed).toBeUndefined();
     expect(res.body.warning).toBe("Saved, not committed (error): no sync loop or sweeper commits this wiki, so commit it by hand.");
+  });
+
+  test("the self-commit finds nothing to commit: no `committed`, no warning", async () => {
+    const s = await setup({ commits: { warning: "no committer", blocker: null, commitResult: { committed: false, reason: "nothing-to-commit" } as CommitWikiResult } });
+    const res = await s.post(ok);
+    expect(res.status).toBe(200);
+    expect(s.commits.calls).toHaveLength(1);
+    expect(res.body.committed).toBeUndefined();
+    expect(res.body.warning).toBeUndefined();
   });
 
   test("a noop commits nothing and warns of nothing", async () => {
