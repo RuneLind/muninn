@@ -18,6 +18,10 @@
  *   with no valid member. `efforts: []` is accepted.
  * A page a dropped member named still reaches loose: `normalize.ts` puts every
  * active page in no effort into loose.
+ *
+ * A needs-you item's `due` (a day, `YYYY-MM-DD`) and `waits` (who or what waits
+ * on the owner) are optional (status-loop PR 4): absent in a map written before
+ * them, and a `due` that is not a real calendar day reads as absent.
  */
 
 import { z } from "zod";
@@ -38,6 +42,14 @@ export const optionalString = z
   .nullish()
   .catch(undefined)
   .transform((v) => (v == null || v.trim() === "" ? undefined : v));
+/** A calendar day `YYYY-MM-DD` that exists (no `2026-02-30`); anything else reads as absent. */
+export function isCalendarDay(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(v + "T12:00:00Z");
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+/** Optional on the wire: a day, else absent. */
+export const optionalDay = optionalString.transform((v) => (v !== undefined && isCalendarDay(v.trim()) ? v.trim() : undefined));
 /** Prose a model may omit, null or mistype: reads as "". */
 export const prose = z.string().nullish().catch("").transform((v) => v ?? "");
 
@@ -91,6 +103,8 @@ const answerNeedsYou = z.object({
   action: prose,
   pages: list(z.string()),
   effort: optionalString,
+  due: optionalDay,
+  waits: optionalString,
 });
 
 const answerTheme = z.object({ name: z.string(), efforts: list(effortRef) });
@@ -209,6 +223,10 @@ export const workMapSchema = z.object({
       action: z.string(),
       pages: z.array(z.string()),
       effort: effortId.optional(),
+      /** `YYYY-MM-DD`: the deadline the evidence states (PR 4); absent in older maps. */
+      due: z.string().optional(),
+      /** Who or what waits on the owner, as the evidence names it (PR 4). */
+      waits: z.string().optional(),
     }),
   ),
   themes: z.array(z.object({ name: z.string(), efforts: z.array(effortId) })),

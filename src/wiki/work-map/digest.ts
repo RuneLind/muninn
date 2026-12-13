@@ -163,13 +163,14 @@ Rules:
 - An EFFORT is one piece of work the owner would name in conversation ("the activity feed", "dark mode", "årsavregning 2025"). Group by what the work is ABOUT and how pages derive from each other (plan → report → follow-up plan, shared series, links, log entries naming them together), not merely by sharing a session — sessions often touch unrelated pages.
 - Every active page goes to exactly one effort or to "loose". Prefer 6–16 efforts. Small one-page efforts are fine when the page is truly separate. Use parent for sub-efforts.
 - needsYou is ONLY for things that genuinely wait on the owner: an open decision/owner question, a plan marked waits-on-owner, follow-ups open after shipping, in-progress work gone quiet 5+ days, a page that probably drifted because a linked page changed after it. Cite the evidence. No filler; fewer is better; at most 6.
+- needsYou[].due and needsYou[].waits are facts, not judgement: due is the day a deadline the evidence states falls on (YYYY-MM-DD; a relative one like "by Friday" counted from Now), waits is who or what waits on the owner's move as the evidence names it (a person, a team, a review, a release). Omit either when the evidence does not state it; never infer a deadline from urgency.
 - Stability: when the previous map is given, keep an effort's id (and usually its name) while its pages overlap with what you group now. Mint a new id only for new work.
 - A page marked effort=<id> (declared, fixed) has declared its effort in its own frontmatter: put it in that effort, and keep that effort's id. Pages that declare nothing are yours to group; a declared page's effort may hold them too.
 - series= and supersededBy= are hints, not rules: a series can be a topic bucket that spans several efforts.
 - Retired efforts are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
 - Write names and prose in the language the wiki's titles use (Norwegian for a Norwegian wiki). Be concrete; never invent dates, statuses or numbers.
 
-Page ids: pages are given short ids (p1, p2, …). In the id fields — efforts[].pages[].id, efforts[].pages[].derivedFrom, needsYou[].pages and loose — write the bare id exactly as given ("p12"). In prose fields (summary, oneLine, why, next, title, action, related[].why) cite a page ONLY as ⟨p12⟩, with those angle brackets; never write a bare page id in prose.
+Page ids: pages are given short ids (p1, p2, …). In the id fields — efforts[].pages[].id, efforts[].pages[].derivedFrom, needsYou[].pages and loose — write the bare id exactly as given ("p12"). In prose fields (summary, oneLine, why, next, title, action, waits, related[].why) cite a page ONLY as ⟨p12⟩, with those angle brackets; never write a bare page id in prose.
 
 Effort ids: a short lowercase slug of a–z, 0–9 and "-" (e.g. "rail-activity"). parent, related[].id, themes[].efforts and needsYou[].effort name effort ids.
 
@@ -179,7 +180,9 @@ Answer with ONE JSON object and nothing else — no prose before or after, no co
   "needsYou": [{ "title": string, "kind": "decision"|"blocked"|"followup"|"resume"|"stale"|"drift"|"verify",
                  "why": string,            // the evidence, concrete
                  "action": string,         // the one next move, imperative, ≤ 12 words
-                 "pages": [page id], "effort": effort id }],
+                 "pages": [page id], "effort": effort id,
+                 "due": "YYYY-MM-DD" or omitted,   // a deadline the evidence states
+                 "waits": string or omitted }],    // who or what waits on the owner, as named
   "themes": [{ "name": string, "efforts": [effort id] }],
   "efforts": [{ "id": effort id, "name": string,   // what the owner would call it, 2–5 words, not a file title
                 "aliases": [string],                // other words the owner might search for
