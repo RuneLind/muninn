@@ -263,6 +263,8 @@ test("P2: with no scanner the comment is refused, and the verdict is saved alone
   await settle();
   expect(posts.map((p) => p.comment)).toEqual(["a reason", ""]);
   expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("comment-refused");
+  // Batch 3: the dropped comment settles like a save: no «Lagre kommentaren» left.
+  expect(wrap().querySelector("[data-quiz-save]") === null).toBe(true);
 });
 
 test("P2: a refused save says why, in the reader's language", async () => {
@@ -390,4 +392,81 @@ test("batch 2: a «fag must decide» pick in Kontroll can be changed; the same p
   expect(posts.map((p) => p.option)).toEqual([0, 1]);
   expect(el('[data-quiz-pick="1"]').getAttribute("aria-pressed")).toBe("true");
   expect(el('[data-quiz-pick="0"]').getAttribute("aria-pressed")).toBe("false");
+});
+
+// Fix round 1 batch 3: an own objection in the tab, the pressed verdict, and
+// «Lagre kommentaren» after a dropped comment.
+const chip = () => el(".wiki-quiz-card [data-quiz-status]").getAttribute("data-quiz-status");
+const ovCount = () => {
+  click(el('[data-quiz-mode="ov"]'));
+  const n = wrap().querySelectorAll("[data-quiz-go]").length;
+  click(el('[data-quiz-mode="kontroll"]'));
+  return n;
+};
+
+test("batch 3: a fag member's own feil marks the question objection and drops it from Øv; stemmer again undoes it", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  expect(ovCount()).toBe(2);
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(chip()).toBe("objection");
+  expect(ovCount()).toBe(1);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(chip()).toBe("confirmed");
+  expect(ovCount()).toBe(2);
+});
+
+test("batch 3: the GET's objection is the floor; another group's feil changes nothing", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), status: "objection", ov: false, mine: { verdict: "feil", option: null, comment: "", savedAt: 1, revision: 1 } }, question("q2")];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.length).toBe(1);
+  expect(chip()).toBe("objection");
+  ctl.resetQuizForTest();
+  ctl.initQuiz(deps);
+  ctl.setQuizListing(true);
+  document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
+  groups = ["utvikler"];
+  qs = [{ ...question("q1"), audience: "utvikler" }, question("q2")];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(chip()).toBe("confirmed");
+  expect(ovCount()).toBe(2);
+});
+
+test("batch 3: the verdict already pressed sends nothing; after a failed save it sends again", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(posts.length).toBe(1);
+  postReply = () => ({ status: 429, body: { code: "rate_limited", error: "x" } });
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("error");
+  postReply = () => ({ status: 200, body: { id: "x", revision: 2 } });
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["bred", "feil", "feil"]);
+});
+
+test("batch 3: a 409 stale that adopts another tab's feil marks the objection too", async () => {
+  groups = ["fag"];
+  postReply = () => ({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 3, savedAt: 1 } } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(chip()).toBe("objection");
 });

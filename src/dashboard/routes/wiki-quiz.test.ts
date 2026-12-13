@@ -445,6 +445,27 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     }
     expect(statuses).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 429]);
   });
+
+  test("fix round 1 batch 3: on nais with no scanner, a refused comment takes no rate slot", async () => {
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      c.set("identity" as never, { userId: "u-1", oid: "o", navIdent: "A123456", displayName: "Kari" } as never);
+      c.set("role" as never, "user" as never);
+      await next();
+    });
+    const sub = appFor({ profile: "nais", groups: FAG });
+    app.route("/", sub);
+    const q = await target(sub, "draft");
+    const at = { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash };
+    // 8 slots: each save is a refused comment, then the client's retry without it.
+    const statuses: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const verdict = i % 2 ? "feil" : "stemmer";
+      statuses.push((await post(app, { ...at, verdict, comment: "why", expectedRevision: i })).status);
+      statuses.push((await post(app, { ...at, verdict, expectedRevision: i })).status);
+    }
+    expect(statuses).toEqual(Array.from({ length: 8 }, () => [503, 200]).flat());
+  });
 });
 
 describe("the quiz export and its confirm (P2, D8, D9)", () => {

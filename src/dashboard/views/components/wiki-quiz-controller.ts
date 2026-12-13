@@ -67,6 +67,12 @@ let saves: Record<string, QuizSaveState> = {};
 let revisions: Record<string, number> = {};
 /** The verdict or pick as last stored, by key: restored when a save is refused. */
 let savedAnswers: Record<string, { verdict?: QuizVerdict; option?: number }> = {};
+/** Keys whose stored verdict, saved from this tab, is `feil`/`bred`. For a `fag`
+ *  member it marks the question `objection` and drops it from Øv, as the next
+ *  GET would; the GET's own status stays the floor (others may have objected). */
+let ownObjections: Record<string, boolean> = {};
+/** `QUIZ_CONFIRMING_GROUP` (`src/wiki/quiz/evaluate.ts`): whose objections count. */
+const CONFIRMING_GROUP = "fag";
 
 const SCORE_KEY = (wiki: string) => `muninn.wiki.quiz.${wiki}`;
 
@@ -120,6 +126,7 @@ export function setQuizListing(on: boolean): void {
     saves = {};
     revisions = {};
     savedAnswers = {};
+    ownObjections = {};
   }
   listing = { wiki: deps.WIKI(), on };
 }
@@ -152,7 +159,7 @@ export function quizFromUrl(params: URLSearchParams): boolean {
 
 function currentState(): QuizFetchState {
   const wiki = deps.WIKI();
-  if (fetched?.wiki === wiki) return fetched.state;
+  if (fetched?.wiki === wiki) return withOwnObjections(fetched.state);
   if (inFlight !== wiki) fetchQuiz(wiki);
   return { kind: "loading" };
 }
@@ -176,6 +183,20 @@ function fetchQuiz(wiki: string): void {
     })
     .catch((err: Error) => settle({ kind: "failed", detail: err.message }));
 }
+
+/** The status order (`evaluateQuiz`): an objection outranks stale, draft and confirmed only. */
+const OBJECTION_OUTRANKS = new Set(["stale", "draft", "confirmed"]);
+
+/** The fetched state with this tab's own saved objections applied. */
+function withOwnObjections(state: QuizFetchState): QuizFetchState {
+  if (state.kind !== "body" || state.body.state !== "ok" || !state.body.groups.includes(CONFIRMING_GROUP)) return state;
+  const body = state.body;
+  if (!body.questions.some((q) => ownObjections[questionKey(q)] && OBJECTION_OUTRANKS.has(q.status))) return state;
+  const questions = body.questions.map((q) => (ownObjections[questionKey(q)] && OBJECTION_OUTRANKS.has(q.status) ? { ...q, status: "objection" as const, ov: false } : q));
+  return { kind: "body", body: { ...body, questions } };
+}
+
+const isObjection = (v: string | undefined) => v === "feil" || v === "bred";
 
 /** What the viewer saved before (the GET's `mine`), where this tab holds nothing newer. */
 function seedSaved(questions: readonly QuizQuestionView[]): void {
@@ -223,6 +244,7 @@ function adoptStored(q: QuizQuestionView, cur: StoredRow | null): void {
   comments = { ...comments, [key]: cur?.comment ?? "" };
   savedComments = { ...savedComments, [key]: cur?.comment ?? "" };
   revisions = { ...revisions, [key]: cur?.revision ?? 0 };
+  ownObjections = { ...ownObjections, [key]: !q.fagDecides && isObjection(cur?.verdict) };
 }
 
 type StoredRow = { verdict: string; option: number | null; comment: string; revision: number };
@@ -292,6 +314,9 @@ async function sendVerdict(q: QuizQuestionView): Promise<void> {
     }
     if (res.ok) {
       savedComments = { ...savedComments, [key]: sentComment };
+      // The dropped comment leaves the box: nothing unsaved is left to offer.
+      if (refusedBy === "unavailable") comments = { ...comments, [key]: sentComment };
+      if (!q.fagDecides) ownObjections = { ...ownObjections, [key]: isObjection(answer.verdict) };
       savedAnswers = { ...savedAnswers, [key]: answer };
       if (typeof res.body.revision === "number") revisions = { ...revisions, [key]: res.body.revision };
       next = refusedBy === "unavailable" ? { state: "comment-refused" } : refusedBy === "scanner" ? { state: "comment-scanner-refused" } : { state: "saved" };
@@ -448,6 +473,8 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   if (verdict) {
     const q = list()[at];
     const v = verdict.getAttribute("data-quiz-verdict") as QuizVerdict;
+    // The verdict already pressed sends nothing, unless its save failed.
+    if (q && verdicts[questionKey(q)] === v && saves[questionKey(q)]?.state !== "error") return true;
     if (q && (QUIZ_VERDICTS as readonly string[]).includes(v)) {
       // Saved at once; a stored verdict is changed by giving another, never withdrawn.
       verdicts = { ...verdicts, [questionKey(q)]: v };
@@ -528,6 +555,7 @@ export function resetQuizForTest(): void {
   saves = {};
   revisions = {};
   savedAnswers = {};
+  ownObjections = {};
   saveChains = {};
   ovHeld = null;
   ovWriteRefused = false;

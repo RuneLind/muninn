@@ -314,6 +314,12 @@ export function registerWikiQuizVerdictRoutes(
       verdict = b.verdict as QuizVerdictValue;
     }
 
+    // Before the rate slot: a comment this instance cannot store costs no slot.
+    const scanner = cfg.scanner ?? null;
+    if (comment !== "" && scanner === null && scannerRequired(profile)) {
+      return err(c, 503, "scanner_unavailable", "WIKI_ANSWER_SCANNER is not set: this instance stores no comment text");
+    }
+
     // D6: the quiz's own rate, keyed per user; admins and the auth-off owner are exempt.
     const max = quizSaveRateMax(bank.questions.length);
     if (!isAdminViewer(c) && author.userId !== null && !takeSaveSlot(author.userId, max)) {
@@ -321,10 +327,6 @@ export function registerWikiQuizVerdictRoutes(
     }
 
     if (comment !== "") {
-      const scanner = cfg.scanner ?? null;
-      if (scanner === null && scannerRequired(profile)) {
-        return err(c, 503, "scanner_unavailable", "WIKI_ANSWER_SCANNER is not set: this instance stores no comment text");
-      }
       if (scanner !== null) {
         const scan = await scanAnswerText(scanner, comment);
         if (scan.status === "unavailable") return err(c, 503, "scanner_unavailable", scan.error);

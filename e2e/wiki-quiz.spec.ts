@@ -257,6 +257,9 @@ test("P2: a fag member's feil is saved from the browser, comes back after a relo
   await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
   const rows = await sql!`SELECT question_id, verdict, comment, picked_option FROM wiki_quiz_verdicts WHERE wiki = ${WIKI}`;
   expect(rows.map((r) => [r.question_id, r.verdict, r.comment, r.picked_option])).toContainEqual(["confirmed", "feil", "", null]);
+  // Fix round 1 batch 3: this tab shows what the next GET would, before any reload.
+  await expect(page.locator("[data-quiz-save]")).toHaveCount(0);
+  await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="objection"]')).toBeVisible();
 
   await page.reload();
   await page.locator('[data-quiz-pick="0"]').click();
