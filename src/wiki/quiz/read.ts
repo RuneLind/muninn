@@ -9,7 +9,7 @@
  * than the pod dropping its questions. A missing bank directory reads as
  * `loading` only while the wiki has no pages (the mirror's first poll has not
  * landed); after that it is an empty bank, since the mirror prunes an emptied
- * `.quiz/`.
+ * `.quiz/`. A bank root that is a symlink is followed; a symlink inside it is not.
  *
  * A `rests_on` page must be in the published set (`concepts/`, `entities/`,
  * `analyses/`, a `.md` file directly in one of them, no `Lint …` page): the
@@ -64,6 +64,10 @@ export function quizBankPlacementProblem(bankDir: string, wikiRoots: readonly st
 export async function readQuizBank(dir: string, opts: { wikiHasPages?: () => Promise<boolean> } = {}): Promise<BankRead> {
   let names: string[];
   try {
+    // The root itself may be a symlink (a scratch copy linked into place): it is
+    // resolved and read there. D4's placement check already compares the
+    // resolved form (`rootForms`). Entries inside stay lstat'ed below.
+    dir = await realpath(dir);
     const st = await lstat(dir);
     if (!st.isDirectory()) return { state: "error", error: "the bank path is not a directory" };
     names = await readdir(dir);

@@ -56,6 +56,27 @@ describe("parseBankFile", () => {
     for (const p of problems) expect(p.message).not.toContain("ferry");
   });
 
+  test("a YAML error names the bank file's line, not the block's", () => {
+    // Hand-counted: the fence opens on file line 10, so the block's 3rd YAML line is file line 13.
+    const file = [
+      "# Harbour questions", // 1
+      "", // 2
+      "Line 3.", "Line 4.", "Line 5.", "Line 6.", "Line 7.", "Line 8.", "Line 9.",
+      "```quiz", // 10
+      "id: broken", // 11 (YAML line 1)
+      "topic: Harbour", // 12 (YAML line 2)
+      "audience: : fag", // 13 (YAML line 3): the error
+      "```", // 14
+    ].join("\n");
+    expect(file.split("\n")[12]).toBe("audience: : fag");
+    const { problems } = parseBankFile("harbour.md", file);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.line).toBe(13);
+    expect(problems[0]!.message).toContain("not valid YAML");
+    expect(problems[0]!.message).toContain("line 13, column");
+    expect(problems[0]!.message).not.toMatch(/\bline [1-9]\b/);
+  });
+
   test("an unclosed fence is a problem", () => {
     const { problems } = parseBankFile("x.md", "```quiz\nid: a\n");
     expect(problems).toEqual([{ file: "x.md", line: 1, id: null, message: "the quiz block is never closed" }]);

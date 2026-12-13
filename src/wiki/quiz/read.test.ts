@@ -61,6 +61,26 @@ describe("readQuizBank", () => {
     expect(msg["sub"]).toContain("folder");
   });
 
+  test("a bank root that is a symlink to a directory is read; a symlink inside it is still a problem", async () => {
+    const real = path.join(base, "scratch-bank");
+    await mkdir(real);
+    await writeFile(path.join(real, "a.md"), quizBankFile([quizBlock({ id: "kept" })]));
+    await writeFile(path.join(base, "outside.md"), quizBankFile([quizBlock({ id: "outside" })]));
+    await symlink(path.join(base, "outside.md"), path.join(real, "link.md"));
+    await symlink(real, bank);
+    const read = await readQuizBank(bank);
+    if (read.state !== "ok") throw new Error(JSON.stringify(read));
+    expect(read.files).toEqual(["a.md"]);
+    expect(read.questions.map((q) => q.id)).toEqual(["kept"]);
+    expect(read.problems.map((p) => [p.file, p.message])).toEqual([["link.md", "a symlink is not read"]]);
+  });
+
+  test("a bank root symlinked to a file is still not a directory", async () => {
+    await writeFile(path.join(base, "file.md"), "x");
+    await symlink(path.join(base, "file.md"), bank);
+    expect(await readQuizBank(bank)).toEqual({ state: "error", error: "the bank path is not a directory" });
+  });
+
   test("a missing bank directory is loading while the wiki has no pages, an empty bank once it has", async () => {
     expect(await readQuizBank(bank, { wikiHasPages: async () => false })).toEqual({ state: "loading" });
     expect(await readQuizBank(bank, { wikiHasPages: async () => true })).toEqual({ state: "ok", files: [], questions: [], problems: [] });
@@ -175,6 +195,16 @@ describe("quizBankPlacementProblem (D4)", () => {
       expect(quizBankPlacementProblem(path.join(base, "link", "bank"), [path.join(base, "wiki")])).toContain("inside a wiki root");
       expect(quizBankPlacementProblem(path.join(base, "wiki", "bank"), [path.join(base, "link")])).toContain("inside a wiki root");
       expect(quizBankPlacementProblem(path.join(base, "link", ".quiz"), [path.join(base, "wiki")])).toBeNull();
+      // A bank root that is itself a symlink: placed beside the wiki, but resolving into it, is refused;
+      // a dot-folder link that resolves to a folder in the wiki cannot use the dot-folder exception.
+      await mkdir(path.join(base, "wiki", "bank"));
+      await symlink(path.join(base, "wiki", "bank"), path.join(base, "beside"));
+      expect(quizBankPlacementProblem(path.join(base, "beside"), [path.join(base, "wiki")])).toContain("inside a wiki root");
+      await symlink(path.join(base, "wiki", "bank"), path.join(base, "wiki", ".quiz"));
+      expect(quizBankPlacementProblem(path.join(base, "wiki", ".quiz"), [path.join(base, "wiki")])).toContain("inside a wiki root");
+      await mkdir(path.join(base, "elsewhere"));
+      await symlink(path.join(base, "elsewhere"), path.join(base, "ok-link"));
+      expect(quizBankPlacementProblem(path.join(base, "ok-link"), [path.join(base, "wiki")])).toBeNull();
     } finally {
       await rm(base, { recursive: true, force: true });
     }

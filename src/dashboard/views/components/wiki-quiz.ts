@@ -86,6 +86,10 @@ export function kontrollOffered(body: QuizBody): boolean {
 
 interface QuizWords {
   title: string;
+  /** The accessible name of the Kontroll/Øv mode buttons' group. */
+  modes: string;
+  /** The accessible name of question n's comment box (1-based). */
+  commentLabel: (n: number) => string;
   ov: string;
   kontroll: string;
   ovHead: string;
@@ -141,6 +145,8 @@ interface QuizWords {
 
 const NO: QuizWords = {
   title: "Quiz",
+  modes: "Quiz-visning",
+  commentLabel: (n) => `Kommentar til spørsmål ${n}`,
   ov: "Øv",
   kontroll: "Kontroller fasiten",
   ovHead: "Øvebank",
@@ -204,6 +210,8 @@ const NO: QuizWords = {
 const EN: QuizWords = {
   ...NO,
   title: "Quiz",
+  modes: "Quiz view",
+  commentLabel: (n) => `Comment on question ${n}`,
   ov: "Practice",
   kontroll: "Check the key",
   ovHead: "Practice bank",
@@ -308,7 +316,7 @@ function tabsHtml(body: QuizBody, ui: QuizUi, w: QuizWords): string {
   if (!kontrollOffered(body)) return "";
   const tab = (mode: QuizMode, label: string) =>
     `<button type="button" data-quiz-mode="${mode}" aria-pressed="${ui.mode === mode}">${esc(label)}</button>`;
-  return `<div class="wiki-quiz-tabs" role="group">${tab("kontroll", w.kontroll)}${tab("ov", w.ov)}</div>`;
+  return `<div class="wiki-quiz-tabs" role="group" aria-label="${esc(w.modes)}">${tab("kontroll", w.kontroll)}${tab("ov", w.ov)}</div>`;
 }
 
 function sideHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
@@ -370,10 +378,11 @@ function confluenceHtml(q: QuizQuestionView, w: QuizWords): string {
 function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
   const comment = esc(ui.comments[key] ?? "");
+  const label = `aria-label="${esc(w.commentLabel(ui.at + 1))}"`;
   if (q.fagDecides) {
     return (
       `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
-      `<textarea data-quiz-comment placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
+      `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
       `<div class="hint">${esc(w.notSaved)}</div></div>`
     );
   }
@@ -382,7 +391,7 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   ).join("");
   return (
     `<div class="wiki-quiz-fb"><h3>${esc(w.verdictHead)}</h3><div class="row">${buttons}</div>` +
-    `<textarea data-quiz-comment placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
+    `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
     `<div class="hint">${esc(w.notSaved)}</div></div>`
   );
 }

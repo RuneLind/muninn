@@ -87,6 +87,22 @@ describe("quizPaneHtml", () => {
     expect(html).toContain("data-quiz-comment");
   });
 
+  test("the mode buttons' group and every comment box have an accessible name, in the view's language", () => {
+    const a = q("a", { kontroll: true });
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
+    const b = body(["fag"], [a, d]);
+    const picked = { [questionKey(a)]: 1, [questionKey(d)]: 0 };
+    for (const [lang, group, comment] of [["no", "Quiz-visning", "Kommentar til spørsmål"], ["en", "Quiz view", "Comment on question"]] as const) {
+      for (const at of [0, 1]) {
+        const html = quizPaneHtml({ kind: "body", body: b }, ui({ lang, mode: "kontroll", at, picked }));
+        expect(html).toContain(`<div class="wiki-quiz-tabs" role="group" aria-label="${group}">`);
+        const boxes = [...html.matchAll(/<textarea[^>]*>/g)].map((m) => m[0]);
+        expect(boxes.length).toBe(1);
+        expect(boxes[0]).toContain(`aria-label="${comment} ${at + 1}"`);
+      }
+    }
+  });
+
   test("states: loading, the bank not there yet, no quiz, failed", () => {
     expect(quizPaneHtml({ kind: "loading" }, ui())).toContain('data-quiz-state="loading"');
     expect(quizPaneHtml({ kind: "body", body: { state: "loading" } }, ui())).toContain('data-quiz-state="bank-loading"');
