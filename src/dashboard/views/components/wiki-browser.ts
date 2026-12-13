@@ -815,11 +815,12 @@ function refreshCrumbHref(): void {
 function goToStart(): void {
   closeRailPanel();
   const target = currentStartUrl();
-  // `sameStartUrl` reads an `?effort=` URL as the overview it sits on, so the
-  // effort page's way home must push explicitly.
-  const onEffort = new URLSearchParams(location.search).has(EFFORT_PARAM) || new URLSearchParams(location.search).has(AREA_PARAM);
+  // `sameStartUrl` reads an `?effort=`, `?area=` or `?quiz=1` URL as the
+  // overview it sits on, so those views' way home must push explicitly.
+  const here = new URLSearchParams(location.search);
+  const offStart = here.has(EFFORT_PARAM) || here.has(AREA_PARAM) || quizFromUrl(here);
   if (
-    onEffort ||
+    offStart ||
     (!sameStartUrl(location.search, WIKI, startTab, readStartTab(WIKI), wikiToolsFlag(), staleTabAvailable()) &&
       location.pathname + location.search !== target)
   ) {

@@ -147,3 +147,42 @@ test("the bank stays beside the wiki: its text is in no page payload", async () 
   // The bank file is still there for the quiz to read.
   expect(await readFile(path.join(base, "quiz", "harbour.md"), "utf8")).toContain("cargo ship");
 });
+
+test("going home from the quiz drops `?quiz=1`, pushes one entry, and Back returns to the quiz", async ({ page }) => {
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await expect(items(page)).toHaveCount(3);
+  const before = await page.evaluate(() => history.length);
+  await page.locator("body").press("h");
+  await expect(page.locator("#wikiQuizPage")).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has("quiz")).toBe(false);
+  expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  // The rail's Quiz link pushes the quiz again, and Back from there is the overview.
+  await page.locator("#wikiList .wiki-quiz-rail-link").click();
+  await expect(page).toHaveURL(/[?&]quiz=1/);
+  await page.goBack();
+  await expect(page.locator("#wikiQuizPage")).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has("quiz")).toBe(false);
+  await page.goBack();
+  await expect(page).toHaveURL(/[?&]quiz=1/);
+  await expect(items(page)).toHaveCount(3);
+});
+
+test("the page links in the quiz navigate in-app: Kontroll's verdict survives «Rests on» and Back; the summary's links too", async ({ page }) => {
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await page.evaluate(() => ((window as unknown as { __kept: number }).__kept = 1));
+  await page.locator('[data-quiz-pick="0"]').click();
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await page.locator(".wiki-quiz-src li", { hasText: "Rests on" }).locator("a").click();
+  await expect(page).toHaveURL(/relPath=concepts%2FHarbour(%20|\+)fees\.md/);
+  await expect(page.locator("#articleWrap h1")).toHaveText("Harbour fees");
+  expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
+  await page.goBack();
+  await expect(page.locator('[data-quiz-verdict="stemmer"]')).toHaveAttribute("aria-pressed", "true");
+  // Øv's summary: «Read these pages» after a wrong answer.
+  await page.locator('[data-quiz-mode="ov"]').click();
+  await page.locator('[data-quiz-pick="0"]').click();
+  await page.locator('[data-quiz-step="1"]').click();
+  await page.locator('[data-quiz-summary="ov"] li a').click();
+  await expect(page.locator("#articleWrap h1")).toHaveText("Harbour fees");
+  expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
+});

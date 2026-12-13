@@ -100,6 +100,22 @@ describe("quizPaneHtml", () => {
     expect(html).toContain("0 av 1 riktige");
     expect(html).toContain("Harbour fees");
   });
+
+  test("the «Hviler på» link and the summary's page links carry data-relpath, so the reader navigates in-app", () => {
+    const a = q("a");
+    const answered = quizPaneHtml({ kind: "body", body: body([], [a]) }, ui({ picked: { [questionKey(a)]: 0 } }));
+    expect(answered).toContain('href="/wiki?relPath=concepts%2FHarbour%20fees.md" data-relpath="concepts/Harbour fees.md"');
+    const summary = quizPaneHtml({ kind: "body", body: body([], [a]) }, ui({ at: 1, picked: { [questionKey(a)]: 0 } }));
+    expect(summary).toContain('href="/wiki?relPath=concepts%2FHarbour%20fees.md" data-relpath="concepts/Harbour fees.md"');
+  });
+
+  test("the rests_on quote shows as readers see the page: no emphasis markers, a wikilink as its text, still escaped", () => {
+    const a = q("a", { restsOn: { page: "concepts/Harbour fees.md", quote: "den **endelige avgiften** for [[Trygdeavtaler|avtaleland]] <script>x</script>" } });
+    const html = quizPaneHtml({ kind: "body", body: body([], [a]) }, ui({ picked: { [questionKey(a)]: 0 } }));
+    const quote = html.match(/<blockquote>«([^»]*)»<\/blockquote><\/li>/)?.[1];
+    expect(quote).toBe("den endelige avgiften for avtaleland &lt;script&gt;x&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+  });
 });
 
 test("quizRailLinkHtml marks the open quiz", () => {
