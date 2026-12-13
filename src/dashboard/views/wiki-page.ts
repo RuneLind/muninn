@@ -3100,8 +3100,8 @@ function buildWikiPageCss(): string {
     .wiki-rs-page { color: var(--text-soft); }
     .wiki-rs-fact { margin-top: 3px; font-size: 12px; color: var(--tone-good); }
     .wiki-rs-breakdown { margin-top: 4px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
-    .wiki-rs-part { white-space: nowrap; }
-    .wiki-rs-pts { color: var(--text-soft); }
+    /* A long reason wraps inside the card; its points never break. */
+    .wiki-rs-pts { color: var(--text-soft); white-space: nowrap; }
     .wiki-rs-done {
       flex: none; font: inherit; font-size: 11.5px; color: var(--text-soft); background: transparent;
       border: 1px solid var(--border-secondary); border-radius: 6px; padding: 1px 8px; cursor: pointer;

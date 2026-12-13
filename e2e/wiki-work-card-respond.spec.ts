@@ -186,6 +186,81 @@ test.describe.serial("the Respond tab", () => {
     await expect(card(page).locator(".wiki-wm-needs")).not.toContainText(MERGE);
   });
 
+  // Fix round 1 batch 2 (D): a failed inbox read is said, with its reason, and never reads as an empty queue.
+  test("a failed inbox load says the decision cards couldn't load; a failed reload keeps the cards and says they are from the last good read", async ({ page }) => {
+    let inboxStatus = 500;
+    await page.route((u) => u.pathname === "/api/wiki/decision-inbox", (route) => (inboxStatus === 200 ? route.fallback() : route.fulfill({ status: inboxStatus, json: { error: "down" } })));
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    await tab(page, "Respond").click();
+    const notes = card(page).locator(".wiki-rs-notes");
+    await expect(notes).toContainText("The decision cards couldn’t load: HTTP 500.");
+    await expect(card(page).locator('[data-rs-group="default"]')).toHaveCount(0);
+    await expect(card(page)).not.toContainText("Nothing waits on you.");
+    // A good read, then a failed one over the shown cards.
+    inboxStatus = 200;
+    await card(page).locator("#wikiRespondReload").click();
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(3);
+    await expect(notes).toHaveCount(0);
+    inboxStatus = 500;
+    await card(page).locator("#wikiRespondReload").click();
+    await expect(notes).toContainText("Reading the decision cards again failed (HTTP 500): the cards below are from the last good read.");
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(3);
+  });
+
+  // Fix round 1 batch 2 (E): a failed GitHub check is said as failed, and Respond's ↻ asks again inside the check's TTL.
+  test("a failed GitHub check says so, and ↻ asks GitHub again", async ({ page }) => {
+    let checksOk = false;
+    let gets = 0;
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => {
+      gets++;
+      return checksOk ? route.fulfill({ json: CHECKS }) : route.fulfill({ status: 500, json: { error: "down" } });
+    });
+    await page.goto(`${BASE}/wiki?wiki=${WIKI}`);
+    // Overview after the failure: the GitHub cell reads «not checked», as before this fix.
+    await expect(card(page).locator('[data-wm-cell="github"]')).toContainText("not checked");
+    await tab(page, "Respond").click();
+    const notes = card(page).locator(".wiki-rs-notes");
+    await expect(notes).toContainText("The GitHub check failed: no item is grouped as overtaken and no row shows GitHub’s merges.");
+    await expect(notes).not.toContainText("has not answered yet");
+    await expect(group(page, "overtaken")).toHaveCount(0);
+    expect(gets).toBe(1);
+    checksOk = true;
+    await card(page).locator("#wikiRespondReload").click();
+    await expect(group(page, "overtaken")).toContainText(MERGE);
+    expect(gets).toBe(2);
+    await expect(notes).toHaveCount(0);
+  });
+
+  // Fix round 1 batch 2 (H): a long score reason wraps inside the card, and its points stay visible.
+  for (const theme of ["light", "dark"] as const) {
+    test(`a long score reason wraps inside the card at 1265 px (${theme})`, async ({ page }) => {
+      const LONG = "Respond cards with a much longer plan title that names the whole effort and then some more words";
+      await page.route((u) => u.pathname === "/api/wiki/status", async (route) => {
+        const res = await route.fetch();
+        const body = (await res.json()) as { rows: { relPath: string; title: string }[] };
+        for (const r of body.rows) if (r.relPath === "plans/cards.mdx") r.title = LONG;
+        return route.fulfill({ response: res, json: body });
+      });
+      await page.setViewportSize({ width: 1265, height: 1400 });
+      await openRespond(page);
+      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+      const followup = group(page, "week").locator('[data-rs-item="need:followup|Answer fag on ⟦plans/cards.mdx⟧"]');
+      await followup.locator(".wiki-rs-score").click();
+      await expect(followup.locator(".wiki-rs-breakdown")).toContainText(`the status date of ${LONG} +15`);
+      const cardRight = await card(page).evaluate((el) => el.getBoundingClientRect().right);
+      const parts = await followup.locator(".wiki-rs-part").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().right));
+      expect(parts.length).toBeGreaterThan(0);
+      for (const right of parts) expect(right).toBeLessThanOrEqual(cardRight);
+      // Every part's points sit whole inside the card.
+      const pts = await followup.locator(".wiki-rs-pts").evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, w: r.width }; }));
+      for (const p of pts) {
+        expect(p.w).toBeGreaterThan(0);
+        expect(p.right).toBeLessThanOrEqual(cardRight);
+      }
+      await expect(followup.locator(".wiki-rs-pts").last()).toBeVisible();
+    });
+  }
+
   test("Take the default lists the cards, says there is no bulk undo, and reports each card; one refused card is named", async ({ page }) => {
     await openRespond(page);
     await group(page, "default").getByRole("button", { name: "Take the default…" }).click();

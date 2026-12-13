@@ -51,7 +51,7 @@ import type { WorkMap } from "../../../wiki/work-map/schema.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { buildRespondQueue, defaultBatch, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
-import { respondTabHtml, type BatchView } from "./wiki-respond-tab.ts";
+import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
 import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
@@ -1299,10 +1299,11 @@ function resetWorkChecks(): void {
 }
 
 /** Fetch unless an answer for this map is young enough. A new map's marks are
- *  the server's to compute, so a new `runAt` fetches at once. */
-function ensureWorkChecks(): void {
+ *  the server's to compute, so a new `runAt` fetches at once. `retryFailed`: a
+ *  reader's explicit retry (Respond's ↻) asks again after a failure, whatever its age. */
+function ensureWorkChecks(retryFailed = false): void {
   if (!workBody || isThemeMap(workBody.map) || workChecksGen === slot.gen || workChecksTimer) return;
-  if (workChecks && workChecks.runAt === workBody.map.runAtMs && Date.now() - workChecks.fetchedAt < WORK_CHECKS_TTL_MS) return;
+  if (workChecks && workChecks.runAt === workBody.map.runAtMs && !(retryFailed && workChecks.failed) && Date.now() - workChecks.fetchedAt < WORK_CHECKS_TTL_MS) return;
   workChecksRetries = 0;
   fetchWorkChecks();
 }
@@ -1390,7 +1391,7 @@ function resetRespond(): void {
 
 /** The queue from what the card already holds: the map, the GitHub check's answer for it, the inbox, the Status list.
  *  `joined` gives each `waits` as the join rewrote it; the batch, which reads no waits, passes none. */
-function respondQueue(now: number, joined?: JoinedWorkMap<CardPage>): { queue: RespondQueue; checksRead: boolean; inboxWaiting: boolean } {
+function respondQueue(now: number, joined?: JoinedWorkMap<CardPage>): { queue: RespondQueue; missing: Omit<RespondTabInput["missing"], "status"> } {
   const map = workBody!.map as WorkMap;
   const runAt = map.runAtMs;
   const checks = workChecks && workChecks.answerRunAt === runAt && workChecks.body ? workChecks.body.needs : null;
@@ -1406,12 +1407,19 @@ function respondQueue(now: number, joined?: JoinedWorkMap<CardPage>): { queue: R
     now,
     today: osloDay(now),
   });
-  return { queue, checksRead: checks !== null, inboxWaiting: inbox.waiting };
+  const checksFailed = !!workChecks?.failed && workChecksGen !== slot.gen;
+  return {
+    queue,
+    missing: {
+      inbox: inbox.waiting ? "reading" : inbox.failed ? { failed: inbox.failed, stale: !!inbox.body } : null,
+      checks: checks === null ? (checksFailed ? "failed" : "reading") : checksFailed ? "stale" : null,
+    },
+  };
 }
 
 function respondHtml(pages: readonly CardPage[], now: number): string {
   const joined = joinWorkMap(workBody!.map as WorkMap, pages, now) as JoinedWorkMap<CardPage>;
-  const { queue, checksRead, inboxWaiting } = respondQueue(now, joined);
+  const { queue, missing } = respondQueue(now, joined);
   const byKey = new Map<string, CardPage>(pages.map((p) => [normalizeRelPath(p.relPath), p]));
   const titleOf = (rel: string) => {
     const p = byKey.get(normalizeRelPath(rel));
@@ -1424,7 +1432,7 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
       hrefFor: pageHref,
       pageTitle: titleOf,
       proseHtml: (s) => proseHtml(s, byKey, pageHref),
-      missing: { inbox: inboxWaiting, checks: !checksRead, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
+      missing: { ...missing, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
       view: { open: respondOpen, batch: respondBatch },
     },
     wikiReadonlyFlag() || wikiReadonlyWikiFlag(),
@@ -1457,7 +1465,7 @@ function handleRespondClick(target: Element): boolean {
   if (el.id === "wikiRespondReload") {
     reloadInbox();
     loadStatus();
-    ensureWorkChecks();
+    ensureWorkChecks(true);
     paintWorkCard({ sel: "#wikiRespondReload" });
   } else if (el.hasAttribute("data-rs-score")) {
     const key = el.getAttribute("data-rs-score")!;

@@ -33,8 +33,12 @@ export interface RespondTabInput {
   pageTitle(rel: string): string;
   /** Escaped prose with `⟦relPath⟧` markers as page links (the card's `proseHtml`). */
   proseHtml(text: string): string;
-  /** What the queue could not read yet, each said above the groups. */
-  missing: { inbox: boolean; checks: boolean; status: "reading" | "failed" | null };
+  /** What the queue could not read, each said above the groups. `stale`: a failed read over an older answer still shown. */
+  missing: {
+    inbox: "reading" | { failed: string; stale: boolean } | null;
+    checks: "reading" | "failed" | "stale" | null;
+    status: "reading" | "failed" | null;
+  };
   view: RespondView;
 }
 
@@ -122,14 +126,29 @@ export function respondTabHtml(i: RespondTabInput, readonly: boolean): string {
     '<div class="wiki-wn-head"><span class="wiki-wn-title">Respond</span>' +
     '<button type="button" class="wiki-wn-refresh" id="wikiRespondReload" title="Read the decision cards and the plans’ status again">↻</button></div>';
   const intro = `<p class="wiki-src-intro">Needs you and the decision cards in one queue, ordered by a rule score; a score opens its parts.${DUE_SCORED ? "" : " Due dates show but are not scored yet."}</p>`;
+  const { inbox, checks } = i.missing;
   const notes = [
-    i.missing.inbox ? "The decision cards have not loaded: they are left out." : "",
-    i.missing.checks ? "GitHub has not answered yet: no card is overtaken by a merge it reports." : "",
+    inbox === "reading"
+      ? "The decision cards have not loaded: they are left out."
+      : !inbox
+        ? ""
+        : inbox.stale
+          ? `Reading the decision cards again failed (${inbox.failed}): the cards below are from the last good read.`
+          : `The decision cards couldn’t load: ${inbox.failed}. They are left out; ↻ reads them again.`,
+    checks === "reading"
+      ? "GitHub has not answered yet: no card is overtaken by a merge it reports."
+      : checks === "failed"
+        ? "The GitHub check failed: no item is grouped as overtaken and no row shows GitHub’s merges. ↻ asks again."
+        : checks === "stale"
+          ? "Asking GitHub again failed: its merges are from the last good answer."
+          : "",
     i.missing.status === "reading" ? "Reading the plans’ status from the last sweep…" : i.missing.status === "failed" ? "Couldn’t read the plans’ status: the sweep’s facts are left out." : "",
   ].filter(Boolean);
   const notesHtml = notes.length ? `<div class="wiki-rs-notes">${notes.map((n) => `<div>${esc(n)}</div>`).join("")}</div>` : "";
   const total = q.overtaken.length + q.defaults.length + BANDS.reduce((n, b) => n + q.bands[b.band].length, 0);
-  if (!total && i.view.batch.phase === "idle") return head + intro + notesHtml + '<div class="wiki-wm-empty">Nothing waits on you.</div>';
+  // With the cards out, an empty queue only says the work map's part is empty.
+  const cardsOut = inbox === "reading" || (!!inbox && !inbox.stale);
+  if (!total && i.view.batch.phase === "idle") return head + intro + notesHtml + `<div class="wiki-wm-empty">${cardsOut ? "Nothing else waits on you, but the decision cards are not counted." : "Nothing waits on you."}</div>`;
   const overtaken = q.overtaken.length
     ? groupHtml("overtaken", "The facts overtook these", "GitHub merged every PR it asks for: drop it with Done, or open it and rewrite the ask", q.overtaken.map((it) => rowHtml(it, i, "overtaken")))
     : "";

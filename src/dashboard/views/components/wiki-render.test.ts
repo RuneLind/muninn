@@ -284,7 +284,8 @@ test("wikiClientScript bundles to a non-empty IIFE", async () => {
 // 2026-12-12, status loop PR 2 (the Your work card's tab row, its Sync tab and pill, `wiki-sync-tab.ts` and `src/wiki/sources/entries.ts`): +7,588 bytes from e5f4123e (1,161,893, already over the pin, whose test the #948 purge removed) to 1,169,481 (395,151 gzipped), so 1,169,500.
 // 2026-12-12, status loop PR 3 (the Status tab: `wiki-status-tab.ts`, its rows, writes and Copy Jira comment in `wiki-start-cards.ts`): +7,459 bytes from db5a3e7e (1,169,998, measured the same way) to 1,177,457 (398,484 gzipped), so 1,177,500.
 // 2026-12-13, status loop PR 4 (the Respond tab: `wiki-respond-tab.ts`, the queue and score in `src/wiki/work-map/respond-*.ts`, the shared answer POST and the batch in `wiki-inbox-answer.ts`): +13,486 bytes from 81511835 (1,181,425, measured the same way) to 1,194,911 (403,796 gzipped), so 1,195,000.
-const WIKI_CLIENT_MAX_BYTES = 1_195_000;
+// Its fix round 1 batch 2 (Respond says a failed inbox or GitHub check, ↻ retries a failed check): +678 bytes from 4bc2ab42 (1,192,456) to 1,193,134 (404,111 gzipped), so 1,193,200.
+const WIKI_CLIENT_MAX_BYTES = 1_193_200;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

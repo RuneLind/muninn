@@ -15,7 +15,7 @@ function html(q: Partial<QueueInput>, view: { open?: Set<string>; batch?: BatchV
       hrefFor: (r) => `/wiki?relPath=${r}`,
       pageTitle: (r) => `title of ${r}`,
       proseHtml: escHtml,
-      missing: { inbox: false, checks: false, status: null },
+      missing: { inbox: null, checks: null, status: null },
       view: { open: view.open ?? new Set(), batch: view.batch ?? { phase: "idle" } },
       ...extra,
     },
@@ -31,7 +31,7 @@ describe("respondTabHtml", () => {
   });
 
   test("what the queue could not read is said above the groups", () => {
-    const h = html({}, {}, { missing: { inbox: true, checks: true, status: "failed" } });
+    const h = html({}, {}, { missing: { inbox: "reading", checks: "reading", status: "failed" } });
     expect(h).toContain("The decision cards have not loaded");
     expect(h).toContain("GitHub has not answered yet");
     expect(h).toContain("Couldn’t read the plans’ status");
@@ -98,5 +98,29 @@ describe("respondTabHtml", () => {
     const sending = html({ cards: [card("O1")] }, { batch: { phase: "sending", cards: [{ ...c("O1"), question: "q" }, { ...c("O2"), question: "q" }], results: results.slice(0, 1) } });
     expect(sending).toContain("Answering 2 of 2…");
     expect(sending).toContain('data-rs-batch="open" disabled>');
+  });
+  test("a failed inbox load is said with its reason, and the queue never reads as empty while a source is out", () => {
+    const failed = html({ cards: null }, {}, { missing: { inbox: { failed: "HTTP 500", stale: false }, checks: null, status: null } });
+    expect(failed).toContain("The decision cards couldn’t load: HTTP 500. They are left out; ↻ reads them again.");
+    expect(failed).not.toContain("have not loaded");
+    expect(failed).not.toContain("Nothing waits on you.");
+    expect(failed).toContain("Nothing else waits on you, but the decision cards are not counted.");
+    // Still reading: not «Nothing waits on you» either.
+    const reading = html({ cards: null }, {}, { missing: { inbox: "reading", checks: null, status: null } });
+    expect(reading).not.toContain("Nothing waits on you.");
+  });
+
+  test("a failed reload over cards already shown says the cards are from the last good read", () => {
+    const h = html({ cards: [card("O1")] }, {}, { missing: { inbox: { failed: "HTTP 500", stale: true }, checks: null, status: null } });
+    expect(h).toContain("Reading the decision cards again failed (HTTP 500): the cards below are from the last good read.");
+    expect(h).toContain('data-rs-item="card:plans/a.mdx#O1"');
+  });
+
+  test("a failed GitHub check says so and what it means for the rows, never «not answered yet»", () => {
+    const h = html({ checks: null }, {}, { missing: { inbox: null, checks: "failed", status: null } });
+    expect(h).toContain("The GitHub check failed: no item is grouped as overtaken and no row shows GitHub’s merges. ↻ asks again.");
+    expect(h).not.toContain("GitHub has not answered yet");
+    const stale = html({}, {}, { missing: { inbox: null, checks: "stale", status: null } });
+    expect(stale).toContain("Asking GitHub again failed: its merges are from the last good answer.");
   });
 });

@@ -363,9 +363,9 @@ function rowHtml(c: InboxCard, now: number, hrefFor: (rel: string) => string): s
 }
 
 /** The loaded inbox, for the Respond tab (PR 4): `body` null before it loads or where the wiki has none;
- *  `waiting` true while no load has answered yet. */
-export function inboxForRespond(): { body: DecisionInboxBody | null; waiting: boolean } {
-  return { body: st?.body ?? null, waiting: !!st && !st.loaded };
+ *  `waiting` true while no load has answered yet; `failed` the last load's failure (a kept `body` is older). */
+export function inboxForRespond(): { body: DecisionInboxBody | null; waiting: boolean; failed: string | null } {
+  return { body: st?.body ?? null, waiting: !!st && !st.loaded, failed: st?.failed ?? null };
 }
 
 /** A close card the reader kept open: the inbox hides it, and so does Respond. */
