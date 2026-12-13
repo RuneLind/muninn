@@ -9,6 +9,7 @@
  * and {@link setQuizListing} on every listing; what it needs from the shell
  * arrives through {@link QuizDeps}, so it imports neither the shell nor the rail.
  */
+import { urlWithJira, urlWithProject, type WikiFilters } from "./wiki-filter.ts";
 import { localStore } from "./wiki-local-store.ts";
 import { closeRailPanel } from "./wiki-pane-toggle.ts";
 import { enterView, viewIsLive } from "./wiki-pane-view.ts";
@@ -34,6 +35,8 @@ export interface QuizDeps {
   pageHrefIfListed(relPath: string): string | null;
   applyPendingPages(): void;
   renderList(): void;
+  /** The reader's facets: the quiz href carries project and jira, as the area link does. */
+  readonly filters: Pick<WikiFilters, "project" | "jira">;
 }
 
 let deps!: QuizDeps;
@@ -67,19 +70,28 @@ function readOvPicks(): Record<string, number> {
     return {};
   }
 }
-/** Held in memory too, so a refused storage write still applies in this tab. */
+/** Held in memory too, so a refused storage write still applies in this tab.
+ *  Another tab's write drops it (the `storage` listener in {@link initQuiz}). */
 let ovHeld: { wiki: string; picks: Record<string, number> } | null = null;
+/** The last storage write threw: the held picks are newer than the store. */
+let ovWriteRefused = false;
 function ovPicks(): Record<string, number> {
   if (ovHeld?.wiki !== deps.WIKI()) ovHeld = { wiki: deps.WIKI(), picks: readOvPicks() };
   return ovHeld.picks;
 }
+/** One pick, merged into what the store holds now, so another tab's picks survive. */
+function setOvPick(key: string, n: number): void {
+  const base = ovWriteRefused || !localStore() ? ovPicks() : readOvPicks();
+  writeOvPicks({ ...base, [key]: n });
+}
 function writeOvPicks(next: Record<string, number>): void {
   ovHeld = { wiki: deps.WIKI(), picks: next };
+  ovWriteRefused = false;
   try {
     if (Object.keys(next).length === 0) localStore()?.removeItem(SCORE_KEY(deps.WIKI()));
     else localStore()?.setItem(SCORE_KEY(deps.WIKI()), JSON.stringify(next));
   } catch {
-    /* kept in memory for this tab */
+    ovWriteRefused = true; /* kept in memory for this tab */
   }
 }
 
@@ -102,7 +114,8 @@ export function quizWikiOn(): boolean {
 
 export function quizHref(): string {
   const w = deps.WIKI();
-  return "/wiki?" + (w ? "wiki=" + encodeURIComponent(w) + "&" : "") + QUIZ_PARAM + "=1";
+  const base = "/wiki?" + (w ? "wiki=" + encodeURIComponent(w) + "&" : "") + QUIZ_PARAM + "=1";
+  return urlWithJira(urlWithProject(base, deps.filters.project), deps.filters.jira);
 }
 
 function shown(): boolean {
@@ -154,12 +167,38 @@ function modeFor(state: QuizFetchState): QuizMode {
   return mode ?? (offered ? "kontroll" : "ov");
 }
 
+/** The quiz control's own attributes: a focused one is found again after a repaint. */
+const FOCUS_ATTRS = ["data-quiz-comment", "data-quiz-verdict", "data-quiz-pick", "data-quiz-step", "data-quiz-go", "data-quiz-mode", "data-quiz-restart", "data-quiz-retry"];
+
+/** A selector for the focused quiz control in `wrap`, or null when focus is elsewhere. */
+function focusedControl(wrap: HTMLElement): string | null {
+  const a = document.activeElement;
+  if (!(a instanceof HTMLElement) || !wrap.contains(a)) return null;
+  const attr = FOCUS_ATTRS.find((n) => a.hasAttribute(n));
+  return attr ? `[${attr}="${a.getAttribute(attr) ?? ""}"]` : "";
+}
+
+/** After a repaint, put focus back where a keyboard user was: the same control
+ *  when it is still there and enabled; else the result of a just-answered
+ *  question; else the card's heading. `innerHTML` alone drops it to `<body>`. */
+function restoreFocus(wrap: HTMLElement, sel: string): void {
+  const same = sel ? wrap.querySelector<HTMLElement>(sel) : null;
+  const target =
+    (same && !(same as HTMLButtonElement).disabled ? same : null) ??
+    (sel.startsWith("[data-quiz-pick") ? wrap.querySelector<HTMLElement>(".wiki-quiz-verdict") : null) ??
+    wrap.querySelector<HTMLElement>(".wiki-quiz-card h2") ??
+    wrap.querySelector<HTMLElement>("#wikiQuizPage h1");
+  if (!target) return;
+  if (!target.matches("button, textarea, a[href], [tabindex]")) target.setAttribute("tabindex", "-1");
+  target.focus({ preventScroll: true });
+}
+
 function paint(): void {
   const wrap = document.getElementById("articleWrap");
   if (!wrap || !shown()) return;
   const state = currentState();
   const m = modeFor(state);
-  const focusedComment = document.activeElement?.matches?.("[data-quiz-comment]") ?? false;
+  const focusSel = focusedControl(wrap);
   wrap.innerHTML = quizPaneHtml(state, {
     lang: railLanguage(),
     mode: m,
@@ -169,7 +208,7 @@ function paint(): void {
     comments,
     pageHref: (rel) => deps.pageHrefIfListed(rel),
   });
-  if (focusedComment) wrap.querySelector<HTMLTextAreaElement>("[data-quiz-comment]")?.focus({ preventScroll: true });
+  if (focusSel !== null) restoreFocus(wrap, focusSel);
 }
 
 /** Open the quiz from a click: push its URL (unless already there), render. */
@@ -234,7 +273,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const q = list()[at];
     if (!q) return true;
     const n = Number(pick.getAttribute("data-quiz-pick"));
-    if (modeFor(currentState()) === "ov") writeOvPicks({ ...ovPicks(), [questionKey(q)]: n });
+    if (modeFor(currentState()) === "ov") setOvPick(questionKey(q), n);
     else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
     paint();
     return true;
@@ -276,8 +315,19 @@ export function handleQuizInput(target: HTMLElement): boolean {
   return true;
 }
 
+let storageListening = false;
+
 export function initQuiz(d: QuizDeps): void {
   deps = d;
+  if (storageListening) return;
+  storageListening = true;
+  // Another tab's pick or «Start på nytt»: drop the held picks and repaint.
+  window.addEventListener("storage", (e) => {
+    if (e.key !== null && e.key !== SCORE_KEY(deps.WIKI())) return;
+    ovHeld = null;
+    ovWriteRefused = false;
+    if (shown() && modeFor(currentState()) === "ov") paint();
+  });
 }
 
 /** For tests: forget the state. */
@@ -292,4 +342,5 @@ export function resetQuizForTest(): void {
   verdicts = {};
   comments = {};
   ovHeld = null;
+  ovWriteRefused = false;
 }

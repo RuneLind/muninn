@@ -404,10 +404,10 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
   if (answered) {
     const right = q.options.findIndex((o) => o.right);
     const verdict = q.fagDecides
-      ? `<div class="wiki-quiz-verdict neutral">${esc(w.fagThanks)}</div>`
+      ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1">${esc(w.fagThanks)}</div>`
       : q.options[p]?.right
-        ? `<div class="wiki-quiz-verdict ok">${esc(w.right)}</div>`
-        : `<div class="wiki-quiz-verdict bad">${esc(w.wrongIs(letter(right)))}</div>`;
+        ? `<div class="wiki-quiz-verdict ok" role="status" tabindex="-1">${esc(w.right)}</div>`
+        : `<div class="wiki-quiz-verdict bad" role="status" tabindex="-1">${esc(w.wrongIs(letter(right)))}</div>`;
     after =
       verdict +
       `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` +

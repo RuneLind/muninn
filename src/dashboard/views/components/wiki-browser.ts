@@ -2591,6 +2591,7 @@ function quizDeps(): QuizDeps {
     pageHrefIfListed: (relPath) => (allPages.some((p) => p.relPath === relPath) ? pageUrlByRelPath(relPath) : null),
     applyPendingPages,
     renderList: () => renderList(),
+    filters,
   };
 }
 
