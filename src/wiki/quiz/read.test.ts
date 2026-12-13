@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../../test/quiz-fixture.ts";
+import { validateMirrorRelPath } from "../bucket-mirror.ts";
 import { parseBankFile } from "./bank.ts";
 import { evaluateQuiz, questionsForViewer } from "./evaluate.ts";
 import { QUIZ_BANK_FILE_MAX_BYTES, readQuizBank, readRestsOnPage, unpublishedPageReason } from "./read.ts";
@@ -81,6 +83,65 @@ describe("readQuizBank", () => {
     expect(await readQuizBank(bank)).toEqual({ state: "error", error: "the bank path is not a directory" });
   });
 
+  test("a name is read exactly when the pod's bucket mirror carries it into .quiz/", async () => {
+    // One name per class. Each is made on disk where the platform allows it and
+    // read through readQuizBank; a name it refuses is checked at the predicate level.
+    const classes: Record<string, string> = {
+      plain: "a.md",
+      unicode: "ø.md",
+      case: "Upper.MD",
+      extension: "notes.txt",
+      dot: ".hidden.md",
+      temp: `.a.md.bmtmp-${randomUUID()}`,
+      backslash: "a\\b.md",
+      newline: "a\nb.md",
+      tab: "a\tb.md",
+      del: "a\x7fb.md",
+      lineSeparator: "a\u2028b.md",
+      bidiOverride: "a\u202eb.md",
+      segmentBytes: "Å".repeat(105) + ".md",
+    };
+    expect(Buffer.byteLength(classes.segmentBytes!)).toBe(213);
+    await mkdir(bank, { recursive: true });
+    const made: string[] = [];
+    for (const name of Object.values(classes)) {
+      try {
+        await writeFile(path.join(bank, name), quizBankFile([quizBlock({ id: `q${made.length}` })]));
+        made.push(name);
+      } catch {
+        // not creatable here: covered by the predicate-level check below
+      }
+    }
+    await mkdir(path.join(bank, "sub"));
+    await writeFile(path.join(bank, "sub", "x.md"), quizBankFile([quizBlock({ id: "nested" })]));
+    const read = await readQuizBank(bank);
+    if (read.state !== "ok") throw new Error(read.state);
+    const mirrored = (name: string) => "relPath" in validateMirrorRelPath(`.quiz/${name}`);
+    for (const name of made) expect(read.files.includes(name), JSON.stringify(name)).toBe(mirrored(name));
+    expect(mirrored("sub/x.md")).toBe(false);
+    expect(read.files).toEqual(["a.md", "ø.md"]);
+    // Every created name the reader does not read is a reported problem, except the mirror's own temp file.
+    const reported = new Set(read.problems.map((p) => p.file));
+    for (const name of made) {
+      if (!read.files.includes(name) && name !== classes.temp) expect(reported.has(name), JSON.stringify(name)).toBe(true);
+    }
+    expect(reported.has(classes.temp!)).toBe(false);
+    // The classes the reader accepts and the mirror refuses, at the predicate level.
+    for (const k of ["backslash", "newline", "tab", "del", "lineSeparator", "bidiOverride", "segmentBytes"]) {
+      expect(mirrored(classes[k]!), k).toBe(false);
+    }
+  });
+
+  test("only the mirror's real temp name is skipped silently; a look-alike is a dot-file problem", async () => {
+    await mkdir(bank, { recursive: true });
+    const temp = `.a.md.bmtmp-${randomUUID()}`;
+    await writeFile(path.join(bank, temp), "partial");
+    await writeFile(path.join(bank, ".x.bmtmp-real.md"), quizBankFile([quizBlock({ id: "lookalike" })]));
+    const read = await readQuizBank(bank);
+    if (read.state !== "ok") throw new Error(read.state);
+    expect(read.problems.map((p) => [p.file, p.message])).toEqual([[".x.bmtmp-real.md", "a dot file is not part of the bank"]]);
+  });
+
   test("a missing bank directory is loading while the wiki has no pages, an empty bank once it has", async () => {
     expect(await readQuizBank(bank, { wikiHasPages: async () => false })).toEqual({ state: "loading" });
     expect(await readQuizBank(bank, { wikiHasPages: async () => true })).toEqual({ state: "ok", files: [], questions: [], problems: [] });
@@ -117,6 +178,19 @@ describe("rests_on pages (D5)", () => {
     await writeFile(path.join(wiki, nfc), "# Årsavregning\n");
     expect(nfc.normalize("NFD")).not.toBe(nfc);
     expect(await readRestsOnPage(wiki, nfc.normalize("NFD"))).toBeNull();
+  });
+});
+
+describe("rests_on and the publisher's NFC names", () => {
+  test("an NFD-named file is found by its NFC spelling; the NFD spelling is refused and a case variant is missing", async () => {
+    const nfc = "concepts/Årsavregning.md".normalize("NFC");
+    const nfd = nfc.normalize("NFD");
+    expect(nfd).not.toBe(nfc);
+    await writeFile(path.join(wiki, nfd), "# Årsavregning\n");
+    expect(await readRestsOnPage(wiki, nfc)).toStartWith("# Årsavregning");
+    expect(unpublishedPageReason(nfd)).toContain("NFC");
+    expect(await readRestsOnPage(wiki, nfd)).toBeNull();
+    expect(await readRestsOnPage(wiki, "concepts/årsavregning.md".normalize("NFC"))).toBeNull();
   });
 });
 

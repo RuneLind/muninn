@@ -2,23 +2,27 @@
  * Reading a quiz bank and the fag wiki pages its questions rest on, from disk
  * (plan muninn-fag-quiz, P1). Reads only: nothing here writes.
  *
- * The bank admits exactly what the pod's bucket mirror carries into `.quiz/`
- * (`validateMirrorRelPath`): a regular file, its name ending in lowercase
- * `.md`, not a dot file, at the top of the bank directory. Every other entry
- * is a problem the lint makes an error, so a publish refuses the bank rather
- * than the pod dropping its questions. A missing bank directory reads as
+ * A bank entry is read only when its name passes the pod's bucket mirror
+ * (`validateMirrorRelPath(".quiz/" + name)`, so case, extension, dot, depth,
+ * control characters, backslash and segment bytes follow the mirror's rule)
+ * and it is a regular file of at most {@link QUIZ_BANK_FILE_MAX_BYTES} at the
+ * top of the bank directory. Every other entry is a problem the lint makes an
+ * error, so a publish refuses the bank rather than the pod dropping its
+ * questions; only the mirror's own temp file is skipped silently. A missing bank directory reads as
  * `loading` only while the wiki has no pages (the mirror's first poll has not
  * landed); after that it is an empty bank, since the mirror prunes an emptied
  * `.quiz/`. A bank root that is a symlink is followed; a symlink inside it is not.
  *
  * A `rests_on` page must be in the published set (`concepts/`, `entities/`,
  * `analyses/`, a `.md` file directly in one of them, no `Lint …` page): the
- * pod copy holds those and nothing else. It is found by its exact name, as the
- * pod's case-sensitive filesystem finds it, not through APFS's folding.
+ * pod copy holds those and nothing else. The publisher uploads every file under
+ * its NFC name, so a `rests_on` path must be NFC and each segment is matched
+ * case-exactly against the NFC form of the directory's entries.
  */
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { stripFrontmatter } from "../store.ts";
+import { validateMirrorRelPath } from "../bucket-mirror.ts";
 import { parseBank, type ParsedBankFile, type QuizBlockProblem } from "./bank.ts";
 
 /** One bank file's bound: a bank is 30-odd questions over a few files. Below
@@ -26,9 +30,10 @@ import { parseBank, type ParsedBankFile, type QuizBlockProblem } from "./bank.ts
  *  mirrored, then reported here, never dropped unseen. */
 export const QUIZ_BANK_FILE_MAX_BYTES = 1_000_000;
 
-/** The mirror's in-flight download (`.<name>.bmtmp-<uuid>`), renamed into place
- *  when done: skipped without a problem. */
-const MIRROR_TEMP = /^\..+\.bmtmp-/;
+/** The mirror's in-flight download (`.<name>.bmtmp-<uuid>`, `atomicWrite` in
+ *  bucket-mirror.ts), renamed into place when done: skipped without a problem.
+ *  Anchored on the UUID, so a look-alike name is still a dot-file problem. */
+const MIRROR_TEMP = /^\..+\.bmtmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type BankRead =
   | { state: "loading" }
@@ -62,12 +67,14 @@ export async function readQuizBank(dir: string, opts: { wikiHasPages?: () => Pro
       continue;
     }
     const full = path.join(dir, name);
+    const mirrored = validateMirrorRelPath(`.quiz/${name}`);
     try {
       const st = await lstat(full);
       if (st.isSymbolicLink()) problem(name, "a symlink is not read");
       else if (st.isDirectory()) problem(name, "a folder inside the bank is not read (the bank is one level deep)");
       else if (!st.isFile()) problem(name, "not a regular file");
       else if (!name.endsWith(".md")) problem(name, 'a bank file ends in lowercase ".md"');
+      else if ("refused" in mirrored) problem(name, `the pod's bucket mirror refuses this name (${mirrored.refused})`);
       else if (st.size > QUIZ_BANK_FILE_MAX_BYTES) problem(name, `the file is ${st.size} bytes, over the ${QUIZ_BANK_FILE_MAX_BYTES}-byte cap`);
       else files.push({ file: name, text: await readFile(full, "utf8") });
     } catch {
@@ -89,6 +96,7 @@ export function unpublishedPageReason(page: string): string | null {
     return `"${page}" is not directly in ${QUIZ_PUBLISHED_FOLDERS.join("/, ")}/`;
   }
   const name = parts[1]!;
+  if (page !== page.normalize("NFC")) return `"${page}" is not in NFC (the publisher uploads every name in NFC)`;
   if (!name.endsWith(".md") || name === ".md" || name.startsWith(".")) return `"${page}" is not a .md page`;
   if (name.startsWith("Lint ")) return `"${page}" is a Lint report, which is not published`;
   return null;
@@ -100,14 +108,15 @@ export function unpublishedPageReason(page: string): string | null {
 export async function readRestsOnPage(root: string, page: string): Promise<string | null> {
   if (unpublishedPageReason(page) !== null) return null;
   try {
-    // Each segment by its exact name: APFS would open `årsavregning.md` or an
-    // NFD spelling of `Årsavregning.md`; the pod's filesystem does not.
-    let dir = root;
+    // Each segment case-exactly against the entries' NFC form, as the pod sees
+    // the publisher's NFC uploads; APFS would also open `årsavregning.md`. The
+    // path continues through the entry as named on disk.
+    let full = root;
     for (const segment of page.split("/")) {
-      if (!(await readdir(dir)).includes(segment)) return null;
-      dir = path.join(dir, segment);
+      const entry = (await readdir(full)).find((e) => e.normalize("NFC") === segment);
+      if (entry === undefined) return null;
+      full = path.join(full, entry);
     }
-    const full = path.join(root, page);
     const st = await lstat(full);
     if (!st.isFile()) return null;
     const [realRoot, realFile] = await Promise.all([realpath(root), realpath(full)]);
