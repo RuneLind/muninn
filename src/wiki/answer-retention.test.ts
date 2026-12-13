@@ -9,6 +9,7 @@ import {
   ANSWER_RETENTION_STOP_WAIT_MS,
   answerRetentionBootLines,
   runAnswerRetentionSweep,
+  runQuizVerdictRetentionSweep,
   startAnswerRetentionSweep,
   stopAnswerRetentionSweep,
 } from "./answer-retention.ts";
@@ -46,6 +47,55 @@ describe("answer retention sweep wrapper", () => {
     expect(lines.length).toBe(1);
     expect(lines[0]!.level).toBe("info");
     expect(lines[0]!.properties).toEqual(counts);
+  });
+
+  test("the hourly run sweeps the fag quiz's verdicts after the answers, on the same windows", async () => {
+    const order: string[] = [];
+    let seen: unknown = null;
+    startAnswerRetentionSweep(
+      { exportedDays: 30, unexportedDays: 90 },
+      {
+        sweep: async () => (order.push("answers"), ZERO),
+        quizSweep: async (w) => ((seen = w), order.push("quiz"), { exported: 0, unexported: 0 }),
+        firstDelayMs: 0,
+        intervalMs: 60_000,
+      },
+    );
+    await Bun.sleep(30);
+    expect(order).toEqual(["answers", "quiz"]);
+    expect(seen).toEqual({ exportedDays: 30, unexportedDays: 90 });
+  });
+
+  test("an answers' sweep that throws: the quiz verdicts are still swept, and the loop still logs the failure", async () => {
+    const records = await capture();
+    const order: string[] = [];
+    startAnswerRetentionSweep(
+      { exportedDays: 30, unexportedDays: 90 },
+      {
+        sweep: async () => {
+          order.push("answers");
+          throw new Error("answers down");
+        },
+        quizSweep: async () => (order.push("quiz"), { exported: 0, unexported: 0 }),
+        firstDelayMs: 0,
+        intervalMs: 60_000,
+      },
+    );
+    await Bun.sleep(30);
+    expect(order).toEqual(["answers", "quiz"]);
+    const failed = records.filter((r) => r.level === "error" && r.properties.loop === "Answer retention sweep");
+    expect(failed.map((r) => r.properties.error)).toEqual(["answers down"]);
+  });
+
+  test("the quiz half logs one info line with its counts, and a failure as a warning with its class only", async () => {
+    const records = await capture();
+    await runQuizVerdictRetentionSweep({ exportedDays: 30, unexportedDays: 90 }, async () => ({ exported: 3, unexported: 1 }));
+    expect(await runQuizVerdictRetentionSweep({ exportedDays: 30, unexportedDays: 90 }, async () => { throw new TypeError("secret text"); })).toBeNull();
+    const lines = records.filter((r) => r.category.includes("answer-retention"));
+    expect(lines.map((l) => ({ level: l.level, properties: l.properties }))).toEqual([
+      { level: "info", properties: { exported: 3, unexported: 1 } },
+      { level: "warning", properties: { errorClass: "TypeError" } },
+    ]);
   });
 
   test("a sweep that deleted nothing logs nothing", async () => {
@@ -203,7 +253,8 @@ describe("answer retention boot line", () => {
     expect(answerRetentionBootLines({ exportedDays: 30, unexportedDays: 90, refused: [] })).toEqual({
       info:
         "Answer retention sweep on (hourly): exported answers deleted 30 day(s) after export; " +
-        "unexported answers deleted 90 day(s) after their latest version; redacted answers deleted at the next sweep",
+        "unexported answers deleted 90 day(s) after their latest version; redacted answers deleted at the next sweep; " +
+          "fag quiz verdicts on the same windows",
       warnings: [],
     });
   });
@@ -212,7 +263,7 @@ describe("answer retention boot line", () => {
     const { info } = answerRetentionBootLines({ exportedDays: 30, unexportedDays: null, refused: [] });
     expect(info).toBe(
       "Answer retention sweep on (hourly): exported answers deleted 30 day(s) after export; " +
-        "unexported rule off; redacted answers deleted at the next sweep",
+        "unexported rule off; redacted answers deleted at the next sweep; fag quiz verdicts on the same windows",
     );
   });
 

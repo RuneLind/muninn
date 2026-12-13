@@ -9,14 +9,21 @@
  *    sources. The score lives in this browser only (D7).
  *  - **Kontroll** for a viewer in an answer group: the questions for their
  *    audience. Answer first, then see the key with its reasons and sources,
- *    then give a verdict (stemmer / feil / bred / usikker) with a comment. In
- *    P1 the verdict renders but is not saved; P2 adds the POST.
+ *    then give a verdict (stemmer / feil / bred / usikker) with a comment. A
+ *    verdict is saved as it is given (P2, `POST /api/wiki/quiz/verdict`); on a
+ *    «fag must decide» question the pick is what is saved.
+ *
+ * The verdict controls are deliberately NOT in `WIKI_READONLY_BLOCKED_SELECTOR`:
+ * on the pod the fag wiki is a read-only root under the read slice, which
+ * hides that whole list, and the verdict route writes a DB row (like an answer
+ * card), which no read-only switch refuses.
  *
  * The question text is plain text, escaped: a bank holds no markup.
  */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
 import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
+import type { QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
 
 export const QUIZ_PARAM = "quiz";
 
@@ -40,7 +47,23 @@ export interface QuizQuestionView {
   status: QuizStatus;
   ov: boolean;
   kontroll: boolean;
+  /** The viewer's saved verdict on this hash (P2). */
+  mine?: { verdict: string; option: number | null; comment: string; savedAt: number; revision: number };
+  /** The viewer saved a verdict on an earlier version only. */
+  mineEarlier?: boolean;
 }
+
+/** A Kontroll question's save state. */
+export type QuizSaveState =
+  | { state: "saving" }
+  | { state: "saved" }
+  /** The verdict was saved, the comment was not: this instance never stores comment text (no scanner on `nais`). */
+  | { state: "comment-refused" }
+  /** The verdict was saved, the comment was not: the scanner refused it. */
+  | { state: "comment-scanner-refused" }
+  /** Another tab saved first: the stored verdict and comment were adopted. */
+  | { state: "stale" }
+  | { state: "error"; message: string };
 
 export type QuizBody =
   | { state: "none" | "loading"; wiki?: string }
@@ -61,9 +84,12 @@ export interface QuizUi {
   at: number;
   /** The option picked, by {@link questionKey}. */
   picked: Readonly<Record<string, number>>;
-  /** Kontroll's verdicts and comments, by key: drawn, not saved (P2). */
+  /** Kontroll's verdicts and comments, by key. */
   verdicts: Readonly<Record<string, QuizVerdict>>;
   comments: Readonly<Record<string, string>>;
+  /** The comment as last saved, by key: the save button shows when it differs. */
+  savedComments: Readonly<Record<string, string>>;
+  saves: Readonly<Record<string, QuizSaveState>>;
   /** A reader link to a wiki page by relPath, or null when the listing has none. */
   pageHref(relPath: string): string | null;
 }
@@ -122,6 +148,19 @@ interface QuizWords {
   fagCommentHead: string;
   fagCommentPlaceholder: string;
   notSaved: string;
+  saving: string;
+  saved: string;
+  commentRefused: string;
+  /** The scanner refused the comment; the verdict was saved without it. */
+  commentScannerRefused: string;
+  /** Another tab saved since this one loaded: the stored verdict is shown. */
+  staleOther: string;
+  saveComment: string;
+  /** A refused verdict POST, per `code` the route answers with. */
+  saveErrors: Record<QuizVerdictErrorCode, string>;
+  /** A failed save with no code the view knows (a proxy's 502, say). */
+  saveFailed: string;
+  earlierVersion: string;
   prev: string;
   next: string;
   toSummary: string;
@@ -178,7 +217,39 @@ const NO: QuizWords = {
   commentPlaceholder: "Hva er feil, eller for hvem gjelder det ikke? (valgfritt)",
   fagCommentHead: "Begrunnelse eller kilde (valgfritt)",
   fagCommentPlaceholder: "F.eks. rundskriv, praksis, hvem som har bestemt det",
-  notSaved: "Vurderingen lagres ikke ennå: lagring kommer i neste versjon.",
+  notSaved: "Vurderingen lagres når du velger den.",
+  saving: "Lagrer …",
+  saved: "Lagret.",
+  commentRefused: "Vurderingen er lagret, men ikke kommentaren: denne instansen lagrer ikke kommentartekst.",
+  commentScannerRefused: "Kommentaren ble avvist av innholdssjekken; vurderingen er lagret uten den.",
+  staleOther: "Vurderingen ble endret i en annen fane. Her er den som er lagret.",
+  saveComment: "Lagre kommentaren",
+  saveErrors: {
+    bad_content_type: "Lagringen ble avvist: forespørselen var ikke JSON.",
+    too_large: "Lagringen var for stor til å sendes. Gjør kommentaren kortere.",
+    bad_request: "Lagringen ble avvist: forespørselen manglet noe. Last quizen på nytt.",
+    bad_revision: "Lagringen ble avvist: ugyldig versjon. Last quizen på nytt.",
+    bad_text: "Kommentaren inneholder tegn som ikke kan lagres.",
+    comment_too_long: "Kommentaren er for lang.",
+    no_wiki: "Denne wikien finnes ikke lenger på serveren. Last siden på nytt.",
+    not_in_group: "Du er ikke i en svargruppe.",
+    owner_unset: "Instansen har ingen eier (WIKI_ANSWER_OWNER), så vurderingen kan ikke lagres.",
+    quiz_unavailable: "Serveren kunne ikke lese quizen. Prøv igjen om litt.",
+    no_quiz: "Denne wikien har ikke lenger noen quiz.",
+    unknown_question: "Spørsmålet finnes ikke lenger i banken. Last quizen på nytt.",
+    not_your_audience: "Dette spørsmålet er for en annen gruppe enn din.",
+    question_changed: "Spørsmålet er endret siden quizen ble lastet. Last den på nytt.",
+    bad_verdict: "Vurderingen ble avvist: den passer ikke til dette spørsmålet. Last quizen på nytt.",
+    bad_option: "Svaret ble avvist: alternativet passer ikke til dette spørsmålet. Last quizen på nytt.",
+    comments_not_stored: "Denne instansen lagrer ikke kommentartekst, så kommentaren ble ikke lagret.",
+    scanner_unavailable: "Innholdssjekken svarte ikke, så verken vurderingen eller kommentaren ble lagret. Prøv igjen, eller lagre uten kommentar.",
+    rate_limited: "For mange lagringer på kort tid. Vent noen minutter.",
+    scanner_refused: "Kommentaren ble avvist av innholdssjekken, og vurderingen ble ikke lagret.",
+    stale: "Vurderingen ble endret i en annen fane. Last quizen på nytt.",
+    store_failed: "Vurderingen ble ikke lagret: serveren kunne ikke skrive den. Prøv igjen.",
+  },
+  saveFailed: "Lagringen feilet.",
+  earlierVersion: "Du vurderte en tidligere versjon av spørsmålet. Det er endret siden.",
   prev: "← Forrige",
   next: "Neste →",
   toSummary: "Se oppsummering",
@@ -189,7 +260,7 @@ const NO: QuizWords = {
   allRight: "Alle riktige.",
   ovScoreNote: "Resultatet lagres bare i denne nettleseren.",
   judgedHead: "Det du har vurdert",
-  judgedNote: "Vurderingene lagres ikke ennå.",
+  judgedNote: "Vurderingene lagres når du gir dem.",
   colQuestion: "Spørsmål",
   colVerdict: "Vurdering",
   colComment: "Kommentar",
@@ -204,7 +275,12 @@ const NO: QuizWords = {
     "page-changed": "Siden er endret",
     "fag-decides": "Fag må avgjøre regelen",
   },
-  confluence: { stemmer: "Confluence stemmer.", utdatert: "Confluence er utdatert.", "uenig med koden": "Confluence er uenig med koden." },
+  confluence: {
+    stemmer: "Confluence stemmer.",
+    utdatert: "Confluence er utdatert.",
+    "uenig med koden": "Confluence er uenig med koden.",
+    "ikke omtalt": "Confluence sier ikke noe om dette.",
+  },
 };
 
 const EN: QuizWords = {
@@ -243,7 +319,39 @@ const EN: QuizWords = {
   commentPlaceholder: "What is wrong, or for whom does it not hold? (optional)",
   fagCommentHead: "Reason or source (optional)",
   fagCommentPlaceholder: "E.g. a circular, practice, who decided it",
-  notSaved: "The verdict is not saved yet: saving comes in the next version.",
+  notSaved: "The verdict is saved when you choose it.",
+  saving: "Saving …",
+  saved: "Saved.",
+  commentRefused: "The verdict is saved, the comment is not: this instance stores no comment text.",
+  commentScannerRefused: "The comment was refused by the content check; the verdict is saved without it.",
+  staleOther: "The verdict was changed in another tab. This is the saved one.",
+  saveComment: "Save the comment",
+  saveErrors: {
+    bad_content_type: "The save was refused: the request was not JSON.",
+    too_large: "The save was too large to send. Shorten the comment.",
+    bad_request: "The save was refused: the request was incomplete. Reload the quiz.",
+    bad_revision: "The save was refused: an invalid revision. Reload the quiz.",
+    bad_text: "The comment holds characters that cannot be stored.",
+    comment_too_long: "The comment is too long.",
+    no_wiki: "This wiki is no longer on the server. Reload the page.",
+    not_in_group: "You are not in an answer group.",
+    owner_unset: "This instance has no owner (WIKI_ANSWER_OWNER), so the verdict cannot be saved.",
+    quiz_unavailable: "The server could not read the quiz. Try again shortly.",
+    no_quiz: "This wiki no longer has a quiz.",
+    unknown_question: "The question is no longer in the bank. Reload the quiz.",
+    not_your_audience: "This question is for another group than yours.",
+    question_changed: "The question changed since the quiz loaded. Reload it.",
+    bad_verdict: "The verdict was refused: it does not fit this question. Reload the quiz.",
+    bad_option: "The answer was refused: the option does not fit this question. Reload the quiz.",
+    comments_not_stored: "This instance stores no comment text, so the comment was not saved.",
+    scanner_unavailable: "The content check did not answer, so neither the verdict nor the comment was saved. Try again, or save without the comment.",
+    rate_limited: "Too many saves in a short time. Wait a few minutes.",
+    scanner_refused: "The comment was refused by the content check, and the verdict was not saved.",
+    stale: "The verdict was changed in another tab. Reload the quiz.",
+    store_failed: "The verdict was not saved: the server could not write it. Try again.",
+  },
+  saveFailed: "The save failed.",
+  earlierVersion: "You judged an earlier version of this question. It has changed since.",
   prev: "← Previous",
   next: "Next →",
   toSummary: "See summary",
@@ -254,7 +362,7 @@ const EN: QuizWords = {
   allRight: "All right.",
   ovScoreNote: "Your score stays in this browser.",
   judgedHead: "What you judged",
-  judgedNote: "The verdicts are not saved yet.",
+  judgedNote: "Verdicts are saved as you give them.",
   colQuestion: "Question",
   colVerdict: "Verdict",
   colComment: "Comment",
@@ -269,7 +377,12 @@ const EN: QuizWords = {
     "page-changed": "The page has changed",
     "fag-decides": "Fag must decide the rule",
   },
-  confluence: { stemmer: "Confluence agrees.", utdatert: "Confluence is outdated.", "uenig med koden": "Confluence disagrees with the code." },
+  confluence: {
+    stemmer: "Confluence agrees.",
+    utdatert: "Confluence is outdated.",
+    "uenig med koden": "Confluence disagrees with the code.",
+    "ikke omtalt": "Confluence says nothing about this.",
+  },
 };
 
 export function quizWords(lang: QuestionLanguage): QuizWords {
@@ -288,7 +401,8 @@ const STATUS_TONE: Record<QuizStatus, string> = {
   "fag-decides": "warn",
 };
 
-const CONFLUENCE_TONE: Record<string, string> = { stemmer: "ok", utdatert: "bad", "uenig med koden": "warn" };
+/** `ikke omtalt` (D10) has no tone: Confluence neither agrees nor errs. */
+const CONFLUENCE_TONE: Record<string, string> = { stemmer: "ok", utdatert: "bad", "uenig med koden": "warn", "ikke omtalt": "" };
 
 /** The rail's «Quiz» link, above the rail's own sections. */
 export function quizRailLinkHtml(href: string, selected: boolean, lang: QuestionLanguage): string {
@@ -375,6 +489,25 @@ function confluenceHtml(q: QuizQuestionView, w: QuizWords): string {
   );
 }
 
+/** The save line under a Kontroll question: where its verdict stands, and
+ *  «Save the comment» once a verdict is given and the comment differs from
+ *  the one saved. */
+function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
+  const key = questionKey(q);
+  const given = q.fagDecides ? ui.picked[key] !== undefined : ui.verdicts[key] !== undefined;
+  const save = ui.saves[key];
+  const text = !save
+    ? w.notSaved
+    : save.state === "error"
+      ? save.message
+      : { saving: w.saving, saved: w.saved, "comment-refused": w.commentRefused, "comment-scanner-refused": w.commentScannerRefused, stale: w.staleOther }[save.state];
+  const tone = save?.state === "error" || save?.state === "stale" ? " warn" : save?.state === "saved" ? " ok" : "";
+  const dirty = given && save?.state !== "saving" && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "");
+  const button = dirty ? ` <button type="button" class="wiki-quiz-save" data-quiz-save>${esc(w.saveComment)}</button>` : "";
+  const earlier = q.mineEarlier && !q.mine ? `<div class="hint">${esc(w.earlierVersion)}</div>` : "";
+  return `<div class="hint${tone}" role="status" data-quiz-save-state="${save?.state ?? "none"}">${esc(text)}${button}</div>${earlier}`;
+}
+
 function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
   const comment = esc(ui.comments[key] ?? "");
@@ -383,16 +516,20 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
     return (
       `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
       `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
-      `<div class="hint">${esc(w.notSaved)}</div></div>`
+      saveLineHtml(q, ui, w) +
+      `</div>`
     );
   }
+  // Never disabled while a save runs: the controller queues saves per question,
+  // and a disabled button would drop a keyboard user's focus on the repaint.
   const buttons = QUIZ_VERDICTS.map(
     (v) => `<button type="button" data-quiz-verdict="${v}" aria-pressed="${ui.verdicts[key] === v}">${esc(w.verdictLabels[v])}</button>`,
   ).join("");
   return (
     `<div class="wiki-quiz-fb"><h3>${esc(w.verdictHead)}</h3><div class="row">${buttons}</div>` +
     `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
-    `<div class="hint">${esc(w.notSaved)}</div></div>`
+    saveLineHtml(q, ui, w) +
+    `</div>`
   );
 }
 
@@ -400,13 +537,16 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
   const key = questionKey(q);
   const p = ui.picked[key];
   const answered = p !== undefined;
+  const changeable = q.fagDecides && ui.mode === "kontroll";
   const opts = q.options
     .map((o, n) => {
       let cls = "";
       if (answered && !q.fagDecides) cls = o.right ? " right" : n === p ? " wrong" : "";
       if (answered && q.fagDecides && n === p) cls = " right";
       const note = answered && o.note ? `<span class="note">${esc(o.note)}</span>` : "";
-      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${answered ? " disabled" : ""}><span class="k">${letter(n)}</span><span>${esc(o.text)}${note}</span></button>`;
+      // A «fag must decide» pick in Kontroll stays changeable (D9): pressed, not locked.
+      const lock = !answered ? "" : changeable ? ` aria-pressed="${n === p}"` : " disabled";
+      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${lock}><span class="k">${letter(n)}</span><span>${esc(o.text)}${note}</span></button>`;
     })
     .join("");
   let after = "";
@@ -423,6 +563,9 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       confluenceHtml(q, w) +
       sourcesHtml(q, ui, w) +
       (ui.mode === "kontroll" ? verdictHtml(q, ui, w) : "");
+  } else if (changeable && ui.saves[key]) {
+    // A refused first pick is un-pressed (nothing is stored): its save line still says why.
+    after = saveLineHtml(q, ui, w);
   }
   const last = ui.at === list.length - 1;
   return (
@@ -472,7 +615,8 @@ function summaryHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords
         : q.fagDecides && p !== undefined
           ? esc(w.decided(q.options[p]?.text ?? ""))
           : `<span class="muted">${esc(w.notJudged)}</span>`;
-      return `<tr><td>${esc(q.question)}</td><td>${cell}</td><td>${esc(ui.comments[key] ?? "")}</td></tr>`;
+      // The stored comment: one only typed in the box is not given yet.
+      return `<tr><td>${esc(q.question)}</td><td>${cell}</td><td>${esc(ui.savedComments[key] ?? "")}</td></tr>`;
     })
     .join("");
   return (
@@ -591,6 +735,9 @@ export function quizStyles(): string {
     .wiki-quiz-fb .row button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .wiki-quiz-fb textarea { width: 100%; box-sizing: border-box; margin-top: 10px; min-height: 60px; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-panel); color: var(--text-primary); padding: 8px 10px; font: inherit; font-size: 13.5px; }
     .wiki-quiz-fb .hint { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+    .wiki-quiz-fb .hint.ok { color: var(--tone-good); }
+    .wiki-quiz-fb .hint.warn { color: var(--tone-warn); }
+    .wiki-quiz-fb .wiki-quiz-save { margin-left: 8px; border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 8px; padding: 3px 10px; font-size: 12.5px; }
     .wiki-quiz-ask { border: 1px dashed var(--tone-warn); background: var(--tint-warning); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px; }
     .wiki-quiz-nav { display: flex; justify-content: space-between; margin-top: 18px; }
     .wiki-quiz-nav button { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 7px 16px; }

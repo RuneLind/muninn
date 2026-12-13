@@ -149,6 +149,21 @@ describe("quizHash (D8)", () => {
     const reflowed = one(quizBlock({ id: "h3", question: "Which  fee does a **ferry** pay for a four-hour stay?", quote: "A ferry that docks for less than six hours pays the short-stay fee, as set out in [[entities/Port office|the port office]] rules." })).questions[0]!;
     expect(reflowed.hash).toBe(base.hash);
   });
+  test("moves with the audience (P2): a question moved from fag to utvikler keeps no fag confirmation", () => {
+    const dev = one(quizBlock({ id: "h4", audience: "utvikler" })).questions[0]!;
+    expect(dev.hash).not.toBe(base.hash);
+  });
+  test("D10: `ikke omtalt` is a Confluence status, and it moves the hash", () => {
+    const text = quizBlock({ id: "h5" }).replace("status: utdatert", "status: ikke omtalt");
+    const q = one(text).questions[0]!;
+    expect(q.confluence.status).toBe("ikke omtalt");
+    expect(q.hash).not.toBe(base.hash);
+  });
+  test("a stored hash is read lowercased, so the comparison is not case-sensitive", () => {
+    const q = one(quizBlock({ id: "h6", confirmedHash: base.hash.toUpperCase(), objectionHash: "ABCDEF0123456789" })).questions[0]!;
+    expect(q.confirmed?.hash).toBe(base.hash);
+    expect(q.objection?.hash).toBe("abcdef0123456789");
+  });
   test("moves with everything Øv shows: question, key, option note, explanation, Confluence, sources, quote", () => {
     const h = quizHash(base);
     const variants = [

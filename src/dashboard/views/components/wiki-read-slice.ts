@@ -22,10 +22,11 @@
  *     path from `window.__WIKI_ROOT__`, and the `/wiki` route resolves no ask
  *     bot and no gardener badge (`registerWikiReadRoutes`).
  *
- * The slice's paths are GET-only with one exception: `POST /api/wiki/answers`,
+ * The slice's paths are GET-only with two exceptions: `POST /api/wiki/answers`,
  * a colleague's answer to a `<Question>` card (answer cards PR 5, route group
- * `wiki-answers`). The answer controls key on the page payload's `answers`
- * flag, not on this class.
+ * `wiki-answers`), and `POST /api/wiki/quiz/verdict`, a fag quiz verdict (P2,
+ * same group). The answer controls key on the page payload's `answers` flag,
+ * the quiz's on the GET's `groups`, not on this class.
  */
 import {
   STALE_COUNT_SURFACES,

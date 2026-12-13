@@ -50,6 +50,7 @@ const ALL_TABLES = [
   "jira_drafts",
   "summary_factchecks",
   "wiki_answers",
+  "wiki_quiz_verdicts",
   "wiki_stale_verdicts",
   "wiki_discuss_turns",
   // Cleared before each test, so no test starts with another file's override.

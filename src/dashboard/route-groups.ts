@@ -75,7 +75,10 @@ export type RouteGroup = (typeof ROUTE_GROUPS)[number];
  * `WIKI_ANSWER_WIKIS` in the handler; the redact is keyed on the answer id
  * alone, so cleanup outlives the list. Under this profile GET and POST
  * `/api/wiki/answers` are in the user zone (`WIKI_READ_SLICE_METHOD_ENTRIES`);
- * the export, its confirm and the redact stay admin.
+ * the export, its confirm and the redact stay admin. The fag quiz's verdict
+ * POST, export and confirm (`registerWikiQuizVerdictRoutes`) register with
+ * this group for the same reason: they write a table, not a wiki. Its verdict
+ * POST is in the user zone under `nais`; the export and confirm stay admin.
  *
  * Everything else STAYS, deliberately: `data`, `traces`, `memsearch`, `sse`,
  * `models`, `agents`, `indexing` and `jira` are DB- or huginn-bound and are the
