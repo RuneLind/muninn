@@ -22,7 +22,8 @@ let n = 0;
 type RowSpec = { id: string; verdict?: string; option?: number; groups?: string[]; hash?: string; author?: string };
 
 /** An export over `text`'s questions with these rows (each on the current hash unless given). */
-function exportFor(text: string, specs: RowSpec[], stored: Record<string, number> = {}): QuizExport {
+type Stored = number | { count: number; verdict: "feil" | "bred" };
+function exportFor(text: string, specs: RowSpec[], stored: Record<string, Stored> = {}): QuizExport {
   const bank = parseBank([{ file: FILE, text }]).questions;
   const rows: QuizExportSourceRow[] = specs.map((s) => {
     const q = bank.find((x) => x.id === s.id)!;
@@ -40,7 +41,9 @@ function exportFor(text: string, specs: RowSpec[], stored: Record<string, number
       updatedAt: AT,
     };
   });
-  const storedObjections = new Map(Object.entries(stored).map(([id, count]) => [`${FILE}#${id}@${bank.find((q) => q.id === id)!.hash}`, count]));
+  const storedObjections = new Map(
+    Object.entries(stored).map(([id, v]) => [`${FILE}#${id}@${bank.find((q) => q.id === id)!.hash}`, typeof v === "number" ? { count: v, verdict: "feil" as const } : v]),
+  );
   // Through the text form and back, as the script reads it.
   return parseQuizExport(formatQuizExport(buildQuizExport({ wiki: "w", exportedAt: AT, instance: POD, rows, bank, storedObjections })));
 }
@@ -108,8 +111,37 @@ describe("applyQuizExport", () => {
   test("a fag objection stored from an earlier export blocks confirmation", () => {
     const text = bankText([quizBlock({ id: "q" })]);
     const res = apply(text, exportFor(text, [{ id: "q" }], { q: 1 }));
-    expect(res.files[0]!.changed).toBe(false);
-    expect(res.notes.join("\n")).toContain("1 fag objection(s) from an earlier export are still stored");
+    expect(question(res.files[0]!.text, "q").confirmed).toBeUndefined();
+    expect(question(res.files[0]!.text, "q").objection?.verdict).toBe("feil");
+    expect(res.counts.confirmed).toBe(0);
+  });
+
+  test("a stored fag objection on a confirmed hash removes confirmed: and writes objection: with the stored verdict; a re-run changes nothing", () => {
+    const hash = question(bankText([quizBlock({ id: "q" })]), "q").hash;
+    const text = bankText([quizBlock({ id: "q", confirmedHash: hash })]);
+    const res = apply(text, exportFor(text, [{ id: "q" }], { q: { count: 1, verdict: "feil" } }));
+    const after = question(res.files[0]!.text, "q");
+    expect(after.confirmed).toBeUndefined();
+    expect(after.objection).toEqual({ hash, date: "2026-12-13", verdict: "feil" });
+    expect(res.counts.objections).toBe(1);
+    const again = apply(res.files[0]!.text, exportFor(res.files[0]!.text, [{ id: "q" }], { q: { count: 1, verdict: "feil" } }));
+    expect(again.files[0]!.changed).toBe(false);
+    // A stored bred alone writes bred.
+    const bred = apply(text, exportFor(text, [{ id: "q" }], { q: { count: 2, verdict: "bred" } }));
+    expect(question(bred.files[0]!.text, "q").objection?.verdict).toBe("bred");
+  });
+
+  test("D3: an utvikler question is neither confirmed, objected to nor picked, even by a member of both groups; the export does not mark it", () => {
+    const text = bankText([quizBlock({ id: "u", audience: "utvikler" }), quizBlock({ id: "v", audience: "utvikler", fagDecides: true })]);
+    const both = ["fag", "utvikler"];
+    for (const specs of [[{ id: "u", groups: both }], [{ id: "u", groups: both, verdict: "feil" }], [{ id: "v", groups: both, option: 1 }, { id: "v", groups: both, option: 1 }]]) {
+      const exp = exportFor(text, specs);
+      expect(exp.questions.every((q) => !q.meetsD8)).toBe(true);
+      const res = apply(text, exp);
+      expect(res.files[0]!.changed).toBe(false);
+      expect(res.counts).toMatchObject({ confirmed: 0, objections: 0, picks: 0 });
+      expect(res.notes.join("\n")).toContain("who confirms utvikler questions is not ruled (D3)");
+    }
   });
 
   test("a question already confirmed on its hash is left alone, so a re-run changes nothing; a stale confirmed: is replaced", () => {

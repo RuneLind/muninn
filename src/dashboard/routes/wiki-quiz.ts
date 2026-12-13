@@ -53,7 +53,7 @@ import { authorGroupsOf, codePointLength, QUESTION_ANSWER_MAX, viewerGroupKeys, 
 import { getLog } from "../../logging.ts";
 import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, QUIZ_CONFIRMING_GROUP, questionsForViewer, quizVerdictKey } from "../../wiki/quiz/evaluate.ts";
-import { buildQuizExport, formatQuizExport } from "../../wiki/quiz/export.ts";
+import { buildQuizExport, formatQuizExport, type QuizStoredObjection } from "../../wiki/quiz/export.ts";
 import { quizBankPlacementProblem } from "../../wiki/quiz/placement.ts";
 import { readQuizBank, readRestsOnPage, type BankRead } from "../../wiki/quiz/read.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -142,15 +142,17 @@ async function bankFor(entry: WikiEntry, config: Config): Promise<{ dir: null } 
   return { dir, bank };
 }
 
-/** The `fag` members' stored objections, as {@link quizVerdictKey}s with their count. */
-function fagObjections(rows: readonly WikiQuizVerdict[], groups: AnswerGroups, only?: (r: WikiQuizVerdict) => boolean): Map<string, number> {
-  const out = new Map<string, number>();
+/** The `fag` members' stored objections, as {@link quizVerdictKey}s with their count and verdict. */
+function fagObjections(rows: readonly WikiQuizVerdict[], groups: AnswerGroups, only?: (r: WikiQuizVerdict) => boolean): Map<string, QuizStoredObjection> {
+  const out = new Map<string, QuizStoredObjection>();
   for (const r of rows) {
     if (r.verdict !== "feil" && r.verdict !== "bred") continue;
     if (only && !only(r)) continue;
     if (!authorGroupsOf(r.author.navIdent, groups).includes(QUIZ_CONFIRMING_GROUP)) continue;
     const k = quizVerdictKey(r.bankFile, r.questionId, r.questionHash);
-    out.set(k, (out.get(k) ?? 0) + 1);
+    const was = out.get(k);
+    // `feil` wins over `bred`, as in one export's rows.
+    out.set(k, { count: (was?.count ?? 0) + 1, verdict: was?.verdict === "feil" || r.verdict === "feil" ? "feil" : "bred" });
   }
   return out;
 }

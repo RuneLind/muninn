@@ -13,6 +13,7 @@ import { testTempDir } from "../src/test/temp-dir.ts";
 import { quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
 import { parseBankFile } from "../src/wiki/quiz/bank.ts";
 import { buildQuizExport, formatQuizExport, type QuizExportInstance } from "../src/wiki/quiz/export.ts";
+import { runProc } from "../src/utils/run-proc.ts";
 import { isRealQuizBank, main } from "./quiz-confirm.ts";
 
 const POD: QuizExportInstance = { profile: "nais", naisAppName: "quiz-app", naisClusterName: "test-gcp" };
@@ -82,10 +83,45 @@ describe("quiz-confirm", () => {
     const real = await bankAt(path.join(base, "huginn-nav", "quiz"));
     const link = path.join(base, "bank-link");
     await symlink(real, link);
-    expect(isRealQuizBank(link)).toBe(true);
+    expect(await isRealQuizBank(link)).toBe(true);
     expect((await run([await exportFile(LAPTOP), link])).code).toBe(1);
     expect((await run([await exportFile({ profile: "nais", naisAppName: "quiz-app", naisClusterName: null }), real])).code).toBe(1);
     expect(await readFile(path.join(real, "harbour.md"), "utf8")).toBe(TEXT);
+  });
+
+  test("a worktree of the huginn-nav repo is the real bank under any directory name; so is a clone whose origin is huginn-nav", async () => {
+    const git = async (cwd: string, ...args: string[]) => {
+      const r = await runProc(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], 15_000, "test git", { processGroup: true });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    };
+    const repo = path.join(base, "huginn-nav");
+    await mkdir(repo, { recursive: true });
+    await git(repo, "init", "-q");
+    await writeFile(path.join(repo, "README.md"), "synthetic\n");
+    await git(repo, "add", "README.md");
+    await git(repo, "commit", "-q", "-m", "init");
+    const worktree = path.join(base, "bank-worktree");
+    await git(repo, "worktree", "add", "-q", "-b", "quiz-bank", worktree);
+    const bank = await bankAt(path.join(worktree, "quiz"));
+    const laptop = await run([await exportFile(LAPTOP), bank, "--dry-run"]);
+    expect(laptop.code).toBe(1);
+    expect(laptop.err).toContain("is the real bank (huginn-nav/quiz), and this export is not from the pod");
+    expect(laptop.err).toContain("the huginn-nav repository");
+    const pod = await run([await exportFile(POD), bank]);
+    expect(pod.code).toBe(0);
+    expect(await readFile(path.join(bank, "harbour.md"), "utf8")).toContain("confirmed: {hash: ");
+
+    const clone = path.join(base, "elsewhere");
+    await mkdir(clone, { recursive: true });
+    await git(clone, "init", "-q");
+    await git(clone, "remote", "add", "origin", "https://example.invalid/someone/huginn-nav.git");
+    expect(await isRealQuizBank(await bankAt(path.join(clone, "quiz")))).toBe(true);
+    // Not a repo at all, and a repo by another name: the path rule alone.
+    expect(await isRealQuizBank(await bankAt(path.join(base, "plain", "quiz")))).toBe(false);
+    const other = path.join(base, "other-repo");
+    await mkdir(other, { recursive: true });
+    await git(other, "init", "-q");
+    expect(await isRealQuizBank(await bankAt(path.join(other, "quiz")))).toBe(false);
   });
 
   test("a pod export confirms the real bank, and the script ends by saying to publish before the confirm", async () => {

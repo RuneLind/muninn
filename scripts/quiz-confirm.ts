@@ -9,23 +9,49 @@
  * writes `objection:` and merges `picks:`, counting `fag` members' rows on the
  * bank's current hash only.
  *
- * Only a pod export confirms the real bank (D8): a bank directory that resolves
- * to `…/huginn-nav/quiz` takes an export only when its header names profile
- * `nais` with `NAIS_APP_NAME` and `NAIS_CLUSTER_NAME` set. A laptop export goes
- * only into a scratch copy.
+ * Only a pod export confirms the real bank (D8): a bank directory inside the
+ * huginn-nav repository (any worktree or clone of it, judged by git), or one
+ * that resolves to `…/huginn-nav/quiz`, takes an export only when its header
+ * names profile `nais` with `NAIS_APP_NAME` and `NAIS_CLUSTER_NAME` set. A
+ * laptop export goes only into a scratch copy.
  *
  * Exit: 0 done (or nothing to do), 1 refused or a check failed, 2 usage.
  * It ends by saying what comes next: publish the bank, THEN take the export's
  * confirm, so an objection is on the pod before its row can expire.
  */
-import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { runProc } from "../src/utils/run-proc.ts";
 import { applyQuizExport } from "../src/wiki/quiz/confirm.ts";
 import { isPodExport, parseQuizExport, type QuizExport } from "../src/wiki/quiz/export.ts";
 import { readQuizBank } from "../src/wiki/quiz/read.ts";
 
-/** Does this bank directory resolve to the real bank, `huginn-nav/quiz`? */
-export function isRealQuizBank(dir: string): boolean {
+const REPO = "huginn-nav";
+
+/** Is `dir` inside the huginn-nav repository? Its git common dir sits in a
+ *  checkout named `huginn-nav` (a worktree shares its main checkout's), or is
+ *  a bare `huginn-nav.git`, or its origin is the huginn-nav repo. False when
+ *  git cannot run here or `dir` is not in a repository. */
+async function inHuginnNavRepo(dir: string): Promise<boolean> {
+  const git = async (...args: string[]) => {
+    try {
+      const r = await runProc(["git", "-C", dir, ...args], 10_000, "quiz-confirm git", { processGroup: true });
+      return r.exitCode === 0 ? r.stdout.trim() : null;
+    } catch {
+      return null;
+    }
+  };
+  const common = await git("rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (!common) return false;
+  const name = path.basename(common) === ".git" ? path.basename(path.dirname(common)) : path.basename(common);
+  if (name === REPO || name === `${REPO}.git`) return true;
+  const origin = await git("remote", "get-url", "origin");
+  return !!origin && new RegExp(`[/:]${REPO}(\\.git)?/?$`).test(origin);
+}
+
+/** Is this bank directory the real bank: inside the huginn-nav repository,
+ *  or resolving to `…/huginn-nav/quiz`? */
+export async function isRealQuizBank(dir: string): Promise<boolean> {
   let real = path.resolve(dir);
   try {
     real = realpathSync(real);
@@ -33,17 +59,19 @@ export function isRealQuizBank(dir: string): boolean {
     /* a missing directory is judged by its spelling */
   }
   const parts = real.split(path.sep).filter(Boolean);
-  return parts.length >= 2 && parts[parts.length - 2] === "huginn-nav" && parts[parts.length - 1] === "quiz";
+  if (parts.length >= 2 && parts[parts.length - 2] === REPO && parts[parts.length - 1] === "quiz") return true;
+  return inHuginnNavRepo(existsSync(real) ? real : path.dirname(real));
 }
 
 /** Why this export may not go into this bank, or null. */
-export function exportRefusal(exp: QuizExport, bankDir: string): string | null {
-  if (isRealQuizBank(bankDir) && !isPodExport(exp.instance)) {
+export async function exportRefusal(exp: QuizExport, bankDir: string): Promise<string | null> {
+  if (!isPodExport(exp.instance) && (await isRealQuizBank(bankDir))) {
     const i = exp.instance;
     return (
       `refused: ${bankDir} is the real bank (huginn-nav/quiz), and this export is not from the pod ` +
       `(profile ${i.profile}, NAIS_APP_NAME ${i.naisAppName ?? "unset"}, NAIS_CLUSTER_NAME ${i.naisClusterName ?? "unset"}). ` +
-      `Only a pod export confirms the real bank (D8); apply a laptop export to a scratch copy.`
+      `Only a pod export confirms the real bank (D8): any directory inside the huginn-nav repository, a worktree included, or at …/huginn-nav/quiz. ` +
+        `Apply a laptop export to a scratch copy outside that repository.`
     );
   }
   return null;
@@ -65,7 +93,7 @@ export async function main(argv: string[], out: (line: string) => void = console
     err(`quiz-confirm: ${exportPath}: ${(e as Error).message}`);
     return 1;
   }
-  const refusal = exportRefusal(exp, bankDir);
+  const refusal = await exportRefusal(exp, bankDir);
   if (refusal) {
     err(`quiz-confirm: ${refusal}`);
     return 1;

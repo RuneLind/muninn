@@ -5,12 +5,14 @@
  * bank's own hash for a question, never the export's: an export taken before
  * an edit counts nothing on the edited question.
  *
- * Per question in the export, `fag` members' rows on the current hash only:
- *  - **objection:** a `feil` or `bred` removes `confirmed:` and writes
- *    `objection: {hash, date, verdict}` (`feil` when any row is `feil`).
- *  - **confirmed:** at least one `stemmer`, no objection in the export, none
- *    stored from an earlier export, and no `objection:` in the bank on that
- *    hash: `confirmed: {hash, group: fag, date, verdicts: <stemmer count>}`. A
+ * Per `audience: fag` question in the export, `fag` members' rows on the
+ * current hash only. A question of any other audience gets a note and no
+ * write: who confirms it is not ruled (D3).
+ *  - **objection:** a `feil` or `bred` in the export, or a `fag` objection on
+ *    the hash stored from an earlier export, removes `confirmed:` and writes
+ *    `objection: {hash, date, verdict}` (`feil` when any of them is `feil`).
+ *  - **confirmed:** at least one `stemmer`, no objection in the export or
+ *    stored, and no `objection:` in the bank on that hash: `confirmed: {hash, group: fag, date, verdicts: <stemmer count>}`. A
  *    question already confirmed on its hash is left as it is (a re-run of the
  *    same export changes nothing). `usikker` counts for neither.
  *  - **picks (D9):** on a «fag must decide» question, one entry per option
@@ -150,6 +152,10 @@ export function applyQuizExport(files: readonly { file: string; text: string }[]
     const fag = current.filter((r) => Array.isArray(r.groups) && r.groups.includes(QUIZ_CONFIRMING_GROUP));
     const outside = current.length - fag.length;
     if (outside > 0) notes.push(`${q.file} [${q.id}]: ${outside} row(s) from outside the ${QUIZ_CONFIRMING_GROUP} group, not counted`);
+    if (q.audience !== QUIZ_CONFIRMING_GROUP) {
+      notes.push(`${q.file} [${q.id}]: who confirms ${q.audience} questions is not ruled (D3); nothing written`);
+      continue;
+    }
 
     if (q.fagDecides) {
       const byOption = new Map<number, number>();
@@ -186,25 +192,27 @@ export function applyQuizExport(files: readonly { file: string; text: string }[]
 
     const stemmer = fag.filter((r) => r.verdict === "stemmer").length;
     const objections = fag.filter((r) => r.verdict === "feil" || r.verdict === "bred");
-    if (objections.length > 0) {
-      const verdict = objections.some((r) => r.verdict === "feil") ? "feil" : "bred";
+    const stored = eq.storedObjections ?? 0;
+    if (objections.length > 0 || stored > 0) {
+      const storedVerdict = stored > 0 ? eq.storedObjectionVerdict : null;
+      if (stored > 0 && storedVerdict !== "feil" && storedVerdict !== "bred") {
+        notes.push(`${q.file} [${q.id}]: ${stored} stored fag objection(s), but the export does not say their verdict; take a new export; nothing written`);
+        continue;
+      }
+      const verdict = objections.some((r) => r.verdict === "feil") || storedVerdict === "feil" ? "feil" : "bred";
       const value = flow({ hash: q.hash, date, verdict });
       const already = q.objection?.hash === q.hash && !q.confirmed;
       if (!already || q.objection?.verdict !== verdict) {
         plan(q, "confirmed", null);
         plan(q, "objection", value);
         counts.objections++;
-        changes.push({ file: q.file, id: q.id, kind: "objection", detail: `${verdict} (${objections.length} row(s))${q.confirmed ? ", confirmed: removed" : ""}` });
+        changes.push({ file: q.file, id: q.id, kind: "objection", detail: `${verdict} (${objections.length} row(s)${stored > 0 ? `, ${stored} stored from an earlier export` : ""})${q.confirmed ? ", confirmed: removed" : ""}` });
       }
       continue;
     }
     if (stemmer === 0) continue;
     if (q.objection?.hash === q.hash) {
       notes.push(`${q.file} [${q.id}]: ${stemmer} stemmer, but the bank holds an objection: on this hash; not confirmed`);
-      continue;
-    }
-    if ((eq.storedObjections ?? 0) > 0) {
-      notes.push(`${q.file} [${q.id}]: ${stemmer} stemmer, but ${eq.storedObjections} fag objection(s) from an earlier export are still stored; not confirmed`);
       continue;
     }
     if (q.confirmed?.hash === q.hash) {

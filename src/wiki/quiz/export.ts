@@ -56,15 +56,21 @@ export interface QuizExportQuestion {
   /** The question is still in the bank. */
   inBank: boolean;
   currentHash: string | null;
+  /** The question's `audience` in the bank, null when it is not there. */
+  audience: string | null;
   fagDecides: boolean;
   /** D8 counts on the current hash, `fag` members only, this export's rows. */
   stemmer: number;
   objections: number;
   /** `fag` objections on the current hash stored from earlier exports. */
   storedObjections: number;
+  /** Their verdict, `feil` when any is (null when there are none): the script
+   *  writes it as `objection:` (D8). */
+  storedObjectionVerdict: QuizObjectionVerdict | null;
   /** The bank holds an `objection:` on the current hash. */
   bankObjection: boolean;
-  /** Meets D8 now: a `stemmer`, no objection stored or in the bank. */
+  /** Meets D8 now: an `audience: fag` question (D3), a `stemmer`, no
+   *  objection stored or in the bank. */
   meetsD8: boolean;
   picks: QuizExportPick[];
   rows: QuizExportRow[];
@@ -97,6 +103,15 @@ export interface QuizExportSourceRow {
   updatedAt: number;
 }
 
+export type QuizObjectionVerdict = "feil" | "bred";
+
+/** The `fag` objections stored from earlier exports on one question hash. */
+export interface QuizStoredObjection {
+  count: number;
+  /** `feil` when any of them is. */
+  verdict: QuizObjectionVerdict;
+}
+
 const LETTERS = "ABCDEFGHIJ";
 export const optionLetter = (n: number) => LETTERS[n] ?? String(n + 1);
 
@@ -105,7 +120,7 @@ const isObjection = (v: string) => v === "feil" || v === "bred";
 
 /**
  * Build the export from the unexported rows, the bank's questions and the
- * `fag` objections stored from earlier exports (`quizVerdictKey` → count).
+ * `fag` objections stored from earlier exports (`quizVerdictKey` → count and verdict).
  */
 export function buildQuizExport(input: {
   wiki: string;
@@ -113,7 +128,7 @@ export function buildQuizExport(input: {
   instance: QuizExportInstance;
   rows: readonly QuizExportSourceRow[];
   bank: readonly QuizQuestion[];
-  storedObjections: ReadonlyMap<string, number>;
+  storedObjections: ReadonlyMap<string, QuizStoredObjection>;
 }): QuizExport {
   const byQuestion = new Map<string, QuizExportSourceRow[]>();
   for (const r of input.rows) {
@@ -140,7 +155,8 @@ export function buildQuizExport(input: {
     const fagCurrent = onCurrent.filter((r) => isFag(r.authorGroups));
     const stemmer = fagCurrent.filter((r) => r.verdict === "stemmer").length;
     const objections = fagCurrent.filter((r) => isObjection(r.verdict)).length;
-    const storedObjections = q ? (input.storedObjections.get(quizVerdictKey(q.file, q.id, q.hash)) ?? 0) : 0;
+    const stored = q ? input.storedObjections.get(quizVerdictKey(q.file, q.id, q.hash)) : undefined;
+    const storedObjections = stored?.count ?? 0;
     const bankObjection = !!q && q.objection?.hash === q.hash;
     const counts = new Map<number, number>();
     if (q?.fagDecides) {
@@ -155,12 +171,14 @@ export function buildQuizExport(input: {
       id,
       inBank: !!q,
       currentHash: current,
+      audience: q?.audience ?? null,
       fagDecides: q?.fagDecides ?? false,
       stemmer,
       objections,
       storedObjections,
+      storedObjectionVerdict: storedObjections > 0 ? stored!.verdict : null,
       bankObjection,
-      meetsD8: !!q && !q.fagDecides && stemmer > 0 && objections === 0 && storedObjections === 0 && !bankObjection,
+      meetsD8: !!q && q.audience === QUIZ_CONFIRMING_GROUP && !q.fagDecides && stemmer > 0 && objections === 0 && storedObjections === 0 && !bankObjection,
       picks,
       rows: rows.map((r) => ({
         id: r.id,
@@ -220,9 +238,11 @@ export function formatQuizExport(exp: QuizExport): string {
     }
     const state = !q.inBank
       ? "not in the bank any more"
-      : q.fagDecides
-        ? `«fag must decide»: ${q.picks.map((p) => `${p.letter} ${p.authors}`).join(", ") || "no pick"}`
-        : `${q.meetsD8 ? "MEETS D8" : "does not meet D8"} (stemmer ${q.stemmer}, objections ${q.objections}${q.storedObjections ? `, ${q.storedObjections} stored earlier` : ""}${q.bankObjection ? ", objection: in the bank" : ""})`;
+      : q.audience !== QUIZ_CONFIRMING_GROUP
+        ? `audience ${q.audience}: who confirms ${q.audience} questions is not ruled (D3)`
+        : q.fagDecides
+          ? `«fag must decide»: ${q.picks.map((p) => `${p.letter} ${p.authors}`).join(", ") || "no pick"}`
+          : `${q.meetsD8 ? "MEETS D8" : "does not meet D8"} (stemmer ${q.stemmer}, objections ${q.objections}${q.storedObjections ? `, ${q.storedObjections} stored earlier (${q.storedObjectionVerdict})` : ""}${q.bankObjection ? ", objection: in the bank" : ""})`;
     lines.push(`### ${q.id} — hash ${q.currentHash ?? "-"} — ${state}`);
     for (const r of q.rows) {
       const what = r.option !== null ? `pick ${optionLetter(r.option)}` : r.verdict;

@@ -479,7 +479,12 @@ describe("the quiz export and its confirm (P2, D8, D9)", () => {
     expect(body.block).toContain("NAIS_APP_NAME=(unset); NAIS_CLUSTER_NAME=(unset)");
     expect(body.block).toContain("Not a pod export");
     const exp = parseQuizExport(body.block);
-    expect(exp.questions[0]).toMatchObject({ id: "draft", meetsD8: false, storedObjections: 1 });
+    expect(exp.questions[0]).toMatchObject({ id: "draft", meetsD8: false, storedObjections: 1, storedObjectionVerdict: "bred" });
+    expect(body.block).toContain("1 stored earlier (bred)");
+    // A second stored objection, a feil: the export carries feil, which wins (D8).
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "A123456", verdict: "feil", exportedAt: Date.now() - 1000 });
+    const again = parseQuizExport(((await (await app.request("/api/wiki/quiz/export?wiki=rowiki")).json()) as { block: string }).block);
+    expect(again.questions[0]).toMatchObject({ storedObjections: 2, storedObjectionVerdict: "feil" });
   });
 
   test("the confirm marks the listed revisions; a row re-saved since stays for the next export", async () => {
