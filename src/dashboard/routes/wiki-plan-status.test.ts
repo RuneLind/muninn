@@ -291,6 +291,17 @@ describe("POST /api/wiki/plan-status", () => {
     const res = await s.post({ relPath: "plans/line-says.mdx", action: "set-status", status: "blocked", baseHash: sha256(LINE_SAYS) });
     expect(res.body).toMatchObject({ written: false, hash: sha256(LINE_SAYS), statusDate: "2026-12-01" });
   });
+
+  // A noop answers with the page as it stands, so its statusDate is rule D's reading, not the value as written.
+  test("a noop's statusDate is the page's status_date read by rule D", async () => {
+    const s = await setup();
+    for (const [written, want] of [["2026-12-01T23:30:00Z", "2026-12-02"], ['"2026-12-01 # x"', null], ["'\"2026-12-01\"'", null], ['"0050-01-01"', "0050-01-01"]] as const) {
+      const text = LINE_SAYS.replace("status_date: 2026-12-01", `status_date: ${written}`);
+      await writeFile(path.join(s.root, "plans/line-says.mdx"), text);
+      const res = await s.post({ relPath: "plans/line-says.mdx", action: "set-status", status: "blocked", baseHash: sha256(text) });
+      expect({ case: written, ...res.body }).toMatchObject({ case: written, written: false, statusDate: want });
+    }
+  });
 });
 
 describe("POST /api/wiki/plan-status: who commits, the series editor's rule", () => {

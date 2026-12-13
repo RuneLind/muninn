@@ -410,55 +410,84 @@ test("Quiet: every cell of plan_status × status_date × the line gate × the ot
 });
 
 // ── rule D: the status_date the Status tab reads ─────────────────────────────
-const D_DATES = ["2026-12-01", "2026-07-15", "2026-03-29", "2026-10-25", "2026-12-31", "2026-02-30", "2026-1-05"];
+const D_DATES = ["2026-12-01", "2026-07-15", "2026-03-29", "2026-10-25", "2026-12-31", "2026-02-30", "2026-1-05", "0000-01-01", "0050-01-01", "9999-12-31"];
 const D_SEPS = ["", "T", "t", " ", "  ", "\t", "_"];
-const D_TIMES = ["", "09:30", "00:15", "23:30", "09:30:00", "23:59:59.5", "24:00", "9:30", "09:60", "09"];
-const D_ZONES = ["", "Z", " Z", "+01:00", "-05:00", "+0200", "+02", "z", "+1", "+24:00"];
-type Wrap = "bare" | "double" | "single" | "bare#" | "double#" | "single#";
-const WRAPS: Wrap[] = ["bare", "double", "single", "bare#", "double#", "single#"];
-const wrap = (v: string, w: Wrap) => {
-  const q = w.startsWith("double") ? `"${v}"` : w.startsWith("single") ? `'${v}'` : v;
-  return w.endsWith("#") ? `${q} # set by hand` : q;
+const D_TIMES = ["", "09:30", "00:15", "23:30", "09:30:00", "23:59:59.5", "24:00", "9:30", "09:60", "09", "09:30:60", "23:03"];
+const D_ZONES = ["", "Z", " Z", "+01:00", "-05:00", "+0200", "+02", "z", "+1", "+24:00", "+01:60", "+0130", "-03:30", "+05:45"];
+/** How the value is written on its line: quoted or not, a comment after it, or a `#` or quotes inside the quotes. */
+const WRAPS = {
+  bare: (v: string) => v,
+  double: (v: string) => `"${v}"`,
+  single: (v: string) => `'${v}'`,
+  "bare#": (v: string) => `${v} # set by hand`,
+  "double#": (v: string) => `"${v}" # set by hand`,
+  "single#": (v: string) => `'${v}' # set by hand`,
+  "double-inner#": (v: string) => `"${v} # x"`,
+  "single-inner#": (v: string) => `'${v} # x'`,
+  "double-in-single": (v: string) => `'"${v}"'`,
+  "single-in-double": (v: string) => `"'${v}'"`,
 };
+type Wrap = keyof typeof WRAPS;
+/** The wraps whose YAML string is the value itself; the others hold a `#` or a quote too. */
+const PLAIN_WRAPS = new Set<Wrap>(["bare", "double", "single", "bare#", "double#", "single#"]);
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-function realDay(s: string): boolean {
+const monthLen = (y: number, mo: number) => (mo === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : MONTH_DAYS[mo - 1]!);
+type Ymd = [number, number, number];
+function realDay(s: string): Ymd | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (!m) return false;
+  if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-  return mo >= 1 && mo <= 12 && d >= 1 && d <= (mo === 2 && leap ? 29 : MONTH_DAYS[mo - 1]!);
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= monthLen(y, mo) ? [y, mo, d] : null;
 }
-/** Oslo's offset in minutes at a UTC instant: summer time (+120) from the last Sunday of March 01:00 UTC to the last Sunday of October 01:00 UTC, else +60. */
-function osloOffset(utcMs: number): number {
-  const y = new Date(utcMs).getUTCFullYear();
+/** The day `by` (-1, 0 or 1) days after `[y, mo, d]`, by the calendar alone. */
+function shift([y, mo, d]: Ymd, by: number): Ymd {
+  if (by < 0) return d > 1 ? [y, mo, d - 1] : mo > 1 ? [y, mo - 1, monthLen(y, mo - 1)] : [y - 1, 12, 31];
+  if (by > 0) return d < monthLen(y, mo) ? [y, mo, d + 1] : mo < 12 ? [y, mo + 1, 1] : [y + 1, 1, 1];
+  return [y, mo, d];
+}
+/** Oslo's offset in minutes at a UTC day and minute (tzdata, Europe/Oslo = Europe/Berlin): local mean time +00:53:28
+ *  before 1893; from 1980 summer time (+120) from the last Sunday of March 01:00 UTC to the last Sunday of October
+ *  01:00 UTC, else +60. The table's days are 2026 and three in winter (0000, 0050, 9999), so no other rule is needed;
+ *  `23:03Z` on 0050-01-01 is the cell where +00:53:28 and +60 give two days. */
+function osloOffset([y, mo, d]: Ymd, minute: number): number {
+  if (y < 1893) return 53 + 28 / 60;
+  if (y < 1980) return 60;
+  const utcMs = Date.UTC(y, mo - 1, d) + minute * 60_000;
   const lastSunday = (month: number) => {
     const last = Date.UTC(y, month + 1, 0);
     return last - new Date(last).getUTCDay() * 86_400_000 + 3_600_000;
   };
   return utcMs >= lastSunday(2) && utcMs < lastSunday(9) ? 120 : 60;
 }
-function statusDayWant(date: string, sep: string, time: string, zone: string): string | null {
-  if (!realDay(date)) return null;
+const ymd = ([y, mo, d]: Ymd) => (y < 0 || y > 9999 ? null : `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+function statusDayWant(date: string, sep: string, time: string, zone: string, w: Wrap): string | null {
+  // A `#` or a quote inside the quotes is part of the YAML string, and no shape of rule D holds one.
+  if (!PLAIN_WRAPS.has(w)) return null;
+  const day = realDay(date);
+  if (!day) return null;
   // The value is trimmed, so a separator with nothing after it is no separator.
   if (time === "" && zone === "" && ["", " ", "  ", "\t"].includes(sep)) return date;
   if (!["T", "t", " ", "  ", "\t"].includes(sep)) return null;
-  const tm = { "09:30": [9, 30], "00:15": [0, 15], "23:30": [23, 30], "09:30:00": [9, 30], "23:59:59.5": [23, 59] }[time];
-  if (!tm) return null;
-  const zoneMin = { "": null, Z: 0, " Z": 0, "+01:00": 60, "-05:00": -300, "+0200": 120, "+02": 120 }[zone];
+  const tm = { "09:30": 570, "00:15": 15, "23:30": 1410, "09:30:00": 570, "23:59:59.5": 1439 + 59.5 / 60, "23:03": 1383 }[time];
+  if (tm === undefined) return null;
+  const zoneMin = { "": null, Z: 0, " Z": 0, "+01:00": 60, "-05:00": -300, "+0200": 120, "+02": 120, "+0130": 90, "-03:30": -210, "+05:45": 345 }[zone];
   if (zoneMin === undefined) return null;
   if (zoneMin === null) return date;
-  const utc = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), tm[0]!, tm[1]!) - zoneMin * 60_000;
-  return new Date(utc + osloOffset(utc) * 60_000).toISOString().slice(0, 10);
+  const utc = tm - zoneMin;
+  const utcDay = shift(day, Math.floor(utc / 1440));
+  const utcMin = utc - Math.floor(utc / 1440) * 1440;
+  const oslo = utcMin + osloOffset(utcDay, utcMin);
+  return ymd(shift(utcDay, Math.floor(oslo / 1440)));
 }
 
 test("status_date: every cell of date × separator × time × zone × quoting and comment, read by the Status list", async () => {
   const cells: { rel: string; want: string | null; label: string }[] = [];
   const files = new Map<string, string>();
-  for (const date of D_DATES) for (const sep of D_SEPS) for (const time of D_TIMES) for (const zone of D_ZONES) for (const w of WRAPS) {
+  for (const date of D_DATES) for (const sep of D_SEPS) for (const time of D_TIMES) for (const zone of D_ZONES) for (const w of Object.keys(WRAPS) as Wrap[]) {
     const rel = `plans/p${cells.length}.mdx`;
-    const raw = `${date}${sep}${time}${zone}`;
-    files.set(`/w/${rel}`, `---\ntitle: P\nplan_status: in-flight\nstatus_date: ${wrap(raw, w)}\n---\n\nBody.\n`);
-    cells.push({ rel, want: statusDayWant(date, sep, time, zone), label: `${JSON.stringify(wrap(raw, w))}` });
+    const written = WRAPS[w](`${date}${sep}${time}${zone}`);
+    files.set(`/w/${rel}`, `---\ntitle: P\nplan_status: in-flight\nstatus_date: ${written}\n---\n\nBody.\n`);
+    cells.push({ rel, want: statusDayWant(date, sep, time, zone, w), label: JSON.stringify(written) });
   }
   const deps = {
     now: () => Date.UTC(2026, 11, 12, 12),
@@ -471,6 +500,6 @@ test("status_date: every cell of date × separator × time × zone × quoting an
   const body = await statusListFor({ name: "w", root: "/w", source: "extra" } as WikiRegistryEntry, deps);
   const got = new Map(body!.rows.map((r) => [r.relPath, r.statusDate]));
   const red = cells.filter((c) => got.get(c.rel) !== c.want).map((c) => `${c.label}: want ${c.want ?? "∅"}, got ${got.get(c.rel) ?? "∅"}`);
-  expect(cells.length).toBe(7 * 7 * 10 * 10 * 6);
+  expect(cells.length).toBe(10 * 7 * 12 * 14 * 10);
   if (red.length) throw new Error(`status_date: ${red.length} of ${cells.length} cells red, e.g.\n${red.slice(0, SHOW).join("\n")}`);
 });

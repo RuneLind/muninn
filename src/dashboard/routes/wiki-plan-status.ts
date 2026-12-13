@@ -51,7 +51,7 @@ import { contentHash, decodedStatusNote } from "../../wiki/status-sweep/page-has
 import { OPEN_PLAN_STATUSES } from "../../wiki/status-sweep/run.ts";
 import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
 import { getWikiIndex, parseFrontmatter, readPlanStatus, type WikiIndex } from "../../wiki/store.ts";
-import { statusDayOf } from "../../wiki/status-sweep/status-day.ts";
+import { statusDayOfPage } from "../../wiki/status-sweep/status-day.ts";
 import { sweptWikiDirs } from "../../watchers/wiki-committer.ts";
 import { discoverActiveBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
@@ -163,7 +163,7 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
       const fm = text === null ? null : parseFrontmatter(text);
       const cur = {
         planStatus: fm ? (readPlanStatus(fm) ?? null) : null,
-        statusDate: fm ? statusDayOf(fm.status_date) : null,
+        statusDate: text === null ? null : statusDayOfPage(text),
         statusNote: text === null ? null : (decodedStatusNote(text) ?? null),
         contentHash: text === null ? null : contentHash(text),
         fileHash: text === null ? null : sha256(text),
@@ -283,13 +283,14 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
       const changed = result.outcome === "written" && written !== null;
       const uncommitted = changed && noCommitter ? seriesUncommittedReason(blocker, result.outcome === "written" ? result.commit : undefined) : null;
       if (uncommitted) log.warn("Plan status: {warning} ({reason})", { warning: noCommitter, reason: uncommitted, path: meta.relPath });
-      const after = parseFrontmatter(changed ? written! : ((await deps.readFile(path.join(entry.root, meta.relPath))) ?? ""));
+      const afterText = changed ? written! : ((await deps.readFile(path.join(entry.root, meta.relPath))) ?? "");
+      const after = parseFrontmatter(afterText);
       return c.json({
         relPath: meta.relPath,
         written: changed,
         hash: changed ? sha256(written!) : baseHash,
         planStatus: readPlanStatus(after) ?? null,
-        statusDate: statusDayOf(after.status_date),
+        statusDate: statusDayOfPage(afterText),
         ...(changed && result.outcome === "written" && result.commit?.committed === true ? { committed: true } : {}),
         ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
       });
