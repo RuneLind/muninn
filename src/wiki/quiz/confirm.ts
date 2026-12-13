@@ -38,7 +38,7 @@
  * before. A question that fails is refused alone (`refused`), its block left
  * byte for byte; the file's other edits are kept.
  */
-import { parseBank, type QuizQuestion } from "./bank.ts";
+import { parseBank, parseBankFile, type QuizQuestion } from "./bank.ts";
 import { QUIZ_CONFIRMING_GROUP } from "./evaluate.ts";
 import { optionLetter, quizExportDate, type QuizExport } from "./export.ts";
 
@@ -269,8 +269,9 @@ export function applyQuizExport(files: readonly { file: string; text: string }[]
 
   /** Why this question's edit in `text` fails its read-back, or null. */
   const readBackFailure = (file: string, text: string, q: QuizQuestion): string | null => {
-    const r = parseBank([{ file, text }]).questions.find((x) => x.id === q.id);
-    if (!r || r.hash !== q.hash) return "the edit changed the question";
+    // By its opening line, not its id: a later block with the same id must not answer for it.
+    const r = parseBankFile(file, text).questions.find((x) => x.line === q.line);
+    if (!r || r.id !== q.id || r.hash !== q.hash) return "the edit changed the question";
     const want = plans.get(q)!;
     if (want.has("confirmed") && (want.get("confirmed") === null ? r.confirmed !== undefined : r.confirmed?.hash !== q.hash)) return "confirmed: does not read back";
     if (want.has("objection") && r.objection?.hash !== q.hash) return "objection: does not read back";

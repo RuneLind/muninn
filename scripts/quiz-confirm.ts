@@ -13,7 +13,8 @@
  * huginn-nav repository (any worktree or clone of it, judged by git), or one
  * that resolves to `…/huginn-nav/quiz`, takes an export only when its header
  * names profile `nais` with `NAIS_APP_NAME` and `NAIS_CLUSTER_NAME` set. A
- * laptop export goes only into a scratch copy.
+ * laptop export goes only into a scratch copy. When git cannot answer
+ * (missing, failing, timed out, older than 2.31), a non-pod export is refused.
  *
  * Exit: 0 done (or nothing to do), 1 refused or a check failed, 2 usage. A
  * question whose edit fails a check is refused alone (a `refused` line on
@@ -30,30 +31,59 @@ import { readQuizBank } from "../src/wiki/quiz/read.ts";
 
 const REPO = "huginn-nav";
 
+export interface RealBankOptions {
+  /** Per git call. Default 10 s. */
+  gitTimeoutMs?: number;
+  /** The env git's is built from. Default `process.env`. */
+  env?: Record<string, string | undefined>;
+}
+
+/** The answer when git could not say; a non-pod export is then refused. */
+export type GitUnknown = { unknown: string };
+
+/** git's env: every `GIT_*` name dropped, so no GIT_DIR, GIT_WORK_TREE,
+ *  GIT_COMMON_DIR, GIT_CEILING_DIRECTORIES or GIT_CONFIG_* from a hook or a
+ *  wrapper picks the repository or its origin; C locale, so "not a git
+ *  repository" can be read. */
+function gitEnv(from: Record<string, string | undefined>): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(from)) if (!k.startsWith("GIT_") && k !== "LANGUAGE") env[k] = v;
+  return { ...env, LC_ALL: "C" };
+}
+
 /** Is `dir` inside the huginn-nav repository? Its git common dir sits in a
  *  checkout named `huginn-nav` (a worktree shares its main checkout's), or is
- *  a bare `huginn-nav.git`, or its origin is the huginn-nav repo. False when
- *  git cannot run here or `dir` is not in a repository. */
-async function inHuginnNavRepo(dir: string): Promise<boolean> {
+ *  a bare `huginn-nav.git`, or its origin is the huginn-nav repo. False only
+ *  when git says `dir` is in no repository or a repository by another name. */
+async function inHuginnNavRepo(dir: string, opts: RealBankOptions): Promise<boolean | GitUnknown> {
+  const env = gitEnv(opts.env ?? process.env);
   const git = async (...args: string[]) => {
     try {
-      const r = await runProc(["git", "-C", dir, ...args], 10_000, "quiz-confirm git", { processGroup: true });
-      return r.exitCode === 0 ? r.stdout.trim() : null;
-    } catch {
-      return null;
+      return await runProc(["git", "-C", dir, ...args], opts.gitTimeoutMs ?? 10_000, "quiz-confirm git", { processGroup: true, env, quietTimeout: true });
+    } catch (e) {
+      return { unknown: `git ${args[0]}: ${(e as Error).message}` };
     }
   };
+  const failed = (r: { stderr: string; exitCode: number }, args: string) => ({ unknown: `git ${args} exited ${r.exitCode}: ${r.stderr.trim().split("\n")[0] ?? ""}` });
   const common = await git("rev-parse", "--path-format=absolute", "--git-common-dir");
-  if (!common) return false;
-  const name = path.basename(common) === ".git" ? path.basename(path.dirname(common)) : path.basename(common);
+  if ("unknown" in common) return common;
+  if (common.exitCode !== 0) return /not a git repository/.test(common.stderr) ? false : failed(common, "rev-parse");
+  const out = common.stdout.trim();
+  // Git before 2.31 echoes the unknown `--path-format=absolute` back.
+  if (out.includes("\n") || !path.isAbsolute(out)) return { unknown: `git rev-parse gave ${JSON.stringify(out)}, not one absolute path (git 2.31 or later is needed)` };
+  const name = path.basename(out) === ".git" ? path.basename(path.dirname(out)) : path.basename(out);
   if (name === REPO || name === `${REPO}.git`) return true;
   const origin = await git("remote", "get-url", "origin");
-  return !!origin && new RegExp(`[/:]${REPO}(\\.git)?/?$`).test(origin);
+  if ("unknown" in origin) return origin;
+  // Exit 2: no remote by that name.
+  if (origin.exitCode === 2) return false;
+  if (origin.exitCode !== 0) return failed(origin, "remote get-url");
+  return new RegExp(`[/:]${REPO}(\\.git)?/?$`).test(origin.stdout.trim());
 }
 
 /** Is this bank directory the real bank: inside the huginn-nav repository,
- *  or resolving to `…/huginn-nav/quiz`? */
-export async function isRealQuizBank(dir: string): Promise<boolean> {
+ *  or resolving to `…/huginn-nav/quiz`? `{unknown}` when git could not say. */
+export async function isRealQuizBank(dir: string, opts: RealBankOptions = {}): Promise<boolean | GitUnknown> {
   let real = path.resolve(dir);
   try {
     real = realpathSync(real);
@@ -62,13 +92,21 @@ export async function isRealQuizBank(dir: string): Promise<boolean> {
   }
   const parts = real.split(path.sep).filter(Boolean);
   if (parts.length >= 2 && parts[parts.length - 2] === REPO && parts[parts.length - 1] === "quiz") return true;
-  return inHuginnNavRepo(existsSync(real) ? real : path.dirname(real));
+  return inHuginnNavRepo(existsSync(real) ? real : path.dirname(real), opts);
 }
 
 /** Why this export may not go into this bank, or null. */
-export async function exportRefusal(exp: QuizExport, bankDir: string): Promise<string | null> {
-  if (!isPodExport(exp.instance) && (await isRealQuizBank(bankDir))) {
-    const i = exp.instance;
+export async function exportRefusal(exp: QuizExport, bankDir: string, opts: RealBankOptions = {}): Promise<string | null> {
+  if (isPodExport(exp.instance)) return null;
+  const real = await isRealQuizBank(bankDir, opts);
+  const i = exp.instance;
+  if (typeof real === "object") {
+    return (
+      `refused: cannot tell whether ${bankDir} is inside the huginn-nav repository (${real.unknown}), and this export is not from the pod. ` +
+      `Only a pod export may be applied when git cannot answer (D8). Make git work here, or apply the export to a scratch copy.`
+    );
+  }
+  if (real) {
     return (
       `refused: ${bankDir} is the real bank (huginn-nav/quiz), and this export is not from the pod ` +
       `(profile ${i.profile}, NAIS_APP_NAME ${i.naisAppName ?? "unset"}, NAIS_CLUSTER_NAME ${i.naisClusterName ?? "unset"}). ` +

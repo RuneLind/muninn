@@ -338,4 +338,19 @@ describe("applyQuizExport", () => {
     expect(res.counts.confirmed).toBe(3);
     expect(res.changes.map((c) => c.id)).toEqual(["a", "b", "c", "o"].filter((id) => id !== "b"));
   });
+
+  test("a broken edit is not read back through a later block with the same id", () => {
+    // The first `q` is the one the bank keeps; its edit adds a second `confirmed:`.
+    // The twin already reads back as the edit wants: confirmed on the same hash.
+    const bad = quizBlock({ id: "q", extra: '"confirmed": {hash: 0000000000000000, group: fag, date: 2026-12-01, verdicts: 1}' });
+    const hash = question(bankText([quizBlock({ id: "q" })]), "q").hash;
+    const twin = quizBlock({ id: "q", extra: `confirmed: {hash: ${hash}, group: fag, date: 2026-12-13, verdicts: 1}` });
+    const text = bankText([bad, twin]);
+    expect(question(text, "q").hash).toBe(hash);
+    const res = apply(text, exportFor(text, [{ id: "q" }]));
+    expect(parseBankFile(FILE, res.files[0]!.text).problems.length).toBe(parseBankFile(FILE, text).problems.length);
+    expect(res.files[0]!.text).toBe(text);
+    expect(res.refused).toEqual([`${FILE} [q]: the edit changed the question; nothing written for it`]);
+    expect(res.counts.confirmed).toBe(0);
+  });
 });
