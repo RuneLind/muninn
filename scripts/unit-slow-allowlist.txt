@@ -1,6 +1,7 @@
 # Test files allowed past the changed-file step's 10 s bar (scripts/test-chain.ts changed).
 # One file per line, `path  # reason`. Shrink it: a file that gets fast comes off.
 # Seeded from the CI test job log of run 42371904107 (in-process seconds in brackets).
+db/provision.test.ts  # CREATE/DROP DATABASE and ROLE on scratch databases, a full provision per case and the spawned entrypoint [9.4–15.1 s on CI runs 49158768495–49164303276]
 scripts/wiki-stale-handoff.test.ts  # real git at 12 sites and spawned drivers [34.2 s]
 src/dashboard/views/components/wiki-rail-work-cap.test.ts  # pure CPU property loops [20.8 s]
 src/dashboard/views/wiki-boot/wiki-discuss-cases.test.ts  # the bounded synthetic locate sweep plus 38 label-pair pages through the reader chain in happy-dom [10.6 s, CI run 44578525642]
