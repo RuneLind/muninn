@@ -257,6 +257,7 @@ export function effortsOn(openFolds: readonly string[], hasMap: boolean): boolea
 export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], now: number): Map<string, RailEffort> {
   const out = new Map<string, RailEffort>();
   const themes = isThemeMap(map);
+  const lineage = new Map<RailEffort, Map<string, string>>();
   for (const e of joinWorkMap(map, pages, now).efforts) {
     const roles = new Map<string, string>();
     const needs = effortNeedItems(map.needsYou, e.id).map((n) => n.key);
@@ -278,6 +279,33 @@ export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], 
       mapOrder.set(key, i);
       if (p.derivedFrom !== undefined) derivedFrom.set(key, normalizeRel(p.derivedFrom));
     });
+    lineage.set(effort, derivedFrom);
+  }
+  // A page no effort lists, in a folder named after a page one does
+  // (`plans/<stem>/…` beside `plans/<stem>.mdx`), joins that page's effort,
+  // derived from it. Without this, 131 unlisted control reports filled
+  // melosys-kode-wiki's 10 Activity rows on 2026-12-13 and no fold formed.
+  const listed = new Map(out);
+  for (const p of pages) {
+    const key = normalizeRel(p.relPath);
+    if (out.has(key)) continue;
+    const owner = folderOwner(key, listed);
+    if (!owner) continue;
+    const effort = listed.get(owner)!;
+    out.set(key, effort);
+    lineage.get(effort)!.set(key, owner);
   }
   return out;
+}
+
+const OWNER_EXTS = [".mdx", ".md", ".html"];
+
+/** The nearest map-listed page whose stem names one of `key`'s folders. */
+function folderOwner(key: string, listed: ReadonlyMap<string, RailEffort>): string | undefined {
+  const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  for (let dir = parent(key); dir; dir = parent(dir)) {
+    const hit = OWNER_EXTS.map((ext) => dir + ext).find((k) => listed.has(k));
+    if (hit) return hit;
+  }
+  return undefined;
 }
