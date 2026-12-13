@@ -18,7 +18,7 @@ export function normalizeRoot(p: string): string {
 /**
  * The symlink-resolved form. A path that does not exist (yet) is resolved
  * through its deepest existing ancestor, so `/tmp/w` → `/private/tmp/w` on macOS
- * holds before `w` is created: `currentRoots()` memoizes these forms on first
+ * holds before `w` is created: `currentRoots()` (in `readonly.ts`) memoizes these forms on first
  * call, and a root created after that call (the bucket mirror's, which starts
  * empty) must still match its `/private/tmp` spelling. Null only when no
  * ancestor resolves. A relative path resolves against the process cwd; wiki
@@ -48,7 +48,7 @@ export function realRoot(p: string): string | null {
 
 /** Every spelling of one configured root we are willing to match on: the
  *  normalized form and, when it differs, the symlink-resolved one. Exported
- *  for containment checks that must agree with {@link sameWikiRoot}. */
+ *  for containment checks that must agree with `sameWikiRoot` (`readonly.ts`). */
 export function rootForms(resolved: string): string[] {
   const norm = normalizeRoot(resolved);
   const real = realRoot(norm);

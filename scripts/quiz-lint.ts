@@ -18,8 +18,8 @@
  *    question's current hash); a quote holding a code or asset reference,
  *    which the pod copy rewrites, so it would not be found there.
  *
- * Each finding names the bank file, the block's line and the question id,
- * never the question's text.
+ * Each finding names the bank file, a line (the block's; a YAML error names its
+ * own line) and the question id when known, never the question's text.
  */
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";

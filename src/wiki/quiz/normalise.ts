@@ -69,3 +69,31 @@ export function quoteOccurs(quote: string, page: string): boolean {
   const q = normaliseQuizText(quote);
   return q !== "" && normaliseQuizText(page).includes(q);
 }
+
+/** A markdown link or image `[t](url "title")`, captured as its text. */
+const MD_LINK = /!?\[([^\]\n]*)\]\([^)\s]*(?:\s+"[^"\n]*")?\)/g;
+
+/** Paired emphasis only — a lone `*` or `_` (as in `5 * 2`) is text. */
+function stripPairedEmphasis(text: string): string {
+  return text
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+    .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1")
+    .replace(/\*(?=\S)([^*\n]+?)(?<=\S)\*/g, "$1")
+    .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, "$1$2");
+}
+
+/**
+ * A quote as plain text for display («Hviler på»), not for matching: the D5
+ * form above deletes every `*` and keeps markdown links and code raw. Here
+ * `[t](url)` shows as `t`, a code span as its content, a wikilink as its text,
+ * paired emphasis loses its markers, and white space folds. The caller escapes.
+ */
+export function quoteDisplayText(text: string): string {
+  return flattenWikilinks(text)
+    .replace(MD_LINK, "$1")
+    .split(/(`+)([^`]*?)\1/)
+    .map((part, i) => (i % 3 === 0 ? stripPairedEmphasis(part) : i % 3 === 2 ? part : ""))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}

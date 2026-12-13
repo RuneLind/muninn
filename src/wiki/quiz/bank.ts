@@ -294,7 +294,8 @@ export function parseBankFile(file: string, text: string): ParsedBankFile {
       doc = parseYaml(lines.slice(i + 1, end).join("\n"), { schema: "failsafe" });
     } catch (e) {
       // The parser's `linePos` is 1-based within the block, whose first line is
-      // file line i + 2 (measured); an end-of-input error is clamped to the closing fence.
+      // file line i + 2 (measured). The clamp to the closing fence is a guard: the
+      // `yaml` package's current placement of an end-of-input error never reaches it.
       const pos = (e as { linePos?: { line: number; col: number }[] }).linePos?.[0];
       const at = pos ? Math.min(i + 1 + pos.line, end + 1) : i + 1;
       const reason = (e as Error).message.split("\n")[0]!.replace(/ at line \d+, column \d+:?$/, "");

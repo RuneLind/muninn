@@ -125,7 +125,14 @@ describe("quizPaneHtml", () => {
     expect(summary).toContain('href="/wiki?relPath=concepts%2FHarbour%20fees.md" data-relpath="concepts/Harbour fees.md"');
   });
 
-  test("the rests_on quote shows as readers see the page: no emphasis markers, a wikilink as its text, still escaped", () => {
+  test("the rests_on quote shows as plain text: markdown and wikilinks flattened, a lone * kept, still escaped", () => {
+    const a = q("a", { restsOn: { page: "concepts/Harbour fees.md", quote: "se [t](https://x), `code`, 5 * 2, **bold**, [[A|b]], [[dir/A]] <script>" } });
+    const html = quizPaneHtml({ kind: "body", body: body([], [a]) }, ui({ picked: { [questionKey(a)]: 0 } }));
+    const quote = html.match(/<blockquote>«([^»]*)»<\/blockquote><\/li>/)?.[1];
+    expect(quote).toBe("se t, code, 5 * 2, bold, b, A &lt;script&gt;");
+  });
+
+  test("the rests_on quote drops emphasis markers, shows a wikilink as its text, still escaped", () => {
     const a = q("a", { restsOn: { page: "concepts/Harbour fees.md", quote: "den **endelige avgiften** for [[Trygdeavtaler|avtaleland]] <script>x</script>" } });
     const html = quizPaneHtml({ kind: "body", body: body([], [a]) }, ui({ picked: { [questionKey(a)]: 0 } }));
     const quote = html.match(/<blockquote>«([^»]*)»<\/blockquote><\/li>/)?.[1];

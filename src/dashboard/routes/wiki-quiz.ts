@@ -57,7 +57,7 @@ export function registerWikiQuizRoutes(app: Hono, config: Config): void {
     if (unknownWiki || !entry) return c.json({ error: "no wiki configured for that name" }, 404);
     const dir = quizBankDirFor(entry.name, config);
     if (!dir) return c.json({ state: "none", wiki: entry.name });
-    // D4, checked per request against the whole registry, since it can change at runtime.
+    // D4, checked per request against the whole registry (memoised until restart) and the mirror roots.
     const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
     const mirrorRoots = (config.wikiBucketMirrors ?? resolveWikiBucketMirrorConfig()).mirrors.map((m) => m.root);
     const misplaced = quizBankPlacementProblem(dir, roots, mirrorRoots);

@@ -16,7 +16,7 @@
  */
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
-import { normaliseQuizText } from "../../../wiki/quiz/normalise.ts";
+import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
 
 export const QUIZ_PARAM = "quiz";
 
@@ -360,7 +360,7 @@ function sourcesHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
     .join("");
   const href = ui.pageHref(q.restsOn.page);
   const page = q.restsOn.page.replace(/^.*\//, "").replace(/\.md$/, "");
-  const rests = `<li><span class="kind">${esc(w.restsOn)}</span>${href ? `<a href="${esc(href)}" data-relpath="${esc(q.restsOn.page)}">${esc(page)}</a>` : esc(page)}<blockquote>«${esc(normaliseQuizText(q.restsOn.quote))}»</blockquote></li>`;
+  const rests = `<li><span class="kind">${esc(w.restsOn)}</span>${href ? `<a href="${esc(href)}" data-relpath="${esc(q.restsOn.page)}">${esc(page)}</a>` : esc(page)}<blockquote>«${esc(quoteDisplayText(q.restsOn.quote))}»</blockquote></li>`;
   const dev = q.codeNote ? `<details class="wiki-quiz-dev"><summary>${esc(w.forDevs)}</summary><p>${esc(q.codeNote)}</p></details>` : "";
   return `<div class="wiki-quiz-src"><h3>${esc(w.sources)}</h3><ul>${items}${rests}</ul>${dev}</div>`;
 }

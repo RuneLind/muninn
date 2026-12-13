@@ -55,10 +55,11 @@ const settle = async () => {
 };
 
 const filters = { project: "", jira: "" };
+let pageHref: ((rel: string) => string | null) = () => null;
 const deps = {
   WIKI: () => WIKI,
   withWiki: (u: string) => `${u}?wiki=${encodeURIComponent(WIKI)}`,
-  pageHrefIfListed: () => null,
+  pageHrefIfListed: (rel: string) => pageHref(rel),
   applyPendingPages: () => {},
   renderList: () => {},
   filters,
@@ -116,6 +117,7 @@ beforeEach(() => {
   filters.project = "";
   filters.jira = "";
   groups = [];
+  pageHref = () => null;
   localStorage.clear();
   document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
   ctl.setQuizListing(true);
@@ -186,4 +188,28 @@ test("a storage event from another tab refreshes the cache and the pane", async 
   click(el('[data-quiz-step="1"]'));
   click(el('[data-quiz-pick="0"]'));
   expect(stored()).toEqual({ [keyOf(QS[1]!)]: 0 });
+});
+
+test("a repaint the user did not trigger keeps focus on a plain link in the pane, and takes none from outside it", async () => {
+  pageHref = (rel) => `/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(rel)}`;
+  await openQuiz();
+  click(el('[data-quiz-pick="0"]'));
+  const link = el("a[data-relpath]");
+  const href = link.getAttribute("href");
+  link.focus();
+  expect(document.activeElement === link).toBe(true);
+  // Another tab answers q2: the storage event repaints this pane.
+  const value = JSON.stringify({ ...stored(), [keyOf(QS[1]!)]: 1 });
+  localStorage.setItem(SCORE_KEY, value);
+  window.dispatchEvent(new StorageEvent("storage", { key: SCORE_KEY, newValue: value }));
+  expect(link.isConnected).toBe(false);
+  const now = document.activeElement as HTMLElement;
+  expect(now.tagName).toBe("A");
+  expect(now.getAttribute("href")).toBe(href);
+  // Focus outside the pane: a repaint leaves it where it is.
+  const outside = document.createElement("input");
+  document.body.appendChild(outside);
+  outside.focus();
+  window.dispatchEvent(new StorageEvent("storage", { key: SCORE_KEY, newValue: value }));
+  expect(document.activeElement === outside).toBe(true);
 });

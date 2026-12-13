@@ -7,8 +7,8 @@
  * control characters, backslash and segment bytes follow the mirror's rule)
  * and it is a regular file of at most {@link QUIZ_BANK_FILE_MAX_BYTES} at the
  * top of the bank directory. Every other entry is a problem the lint makes an
- * error, so a publish refuses the bank rather than the pod dropping its
- * questions; only the mirror's own temp file is skipped silently. A missing bank directory reads as
+ * error; the lint is meant to gate P3b's publish (no publish path runs it yet),
+ * so the bank is refused there rather than the pod dropping its questions; only the mirror's own temp file is skipped silently. A missing bank directory reads as
  * `loading` only while the wiki has no pages (the mirror's first poll has not
  * landed); after that it is an empty bank, since the mirror prunes an emptied
  * `.quiz/`. A bank root that is a symlink is followed; a symlink inside it is not.

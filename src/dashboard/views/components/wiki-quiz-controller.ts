@@ -170,22 +170,30 @@ function modeFor(state: QuizFetchState): QuizMode {
 /** The quiz control's own attributes: a focused one is found again after a repaint. */
 const FOCUS_ATTRS = ["data-quiz-comment", "data-quiz-verdict", "data-quiz-pick", "data-quiz-step", "data-quiz-go", "data-quiz-mode", "data-quiz-restart", "data-quiz-retry"];
 
-/** A selector for the focused quiz control in `wrap`, or null when focus is elsewhere. */
-function focusedControl(wrap: HTMLElement): string | null {
+/** Where focus was in `wrap`, found again after a repaint: a quiz control by its
+ *  own attribute; a link (source, «Hviler på») by its `href`, the dev note's
+ *  `<summary>` by its place; anything else by nothing (`sel` empty: the
+ *  heading). Null when focus is outside the pane, which a repaint leaves alone. */
+type FocusMark = { sel: string; nth: number };
+
+function focusedControl(wrap: HTMLElement): FocusMark | null {
   const a = document.activeElement;
   if (!(a instanceof HTMLElement) || !wrap.contains(a)) return null;
   const attr = FOCUS_ATTRS.find((n) => a.hasAttribute(n));
-  return attr ? `[${attr}="${a.getAttribute(attr) ?? ""}"]` : "";
+  if (attr) return { sel: `[${attr}="${a.getAttribute(attr) ?? ""}"]`, nth: 0 };
+  const href = a.getAttribute("href");
+  const sel = a instanceof HTMLAnchorElement && href !== null ? `a[href="${href.replace(/["\\]/g, "\\$&")}"]` : a.tagName === "SUMMARY" ? "summary" : "";
+  return { sel, nth: sel ? Array.from(wrap.querySelectorAll(sel)).indexOf(a) : 0 };
 }
 
-/** After a repaint, put focus back where a keyboard user was: the same control
+/** After a repaint, put focus back where a keyboard user was: the same element
  *  when it is still there and enabled; else the result of a just-answered
  *  question; else the card's heading. `innerHTML` alone drops it to `<body>`. */
-function restoreFocus(wrap: HTMLElement, sel: string): void {
-  const same = sel ? wrap.querySelector<HTMLElement>(sel) : null;
+function restoreFocus(wrap: HTMLElement, mark: FocusMark): void {
+  const same = mark.sel ? (wrap.querySelectorAll<HTMLElement>(mark.sel)[mark.nth] ?? null) : null;
   const target =
     (same && !(same as HTMLButtonElement).disabled ? same : null) ??
-    (sel.startsWith("[data-quiz-pick") ? wrap.querySelector<HTMLElement>(".wiki-quiz-verdict") : null) ??
+    (mark.sel.startsWith("[data-quiz-pick") ? wrap.querySelector<HTMLElement>(".wiki-quiz-verdict") : null) ??
     wrap.querySelector<HTMLElement>(".wiki-quiz-card h2") ??
     wrap.querySelector<HTMLElement>("#wikiQuizPage h1");
   if (!target) return;
@@ -198,7 +206,7 @@ function paint(): void {
   if (!wrap || !shown()) return;
   const state = currentState();
   const m = modeFor(state);
-  const focusSel = focusedControl(wrap);
+  const focusMark = focusedControl(wrap);
   wrap.innerHTML = quizPaneHtml(state, {
     lang: railLanguage(),
     mode: m,
@@ -208,7 +216,7 @@ function paint(): void {
     comments,
     pageHref: (rel) => deps.pageHrefIfListed(rel),
   });
-  if (focusSel !== null) restoreFocus(wrap, focusSel);
+  if (focusMark !== null) restoreFocus(wrap, focusMark);
 }
 
 /** Open the quiz from a click: push its URL (unless already there), render. */
