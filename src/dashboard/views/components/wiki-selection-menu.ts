@@ -122,7 +122,7 @@ import {
 } from "./wiki-discuss-tab.ts";
 import { revealRange } from "./wiki-hash-target.ts";
 import { HANDOFF_QUESTION_MAX, HANDOFF_SELECTION_MAX } from "../../../wiki/discuss-bounds.ts";
-import { appliedEditPlace, appliedEditTarget, discussTurnBodyParts, findSamePassage, holdPassage, patchKeyedChildren, rewordDraft, startsWithRewordPrompt, turnLive, type DiscussPassage, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
+import { appliedEditPlace, appliedEditTarget, DISCUSS_REWORD_PROMPT, discussTurnBodyParts, findSamePassage, holdPassage, patchKeyedChildren, rewordDraft, startsWithPrompt, turnLive, type DiscussPassage, type DiscussTurnView, type FoundPassage, type HeldPassage } from "./wiki-discuss-state.ts";
 import {
   CARD_CLOSED_ELSEWHERE,
   cardContinueHtml,
@@ -1535,10 +1535,13 @@ function settleSentBox(card: Element, input: HTMLInputElement | null): void {
 }
 
 /** On the card's box form: its next Send is an Edit turn («Change the wording»
- *  filled it). The mark belongs to that prompt: it holds while the box still
- *  starts with it, and an edit that empties the box or replaces the prompt
- *  takes it off ({@link followInputEdited}); only the button puts it back. */
+ *  or a Status row's «Ask» filled it). The mark belongs to that prompt: it
+ *  holds while the box still starts with it, and an edit that empties the box
+ *  or replaces the prompt takes it off ({@link followInputEdited}); only what
+ *  put it puts it back. */
 const EDIT_NEXT_ATTR = "data-sel-edit-next";
+/** The prompt each marked card's mark belongs to. */
+const editPrompt = new WeakMap<Element, string>();
 
 function markEditNext(card: Element, on: boolean): void {
   const form = card.querySelector<HTMLFormElement>("form.wiki-sel-follow");
@@ -1548,12 +1551,13 @@ function markEditNext(card: Element, on: boolean): void {
   if (send) send.textContent = on ? SEND_AS_EDIT : "Send";
 }
 
-/** The card's box was edited: a box no longer starting with «Change the
- *  wording»'s prompt (emptied, or the prompt replaced) sends Explore again. */
+/** The card's box was edited: a box no longer starting with the prompt that
+ *  marked it (emptied, or the prompt replaced) sends Explore again. */
 function followInputEdited(input: HTMLInputElement): void {
   const card = input.closest(`.${SEL_CARD_CLASS}`);
   if (!card) return;
-  if (!startsWithRewordPrompt(input.value)) markEditNext(card, false);
+  const prompt = editPrompt.get(card);
+  if (prompt === undefined || !startsWithPrompt(input.value, prompt)) markEditNext(card, false);
   // A question typed while Send waits is told why (G3).
   paintTurnCard(card);
 }
@@ -1565,11 +1569,25 @@ function rewordInCard(card: HTMLElement): void {
   const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]");
   if (!input) return;
   input.value = rewordDraft(input.value);
+  editPrompt.set(card, DISCUSS_REWORD_PROMPT);
   markEditNext(card, true);
   paintTurnCard(card);
   card.removeAttribute("data-sel-collapsed");
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+}
+
+/** A card's empty box takes `prompt`, marked to send an Edit turn by the
+ *  same rule as «Change the wording» (a Status row's «Ask»): the reader sees
+ *  «Send as edit», and clearing or replacing the prompt sends Explore. A box
+ *  with a draft is left as it is. */
+export function fillCardBoxForEdit(card: HTMLElement, prompt: string): void {
+  const input = card.querySelector<HTMLInputElement>("[data-sel-followup-input]");
+  if (!input || input.value.trim()) return;
+  input.value = prompt;
+  editPrompt.set(card, prompt);
+  markEditNext(card, true);
+  paintTurnCard(card);
 }
 
 /** Unfold a card (an Apply's outcome on it, an Explained row) and bring it into view. */

@@ -140,11 +140,11 @@ let enabled = false;
  *  (before the reader's first history write may drop the query). Its
  *  whole-page turns carry `statusRow: true` for this document's life; `open`
  *  is whether the page card is still to be opened for it. */
-const statusAsk: { relPath: string; open: boolean } | null = (() => {
+const statusAsk: { relPath: string; open: boolean; flag: boolean } | null = (() => {
   try {
     const q = new URLSearchParams(location.search);
     const rel = q.get("relPath");
-    return q.get(STATUS_ASK_PARAM) === STATUS_ASK_VALUE && rel ? { relPath: rel, open: true } : null;
+    return q.get(STATUS_ASK_PARAM) === STATUS_ASK_VALUE && rel ? { relPath: rel, open: true, flag: true } : null;
   } catch {
     return null;
   }
@@ -152,10 +152,13 @@ const statusAsk: { relPath: string; open: boolean } | null = (() => {
 
 /** Whether the page card is to be opened for a Status row's «Ask» on `relPath`;
  *  true once, and the `ask` parameter is then taken off the address, so a
- *  reload opens no card (the page's turns still carry the flag). */
-export function takeStatusAskOpen(relPath: string | null): boolean {
+ *  reload opens no card (the page's turns still carry the flag). With
+ *  `discussOn` false (no wiki agent here) the parameter is taken off just the
+ *  same, and nothing is opened or flagged. */
+export function takeStatusAskOpen(relPath: string | null, discussOn = true): boolean {
   if (!statusAsk?.open || statusAsk.relPath !== relPath) return false;
   statusAsk.open = false;
+  if (!discussOn) statusAsk.flag = false;
   try {
     const u = new URL(location.href);
     u.searchParams.delete(STATUS_ASK_PARAM);
@@ -163,7 +166,7 @@ export function takeStatusAskOpen(relPath: string | null): boolean {
   } catch {
     /* no history here */
   }
-  return true;
+  return discussOn;
 }
 /** Every page's discussion this session, by wiki and relPath. */
 const discussions = new Map<string, DiscussionView>();
@@ -461,7 +464,7 @@ async function runTurn(d: DiscussionView, key: string, question: string, passage
   }
   if (d.discussionId) body.discussionId = d.discussionId;
   // Only the flag: the server builds the row's facts from its stored sweep.
-  if (!passage && !opts.originTurnId && statusAsk?.relPath === d.relPath) body.statusRow = true;
+  if (!passage && !opts.originTurnId && statusAsk?.flag && statusAsk.relPath === d.relPath) body.statusRow = true;
   body.mode = opts.mode ?? "explore";
   body.sentFrom = "card";
   if (opts.originTurnId) body.originTurnId = opts.originTurnId;

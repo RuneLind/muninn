@@ -27,7 +27,9 @@ export const STATUS_FACTS_MAX = 2000;
  *  that page's whole-page turns carry `statusRow: true`. */
 export const STATUS_ASK_PARAM = "ask";
 export const STATUS_ASK_VALUE = "status";
-export const STATUS_ASK_QUESTION = "From this plan's status row: can the plan be closed, or is its status or any line of the page behind? If a body line is behind, propose the edit.";
+/** Short enough to read whole in the one-line box at 390 px; what to do about
+ *  a line that is behind is the prompt's facts section's to say. */
+export const STATUS_ASK_QUESTION = "Can this plan close, or is it behind?";
 /** The heading hint's bound. */
 export const HANDOFF_HEADING_MAX = 200;
 /** The whole request body's bound, in bytes: the selection at four UTF-8

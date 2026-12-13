@@ -39,6 +39,10 @@ const PORT = e2ePort("wiki-status-ask");
 const BASE = `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2e-status-ask";
+/** A wiki with no `.wiki-agent.md`: Discuss is off there. */
+const OFF_WIKI = "e2e-status-ask-off";
+/** An Edit-only rule's sentinel: only an Edit turn's system prompt holds it (`rulesForMode`). */
+const EDIT_SENTINEL = "EDIT-ONLY-RULE-SENTINEL-7Q";
 const REL = "plans/ferry.mdx";
 const BOT = "askbot";
 const DAY = 86_400_000;
@@ -81,6 +85,7 @@ let fake: ChildProcess | undefined;
 let requestsUrl = "";
 let scratch = "";
 let root = "";
+let offRoot = "";
 let sql: ReturnType<typeof postgres> | null = null;
 const GIT_IDENT = { GIT_AUTHOR_NAME: "e2e", GIT_AUTHOR_EMAIL: "e2e@example.invalid", GIT_COMMITTER_NAME: "e2e", GIT_COMMITTER_EMAIL: "e2e@example.invalid" };
 
@@ -133,6 +138,12 @@ function startFake(): Promise<string> {
   });
 }
 
+/** The system prompt, as text, of every request the fake received whose body carries `marker`. */
+async function modelSystemsWith(marker: string): Promise<string[]> {
+  const all = (await (await fetch(requestsUrl)).json()) as { body: { system?: unknown } }[];
+  return all.filter((r) => JSON.stringify(r.body).includes(marker)).map((r) => JSON.stringify(r.body.system ?? null));
+}
+
 /** Every request body the fake received, as text, that carries `marker`. */
 async function modelPromptsWith(marker: string): Promise<string[]> {
   const all = (await (await fetch(requestsUrl)).json()) as { body: unknown }[];
@@ -150,8 +161,13 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, OTHER_REL), OTHER, "utf8");
   await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ trackers: [{ id: "jira", projects: ["TEST"] }] }), "utf8");
   await writeFile(path.join(root, ".work-map.json"), mapJson(WIKI, Date.now() - 2 * HOUR, []), "utf8");
-  await writeFile(path.join(root, ".wiki-agent.md"), "# Rules\n\nPropose at most one edit.\n", "utf8");
+  // As on the real wikis: the edit contract sits inside the Edit-only markers, which an Explore turn drops.
+  await writeFile(path.join(root, ".wiki-agent.md"), `# Rules\n\nAnswer from the page.\n\n<!-- discuss:edit -->\nPropose at most one edit. ${EDIT_SENTINEL}\n<!-- /discuss:edit -->\n`, "utf8");
   commitAll(root, Date.now() - 3 * HOUR);
+  offRoot = path.join(scratch, "wiki-off");
+  await mkdir(path.join(offRoot, "plans"), { recursive: true });
+  await writeFile(path.join(offRoot, REL), PAGE, "utf8");
+  commitAll(offRoot, Date.now() - 3 * HOUR);
   await writeFile(path.join(home, ".muninn", "status-sweep", `${WIKI}.json`), JSON.stringify(sweepResult()), "utf8");
 
   const bot = path.join(scratch, "bots", BOT);
@@ -180,7 +196,7 @@ test.beforeAll(async () => {
       SCHEDULER_ENABLED: "false",
       WIKI_DIR: "",
       WORK_MAP_WIKIS: "",
-      WIKI_EXTRA: `${WIKI}=${root}`,
+      WIKI_EXTRA: `${WIKI}=${root},${OFF_WIKI}=${offRoot}`,
       MUNINN_BOTS_DIR: path.join(scratch, "bots"),
       RESEARCH_BOT: BOT,
       PLAN_CARD_BIN: "",
@@ -219,6 +235,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 const card = (p: Page) => p.locator("#wikiWorkCard");
+/** How far the page card box's text runs past its visible width, in px (0 or less: all of it shows). */
+const boxOverflow = (p: Page) => p.evaluate(() => {
+  const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>("#articleWrap .wiki-sel-card[data-sel-page] [data-sel-followup-input]");
+  return el ? el.scrollWidth - el.clientWidth + (el.scrollHeight - el.clientHeight) : Number.POSITIVE_INFINITY;
+});
 const pageCard = (p: Page) => p.locator("#articleWrap .wiki-sel-card[data-sel-page]");
 const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", env: { ...process.env, ...GIT_IDENT } });
 
@@ -244,12 +265,17 @@ test("Ask on a Status row: Discuss on the plan page with the row's facts; the bo
   await expect(input).toBeFocused();
   await expect.poll(() => new URL(page.url()).searchParams.get("ask")).toBeNull();
   expect(new URL(page.url()).searchParams.get("relPath")).toBe(REL);
+  // The row's question is sent as an Edit turn, as «✎» would send it: the reader sees it on Send.
+  await expect(pageCard(page).locator("form.wiki-sel-follow")).toHaveAttribute("data-sel-edit-next", "");
+  await expect(pageCard(page).locator("[data-sel-followup-send]")).toHaveText("Send as edit");
+  // The reader reads the whole question before sending it: none of it is scrolled out of the box.
+  expect(await boxOverflow(page)).toBeLessThanOrEqual(0);
 
   // 3. The POST carries the flag and no facts text.
   const posted = page.waitForRequest((r) => r.url().endsWith("/api/wiki/discuss") && r.method() === "POST");
   await input.press("Enter");
   const body = (await posted).postDataJSON() as Record<string, unknown>;
-  expect(body).toMatchObject({ wiki: WIKI, relPath: REL, question: STATUS_ASK_QUESTION, statusRow: true });
+  expect(body).toMatchObject({ wiki: WIKI, relPath: REL, question: STATUS_ASK_QUESTION, statusRow: true, mode: "edit" });
   expect(Object.keys(body).filter((k) => /fact/i.test(k))).toEqual([]);
   expect(JSON.stringify(body)).not.toContain("TEST-11");
 
@@ -267,6 +293,9 @@ test("Ask on a Status row: Discuss on the plan page with the row's facts; the bo
   expect(prompt).toContain(`- example/app#21 MERGED ${daysAgo(3)}, in no published release yet — «Ferry change»`);
   expect(prompt).toContain(`- TEST-11 (own) Ferdig, last changed ${daysAgo(2)}`);
   expect(prompt).toContain("Apply refuses any edit in the frontmatter");
+  // An Edit turn: the wiki's Edit-only rules (the edit contract) reach the turn's system prompt.
+  expect(await modelSystemsWith("## The page's status row")).toEqual(expect.arrayContaining([expect.stringContaining(EDIT_SENTINEL)]));
+  expect(prompt).toContain("propose the edit that brings it up to date");
 
   // 5. The proposed body edit applies through the existing apply route, with its commit.
   const edit = page.locator('.wiki-discuss-edit[data-edit-state="ready"]');
@@ -317,4 +346,32 @@ test("a page opened without ask sends no flag; a reload after Ask opens no card"
   await page.waitForTimeout(1500);
   const box = await page.evaluate(() => document.querySelector<HTMLTextAreaElement>("#articleWrap .wiki-sel-card[data-sel-page] [data-sel-followup-input]")?.value ?? null);
   expect(box).not.toBe(STATUS_ASK_QUESTION);
+});
+
+test("at 390 px wide the whole row question shows in the box", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(REL)}&ask=status`);
+  const input = pageCard(page).locator("[data-sel-followup-input]");
+  await expect(input).toHaveValue(STATUS_ASK_QUESTION);
+  expect(await boxOverflow(page)).toBeLessThanOrEqual(0);
+  // The Edit mark belongs to the row's question: a box that no longer starts with it sends Explore.
+  await expect(pageCard(page).locator("[data-sel-followup-send]")).toHaveText("Send as edit");
+  await input.fill("When does the ferry run?");
+  await expect(pageCard(page).locator("[data-sel-followup-send]")).toHaveText("Send");
+  await expect(pageCard(page).locator("form.wiki-sel-follow")).not.toHaveAttribute("data-sel-edit-next", "");
+});
+
+test("on a wiki whose Discuss is off, Ask's parameter leaves the address and nothing is prefilled", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto(`${BASE}/wiki?wiki=${OFF_WIKI}&relPath=${encodeURIComponent(REL)}&ask=status`);
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The night route is unchanged.");
+  await expect.poll(() => new URL(page.url()).searchParams.get("ask")).toBeNull();
+  expect(new URL(page.url()).searchParams.get("relPath")).toBe(REL);
+  await expect(pageCard(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("#articleWrap .wiki-article")).toContainText("The night route is unchanged.");
+  await page.waitForTimeout(1000);
+  expect(new URL(page.url()).searchParams.get("ask")).toBeNull();
+  await expect(pageCard(page)).toHaveCount(0);
 });

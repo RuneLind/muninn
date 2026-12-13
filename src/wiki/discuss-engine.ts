@@ -1140,7 +1140,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
           if (m.ok && m.body.totalLines > 0) keyMentions = { key, ...keyMentionsSection(p.wiki, m.body) };
           else if (!m.ok) log.warn("discuss turn on {wiki}: the mentions of {key} could not be read ({error}); the turn runs without them", { wiki: p.wiki, key, error: m.error });
         }
-        prompt = renderAgentTurnPrompt({ pack, reach, card: cardText, cardNote: c.note, earlier: history, question: p.body.question, keyMentions });
+        prompt = renderAgentTurnPrompt({ pack, reach, card: cardText, cardNote: c.note, earlier: history, question: p.body.question, mode: p.mode, keyMentions });
       }
       const surface: ToolSurface = reach.kind === "readSearch" ? { readSearch: [reach.wikiSnapshot, ...reach.repos.map((r) => r.dir)] } : { mcpTools: reach.tools };
       emit("status", { phase: "model", read: reach.kind === "readSearch" ? { wiki: true, repos: reach.repos.map((r) => r.name), missed: reach.missed.map((m) => m.name) } : { tools: reach.tools } });

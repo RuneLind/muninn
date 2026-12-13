@@ -46,7 +46,7 @@ import { STATUS_ASK_QUESTION } from "../../../wiki/discuss-bounds.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
 import { explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
 import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
-import { cardStreaming, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
+import { cardStreaming, fillCardBoxForEdit, openCardHere, openPageCard, openThreadCard, openTurnCard, revealCard, setExplainedHooks, threadCardKeys } from "./wiki-selection-menu.ts";
 import { GRAPH_ON_CLASS } from "./wiki-graph-view.ts";
 import { revealRightPane } from "./wiki-pane-toggle.ts";
 
@@ -350,20 +350,24 @@ function passageSeen(f: FoundPassage): NonNullable<ReopenAsk["passage"]> {
  *  render of the page puts its own card back). */
 function maybeRestore(groups: ExplainedGroup[]): void {
   const a = article();
+  if (!deps || !a) return;
+  // No wiki agent here: a Status row's «Ask» still leaves the address, with nothing opened.
+  if (!explainedOn()) {
+    takeStatusAskOpen(deps.relPath(), false);
+    return;
+  }
   const d = discussionHere();
-  if (!deps || !a || restoredFor.has(a) || !d || !(d.whoKnown || d.load === "done") || !explainedOn()) return;
+  if (restoredFor.has(a) || !d || !(d.whoKnown || d.load === "done")) return;
   restoredFor.add(a);
   const first = !firstRestoreDone;
   firstRestoreDone = true;
   const load: LoadKind = !(first && loadPage === pageKey()) ? "in-app" : loadedByReload ? "reload" : "load";
   // A Status row's «Ask» (status loop PR 5): the page card, its box holding
-  // the row's question for the reader to send or rewrite. Ahead of a link and the memo.
+  // the row's question for the reader to send or rewrite, as an Edit turn so
+  // the wiki's edit rules reach it. Ahead of a link and the memo.
   if (takeStatusAskOpen(deps.relPath())) {
-    const box = openPageCard({ focus: true })?.querySelector<HTMLTextAreaElement | HTMLInputElement>("[data-sel-followup-input]");
-    if (box && !box.value.trim()) {
-      box.value = STATUS_ASK_QUESTION;
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-    }
+    const card = openPageCard({ focus: true });
+    if (card) fillCardBoxForEdit(card, STATUS_ASK_QUESTION);
     return;
   }
   const link = pendingLink;
