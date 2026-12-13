@@ -10,7 +10,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildContextPack, packMask, PACK_SECTION_MAX } from "./discuss-pack.ts";
-import { HANDOFF_SELECTION_MAX } from "./discuss-bounds.ts";
+import { HANDOFF_SELECTION_MAX, STATUS_FACTS_MAX } from "./discuss-bounds.ts";
+import { parseHandoffBody } from "./discuss-body.ts";
 import { buildHandoff, HANDOFF_PROMPT_MAX, planCardCommand, quoteFor, renderHandoffPrompt } from "./discuss-prompt.ts";
 import { parseDiscussReaderConfig, readWikiReaderConfig } from "./store.ts";
 import { readerPayload } from "./render.ts";
@@ -97,7 +98,18 @@ describe("the pack", () => {
     expect(pack.section!.text.length).toBeLessThan(PACK_SECTION_MAX + 200);
     expect(pack.section!.text).toMatch(/\[… cut at 12,000 characters; the section runs to line 402 …\]$/);
   });
-  test("a selection past the shared bound is refused, never cut", () => {
+  test("status loop PR 5: the facts are in the pack only when the server passes them, bounded; a request body never reaches them", () => {
+    expect(buildContextPack(input).statusFacts).toBeNull();
+    expect(buildContextPack({ ...input, statusFacts: "Status row of w:plans/harbour.mdx." }).statusFacts).toBe("Status row of w:plans/harbour.mdx.");
+    expect(buildContextPack({ ...input, statusFacts: "x".repeat(STATUS_FACTS_MAX + 50) }).statusFacts).toHaveLength(STATUS_FACTS_MAX);
+    // The parsed body carries the flag and nothing a pack reads as facts, so spreading it into the input adds none.
+    const body = parseHandoffBody({ relPath: "plans/harbour.mdx", question: "q", statusRow: true, facts: "from the browser" });
+    expect(body).toMatchObject({ statusRow: true });
+    expect(body).not.toHaveProperty("facts");
+    expect(buildContextPack({ ...input, ...(body as object) }).statusFacts).toBeNull();
+    expect(parseHandoffBody({ relPath: "plans/harbour.mdx", question: "q", statusFacts: "from the browser" })).toBe("statusFacts is built on the server: send statusRow: true");
+  });
+    test("a selection past the shared bound is refused, never cut", () => {
     expect(() => buildContextPack({ ...input, selection: "x".repeat(HANDOFF_SELECTION_MAX + 1) })).toThrow(RangeError);
   });
 });

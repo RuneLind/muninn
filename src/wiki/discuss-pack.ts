@@ -14,7 +14,7 @@
 import { COMPONENT_NAMES } from "../format/component-spec.ts";
 import { frontmatterBodyLine } from "../format/frontmatter-fence.ts";
 import { readerFences } from "../format/markdown-ast.ts";
-import { HANDOFF_CONTEXT_MAX, HANDOFF_HEADING_MAX, HANDOFF_SELECTION_MAX } from "./discuss-bounds.ts";
+import { HANDOFF_CONTEXT_MAX, HANDOFF_HEADING_MAX, HANDOFF_SELECTION_MAX, STATUS_FACTS_MAX } from "./discuss-bounds.ts";
 import { locatePassage, pageHeadings, sectionHolding, type LocateRequest, type LocateResult, type PageHeading } from "./discuss-locate.ts";
 
 /** The section text's bound, in characters. */
@@ -87,6 +87,10 @@ export interface ContextPack {
   headings: PageHeading[];
   /** The plan-card command, for a page with `plan_status` in a plan-card root. */
   cardCommand: string | null;
+  /** The page's Status row facts, built on the server from the stored sweep
+   *  (`status-sweep/status-facts.ts`) for a turn sent with `statusRow`; null
+   *  otherwise. At most {@link STATUS_FACTS_MAX} characters. */
+  statusFacts: string | null;
 }
 
 export interface PackInput {
@@ -103,6 +107,8 @@ export interface PackInput {
   edge?: LocateRequest["edge"];
   heading?: string;
   cardCommand?: string | null;
+  /** The server-built Status row facts; never a field of the request body. */
+  statusFacts?: string | null;
 }
 
 function boundedSection(masked: string[], heading: string | null, fromLine: number, toLine: number): PackSection {
@@ -135,6 +141,8 @@ export function buildContextPack(input: PackInput): ContextPack {
     path: input.absPath,
     headings,
     cardCommand: input.cardCommand ?? null,
+    // The builder bounds it; the slice only keeps a caller's slip out of the prompt.
+    statusFacts: input.statusFacts ? input.statusFacts.slice(0, STATUS_FACTS_MAX) : null,
   };
   const top = Math.min(frontmatterBodyLine(raw) + 1, lastLine);
   if (!passage) {

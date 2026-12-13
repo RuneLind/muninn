@@ -41,7 +41,8 @@
  */
 
 import { hashTargetFor, revealRange } from "./wiki-hash-target.ts";
-import { discussionHere, discussPageOn, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange } from "./wiki-discuss-tab.ts";
+import { discussionHere, discussPageOn, discussPopOutHrefHere, discussTurnForCard, discussUserNameHere, loadDiscussThread, onDiscussChange, takeStatusAskOpen } from "./wiki-discuss-tab.ts";
+import { STATUS_ASK_QUESTION } from "../../../wiki/discuss-bounds.ts";
 import { beforeThreadsHtml, findSamePassage, holdPassage, placeExplained, turnLive, type FoundPassage } from "./wiki-discuss-state.ts";
 import { explainedGroups, explainedRead, explainedListHtml, explainedMarkHtml, groupForLink, insertExplainedMark, otherPageLinks, PAGE_GROUP, readOpenCardMemo, reopenDecision, rowOutcomeOf, type ExplainedGroup, type LoadKind, type OpenNow, type OtherPageLink, type ReopenAsk, type ReopenSource, type RowOutcome } from "./wiki-explained-model.ts";
 import { PAGE_CARD_ATTR, hasBox, inlineTurnSub, selectionEndNode } from "./wiki-selection-menu-model.ts";
@@ -355,6 +356,16 @@ function maybeRestore(groups: ExplainedGroup[]): void {
   const first = !firstRestoreDone;
   firstRestoreDone = true;
   const load: LoadKind = !(first && loadPage === pageKey()) ? "in-app" : loadedByReload ? "reload" : "load";
+  // A Status row's «Ask» (status loop PR 5): the page card, its box holding
+  // the row's question for the reader to send or rewrite. Ahead of a link and the memo.
+  if (takeStatusAskOpen(deps.relPath())) {
+    const box = openPageCard({ focus: true })?.querySelector<HTMLTextAreaElement | HTMLInputElement>("[data-sel-followup-input]");
+    if (box && !box.value.trim()) {
+      box.value = STATUS_ASK_QUESTION;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return;
+  }
   const link = pendingLink;
   pendingLink = null;
   if (link) dropTurnParam();

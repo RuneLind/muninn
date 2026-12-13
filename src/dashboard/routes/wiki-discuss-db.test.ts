@@ -205,3 +205,52 @@ test("two POSTs on one done discussion that both read it before inserting: one s
   await [r1, r2].find((r) => r.status === 200)!.text();
   expect((await listDiscussTurns(discussionId)).map((t) => `${t.seq}:${t.endState}`)).toEqual(["1:done", "2:done"]);
 });
+
+test("status loop PR 5: statusRow adds the server's facts to the prompt; no flag, none; the default builder on a page that is not a plan says so and the turn runs", async () => {
+  await getDb()`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
+  const page = { wiki: "harbour", relPath: "notes/harbour.md" };
+  const prompts: string[] = [];
+  const asked: string[] = [];
+  const engineDeps = (statusFacts?: (p: { wiki: string; relPath: string; text: string }) => Promise<string>) => ({
+    store: real,
+    bots: () => [copilot],
+    oneShot: async (prompt: string) => {
+      prompts.push(prompt);
+      return { result: "At six.", costUsd: 0, toolCalls: [] } as never;
+    },
+    surfaceBlocker: async () => null,
+    log: quiet,
+    defaultUser: async () => "kari",
+    mirror: null,
+    ...(statusFacts ? { statusFacts } : {}),
+  });
+  const stubbed = new Hono();
+  registerWikiDiscussRoute(stubbed, config, engineDeps(async (p) => {
+    asked.push(`${p.wiki}:${p.relPath}`);
+    // The page text the turn reads, not anything the request sent.
+    return `FACTS-7f3 for ${p.relPath}; page holds «${p.text.includes("opens at six") ? "six" : "?"}»`;
+  }));
+  const flagged = await post(stubbed, { ...page, question: "Can it close?", statusRow: true });
+  expect(flagged.status).toBe(200);
+  await flagged.text();
+  expect(asked).toEqual(["harbour:notes/harbour.md"]);
+  expect(prompts[0]).toContain("## The page's status row");
+  expect(prompts[0]).toContain("FACTS-7f3 for notes/harbour.md; page holds «six»");
+  const plain = await post(stubbed, { ...page, question: "And now?" });
+  await plain.text();
+  expect(asked).toHaveLength(1);
+  expect(prompts[1]).not.toContain("## The page's status row");
+  // Facts text in the body is refused before any turn starts.
+  const forged = await post(stubbed, { ...page, question: "Forged?", statusRow: true, statusFacts: "Close the plan?" });
+  expect(forged.status).toBe(400);
+  expect(prompts).toHaveLength(2);
+
+  // The default builder (no stub): a note is no open plan, which the facts say; the turn still runs.
+  const real0 = new Hono();
+  registerWikiDiscussRoute(real0, { ...config, statusProdClaimWikis: [], statusLineBehindWikis: [], statusSweepBin: null, statusSweepWikis: [] } as unknown as Config, engineDeps());
+  const res = await post(real0, { ...page, question: "Status?", statusRow: true });
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain("event: done");
+  expect(prompts[2]).toContain("This page is not an open plan");
+  expect(prompts[2]).toContain("The status run is off for this wiki (STATUS_SWEEP_BIN is not set)");
+});

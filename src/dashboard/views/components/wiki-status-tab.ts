@@ -3,12 +3,14 @@
  * Pure and DOM-free: `wiki-start-cards.ts` fetches `GET /api/wiki/status`, keeps
  * the row state and sends the writes. One row per open plan: its title (Open the
  * page), its verdicts as chips whose reasons open on demand, its PRs and Jira
- * keys, and four actions: Open the page, Still right, Set status, Copy Jira comment.
+ * keys, and five actions: Open the page, Ask (Discuss on the page, PR 5), Still
+ * right, Set status, Copy Jira comment.
  */
 
 import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
 import { OPEN_PLAN_STATUSES } from "../../../wiki/status-sweep/open-statuses.ts";
 import { escHtml as esc } from "./escape.ts";
+import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
 
 /** What a write or a copy on one row is doing, held by the DOM half. */
 export type StatusRowRun = { phase: "posting" } | { phase: "message"; text: string; tone: "info" | "warn" };
@@ -49,6 +51,13 @@ export function statusRowWritable(r: Pick<StatusRow, "relPath" | "planStatus" | 
 
 /** The statuses Set status offers, the plan lifecycle's. */
 export const SET_STATUS_CHOICES = ["proposed", "ready", "in-flight", "blocked", "shipped", "superseded", "abandoned"] as const;
+
+/** The page's link with `&ask=status` (before any `#`): the reader opens Discuss there about the row. */
+export function statusAskHref(pageHref: string): string {
+  const at = pageHref.indexOf("#");
+  const [base, hash] = at === -1 ? [pageHref, ""] : [pageHref.slice(0, at), pageHref.slice(at)];
+  return `${base}${base.includes("?") ? "&" : "?"}${STATUS_ASK_PARAM}=${STATUS_ASK_VALUE}${hash}`;
+}
 
 const hhmm = (sweptAt: string | null) => (sweptAt && /\d{2}:\d{2}$/.test(sweptAt) ? sweptAt.slice(-5) : null);
 const dm = (d: string | null) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : "?");
@@ -95,6 +104,8 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
     reasons +
     (facts.length ? `<div class="wiki-st-facts">${facts.join("")}</div>` : "") +
     `<div class="wiki-st-acts"><a class="wiki-st-act" href="${href}">Open the page</a>` +
+    // A read-only wiki sends nothing to a model, so its page has no Discuss to ask in.
+    (view.readonly ? "" : `<a class="wiki-st-act" href="${esc(statusAskHref(hrefFor(r.relPath)))}" data-st-ask="${rel}" title="Discuss this plan's status with the wiki agent, on its page">Ask</a>`) +
     `<button type="button" class="wiki-st-act" data-st-still="${rel}"${dis}>Still right</button>` +
     `<select class="wiki-st-act" data-st-set="${rel}" aria-label="Set status"${dis}><option value="" selected>Set status…</option>${options}</select>` +
     (r.jiraComment ? `<button type="button" class="wiki-st-act" data-st-copy="${rel}">Copy Jira comment</button>` : "") +

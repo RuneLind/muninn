@@ -92,6 +92,7 @@ import {
 } from "./wiki-discuss-state.ts";
 import { SEL_CARD_CLASS, hasBox } from "./wiki-selection-menu-model.ts";
 import { reloadIfLive, viewToken } from "./wiki-pane-view.ts";
+import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
 
 const DISCUSS_PATH = "/api/wiki/discuss";
 const CONTINUE_PATH = "/api/wiki/discuss/continue";
@@ -133,6 +134,37 @@ export interface DiscussTabDeps {
 
 let deps: DiscussTabDeps | null = null;
 let enabled = false;
+
+/** A Status row's «Ask» (mimir plan muninn-wiki-status-loop, PR 5): the page
+ *  the address named with `&ask=status`, read once when the module loads
+ *  (before the reader's first history write may drop the query). Its
+ *  whole-page turns carry `statusRow: true` for this document's life; `open`
+ *  is whether the page card is still to be opened for it. */
+const statusAsk: { relPath: string; open: boolean } | null = (() => {
+  try {
+    const q = new URLSearchParams(location.search);
+    const rel = q.get("relPath");
+    return q.get(STATUS_ASK_PARAM) === STATUS_ASK_VALUE && rel ? { relPath: rel, open: true } : null;
+  } catch {
+    return null;
+  }
+})();
+
+/** Whether the page card is to be opened for a Status row's «Ask» on `relPath`;
+ *  true once, and the `ask` parameter is then taken off the address, so a
+ *  reload opens no card (the page's turns still carry the flag). */
+export function takeStatusAskOpen(relPath: string | null): boolean {
+  if (!statusAsk?.open || statusAsk.relPath !== relPath) return false;
+  statusAsk.open = false;
+  try {
+    const u = new URL(location.href);
+    u.searchParams.delete(STATUS_ASK_PARAM);
+    history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+  } catch {
+    /* no history here */
+  }
+  return true;
+}
 /** Every page's discussion this session, by wiki and relPath. */
 const discussions = new Map<string, DiscussionView>();
 let turnSeq = 0;
@@ -428,6 +460,8 @@ async function runTurn(d: DiscussionView, key: string, question: string, passage
     if (passage.edge) body.edge = passage.edge;
   }
   if (d.discussionId) body.discussionId = d.discussionId;
+  // Only the flag: the server builds the row's facts from its stored sweep.
+  if (!passage && !opts.originTurnId && statusAsk?.relPath === d.relPath) body.statusRow = true;
   body.mode = opts.mode ?? "explore";
   body.sentFrom = "card";
   if (opts.originTurnId) body.originTurnId = opts.originTurnId;
