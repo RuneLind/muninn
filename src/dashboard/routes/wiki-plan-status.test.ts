@@ -175,7 +175,7 @@ describe("POST /api/wiki/plan-status", () => {
     expect(line.pageChanged).toBe(false);
   });
 
-  test("still-right on a page with no status_date: «A line is behind» names the line where it is now", async () => {
+  test("still-right on a page with no status_date: «A line is behind» gives the line of the page as swept", async () => {
     const noDate = ["---", "title: No date", "plan_status: blocked", "owns: [TEST-501]", "---", "", "# No date", "", "app #13 er åpen.", ""].join("\n");
     const fx = JSON.parse(await readFile(FIXTURE, "utf8")) as { meta: Record<string, unknown>; report: Record<string, unknown>[] };
     const base = fx.report.find((r) => r.page === "plans/line-says.mdx")!;
@@ -187,9 +187,19 @@ describe("POST /api/wiki/plan-status", () => {
     expect(await reason()).toStartWith("L9 says app#13 is «open»");
     const res = await s.post({ relPath: "plans/no-date.mdx", action: "still-right", baseHash: sha256(noDate) });
     expect(res.status).toBe(200);
-    const after = await s.page("plans/no-date.mdx");
-    expect(after.split("\n")[9]).toBe("app #13 er åpen.");
-    expect(await reason()).toStartWith("L10 says app#13 is «open»");
+    // The status values are no longer the swept ones: the number is said as the sweep's, until the next sweep.
+    expect(await reason()).toStartWith("L9 of the page as swept says app#13 is «open»");
+  });
+
+  test("an empty status_date line the sweep read as \"\" leaves the swept line current", async () => {
+    const empty = ["---", "title: Empty date", "plan_status: blocked", "status_date:", "owns: [TEST-501]", "---", "", "# Empty date", "", "app #13 er åpen.", "app #13 again.", ""].join("\n");
+    const fx = JSON.parse(await readFile(FIXTURE, "utf8")) as { meta: Record<string, unknown>; report: Record<string, unknown>[] };
+    const base = fx.report.find((r) => r.page === "plans/line-says.mdx")!;
+    const swept = { ...base, page: "plans/empty-date.mdx", status_date: "", contentHash: contentHash(empty), flags: [{ kind: "line-says", text: "unread", line: 10, key: null, pr: "example/app#13", says: "open" }] };
+    const s = await setup({ result: { ...fx, report: [swept] } });
+    await writeFile(path.join(s.root, "plans/empty-date.mdx"), empty);
+    const row = (await s.list()).body.rows.find((r) => r.relPath === "plans/empty-date.mdx")!;
+    expect(row.verdicts.find((v) => v.id === "line-behind")?.reason).toStartWith("L10 says app#13 is «open»");
   });
 
   test("set-status sets plan_status and status_date; the closed plan leaves the list", async () => {

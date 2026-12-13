@@ -46,22 +46,30 @@ describe("one test per table row", () => {
     expect(ids(r)).toContain("jira-done");
     expect(ids(r)).not.toContain("close-plan");
   });
+  // The fixture row's page: L11 names app#13; swept with plan_status blocked, status_date 2026-12-01, no status_note.
+  const LINE_PAGE = ["---", "title: x", "plan_status: blocked", "status_date: 2026-12-01", "owns: [TEST-501]", "---", "", "# x", "", "", "app #13 er åpen.", "app #13 again.", ""];
+  const lineReason = (r: Row, lines: string[] | null, note: string | null = null) =>
+    planVerdicts(r, { ...asSwept(r), statusNote: note, pageLines: lines }, KODE).verdicts.find((v) => v.id === "line-behind")!.reason;
   test("A line is behind: a line-says flag, the page unchanged", () => {
-    const r = row("line-says");
-    const v = planVerdicts(r, asSwept(r), KODE).verdicts.find((x) => x.id === "line-behind")!;
-    expect(v.reason).toBe("L11 says app#13 is «open», which its PR state contradicts");
+    expect(lineReason(row("line-says"), LINE_PAGE)).toBe("L11 says app#13 is «open», which its PR state contradicts");
   });
-  test("A line is behind: a status key the sweep did not see moves the line, when the moved line names the PR", () => {
-    const r = row("line-says"); // L11, swept with plan_status and status_date, no status_note
-    const page = ["---", "title: x", "plan_status: blocked", "status_date: 2026-12-01", "status_note: added", "owns: [TEST-501]", "---", "", "# x", "", "", "app #13 er åpen.", ""];
-    const reason = (lines: string[]) => planVerdicts(r, { ...asSwept(r), pageLines: lines }, KODE).verdicts.find((v) => v.id === "line-behind")!.reason;
-    expect(reason(page)).toBe("L12 says app#13 is «open», which its PR state contradicts");
-    // The moved line does not name the PR: the swept number, said as such.
-    expect(reason(page.map((l) => l.replace("#13", "#14")))).toBe("L11 of the page as swept says app#13 is «open», which its PR state contradicts");
-    // A key the sweep saw is gone now: one line up.
-    const noDate = page.filter((l) => !l.startsWith("status_date") && !l.startsWith("status_note"));
-    expect(noDate[9]).toBe("app #13 er åpen.");
-    expect(reason(noDate)).toBe("L10 says app#13 is «open», which its PR state contradicts");
+  test("A line is behind: the swept line is shown as current only while the status values are the swept ones", () => {
+    const r = row("line-says");
+    const asSweptLine = "L11 of the page as swept says app#13 is «open», which its PR state contradicts";
+    // Still right moved the date: the frontmatter is not the one the sweep saw.
+    expect(lineReason(r, LINE_PAGE.map((l) => l.replace("2026-12-01", "2026-12-12")))).toBe(asSweptLine);
+    // A status_note added (one line more), and a page that could not be read.
+    expect(lineReason(r, [...LINE_PAGE.slice(0, 5), "status_note: added", ...LINE_PAGE.slice(5)], "added")).toBe(asSweptLine);
+    expect(lineReason(r, null)).toBe(asSweptLine);
+    // An empty status_note is the sweep's absent one; the date written in double quotes reads the same.
+    expect(lineReason(r, [...LINE_PAGE.slice(0, 5), "status_note:", ...LINE_PAGE.slice(5)], "")).toBe("L11 says app#13 is «open», which its PR state contradicts");
+    expect(lineReason(r, LINE_PAGE.map((l) => l.replace("status_date: 2026-12-01", 'status_date: "2026-12-01"')))).toBe("L11 says app#13 is «open», which its PR state contradicts");
+  });
+  test("A line is behind: an empty status_date line is the sweep's \"\", not a line it missed", () => {
+    const r = { ...row("line-says"), status_date: "" };
+    for (const empty of ["status_date:", 'status_date: ""', "status_date : 2026-12-01"]) {
+      expect(lineReason(r, LINE_PAGE.map((l) => (l === "status_date: 2026-12-01" ? empty : l)))).toBe("L11 says app#13 is «open», which its PR state contradicts");
+    }
   });
   test("Prod claim to check: a prod-claim flag, the note unchanged, the wiki opted in", () => {
     const r = row("prod-claim");

@@ -31,8 +31,9 @@
  *
  * A merged PR counts for an own key ({@link prCountsFor}, shared with the Copy
  * Jira comment): with one own key, every merged PR; with two or more, a PR whose
- * title carries the key (`titleCarriesKey`); a title carrying no own key counts
- * for none, and a PR with no title «might» count for each.
+ * title names the key in full ({@link titleNamesKey}: its project in any case,
+ * `-`, its number, no letter, digit or `_` on either side); a title naming no
+ * own key counts for none, and a PR with no title «might» count for each.
  *
  * Rule J, «Jira is behind», checked in this order (first match decides):
  * 1. Jira off → off. 2. No Jira rows → unknown. 3. No own key → no.
@@ -58,7 +59,10 @@
  * Rule L, «A line is behind»: 1. The wiki not in `STATUS_LINE_BEHIND_WIKIS` →
  * off (the plan shows it only where a hand check found no false row). 2. No
  * flags list → unknown. 3. No `line-says` flag → no. 4. Either content hash
- * missing → unknown. 5. Hash changed → hidden. 6. Else yes, naming each line.
+ * missing → unknown. 5. Hash changed → hidden. 6. Else yes, naming each line:
+ * `L<n>` when the page's `plan_status`, `status_date` and `status_note` are the
+ * swept ones as the sweep reads them ({@link statusValuesAsSwept}), else
+ * `L<n> of the page as swept`.
  *
  * Rule Q, «Quiet»: 1. Current status not in-flight → no. 2. Another verdict yes
  * or hidden → no. 3. No `status_date` → unknown. 4. `status_date` 30 days old or
@@ -96,7 +100,7 @@ export interface CurrentHalf {
   /** Decoded as the sweep decodes it (`decodedStatusNote`); null when absent. */
   statusNote: string | null;
   contentHash: string | null;
-  /** The page's lines as read now (BOM dropped, LF): «A line is behind» moves a swept line number by them. */
+  /** The page's lines as read now (BOM dropped, LF): «A line is behind» reads its status values from them. */
   pageLines?: readonly string[] | null;
 }
 
@@ -182,17 +186,23 @@ function mergedPrs(swept: Obj): MergedPr[] | { unknown: string } {
 const ownRows = (rows: JiraRow[]) => rows.filter((r) => OWN_SOURCES.has(r.source));
 const statusWords = (r: JiraRow) => `${r.key} «${r.status}»`;
 
-/** `titleCarriesKey` (sweep-lib.ts): the key's number as a whole number in the title. */
+/** `titleCarriesKey` (sweep-lib.ts): the key's number as a whole number in the title. «PR not on the page» only, whose hits the sweep's key search already chose. */
 export function titleCarriesKey(title: string, key: string): boolean {
   const n = key.match(/-(\d+)$/)?.[1];
   return !!n && new RegExp(`(?<![0-9A-Za-z_])${n}(?![0-9A-Za-z_])`).test(title);
+}
+
+/** The title names `key` in full: the project in any case, `-`, the number, with the sweep's `keyRe` edges. A key of another shape is named by no title. */
+export function titleNamesKey(title: string, key: string): boolean {
+  const m = key.match(/^([A-Za-z][A-Za-z0-9]*)-([0-9]+)$/);
+  return !!m && new RegExp(`(?<![A-Za-z0-9_])${m[1]}-${m[2]}(?![A-Za-z0-9_])`, "i").test(title);
 }
 
 /** Does a merged PR count for own key `key`, of `ownCount` own keys? The header's attribution rule. */
 export function prCountsFor(title: string | null, key: string, ownCount: number): "yes" | "no" | "maybe" {
   if (ownCount === 1) return "yes";
   if (title === null) return "maybe";
-  return titleCarriesKey(title, key) ? "yes" : "no";
+  return titleNamesKey(title, key) ? "yes" : "no";
 }
 
 /** The swept flags of one kind, or null when the field is missing. */
@@ -235,31 +245,33 @@ function closeRule(want: "own" | "fallback") {
   };
 }
 
-const STATUS_KEYS = ["plan_status", "status_date", "status_note"] as const;
+/** A frontmatter scalar as the sweep's `splitFrontmatter` reads it (sweep-lib.ts): undefined when absent. */
+export function sweepScalar(text: string, key: string): string | undefined {
+  if (!text.startsWith("---\n")) return undefined;
+  const end = text.indexOf("\n---", 4);
+  if (end < 0) return undefined;
+  let value: string | undefined;
+  for (const line of text.slice(4, end).split("\n")) {
+    const m = line.match(/^([A-Za-z_][\w-]*):\s?(.*)$/);
+    if (m && m[1] === key) value = m[2]!.trim().replace(/^"(.*)"$/, "$1");
+  }
+  return value;
+}
 
 /**
- * Where swept line `line` is now, or null when that cannot be shown. With the content hash unchanged, the
- * page differs from the swept one only in its status-key lines, all in the frontmatter above any flagged
- * line. The sweep's row says which keys the swept page had (`status_date` is `""` when it had none); a key
- * in both is taken to span the same lines, one the sweep saw and the page lost as one line. A moved line
- * counts only when it names the flag's PR number.
+ * Are the page's status values the swept ones, as the sweep reads them? With the content hash unchanged
+ * too, the page then has the frontmatter the sweep saw, unless a status line was reformatted with every
+ * value kept. An absent key and an empty value are one (the sweep writes `status_date: ""` for both); a
+ * swept value that is not a string, or a page that could not be read, is «not the same».
  */
-function lineNow(line: number, swept: Obj, cur: CurrentHalf, pr: string | null): number | null {
-  const lines = cur.pageLines;
-  let shift = 0;
-  if (lines) {
-    const close = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
-    for (const key of STATUS_KEYS) {
-      const re = new RegExp(`^${key}[ \\t]*:`);
-      const now = close < 0 ? 0 : lines.slice(1, close).filter((l) => re.test(l)).length;
-      const had = typeof swept[key] === "string" && (key !== "status_date" || swept[key] !== "");
-      shift += now - (had ? now || 1 : 0);
-    }
-  }
-  if (shift === 0) return line;
-  const n = pr?.match(/#(\d+)$/)?.[1];
-  const text = lines?.[line + shift - 1];
-  return n && text !== undefined && new RegExp(`(?<![0-9])${n}(?![0-9])`).test(text) ? line + shift : null;
+function statusValuesAsSwept(swept: Obj, cur: CurrentHalf): boolean {
+  if (!cur.pageLines) return false;
+  const text = cur.pageLines.join("\n");
+  const now = { plan_status: sweepScalar(text, "plan_status"), status_date: sweepScalar(text, "status_date"), status_note: cur.statusNote ?? undefined };
+  return (["plan_status", "status_date", "status_note"] as const).every((k) => {
+    const before = swept[k] === undefined ? "" : swept[k];
+    return typeof before === "string" && before === (now[k] ?? "");
+  });
 }
 
 const SAYS: Record<string, string> = { open: "open", merged: "merged", "not-in-prod": "not in prod" };
@@ -276,11 +288,11 @@ export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: Dec
     const changed = pageChanged(swept, cur);
     if (changed === null) return { kind: "unknown", reason: "no content hash to tell whether the page changed since the sweep" };
     if (changed) return { kind: "hidden", by: "page" };
+    const current = statusValuesAsSwept(swept, cur);
     const parts = flags.map((f) => {
       const pr = str(f.pr);
       const says = SAYS[str(f.says) ?? ""] ?? str(f.says) ?? "?";
-      const at = typeof f.line === "number" ? lineNow(f.line, swept, cur, pr) : null;
-      const where = typeof f.line !== "number" ? "a line" : at === null ? `L${f.line} of the page as swept` : `L${at}`;
+      const where = typeof f.line !== "number" ? "a line" : current ? `L${f.line}` : `L${f.line} of the page as swept`;
       return `${where} says ${pr ? `${shortPrId(pr)} is ` : ""}«${says}»`;
     });
     return { kind: "yes", reason: `${parts.join("; ")}, which its PR state contradicts` };

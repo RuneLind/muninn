@@ -7,6 +7,7 @@
  * behind»), Q («Quiet») and D (the `status_date` the Status tab reads) too.
  */
 import { expect, test } from "bun:test";
+import { decodedStatusNote } from "./page-hash.ts";
 import { jiraCommentText, sweptJira, sweptPrs } from "./status-row.ts";
 import { VERDICT_TABLE, planVerdicts, type CurrentHalf, type VerdictContext } from "./verdicts.ts";
 import { statusListFor, type PlanStatusDeps } from "../../dashboard/routes/wiki-plan-status.ts";
@@ -29,9 +30,16 @@ const DONE = new Set(["Ferdig", "Lukket", "Produksjonsatt"]);
 const STATUSES = [undefined, "?", "Ferdig", "Under utvikling"] as const;
 /** Missing; before both merges; on PR 1's day; between; on PR 2's day; after both. */
 const CHANGED = [undefined, "2026-12-01", "2026-12-03", "2026-12-05", "2026-12-07", "2026-12-09"] as const;
-const TITLES = { A: `${A}: first part`, B: `${B} second part`, both: `${A} og ${B}`, neither: "Rydd opp 110 og 120", missing: undefined } as const;
+const TITLES = {
+  A: `${A}: first part`, B: `${B} second part`, both: `${A} og ${B}`, neither: "Rydd opp 110 og 120", missing: undefined,
+  // Titles that carry a key's number but not the key, or the key in another form.
+  version: "Bump lib to 2.11", hash: "Follow-up to #12", other: "ABC-11 in another project", prefixed: "XTEST-12 is not it",
+  lower: "test-12 in lower case", end: "Last part of TEST-11",
+} as const;
 type TitleId = keyof typeof TITLES;
 const TITLE_IDS = Object.keys(TITLES) as TitleId[];
+/** The titles Facts moved runs over: it reads no title, so the attribution titles only grow its table. */
+const BASE_TITLE_IDS: TitleId[] = ["A", "B", "both", "neither", "missing"];
 
 interface Key {
   key: string;
@@ -56,17 +64,18 @@ function keyCases(): KeysCase[] {
     out.push([{ key: A, status: s1, changed: c1 }, { key: B, status: s2, changed: c2 }]);
   return out;
 }
-function prCases(): PrsCase[] {
+function prCases(titleIds: readonly TitleId[]): PrsCase[] {
   const out: PrsCase[] = [null, []];
-  for (const t of TITLE_IDS) out.push([{ n: 1, state: "MERGED", day: "2026-12-03", title: t }]);
-  for (const t1 of TITLE_IDS) for (const t2 of TITLE_IDS)
+  for (const t of titleIds) out.push([{ n: 1, state: "MERGED", day: "2026-12-03", title: t }]);
+  for (const t1 of titleIds) for (const t2 of titleIds)
     out.push([{ n: 1, state: "MERGED", day: "2026-12-03", title: t1 }, { n: 2, state: "MERGED", day: "2026-12-07", title: t2 }]);
   out.push([{ n: 3, state: "MERGED", day: undefined, title: "A" }]); // merged, no merge day
   out.push([{ n: 4, state: "OPEN", day: undefined, title: "both" }]); // not merged: no fact
   return out;
 }
 const KEY_CASES = keyCases();
-const PR_CASES = prCases();
+const PR_CASES = prCases(TITLE_IDS);
+const FACTS_PR_CASES = prCases(BASE_TITLE_IDS);
 
 function sweptRow(keys: KeysCase, prs: PrsCase, extra: Row = {}): Row {
   const r: Row = { page: "plans/x.mdx", contentHash: "h", status_note: "", flags: [], untracked: [], ...extra };
@@ -90,9 +99,13 @@ const cur = (statusDate: string | null, contentHash: string | null = "h"): Curre
 const ctx = (jiraOn: boolean, lineBehindOn = false): VerdictContext => ({ jiraOn, prodClaimOn: false, lineBehindOn, today: "2026-12-12" });
 
 // ── the oracles: the header's rules, encoded on their own ────────────────────
+/** The title names the key in full: any case, with no letter, digit or `_` right before or after it. */
 const carries = (title: string, key: string) => {
-  const n = key.split("-")[1]!;
-  return (` ${title} `).split(/[^0-9A-Za-z_]+/).includes(n);
+  const t = title.toLowerCase();
+  const k = key.toLowerCase();
+  const word = (c: string | undefined) => c !== undefined && "abcdefghijklmnopqrstuvwxyz0123456789_".includes(c);
+  for (let i = t.indexOf(k); i >= 0; i = t.indexOf(k, i + 1)) if (!word(t[i - 1]) && !word(t[i + k.length])) return true;
+  return false;
 };
 const merged = (prs: Pr[]) => prs.filter((p) => p.state === "MERGED");
 /**
@@ -203,13 +216,13 @@ test("Jira is behind: every cell of Jira on/off × Jira rows × own keys' status
     const got = VERDICT_TABLE["jira-behind"]({ swept: sweptRow(keys, prs), cur: cur("2026-11-01"), ctx: ctx(jiraOn) }) as { kind: string; reason?: string };
     check(`jira ${jiraOn ? "on" : "off"} ${keysLabel(keys)} ${prsLabel(prs)}`, jiraBehindWant(jiraOn, keys, prs), got, r.red);
   }
-  expect(r.cells).toBe(2 * 602 * 34);
+  expect(r.cells).toBe(2 * 602 * 136);
   report("Jira is behind", r);
 });
 
 test("Facts moved: every cell of Jira on/off × Jira rows × own keys × merged PRs × status_date", () => {
   const r: Result = { cells: 0, red: [] };
-  for (const jiraOn of [true, false]) for (const keys of KEY_CASES) for (const prs of PR_CASES) for (const sd of [null, "2026-11-01", "2026-12-04", "2026-12-31"]) {
+  for (const jiraOn of [true, false]) for (const keys of KEY_CASES) for (const prs of FACTS_PR_CASES) for (const sd of [null, "2026-11-01", "2026-12-04", "2026-12-31"]) {
     r.cells++;
     const got = VERDICT_TABLE["facts-moved"]({ swept: sweptRow(keys, prs), cur: cur(sd), ctx: ctx(jiraOn) }) as { kind: string; reason?: string };
     check(`jira ${jiraOn ? "on" : "off"} ${keysLabel(keys)} ${prsLabel(prs)} status_date ${sd ?? "∅"}`, factsMovedWant(jiraOn, keys, prs, sd), got, r.red);
@@ -227,7 +240,7 @@ test("Copy Jira comment: every cell of Jira rows × own keys × merged PRs and t
     const got = commentGot(jiraCommentText("T", sweptPrs(swept), sweptJira(swept)));
     if (JSON.stringify([...want]) !== JSON.stringify([...got])) r.red.push(`${keysLabel(keys)} ${prsLabel(prs)}: want ${JSON.stringify([...want])}, got ${JSON.stringify([...got])}`);
   }
-  expect(r.cells).toBe(602 * 34);
+  expect(r.cells).toBe(602 * 136);
   report("Copy Jira comment", r);
 });
 
@@ -270,25 +283,55 @@ const L_FLAGS: Record<LFlags, Row[] | undefined> = {
   one: [{ kind: "line-says", text: "x", line: 10, key: null, pr: "example/app#21", says: "open" }],
   two: [{ kind: "line-says", text: "x", line: 10, key: null, pr: "example/app#21", says: "open" }, { kind: "line-says", text: "x", line: 12, key: null, pr: "example/app#22", says: "merged" }],
 };
-function lineBehindWant(on: boolean, f: LFlags, sweptHash: string | null, curHash: string | null): Want {
+/**
+ * The swept status values and the page's status lines now. `same`: the values are the same as the sweep
+ * reads them (`key:` then the rest trimmed, one pair of `"` off, the last repeat wins; a `key :` line is not
+ * read; an absent key and an empty value are one; a swept value that is not a string compares with nothing).
+ * `null` lines: the page could not be read.
+ */
+interface LStatus { swept: Row; fm: string[] | null; same: boolean }
+const L_STATUS: Record<string, LStatus> = {
+  same: { swept: { plan_status: "in-flight", status_date: "2026-12-01", status_note: "n" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note: n"], same: true },
+  "date-added": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date: 2026-12-12"], same: false },
+  "date-empty": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date:"], same: true },
+  "date-empty-quoted": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", 'status_date: ""'], same: true },
+  "date-blank-colon": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date : 2026-12-01"], same: true },
+  "date-double-quoted": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", 'status_date: "2026-12-01"'], same: true },
+  "date-single-quoted": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: '2026-12-01'"], same: false },
+  "date-comment": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01 # by hand"], same: false },
+  "date-repeated": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-11-01", "status_date: 2026-12-01"], same: true },
+  "note-longer": { swept: { plan_status: "in-flight", status_date: "2026-12-01", status_note: "a\n" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note: |", "  a", "  b"], same: false },
+  "note-absent-vs-empty": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note:"], same: true },
+  "status-changed": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: blocked", "status_date: 2026-12-01"], same: false },
+  "swept-date-not-string": { swept: { plan_status: "in-flight", status_date: 5 }, fm: ["plan_status: in-flight"], same: false },
+  "no-page": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: null, same: false },
+};
+/** Every body line names both flags' PRs, so a line number moved by any count still finds its PR there. */
+const lPage = (fm: string[]) => ["---", "title: P", ...fm, "---", ...Array.from({ length: 20 }, () => "app #21 og #22 er åpne.")];
+function lineBehindWant(on: boolean, f: LFlags, sweptHash: string | null, curHash: string | null, same: boolean): Want {
   if (!on) return { kind: "off" };
   if (f === "missing") return { kind: "unknown" };
   if (f === "none" || f === "other") return { kind: "no" };
   if (!sweptHash || !curHash) return { kind: "unknown" };
   if (sweptHash !== curHash) return { kind: "hidden" };
-  return { kind: "yes", names: f === "two" ? ["L10", "L12"] : ["L10"] };
+  const at = (n: number) => (same ? `L${n} says` : `L${n} of the page as swept says`);
+  return { kind: "yes", names: f === "two" ? [at(10), at(12)] : [at(10)] };
 }
 
-test("A line is behind: every cell of the wiki gate × flags × swept and current content hash", () => {
+test("A line is behind: every cell of the wiki gate × flags × swept and current content hash × status lines then and now", () => {
   const r: Result = { cells: 0, red: [] };
-  for (const on of [true, false]) for (const f of Object.keys(L_FLAGS) as LFlags[]) for (const sh of ["h", null]) for (const ch of ["h", "h2", null]) {
+  for (const on of [true, false]) for (const f of Object.keys(L_FLAGS) as LFlags[]) for (const sh of ["h", null]) for (const ch of ["h", "h2", null]) for (const [sid, st] of Object.entries(L_STATUS)) {
     r.cells++;
     const swept = sweptRow(null, [], { flags: L_FLAGS[f] });
+    delete swept.status_note;
+    Object.assign(swept, st.swept);
     if (sh === null) delete swept.contentHash;
-    const got = VERDICT_TABLE["line-behind"]({ swept, cur: cur("2026-12-01", ch), ctx: ctx(false, on) }) as { kind: string; reason?: string };
-    check(`gate ${on ? "on" : "off"} flags ${f} swept ${sh ?? "∅"} cur ${ch ?? "∅"}`, lineBehindWant(on, f, sh, ch), got, r.red);
+    const lines = st.fm && lPage(st.fm);
+    const c: CurrentHalf = { ...cur("2026-12-01", ch), statusNote: lines ? (decodedStatusNote(lines.join("\n")) ?? null) : null, pageLines: lines };
+    const got = VERDICT_TABLE["line-behind"]({ swept, cur: c, ctx: ctx(false, on) }) as { kind: string; reason?: string };
+    check(`gate ${on ? "on" : "off"} flags ${f} swept ${sh ?? "∅"} cur ${ch ?? "∅"} status ${sid}`, lineBehindWant(on, f, sh, ch, st.same), got, r.red);
   }
-  expect(r.cells).toBe(2 * 5 * 2 * 3);
+  expect(r.cells).toBe(2 * 5 * 2 * 3 * 14);
   report("A line is behind", r);
 });
 
