@@ -268,3 +268,17 @@ describe("the fold's storage, every state", () => {
     }
   }
 });
+
+describe("a page in a plan's folder that the map does not list (#987)", () => {
+  // The rail folds such a page under the plan's effort; the card's tree lists
+  // map pages only, so the card must not claim the page (review of #987).
+  test("gets no effort card", () => {
+    const child = page("plans/b/kontroll/r1.md", "Report");
+    const html = headCardHtml(input({ page: child, pages: [...PAGES, child] }));
+    expect(html).not.toContain("wiki-hc-line");
+  });
+
+  test("a map-listed page still gets its card (the assertion can fail)", () => {
+    expect(headCardHtml(input())).toContain("wiki-hc-line");
+  });
+});

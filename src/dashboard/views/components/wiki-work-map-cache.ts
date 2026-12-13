@@ -137,7 +137,7 @@ export function railEffortsIndex(
     return null;
   }
   if (railEffortMemo?.map !== map || railEffortMemo.pages !== pages) {
-    railEffortMemo = { map, pages, index: railEffortIndex(map, pages, now) };
+    railEffortMemo = { map, pages, index: railEffortIndex(map, pages, now, { folders: true }) };
   }
   return railEffortMemo.index;
 }

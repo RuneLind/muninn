@@ -5,7 +5,8 @@
  * Activity rows by it; this module owns no layout.
  */
 
-import { isThemeMap, joinWorkMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
+import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinablePage } from "../../../wiki/work-map/join.ts";
+import { declaredEffortOf } from "../../../wiki/work-map/ids.ts";
 import type { WorkSurfaceKind } from "../../../wiki/work-map/kind.ts";
 import type { EffortState } from "../../../wiki/work-map/schema.ts";
 import type { ThemeState } from "../../../wiki/work-map/theme-schema.ts";
@@ -254,9 +255,15 @@ export function effortsOn(openFolds: readonly string[], hasMap: boolean): boolea
  * nest). A page two efforts list belongs to the first one in map order, so a
  * page sits in one fold.
  */
-export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], now: number): Map<string, RailEffort> {
+export function railEffortIndex(
+  map: AnyWorkMap,
+  pages: readonly WikiListing[],
+  now: number,
+  opts: { folders?: boolean } = {},
+): Map<string, RailEffort> {
   const out = new Map<string, RailEffort>();
   const themes = isThemeMap(map);
+  const lineage = new Map<RailEffort, Map<string, string>>();
   for (const e of joinWorkMap(map, pages, now).efforts) {
     const roles = new Map<string, string>();
     const needs = effortNeedItems(map.needsYou, e.id).map((n) => n.key);
@@ -278,6 +285,43 @@ export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], 
       mapOrder.set(key, i);
       if (p.derivedFrom !== undefined) derivedFrom.set(key, normalizeRel(p.derivedFrom));
     });
+    lineage.set(effort, derivedFrom);
+  }
+  // `folders` (the rail only, a work map only): a page no effort lists, in a
+  // folder named after a page one does (`plans/<stem>/…` beside
+  // `plans/<stem>.mdx`), joins that page's effort, derived from it. Without
+  // this, 131 unlisted control reports filled melosys-kode-wiki's 10 Activity
+  // rows on 2026-12-13 and no fold formed. The head card leaves it off: its
+  // tree lists the map's pages only. A page whose `effort:` names another
+  // effort the map knows, live or retired, stays out of the folder: it stays
+  // wherever the join left it, which may be no effort. One naming the
+  // owner's effort, or a slug the map does not know, takes the folder's
+  // effort.
+  if (!opts.folders || themes) return out;
+  const listed = new Map(out);
+  const known = new Set([...(map.efforts ?? []).map((e) => e.id), ...(map.retired ?? []).map((r) => r.id)]);
+  for (const p of pages) {
+    const key = normalizeRel(p.relPath);
+    if (out.has(key)) continue;
+    const owner = folderOwner(key, listed);
+    if (!owner) continue;
+    const effort = listed.get(owner)!;
+    const declared = declaredEffortOf(p as JoinablePage);
+    if (declared !== undefined && declared !== effort.id && known.has(declared)) continue;
+    out.set(key, effort);
+    lineage.get(effort)!.set(key, owner);
   }
   return out;
+}
+
+const OWNER_EXTS = [".mdx", ".md", ".html"];
+
+/** The nearest map-listed page whose stem names one of `key`'s folders. */
+function folderOwner(key: string, listed: ReadonlyMap<string, RailEffort>): string | undefined {
+  const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  for (let dir = parent(key); dir; dir = parent(dir)) {
+    const hit = OWNER_EXTS.map((ext) => dir + ext).find((k) => listed.has(k));
+    if (hit) return hit;
+  }
+  return undefined;
 }
