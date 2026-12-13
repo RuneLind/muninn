@@ -208,6 +208,21 @@ describe("the wiki read slice under nais", () => {
     }
   });
 
+  test("the fag quiz's verdict POST, export and confirm are registered with the answers, on nais and default (P2)", async () => {
+    for (const profile of ["nais", "default"] as const) {
+      const app = build(profile);
+      for (const [method, path] of [
+        ["POST", "/api/wiki/quiz/verdict"],
+        ["GET", "/api/wiki/quiz/export"],
+        ["POST", "/api/wiki/quiz/export/confirm"],
+      ] as const) {
+        expect(`${profile} ${method} ${path} → ${app.routes.some((x) => x.method === method && x.path === path)}`).toBe(`${profile} ${method} ${path} → true`);
+      }
+    }
+    const res = await build("nais").request("/api/wiki/quiz/verdict", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(400);
+  });
+
   test("…and ANSWER on nais — a handler runs, not Hono's 404", async () => {
     const app = build("nais");
     expect((await app.request("/api/wiki/answers")).status).toBe(400);

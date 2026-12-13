@@ -4,6 +4,7 @@ import {
   type WikiAnswerRetentionCounts,
   type WikiAnswerRetentionWindows,
 } from "../db/wiki-answers.ts";
+import { sweepWikiQuizVerdictRetention, type WikiQuizVerdictRetentionCounts } from "../db/wiki-quiz-verdicts.ts";
 import { getLog } from "../logging.ts";
 import { createLoop, settleWithin, type LoopHandle } from "../utils/loop.ts";
 
@@ -40,6 +41,28 @@ export async function runAnswerRetentionSweep(
   return counts;
 }
 
+/**
+ * The fag quiz's verdicts on the same two windows (plan muninn-fag-quiz, P2,
+ * D6), in the same hourly run, after the answers. One line, counts only. A
+ * failure is logged and swallowed: the answers' half has run, and the next
+ * tick tries again.
+ */
+export async function runQuizVerdictRetentionSweep(
+  windows: WikiAnswerRetentionWindows,
+  sweep: (w: WikiAnswerRetentionWindows, now: number) => Promise<WikiQuizVerdictRetentionCounts> = sweepWikiQuizVerdictRetention,
+): Promise<WikiQuizVerdictRetentionCounts | null> {
+  try {
+    const counts = await sweep(windows, Date.now());
+    if (counts.exported + counts.unexported > 0) {
+      log.info("Quiz verdict retention deleted {exported} exported, {unexported} unexported verdict(s)", { ...counts });
+    }
+    return counts;
+  } catch (err) {
+    log.warn("Quiz verdict retention failed ({errorClass})", { errorClass: err instanceof Error ? err.constructor.name : typeof err });
+    return null;
+  }
+}
+
 const ruleText = (days: number | null, set: (n: number) => string, rule: string) => (days == null ? `${rule} rule off` : set(days));
 
 /** The boot lines, for `src/index.ts` to log once logging is up: one info line
@@ -56,6 +79,7 @@ export function answerRetentionBootLines(r: WikiAnswerRetention): { info: string
       ruleText(r.exportedDays, (n) => `exported answers deleted ${n} day(s) after export`, "exported"),
       ruleText(r.unexportedDays, (n) => `unexported answers deleted ${n} day(s) after their latest version`, "unexported"),
       "redacted answers deleted at the next sweep",
+      "fag quiz verdicts on the same windows",
     ].join("; ");
   return { info, warnings };
 }
@@ -70,7 +94,12 @@ let loop: LoopHandle | null = null;
  *  a restart never un-stops a sweep still in flight (`createLoop`). `opts` is for tests. */
 export function startAnswerRetentionSweep(
   windows: WikiAnswerRetentionWindows,
-  opts: { sweep?: typeof sweepWikiAnswerRetention; firstDelayMs?: number; intervalMs?: number } = {},
+  opts: {
+    sweep?: typeof sweepWikiAnswerRetention;
+    quizSweep?: Parameters<typeof runQuizVerdictRetentionSweep>[1];
+    firstDelayMs?: number;
+    intervalMs?: number;
+  } = {},
 ): boolean {
   if (loop && !loop.state().stopped) return true;
   if (windows.exportedDays == null && windows.unexportedDays == null) return false;
@@ -80,7 +109,11 @@ export function startAnswerRetentionSweep(
     firstDelayMs: opts.firstDelayMs ?? ANSWER_RETENTION_FIRST_DELAY_MS,
     log,
     after: loop,
-    run: (signal) => runAnswerRetentionSweep(windows, opts.sweep, () => signal.aborted),
+    run: async (signal) => {
+      const counts = await runAnswerRetentionSweep(windows, opts.sweep, () => signal.aborted);
+      if (!signal.aborted) await runQuizVerdictRetentionSweep(windows, opts.quizSweep);
+      return counts;
+    },
   });
   loop.start();
   return true;

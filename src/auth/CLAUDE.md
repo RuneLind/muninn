@@ -1028,12 +1028,13 @@ is the one surface the user zone is written around.
    script and stylesheet `/wiki/assets/:file` — a one-segment pattern, never a
    prefix — and
    `/api/wiki/{pages,page,page/provenance,related,decision-chain,ref,html,graph,areas,quiz}`, GET/HEAD only; `areas` serves an areas map without the owner's «Without me» name; `quiz` filters the fag quiz's bank for the viewer's answer groups on the server),
-   plus the slice's one write: GET/HEAD and POST on the exact path
+   plus the slice's writes: GET/HEAD and POST on the exact path
    `/api/wiki/answers` (`WIKI_READ_SLICE_METHOD_ENTRIES` — rows of `{methods,
-   path}`, the deny list's shape read the other way; answer cards PR 5). The
-   export, its confirm and the redact under `/api/wiki/answers/*` are exact-path
-   misses, so they stay default-deny, and PUT/DELETE/OPTIONS on the answers path
-   too. The zone middleware is told at mount (`createZoneMiddleware(auth, { wikiReadSlice
+   path}`, the deny list's shape read the other way; answer cards PR 5), and
+   POST on `/api/wiki/quiz/verdict` (fag quiz P2; the handler refuses a viewer
+   in no answer group). The exports, their confirms and the redact under
+   `/api/wiki/answers/*` and `/api/wiki/quiz/export*` are exact-path misses, so
+   they stay default-deny, and PUT/DELETE/OPTIONS on those paths too. The zone middleware is told at mount (`createZoneMiddleware(auth, { wikiReadSlice
    })`, from `servesWikiReadSliceOnly`); on a default-profile instance those
    paths stay admin, because there they are the operator's reader over every
    registered wiki with the host path in the page.

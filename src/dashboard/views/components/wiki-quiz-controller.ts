@@ -3,6 +3,8 @@
  * The fag quiz's DOM glue (plan muninn-fag-quiz, P1): the listing's word on
  * whether this wiki has a bank, the one `GET /api/wiki/quiz` per wiki, the
  * `?quiz=1` pane, the rail's «Quiz» link, and Øv's score in localStorage (D7).
+ * P2: Kontroll's verdicts and «fag must decide» picks are saved as they are
+ * given (`POST /api/wiki/quiz/verdict`), and the GET's `mine` seeds them on load.
  * The markup is `wiki-quiz.ts`.
  *
  * Importing this module runs nothing. The shell calls {@link initQuiz} at boot
@@ -25,6 +27,8 @@ import {
   type QuizBody,
   type QuizFetchState,
   type QuizMode,
+  type QuizQuestionView,
+  type QuizSaveState,
   type QuizVerdict,
 } from "./wiki-quiz.ts";
 
@@ -48,13 +52,16 @@ let fetched: { wiki: string; state: QuizFetchState } | null = null;
 let inFlight: string | null = null;
 /** The quiz pane's `enterView` token, while it is shown. */
 let open: { view: number } | null = null;
-/** The reader's state in the pane. Kontroll's picks, verdicts and comments
- *  live in memory only: P1 saves nothing to the server. */
+/** The reader's state in the pane. Kontroll's picks, verdicts and comments are
+ *  held here; a verdict (or a «fag must decide» pick) and its comment are saved
+ *  to the server as they are given, and the GET's `mine` seeds them on load. */
 let mode: QuizMode | null = null;
 let at = 0;
 let kontrollPicked: Record<string, number> = {};
 let verdicts: Record<string, QuizVerdict> = {};
 let comments: Record<string, string> = {};
+let savedComments: Record<string, string> = {};
+let saves: Record<string, QuizSaveState> = {};
 
 const SCORE_KEY = (wiki: string) => `muninn.wiki.quiz.${wiki}`;
 
@@ -104,6 +111,8 @@ export function setQuizListing(on: boolean): void {
     kontrollPicked = {};
     verdicts = {};
     comments = {};
+    savedComments = {};
+    saves = {};
   }
   listing = { wiki: deps.WIKI(), on };
 }
@@ -155,9 +164,85 @@ function fetchQuiz(wiki: string): void {
       const body = (await r.json().catch(() => null)) as QuizBody | null;
       if (!r.ok || !body || typeof body !== "object" || typeof body.state !== "string") throw new Error(r.ok ? "malformed response" : `HTTP ${r.status}`);
       if (body.state === "ok" && !Array.isArray(body.questions)) throw new Error("malformed response");
+      if (body.state === "ok") seedSaved(body.questions);
       settle({ kind: "body", body });
     })
     .catch((err: Error) => settle({ kind: "failed", detail: err.message }));
+}
+
+/** What the viewer saved before (the GET's `mine`), where this tab holds nothing newer. */
+function seedSaved(questions: readonly QuizQuestionView[]): void {
+  for (const q of questions) {
+    if (!q.mine || !q.kontroll) continue;
+    const key = questionKey(q);
+    if (saves[key]) continue;
+    if (q.fagDecides) {
+      if (q.mine.option !== null && kontrollPicked[key] === undefined) kontrollPicked = { ...kontrollPicked, [key]: q.mine.option };
+    } else if ((QUIZ_VERDICTS as readonly string[]).includes(q.mine.verdict)) {
+      verdicts = { ...verdicts, [key]: q.mine.verdict as QuizVerdict };
+    }
+    if (comments[key] === undefined) comments = { ...comments, [key]: q.mine.comment };
+    savedComments = { ...savedComments, [key]: q.mine.comment };
+    saves = { ...saves, [key]: { state: "saved" } };
+  }
+}
+
+const SAVE_ERRORS: Record<string, { no: string; en: string }> = {
+  question_changed: { no: "Spørsmålet er endret siden quizen ble lastet. Last den på nytt.", en: "The question changed since the quiz loaded. Reload it." },
+  rate_limited: { no: "For mange lagringer på kort tid. Vent noen minutter.", en: "Too many saves in a short time. Wait a few minutes." },
+  scanner_refused: { no: "Kommentaren ble avvist av innholdssjekken og er ikke lagret.", en: "The comment was refused by the content check and is not saved." },
+  not_in_group: { no: "Du er ikke i en svargruppe.", en: "You are not in an answer group." },
+};
+
+/** Saves in flight, chained per question: each sends what is chosen when it
+ *  runs, so two quick clicks store the last one, in order. */
+let saveChains: Record<string, Promise<void>> = {};
+
+/** Queue a save of question `q`'s verdict (or pick) and comment. */
+function saveVerdict(q: QuizQuestionView): Promise<void> {
+  const key = questionKey(q);
+  const next = (saveChains[key] ?? Promise.resolve()).then(() => sendVerdict(q));
+  saveChains = { ...saveChains, [key]: next };
+  return next;
+}
+
+/** One save. A comment the instance cannot store (no scanner) is dropped and
+ *  the verdict saved alone. */
+async function sendVerdict(q: QuizQuestionView): Promise<void> {
+  const key = questionKey(q);
+  const comment = comments[key] ?? "";
+  const payload: Record<string, unknown> = { wiki: deps.WIKI(), file: q.file, id: q.id, hash: q.hash, comment };
+  if (q.fagDecides) payload.option = kontrollPicked[key];
+  else payload.verdict = verdicts[key];
+  if (payload.option === undefined && payload.verdict === undefined) return;
+  saves = { ...saves, [key]: { state: "saving" } };
+  paint();
+  const send = (body: Record<string, unknown>) =>
+    fetch("/api/wiki/quiz/verdict", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({
+      ok: r.ok,
+      status: r.status,
+      body: ((await r.json().catch(() => null)) ?? {}) as { code?: string; error?: string },
+    }));
+  let next: QuizSaveState;
+  try {
+    let res = await send(payload);
+    let commentDropped = false;
+    if (res.status === 503 && res.body.code === "scanner_unavailable" && comment.trim() !== "") {
+      res = await send({ ...payload, comment: "" });
+      commentDropped = res.ok;
+    }
+    if (res.ok) {
+      savedComments = { ...savedComments, [key]: commentDropped ? "" : comment };
+      next = commentDropped ? { state: "comment-refused" } : { state: "saved" };
+    } else {
+      const words = SAVE_ERRORS[res.body.code ?? ""];
+      next = { state: "error", message: words ? words[railLanguage()] : (res.body.error ?? `HTTP ${res.status}`) };
+    }
+  } catch (err) {
+    next = { state: "error", message: (err as Error).message };
+  }
+  saves = { ...saves, [key]: next };
+  paint();
 }
 
 /** The mode on screen: Kontroll first for a group member, else Øv. */
@@ -168,7 +253,7 @@ function modeFor(state: QuizFetchState): QuizMode {
 }
 
 /** The quiz control's own attributes: a focused one is found again after a repaint. */
-const FOCUS_ATTRS = ["data-quiz-comment", "data-quiz-verdict", "data-quiz-pick", "data-quiz-step", "data-quiz-go", "data-quiz-mode", "data-quiz-restart", "data-quiz-retry"];
+const FOCUS_ATTRS = ["data-quiz-comment", "data-quiz-save", "data-quiz-verdict", "data-quiz-pick", "data-quiz-step", "data-quiz-go", "data-quiz-mode", "data-quiz-restart", "data-quiz-retry"];
 
 /** Where focus was in `wrap`, found again after a repaint: a quiz control by its
  *  own attribute; a link (source, «Hviler på») by its `href`, the dev note's
@@ -214,6 +299,8 @@ function paint(): void {
     picked: m === "ov" ? ovPicks() : kontrollPicked,
     verdicts,
     comments,
+    savedComments,
+    saves,
     pageHref: (rel) => deps.pageHrefIfListed(rel),
   });
   if (focusMark !== null) restoreFocus(wrap, focusMark);
@@ -284,6 +371,8 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     if (modeFor(currentState()) === "ov") setOvPick(questionKey(q), n);
     else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
     paint();
+    // A «fag must decide» pick in Kontroll is the answer itself: saved at once (D8).
+    if (q.fagDecides && modeFor(currentState()) === "kontroll") void saveVerdict(q);
     return true;
   }
   const verdict = target.closest<HTMLElement>("[data-quiz-verdict]");
@@ -291,13 +380,16 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const q = list()[at];
     const v = verdict.getAttribute("data-quiz-verdict") as QuizVerdict;
     if (q && (QUIZ_VERDICTS as readonly string[]).includes(v)) {
-      const key = questionKey(q);
-      const next = { ...verdicts };
-      if (next[key] === v) delete next[key];
-      else next[key] = v;
-      verdicts = next;
+      // Saved at once; a stored verdict is changed by giving another, never withdrawn.
+      verdicts = { ...verdicts, [questionKey(q)]: v };
       paint();
+      void saveVerdict(q);
     }
+    return true;
+  }
+  if (target.closest("[data-quiz-save]")) {
+    const q = list()[at];
+    if (q) void saveVerdict(q);
     return true;
   }
   if (target.closest("[data-quiz-restart]")) {
@@ -315,11 +407,25 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   return false;
 }
 
-/** A comment typed in Kontroll: kept in memory with the question. */
+/** A comment typed in Kontroll: kept in memory with the question, saved with
+ *  the verdict or by «Save the comment», which appears once it differs from the
+ *  saved one. The save line is updated in place so the textarea keeps focus. */
 export function handleQuizInput(target: HTMLElement): boolean {
   if (!target.matches?.("#wikiQuizPage [data-quiz-comment]")) return false;
   const q = list()[at];
-  if (q) comments = { ...comments, [questionKey(q)]: (target as HTMLTextAreaElement).value };
+  if (!q) return true;
+  const key = questionKey(q);
+  const was = (comments[key] ?? "") !== (savedComments[key] ?? "");
+  comments = { ...comments, [key]: (target as HTMLTextAreaElement).value };
+  const now = (comments[key] ?? "") !== (savedComments[key] ?? "");
+  if (was !== now) {
+    const start = (target as HTMLTextAreaElement).selectionStart;
+    const end = (target as HTMLTextAreaElement).selectionEnd;
+    paint();
+    const again = document.querySelector<HTMLTextAreaElement>("#wikiQuizPage [data-quiz-comment]");
+    again?.focus({ preventScroll: true });
+    again?.setSelectionRange(start, end);
+  }
   return true;
 }
 
@@ -349,6 +455,9 @@ export function resetQuizForTest(): void {
   kontrollPicked = {};
   verdicts = {};
   comments = {};
+  savedComments = {};
+  saves = {};
+  saveChains = {};
   ovHeld = null;
   ovWriteRefused = false;
 }

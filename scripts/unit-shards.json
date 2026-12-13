@@ -6,6 +6,7 @@
       "scripts/e2e-shards.test.ts",
       "scripts/preview-role.test.ts",
       "scripts/quiz-lint.test.ts",
+      "scripts/quiz-confirm.test.ts",
       "src/test/mock-isolation.test.ts",
       "src/test/count-tests.test.ts",
       "src/test/test-db-url.test.ts",

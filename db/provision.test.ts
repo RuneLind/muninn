@@ -749,9 +749,11 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     // migration and the ledger has rows, so the check lets the migrator run.
     // 093-095 replay cleanly onto the current schema (IF NOT EXISTS, DROP
     // CONSTRAINT IF EXISTS), so deleting their rows is a faithful "behind".
+    // 096 creates a table: "behind" it means that table is gone too (a table
+    // whose migration is unrecorded is a refusal of its own).
     await provisionDatabase(SCRATCH_URL);
     await withScratch((sql) =>
-      sql.unsafe(`DROP TABLE wiki_proposal_group_leases; DELETE FROM schema_migrations WHERE version >= '093'`),
+      sql.unsafe(`DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_quiz_verdicts; DELETE FROM schema_migrations WHERE version >= '093'`),
     );
     const { code, stdout } = await runRequireProvisioned();
     expect(code).toBe(0);
@@ -776,7 +778,7 @@ describe("the entrypoint's OWN check, on the state that used to be fatal", () =>
     await provisionDatabase(SCRATCH_URL);
     await withScratch((sql) =>
       sql.unsafe(
-        `DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_stale_verdicts; DELETE FROM schema_migrations WHERE version >= '093'`,
+        `DROP TABLE wiki_proposal_group_leases; DROP TABLE wiki_quiz_verdicts; DROP TABLE wiki_stale_verdicts; DELETE FROM schema_migrations WHERE version >= '093'`,
       ),
     );
     const { code, stderr } = await runRequireProvisioned();

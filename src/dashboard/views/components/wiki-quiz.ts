@@ -9,8 +9,14 @@
  *    sources. The score lives in this browser only (D7).
  *  - **Kontroll** for a viewer in an answer group: the questions for their
  *    audience. Answer first, then see the key with its reasons and sources,
- *    then give a verdict (stemmer / feil / bred / usikker) with a comment. In
- *    P1 the verdict renders but is not saved; P2 adds the POST.
+ *    then give a verdict (stemmer / feil / bred / usikker) with a comment. A
+ *    verdict is saved as it is given (P2, `POST /api/wiki/quiz/verdict`); on a
+ *    «fag must decide» question the pick is what is saved.
+ *
+ * The verdict controls are deliberately NOT in `WIKI_READONLY_BLOCKED_SELECTOR`:
+ * on the pod the fag wiki is a read-only root under the read slice, which
+ * hides that whole list, and the verdict route writes a DB row (like an answer
+ * card), which no read-only switch refuses.
  *
  * The question text is plain text, escaped: a bank holds no markup.
  */
@@ -40,7 +46,19 @@ export interface QuizQuestionView {
   status: QuizStatus;
   ov: boolean;
   kontroll: boolean;
+  /** The viewer's saved verdict on this hash (P2). */
+  mine?: { verdict: string; option: number | null; comment: string; savedAt: number };
+  /** The viewer saved a verdict on an earlier version only. */
+  mineEarlier?: boolean;
 }
+
+/** A Kontroll question's save state. */
+export type QuizSaveState =
+  | { state: "saving" }
+  | { state: "saved" }
+  /** The verdict was saved, the comment was not: no scanner on this instance. */
+  | { state: "comment-refused" }
+  | { state: "error"; message: string };
 
 export type QuizBody =
   | { state: "none" | "loading"; wiki?: string }
@@ -61,9 +79,12 @@ export interface QuizUi {
   at: number;
   /** The option picked, by {@link questionKey}. */
   picked: Readonly<Record<string, number>>;
-  /** Kontroll's verdicts and comments, by key: drawn, not saved (P2). */
+  /** Kontroll's verdicts and comments, by key. */
   verdicts: Readonly<Record<string, QuizVerdict>>;
   comments: Readonly<Record<string, string>>;
+  /** The comment as last saved, by key: the save button shows when it differs. */
+  savedComments: Readonly<Record<string, string>>;
+  saves: Readonly<Record<string, QuizSaveState>>;
   /** A reader link to a wiki page by relPath, or null when the listing has none. */
   pageHref(relPath: string): string | null;
 }
@@ -122,6 +143,11 @@ interface QuizWords {
   fagCommentHead: string;
   fagCommentPlaceholder: string;
   notSaved: string;
+  saving: string;
+  saved: string;
+  commentRefused: string;
+  saveComment: string;
+  earlierVersion: string;
   prev: string;
   next: string;
   toSummary: string;
@@ -178,7 +204,12 @@ const NO: QuizWords = {
   commentPlaceholder: "Hva er feil, eller for hvem gjelder det ikke? (valgfritt)",
   fagCommentHead: "Begrunnelse eller kilde (valgfritt)",
   fagCommentPlaceholder: "F.eks. rundskriv, praksis, hvem som har bestemt det",
-  notSaved: "Vurderingen lagres ikke ennå: lagring kommer i neste versjon.",
+  notSaved: "Vurderingen lagres når du velger den.",
+  saving: "Lagrer …",
+  saved: "Lagret.",
+  commentRefused: "Vurderingen er lagret, men ikke kommentaren: denne instansen lagrer ikke kommentartekst.",
+  saveComment: "Lagre kommentaren",
+  earlierVersion: "Du vurderte en tidligere versjon av spørsmålet. Det er endret siden.",
   prev: "← Forrige",
   next: "Neste →",
   toSummary: "Se oppsummering",
@@ -189,7 +220,7 @@ const NO: QuizWords = {
   allRight: "Alle riktige.",
   ovScoreNote: "Resultatet lagres bare i denne nettleseren.",
   judgedHead: "Det du har vurdert",
-  judgedNote: "Vurderingene lagres ikke ennå.",
+  judgedNote: "Vurderingene lagres når du gir dem.",
   colQuestion: "Spørsmål",
   colVerdict: "Vurdering",
   colComment: "Kommentar",
@@ -204,7 +235,12 @@ const NO: QuizWords = {
     "page-changed": "Siden er endret",
     "fag-decides": "Fag må avgjøre regelen",
   },
-  confluence: { stemmer: "Confluence stemmer.", utdatert: "Confluence er utdatert.", "uenig med koden": "Confluence er uenig med koden." },
+  confluence: {
+    stemmer: "Confluence stemmer.",
+    utdatert: "Confluence er utdatert.",
+    "uenig med koden": "Confluence er uenig med koden.",
+    "ikke omtalt": "Confluence sier ikke noe om dette.",
+  },
 };
 
 const EN: QuizWords = {
@@ -243,7 +279,12 @@ const EN: QuizWords = {
   commentPlaceholder: "What is wrong, or for whom does it not hold? (optional)",
   fagCommentHead: "Reason or source (optional)",
   fagCommentPlaceholder: "E.g. a circular, practice, who decided it",
-  notSaved: "The verdict is not saved yet: saving comes in the next version.",
+  notSaved: "The verdict is saved when you choose it.",
+  saving: "Saving …",
+  saved: "Saved.",
+  commentRefused: "The verdict is saved, the comment is not: this instance stores no comment text.",
+  saveComment: "Save the comment",
+  earlierVersion: "You judged an earlier version of this question. It has changed since.",
   prev: "← Previous",
   next: "Next →",
   toSummary: "See summary",
@@ -254,7 +295,7 @@ const EN: QuizWords = {
   allRight: "All right.",
   ovScoreNote: "Your score stays in this browser.",
   judgedHead: "What you judged",
-  judgedNote: "The verdicts are not saved yet.",
+  judgedNote: "Verdicts are saved as you give them.",
   colQuestion: "Question",
   colVerdict: "Verdict",
   colComment: "Comment",
@@ -269,7 +310,12 @@ const EN: QuizWords = {
     "page-changed": "The page has changed",
     "fag-decides": "Fag must decide the rule",
   },
-  confluence: { stemmer: "Confluence agrees.", utdatert: "Confluence is outdated.", "uenig med koden": "Confluence disagrees with the code." },
+  confluence: {
+    stemmer: "Confluence agrees.",
+    utdatert: "Confluence is outdated.",
+    "uenig med koden": "Confluence disagrees with the code.",
+    "ikke omtalt": "Confluence says nothing about this.",
+  },
 };
 
 export function quizWords(lang: QuestionLanguage): QuizWords {
@@ -288,7 +334,8 @@ const STATUS_TONE: Record<QuizStatus, string> = {
   "fag-decides": "warn",
 };
 
-const CONFLUENCE_TONE: Record<string, string> = { stemmer: "ok", utdatert: "bad", "uenig med koden": "warn" };
+/** `ikke omtalt` (D10) has no tone: Confluence neither agrees nor errs. */
+const CONFLUENCE_TONE: Record<string, string> = { stemmer: "ok", utdatert: "bad", "uenig med koden": "warn", "ikke omtalt": "" };
 
 /** The rail's «Quiz» link, above the rail's own sections. */
 export function quizRailLinkHtml(href: string, selected: boolean, lang: QuestionLanguage): string {
@@ -375,6 +422,21 @@ function confluenceHtml(q: QuizQuestionView, w: QuizWords): string {
   );
 }
 
+/** The save line under a Kontroll question: where its verdict stands, and
+ *  «Save the comment» once a verdict is given and the comment differs from
+ *  the one saved. */
+function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
+  const key = questionKey(q);
+  const given = q.fagDecides ? ui.picked[key] !== undefined : ui.verdicts[key] !== undefined;
+  const save = ui.saves[key];
+  const text = !save ? w.notSaved : save.state === "saving" ? w.saving : save.state === "saved" ? w.saved : save.state === "comment-refused" ? w.commentRefused : save.message;
+  const tone = save?.state === "error" ? " warn" : save?.state === "saved" ? " ok" : "";
+  const dirty = given && save?.state !== "saving" && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "");
+  const button = dirty ? ` <button type="button" class="wiki-quiz-save" data-quiz-save>${esc(w.saveComment)}</button>` : "";
+  const earlier = q.mineEarlier && !q.mine ? `<div class="hint">${esc(w.earlierVersion)}</div>` : "";
+  return `<div class="hint${tone}" role="status" data-quiz-save-state="${save?.state ?? "none"}">${esc(text)}${button}</div>${earlier}`;
+}
+
 function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
   const comment = esc(ui.comments[key] ?? "");
@@ -383,16 +445,20 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
     return (
       `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
       `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
-      `<div class="hint">${esc(w.notSaved)}</div></div>`
+      saveLineHtml(q, ui, w) +
+      `</div>`
     );
   }
+  // Never disabled while a save runs: the controller queues saves per question,
+  // and a disabled button would drop a keyboard user's focus on the repaint.
   const buttons = QUIZ_VERDICTS.map(
     (v) => `<button type="button" data-quiz-verdict="${v}" aria-pressed="${ui.verdicts[key] === v}">${esc(w.verdictLabels[v])}</button>`,
   ).join("");
   return (
     `<div class="wiki-quiz-fb"><h3>${esc(w.verdictHead)}</h3><div class="row">${buttons}</div>` +
     `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
-    `<div class="hint">${esc(w.notSaved)}</div></div>`
+    saveLineHtml(q, ui, w) +
+    `</div>`
   );
 }
 
@@ -591,6 +657,9 @@ export function quizStyles(): string {
     .wiki-quiz-fb .row button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .wiki-quiz-fb textarea { width: 100%; box-sizing: border-box; margin-top: 10px; min-height: 60px; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-panel); color: var(--text-primary); padding: 8px 10px; font: inherit; font-size: 13.5px; }
     .wiki-quiz-fb .hint { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+    .wiki-quiz-fb .hint.ok { color: var(--tone-good); }
+    .wiki-quiz-fb .hint.warn { color: var(--tone-warn); }
+    .wiki-quiz-fb .wiki-quiz-save { margin-left: 8px; border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 8px; padding: 3px 10px; font-size: 12.5px; }
     .wiki-quiz-ask { border: 1px dashed var(--tone-warn); background: var(--tint-warning); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px; }
     .wiki-quiz-nav { display: flex; justify-content: space-between; margin-top: 18px; }
     .wiki-quiz-nav button { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 7px 16px; }

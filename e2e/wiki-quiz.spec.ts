@@ -8,10 +8,14 @@
  * What a unit test cannot see: the server's filter reaching the view through
  * the read slice's zone, the rail's «Quiz» link, `?quiz=1` entering the pane,
  * Kontroll only for the group member, the key only after an answer, the
- * verdict buttons drawn (not saved in P1), and Øv's score surviving a reload
- * in localStorage (D7).
+ * verdict buttons, and Øv's score surviving a reload in localStorage (D7).
+ * P2: one verdict round trip — a `feil` saved from the browser (its comment
+ * refused, since the preview has no scanner on `nais`), shown again after a
+ * reload, and the question gone from the other colleague's Øv.
  *
- * Synthetic wiki, bank and idents only. No model calls; no DB rows written.
+ * Synthetic wiki, bank and idents only. No model calls. The verdict rows go
+ * into the `_test` database under this spec's wiki name and are deleted before
+ * and after the run.
  *
  * SPAWN ENV: `e2eEnv()` blanks the platform tokens and the instance-profile
  * flags (`WIKI_QUIZ_BANKS` included); `previewRoleEnv` sets back what it needs.
@@ -19,10 +23,13 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import postgres from "postgres";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "./e2e-env.ts";
 import { e2ePort } from "./ports.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { makePreviewBotsDir, previewRoleEnv } from "../scripts/preview-role.ts";
 import { parseBankFile } from "../src/wiki/quiz/bank.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
@@ -35,6 +42,7 @@ const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
 const WIKI = "e2e-quiz";
 
 const servers: ChildProcess[] = [];
+let sql: postgres.Sql | undefined;
 let base = "";
 let botsDir = "";
 
@@ -53,6 +61,10 @@ async function waitUp(url: string): Promise<void> {
 
 test.beforeAll(async ({}, info) => {
   info.setTimeout(90_000);
+  sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
+  // A test database set up before P2 has no verdict table: the migration is idempotent.
+  await sql.unsafe(readFileSync(path.join(REPO_ROOT, "db/migrations/096-wiki-quiz-verdicts.sql"), "utf8"));
+  await sql`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI}`;
   base = await mkdtemp(path.join(tmpdir(), "muninn-e2e-quiz-"));
   const root = path.join(base, "wiki");
   const bank = path.join(base, "quiz");
@@ -85,6 +97,8 @@ test.beforeAll(async ({}, info) => {
 
 test.afterAll(async () => {
   for (const s of servers) s.kill("SIGTERM");
+  if (sql) await sql`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI}`;
+  await sql?.end();
   for (const d of [base, botsDir]) if (d) await rm(d, { recursive: true, force: true });
 });
 
@@ -186,3 +200,38 @@ test("the page links in the quiz navigate in-app: Kontroll's verdict survives «
   await expect(page.locator("#articleWrap h1")).toHaveText("Harbour fees");
   expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
 });
+
+// Last: its stored `feil` hides the confirmed question from Øv for the rest of the run.
+test("P2: a fag member's feil is saved from the browser, comes back after a reload, and hides the question from Øv", async ({ page }) => {
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await expect(items(page)).toHaveCount(3);
+  await page.locator('[data-quiz-pick="0"]').click();
+  await page.locator("[data-quiz-comment]").fill("Only for ferries under six hours.");
+  await page.locator('[data-quiz-verdict="feil"]').click();
+  // The preview runs `nais` with no scanner: the comment is refused, the verdict saved alone.
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
+  const rows = await sql!`SELECT question_id, verdict, comment, picked_option FROM wiki_quiz_verdicts WHERE wiki = ${WIKI}`;
+  expect(rows.map((r) => [r.question_id, r.verdict, r.comment, r.picked_option])).toContainEqual(["confirmed", "feil", "", null]);
+
+  await page.reload();
+  await page.locator('[data-quiz-pick="0"]').click();
+  await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="objection"]')).toBeVisible();
+
+  // The colleague in no group: the question is gone from Øv, and their POST is refused.
+  const none = (await (await fetch(`${NONE_BASE}/api/wiki/quiz?wiki=${WIKI}`)).json()) as { questions: unknown[] };
+  expect(none.questions).toEqual([]);
+  await page.goto(`${NONE_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await expect(page.locator('[data-quiz-state="empty"]')).toBeVisible();
+  const refused = await page.evaluate(async (wiki) => {
+    const r = await fetch("/api/wiki/quiz/verdict", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wiki, file: "harbour.md", id: "draft", hash: "0000000000000000", verdict: "stemmer" }),
+    });
+    return [r.status, ((await r.json()) as { code: string }).code];
+  }, WIKI);
+  expect(refused).toEqual([403, "not_in_group"]);
+});
+

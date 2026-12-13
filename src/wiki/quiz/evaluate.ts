@@ -5,10 +5,11 @@
  * Øv shows a question only when all of these hold:
  *  - `confirmed.hash` equals its current hash (D8);
  *  - the bank holds no `objection:` on that hash (D8);
+ *  - no `fag` member's `feil` or `bred` is stored on that hash (D8, P2): the
+ *    caller passes those as `storedObjections`, keyed by {@link quizVerdictKey};
  *  - its `rests_on` page is published and the quote still occurs in it under
  *    D5's normal form; otherwise it shows in Kontroll as «siden er endret»;
  *  - it is not a «fag must decide» question (D3, D5).
- * P2 adds the check on stored `fag` objections (`feil`/`bred` rows).
  *
  * A viewer in no answer group gets the Øv set. A member of a group gets the
  * Kontroll set for their audience (questions whose `audience` is one of their
@@ -24,7 +25,8 @@ export type QuizStatus =
   | "fag-decides"
   /** The `rests_on` page is gone, unpublished, or no longer holds the quote. */
   | "page-changed"
-  /** The bank holds an `objection:` on the current hash. */
+  /** The bank holds an `objection:` on the current hash, or a `fag` member's
+   *  `feil`/`bred` is stored on it. */
   | "objection"
   /** `confirmed:` names another hash: the question changed since fag confirmed it. */
   | "stale"
@@ -42,8 +44,21 @@ export interface QuizQuestionState {
 /** `page` → its body, or null when missing. */
 export type RestsOnReader = (page: string) => Promise<string | null>;
 
-/** Each question's status. The pages are read once each. */
-export async function evaluateQuiz(questions: readonly QuizQuestion[], readPage: RestsOnReader): Promise<Map<QuizQuestion, QuizQuestionState>> {
+/** The group whose verdicts confirm and object (D8). */
+export const QUIZ_CONFIRMING_GROUP = "fag";
+
+/** A question version's key: bank file, id and hash (lowercased). */
+export function quizVerdictKey(file: string, id: string, hash: string): string {
+  return `${file}#${id}@${hash.toLowerCase()}`;
+}
+
+/** Each question's status. The pages are read once each. `storedObjections`:
+ *  the {@link quizVerdictKey}s with a `fag` member's stored `feil`/`bred`. */
+export async function evaluateQuiz(
+  questions: readonly QuizQuestion[],
+  readPage: RestsOnReader,
+  storedObjections: ReadonlySet<string> = new Set(),
+): Promise<Map<QuizQuestion, QuizQuestionState>> {
   const pages = new Map<string, Promise<string | null>>();
   const pageOf = (p: string) => {
     let hit = pages.get(p);
@@ -57,7 +72,7 @@ export async function evaluateQuiz(questions: readonly QuizQuestion[], readPage:
       ? "fag-decides"
       : body === null || !quoteOccurs(q.restsOn.quote, body)
         ? "page-changed"
-        : q.objection?.hash === q.hash
+        : q.objection?.hash === q.hash || storedObjections.has(quizVerdictKey(q.file, q.id, q.hash))
           ? "objection"
           : q.confirmed && q.confirmed.hash !== q.hash
             ? "stale"
@@ -69,7 +84,7 @@ export async function evaluateQuiz(questions: readonly QuizQuestion[], readPage:
   return out;
 }
 
-/** What the GET sends for one question. `file`+`id` name it for P2's verdict. */
+/** What the GET sends for one question. `file`+`id`+`hash` name it for the verdict POST. */
 export interface QuizQuestionView {
   file: string;
   id: string;
@@ -89,6 +104,10 @@ export interface QuizQuestionView {
   ov: boolean;
   /** In this viewer's Kontroll set. */
   kontroll: boolean;
+  /** The viewer's own saved verdict on this hash (P2), on a Kontroll question. */
+  mine?: { verdict: string; option: number | null; comment: string; savedAt: number };
+  /** The viewer saved a verdict on an earlier version of this question only. */
+  mineEarlier?: boolean;
 }
 
 /** The questions this viewer gets, in bank order. `groups`: the viewer's

@@ -5,6 +5,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { questionKey, quizPaneHtml, quizRailLinkHtml, type QuizBody, type QuizQuestionView, type QuizUi } from "./wiki-quiz.ts";
+import { WIKI_READONLY_BLOCKED_SELECTOR, WIKI_READONLY_EGRESS_SELECTOR } from "./wiki-readonly-client.ts";
+import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
 
 const q = (id: string, over: Partial<QuizQuestionView> = {}): QuizQuestionView => ({
   file: "harbour.md",
@@ -36,6 +38,8 @@ const ui = (over: Partial<QuizUi> = {}): QuizUi => ({
   picked: {},
   verdicts: {},
   comments: {},
+  savedComments: {},
+  saves: {},
   pageHref: (rel) => `/wiki?relPath=${encodeURIComponent(rel)}`,
   ...over,
 });
@@ -75,7 +79,7 @@ describe("quizPaneHtml", () => {
     expect(before).not.toContain("data-quiz-verdict");
     const after = quizPaneHtml({ kind: "body", body: b }, ui({ mode: "kontroll", at: 1, picked: { [questionKey(draft)]: 1 } }));
     expect(after.match(/data-quiz-verdict=/g)?.length).toBe(4);
-    expect(after).toContain("Vurderingen lagres ikke ennå");
+    expect(after).toContain("Vurderingen lagres når du velger den.");
   });
 
   test("a fag-decides question in Kontroll asks for a pick and a comment, no verdict", () => {
@@ -144,4 +148,52 @@ describe("quizPaneHtml", () => {
 test("quizRailLinkHtml marks the open quiz", () => {
   expect(quizRailLinkHtml("/wiki?wiki=w&quiz=1", true, "en")).toContain('aria-current="page"');
   expect(quizRailLinkHtml("/wiki?wiki=w&quiz=1", false, "no")).toContain("Quiz");
+});
+
+describe("P2: saved verdicts in Kontroll", () => {
+  const member = (over: Partial<QuizQuestionView> = {}) => q("a", { kontroll: true, ov: false, status: "draft", ...over });
+  const kontroll = (question: QuizQuestionView, over: Partial<QuizUi> = {}) =>
+    quizPaneHtml({ kind: "body", body: body(["fag"], [question]) }, ui({ mode: "kontroll", picked: { [questionKey(question)]: 1 }, ...over }));
+
+  test("the save line: not saved yet, saving (buttons stay enabled), saved, the comment refused, an error", () => {
+    const m = member();
+    const k = questionKey(m);
+    expect(kontroll(m)).toContain('data-quiz-save-state="none"');
+    expect(kontroll(m)).toContain("Vurderingen lagres når du velger den.");
+    const saving = kontroll(m, { verdicts: { [k]: "feil" }, saves: { [k]: { state: "saving" } } });
+    expect(saving).toContain("Lagrer …");
+    expect(saving).toMatch(/data-quiz-verdict="feil" aria-pressed="true">/);
+    expect(kontroll(m, { verdicts: { [k]: "feil" }, saves: { [k]: { state: "saved" } } })).toContain('class="hint ok" role="status" data-quiz-save-state="saved">Lagret.');
+    expect(kontroll(m, { verdicts: { [k]: "feil" }, saves: { [k]: { state: "comment-refused" } } })).toContain("ikke kommentaren");
+    expect(kontroll(m, { verdicts: { [k]: "feil" }, saves: { [k]: { state: "error", message: "<boom>" } } })).toContain("&lt;boom&gt;");
+  });
+
+  test("«Save the comment» shows once a verdict is given and the comment differs from the saved one", () => {
+    const m = member();
+    const k = questionKey(m);
+    expect(kontroll(m, { comments: { [k]: "x" } })).not.toContain("data-quiz-save>");
+    expect(kontroll(m, { verdicts: { [k]: "bred" }, comments: { [k]: "x" }, savedComments: { [k]: "x" }, saves: { [k]: { state: "saved" } } })).not.toContain("data-quiz-save>");
+    expect(kontroll(m, { verdicts: { [k]: "bred" }, comments: { [k]: "y" }, savedComments: { [k]: "x" }, saves: { [k]: { state: "saved" } } })).toContain("data-quiz-save>");
+    // A «fag must decide» question: the pick is what makes the comment savable.
+    const d = member({ fagDecides: true, options: [{ text: "A", right: false }, { text: "B", right: false }] });
+    expect(kontroll(d, { comments: { [questionKey(d)]: "why" } })).toContain("data-quiz-save>");
+  });
+
+  test("a verdict on an earlier version only says so", () => {
+    expect(kontroll(member({ mineEarlier: true }))).toContain("tidligere versjon");
+    expect(kontroll(member({ mineEarlier: true, mine: { verdict: "stemmer", option: null, comment: "", savedAt: 0 } }))).not.toContain("tidligere versjon");
+  });
+
+  test("D10: «ikke omtalt» reads as Confluence saying nothing, in both languages", () => {
+    const m = member({ confluence: { status: "ikke omtalt" } });
+    expect(kontroll(m)).toContain("Confluence sier ikke noe om dette.");
+    expect(kontroll(m, { lang: "en" })).toContain("Confluence says nothing about this.");
+  });
+
+  test("the verdict controls are in no read-only or read-slice list: the pod's fag wiki is a read-only root under the read slice, which hides those lists", () => {
+    for (const list of [WIKI_READONLY_BLOCKED_SELECTOR, WIKI_READONLY_EGRESS_SELECTOR, WIKI_READ_SLICE_HIDDEN_SELECTOR]) {
+      const hits = list.split(",").map((x) => x.trim()).filter((x) => /quiz|wikiQuizPage/i.test(x));
+      expect(hits).toEqual([]);
+    }
+  });
 });

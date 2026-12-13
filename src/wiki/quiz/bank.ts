@@ -18,7 +18,7 @@
  * explanation: |
  *   One or more paragraphs.
  * confluence:
- *   status: stemmer             # stemmer | utdatert | uenig med koden
+ *   status: stemmer             # stemmer | utdatert | uenig med koden | ikke omtalt
  *   quote: the outdated text    # required with utdatert
  *   note: what the Confluence page says (optional)
  * sources:
@@ -37,9 +37,13 @@
  *
  * The hash is taken over D5's normal form of everything Øv shows: the
  * question, the options with their notes and which one is right, the
- * explanation, the Confluence note, the sources and the `rests_on` quote. Not
- * the code note, not `confirmed:`/`objection:`/`picks:`: so neither the pod
- * copy (byte for byte) nor a confirmation moves it.
+ * explanation, the Confluence note, the sources and the `rests_on` quote, plus
+ * the `audience` (P2): moving a question from `fag` to `utvikler` changes who
+ * may confirm it, so it must not keep a `fag` confirmation. Not the code note,
+ * not `confirmed:`/`objection:`/`picks:`: so neither the pod copy (byte for
+ * byte) nor a confirmation moves it. A hash in `confirmed:`, `objection:` or
+ * `picks:` is read lowercased, so the comparison with {@link quizHash} (always
+ * lowercase hex) is not case-sensitive.
  */
 import { createHash } from "node:crypto";
 import { parse as parseYaml } from "yaml";
@@ -47,7 +51,8 @@ import { normaliseQuizText } from "./normalise.ts";
 
 export const QUIZ_AUDIENCES = ["fag", "utvikler"] as const;
 export type QuizAudience = (typeof QUIZ_AUDIENCES)[number];
-export const CONFLUENCE_STATUSES = ["stemmer", "utdatert", "uenig med koden"] as const;
+/** D10 adds `ikke omtalt`: Confluence says nothing about it. */
+export const CONFLUENCE_STATUSES = ["stemmer", "utdatert", "uenig med koden", "ikke omtalt"] as const;
 export type ConfluenceStatus = (typeof CONFLUENCE_STATUSES)[number];
 
 export interface QuizOption {
@@ -80,6 +85,8 @@ export interface QuizQuestion {
   file: string;
   /** 1-based line of the opening fence. */
   line: number;
+  /** 1-based line of the closing fence (`scripts/quiz-confirm.ts` writes before it). */
+  closeLine: number;
   id: string;
   topic: string;
   audience: QuizAudience;
@@ -135,9 +142,10 @@ const isFlag = (v: unknown) => v === undefined || v === "" || v === "true" || v 
 const absent = (v: unknown) => v === undefined || v === null || v === "" || v === "null" || v === "~";
 
 /** The hash over D5's normal form of what Øv shows (D8): 16 hex characters. */
-export function quizHash(q: Pick<QuizQuestion, "question" | "options" | "explanation" | "confluence" | "sources" | "restsOn">): string {
+export function quizHash(q: Pick<QuizQuestion, "audience" | "question" | "options" | "explanation" | "confluence" | "sources" | "restsOn">): string {
   const n = normaliseQuizText;
   const canonical = {
+    audience: q.audience,
     question: n(q.question),
     options: q.options.map((o) => ({ text: n(o.text), right: o.right, note: o.note === undefined ? null : n(o.note) })),
     explanation: n(q.explanation),
@@ -153,7 +161,7 @@ export function quizHash(q: Pick<QuizQuestion, "question" | "options" | "explana
 }
 
 /** One block's YAML read as a question, or the reason it cannot be. */
-function readBlock(doc: unknown, file: string, line: number): QuizQuestion | QuizBlockProblem {
+function readBlock(doc: unknown, file: string, line: number, closeLine: number): QuizQuestion | QuizBlockProblem {
   const problem = (message: string, id: string | null = null): QuizBlockProblem => ({ file, line, id, message });
   if (!isRecord(doc)) return problem("the block is not a YAML mapping");
   const id = nonEmpty(doc.id);
@@ -214,16 +222,17 @@ function readBlock(doc: unknown, file: string, line: number): QuizQuestion | Qui
     const c = doc.confirmed;
     if (!isRecord(c) || !nonEmpty(c.hash)) return fail("confirmed needs a hash");
     const verdicts = Number(str(c.verdicts));
-    confirmed = { hash: nonEmpty(c.hash)!, group: nonEmpty(c.group) ?? "", date: nonEmpty(c.date) ?? "", verdicts: Number.isFinite(verdicts) ? verdicts : 0 };
+    confirmed = { hash: nonEmpty(c.hash)!.toLowerCase(), group: nonEmpty(c.group) ?? "", date: nonEmpty(c.date) ?? "", verdicts: Number.isFinite(verdicts) ? verdicts : 0 };
   }
   let objection: QuizObjection | undefined;
   if (!absent(doc.objection)) {
     const o = doc.objection;
     if (!isRecord(o) || !nonEmpty(o.hash)) return fail("objection needs a hash");
-    objection = { hash: nonEmpty(o.hash)!, date: nonEmpty(o.date) ?? "", verdict: nonEmpty(o.verdict) ?? "" };
+    objection = { hash: nonEmpty(o.hash)!.toLowerCase(), date: nonEmpty(o.date) ?? "", verdict: nonEmpty(o.verdict) ?? "" };
   }
   if (!absent(doc.picks) && !Array.isArray(doc.picks)) return fail("picks must be a list");
   const base = {
+    audience: audience as QuizAudience,
     question,
     options,
     explanation,
@@ -234,9 +243,9 @@ function readBlock(doc: unknown, file: string, line: number): QuizQuestion | Qui
   return {
     file,
     line,
+    closeLine,
     id,
     topic,
-    audience: audience as QuizAudience,
     fagDecides,
     ...base,
     ...(codeNote ? { codeNote } : {}),
@@ -304,7 +313,7 @@ export function parseBankFile(file: string, text: string): ParsedBankFile {
       i = end;
       continue;
     }
-    const read = readBlock(doc, file, i + 1);
+    const read = readBlock(doc, file, i + 1, end + 1);
     if ("message" in read) out.problems.push(read);
     else out.questions.push(read);
     i = end;

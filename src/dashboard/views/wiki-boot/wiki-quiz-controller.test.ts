@@ -1,8 +1,10 @@
 /**
  * The quiz controller (plan muninn-fag-quiz, P1, fix round 1) driven over a
  * happy-dom page: the `?quiz=1` href keeps the reader's facets, a repaint
- * keeps a keyboard user's place, and Øv's picks merge across tabs. Synthetic
- * wiki and questions only.
+ * keeps a keyboard user's place, and Øv's picks merge across tabs. P2: a
+ * Kontroll verdict is POSTed as it is given, a comment the instance cannot
+ * store is dropped and the verdict saved alone, and the GET's `mine` seeds the
+ * saved verdict. Synthetic wiki and questions only.
  *
  * Own process: it installs happy-dom's globals, so it is alone in its
  * `bun test` link.
@@ -49,6 +51,10 @@ function question(id: string): QuizQuestionView {
 const QS = [question("q1"), question("q2")];
 const keyOf = (q: QuizQuestionView) => `${q.file}#${q.id}@${q.hash}`;
 let groups: string[] = [];
+/** The GET's questions, and the verdict POSTs with the reply each gets. */
+let qs: QuizQuestionView[] = QS;
+let posts: Record<string, unknown>[] = [];
+let postReply: (body: Record<string, unknown>) => { status: number; body: unknown } = () => ({ status: 200, body: { id: "x", revision: 1 } });
 
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => bunSetTimeout(r, 0));
@@ -95,9 +101,15 @@ beforeAll(async () => {
     const next = "value" in desc && desc.value === win ? { ...desc, value: globalThis } : desc;
     Object.defineProperty(globalThis, key, { ...next, configurable: true });
   }
-  globalThis.fetch = ((input: RequestInfo | URL) => {
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/wiki/quiz/verdict" && init?.method === "POST") {
+      const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push(sent);
+      const reply = postReply(sent);
+      return Promise.resolve(new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
+    }
     if (!String(input).startsWith("/api/wiki/quiz")) return Promise.resolve(new Response("{}", { status: 404 }));
-    const body = { state: "ok", wiki: WIKI, groups, questions: QS };
+    const body = { state: "ok", wiki: WIKI, groups, questions: qs };
     return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
   }) as typeof fetch;
   ctl = await import("../components/wiki-quiz-controller.ts");
@@ -117,6 +129,9 @@ beforeEach(() => {
   filters.project = "";
   filters.jira = "";
   groups = [];
+  qs = QS;
+  posts = [];
+  postReply = () => ({ status: 200, body: { id: "x", revision: 1 } });
   pageHref = () => null;
   localStorage.clear();
   document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
@@ -212,4 +227,62 @@ test("a repaint the user did not trigger keeps focus on a plain link in the pane
   outside.focus();
   window.dispatchEvent(new StorageEvent("storage", { key: SCORE_KEY, newValue: value }));
   expect(document.activeElement === outside).toBe(true);
+});
+
+test("P2: a Kontroll verdict is saved as it is given, with the comment typed so far", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "only for ferries";
+  ctl.handleQuizInput(box);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "q1", hash: "h-q1", comment: "only for ferries", verdict: "bred" }]);
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("saved");
+  expect(focused()).toBe("BUTTON data-quiz-verdict=bred");
+  // A changed comment offers «Save the comment»; it sends the verdict again with it.
+  const again = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  again.value = "only for ferries under six hours";
+  ctl.handleQuizInput(again);
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ verdict: "bred", comment: "only for ferries under six hours" });
+  expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
+});
+
+test("P2: with no scanner the comment is refused, and the verdict is saved alone", async () => {
+  groups = ["fag"];
+  postReply = (b) => (b.comment ? { status: 503, body: { code: "scanner_unavailable", error: "no scanner" } } : { status: 200, body: { id: "x", revision: 1 } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "a reason";
+  ctl.handleQuizInput(box);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.map((p) => p.comment)).toEqual(["a reason", ""]);
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("comment-refused");
+});
+
+test("P2: a refused save says why, in the reader's language", async () => {
+  groups = ["fag"];
+  postReply = () => ({ status: 409, body: { code: "question_changed", error: "x" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("error");
+  expect(el("[data-quiz-save-state]").textContent).toMatch(/endret|changed/);
+});
+
+test("P2: the GET's `mine` seeds the saved verdict and its comment", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: { verdict: "stemmer", option: null, comment: "fine", savedAt: 1 } }, question("q2")];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  expect(el('[data-quiz-verdict="stemmer"]').getAttribute("aria-pressed")).toBe("true");
+  expect((el("[data-quiz-comment]") as HTMLTextAreaElement).value).toBe("fine");
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("saved");
+  expect(posts).toEqual([]);
 });

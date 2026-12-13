@@ -189,7 +189,7 @@ export const WIKI_READ_SLICE_PATHS: readonly string[] = [
   "/api/wiki/graph",
   "/api/wiki/areas",
   // The fag quiz's bank, filtered for the viewer on the server (plan
-  // muninn-fag-quiz, P1). P2's verdict POST goes into the method entries.
+  // muninn-fag-quiz, P1). P2's verdict POST is in the method entries.
   "/api/wiki/quiz",
 ];
 
@@ -208,15 +208,21 @@ export interface ZoneMethodEntry {
 /**
  * The read slice's write rows: in the user zone ONLY when
  * `ZoneDecisionInput.wikiReadSlice` is true, like {@link WIKI_READ_SLICE_PATHS}.
- * Today one path — the answer card's GET and POST (answer cards PR 5), the
- * first non-GET route the slice opens. The export, its confirm and the redact
- * under `/api/wiki/answers/*` are not here and stay admin.
+ * The answer card's GET and POST (answer cards PR 5), the first non-GET route
+ * the slice opened, and the fag quiz's verdict POST (plan muninn-fag-quiz,
+ * P2). The exports, their confirms and the redact under `/api/wiki/answers/*`
+ * and `/api/wiki/quiz/export*` are not here and stay admin.
  */
 export const WIKI_READ_SLICE_METHOD_ENTRIES: readonly ZoneMethodEntry[] = [
   {
     methods: ["GET", "POST"],
     path: "/api/wiki/answers",
     note: "a colleague reads and writes their own answers; the handler owns authorship and the scanner",
+  },
+  {
+    methods: ["POST"],
+    path: "/api/wiki/quiz/verdict",
+    note: "a member of an answer group gives a verdict on a quiz question; the handler owns the group gate, authorship, the rate and the scanner",
   },
 ];
 

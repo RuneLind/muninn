@@ -28,6 +28,7 @@ import { registerGraphRoutes } from "./routes/graph-routes.ts";
 import { registerWikiReadRoutes, registerWikiToolRoutes } from "./routes/wiki-routes.ts";
 import { registerWikiGardenerRoutes } from "./routes/wiki-gardener-routes.ts";
 import { registerWikiAnswerRoutes } from "./routes/wiki-answers.ts";
+import { registerWikiQuizVerdictRoutes } from "./routes/wiki-quiz.ts";
 import { registerBenchmarkRoutes } from "./routes/benchmark-routes.ts";
 import { registerModelsRoutes } from "./routes/models-routes.ts";
 import { registerIndexingRoutes } from "./routes/indexing-routes.ts";
@@ -138,7 +139,8 @@ export function createDashboardRoutes(config: Config): Hono {
     ["graph", (a) => registerGraphRoutes(a, config)],
     ["wiki-read", (a) => registerWikiReadRoutes(a, config)],
     ["wiki", (a) => registerWikiToolRoutes(a, config)],
-    ["wiki-answers", (a) => registerWikiAnswerRoutes(a, config)],
+    // The fag quiz's verdict POST, export and confirm write the DB, not a wiki: kept on nais with the answers.
+    ["wiki-answers", (a) => { registerWikiAnswerRoutes(a, config); registerWikiQuizVerdictRoutes(a, config); }],
     ["wiki-gardener", (a) => registerWikiGardenerRoutes(a)],
     ["benchmark", (a) => registerBenchmarkRoutes(a)],
     ["models", (a) => registerModelsRoutes(a)],
