@@ -55,6 +55,10 @@ const MAX_ERROR_BODY_BYTES = 64 * 1024;
  *  and the areas map the pod's reader serves (plan muninn-fag-wiki-areas, P6a).
  *  Both take the page byte cap (`.json` is no data extension). */
 const ROOT_HIDDEN_FILES: ReadonlySet<string> = new Set([".wiki-reader.json", ".work-map.json"]);
+/** The one hidden directory admitted, and only at the root: the quiz bank
+ *  (plan muninn-fag-quiz, P4). It holds `<name>.md` files one level deep, at the
+ *  page byte cap; the wiki scan skips dot folders, so the bank is never a page. */
+const QUIZ_DIR = ".quiz";
 /** Pages, plus the data files a page's `<Query>`/`<CaseBoard>`/`<DeltaTable>`/`<Diagram>`/`<Steps>`
  *  reads beside itself (`page-files.ts`). No route serves wiki images, so an
  *  image would be unreachable bytes. */
@@ -117,6 +121,10 @@ export function validateMirrorRelPath(rel: string): RelPathResult {
     }
   }
   if (ROOT_HIDDEN_FILES.has(rel)) return { relPath: rel };
+  const [dir, name] = segments;
+  if (segments.length === 2 && dir === QUIZ_DIR && name && !name.startsWith(".") && name.endsWith(".md")) {
+    return { relPath: rel };
+  }
   if (segments.some((s) => s.startsWith("."))) return { refused: "hidden path segment" };
   const ext = pageFileExtension(rel);
   if (!ALLOWED_EXTENSIONS.has(ext)) return { refused: `extension "${ext || "(none)"}" not allowed` };
@@ -246,14 +254,15 @@ export async function prepareMirrorRoot(
   return { files };
 }
 
-/** Collect managed files; delete leftover temp files; never follow symlinks. */
+/** Collect managed files; delete leftover temp files; never follow symlinks.
+ *  Descends into no dot directory except the root's quiz bank. */
 async function walk(realRoot: string, relDir: string, out: string[]): Promise<void> {
   const abs = relDir ? path.join(realRoot, relDir) : realRoot;
   for (const ent of await readdir(abs, { withFileTypes: true })) {
     const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
     if (ent.isSymbolicLink()) continue;
     if (ent.isDirectory()) {
-      if (!ent.name.startsWith(".")) await walk(realRoot, rel, out);
+      if (!ent.name.startsWith(".") || rel === QUIZ_DIR) await walk(realRoot, rel, out);
       continue;
     }
     if (!ent.isFile()) continue;

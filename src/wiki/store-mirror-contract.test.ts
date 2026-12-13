@@ -8,10 +8,10 @@
  *     the cache, while a plain call inside the TTL does not.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rm, unlink } from "node:fs/promises";
+import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { getWikiIndex, readWikiPage, __resetWikiCacheForTest } from "./store.ts";
+import { getWikiIndex, readWikiPage, scanWikiRelPaths, __resetWikiCacheForTest } from "./store.ts";
 import { testTempDir } from "../test/temp-dir.ts";
 
 describe("getWikiIndex — the contract the bucket mirror relies on", () => {
@@ -58,5 +58,18 @@ describe("getWikiIndex — the contract the bucket mirror relies on", () => {
     await unlink(path.join(root, "plans/side.mdx"));
     const deleted = await getWikiIndex({ root, refresh: true });
     expect(deleted!.pages.length).toBe(0);
+  });
+
+  test("a mirror-shaped root: the .quiz/ bank is never in the page list", async () => {
+    await writeFile(path.join(root, ".bucket-mirror"), "gs://felles/\n");
+    await writeFile(path.join(root, ".bucket-mirror.lock"), "1\n");
+    await writeFile(path.join(root, ".wiki-reader.json"), "{}");
+    await writeFile(path.join(root, "a.md"), "# A\n");
+    await mkdir(path.join(root, ".quiz"));
+    await writeFile(path.join(root, ".quiz/bank.md"), "# Bank\n\nkanarifugl-quiz-fras\n");
+    expect(await scanWikiRelPaths(root, [])).toEqual(["a.md"]);
+    expect(await scanWikiRelPaths(root, ["**"])).toEqual(["a.md"]);
+    const index = await getWikiIndex({ root, refresh: true });
+    expect(index!.pages.map((p) => p.relPath)).toEqual(["a.md"]);
   });
 });

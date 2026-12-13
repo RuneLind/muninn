@@ -4793,7 +4793,13 @@ index under the REGISTRY's spelling of the root (the store caches by that
 string). With a prefix, the reader config is the object
 `<prefix>/.wiki-reader.json`. The only hidden objects admitted are that reader
 config and an areas map `.work-map.json`, both at the root only (P6a of plan
-muninn-fag-wiki-areas); a nested one is refused as a hidden segment. The deploy registers the root in `WIKI_EXTRA` and
+muninn-fag-wiki-areas); a nested one is refused as a hidden segment. The one
+hidden directory admitted is the root's `.quiz/` quiz bank (P4 of plan
+muninn-fag-quiz): `.quiz/<name>.md` one level deep, `.md` only, at the page byte
+cap; `.quiz/sub/x.md`, `.quiz/x.json` and `a/.quiz/x.md` are refused. The on-disk
+rebuild after a restart walks into `.quiz/` and no other dot directory, so a bank
+file left from an earlier run is adopted and deleted once the bucket drops it.
+The wiki scan skips dot folders, so a bank file is never a page. The deploy registers the root in `WIKI_EXTRA` and
 `WIKI_READONLY_ROOTS`; without both the entry is refused.
 
 Invariants:
