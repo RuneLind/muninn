@@ -152,6 +152,14 @@ async function openRespond(p: Page): Promise<void> {
   await expect(card(p).locator(".wiki-rs-notes")).toHaveCount(0);
 }
 
+const answerPosts = (page: Page): string[] => {
+  const ids: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/wiki/answers") && r.method() === "POST") ids.push((r.postDataJSON() as { questionId: string }).questionId);
+  });
+  return ids;
+};
+
 test.describe.serial("the Respond tab", () => {
   test("Respond sits between Overview and Status; one queue in groups; a score opens its parts", async ({ page }) => {
     await openRespond(page);
@@ -335,14 +343,6 @@ test.describe.serial("the Respond tab", () => {
     await expect(group(page, "default").locator(".wiki-rs-batch")).toHaveCount(0);
   });
 
-  const answerPosts = (page: Page): string[] => {
-    const ids: string[] = [];
-    page.on("request", (r) => {
-      if (r.url().endsWith("/api/wiki/answers") && r.method() === "POST") ids.push((r.postDataJSON() as { questionId: string }).questionId);
-    });
-    return ids;
-  };
-
   // Fix round 1 batch 3 (F): the Enter that opens the confirm step cannot also confirm it.
   test("Enter, Enter on «Take the default…» opens the confirm step and sends nothing; Tab to the send button, Enter sends", async ({ page }) => {
     await deleteRows();
@@ -386,28 +386,8 @@ test.describe.serial("the Respond tab", () => {
     expect(await page.evaluate(() => getSelection()!.toString().trim())).not.toBe("");
   });
 
-  // Fix round 2 (1): the second click of a double click lands on a row the shrunk box uncovered and must not follow its link.
-  test("a double click at the send button's right edge follows no link the shrunk box uncovers", async ({ page }) => {
-    await deleteRows();
-    await openRespond(page);
-    const posts = answerPosts(page);
-    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
-    const batch = group(page, "default").locator(".wiki-rs-batch");
-    const url = page.url();
-    // Where the second press lands, so the test proves it reaches a link (measured: x 538–620 under the button).
-    await page.evaluate(() => document.addEventListener("mousedown", (e) => {
-      if (e.detail === 2) (window as unknown as { secondPress: string }).secondPress = (e.target as Element).closest("a") ? "link" : (e.target as Element).tagName;
-    }, true));
-    await batch.getByRole("button", { name: "Answer 3 with the recommendation" }).dblclick({ position: { x: 190, y: 12 } });
-    await page.waitForTimeout(300);
-    expect(page.url()).toBe(url);
-    expect(await page.evaluate(() => (window as unknown as { secondPress?: string }).secondPress)).toBe("link");
-    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
-    expect(posts).toEqual(["O1", "O2", "O3"]);
-  });
-
-  // Fix round 2 (2): a keyboard send keeps focus in the batch box through the progress, and lands on Close with the summary.
-  test("a keyboard send keeps focus on the batch box while it sends and moves it to Close with the summary", async ({ page }) => {
+  // Fix round 2 (2), class check: a keyboard send keeps focus on the batch box through the progress and the summary.
+  test("a keyboard send keeps focus on the batch box while it sends and when the summary paints", async ({ page }) => {
     await deleteRows();
     await openRespond(page);
     await page.route("**/api/wiki/answers", async (route) => {
@@ -431,6 +411,9 @@ test.describe.serial("the Respond tab", () => {
     await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
     // The first paint and one per answered card.
     expect(await page.evaluate(() => (window as unknown as { focusLog: string[] }).focusLog)).toEqual(["box", "box", "box", "box"]);
+    await expect(batch).toBeFocused();
+    // Close is one Tab away.
+    await page.keyboard.press("Tab");
     await expect(batch.getByRole("button", { name: "Close" })).toBeFocused();
   });
 
@@ -481,5 +464,177 @@ test.describe.serial("the Respond tab", () => {
     await expect(batch).toContainText("Answering 1 of 3…");
     await batch.evaluate((box) => getSelection()!.selectAllChildren(box.querySelector("p")!));
     await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+  });
+});
+
+// Class check (fix round 3): every step change of «Take the default» × every input. After a step change focus sits on
+// the new step's own group or box, never on a control that activates, and no later press of a click sequence begun
+// in an earlier step reaches the page. Not serial: a red cell must not skip the others.
+test.describe("«Take the default»: every step change × every input", () => {
+  type Step = "open" | "send" | "done" | "close" | "cancel";
+  type Input = "Enter" | "held Enter" | "Space" | "double click" | "triple click";
+  const STEPS: readonly Step[] = ["open", "send", "done", "close", "cancel"];
+  const INPUTS: readonly Input[] = ["Enter", "held Enter", "Space", "double click", "triple click"];
+  const SUMMARY = "2 answered, 1 not answered, 0 not sent.";
+  const SENT = ["O1", "O2", "O3"];
+  /** The control each step change starts from, and where focus must be once it has happened. */
+  const FROM: Record<Step, string> = { open: '[data-rs-batch="open"]', send: '[data-rs-batch="send"]', done: "#wikiRsBatchBox", close: "#wikiRsBatchClose", cancel: '[data-rs-batch="cancel"]' };
+  const FOCUS: Record<Step, string> = { open: "#wikiRsBatchConfirm", send: "#wikiRsBatchBox", done: "#wikiRsBatchBox", close: '[data-rs-group="default"] > .wiki-rs-cap', cancel: '[data-rs-group="default"] > .wiki-rs-cap' };
+
+  type Probe = { later: string[]; dblclicks: number; multiClicks: number; injectedClicks: number };
+  /** Every later press of a click sequence (`detail` > 1) as the browser hit-tested it, recorded on `window` in capture,
+   *  ahead of the card's listeners; a `dblclick` or a multi-press `click` that reaches `document`'s bubble phase. */
+  const installProbe = (p: Page) =>
+    p.evaluate(() => {
+      const w = window as unknown as { rsProbe: Probe };
+      w.rsProbe = { later: [], dblclicks: 0, multiClicks: 0, injectedClicks: 0 };
+      const kind = (t: Element | null) => (!t ? "none" : t.closest("a") ? "link" : t.closest("button") ? "button" : t.tagName);
+      window.addEventListener("mousedown", (e) => { if (e.detail > 1) w.rsProbe.later.push(kind(e.target as Element)); }, true);
+      document.addEventListener("dblclick", () => { w.rsProbe.dblclicks++; });
+      document.addEventListener("click", (e) => { if (e.detail > 1) w.rsProbe.multiClicks++; });
+    });
+  const probe = (p: Page) => p.evaluate(() => (window as unknown as { rsProbe: Probe }).rsProbe);
+
+  /** A press of a click sequence at (x, y): `n` is its `detail`. */
+  async function press(p: Page, x: number, y: number, n: number): Promise<void> {
+    await p.mouse.move(x, y);
+    await p.mouse.down({ clickCount: n });
+    await p.mouse.up({ clickCount: n });
+  }
+  const center = async (p: Page, selector: string) => {
+    await card(p).locator(selector).scrollIntoViewIfNeeded();
+    const b = (await card(p).locator(selector).boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+
+  for (const step of STEPS) {
+    for (const input of INPUTS) {
+      const mouse = input.endsWith("click");
+      test(`${step} × ${input}`, async ({ page }) => {
+        await deleteRows();
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        // O2 is refused, so the default lane keeps a card (and its «Take the default…») after the batch; O3 waits when
+        // the step change under test is the summary's.
+        await page.route("**/api/wiki/answers", async (route) => {
+          if (route.request().method() !== "POST") return route.fallback();
+          const id = (route.request().postDataJSON() as { questionId: string }).questionId;
+          if (id === "O2") return route.fulfill({ status: 500, json: { error: "refused by the test" } });
+          if (id === "O3" && step === "done") await gate;
+          return route.fallback();
+        });
+        await openRespond(page);
+        const posts = answerPosts(page);
+        const batch = group(page, "default").locator(".wiki-rs-batch");
+        if (step !== "open") await card(page).locator(FROM.open).click();
+        if (step === "done") {
+          // A keyboard input starts on the box the keyboard send focused; a mouse input's first press lands on the box.
+          if (mouse) await card(page).locator(FROM.send).click();
+          else {
+            await card(page).locator(FROM.send).focus();
+            await page.keyboard.press("Enter");
+          }
+          await expect(batch).toContainText("Answering 3 of 3…");
+          if (!mouse) await expect(card(page).locator(FROM.done)).toBeFocused();
+        }
+        if (step === "close") {
+          await card(page).locator(FROM.send).click();
+          await expect(batch).toContainText(SUMMARY);
+          // The inbox reload has painted: the answered cards left the lane.
+          await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(1);
+        }
+        await installProbe(page);
+        const url = page.url();
+        const at = await center(page, FROM[step]);
+
+        // The input's first part: it makes the step change, except at «done», whose change comes with the last answer.
+        if (!mouse) await card(page).locator(FROM[step]).focus();
+        if (input === "Enter") await page.keyboard.press("Enter");
+        else if (input === "held Enter") await page.keyboard.down("Enter");
+        else if (input === "Space") await page.keyboard.press("Space");
+        else await press(page, at.x, at.y, 1);
+
+        let second = at;
+        if (step === "done") {
+          release();
+          await expect(batch).toContainText(SUMMARY);
+          // The summary's Close is the next step's control: the later presses land on it.
+          second = await center(page, "#wikiRsBatchClose");
+        } else if (mouse) {
+          // By construction, whatever the fonts: if the step change left no control under the press, a link goes there.
+          await page.evaluate(({ x, y }) => {
+            const t = document.elementFromPoint(x, y);
+            if (t?.closest("a, button")) return;
+            const a = document.createElement("a");
+            a.href = "#rs-injected";
+            a.textContent = "injected";
+            a.style.cssText = `position:fixed;left:${x - 12}px;top:${y - 12}px;width:24px;height:24px;z-index:2147483647;background:red`;
+            a.addEventListener("click", () => (window as unknown as { rsProbe: Probe }).rsProbe.injectedClicks++);
+            document.body.appendChild(a);
+          }, at);
+        }
+
+        // The rest of the input, after the step change.
+        if (input === "Enter") await page.keyboard.press("Enter");
+        else if (input === "held Enter") {
+          for (let k = 0; k < 3; k++) await page.keyboard.down("Enter");
+          await page.keyboard.up("Enter");
+        } else if (input === "Space") await page.keyboard.press("Space");
+        else {
+          await press(page, second.x, second.y, 2);
+          if (input === "triple click") await press(page, second.x, second.y, 3);
+        }
+        await page.waitForTimeout(400);
+
+        // Exactly the one step change happened.
+        if (step === "open") await expect.soft(card(page).locator("#wikiRsBatchConfirm")).toBeVisible();
+        else if (step === "send" || step === "done") await expect.soft(batch).toContainText(SUMMARY);
+        else {
+          await expect.soft(batch).toHaveCount(0);
+          await expect.soft(card(page).locator("#wikiRsBatchConfirm")).toHaveCount(0);
+          await expect.soft(group(page, "default").locator(".wiki-rs-row")).toHaveCount(step === "close" ? 1 : 3);
+        }
+        // One POST per card, and only from the send.
+        expect.soft(posts).toEqual(step === "open" || step === "cancel" ? [] : SENT);
+        // Focus is on the new step's own target, which activates nothing.
+        const focused = await page.evaluate(() => { const a = document.activeElement; return a ? `${a.tagName}${a.id ? "#" + a.id : ""} «${(a.textContent ?? "").slice(0, 30)}»` : "none"; });
+        await expect.soft(card(page).locator(FOCUS[step]), `focus is on ${focused}`).toBeFocused();
+        expect.soft(await page.evaluate(() => !document.activeElement?.matches("a, button, input, [data-rs-batch]"))).toBe(true);
+        // No link was followed, and nothing of a later press reached the page.
+        expect.soft(page.url()).toBe(url);
+        const pr = await probe(page);
+        expect.soft({ dblclicks: pr.dblclicks, multiClicks: pr.multiClicks, injectedClicks: pr.injectedClicks }).toEqual({ dblclicks: 0, multiClicks: 0, injectedClicks: 0 });
+        if (mouse) {
+          // The later presses really landed on a control or a link, so the cell reaches the case it pins.
+          expect.soft(pr.later).toEqual(Array(input === "triple click" ? 2 : 1).fill(step === "done" ? "button" : pr.later[0]));
+          expect.soft(["button", "link"]).toContain(pr.later[0]);
+          expect.soft(await page.evaluate(() => getSelection()!.toString())).toBe("");
+        }
+      });
+    }
+  }
+
+  // Mutant E: a reader who moved focus out of the batch while it sends keeps it when the summary paints.
+  test("focus moved out of the batch while it sends stays there when the summary paints", async ({ page }) => {
+    await deleteRows();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/wiki/answers", async (route) => {
+      if (route.request().method() === "POST" && (route.request().postDataJSON() as { questionId: string }).questionId === "O3") await gate;
+      return route.fallback();
+    });
+    await openRespond(page);
+    await card(page).locator(FROM.open).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await expect(batch).toContainText("Answering 3 of 3…");
+    await expect(batch).toBeFocused();
+    await card(page).locator("#wikiRespondReload").focus();
+    release();
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+    await page.waitForTimeout(200);
+    await expect(card(page).locator("#wikiRespondReload")).toBeFocused();
   });
 });
