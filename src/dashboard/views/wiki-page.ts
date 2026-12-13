@@ -3112,6 +3112,7 @@ function buildWikiPageCss(): string {
     .wiki-rs-batchlist { margin: 0 0 6px; padding-left: 18px; overflow-wrap: anywhere; }
     .wiki-rs-batchlist li.warn { color: var(--tone-warn); }
     .wiki-rs-warn { color: var(--tone-warn); }
+    .wiki-rs-moved { margin-top: 2px; font-size: 12px; color: var(--tone-warn); }
     .wiki-rs-acts { display: flex; gap: 6px; flex-wrap: wrap; }
     /* Equal cells. The floor is "follow-ups", the strip's longest word, plus the cell's padding, and five fit the 485 px a 1265 viewport leaves.
        P1's 112 px does not. A wider fallback font runs a word into the padding; a cell's words never break. */

@@ -160,6 +160,19 @@ describe("buildRespondQueue", () => {
     expect(q.bands.later).toEqual([]);
   });
 
+  // Fix round 1 batch 3 (I): a card whose page's facts moved stays in the batch, carrying the verdict's own reason.
+  test("rule 9: a batch card whose page has «Facts moved» keeps its place and carries the verdict's reason", () => {
+    const reason = "example/app#9 merged 2026-12-08, after status_date 2026-11-30";
+    const q = buildRespondQueue(input({
+      cards: [card({ id: "D1", lane: "default" }), card({ id: "D2", lane: "default", relPath: "plans/b.mdx" })],
+      status: [{ relPath: "plans/a.mdx", title: "Plan A", verdicts: [{ id: "facts-moved", reason }], prs: [] }],
+    }));
+    const batch = defaultBatch(q);
+    expect(batch.map((c) => c.id).sort()).toEqual(["D1", "D2"]);
+    expect(batch.find((c) => c.id === "D1")!.moved).toBe(`Facts moved on Plan A: ${reason}`);
+    expect(batch.find((c) => c.id === "D2")!.moved).toBeUndefined();
+  });
+
   test("bands follow the score: Now from 55, This week from 35", () => {
     const efforts = [{ id: "e", state: "active", pages: [{ id: "plans/a.mdx" }] }];
     const q = buildRespondQueue(input({

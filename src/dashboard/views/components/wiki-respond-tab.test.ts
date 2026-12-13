@@ -82,6 +82,23 @@ describe("respondTabHtml", () => {
     expect(confirm).not.toContain('data-rs-batch="open"');
   });
 
+  // Fix round 1 batch 3 (I): the moved fact shows on its card in the confirm list, escaped.
+  test("the confirm list shows on a card that its page's facts moved, with the fact", () => {
+    const moved = "Facts moved on <Plan A>: example/app#9 merged 2026-12-08, after status_date 2026-11-30";
+    const confirm = html({}, { batch: { phase: "confirm", cards: [{ relPath: "plans/a.mdx", id: "O1", recommendation: "B", question: "Q?", moved }, { relPath: "plans/a.mdx", id: "O2", recommendation: "A", question: "R?" }] } });
+    expect(confirm).toContain(`<li><b>O1</b> Q? → <b>B</b><div class="wiki-rs-moved">${escHtml(moved)}</div></li>`);
+    expect(confirm).toContain("<li><b>O2</b> R? → <b>A</b></li>");
+  });
+
+  // Fix round 1 batch 3 (F): the confirm step is a focus target that announces its list and warning.
+  test("the confirm step is focusable and described by its list and warning", () => {
+    const confirm = html({}, { batch: { phase: "confirm", cards: [{ relPath: "plans/a.mdx", id: "O1", recommendation: "B", question: "Q?" }] } });
+    expect(confirm).toContain('<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="wikiRsBatchIntro wikiRsBatchList wikiRsBatchWarn">');
+    expect(confirm).toContain('<p id="wikiRsBatchIntro">');
+    expect(confirm).toContain('<ul class="wiki-rs-batchlist" id="wikiRsBatchList">');
+    expect(confirm).toContain('<p class="wiki-rs-warn" id="wikiRsBatchWarn">');
+  });
+
   test("a partial run says which cards were answered and which were not", () => {
     const c = (id: string) => ({ relPath: "plans/a.mdx", id, recommendation: "B" });
     const results = [

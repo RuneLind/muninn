@@ -66,6 +66,8 @@ function mapJson(runAtMs: number): string {
 }
 
 const RUN_AT = Date.now() - 2 * HOUR;
+/** The Status row's «Facts moved» reason for the cards page, from the stored sweep below. */
+const MOVED = `Facts moved on Respond cards: app#9 merged ${daysAgo(2)}, after status_date ${daysAgo(10)}`;
 const CHECKS: WorkMapChecksBody = {
   at: Date.now(), checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {},
   needs: [{ kind: "decision", title: MERGE, pr: 4, state: "MERGED", mergedAt: new Date(Date.now() - DAY).toISOString(), asksForIt: true, repo: "o/r" }],
@@ -265,7 +267,9 @@ test.describe.serial("the Respond tab", () => {
     await openRespond(page);
     await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
     const batch = group(page, "default").locator(".wiki-rs-batch");
-    await expect(batch.locator(".wiki-rs-batchlist li")).toHaveText(["O1 First default? → A", "O2 Second default? → B", "O3 Third default? → A"]);
+    await expect(batch.locator(".wiki-rs-batchlist li")).toContainText(["O1 First default? → A", "O2 Second default? → B", "O3 Third default? → A"]);
+    // Fix round 1 batch 3 (I): the cards page's Status row says «Facts moved»; each card shows that verdict's fact.
+    await expect(batch.locator(".wiki-rs-batchlist li .wiki-rs-moved")).toHaveText(Array(3).fill(MOVED));
     await expect(batch).toContainText("There is no bulk undo.");
     // O2's POST is refused by a stub: the run goes on and says which card was not answered.
     await page.route("**/api/wiki/answers", async (route) => {
@@ -293,5 +297,68 @@ test.describe.serial("the Respond tab", () => {
     expect(rows.map((r) => [r.question_id, r.choice])).toEqual([["O1", "A"], ["O3", "A"]]);
     await group(page, "default").getByRole("button", { name: "Close" }).click();
     await expect(group(page, "default").locator(".wiki-rs-batch")).toHaveCount(0);
+  });
+
+  const answerPosts = (page: Page): string[] => {
+    const ids: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith("/api/wiki/answers") && r.method() === "POST") ids.push((r.postDataJSON() as { questionId: string }).questionId);
+    });
+    return ids;
+  };
+
+  // Fix round 1 batch 3 (F): the Enter that opens the confirm step cannot also confirm it.
+  test("Enter, Enter on «Take the default…» opens the confirm step and sends nothing; Tab to the send button, Enter sends", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    const posts = answerPosts(page);
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    const send = batch.getByRole("button", { name: "Answer 3 with the recommendation" });
+    await expect(send).toBeVisible();
+    await expect(send).not.toBeFocused();
+    await expect(batch).toBeFocused();
+    await expect(batch).toHaveAccessibleDescription(/These 3 cards get their recommended choice.*There is no bulk undo\./);
+    await page.waitForTimeout(500);
+    expect(posts).toEqual([]);
+    // A deliberate Tab reaches the send button, and Enter there sends.
+    await page.keyboard.press("Tab");
+    await expect(send).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+    expect(posts).toEqual(["O1", "O2", "O3"]);
+  });
+
+  // Fix round 1 batch 3 (G): a double click on the send button sends once, and the progress paints to its summary unaided.
+  test("a double click on «Answer 3 with the recommendation» sends each card once and paints the summary with no further click", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    const posts = answerPosts(page);
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await batch.getByRole("button", { name: "Answer 3 with the recommendation" }).dblclick();
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+    await expect(batch.locator(".wiki-rs-batchlist li")).toHaveText(["O1: answered A", "O2: answered B", "O3: answered A"]);
+    expect(posts).toEqual(["O1", "O2", "O3"]);
+    const rows = await sql!`SELECT question_id FROM wiki_answers WHERE wiki = ${WIKI} ORDER BY question_id`;
+    expect(rows.map((r) => r.question_id)).toEqual(["O1", "O2", "O3"]);
+  });
+
+  // Fix round 1 batch 3 (G): a selection inside the batch box does not hold the batch's progress or summary.
+  test("text selected in the batch box while it sends does not hold the progress or the summary", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    await page.route("**/api/wiki/answers", async (route) => {
+      if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 400));
+      return route.fallback();
+    });
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await batch.getByRole("button", { name: "Answer 3 with the recommendation" }).click();
+    await expect(batch).toContainText("Answering 1 of 3…");
+    await batch.evaluate((box) => getSelection()!.selectAllChildren(box.querySelector("p")!));
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
   });
 });

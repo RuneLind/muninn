@@ -177,6 +177,11 @@ export function initStartCards(d: StartCardsDeps): void {
     // A release can miss this document (over an iframe, into a context menu), so a
     // hover with no button down and `contextmenu` end the press too.
     document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
+    // A double click on the batch's send button lands its second press on the box painted under it, or on a row
+    // the shrunk box uncovered: no word selection from it, which would hold every progress paint.
+    document.addEventListener("mousedown", (e) => {
+      if (e.detail > 1 && respondBatch.phase === "sending" && (e.target as Element | null)?.closest?.("#wikiWorkCard")) e.preventDefault();
+    }, true);
     document.addEventListener("pointerup", onPointerEnd, true);
     document.addEventListener("pointercancel", onPointerEnd, true);
     document.addEventListener("contextmenu", onPointerEnd, true);
@@ -1105,6 +1110,18 @@ function selectionTouchesCard(el: HTMLElement): boolean {
   return !!sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(el);
 }
 
+/** A batch step's paint is due (`paintBatchProgress`), until the card paints. */
+let batchPaintDue = false;
+
+/** The selection that holds a paint: none when a batch step is due and the selection lies inside the batch box. */
+function selectionHoldsPaint(el: HTMLElement): boolean {
+  if (!selectionTouchesCard(el)) return false;
+  if (!batchPaintDue) return true;
+  const box = el.querySelector(".wiki-rs-batch");
+  const r = globalThis.getSelection!()!.getRangeAt(0);
+  return !(box && box.contains(r.startContainer) && box.contains(r.endContainer));
+}
+
 let paintWaiting = false;
 let pointerHeld = false;
 
@@ -1198,13 +1215,15 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   paintedDeclarationKey = declarationKey(pages, runAt);
   paintedStripKey = currentStripKey();
   // A held press waits too: a drag back over its start collapses the selection, and a paint ends the drag.
-  if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionTouchesCard(el))) {
+  if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionHoldsPaint(el))) {
     paintWaiting = paintedCardHtml !== html;
+    if (!paintWaiting) batchPaintDue = false;
     ensureWorkChecks();
     refreshSources("tick");
     return;
   }
   paintWaiting = false;
+  batchPaintDue = false;
   const active = document.activeElement as HTMLElement | null;
   const lost = !active || active === document.body;
   const parked = !!active && active.hasAttribute(PARKED_ATTR) && el.contains(active);
@@ -1439,6 +1458,13 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
   );
 }
 
+/** A batch step's paint: a selection inside the batch box (a double click on its send button selects a word
+ *  of the box painted under it) does not hold it; a press, or a selection elsewhere on the card, still does. */
+function paintBatchProgress(): void {
+  batchPaintDue = true;
+  paintWorkCardIfChanged();
+}
+
 /** «Take the default»: each listed card's recommended choice, one POST at a time; the result per card stays on the tab. */
 async function sendDefaultBatch(): Promise<void> {
   const wiki = inboxForRespond().body?.wiki;
@@ -1451,11 +1477,11 @@ async function sendDefaultBatch(): Promise<void> {
   const results = await runDefaultBatch(wiki, cards, (p) => postInboxAnswer(p, { timeoutMs: BATCH_ANSWER_TIMEOUT_MS }), (so) => {
     if (!slotLive(slot, gen)) return;
     respondBatch = { phase: "sending", cards, results: [...so] };
-    paintWorkCardIfChanged();
+    paintBatchProgress();
   });
   if (!slotLive(slot, gen)) return;
   respondBatch = { phase: "done", results };
-  paintWorkCardIfChanged();
+  paintBatchProgress();
   reloadInbox();
 }
 
@@ -1478,9 +1504,10 @@ function handleRespondClick(target: Element): boolean {
   } else {
     const act = el.getAttribute("data-rs-batch");
     if (act === "open" && respondBatch.phase !== "sending") {
-      const cards = defaultBatch(respondQueue(Date.now()).queue).map((c) => ({ relPath: c.relPath, id: c.id, recommendation: c.recommendation, question: c.question || c.title, ...(c.questionHash ? { questionHash: c.questionHash } : {}) }));
+      const cards = defaultBatch(respondQueue(Date.now()).queue).map((c) => ({ relPath: c.relPath, id: c.id, recommendation: c.recommendation, question: c.question || c.title, ...(c.questionHash ? { questionHash: c.questionHash } : {}), ...(c.moved ? { moved: c.moved } : {}) }));
       respondBatch = cards.length ? { phase: "confirm", cards } : { phase: "idle" };
-      paintWorkCard({ sel: '[data-rs-batch="send"]' });
+      // The step itself, not its send button: a second Enter (or a key repeat) must not confirm unread.
+      paintWorkCard({ sel: "#wikiRsBatchConfirm" });
     } else if (act === "send") void sendDefaultBatch();
     else if ((act === "cancel" || act === "close") && respondBatch.phase !== "sending") {
       respondBatch = { phase: "idle" };

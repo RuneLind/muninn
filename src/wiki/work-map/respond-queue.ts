@@ -78,7 +78,7 @@ export interface RespondCheck {
 export interface RespondStatusRow {
   relPath: string;
   title: string;
-  verdicts: readonly { id: string }[];
+  verdicts: readonly { id: string; reason?: string }[];
   prs: readonly { id: string; state: string; mergedDay: string | null }[];
 }
 
@@ -114,6 +114,8 @@ export interface RespondItem {
   score: Score;
   /** Rule 3's facts; set only in the overtaken group. */
   overtakenBy?: string[];
+  /** A card's page's «Facts moved» verdict, with its own reason (the PR or Jira change and the day). */
+  moved?: string;
 }
 
 export interface RespondQueue {
@@ -198,6 +200,9 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
       pages: [c.relPath],
       score: score({ moved: movedOnPage([c.relPath]), effort: effortOfPage.get(normalizeRelPath(c.relPath)) ?? null, waited, click }),
     };
+    const movedRow = rowOf.get(normalizeRelPath(c.relPath));
+    const verdict = movedRow?.verdicts.find((v) => v.id === "facts-moved");
+    if (verdict) item.moved = `Facts moved on ${movedRow!.title}${verdict.reason ? ": " + verdict.reason : ""}`;
     (c.lane === "default" ? defaults : rest).push(item);
   }
   const order = (a: RespondItem, b: RespondItem) => b.score.total - a.score.total || a.title.localeCompare(b.title) || a.key.localeCompare(b.key);
@@ -219,7 +224,8 @@ export function needsWithJoinedWaits<N extends { waits?: string }>(raw: readonly
   });
 }
 
-/** The cards «Take the default» sends: the default lane's, each with a recommendation the viewer has not answered. */
-export function defaultBatch(queue: RespondQueue): RespondCard[] {
-  return queue.defaults.flatMap((it) => (it.card && it.card.recommendation && !it.card.viewerAnswered ? [it.card] : []));
+/** The cards «Take the default» sends: the default lane's, each with a recommendation the viewer has not answered.
+ *  A card whose page's facts moved stays in, carrying the fact for the confirm list. */
+export function defaultBatch(queue: RespondQueue): (RespondCard & { moved?: string })[] {
+  return queue.defaults.flatMap((it) => (it.card && it.card.recommendation && !it.card.viewerAnswered ? [it.moved ? { ...it.card, moved: it.moved } : it.card] : []));
 }

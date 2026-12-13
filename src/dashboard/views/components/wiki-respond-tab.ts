@@ -15,7 +15,7 @@ import { escHtml as esc } from "./escape.ts";
 /** «Take the default»'s state, held by the DOM half. */
 export type BatchView =
   | { phase: "idle" }
-  | { phase: "confirm"; cards: (BatchCard & { question: string })[] }
+  | { phase: "confirm"; cards: (BatchCard & { question: string; moved?: string })[] }
   | { phase: "sending"; cards: (BatchCard & { question: string })[]; results: readonly BatchResult[] }
   | { phase: "done"; results: readonly BatchResult[] };
 
@@ -90,11 +90,13 @@ function groupHtml(id: string, label: string, sub: string, items: readonly strin
 function batchHtml(i: RespondTabInput, readonly: boolean): string {
   const b = i.view.batch;
   if (b.phase === "confirm") {
-    const list = b.cards.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.question)} → <b>${esc(c.recommendation ?? "")}</b></li>`).join("");
+    const moved = (c: { moved?: string }) => (c.moved ? `<div class="wiki-rs-moved">${esc(c.moved)}</div>` : "");
+    const list = b.cards.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.question)} → <b>${esc(c.recommendation ?? "")}</b>${moved(c)}</li>`).join("");
+    // Opening takes focus here, not to the send button: the Enter that opened the step cannot also confirm it.
     return (
-      `<div class="wiki-rs-batch" role="group" aria-label="Take the default">` +
-      `<p>These ${b.cards.length} cards get their recommended choice, one at a time, as your answer:</p><ul class="wiki-rs-batchlist">${list}</ul>` +
-      `<p class="wiki-rs-warn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>` +
+      `<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="wikiRsBatchIntro wikiRsBatchList wikiRsBatchWarn">` +
+      `<p id="wikiRsBatchIntro">These ${b.cards.length} cards get their recommended choice, one at a time, as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>` +
+      `<p class="wiki-rs-warn" id="wikiRsBatchWarn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>` +
       `<div class="wiki-rs-acts"><button type="button" class="wiki-wi-btn primary" data-rs-batch="send"${readonly ? " disabled" : ""}>Answer ${b.cards.length} with the recommendation</button><button type="button" class="wiki-wi-btn" data-rs-batch="cancel">Cancel</button></div></div>`
     );
   }
