@@ -3075,6 +3075,7 @@ function buildWikiPageCss(): string {
     .wiki-st-fact.fb { border-style: dashed; }
     .wiki-st-msg { font-size: 12px; color: var(--text-soft); margin-top: 3px; }
     .wiki-st-msg.warn { color: var(--tone-warn); }
+    .wiki-st-stale { font-size: 12px; color: var(--tone-warn); margin: 4px 0; }
     /* Equal cells. The floor is "follow-ups", the strip's longest word, plus the cell's padding, and five fit the 485 px a 1265 viewport leaves.
        P1's 112 px does not. A wider fallback font runs a word into the padding; a cell's words never break. */
     .wiki-wm-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 2px 0 8px; }

@@ -1362,6 +1362,8 @@ function setWorkTab(tab: WorkTab): void {
   }
   paintWorkCard({ sel: "#" + workTabId(tab) });
   if (tab === "sync") refreshSources("tab-sync");
+  // Opening Status again after a failed read is a retry.
+  if (tab === "status" && statusList.failed && !statusLoading) loadStatus();
 }
 
 // ── The Status tab (plan muninn-wiki-status-loop, PR 3) ──
@@ -1387,8 +1389,9 @@ function loadStatus(): void {
   const gen = slot.gen;
   const seq = ++statusSeq;
   statusLoading = true;
-  // Writes wait for the read: they would send the hashes it is about to replace.
-  if (statusList.body) paintWorkCardIfChanged();
+  // Writes wait for the read: they would send the hashes it is about to replace. A retry
+  // after a failure shows the read too; the first read is painted by the paint that called it.
+  if (statusList.body || statusList.failed) paintWorkCardIfChanged();
   fetch(withWiki("/api/wiki/status"))
     .then(async (res) => {
       const body = (await res.json().catch(() => null)) as StatusListBody | null;
@@ -1778,7 +1781,8 @@ export function handleWorkCardClick(target: Element): boolean {
   const st = target.closest("#wikiWorkCard [data-st-still], #wikiWorkCard [data-st-copy], #wikiWorkCard [data-st-why], #wikiWorkCard #wikiStatusReload");
   if (st) {
     if (st.id === "wikiStatusReload") {
-      statusRuns = {};
+      // A write in flight keeps its «Saving…» and its buttons off: its answer still lands in the row.
+      statusRuns = Object.fromEntries(Object.entries(statusRuns).filter(([, r]) => r?.phase === "posting"));
       loadStatus();
     } else if (st.hasAttribute("data-st-still")) statusWrite(st.getAttribute("data-st-still")!, "still-right");
     else if (st.hasAttribute("data-st-copy")) copyJiraComment(st.getAttribute("data-st-copy")!);

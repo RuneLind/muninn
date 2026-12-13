@@ -74,6 +74,22 @@ describe("statusTabHtml", () => {
     expect(statusTabHtml(body([]), view(), false, href)).toContain("No open plan on this wiki.");
   });
 
+  test("a failed re-read over a shown list says so and turns the writes off; Copy stays; a read in flight replaces it", () => {
+    const html = statusTabHtml(body([rowOf("two-own-keys")]), view(), true, href);
+    expect(html).toContain('<div class="wiki-st-stale" role="status">Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.</div>');
+    expect(html).toContain('data-st-still="plans/two-own-keys.mdx" disabled>');
+    expect(html).toContain('aria-label="Set status" disabled>');
+    expect(html).toContain('data-st-copy="plans/two-own-keys.mdx">');
+    expect(statusTabHtml(body([rowOf("two-own-keys")]), view({ reading: true }), true, href)).not.toContain("wiki-st-stale");
+    expect(statusTabHtml(body([rowOf("two-own-keys")]), view(), false, href)).not.toContain("wiki-st-stale");
+  });
+
+  test("a retry after a failed first read shows the reading state, not the failure", () => {
+    const html = statusTabHtml(null, view({ reading: true }), true, href);
+    expect(html).toContain("Reading the plans’ status…");
+    expect(html).not.toContain("Couldn’t read");
+  });
+
   test("escapes titles and paths", () => {
     const html = statusTabHtml(body([rowOf("bom", { title: '<b>"x"</b>', relPath: 'plans/a"b.mdx' })]), view(), false, href);
     expect(html).not.toContain("<b>");

@@ -247,6 +247,90 @@ test("Copy Jira comment puts the row's fixed text on the clipboard", async ({ pa
   expect(text).toBe(`Behind plan\n\nTEST-11: merget siden saken sist ble endret (${nor(daysAgo(20))}):\n- app #21, merget ${nor(daysAgo(3))}, ikke i en publisert release ennå`);
 });
 
+/** A gate a held route waits on. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open = () => {};
+  const wait = new Promise<void>((r) => (open = r));
+  return { wait, open };
+}
+const isList = (url: string) => new URL(url).pathname === "/api/wiki/status";
+
+test("↻ during a write keeps the row's «Saving…» and its buttons off until the write answers", async ({ page }) => {
+  const held = gate();
+  let posts = 0;
+  await page.route((u) => u.pathname === "/api/wiki/plan-status", async (route) => {
+    posts++;
+    await held.wait;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ written: true, committed: true, planStatus: "in-flight", statusDate: daysAgo(0), hash: "h-late" }) });
+  });
+  await openStatus(page, A);
+  const claim = row(page, "plans/claim.mdx");
+  await claim.getByRole("button", { name: "Still right" }).click();
+  await expect(claim.locator(".wiki-st-msg")).toHaveText("Saving…");
+  const reread = page.waitForResponse((r) => isList(r.url()));
+  await card(page).locator("#wikiStatusReload").click();
+  await reread;
+  // The read has landed: the write is still out, so the row says so and a second write cannot start.
+  await expect(card(page).locator("#wikiStatusReload")).toBeEnabled();
+  await expect(claim.locator(".wiki-st-msg")).toHaveText("Saving…");
+  await expect(claim.getByRole("button", { name: "Still right" })).toBeDisabled();
+  await expect(claim.getByRole("combobox", { name: "Set status" })).toBeDisabled();
+  // Its late answer is the row's: the message, then a read of the list again.
+  const after = page.waitForResponse((r) => isList(r.url()));
+  held.open();
+  await expect(claim.locator(".wiki-st-msg")).toHaveText("Saved and committed.");
+  await after;
+  await expect(claim.getByRole("button", { name: "Still right" })).toBeEnabled();
+  expect(posts).toBe(1);
+});
+
+test("a failed re-read over a shown list says so, turns the writes off, and ↻ reads again", async ({ page }) => {
+  let fail = false;
+  await page.route((u) => isList(u.href), async (route) => (fail ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.continue()));
+  await openStatus(page, A);
+  const calm = row(page, "plans/calm.mdx");
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeEnabled();
+  fail = true;
+  await card(page).locator("#wikiStatusReload").click();
+  const notice = card(page).locator(".wiki-st-stale");
+  await expect(notice).toHaveText("Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.");
+  await expect(calm).toBeVisible();
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeDisabled();
+  await expect(calm.getByRole("combobox", { name: "Set status" })).toBeDisabled();
+  fail = false;
+  await card(page).locator("#wikiStatusReload").click();
+  await expect(notice).toHaveCount(0);
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeEnabled();
+});
+
+test("a retry after a failed first read shows «Reading…», by ↻ and by opening the tab again", async ({ page }) => {
+  let held: ReturnType<typeof gate> | null = null;
+  let fail = true;
+  await page.route((u) => isList(u.href), async (route) => {
+    if (held) await held.wait;
+    return fail ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.continue();
+  });
+  await page.goto(`${BASE}/wiki?wiki=${A}`);
+  await expect(card(page).locator(".wiki-wn-title").first()).toBeVisible();
+  await tab(page, "Status").click();
+  const empty = card(page).locator(".wiki-wm-empty");
+  await expect(empty).toHaveText("Couldn’t read the plans’ status.");
+  // ↻: the read in flight shows, then its failure again.
+  held = gate();
+  await card(page).locator("#wikiStatusReload").click();
+  await expect(empty).toHaveText("Reading the plans’ status…");
+  held.open();
+  await expect(empty).toHaveText("Couldn’t read the plans’ status.");
+  // Opening the tab again reads again.
+  held = gate();
+  fail = false;
+  await tab(page, "Overview").click();
+  await tab(page, "Status").click();
+  await expect(empty).toHaveText("Reading the plans’ status…");
+  held.open();
+  await expect(card(page).locator(".wiki-st-row").first()).toBeVisible();
+});
+
 async function shots(p: Page): Promise<void> {
   const dir = process.env.E2E_SHOTS_DIR;
   if (!dir) return;

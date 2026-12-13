@@ -50,11 +50,11 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   );
 }
 
-function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor: (rel: string) => string): string {
+function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor: (rel: string) => string, stale: boolean): string {
   const rel = esc(r.relPath);
   const open = view.open.has(r.relPath);
   const run = view.runs[r.relPath];
-  const busy = run?.phase === "posting" || view.readonly || !!view.reading || !r.fileHash;
+  const busy = run?.phase === "posting" || view.readonly || !!view.reading || stale || !r.fileHash;
   const dis = busy ? " disabled" : "";
   const href = esc(hrefFor(r.relPath));
   const reasons = open
@@ -81,10 +81,14 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
 /** The Status tab's panel. */
 export function statusTabHtml(body: StatusListBody | null, view: StatusView, failed: boolean, hrefFor: (rel: string) => string): string {
   const head = `<div class="wiki-wn-head"><span class="wiki-wn-title">Status</span>${body?.sweptAt ? `<span class="wiki-wm-age">swept ${esc(body.sweptAt)}</span>` : ""}<button type="button" class="wiki-wn-refresh" id="wikiStatusReload" title="Read the pages again">↻</button></div>`;
-  if (!body) return head + `<div class="wiki-wm-empty">${failed ? "Couldn’t read the plans’ status." : "Reading the plans’ status…"}</div>`;
-  if (!body.rows.length) return head + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
+  // A read in flight is the answer to come: a retry shows it, not the last failure.
+  const stale = failed && !view.reading;
+  if (!body) return head + `<div class="wiki-wm-empty">${stale ? "Couldn’t read the plans’ status." : "Reading the plans’ status…"}</div>`;
+  // A failed re-read leaves rows the server may no longer match: writes wait for a good read.
+  const notice = stale ? '<div class="wiki-st-stale" role="status">Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.</div>' : "";
+  if (!body.rows.length) return head + notice + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
   const intro = `<p class="wiki-src-intro">Every open plan against the last status sweep${body.jiraOn ? ", GitHub and the Jira snapshot" : " and GitHub"}. You make every change: Still right sets today's status_date, Set status the plan_status.</p>`;
-  return head + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor)).join("")}</ul>`;
+  return head + notice + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, stale)).join("")}</ul>`;
 }
 
 /** The words for a write's answer. */
