@@ -4,7 +4,8 @@
  * answer, and every text escaped.
  */
 import { describe, expect, test } from "bun:test";
-import { questionKey, quizPaneHtml, quizRailLinkHtml, type QuizBody, type QuizQuestionView, type QuizUi } from "./wiki-quiz.ts";
+import { questionKey, quizPaneHtml, quizRailLinkHtml, quizWords, type QuizBody, type QuizQuestionView, type QuizUi } from "./wiki-quiz.ts";
+import { QUIZ_VERDICT_ERROR_CODES } from "../../../wiki/quiz/verdict-errors.ts";
 import { WIKI_READONLY_BLOCKED_SELECTOR, WIKI_READONLY_EGRESS_SELECTOR } from "./wiki-readonly-client.ts";
 import { WIKI_READ_SLICE_HIDDEN_SELECTOR } from "./wiki-read-slice.ts";
 
@@ -216,5 +217,29 @@ describe("P2: saved verdicts in Kontroll", () => {
       const hits = list.split(",").map((x) => x.trim()).filter((x) => /quiz|wikiQuizPage/i.test(x));
       expect(hits).toEqual([]);
     }
+  });
+});
+
+describe("fix round 1 batch 5", () => {
+  test("every error code the verdict POST answers has a Norwegian and an English text", () => {
+    expect(QUIZ_VERDICT_ERROR_CODES.length).toBeGreaterThan(0);
+    for (const code of QUIZ_VERDICT_ERROR_CODES) {
+      const no = quizWords("no").saveErrors[code];
+      const en = quizWords("en").saveErrors[code];
+      expect([code, typeof no, typeof en]).toEqual([code, "string", "string"]);
+      expect([code, no.trim() !== "", en.trim() !== "", no !== en]).toEqual([code, true, true, true]);
+    }
+  });
+
+  test("the Kontroll summary lists the saved comment, not the draft in the box", () => {
+    const m = q("a", { kontroll: true, ov: false, status: "draft" });
+    const k = questionKey(m);
+    const html = quizPaneHtml(
+      { kind: "body", body: body(["fag"], [m]) },
+      ui({ mode: "kontroll", at: 1, picked: { [k]: 1 }, verdicts: { [k]: "bred" }, comments: { [k]: "typed, not saved" }, savedComments: { [k]: "the saved one" } }),
+    );
+    expect(html).toContain('data-quiz-summary="kontroll"');
+    expect(html).not.toContain("typed, not saved");
+    expect(html).toContain("the saved one");
   });
 });

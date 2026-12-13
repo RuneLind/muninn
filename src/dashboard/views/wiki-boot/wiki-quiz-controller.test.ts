@@ -16,6 +16,7 @@ import type { QuizQuestionView } from "../components/wiki-quiz.ts";
 
 type Ctl = typeof import("../components/wiki-quiz-controller.ts");
 let ctl: Ctl;
+let lensMod: typeof import("../components/wiki-rail-lens.ts");
 
 const g = globalThis as unknown as Record<string, unknown>;
 const IGNORE = new Set(["constructor", "undefined", "NaN", "global", "globalThis", "console"]);
@@ -113,6 +114,7 @@ beforeAll(async () => {
     return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
   }) as typeof fetch;
   ctl = await import("../components/wiki-quiz-controller.ts");
+  lensMod = await import("../components/wiki-rail-lens.ts");
 });
 
 afterAll(() => {
@@ -124,6 +126,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  lensMod.resetRailLensForTest();
   ctl.resetQuizForTest();
   ctl.initQuiz(deps);
   filters.project = "";
@@ -469,4 +472,84 @@ test("batch 3: a 409 stale that adopts another tab's feil marks the objection to
   press('[data-quiz-verdict="stemmer"]');
   await settle();
   expect(chip()).toBe("objection");
+});
+
+// Fix round 1 batch 5: Norwegian error texts, the summary's saved comment, and
+// focus after «Lagre kommentaren».
+const saveLine = () => el("[data-quiz-save-state]").textContent ?? "";
+
+test("batch 5: a Norwegian reader's refused save reads in Norwegian, never the server's English or a bare HTTP status", async () => {
+  lensMod.adoptRailListing(undefined, "no", undefined);
+  groups = ["fag"];
+  postReply = () => ({ status: 403, body: { code: "not_your_audience", error: "this question is for the utvikler group" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(saveLine()).not.toContain("this question is for the utvikler group");
+  expect(saveLine()).not.toMatch(/HTTP 403/);
+  // A reply with no code (a proxy's 502) is not a bare status either.
+  postReply = () => ({ status: 502, body: "<html>bad gateway</html>" });
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(saveLine()).not.toMatch(/^HTTP 502$/);
+  const { quizWords } = await import("../components/wiki-quiz.ts");
+  expect(saveLine()).toContain(quizWords("no").saveFailed);
+});
+
+test("batch 5: every code in the route's list shows its own words, in Norwegian and in English", async () => {
+  const { quizWords } = await import("../components/wiki-quiz.ts");
+  const { QUIZ_VERDICT_ERROR_CODES } = await import("../../../wiki/quiz/verdict-errors.ts");
+  for (const lang of ["no", "en"] as const) {
+    lensMod.adoptRailListing(undefined, lang, undefined);
+    // `stale` adopts the stored row and says so with its own save state.
+    for (const code of QUIZ_VERDICT_ERROR_CODES.filter((c) => c !== "stale")) {
+      ctl.resetQuizForTest();
+      ctl.initQuiz(deps);
+      ctl.setQuizListing(true);
+      document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
+      groups = ["fag"];
+      postReply = () => ({ status: 400, body: { code, error: `server says ${code}` } });
+      await openQuiz();
+      press('[data-quiz-pick="0"]');
+      press('[data-quiz-verdict="stemmer"]');
+      await settle();
+      expect([lang, code, saveLine()]).toEqual([lang, code, quizWords(lang).saveErrors[code]]);
+    }
+  }
+});
+
+test("batch 5: the Kontroll summary lists the saved comment, not one only typed in the box", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "the saved one";
+  ctl.handleQuizInput(box);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  const again = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  again.value = "typed, not saved";
+  ctl.handleQuizInput(again);
+  press('[data-quiz-step="1"]');
+  press('[data-quiz-step="1"]');
+  const summary = el('[data-quiz-summary="kontroll"]').textContent ?? "";
+  expect(summary).not.toContain("typed, not saved");
+  expect(summary).toContain("the saved one");
+});
+
+test("batch 5: «Lagre kommentaren» from the keyboard leaves focus in the comment box", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "only for ferries";
+  ctl.handleQuizInput(box);
+  press("[data-quiz-save]");
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ comment: "only for ferries" });
+  expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
+  expect(focused()).toBe("TEXTAREA data-quiz-comment=");
 });

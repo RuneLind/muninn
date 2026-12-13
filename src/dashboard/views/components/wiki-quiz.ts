@@ -23,6 +23,7 @@
 import type { QuestionLanguage } from "../../../format/question-labels.ts";
 import { escHtml as esc } from "./escape.ts";
 import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
+import type { QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
 
 export const QUIZ_PARAM = "quiz";
 
@@ -155,6 +156,10 @@ interface QuizWords {
   /** Another tab saved since this one loaded: the stored verdict is shown. */
   staleOther: string;
   saveComment: string;
+  /** A refused verdict POST, per `code` the route answers with. */
+  saveErrors: Record<QuizVerdictErrorCode, string>;
+  /** A failed save with no code the view knows (a proxy's 502, say). */
+  saveFailed: string;
   earlierVersion: string;
   prev: string;
   next: string;
@@ -219,6 +224,30 @@ const NO: QuizWords = {
   commentScannerRefused: "Kommentaren ble avvist av innholdssjekken; vurderingen er lagret uten den.",
   staleOther: "Vurderingen ble endret i en annen fane. Her er den som er lagret.",
   saveComment: "Lagre kommentaren",
+  saveErrors: {
+    bad_content_type: "Lagringen ble avvist: forespørselen var ikke JSON.",
+    too_large: "Lagringen var for stor til å sendes. Gjør kommentaren kortere.",
+    bad_request: "Lagringen ble avvist: forespørselen manglet noe. Last quizen på nytt.",
+    bad_revision: "Lagringen ble avvist: ugyldig versjon. Last quizen på nytt.",
+    bad_text: "Kommentaren inneholder tegn som ikke kan lagres.",
+    comment_too_long: "Kommentaren er for lang.",
+    no_wiki: "Denne wikien finnes ikke lenger på serveren. Last siden på nytt.",
+    not_in_group: "Du er ikke i en svargruppe.",
+    owner_unset: "Instansen har ingen eier (WIKI_ANSWER_OWNER), så vurderingen kan ikke lagres.",
+    quiz_unavailable: "Serveren kunne ikke lese quizen. Prøv igjen om litt.",
+    no_quiz: "Denne wikien har ikke lenger noen quiz.",
+    unknown_question: "Spørsmålet finnes ikke lenger i banken. Last quizen på nytt.",
+    not_your_audience: "Dette spørsmålet er for en annen gruppe enn din.",
+    question_changed: "Spørsmålet er endret siden quizen ble lastet. Last den på nytt.",
+    bad_verdict: "Vurderingen ble avvist: den passer ikke til dette spørsmålet. Last quizen på nytt.",
+    bad_option: "Svaret ble avvist: alternativet passer ikke til dette spørsmålet. Last quizen på nytt.",
+    scanner_unavailable: "Innholdssjekken er ikke tilgjengelig, så kommentaren kan ikke lagres nå.",
+    rate_limited: "For mange lagringer på kort tid. Vent noen minutter.",
+    scanner_refused: "Kommentaren ble avvist av innholdssjekken, og vurderingen ble ikke lagret.",
+    stale: "Vurderingen ble endret i en annen fane. Last quizen på nytt.",
+    store_failed: "Vurderingen ble ikke lagret: serveren kunne ikke skrive den. Prøv igjen.",
+  },
+  saveFailed: "Lagringen feilet.",
   earlierVersion: "Du vurderte en tidligere versjon av spørsmålet. Det er endret siden.",
   prev: "← Forrige",
   next: "Neste →",
@@ -296,6 +325,30 @@ const EN: QuizWords = {
   commentScannerRefused: "The comment was refused by the content check; the verdict is saved without it.",
   staleOther: "The verdict was changed in another tab. This is the saved one.",
   saveComment: "Save the comment",
+  saveErrors: {
+    bad_content_type: "The save was refused: the request was not JSON.",
+    too_large: "The save was too large to send. Shorten the comment.",
+    bad_request: "The save was refused: the request was incomplete. Reload the quiz.",
+    bad_revision: "The save was refused: an invalid revision. Reload the quiz.",
+    bad_text: "The comment holds characters that cannot be stored.",
+    comment_too_long: "The comment is too long.",
+    no_wiki: "This wiki is no longer on the server. Reload the page.",
+    not_in_group: "You are not in an answer group.",
+    owner_unset: "This instance has no owner (WIKI_ANSWER_OWNER), so the verdict cannot be saved.",
+    quiz_unavailable: "The server could not read the quiz. Try again shortly.",
+    no_quiz: "This wiki no longer has a quiz.",
+    unknown_question: "The question is no longer in the bank. Reload the quiz.",
+    not_your_audience: "This question is for another group than yours.",
+    question_changed: "The question changed since the quiz loaded. Reload it.",
+    bad_verdict: "The verdict was refused: it does not fit this question. Reload the quiz.",
+    bad_option: "The answer was refused: the option does not fit this question. Reload the quiz.",
+    scanner_unavailable: "The content check is unavailable, so the comment cannot be saved now.",
+    rate_limited: "Too many saves in a short time. Wait a few minutes.",
+    scanner_refused: "The comment was refused by the content check, and the verdict was not saved.",
+    stale: "The verdict was changed in another tab. Reload the quiz.",
+    store_failed: "The verdict was not saved: the server could not write it. Try again.",
+  },
+  saveFailed: "The save failed.",
   earlierVersion: "You judged an earlier version of this question. It has changed since.",
   prev: "← Previous",
   next: "Next →",
@@ -557,7 +610,8 @@ function summaryHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords
         : q.fagDecides && p !== undefined
           ? esc(w.decided(q.options[p]?.text ?? ""))
           : `<span class="muted">${esc(w.notJudged)}</span>`;
-      return `<tr><td>${esc(q.question)}</td><td>${cell}</td><td>${esc(ui.comments[key] ?? "")}</td></tr>`;
+      // The stored comment: one only typed in the box is not given yet.
+      return `<tr><td>${esc(q.question)}</td><td>${cell}</td><td>${esc(ui.savedComments[key] ?? "")}</td></tr>`;
     })
     .join("");
   return (

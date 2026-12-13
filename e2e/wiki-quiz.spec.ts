@@ -225,8 +225,10 @@ test("batch 2: a stale tab's comment save does not replace another tab's newer v
   await expect.poll(draftRow).toEqual([["feil", 2]]);
   // Tab A, still showing its stemmer, saves a comment.
   await a.locator("[data-quiz-comment]").fill("Only for ships over 50 m.");
-  await a.locator("[data-quiz-save]").click();
+  // From the keyboard (batch 5): focus stays in the comment box once the button is gone.
+  await a.locator("[data-quiz-save]").press("Enter");
   await expect(a.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "stale");
+  await expect(a.locator("[data-quiz-comment]")).toBeFocused();
   await expect(a.locator("[data-quiz-save-state]")).toContainText("changed in another tab");
   await expect(a.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   expect(await draftRow()).toEqual([["feil", 2]]);

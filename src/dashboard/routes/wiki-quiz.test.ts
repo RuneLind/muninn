@@ -20,6 +20,7 @@ import { __setWikiQuizStoreForTest, registerWikiQuizVerdictRoutes, type WikiQuiz
 import { authorKeyOf } from "../../db/wiki-answers.ts";
 import type { WikiQuizVerdict } from "../../db/wiki-quiz-verdicts.ts";
 import { parseQuizExport } from "../../wiki/quiz/export.ts";
+import { QUIZ_VERDICT_ERROR_CODES } from "../../wiki/quiz/verdict-errors.ts";
 import { __resetWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
 import { __setReadonlyWikiRootsForTest, __setWikiReadonlyForTest } from "../../wiki/readonly.ts";
@@ -465,6 +466,21 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
       statuses.push((await post(app, { ...at, verdict, expectedRevision: i })).status);
     }
     expect(statuses).toEqual(Array.from({ length: 8 }, () => [503, 200]).flat());
+  });
+  test("fix round 1 batch 5: the shared code list is exactly the codes the verdict POST answers", async () => {
+    // The handler's own codes, read from its source; the two middleware codes, from a request each.
+    const src = await Bun.file(new URL("./wiki-quiz.ts", import.meta.url)).text();
+    const start = src.indexOf("app.post(WIKI_QUIZ_VERDICT_PATH");
+    const end = src.indexOf("app.get(WIKI_QUIZ_EXPORT_PATH", start);
+    expect([start > 0, end > start]).toEqual([true, true]);
+    const handler = src.slice(start, end);
+    const codes = new Set([...handler.matchAll(/err\(c, \d+, "([a-z_]+)"|code: "([a-z_]+)"/g)].map((m) => m[1] ?? m[2]!));
+    const app = appFor({ groups: FAG });
+    const notJson = await app.request("/api/wiki/quiz/verdict", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+    const tooBig = await app.request("/api/wiki/quiz/verdict", { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(200 * 1024) });
+    for (const res of [notJson, tooBig]) codes.add(((await res.json()) as { code: string }).code);
+    expect(codes.size).toBeGreaterThan(15);
+    expect([...QUIZ_VERDICT_ERROR_CODES].sort() as string[]).toEqual([...codes].sort());
   });
 });
 

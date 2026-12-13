@@ -23,6 +23,7 @@ import {
   quizList,
   quizPaneHtml,
   quizRailLinkHtml,
+  quizWords,
   questionKey,
   type QuizBody,
   type QuizFetchState,
@@ -31,6 +32,7 @@ import {
   type QuizSaveState,
   type QuizVerdict,
 } from "./wiki-quiz.ts";
+import { QUIZ_VERDICT_ERROR_CODES, type QuizVerdictErrorCode } from "../../../wiki/quiz/verdict-errors.ts";
 
 export interface QuizDeps {
   WIKI(): string;
@@ -249,16 +251,6 @@ function adoptStored(q: QuizQuestionView, cur: StoredRow | null): void {
 
 type StoredRow = { verdict: string; option: number | null; comment: string; revision: number };
 
-const SAVE_ERRORS: Record<string, { no: string; en: string }> = {
-  question_changed: { no: "Spørsmålet er endret siden quizen ble lastet. Last den på nytt.", en: "The question changed since the quiz loaded. Reload it." },
-  rate_limited: { no: "For mange lagringer på kort tid. Vent noen minutter.", en: "Too many saves in a short time. Wait a few minutes." },
-  scanner_refused: {
-    no: "Kommentaren ble avvist av innholdssjekken, og vurderingen ble ikke lagret.",
-    en: "The comment was refused by the content check, and the verdict was not saved.",
-  },
-  not_in_group: { no: "Du er ikke i en svargruppe.", en: "You are not in an answer group." },
-};
-
 /** Saves in flight, chained per question: each sends what is chosen when it
  *  runs, so two quick clicks store the last one, in order. */
 let saveChains: Record<string, Promise<void>> = {};
@@ -325,8 +317,9 @@ async function sendVerdict(q: QuizQuestionView): Promise<void> {
       next = { state: "stale" };
     } else {
       const code = refusedBy === "scanner" ? "scanner_refused" : (res.body.code ?? "");
-      const words = SAVE_ERRORS[code];
-      next = { state: "error", message: words ? words[railLanguage()] : (res.body.error ?? `HTTP ${res.status}`) };
+      const w = quizWords(railLanguage());
+      const known = (QUIZ_VERDICT_ERROR_CODES as readonly string[]).includes(code) ? w.saveErrors[code as QuizVerdictErrorCode] : null;
+      next = { state: "error", message: known ?? `${w.saveFailed} (HTTP ${res.status})` };
       // The scanner's refusal and a failed save without the comment: nothing new is stored.
       if (refusedBy === "scanner") setAnswer(q, savedAnswers[key]);
     }
@@ -365,12 +358,15 @@ function focusedControl(wrap: HTMLElement): FocusMark | null {
 
 /** After a repaint, put focus back where a keyboard user was: the same element
  *  when it is still there and enabled; else the result of a just-answered
- *  question; else the card's heading. `innerHTML` alone drops it to `<body>`. */
+ *  question, or the comment box after «Lagre kommentaren»; else the card's
+ *  heading. `innerHTML` alone drops it to `<body>`. */
 function restoreFocus(wrap: HTMLElement, mark: FocusMark): void {
   const same = mark.sel ? (wrap.querySelectorAll<HTMLElement>(mark.sel)[mark.nth] ?? null) : null;
   const target =
     (same && !(same as HTMLButtonElement).disabled ? same : null) ??
     (mark.sel.startsWith("[data-quiz-pick") ? wrap.querySelector<HTMLElement>(".wiki-quiz-verdict") : null) ??
+    // «Lagre kommentaren» hides while its save runs: back to the comment box.
+    (mark.sel.startsWith("[data-quiz-save") ? wrap.querySelector<HTMLElement>("[data-quiz-comment]") : null) ??
     wrap.querySelector<HTMLElement>(".wiki-quiz-card h2") ??
     wrap.querySelector<HTMLElement>("#wikiQuizPage h1");
   if (!target) return;
