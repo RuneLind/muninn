@@ -1,0 +1,222 @@
+/**
+ * The Your work card's Respond tab (mimir plan `muninn-wiki-status-loop`, PR 4).
+ * The score, the queue and the batch runner are unit-tested
+ * (`src/wiki/work-map/score-rules.test.ts`, `respond-queue.test.ts`,
+ * `wiki-inbox-answer.test.ts`, `wiki-respond-tab.test.ts`); what only a real
+ * server and page hold: the tab between Overview and Status, one queue built in
+ * the browser from the map, the GitHub check, the real decision inbox and the
+ * Status list over a stored sweep, a score opening its parts, Done on an
+ * overtaken item taking it off Overview too, and «Take the default» answering
+ * through the real `POST /api/wiki/answers` with one card refused, said per card.
+ *
+ * Its own muninn: a temp `HOME` holding the stored sweep result
+ * (`~/.muninn/status-sweep/<wiki>.json`), the answer config, and the test
+ * database for the answers (deleted by wiki before and after). The GitHub check's
+ * GET is stubbed, since a spec server never spawns `gh`. Made-up pages and PRs.
+ * No model call, no status run (its variables are unset).
+ * ENV PREREQUISITE: `bun run db:setup:test`.
+ */
+
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import postgres from "postgres";
+import { e2eEnv } from "./e2e-env.ts";
+import { e2ePort } from "./ports.ts";
+import { assertPortFree, waitForOwnServer } from "./own-server.ts";
+import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
+import { commitAll, stubBootLine } from "./wiki-work-card-fixture.ts";
+import type { WorkMapChecksBody } from "../src/wiki/work-map/gh-check.ts";
+
+const PORT = e2ePort("wiki-work-card-respond");
+const BASE = `http://127.0.0.1:${PORT}`;
+const REPO_ROOT = path.resolve(new URL(".", import.meta.url).pathname, "..");
+const WIKI = "e2e-respond";
+const OWNER = "Test Owner (T000001)";
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const daysAgo = (n: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo" }).format(new Date(Date.now() - n * DAY));
+
+const q = (id: string, attrs: string, text: string) => `<Question id="${id}"${attrs}>\n\n${text}\n\n</Question>\n`;
+const CARDS = [
+  `---\ntitle: Respond cards\nplan_status: in-flight\nstatus_date: ${daysAgo(10)}\n---\n`,
+  q("O1", ' choices="A|B"', "**First default?**\n\n**Recommendation:** A"),
+  q("O2", ' choices="A|B"', "**Second default?**\n\n**Recommendation:** B"),
+  q("O3", ' choices="A|B"', "**Third default?**\n\n**Recommendation:** A"),
+  q("O4", ' to="Someone Else (X999999)"', "For someone else?"),
+].join("\n");
+
+const MERGE = "Merge app #4";
+const NEEDS = [
+  { title: MERGE, kind: "decision", why: "The PR is reviewed.", action: "Merge #4.", pages: ["plans/other.mdx"] },
+  { title: "Answer fag on ⟦plans/cards.mdx⟧", kind: "followup", why: "Fag asked.", action: "Reply.", pages: ["plans/cards.mdx"], effort: "respond", due: daysAgo(-1), waits: "fag" },
+  { title: "Resume other", kind: "resume", why: "", action: "", pages: ["plans/other.mdx"] },
+];
+
+function mapJson(runAtMs: number): string {
+  return JSON.stringify({
+    version: 1, wiki: WIKI, runAtMs, model: "test-model",
+    coverage: { sessionsSinceMs: runAtMs - 8 * 24 * HOUR, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 2, threads: 1, logEntries: 1, logEntriesInWindow: 1, digestChars: 100, metadataFilter: { degraded: false }, warnings: [] },
+    summary: "", needsYou: NEEDS, themes: [],
+    efforts: [{ id: "respond", name: "Respond work", aliases: [], oneLine: "", state: "active", pages: [{ id: "plans/cards.mdx", role: "plan" }], why: "", confidence: 1, next: "", related: [], daily: [] }],
+    loose: ["plans/other.mdx"],
+  });
+}
+
+const RUN_AT = Date.now() - 2 * HOUR;
+const CHECKS: WorkMapChecksBody = {
+  at: Date.now(), checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {},
+  needs: [{ kind: "decision", title: MERGE, pr: 4, state: "MERGED", mergedAt: new Date(Date.now() - DAY).toISOString(), asksForIt: true }],
+  uncheckedRows: [], unlinkedRows: [],
+};
+
+let server: ChildProcess | undefined;
+let sql: postgres.Sql | undefined;
+let tmp = "";
+const deleteRows = async () => {
+  await sql!`DELETE FROM wiki_answers WHERE wiki = ${WIKI}`;
+};
+
+test.beforeAll(async () => {
+  sql = postgres(TEST_DB, { max: 2, onnotice: () => {} });
+  await deleteRows();
+  tmp = await mkdtemp(path.join(tmpdir(), "muninn-e2e-respond-"));
+  const home = path.join(tmp, "home");
+  const root = path.join(tmp, WIKI);
+  await mkdir(path.join(home, ".muninn", "status-sweep"), { recursive: true });
+  await mkdir(path.join(root, "plans"), { recursive: true });
+  await writeFile(path.join(root, "plans/cards.mdx"), CARDS, "utf8");
+  await writeFile(path.join(root, "plans/other.mdx"), "---\ntitle: Other plan\n---\n\nBody.\n", "utf8");
+  await writeFile(path.join(root, ".work-map.json"), mapJson(RUN_AT), "utf8");
+  commitAll(root, Date.now() - 3 * HOUR);
+  // The stored sweep: a PR merged after the cards page's status date, so its Status row says «Facts moved».
+  const sweep = {
+    version: 1,
+    meta: { checkedAt: `${daysAgo(0)} 05:00`, wiki: root, jiraSnapshot: null, missingPages: [], unreadablePages: [], releases: {}, pages: 1 },
+    report: [{
+      page: "plans/cards.mdx", title: "Respond cards", plan_status: "in-flight", status_date: daysAgo(10), contentHash: null, drafts: [], code: null, answers: [], stale: { row: null, flags: [] },
+      jira: [], untracked: [], flags: [],
+      prs: [{ repo: "example/app", number: 9, state: "MERGED", mergedAt: `${daysAgo(2)}T10:00:00Z`, url: "https://github.com/example/app/pull/9", inProd: null, firstProd: null }],
+    }],
+  };
+  await writeFile(path.join(home, ".muninn", "status-sweep", `${WIKI}.json`), JSON.stringify(sweep), "utf8");
+  await assertPortFree(PORT);
+  server = spawn("bun", ["run", "src/index.ts"], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      ...e2eEnv(),
+      HOME: home,
+      DATABASE_URL: TEST_DB,
+      DASHBOARD_PORT: String(PORT),
+      DASHBOARD_HOST: "127.0.0.1",
+      SCHEDULER_ENABLED: "false",
+      WIKI_DIR: "",
+      WIKI_EXTRA: `${WIKI}=${root}`,
+      WORK_MAP_WIKIS: WIKI,
+      WIKI_ANSWER_WIKIS: WIKI,
+      WIKI_ANSWER_OWNER: OWNER,
+    },
+    stdio: "ignore",
+  });
+  await waitForOwnServer(server, `${BASE}/api/wiki/pages?wiki=${WIKI}`);
+});
+
+test.afterAll(async () => {
+  server?.kill("SIGTERM");
+  if (sql) await deleteRows();
+  await sql?.end();
+  if (tmp) await rm(tmp, { recursive: true, force: true });
+});
+
+test.beforeEach(async ({ page }) => {
+  await stubBootLine(page);
+  await page.route("**/api/wiki/work-map/checks*", (route) => route.fulfill({ json: CHECKS }));
+});
+
+const card = (p: Page) => p.locator("#wikiWorkCard");
+const tab = (p: Page, name: string) => card(p).getByRole("tab", { name });
+const group = (p: Page, id: string) => card(p).locator(`[data-rs-group="${id}"]`);
+const item = (p: Page, key: string) => card(p).locator(`[data-rs-item="${key}"]`);
+
+async function openRespond(p: Page): Promise<void> {
+  await p.goto(`${BASE}/wiki?wiki=${WIKI}`);
+  await expect(card(p).locator(".wiki-wn-title").first()).toBeVisible();
+  await tab(p, "Respond").click();
+  await expect(tab(p, "Respond")).toHaveAttribute("aria-selected", "true");
+  // The queue is whole once the inbox, the check and the Status list have answered.
+  await expect(card(p).locator(".wiki-rs-notes")).toHaveCount(0);
+}
+
+test.describe.serial("the Respond tab", () => {
+  test("Respond sits between Overview and Status; one queue in groups; a score opens its parts", async ({ page }) => {
+    await openRespond(page);
+    await expect(card(page).getByRole("tab")).toHaveText(["Overview", "Respond", "Status", "Sync"]);
+    await expect(card(page).locator(".wiki-rs-group")).toHaveCount(4);
+    await expect(card(page).locator(".wiki-rs-group .wiki-rs-cap")).toContainText(["The facts overtook these 1", "This week 1", "When there is room 2", "Take the default 3"]);
+    // Overtaken by the check's merge, with the fact.
+    await expect(group(page, "overtaken")).toContainText(MERGE);
+    await expect(group(page, "overtaken").locator(".wiki-rs-fact")).toContainText("GitHub: #4 merged");
+    // The followup, in This week: waits 15 + active effort 15 + facts moved from the sweep 15; due shown unscored.
+    const followup = group(page, "week").locator('[data-rs-item="need:followup|Answer fag on ⟦plans/cards.mdx⟧"]');
+    await expect(followup.locator(".wiki-rs-score")).toHaveText("45");
+    await expect(followup.locator(".wiki-rs-title a")).toHaveText("Respond cards");
+    await followup.locator(".wiki-rs-score").click();
+    await expect(followup.locator(".wiki-rs-breakdown")).toContainText("not scored yet +0");
+    await expect(followup.locator(".wiki-rs-breakdown")).toContainText("waits: fag +15");
+    await expect(followup.locator(".wiki-rs-breakdown")).toContainText("active effort +15");
+    await expect(followup.locator(".wiki-rs-breakdown")).toContainText("the facts moved: a merge or Jira change after the status date of Respond cards +15");
+    await expect(followup.locator(".wiki-rs-score")).toBeFocused();
+    // The pass-on card is in a band; the three default cards are in their own group.
+    await expect(item(page, "card:plans/cards.mdx#O4")).toBeVisible();
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(3);
+    // The choice is kept across a reload.
+    await page.reload();
+    await expect(tab(page, "Respond")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {
+    await openRespond(page);
+    await group(page, "overtaken").getByRole("button", { name: "Done" }).click();
+    await expect(group(page, "overtaken")).toHaveCount(0);
+    await tab(page, "Overview").click();
+    await expect(card(page).locator(".wiki-wm-need")).toHaveCount(2);
+    await expect(card(page).locator(".wiki-wm-needs")).not.toContainText(MERGE);
+  });
+
+  test("Take the default lists the cards, says there is no bulk undo, and reports each card; one refused card is named", async ({ page }) => {
+    await openRespond(page);
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await expect(batch.locator(".wiki-rs-batchlist li")).toHaveText(["O1 First default? → A", "O2 Second default? → B", "O3 Third default? → A"]);
+    await expect(batch).toContainText("There is no bulk undo.");
+    // O2's POST is refused by a stub: the run goes on and says which card was not answered.
+    await page.route("**/api/wiki/answers", async (route) => {
+      const body = route.request().postDataJSON() as { questionId: string };
+      if (route.request().method() === "POST" && body.questionId === "O2") return route.fulfill({ status: 500, json: { error: "refused by the test" } });
+      return route.fallback();
+    });
+    const posts: unknown[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith("/api/wiki/answers") && r.method() === "POST") posts.push(r.postDataJSON());
+    });
+    await batch.getByRole("button", { name: "Answer 3 with the recommendation" }).click();
+    await expect(batch).toContainText("2 answered, 1 not answered, 0 not sent.");
+    await expect(batch.locator(".wiki-rs-batchlist li")).toHaveText(["O1: answered A", "O2: not answered, refused by the test", "O3: answered A"]);
+    expect(posts).toMatchObject([
+      { wiki: WIKI, relPath: "plans/cards.mdx", questionId: "O1", choice: "A", body: "" },
+      { questionId: "O2", choice: "B" },
+      { questionId: "O3", choice: "A" },
+    ]);
+    // The inbox reloads: the two answered cards move to «close?» in a band, O2 stays a default.
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(1);
+    await expect(item(page, "card:plans/cards.mdx#O1").locator(".wiki-rs-kind")).toHaveText("close?");
+    // The answers are in the database.
+    const rows = await sql!`SELECT question_id, choice FROM wiki_answers WHERE wiki = ${WIKI} ORDER BY question_id`;
+    expect(rows.map((r) => [r.question_id, r.choice])).toEqual([["O1", "A"], ["O3", "A"]]);
+    await group(page, "default").getByRole("button", { name: "Close" }).click();
+    await expect(group(page, "default").locator(".wiki-rs-batch")).toHaveCount(0);
+  });
+});

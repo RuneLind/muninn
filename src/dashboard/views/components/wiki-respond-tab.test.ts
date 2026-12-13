@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import { buildRespondQueue, type QueueInput, type RespondCard } from "../../../wiki/work-map/respond-queue.ts";
+import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
+
+const NOW = Date.UTC(2026, 11, 10, 12);
+const card = (id: string, over: Partial<RespondCard> = {}): RespondCard => ({ relPath: "plans/a.mdx", id, title: "Plan A", question: `Q ${id}?`, lane: "default", recommendation: "B", viewerAnswered: false, added: null, laneSince: null, ...over });
+
+function html(q: Partial<QueueInput>, view: { open?: Set<string>; batch?: BatchView } = {}, extra: Partial<RespondTabInput> = {}, readonly = false): string {
+  const queue = buildRespondQueue({ needs: [], efforts: [], done: new Set(), checks: [], cards: [], status: [], now: NOW, today: "2026-12-10", ...q });
+  return respondTabHtml(
+    {
+      queue,
+      needTitleHtml: (i) => `<i>need ${i}</i>`,
+      hrefFor: (r) => `/wiki?relPath=${r}`,
+      pageTitle: (r) => `title of ${r}`,
+      missing: { inbox: false, checks: false, status: null },
+      view: { open: view.open ?? new Set(), batch: view.batch ?? { phase: "idle" } },
+      ...extra,
+    },
+    readonly,
+  );
+}
+
+describe("respondTabHtml", () => {
+  test("an empty queue says so, and due being unscored is said once in the intro", () => {
+    const h = html({});
+    expect(h).toContain("Nothing waits on you.");
+    expect(h).toContain("Due dates show but are not scored yet.");
+  });
+
+  test("what the queue could not read is said above the groups", () => {
+    const h = html({}, {}, { missing: { inbox: true, checks: true, status: "failed" } });
+    expect(h).toContain("The decision cards have not loaded");
+    expect(h).toContain("GitHub has not answered yet");
+    expect(h).toContain("Couldn’t read the plans’ status");
+  });
+
+  test("an overtaken item shows its fact and a Done keyed on the item; the bands follow", () => {
+    const h = html({
+      needs: [{ kind: "decision", title: "merge #4", pages: ["plans/a.mdx"] }, { kind: "verify", title: "other", pages: [] }],
+      checks: [{ kind: "decision", title: "merge #4", pr: 4, state: "MERGED", mergedAt: "2026-12-09T08:00:00Z" }],
+    });
+    expect(h).toContain('data-rs-group="overtaken"');
+    expect(h).toContain("GitHub: #4 merged 09.12");
+    expect(h).toContain('data-rs-done="decision|merge #4"');
+    expect(h.match(/data-rs-done=/g)).toHaveLength(1);
+    expect(h.indexOf('data-rs-group="overtaken"')).toBeLessThan(h.indexOf('data-rs-group="later"'));
+    expect(h).toContain("<i>need 0</i>");
+  });
+
+  test("a score opens its parts on demand", () => {
+    const q = { cards: [card("O1", { lane: "ask" })] };
+    const closed = html(q);
+    expect(closed).toContain('data-rs-score="card:plans/a.mdx#O1" aria-expanded="false"');
+    expect(closed).not.toContain("wiki-rs-breakdown");
+    const open = html(q, { open: new Set(["card:plans/a.mdx#O1"]) });
+    expect(open).toContain('<div class="wiki-rs-breakdown"><b>Score 10</b> = <span class="wiki-rs-part">one click: the card recommends B <span class="wiki-rs-pts">+10</span></span></div>');
+  });
+
+  test("Take the default: the button, then a confirm that lists each card and says there is no bulk undo", () => {
+    const q = { cards: [card("O1"), card("O2"), card("O3", { recommendation: null })] };
+    const idle = html(q);
+    expect(idle).toContain('data-rs-batch="open">Take the default…</button>');
+    expect(html(q, {}, {}, true)).toContain('data-rs-batch="open" disabled>');
+    const confirm = html(q, { batch: { phase: "confirm", cards: [{ relPath: "plans/a.mdx", id: "O1", recommendation: "B", question: "Q <O1>?" }] } });
+    expect(confirm).toContain("<b>O1</b> Q &lt;O1&gt;? → <b>B</b>");
+    expect(confirm).toContain("There is no bulk undo.");
+    expect(confirm).toContain('data-rs-batch="send">Answer 1 with the recommendation</button>');
+    expect(confirm).not.toContain('data-rs-batch="open"');
+  });
+
+  test("a partial run says which cards were answered and which were not", () => {
+    const c = (id: string) => ({ relPath: "plans/a.mdx", id, recommendation: "B" });
+    const results = [
+      { card: c("O1"), kind: "answered" as const, text: "O1: answered B" },
+      { card: c("O2"), kind: "failed" as const, text: "O2: not answered, boom" },
+      { card: c("O3"), kind: "not-sent" as const, text: "O3: not sent" },
+    ];
+    const done = html({ cards: [] }, { batch: { phase: "done", results } });
+    expect(done).toContain("<b>1 answered, 1 not answered, 1 not sent.</b>");
+    expect(done).toContain('<li class="ok">O1: answered B</li><li class="warn">O2: not answered, boom</li><li class="warn">O3: not sent</li>');
+    expect(done).toContain('data-rs-batch="close"');
+    const timedOut = html({ cards: [] }, { batch: { phase: "done", results: [results[0]!, { card: c("O2"), kind: "unknown" as const, text: "O2: no answer" }, results[2]!] } });
+    expect(timedOut).toContain("<b>1 answered, 0 not answered, 1 unknown (may have been saved), 1 not sent.</b>");
+    const sending = html({ cards: [card("O1")] }, { batch: { phase: "sending", cards: [{ ...c("O1"), question: "q" }, { ...c("O2"), question: "q" }], results: results.slice(0, 1) } });
+    expect(sending).toContain("Answering 2 of 2…");
+    expect(sending).toContain('data-rs-batch="open" disabled>');
+  });
+});

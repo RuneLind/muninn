@@ -18,7 +18,7 @@ import type { TriageStatusBody } from "../../routes/wiki-decision-triage-status.
 import { inboxBornMs, settlingAnswers, type InboxLane } from "../../../wiki/decision-triage/inbox.ts";
 import { QUESTION_NOT_SURE } from "../../../format/question.ts";
 import { escHtml as esc } from "./escape.ts";
-import { alreadyAnsweredOf, isVersionConflict } from "./wiki-answer-card-model.ts";
+import { answerOutcome, postInboxAnswer } from "./wiki-inbox-answer.ts";
 
 const LANES: { lane: InboxLane; label: string; short: string; hint: string; open: boolean }[] = [
   { lane: "close", label: "Close?", short: "to close", hint: "answered or ruled on the page", open: true },
@@ -52,6 +52,8 @@ interface InboxState {
   running: boolean;
   /** Run now's refusal or a pass that did not end ok, said under the line. */
   runMsg: string | null;
+  /** A load has answered (a 404 included): Respond tells «not loaded yet» from «no inbox here». */
+  loaded: boolean;
 }
 
 const KEPT_KEY = "muninn-inbox-kept";
@@ -117,13 +119,14 @@ export function initInbox(paint: (focusSel?: string, passive?: boolean) => void)
 /** Fetch the inbox (`url` carries the wiki). A wiki outside the triage scope answers 404: no section. */
 export function loadInbox(url: string): void {
   const seq = ++loadSeq;
-  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null };
+  if (!st || st.url !== url) st = { url, body: null, open: null, laneOpen: {}, picked: {}, notes: {}, sending: {}, failed: null, msg: {}, preview: {}, showKept: false, closed: null, status: null, statusOpen: false, running: false, runMsg: null, loaded: false };
   loadStatus(url, seq);
   fetch(url)
     .then(async (r) => ({ status: r.status, body: r.ok ? ((await r.json().catch(() => null)) as DecisionInboxBody | null) : null }))
     .catch(() => ({ status: 0, body: null }))
     .then(({ status, body }) => {
       if (seq !== loadSeq || !st || st.url !== url) return;
+      st.loaded = true;
       if (body && Array.isArray(body.cards)) {
         st.body = body;
         for (const k of Object.keys(st.preview)) {
@@ -359,6 +362,22 @@ function rowHtml(c: InboxCard, now: number, hrefFor: (rel: string) => string): s
   );
 }
 
+/** The loaded inbox, for the Respond tab (PR 4): `body` null before it loads or where the wiki has none;
+ *  `waiting` true while no load has answered yet. */
+export function inboxForRespond(): { body: DecisionInboxBody | null; waiting: boolean } {
+  return { body: st?.body ?? null, waiting: !!st && !st.loaded };
+}
+
+/** A close card the reader kept open: the inbox hides it, and so does Respond. */
+export function inboxCardKept(c: InboxCard): boolean {
+  return c.lane === "close" && isKept(c);
+}
+
+/** Read the inbox again (after Respond's batch answers). */
+export function reloadInbox(): void {
+  if (st) loadInbox(st.url);
+}
+
 /** The section's markup, or "" before the inbox has loaded or where it is out of scope. */
 export function inboxHtml(hrefFor: (rel: string) => string, now: number): string {
   if (!st) return "";
@@ -388,45 +407,30 @@ export function inboxHtml(hrefFor: (rel: string) => string, now: number): string
   return `<div class="wiki-wm-section wiki-wi" id="wikiWorkInbox"><div class="wiki-wm-section-title">Decisions · ${cards.length} open</div>${statusHtml(now)}${failed}${lanes}${emptyLine}</div>`;
 }
 
-const isQuestionChanged = (status: number, data: unknown) =>
-  status === 409 && !!data && typeof data === "object" && (data as { code?: unknown }).code === "question_changed";
-
 async function sendAnswer(c: InboxCard, k: string, choice: string | null, note: string): Promise<void> {
   const s = st!;
   s.sending[k] = true;
   delete s.msg[k];
   repaint(`${sel(k)} .wiki-wi-row`);
-  let status = 0;
-  let data: unknown = null;
-  try {
-    const res = await fetch("/api/wiki/answers", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ wiki: s.body!.wiki, relPath: c.relPath, questionId: c.id, choice, body: note, ...(c.questionHash ? { questionHash: c.questionHash } : {}) }),
-    });
-    status = res.status;
-    data = await res.json().catch(() => null);
-  } catch {
-    status = 0;
-  }
+  const reply = await postInboxAnswer({ wiki: s.body!.wiki, relPath: c.relPath, questionId: c.id, choice, body: note, ...(c.questionHash ? { questionHash: c.questionHash } : {}) });
   if (st !== s) return;
   delete s.sending[k];
-  if (status >= 200 && status < 300) {
+  const o = answerOutcome(reply);
+  if (o.kind === "answered") {
     delete s.picked[k];
     delete s.notes[k];
     s.msg[k] = { text: `Answered ${c.id}.`, warn: false, page: false };
-  } else if (isQuestionChanged(status, data)) {
+  } else if (o.kind === "reworded") {
     // The pick was made against the old wording: the reload shows the new one.
     delete s.picked[k];
     s.msg[k] = { text: `Not saved: ${c.id} was reworded after the inbox loaded. Read the new wording below and answer again.`, warn: true, page: false };
-  } else if (alreadyAnsweredOf(status, data) || isVersionConflict(status, data)) {
+  } else if (o.kind === "already") {
     s.msg[k] = { text: "This card already has your answer from elsewhere: change it on the page.", warn: true, page: true };
   } else {
-    const err = data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string" ? (data as { error: string }).error : status ? `HTTP ${status}` : "the server did not answer";
-    s.msg[k] = { text: `Couldn’t save the answer: ${err}.`, warn: true, page: false };
+    s.msg[k] = { text: `Couldn’t save the answer: ${o.kind === "failed" ? o.error : "the server did not answer"}.`, warn: true, page: false };
   }
   repaint(`${sel(k)} .wiki-wi-row`, true);
-  if (status >= 200 && status < 500) loadInbox(s.url);
+  if (reply.status >= 200 && reply.status < 500) loadInbox(s.url);
 }
 
 async function sendClose(c: InboxCard, k: string, sent: { baseHash: string; rulingHash: string } | null): Promise<void> {

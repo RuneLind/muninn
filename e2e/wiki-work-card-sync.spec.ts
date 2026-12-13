@@ -143,7 +143,7 @@ async function shots(page: Page, name: string, target: ReturnType<Page["locator"
 test("the tab row: Overview first, Sync by click and back by arrow key, focus on the tab", async ({ page }) => {
   await openStart(page, B);
   await expect(card(page).getByRole("tablist")).toHaveAttribute("aria-label", "Your work views");
-  await expect(card(page).getByRole("tab")).toHaveText(["Overview", "Status", "Sync"]);
+  await expect(card(page).getByRole("tab")).toHaveText(["Overview", "Respond", "Status", "Sync"]);
   await expect(tab(page, "Overview")).toHaveAttribute("aria-selected", "true");
   await expect(card(page).locator('[data-wm-panel="overview"] .wiki-wm-strip')).toBeVisible();
   await expect(card(page).locator('[data-wm-panel="overview"] .wiki-wn-title')).toHaveText("Your work");
@@ -166,7 +166,7 @@ test("the tab row: Overview first, Sync by click and back by arrow key, focus on
   // Only the chosen tab is in the tab order.
   await expect(tab(page, "Overview")).toHaveAttribute("tabindex", "-1");
   // Every tab's aria-controls names a panel in the page; the unchosen one is hidden.
-  for (const name of ["Overview", "Status", "Sync"]) {
+  for (const name of ["Overview", "Respond", "Status", "Sync"]) {
     const id = await tab(page, name).getAttribute("aria-controls");
     await expect(card(page).locator(`#${id}[role="tabpanel"]`)).toHaveCount(1);
   }

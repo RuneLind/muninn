@@ -25,6 +25,7 @@ import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { localStore } from "./wiki-local-store.ts";
 import {
   needKey,
+  proseHtml,
   parseDone,
   writeDone,
   pollState,
@@ -43,7 +44,15 @@ import {
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
-import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, initInbox, loadInbox, reloadInbox } from "./wiki-work-inbox.ts";
+import type { InboxCard } from "../../routes/wiki-decision-inbox.ts";
+import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
+import type { WorkMap } from "../../../wiki/work-map/schema.ts";
+import { osloDay } from "../../../wiki/work-map/ids.ts";
+import { normalizeRelPath } from "../../../wiki/rel-path.ts";
+import { buildRespondQueue, defaultBatch, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
+import { respondTabHtml, type BatchView } from "./wiki-respond-tab.ts";
+import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
@@ -893,6 +902,7 @@ function transition(e: SlotEvent): void {
     resetWorkChecks();
     resetSources();
     resetStatus();
+    resetRespond();
   }
   if (isCardKind(slot.kind)) wnFocusPending = false;
   applySlot();
@@ -1179,8 +1189,10 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
         overview,
         sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "",
         status: tab === "status" ? statusTabHtml(statusList.body, statusView(), statusList.failed, pageHref) : "",
+        respond: tab === "respond" ? respondHtml(pages, now) : "",
       });
-  if (tab === "status" && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
+  // Respond reads the Status list too: the sweep's «Facts moved» and PR states (PR 4).
+  if ((tab === "status" || tab === "respond") && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
@@ -1362,8 +1374,110 @@ function setWorkTab(tab: WorkTab): void {
   }
   paintWorkCard({ sel: "#" + workTabId(tab) });
   if (tab === "sync") refreshSources("tab-sync");
-  // Opening Status again after a failed read is a retry.
-  if (tab === "status" && statusList.failed && !statusLoading) loadStatus();
+  // Opening Status or Respond again after a failed read is a retry.
+  if ((tab === "status" || tab === "respond") && statusList.failed && !statusLoading) loadStatus();
+}
+
+// ── The Respond tab (plan muninn-wiki-status-loop, PR 4) ──
+/** Items whose score breakdown is open, by queue key. */
+const respondOpen = new Set<string>();
+let respondBatch: BatchView = { phase: "idle" };
+
+function resetRespond(): void {
+  respondOpen.clear();
+  respondBatch = { phase: "idle" };
+}
+
+/** The queue from what the card already holds: the map, the GitHub check's answer for it, the inbox, the Status list. */
+function respondQueue(now: number): { queue: RespondQueue; checksRead: boolean; inboxWaiting: boolean } {
+  const map = workBody!.map as WorkMap;
+  const runAt = map.runAtMs;
+  const checks = workChecks && workChecks.answerRunAt === runAt && workChecks.body ? workChecks.body.needs : null;
+  const inbox = inboxForRespond();
+  const queue = buildRespondQueue({
+    needs: map.needsYou,
+    efforts: map.efforts,
+    done: parseDone(readDoneRaw(), runAt),
+    checks,
+    cards: inbox.body?.cards ?? null,
+    hiddenCard: (c) => inboxCardKept(c as InboxCard),
+    status: statusList.body?.rows ?? null,
+    now,
+    today: osloDay(now),
+  });
+  return { queue, checksRead: checks !== null, inboxWaiting: inbox.waiting };
+}
+
+function respondHtml(pages: readonly CardPage[], now: number): string {
+  const { queue, checksRead, inboxWaiting } = respondQueue(now);
+  const joined = joinWorkMap(workBody!.map as WorkMap, pages, now) as JoinedWorkMap<CardPage>;
+  const byKey = new Map<string, CardPage>(pages.map((p) => [normalizeRelPath(p.relPath), p]));
+  const titleOf = (rel: string) => {
+    const p = byKey.get(normalizeRelPath(rel));
+    return p ? p.displayTitle ?? p.title : rel.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
+  };
+  return respondTabHtml(
+    {
+      queue,
+      needTitleHtml: (i) => proseHtml(joined.needsYou[i]?.title ?? "", byKey, pageHref),
+      hrefFor: pageHref,
+      pageTitle: titleOf,
+      missing: { inbox: inboxWaiting, checks: !checksRead, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
+      view: { open: respondOpen, batch: respondBatch },
+    },
+    wikiReadonlyFlag() || wikiReadonlyWikiFlag(),
+  );
+}
+
+/** «Take the default»: each listed card's recommended choice, one POST at a time; the result per card stays on the tab. */
+async function sendDefaultBatch(): Promise<void> {
+  const wiki = inboxForRespond().body?.wiki;
+  if (respondBatch.phase !== "confirm" || !wiki) return;
+  const cards = respondBatch.cards;
+  const gen = slot.gen;
+  respondBatch = { phase: "sending", cards, results: [] };
+  paintWorkCard({ sel: '[data-rs-group="default"]' });
+  // The reader confirmed the whole list: a slot change stops the painting, not the sends.
+  const results = await runDefaultBatch(wiki, cards, (p) => postInboxAnswer(p, { timeoutMs: BATCH_ANSWER_TIMEOUT_MS }), (so) => {
+    if (!slotLive(slot, gen)) return;
+    respondBatch = { phase: "sending", cards, results: [...so] };
+    paintWorkCardIfChanged();
+  });
+  if (!slotLive(slot, gen)) return;
+  respondBatch = { phase: "done", results };
+  paintWorkCardIfChanged();
+  reloadInbox();
+}
+
+function handleRespondClick(target: Element): boolean {
+  const el = target.closest("#wikiWorkCard [data-rs-score], #wikiWorkCard [data-rs-done], #wikiWorkCard [data-rs-batch], #wikiWorkCard #wikiRespondReload");
+  if (!el || !workBody) return false;
+  if (el.id === "wikiRespondReload") {
+    reloadInbox();
+    loadStatus();
+    ensureWorkChecks();
+    paintWorkCard({ sel: "#wikiRespondReload" });
+  } else if (el.hasAttribute("data-rs-score")) {
+    const key = el.getAttribute("data-rs-score")!;
+    if (!respondOpen.delete(key)) respondOpen.add(key);
+    paintWorkCard({ sel: `[data-rs-score="${CSS.escape(key)}"]` });
+  } else if (el.hasAttribute("data-rs-done")) {
+    // The same store as Overview's ✓: the item leaves both for this run.
+    writeDoneRaw(writeDone(readDoneRaw(), workBody.map.runAtMs, el.getAttribute("data-rs-done")!, true));
+    paintWorkCard({ sel: "#" + workTabId("respond") });
+  } else {
+    const act = el.getAttribute("data-rs-batch");
+    if (act === "open" && respondBatch.phase !== "sending") {
+      const cards = defaultBatch(respondQueue(Date.now()).queue).map((c) => ({ relPath: c.relPath, id: c.id, recommendation: c.recommendation, question: c.question || c.title, ...(c.questionHash ? { questionHash: c.questionHash } : {}) }));
+      respondBatch = cards.length ? { phase: "confirm", cards } : { phase: "idle" };
+      paintWorkCard({ sel: '[data-rs-batch="send"]' });
+    } else if (act === "send") void sendDefaultBatch();
+    else if ((act === "cancel" || act === "close") && respondBatch.phase !== "sending") {
+      respondBatch = { phase: "idle" };
+      paintWorkCard({ sel: '[data-rs-group="default"] .wiki-rs-cap' });
+    }
+  }
+  return true;
 }
 
 // ── The Status tab (plan muninn-wiki-status-loop, PR 3) ──
@@ -1829,6 +1943,7 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
  *  the click was the card's. */
 export function handleWorkCardClick(target: Element): boolean {
   if (handleInboxClick(target, pageHref)) return true;
+  if (handleRespondClick(target)) return true;
   const tabBtn = target.closest("#wikiWorkCard [data-wm-tab], #wikiWorkCard [data-wm-tab-go]");
   if (tabBtn) {
     setWorkTab(parseWorkTab(tabBtn.getAttribute("data-wm-tab") ?? tabBtn.getAttribute("data-wm-tab-go")));
