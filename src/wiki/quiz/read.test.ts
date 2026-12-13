@@ -6,7 +6,7 @@ import { testTempDir } from "../../test/temp-dir.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../../test/quiz-fixture.ts";
 import { parseBankFile } from "./bank.ts";
 import { evaluateQuiz, questionsForViewer } from "./evaluate.ts";
-import { quizBankPlacementProblem, readQuizBank, readRestsOnPage, unpublishedPageReason } from "./read.ts";
+import { QUIZ_BANK_FILE_MAX_BYTES, quizBankPlacementProblem, readQuizBank, readRestsOnPage, unpublishedPageReason } from "./read.ts";
 
 let base = "";
 let wiki = "";
@@ -28,19 +28,42 @@ describe("readQuizBank", () => {
     expect(await readQuizBank(bank)).toEqual({ state: "loading" });
   });
 
-  test(".md files at the top only; dot files, other extensions, folders and symlinks are skipped", async () => {
+  test("only what the pod mirror admits is read; every other entry is a reported problem", async () => {
     await mkdir(path.join(bank, "sub"), { recursive: true });
     const text = (id: string) => quizBankFile([quizBlock({ id })]);
-    await writeFile(path.join(bank, "harbour.md"), text("kept"));
+    await writeFile(path.join(bank, "a.md"), text("kept"));
+    await writeFile(path.join(bank, "Upper.MD"), text("upper"));
     await writeFile(path.join(bank, ".hidden.md"), text("dot"));
     await writeFile(path.join(bank, "notes.txt"), text("txt"));
+    await writeFile(path.join(bank, "big.md"), text("big") + "x".repeat(QUIZ_BANK_FILE_MAX_BYTES));
     await writeFile(path.join(bank, "sub", "nested.md"), text("nested"));
     await writeFile(path.join(base, "outside.md"), text("outside"));
     await symlink(path.join(base, "outside.md"), path.join(bank, "link.md"));
+    // The mirror's own in-flight download is not a problem: it is renamed into place.
+    await writeFile(path.join(bank, ".a.md.bmtmp-00000000-0000-0000-0000-000000000000"), "partial");
     const read = await readQuizBank(bank);
     if (read.state !== "ok") throw new Error(read.state);
-    expect(read.files).toEqual(["harbour.md"]);
+    expect(read.files).toEqual(["a.md"]);
     expect(read.questions.map((q) => q.id)).toEqual(["kept"]);
+    expect(read.problems.map((p) => [p.file, p.line, p.id])).toEqual([
+      [".hidden.md", 0, null],
+      ["Upper.MD", 0, null],
+      ["big.md", 0, null],
+      ["link.md", 0, null],
+      ["notes.txt", 0, null],
+      ["sub", 0, null],
+    ]);
+    const msg = Object.fromEntries(read.problems.map((p) => [p.file, p.message]));
+    expect(msg[".hidden.md"]).toContain("dot file");
+    expect(msg["Upper.MD"]).toContain('lowercase ".md"');
+    expect(msg["big.md"]).toContain("bytes");
+    expect(msg["link.md"]).toContain("symlink");
+    expect(msg["sub"]).toContain("folder");
+  });
+
+  test("a missing bank directory is loading while the wiki has no pages, an empty bank once it has", async () => {
+    expect(await readQuizBank(bank, { wikiHasPages: async () => false })).toEqual({ state: "loading" });
+    expect(await readQuizBank(bank, { wikiHasPages: async () => true })).toEqual({ state: "ok", files: [], questions: [], problems: [] });
   });
 });
 
@@ -60,6 +83,20 @@ describe("rests_on pages (D5)", () => {
     await writeFile(path.join(base, "secret.md"), "outside");
     await symlink(path.join(base, "secret.md"), path.join(wiki, "concepts", "Escape.md"));
     expect(await readRestsOnPage(wiki, "concepts/Escape.md")).toBeNull();
+  });
+
+  test("a page is found by its exact on-disk name: a case-only spelling is missing, as on the pod", async () => {
+    const nfc = "concepts/Årsavregning.md".normalize("NFC");
+    await writeFile(path.join(wiki, nfc), "# Årsavregning\n");
+    expect(await readRestsOnPage(wiki, nfc)).toStartWith("# Årsavregning");
+    expect(await readRestsOnPage(wiki, "concepts/årsavregning.md")).toBeNull();
+  });
+
+  test("an NFD-only spelling of a page's name is missing too", async () => {
+    const nfc = "concepts/Årsavregning.md".normalize("NFC");
+    await writeFile(path.join(wiki, nfc), "# Årsavregning\n");
+    expect(nfc.normalize("NFD")).not.toBe(nfc);
+    expect(await readRestsOnPage(wiki, nfc.normalize("NFD"))).toBeNull();
   });
 });
 

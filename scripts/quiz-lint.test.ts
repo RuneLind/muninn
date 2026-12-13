@@ -3,10 +3,11 @@
  * and the exit code, which reflects errors only. Synthetic bank and wiki.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseBankFile } from "../src/wiki/quiz/bank.ts";
+import { QUIZ_BANK_FILE_MAX_BYTES } from "../src/wiki/quiz/read.ts";
 import { testTempDir } from "../src/test/temp-dir.ts";
 import { QUIZ_FIXTURE_PAGE, QUIZ_FIXTURE_PAGE_REL, quizBankFile, quizBlock } from "../src/test/quiz-fixture.ts";
 import { lintQuizBank, quoteReferenceProblem } from "./quiz-lint.ts";
@@ -77,6 +78,26 @@ describe("quiz-lint", () => {
     expect(code).toBe(1);
     expect(out).toContain("3 question(s) in 1 file(s): 4 error(s), 0 warning(s)");
     expect(out).not.toContain("four-hour stay");
+  });
+
+  test("a bank entry the pod mirror would not carry is an error — exit 1; a plain a.md beside it still parses", async () => {
+    const dir = path.join(base, "entries");
+    await mkdir(path.join(dir, "sub"), { recursive: true });
+    const text = (id: string) => quizBankFile([quizBlock({ id })]);
+    await writeFile(path.join(dir, "a.md"), text("plain"));
+    await writeFile(path.join(dir, "x.MD"), text("upper"));
+    await writeFile(path.join(dir, "big.md"), text("big") + "x".repeat(QUIZ_BANK_FILE_MAX_BYTES));
+    await writeFile(path.join(base, "linked.md"), text("linked"));
+    await symlink(path.join(base, "linked.md"), path.join(dir, "link.md"));
+    await writeFile(path.join(dir, "sub", "nested.md"), text("nested"));
+    await writeFile(path.join(dir, ".dot.md"), text("dot"));
+    const res = await lintQuizBank(dir, wiki);
+    if ("unreadable" in res) throw new Error(res.unreadable);
+    expect(res.questions).toBe(1);
+    expect(res.findings.filter((f) => f.level === "error").map((f) => f.file).sort()).toEqual([".dot.md", "big.md", "link.md", "sub", "x.MD"]);
+    const { code, out } = await run(dir);
+    expect(code).toBe(1);
+    expect(out).toContain("1 question(s) in 1 file(s): 5 error(s), 0 warning(s)");
   });
 
   test("a bank that is not there is a usage problem — exit 2", async () => {

@@ -16,11 +16,12 @@
  * check.
  *
  * Answers: `{state: "none"}` for a wiki with no bank configured,
- * `{state: "loading"}` while the bank directory does not exist yet,
+ * `{state: "loading"}` while the bank directory does not exist and the wiki
+ * has no pages yet (a missing bank once it has is an empty `ok`),
  * `{state: "error"}` when it cannot be read or sits inside a registered wiki
  * root (D4, `quizBankPlacementProblem`), else `{state: "ok", questions,
  * groups, skipped}`. `skipped` counts blocks the bank could not read as
- * questions, and goes to a group member only; their text never leaves the
+ * questions plus bank entries it would not read, and goes to a group member only; their text never leaves the
  * server.
  */
 import type { Hono } from "hono";
@@ -29,7 +30,7 @@ import { sessionIdentity } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
-import { resolveWikiRoot } from "../../wiki/store.ts";
+import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, questionsForViewer } from "../../wiki/quiz/evaluate.ts";
 import { quizBankPlacementProblem, readQuizBank, readRestsOnPage } from "../../wiki/quiz/read.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -60,10 +61,11 @@ export function registerWikiQuizRoutes(app: Hono, config: Config): void {
     const misplaced = quizBankPlacementProblem(dir, roots);
     if (misplaced) return c.json({ state: "error", wiki: entry.name, error: misplaced });
     try {
-      const bank = await readQuizBank(dir);
+      const root = resolveWikiRoot(entry.root);
+      // A missing bank is `loading` only until the wiki has pages (the mirror's first poll).
+      const bank = await readQuizBank(dir, { wikiHasPages: async () => ((await getWikiIndex({ root }))?.pages.length ?? 0) > 0 });
       if (bank.state === "loading") return c.json({ state: "loading", wiki: entry.name });
       if (bank.state === "error") return c.json({ state: "error", wiki: entry.name, error: bank.error });
-      const root = resolveWikiRoot(entry.root);
       const states = await evaluateQuiz(bank.questions, (page) => readRestsOnPage(root, page));
       const answers = config.wikiAnswers ?? resolveWikiAnswerConfig();
       const groups = viewerGroupKeys(authMode(), sessionIdentity(c), answers.owner, answers.groups ?? new Map());

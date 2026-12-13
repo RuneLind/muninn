@@ -2,24 +2,34 @@
  * Reading a quiz bank and the fag wiki pages its questions rest on, from disk
  * (plan muninn-fag-quiz, P1). Reads only: nothing here writes.
  *
- * The bank is read with the read-only wiki's rules: `.md` files only, at the
- * top of the bank directory, regular files only (a symlink is skipped, so no
- * path leaves the directory), dot files skipped, each under a size bound. A
- * bank directory that does not exist yet reads as `loading`, as an empty
- * mirror root does: a new pod fills it on the mirror's first poll.
+ * The bank admits exactly what the pod's bucket mirror carries into `.quiz/`
+ * (`validateMirrorRelPath`): a regular file, its name ending in lowercase
+ * `.md`, not a dot file, at the top of the bank directory. Every other entry
+ * is a problem the lint makes an error, so a publish refuses the bank rather
+ * than the pod dropping its questions. A missing bank directory reads as
+ * `loading` only while the wiki has no pages (the mirror's first poll has not
+ * landed); after that it is an empty bank, since the mirror prunes an emptied
+ * `.quiz/`.
  *
  * A `rests_on` page must be in the published set (`concepts/`, `entities/`,
  * `analyses/`, a `.md` file directly in one of them, no `Lint …` page): the
- * pod copy holds those and nothing else.
+ * pod copy holds those and nothing else. It is found by its exact name, as the
+ * pod's case-sensitive filesystem finds it, not through APFS's folding.
  */
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { rootForms } from "../readonly.ts";
 import { stripFrontmatter } from "../store.ts";
-import { parseBank, type ParsedBankFile } from "./bank.ts";
+import { parseBank, type ParsedBankFile, type QuizBlockProblem } from "./bank.ts";
 
-/** One bank file's bound: a bank is 30-odd questions over a few files. */
+/** One bank file's bound: a bank is 30-odd questions over a few files. Below
+ *  the mirror's 2 MiB object cap on purpose: a file between the two is
+ *  mirrored, then reported here, never dropped unseen. */
 export const QUIZ_BANK_FILE_MAX_BYTES = 1_000_000;
+
+/** The mirror's in-flight download (`.<name>.bmtmp-<uuid>`), renamed into place
+ *  when done: skipped without a problem. */
+const MIRROR_TEMP = /^\..+\.bmtmp-/;
 
 export type BankRead =
   | { state: "loading" }
@@ -49,30 +59,43 @@ export function quizBankPlacementProblem(bankDir: string, wikiRoots: readonly st
   return null;
 }
 
-/** The bank at `dir`, parsed. Never throws. */
-export async function readQuizBank(dir: string): Promise<BankRead> {
+/** The bank at `dir`, parsed. Never throws. `wikiHasPages` decides a missing
+ *  directory: absent or false, it is `loading`; true, an empty bank. */
+export async function readQuizBank(dir: string, opts: { wikiHasPages?: () => Promise<boolean> } = {}): Promise<BankRead> {
   let names: string[];
   try {
     const st = await lstat(dir);
     if (!st.isDirectory()) return { state: "error", error: "the bank path is not a directory" };
     names = await readdir(dir);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "loading" };
-    return { state: "error", error: "the bank directory cannot be read" };
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { state: "error", error: "the bank directory cannot be read" };
+    const hasPages = opts.wikiHasPages ? await opts.wikiHasPages().catch(() => false) : false;
+    return hasPages ? { state: "ok", files: [], questions: [], problems: [] } : { state: "loading" };
   }
   const files: { file: string; text: string }[] = [];
+  const problems: QuizBlockProblem[] = [];
+  const problem = (file: string, message: string) => problems.push({ file, line: 0, id: null, message });
   for (const name of names.sort()) {
-    if (name.startsWith(".") || !name.toLowerCase().endsWith(".md")) continue;
+    if (MIRROR_TEMP.test(name)) continue;
+    if (name.startsWith(".")) {
+      problem(name, "a dot file is not part of the bank");
+      continue;
+    }
     const full = path.join(dir, name);
     try {
       const st = await lstat(full);
-      if (!st.isFile() || st.size > QUIZ_BANK_FILE_MAX_BYTES) continue;
-      files.push({ file: name, text: await readFile(full, "utf8") });
+      if (st.isSymbolicLink()) problem(name, "a symlink is not read");
+      else if (st.isDirectory()) problem(name, "a folder inside the bank is not read (the bank is one level deep)");
+      else if (!st.isFile()) problem(name, "not a regular file");
+      else if (!name.endsWith(".md")) problem(name, 'a bank file ends in lowercase ".md"');
+      else if (st.size > QUIZ_BANK_FILE_MAX_BYTES) problem(name, `the file is ${st.size} bytes, over the ${QUIZ_BANK_FILE_MAX_BYTES}-byte cap`);
+      else files.push({ file: name, text: await readFile(full, "utf8") });
     } catch {
-      continue;
+      problem(name, "the file cannot be read");
     }
   }
-  return { state: "ok", files: files.map((f) => f.file), ...parseBank(files) };
+  const parsed = parseBank(files);
+  return { state: "ok", files: files.map((f) => f.file), questions: parsed.questions, problems: [...problems, ...parsed.problems] };
 }
 
 /** The published folders a `rests_on` page may be in (D5). */
@@ -97,6 +120,13 @@ export function unpublishedPageReason(page: string): string | null {
 export async function readRestsOnPage(root: string, page: string): Promise<string | null> {
   if (unpublishedPageReason(page) !== null) return null;
   try {
+    // Each segment by its exact name: APFS would open `årsavregning.md` or an
+    // NFD spelling of `Årsavregning.md`; the pod's filesystem does not.
+    let dir = root;
+    for (const segment of page.split("/")) {
+      if (!(await readdir(dir)).includes(segment)) return null;
+      dir = path.join(dir, segment);
+    }
     const full = path.join(root, page);
     const st = await lstat(full);
     if (!st.isFile()) return null;

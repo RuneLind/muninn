@@ -128,11 +128,18 @@ describe("GET /api/wiki/quiz", () => {
     expect(body.questions!.map((q) => q.id)).toEqual(["confirmed", "dev"]);
   });
 
-  test("no bank configured, a bank not there yet, an unknown wiki", async () => {
+  test("no bank configured, an unknown wiki", async () => {
     expect((await get(appFor(), "nobank")).body).toEqual({ state: "none", wiki: "nobank" } as unknown as Body);
-    await rm(bank, { recursive: true, force: true });
-    expect((await get(appFor(), "rowiki")).body.state).toBe("loading");
     expect((await get(appFor(), "nosuch")).status).toBe(404);
+  });
+
+  test("a missing bank directory: loading while the wiki has no pages, an empty bank once it has (the mirror prunes an emptied .quiz/)", async () => {
+    await rm(bank, { recursive: true, force: true });
+    const withPages = await get(appFor({ groups: { fag: ["A123456"] } }), "rowiki");
+    expect(withPages.body).toMatchObject({ state: "ok", questions: [] });
+    await rm(path.join(ro, "concepts"), { recursive: true, force: true });
+    __resetWikiCacheForTest();
+    expect((await get(appFor(), "rowiki")).body.state).toBe("loading");
   });
 
   test("nais: only a read-only root is served", async () => {
