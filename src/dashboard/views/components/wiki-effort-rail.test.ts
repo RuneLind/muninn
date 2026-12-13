@@ -6,6 +6,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { foldedEffortIds, railEffortIndex } from "./wiki-effort-rail.ts";
+import { railEffortsIndex } from "./wiki-work-map-cache.ts";
+import { setWorkMapRunAt } from "./wiki-shell-state.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import type { WikiListing } from "./wiki-filter.ts";
 
@@ -25,7 +27,7 @@ const MAP = {
     effort("top", [{ id: "overview.md", role: "reference" }]),
   ],
 } as unknown as AnyWorkMap;
-const page = (relPath: string) => ({ relPath, name: relPath, title: relPath, type: "plan" }) as unknown as WikiListing;
+const page = (relPath: string, effort?: string) => ({ relPath, name: relPath, title: relPath, type: "plan", ...(effort ? { effort } : {}) }) as unknown as WikiListing;
 const PAGES = [
   "plans/kmd.mdx",
   "plans/kmd/kontroll/listed.md",
@@ -37,10 +39,10 @@ const PAGES = [
   "overview.md",
   "overview/child.md",
   "overvie.md",
-].map(page);
+].map((r) => page(r));
 
 describe("railEffortIndex: a plan's folder joins the plan's effort", () => {
-  const idx = railEffortIndex(MAP, PAGES, 1);
+  const idx = railEffortIndex(MAP, PAGES, 1, { folders: true });
 
   test("an unlisted page under plans/<stem>/ joins the effort listing plans/<stem>.mdx, derived from it", () => {
     const e = idx.get("plans/kmd/kontroll/kw-a-r3.md");
@@ -71,5 +73,44 @@ describe("railEffortIndex: a plan's folder joins the plan's effort", () => {
   test("Activity made only of unlisted folder pages now forms the plan's fold", () => {
     const activity = [page("plans/kmd/kontroll/kw-a-r3.md")].map((p) => ({ page: p }));
     expect([...foldedEffortIds(activity, idx)]).toEqual(["kmd"]);
+  });
+});
+
+describe("railEffortIndex: where the folder rule does not apply (review of #987)", () => {
+  test("off unless asked: the head card's call places no folder page", () => {
+    expect(railEffortIndex(MAP, PAGES, 1).has("plans/kmd/kontroll/kw-a-r3.md")).toBe(false);
+  });
+
+  test("the rail's cached index asks for it", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ map: MAP }), { status: 200 })) as unknown as typeof fetch;
+    try {
+      setWorkMapRunAt(1);
+      railEffortsIndex(1, PAGES, (u) => u, () => {});
+      await new Promise((r) => setTimeout(r, 0));
+      expect(railEffortsIndex(1, PAGES, (u) => u, () => {})?.get("plans/kmd/kontroll/kw-a-r3.md")?.id).toBe("kmd");
+    } finally {
+      globalThis.fetch = realFetch;
+      setWorkMapRunAt(null);
+    }
+  });
+
+  test("a page with its own effort: is never placed by its folder", () => {
+    const map = { ...(MAP as object), retired: [{ id: "gone", name: "Gone", retiredAtMs: 0, why: "" }] } as unknown as AnyWorkMap;
+    const pages = [...PAGES, page("plans/kmd/declared-retired.md", "gone"), page("plans/kmd/declared-other.md", "top")];
+    const idx = railEffortIndex(map, pages, 1, { folders: true });
+    expect(idx.get("plans/kmd/declared-retired.md")?.id).not.toBe("kmd");
+    expect(idx.get("plans/kmd/declared-other.md")?.id).not.toBe("kmd");
+  });
+
+  test("a themes map never claims a folder", () => {
+    const themes = {
+      version: 1, kind: "themes", wiki: "w", runAtMs: 1, model: "m",
+      coverage: { activeSources: 0, hubs: 0, driftHubs: 0, placed: 0, digestChars: 0, windowDays: 28, warnings: [] },
+      summary: "", needsYou: [], themes: [], retired: [], loose: [],
+      efforts: [{ id: "t", name: "T", aliases: [], oneLine: "", state: "new", pages: [{ id: "concepts/foo.md", role: "source" }], takeaway: "", disagreement: "", weekly: [], related: [] }],
+    } as unknown as AnyWorkMap;
+    const idx = railEffortIndex(themes, [page("concepts/foo.md"), page("concepts/foo/bar.md")], 1, { folders: true });
+    expect(idx.has("concepts/foo/bar.md")).toBe(false);
   });
 });

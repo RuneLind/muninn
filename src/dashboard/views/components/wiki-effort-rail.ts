@@ -5,7 +5,8 @@
  * Activity rows by it; this module owns no layout.
  */
 
-import { isThemeMap, joinWorkMap, type AnyWorkMap } from "../../../wiki/work-map/join.ts";
+import { isThemeMap, joinWorkMap, type AnyWorkMap, type JoinablePage } from "../../../wiki/work-map/join.ts";
+import { declaredEffortOf } from "../../../wiki/work-map/ids.ts";
 import type { WorkSurfaceKind } from "../../../wiki/work-map/kind.ts";
 import type { EffortState } from "../../../wiki/work-map/schema.ts";
 import type { ThemeState } from "../../../wiki/work-map/theme-schema.ts";
@@ -254,7 +255,12 @@ export function effortsOn(openFolds: readonly string[], hasMap: boolean): boolea
  * nest). A page two efforts list belongs to the first one in map order, so a
  * page sits in one fold.
  */
-export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], now: number): Map<string, RailEffort> {
+export function railEffortIndex(
+  map: AnyWorkMap,
+  pages: readonly WikiListing[],
+  now: number,
+  opts: { folders?: boolean } = {},
+): Map<string, RailEffort> {
   const out = new Map<string, RailEffort>();
   const themes = isThemeMap(map);
   const lineage = new Map<RailEffort, Map<string, string>>();
@@ -281,14 +287,18 @@ export function railEffortIndex(map: AnyWorkMap, pages: readonly WikiListing[], 
     });
     lineage.set(effort, derivedFrom);
   }
-  // A page no effort lists, in a folder named after a page one does
-  // (`plans/<stem>/…` beside `plans/<stem>.mdx`), joins that page's effort,
-  // derived from it. Without this, 131 unlisted control reports filled
-  // melosys-kode-wiki's 10 Activity rows on 2026-12-13 and no fold formed.
+  // `folders` (the rail only, a work map only): a page no effort lists, in a
+  // folder named after a page one does (`plans/<stem>/…` beside
+  // `plans/<stem>.mdx`), joins that page's effort, derived from it. Without
+  // this, 131 unlisted control reports filled melosys-kode-wiki's 10 Activity
+  // rows on 2026-12-13 and no fold formed. The head card leaves it off: its
+  // tree lists the map's pages only. A page with its own `effort:` is the
+  // join's to place (it may have moved the page out), never the folder's.
+  if (!opts.folders || themes) return out;
   const listed = new Map(out);
   for (const p of pages) {
     const key = normalizeRel(p.relPath);
-    if (out.has(key)) continue;
+    if (out.has(key) || declaredEffortOf(p as JoinablePage) !== undefined) continue;
     const owner = folderOwner(key, listed);
     if (!owner) continue;
     const effort = listed.get(owner)!;
