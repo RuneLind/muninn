@@ -929,6 +929,15 @@ export function statusProdClaimEnv(env: Record<string, string | undefined> = pro
   return { statusProdClaimWikis: (env.STATUS_PROD_CLAIM_WIKIS ?? "").split(",").map((s) => s.trim()).filter(Boolean) };
 }
 
+/**
+ * `STATUS_LINE_BEHIND_WIKIS`: the wikis (same parse) whose Status tab shows «A
+ * line is behind». Off everywhere by default, for the same reason: the plan's
+ * stop trigger, and hand checks on mimir found false rows.
+ */
+export function statusLineBehindEnv(env: Record<string, string | undefined> = process.env): { statusLineBehindWikis: string[] } {
+  return { statusLineBehindWikis: (env.STATUS_LINE_BEHIND_WIKIS ?? "").split(",").map((s) => s.trim()).filter(Boolean) };
+}
+
 export function optionalEnvInt(name: string, defaultValue: number): number {
   const raw = process.env[name];
   if (!raw) return defaultValue;
@@ -1146,6 +1155,7 @@ export function loadConfig() {
     // The status run's script and wikis (`src/wiki/status-sweep/`); either unset means off.
     ...statusSweepEnv(),
     ...statusProdClaimEnv(),
+    ...statusLineBehindEnv(),
     // The decision triage's repo roots (`src/wiki/decision-triage/`), and its
     // switch: unset, the nightly pass stays off.
     decisionTriageRepoRoots: (process.env.DECISION_TRIAGE_REPO_ROOTS ?? "").trim() || null,

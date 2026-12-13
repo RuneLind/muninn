@@ -134,6 +134,7 @@ test.beforeAll(async () => {
       WORK_MAP_WIKIS: "",
       WIKI_EXTRA: Object.entries(roots).map(([n, r]) => `${n}=${r}`).join(","),
       STATUS_PROD_CLAIM_WIKIS: A,
+      STATUS_LINE_BEHIND_WIKIS: A,
       // Commits in the temp repos need an identity; HOME is a temp dir with no git config.
       GIT_AUTHOR_NAME: "e2e",
       GIT_AUTHOR_EMAIL: "e2e@example.invalid",
@@ -236,6 +237,8 @@ test("on a wiki with a remote the route does not commit, and the row says so", a
   expect(execFileSync("git", ["-C", roots[B]!, "status", "--porcelain"], { encoding: "utf8" })).toContain("plans/calm.mdx");
   // No prod claim here: the wiki is not opted in, and the row shows nothing for it.
   await expect(row(page, "plans/claim.mdx").locator(".wiki-st-chip")).toHaveText(["nothing behind"]);
+  // Nor «A line is behind»: the wiki is not in STATUS_LINE_BEHIND_WIKIS.
+  await expect(row(page, "plans/behind.mdx").locator(".wiki-st-chip")).toHaveText(["Jira is behind", "Facts moved"]);
 });
 
 test("Copy Jira comment puts the row's fixed text on the clipboard", async ({ page, context }) => {

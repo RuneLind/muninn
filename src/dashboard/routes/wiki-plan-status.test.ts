@@ -39,7 +39,7 @@ interface Commits {
   calls: { root: string; paths: string[]; message: string }[];
 }
 
-async function setup(opts: { jira?: boolean; prodClaim?: string[]; result?: unknown; commits?: Partial<Commits> } = {}) {
+async function setup(opts: { jira?: boolean; prodClaim?: string[]; lineBehind?: string[]; result?: unknown; commits?: Partial<Commits> } = {}) {
   const root = path.resolve(await testTempDir(path.join(tmpdir(), "plan-status-route-")));
   await mkdir(path.join(root, "plans"), { recursive: true });
   await writeFile(path.join(root, "plans/line-says.mdx"), LINE_SAYS);
@@ -60,6 +60,7 @@ async function setup(opts: { jira?: boolean; prodClaim?: string[]; result?: unkn
     index: (r) => getWikiIndex({ root: r }),
     sweepResult: async () => result,
     prodClaimWikis: () => opts.prodClaim ?? [],
+    lineBehindWikis: () => opts.lineBehind ?? ["kode"],
     readFile: async (abs) => {
       try {
         return await Bun.file(abs).text();
@@ -133,6 +134,24 @@ describe("GET /api/wiki/status", () => {
   test("prod claim: opted in by name, case-insensitive", async () => {
     expect((await (await setup()).list()).body.prodClaimOn).toBe(false);
     expect((await (await setup({ prodClaim: ["KODE"] })).list()).body.prodClaimOn).toBe(true);
+  });
+
+  test("A line is behind: shown only on a wiki named in STATUS_LINE_BEHIND_WIKIS (case-insensitive); off, the row shows nothing for it", async () => {
+    const off = (await (await setup({ jira: true, lineBehind: [] })).list()).body;
+    const line = off.rows.find((r) => r.relPath === "plans/line-says.mdx")!;
+    expect(line.verdicts.map((v) => v.id)).toEqual(["jira-behind", "facts-moved"]);
+    expect(line.unknown.map((v) => v.id)).not.toContain("line-behind");
+    expect(off.lineBehindOn).toBe(false);
+    const on = (await (await setup({ jira: true, lineBehind: ["KODE"] })).list()).body;
+    expect(on.rows.find((r) => r.relPath === "plans/line-says.mdx")!.verdicts.map((v) => v.id)).toContain("line-behind");
+    expect(on.lineBehindOn).toBe(true);
+  });
+
+  test("a status_date written as a timestamp is read as its Oslo day", async () => {
+    const s = await setup();
+    await writeFile(path.join(s.root, "plans/stamp.mdx"), ["---", "title: Stamp", "plan_status: in-flight", "status_date: \"2026-12-01T23:30:00Z\" # by hand", "---", "", "Body.", ""].join("\n"));
+    const row = (await s.list()).body.rows.find((r) => r.relPath === "plans/stamp.mdx");
+    expect(row?.statusDate).toBe("2026-12-02");
   });
 
   test("no stored sweep: every open plan reads «not swept yet»", async () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { statusProdClaimEnv, statusSweepEnv } from "../../config.ts";
+import { statusLineBehindEnv, statusProdClaimEnv, statusSweepEnv } from "../../config.ts";
 
 test("STATUS_SWEEP_BIN expands a leading ~/ against the home dir; STATUS_SWEEP_WIKIS splits on commas", () => {
   expect(statusSweepEnv({}, "/h")).toEqual({ statusSweepBin: null, statusSweepWikis: [] });
@@ -15,4 +15,9 @@ test("STATUS_SWEEP_BIN expands a leading ~/ against the home dir; STATUS_SWEEP_W
 test("STATUS_PROD_CLAIM_WIKIS: off by default, comma-separated names otherwise", () => {
   expect(statusProdClaimEnv({})).toEqual({ statusProdClaimWikis: [] });
   expect(statusProdClaimEnv({ STATUS_PROD_CLAIM_WIKIS: " kode , ," })).toEqual({ statusProdClaimWikis: ["kode"] });
+});
+
+test("STATUS_LINE_BEHIND_WIKIS: off by default, comma-separated names otherwise", () => {
+  expect(statusLineBehindEnv({})).toEqual({ statusLineBehindWikis: [] });
+  expect(statusLineBehindEnv({ STATUS_LINE_BEHIND_WIKIS: " mimir , ," })).toEqual({ statusLineBehindWikis: ["mimir"] });
 });

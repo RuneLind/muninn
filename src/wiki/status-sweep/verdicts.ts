@@ -17,12 +17,12 @@
  * |---|---|---|
  * | Close the plan? | current status in-flight/blocked/ready; swept own keys (source `owns`/`strong`): at least one, every one done, none missing from the snapshot | Jira off |
  * | Jira task done | current status as above; swept: no own key, a `fallback` key, done | Jira off |
- * | A line is behind | swept `line-says` flags | hidden once the content hash changed |
+ * | A line is behind | rule L below | off unless the wiki is opted in; hidden once the content hash changed |
  * | Prod claim to check | swept `prod-claim` flags | off unless the wiki is opted in; hidden once the status note changed |
  * | Jira is behind | rule J below | Jira off |
  * | Facts moved | rule F below | — |
  * | PR not on the page | rule P below | Jira off; hidden once the content hash changed |
- * | Quiet | current status in-flight, `status_date` over 30 days old, no other verdict | — |
+ * | Quiet | rule Q below | — |
  *
  * «Done» is «Ferdig», «Lukket» or «Produksjonsatt»; a key the snapshot lacks
  * has status `?`. A swept field a verdict needs that is missing or of another
@@ -54,6 +54,18 @@
  * whose title carries an own key → (no content hash → unknown; hash changed →
  * hidden; else yes). 5. No flags list → unknown. 6. A `search-failed` flag for an
  * own key → unknown, naming the key. 7. Else no.
+ *
+ * Rule L, «A line is behind»: 1. The wiki not in `STATUS_LINE_BEHIND_WIKIS` →
+ * off (the plan shows it only where a hand check found no false row). 2. No
+ * flags list → unknown. 3. No `line-says` flag → no. 4. Either content hash
+ * missing → unknown. 5. Hash changed → hidden. 6. Else yes, naming each line.
+ *
+ * Rule Q, «Quiet»: 1. Current status not in-flight → no. 2. Another verdict yes
+ * or hidden → no. 3. No `status_date` → unknown. 4. `status_date` 30 days old or
+ * less (or in the future) → no. 5. Another verdict unknown → unknown, naming
+ * it. 6. Else yes. Off and no do not hold it back.
+ *
+ * Rule D, the current `status_date` (`statusDayOf`, `status-day.ts`).
  */
 
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
@@ -93,6 +105,8 @@ export interface VerdictContext {
   jiraOn: boolean;
   /** The wiki is listed in `STATUS_PROD_CLAIM_WIKIS`. */
   prodClaimOn: boolean;
+  /** The wiki is listed in `STATUS_LINE_BEHIND_WIKIS`. */
+  lineBehindOn: boolean;
   /** Today, YYYY-MM-DD (Europe/Oslo). */
   today: string;
 }
@@ -254,7 +268,8 @@ const SAYS: Record<string, string> = { open: "open", merged: "merged", "not-in-p
 export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: DecideInput) => Decision>> = {
   "close-plan": closeRule("own"),
   "jira-done": closeRule("fallback"),
-  "line-behind": ({ swept, cur }) => {
+  "line-behind": ({ swept, cur, ctx }) => {
+    if (!ctx.lineBehindOn) return { kind: "off" };
     const flags = flagsOf(swept, "line-says");
     if (!flags) return { kind: "unknown", reason: "the sweep kept no flags" };
     if (!flags.length) return { kind: "no" };
@@ -368,11 +383,16 @@ export function daysBetween(from: string, to: string): number | null {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86_400_000) : null;
 }
 
-function quiet(cur: CurrentHalf, ctx: VerdictContext, others: number): Decision {
+/** Rule Q. `others`: every other verdict's answer. */
+function quiet(cur: CurrentHalf, ctx: VerdictContext, others: ReadonlyMap<VerdictId, Decision>): Decision {
   if (cur.planStatus !== "in-flight") return { kind: "no" };
+  const all = [...others.values()];
+  if (all.some((d) => d.kind === "yes" || d.kind === "hidden")) return { kind: "no" };
   if (!cur.statusDate) return { kind: "unknown", reason: "the page has no status_date" };
   const age = daysBetween(cur.statusDate, ctx.today);
-  if (age === null || age <= QUIET_AFTER_DAYS || others > 0) return { kind: "no" };
+  if (age === null || age <= QUIET_AFTER_DAYS) return { kind: "no" };
+  const waiting = [...others].filter(([, d]) => d.kind === "unknown").map(([id]) => VERDICT_LABELS[id]);
+  if (waiting.length) return { kind: "unknown", reason: `status_date ${cur.statusDate} is ${age} days old, but ${waiting.join(", ")} could not be told` };
   return { kind: "yes", reason: `in-flight, status_date ${cur.statusDate} is ${age} days old, and nothing else moved` };
 }
 
@@ -385,8 +405,10 @@ export function planVerdicts(swept: unknown, cur: CurrentHalf, ctx: VerdictConte
     if (d.kind === "yes") verdicts.push({ id, label: VERDICT_LABELS[id], reason: d.reason });
     else if (d.kind === "unknown") unknown.push({ id, label: VERDICT_LABELS[id], reason: d.reason });
   };
-  for (const id of VERDICT_IDS) if (id !== "quiet") take(id, VERDICT_TABLE[id]({ swept, cur, ctx }));
-  take("quiet", quiet(cur, ctx, verdicts.length));
+  const others = new Map<VerdictId, Decision>();
+  for (const id of VERDICT_IDS) if (id !== "quiet") others.set(id, VERDICT_TABLE[id]({ swept, cur, ctx }));
+  for (const [id, d] of others) take(id, d);
+  take("quiet", quiet(cur, ctx, others));
   const before = str(swept.status_note);
   return {
     swept: true,

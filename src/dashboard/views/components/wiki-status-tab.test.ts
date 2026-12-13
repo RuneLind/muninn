@@ -8,7 +8,7 @@ import { statusRow, type StatusListBody, type StatusRow } from "../../../wiki/st
 import { statusTabHtml, statusWriteText, type StatusView } from "./wiki-status-tab.ts";
 
 const fixture = (await Bun.file(path.join(import.meta.dir, "../../../wiki/__fixtures__/status-sweep-output.json")).json()) as { report: Record<string, unknown>[] };
-const KODE = { jiraOn: true, prodClaimOn: false, today: "2026-12-12" };
+const KODE = { jiraOn: true, prodClaimOn: false, lineBehindOn: true, today: "2026-12-12" };
 function rowOf(page: string, over: Partial<StatusRow> = {}): StatusRow {
   const r = structuredClone(fixture.report.find((x) => x.page === `plans/${page}.mdx`)!);
   // two-own-keys' one PR carries both keys here, so it counts for TEST-102 too (two own keys: by title).
@@ -16,7 +16,7 @@ function rowOf(page: string, over: Partial<StatusRow> = {}): StatusRow {
   const cur = { planStatus: r.plan_status as string, statusDate: r.status_date as string, statusNote: (r.status_note as string) ?? null, contentHash: r.contentHash as string, fileHash: "h-" + page };
   return { ...statusRow({ relPath: `plans/${page}.mdx`, title: r.title as string }, cur, r, KODE), ...over };
 }
-const body = (rows: StatusRow[]): StatusListBody => ({ wiki: "kode", jiraOn: true, prodClaimOn: false, sweptAt: "2026-12-12 05:00", rows });
+const body = (rows: StatusRow[]): StatusListBody => ({ wiki: "kode", jiraOn: true, prodClaimOn: false, lineBehindOn: true, sweptAt: "2026-12-12 05:00", rows });
 const view = (o: Partial<StatusView> = {}): StatusView => ({ runs: {}, open: new Set(), readonly: false, ...o });
 const href = (rel: string) => `/wiki?wiki=kode&relPath=${encodeURIComponent(rel)}`;
 

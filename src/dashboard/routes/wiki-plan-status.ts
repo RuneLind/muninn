@@ -2,7 +2,7 @@
  * The Your work card's Status tab (mimir plan `muninn-wiki-status-loop`, PR 3),
  * in the `wiki` tool group, so `MUNINN_PROFILE=nais` drops both routes.
  *
- *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, sweptAt, rows }`
+ *  - `GET /api/wiki/status?wiki=` — `{ wiki, jiraOn, prodClaimOn, lineBehindOn, sweptAt, rows }`
  *    (`StatusListBody`): one row per open plan by the index (`proposed`, `ready`,
  *    `in-flight`, `blocked`; `.md`/`.mdx`), each with its swept facts, its
  *    current half read from the page file now, its verdicts (`verdicts.ts`), the
@@ -50,7 +50,8 @@ import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
 import { contentHash, decodedStatusNote, pageText } from "../../wiki/status-sweep/page-hash.ts";
 import { OPEN_PLAN_STATUSES } from "../../wiki/status-sweep/run.ts";
 import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
-import { getWikiIndex, parseFrontmatter, readPlanStatus, readStatusDate, type WikiIndex } from "../../wiki/store.ts";
+import { getWikiIndex, parseFrontmatter, readPlanStatus, type WikiIndex } from "../../wiki/store.ts";
+import { statusDayOf } from "../../wiki/status-sweep/status-day.ts";
 import { sweptWikiDirs } from "../../watchers/wiki-committer.ts";
 import { discoverActiveBots } from "../../bots/config.ts";
 import { requireJsonRequest } from "./json-request.ts";
@@ -80,6 +81,8 @@ export interface PlanStatusDeps {
   sweepResult: (wiki: string) => Promise<unknown>;
   /** `STATUS_PROD_CLAIM_WIKIS`. */
   prodClaimWikis: () => readonly string[];
+  /** `STATUS_LINE_BEHIND_WIKIS`. */
+  lineBehindWikis: () => readonly string[];
   /** A page's text as `writeWikiPage` reads it (`Bun.file().text()`), or null. */
   readFile: (abs: string) => Promise<string | null>;
   isReadonlyRoot: (root: string) => boolean;
@@ -105,6 +108,7 @@ export function realPlanStatusDeps(config: Config): PlanStatusDeps {
     index: (root) => getWikiIndex({ root }),
     sweepResult: (wiki) => statusSweepDepsFor(config).store.readResult(wiki),
     prodClaimWikis: () => config.statusProdClaimWikis,
+    lineBehindWikis: () => config.statusLineBehindWikis,
     readFile: io.readFile,
     isReadonlyRoot: isReadonlyWikiRoot,
     committer: {
@@ -148,8 +152,10 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   if (!index) return null;
   const result = await deps.sweepResult(entry.name);
   const jiraOn = wikiHasJira(index);
-  const prodClaimOn = deps.prodClaimWikis().some((w) => w.toLowerCase() === entry.name.toLowerCase());
-  const ctx = { jiraOn, prodClaimOn, today: todayOslo(deps.now()) };
+  const named = (list: readonly string[]) => list.some((w) => w.toLowerCase() === entry.name.toLowerCase());
+  const prodClaimOn = named(deps.prodClaimWikis());
+  const lineBehindOn = named(deps.lineBehindWikis());
+  const ctx = { jiraOn, prodClaimOn, lineBehindOn, today: todayOslo(deps.now()) };
   const pages = index.pages.filter((p) => isStatusListPlan(p.plan_status, p.relPath));
   const rows = await Promise.all(
     pages.map(async (p) => {
@@ -157,7 +163,7 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
       const fm = text === null ? null : parseFrontmatter(text);
       const cur = {
         planStatus: fm ? (readPlanStatus(fm) ?? null) : null,
-        statusDate: fm ? (readStatusDate(fm.status_date) ?? null) : null,
+        statusDate: fm ? statusDayOf(fm.status_date) : null,
         statusNote: text === null ? null : (decodedStatusNote(text) ?? null),
         contentHash: text === null ? null : contentHash(text),
         pageLines: text === null ? null : pageText(text).split("\n"),
@@ -166,7 +172,7 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
       return statusRow({ relPath: p.relPath, title: p.title }, cur, sweptRowFor(result, p.relPath), ctx);
     }),
   );
-  return { wiki: entry.name, jiraOn, prodClaimOn, sweptAt: sweptAtOf(result), rows: sortStatusRows(rows) };
+  return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), rows: sortStatusRows(rows) };
 }
 
 export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor: () => PlanStatusDeps = () => realPlanStatusDeps(config)): void {
@@ -284,7 +290,7 @@ export function registerWikiPlanStatusRoutes(app: Hono, config: Config, depsFor:
         written: changed,
         hash: changed ? sha256(written!) : baseHash,
         planStatus: readPlanStatus(after) ?? null,
-        statusDate: readStatusDate(after.status_date) ?? null,
+        statusDate: statusDayOf(after.status_date),
         ...(changed && result.outcome === "written" && result.commit?.committed === true ? { committed: true } : {}),
         ...(uncommitted ? { warning: `Saved, not committed (${uncommitted}): no sync loop or sweeper commits this wiki, so commit it by hand.` } : {}),
       });

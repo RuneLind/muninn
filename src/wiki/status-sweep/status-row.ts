@@ -52,6 +52,7 @@ export interface StatusListBody {
   wiki: string;
   jiraOn: boolean;
   prodClaimOn: boolean;
+  lineBehindOn: boolean;
   /** `meta.checkedAt` of the stored sweep ("YYYY-MM-DD HH:MM"), or null when there is none. */
   sweptAt: string | null;
   rows: StatusRow[];

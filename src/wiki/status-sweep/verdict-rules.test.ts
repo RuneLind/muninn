@@ -3,11 +3,14 @@
  * and the Copy Jira comment (`verdicts.ts` header), run as tables: every cell
  * of the cross product of the swept fields each rule reads, its expected
  * outcome from the oracles below. The oracles encode the header's numbered
- * rules on their own and never call the code under test.
+ * rules on their own and never call the code under test. Rules L («A line is
+ * behind»), Q («Quiet») and D (the `status_date` the Status tab reads) too.
  */
 import { expect, test } from "bun:test";
 import { jiraCommentText, sweptJira, sweptPrs } from "./status-row.ts";
-import { VERDICT_TABLE, type CurrentHalf, type VerdictContext } from "./verdicts.ts";
+import { VERDICT_TABLE, planVerdicts, type CurrentHalf, type VerdictContext } from "./verdicts.ts";
+import { statusListFor, type PlanStatusDeps } from "../../dashboard/routes/wiki-plan-status.ts";
+import type { WikiRegistryEntry } from "../registry.ts";
 
 type Row = Record<string, unknown>;
 type Kind = "yes" | "no" | "unknown" | "off" | "hidden";
@@ -84,7 +87,7 @@ function sweptRow(keys: KeysCase, prs: PrsCase, extra: Row = {}): Row {
 }
 
 const cur = (statusDate: string | null, contentHash: string | null = "h"): CurrentHalf => ({ planStatus: "in-flight", statusDate, statusNote: "", contentHash });
-const ctx = (jiraOn: boolean): VerdictContext => ({ jiraOn, prodClaimOn: false, today: "2026-12-12" });
+const ctx = (jiraOn: boolean, lineBehindOn = false): VerdictContext => ({ jiraOn, prodClaimOn: false, lineBehindOn, today: "2026-12-12" });
 
 // ── the oracles: the header's rules, encoded on their own ────────────────────
 const carries = (title: string, key: string) => {
@@ -180,6 +183,8 @@ function prNotOnPageWant(jiraOn: boolean, keys: KeysCase, u: Untracked, f: Flags
 }
 
 // ── the tables ───────────────────────────────────────────────────────────────
+/** How many red cells a failure lists; `RULES_SHOW=all` lists every one. */
+const SHOW = process.env.RULES_SHOW === "all" ? Infinity : 12;
 interface Result { cells: number; red: string[] }
 function check(label: string, want: Want, got: { kind: string; reason?: string }, red: string[]) {
   const ok = got.kind === want.kind && (want.names ?? []).every((n) => (got.reason ?? "").includes(n));
@@ -188,7 +193,7 @@ function check(label: string, want: Want, got: { kind: string; reason?: string }
 const keysLabel = (k: KeysCase) => (k ? `[${k.map((x) => `${x.key}:${x.status ?? "∅"}@${x.changed ?? "∅"}`).join(" ")}]` : "jira∅");
 const prsLabel = (p: PrsCase) => (p ? `[${p.map((x) => `#${x.n}${x.state === "OPEN" ? "open" : ""}@${x.day ?? "∅"}:${x.title}`).join(" ")}]` : "prs∅");
 const report = (name: string, r: Result) => {
-  if (r.red.length) throw new Error(`${name}: ${r.red.length} of ${r.cells} cells red, e.g.\n${r.red.slice(0, 12).join("\n")}`);
+  if (r.red.length) throw new Error(`${name}: ${r.red.length} of ${r.cells} cells red, e.g.\n${r.red.slice(0, SHOW).join("\n")}`);
 };
 
 test("Jira is behind: every cell of Jira on/off × Jira rows × own keys' status and change day × merged PRs and titles", () => {
@@ -254,4 +259,172 @@ test("PR not on the page: every cell of Jira on/off × Jira rows × own keys × 
   }
   expect(r.cells).toBe(2 * 4 * 5 * 6 * 3);
   report("PR not on the page", r);
+});
+
+// ── rule L: «A line is behind», gated per wiki ───────────────────────────────
+type LFlags = "missing" | "none" | "other" | "one" | "two";
+const L_FLAGS: Record<LFlags, Row[] | undefined> = {
+  missing: undefined,
+  none: [],
+  other: [{ kind: "jira-done", text: "x", line: null, key: A, pr: null, says: null }],
+  one: [{ kind: "line-says", text: "x", line: 10, key: null, pr: "example/app#21", says: "open" }],
+  two: [{ kind: "line-says", text: "x", line: 10, key: null, pr: "example/app#21", says: "open" }, { kind: "line-says", text: "x", line: 12, key: null, pr: "example/app#22", says: "merged" }],
+};
+function lineBehindWant(on: boolean, f: LFlags, sweptHash: string | null, curHash: string | null): Want {
+  if (!on) return { kind: "off" };
+  if (f === "missing") return { kind: "unknown" };
+  if (f === "none" || f === "other") return { kind: "no" };
+  if (!sweptHash || !curHash) return { kind: "unknown" };
+  if (sweptHash !== curHash) return { kind: "hidden" };
+  return { kind: "yes", names: f === "two" ? ["L10", "L12"] : ["L10"] };
+}
+
+test("A line is behind: every cell of the wiki gate × flags × swept and current content hash", () => {
+  const r: Result = { cells: 0, red: [] };
+  for (const on of [true, false]) for (const f of Object.keys(L_FLAGS) as LFlags[]) for (const sh of ["h", null]) for (const ch of ["h", "h2", null]) {
+    r.cells++;
+    const swept = sweptRow(null, [], { flags: L_FLAGS[f] });
+    if (sh === null) delete swept.contentHash;
+    const got = VERDICT_TABLE["line-behind"]({ swept, cur: cur("2026-12-01", ch), ctx: ctx(false, on) }) as { kind: string; reason?: string };
+    check(`gate ${on ? "on" : "off"} flags ${f} swept ${sh ?? "∅"} cur ${ch ?? "∅"}`, lineBehindWant(on, f, sh, ch), got, r.red);
+  }
+  expect(r.cells).toBe(2 * 5 * 2 * 3);
+  report("A line is behind", r);
+});
+
+// ── rule Q: «Quiet», which waits on the other verdicts ───────────────────────
+/** What the row's other verdicts are, from the knobs: each knob sets the swept fields those verdicts read. */
+type LineKnob = "none" | "yes" | "hidden" | "unknown";
+type FactsKnob = "none" | "merged" | "missing";
+type JiraKnob = "off" | "clear" | "missing" | "done";
+const Q_LABELS: Record<string, string> = {
+  "close-plan": "Close the plan?", "jira-done": "Jira task done", "line-behind": "A line is behind", "prod-claim": "Prod claim to check",
+  "jira-behind": "Jira is behind", "facts-moved": "Facts moved", "pr-not-on-page": "PR not on the page",
+};
+function othersWant(ps: string | null, sd: string | null, lineOn: boolean, l: LineKnob, f: FactsKnob, j: JiraKnob): Record<string, Kind> {
+  const jiraOn = j !== "off";
+  const closable = ps === "in-flight" || ps === "blocked" || ps === "ready";
+  const close = (fires: boolean): Kind => (!jiraOn ? "off" : ps === null ? "unknown" : !closable ? "no" : j === "missing" ? "unknown" : fires ? "yes" : "no");
+  let facts: Kind;
+  if (f === "missing" || j === "missing") facts = "unknown";
+  else {
+    const events = [...(f === "merged" ? ["2026-12-10"] : []), ...(j === "done" ? ["2026-12-01"] : [])];
+    facts = !events.length ? "no" : sd === null ? "unknown" : events.some((e) => e > sd) ? "yes" : "no";
+  }
+  return {
+    "close-plan": close(j === "done"),
+    "jira-done": close(false),
+    "line-behind": !lineOn ? "off" : l === "none" ? "no" : l,
+    "prod-claim": "off",
+    "jira-behind": !jiraOn ? "off" : j === "missing" ? "unknown" : j === "done" && f === "missing" ? "unknown" : "no",
+    "facts-moved": facts,
+    "pr-not-on-page": !jiraOn ? "off" : j === "missing" ? "unknown" : "no",
+  };
+}
+/** Rule Q on the knobs: in-flight; another verdict yes or hidden → no; no date → unknown; 30 days or fewer → no; another unknown → unknown; else yes. */
+function quietWant(ps: string | null, sd: string | null, others: Record<string, Kind>): Want {
+  if (ps !== "in-flight") return { kind: "no" };
+  if (Object.values(others).some((k) => k === "yes" || k === "hidden")) return { kind: "no" };
+  if (sd === null) return { kind: "unknown", names: ["status_date"] };
+  const age = (Date.UTC(2026, 11, 12) - Date.UTC(Number(sd.slice(0, 4)), Number(sd.slice(5, 7)) - 1, Number(sd.slice(8, 10)))) / 86_400_000;
+  if (age <= 30) return { kind: "no" };
+  const unknown = Object.entries(others).filter(([, k]) => k === "unknown").map(([id]) => Q_LABELS[id]!);
+  return unknown.length ? { kind: "unknown", names: unknown } : { kind: "yes" };
+}
+
+test("Quiet: every cell of plan_status × status_date × the line gate × the other verdicts' answers (yes, no, off, hidden, unknown)", () => {
+  const r: Result = { cells: 0, red: [] };
+  const statuses = [null, "proposed", "ready", "in-flight", "blocked"];
+  // today, 30 days old, 31 days old, long ago, in the future
+  const dates = [null, "2026-12-12", "2026-11-12", "2026-11-11", "2026-06-01", "2027-01-01"];
+  const lineFlag = { kind: "line-says", text: "x", line: 10, key: null, pr: "example/app#21", says: "open" };
+  for (const ps of statuses) for (const sd of dates) for (const lineOn of [true, false]) for (const l of ["none", "yes", "hidden", "unknown"] as LineKnob[]) for (const f of ["none", "merged", "missing"] as FactsKnob[]) for (const j of ["off", "clear", "missing", "done"] as JiraKnob[]) {
+    r.cells++;
+    const swept: Row = { page: "plans/x.mdx", contentHash: "h", status_note: "", flags: l === "none" ? [] : [lineFlag], untracked: [] };
+    if (l === "unknown") delete swept.contentHash;
+    if (f === "none") swept.prs = [];
+    if (f === "merged") swept.prs = [{ repo: "example/app", number: 21, state: "MERGED", title: "x", mergedAt: "2026-12-10T12:00:00Z" }];
+    if (j === "clear" || j === "off") swept.jira = [];
+    if (j === "done") swept.jira = [{ key: A, source: "owns", status: "Ferdig", updated: "2026-12-01T10:00:00" }];
+    const c: CurrentHalf = { planStatus: ps, statusDate: sd, statusNote: "", contentHash: l === "hidden" ? "h2" : "h" };
+    const got = planVerdicts(swept, c, ctx(j !== "off", lineOn));
+    const label = `status ${ps ?? "∅"} date ${sd ?? "∅"} line ${lineOn ? "on" : "off"}:${l} facts ${f} jira ${j}`;
+    const others = othersWant(ps, sd, lineOn, l, f, j);
+    // The knobs' answers for the other verdicts, checked first: a red here is a wrong knob, not a wrong Quiet.
+    const ids = (k: Kind) => Object.entries(others).filter(([, v]) => v === k).map(([id]) => id).sort().join(",");
+    const gotYes = got.verdicts.map((v) => v.id).filter((id) => id !== "quiet").sort().join(",");
+    const gotUnknown = got.unknown.map((v) => v.id).filter((id) => id !== "quiet").sort().join(",");
+    if (gotYes !== ids("yes") || gotUnknown !== ids("unknown")) r.red.push(`${label}: others want yes [${ids("yes")}] unknown [${ids("unknown")}], got yes [${gotYes}] unknown [${gotUnknown}]`);
+    const q = got.verdicts.find((v) => v.id === "quiet") ?? got.unknown.find((v) => v.id === "quiet");
+    const kind = !q ? "no" : got.verdicts.includes(q) ? "yes" : "unknown";
+    check(label, quietWant(ps, sd, others), { kind, reason: q?.reason }, r.red);
+  }
+  expect(r.cells).toBe(5 * 6 * 2 * 4 * 3 * 4);
+  report("Quiet", r);
+});
+
+// ── rule D: the status_date the Status tab reads ─────────────────────────────
+const D_DATES = ["2026-12-01", "2026-07-15", "2026-03-29", "2026-10-25", "2026-12-31", "2026-02-30", "2026-1-05"];
+const D_SEPS = ["", "T", "t", " ", "  ", "\t", "_"];
+const D_TIMES = ["", "09:30", "00:15", "23:30", "09:30:00", "23:59:59.5", "24:00", "9:30", "09:60", "09"];
+const D_ZONES = ["", "Z", " Z", "+01:00", "-05:00", "+0200", "+02", "z", "+1", "+24:00"];
+type Wrap = "bare" | "double" | "single" | "bare#" | "double#" | "single#";
+const WRAPS: Wrap[] = ["bare", "double", "single", "bare#", "double#", "single#"];
+const wrap = (v: string, w: Wrap) => {
+  const q = w.startsWith("double") ? `"${v}"` : w.startsWith("single") ? `'${v}'` : v;
+  return w.endsWith("#") ? `${q} # set by hand` : q;
+};
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function realDay(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= (mo === 2 && leap ? 29 : MONTH_DAYS[mo - 1]!);
+}
+/** Oslo's offset in minutes at a UTC instant: summer time (+120) from the last Sunday of March 01:00 UTC to the last Sunday of October 01:00 UTC, else +60. */
+function osloOffset(utcMs: number): number {
+  const y = new Date(utcMs).getUTCFullYear();
+  const lastSunday = (month: number) => {
+    const last = Date.UTC(y, month + 1, 0);
+    return last - new Date(last).getUTCDay() * 86_400_000 + 3_600_000;
+  };
+  return utcMs >= lastSunday(2) && utcMs < lastSunday(9) ? 120 : 60;
+}
+function statusDayWant(date: string, sep: string, time: string, zone: string): string | null {
+  if (!realDay(date)) return null;
+  // The value is trimmed, so a separator with nothing after it is no separator.
+  if (time === "" && zone === "" && ["", " ", "  ", "\t"].includes(sep)) return date;
+  if (!["T", "t", " ", "  ", "\t"].includes(sep)) return null;
+  const tm = { "09:30": [9, 30], "00:15": [0, 15], "23:30": [23, 30], "09:30:00": [9, 30], "23:59:59.5": [23, 59] }[time];
+  if (!tm) return null;
+  const zoneMin = { "": null, Z: 0, " Z": 0, "+01:00": 60, "-05:00": -300, "+0200": 120, "+02": 120 }[zone];
+  if (zoneMin === undefined) return null;
+  if (zoneMin === null) return date;
+  const utc = Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)), tm[0]!, tm[1]!) - zoneMin * 60_000;
+  return new Date(utc + osloOffset(utc) * 60_000).toISOString().slice(0, 10);
+}
+
+test("status_date: every cell of date × separator × time × zone × quoting and comment, read by the Status list", async () => {
+  const cells: { rel: string; want: string | null; label: string }[] = [];
+  const files = new Map<string, string>();
+  for (const date of D_DATES) for (const sep of D_SEPS) for (const time of D_TIMES) for (const zone of D_ZONES) for (const w of WRAPS) {
+    const rel = `plans/p${cells.length}.mdx`;
+    const raw = `${date}${sep}${time}${zone}`;
+    files.set(`/w/${rel}`, `---\ntitle: P\nplan_status: in-flight\nstatus_date: ${wrap(raw, w)}\n---\n\nBody.\n`);
+    cells.push({ rel, want: statusDayWant(date, sep, time, zone), label: `${JSON.stringify(wrap(raw, w))}` });
+  }
+  const deps = {
+    now: () => Date.UTC(2026, 11, 12, 12),
+    index: async () => ({ pages: cells.map((c) => ({ relPath: c.rel, title: "P", plan_status: "in-flight" })), readerConfig: null }),
+    sweepResult: async () => null,
+    prodClaimWikis: () => [],
+    lineBehindWikis: () => [],
+    readFile: async (abs: string) => files.get(abs) ?? null,
+  } as unknown as PlanStatusDeps;
+  const body = await statusListFor({ name: "w", root: "/w", source: "extra" } as WikiRegistryEntry, deps);
+  const got = new Map(body!.rows.map((r) => [r.relPath, r.statusDate]));
+  const red = cells.filter((c) => got.get(c.rel) !== c.want).map((c) => `${c.label}: want ${c.want ?? "∅"}, got ${got.get(c.rel) ?? "∅"}`);
+  expect(cells.length).toBe(7 * 7 * 10 * 10 * 6);
+  if (red.length) throw new Error(`status_date: ${red.length} of ${cells.length} cells red, e.g.\n${red.slice(0, SHOW).join("\n")}`);
 });

@@ -22,8 +22,8 @@ const asSwept = (r: Row): CurrentHalf => ({
   statusNote: (r.status_note as string) ?? null,
   contentHash: (r.contentHash as string) ?? null,
 });
-const KODE: VerdictContext = { jiraOn: true, prodClaimOn: true, today: "2026-12-12" };
-const MIMIR: VerdictContext = { jiraOn: false, prodClaimOn: false, today: "2026-12-12" };
+const KODE: VerdictContext = { jiraOn: true, prodClaimOn: true, lineBehindOn: true, today: "2026-12-12" };
+const MIMIR: VerdictContext = { jiraOn: false, prodClaimOn: false, lineBehindOn: true, today: "2026-12-12" };
 const ids = (r: Row, cur: CurrentHalf = asSwept(r), ctx: VerdictContext = KODE): VerdictId[] => planVerdicts(r, cur, ctx).verdicts.map((v) => v.id);
 const unknownIds = (r: Row, cur: CurrentHalf = asSwept(r), ctx: VerdictContext = KODE): VerdictId[] => planVerdicts(r, cur, ctx).unknown.map((v) => v.id);
 const jiraRow = (r: Row, key: string) => (r.jira as Row[]).find((j) => j.key === key)!;
