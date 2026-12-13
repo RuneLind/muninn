@@ -51,9 +51,10 @@ export const MAX_OBJECTS = 2000;
 const MAX_LIST_PAGE_BYTES = 8 * 1024 * 1024;
 /** Cap on an error body read for the log line. */
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
-/** The only hidden files admitted, and only at the root: the reader config,
- *  and the areas map the pod's reader serves (plan muninn-fag-wiki-areas, P6a).
- *  Both take the page byte cap (`.json` is no data extension). */
+/** The hidden files admitted at the root: the reader config, and the areas map
+ *  the pod's reader serves (plan muninn-fag-wiki-areas, P6a). Both take the page
+ *  byte cap (`.json` is no data extension). The only other hidden path admitted
+ *  is the quiz bank below. */
 const ROOT_HIDDEN_FILES: ReadonlySet<string> = new Set([".wiki-reader.json", ".work-map.json"]);
 /** The one hidden directory admitted, and only at the root: the quiz bank
  *  (plan muninn-fag-quiz, P4). It holds `<name>.md` files one level deep, at the
@@ -121,14 +122,24 @@ export function validateMirrorRelPath(rel: string): RelPathResult {
     }
   }
   if (ROOT_HIDDEN_FILES.has(rel)) return { relPath: rel };
-  const [dir, name] = segments;
-  if (segments.length === 2 && dir === QUIZ_DIR && name && !name.startsWith(".") && name.endsWith(".md")) {
+  if (segments[0] === QUIZ_DIR && segments.length > 1) {
+    // Specific reasons, so an operator reading the pod's log sees why a bank file was skipped.
+    if (segments.length > 2) return { refused: "quiz bank: no folders inside .quiz/ (the bank is one level deep)" };
+    const name = segments[1]!;
+    if (name.startsWith(".")) return { refused: "hidden path segment" };
+    if (!name.endsWith(".md")) return { refused: 'quiz bank: a bank file ends in lowercase ".md"' };
     return { relPath: rel };
   }
   if (segments.some((s) => s.startsWith("."))) return { refused: "hidden path segment" };
   const ext = pageFileExtension(rel);
   if (!ALLOWED_EXTENSIONS.has(ext)) return { refused: `extension "${ext || "(none)"}" not allowed` };
   return { relPath: rel };
+}
+
+/** A page or data file, the set the wiki scan sees: no hidden segment. The
+ *  mirror admits hidden paths only at the root (its files and `.quiz/`). */
+function isPageOrDataRel(rel: string): boolean {
+  return !rel.split("/").some((s) => s.startsWith("."));
 }
 
 /** Map a GCS object name under `prefix` to a local relPath, or refuse it. */
@@ -262,6 +273,8 @@ async function walk(realRoot: string, relDir: string, out: string[]): Promise<vo
     const rel = relDir ? `${relDir}/${ent.name}` : ent.name;
     if (ent.isSymbolicLink()) continue;
     if (ent.isDirectory()) {
+      // The bank is one level deep: inside `.quiz/`, no directory is entered.
+      if (relDir === QUIZ_DIR) continue;
       if (!ent.name.startsWith(".") || rel === QUIZ_DIR) await walk(realRoot, rel, out);
       continue;
     }
@@ -801,7 +814,13 @@ export class BucketMirror {
     // A listing that would empty the wiki is far likelier a wrong prefix, an
     // `rm -r` or a proxy answering `{}` than an intended purge: keep the copy.
     // Only TOTAL deletion is caught; a listing that drops most files still runs.
-    if (this.manifest.size > 0 && toDelete.length === this.manifest.size && wanted.length === 0) {
+    // It counts pages and data files only: a root hidden file or the `.quiz/`
+    // bank that survives a page purge must not let the purge through.
+    const managedPages = [...this.manifest.keys()].filter(isPageOrDataRel);
+    const allPagesGo = managedPages.length > 0
+      ? toDelete.filter(isPageOrDataRel).length === managedPages.length && !wanted.some((w) => isPageOrDataRel(w.rel))
+      : this.manifest.size > 0 && toDelete.length === this.manifest.size && wanted.length === 0;
+    if (allPagesGo) {
       result.massDeleteRefused = true;
       const note = `${objects.length}/${this.manifest.size}`;
       if (this.#lastGuardWarn !== note) {
