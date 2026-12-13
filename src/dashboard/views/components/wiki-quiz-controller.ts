@@ -73,6 +73,8 @@ let savedAnswers: Record<string, { verdict?: QuizVerdict; option?: number }> = {
  *  member it marks the question `objection` and drops it from Øv, as the next
  *  GET would; the GET's own status stays the floor (others may have objected). */
 let ownObjections: Record<string, boolean> = {};
+/** How many 409 `stale` adopts each key has had: a save queued before one is dropped. */
+let adopts: Record<string, number> = {};
 /** `QUIZ_CONFIRMING_GROUP` (`src/wiki/quiz/evaluate.ts`): whose objections count. */
 const CONFIRMING_GROUP = "fag";
 
@@ -129,6 +131,7 @@ export function setQuizListing(on: boolean): void {
     revisions = {};
     savedAnswers = {};
     ownObjections = {};
+    adopts = {};
   }
   listing = { wiki: deps.WIKI(), on };
 }
@@ -247,18 +250,23 @@ function adoptStored(q: QuizQuestionView, cur: StoredRow | null): void {
   savedComments = { ...savedComments, [key]: cur?.comment ?? "" };
   revisions = { ...revisions, [key]: cur?.revision ?? 0 };
   ownObjections = { ...ownObjections, [key]: !q.fagDecides && isObjection(cur?.verdict) };
+  adopts = { ...adopts, [key]: (adopts[key] ?? 0) + 1 };
 }
 
 type StoredRow = { verdict: string; option: number | null; comment: string; revision: number };
 
-/** Saves in flight, chained per question: each sends what is chosen when it
- *  runs, so two quick clicks store the last one, in order. */
+/** Saves in flight, chained per question: each sends the verdict (or pick) and
+ *  comment chosen at its click, in click order. */
 let saveChains: Record<string, Promise<void>> = {};
 
-/** Queue a save of question `q`'s verdict (or pick) and comment. */
+/** What one click asked to save, and the adopt count it was made under. */
+type SaveIntent = { answer: { verdict?: QuizVerdict; option?: number }; comment: string; adopts: number };
+
+/** Queue a save of question `q`'s verdict (or pick) and comment as chosen now. */
 function saveVerdict(q: QuizQuestionView): Promise<void> {
   const key = questionKey(q);
-  const next = (saveChains[key] ?? Promise.resolve()).then(() => sendVerdict(q));
+  const intent: SaveIntent = { answer: currentAnswer(q), comment: comments[key] ?? "", adopts: adopts[key] ?? 0 };
+  const next = (saveChains[key] ?? Promise.resolve()).then(() => sendVerdict(q, intent));
   saveChains = { ...saveChains, [key]: next };
   return next;
 }
@@ -266,11 +274,13 @@ function saveVerdict(q: QuizQuestionView): Promise<void> {
 /** One save, naming the revision this tab last saw. A comment the instance
  *  cannot store (no scanner) is dropped and the verdict saved alone; a comment
  *  the scanner refuses is kept in the box, unsaved, and the verdict saved with
- *  the comment stored before. Another tab's newer save (409 `stale`) is adopted. */
-async function sendVerdict(q: QuizQuestionView): Promise<void> {
+ *  the comment stored before. Another tab's newer save (409 `stale`) is adopted,
+ *  and a save clicked before that adopt is dropped: its choice was made on
+ *  state the adopt replaced. */
+async function sendVerdict(q: QuizQuestionView, intent: SaveIntent): Promise<void> {
   const key = questionKey(q);
-  const comment = comments[key] ?? "";
-  const answer = currentAnswer(q);
+  if ((adopts[key] ?? 0) !== intent.adopts) return;
+  const { comment, answer } = intent;
   const payload: Record<string, unknown> = { wiki: deps.WIKI(), file: q.file, id: q.id, hash: q.hash, comment, expectedRevision: revisions[key] ?? 0 };
   if (q.fagDecides) payload.option = answer.option;
   else payload.verdict = answer.verdict;
@@ -294,15 +304,9 @@ async function sendVerdict(q: QuizQuestionView): Promise<void> {
       refusedBy = "unavailable";
     } else if (res.status === 422 && res.body.code === "scanner_refused") {
       refusedBy = "scanner";
-      const stored = savedAnswers[key];
-      if (stored && stored.verdict === answer.verdict && stored.option === answer.option) {
-        // The verdict is stored already: only the comment was new, and it stays unsaved.
-        res = { ok: true, status: 200, body: { revision: revisions[key] } };
-        sentComment = savedComments[key] ?? "";
-      } else {
-        sentComment = savedComments[key] ?? "";
-        res = await send({ ...payload, comment: sentComment });
-      }
+      // Retried even when this tab thinks the verdict is stored: the server's 200 or 409 decides.
+      sentComment = savedComments[key] ?? "";
+      res = await send({ ...payload, comment: sentComment });
     }
     if (res.ok) {
       savedComments = { ...savedComments, [key]: sentComment };
@@ -456,8 +460,8 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const q = list()[at];
     if (!q) return true;
     const n = Number(pick.getAttribute("data-quiz-pick"));
-    // A «fag must decide» pick stays changeable in Kontroll (D9); the same pick again is nothing.
-    if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n) return true;
+    // A «fag must decide» pick stays changeable in Kontroll (D9); the same pick again is nothing, unless its save failed.
+    if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n && saves[questionKey(q)]?.state !== "error") return true;
     if (modeFor(currentState()) === "ov") setOvPick(questionKey(q), n);
     else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
     paint();
@@ -552,6 +556,7 @@ export function resetQuizForTest(): void {
   revisions = {};
   savedAnswers = {};
   ownObjections = {};
+  adopts = {};
   saveChains = {};
   ovHeld = null;
   ovWriteRefused = false;

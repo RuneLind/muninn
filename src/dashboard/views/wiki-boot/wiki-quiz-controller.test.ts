@@ -55,7 +55,9 @@ let groups: string[] = [];
 /** The GET's questions, and the verdict POSTs with the reply each gets. */
 let qs: QuizQuestionView[] = QS;
 let posts: Record<string, unknown>[] = [];
-let postReply: (body: Record<string, unknown>) => { status: number; body: unknown } = () => ({ status: 200, body: { id: "x", revision: 1 } });
+type PostReply = { status: number; body: unknown };
+/** A reply, or a promise of one: a held reply builds a save queued behind it. */
+let postReply: (body: Record<string, unknown>) => PostReply | Promise<PostReply> = () => ({ status: 200, body: { id: "x", revision: 1 } });
 
 const settle = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => bunSetTimeout(r, 0));
@@ -106,8 +108,7 @@ beforeAll(async () => {
     if (String(input) === "/api/wiki/quiz/verdict" && init?.method === "POST") {
       const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(sent);
-      const reply = postReply(sent);
-      return Promise.resolve(new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
+      return Promise.resolve(postReply(sent)).then((reply) => new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } }));
     }
     if (!String(input).startsWith("/api/wiki/quiz")) return Promise.resolve(new Response("{}", { status: 404 }));
     const body = { state: "ok", wiki: WIKI, groups, questions: qs };
@@ -552,4 +553,96 @@ test("batch 5: «Lagre kommentaren» from the keyboard leaves focus in the comme
   expect(posts.at(-1)).toMatchObject({ comment: "only for ferries" });
   expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
   expect(focused()).toBe("TEXTAREA data-quiz-comment=");
+});
+
+// Fix round 2 batch 2: the 422 retry asks the server, a save queued behind a
+// 409 sends the user's own choice or nothing, and a failed pick re-sends.
+test("round 2 batch 2: «Lagre kommentaren» refused by the scanner still sends the revision-checked retry, and its 409 decides", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: { verdict: "stemmer", option: null, comment: "", savedAt: 1, revision: 4 } }, question("q2")];
+  postReply = (b) =>
+    b.comment
+      ? { status: 422, body: { code: "scanner_refused", error: "scanner_refused" } }
+      : { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 6, savedAt: 2 } } };
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "see 12345678901";
+  ctl.handleQuizInput(box);
+  press("[data-quiz-save]");
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["stemmer", "see 12345678901", 4],
+    ["stemmer", "", 4],
+  ]);
+  expect(el('[data-quiz-verdict="feil"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("stale");
+});
+
+/** A held reply: `release` answers the POST it was handed to. */
+function deferred(): { reply: Promise<PostReply>; release: (r: PostReply) => void } {
+  let release!: (r: PostReply) => void;
+  const reply = new Promise<PostReply>((r) => (release = r));
+  return { reply, release };
+}
+
+test("round 2 batch 2: a save queued behind a 409 stale is dropped, never re-sending the adopted verdict", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = () => held.reply;
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 3, savedAt: 1 } } });
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["stemmer"]);
+  expect(el('[data-quiz-verdict="feil"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("stale");
+});
+
+test("round 2 batch 2: saves queued behind one in flight send the verdict each click chose, in order", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  let rev = 0;
+  postReply = (b) => (b.verdict === "stemmer" ? held.reply : { status: 200, body: { id: "x", revision: ++rev } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  const type = (text: string) => {
+    const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+    box.value = text;
+    ctl.handleQuizInput(box);
+  };
+  type("with bred");
+  press('[data-quiz-verdict="bred"]');
+  type("with feil");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  rev = 1;
+  held.release({ status: 200, body: { id: "x", revision: 1 } });
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([["stemmer", "", 0], ["bred", "with bred", 1], ["feil", "with feil", 2]]);
+  expect(el('[data-quiz-verdict="feil"]').getAttribute("aria-pressed")).toBe("true");
+});
+
+test("round 2 batch 2: the same «fag must decide» pick sends again after its save failed", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  postReply = () => ({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await openQuiz();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("error");
+  postReply = () => ({ status: 200, body: { id: "x", revision: 1 } });
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.map((p) => p.option)).toEqual([0, 0]);
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("saved");
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.length).toBe(2);
 });
