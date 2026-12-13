@@ -1,0 +1,105 @@
+{
+  "about": "Inputs and huginn-nav's lenketekst flattening of every wikilink in them. Written by scripts/quiz-lenketekst-table.py; do not edit by hand.",
+  "cases": [
+    {
+      "input": "Plain sentence with no link.",
+      "flattened": "Plain sentence with no link."
+    },
+    {
+      "input": "See [[Page Name]] for more.",
+      "flattened": "See Page Name for more."
+    },
+    {
+      "input": "See [[Page Name|the alias]] for more.",
+      "flattened": "See the alias for more."
+    },
+    {
+      "input": "See [[folder/Sub Page]] here.",
+      "flattened": "See Sub Page here."
+    },
+    {
+      "input": "See [[folder/Sub Page|shown text]] here.",
+      "flattened": "See shown text here."
+    },
+    {
+      "input": "A heading link [[#Some heading]] inline.",
+      "flattened": "A heading link Some heading inline."
+    },
+    {
+      "input": "A heading link with alias [[#Some heading|alias text]].",
+      "flattened": "A heading link with alias alias text."
+    },
+    {
+      "input": "Target and heading [[Page#Section]] together.",
+      "flattened": "Target and heading Page together."
+    },
+    {
+      "input": "Target, heading and alias [[dir/Page#Section|Alias]].",
+      "flattened": "Target, heading and alias Alias."
+    },
+    {
+      "input": "Escaped pipe in a table [[Page\\|alias in table]].",
+      "flattened": "Escaped pipe in a table alias in table."
+    },
+    {
+      "input": "Escaped pipe, empty alias [[Page\\|]].",
+      "flattened": "Escaped pipe, empty alias Page."
+    },
+    {
+      "input": "Empty alias [[Page|]] falls back.",
+      "flattened": "Empty alias Page falls back."
+    },
+    {
+      "input": "Blank alias [[Page|   ]] falls back.",
+      "flattened": "Blank alias Page falls back."
+    },
+    {
+      "input": "Spaces [[  Spaced Page  |  spaced alias  ]] trimmed.",
+      "flattened": "Spaces spaced alias trimmed."
+    },
+    {
+      "input": "Embed ![[diagram]] and ![[img|caption]].",
+      "flattened": "Embed diagram and caption."
+    },
+    {
+      "input": "Two links [[A]] and [[B|bee]] in one line.",
+      "flattened": "Two links A and bee in one line."
+    },
+    {
+      "input": "Empty link [[]] and [[#]] and [[|x]].",
+      "flattened": "Empty link  and  and x."
+    },
+    {
+      "input": "Nested-looking [[a [b] c]] stays as text.",
+      "flattened": "Nested-looking [[a [b] c]] stays as text."
+    },
+    {
+      "input": "Unclosed [[link on a line\nand]] the next line.",
+      "flattened": "Unclosed [[link on a line\nand]] the next line."
+    },
+    {
+      "input": "Deep path [[concepts/sub/Deep Page.md]] with extension.",
+      "flattened": "Deep path Deep Page.md with extension."
+    },
+    {
+      "input": "Æøå in [[Ærlig side|lenke med æøå]] and [[mappe/Øvelse]].",
+      "flattened": "Æøå in lenke med æøå and Øvelse."
+    },
+    {
+      "input": "Hash only target [[##Double]] heading.",
+      "flattened": "Hash only target Double heading."
+    },
+    {
+      "input": "Backslash in target [[Pa\\ge]] dropped.",
+      "flattened": "Backslash in target Page dropped."
+    },
+    {
+      "input": "Alias with pipe [[Page|one|two]] keeps the rest.",
+      "flattened": "Alias with pipe one|two keeps the rest."
+    },
+    {
+      "input": "Trailing slash [[folder/]] target.",
+      "flattened": "Trailing slash  target."
+    }
+  ]
+}

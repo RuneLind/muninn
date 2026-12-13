@@ -132,6 +132,7 @@ import { railListHtml } from "./wiki-provenance-view.ts";
 import { cullLabels, cullToggleText, railPool, RETIRED_TOGGLE_KEY, retiredRevealHtml } from "./wiki-cull-view.ts";
 import { effortHrefFor, getRailMapFailedAt, getWorkMapCache, railEffortsIndex } from "./wiki-work-map-cache.ts";
 import { areasRailSectionHtml, areasToggleWords, areasWikiOn, repaintArea } from "./wiki-areas-controller.ts";
+import { quizRailLinkSectionHtml } from "./wiki-quiz-controller.ts";
 import { getCurrentName, getRevealOnRender, getWorkMapRunAt, setRevealOnRender, type WorkFacts } from "./wiki-shell-state.ts";
 
 /** What the rail reads and calls on the shell, read live through a function so a
@@ -1453,7 +1454,11 @@ export function renderList(cause: "storage" | "local" = "local"): void {
   // rail, on by default; View options' map checkbox turns it off. Outside the
   // rows, so an empty rail still says so under it. A query draws no section,
   // as `buildRail` draws none (`railSectionsVisible`): the hits head the rail.
-  listEl.innerHTML = areasRailSectionHtml(effortsOn(openFolds, true) && railSectionsVisible(deps.filters)) + railListHtml(html, retiredRevealHtml(heldBack));
+  // The fag quiz's «Quiz» link (plan muninn-fag-quiz, P1) heads it, on a wiki with a bank.
+  listEl.innerHTML =
+    (railSectionsVisible(deps.filters) ? quizRailLinkSectionHtml() : "") +
+    areasRailSectionHtml(effortsOn(openFolds, true) && railSectionsVisible(deps.filters)) +
+    railListHtml(html, retiredRevealHtml(heldBack));
   if (keptFocus && (!document.activeElement || document.activeElement === document.body)) {
     // The control focus was already on: a popover that closes on focus leaving
     // it (the options pane) must not read this as the reader moving.

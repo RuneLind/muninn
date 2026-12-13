@@ -1,0 +1,603 @@
+/**
+ * The fag quiz's markup (plan muninn-fag-quiz, P1): the reader's view at
+ * `/wiki?wiki=<name>&quiz=1`, its rail link and its styles. DOM-free, so the
+ * server can import it for the styles and a test can render it.
+ *
+ * Two views, as the prototype draws them:
+ *  - **Øv** for everyone: the questions fag has confirmed. Pick an option, see
+ *    whether it was right, the explanation, what Confluence says and the
+ *    sources. The score lives in this browser only (D7).
+ *  - **Kontroll** for a viewer in an answer group: the questions for their
+ *    audience. Answer first, then see the key with its reasons and sources,
+ *    then give a verdict (stemmer / feil / bred / usikker) with a comment. In
+ *    P1 the verdict renders but is not saved; P2 adds the POST.
+ *
+ * The question text is plain text, escaped: a bank holds no markup.
+ */
+import type { QuestionLanguage } from "../../../format/question-labels.ts";
+import { escHtml as esc } from "./escape.ts";
+import { quoteDisplayText } from "../../../wiki/quiz/normalise.ts";
+
+export const QUIZ_PARAM = "quiz";
+
+export type QuizStatus = "fag-decides" | "page-changed" | "objection" | "stale" | "draft" | "confirmed";
+
+/** One question as `GET /api/wiki/quiz` sends it. */
+export interface QuizQuestionView {
+  file: string;
+  id: string;
+  topic: string;
+  audience: string;
+  question: string;
+  options: { text: string; right: boolean; note?: string }[];
+  fagDecides: boolean;
+  explanation: string;
+  confluence: { status: string; quote?: string; note?: string };
+  sources: { kind: string; title: string; url?: string }[];
+  codeNote?: string;
+  restsOn: { page: string; quote: string };
+  hash: string;
+  status: QuizStatus;
+  ov: boolean;
+  kontroll: boolean;
+}
+
+export type QuizBody =
+  | { state: "none" | "loading"; wiki?: string }
+  | { state: "error"; wiki?: string; error?: string }
+  | { state: "ok"; wiki: string; groups: string[]; questions: QuizQuestionView[]; skipped?: number };
+
+/** What the view draws from: the fetch's state, and the reader's own state. */
+export type QuizFetchState = { kind: "loading" } | { kind: "failed"; detail: string } | { kind: "body"; body: QuizBody };
+
+export type QuizMode = "ov" | "kontroll";
+export const QUIZ_VERDICTS = ["stemmer", "feil", "bred", "usikker"] as const;
+export type QuizVerdict = (typeof QUIZ_VERDICTS)[number];
+
+export interface QuizUi {
+  lang: QuestionLanguage;
+  mode: QuizMode;
+  /** Index into the mode's list; the list's length is the summary. */
+  at: number;
+  /** The option picked, by {@link questionKey}. */
+  picked: Readonly<Record<string, number>>;
+  /** Kontroll's verdicts and comments, by key: drawn, not saved (P2). */
+  verdicts: Readonly<Record<string, QuizVerdict>>;
+  comments: Readonly<Record<string, string>>;
+  /** A reader link to a wiki page by relPath, or null when the listing has none. */
+  pageHref(relPath: string): string | null;
+}
+
+/** A question's identity across reloads: file, id and hash, so an edited
+ *  question starts fresh. */
+export function questionKey(q: Pick<QuizQuestionView, "file" | "id" | "hash">): string {
+  return `${q.file}#${q.id}@${q.hash}`;
+}
+
+/** The questions a mode shows, in bank order. */
+export function quizList(questions: readonly QuizQuestionView[], mode: QuizMode): QuizQuestionView[] {
+  return questions.filter((q) => (mode === "ov" ? q.ov : q.kontroll));
+}
+
+/** Kontroll is offered when the viewer is in an answer group. */
+export function kontrollOffered(body: QuizBody): boolean {
+  return body.state === "ok" && body.groups.length > 0;
+}
+
+interface QuizWords {
+  title: string;
+  /** The accessible name of the Kontroll/Øv mode buttons' group. */
+  modes: string;
+  /** The accessible name of question n's comment box (1-based). */
+  commentLabel: (n: number) => string;
+  ov: string;
+  kontroll: string;
+  ovHead: string;
+  kontrollHead: string;
+  ovFoot: string;
+  kontrollFoot: string;
+  loading: string;
+  none: string;
+  bankLoading: string;
+  failed: string;
+  retry: string;
+  emptyOv: string;
+  emptyKontroll: string;
+  of: (a: number, b: number) => string;
+  judged: (a: number, b: number) => string;
+  leadOv: string;
+  leadKontroll: string;
+  right: string;
+  wrongIs: (letter: string) => string;
+  pickedRight: string;
+  pickedWrong: string;
+  fagThanks: string;
+  fagAsk: string;
+  sources: string;
+  forDevs: string;
+  restsOn: string;
+  verdictHead: string;
+  verdictLabels: Record<QuizVerdict, string>;
+  commentPlaceholder: string;
+  fagCommentHead: string;
+  fagCommentPlaceholder: string;
+  notSaved: string;
+  prev: string;
+  next: string;
+  toSummary: string;
+  back: string;
+  restart: string;
+  score: (a: number, b: number) => string;
+  readThese: string;
+  allRight: string;
+  ovScoreNote: string;
+  judgedHead: string;
+  judgedNote: string;
+  colQuestion: string;
+  colVerdict: string;
+  colComment: string;
+  notJudged: string;
+  decided: (opt: string) => string;
+  skipped: (n: number) => string;
+  status: Record<QuizStatus, string>;
+  confluence: Record<string, string>;
+}
+
+const NO: QuizWords = {
+  title: "Quiz",
+  modes: "Quiz-visning",
+  commentLabel: (n) => `Kommentar til spørsmål ${n}`,
+  ov: "Øv",
+  kontroll: "Kontroller fasiten",
+  ovHead: "Øvebank",
+  kontrollHead: "Kontrollbunke",
+  ovFoot: "Bare spørsmål fag har bekreftet. Resultatet ditt lagres bare i denne nettleseren.",
+  kontrollFoot: "Her tester spørsmålene wikien, ikke deg. Svar først, se fasiten, og si om den stemmer.",
+  loading: "Laster quizen …",
+  none: "Denne wikien har ingen quiz.",
+  bankLoading: "Spørsmålsbanken er ikke på plass ennå. Prøv igjen om litt.",
+  failed: "Quizen kunne ikke lastes.",
+  retry: "Prøv igjen",
+  emptyOv: "Fag har ikke bekreftet noen spørsmål ennå.",
+  emptyKontroll: "Ingen spørsmål venter på deg.",
+  of: (a, b) => `${a} av ${b}`,
+  judged: (a, b) => `${a} av ${b} vurdert av deg`,
+  leadOv: "Velg ett svar.",
+  leadKontroll: "Svar som du ville svart en kollega. Fasiten kommer etterpå.",
+  right: "Riktig.",
+  wrongIs: (l) => `Ikke helt. Riktig svar er ${l}.`,
+  pickedRight: "riktig",
+  pickedWrong: "feil",
+  fagThanks: "Takk. Svaret ditt er fagets forslag til fasit.",
+  fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er det som avgjør fasiten.",
+  sources: "Kilder",
+  forDevs: "For utviklere: hvor i koden",
+  restsOn: "Hviler på",
+  verdictHead: "Stemmer fasiten?",
+  verdictLabels: { stemmer: "✓ Fasiten stemmer", feil: "✗ Fasiten er feil", bred: "≈ Stemmer bare for noen saker", usikker: "? Usikker" },
+  commentPlaceholder: "Hva er feil, eller for hvem gjelder det ikke? (valgfritt)",
+  fagCommentHead: "Begrunnelse eller kilde (valgfritt)",
+  fagCommentPlaceholder: "F.eks. rundskriv, praksis, hvem som har bestemt det",
+  notSaved: "Vurderingen lagres ikke ennå: lagring kommer i neste versjon.",
+  prev: "← Forrige",
+  next: "Neste →",
+  toSummary: "Se oppsummering",
+  back: "← Tilbake",
+  restart: "Start på nytt",
+  score: (a, b) => `${a} av ${b} riktige`,
+  readThese: "Les disse sidene før neste runde:",
+  allRight: "Alle riktige.",
+  ovScoreNote: "Resultatet lagres bare i denne nettleseren.",
+  judgedHead: "Det du har vurdert",
+  judgedNote: "Vurderingene lagres ikke ennå.",
+  colQuestion: "Spørsmål",
+  colVerdict: "Vurdering",
+  colComment: "Kommentar",
+  notJudged: "ikke vurdert",
+  decided: (o) => `avgjort: ${o}`,
+  skipped: (n) => `${n} spørsmål i banken kunne ikke leses og er utelatt.`,
+  status: {
+    confirmed: "Bekreftet av fag",
+    draft: "Utkast, venter på fag",
+    stale: "Endret siden fag bekreftet",
+    objection: "Innsigelse fra fag",
+    "page-changed": "Siden er endret",
+    "fag-decides": "Fag må avgjøre regelen",
+  },
+  confluence: { stemmer: "Confluence stemmer.", utdatert: "Confluence er utdatert.", "uenig med koden": "Confluence er uenig med koden." },
+};
+
+const EN: QuizWords = {
+  ...NO,
+  title: "Quiz",
+  modes: "Quiz view",
+  commentLabel: (n) => `Comment on question ${n}`,
+  ov: "Practice",
+  kontroll: "Check the key",
+  ovHead: "Practice bank",
+  kontrollHead: "Check queue",
+  ovFoot: "Only questions fag has confirmed. Your score stays in this browser.",
+  kontrollFoot: "Here the questions test the wiki, not you. Answer first, see the key, and say whether it holds.",
+  loading: "Loading the quiz …",
+  none: "This wiki has no quiz.",
+  bankLoading: "The question bank is not in place yet. Try again shortly.",
+  failed: "The quiz could not be loaded.",
+  retry: "Retry",
+  emptyOv: "Fag has not confirmed any question yet.",
+  emptyKontroll: "No question is waiting for you.",
+  of: (a, b) => `${a} of ${b}`,
+  judged: (a, b) => `${a} of ${b} judged by you`,
+  leadOv: "Pick one answer.",
+  leadKontroll: "Answer as you would answer a colleague. The key comes after.",
+  right: "Right.",
+  wrongIs: (l) => `Not quite. The right answer is ${l}.`,
+  pickedRight: "right",
+  pickedWrong: "wrong",
+  fagThanks: "Thanks. Your answer is fag's proposed key.",
+  fagAsk: "This is not a quiz question yet. Fag must decide the rule, and your answer is what decides the key.",
+  sources: "Sources",
+  forDevs: "For developers: where in the code",
+  restsOn: "Rests on",
+  verdictHead: "Does the key hold?",
+  verdictLabels: { stemmer: "✓ The key holds", feil: "✗ The key is wrong", bred: "≈ Holds for some cases only", usikker: "? Unsure" },
+  commentPlaceholder: "What is wrong, or for whom does it not hold? (optional)",
+  fagCommentHead: "Reason or source (optional)",
+  fagCommentPlaceholder: "E.g. a circular, practice, who decided it",
+  notSaved: "The verdict is not saved yet: saving comes in the next version.",
+  prev: "← Previous",
+  next: "Next →",
+  toSummary: "See summary",
+  back: "← Back",
+  restart: "Start over",
+  score: (a, b) => `${a} of ${b} right`,
+  readThese: "Read these pages before the next round:",
+  allRight: "All right.",
+  ovScoreNote: "Your score stays in this browser.",
+  judgedHead: "What you judged",
+  judgedNote: "The verdicts are not saved yet.",
+  colQuestion: "Question",
+  colVerdict: "Verdict",
+  colComment: "Comment",
+  notJudged: "not judged",
+  decided: (o) => `decided: ${o}`,
+  skipped: (n) => `${n} question(s) in the bank could not be read and are left out.`,
+  status: {
+    confirmed: "Confirmed by fag",
+    draft: "Draft, waiting for fag",
+    stale: "Changed since fag confirmed it",
+    objection: "Objection from fag",
+    "page-changed": "The page has changed",
+    "fag-decides": "Fag must decide the rule",
+  },
+  confluence: { stemmer: "Confluence agrees.", utdatert: "Confluence is outdated.", "uenig med koden": "Confluence disagrees with the code." },
+};
+
+export function quizWords(lang: QuestionLanguage): QuizWords {
+  return lang === "no" ? NO : EN;
+}
+
+const LETTERS = "ABCDEFGHIJ";
+const letter = (n: number) => LETTERS[n] ?? String(n + 1);
+
+const STATUS_TONE: Record<QuizStatus, string> = {
+  confirmed: "ok",
+  draft: "info",
+  stale: "warn",
+  objection: "bad",
+  "page-changed": "warn",
+  "fag-decides": "warn",
+};
+
+const CONFLUENCE_TONE: Record<string, string> = { stemmer: "ok", utdatert: "bad", "uenig med koden": "warn" };
+
+/** The rail's «Quiz» link, above the rail's own sections. */
+export function quizRailLinkHtml(href: string, selected: boolean, lang: QuestionLanguage): string {
+  return (
+    `<a class="wiki-quiz-rail-link${selected ? " sel" : ""}" href="${esc(href)}" data-quiz-open${selected ? ' aria-current="page"' : ""}>` +
+    `<span aria-hidden="true">?</span> ${esc(quizWords(lang).title)}</a>`
+  );
+}
+
+/** The paragraphs of a plain-text field: blank lines split them. */
+function paragraphs(text: string): string {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p>${esc(p)}</p>`)
+    .join("");
+}
+
+function statusChip(q: QuizQuestionView, w: QuizWords): string {
+  return `<span class="wiki-quiz-chip ${STATUS_TONE[q.status]}" data-quiz-status="${esc(q.status)}">${esc(w.status[q.status])}</span>`;
+}
+
+function tabsHtml(body: QuizBody, ui: QuizUi, w: QuizWords): string {
+  if (!kontrollOffered(body)) return "";
+  const tab = (mode: QuizMode, label: string) =>
+    `<button type="button" data-quiz-mode="${mode}" aria-pressed="${ui.mode === mode}">${esc(label)}</button>`;
+  return `<div class="wiki-quiz-tabs" role="group" aria-label="${esc(w.modes)}">${tab("kontroll", w.kontroll)}${tab("ov", w.ov)}</div>`;
+}
+
+function sideHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+  const done = list.filter((q) => (ui.mode === "kontroll" ? ui.verdicts[questionKey(q)] !== undefined || (q.fagDecides && ui.picked[questionKey(q)] !== undefined) : ui.picked[questionKey(q)] !== undefined)).length;
+  const pct = list.length ? Math.round((100 * done) / list.length) : 0;
+  const items = list
+    .map((q, n) => {
+      const key = questionKey(q);
+      const p = ui.picked[key];
+      let mark = "";
+      if (ui.mode === "ov" && p !== undefined) {
+        mark = q.options[p]?.right
+          ? `<span class="wiki-quiz-chip ok">${esc(w.pickedRight)}</span>`
+          : `<span class="wiki-quiz-chip bad">${esc(w.pickedWrong)}</span>`;
+      }
+      const v = ui.verdicts[key];
+      if (ui.mode === "kontroll" && v) mark = `<span class="wiki-quiz-chip">${esc(w.verdictLabels[v])}</span>`;
+      return (
+        `<li><button type="button" data-quiz-go="${n}"${n === ui.at ? ' aria-current="true"' : ""}>` +
+        `<span class="t">${esc(q.question)}</span>` +
+        `<span class="m">${esc(q.topic)}${ui.mode === "kontroll" ? " " + statusChip(q, w) : ""} ${mark}</span></button></li>`
+      );
+    })
+    .join("");
+  const head = ui.mode === "kontroll" ? w.kontrollHead : w.ovHead;
+  return (
+    `<aside class="wiki-quiz-side"><h2>${esc(head)}</h2>` +
+    `<div class="wiki-quiz-progress"><span style="width:${pct}%"></span></div>` +
+    `<div class="wiki-quiz-count">${esc(ui.mode === "kontroll" ? w.judged(done, list.length) : w.of(done, list.length))}</div>` +
+    `<ul class="wiki-quiz-list">${items}</ul>` +
+    `<div class="wiki-quiz-foot">${esc(ui.mode === "kontroll" ? w.kontrollFoot : w.ovFoot)}</div></aside>`
+  );
+}
+
+function sourcesHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
+  const items = q.sources
+    .map((s) => {
+      const title = s.url && /^https?:\/\//i.test(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>` : esc(s.title);
+      return `<li><span class="kind">${esc(s.kind)}</span>${title}</li>`;
+    })
+    .join("");
+  const href = ui.pageHref(q.restsOn.page);
+  const page = q.restsOn.page.replace(/^.*\//, "").replace(/\.md$/, "");
+  const rests = `<li><span class="kind">${esc(w.restsOn)}</span>${href ? `<a href="${esc(href)}" data-relpath="${esc(q.restsOn.page)}">${esc(page)}</a>` : esc(page)}<blockquote>«${esc(quoteDisplayText(q.restsOn.quote))}»</blockquote></li>`;
+  const dev = q.codeNote ? `<details class="wiki-quiz-dev"><summary>${esc(w.forDevs)}</summary><p>${esc(q.codeNote)}</p></details>` : "";
+  return `<div class="wiki-quiz-src"><h3>${esc(w.sources)}</h3><ul>${items}${rests}</ul>${dev}</div>`;
+}
+
+function confluenceHtml(q: QuizQuestionView, w: QuizWords): string {
+  const c = q.confluence;
+  return (
+    `<div class="wiki-quiz-cstat ${CONFLUENCE_TONE[c.status] ?? ""}"><span class="h">${esc(w.confluence[c.status] ?? c.status)}</span>` +
+    (c.quote ? `<blockquote>«${esc(c.quote)}»</blockquote>` : "") +
+    (c.note ? paragraphs(c.note) : "") +
+    `</div>`
+  );
+}
+
+function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
+  const key = questionKey(q);
+  const comment = esc(ui.comments[key] ?? "");
+  const label = `aria-label="${esc(w.commentLabel(ui.at + 1))}"`;
+  if (q.fagDecides) {
+    return (
+      `<div class="wiki-quiz-fb"><h3>${esc(w.fagCommentHead)}</h3>` +
+      `<textarea data-quiz-comment ${label} placeholder="${esc(w.fagCommentPlaceholder)}">${comment}</textarea>` +
+      `<div class="hint">${esc(w.notSaved)}</div></div>`
+    );
+  }
+  const buttons = QUIZ_VERDICTS.map(
+    (v) => `<button type="button" data-quiz-verdict="${v}" aria-pressed="${ui.verdicts[key] === v}">${esc(w.verdictLabels[v])}</button>`,
+  ).join("");
+  return (
+    `<div class="wiki-quiz-fb"><h3>${esc(w.verdictHead)}</h3><div class="row">${buttons}</div>` +
+    `<textarea data-quiz-comment ${label} placeholder="${esc(w.commentPlaceholder)}">${comment}</textarea>` +
+    `<div class="hint">${esc(w.notSaved)}</div></div>`
+  );
+}
+
+function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+  const key = questionKey(q);
+  const p = ui.picked[key];
+  const answered = p !== undefined;
+  const opts = q.options
+    .map((o, n) => {
+      let cls = "";
+      if (answered && !q.fagDecides) cls = o.right ? " right" : n === p ? " wrong" : "";
+      if (answered && q.fagDecides && n === p) cls = " right";
+      const note = answered && o.note ? `<span class="note">${esc(o.note)}</span>` : "";
+      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${answered ? " disabled" : ""}><span class="k">${letter(n)}</span><span>${esc(o.text)}${note}</span></button>`;
+    })
+    .join("");
+  let after = "";
+  if (answered) {
+    const right = q.options.findIndex((o) => o.right);
+    const verdict = q.fagDecides
+      ? `<div class="wiki-quiz-verdict neutral" role="status" tabindex="-1">${esc(w.fagThanks)}</div>`
+      : q.options[p]?.right
+        ? `<div class="wiki-quiz-verdict ok" role="status" tabindex="-1">${esc(w.right)}</div>`
+        : `<div class="wiki-quiz-verdict bad" role="status" tabindex="-1">${esc(w.wrongIs(letter(right)))}</div>`;
+    after =
+      verdict +
+      `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` +
+      confluenceHtml(q, w) +
+      sourcesHtml(q, ui, w) +
+      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) : "");
+  }
+  const last = ui.at === list.length - 1;
+  return (
+    `<div class="wiki-quiz-card" data-quiz-key="${esc(key)}">` +
+    `<div class="top"><span class="wiki-quiz-chip">${esc(q.topic)}</span>` +
+    (q.audience !== "fag" ? `<span class="wiki-quiz-chip info">${esc(q.audience)}</span>` : "") +
+    (ui.mode === "kontroll" ? statusChip(q, w) : "") +
+    `<span class="pos">${esc(w.of(ui.at + 1, list.length))}</span></div>` +
+    `<h2>${esc(q.question)}</h2>` +
+    (q.fagDecides && ui.mode === "kontroll" ? `<div class="wiki-quiz-ask">${esc(w.fagAsk)}</div>` : "") +
+    (answered ? "" : `<p class="lead">${esc(ui.mode === "kontroll" ? w.leadKontroll : w.leadOv)}</p>`) +
+    `<div class="wiki-quiz-opts">${opts}</div>${after}` +
+    `<div class="wiki-quiz-nav"><button type="button" class="ghost" data-quiz-step="-1"${ui.at === 0 ? " disabled" : ""}>${esc(w.prev)}</button>` +
+    `<button type="button" data-quiz-step="1">${esc(last ? w.toSummary : w.next)}</button></div></div>`
+  );
+}
+
+function summaryHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+  if (ui.mode === "ov") {
+    const answered = list.filter((q) => ui.picked[questionKey(q)] !== undefined);
+    const right = answered.filter((q) => q.options[ui.picked[questionKey(q)]!]?.right);
+    const wrong = answered.filter((q) => !q.options[ui.picked[questionKey(q)]!]?.right);
+    const pages = [...new Set(wrong.map((q) => q.restsOn.page))];
+    const read = pages.length
+      ? `<p>${esc(w.readThese)}</p><ul>${pages
+          .map((pg) => {
+            const href = ui.pageHref(pg);
+            const name = pg.replace(/^.*\//, "").replace(/\.md$/, "");
+            return `<li>${href ? `<a href="${esc(href)}" data-relpath="${esc(pg)}">${esc(name)}</a>` : esc(name)}</li>`;
+          })
+          .join("")}</ul>`
+      : `<p>${esc(w.allRight)}</p>`;
+    return (
+      `<div class="wiki-quiz-card summary" data-quiz-summary="ov"><h2>${esc(w.score(right.length, list.length))}</h2>${read}` +
+      `<p class="muted">${esc(w.ovScoreNote)}</p>` +
+      `<div class="wiki-quiz-nav"><button type="button" class="ghost" data-quiz-step="-1">${esc(w.back)}</button>` +
+      `<button type="button" data-quiz-restart>${esc(w.restart)}</button></div></div>`
+    );
+  }
+  const rows = list
+    .map((q) => {
+      const key = questionKey(q);
+      const v = ui.verdicts[key];
+      const p = ui.picked[key];
+      const cell = v
+        ? esc(w.verdictLabels[v])
+        : q.fagDecides && p !== undefined
+          ? esc(w.decided(q.options[p]?.text ?? ""))
+          : `<span class="muted">${esc(w.notJudged)}</span>`;
+      return `<tr><td>${esc(q.question)}</td><td>${cell}</td><td>${esc(ui.comments[key] ?? "")}</td></tr>`;
+    })
+    .join("");
+  return (
+    `<div class="wiki-quiz-card summary" data-quiz-summary="kontroll"><h2>${esc(w.judgedHead)}</h2><p class="muted">${esc(w.judgedNote)}</p>` +
+    `<table class="wiki-quiz-tbl"><tr><th>${esc(w.colQuestion)}</th><th>${esc(w.colVerdict)}</th><th>${esc(w.colComment)}</th></tr>${rows}</table>` +
+    `<div class="wiki-quiz-nav"><button type="button" class="ghost" data-quiz-step="-1">${esc(w.back)}</button></div></div>`
+  );
+}
+
+/** The whole pane for a fetch state. */
+export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
+  const w = quizWords(ui.lang);
+  const shell = (inner: string) => `<div class="wiki-quiz" id="wikiQuizPage"><div class="wiki-quiz-head"><h1>${esc(w.title)}</h1></div>${inner}</div>`;
+  if (state.kind === "loading") return shell(`<p class="wiki-quiz-note" role="status" data-quiz-state="loading">${esc(w.loading)}</p>`);
+  if (state.kind === "failed") {
+    return shell(`<p class="wiki-quiz-note warn" role="status" data-quiz-state="failed">${esc(w.failed)} <button type="button" data-quiz-retry>${esc(w.retry)}</button></p>`);
+  }
+  const body = state.body;
+  if (body.state === "none") return shell(`<p class="wiki-quiz-note" data-quiz-state="none">${esc(w.none)}</p>`);
+  if (body.state === "loading") {
+    return shell(`<p class="wiki-quiz-note" role="status" data-quiz-state="bank-loading">${esc(w.bankLoading)} <button type="button" data-quiz-retry>${esc(w.retry)}</button></p>`);
+  }
+  if (body.state !== "ok") {
+    return shell(`<p class="wiki-quiz-note warn" role="status" data-quiz-state="failed">${esc(w.failed)} <button type="button" data-quiz-retry>${esc(w.retry)}</button></p>`);
+  }
+  const list = quizList(body.questions, ui.mode);
+  const skipped = body.skipped && kontrollOffered(body) ? `<p class="wiki-quiz-note warn">${esc(w.skipped(body.skipped))}</p>` : "";
+  if (list.length === 0) {
+    return shell(
+      tabsHtml(body, ui, w) + skipped + `<p class="wiki-quiz-note" data-quiz-state="empty">${esc(ui.mode === "kontroll" ? w.emptyKontroll : w.emptyOv)}</p>`,
+    );
+  }
+  const at = Math.max(0, Math.min(ui.at, list.length));
+  const u = { ...ui, at };
+  const main = at === list.length ? summaryHtml(list, u, w) : cardHtml(list[at]!, list, u, w);
+  return shell(
+    tabsHtml(body, u, w) + skipped + `<div class="wiki-quiz-grid" data-quiz-mode-shown="${ui.mode}">${sideHtml(list, u, w)}<main>${main}</main></div>`,
+  );
+}
+
+/** The quiz's CSS, theme tokens only. */
+export function quizStyles(): string {
+  return `
+    .wiki-quiz-rail-link {
+      display: flex; align-items: center; gap: 8px; margin: 6px 8px 8px; padding: 7px 10px;
+      border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-surface);
+      color: var(--text-primary); text-decoration: none; font-size: 13px; font-weight: 600;
+    }
+    .wiki-quiz-rail-link:hover { border-color: var(--text-dim); }
+    .wiki-quiz-rail-link.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-panel)); }
+    .wiki-quiz-rail-link > span { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 11px; }
+    .wiki-quiz { max-width: 1080px; container-type: inline-size; }
+    .wiki-quiz-head h1 { margin: 0 0 12px; font-size: 22px; color: var(--text-primary); }
+    .wiki-quiz-note { color: var(--text-secondary); font-size: 14px; }
+    .wiki-quiz-note.warn { color: var(--tone-warn); }
+    .wiki-quiz-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+    .wiki-quiz button { font: inherit; color: inherit; cursor: pointer; }
+    .wiki-quiz-tabs button { border: 1px solid var(--border-secondary); background: var(--bg-surface); padding: 5px 14px; border-radius: 99px; font-size: 13.5px; }
+    .wiki-quiz-tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .wiki-quiz-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; align-items: start; }
+    /* By the pane's width, not the viewport's: the rail and the right panel take most of a laptop screen. */
+    @container (max-width: 720px) { .wiki-quiz-grid { grid-template-columns: minmax(0, 1fr); } }
+    .wiki-quiz-side { background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 12px; padding: 12px; }
+    .wiki-quiz-side h2 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); margin: 2px 4px 8px; }
+    .wiki-quiz-progress { height: 6px; background: var(--bg-inset); border-radius: 99px; overflow: hidden; margin: 6px 4px 6px; }
+    .wiki-quiz-progress > span { display: block; height: 100%; background: var(--tone-good); }
+    .wiki-quiz-count { font-size: 12px; color: var(--text-secondary); margin: 0 4px 8px; }
+    .wiki-quiz-list { list-style: none; margin: 0; padding: 0; }
+    .wiki-quiz-list button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; }
+    .wiki-quiz-list button:hover { background: var(--bg-surface); }
+    .wiki-quiz-list button[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--bg-panel)); }
+    .wiki-quiz-list .t { display: block; font-size: 13px; color: var(--text-primary); }
+    .wiki-quiz-list .m { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+    .wiki-quiz-foot { font-size: 12px; color: var(--text-secondary); margin: 10px 4px 2px; border-top: 1px solid var(--border-primary); padding-top: 8px; }
+    .wiki-quiz-chip { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-secondary); white-space: nowrap; }
+    .wiki-quiz-chip.ok { background: var(--tint-success); border-color: transparent; color: var(--tone-good); }
+    .wiki-quiz-chip.bad { background: var(--tint-error); border-color: transparent; color: var(--tone-err); }
+    .wiki-quiz-chip.warn { background: var(--tint-warning); border-color: transparent; color: var(--tone-warn); }
+    .wiki-quiz-chip.info { background: var(--tint-info); border-color: transparent; color: var(--tone-info); }
+    .wiki-quiz-card { background: var(--bg-panel); border: 1px solid var(--border-primary); border-radius: 14px; padding: 20px 24px; }
+    .wiki-quiz-card .top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--text-secondary); }
+    .wiki-quiz-card .top .pos { margin-left: auto; }
+    .wiki-quiz-card h2 { font-size: 19px; line-height: 1.35; color: var(--text-primary); margin: 12px 0 6px; }
+    .wiki-quiz-card .lead, .wiki-quiz-card .muted { color: var(--text-secondary); font-size: 13.5px; }
+    .wiki-quiz-opts { display: grid; gap: 8px; margin: 10px 0 4px; }
+    .wiki-quiz-opt { display: flex; gap: 12px; align-items: flex-start; text-align: left; border: 1px solid var(--border-secondary); background: var(--bg-surface); border-radius: 10px; padding: 10px 14px; }
+    .wiki-quiz-opt:hover:not([disabled]) { border-color: var(--accent); }
+    .wiki-quiz-opt[disabled] { cursor: default; }
+    .wiki-quiz-opt .k { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border-secondary); display: grid; place-items: center; font-size: 12px; color: var(--text-secondary); background: var(--bg-panel); }
+    .wiki-quiz-opt.right { border-color: var(--tone-good); background: var(--tint-success); }
+    .wiki-quiz-opt.right .k { background: var(--tone-good); color: var(--bg-panel); border-color: var(--tone-good); }
+    .wiki-quiz-opt.wrong { border-color: var(--tone-err); background: var(--tint-error); }
+    .wiki-quiz-opt.wrong .k { background: var(--tone-err); color: var(--bg-panel); border-color: var(--tone-err); }
+    .wiki-quiz-opt .note { display: block; font-size: 12.5px; color: var(--text-secondary); margin-top: 3px; }
+    .wiki-quiz-verdict { margin: 16px 0 6px; font-size: 15.5px; font-weight: 600; }
+    .wiki-quiz-verdict.ok { color: var(--tone-good); }
+    .wiki-quiz-verdict.bad { color: var(--tone-err); }
+    .wiki-quiz-verdict.neutral { color: var(--tone-warn); }
+    .wiki-quiz-explain p { margin: 6px 0; }
+    .wiki-quiz-cstat { border-left: 4px solid var(--border-secondary); background: var(--bg-surface); border-radius: 0 10px 10px 0; padding: 10px 14px; margin: 14px 0; }
+    .wiki-quiz-cstat.ok { border-left-color: var(--tone-good); }
+    .wiki-quiz-cstat.bad { border-left-color: var(--tone-err); }
+    .wiki-quiz-cstat.warn { border-left-color: var(--tone-warn); }
+    .wiki-quiz-cstat .h { display: block; font-weight: 600; color: var(--text-primary); font-size: 14px; margin-bottom: 2px; }
+    .wiki-quiz-cstat p { margin: 4px 0; }
+    .wiki-quiz-card blockquote { margin: 6px 0 2px; padding: 0 0 0 10px; border-left: 2px solid var(--border-secondary); color: var(--text-secondary); font-style: italic; }
+    .wiki-quiz-src h3, .wiki-quiz-fb h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); margin: 14px 0 6px; }
+    .wiki-quiz-src ul { margin: 0; padding-left: 18px; }
+    .wiki-quiz-src li { margin: 3px 0; font-size: 14px; }
+    .wiki-quiz-src .kind { font-size: 11px; color: var(--text-dim); margin-right: 6px; text-transform: uppercase; letter-spacing: .04em; }
+    .wiki-quiz-dev { margin-top: 10px; font-size: 13px; }
+    .wiki-quiz-dev summary { cursor: pointer; color: var(--text-secondary); }
+    .wiki-quiz-fb { margin-top: 16px; border-top: 1px solid var(--border-primary); padding-top: 10px; }
+    .wiki-quiz-fb .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .wiki-quiz-fb .row button { border: 1px solid var(--border-secondary); background: var(--bg-surface); border-radius: 8px; padding: 6px 12px; font-size: 13.5px; }
+    .wiki-quiz-fb .row button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .wiki-quiz-fb textarea { width: 100%; box-sizing: border-box; margin-top: 10px; min-height: 60px; border: 1px solid var(--border-secondary); border-radius: 8px; background: var(--bg-panel); color: var(--text-primary); padding: 8px 10px; font: inherit; font-size: 13.5px; }
+    .wiki-quiz-fb .hint { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+    .wiki-quiz-ask { border: 1px dashed var(--tone-warn); background: var(--tint-warning); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px; }
+    .wiki-quiz-nav { display: flex; justify-content: space-between; margin-top: 18px; }
+    .wiki-quiz-nav button { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 7px 16px; }
+    .wiki-quiz-nav button.ghost { background: none; color: var(--accent); }
+    .wiki-quiz-nav button[disabled] { opacity: .4; cursor: default; }
+    .wiki-quiz-tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 10px 0; }
+    .wiki-quiz-tbl th, .wiki-quiz-tbl td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-primary); vertical-align: top; }
+    .wiki-quiz-tbl th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); }
+`;
+}

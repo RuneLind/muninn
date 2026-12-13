@@ -425,6 +425,9 @@ export const E2E_PORTS = {
   "wiki-page-chain": 3425,
   // Fag wiki areas P4: the rail's Areas section and ?area= on a seeded areas map, beside a work wiki.
   "wiki-areas": 3426,
+  // The fag quiz (plan muninn-fag-quiz, P1): `bun run preview:role`'s env with a quiz bank, as a fag member and as a colleague in no group.
+  "wiki-quiz/fag": 3440,
+  "wiki-quiz/none": 3441,
   // Mermaid in the reader's palette, readable size and the ⤢ full-window view.
   "wiki-mermaid-readable": 3417,
   // Wiki render richer PR 2: selection text and ref nouns over the reader shapes.

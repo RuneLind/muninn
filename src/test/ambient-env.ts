@@ -185,6 +185,11 @@ const WIKI_ANSWER_FLAGS = [
   "WIKI_ANSWER_UNEXPORTED_DAYS",
 ];
 
+/** The fag quiz's bank directories (`WIKI_QUIZ_BANKS`): a developer's value
+ *  would give a spawned server's wiki a Quiz link and serve a real bank. The
+ *  quiz tests and specs set it explicitly. */
+const WIKI_QUIZ_FLAGS = ["WIKI_QUIZ_BANKS"];
+
 /** The wiki bucket mirror (`src/wiki/bucket-mirror.ts`). A developer's value
  *  would start a poller that writes and DELETES files inside a spawned server's
  *  tmpdir, and change what every `loadConfig()` suite parses. The specs that use
@@ -253,6 +258,7 @@ export const AMBIENT_INSTANCE_ENV: readonly string[] = [
   ...FELLES_PUBLISH_FLAGS,
   ...PLAN_CARD_FLAGS,
   ...WIKI_ANSWER_FLAGS,
+  ...WIKI_QUIZ_FLAGS,
   ...WIKI_BUCKET_MIRROR_FLAGS,
   ...WIKI_LENS_FLAGS,
   ...WIKI_STALE_FLAGS,

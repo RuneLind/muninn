@@ -329,6 +329,7 @@ import {
 import { getWorkMap, headCardMap, workMapFetchFor } from "./wiki-work-map-cache.ts";
 import { areaFromUrl, areasOverviewSlotHtml, handleAreasClick, initAreas, pageAreasLineFor, renderArea, repaintArea, setAreasListing, type AreasDeps } from "./wiki-areas-controller.ts";
 import { AREA_PARAM } from "./wiki-areas.ts";
+import { handleQuizClick, handleQuizInput, initQuiz, quizFromUrl, renderQuiz, setQuizListing, type QuizDeps } from "./wiki-quiz-controller.ts";
 import { headCardHtml, LINE_CLASS, toggleHeadCardFold } from "./wiki-head-card.ts";
 import { headCardInput } from "./wiki-head-card-input.ts";
 import {
@@ -814,11 +815,12 @@ function refreshCrumbHref(): void {
 function goToStart(): void {
   closeRailPanel();
   const target = currentStartUrl();
-  // `sameStartUrl` reads an `?effort=` URL as the overview it sits on, so the
-  // effort page's way home must push explicitly.
-  const onEffort = new URLSearchParams(location.search).has(EFFORT_PARAM) || new URLSearchParams(location.search).has(AREA_PARAM);
+  // `sameStartUrl` reads an `?effort=`, `?area=` or `?quiz=1` URL as the
+  // overview it sits on, so those views' way home must push explicitly.
+  const here = new URLSearchParams(location.search);
+  const offStart = here.has(EFFORT_PARAM) || here.has(AREA_PARAM) || quizFromUrl(here);
   if (
-    onEffort ||
+    offStart ||
     (!sameStartUrl(location.search, WIKI, startTab, readStartTab(WIKI), wikiToolsFlag(), staleTabAvailable()) &&
       location.pathname + location.search !== target)
   ) {
@@ -2176,6 +2178,8 @@ function setPagesData(data: WikiPagesResponse, boot = false): void {
   workMapThemes = getWorkMapRunAt() !== null && data.workMap?.kind === "themes";
   // An areas wiki (plan muninn-fag-wiki-areas, P4): the rail's Areas section and `?area=`.
   setAreasListing(data.areasWiki === true, data.workMap);
+  // The fag quiz (plan muninn-fag-quiz, P1): the rail's «Quiz» link and `?quiz=1`.
+  setQuizListing(data.quiz === true);
   // NOT the "keep the last known value" degrade the three above use: this map is
   // the membership set a `?project=` link is judged against, and a stale one
   // would admit a project the listing on screen no longer has. An older server /
@@ -2289,6 +2293,8 @@ function bootRender(applied: PendingPages): void {
     const effort = page ? null : effortFromUrl(params);
     const area = page || effort !== null ? null : areaFromUrl(params);
     if (page) loadPage(page, false);
+    // `?quiz=1`: the fag quiz (plan muninn-fag-quiz, P1).
+    else if (quizFromUrl(params)) renderQuiz();
     // `?effort=<id>`: the effort page (work map P3), with no page behind it.
     else if (effort !== null) {
       renderEffort(effort);
@@ -2577,6 +2583,18 @@ function areasDeps(): AreasDeps {
   };
 }
 
+/** The fag quiz's port (`QuizDeps`). */
+function quizDeps(): QuizDeps {
+  return {
+    WIKI: () => WIKI,
+    withWiki,
+    pageHrefIfListed: (relPath) => (allPages.some((p) => p.relPath === relPath) ? pageUrlByRelPath(relPath) : null),
+    applyPendingPages,
+    renderList: () => renderList(),
+    filters,
+  };
+}
+
 /** The Ask tab's port (`AskTurnPort`). */
 function askDeps(): AskTurnPort {
   return {
@@ -2690,6 +2708,12 @@ export function boot(): { dispose(): void } {
   setViewTeardown(leaveView);
   initEffort(effortDeps());
   initAreas(areasDeps());
+  initQuiz(quizDeps());
+  // A Kontroll comment, kept with its question while the pane repaints.
+  document.body.addEventListener("input", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t) handleQuizInput(t);
+  });
   initAsk(askDeps());
   initMenus(menusDeps());
   initArticle(articleDeps());
@@ -2773,6 +2797,8 @@ export function boot(): { dispose(): void } {
     }
     // The areas view's cards, window chips and «Without me» (P4).
     if (typeof target.closest === "function" && handleAreasClick(target, e)) return;
+    // The fag quiz's rail link, tabs, options and verdicts (plan muninn-fag-quiz, P1).
+    if (typeof target.closest === "function" && handleQuizClick(target, e)) return;
     // Effort links (the Your work card, the effort page) open in the reader;
     // a modifier or middle click keeps the anchor's own href.
     const effortLink = target.closest ? target.closest("[data-effort-link]") : null;
@@ -3100,6 +3126,7 @@ export function boot(): { dispose(): void } {
     const effort = page ? null : effortFromUrl(params);
     const area = page || effort !== null ? null : areaFromUrl(params);
     if (page) loadPage(page, false);
+    else if (quizFromUrl(params)) renderQuiz();
     else if (effort !== null) renderEffort(effort);
     else if (area !== null) renderArea(area);
     else if (graphMode && graphIssue && hasTracker()) renderIssueGraph();

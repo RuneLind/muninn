@@ -304,6 +304,7 @@ import { activityLog } from "../../observability/activity-log.ts";
 import { getLog } from "../../logging.ts";
 import { requireOwnUser, sessionIdentity, sessionRole } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
+import { quizBankDirFor, registerWikiQuizRoutes } from "./wiki-quiz.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 
 const log = getLog("dashboard", "wiki");
@@ -1716,6 +1717,10 @@ export function registerWikiReadRoutes(
       // pod's wiki has no `.wiki-reader.json`, so there the marker above is
       // what shows Areas (P6a).
       ...(readSliceOnly || !entry || index.readerConfig?.workMap?.kind !== "areas" ? {} : { areasWiki: true }),
+      // The rail's «Quiz» link (plan muninn-fag-quiz, P1): present only when
+      // `WIKI_QUIZ_BANKS` names a bank for this wiki. No path: the directory
+      // is the server's business.
+      ...(quizBankDirFor(entry?.name, config) ? { quiz: true } : {}),
     });
   });
 
@@ -2198,6 +2203,10 @@ export function registerWikiReadRoutes(
       },
     });
   });
+
+  // The fag quiz's bank, filtered for the viewer (plan muninn-fag-quiz, P1):
+  // a GET in the read slice, so the pod serves it at role `user`.
+  registerWikiQuizRoutes(app, config);
 }
 
 /** Everything on the wiki surface that is not the read slice: Ask, Explain,
