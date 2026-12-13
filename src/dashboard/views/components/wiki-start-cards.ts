@@ -135,6 +135,21 @@ export function initStartCards(d: StartCardsDeps): void {
   // is remembered across the card's repaints and the start view's rebuilds.
   if (!laneListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
     laneListening = true;
+    // A click sequence that began on the batch's send button: its later presses land on whatever the repaint put
+    // under the pointer (the box, or a row's link the shrunk box uncovered), so they select and activate nothing.
+    // Registered first, so no other capture listener sees the swallowed click.
+    document.addEventListener("mousedown", (e) => {
+      if (e.detail <= 1) batchSendSeq = !!(e.target as Element | null)?.closest?.('#wikiWorkCard [data-rs-batch="send"]');
+      else if (batchSendSeq) e.preventDefault();
+    }, true);
+    const swallow = (e: MouseEvent) => {
+      if (e.detail > 1 && batchSendSeq) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    document.addEventListener("click", swallow, true);
+    document.addEventListener("dblclick", swallow, true);
     document.addEventListener(
       "toggle",
       (e) => {
@@ -177,11 +192,6 @@ export function initStartCards(d: StartCardsDeps): void {
     // A release can miss this document (over an iframe, into a context menu), so a
     // hover with no button down and `contextmenu` end the press too.
     document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
-    // A double click on the batch's send button lands its second press on the box painted under it, or on a row
-    // the shrunk box uncovered: no word selection from it, which would hold every progress paint.
-    document.addEventListener("mousedown", (e) => {
-      if (e.detail > 1 && respondBatch.phase === "sending" && (e.target as Element | null)?.closest?.("#wikiWorkCard")) e.preventDefault();
-    }, true);
     document.addEventListener("pointerup", onPointerEnd, true);
     document.addEventListener("pointercancel", onPointerEnd, true);
     document.addEventListener("contextmenu", onPointerEnd, true);
@@ -1402,6 +1412,8 @@ function setWorkTab(tab: WorkTab): void {
 /** Items whose score breakdown is open, by queue key. */
 const respondOpen = new Set<string>();
 let respondBatch: BatchView = { phase: "idle" };
+/** The current click sequence began on the batch's send button (see `initStartCards`). */
+let batchSendSeq = false;
 
 function resetRespond(): void {
   respondOpen.clear();
@@ -1460,9 +1472,11 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
 
 /** A batch step's paint: a selection inside the batch box (a double click on its send button selects a word
  *  of the box painted under it) does not hold it; a press, or a selection elsewhere on the card, still does. */
-function paintBatchProgress(): void {
+function paintBatchProgress(done = false): void {
   batchPaintDue = true;
-  paintWorkCardIfChanged();
+  // The summary moves focus from the box to its Close, never from anywhere the reader moved it.
+  const onBox = document.activeElement?.id === "wikiRsBatchBox";
+  paintWorkCard(done && onBox ? { sel: "#wikiRsBatchClose" } : undefined, true);
 }
 
 /** «Take the default»: each listed card's recommended choice, one POST at a time; the result per card stays on the tab. */
@@ -1472,7 +1486,8 @@ async function sendDefaultBatch(): Promise<void> {
   const cards = respondBatch.cards;
   const gen = slot.gen;
   respondBatch = { phase: "sending", cards, results: [] };
-  paintWorkCard({ sel: '[data-rs-group="default"]' });
+  // Keyed and focusable: each progress paint re-focuses it (`focusedCardControl`).
+  paintWorkCard({ sel: "#wikiRsBatchBox" });
   // The reader confirmed the whole list: a slot change stops the painting, not the sends.
   const results = await runDefaultBatch(wiki, cards, (p) => postInboxAnswer(p, { timeoutMs: BATCH_ANSWER_TIMEOUT_MS }), (so) => {
     if (!slotLive(slot, gen)) return;
@@ -1481,7 +1496,7 @@ async function sendDefaultBatch(): Promise<void> {
   });
   if (!slotLive(slot, gen)) return;
   respondBatch = { phase: "done", results };
-  paintBatchProgress();
+  paintBatchProgress(true);
   reloadInbox();
 }
 

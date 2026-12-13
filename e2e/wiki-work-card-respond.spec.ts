@@ -344,6 +344,91 @@ test.describe.serial("the Respond tab", () => {
     expect(posts).toEqual(["O1", "O2", "O3"]);
     const rows = await sql!`SELECT question_id FROM wiki_answers WHERE wiki = ${WIKI} ORDER BY question_id`;
     expect(rows.map((r) => r.question_id)).toEqual(["O1", "O2", "O3"]);
+    // Fix round 2 (MD): the guard is for the send's click sequence only; a double click on the card selects a word again.
+    await batch.getByRole("button", { name: "Close" }).click();
+    await card(page).locator(".wiki-src-intro").dblclick({ position: { x: 30, y: 8 } });
+    expect(await page.evaluate(() => getSelection()!.toString().trim())).not.toBe("");
+  });
+
+  // Fix round 2 (1): the second click of a double click lands on a row the shrunk box uncovered and must not follow its link.
+  test("a double click at the send button's right edge follows no link the shrunk box uncovers", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    const posts = answerPosts(page);
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    const url = page.url();
+    // Where the second press lands, so the test proves it reaches a link (measured: x 538–620 under the button).
+    await page.evaluate(() => document.addEventListener("mousedown", (e) => {
+      if (e.detail === 2) (window as unknown as { secondPress: string }).secondPress = (e.target as Element).closest("a") ? "link" : (e.target as Element).tagName;
+    }, true));
+    await batch.getByRole("button", { name: "Answer 3 with the recommendation" }).dblclick({ position: { x: 190, y: 12 } });
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(url);
+    expect(await page.evaluate(() => (window as unknown as { secondPress?: string }).secondPress)).toBe("link");
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+    expect(posts).toEqual(["O1", "O2", "O3"]);
+  });
+
+  // Fix round 2 (2): a keyboard send keeps focus in the batch box through the progress, and lands on Close with the summary.
+  test("a keyboard send keeps focus on the batch box while it sends and moves it to Close with the summary", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    await page.route("**/api/wiki/answers", async (route) => {
+      if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 400));
+      return route.fallback();
+    });
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).focus();
+    await page.keyboard.press("Enter");
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    await expect(batch).toBeFocused();
+    // Focus after each paint of the card, while the box says «Answering…».
+    await card(page).evaluate((el) => {
+      const log: string[] = ((window as unknown as { focusLog: string[] }).focusLog = []);
+      new MutationObserver(() => {
+        const box = el.querySelector(".wiki-rs-batch");
+        if (box?.textContent?.startsWith("Answering")) log.push(document.activeElement === box ? "box" : document.activeElement?.tagName ?? "none");
+      }).observe(el, { childList: true });
+    });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+    // The first paint and one per answered card.
+    expect(await page.evaluate(() => (window as unknown as { focusLog: string[] }).focusLog)).toEqual(["box", "box", "box", "box"]);
+    await expect(batch.getByRole("button", { name: "Close" })).toBeFocused();
+  });
+
+  // Fix round 2 (ME): once the summary has painted, a selection inside the done box holds a later paint like any other.
+  test("a selection in the done box holds the inbox reload's paint until it ends", async ({ page }) => {
+    await deleteRows();
+    await openRespond(page);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let hold = false;
+    // The reload's triage status line too: its answer repaints the card unchanged, which would also end the batch's due paint.
+    await page.route((u) => u.pathname === "/api/wiki/decision-inbox" || u.pathname === "/api/wiki/decision-triage/status", async (route) => {
+      if (hold) await gate;
+      return route.fallback();
+    });
+    await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
+    const batch = group(page, "default").locator(".wiki-rs-batch");
+    hold = true;
+    await batch.getByRole("button", { name: "Answer 3 with the recommendation" }).click();
+    await expect(batch).toContainText("3 answered, 0 not answered, 0 not sent.");
+    await batch.evaluate((box) => getSelection()!.selectAllChildren(box.querySelector("p")!));
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/wiki/decision-inbox");
+    release();
+    await answered;
+    // Time for the answer's paint to find the selection and wait.
+    await page.waitForTimeout(500);
+    // A selectionchange retries the waiting paint: the selection inside the done box still holds it.
+    await batch.evaluate((box) => getSelection()!.selectAllChildren(box.querySelector("ul")!));
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => getSelection()!.toString())).toContain("O1: answered A");
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(3);
+    // The selection ends: the reload paints (the answered cards leave the default lane).
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await expect(group(page, "default").locator(".wiki-rs-row")).toHaveCount(0);
   });
 
   // Fix round 1 batch 3 (G): a selection inside the batch box does not hold the batch's progress or summary.

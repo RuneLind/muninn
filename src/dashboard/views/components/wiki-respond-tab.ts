@@ -113,8 +113,8 @@ function batchHtml(i: RespondTabInput, readonly: boolean): string {
         : `${answered} answered, ${failed} not answered${unknown ? `, ${unknown} unknown (may have been saved)` : ""}, ${notSent} not sent.`;
     const rows = results.map((r) => `<li class="${r.kind === "answered" ? "ok" : "warn"}">${esc(r.text)}</li>`).join("");
     return (
-      `<div class="wiki-rs-batch" role="status"><p><b>${esc(head)}</b></p>${rows ? `<ul class="wiki-rs-batchlist">${rows}</ul>` : ""}` +
-      (b.phase === "done" ? `<div class="wiki-rs-acts"><button type="button" class="wiki-wi-btn" data-rs-batch="close">Close</button></div>` : "") +
+      `<div class="wiki-rs-batch" id="wikiRsBatchBox" tabindex="-1" role="status"><p><b>${esc(head)}</b></p>${rows ? `<ul class="wiki-rs-batchlist">${rows}</ul>` : ""}` +
+      (b.phase === "done" ? `<div class="wiki-rs-acts"><button type="button" class="wiki-wi-btn" id="wikiRsBatchClose" data-rs-batch="close">Close</button></div>` : "") +
       `</div>`
     );
   }
