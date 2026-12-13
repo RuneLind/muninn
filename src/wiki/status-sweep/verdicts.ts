@@ -59,10 +59,11 @@
  * Rule L, «A line is behind»: 1. The wiki not in `STATUS_LINE_BEHIND_WIKIS` →
  * off (the plan shows it only where a hand check found no false row). 2. No
  * flags list → unknown. 3. No `line-says` flag → no. 4. Either content hash
- * missing → unknown. 5. Hash changed → hidden. 6. Else yes, naming each line:
- * `L<n>` when the page's `plan_status`, `status_date` and `status_note` are the
- * swept ones as the sweep reads them ({@link statusValuesAsSwept}), else
- * `L<n> of the page as swept`.
+ * missing → unknown. 5. Hash changed → hidden. 6. Else yes, naming each line
+ * `L<n> of the page as swept`, always: the content hash skips the status lines
+ * and the blank, `#` and indented lines after them, so such lines come and go
+ * with hash and values unchanged and the body moves; nothing the sweep keeps
+ * tells a current line number from a moved one.
  *
  * Rule Q, «Quiet»: 1. Current status not in-flight → no. 2. Another verdict yes
  * or hidden → no. 3. No `status_date` → unknown. 4. `status_date` 30 days old or
@@ -100,8 +101,6 @@ export interface CurrentHalf {
   /** Decoded as the sweep decodes it (`decodedStatusNote`); null when absent. */
   statusNote: string | null;
   contentHash: string | null;
-  /** The page's lines as read now (BOM dropped, LF): «A line is behind» reads its status values from them. */
-  pageLines?: readonly string[] | null;
 }
 
 export interface VerdictContext {
@@ -245,35 +244,6 @@ function closeRule(want: "own" | "fallback") {
   };
 }
 
-/** A frontmatter scalar as the sweep's `splitFrontmatter` reads it (sweep-lib.ts): undefined when absent. */
-export function sweepScalar(text: string, key: string): string | undefined {
-  if (!text.startsWith("---\n")) return undefined;
-  const end = text.indexOf("\n---", 4);
-  if (end < 0) return undefined;
-  let value: string | undefined;
-  for (const line of text.slice(4, end).split("\n")) {
-    const m = line.match(/^([A-Za-z_][\w-]*):\s?(.*)$/);
-    if (m && m[1] === key) value = m[2]!.trim().replace(/^"(.*)"$/, "$1");
-  }
-  return value;
-}
-
-/**
- * Are the page's status values the swept ones, as the sweep reads them? With the content hash unchanged
- * too, the page then has the frontmatter the sweep saw, unless a status line was reformatted with every
- * value kept. An absent key and an empty value are one (the sweep writes `status_date: ""` for both); a
- * swept value that is not a string, or a page that could not be read, is «not the same».
- */
-function statusValuesAsSwept(swept: Obj, cur: CurrentHalf): boolean {
-  if (!cur.pageLines) return false;
-  const text = cur.pageLines.join("\n");
-  const now = { plan_status: sweepScalar(text, "plan_status"), status_date: sweepScalar(text, "status_date"), status_note: cur.statusNote ?? undefined };
-  return (["plan_status", "status_date", "status_note"] as const).every((k) => {
-    const before = swept[k] === undefined ? "" : swept[k];
-    return typeof before === "string" && before === (now[k] ?? "");
-  });
-}
-
 const SAYS: Record<string, string> = { open: "open", merged: "merged", "not-in-prod": "not in prod" };
 
 /** The plan's table, in its order. Quiet reads the others' answers and is decided last. */
@@ -288,11 +258,10 @@ export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: Dec
     const changed = pageChanged(swept, cur);
     if (changed === null) return { kind: "unknown", reason: "no content hash to tell whether the page changed since the sweep" };
     if (changed) return { kind: "hidden", by: "page" };
-    const current = statusValuesAsSwept(swept, cur);
     const parts = flags.map((f) => {
       const pr = str(f.pr);
       const says = SAYS[str(f.says) ?? ""] ?? str(f.says) ?? "?";
-      const where = typeof f.line !== "number" ? "a line" : current ? `L${f.line}` : `L${f.line} of the page as swept`;
+      const where = typeof f.line !== "number" ? "a line" : `L${f.line} of the page as swept`;
       return `${where} says ${pr ? `${shortPrId(pr)} is ` : ""}«${says}»`;
     });
     return { kind: "yes", reason: `${parts.join("; ")}, which its PR state contradicts` };

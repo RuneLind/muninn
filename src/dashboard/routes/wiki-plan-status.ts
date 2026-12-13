@@ -47,7 +47,7 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import { seriesCommitterWarning, seriesSelfCommitBlocker, seriesUncommittedReason } from "../../wiki/series-committer.ts";
 import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
-import { contentHash, decodedStatusNote, pageText } from "../../wiki/status-sweep/page-hash.ts";
+import { contentHash, decodedStatusNote } from "../../wiki/status-sweep/page-hash.ts";
 import { OPEN_PLAN_STATUSES } from "../../wiki/status-sweep/run.ts";
 import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
 import { getWikiIndex, parseFrontmatter, readPlanStatus, type WikiIndex } from "../../wiki/store.ts";
@@ -166,7 +166,6 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
         statusDate: fm ? statusDayOf(fm.status_date) : null,
         statusNote: text === null ? null : (decodedStatusNote(text) ?? null),
         contentHash: text === null ? null : contentHash(text),
-        pageLines: text === null ? null : pageText(text).split("\n"),
         fileHash: text === null ? null : sha256(text),
       };
       return statusRow({ relPath: p.relPath, title: p.title }, cur, sweptRowFor(result, p.relPath), ctx);

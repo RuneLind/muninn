@@ -188,7 +188,7 @@ test("Status sits between Overview and Sync; rows with a verdict first, «not sw
   await expect(behind.locator(".wiki-st-reasons")).toHaveCount(0);
   await behind.getByRole("button", { name: "Why" }).click();
   await expect(behind.locator(".wiki-st-reasons li")).toHaveCount(3);
-  await expect(behind.locator(".wiki-st-reasons")).toContainText("L10 says app#21 is «open»");
+  await expect(behind.locator(".wiki-st-reasons")).toContainText("L10 of the page as swept says app#21 is «open»");
   await expect(behind.getByRole("button", { name: "Hide why" })).toBeFocused();
   // The title opens the page.
   await expect(behind.locator(".wiki-st-title")).toHaveAttribute("href", /relPath=plans%2Fbehind\.mdx/);

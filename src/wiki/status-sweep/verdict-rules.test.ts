@@ -284,37 +284,39 @@ const L_FLAGS: Record<LFlags, Row[] | undefined> = {
   two: [{ kind: "line-says", text: "x", line: 10, key: null, pr: "example/app#21", says: "open" }, { kind: "line-says", text: "x", line: 12, key: null, pr: "example/app#22", says: "merged" }],
 };
 /**
- * The swept status values and the page's status lines now. `same`: the values are the same as the sweep
- * reads them (`key:` then the rest trimmed, one pair of `"` off, the last repeat wins; a `key :` line is not
- * read; an absent key and an empty value are one; a swept value that is not a string compares with nothing).
- * `null` lines: the page could not be read.
+ * The swept status values and the page's status lines now. Round 2's layout cases and the lines the content
+ * hash skips: none of them may make a swept line number read as current (rule L step 6).
  */
-interface LStatus { swept: Row; fm: string[] | null; same: boolean }
+interface LStatus { swept: Row; fm: string[] | null }
 const L_STATUS: Record<string, LStatus> = {
-  same: { swept: { plan_status: "in-flight", status_date: "2026-12-01", status_note: "n" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note: n"], same: true },
-  "date-added": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date: 2026-12-12"], same: false },
-  "date-empty": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date:"], same: true },
-  "date-empty-quoted": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", 'status_date: ""'], same: true },
-  "date-blank-colon": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date : 2026-12-01"], same: true },
-  "date-double-quoted": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", 'status_date: "2026-12-01"'], same: true },
-  "date-single-quoted": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: '2026-12-01'"], same: false },
-  "date-comment": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01 # by hand"], same: false },
-  "date-repeated": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-11-01", "status_date: 2026-12-01"], same: true },
-  "note-longer": { swept: { plan_status: "in-flight", status_date: "2026-12-01", status_note: "a\n" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note: |", "  a", "  b"], same: false },
-  "note-absent-vs-empty": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note:"], same: true },
-  "status-changed": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: blocked", "status_date: 2026-12-01"], same: false },
-  "swept-date-not-string": { swept: { plan_status: "in-flight", status_date: 5 }, fm: ["plan_status: in-flight"], same: false },
-  "no-page": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: null, same: false },
+  same: { swept: { plan_status: "in-flight", status_date: "2026-12-01", status_note: "n" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note: n"] },
+  "date-added": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date: 2026-12-12"] },
+  "date-empty": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date:"] },
+  "date-empty-quoted": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", 'status_date: ""'] },
+  "date-blank-colon": { swept: { plan_status: "in-flight", status_date: "" }, fm: ["plan_status: in-flight", "status_date : 2026-12-01"] },
+  "date-double-quoted": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", 'status_date: "2026-12-01"'] },
+  "date-single-quoted": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: '2026-12-01'"] },
+  "date-comment": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01 # by hand"] },
+  "date-repeated": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-11-01", "status_date: 2026-12-01"] },
+  "note-longer": { swept: { plan_status: "in-flight", status_date: "2026-12-01", status_note: "a\n" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note: |", "  a", "  b"] },
+  "note-absent-vs-empty": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "status_note:"] },
+  "status-changed": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: blocked", "status_date: 2026-12-01"] },
+  "swept-date-not-string": { swept: { plan_status: "in-flight", status_date: 5 }, fm: ["plan_status: in-flight"] },
+  "no-page": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: null },
+  "note-empty-added": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", 'status_note: ""'] },
+  "comment-after-date": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "# by hand"] },
+  "blank-after-date": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", ""] },
+  "status-blank-colon-added": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "plan_status : x"] },
 };
 /** Every body line names both flags' PRs, so a line number moved by any count still finds its PR there. */
 const lPage = (fm: string[]) => ["---", "title: P", ...fm, "---", ...Array.from({ length: 20 }, () => "app #21 og #22 er åpne.")];
-function lineBehindWant(on: boolean, f: LFlags, sweptHash: string | null, curHash: string | null, same: boolean): Want {
+function lineBehindWant(on: boolean, f: LFlags, sweptHash: string | null, curHash: string | null): Want {
   if (!on) return { kind: "off" };
   if (f === "missing") return { kind: "unknown" };
   if (f === "none" || f === "other") return { kind: "no" };
   if (!sweptHash || !curHash) return { kind: "unknown" };
   if (sweptHash !== curHash) return { kind: "hidden" };
-  const at = (n: number) => (same ? `L${n} says` : `L${n} of the page as swept says`);
+  const at = (n: number) => `L${n} of the page as swept says`;
   return { kind: "yes", names: f === "two" ? [at(10), at(12)] : [at(10)] };
 }
 
@@ -327,11 +329,12 @@ test("A line is behind: every cell of the wiki gate × flags × swept and curren
     Object.assign(swept, st.swept);
     if (sh === null) delete swept.contentHash;
     const lines = st.fm && lPage(st.fm);
-    const c: CurrentHalf = { ...cur("2026-12-01", ch), statusNote: lines ? (decodedStatusNote(lines.join("\n")) ?? null) : null, pageLines: lines };
+    const last = (key: string) => st.fm?.flatMap((l) => (l.startsWith(`${key}: `) ? [l.slice(key.length + 2)] : [])).at(-1) ?? null;
+    const c: CurrentHalf = { ...cur(last("status_date"), ch), planStatus: last("plan_status"), statusNote: lines ? (decodedStatusNote(lines.join("\n")) ?? null) : null };
     const got = VERDICT_TABLE["line-behind"]({ swept, cur: c, ctx: ctx(false, on) }) as { kind: string; reason?: string };
-    check(`gate ${on ? "on" : "off"} flags ${f} swept ${sh ?? "∅"} cur ${ch ?? "∅"} status ${sid}`, lineBehindWant(on, f, sh, ch, st.same), got, r.red);
+    check(`gate ${on ? "on" : "off"} flags ${f} swept ${sh ?? "∅"} cur ${ch ?? "∅"} status ${sid}`, lineBehindWant(on, f, sh, ch), got, r.red);
   }
-  expect(r.cells).toBe(2 * 5 * 2 * 3 * 14);
+  expect(r.cells).toBe(2 * 5 * 2 * 3 * 18);
   report("A line is behind", r);
 });
 
