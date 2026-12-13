@@ -95,12 +95,33 @@ describe("railEffortIndex: where the folder rule does not apply (review of #987)
     }
   });
 
-  test("a page with its own effort: is never placed by its folder", () => {
-    const map = { ...(MAP as object), retired: [{ id: "gone", name: "Gone", retiredAtMs: 0, why: "" }] } as unknown as AnyWorkMap;
-    const pages = [...PAGES, page("plans/kmd/declared-retired.md", "gone"), page("plans/kmd/declared-other.md", "top")];
+  test("a page declaring another known effort stays out of the folder's fold, moved out by the join or not", () => {
+    // `moved.md` is map-listed in kmd and declares retired `gone`: the join
+    // takes it out of kmd and places it nowhere, and the folder must not take
+    // it back. `declared-other.md` is unlisted and older than the run, naming
+    // live `top`: the join ignores it, and so does the folder.
+    const map = {
+      ...(MAP as object),
+      efforts: [
+        effort("kmd", [{ id: "plans/kmd.mdx", role: "plan" }, { id: "plans/kmd/moved.md", role: "log" }]),
+        effort("top", [{ id: "overview.md", role: "reference" }]),
+      ],
+      retired: [{ id: "gone", name: "Gone", lastActive: 0, weekly: [] }],
+    } as unknown as AnyWorkMap;
+    const pages = ["plans/kmd.mdx", "overview.md"].map((r) => page(r));
+    pages.push(page("plans/kmd/moved.md", "gone"), page("plans/kmd/declared-other.md", "top"));
+    const plain = railEffortIndex(map, pages, 1);
+    expect(plain.has("plans/kmd/moved.md")).toBe(false); // the join did move it out
     const idx = railEffortIndex(map, pages, 1, { folders: true });
-    expect(idx.get("plans/kmd/declared-retired.md")?.id).not.toBe("kmd");
-    expect(idx.get("plans/kmd/declared-other.md")?.id).not.toBe("kmd");
+    expect(idx.has("plans/kmd/moved.md")).toBe(false);
+    expect(idx.has("plans/kmd/declared-other.md")).toBe(false);
+  });
+
+  test("a page declaring the owner's effort, or a slug the map does not know, takes the folder's effort", () => {
+    const pages = [...PAGES, page("plans/kmd/declares-kmd.md", "kmd"), page("plans/kmd/typo.md", "kmdd")];
+    const idx = railEffortIndex(MAP, pages, 1, { folders: true });
+    expect(idx.get("plans/kmd/declares-kmd.md")?.id).toBe("kmd");
+    expect(idx.get("plans/kmd/typo.md")?.id).toBe("kmd");
   });
 
   test("a themes map never claims a folder", () => {

@@ -292,16 +292,21 @@ export function railEffortIndex(
   // `plans/<stem>.mdx`), joins that page's effort, derived from it. Without
   // this, 131 unlisted control reports filled melosys-kode-wiki's 10 Activity
   // rows on 2026-12-13 and no fold formed. The head card leaves it off: its
-  // tree lists the map's pages only. A page with its own `effort:` is the
-  // join's to place (it may have moved the page out), never the folder's.
+  // tree lists the map's pages only. A page whose `effort:` names another
+  // effort the map knows, live or retired, stays out: the join placed it or
+  // moved it out. One naming the owner's effort, or a slug the map does not
+  // know (the join ignores those), takes the folder's effort.
   if (!opts.folders || themes) return out;
   const listed = new Map(out);
+  const known = new Set([...(map.efforts ?? []).map((e) => e.id), ...(map.retired ?? []).map((r) => r.id)]);
   for (const p of pages) {
     const key = normalizeRel(p.relPath);
-    if (out.has(key) || declaredEffortOf(p as JoinablePage) !== undefined) continue;
+    if (out.has(key)) continue;
     const owner = folderOwner(key, listed);
     if (!owner) continue;
     const effort = listed.get(owner)!;
+    const declared = declaredEffortOf(p as JoinablePage);
+    if (declared !== undefined && declared !== effort.id && known.has(declared)) continue;
     out.set(key, effort);
     lineage.get(effort)!.set(key, owner);
   }
