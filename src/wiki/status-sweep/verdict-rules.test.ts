@@ -308,7 +308,7 @@ const L_STATUS: Record<string, LStatus> = {
   "blank-after-date": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", ""] },
   "status-blank-colon-added": { swept: { plan_status: "in-flight", status_date: "2026-12-01" }, fm: ["plan_status: in-flight", "status_date: 2026-12-01", "plan_status : x"] },
 };
-/** Every body line names both flags' PRs, so a line number moved by any count still finds its PR there. */
+/** A page with body lines; rule L reads no body line (it names `L<n> of the page as swept`), so their text is filler. */
 const lPage = (fm: string[]) => ["---", "title: P", ...fm, "---", ...Array.from({ length: 20 }, () => "app #21 og #22 er åpne.")];
 function lineBehindWant(on: boolean, f: LFlags, sweptHash: string | null, curHash: string | null): Want {
   if (!on) return { kind: "off" };
@@ -445,10 +445,11 @@ function shift([y, mo, d]: Ymd, by: number): Ymd {
   if (by > 0) return d < monthLen(y, mo) ? [y, mo, d + 1] : mo < 12 ? [y, mo + 1, 1] : [y + 1, 1, 1];
   return [y, mo, d];
 }
-/** Oslo's offset in minutes at a UTC day and minute (tzdata, Europe/Oslo = Europe/Berlin): local mean time +00:53:28
- *  before 1893; from 1980 summer time (+120) from the last Sunday of March 01:00 UTC to the last Sunday of October
- *  01:00 UTC, else +60. The table's days are 2026 and three in winter (0000, 0050, 9999), so no other rule is needed;
- *  `23:03Z` on 0050-01-01 is the cell where +00:53:28 and +60 give two days. */
+/** Oslo's offset in minutes at a UTC day and minute, right only for the years the table's cells use: 2026 and three
+ *  winter days (0000, 0050, 9999). Local mean time +00:53:28 (ICU gives it through 1893-03-31); from 1980 summer time
+ *  (+120) from the last Sunday of March 01:00 UTC to the last Sunday of October 01:00 UTC, else +60. Not tzdata for
+ *  1893–1979 (1916 and 1940–45 had +02:00), which no cell reaches; `23:03Z` on 0050-01-01 is the cell where +00:53:28
+ *  and +60 give two days. */
 function osloOffset([y, mo, d]: Ymd, minute: number): number {
   if (y < 1893) return 53 + 28 / 60;
   if (y < 1980) return 60;

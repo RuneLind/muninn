@@ -127,3 +127,12 @@ describe("statusWriteText", () => {
     expect(statusWriteText(500, {}).text).toBe("Not saved (HTTP 500).");
   });
 });
+
+describe("the open-plan status set", () => {
+  test("the tab and the sweep (the route's 422 gate and list filter) share one definition", async () => {
+    const tab = await import("./wiki-status-tab.ts");
+    const run = await import("../../../wiki/status-sweep/run.ts");
+    expect(tab.OPEN_PLAN_STATUSES).toBe(run.OPEN_PLAN_STATUSES);
+    expect([...tab.OPEN_PLAN_STATUSES].sort()).toEqual(["blocked", "in-flight", "proposed", "ready"]);
+  });
+});

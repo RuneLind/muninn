@@ -11,7 +11,7 @@ export interface StatusPr {
   /** `owner/repo#n`. */
   id: string;
   url: string | null;
-  /** Which own key it counts for (`prCountsFor`). */
+  /** The PR's title; `prCountsFor` reads it for which own key it counts for. */
   title: string | null;
   state: string;
   mergedDay: string | null;

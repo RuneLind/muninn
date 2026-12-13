@@ -1491,10 +1491,11 @@ function statusWrite(rel: string, action: "still-right" | "set-status", status?:
     })
     .catch(() => {
       if (!slotLive(slot, gen)) return;
-      // Past the bound the server may still have written: the row's hash may be old, so it waits for a fresh read.
+      // Past the bound the server may still write (the abort does not stop it), so a ↻ can read the old state;
+      // the row's hash may be old either way, so it waits for a fresh read and the next write's 409 check guards it.
       if (req.timedOut()) statusUnsure.set(rel, statusSeq);
       const text = req.timedOut()
-        ? `No answer within ${STATUS_REQUEST_TIMEOUT_MS / 1000} s: the page may have been saved. ↻ reads its real state.`
+        ? `No answer within ${STATUS_REQUEST_TIMEOUT_MS / 1000} s: whether the page was saved is unknown, and the server may still be writing it. ↻ shows the page as it is when you press it.`
         : "Not saved: the server did not answer.";
       statusRuns = { ...statusRuns, [rel]: { phase: "message", text, tone: "warn" } };
       paintWorkCard();

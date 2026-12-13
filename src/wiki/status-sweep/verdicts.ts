@@ -61,16 +61,17 @@
  * flags list → unknown. 3. No `line-says` flag → no. 4. Either content hash
  * missing → unknown. 5. Hash changed → hidden. 6. Else yes, naming each line
  * `L<n> of the page as swept`, always: the content hash skips the status lines
- * and the blank, `#` and indented lines after them, so such lines come and go
- * with hash and values unchanged and the body moves; nothing the sweep keeps
- * tells a current line number from a moved one.
+ * and the blank, `#`-led, `-`-led and indented lines after them, so such lines
+ * come and go with hash and values unchanged and the body moves; nothing the
+ * sweep row keeps records the swept page's line layout.
  *
  * Rule Q, «Quiet»: 1. Current status not in-flight → no. 2. Another verdict yes
  * or hidden → no. 3. No `status_date` → unknown. 4. `status_date` 30 days old or
  * less (or in the future) → no. 5. Another verdict unknown → unknown, naming
  * it. 6. Else yes. Off and no do not hold it back.
  *
- * Rule D, the current `status_date` (`statusDayOf`, `status-day.ts`).
+ * Rule D, the current `status_date` (`statusDayOfPage`, `status-day.ts`: which
+ * line it reads, then the value).
  */
 
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;

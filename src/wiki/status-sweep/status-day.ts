@@ -17,8 +17,9 @@
  *    a. no zone → the written day (a wall-clock time, taken as Oslo's);
  *    b. a zone, optionally after spaces: `Z`, `±HH:MM`, `±HHMM` or `±HH` (hour
  *       00–23, minute 00–59) → the day that instant is in Oslo, so
- *       `2026-12-01T23:30:00Z` is 2026-12-02 (Oslo's offset from the tz data,
- *       `+00:53:28` before 1893); an Oslo day outside 0000–9999 → none.
+ *       `2026-12-01T23:30:00Z` is 2026-12-02 (Oslo's offset as the runtime's
+ *       ICU gives it, `+00:53:28` through 1893-03-31 on this machine's); an
+ *       Oslo day outside 0000–9999 → none.
  * 5. Anything else → none: a one-digit month, day or hour, an hour 24, minute
  *    60, a time with no separator or a separator with no time, a lowercase
  *    `z`, `+1`, `D.M.YYYY`.

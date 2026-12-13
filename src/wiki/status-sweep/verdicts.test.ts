@@ -9,7 +9,7 @@ import path from "node:path";
 import { setFrontmatterScalar } from "../../plans/frontmatter.ts";
 import { contentHash, decodedStatusNote } from "./page-hash.ts";
 import { jiraCommentText, sortStatusRows, statusRow, sweptJira, sweptPrs, sweptRowFor, type StatusRow } from "./status-row.ts";
-import { planVerdicts, VERDICT_IDS, VERDICT_TABLE, type CurrentHalf, type VerdictContext, type VerdictId } from "./verdicts.ts";
+import { planVerdicts, titleNamesKey, VERDICT_IDS, VERDICT_TABLE, type CurrentHalf, type VerdictContext, type VerdictId } from "./verdicts.ts";
 
 type Row = Record<string, unknown>;
 const fixture = (await Bun.file(path.join(import.meta.dir, "..", "__fixtures__", "status-sweep-output.json")).json()) as { report: Row[] };
@@ -249,5 +249,17 @@ describe("the row around the verdicts", () => {
     expect(sweptRowFor(fixture, "plans/bom.mdx")?.title).toBe("TEST-103: A page that opens with a byte-order mark");
     expect(sweptRowFor(fixture, "plans/deleted-since-the-index.mdx")).toBeNull();
     expect(sweptRowFor(null, "plans/bom.mdx")).toBeNull();
+  });
+});
+
+describe("titleNamesKey: the key in full, no letter, digit or _ on either side", () => {
+  test("a longer number on the right does not name the shorter key", () => {
+    expect(titleNamesKey("TEST-110: more", "TEST-11")).toBe(false);
+  });
+  test("a _ on the left does not name the key", () => {
+    expect(titleNamesKey("fix_TEST-11 now", "TEST-11")).toBe(false);
+  });
+  test("spaces on both sides name it", () => {
+    expect(titleNamesKey("fix TEST-11 now", "TEST-11")).toBe(true);
   });
 });

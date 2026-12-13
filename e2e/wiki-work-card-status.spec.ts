@@ -444,7 +444,7 @@ test("a write with no answer within the bound says its outcome is unknown; the r
   await calm.getByRole("button", { name: "Still right" }).click();
   await expect(calm.locator(".wiki-st-msg")).toHaveText("Saving…");
   await page.clock.fastForward(PAST_BOUND_MS);
-  await expect(calm.locator(".wiki-st-msg")).toHaveText("No answer within 30 s: the page may have been saved. ↻ reads its real state.");
+  await expect(calm.locator(".wiki-st-msg")).toHaveText("No answer within 30 s: whether the page was saved is unknown, and the server may still be writing it. ↻ shows the page as it is when you press it.");
   await expect(calm.getByRole("button", { name: "Still right" })).toBeDisabled();
   await expect(calm.getByRole("combobox", { name: "Set status" })).toBeDisabled();
   await card(page).locator("#wikiStatusReload").click();

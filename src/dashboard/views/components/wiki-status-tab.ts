@@ -7,6 +7,7 @@
  */
 
 import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
+import { OPEN_PLAN_STATUSES } from "../../../wiki/status-sweep/open-statuses.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** What a write or a copy on one row is doing, held by the DOM half. */
@@ -27,8 +28,8 @@ export interface StatusView {
 /** The longest a list read or a write waits before it counts as unanswered (the Sync tab's read bound). */
 export const STATUS_REQUEST_TIMEOUT_MS = 30_000;
 
-/** The statuses the Status list shows and the write route takes. */
-export const OPEN_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "ready", "in-flight", "blocked"]);
+/** The statuses the Status list shows and the write route takes: the server's own set. */
+export { OPEN_PLAN_STATUSES };
 
 /** Can Still right or Set status be sent from this row? One rule for the markup and the controller's guard:
  *  an open plan with a hash, no write in flight or of unknown outcome, a writable instance, and a good read in hand. */
