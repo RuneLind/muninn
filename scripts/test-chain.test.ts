@@ -121,6 +121,7 @@ describe("the live chain", () => {
       "src/dashboard/views/wiki-boot/wiki-discuss-cases.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-light-full.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-parity.test.ts",
+      "src/dashboard/views/wiki-boot/wiki-discuss-status-ask-key.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-actions.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-thread-race.test.ts",
       "src/dashboard/views/wiki-boot/wiki-discuss-who.test.ts",

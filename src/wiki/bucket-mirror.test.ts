@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -107,6 +108,10 @@ describe("objectRelPath", () => {
     ["plans/side-sql-resultat/Q-1.SQL", "", "plans/side-sql-resultat/Q-1.SQL"],
     ["felles/data/cases.yaml", "felles/", "data/cases.yaml"],
     ["data/cases.yml", "", "data/cases.yml"],
+    // The quiz bank (plan muninn-fag-quiz, P4): root `.quiz/<name>.md` only.
+    [".quiz/a.md", "", ".quiz/a.md"],
+    ["p/.quiz/trygd-og-avgift.md", "p/", ".quiz/trygd-og-avgift.md"],
+    [".quiz/æøå bank.md", "", ".quiz/æøå bank.md"],
   ];
   for (const [name, prefix, relPath] of ok) {
     test(`admits ${JSON.stringify(name).slice(0, 40)}`, () => {
@@ -145,6 +150,24 @@ describe("objectRelPath", () => {
     [`${"a".repeat(256)}.md`, "", /211 bytes/],
     ["img/x.png", "", /extension/],
     ["img/x.svg", "", /extension/],
+    [".quiz/sub/x.md", "", /^quiz bank: no folders inside \.quiz\/ \(the bank is one level deep\)$/],
+    [".quiz/sub/.x.md", "", /one level deep/],
+    [".quiz/x.json", "", /^quiz bank: a bank file ends in lowercase "\.md"$/],
+    [".quiz/x.mdx", "", /lowercase "\.md"/],
+    [".quiz/x.MD", "", /lowercase "\.md"/],
+    [".quiz/x", "", /lowercase "\.md"/],
+    [".quiz/.x.md", "", /hidden/],
+    [".quiz/.md", "", /hidden/],
+    [".quizzes/x.md", "", /hidden/],
+    ["a/.quiz/x.md", "", /hidden/],
+    [".quiz", "", /hidden/],
+    [".quiz/", "", /folder placeholder/],
+    [".quiz//x.md", "", /empty path segment/],
+    [".quiz/../x.md", "", /'\.' or '\.\.'/],
+    [".quiz/a\nb.md", "", /control/],
+    [".quiz/a\u202eb.md", "", /control/],
+    [".quiz/a\\b.md", "", /backslash/],
+    [`.quiz/${"a".repeat(256)}.md`, "", /211 bytes/],
   ];
   for (const [name, prefix, reason] of refused) {
     test(`refuses ${JSON.stringify(name).slice(0, 40)}`, () => {
@@ -214,6 +237,53 @@ describe("checkMirrorRoot / prepareMirrorRoot", () => {
     expect("files" in r && r.files.sort()).toEqual([".wiki-reader.json", ".work-map.json", "plans/a.mdx"]);
     expect(existsSync(path.join(base, "plans/.a.mdx.bmtmp-123"))).toBe(false);
     expect(existsSync(path.join(base, "notes.txt"))).toBe(true);
+  });
+
+  test("marked dir: the root's .quiz/ bank is adopted and its temp leftovers removed; no other dot dir is walked", async () => {
+    await writeFile(path.join(base, MIRROR_MARKER), "");
+    await mkdir(path.join(base, ".quiz/sub"), { recursive: true });
+    await mkdir(path.join(base, ".git"));
+    await mkdir(path.join(base, "plans/.quiz"), { recursive: true });
+    await writeFile(path.join(base, ".quiz/a.md"), "bank");
+    await writeFile(path.join(base, ".quiz/x.json"), "{}");
+    await writeFile(path.join(base, ".quiz/sub/b.md"), "nested");
+    await writeFile(path.join(base, ".quiz/.a.md.bmtmp-123"), "partial");
+    await writeFile(path.join(base, ".git/c.md"), "git");
+    await writeFile(path.join(base, "plans/.quiz/d.md"), "nested bank");
+    const outside = await testTempDir(path.join(tmpdir(), "bm-quiz-elsewhere-"));
+    try {
+      await writeFile(path.join(outside, "e.md"), "outside");
+      await mkdir(path.join(base, "lnk"));
+      await symlink(outside, path.join(base, "lnk/.quiz"));
+      const r = await prepareMirrorRoot(base, SRC);
+      expect("files" in r && r.files.sort()).toEqual([".quiz/a.md"]);
+      expect(existsSync(path.join(base, ".quiz/.a.md.bmtmp-123"))).toBe(false);
+      expect(existsSync(path.join(base, ".quiz/x.json"))).toBe(true);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("walk does not descend below .quiz/: a temp-shaped file in .quiz/sub survives", async () => {
+    await writeFile(path.join(base, MIRROR_MARKER), "");
+    await mkdir(path.join(base, ".quiz/sub"), { recursive: true });
+    await writeFile(path.join(base, ".quiz/sub/.y.bmtmp-z"), "not ours");
+    const r = await prepareMirrorRoot(base, SRC);
+    expect("files" in r && r.files).toEqual([]);
+    expect(existsSync(path.join(base, ".quiz/sub/.y.bmtmp-z"))).toBe(true);
+  });
+
+  test("a symlinked root .quiz is not followed", async () => {
+    await writeFile(path.join(base, MIRROR_MARKER), "");
+    const outside = await testTempDir(path.join(tmpdir(), "bm-quiz-link-"));
+    try {
+      await writeFile(path.join(outside, "a.md"), "outside");
+      await symlink(outside, path.join(base, ".quiz"));
+      const r = await prepareMirrorRoot(base, SRC);
+      expect("files" in r && r.files).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   test("atomicWrite leaves no temp file and replaces in place", async () => {
@@ -452,6 +522,152 @@ describe("BucketMirror.pollOnce against a fake GCS", () => {
     const restarted = mirror();
     expect(await restarted.pollOnce()).toMatchObject({ downloaded: 1, deleted: 1 });
     expect(existsSync(path.join(root, "b.md"))).toBe(false);
+  });
+
+  test("a quiz bank file is mirrored into .quiz/ and deleted locally once the bucket drops it", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/q1.md", { generation: 1, body: "q1" });
+    objects.set(".quiz/q2.md", { generation: 1, body: "q2" });
+    const m = mirror();
+    expect(await m.pollOnce()).toMatchObject({ downloaded: 3, deleted: 0 });
+    expect(await read(".quiz/q1.md")).toBe("q1");
+    objects.delete(".quiz/q1.md");
+    expect(await m.pollOnce()).toMatchObject({ downloaded: 0, deleted: 1 });
+    expect(existsSync(path.join(root, ".quiz/q1.md"))).toBe(false);
+    expect(await readdir(path.join(root, ".quiz"))).toEqual(["q2.md"]);
+    objects.delete(".quiz/q2.md");
+    expect(await m.pollOnce()).toMatchObject({ deleted: 1 });
+    expect(existsSync(path.join(root, ".quiz"))).toBe(false); // emptied dir pruned
+  });
+
+  // The mass-delete guard decides on pages and data files only: a bad publish
+  // that drops every page but keeps `.quiz/` or a root hidden file still empties
+  // the wiki the reader serves.
+  for (const [label, hidden, body] of [
+    ["a surviving .quiz/ bank", ".quiz/q1.md", "q1"],
+    ["a surviving .wiki-reader.json", ".wiki-reader.json", "{}"],
+  ] as const) {
+    test(`the mass-delete guard refuses a listing that drops every page despite ${label}`, async () => {
+      objects.set("a.md", { generation: 1, body: "a" });
+      objects.set("concepts/b.md", { generation: 1, body: "b" });
+      objects.set(hidden, { generation: 1, body });
+      const m = mirror();
+      await m.pollOnce();
+      objects.delete("a.md");
+      objects.delete("concepts/b.md");
+      expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+      expect(await read("a.md")).toBe("a");
+      expect(await read("concepts/b.md")).toBe("b");
+      expect(await read(hidden)).toBe(body);
+    });
+  }
+
+  test("the guard lets a full page rename through while the .quiz/ bank survives", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/q1.md", { generation: 1, body: "q1" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.set("c.md", { generation: 1, body: "c" });
+    expect(await m.pollOnce()).toMatchObject({ downloaded: 1, deleted: 1 });
+    expect(existsSync(path.join(root, "a.md"))).toBe(false);
+    expect(await read("c.md")).toBe("c");
+  });
+
+  // The guard counts PAGES only: a data file a page reads is not a page either.
+  test("the guard refuses a listing that drops every page while a data file survives", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set("b.md", { generation: 1, body: "b" });
+    objects.set("a.csv", { generation: 1, body: "x" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.delete("b.md");
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+    expect(await read("a.md")).toBe("a");
+    expect(await read("b.md")).toBe("b");
+  });
+
+  test("the guard refuses a listing that drops every page and adds only a data file", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set("b.md", { generation: 1, body: "b" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.clear();
+    objects.set("z.csv", { generation: 1, body: "x" });
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, downloaded: 0, massDeleteRefused: true });
+    expect(await read("a.md")).toBe("a");
+    expect(await read("b.md")).toBe("b");
+    expect(existsSync(path.join(root, "z.csv"))).toBe(false);
+  });
+
+  test("the guard's warn names the pages it would delete, not the manifest size", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set("concepts/b.md", { generation: 1, body: "b" });
+    objects.set(".quiz/q1.md", { generation: 1, body: "q1" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.delete("concepts/b.md");
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+      reset: true,
+    });
+    try {
+      expect(await m.pollOnce()).toMatchObject({ massDeleteRefused: true });
+    } finally {
+      await reset();
+    }
+    const warn = records.find((r) => r.level === "warning" && r.message.join("").includes("refused, local copy kept"));
+    expect(warn).toBeDefined();
+    const text = warn!.message.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join("");
+    expect(text).toContain("would delete all 2 mirrored page(s)");
+    expect(text).toContain("1 other file(s) kept");
+    expect(text).not.toContain(" 3 ");
+  });
+
+  // A manifest with no page falls back to the whole-manifest rule.
+  test("the guard refuses an empty listing over a manifest holding only the .quiz/ bank", async () => {
+    objects.set(".quiz/a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/b.md", { generation: 1, body: "b" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.clear();
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+    expect(await read(".quiz/a.md")).toBe("a");
+  });
+
+  test("the guard refuses dropping every page while a .quiz/ file is updated", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/q.md", { generation: 1, body: "q" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.set(".quiz/q.md", { generation: 2, body: "q2" });
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+    expect(await read("a.md")).toBe("a");
+  });
+
+  test("restart over a root holding .quiz/a.md keeps it while listed and deletes it once the bucket drops it", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/a.md", { generation: 1, body: "bank" });
+    const first = mirror();
+    await first.pollOnce();
+    await first.stop();
+
+    const restarted = mirror();
+    await restarted.pollOnce();
+    expect(restarted.manifest.has(".quiz/a.md")).toBe(true);
+    expect(await read(".quiz/a.md")).toBe("bank");
+    await restarted.stop();
+
+    objects.delete(".quiz/a.md");
+    const again = mirror();
+    expect(await again.pollOnce()).toMatchObject({ deleted: 1 });
+    expect(existsSync(path.join(root, ".quiz/a.md"))).toBe(false);
+    expect(await read("a.md")).toBe("a");
   });
 
   test("a refused root never lists the bucket", async () => {

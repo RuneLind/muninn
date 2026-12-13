@@ -2472,6 +2472,12 @@ Rules a caller can get wrong from outside:
 - **`due` and `waits`** are optional on a Needs you item in the answer schema, the prompt, the normalizer and the stored schema; a map written before them still reads.
 - **Take the default** sends each default-lane card's recommendation through the inbox's one-card POST (`postInboxAnswer`), one at a time, 30 s each; no answer, a timeout or a 403 stops the run and the rest are «not sent». There is no bulk undo.
 
+**Ask about a row** (`status-sweep/status-facts.ts`, `discuss-body.ts`'s `statusRow`, `wiki-status-tab.ts`'s Ask): mimir plan `muninn-wiki-status-loop`, PR 5. A Status row's Ask is a plain link to the plan page with `&ask=status`; `wiki-discuss-tab.ts` reads it once at load, `wiki-explained.ts` opens the page card there with `STATUS_ASK_QUESTION` in its box, marked to send an Edit turn (`fillCardBoxForEdit`: «Send as edit», by «Change the wording»'s rule, so a box that no longer starts with the question sends Explore), the address drops `ask`, and that page's whole-page turns send `statusRow: true` for the document's life. Where Discuss is off the address drops `ask` too, and nothing opens or is flagged. The facts section's line about a body line that is behind follows whether the turn can propose an edit: an Edit turn, or an Explore turn whose rules have no paired Edit-only markers (`rulesSplitForEdit`, the scan `rulesForMode` uses).
+
+- **Only the flag crosses.** A body with `statusFacts` is a 400; a trace turn refuses `statusRow`. The engine builds the text each turn (`statusFactsFor`, the same `statusRow` as the list over the stored sweep and the page the turn reads) into the pack's `statusFacts`, and `renderAgentTurnPrompt` fences it as data under «The page's status row». At most `STATUS_FACTS_MAX` (2,000) characters, cut at a line end with a marker; Jira keys come before PRs, so a long PR list is what the cut takes (measured 2026-12-13: 9 of 73 mimir rows, 9 of 56 melosys-kode-wiki rows).
+- **Never an error.** No stored sweep, a page the sweep has no row for, a page that is not an open plan, and a status run that is off (`statusSweepRunnable`'s reason) are each said in the text; a read that throws becomes a line too.
+- **Status changes stay on the row.** Apply still refuses any edit in the frontmatter; the section tells the agent to name Set status or Still right instead. The copy-prompt handoff route parses the flag and ignores it.
+
 ## Decision triage (`src/wiki/decision-triage/`, `DECISION_TRIAGE_REPO_ROOTS`)
 
 Each night a tool-less model call reads every open `<Question>` with an id on the wikis in both `WORK_MAP_WIKIS` and `WIKI_ANSWER_WIKIS` (a `work` map only, no readonly root: `triageScope`, read at each check), and appends a verdict per card to `~/.muninn/decision-triage/<wiki>.jsonl`. It writes no page and closes nothing, and no reader shows a verdict yet (plan `muninn-wiki-decision-triage`, P2; the inbox is P3).
@@ -4791,9 +4797,17 @@ no git checkout. Each entry polls the bucket's JSON API, downloads objects whose
 `generation` changed, deletes files whose objects are gone, and rebuilds the
 index under the REGISTRY's spelling of the root (the store caches by that
 string). With a prefix, the reader config is the object
-`<prefix>/.wiki-reader.json`. The only hidden objects admitted are that reader
-config and an areas map `.work-map.json`, both at the root only (P6a of plan
-muninn-fag-wiki-areas); a nested one is refused as a hidden segment. The deploy registers the root in `WIKI_EXTRA` and
+`<prefix>/.wiki-reader.json`. Three hidden objects are admitted, all at the
+root: that reader config, an areas map `.work-map.json` (P6a of plan
+muninn-fag-wiki-areas; a nested one is refused as a hidden segment), and the
+`.quiz/` quiz bank (P4 of plan muninn-fag-quiz): `.quiz/<name>.md` one level
+deep, lowercase `.md` only, at the page byte cap. `.quiz/sub/x.md` is refused as
+deeper than one level, `.quiz/x.json` and `.quiz/x.MD` as not ending in
+lowercase `.md`, and `a/.quiz/x.md` as a hidden segment. The on-disk rebuild
+after a restart walks into `.quiz/` itself (no folder below it) and no other
+dot directory, so a bank file left from an earlier run is adopted and deleted
+once the bucket drops it.
+The wiki scan skips dot folders, so a bank file is never a page. The deploy registers the root in `WIKI_EXTRA` and
 `WIKI_READONLY_ROOTS`; without both the entry is refused.
 
 Invariants:
@@ -4815,9 +4829,15 @@ Invariants:
   upload) fails the download and keeps the old copy; the publish script never
   produces one.
 - **A failed or empty listing never mass-deletes.** A failed list throws before
-  any write. A listing that would delete every mirrored file and write none is
-  refused with a warn and the copy kept. The guard catches only TOTAL deletion;
-  a listing that drops most files still runs.
+  any write. The guard counts pages only (`.md`, `.mdx`, `.html` outside a
+  hidden segment): a listing that would delete every mirrored page and lists
+  no page is refused with a warn naming the page count, and the copy kept,
+  whatever data file, `.quiz/` file or root hidden file it keeps, adds or
+  updates. A full rename (every old page dropped, new pages listed) runs. A
+  manifest with no page (data files or the `.quiz/` bank only) falls back to
+  the whole manifest: a listing that would delete every file and write none is
+  refused. It catches only TOTAL deletion; a listing that drops most pages
+  still runs.
 - **Purging a mirror**: remove every object from the bucket, then start a new
   pod (a fresh `emptyDir`); on a laptop, stop muninn, delete the root, start it.
   Never delete the root's dotfiles under a running process: without the
@@ -4855,11 +4875,11 @@ Invariants:
   the three archify suffixes, read by `pageFileExtension`, never a bare `.json`;
   `PAGE_FILE_KIND_EXTENSIONS` — any such object in the bucket, whether a page
   names it or not; same lifecycle as a page: downloaded on a new generation,
-  deleted when gone from the listing; the page index lists only pages) and the
-  root `.wiki-reader.json`;
+  deleted when gone from the listing; the page index lists only pages), the
+  root `.wiki-reader.json` and `.work-map.json`, and the root `.quiz/<name>.md`;
   refused are `.`/`..`/empty segments, backslashes, C0/C1 controls, U+2028/2029,
-  bidi overrides, hidden segments and segments over 211 bytes (255 minus the
-  44-byte temp-file affix). Every name in a log line is JSON-escaped.
+  bidi overrides, any other hidden segment and segments over 211 bytes (255
+  minus the 44-byte temp-file affix). Every name in a log line is JSON-escaped.
 - **Page dates** are the object's `updated` time, set as the file's mtime.
 
 A failed poll backs off, doubling, capped at the larger of the interval and

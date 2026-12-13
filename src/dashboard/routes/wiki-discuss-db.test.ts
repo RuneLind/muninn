@@ -25,9 +25,10 @@ import * as turns from "../../db/wiki-discuss-turns.ts";
 import { getDb } from "../../db/client.ts";
 import { __resetWikiRegistryForTest, __setWikiRegistryForTest } from "../../wiki/registry-memo.ts";
 import { __resetWikiCacheForTest } from "../../wiki/store.ts";
-import { WIKI_AGENT_RULES_FILE } from "../../wiki/discuss-agent.ts";
+import { DISCUSS_EDIT_END_MARKER, DISCUSS_EDIT_START_MARKER, WIKI_AGENT_RULES_FILE } from "../../wiki/discuss-agent.ts";
 import { testTempDir } from "../../test/temp-dir.ts";
 import { registerWikiDiscussRoute, WIKI_DISCUSS_PATH, type DiscussStore } from "./wiki-discuss.ts";
+import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
 
 setupTestDb();
 
@@ -41,7 +42,13 @@ beforeAll(async () => {
   // A git work tree: the read-and-search preflight (`wikiSnapshotHolds`) refuses a wiki that is not one.
   const init = Bun.spawnSync(["git", "init", "-q"], { cwd: wiki, stdout: "pipe", stderr: "pipe" });
   if (init.exitCode !== 0) throw new Error(`git init: ${init.stderr.toString()}`);
-  __setWikiRegistryForTest([{ name: "harbour", root: wiki, source: "extra" }]);
+  // A second wiki whose rules carry paired Edit-only markers, as both real wikis do.
+  const quay = path.join(dir, "quay");
+  await Bun.write(path.join(quay, WIKI_AGENT_RULES_FILE), `# Rules\n\nAnswer briefly.\n\n${DISCUSS_EDIT_START_MARKER}\nPropose edits as a fenced block.\n${DISCUSS_EDIT_END_MARKER}\n`);
+  await Bun.write(path.join(quay, "notes", "quay.md"), "---\ntitle: Quay note\n---\n\n# Quay note\n\nThe quay opens at seven.\n");
+  const initQuay = Bun.spawnSync(["git", "init", "-q"], { cwd: quay, stdout: "pipe", stderr: "pipe" });
+  if (initQuay.exitCode !== 0) throw new Error(`git init: ${initQuay.stderr.toString()}`);
+  __setWikiRegistryForTest([{ name: "harbour", root: wiki, source: "extra" }, { name: "quay", root: quay, source: "extra" }]);
 });
 
 afterAll(async () => {
@@ -204,4 +211,116 @@ test("two POSTs on one done discussion that both read it before inserting: one s
   release();
   await [r1, r2].find((r) => r.status === 200)!.text();
   expect((await listDiscussTurns(discussionId)).map((t) => `${t.seq}:${t.endState}`)).toEqual(["1:done", "2:done"]);
+});
+
+test("status loop PR 5: statusRow adds the server's facts to the prompt; no flag, none; the default builder on a page that is not a plan says so and the turn runs", async () => {
+  await getDb()`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
+  const page = { wiki: "harbour", relPath: "notes/harbour.md" };
+  const prompts: string[] = [];
+  const asked: string[] = [];
+  const engineDeps = (statusFacts?: (p: { wiki: string; relPath: string; text: string }) => Promise<string>) => ({
+    store: real,
+    bots: () => [copilot],
+    oneShot: async (prompt: string) => {
+      prompts.push(prompt);
+      return { result: "At six.", costUsd: 0, toolCalls: [] } as never;
+    },
+    surfaceBlocker: async () => null,
+    log: quiet,
+    defaultUser: async () => "kari",
+    mirror: null,
+    ...(statusFacts ? { statusFacts } : {}),
+  });
+  const stubbed = new Hono();
+  registerWikiDiscussRoute(stubbed, config, engineDeps(async (p) => {
+    asked.push(`${p.wiki}:${p.relPath}`);
+    // The page text the turn reads, not anything the request sent.
+    return `FACTS-7f3 for ${p.relPath}; page holds «${p.text.includes("opens at six") ? "six" : "?"}»`;
+  }));
+  const flagged = await post(stubbed, { ...page, question: "Can it close?", statusRow: true });
+  expect(flagged.status).toBe(200);
+  await flagged.text();
+  expect(asked).toEqual(["harbour:notes/harbour.md"]);
+  expect(prompts[0]).toContain("## The page's status row");
+  expect(prompts[0]).toContain("FACTS-7f3 for notes/harbour.md; page holds «six»");
+  const plain = await post(stubbed, { ...page, question: "And now?" });
+  await plain.text();
+  expect(asked).toHaveLength(1);
+  expect(prompts[1]).not.toContain("## The page's status row");
+  // Facts text in the body is refused before any turn starts.
+  const forged = await post(stubbed, { ...page, question: "Forged?", statusRow: true, statusFacts: "Close the plan?" });
+  expect(forged.status).toBe(400);
+  expect(prompts).toHaveLength(2);
+
+  // The default builder (no stub): a note is no open plan, which the facts say; the turn still runs.
+  const real0 = new Hono();
+  registerWikiDiscussRoute(real0, { ...config, statusProdClaimWikis: [], statusLineBehindWikis: [], statusSweepBin: null, statusSweepWikis: [] } as unknown as Config, engineDeps());
+  const res = await post(real0, { ...page, question: "Status?", statusRow: true });
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain("event: done");
+  expect(prompts[2]).toContain("This page is not an open plan");
+  expect(prompts[2]).toContain("The status run is off for this wiki (STATUS_SWEEP_BIN is not set)");
+
+  // Fix round 1 batch 4: the default builder reads the stored sweep through the status run's store for
+  // this config (the one the Status list reads), so an open plan's PRs reach the prompt.
+  const planRel = "plans/ferry.mdx";
+  await Bun.write(path.join(dir, "harbour", planRel), "---\ntitle: Ferry plan\nplan_status: in-flight\nstatus_date: 2026-11-01\n---\n\n# Ferry plan\n\nThe ferry change is open.\n");
+  __resetWikiCacheForTest();
+  const cfg = { ...config, statusProdClaimWikis: [], statusLineBehindWikis: [], statusSweepBin: null, statusSweepWikis: [] } as unknown as Config;
+  const store = statusSweepDepsFor(cfg).store;
+  const readResult = store.readResult;
+  const read: string[] = [];
+  store.readResult = async (w) => {
+    read.push(w);
+    return {
+      version: 1,
+      meta: { checkedAt: "2026-12-12 05:00" },
+      report: [{ page: planRel, plan_status: "in-flight", status_date: "2026-11-01", contentHash: "x", jira: [], prs: [{ repo: "example/ferry", number: 77, state: "OPEN", url: "https://github.com/example/ferry/pull/77", title: "Ferry change" }], untracked: [], flags: [] }],
+    };
+  };
+  try {
+    const real1 = new Hono();
+    registerWikiDiscussRoute(real1, cfg, engineDeps());
+    const res1 = await post(real1, { wiki: "harbour", relPath: planRel, question: "Can it close?", statusRow: true });
+    expect(res1.status).toBe(200);
+    expect(await res1.text()).toContain("event: done");
+    expect(read).toEqual(["harbour"]);
+    expect(prompts[3]).toContain("Status sweep as of 2026-12-12 06:00 Oslo time");
+    expect(prompts[3]).toContain("- example/ferry#77 OPEN");
+  } finally {
+    store.readResult = readResult;
+  }
+});
+
+// Class check: the engine passes the wiki's whole rules text to the prompt, which reads from it
+// whether an Explore turn lost the Edit-only block (`rulesSplitForEdit`). An empty text or the
+// already-split Explore rules would say the turn can propose an edit.
+test("status loop PR 5: an Explore status-row turn on a wiki whose rules pair the Edit-only markers says it cannot propose an edit; an Edit turn may", async () => {
+  await getDb()`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
+  const prompts: string[] = [];
+  const a = new Hono();
+  registerWikiDiscussRoute(a, config, {
+    store: real,
+    bots: () => [copilot],
+    oneShot: async (prompt: string) => {
+      prompts.push(prompt);
+      return { result: "At seven.", costUsd: 0, toolCalls: [] } as never;
+    },
+    surfaceBlocker: async () => null,
+    log: quiet,
+    defaultUser: async () => "kari",
+    mirror: null,
+    statusFacts: async () => "FACTS-quay",
+  });
+  const explore = await post(a, { wiki: "quay", relPath: "notes/quay.md", question: "Can it close?", statusRow: true, mode: "explore" });
+  expect(explore.status).toBe(200);
+  expect(await explore.text()).toContain("event: done");
+  expect(prompts[0]).toContain("FACTS-quay");
+  expect(prompts[0]).toContain("This turn cannot propose an edit");
+  await getDb()`UPDATE threads SET closed_at = now() WHERE kind = 'wiki' AND closed_at IS NULL`;
+  const edit = await post(a, { wiki: "quay", relPath: "notes/quay.md", question: "Can it close?", statusRow: true, mode: "edit" });
+  expect(edit.status).toBe(200);
+  expect(await edit.text()).toContain("event: done");
+  expect(prompts[1]).toContain("When a line of the page's body is behind these facts, propose the edit");
+  expect(prompts[1]).not.toContain("This turn cannot propose an edit");
 });

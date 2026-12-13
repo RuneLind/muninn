@@ -50,7 +50,8 @@
 
 import { copyText } from "./copy-path.ts";
 import { makeSseFrameParser } from "./client-runtime.ts";
-import { wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
+import { wikiDiscussRefused } from "./wiki-readonly-client.ts";
+import { readActiveWikiName, readFindSelfWiki } from "./wiki-param.ts";
 import {
   applyDiscussFrame,
   DISCUSS_REWORD_PROMPT,
@@ -92,6 +93,7 @@ import {
 } from "./wiki-discuss-state.ts";
 import { SEL_CARD_CLASS, hasBox } from "./wiki-selection-menu-model.ts";
 import { reloadIfLive, viewToken } from "./wiki-pane-view.ts";
+import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
 
 const DISCUSS_PATH = "/api/wiki/discuss";
 const CONTINUE_PATH = "/api/wiki/discuss/continue";
@@ -133,6 +135,45 @@ export interface DiscussTabDeps {
 
 let deps: DiscussTabDeps | null = null;
 let enabled = false;
+
+/** A Status row's «Ask» (mimir plan muninn-wiki-status-loop, PR 5): the page
+ *  the address named with `&ask=status`, read once when the module loads
+ *  (before the reader's first history write may drop the query). Its
+ *  whole-page turns carry `statusRow: true` for this document's life; `open`
+ *  is whether the page card is still to be opened for it. Keyed by wiki and
+ *  relPath: the wiki is the one the shell gives {@link DiscussTabDeps.wiki}
+ *  (`FIND_SELF_WIKI || WIKI`), so a same-relPath page on another wiki is not it. */
+const statusAsk: { wiki: string; relPath: string; open: boolean; flag: boolean } | null = (() => {
+  try {
+    const q = new URLSearchParams(location.search);
+    const rel = q.get("relPath");
+    return q.get(STATUS_ASK_PARAM) === STATUS_ASK_VALUE && rel ? { wiki: readFindSelfWiki() || readActiveWikiName(), relPath: rel, open: true, flag: true } : null;
+  } catch {
+    return null;
+  }
+})();
+
+/** Is this page the one Ask named? */
+const isStatusAskPage = (wiki: string | undefined, relPath: string | null) => !!statusAsk && statusAsk.wiki === wiki && statusAsk.relPath === relPath;
+
+/** Whether the page card is to be opened for a Status row's «Ask» on `relPath`;
+ *  true once, and the `ask` parameter is then taken off the address, so a
+ *  reload opens no card (the page's turns still carry the flag). With
+ *  `discussOn` false (no wiki agent here) the parameter is taken off just the
+ *  same, and nothing is opened or flagged. */
+export function takeStatusAskOpen(relPath: string | null, discussOn = true): boolean {
+  if (!statusAsk?.open || !isStatusAskPage(deps?.wiki(), relPath)) return false;
+  statusAsk.open = false;
+  if (!discussOn) statusAsk.flag = false;
+  try {
+    const u = new URL(location.href);
+    u.searchParams.delete(STATUS_ASK_PARAM);
+    history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+  } catch {
+    /* no history here */
+  }
+  return discussOn;
+}
 /** Every page's discussion this session, by wiki and relPath. */
 const discussions = new Map<string, DiscussionView>();
 let turnSeq = 0;
@@ -193,7 +234,7 @@ export function discussPageOn(): boolean {
  *  Never on a read-only wiki (the route refuses it; the controls are blocked
  *  by the egress selectors as a backstop). */
 export function setDiscussAgentEnabled(on: boolean): void {
-  enabled = on && !wikiReadonlyWikiFlag();
+  enabled = on && !wikiDiscussRefused();
   // Discuss v3 P1: the user the next turn runs as, read when the page renders
   // (not when the selection bar first shows: its actions fire on mousedown,
   // and a reader can press Explain before a later read answers).
@@ -217,7 +258,7 @@ function afterRender(run: () => void): void {
  *  The keydown guard does not cover P1's question box, so this is the
  *  backstop for its ⌘/Ctrl+Enter. */
 export function discussSendBlocked(): boolean {
-  return wikiReadonlyWikiFlag() || !!document.body?.classList.contains("wiki-readonly-wiki");
+  return wikiDiscussRefused() || !!document.body?.classList.contains("wiki-readonly-wiki");
 }
 
 /** A full read of the open page's thread (once per page per session), then a
@@ -428,6 +469,8 @@ async function runTurn(d: DiscussionView, key: string, question: string, passage
     if (passage.edge) body.edge = passage.edge;
   }
   if (d.discussionId) body.discussionId = d.discussionId;
+  // Only the flag: the server builds the row's facts from its stored sweep.
+  if (!passage && !opts.originTurnId && statusAsk?.flag && isStatusAskPage(d.wiki, d.relPath)) body.statusRow = true;
   body.mode = opts.mode ?? "explore";
   body.sentFrom = "card";
   if (opts.originTurnId) body.originTurnId = opts.originTurnId;

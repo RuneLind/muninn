@@ -165,3 +165,8 @@ export function sweptRowFor(result: unknown, relPath: string): Obj | null {
 export function sweptAtOf(result: unknown): string | null {
   return isObj(result) && isObj(result.meta) ? str(result.meta.checkedAt) : null;
 }
+
+/** `meta.jiraSnapshot` of a stored sweep (the newest Jira update the sweep read; "none" when it found none), or null. */
+export function jiraSnapshotOf(result: unknown): string | null {
+  return isObj(result) && isObj(result.meta) ? str(result.meta.jiraSnapshot) : null;
+}

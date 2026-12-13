@@ -47,8 +47,7 @@ import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { resolveWikiRequest, type WikiRegistryEntry } from "../../wiki/registry.ts";
 import { seriesCommitterWarning, seriesSelfCommitBlocker, seriesUncommittedReason } from "../../wiki/series-committer.ts";
 import { statusSweepDepsFor } from "../../wiki/status-sweep/loop.ts";
-import { contentHash, decodedStatusNote } from "../../wiki/status-sweep/page-hash.ts";
-import { OPEN_PLAN_STATUSES } from "../../wiki/status-sweep/run.ts";
+import { currentHalfOf, isStatusListPlan, wikiHasJira } from "../../wiki/status-sweep/status-facts.ts";
 import { sortStatusRows, statusRow, sweptAtOf, sweptRowFor, type StatusListBody } from "../../wiki/status-sweep/status-row.ts";
 import { getWikiIndex, parseFrontmatter, readPlanStatus, type WikiIndex } from "../../wiki/store.ts";
 import { statusDayOfPage } from "../../wiki/status-sweep/status-day.ts";
@@ -122,15 +121,8 @@ export function realPlanStatusDeps(config: Config): PlanStatusDeps {
   };
 }
 
-/** Does the wiki declare a Jira project? The Jira verdicts read only there. */
-export function wikiHasJira(index: Pick<WikiIndex, "readerConfig"> | null): boolean {
-  return (index?.readerConfig?.trackers ?? []).some((t) => t.id === "jira" && t.projects.length > 0);
-}
-
-/** A page the Status list shows, and the only page the write takes: an open plan, `.md`/`.mdx`. */
-export function isStatusListPlan(planStatus: string | null | undefined, relPath: string): boolean {
-  return planStatus != null && OPEN_PLAN_STATUSES.has(planStatus) && /\.mdx?$/i.test(relPath);
-}
+/** Shared with Discuss's status-row facts (`status-facts.ts`), so both read a page alike. */
+export { isStatusListPlan, wikiHasJira };
 
 /** Does the file start with a UTF-8 BOM? `Bun.file().text()` drops it, so the transform never sees it. */
 async function startsWithBom(abs: string): Promise<boolean> {
@@ -160,15 +152,7 @@ export async function statusListFor(entry: WikiRegistryEntry, deps: PlanStatusDe
   const rows = await Promise.all(
     pages.map(async (p) => {
       const text = await deps.readFile(path.join(entry.root, p.relPath));
-      const fm = text === null ? null : parseFrontmatter(text);
-      const cur = {
-        planStatus: fm ? (readPlanStatus(fm) ?? null) : null,
-        statusDate: text === null ? null : statusDayOfPage(text),
-        statusNote: text === null ? null : (decodedStatusNote(text) ?? null),
-        contentHash: text === null ? null : contentHash(text),
-        fileHash: text === null ? null : sha256(text),
-      };
-      return statusRow({ relPath: p.relPath, title: p.title }, cur, sweptRowFor(result, p.relPath), ctx);
+      return statusRow({ relPath: p.relPath, title: p.title }, currentHalfOf(text), sweptRowFor(result, p.relPath), ctx);
     }),
   );
   return { wiki: entry.name, jiraOn, prodClaimOn, lineBehindOn, sweptAt: sweptAtOf(result), rows: sortStatusRows(rows) };

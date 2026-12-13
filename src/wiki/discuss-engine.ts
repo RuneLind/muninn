@@ -116,6 +116,9 @@ import { botWikis, resolveWikiRequest, type WikiRegistryEntry } from "./registry
 import { isReadonlyWikiRoot, wikiNoEgressReason } from "./readonly.ts";
 import { getWikiIndex, parseFrontmatter, readWikiPage, readWikiText, resolveWikiRoot, type WikiIndex } from "./store.ts";
 import { discussToolLine } from "./discuss-tool-line.ts";
+import { statusSweepDepsFor } from "./status-sweep/loop.ts";
+import { statusSweepRunnable } from "./status-sweep/run.ts";
+import { statusFactsFor } from "./status-sweep/status-facts.ts";
 
 /** The Copilot surface (D2): the knowledge server's search for other pages,
  *  and yggdrasil's listing and graph tools. Never `read_source`,
@@ -358,6 +361,9 @@ export interface DiscussEngineDeps {
    *  for the bot; default `researchMcpServer.servesWikiTools`. */
   researchWikiTools?: (botName: string) => boolean;
   planCard?: typeof runPlanCard;
+  /** A `statusRow` turn's facts text (`statusFactsFor` over the stored sweep);
+   *  never throws. Default reads this instance's status-run store and config. */
+  statusFacts?: (page: { wiki: string; relPath: string; title: string; text: string; index: WikiIndex }) => Promise<string>;
   /** A trace turn's mentions payload (PR 6); default `buildMentions` with the
    *  work map's `gh` refresh and this engine's `git`. */
   mentions?: (input: MentionsInput) => Promise<{ ok: true; body: MentionsBody } | { ok: false; error: string }>;
@@ -411,7 +417,7 @@ export function parseDiscussBody(raw: unknown): DiscussBody | string {
     const r = r0!;
     if (typeof r.traceKey !== "string") return "traceKey must be a string";
     if (r.relPath !== undefined && r.relPath !== null) return "send relPath or traceKey, not both";
-    for (const k of ["selection", "before", "after", "atStart", "atEnd", "edge", "heading"]) if (r[k] !== undefined && r[k] !== null) return `a trace turn takes no ${k}`;
+    for (const k of ["selection", "before", "after", "atStart", "atEnd", "edge", "heading", "statusRow"]) if (r[k] !== undefined && r[k] !== null) return `a trace turn takes no ${k}`;
     if (r.mode === "edit") return "a trace turn is an Explore turn: there is no page to edit";
     const key = parseMentionKey(r.traceKey);
     if ("error" in key) return `traceKey: ${key.error}`;
@@ -648,6 +654,17 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
   let gh: GhCheckDeps | undefined;
   // Read-only roots never get here (the egress prologue refuses them), so a miss may start the refresh.
   const defaultMentions = (input: MentionsInput) => buildMentions(input, { git, gh: (gh ??= realGhCheckDeps()), now: Date.now });
+  const defaultStatusFacts: NonNullable<DiscussEngineDeps["statusFacts"]> = (page) =>
+    statusFactsFor(page, {
+      sweepResult: (wiki) => statusSweepDepsFor(config).store.readResult(wiki),
+      prodClaimWikis: config.statusProdClaimWikis,
+      lineBehindWikis: config.statusLineBehindWikis,
+      runOff: (wiki) => {
+        const r = statusSweepRunnable(wiki, statusSweepDepsFor(config));
+        return r.ok ? null : r.reason;
+      },
+      now: Date.now,
+    });
   let inflight = 0;
   /** The model a turn is asked to run on (`discussPlannedModel`). */
   const plannedModel = (p: Prepared): string | null => discussPlannedModel(p.bot, config);
@@ -1107,7 +1124,9 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
         const c = await cardFor(p, earlier, turn.id);
         card = c.card;
         const cardText = card && reach.kind === "readSearch" ? cardForSnapshot(card, p.wikiRoot, reach.wikiSnapshot) : card;
-        const pack = buildContextPack({ wiki: p.wiki, relPath: p.relPath, title: p.title, absPath: pagePath, raw: p.raw, ...packSelection(p.body) });
+        // Rebuilt every turn from the stored sweep and the page as this turn reads it; nothing from the body but the flag.
+        const statusFacts = p.body.statusRow ? await (deps.statusFacts ?? defaultStatusFacts)({ wiki: p.wiki, relPath: p.relPath, title: p.title, text: p.raw, index: p.index }) : null;
+        const pack = buildContextPack({ wiki: p.wiki, relPath: p.relPath, title: p.title, absPath: pagePath, raw: p.raw, ...packSelection(p.body), statusFacts });
         // A question (or its selection) that names a key gets that key's
         // mentions up front, as a trace turn does: no grep, so the answer can stream.
         // Not on an instance that authenticates: there the mentions route 404s,
@@ -1121,7 +1140,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
           if (m.ok && m.body.totalLines > 0) keyMentions = { key, ...keyMentionsSection(p.wiki, m.body) };
           else if (!m.ok) log.warn("discuss turn on {wiki}: the mentions of {key} could not be read ({error}); the turn runs without them", { wiki: p.wiki, key, error: m.error });
         }
-        prompt = renderAgentTurnPrompt({ pack, reach, card: cardText, cardNote: c.note, earlier: history, question: p.body.question, keyMentions });
+        prompt = renderAgentTurnPrompt({ pack, reach, card: cardText, cardNote: c.note, earlier: history, question: p.body.question, mode: p.mode, rules: p.rules, keyMentions });
       }
       const surface: ToolSurface = reach.kind === "readSearch" ? { readSearch: [reach.wikiSnapshot, ...reach.repos.map((r) => r.dir)] } : { mcpTools: reach.tools };
       emit("status", { phase: "model", read: reach.kind === "readSearch" ? { wiki: true, repos: reach.repos.map((r) => r.name), missed: reach.missed.map((m) => m.name) } : { tools: reach.tools } });
@@ -1174,7 +1193,7 @@ export function createDiscussEngine(config: Config, deps: DiscussEngineDeps = {}
       const durationMs = Math.round(performance.now() - t0);
       await store.finish(turn.id, { endState: "done", answer, card, toolCalls, proposedEdit, costUsd: res.costUsd ?? null, durationMs });
       const assistantMessageId = await storeAnswer(p.traceKey !== null ? answer : stripProposedEdit(answer), "done", { model: res.model ?? plannedModel(p), costUsd: res.costUsd ?? null, durationMs });
-      log.info("discuss turn on {wiki} {relPath}: done", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, seq: turn.seq, threadId, mode: p.mode, bot: p.bot.name, connector: p.connector, tools: toolCalls.length, edit: proposedEdit !== null, ms: durationMs });
+      log.info("discuss turn on {wiki} {relPath}: done", { wiki: p.wiki, relPath: p.traceKey ?? p.relPath, traceKey: p.traceKey, turnId: turn.id, seq: turn.seq, threadId, mode: p.mode, bot: p.bot.name, connector: p.connector, tools: toolCalls.length, edit: proposedEdit !== null, statusRow: p.body.statusRow === true, ms: durationMs });
       emit("done", { turnId: turn.id, discussionId: threadId, threadId, assistantMessageId, endState: "done", answer, proposedEdit, toolCalls, costUsd: res.costUsd ?? null, durationMs, model: res.model ?? plannedModel(p) });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

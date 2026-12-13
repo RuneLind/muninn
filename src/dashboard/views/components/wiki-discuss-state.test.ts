@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
+  startsWithPrompt,
   applyDiscussFrame,
   currentTurn,
   discussRunsAs,
@@ -612,4 +613,15 @@ test("every wiki-discuss-* class the card draw code emits has a rule in discussC
   const css = discussCardStyles();
   const missing = [...emitted].filter((c) => !parentStyled.has(c) && !new RegExp(`\\.${c}(?![\\w-])`).test(css));
   expect(missing).toEqual([]);
+});
+
+test("startsWithPrompt: a box keeps the Edit mark of the prompt that put it only while it starts with that prompt (status loop fix round 1 batch 3)", () => {
+  const q = "Can this plan close, or is it behind?";
+  expect(startsWithPrompt(q, q)).toBe(true);
+  expect(startsWithPrompt(`  ${q} Also TEST-11?`, q)).toBe(true);
+  expect(startsWithPrompt("", q)).toBe(false);
+  expect(startsWithPrompt("Is TEST-11 done?", q)).toBe(false);
+  expect(startsWithPrompt("Can this plan close?", q)).toBe(false);
+  // A prompt's trailing space may be edited away.
+  expect(startsWithPrompt("Do this:", "Do this: ")).toBe(true);
 });
