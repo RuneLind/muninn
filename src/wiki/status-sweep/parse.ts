@@ -50,8 +50,8 @@ function nestedError(meta: Record<string, unknown>, key: string): string | null 
 }
 
 /** `meta.facts.searchFailures` as one error (the count and the first key's
- *  message), or null when no search failed. */
-function searchFailuresError(meta: Record<string, unknown>): string | null {
+ *  message), or null when no search failed. The facts text reads it off the stored result too. */
+export function searchFailuresError(meta: Record<string, unknown>): string | null {
   const facts = meta.facts;
   const failures = isObject(facts) && isObject(facts.searchFailures) ? Object.entries(facts.searchFailures) : [];
   const first = failures[0];

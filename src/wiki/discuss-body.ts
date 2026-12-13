@@ -1,6 +1,7 @@
 /**
  * The handoff body Discuss's routes read (`{wiki, relPath, question,
- * selection?, before?, after?, atStart?, atEnd?, edge?, heading?}`), and its
+ * selection?, before?, after?, atStart?, atEnd?, edge?, heading?,
+ * statusRow?}`), and its
  * parser. Below the routes so the Discuss engine (`discuss-engine.ts`) and
  * both of its entry points share one type (Discuss v2, PR 3).
  */
@@ -22,6 +23,10 @@ export interface HandoffBody {
   atEnd?: boolean;
   edge?: "added" | "reordered";
   heading?: string;
+  /** Ask about the page's Status row (mimir plan muninn-wiki-status-loop, PR 5):
+   *  the server builds the row's facts from its stored sweep result. Only the
+   *  flag comes from the browser, never facts text. */
+  statusRow?: boolean;
 }
 
 /** The body, or the 400 message. The bounds are `discuss-bounds.ts`'s, which
@@ -64,6 +69,10 @@ export function parseHandoffBody(raw: unknown): HandoffBody | string {
   if ((before?.length ?? 0) > HANDOFF_CONTEXT_MAX || (after?.length ?? 0) > HANDOFF_CONTEXT_MAX) {
     return `before and after are at most ${HANDOFF_CONTEXT_MAX} characters`;
   }
+  // Facts text is the server's to build: a body that carries some is refused, not quietly dropped.
+  if (b.statusFacts !== undefined) return "statusFacts is built on the server: send statusRow: true";
+  const statusRow = flag("statusRow");
+  if (statusRow === null) return "statusRow must be true or false";
   const atStart = flag("atStart");
   const atEnd = flag("atEnd");
   if (atStart === null || atEnd === null) return "atStart and atEnd must be true or false";
@@ -80,5 +89,6 @@ export function parseHandoffBody(raw: unknown): HandoffBody | string {
     atEnd,
     ...(edge === "added" || edge === "reordered" ? { edge } : {}),
     heading,
+    ...(statusRow ? { statusRow: true } : {}),
   };
 }

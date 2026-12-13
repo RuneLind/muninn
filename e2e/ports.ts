@@ -409,6 +409,10 @@ export const E2E_PORTS = {
   "wiki-work-card-status": 3431,
   // The Your work card's Respond tab (status-loop PR 4): its own muninn with a stored sweep result in a temp HOME and answers in the test database.
   "wiki-work-card-respond": 3432,
+  // A Status row's «Ask» (status-loop PR 5): Discuss on the plan page with the row's facts; a stored sweep in a temp HOME, the fake Messages API.
+  "wiki-status-ask": 3433,
+  // Its read-only instance (MUNINN_WIKI_READONLY): Ask still shows, since Discuss runs there.
+  "wiki-status-ask/readonly": 3434,
   // The quiet header (A): the top bar's «Mer», the status line and «Om siden».
   "wiki-quiet-header": 3261,
   // Answer first (reader calm PR 2): «Oppfølging» under the summary box; no body reading width (D25).

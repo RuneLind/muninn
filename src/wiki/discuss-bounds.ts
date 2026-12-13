@@ -19,6 +19,17 @@ export const HANDOFF_QUESTION_MAX = 2000;
 export const DISCUSS_CONTEXT_KEY_CHARS = 160;
 /** The raw length the route takes for each context string. */
 export const HANDOFF_CONTEXT_MAX = 1000;
+/** The bound on a Status row's facts text the server adds to a Discuss
+ *  turn's pack (`statusRow`, mimir plan muninn-wiki-status-loop, PR 5). */
+export const STATUS_FACTS_MAX = 2000;
+/** A Status row's «Ask» opens the plan page with `&ask=status`: the reader
+ *  opens the page card there with {@link STATUS_ASK_QUESTION} in its box, and
+ *  that page's whole-page turns carry `statusRow: true`. */
+export const STATUS_ASK_PARAM = "ask";
+export const STATUS_ASK_VALUE = "status";
+/** Short enough to read whole in the one-line box at 390 px; what to do about
+ *  a line that is behind is the prompt's facts section's to say. */
+export const STATUS_ASK_QUESTION = "Can this plan close, or is it behind?";
 /** The heading hint's bound. */
 export const HANDOFF_HEADING_MAX = 200;
 /** The whole request body's bound, in bytes: the selection at four UTF-8

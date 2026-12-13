@@ -1,6 +1,7 @@
 import { test, expect, describe, afterEach } from "bun:test";
 import {
   installWikiReadonlyGuard,
+  wikiDiscussRefused,
   wikiReadonlyGuardPlan,
   WIKI_READONLY_BLOCKED_SELECTOR,
   WIKI_READONLY_DISABLED_INPUTS,
@@ -258,5 +259,14 @@ describe("Discuss v3 P3: the card's Edit-turn controls", () => {
       expect(click.prevented).toBe(true);
       expect(reached).not.toContain(`click:${sel}`);
     }
+  });
+});
+
+// Status loop PR 5, fix round 1 batch 4: one rule for Discuss and a Status row's «Ask».
+describe("wikiDiscussRefused", () => {
+  test("a read-only wiki refuses Discuss; a read-only instance does not", () => {
+    expect(wikiDiscussRefused({ __WIKI_READONLY_WIKI__: true })).toBe(true);
+    expect(wikiDiscussRefused({ __WIKI_READONLY__: true })).toBe(false);
+    expect(wikiDiscussRefused({})).toBe(false);
   });
 });

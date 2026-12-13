@@ -1637,7 +1637,13 @@ export function rewordDraft(current: string): string {
 /** Whether the box still starts with «Change the wording»'s prompt (its
  *  trailing space edited or not): a card's Edit-turn mark holds only then. */
 export function startsWithRewordPrompt(text: string): boolean {
-  return text.trimStart().startsWith(DISCUSS_REWORD_PROMPT.trimEnd());
+  return startsWithPrompt(text, DISCUSS_REWORD_PROMPT);
+}
+
+/** Whether the box still starts with `prompt` (its trailing space edited or
+ *  not): the test a card's Edit-turn mark holds by, for the prompt that put it. */
+export function startsWithPrompt(text: string, prompt: string): boolean {
+  return text.trimStart().startsWith(prompt.trimEnd());
 }
 
 /** One line's inline markdown as the reader shows it: a code span's text

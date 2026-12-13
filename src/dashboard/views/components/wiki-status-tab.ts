@@ -3,12 +3,15 @@
  * Pure and DOM-free: `wiki-start-cards.ts` fetches `GET /api/wiki/status`, keeps
  * the row state and sends the writes. One row per open plan: its title (Open the
  * page), its verdicts as chips whose reasons open on demand, its PRs and Jira
- * keys, and four actions: Open the page, Still right, Set status, Copy Jira comment.
+ * keys, and five actions: Open the page, Ask (Discuss on the page, PR 5), Still
+ * right, Set status, Copy Jira comment.
  */
 
 import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
 import { OPEN_PLAN_STATUSES } from "../../../wiki/status-sweep/open-statuses.ts";
+import { nothingBehind } from "../../../wiki/status-sweep/nothing-behind.ts";
 import { escHtml as esc } from "./escape.ts";
+import { STATUS_ASK_PARAM, STATUS_ASK_VALUE } from "../../../wiki/discuss-bounds.ts";
 
 /** What a write or a copy on one row is doing, held by the DOM half. */
 export type StatusRowRun = { phase: "posting" } | { phase: "message"; text: string; tone: "info" | "warn" };
@@ -19,6 +22,9 @@ export interface StatusView {
   open: ReadonlySet<string>;
   /** Write controls render disabled (a read-only instance or wiki). */
   readonly: boolean;
+  /** Ask is left out: Discuss is refused on this wiki (`wikiDiscussRefused`). A read-only
+   *  instance still has Discuss, so Ask stays there though the writes are disabled. */
+  askOff: boolean;
   /** A read of the list is in flight: the rows' hashes may be about to change, so writes wait. */
   reading?: boolean;
   /** Rows whose last write got no answer within the bound: it may have been written, so writes wait for a fresh read. */
@@ -50,6 +56,13 @@ export function statusRowWritable(r: Pick<StatusRow, "relPath" | "planStatus" | 
 /** The statuses Set status offers, the plan lifecycle's. */
 export const SET_STATUS_CHOICES = ["proposed", "ready", "in-flight", "blocked", "shipped", "superseded", "abandoned"] as const;
 
+/** The page's link with `&ask=status` (before any `#`): the reader opens Discuss there about the row. */
+export function statusAskHref(pageHref: string): string {
+  const at = pageHref.indexOf("#");
+  const [base, hash] = at === -1 ? [pageHref, ""] : [pageHref.slice(0, at), pageHref.slice(at)];
+  return `${base}${base.includes("?") ? "&" : "?"}${STATUS_ASK_PARAM}=${STATUS_ASK_VALUE}${hash}`;
+}
+
 const hhmm = (sweptAt: string | null) => (sweptAt && /\d{2}:\d{2}$/.test(sweptAt) ? sweptAt.slice(-5) : null);
 const dm = (d: string | null) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : "?");
 const shortId = (id: string) => id.replace(/^[^#]*\//, "");
@@ -66,7 +79,7 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   if (r.unknown.length) chips.push(`<span class="wiki-st-chip unknown">unknown: ${esc(r.unknown.map((v) => v.label).join(", "))}</span>`);
   if (r.pageChanged) chips.push(`<span class="wiki-st-chip none">page changed since the sweep${hhmm(sweptAt) ? ` at ${esc(hhmm(sweptAt)!)}` : ""}</span>`);
   else if (r.noteChanged) chips.push(`<span class="wiki-st-chip none">status note changed since the sweep</span>`);
-  if (!chips.length) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
+  if (nothingBehind(r)) chips.push(`<span class="wiki-st-chip none">nothing behind</span>`);
   const reasons = [...r.verdicts, ...r.unknown];
   if (!reasons.length) return chips.join("");
   return (
@@ -95,6 +108,8 @@ function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor
     reasons +
     (facts.length ? `<div class="wiki-st-facts">${facts.join("")}</div>` : "") +
     `<div class="wiki-st-acts"><a class="wiki-st-act" href="${href}">Open the page</a>` +
+    // Where the plan page's Discuss is refused (a read-only wiki), Ask has nothing to open.
+    (view.askOff ? "" : `<a class="wiki-st-act" href="${esc(statusAskHref(hrefFor(r.relPath)))}" data-st-ask="${rel}" title="Discuss this plan's status with the wiki agent, on its page">Ask</a>`) +
     `<button type="button" class="wiki-st-act" data-st-still="${rel}"${dis}>Still right</button>` +
     `<select class="wiki-st-act" data-st-set="${rel}" aria-label="Set status"${dis}><option value="" selected>Set status…</option>${options}</select>` +
     (r.jiraComment ? `<button type="button" class="wiki-st-act" data-st-copy="${rel}">Copy Jira comment</button>` : "") +

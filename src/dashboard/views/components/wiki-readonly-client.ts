@@ -330,6 +330,13 @@ export function wikiReadonlyWikiFlag(win: unknown = globalThis): boolean {
   return (win as { __WIKI_READONLY_WIKI__?: unknown })?.__WIKI_READONLY_WIKI__ === true;
 }
 
+/** Is Discuss refused on the open wiki? Only on a read-only wiki (no model
+ *  calls there); a read-only instance still runs Discuss, it only cannot write.
+ *  One rule for the Discuss controls and a Status row's «Ask». */
+export function wikiDiscussRefused(win: unknown = globalThis): boolean {
+  return wikiReadonlyWikiFlag(win);
+}
+
 /** Is the open read-only wiki also in `WIKI_MODEL_ROOTS`? Injected as
  *  `window.__WIKI_MODEL_ALLOWED__`; only ever true beside the per-wiki flag. */
 export function wikiModelAllowedFlag(win: unknown = globalThis): boolean {
