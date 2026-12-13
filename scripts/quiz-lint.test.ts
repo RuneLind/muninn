@@ -104,7 +104,7 @@ describe("quiz-lint", () => {
     expect((await run(path.join(base, "nope"))).code).toBe(2);
   });
 
-  test("D4: a bank under the wiki root is refused — exit 2; one in a dot-folder of the root lints", async () => {
+  test("D4: a bank under the wiki root is refused — exit 2; a dot-folder of the root too (no mirror on a laptop)", async () => {
     await mkdir(path.join(wiki, "bank"), { recursive: true });
     await writeFile(path.join(wiki, "bank", "harbour.md"), quizBankFile([quizBlock({ id: "a" })]));
     const inside = await run(path.join(wiki, "bank"));
@@ -113,7 +113,7 @@ describe("quiz-lint", () => {
     expect(await lintQuizBank(path.join(wiki, "bank"), wiki)).toEqual({ unreadable: expect.stringContaining("inside a wiki root") });
     await mkdir(path.join(wiki, ".quiz"), { recursive: true });
     await writeFile(path.join(wiki, ".quiz", "harbour.md"), quizBankFile([quizBlock({ id: "a" })]));
-    expect(await lintQuizBank(path.join(wiki, ".quiz"), wiki)).toMatchObject({ questions: 1 });
+    expect(await lintQuizBank(path.join(wiki, ".quiz"), wiki)).toEqual({ unreadable: expect.stringContaining("inside a wiki root") });
     await rm(path.join(wiki, "bank"), { recursive: true });
     await rm(path.join(wiki, ".quiz"), { recursive: true });
   });

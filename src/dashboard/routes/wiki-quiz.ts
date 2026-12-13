@@ -25,14 +25,15 @@
  * server.
  */
 import type { Hono } from "hono";
-import { resolveServingProfile, resolveWikiAnswerConfig, resolveWikiQuizBanks, type Config } from "../../config.ts";
+import { resolveServingProfile, resolveWikiAnswerConfig, resolveWikiBucketMirrorConfig, resolveWikiQuizBanks, type Config } from "../../config.ts";
 import { sessionIdentity } from "../../auth/guard.ts";
 import { authMode } from "../../auth/policy.ts";
 import { viewerGroupKeys } from "../../format/question.ts";
 import { getLog } from "../../logging.ts";
 import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, questionsForViewer } from "../../wiki/quiz/evaluate.ts";
-import { quizBankPlacementProblem, readQuizBank, readRestsOnPage } from "../../wiki/quiz/read.ts";
+import { quizBankPlacementProblem } from "../../wiki/quiz/placement.ts";
+import { readQuizBank, readRestsOnPage } from "../../wiki/quiz/read.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import { resolveReadRequest } from "./wiki-read-scope.ts";
@@ -58,7 +59,8 @@ export function registerWikiQuizRoutes(app: Hono, config: Config): void {
     if (!dir) return c.json({ state: "none", wiki: entry.name });
     // D4, checked per request against the whole registry, since it can change at runtime.
     const roots = [resolveWikiRoot(entry.root), ...getWikiRegistry().map((e) => resolveWikiRoot(e.root))];
-    const misplaced = quizBankPlacementProblem(dir, roots);
+    const mirrorRoots = (config.wikiBucketMirrors ?? resolveWikiBucketMirrorConfig()).mirrors.map((m) => m.root);
+    const misplaced = quizBankPlacementProblem(dir, roots, mirrorRoots);
     if (misplaced) return c.json({ state: "error", wiki: entry.name, error: misplaced });
     try {
       const root = resolveWikiRoot(entry.root);

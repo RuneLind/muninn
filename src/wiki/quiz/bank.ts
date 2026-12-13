@@ -117,6 +117,9 @@ export interface ParsedBankFile {
  *  backticks or tildes, then the info string (`quiz` for a quiz block). */
 const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const QUIZ_INFO = /^[ \t]*quiz[ \t]*$/;
+/** An HTML comment block (CommonMark type 2) opens on a line whose first
+ *  non-space text is `<!--` and runs to the line holding `-->`. */
+const OPEN_COMMENT = /^[ \t]*<!--/;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const nonEmpty = (v: unknown): string | undefined => {
@@ -250,12 +253,24 @@ function readBlock(doc: unknown, file: string, line: number): QuizQuestion | Qui
  *  unclosed opener stays prose): a fence of N backticks or tildes closes only
  *  on the same character, N or more, so a `quiz` example inside a
  *  ````markdown fence is text, and an outer fence never closed runs to the end
- *  of the file. Ids are not checked across files here: {@link parseBank} does
+ *  of the file. A block inside an HTML comment (`<!--` opening a line,
+ *  outside a fence) is skipped. Ids are not checked across files here: {@link parseBank} does
  *  that. */
 export function parseBankFile(file: string, text: string): ParsedBankFile {
   const out: ParsedBankFile = { questions: [], problems: [] };
   const lines = text.replace(/^﻿/, "").split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
+    const comment = OPEN_COMMENT.exec(lines[i]!);
+    if (comment) {
+      // A commented-out block is not a question: skip to the line holding `-->`.
+      let end = i;
+      if (!lines[i]!.slice(comment[0].length).includes("-->")) {
+        end = i + 1;
+        while (end < lines.length && !lines[end]!.includes("-->")) end++;
+      }
+      i = end;
+      continue;
+    }
     const open = OPEN_FENCE.exec(lines[i]!);
     if (!open) continue;
     const fence = open[1]!;

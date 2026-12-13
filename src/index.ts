@@ -33,7 +33,7 @@ import { auditMcpAdapters } from "./startup/adapter-audit.ts";
 import { installUncaughtBackstop } from "./startup/uncaught-backstop.ts";
 import { isReadonlyWikiRoot, isWikiReadonly, refusedModelWikiRoots, WIKI_MODEL_ROOTS_ENV, WIKI_READONLY_ENV } from "./wiki/readonly.ts";
 import { getWikiRegistry } from "./wiki/registry-memo.ts";
-import { quizBankPlacementProblem } from "./wiki/quiz/read.ts";
+import { quizBankPlacementProblem } from "./wiki/quiz/placement.ts";
 import { botWikis } from "./wiki/registry.ts";
 import { AuthConfigError, resolveAuthConfig, isAuthenticatingMode, type AuthConfig } from "./auth/mode.ts";
 import { createAuthMiddleware } from "./auth/middleware.ts";
@@ -329,7 +329,7 @@ if (config.wikiQuizBanks.byWiki.size) {
   try {
     const roots = getWikiRegistry().map((e) => e.root);
     for (const [wiki, dir] of config.wikiQuizBanks.byWiki) {
-      const problem = quizBankPlacementProblem(dir, roots);
+      const problem = quizBankPlacementProblem(dir, roots, config.wikiBucketMirrors.mirrors.map((m) => m.root));
       if (problem) log.warn("WIKI_QUIZ_BANKS {wiki}: {problem}; the quiz is not served", { wiki, problem });
     }
   } catch (err) {

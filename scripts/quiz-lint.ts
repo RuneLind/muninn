@@ -24,7 +24,8 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { quoteOccurs } from "../src/wiki/quiz/normalise.ts";
-import { quizBankPlacementProblem, readQuizBank, readRestsOnPage, unpublishedPageReason } from "../src/wiki/quiz/read.ts";
+import { quizBankPlacementProblem } from "../src/wiki/quiz/placement.ts";
+import { readQuizBank, readRestsOnPage, unpublishedPageReason } from "../src/wiki/quiz/read.ts";
 
 export interface QuizLintFinding {
   level: "error" | "warning";

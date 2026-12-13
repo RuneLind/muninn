@@ -105,6 +105,27 @@ describe("parseBankFile", () => {
     expect(one(quizBlock({ id: "a" }).replace("  quote: ferries pay the full fee\n", "")).problems[0]!.message).toBe("confluence.status utdatert needs a quote");
     expect(one(quizBlock({ id: "b" }).replace("https://example.org/tariff", "javascript:alert(1)")).problems[0]!.message).toBe("source 2: url must be http(s)");
   });
+
+  test("a quiz block inside an HTML comment is not a question; later blocks keep their lines", () => {
+    const broken = "```quiz\nid: broken\naudience: : fag\n```";
+    const text = quizBankFile([`<!-- parked\n${quizBlock({ id: "parked" })}\n-->`, quizBlock({ id: "live" }), broken]);
+    const lines = text.split("\n");
+    const liveLine = lines.indexOf("id: live"); // the fence is the line before: 1-based, that is this index
+    const brokenLine = lines.indexOf("id: broken") + 2; // 1-based line of "audience: : fag"
+    const { questions, problems } = parseBankFile("harbour.md", text);
+    expect(questions.map((q) => [q.id, q.line])).toEqual([["live", liveLine]]);
+    expect(problems.map((p) => p.line)).toEqual([brokenLine]);
+    // A one-line comment and an indented opener close on the line holding `-->`.
+    const inline = quizBankFile([`  <!-- a note -->`, quizBlock({ id: "after" })]);
+    expect(parseBankFile("h.md", inline).questions.map((q) => q.id)).toEqual(["after"]);
+  });
+
+  test("`<!--` inside a live fence is content, not a comment start", () => {
+    const withMarker = quizBlock({ id: "first", extra: "code_note: |\n  <!-- not a comment" });
+    const { questions, problems } = parseBankFile("h.md", quizBankFile([withMarker, quizBlock({ id: "second" })]));
+    expect(problems).toEqual([]);
+    expect(questions.map((q) => q.id)).toEqual(["first", "second"]);
+  });
 });
 
 describe("parseBank", () => {

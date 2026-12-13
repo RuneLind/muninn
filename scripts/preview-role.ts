@@ -41,7 +41,7 @@ import { constants as osConstants, tmpdir } from "node:os";
 import path from "node:path";
 import { e2eEnv } from "../e2e/e2e-env.ts";
 import { parseRoleKeys } from "../src/format/lane-roles.ts";
-import { quizBankPlacementProblem } from "../src/wiki/quiz/read.ts";
+import { quizBankPlacementProblem } from "../src/wiki/quiz/placement.ts";
 import { TEST_DATABASE_URL } from "../src/test/test-db-url.ts";
 
 export const PREVIEW_DEFAULT_PORT = 3013;

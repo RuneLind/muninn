@@ -36,7 +36,7 @@ let bank = "";
 let prevExtra: string | undefined;
 let prevDir: string | undefined;
 
-function appFor(opts: { profile?: "default" | "nais"; owner?: string; groups?: Record<string, string[]>; banks?: Record<string, string> } = {}): Hono {
+function appFor(opts: { profile?: "default" | "nais"; owner?: string; groups?: Record<string, string[]>; banks?: Record<string, string>; mirrors?: string[] } = {}): Hono {
   const app = new Hono();
   const config = {
     profile: opts.profile ?? "default",
@@ -47,6 +47,7 @@ function appFor(opts: { profile?: "default" | "nais"; owner?: string; groups?: R
       groups: new Map(Object.entries(opts.groups ?? {}).map(([k, v]) => [k, new Set(v)])),
     },
     wikiQuizBanks: { byWiki: new Map(Object.entries(opts.banks ?? { rowiki: bank, rwwiki: bank })), warnings: [] },
+    wikiBucketMirrors: { mirrors: (opts.mirrors ?? []).map((root) => ({ bucket: "b", prefix: "", root })) },
   } as unknown as Config;
   registerWikiReadRoutes(app, config, provenanceCtx);
   return app;
@@ -169,10 +170,12 @@ describe("GET /api/wiki/quiz", () => {
     }
   });
 
-  test("D4: a bank in a dot-folder directly below the root, or beside the root, is served", async () => {
+  test("D4: a bank beside the root, or in a dot-folder directly below a bucket-mirror root, is served", async () => {
     const dotted = path.join(ro, ".quiz");
     await cp(bank, dotted, { recursive: true });
-    const res = await get(appFor({ banks: { rowiki: dotted } }), "rowiki");
+    // A plain root's `.quiz` is inside a git-tracked wiki: refused.
+    expect((await get(appFor({ banks: { rowiki: dotted } }), "rowiki")).body).toMatchObject({ state: "error", error: expect.stringContaining("inside a wiki root") });
+    const res = await get(appFor({ banks: { rowiki: dotted }, mirrors: [ro] }), "rowiki");
     expect(res.body.state).toBe("ok");
     expect(res.body.questions!.map((q) => q.id)).toEqual(["confirmed"]);
     expect((await get(appFor({ banks: { rowiki: bank } }), "rowiki")).body.state).toBe("ok");
