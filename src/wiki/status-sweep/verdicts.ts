@@ -19,15 +19,41 @@
  * | Jira task done | current status as above; swept: no own key, a `fallback` key, done | Jira off |
  * | A line is behind | swept `line-says` flags | hidden once the content hash changed |
  * | Prod claim to check | swept `prod-claim` flags | off unless the wiki is opted in; hidden once the status note changed |
- * | Jira is behind | swept: an own key not done, last changed before the newest merge | Jira off |
- * | Facts moved | swept merge days (and, Jira on, own keys' change days) vs the current `status_date` | — |
- * | PR not on the page | swept `untracked[]`: merged, its title carries an own key's number | Jira off; hidden once the content hash changed |
+ * | Jira is behind | rule J below | Jira off |
+ * | Facts moved | rule F below | — |
+ * | PR not on the page | rule P below | Jira off; hidden once the content hash changed |
  * | Quiet | current status in-flight, `status_date` over 30 days old, no other verdict | — |
  *
  * «Done» is «Ferdig», «Lukket» or «Produksjonsatt»; a key the snapshot lacks
  * has status `?`. A swept field a verdict needs that is missing or of another
  * type makes that verdict `unknown`, never «nothing behind». A plan with no
  * swept row is «not swept yet» and gets no verdict, Quiet included.
+ *
+ * A merged PR counts for an own key ({@link prCountsFor}, shared with the Copy
+ * Jira comment): with one own key, every merged PR; with two or more, a PR whose
+ * title carries the key (`titleCarriesKey`); a title carrying no own key counts
+ * for none, and a PR with no title «might» count for each.
+ *
+ * Rule J, «Jira is behind», checked in this order (first match decides):
+ * 1. Jira off → off. 2. No Jira rows → unknown. 3. No own key → no.
+ * 4. No PR list, or a merged PR with no merge day → unknown.
+ * 5. Per own key: skip it when no merged PR counts or might count for it; its
+ *    status missing or `?` → unknown for it; done → skip; no change day →
+ *    unknown for it; changed before the newest PR that counts for it → behind;
+ *    else changed before a PR that might count → unknown for it.
+ * 6. Any key behind → yes; else any key unknown → unknown; else no.
+ *
+ * Rule F, «Facts moved»: 1. No PR list, or a merged PR with no merge day →
+ * unknown. 2. Jira on: no Jira rows → unknown; an own key not `?` with no change
+ * day → unknown. 3. The events: merge days, and (Jira on) own keys' change days
+ * (`?` keys skipped). None → no, whatever the date. 4. No `status_date` →
+ * unknown. 5. An event after `status_date` → yes; else no.
+ *
+ * Rule P, «PR not on the page»: 1. Jira off → off. 2. No Jira rows, or no
+ * `untracked` list → unknown. 3. No own key → no. 4. A merged `untracked` PR
+ * whose title carries an own key → (no content hash → unknown; hash changed →
+ * hidden; else yes). 5. No flags list → unknown. 6. A `search-failed` flag for an
+ * own key → unknown, naming the key. 7. Else no.
  */
 
 export const VERDICT_IDS = ["close-plan", "jira-done", "line-behind", "prod-claim", "jira-behind", "facts-moved", "pr-not-on-page", "quiet"] as const;
@@ -111,6 +137,7 @@ interface JiraRow {
 interface MergedPr {
   id: string;
   mergedDay: string;
+  title: string | null;
 }
 
 /** The swept Jira rows, or null when the field is missing or not a list of keyed rows. */
@@ -133,7 +160,7 @@ function mergedPrs(swept: Obj): MergedPr[] | { unknown: string } {
     const id = str(p.repo) && (typeof p.number === "number" || typeof p.number === "string") ? shortPr(p.repo as string, p.number as number) : "a PR";
     const d = day(str(p.mergedAt));
     if (!d) return { unknown: `${id} is merged with no merge day` };
-    out.push({ id, mergedDay: d });
+    out.push({ id, mergedDay: d, title: str(p.title) });
   }
   return out;
 }
@@ -145,6 +172,13 @@ const statusWords = (r: JiraRow) => `${r.key} «${r.status}»`;
 export function titleCarriesKey(title: string, key: string): boolean {
   const n = key.match(/-(\d+)$/)?.[1];
   return !!n && new RegExp(`(?<![0-9A-Za-z_])${n}(?![0-9A-Za-z_])`).test(title);
+}
+
+/** Does a merged PR count for own key `key`, of `ownCount` own keys? The header's attribution rule. */
+export function prCountsFor(title: string | null, key: string, ownCount: number): "yes" | "no" | "maybe" {
+  if (ownCount === 1) return "yes";
+  if (title === null) return "maybe";
+  return titleCarriesKey(title, key) ? "yes" : "no";
 }
 
 /** The swept flags of one kind, or null when the field is missing. */
@@ -256,11 +290,13 @@ export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: Dec
     if (!own.length) return { kind: "no" };
     const merged = mergedPrs(swept);
     if ("unknown" in merged) return { kind: "unknown", reason: merged.unknown };
-    if (!merged.length) return { kind: "no" };
-    const newest = merged.reduce((a, b) => (b.mergedDay > a.mergedDay ? b : a));
     let unknown: string | null = null;
     const behind: string[] = [];
     for (const r of own) {
+      const counts = (p: MergedPr) => prCountsFor(p.title, r.key, own.length);
+      const mine = merged.filter((p) => counts(p) === "yes");
+      const maybe = merged.filter((p) => counts(p) === "maybe");
+      if (!mine.length && !maybe.length) continue;
       if (r.status === null || r.status === NOT_IN_SNAPSHOT) {
         unknown ??= `${r.key} ${r.status === null ? "has no status in the sweep" : "is not in the Jira snapshot"}`;
         continue;
@@ -270,25 +306,30 @@ export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: Dec
         unknown ??= `${r.key} has no last-changed day`;
         continue;
       }
-      if (r.changed < newest.mergedDay) behind.push(`${statusWords(r)} last changed ${r.changed}`);
+      const newest = mine.reduce<MergedPr | null>((a, b) => (!a || b.mergedDay > a.mergedDay ? b : a), null);
+      const untitled = maybe.find((p) => r.changed! < p.mergedDay);
+      if (newest && r.changed < newest.mergedDay) behind.push(`${statusWords(r)} last changed ${r.changed}, before ${newest.id} merged ${newest.mergedDay}`);
+      else if (untitled) unknown ??= `${untitled.id} has no title to tell which own key it is for`;
     }
-    if (behind.length) return { kind: "yes", reason: `${behind.join("; ")}, before ${newest.id} merged ${newest.mergedDay}` };
+    if (behind.length) return { kind: "yes", reason: behind.join("; ") };
     return unknown ? { kind: "unknown", reason: unknown } : { kind: "no" };
   },
   "facts-moved": ({ swept, cur, ctx }) => {
-    if (!cur.statusDate) return { kind: "unknown", reason: "the page has no status_date" };
     const merged = mergedPrs(swept);
     if ("unknown" in merged) return { kind: "unknown", reason: merged.unknown };
-    const after = merged.filter((p) => p.mergedDay > cur.statusDate!).map((p) => `${p.id} merged ${p.mergedDay}`);
+    const events = merged.map((p) => ({ day: p.mergedDay, what: `${p.id} merged ${p.mergedDay}` }));
     if (ctx.jiraOn) {
       const rows = jiraRows(swept);
       if (!rows) return { kind: "unknown", reason: "the sweep kept no Jira rows" };
       for (const r of ownRows(rows)) {
         if (r.status === NOT_IN_SNAPSHOT) continue;
         if (!r.changed) return { kind: "unknown", reason: `${r.key} has no last-changed day` };
-        if (r.changed > cur.statusDate) after.push(`${r.key} changed ${r.changed}`);
+        events.push({ day: r.changed, what: `${r.key} changed ${r.changed}` });
       }
     }
+    if (!events.length) return { kind: "no" };
+    if (!cur.statusDate) return { kind: "unknown", reason: `the page has no status_date to compare ${events[0]!.what} with` };
+    const after = events.filter((e) => e.day > cur.statusDate!).map((e) => e.what);
     if (!after.length) return { kind: "no" };
     const shown = after.slice(0, 3).join(", ") + (after.length > 3 ? ` and ${after.length - 3} more` : "");
     return { kind: "yes", reason: `${shown}, after status_date ${cur.statusDate}` };
@@ -307,7 +348,12 @@ export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: Dec
       const key = own.find((r) => titleCarriesKey(title, r.key));
       if (key && str(u.repo)) hits.push(`${shortPr(u.repo as string, u.number as number)} names ${key.key}`);
     }
-    if (!hits.length) return { kind: "no" };
+    if (!hits.length) {
+      const failedFlags = flagsOf(swept, "search-failed");
+      if (!failedFlags) return { kind: "unknown", reason: "the sweep kept no flags" };
+      const failed = own.filter((r) => failedFlags.some((f) => f.key === r.key)).map((r) => r.key);
+      return failed.length ? { kind: "unknown", reason: `the PR search for ${failed.join(", ")} failed` } : { kind: "no" };
+    }
     const changed = pageChanged(swept, cur);
     if (changed === null) return { kind: "unknown", reason: "no content hash to tell whether the page changed since the sweep" };
     if (changed) return { kind: "hidden", by: "page" };

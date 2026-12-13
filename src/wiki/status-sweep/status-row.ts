@@ -5,12 +5,14 @@
  * Pure; the route reads the files and calls {@link statusRow}.
  */
 
-import { DONE_STATUSES, OWN_SOURCES, planVerdicts, shortPrId, type CurrentHalf, type Verdict, type VerdictContext } from "./verdicts.ts";
+import { DONE_STATUSES, OWN_SOURCES, planVerdicts, prCountsFor, shortPrId, type CurrentHalf, type Verdict, type VerdictContext } from "./verdicts.ts";
 
 export interface StatusPr {
   /** `owner/repo#n`. */
   id: string;
   url: string | null;
+  /** Which own key it counts for (`prCountsFor`). */
+  title: string | null;
   state: string;
   mergedDay: string | null;
   /** The first published release that holds it. */
@@ -72,6 +74,7 @@ export function sweptPrs(swept: unknown): StatusPr[] {
     return [{
       id: `${p.repo}#${p.number}`,
       url: str(p.url),
+      title: str(p.title),
       state: str(p.state) ?? "?",
       mergedDay: day(p.mergedAt),
       release: first,
@@ -102,16 +105,18 @@ function releaseWords(p: StatusPr): string {
 
 /**
  * The Copy Jira comment (a fixed template, no model): the plan's title, then
- * per own key that has PRs merged after it last changed, those PRs with their
+ * per own key that has PRs merged after it last changed (counted by
+ * `prCountsFor`; one that only might count is left out), those PRs with their
  * merge day and whether a release holds them. Norwegian, as the Jira it is
  * pasted into. Null when no own key has such a PR.
  */
 export function jiraCommentText(title: string, prs: readonly StatusPr[], jira: readonly StatusJira[]): string | null {
   const merged = prs.filter((p) => p.state === "MERGED" && p.mergedDay);
   const blocks: string[] = [];
+  const ownCount = jira.filter((k) => k.own).length;
   for (const k of jira) {
     if (!k.own || !k.changedDay || DONE_STATUSES.has(k.status)) continue;
-    const since = merged.filter((p) => p.mergedDay! > k.changedDay!).sort((a, b) => a.mergedDay!.localeCompare(b.mergedDay!));
+    const since = merged.filter((p) => p.mergedDay! > k.changedDay! && prCountsFor(p.title, k.key, ownCount) === "yes").sort((a, b) => a.mergedDay!.localeCompare(b.mergedDay!));
     if (!since.length) continue;
     const lines = since.map((p) => `- ${shortPrId(p.id).replace("#", " #")}, merget ${norDay(p.mergedDay!)}, ${releaseWords(p)}`);
     blocks.push(`${k.key}: merget siden saken sist ble endret (${norDay(k.changedDay)}):\n${lines.join("\n")}`);

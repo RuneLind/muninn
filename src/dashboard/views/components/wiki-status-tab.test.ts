@@ -10,7 +10,9 @@ import { statusTabHtml, statusWriteText, type StatusView } from "./wiki-status-t
 const fixture = (await Bun.file(path.join(import.meta.dir, "../../../wiki/__fixtures__/status-sweep-output.json")).json()) as { report: Record<string, unknown>[] };
 const KODE = { jiraOn: true, prodClaimOn: false, today: "2026-12-12" };
 function rowOf(page: string, over: Partial<StatusRow> = {}): StatusRow {
-  const r = fixture.report.find((x) => x.page === `plans/${page}.mdx`)!;
+  const r = structuredClone(fixture.report.find((x) => x.page === `plans/${page}.mdx`)!);
+  // two-own-keys' one PR carries both keys here, so it counts for TEST-102 too (two own keys: by title).
+  if (page === "two-own-keys") for (const p of r.prs as Record<string, unknown>[]) p.title = "TEST-101/TEST-102: both parts";
   const cur = { planStatus: r.plan_status as string, statusDate: r.status_date as string, statusNote: (r.status_note as string) ?? null, contentHash: r.contentHash as string, fileHash: "h-" + page };
   return { ...statusRow({ relPath: `plans/${page}.mdx`, title: r.title as string }, cur, r, KODE), ...over };
 }

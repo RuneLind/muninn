@@ -48,6 +48,8 @@ async function setup(opts: { jira?: boolean; prodClaim?: string[]; result?: unkn
   await writeFile(path.join(root, "plans/shipped.mdx"), SHIPPED);
   if (opts.jira) await writeFile(path.join(root, ".wiki-reader.json"), JSON.stringify({ trackers: [{ id: "jira", projects: ["TEST"] }] }));
   const fx = JSON.parse(await readFile(FIXTURE, "utf8")) as { meta: Record<string, unknown>; report: Record<string, unknown>[] };
+  // two-own-keys' one PR carries both keys here, so it counts for TEST-102 too (two own keys: by title).
+  for (const p of (fx.report.find((r) => r.page === "plans/two-own-keys.mdx")!.prs as Record<string, unknown>[])) p.title = "TEST-101/TEST-102: both parts";
   const pick = (page: string, text: string) => ({ ...fx.report.find((r) => r.page === page)!, contentHash: contentHash(text) });
   const result = opts.result !== undefined ? opts.result : { ...fx, report: [pick("plans/line-says.mdx", LINE_SAYS), pick("plans/two-own-keys.mdx", TWO_KEYS)] };
   const commits: Commits = { warning: null, blocker: null, commitResult: { committed: true } as CommitWikiResult, calls: [], ...opts.commits };

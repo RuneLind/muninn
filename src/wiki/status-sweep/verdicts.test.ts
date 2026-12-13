@@ -81,8 +81,11 @@ describe("one test per table row", () => {
     const v = planVerdicts(r, asSwept(r), KODE).verdicts.find((x) => x.id === "prod-claim")!;
     expect(v.reason).toContain("app#17");
   });
-  test("Jira is behind: an own key not done, last changed before the newest merge", () => {
+  test("Jira is behind: an own key not done, last changed before the newest merge that counts for it", () => {
     const r = row("two-own-keys");
+    // Two own keys: app#11 («TEST-101: first part») counts for TEST-101 only.
+    expect(ids(r)).not.toContain("jira-behind");
+    (r.prs as Row[])[0]!.title = "TEST-102: second part";
     const v = planVerdicts(r, asSwept(r), KODE).verdicts.find((x) => x.id === "jira-behind")!;
     expect(v.reason).toBe("TEST-102 «Under utvikling» last changed 2026-11-25, before app#11 merged 2026-12-03");
     jiraRow(r, "TEST-102").updated = "2026-12-04T10:00:00";
@@ -215,7 +218,7 @@ describe("the two halves, on a real page text", () => {
 describe("the row around the verdicts", () => {
   test("the facts summary: PRs with merge day and release, own and fallback keys with status and change day", () => {
     const r = row("two-own-keys");
-    expect(sweptPrs(r)).toEqual([{ id: "example/app#11", url: "https://github.com/example/app/pull/11", state: "MERGED", mergedDay: "2026-12-03", release: "26.338.1", inProd: true }]);
+    expect(sweptPrs(r)).toEqual([{ id: "example/app#11", url: "https://github.com/example/app/pull/11", title: "TEST-101: first part", state: "MERGED", mergedDay: "2026-12-03", release: "26.338.1", inProd: true }]);
     expect(sweptJira(r)).toEqual([
       { key: "TEST-101", status: "Ferdig", changedDay: "2026-11-20", own: true },
       { key: "TEST-102", status: "Under utvikling", changedDay: "2026-11-25", own: true },
@@ -224,6 +227,8 @@ describe("the row around the verdicts", () => {
   });
   test("Copy Jira comment: the PRs merged since an open own key last changed, with release words", () => {
     const r = row("two-own-keys");
+    expect(jiraCommentText("Two own keys", sweptPrs(r), sweptJira(r))).toBeNull(); // app#11 carries TEST-101 only
+    (r.prs as Row[])[0]!.title = "TEST-101/TEST-102: both parts";
     expect(jiraCommentText("Two own keys", sweptPrs(r), sweptJira(r))).toBe(
       "Two own keys\n\nTEST-102: merget siden saken sist ble endret (25.11.2026):\n- app #11, merget 03.12.2026, i release 26.338.1",
     );
