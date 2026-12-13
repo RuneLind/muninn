@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { configure, reset, type LogRecord } from "@logtape/logtape";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -571,6 +572,82 @@ describe("BucketMirror.pollOnce against a fake GCS", () => {
     expect(await m.pollOnce()).toMatchObject({ downloaded: 1, deleted: 1 });
     expect(existsSync(path.join(root, "a.md"))).toBe(false);
     expect(await read("c.md")).toBe("c");
+  });
+
+  // The guard counts PAGES only: a data file a page reads is not a page either.
+  test("the guard refuses a listing that drops every page while a data file survives", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set("b.md", { generation: 1, body: "b" });
+    objects.set("a.csv", { generation: 1, body: "x" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.delete("b.md");
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+    expect(await read("a.md")).toBe("a");
+    expect(await read("b.md")).toBe("b");
+  });
+
+  test("the guard refuses a listing that drops every page and adds only a data file", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set("b.md", { generation: 1, body: "b" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.clear();
+    objects.set("z.csv", { generation: 1, body: "x" });
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, downloaded: 0, massDeleteRefused: true });
+    expect(await read("a.md")).toBe("a");
+    expect(await read("b.md")).toBe("b");
+    expect(existsSync(path.join(root, "z.csv"))).toBe(false);
+  });
+
+  test("the guard's warn names the pages it would delete, not the manifest size", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set("concepts/b.md", { generation: 1, body: "b" });
+    objects.set(".quiz/q1.md", { generation: 1, body: "q1" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.delete("concepts/b.md");
+    const records: LogRecord[] = [];
+    await configure({
+      sinks: { capture: (r: LogRecord) => records.push(r) },
+      loggers: [{ category: ["muninn"], sinks: ["capture"], lowestLevel: "debug" }],
+      reset: true,
+    });
+    try {
+      expect(await m.pollOnce()).toMatchObject({ massDeleteRefused: true });
+    } finally {
+      await reset();
+    }
+    const warn = records.find((r) => r.level === "warning" && r.message.join("").includes("refused, local copy kept"));
+    expect(warn).toBeDefined();
+    const text = warn!.message.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join("");
+    expect(text).toContain("would delete all 2 mirrored page(s)");
+    expect(text).toContain("1 other file(s) kept");
+    expect(text).not.toContain(" 3 ");
+  });
+
+  // A manifest with no page falls back to the whole-manifest rule.
+  test("the guard refuses an empty listing over a manifest holding only the .quiz/ bank", async () => {
+    objects.set(".quiz/a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/b.md", { generation: 1, body: "b" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.clear();
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+    expect(await read(".quiz/a.md")).toBe("a");
+  });
+
+  test("the guard refuses dropping every page while a .quiz/ file is updated", async () => {
+    objects.set("a.md", { generation: 1, body: "a" });
+    objects.set(".quiz/q.md", { generation: 1, body: "q" });
+    const m = mirror();
+    await m.pollOnce();
+    objects.delete("a.md");
+    objects.set(".quiz/q.md", { generation: 2, body: "q2" });
+    expect(await m.pollOnce()).toMatchObject({ deleted: 0, massDeleteRefused: true });
+    expect(await read("a.md")).toBe("a");
   });
 
   test("restart over a root holding .quiz/a.md keeps it while listed and deletes it once the bucket drops it", async () => {

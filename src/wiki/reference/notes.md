@@ -4823,11 +4823,15 @@ Invariants:
   upload) fails the download and keeps the old copy; the publish script never
   produces one.
 - **A failed or empty listing never mass-deletes.** A failed list throws before
-  any write. A listing that would delete every mirrored file and write none is
-  refused with a warn and the copy kept. The guard counts pages and data files
-  only: a listing that drops every page but keeps `.quiz/` or a root hidden
-  file is refused too. It catches only TOTAL deletion; a listing that drops
-  most files still runs.
+  any write. The guard counts pages only (`.md`, `.mdx`, `.html` outside a
+  hidden segment): a listing that would delete every mirrored page and lists
+  no page is refused with a warn naming the page count, and the copy kept,
+  whatever data file, `.quiz/` file or root hidden file it keeps, adds or
+  updates. A full rename (every old page dropped, new pages listed) runs. A
+  manifest with no page (data files or the `.quiz/` bank only) falls back to
+  the whole manifest: a listing that would delete every file and write none is
+  refused. It catches only TOTAL deletion; a listing that drops most pages
+  still runs.
 - **Purging a mirror**: remove every object from the bucket, then start a new
   pod (a fresh `emptyDir`); on a laptop, stop muninn, delete the root, start it.
   Never delete the root's dotfiles under a running process: without the

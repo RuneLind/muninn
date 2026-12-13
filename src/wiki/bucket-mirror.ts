@@ -136,10 +136,10 @@ export function validateMirrorRelPath(rel: string): RelPathResult {
   return { relPath: rel };
 }
 
-/** A page or data file, the set the wiki scan sees: no hidden segment. The
+/** A page the reader serves: a page extension and no hidden segment. The
  *  mirror admits hidden paths only at the root (its files and `.quiz/`). */
-function isPageOrDataRel(rel: string): boolean {
-  return !rel.split("/").some((s) => s.startsWith("."));
+function isPageRel(rel: string): boolean {
+  return PAGE_EXTENSIONS.has(pageFileExtension(rel)) && !rel.split("/").some((s) => s.startsWith("."));
 }
 
 /** Map a GCS object name under `prefix` to a local relPath, or refuse it. */
@@ -814,21 +814,35 @@ export class BucketMirror {
     // A listing that would empty the wiki is far likelier a wrong prefix, an
     // `rm -r` or a proxy answering `{}` than an intended purge: keep the copy.
     // Only TOTAL deletion is caught; a listing that drops most files still runs.
-    // It counts pages and data files only: a root hidden file or the `.quiz/`
-    // bank that survives a page purge must not let the purge through.
-    const managedPages = [...this.manifest.keys()].filter(isPageOrDataRel);
-    const allPagesGo = managedPages.length > 0
-      ? toDelete.filter(isPageOrDataRel).length === managedPages.length && !wanted.some((w) => isPageOrDataRel(w.rel))
+    // It counts pages only: a data file, a root hidden file or the `.quiz/`
+    // bank that survives a page purge must not let the purge through. A
+    // manifest with no page falls back to the whole manifest.
+    const managedPages = [...this.manifest.keys()].filter(isPageRel);
+    const byPage = managedPages.length > 0;
+    const allPagesGo = byPage
+      ? toDelete.filter(isPageRel).length === managedPages.length && !wanted.some((w) => isPageRel(w.rel))
       : this.manifest.size > 0 && toDelete.length === this.manifest.size && wanted.length === 0;
     if (allPagesGo) {
       result.massDeleteRefused = true;
-      const note = `${objects.length}/${this.manifest.size}`;
+      const deleting = byPage ? managedPages.length : this.manifest.size;
+      const note = `${objects.length}/${this.manifest.size}/${deleting}/${present.size}/${wanted.length}`;
       if (this.#lastGuardWarn !== note) {
         this.#lastGuardWarn = note;
-        log.warn(
-          "Wiki bucket mirror {source}: the listing ({listed} object(s)) would delete all {files} mirrored file(s) and write none — refused, local copy kept",
-          { source: this.source, listed: objects.length, files: this.manifest.size },
-        );
+        const props = {
+          source: this.source, listed: objects.length, deleting,
+          kept: present.size - wanted.length, writes: wanted.length,
+        };
+        if (byPage) {
+          log.warn(
+            "Wiki bucket mirror {source}: the listing ({listed} object(s)) would delete all {deleting} mirrored page(s) and keep or write no page ({kept} other file(s) kept, {writes} to write) — refused, local copy kept",
+            props,
+          );
+        } else {
+          log.warn(
+            "Wiki bucket mirror {source}: the listing ({listed} object(s)) would delete all {deleting} mirrored file(s) and write none — refused, local copy kept",
+            props,
+          );
+        }
       }
       await this.#refreshIfOwed(result, signal);
       return result;
