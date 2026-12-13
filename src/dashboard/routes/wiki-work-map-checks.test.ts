@@ -74,7 +74,7 @@ describe("GET /api/wiki/work-map/checks", () => {
     const body = await res.json();
     expect(body.checked).toBe(1);
     expect(body.contradictions).toEqual([{ page: "plans/a.mdx", pr: 7, repo: "acme/gears", rowState: "open", ghState: "MERGED", mergedAt: "2026-10-29T08:00:00Z" }]);
-    expect(body.needs).toEqual([{ kind: "followup", title: "Merge it", pr: 7, state: "MERGED", mergedAt: "2026-10-29T08:00:00Z", asksForIt: true }]);
+    expect(body.needs).toEqual([{ kind: "followup", title: "Merge it", pr: 7, state: "MERGED", mergedAt: "2026-10-29T08:00:00Z", asksForIt: true, repo: "acme/gears" }]);
     expect(s.spawns.length).toBe(1);
   });
 

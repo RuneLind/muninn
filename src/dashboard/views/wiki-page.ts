@@ -3076,6 +3076,44 @@ function buildWikiPageCss(): string {
     .wiki-st-msg { font-size: 12px; color: var(--text-soft); margin-top: 3px; }
     .wiki-st-msg.warn { color: var(--tone-warn); }
     .wiki-st-stale { font-size: 12px; color: var(--tone-warn); margin: 4px 0; }
+    /* The Respond tab (status-loop PR 4). */
+    .wiki-rs-notes { font-size: 12px; color: var(--text-soft); margin: 0 0 6px; }
+    .wiki-rs-group { margin: 10px 0 0; }
+    .wiki-rs-cap { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+    .wiki-rs-capsub { font-weight: 400; color: var(--text-soft); }
+    .wiki-rs-cap .wiki-wi-btn { margin-left: auto; }
+    .wiki-rs-list { list-style: none; margin: 0; padding: 0; }
+    .wiki-rs-row { display: flex; align-items: flex-start; gap: 9px; padding: 7px 0; border-top: 1px solid var(--border-primary); font-size: 12.5px; }
+    .wiki-rs-row:first-child { border-top: 0; }
+    .wiki-rs-score {
+      flex: none; width: 32px; height: 32px; border-radius: 50%; font: inherit; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+      color: var(--text-soft); background: transparent; border: 2px solid var(--border-secondary); cursor: pointer;
+    }
+    .wiki-rs-score.b-now { color: var(--accent-light); border-color: var(--accent); }
+    .wiki-rs-score.b-week { color: var(--tone-warn); border-color: var(--tone-warn); }
+    .wiki-rs-score:focus-visible, .wiki-rs-done:focus-visible, .wiki-rs-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .wiki-rs-main { flex: 1; min-width: 0; }
+    .wiki-rs-title { color: var(--text-primary); font-weight: 600; overflow-wrap: anywhere; }
+    .wiki-rs-id { color: var(--text-soft); font-weight: 400; }
+    .wiki-rs-sub { display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; margin-top: 2px; font-size: 11.5px; color: var(--text-soft); }
+    .wiki-rs-kind { padding: 0 7px; border-radius: 999px; border: 1px solid var(--border-secondary); }
+    .wiki-rs-page { color: var(--text-soft); }
+    .wiki-rs-fact { margin-top: 3px; font-size: 12px; color: var(--tone-good); }
+    .wiki-rs-breakdown { margin-top: 4px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+    /* A long reason wraps inside the card; its points never break. */
+    .wiki-rs-pts { color: var(--text-soft); white-space: nowrap; }
+    .wiki-rs-done {
+      flex: none; font: inherit; font-size: 11.5px; color: var(--text-soft); background: transparent;
+      border: 1px solid var(--border-secondary); border-radius: 6px; padding: 1px 8px; cursor: pointer;
+    }
+    .wiki-rs-done:hover { color: var(--accent-light); border-color: var(--accent); }
+    .wiki-rs-batch { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border-secondary); border-radius: 8px; font-size: 12.5px; }
+    .wiki-rs-batch p { margin: 0 0 6px; }
+    .wiki-rs-batchlist { margin: 0 0 6px; padding-left: 18px; overflow-wrap: anywhere; }
+    .wiki-rs-batchlist li.warn { color: var(--tone-warn); }
+    .wiki-rs-warn { color: var(--tone-warn); }
+    .wiki-rs-moved { margin-top: 2px; font-size: 12px; color: var(--tone-warn); }
+    .wiki-rs-acts { display: flex; gap: 6px; flex-wrap: wrap; }
     /* Equal cells. The floor is "follow-ups", the strip's longest word, plus the cell's padding, and five fit the 485 px a 1265 viewport leaves.
        P1's 112 px does not. A wider fallback font runs a word into the padding; a cell's words never break. */
     .wiki-wm-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 2px 0 8px; }

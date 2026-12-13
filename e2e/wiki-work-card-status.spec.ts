@@ -168,10 +168,10 @@ async function openStatus(p: Page, wiki: string): Promise<void> {
   await expect(card(p).locator(".wiki-st-row").first()).toBeVisible();
 }
 
-test("Status sits between Overview and Sync; rows with a verdict first, «not swept yet» last; Why opens the reasons", async ({ page }) => {
+test("Status sits between Respond and Sync; rows with a verdict first, «not swept yet» last; Why opens the reasons", async ({ page }) => {
   await openStatus(page, A);
-  await expect(card(page).getByRole("tab")).toHaveText(["Overview", "Status", "Sync"]);
-  for (const name of ["Overview", "Status", "Sync"]) {
+  await expect(card(page).getByRole("tab")).toHaveText(["Overview", "Respond", "Status", "Sync"]);
+  for (const name of ["Overview", "Respond", "Status", "Sync"]) {
     const id = await tab(page, name).getAttribute("aria-controls");
     await expect(card(page).locator(`#${id}[role="tabpanel"]`)).toHaveCount(1);
   }

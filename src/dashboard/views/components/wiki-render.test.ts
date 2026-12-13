@@ -283,7 +283,10 @@ test("wikiClientScript bundles to a non-empty IIFE", async () => {
 // 2026-12-08, effort line PR 3 (D8–D12: the stale pill's zero form, the head's dates in `wiki-head-dates.ts`, «On this page»'s ✓ and Jira chips): +3,128 bytes from 47fa078c (1,110,794, already over the pin after PR 2) to 1,113,922 (377,307 gzipped), so 1,114,000.
 // 2026-12-12, status loop PR 2 (the Your work card's tab row, its Sync tab and pill, `wiki-sync-tab.ts` and `src/wiki/sources/entries.ts`): +7,588 bytes from e5f4123e (1,161,893, already over the pin, whose test the #948 purge removed) to 1,169,481 (395,151 gzipped), so 1,169,500.
 // 2026-12-12, status loop PR 3 (the Status tab: `wiki-status-tab.ts`, its rows, writes and Copy Jira comment in `wiki-start-cards.ts`): +7,459 bytes from db5a3e7e (1,169,998, measured the same way) to 1,177,457 (398,484 gzipped), so 1,177,500.
-const WIKI_CLIENT_MAX_BYTES = 1_177_500;
+// 2026-12-13, status loop PR 4 (the Respond tab: `wiki-respond-tab.ts`, the queue and score in `src/wiki/work-map/respond-*.ts`, the shared answer POST and the batch in `wiki-inbox-answer.ts`): +13,486 bytes from 81511835 (1,181,425, measured the same way) to 1,194,911 (403,796 gzipped), so 1,195,000.
+// Its fix round 1 batch 2 (Respond says a failed inbox or GitHub check, ↻ retries a failed check): +678 bytes from 4bc2ab42 (1,192,456) to 1,193,134 (404,111 gzipped), so 1,193,200.
+// Its fix round 2: batch 1 (the double click's guard, the batch box's focus) left it at 1,194,316 (from 21e5dec1); batch 2 (+N glued to its reason, the stale-inbox wording, the singular intro): +319 to 1,194,635 (404,569 gzipped), so 1,194,700.
+const WIKI_CLIENT_MAX_BYTES = 1_194_700;
 
 // The quiet header's «Mer» is a disclosure toggled by its own button (PR 930):
 // the popover it replaced guessed through document listeners and timers when a

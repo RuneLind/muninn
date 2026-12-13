@@ -25,6 +25,7 @@ import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { localStore } from "./wiki-local-store.ts";
 import {
   needKey,
+  proseHtml,
   parseDone,
   writeDone,
   pollState,
@@ -43,7 +44,15 @@ import {
 import type { WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
 import type { AnyWorkMap } from "../../../wiki/work-map/join.ts";
 import { declarationKey, isThemeMap } from "../../../wiki/work-map/join.ts";
-import { handleInboxClick, inboxHtml, initInbox, loadInbox } from "./wiki-work-inbox.ts";
+import { handleInboxClick, inboxCardKept, inboxForRespond, inboxHtml, initInbox, loadInbox, reloadInbox } from "./wiki-work-inbox.ts";
+import type { InboxCard } from "../../routes/wiki-decision-inbox.ts";
+import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts";
+import type { WorkMap } from "../../../wiki/work-map/schema.ts";
+import { osloDay } from "../../../wiki/work-map/ids.ts";
+import { normalizeRelPath } from "../../../wiki/rel-path.ts";
+import { buildRespondQueue, defaultBatch, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
+import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
+import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
@@ -126,6 +135,17 @@ export function initStartCards(d: StartCardsDeps): void {
   // is remembered across the card's repaints and the start view's rebuilds.
   if (!laneListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
     laneListening = true;
+    // Rule 2 of `toBatchStep`: a later press of a click sequence that spans a batch step change is swallowed.
+    // Registered first, so no other capture listener sees it.
+    const swallow = (e: MouseEvent) => {
+      if (e.detail <= 1) {
+        if (e.type === "mousedown") batchSeqStep = batchStepNo;
+      } else if (batchSeqStep !== batchStepNo) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    for (const type of ["mousedown", "click", "dblclick"] as const) document.addEventListener(type, swallow, true);
     document.addEventListener(
       "toggle",
       (e) => {
@@ -893,6 +913,7 @@ function transition(e: SlotEvent): void {
     resetWorkChecks();
     resetSources();
     resetStatus();
+    resetRespond();
   }
   if (isCardKind(slot.kind)) wnFocusPending = false;
   applySlot();
@@ -1095,6 +1116,18 @@ function selectionTouchesCard(el: HTMLElement): boolean {
   return !!sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(el);
 }
 
+/** A batch step's paint is due (`paintBatchProgress`), until the card paints. */
+let batchPaintDue = false;
+
+/** The selection that holds a paint: none when a batch step is due and the selection lies inside the batch box. */
+function selectionHoldsPaint(el: HTMLElement): boolean {
+  if (!selectionTouchesCard(el)) return false;
+  if (!batchPaintDue) return true;
+  const box = el.querySelector(".wiki-rs-batch");
+  const r = globalThis.getSelection!()!.getRangeAt(0);
+  return !(box && box.contains(r.startContainer) && box.contains(r.endContainer));
+}
+
 let paintWaiting = false;
 let pointerHeld = false;
 
@@ -1179,20 +1212,24 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
         overview,
         sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "",
         status: tab === "status" ? statusTabHtml(statusList.body, statusView(), statusList.failed, pageHref) : "",
+        respond: tab === "respond" ? respondHtml(pages, now) : "",
       });
-  if (tab === "status" && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
+  // Respond reads the Status list too: the sweep's «Facts moved» and PR states (PR 4).
+  if ((tab === "status" || tab === "respond") && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
   paintedStripKey = currentStripKey();
   // A held press waits too: a drag back over its start collapses the selection, and a paint ends the drag.
-  if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionTouchesCard(el))) {
+  if (onlyIfChanged && (paintedCardHtml === html || pointerHeld || selectionHoldsPaint(el))) {
     paintWaiting = paintedCardHtml !== html;
+    if (!paintWaiting) batchPaintDue = false;
     ensureWorkChecks();
     refreshSources("tick");
     return;
   }
   paintWaiting = false;
+  batchPaintDue = false;
   const active = document.activeElement as HTMLElement | null;
   const lost = !active || active === document.body;
   const parked = !!active && active.hasAttribute(PARKED_ATTR) && el.contains(active);
@@ -1287,10 +1324,11 @@ function resetWorkChecks(): void {
 }
 
 /** Fetch unless an answer for this map is young enough. A new map's marks are
- *  the server's to compute, so a new `runAt` fetches at once. */
-function ensureWorkChecks(): void {
+ *  the server's to compute, so a new `runAt` fetches at once. `retryFailed`: a
+ *  reader's explicit retry (Respond's ↻) asks again after a failure, whatever its age. */
+function ensureWorkChecks(retryFailed = false): void {
   if (!workBody || isThemeMap(workBody.map) || workChecksGen === slot.gen || workChecksTimer) return;
-  if (workChecks && workChecks.runAt === workBody.map.runAtMs && Date.now() - workChecks.fetchedAt < WORK_CHECKS_TTL_MS) return;
+  if (workChecks && workChecks.runAt === workBody.map.runAtMs && !(retryFailed && workChecks.failed) && Date.now() - workChecks.fetchedAt < WORK_CHECKS_TTL_MS) return;
   workChecksRetries = 0;
   fetchWorkChecks();
 }
@@ -1362,8 +1400,146 @@ function setWorkTab(tab: WorkTab): void {
   }
   paintWorkCard({ sel: "#" + workTabId(tab) });
   if (tab === "sync") refreshSources("tab-sync");
-  // Opening Status again after a failed read is a retry.
-  if (tab === "status" && statusList.failed && !statusLoading) loadStatus();
+  // Opening Status or Respond again after a failed read is a retry.
+  if ((tab === "status" || tab === "respond") && statusList.failed && !statusLoading) loadStatus();
+}
+
+// ── The Respond tab (plan muninn-wiki-status-loop, PR 4) ──
+/** Items whose score breakdown is open, by queue key. */
+const respondOpen = new Set<string>();
+let respondBatch: BatchView = { phase: "idle" };
+/** Counts the batch's step changes; `batchSeqStep` is the count at the current click sequence's first press. */
+let batchStepNo = 0;
+let batchSeqStep = 0;
+
+function resetRespond(): void {
+  respondOpen.clear();
+  respondBatch = { phase: "idle" };
+  batchStepNo++;
+}
+
+/** Where focus goes when the batch reaches each step: never a control that activates. */
+const BATCH_STEP_FOCUS: Record<BatchView["phase"], string> = {
+  idle: '[data-rs-group="default"] > .wiki-rs-cap',
+  confirm: "#wikiRsBatchConfirm",
+  sending: "#wikiRsBatchBox",
+  done: "#wikiRsBatchBox",
+};
+
+/** Every batch step change. The rule: (1) focus moves to the new step's own target, never a control that activates,
+ *  and only when it was in the batch; (2) a later press (`detail` > 1) of a click sequence begun before the change is
+ *  swallowed (`initStartCards`). A key repeat or a second key then meets no control, so it needs no rule of its own. */
+function toBatchStep(next: BatchView): void {
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  const inBatch = !!active?.closest?.("#wikiWorkCard .wiki-rs-batch, #wikiWorkCard [data-rs-batch]");
+  respondBatch = next;
+  batchStepNo++;
+  const focus = inBatch ? { sel: BATCH_STEP_FOCUS[next.phase] } : undefined;
+  if (next.phase === "done") paintBatchProgress(focus);
+  else paintWorkCard(focus);
+}
+
+/** The queue from what the card already holds: the map, the GitHub check's answer for it, the inbox, the Status list.
+ *  `joined` gives each `waits` as the join rewrote it; the batch, which reads no waits, passes none. */
+function respondQueue(now: number, joined?: JoinedWorkMap<CardPage>): { queue: RespondQueue; missing: Omit<RespondTabInput["missing"], "status"> } {
+  const map = workBody!.map as WorkMap;
+  const runAt = map.runAtMs;
+  const checks = workChecks && workChecks.answerRunAt === runAt && workChecks.body ? workChecks.body.needs : null;
+  const inbox = inboxForRespond();
+  const queue = buildRespondQueue({
+    needs: joined ? needsWithJoinedWaits(map.needsYou, joined.needsYou) : map.needsYou,
+    efforts: map.efforts,
+    done: parseDone(readDoneRaw(), runAt),
+    checks,
+    cards: inbox.body?.cards ?? null,
+    hiddenCard: (c) => inboxCardKept(c as InboxCard),
+    status: statusList.body?.rows ?? null,
+    now,
+    today: osloDay(now),
+  });
+  const checksFailed = !!workChecks?.failed && workChecksGen !== slot.gen;
+  return {
+    queue,
+    missing: {
+      inbox: inbox.waiting ? "reading" : inbox.failed ? { failed: inbox.failed, stale: !!inbox.body } : null,
+      checks: checks === null ? (checksFailed ? "failed" : "reading") : checksFailed ? "stale" : null,
+    },
+  };
+}
+
+function respondHtml(pages: readonly CardPage[], now: number): string {
+  const joined = joinWorkMap(workBody!.map as WorkMap, pages, now) as JoinedWorkMap<CardPage>;
+  const { queue, missing } = respondQueue(now, joined);
+  const byKey = new Map<string, CardPage>(pages.map((p) => [normalizeRelPath(p.relPath), p]));
+  const titleOf = (rel: string) => {
+    const p = byKey.get(normalizeRelPath(rel));
+    return p ? p.displayTitle ?? p.title : rel.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
+  };
+  return respondTabHtml(
+    {
+      queue,
+      needTitleHtml: (i) => proseHtml(joined.needsYou[i]?.title ?? "", byKey, pageHref),
+      hrefFor: pageHref,
+      pageTitle: titleOf,
+      proseHtml: (s) => proseHtml(s, byKey, pageHref),
+      missing: { ...missing, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
+      view: { open: respondOpen, batch: respondBatch },
+    },
+    wikiReadonlyFlag() || wikiReadonlyWikiFlag(),
+  );
+}
+
+/** A batch step's paint: a selection inside the batch box (a double click on its send button selects a word
+ *  of the box painted under it) does not hold it; a press, or a selection elsewhere on the card, still does. */
+function paintBatchProgress(focus?: FocusKey): void {
+  batchPaintDue = true;
+  paintWorkCard(focus, true);
+}
+
+/** «Take the default»: each listed card's recommended choice, one POST at a time; the result per card stays on the tab. */
+async function sendDefaultBatch(): Promise<void> {
+  const wiki = inboxForRespond().body?.wiki;
+  if (respondBatch.phase !== "confirm" || !wiki) return;
+  const cards = respondBatch.cards;
+  const gen = slot.gen;
+  // The box is keyed and focusable: each progress paint re-focuses it (`focusedCardControl`).
+  toBatchStep({ phase: "sending", cards, results: [] });
+  // The reader confirmed the whole list: a slot change stops the painting, not the sends.
+  const results = await runDefaultBatch(wiki, cards, (p) => postInboxAnswer(p, { timeoutMs: BATCH_ANSWER_TIMEOUT_MS }), (so) => {
+    if (!slotLive(slot, gen)) return;
+    respondBatch = { phase: "sending", cards, results: [...so] };
+    paintBatchProgress();
+  });
+  if (!slotLive(slot, gen)) return;
+  toBatchStep({ phase: "done", results });
+  reloadInbox();
+}
+
+function handleRespondClick(target: Element): boolean {
+  const el = target.closest("#wikiWorkCard [data-rs-score], #wikiWorkCard [data-rs-done], #wikiWorkCard [data-rs-batch], #wikiWorkCard #wikiRespondReload");
+  if (!el || !workBody) return false;
+  if (el.id === "wikiRespondReload") {
+    reloadInbox();
+    loadStatus();
+    ensureWorkChecks(true);
+    paintWorkCard({ sel: "#wikiRespondReload" });
+  } else if (el.hasAttribute("data-rs-score")) {
+    const key = el.getAttribute("data-rs-score")!;
+    if (!respondOpen.delete(key)) respondOpen.add(key);
+    paintWorkCard({ sel: `[data-rs-score="${CSS.escape(key)}"]` });
+  } else if (el.hasAttribute("data-rs-done")) {
+    // The same store as Overview's ✓: the item leaves both for this run.
+    writeDoneRaw(writeDone(readDoneRaw(), workBody.map.runAtMs, el.getAttribute("data-rs-done")!, true));
+    paintWorkCard({ sel: "#" + workTabId("respond") });
+  } else {
+    const act = el.getAttribute("data-rs-batch");
+    if (act === "open" && respondBatch.phase !== "sending") {
+      const cards = defaultBatch(respondQueue(Date.now()).queue).map((c) => ({ relPath: c.relPath, id: c.id, recommendation: c.recommendation, question: c.question || c.title, ...(c.questionHash ? { questionHash: c.questionHash } : {}), ...(c.moved ? { moved: c.moved } : {}) }));
+      toBatchStep(cards.length ? { phase: "confirm", cards } : { phase: "idle" });
+    } else if (act === "send") void sendDefaultBatch();
+    else if ((act === "cancel" || act === "close") && respondBatch.phase !== "sending") toBatchStep({ phase: "idle" });
+  }
+  return true;
 }
 
 // ── The Status tab (plan muninn-wiki-status-loop, PR 3) ──
@@ -1829,6 +2005,7 @@ function pollWorkMap(prevRunAt: number, startedAt: number, since: number, failur
  *  the click was the card's. */
 export function handleWorkCardClick(target: Element): boolean {
   if (handleInboxClick(target, pageHref)) return true;
+  if (handleRespondClick(target)) return true;
   const tabBtn = target.closest("#wikiWorkCard [data-wm-tab], #wikiWorkCard [data-wm-tab-go]");
   if (tabBtn) {
     setWorkTab(parseWorkTab(tabBtn.getAttribute("data-wm-tab") ?? tabBtn.getAttribute("data-wm-tab-go")));

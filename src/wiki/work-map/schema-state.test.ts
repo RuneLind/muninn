@@ -21,7 +21,7 @@ const ctx: NormalizeContext = { rel, nowMs: 0, sessionsSinceMs: 0, gitTouches: n
 
 const fixture = () => ({
   summary: "s",
-  needsYou: [{ title: "t", kind: "decision", why: "w", action: "a", pages: ["p1"], effort: "alpha" }],
+  needsYou: [{ title: "t", kind: "decision", why: "w", action: "a", pages: ["p1"], effort: "alpha", due: "2026-12-20", waits: "fag" }],
   themes: [{ name: "T", efforts: ["alpha", "beta"] }],
   efforts: [
     {
@@ -64,7 +64,7 @@ const FIELDS: Record<Level, Record<string, Rule>> = {
   effort: { id: "id", name: "req", aliases: "opt", oneLine: "opt", state: "req", parent: "opt", pages: "req", why: "opt", confidence: "opt", next: "opt", related: "opt" },
   page: { id: "req", role: "req", derivedFrom: "opt" },
   related: { id: "id", why: "opt" },
-  needsYou: { title: "req", kind: "req", why: "opt", action: "opt", pages: "opt", effort: "opt" },
+  needsYou: { title: "req", kind: "req", why: "opt", action: "opt", pages: "opt", effort: "opt", due: "opt", waits: "opt" },
   theme: { name: "req", efforts: "opt" },
 };
 /** The list fields: their default is [], and an odd member is dropped. */

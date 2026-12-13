@@ -25,6 +25,7 @@ import type { ThemeMap, ThemeWeek } from "../../../wiki/work-map/theme-schema.ts
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
 import { closedWithoutShipping } from "../../../plans/board-client-pure.ts";
 import type { ChecksNeed, NotCheckedReason, WorkMapChecksBody } from "../../../wiki/work-map/gh-check.ts";
+import { needStruck } from "../../../wiki/work-map/need-strike.ts";
 import { escHtml as esc } from "./escape.ts";
 
 /** Past this age the card marks the map stale (the loop runs daily). */
@@ -391,7 +392,7 @@ function shortDay(iso: string | null): string {
  * final, while an open or closed PR can have moved, and no note shows an age.
  */
 export function needGhMarks(entries: readonly ChecksNeed[], unconfirmed = false): { struck: boolean; notes: GhNote[] } {
-  const struck = entries.length > 0 && entries.every((e) => e.asksForIt && e.state === "MERGED");
+  const struck = needStruck(entries);
   const several = entries.length > 1;
   const notes: GhNote[] = [];
   for (const e of entries) {

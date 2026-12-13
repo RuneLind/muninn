@@ -424,8 +424,8 @@ export async function forceAdopt(page: Page, wiki: string): Promise<void> {
 export const boardCard = (page: Page) => page.locator("#wikiWorkCard");
 
 export const boardNeeds = (): WorkMapChecksBody["needs"] => [
-  { kind: "followup", title: "Merge the move", pr: 369, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true },
-  { kind: "followup", title: "Merge the cooling", pr: 369, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true },
+  { kind: "followup", title: "Merge the move", pr: 369, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true, repo: "o/r" },
+  { kind: "followup", title: "Merge the cooling", pr: 369, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true, repo: "o/r" },
 ];
 
 /** Hold the checks GET until the returned call. */
@@ -446,11 +446,11 @@ export function checksBody(over: Partial<WorkMapChecksBody> = {}): WorkMapChecks
 }
 
 export const GH_NEEDS: WorkMapChecksBody["needs"] = [
-  { kind: "followup", title: "Merge the fix", pr: 369, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true },
-  { kind: "followup", title: "Closed one", pr: 12, state: "CLOSED", mergedAt: null, asksForIt: true },
-  { kind: "followup", title: "Only mentions", pr: 3556, state: "MERGED", mergedAt: "2026-10-28T12:00:00Z", asksForIt: false },
-  { kind: "followup", title: "Asks for two", pr: 1, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true },
-  { kind: "followup", title: "Asks for two", pr: 2, state: "OPEN", mergedAt: null, asksForIt: true },
+  { kind: "followup", title: "Merge the fix", pr: 369, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true, repo: "o/r" },
+  { kind: "followup", title: "Closed one", pr: 12, state: "CLOSED", mergedAt: null, asksForIt: true, repo: "o/r" },
+  { kind: "followup", title: "Only mentions", pr: 3556, state: "MERGED", mergedAt: "2026-10-28T12:00:00Z", asksForIt: false, repo: "o/r" },
+  { kind: "followup", title: "Asks for two", pr: 1, state: "MERGED", mergedAt: GH_MERGED_AT, asksForIt: true, repo: "o/r" },
+  { kind: "followup", title: "Asks for two", pr: 2, state: "OPEN", mergedAt: null, asksForIt: true, repo: "o/r" },
 ];
 
 /** The client's `WORK_CHECKS_RETRY_MS`. */

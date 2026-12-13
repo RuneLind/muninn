@@ -208,6 +208,9 @@ export function normalizeWorkMapAnswer(answer: WorkMapAnswer, ctx: NormalizeCont
       action: link(n.action),
       pages: [...new Set(n.pages)],
       ...(n.effort !== undefined ? { effort: n.effort } : {}),
+      // PR 4's two facts: rebuilt here like every field, or a new one is dropped.
+      ...(n.due !== undefined ? { due: n.due } : {}),
+      ...(n.waits !== undefined ? { waits: link(n.waits) } : {}),
     })),
     themes,
     efforts: out,

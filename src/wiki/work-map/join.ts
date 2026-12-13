@@ -159,6 +159,7 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
       title: text(n.title),
       why: text(n.why),
       action: text(n.action),
+      ...("waits" in n && typeof n.waits === "string" ? { waits: text(n.waits) } : {}),
       pages: n.pages.map(find).filter((p): p is P => !!p).map((p) => p.relPath),
     })),
     loose,
