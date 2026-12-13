@@ -225,7 +225,7 @@ const WORK_MAP_FLAGS = ["WORK_MAP_WIKIS", "WORK_MAP_HOUR", "WORK_MAP_MODEL", "WO
 /** The status run (`src/wiki/status-sweep/`): both set would start a daily
  *  sweep loop, with GitHub calls and a facts-file write, in every spawned
  *  server on that machine only. Its tests pass their config explicitly. */
-const STATUS_SWEEP_FLAGS = ["STATUS_SWEEP_BIN", "STATUS_SWEEP_WIKIS"];
+const STATUS_SWEEP_FLAGS = ["STATUS_SWEEP_BIN", "STATUS_SWEEP_WIKIS", "STATUS_PROD_CLAIM_WIKIS", "STATUS_LINE_BEHIND_WIKIS"];
 
 /**
  * Instance-profile env families that are open-ended PREFIXES rather than names.

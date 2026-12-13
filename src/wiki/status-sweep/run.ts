@@ -58,8 +58,8 @@ const log = getLog("wiki", "status-sweep");
 /** The nightly run and Run now both write the facts file (D3, ruled yes). */
 export const STATUS_SWEEP_WRITE_FACTS = true;
 
-/** The plan statuses a run sweeps. */
-export const OPEN_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "ready", "in-flight", "blocked"]);
+/** The plan statuses a run sweeps (defined in `open-statuses.ts`, shared with the client). */
+export { OPEN_PLAN_STATUSES } from "./open-statuses.ts";
 
 /** What the child gets of this process's env: where `bun` and `gh` are, the
  *  home (`gh`'s stored login), the temp dir, and `gh`'s config location when set. */

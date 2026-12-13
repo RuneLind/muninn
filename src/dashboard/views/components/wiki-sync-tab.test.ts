@@ -35,13 +35,16 @@ describe("the stored tab", () => {
     expect(WORK_TAB_KEY_PREFIX).toBe("muninn.wiki.workTab.v1:");
     expect(parseWorkTab("sync")).toBe("sync");
     expect(parseWorkTab("overview")).toBe("overview");
-    for (const raw of [null, undefined, "", "status", "Sync", "__proto__"]) expect(parseWorkTab(raw)).toBe("overview");
+    expect(parseWorkTab("status")).toBe("status");
+    for (const raw of [null, undefined, "", "Status", "Sync", "__proto__"]) expect(parseWorkTab(raw)).toBe("overview");
   });
 
   test("arrows wrap, Home and End go to the ends, other keys do nothing", () => {
-    expect(tabForKey("overview", "ArrowRight")).toBe("sync");
+    expect(tabForKey("overview", "ArrowRight")).toBe("status");
+    expect(tabForKey("status", "ArrowRight")).toBe("sync");
     expect(tabForKey("sync", "ArrowRight")).toBe("overview");
     expect(tabForKey("overview", "ArrowLeft")).toBe("sync");
+    expect(tabForKey("sync", "ArrowLeft")).toBe("status");
     expect(tabForKey("sync", "Home")).toBe("overview");
     expect(tabForKey("overview", "End")).toBe("sync");
     expect(tabForKey("overview", "Enter")).toBeNull();
@@ -68,29 +71,36 @@ describe("workTabsHtml", () => {
     const panel = html.slice(html.indexOf('<div role="tabpanel"'));
     expect(panel).toBe(
       `<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-overview" aria-labelledby="wikiWorkTab-overview" data-wm-panel="overview">${overview}</div>` +
+        `<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-status" aria-labelledby="wikiWorkTab-status" hidden></div>` +
         `<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-sync" aria-labelledby="wikiWorkTab-sync" hidden></div>`,
     );
     expect(html).not.toContain("SYNC");
     const sync = workTabsHtml({ tab: "sync", pill: "", overview, sync: "SYNC" });
     expect(sync).toContain('data-wm-panel="sync">SYNC</div>');
     expect(sync).not.toContain(overview);
+    const status = workTabsHtml({ tab: "status", pill: "", overview, sync: "SYNC", status: "STATUS" });
+    expect(status).toContain('data-wm-panel="status">STATUS</div>');
+    expect(status).not.toContain("SYNC");
   });
 
-  test("a tablist of two tabs, the chosen one selected and alone in the tab order", () => {
+  test("a tablist of three tabs, Status between Overview and Sync, the chosen one selected and alone in the tab order", () => {
     const html = workTabsHtml({ tab: "sync", pill: "<b>P</b>", overview, sync: "" });
     expect(html).toContain('role="tablist" aria-label="Your work views"');
     expect(html).toContain('<button type="button" role="tab" class="wiki-wm-tab" id="wikiWorkTab-overview" data-wm-tab="overview" aria-selected="false" aria-controls="wikiWorkPanel-overview" tabindex="-1">Overview</button>');
     expect(html).toContain('<button type="button" role="tab" class="wiki-wm-tab on" id="wikiWorkTab-sync" data-wm-tab="sync" aria-selected="true" aria-controls="wikiWorkPanel-sync" tabindex="0">Sync</button>');
+    expect(html.match(/role="tab"/g)).toHaveLength(3);
+    expect(new Markup(html).attrs("data-wm-tab")).toEqual(["overview", "status", "sync"]);
     expect(html).toContain("</div><b>P</b></div>");
   });
 
   test("every tab's aria-controls names a tabpanel in the markup; the unchosen one is an empty hidden placeholder", () => {
-    for (const tab of ["overview", "sync"] as const) {
-      const html = workTabsHtml({ tab, pill: "", overview, sync: "SYNC" });
+    for (const tab of ["overview", "status", "sync"] as const) {
+      const html = workTabsHtml({ tab, pill: "", overview, sync: "SYNC", status: "STATUS" });
       const doc = new Markup(html);
       for (const id of doc.attrs("aria-controls")) expect(doc.panelIds()).toContain(id);
-      const other = tab === "overview" ? "sync" : "overview";
-      expect(html).toContain(`<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-${other}" aria-labelledby="wikiWorkTab-${other}" hidden></div>`);
+      expect(doc.panelIds()).toHaveLength(3);
+      for (const other of ["overview", "status", "sync"].filter((t) => t !== tab))
+        expect(html).toContain(`<div role="tabpanel" class="wiki-wm-panel" id="wikiWorkPanel-${other}" aria-labelledby="wikiWorkTab-${other}" hidden></div>`);
       // Only the chosen panel carries data-wm-panel (the boot-line rule keys on it).
       expect(html.match(/data-wm-panel=/g)).toHaveLength(1);
     }

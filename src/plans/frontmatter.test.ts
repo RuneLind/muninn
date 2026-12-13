@@ -306,6 +306,12 @@ describe("setPlanStatus", () => {
  * write through, and the series editor after it.
  */
 describe("setFrontmatterScalar", () => {
+  test("bareDay writes a calendar day unquoted, as setPlanStatus writes status_date, and refuses anything else", () => {
+    const page = "---\ntitle: x\nstatus_date: 2026-12-01\n---\nBody\n";
+    expect(setFrontmatterScalar(page, "status_date", "2026-12-12", { bareDay: true })).toEqual({ kind: "changed", content: "---\ntitle: x\nstatus_date: 2026-12-12\n---\nBody\n" });
+    expect(setFrontmatterScalar(page, "status_date", "2026-12-12").kind).toBe("changed");
+    expect(setFrontmatterScalar(page, "status_date", "12.12.2026", { bareDay: true }).kind).toBe("refused");
+  });
   const page = (...fm: string[]) => `---\n${fm.join("\n")}\n---\n\nBody.\n`;
 
   test("inserts a missing key at the END of the fence", () => {

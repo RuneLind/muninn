@@ -48,6 +48,9 @@ import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLi
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
+import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
+import { OPEN_PLAN_STATUSES, STATUS_REQUEST_TIMEOUT_MS, statusRowWritable, statusTabHtml, statusWriteText, type StatusRowRun, type StatusView } from "./wiki-status-tab.ts";
+import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import {
   parseWorkTab,
   pillHtml,
@@ -154,6 +157,12 @@ export function initStartCards(d: StartCardsDeps): void {
       e.preventDefault();
       e.stopPropagation();
       setWorkTab(next);
+    });
+    // The Status tab's Set status select (status-loop PR 3): a choice is the write.
+    document.addEventListener("change", (e) => {
+      const t = e.target as HTMLSelectElement | null;
+      const rel = t && typeof t.closest === "function" && t.closest("#wikiWorkCard") ? t.getAttribute("data-st-set") : null;
+      if (rel !== null && t!.value) statusWrite(rel, "set-status", t!.value);
     });
     document.addEventListener("selectionchange", flushWaitingPaint);
     // A release can miss this document (over an iframe, into a context menu), so a
@@ -883,6 +892,7 @@ function transition(e: SlotEvent): void {
     workPollTimer = null;
     resetWorkChecks();
     resetSources();
+    resetStatus();
   }
   if (isCardKind(slot.kind)) wnFocusPending = false;
   applySlot();
@@ -1033,6 +1043,8 @@ function focusedCardControl(el: HTMLElement): FocusKey | null {
     const pair = active.parentElement?.getAttribute("data-wm-conn");
     if (pair != null) return { sel: `[data-wm-conn="${pair}"] [data-effort-link="${effort}"]` };
   }
+  const st = ["data-st-still", "data-st-set", "data-st-copy", "data-st-why"].find((a) => active.hasAttribute(a));
+  if (st) return { sel: `[${st}="${(active.getAttribute(st) ?? "").replace(/["\\]/g, "\\$&")}"]` };
   const rel = active.getAttribute("data-relpath");
   const cell = active.getAttribute("data-wm-cell");
   if (cell !== null) return { sel: `[data-wm-cell="${cell}"]` };
@@ -1161,7 +1173,14 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
   const tab = themes ? "overview" : readWorkTab();
   const html = themes
     ? overview
-    : workTabsHtml({ tab, pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body), overview, sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "" });
+    : workTabsHtml({
+        tab,
+        pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body),
+        overview,
+        sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "",
+        status: tab === "status" ? statusTabHtml(statusList.body, statusView(), statusList.failed, pageHref) : "",
+      });
+  if (tab === "status" && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
   // Before the early return: this listing has been rendered, so the next adopt
   // compares against it and does not render the card again for the same keys.
   paintedDeclarationKey = declarationKey(pages, runAt);
@@ -1343,6 +1362,161 @@ function setWorkTab(tab: WorkTab): void {
   }
   paintWorkCard({ sel: "#" + workTabId(tab) });
   if (tab === "sync") refreshSources("tab-sync");
+  // Opening Status again after a failed read is a retry.
+  if (tab === "status" && statusList.failed && !statusLoading) loadStatus();
+}
+
+// ── The Status tab (plan muninn-wiki-status-loop, PR 3) ──
+/** The last `GET /api/wiki/status` answer for the card on the slot. */
+let statusList: { body: StatusListBody | null; failed: boolean } = { body: null, failed: false };
+let statusLoading = false;
+let statusSeq = 0;
+/** A write's or a copy's state per row (relPath). */
+let statusRuns: Partial<Record<string, StatusRowRun>> = {};
+/** Rows whose reasons are open. */
+const statusOpen = new Set<string>();
+/** A write's answer per row and the newest read number sent before it: an older read's row does not overwrite it. */
+const statusPatches = new Map<string, { after: number; patch: Partial<StatusRow> }>();
+/** Rows whose write got no answer in time, with the newest read number sent before: writes wait for a later read. */
+const statusUnsure = new Map<string, number>();
+let statusReadCtl: AbortController | null = null;
+
+function resetStatus(): void {
+  statusList = { body: null, failed: false };
+  statusLoading = false;
+  statusSeq++;
+  statusRuns = {};
+  statusOpen.clear();
+  statusPatches.clear();
+  statusUnsure.clear();
+  statusReadCtl?.abort();
+  statusReadCtl = null;
+}
+
+/** What the tab is drawn from, and what the write guard reads: one rule for both. */
+function statusView(): StatusView {
+  return { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), reading: statusLoading, unsure: new Set(statusUnsure.keys()) };
+}
+
+/** A request the Status tab bounds at {@link STATUS_REQUEST_TIMEOUT_MS}; `done()` clears the bound once the body is read. */
+function boundedStatusFetch(url: string, init: RequestInit = {}): { res: Promise<Response>; ctl: AbortController; timedOut: () => boolean; done: () => void } {
+  const ctl = new AbortController();
+  let fired = false;
+  const timer = setTimeout(() => {
+    fired = true;
+    ctl.abort();
+  }, STATUS_REQUEST_TIMEOUT_MS);
+  return { res: fetch(url, { ...init, signal: ctl.signal }), ctl, timedOut: () => fired, done: () => clearTimeout(timer) };
+}
+
+/** A good read `seq`: a write answered after it was sent keeps its row; one sent after settles the row. */
+function settleStatusRead(body: StatusListBody, seq: number): StatusListBody {
+  for (const [rel, after] of statusUnsure) if (seq > after) statusUnsure.delete(rel);
+  if (!statusPatches.size) return body;
+  const rows = body.rows.map((r) => {
+    const p = statusPatches.get(r.relPath);
+    return p && seq <= p.after ? { ...r, ...p.patch } : r;
+  });
+  for (const [rel, p] of statusPatches) if (seq > p.after) statusPatches.delete(rel);
+  return { ...body, rows };
+}
+
+/** Read the list again; the newest read wins. */
+function loadStatus(): void {
+  const gen = slot.gen;
+  const seq = ++statusSeq;
+  statusLoading = true;
+  // Writes wait for the read: they would send the hashes it is about to replace. A retry
+  // after a failure shows the read too; the first read is painted by the paint that called it.
+  if (statusList.body || statusList.failed) paintWorkCardIfChanged();
+  statusReadCtl?.abort(); // a newer read replaces the one in flight
+  const req = boundedStatusFetch(withWiki("/api/wiki/status"));
+  statusReadCtl = req.ctl;
+  req.res
+    .then(async (res) => {
+      const body = (await res.json().catch(() => null)) as StatusListBody | null;
+      if (!res.ok || !body || !Array.isArray(body.rows)) throw new Error("HTTP " + res.status);
+      return body;
+    })
+    .then((body) => {
+      if (!slotLive(slot, gen) || seq !== statusSeq) return;
+      statusLoading = false;
+      statusList = { body: settleStatusRead(body, seq), failed: false };
+      paintWorkCardIfChanged();
+    })
+    // An unanswered read past the bound fails like any failed read: the rows stay, writes off, ↻ retries.
+    .catch(() => {
+      if (!slotLive(slot, gen) || seq !== statusSeq) return;
+      statusLoading = false;
+      statusList = { ...statusList, failed: true };
+      paintWorkCardIfChanged();
+    })
+    .finally(req.done);
+}
+
+/** Still right or Set status on one row, with the whole-file hash the row was drawn with. */
+function statusWrite(rel: string, action: "still-right" | "set-status", status?: string): void {
+  const row = statusList.body?.rows.find((r) => r.relPath === rel);
+  // The markup's rule: a paint a selection holds back can leave a control live that this refuses.
+  if (!row || !statusRowWritable(row, statusView(), statusList.failed)) return;
+  const gen = slot.gen;
+  statusRuns = { ...statusRuns, [rel]: { phase: "posting" } };
+  paintWorkCard();
+  const req = boundedStatusFetch(withWiki("/api/wiki/plan-status"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ relPath: rel, action, ...(status ? { status } : {}), baseHash: row.fileHash }),
+  });
+  req.res
+    .then(async (r) => {
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!slotLive(slot, gen)) return;
+      const said = statusWriteText(r.status, body);
+      const closed = r.ok && typeof body.planStatus === "string" && !OPEN_PLAN_STATUSES.has(body.planStatus);
+      statusRuns = { ...statusRuns, [rel]: { phase: "message", ...(closed ? { ...said, text: `${said.text} The plan is ${body.planStatus} now and leaves this list at the next read (↻).` } : said) } };
+      if (r.ok && statusList.body) {
+        // The row's own answer: its new status, date and hash, kept over any read sent before it.
+        const cur = statusList.body.rows.find((x) => x.relPath === rel);
+        const patch: Partial<StatusRow> = {
+          planStatus: (body.planStatus as string) ?? cur?.planStatus ?? null,
+          statusDate: (body.statusDate as string) ?? cur?.statusDate ?? null,
+          fileHash: (body.hash as string) ?? cur?.fileHash ?? null,
+        };
+        statusPatches.set(rel, { after: statusSeq, patch });
+        const rows = statusList.body.rows.map((x) => (x.relPath === rel ? { ...x, ...patch } : x));
+        statusList = { ...statusList, body: { ...statusList.body, rows } };
+      }
+      paintWorkCard();
+      if (r.ok && !closed) loadStatus();
+    })
+    .catch(() => {
+      if (!slotLive(slot, gen)) return;
+      // Past the bound the server may still write (the abort does not stop it), so a ↻ can read the old state;
+      // the row's hash may be old either way, so it waits for a fresh read and the next write's 409 check guards it.
+      if (req.timedOut()) statusUnsure.set(rel, statusSeq);
+      const text = req.timedOut()
+        ? `No answer within ${STATUS_REQUEST_TIMEOUT_MS / 1000} s: whether the page was saved is unknown, and the server may still be writing it. ↻ shows the page as it is when you press it.`
+        : "Not saved: the server did not answer.";
+      statusRuns = { ...statusRuns, [rel]: { phase: "message", text, tone: "warn" } };
+      paintWorkCard();
+    })
+    .finally(req.done);
+}
+
+/** Copy Jira comment: the row's fixed text to the clipboard. */
+function copyJiraComment(rel: string): void {
+  const text = statusList.body?.rows.find((r) => r.relPath === rel)?.jiraComment;
+  if (!text) return;
+  const said = (ok: boolean): StatusRowRun => ({ phase: "message", text: ok ? "Copied the Jira comment." : "Couldn’t copy: the browser refused the clipboard.", tone: ok ? "info" : "warn" });
+  const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  if (!clip) {
+    statusRuns = { ...statusRuns, [rel]: said(false) };
+    return paintWorkCard();
+  }
+  clip.writeText(text).then(
+    () => { statusRuns = { ...statusRuns, [rel]: said(true) }; paintWorkCard(); },
+    () => { statusRuns = { ...statusRuns, [rel]: said(false) }; paintWorkCard(); },
+  );
 }
 
 /** The last `GET /api/wiki/sources` answer for the card on the slot; `fetchedAt` is when the last read settled. */
@@ -1658,6 +1832,21 @@ export function handleWorkCardClick(target: Element): boolean {
   const tabBtn = target.closest("#wikiWorkCard [data-wm-tab], #wikiWorkCard [data-wm-tab-go]");
   if (tabBtn) {
     setWorkTab(parseWorkTab(tabBtn.getAttribute("data-wm-tab") ?? tabBtn.getAttribute("data-wm-tab-go")));
+    return true;
+  }
+  const st = target.closest("#wikiWorkCard [data-st-still], #wikiWorkCard [data-st-copy], #wikiWorkCard [data-st-why], #wikiWorkCard #wikiStatusReload");
+  if (st) {
+    if (st.id === "wikiStatusReload") {
+      // A write in flight keeps its «Saving…» and its buttons off: its answer still lands in the row.
+      statusRuns = Object.fromEntries(Object.entries(statusRuns).filter(([, r]) => r?.phase === "posting"));
+      loadStatus();
+    } else if (st.hasAttribute("data-st-still")) statusWrite(st.getAttribute("data-st-still")!, "still-right");
+    else if (st.hasAttribute("data-st-copy")) copyJiraComment(st.getAttribute("data-st-copy")!);
+    else {
+      const rel = st.getAttribute("data-st-why")!;
+      if (!statusOpen.delete(rel)) statusOpen.add(rel);
+      paintWorkCard();
+    }
     return true;
   }
   if (target.closest("#wikiSourcesReload")) {

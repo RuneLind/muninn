@@ -13,9 +13,11 @@ import { ageText, agoText, budgetText, type SourceEntry, type SourcesBody, type 
 import { escHtml as esc } from "./escape.ts";
 import type { RefreshView } from "./wiki-work-card.ts";
 
-export type WorkTab = "overview" | "sync";
+export type WorkTab = "overview" | "status" | "sync";
 export const WORK_TABS: readonly { id: WorkTab; label: string }[] = [
   { id: "overview", label: "Overview" },
+  // PR 3 (`wiki-status-tab.ts`).
+  { id: "status", label: "Status" },
   { id: "sync", label: "Sync" },
 ];
 
@@ -67,14 +69,14 @@ export function pillHtml(pill: SourcesPill | null, failed = false): string {
 
 /** The tab row, the pill, the chosen tab's panel, and an empty hidden panel for each other tab,
  *  so every tab's `aria-controls` names an element (WAI-ARIA tabs). Only the chosen one carries `data-wm-panel`. */
-export function workTabsHtml(o: { tab: WorkTab; pill: string; overview: string; sync: string }): string {
+export function workTabsHtml(o: { tab: WorkTab; pill: string; overview: string; sync: string; status?: string }): string {
   const tabs = WORK_TABS.map(({ id, label }) => {
     const on = id === o.tab;
     return `<button type="button" role="tab" class="wiki-wm-tab${on ? " on" : ""}" id="${workTabId(id)}" data-wm-tab="${id}" aria-selected="${on}" aria-controls="${workPanelId(id)}" tabindex="${on ? 0 : -1}">${esc(label)}</button>`;
   }).join("");
   const panels = WORK_TABS.map(({ id }) =>
     id === o.tab
-      ? `<div role="tabpanel" class="wiki-wm-panel" id="${workPanelId(id)}" aria-labelledby="${workTabId(id)}" data-wm-panel="${id}">${id === "overview" ? o.overview : o.sync}</div>`
+      ? `<div role="tabpanel" class="wiki-wm-panel" id="${workPanelId(id)}" aria-labelledby="${workTabId(id)}" data-wm-panel="${id}">${id === "overview" ? o.overview : id === "status" ? (o.status ?? "") : o.sync}</div>`
       : `<div role="tabpanel" class="wiki-wm-panel" id="${workPanelId(id)}" aria-labelledby="${workTabId(id)}" hidden></div>`,
   ).join("");
   return `<div class="wiki-wm-tabbar"><div class="wiki-wm-tabs" role="tablist" aria-label="Your work views">${tabs}</div>${o.pill}</div>` + panels;

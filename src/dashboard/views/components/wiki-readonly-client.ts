@@ -111,6 +111,10 @@ export const WIKI_READONLY_BLOCKED_SELECTOR = [
   // ↻ refuse a read-only instance and root. The row offers no button where its
   // gates fail; this is the backstop.
   "[data-src-run]",
+  // The Status tab's Still right and Set status (status-loop PR 3): page writes
+  // the route refuses on a read-only instance and root; rendered disabled there.
+  "[data-st-still]",
+  "[data-st-set]",
 ].join(",");
 
 /**

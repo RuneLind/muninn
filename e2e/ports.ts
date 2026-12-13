@@ -405,6 +405,8 @@ export const E2E_PORTS = {
   "wiki-decision-run-now": 3199,
   // The Your work card's tab row and Sync tab (status-loop PR 2): its own muninn, the status run on with a stub script.
   "wiki-work-card-sync": 3430,
+  // The Your work card's Status tab (status-loop PR 3): its own muninn with a stored sweep result in a temp HOME.
+  "wiki-work-card-status": 3431,
   // The quiet header (A): the top bar's «Mer», the status line and «Om siden».
   "wiki-quiet-header": 3261,
   // Answer first (reader calm PR 2): «Oppfølging» under the summary box; no body reading width (D25).
