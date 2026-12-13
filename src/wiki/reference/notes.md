@@ -4797,9 +4797,17 @@ no git checkout. Each entry polls the bucket's JSON API, downloads objects whose
 `generation` changed, deletes files whose objects are gone, and rebuilds the
 index under the REGISTRY's spelling of the root (the store caches by that
 string). With a prefix, the reader config is the object
-`<prefix>/.wiki-reader.json`. The only hidden objects admitted are that reader
-config and an areas map `.work-map.json`, both at the root only (P6a of plan
-muninn-fag-wiki-areas); a nested one is refused as a hidden segment. The deploy registers the root in `WIKI_EXTRA` and
+`<prefix>/.wiki-reader.json`. Three hidden objects are admitted, all at the
+root: that reader config, an areas map `.work-map.json` (P6a of plan
+muninn-fag-wiki-areas; a nested one is refused as a hidden segment), and the
+`.quiz/` quiz bank (P4 of plan muninn-fag-quiz): `.quiz/<name>.md` one level
+deep, lowercase `.md` only, at the page byte cap. `.quiz/sub/x.md` is refused as
+deeper than one level, `.quiz/x.json` and `.quiz/x.MD` as not ending in
+lowercase `.md`, and `a/.quiz/x.md` as a hidden segment. The on-disk rebuild
+after a restart walks into `.quiz/` itself (no folder below it) and no other
+dot directory, so a bank file left from an earlier run is adopted and deleted
+once the bucket drops it.
+The wiki scan skips dot folders, so a bank file is never a page. The deploy registers the root in `WIKI_EXTRA` and
 `WIKI_READONLY_ROOTS`; without both the entry is refused.
 
 Invariants:
@@ -4821,9 +4829,15 @@ Invariants:
   upload) fails the download and keeps the old copy; the publish script never
   produces one.
 - **A failed or empty listing never mass-deletes.** A failed list throws before
-  any write. A listing that would delete every mirrored file and write none is
-  refused with a warn and the copy kept. The guard catches only TOTAL deletion;
-  a listing that drops most files still runs.
+  any write. The guard counts pages only (`.md`, `.mdx`, `.html` outside a
+  hidden segment): a listing that would delete every mirrored page and lists
+  no page is refused with a warn naming the page count, and the copy kept,
+  whatever data file, `.quiz/` file or root hidden file it keeps, adds or
+  updates. A full rename (every old page dropped, new pages listed) runs. A
+  manifest with no page (data files or the `.quiz/` bank only) falls back to
+  the whole manifest: a listing that would delete every file and write none is
+  refused. It catches only TOTAL deletion; a listing that drops most pages
+  still runs.
 - **Purging a mirror**: remove every object from the bucket, then start a new
   pod (a fresh `emptyDir`); on a laptop, stop muninn, delete the root, start it.
   Never delete the root's dotfiles under a running process: without the
@@ -4861,11 +4875,11 @@ Invariants:
   the three archify suffixes, read by `pageFileExtension`, never a bare `.json`;
   `PAGE_FILE_KIND_EXTENSIONS` — any such object in the bucket, whether a page
   names it or not; same lifecycle as a page: downloaded on a new generation,
-  deleted when gone from the listing; the page index lists only pages) and the
-  root `.wiki-reader.json`;
+  deleted when gone from the listing; the page index lists only pages), the
+  root `.wiki-reader.json` and `.work-map.json`, and the root `.quiz/<name>.md`;
   refused are `.`/`..`/empty segments, backslashes, C0/C1 controls, U+2028/2029,
-  bidi overrides, hidden segments and segments over 211 bytes (255 minus the
-  44-byte temp-file affix). Every name in a log line is JSON-escaped.
+  bidi overrides, any other hidden segment and segments over 211 bytes (255
+  minus the 44-byte temp-file affix). Every name in a log line is JSON-escaped.
 - **Page dates** are the object's `updated` time, set as the file's mtime.
 
 A failed poll backs off, doubling, capped at the larger of the interval and
