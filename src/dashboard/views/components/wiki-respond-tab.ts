@@ -59,7 +59,8 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
   const title = it.card ? `<span class="wiki-rs-id">${esc(it.card.id)} · </span>${esc(it.title)}` : i.needTitleHtml(it.need!);
   const s = it.score;
   const breakdown = open
-    ? `<div class="wiki-rs-breakdown"><b>Score ${s.total}</b> = ${s.parts.length ? s.parts.map((p) => `<span class="wiki-rs-part">${i.proseHtml(p.reason)} <span class="wiki-rs-pts">+${p.points}</span></span>`).join(" ") : "nothing counts yet"}</div>`
+    ? // A no-break space glues +N to its reason's last word, and the « · » after it rides along, so a wrapped line never starts with points.
+      `<div class="wiki-rs-breakdown"><b>Score ${s.total}</b> = ${s.parts.length ? s.parts.map((p) => `<span class="wiki-rs-part">${i.proseHtml(p.reason)}&nbsp;<span class="wiki-rs-pts">+${p.points}</span></span>`).join('<span class="wiki-wm-sep">&nbsp;· </span>') : "nothing counts yet"}</div>`
     : "";
   const facts = it.overtakenBy?.length ? `<div class="wiki-rs-fact">${esc(it.overtakenBy.join(" · "))}</div>` : "";
   const done =
@@ -95,7 +96,7 @@ function batchHtml(i: RespondTabInput, readonly: boolean): string {
     // Opening takes focus here, not to the send button: the Enter that opened the step cannot also confirm it.
     return (
       `<div class="wiki-rs-batch" id="wikiRsBatchConfirm" tabindex="-1" role="group" aria-label="Take the default" aria-describedby="wikiRsBatchIntro wikiRsBatchList wikiRsBatchWarn">` +
-      `<p id="wikiRsBatchIntro">These ${b.cards.length} cards get their recommended choice, one at a time, as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>` +
+      `<p id="wikiRsBatchIntro">${b.cards.length === 1 ? "This card gets its recommended choice" : `These ${b.cards.length} cards get their recommended choice, one at a time,`} as your answer:</p><ul class="wiki-rs-batchlist" id="wikiRsBatchList">${list}</ul>` +
       `<p class="wiki-rs-warn" id="wikiRsBatchWarn">There is no bulk undo. Each answer can be changed afterwards one card at a time: you can edit your own answer as a new version on its page, and an admin can redact it.</p>` +
       `<div class="wiki-rs-acts"><button type="button" class="wiki-wi-btn primary" data-rs-batch="send"${readonly ? " disabled" : ""}>Answer ${b.cards.length} with the recommendation</button><button type="button" class="wiki-wi-btn" data-rs-batch="cancel">Cancel</button></div></div>`
     );
@@ -129,13 +130,15 @@ export function respondTabHtml(i: RespondTabInput, readonly: boolean): string {
     '<button type="button" class="wiki-wn-refresh" id="wikiRespondReload" title="Read the decision cards and the plans’ status again">↻</button></div>';
   const intro = `<p class="wiki-src-intro">Needs you and the decision cards in one queue, ordered by a rule score; a score opens its parts.${DUE_SCORED ? "" : " Due dates show but are not scored yet."}</p>`;
   const { inbox, checks } = i.missing;
+  // A stale note names «the cards below» only when one shows; otherwise the last good read had none.
+  const cardShown = [...q.defaults, ...BANDS.flatMap((b) => q.bands[b.band])].some((it) => !!it.card);
   const notes = [
     inbox === "reading"
       ? "The decision cards have not loaded: they are left out."
       : !inbox
         ? ""
         : inbox.stale
-          ? `Reading the decision cards again failed (${inbox.failed}): the cards below are from the last good read.`
+          ? `Reading the decision cards again failed (${inbox.failed}): ${cardShown ? "the cards below are from the last good read." : "the last good read had no card waiting on you."}`
           : `The decision cards couldn’t load: ${inbox.failed}. They are left out; ↻ reads them again.`,
     checks === "reading"
       ? "GitHub has not answered yet: no card is overtaken by a merge it reports."
@@ -150,7 +153,12 @@ export function respondTabHtml(i: RespondTabInput, readonly: boolean): string {
   const total = q.overtaken.length + q.defaults.length + BANDS.reduce((n, b) => n + q.bands[b.band].length, 0);
   // With the cards out, an empty queue only says the work map's part is empty.
   const cardsOut = inbox === "reading" || (!!inbox && !inbox.stale);
-  if (!total && i.view.batch.phase === "idle") return head + intro + notesHtml + `<div class="wiki-wm-empty">${cardsOut ? "Nothing else waits on you, but the decision cards are not counted." : "Nothing waits on you."}</div>`;
+  const empty = cardsOut
+    ? "Nothing else waits on you, but the decision cards are not counted."
+    : inbox?.stale
+      ? "Nothing waits on you as of the last good read of the decision cards."
+      : "Nothing waits on you.";
+  if (!total && i.view.batch.phase === "idle") return head + intro + notesHtml + `<div class="wiki-wm-empty">${empty}</div>`;
   const overtaken = q.overtaken.length
     ? groupHtml("overtaken", "The facts overtook these", "GitHub merged every PR it asks for: drop it with Done, or open it and rewrite the ask", q.overtaken.map((it) => rowHtml(it, i, "overtaken")))
     : "";

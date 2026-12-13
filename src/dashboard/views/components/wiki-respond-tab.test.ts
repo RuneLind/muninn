@@ -57,7 +57,7 @@ describe("respondTabHtml", () => {
       { open: new Set(["need:followup|t"]) },
       { proseHtml: prose } as Partial<RespondTabInput>,
     );
-    expect(h).toContain('waits: fag on <a href="/wiki?relPath=plans/x.mdx">title of plans/x.mdx</a> <span class="wiki-rs-pts">+15</span>');
+    expect(h).toContain('waits: fag on <a href="/wiki?relPath=plans/x.mdx">title of plans/x.mdx</a>&nbsp;<span class="wiki-rs-pts">+15</span>');
     expect(h).not.toContain("⟦");
   });
 
@@ -67,7 +67,7 @@ describe("respondTabHtml", () => {
     expect(closed).toContain('data-rs-score="card:plans/a.mdx#O1" aria-expanded="false"');
     expect(closed).not.toContain("wiki-rs-breakdown");
     const open = html(q, { open: new Set(["card:plans/a.mdx#O1"]) });
-    expect(open).toContain('<div class="wiki-rs-breakdown"><b>Score 10</b> = <span class="wiki-rs-part">one click: the card recommends B <span class="wiki-rs-pts">+10</span></span></div>');
+    expect(open).toContain('<div class="wiki-rs-breakdown"><b>Score 10</b> = <span class="wiki-rs-part">one click: the card recommends B&nbsp;<span class="wiki-rs-pts">+10</span></span></div>');
   });
 
   test("Take the default: the button, then a confirm that lists each card and says there is no bulk undo", () => {
@@ -139,5 +139,41 @@ describe("respondTabHtml", () => {
     expect(h).not.toContain("GitHub has not answered yet");
     const stale = html({}, {}, { missing: { inbox: null, checks: "stale", status: null } });
     expect(stale).toContain("Asking GitHub again failed: its merges are from the last good answer.");
+  });
+
+  // Fix round 2 batch 2 (1): a part's points are glued to its reason's last word, and parts are visibly apart.
+  test("a score part's points cannot wrap away from its reason, and the parts are separated", () => {
+    const h = html({ needs: [{ kind: "followup", title: "t", pages: [], waits: "fag" }], efforts: [] }, { open: new Set(["need:followup|t"]) });
+    const parts = h.match(/<span class="wiki-rs-part">.*?<span class="wiki-rs-pts">\+\d+<\/span><\/span>/g) ?? [];
+    expect(parts.length).toBeGreaterThan(0);
+    for (const p of parts) expect(p).toMatch(/[^ ]&nbsp;<span class="wiki-rs-pts">/);
+    const two = html({ cards: [card("O1", { lane: "ask", added: "2026-11-10" })] }, { open: new Set(["card:plans/a.mdx#O1"]) });
+    expect(two).toMatch(/<span class="wiki-rs-pts">\+\d+<\/span><\/span><span class="wiki-wm-sep">&nbsp;· <\/span><span class="wiki-rs-part">/);
+  });
+
+  // Fix round 2 batch 2 (2): a stale inbox names «the cards below» only over a shown card, and never claims an empty queue.
+  test("a failed reload over a last good read with no open card says so, and an empty queue is qualified", () => {
+    const stale = { inbox: { failed: "HTTP 500", stale: true }, checks: null, status: null } as const;
+    const empty = html({ cards: [] }, {}, { missing: stale });
+    expect(empty).not.toContain("the cards below");
+    expect(empty).toContain("Reading the decision cards again failed (HTTP 500): the last good read had no card waiting on you.");
+    expect(empty).not.toContain("Nothing waits on you.");
+    expect(empty).toContain("Nothing waits on you as of the last good read of the decision cards.");
+    // A Needs you item shown, no card: still no «cards below».
+    const needOnly = html({ cards: [], needs: [{ kind: "resume", title: "r", pages: [] }] }, {}, { missing: stale });
+    expect(needOnly).not.toContain("the cards below");
+    expect(needOnly).toContain("the last good read had no card waiting on you.");
+    // A card shown: the note names it.
+    expect(html({ cards: [card("O1")] }, {}, { missing: stale })).toContain("the cards below are from the last good read.");
+  });
+
+  // Fix round 2 batch 2 (3): one card reads in the singular.
+  test("the confirm step's intro reads in the singular for one card", () => {
+    const one = { relPath: "plans/a.mdx", id: "O1", recommendation: "B", question: "Q?" };
+    const h1 = html({}, { batch: { phase: "confirm", cards: [one] } });
+    expect(h1).toContain('<p id="wikiRsBatchIntro">This card gets its recommended choice as your answer:</p>');
+    expect(h1).not.toContain("These 1");
+    const h2 = html({}, { batch: { phase: "confirm", cards: [one, { ...one, id: "O2" }] } });
+    expect(h2).toContain('<p id="wikiRsBatchIntro">These 2 cards get their recommended choice, one at a time, as your answer:</p>');
   });
 });

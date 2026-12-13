@@ -263,6 +263,42 @@ test.describe.serial("the Respond tab", () => {
     });
   }
 
+  // Fix round 2 batch 2 (1): at every width a reason wraps at, its +N stays on the reason's last line,
+  // and the separator after it stays with it; swept on the breakdown's own width, since the card's is fixed.
+  for (const theme of ["light", "dark"] as const) {
+    test(`a part's +N never starts a line of its own (${theme})`, async ({ page }) => {
+      await openRespond(page);
+      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+      const followup = group(page, "week").locator('[data-rs-item="need:followup|Answer fag on ⟦plans/cards.mdx⟧"]');
+      await followup.locator(".wiki-rs-score").click();
+      const r = await followup.locator(".wiki-rs-breakdown").evaluate((box: HTMLElement) => {
+        const bad: string[] = [];
+        let wrapped = 0;
+        const check = (w: number | null) => {
+          box.style.width = w === null ? "" : `${w}px`;
+          for (const part of box.querySelectorAll<HTMLElement>(".wiki-rs-part")) {
+            const pts = part.querySelector(".wiki-rs-pts")!;
+            const range = document.createRange();
+            range.setStart(part, 0);
+            range.setEndBefore(pts);
+            const rects = [...range.getClientRects()].filter((x) => x.width > 0);
+            const ptsTop = pts.getClientRects()[0]!.top;
+            if (new Set(rects.map((x) => Math.round(x.top))).size > 1) wrapped++;
+            if (Math.abs(rects[rects.length - 1]!.top - ptsTop) > 2) bad.push(`${w}: «${part.textContent}»`);
+            const sep = part.nextElementSibling;
+            if (sep?.classList.contains("wiki-wm-sep") && Math.abs(sep.getClientRects()[0]!.top - ptsTop) > 2) bad.push(`${w}: separator after «${part.textContent}»`);
+          }
+        };
+        check(null);
+        for (let w = 120; w <= 700; w++) check(w);
+        box.style.width = "";
+        return { bad, wrapped };
+      });
+      expect(r.wrapped).toBeGreaterThan(0);
+      expect(r.bad.slice(0, 5)).toEqual([]);
+    });
+  }
+
   test("Take the default lists the cards, says there is no bulk undo, and reports each card; one refused card is named", async ({ page }) => {
     await openRespond(page);
     await group(page, "default").getByRole("button", { name: "Take the default…" }).click();
