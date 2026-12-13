@@ -60,6 +60,33 @@ function rowToVerdict(r: any): WikiQuizVerdict {
 
 /** Store a verdict: a new row, or the author's row on this hash replaced. */
 export async function upsertWikiQuizVerdict(input: WikiQuizVerdictInput): Promise<WikiQuizVerdict> {
+  return rowToVerdict(await upsertRow(input, null));
+}
+
+export type WikiQuizVerdictSave = { saved: WikiQuizVerdict } | { stale: WikiQuizVerdict | null };
+
+/**
+ * A save with an optimistic-concurrency precondition (fix round 1 batch 2): the
+ * author's row on this hash is replaced only while its revision is still
+ * `expectedRevision`; 0 expects no row. A row missing despite a revision > 0
+ * (the retention sweep took it) is inserted. Otherwise nothing is written and
+ * the stored row comes back as `stale`, so a tab loaded before another tab's
+ * save cannot silently replace it.
+ */
+export async function saveWikiQuizVerdictAt(input: WikiQuizVerdictInput, expectedRevision: number): Promise<WikiQuizVerdictSave> {
+  const row = await upsertRow(input, expectedRevision);
+  if (row) return { saved: rowToVerdict(row) };
+  const sql = getDb();
+  const [cur] = await sql`
+    SELECT * FROM wiki_quiz_verdicts
+    WHERE wiki = ${input.wiki} AND bank_file = ${input.bankFile} AND question_id = ${input.questionId}
+      AND question_hash = ${input.questionHash} AND author_key = ${authorKeyOf(input.author)}
+  `;
+  return { stale: cur ? rowToVerdict(cur) : null };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function upsertRow(input: WikiQuizVerdictInput, expectedRevision: number | null): Promise<any> {
   const sql = getDb();
   const a = input.author;
   const [row] = await sql`
@@ -80,9 +107,10 @@ export async function upsertWikiQuizVerdict(input: WikiQuizVerdictInput): Promis
       revision = wiki_quiz_verdicts.revision + 1,
       updated_at = now(),
       exported_at = NULL
+    ${expectedRevision === null ? sql`` : sql`WHERE wiki_quiz_verdicts.revision = ${expectedRevision}`}
     RETURNING *
   `;
-  return rowToVerdict(row);
+  return row;
 }
 
 /** Every row of a wiki, oldest first. `unexportedOnly` is the export's set. */

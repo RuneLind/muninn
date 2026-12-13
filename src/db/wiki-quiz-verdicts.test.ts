@@ -13,6 +13,7 @@ import {
   listWikiQuizVerdicts,
   listWikiQuizVerdictsByAuthor,
   markWikiQuizVerdictsExported,
+  saveWikiQuizVerdictAt,
   sweepWikiQuizVerdictRetention,
   upsertWikiQuizVerdict,
   type WikiQuizVerdictInput,
@@ -53,6 +54,18 @@ describe("wiki_quiz_verdicts", () => {
     expect(again.comment).toBe("second");
     expect(again.exportedAt).toBeNull();
     expect((await ids()).length).toBe(1);
+  });
+
+  test("fix round 1 batch 2: a save at a revision replaces the row only while it is still that revision; else it returns the stored row", async () => {
+    const first = await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "from tab B" }), 0);
+    expect("saved" in first && first.saved.revision).toBe(1);
+    // Tab A loaded before B's save: it expects no row, and B's feil stays.
+    const stale = await saveWikiQuizVerdictAt(input({ verdict: "stemmer", comment: "from tab A" }), 0);
+    expect("stale" in stale && stale.stale).toMatchObject({ verdict: "feil", comment: "from tab B", revision: 1 });
+    expect("stale" in (await saveWikiQuizVerdictAt(input({ verdict: "stemmer" }), 2))).toBe(true);
+    const next = await saveWikiQuizVerdictAt(input({ verdict: "bred" }), 1);
+    expect("saved" in next && [next.saved.verdict, next.saved.revision]).toEqual(["bred", 2]);
+    expect((await listWikiQuizVerdicts(WIKI)).map((r) => [r.verdict, r.revision])).toEqual([["bred", 2]]);
   });
 
   test("another hash, another author: rows of their own", async () => {

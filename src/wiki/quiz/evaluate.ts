@@ -105,7 +105,7 @@ export interface QuizQuestionView {
   /** In this viewer's Kontroll set. */
   kontroll: boolean;
   /** The viewer's own saved verdict on this hash (P2), on a Kontroll question. */
-  mine?: { verdict: string; option: number | null; comment: string; savedAt: number };
+  mine?: { verdict: string; option: number | null; comment: string; savedAt: number; revision: number };
   /** The viewer saved a verdict on an earlier version of this question only. */
   mineEarlier?: boolean;
 }

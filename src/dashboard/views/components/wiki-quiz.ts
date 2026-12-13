@@ -47,7 +47,7 @@ export interface QuizQuestionView {
   ov: boolean;
   kontroll: boolean;
   /** The viewer's saved verdict on this hash (P2). */
-  mine?: { verdict: string; option: number | null; comment: string; savedAt: number };
+  mine?: { verdict: string; option: number | null; comment: string; savedAt: number; revision: number };
   /** The viewer saved a verdict on an earlier version only. */
   mineEarlier?: boolean;
 }
@@ -58,6 +58,10 @@ export type QuizSaveState =
   | { state: "saved" }
   /** The verdict was saved, the comment was not: no scanner on this instance. */
   | { state: "comment-refused" }
+  /** The verdict was saved, the comment was not: the scanner refused it. */
+  | { state: "comment-scanner-refused" }
+  /** Another tab saved first: the stored verdict and comment were adopted. */
+  | { state: "stale" }
   | { state: "error"; message: string };
 
 export type QuizBody =
@@ -146,6 +150,10 @@ interface QuizWords {
   saving: string;
   saved: string;
   commentRefused: string;
+  /** The scanner refused the comment; the verdict was saved without it. */
+  commentScannerRefused: string;
+  /** Another tab saved since this one loaded: the stored verdict is shown. */
+  staleOther: string;
   saveComment: string;
   earlierVersion: string;
   prev: string;
@@ -208,6 +216,8 @@ const NO: QuizWords = {
   saving: "Lagrer …",
   saved: "Lagret.",
   commentRefused: "Vurderingen er lagret, men ikke kommentaren: denne instansen lagrer ikke kommentartekst.",
+  commentScannerRefused: "Kommentaren ble avvist av innholdssjekken; vurderingen er lagret uten den.",
+  staleOther: "Vurderingen ble endret i en annen fane. Her er den som er lagret.",
   saveComment: "Lagre kommentaren",
   earlierVersion: "Du vurderte en tidligere versjon av spørsmålet. Det er endret siden.",
   prev: "← Forrige",
@@ -283,6 +293,8 @@ const EN: QuizWords = {
   saving: "Saving …",
   saved: "Saved.",
   commentRefused: "The verdict is saved, the comment is not: this instance stores no comment text.",
+  commentScannerRefused: "The comment was refused by the content check; the verdict is saved without it.",
+  staleOther: "The verdict was changed in another tab. This is the saved one.",
   saveComment: "Save the comment",
   earlierVersion: "You judged an earlier version of this question. It has changed since.",
   prev: "← Previous",
@@ -429,8 +441,12 @@ function saveLineHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
   const given = q.fagDecides ? ui.picked[key] !== undefined : ui.verdicts[key] !== undefined;
   const save = ui.saves[key];
-  const text = !save ? w.notSaved : save.state === "saving" ? w.saving : save.state === "saved" ? w.saved : save.state === "comment-refused" ? w.commentRefused : save.message;
-  const tone = save?.state === "error" ? " warn" : save?.state === "saved" ? " ok" : "";
+  const text = !save
+    ? w.notSaved
+    : save.state === "error"
+      ? save.message
+      : { saving: w.saving, saved: w.saved, "comment-refused": w.commentRefused, "comment-scanner-refused": w.commentScannerRefused, stale: w.staleOther }[save.state];
+  const tone = save?.state === "error" || save?.state === "stale" ? " warn" : save?.state === "saved" ? " ok" : "";
   const dirty = given && save?.state !== "saving" && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "");
   const button = dirty ? ` <button type="button" class="wiki-quiz-save" data-quiz-save>${esc(w.saveComment)}</button>` : "";
   const earlier = q.mineEarlier && !q.mine ? `<div class="hint">${esc(w.earlierVersion)}</div>` : "";
@@ -466,13 +482,16 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
   const key = questionKey(q);
   const p = ui.picked[key];
   const answered = p !== undefined;
+  const changeable = q.fagDecides && ui.mode === "kontroll";
   const opts = q.options
     .map((o, n) => {
       let cls = "";
       if (answered && !q.fagDecides) cls = o.right ? " right" : n === p ? " wrong" : "";
       if (answered && q.fagDecides && n === p) cls = " right";
       const note = answered && o.note ? `<span class="note">${esc(o.note)}</span>` : "";
-      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${answered ? " disabled" : ""}><span class="k">${letter(n)}</span><span>${esc(o.text)}${note}</span></button>`;
+      // A «fag must decide» pick in Kontroll stays changeable (D9): pressed, not locked.
+      const lock = !answered ? "" : changeable ? ` aria-pressed="${n === p}"` : " disabled";
+      return `<button type="button" class="wiki-quiz-opt${cls}" data-quiz-pick="${n}"${lock}><span class="k">${letter(n)}</span><span>${esc(o.text)}${note}</span></button>`;
     })
     .join("");
   let after = "";

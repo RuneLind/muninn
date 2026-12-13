@@ -2,7 +2,7 @@
  * The fag quiz's routes (plan muninn-fag-quiz, P1 and P2):
  *
  *   GET  /api/wiki/quiz?wiki=                         (P1; the read slice)
- *   POST /api/wiki/quiz/verdict  {wiki, file, id, hash, verdict?, option?, comment?}   (P2; the read slice)
+ *   POST /api/wiki/quiz/verdict  {wiki, file, id, hash, verdict?, option?, comment?, expectedRevision?}   (P2; the read slice)
  *   GET  /api/wiki/quiz/export?wiki=                  (P2; admin)
  *   POST /api/wiki/quiz/export/confirm  {wiki, rows: [[id, revision], …]}             (P2; admin)
  *
@@ -34,7 +34,9 @@
  * comment is refused (503 `scanner_unavailable`) and a POST without one is
  * stored, as for answer cards. A role user's saves are rated per user: at most
  * twice the bank's question count per 10 minutes. A re-save on the same hash
- * replaces that author's row.
+ * replaces that author's row, but only from the revision the tab saw
+ * (`expectedRevision`, absent = 0 = no row yet): a row saved since by another
+ * tab is a 409 `stale` with the stored row (`current`), never overwritten.
  *
  * Answers of the GET: `{state: "none"}` for a wiki with no bank configured,
  * `{state: "loading"}` while the bank directory does not exist and the wiki
@@ -64,7 +66,7 @@ import {
   listWikiQuizVerdictsByAuthor,
   markWikiQuizVerdictsExported,
   QUIZ_VERDICT_VALUES,
-  upsertWikiQuizVerdict,
+  saveWikiQuizVerdictAt,
   type QuizVerdictValue,
   type WikiQuizVerdict,
 } from "../../db/wiki-quiz-verdicts.ts";
@@ -89,7 +91,7 @@ export const QUIZ_CONFIRM_MAX_ROWS = 2000;
 
 /** The verdict store, injectable so the routes are testable without a database. */
 export interface WikiQuizStore {
-  upsert: typeof upsertWikiQuizVerdict;
+  save: typeof saveWikiQuizVerdictAt;
   list: typeof listWikiQuizVerdicts;
   listObjections: typeof listWikiQuizObjections;
   listByAuthor: typeof listWikiQuizVerdictsByAuthor;
@@ -97,7 +99,7 @@ export interface WikiQuizStore {
 }
 
 const defaultStore: WikiQuizStore = {
-  upsert: upsertWikiQuizVerdict,
+  save: saveWikiQuizVerdictAt,
   list: listWikiQuizVerdicts,
   listObjections: listWikiQuizObjections,
   listByAuthor: listWikiQuizVerdictsByAuthor,
@@ -141,6 +143,9 @@ async function bankFor(entry: WikiEntry, config: Config): Promise<{ dir: null } 
   const bank = await readQuizBank(dir, { wikiHasPages: async () => ((await getWikiIndex({ root }))?.pages.length ?? 0) > 0 });
   return { dir, bank };
 }
+
+/** A stored row as the view holds it: the revision is what its next save names. */
+const mineOf = (r: WikiQuizVerdict) => ({ verdict: r.verdict, option: r.pickedOption, comment: r.comment, savedAt: r.updatedAt, revision: r.revision });
 
 /** The `fag` members' stored objections, as {@link quizVerdictKey}s with their count and verdict. */
 function fagObjections(rows: readonly WikiQuizVerdict[], groups: AnswerGroups, only?: (r: WikiQuizVerdict) => boolean): Map<string, QuizStoredObjection> {
@@ -188,7 +193,7 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
           if (!q.kontroll) continue;
           const own = mine.filter((r) => r.bankFile === q.file && r.questionId === q.id);
           const cur = own.find((r) => r.questionHash === q.hash);
-          if (cur) q.mine = { verdict: cur.verdict, option: cur.pickedOption, comment: cur.comment, savedAt: cur.updatedAt };
+          if (cur) q.mine = mineOf(cur);
           else if (own.length) q.mineEarlier = true;
         }
       }
@@ -254,6 +259,11 @@ export function registerWikiQuizVerdictRoutes(
     if (b.verdict !== undefined && b.verdict !== null && typeof b.verdict !== "string") return err(c, 400, "bad_request", "verdict must be a string");
     if (b.option !== undefined && b.option !== null && !Number.isInteger(b.option)) return err(c, 400, "bad_request", "option must be an integer");
     if (b.comment !== undefined && typeof b.comment !== "string") return err(c, 400, "bad_request", "comment must be a string");
+    // The revision the tab saw; absent is a first save (0), which never replaces a stored row.
+    const expectedRevision = b.expectedRevision ?? 0;
+    if (!Number.isInteger(expectedRevision) || (expectedRevision as number) < 0 || (expectedRevision as number) > 2_147_483_647) {
+      return err(c, 400, "bad_revision", "expectedRevision must be a non-negative integer");
+    }
     const rawComment = (b.comment as string | undefined) ?? "";
     const comment = rawComment.trim() === "" ? "" : rawComment;
     if (hasUnstorableText(rawComment)) return err(c, 400, "bad_text", "comment must not contain a NUL or an unpaired surrogate");
@@ -325,16 +335,24 @@ export function registerWikiQuizVerdictRoutes(
     }
 
     try {
-      const saved = await activeStore(store).upsert({
-        wiki: entry.name,
-        bankFile: q.file,
-        questionId: q.id,
-        questionHash: q.hash,
-        verdict,
-        pickedOption: option,
-        comment,
-        author,
-      });
+      const res = await activeStore(store).save(
+        {
+          wiki: entry.name,
+          bankFile: q.file,
+          questionId: q.id,
+          questionHash: q.hash,
+          verdict,
+          pickedOption: option,
+          comment,
+          author,
+        },
+        expectedRevision as number,
+      );
+      // Another tab saved since this one loaded: refuse, and send what is stored.
+      if ("stale" in res) {
+        return c.json({ error: "the verdict was changed in another tab", code: "stale", current: res.stale ? mineOf(res.stale) : null }, 409);
+      }
+      const saved = res.saved;
       return c.json({ id: saved.id, revision: saved.revision, verdict: saved.verdict, option: saved.pickedOption, comment: saved.comment, savedAt: saved.updatedAt });
     } catch (e) {
       log.error("quiz verdict write failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });

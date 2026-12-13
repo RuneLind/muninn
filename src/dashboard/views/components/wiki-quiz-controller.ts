@@ -62,6 +62,11 @@ let verdicts: Record<string, QuizVerdict> = {};
 let comments: Record<string, string> = {};
 let savedComments: Record<string, string> = {};
 let saves: Record<string, QuizSaveState> = {};
+/** The revision each question's stored row had when this tab last saw it: the
+ *  next save names it, so another tab's newer save is not replaced (409 stale). */
+let revisions: Record<string, number> = {};
+/** The verdict or pick as last stored, by key: restored when a save is refused. */
+let savedAnswers: Record<string, { verdict?: QuizVerdict; option?: number }> = {};
 
 const SCORE_KEY = (wiki: string) => `muninn.wiki.quiz.${wiki}`;
 
@@ -113,6 +118,8 @@ export function setQuizListing(on: boolean): void {
     comments = {};
     savedComments = {};
     saves = {};
+    revisions = {};
+    savedAnswers = {};
   }
   listing = { wiki: deps.WIKI(), on };
 }
@@ -183,14 +190,50 @@ function seedSaved(questions: readonly QuizQuestionView[]): void {
     }
     if (comments[key] === undefined) comments = { ...comments, [key]: q.mine.comment };
     savedComments = { ...savedComments, [key]: q.mine.comment };
+    revisions = { ...revisions, [key]: q.mine.revision };
+    savedAnswers = { ...savedAnswers, [key]: currentAnswer(q) };
     saves = { ...saves, [key]: { state: "saved" } };
   }
 }
 
+/** This tab's verdict (or pick) on question `q`. */
+function currentAnswer(q: QuizQuestionView): { verdict?: QuizVerdict; option?: number } {
+  const key = questionKey(q);
+  return q.fagDecides ? { option: kontrollPicked[key] } : { verdict: verdicts[key] };
+}
+
+/** Put question `q`'s verdict (or pick) back to `a`: none when `a` holds none. */
+function setAnswer(q: QuizQuestionView, a: { verdict?: QuizVerdict; option?: number } | undefined): void {
+  const key = questionKey(q);
+  if (q.fagDecides) {
+    const { [key]: _drop, ...rest } = kontrollPicked;
+    kontrollPicked = a?.option === undefined ? rest : { ...rest, [key]: a.option };
+  } else {
+    const { [key]: _drop, ...rest } = verdicts;
+    verdicts = a?.verdict === undefined ? rest : { ...rest, [key]: a.verdict };
+  }
+}
+
+/** The stored row a 409 `stale` sends: this tab takes it over (verdict, comment, revision). */
+function adoptStored(q: QuizQuestionView, cur: StoredRow | null): void {
+  const key = questionKey(q);
+  const a = !cur ? undefined : q.fagDecides ? { option: cur.option ?? undefined } : (QUIZ_VERDICTS as readonly string[]).includes(cur.verdict) ? { verdict: cur.verdict as QuizVerdict } : undefined;
+  setAnswer(q, a);
+  savedAnswers = { ...savedAnswers, [key]: a ?? {} };
+  comments = { ...comments, [key]: cur?.comment ?? "" };
+  savedComments = { ...savedComments, [key]: cur?.comment ?? "" };
+  revisions = { ...revisions, [key]: cur?.revision ?? 0 };
+}
+
+type StoredRow = { verdict: string; option: number | null; comment: string; revision: number };
+
 const SAVE_ERRORS: Record<string, { no: string; en: string }> = {
   question_changed: { no: "Spørsmålet er endret siden quizen ble lastet. Last den på nytt.", en: "The question changed since the quiz loaded. Reload it." },
   rate_limited: { no: "For mange lagringer på kort tid. Vent noen minutter.", en: "Too many saves in a short time. Wait a few minutes." },
-  scanner_refused: { no: "Kommentaren ble avvist av innholdssjekken og er ikke lagret.", en: "The comment was refused by the content check and is not saved." },
+  scanner_refused: {
+    no: "Kommentaren ble avvist av innholdssjekken, og vurderingen ble ikke lagret.",
+    en: "The comment was refused by the content check, and the verdict was not saved.",
+  },
   not_in_group: { no: "Du er ikke i en svargruppe.", en: "You are not in an answer group." },
 };
 
@@ -206,14 +249,17 @@ function saveVerdict(q: QuizQuestionView): Promise<void> {
   return next;
 }
 
-/** One save. A comment the instance cannot store (no scanner) is dropped and
- *  the verdict saved alone. */
+/** One save, naming the revision this tab last saw. A comment the instance
+ *  cannot store (no scanner) is dropped and the verdict saved alone; a comment
+ *  the scanner refuses is kept in the box, unsaved, and the verdict saved with
+ *  the comment stored before. Another tab's newer save (409 `stale`) is adopted. */
 async function sendVerdict(q: QuizQuestionView): Promise<void> {
   const key = questionKey(q);
   const comment = comments[key] ?? "";
-  const payload: Record<string, unknown> = { wiki: deps.WIKI(), file: q.file, id: q.id, hash: q.hash, comment };
-  if (q.fagDecides) payload.option = kontrollPicked[key];
-  else payload.verdict = verdicts[key];
+  const answer = currentAnswer(q);
+  const payload: Record<string, unknown> = { wiki: deps.WIKI(), file: q.file, id: q.id, hash: q.hash, comment, expectedRevision: revisions[key] ?? 0 };
+  if (q.fagDecides) payload.option = answer.option;
+  else payload.verdict = answer.verdict;
   if (payload.option === undefined && payload.verdict === undefined) return;
   saves = { ...saves, [key]: { state: "saving" } };
   paint();
@@ -221,22 +267,43 @@ async function sendVerdict(q: QuizQuestionView): Promise<void> {
     fetch("/api/wiki/quiz/verdict", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({
       ok: r.ok,
       status: r.status,
-      body: ((await r.json().catch(() => null)) ?? {}) as { code?: string; error?: string },
+      body: ((await r.json().catch(() => null)) ?? {}) as { code?: string; error?: string; revision?: number; current?: StoredRow | null },
     }));
   let next: QuizSaveState;
   try {
     let res = await send(payload);
-    let commentDropped = false;
+    let sentComment = comment;
+    let refusedBy: "none" | "unavailable" | "scanner" = "none";
     if (res.status === 503 && res.body.code === "scanner_unavailable" && comment.trim() !== "") {
-      res = await send({ ...payload, comment: "" });
-      commentDropped = res.ok;
+      sentComment = "";
+      res = await send({ ...payload, comment: sentComment });
+      refusedBy = "unavailable";
+    } else if (res.status === 422 && res.body.code === "scanner_refused") {
+      refusedBy = "scanner";
+      const stored = savedAnswers[key];
+      if (stored && stored.verdict === answer.verdict && stored.option === answer.option) {
+        // The verdict is stored already: only the comment was new, and it stays unsaved.
+        res = { ok: true, status: 200, body: { revision: revisions[key] } };
+        sentComment = savedComments[key] ?? "";
+      } else {
+        sentComment = savedComments[key] ?? "";
+        res = await send({ ...payload, comment: sentComment });
+      }
     }
     if (res.ok) {
-      savedComments = { ...savedComments, [key]: commentDropped ? "" : comment };
-      next = commentDropped ? { state: "comment-refused" } : { state: "saved" };
+      savedComments = { ...savedComments, [key]: sentComment };
+      savedAnswers = { ...savedAnswers, [key]: answer };
+      if (typeof res.body.revision === "number") revisions = { ...revisions, [key]: res.body.revision };
+      next = refusedBy === "unavailable" ? { state: "comment-refused" } : refusedBy === "scanner" ? { state: "comment-scanner-refused" } : { state: "saved" };
+    } else if (res.status === 409 && res.body.code === "stale") {
+      adoptStored(q, res.body.current ?? null);
+      next = { state: "stale" };
     } else {
-      const words = SAVE_ERRORS[res.body.code ?? ""];
+      const code = refusedBy === "scanner" ? "scanner_refused" : (res.body.code ?? "");
+      const words = SAVE_ERRORS[code];
       next = { state: "error", message: words ? words[railLanguage()] : (res.body.error ?? `HTTP ${res.status}`) };
+      // The scanner's refusal and a failed save without the comment: nothing new is stored.
+      if (refusedBy === "scanner") setAnswer(q, savedAnswers[key]);
     }
   } catch (err) {
     next = { state: "error", message: (err as Error).message };
@@ -368,6 +435,8 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     const q = list()[at];
     if (!q) return true;
     const n = Number(pick.getAttribute("data-quiz-pick"));
+    // A «fag must decide» pick stays changeable in Kontroll (D9); the same pick again is nothing.
+    if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n) return true;
     if (modeFor(currentState()) === "ov") setOvPick(questionKey(q), n);
     else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
     paint();
@@ -457,6 +526,8 @@ export function resetQuizForTest(): void {
   comments = {};
   savedComments = {};
   saves = {};
+  revisions = {};
+  savedAnswers = {};
   saveChains = {};
   ovHeld = null;
   ovWriteRefused = false;

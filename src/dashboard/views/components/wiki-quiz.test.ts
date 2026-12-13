@@ -179,9 +179,30 @@ describe("P2: saved verdicts in Kontroll", () => {
     expect(kontroll(d, { comments: { [questionKey(d)]: "why" } })).toContain("data-quiz-save>");
   });
 
+  test("batch 2: a «fag must decide» question's options stay enabled after a pick in Kontroll, the pick pressed; Øv still locks an answer", () => {
+    const d = member({ fagDecides: true, options: [{ text: "A", right: false }, { text: "B", right: false }] });
+    const opts = [...kontroll(d).matchAll(/<button[^>]*data-quiz-pick="(\d)"[^>]*>/g)].map((m) => m[0]);
+    expect(opts.length).toBe(2);
+    for (const o of opts) expect(o).not.toContain("disabled");
+    expect(opts[1]).toContain('aria-pressed="true"');
+    expect(opts[0]).toContain('aria-pressed="false"');
+    const ov = quizPaneHtml({ kind: "body", body: body([], [q("o")]) }, ui({ picked: { [questionKey(q("o"))]: 1 } }));
+    for (const m of ov.matchAll(/<button[^>]*data-quiz-pick="\d"[^>]*>/g)) expect(m[0]).toContain("disabled");
+  });
+
+  test("batch 2: the save line for a comment the scanner refused, and for another tab's newer save", () => {
+    const m = member();
+    const k = questionKey(m);
+    expect(kontroll(m, { verdicts: { [k]: "feil" }, saves: { [k]: { state: "comment-scanner-refused" } } })).toContain(
+      "Kommentaren ble avvist av innholdssjekken; vurderingen er lagret uten den.",
+    );
+    expect(kontroll(m, { lang: "en", verdicts: { [k]: "feil" }, saves: { [k]: { state: "stale" } } })).toContain("changed in another tab");
+    expect(kontroll(m, { verdicts: { [k]: "feil" }, saves: { [k]: { state: "stale" } } })).toContain("endret i en annen fane");
+  });
+
   test("a verdict on an earlier version only says so", () => {
     expect(kontroll(member({ mineEarlier: true }))).toContain("tidligere versjon");
-    expect(kontroll(member({ mineEarlier: true, mine: { verdict: "stemmer", option: null, comment: "", savedAt: 0 } }))).not.toContain("tidligere versjon");
+    expect(kontroll(member({ mineEarlier: true, mine: { verdict: "stemmer", option: null, comment: "", savedAt: 0, revision: 1 } }))).not.toContain("tidligere versjon");
   });
 
   test("D10: «ikke omtalt» reads as Confluence saying nothing, in both languages", () => {

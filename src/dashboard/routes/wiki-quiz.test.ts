@@ -50,16 +50,17 @@ let prevDir: string | undefined;
 let rows: WikiQuizVerdict[] = [];
 let storeFails = false;
 const memoryStore: WikiQuizStore = {
-  upsert: async (input) => {
+  save: async (input, expectedRevision) => {
     const key = authorKeyOf(input.author);
     const old = rows.find(
       (r) => r.wiki === input.wiki && r.bankFile === input.bankFile && r.questionId === input.questionId && r.questionHash === input.questionHash && authorKeyOf(r.author) === key,
     );
+    if (old && old.revision !== expectedRevision) return { stale: old };
     const row: WikiQuizVerdict = old
       ? { ...old, ...input, revision: old.revision + 1, updatedAt: Date.now(), exportedAt: null }
       : { ...input, id: crypto.randomUUID(), revision: 1, createdAt: Date.now(), updatedAt: Date.now(), exportedAt: null };
     rows = [...rows.filter((r) => r !== old), row];
-    return row;
+    return { saved: row };
   },
   list: async (wiki, o = {}) => rows.filter((r) => r.wiki === wiki && (!o.unexportedOnly || r.exportedAt === null)),
   listObjections: async (wiki) => {
@@ -345,7 +346,7 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     const first = await post(app, { ...base, verdict: "stemmer" });
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject({ verdict: "stemmer", option: null, revision: 1 });
-    const second = await post(app, { ...base, verdict: "feil", comment: "  " });
+    const second = await post(app, { ...base, verdict: "feil", comment: "  ", expectedRevision: 1 });
     expect(second.body).toMatchObject({ id: first.body.id, verdict: "feil", revision: 2, comment: "" });
     expect(rows.length).toBe(1);
     expect(rows[0]!.pickedOption).toBeNull();
@@ -360,7 +361,7 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     expect((await post(app, { ...base, option: 3 })).body.code).toBe("bad_option");
     expect((await post(app, { ...base, option: 1, comment: "the circular says so" })).body).toMatchObject({ verdict: "usikker", option: 1 });
     // Another option replaces the pick on this hash (D9).
-    expect((await post(app, { ...base, option: 2 })).body).toMatchObject({ option: 2, revision: 2 });
+    expect((await post(app, { ...base, option: 2, expectedRevision: 1 })).body).toMatchObject({ option: 2, revision: 2 });
     expect(rows.map((r) => [r.verdict, r.pickedOption])).toEqual([["usikker", 2]]);
   });
 
@@ -371,6 +372,28 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     expect((await post(app, { ...base, hash: "0000000000000000" })).body.code).toBe("question_changed");
     expect((await post(app, { ...base, hash: q.hash.toUpperCase() })).status).toBe(200);
     expect(rows[0]!.questionHash).toBe(q.hash);
+  });
+
+  test("fix round 1 batch 2: a save names the revision it saw; a second save on that revision is a 409 stale with the stored row", async () => {
+    const app = appFor({ groups: FAG });
+    const q = await target(app, "draft");
+    const base = { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash };
+    // Tab B and tab A both loaded with no row; B saves first.
+    const b = await post(app, { ...base, verdict: "feil", comment: "wrong key", expectedRevision: 0 });
+    expect([b.status, b.body.revision]).toEqual([200, 1]);
+    const a = await post(app, { ...base, verdict: "stemmer", comment: "fine", expectedRevision: 0 });
+    expect([a.status, a.body.code]).toEqual([409, "stale"]);
+    expect(a.body.current).toMatchObject({ verdict: "feil", option: null, comment: "wrong key", revision: 1 });
+    expect(rows.map((r) => [r.verdict, r.revision])).toEqual([["feil", 1]]);
+    // Absent is a first save too: it does not overwrite a stored row.
+    expect((await post(app, { ...base, verdict: "stemmer" })).body.code).toBe("stale");
+    // Saved against the revision it now holds, the save goes through.
+    expect((await post(app, { ...base, verdict: "bred", expectedRevision: 1 })).body).toMatchObject({ verdict: "bred", revision: 2 });
+    expect((await post(app, { ...base, verdict: "bred", expectedRevision: -1 })).body.code).toBe("bad_revision");
+    // The GET's `mine` carries the revision the next save names.
+    expect((await target(app, "draft")).mine).toMatchObject({ verdict: "bred", revision: 2 });
+    // The hash 409 stays its own code.
+    expect((await post(app, { ...base, hash: "0000000000000000", verdict: "feil", expectedRevision: 2 })).body.code).toBe("question_changed");
   });
 
   test("unknown question, file, wiki or bank", async () => {
@@ -417,7 +440,9 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     const q = await target(sub, "draft");
     // The bank holds 4 readable questions: 8 saves pass, the 9th is refused.
     const statuses: number[] = [];
-    for (let i = 0; i < 9; i++) statuses.push((await post(app, { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: i % 2 ? "feil" : "stemmer" })).status);
+    for (let i = 0; i < 9; i++) {
+      statuses.push((await post(app, { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: i % 2 ? "feil" : "stemmer", expectedRevision: i })).status);
+    }
     expect(statuses).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 429]);
   });
 });
@@ -493,7 +518,7 @@ describe("the quiz export and its confirm (P2, D8, D9)", () => {
     const at = { wiki: "rowiki", file: draft.file, id: "draft", hash: draft.hash };
     await post(app, { ...at, verdict: "stemmer" });
     const exported = (await (await app.request("/api/wiki/quiz/export?wiki=rowiki")).json()) as { rows: [string, number][] };
-    await post(app, { ...at, verdict: "feil" });
+    await post(app, { ...at, verdict: "feil", expectedRevision: 1 });
     const confirm = async (body: unknown) =>
       app.request("/api/wiki/quiz/export/confirm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     expect((await (await confirm({ wiki: "rowiki", rows: exported.rows })).json()) as unknown).toEqual({ marked: 0 });

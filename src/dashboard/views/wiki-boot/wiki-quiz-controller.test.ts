@@ -238,7 +238,7 @@ test("P2: a Kontroll verdict is saved as it is given, with the comment typed so 
   ctl.handleQuizInput(box);
   press('[data-quiz-verdict="bred"]');
   await settle();
-  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "q1", hash: "h-q1", comment: "only for ferries", verdict: "bred" }]);
+  expect(posts).toEqual([{ wiki: WIKI, file: "bank/demo.md", id: "q1", hash: "h-q1", comment: "only for ferries", expectedRevision: 0, verdict: "bred" }]);
   expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("saved");
   expect(focused()).toBe("BUTTON data-quiz-verdict=bred");
   // A changed comment offers «Save the comment»; it sends the verdict again with it.
@@ -278,11 +278,116 @@ test("P2: a refused save says why, in the reader's language", async () => {
 
 test("P2: the GET's `mine` seeds the saved verdict and its comment", async () => {
   groups = ["fag"];
-  qs = [{ ...question("q1"), mine: { verdict: "stemmer", option: null, comment: "fine", savedAt: 1 } }, question("q2")];
+  qs = [{ ...question("q1"), mine: { verdict: "stemmer", option: null, comment: "fine", savedAt: 1, revision: 1 } }, question("q2")];
   await openQuiz();
   press('[data-quiz-pick="0"]');
   expect(el('[data-quiz-verdict="stemmer"]').getAttribute("aria-pressed")).toBe("true");
   expect((el("[data-quiz-comment]") as HTMLTextAreaElement).value).toBe("fine");
   expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("saved");
   expect(posts).toEqual([]);
+});
+
+// Fix round 1 batch 2: the revision precondition, the scanner's refusal, and a
+// «fag must decide» pick changed in Kontroll.
+const decide = (): QuizQuestionView => ({
+  ...question("d1"),
+  fagDecides: true,
+  options: [
+    { text: "One", right: false },
+    { text: "Two", right: false },
+  ],
+  status: "fag-decides",
+  ov: false,
+});
+
+test("batch 2: each save names the revision this tab saw: 0 at first, the seeded one, then the one the last save returned", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: { verdict: "stemmer", option: null, comment: "", savedAt: 1, revision: 4 } }, question("q2")];
+  let rev = 4;
+  postReply = () => ({ status: 200, body: { id: "x", revision: ++rev } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  press('[data-quiz-step="1"]');
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.id, p.expectedRevision])).toEqual([["q1", 4], ["q1", 5], ["q2", 0]]);
+});
+
+test("batch 2: a 409 stale adopts the stored verdict and comment and says another tab changed it", async () => {
+  groups = ["fag"];
+  postReply = () => ({ status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 3, savedAt: 1 } } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(el('[data-quiz-verdict="feil"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el('[data-quiz-verdict="stemmer"]').getAttribute("aria-pressed")).toBe("false");
+  expect((el("[data-quiz-comment]") as HTMLTextAreaElement).value).toBe("from tab B");
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("stale");
+  expect(el("[data-quiz-save-state]").textContent).toContain("changed in another tab");
+  // The next save names the stored revision.
+  postReply = () => ({ status: 200, body: { id: "x", revision: 4 } });
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(posts.at(-1)).toMatchObject({ verdict: "bred", expectedRevision: 3 });
+});
+
+test("batch 2: a comment the scanner refuses: the verdict is saved without it, the comment kept and marked not saved", async () => {
+  groups = ["fag"];
+  postReply = (b) => (b.comment ? { status: 422, body: { code: "scanner_refused", error: "scanner_refused" } } : { status: 200, body: { id: "x", revision: 1 } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "see 12345678901";
+  ctl.handleQuizInput(box);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment])).toEqual([["feil", "see 12345678901"], ["feil", ""]]);
+  expect(el('[data-quiz-verdict="feil"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("comment-scanner-refused");
+  expect(el("[data-quiz-save-state]").textContent).toContain("The comment was refused by the content check; the verdict is saved without it.");
+  expect((el("[data-quiz-comment]") as HTMLTextAreaElement).value).toBe("see 12345678901");
+  expect(wrap().querySelector("[data-quiz-save]")).not.toBeNull();
+});
+
+test("batch 2: when the save without the comment fails too, the verdict is not shown as saved", async () => {
+  groups = ["fag"];
+  postReply = (b) => (b.comment ? { status: 422, body: { code: "scanner_refused", error: "scanner_refused" } } : { status: 500, body: { code: "store_failed", error: "verdict not saved" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  const box = el("[data-quiz-comment]") as HTMLTextAreaElement;
+  box.value = "see 12345678901";
+  ctl.handleQuizInput(box);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.length).toBe(2);
+  expect(wrap().querySelector('[data-quiz-verdict][aria-pressed="true"]')).toBeNull();
+  expect(el("[data-quiz-save-state]").getAttribute("data-quiz-save-state")).toBe("error");
+  expect(el("[data-quiz-save-state]").textContent).toContain("the verdict was not saved");
+  // The summary does not count it either.
+  press('[data-quiz-step="1"]');
+  press('[data-quiz-step="1"]');
+  expect(el(`[data-quiz-summary="kontroll"]`).textContent).not.toContain("The key is wrong");
+});
+
+test("batch 2: a «fag must decide» pick in Kontroll can be changed; the same pick again sends nothing", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  await openQuiz();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(el('[data-quiz-pick="1"]').hasAttribute("disabled")).toBe(false);
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.length).toBe(1);
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(posts.map((p) => p.option)).toEqual([0, 1]);
+  expect(el('[data-quiz-pick="1"]').getAttribute("aria-pressed")).toBe("true");
+  expect(el('[data-quiz-pick="0"]').getAttribute("aria-pressed")).toBe("false");
 });
