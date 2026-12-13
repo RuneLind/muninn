@@ -67,6 +67,9 @@ export interface QuizExportQuestion {
   /** Their verdict, `feil` when any is (null when there are none): the script
    *  writes it as `objection:` (D8). */
   storedObjectionVerdict: QuizObjectionVerdict | null;
+  /** The hash they were counted on, this instance's current hash (null when
+   *  there are none): the script applies them only to a bank question on it. */
+  storedObjectionHash: string | null;
   /** The bank holds an `objection:` on the current hash. */
   bankObjection: boolean;
   /** Meets D8 now: an `audience: fag` question (D3), a `stemmer`, no
@@ -177,6 +180,7 @@ export function buildQuizExport(input: {
       objections,
       storedObjections,
       storedObjectionVerdict: storedObjections > 0 ? stored!.verdict : null,
+      storedObjectionHash: storedObjections > 0 ? q!.hash : null,
       bankObjection,
       meetsD8: !!q && q.audience === QUIZ_CONFIRMING_GROUP && !q.fagDecides && stemmer > 0 && objections === 0 && storedObjections === 0 && !bankObjection,
       picks,

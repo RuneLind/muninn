@@ -66,6 +66,27 @@ describe("answer retention sweep wrapper", () => {
     expect(seen).toEqual({ exportedDays: 30, unexportedDays: 90 });
   });
 
+  test("an answers' sweep that throws: the quiz verdicts are still swept, and the loop still logs the failure", async () => {
+    const records = await capture();
+    const order: string[] = [];
+    startAnswerRetentionSweep(
+      { exportedDays: 30, unexportedDays: 90 },
+      {
+        sweep: async () => {
+          order.push("answers");
+          throw new Error("answers down");
+        },
+        quizSweep: async () => (order.push("quiz"), { exported: 0, unexported: 0 }),
+        firstDelayMs: 0,
+        intervalMs: 60_000,
+      },
+    );
+    await Bun.sleep(30);
+    expect(order).toEqual(["answers", "quiz"]);
+    const failed = records.filter((r) => r.level === "error" && r.properties.loop === "Answer retention sweep");
+    expect(failed.map((r) => r.properties.error)).toEqual(["answers down"]);
+  });
+
   test("the quiz half logs one info line with its counts, and a failure as a warning with its class only", async () => {
     const records = await capture();
     await runQuizVerdictRetentionSweep({ exportedDays: 30, unexportedDays: 90 }, async () => ({ exported: 3, unexported: 1 }));

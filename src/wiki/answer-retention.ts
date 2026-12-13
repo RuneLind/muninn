@@ -43,8 +43,8 @@ export async function runAnswerRetentionSweep(
 
 /**
  * The fag quiz's verdicts on the same two windows (plan muninn-fag-quiz, P2,
- * D6), in the same hourly run, after the answers. One line, counts only. A
- * failure is logged and swallowed: the answers' half has run, and the next
+ * D6), in the same hourly run, after the answers, also when the answers' half
+ * threw. One line, counts only. A failure is logged and swallowed: the next
  * tick tries again.
  */
 export async function runQuizVerdictRetentionSweep(
@@ -110,9 +110,15 @@ export function startAnswerRetentionSweep(
     log,
     after: loop,
     run: async (signal) => {
-      const counts = await runAnswerRetentionSweep(windows, opts.sweep, () => signal.aborted);
+      // The quiz half runs even when the answers' half throws; that throw is
+      // rethrown after it, so the loop still records and logs it.
+      const answers = await runAnswerRetentionSweep(windows, opts.sweep, () => signal.aborted).then(
+        (counts) => ({ ok: true as const, counts }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
       if (!signal.aborted) await runQuizVerdictRetentionSweep(windows, opts.quizSweep);
-      return counts;
+      if (!answers.ok) throw answers.error;
+      return answers.counts;
     },
   });
   loop.start();
