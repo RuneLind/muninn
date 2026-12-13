@@ -30,6 +30,14 @@ import { isPodExport, parseQuizExport, type QuizExport } from "../src/wiki/quiz/
 import { readQuizBank } from "../src/wiki/quiz/read.ts";
 
 const REPO = "huginn-nav";
+/** A name or URL tail that is the repo, case ignored (GitHub's names are). */
+const REPO_NAME = /^huginn-nav(\.git)?$/i;
+const REPO_URL = /[/:]huginn-nav(\.git)?\/?$/i;
+/** The one text that says "in no repository". "not a git repository: <path>"
+ *  (a `.git` file whose gitdir is gone) and "(or any parent up to mount point
+ *  …)" do not say it. */
+const NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git";
+const NO_ORIGIN = "error: No such remote 'origin'";
 
 export interface RealBankOptions {
   /** Per git call. Default 10 s. */
@@ -43,18 +51,20 @@ export type GitUnknown = { unknown: string };
 
 /** git's env: every `GIT_*` name dropped, so no GIT_DIR, GIT_WORK_TREE,
  *  GIT_COMMON_DIR, GIT_CEILING_DIRECTORIES or GIT_CONFIG_* from a hook or a
- *  wrapper picks the repository or its origin; C locale, so "not a git
- *  repository" can be read. */
+ *  wrapper picks the repository or its origin; C locale, so git's texts can be
+ *  read. */
 function gitEnv(from: Record<string, string | undefined>): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(from)) if (!k.startsWith("GIT_") && k !== "LANGUAGE") env[k] = v;
   return { ...env, LC_ALL: "C" };
 }
 
-/** Is `dir` inside the huginn-nav repository? Its git common dir sits in a
- *  checkout named `huginn-nav` (a worktree shares its main checkout's), or is
- *  a bare `huginn-nav.git`, or its origin is the huginn-nav repo. False only
- *  when git says `dir` is in no repository or a repository by another name. */
+/** Is `dir` inside the huginn-nav repository? Its git common dir is a
+ *  checkout named `huginn-nav` (a worktree shares its main checkout's) or a
+ *  bare `huginn-nav(.git)`, or its origin is the huginn-nav repo. False only
+ *  for git's exact "in no repository" text, or a repository by another name
+ *  whose origin is another URL or absent; any other answer is unknown. The
+ *  cells are pinned in quiz-confirm.test.ts. */
 async function inHuginnNavRepo(dir: string, opts: RealBankOptions): Promise<boolean | GitUnknown> {
   const env = gitEnv(opts.env ?? process.env);
   const git = async (...args: string[]) => {
@@ -67,18 +77,21 @@ async function inHuginnNavRepo(dir: string, opts: RealBankOptions): Promise<bool
   const failed = (r: { stderr: string; exitCode: number }, args: string) => ({ unknown: `git ${args} exited ${r.exitCode}: ${r.stderr.trim().split("\n")[0] ?? ""}` });
   const common = await git("rev-parse", "--path-format=absolute", "--git-common-dir");
   if ("unknown" in common) return common;
-  if (common.exitCode !== 0) return /not a git repository/.test(common.stderr) ? false : failed(common, "rev-parse");
+  if (common.exitCode !== 0) return common.exitCode === 128 && common.stderr.trim() === NOT_A_REPO ? false : failed(common, "rev-parse");
   const out = common.stdout.trim();
   // Git before 2.31 echoes the unknown `--path-format=absolute` back.
   if (out.includes("\n") || !path.isAbsolute(out)) return { unknown: `git rev-parse gave ${JSON.stringify(out)}, not one absolute path (git 2.31 or later is needed)` };
   const name = path.basename(out) === ".git" ? path.basename(path.dirname(out)) : path.basename(out);
-  if (name === REPO || name === `${REPO}.git`) return true;
+  if (REPO_NAME.test(name)) return true;
   const origin = await git("remote", "get-url", "origin");
   if ("unknown" in origin) return origin;
-  // Exit 2: no remote by that name.
-  if (origin.exitCode === 2) return false;
+  if (origin.exitCode === 2 && origin.stderr.trim() === NO_ORIGIN) return false;
   if (origin.exitCode !== 0) return failed(origin, "remote get-url");
-  return new RegExp(`[/:]${REPO}(\\.git)?/?$`).test(origin.stdout.trim());
+  const url = origin.stdout.trim();
+  // A remote with no url gets its own name back; neither it nor an empty or
+  // two-line answer says where origin points.
+  if (url.includes("\n") || !/[/:]/.test(url)) return { unknown: `git remote get-url origin gave ${JSON.stringify(url)}, not a URL or path` };
+  return REPO_URL.test(url);
 }
 
 /** Is this bank directory the real bank: inside the huginn-nav repository,
@@ -91,7 +104,7 @@ export async function isRealQuizBank(dir: string, opts: RealBankOptions = {}): P
     /* a missing directory is judged by its spelling */
   }
   const parts = real.split(path.sep).filter(Boolean);
-  if (parts.length >= 2 && parts[parts.length - 2] === REPO && parts[parts.length - 1] === "quiz") return true;
+  if (parts.length >= 2 && parts[parts.length - 2]!.toLowerCase() === REPO && parts[parts.length - 1] === "quiz") return true;
   return inHuginnNavRepo(existsSync(real) ? real : path.dirname(real), opts);
 }
 

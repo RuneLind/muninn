@@ -6,7 +6,7 @@
  * rules themselves are pinned in `src/wiki/quiz/confirm.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { testTempDir } from "../src/test/temp-dir.ts";
@@ -261,4 +261,129 @@ describe("quiz-confirm", () => {
     expect(res.code).toBe(1);
     expect(res.err).toContain("not a quiz export");
   });
+});
+
+/**
+ * The real-bank guard's state space (class check, PR #986), one test per cell:
+ * a fake git on PATH answers each call by its subcommand. "unknown" refuses a
+ * non-pod export; only a definite "in no repository" or "a repository that is
+ * not huginn-nav" may answer false.
+ */
+describe("real-bank guard: every rev-parse and remote get-url outcome", () => {
+  type Want = "real" | "not real" | "unknown";
+  const say = (stream: "out" | "err", ...lines: string[]) =>
+    `printf '%s\\n' ${lines.map((l) => `'${l.replace(/'/g, `'\\''`)}'`).join(" ")}${stream === "err" ? " >&2" : ""}`;
+  const NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git";
+  const OTHER = say("out", "/srv/other/.git");
+  const NO_REMOTE_CALL = "echo 'fatal: remote must not be asked' >&2; exit 99";
+  // A rev-parse cell that fell through to the remote would answer "not real".
+  const NO_ORIGIN = `${say("err", "error: No such remote 'origin'")}; exit 2`;
+  // [name, rev-parse body, remote body, want, gitTimeoutMs]
+  const cells: [string, string | null, string, Want, number?][] = [
+    // rev-parse
+    ["rev-parse: git missing", null, NO_ORIGIN, "unknown"],
+    ["rev-parse: times out", "exec sleep 30", NO_ORIGIN, "unknown", 300],
+    ["rev-parse: two lines", say("out", "/srv/a/.git", "/srv/b/.git"), NO_ORIGIN, "unknown"],
+    ["rev-parse: old git echoes --path-format=absolute", say("out", "--path-format=absolute", ".git"), NO_ORIGIN, "unknown"],
+    ["rev-parse: relative path", say("out", ".git"), NO_ORIGIN, "unknown"],
+    ["rev-parse: empty output", "exit 0", NO_ORIGIN, "unknown"],
+    ["rev-parse: exit 128, «(or any of the parent directories)»", `${say("err", NOT_A_REPO)}; exit 128`, NO_ORIGIN, "not real"],
+    ["rev-parse: exit 1 with the parents text", `${say("err", NOT_A_REPO)}; exit 1`, NO_ORIGIN, "unknown"],
+    ["rev-parse: the parents text and another line", `${say("err", "warning: something", NOT_A_REPO)}; exit 128`, NO_ORIGIN, "unknown"],
+    ["rev-parse: «not a git repository: <path>» (.git file, gitdir gone)", `${say("err", "fatal: not a git repository: /srv/moved/huginn-nav/.git/worktrees/bank")}; exit 128`, NO_ORIGIN, "unknown"],
+    ["rev-parse: «not a git repository: (null)» (git 2.54's moved-checkout text)", `${say("err", "fatal: not a git repository: (null)")}; exit 128`, NO_ORIGIN, "unknown"],
+    [
+      "rev-parse: «(or any parent up to mount point …)»",
+      `${say("err", "fatal: not a git repository (or any parent up to mount point /Volumes/x)", "Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).")}; exit 128`,
+      NO_ORIGIN,
+      "unknown",
+    ],
+    ["rev-parse: dubious ownership", `${say("err", "fatal: detected dubious ownership in repository at '/srv/huginn-nav'", "To add an exception for this directory, call:")}; exit 128`, NO_ORIGIN, "unknown"],
+    ["rev-parse: cannot change to the directory", `${say("err", "fatal: cannot change to '/srv/gone': No such file or directory")}; exit 128`, NO_ORIGIN, "unknown"],
+    ["rev-parse: a translated text", `${say("err", "fatal: ikke et git-depot")}; exit 128`, NO_ORIGIN, "unknown"],
+    ["rev-parse: other failure", `${say("err", "fatal: something else")}; exit 128`, NO_ORIGIN, "unknown"],
+    // the common dir's name
+    ["name: checkout huginn-nav/.git", say("out", "/srv/huginn-nav/.git"), NO_REMOTE_CALL, "real"],
+    ["name: bare huginn-nav.git", say("out", "/srv/huginn-nav.git"), NO_REMOTE_CALL, "real"],
+    ["name: bare huginn-nav", say("out", "/srv/huginn-nav"), NO_REMOTE_CALL, "real"],
+    ["name: checkout Huginn-Nav/.git (case)", say("out", "/srv/Huginn-Nav/.git"), NO_REMOTE_CALL, "real"],
+    ["name: bare HUGINN-NAV.git (case)", say("out", "/srv/HUGINN-NAV.git"), NO_REMOTE_CALL, "real"],
+    ["name: huginn-nav-old/.git is another name", say("out", "/srv/huginn-nav-old/.git"), NO_ORIGIN, "not real"],
+    ["name: my-huginn-nav/.git is another name", say("out", "/srv/my-huginn-nav/.git"), NO_ORIGIN, "not real"],
+    // remote get-url origin, for a repository by another name
+    ["origin: https …/huginn-nav.git", OTHER, say("out", "https://github.com/navikt/huginn-nav.git"), "real"],
+    ["origin: scp-style …:navikt/huginn-nav", OTHER, say("out", "git@github.com:navikt/huginn-nav"), "real"],
+    ["origin: trailing slash", OTHER, say("out", "https://github.com/navikt/huginn-nav/"), "real"],
+    ["origin: local path …/huginn-nav", OTHER, say("out", "/srv/mirrors/huginn-nav"), "real"],
+    ["origin: Huginn-Nav.git (case)", OTHER, say("out", "https://github.com/navikt/Huginn-Nav.git"), "real"],
+    ["origin: another repository", OTHER, say("out", "https://github.com/navikt/melosys.git"), "not real"],
+    ["origin: huginn-nav-old.git is another repository", OTHER, say("out", "https://github.com/navikt/huginn-nav-old.git"), "not real"],
+    ["origin: my-huginn-nav.git is another repository", OTHER, say("out", "https://github.com/navikt/my-huginn-nav.git"), "not real"],
+    ["origin: bare name «origin» (no url configured)", OTHER, say("out", "origin"), "unknown"],
+    ["origin: empty output", OTHER, "exit 0", "unknown"],
+    ["origin: two lines", OTHER, say("out", "https://github.com/navikt/melosys.git", "https://github.com/navikt/huginn-nav.git"), "unknown"],
+    ["origin: exit 2, «No such remote 'origin'»", OTHER, NO_ORIGIN, "not real"],
+    ["origin: exit 1 with the no-remote text", OTHER, `${say("err", "error: No such remote 'origin'")}; exit 1`, "unknown"],
+    ["origin: exit 2 with another text", OTHER, `${say("err", "usage: git remote get-url [--push] [--all] <name>")}; exit 2`, "unknown"],
+    ["origin: exit 128", OTHER, `${say("err", "fatal: bad config line 3 in file .git/config")}; exit 128`, "unknown"],
+    ["origin: exit 1", OTHER, "exit 1", "unknown"],
+    ["origin: times out", OTHER, "exec sleep 30", "unknown", 300],
+    ["origin: git gone before the second call", `rm -f "$0"; ${OTHER}`, NO_REMOTE_CALL, "unknown"],
+  ];
+
+  for (const [name, rev, remote, want, gitTimeoutMs] of cells) {
+    test(name, async () => {
+      const body = rev === null ? null : `case "$3" in\n  rev-parse) ${rev} ;;\n  remote) ${remote} ;;\n  *) exit 97 ;;\nesac`;
+      const PATH = await fakeGitPath("fake-git", body);
+      const bank = await bankAt(path.join(base, "plain", "quiz"));
+      const r = await isRealQuizBank(bank, { env: { PATH }, gitTimeoutMs });
+      const got: Want = typeof r === "object" ? "unknown" : r ? "real" : "not real";
+      expect(got).toBe(want);
+    });
+  }
+
+  test("path: …/Huginn-Nav/quiz is the real bank by its path (case), whatever git says", async () => {
+    const PATH = await fakeGitPath("fake-git", `${say("err", NOT_A_REPO)}; exit 128`);
+    const bank = await bankAt(path.join(base, "Huginn-Nav", "quiz"));
+    expect(await isRealQuizBank(bank, { env: { PATH } })).toBe(true);
+  });
+
+  test("git's env has no LANGUAGE (a gettext that read it under LC_ALL=C would translate the text the guard reads)", async () => {
+    const body = `[ -z "\${LANGUAGE+x}" ] && [ "$LC_ALL" = C ] && ${say("err", NOT_A_REPO)} || ${say("err", "fatal: ikke et git-depot")}; exit 128`;
+    const PATH = await fakeGitPath("fake-git", body);
+    const bank = await bankAt(path.join(base, "plain", "quiz"));
+    expect(await isRealQuizBank(bank, { env: { PATH, LANGUAGE: "nb", LANG: "nb_NO.UTF-8", LC_MESSAGES: "nb_NO.UTF-8" } })).toBe(false);
+  });
+
+  test("real git: a huginn-nav worktree whose main checkout was moved cannot be told, so a laptop export is refused", async () => {
+    const repo = path.join(base, "huginn-nav");
+    await mkdir(repo, { recursive: true });
+    await testGit(repo, "init", "-q");
+    await testGit(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    const worktree = path.join(base, "bank-worktree");
+    await testGit(repo, "worktree", "add", "-q", "-b", "quiz-bank", worktree);
+    const bank = await bankAt(path.join(worktree, "quiz"));
+    await rename(repo, path.join(base, "moved-away"));
+    expect(typeof (await isRealQuizBank(bank))).toBe("object");
+    const res = await run([await exportFile(LAPTOP), bank]);
+    expect(res.code).toBe(1);
+    expect(res.err).toContain("cannot tell whether");
+    expect(await readFile(path.join(bank, "harbour.md"), "utf8")).toBe(TEXT);
+  }, 20_000);
+
+  test("real git: the common dir is named after symlinks are resolved", async () => {
+    const repo = path.join(base, "huginn-nav");
+    await mkdir(repo, { recursive: true });
+    await testGit(repo, "init", "-q");
+    await bankAt(path.join(repo, "bank"));
+    await symlink(repo, path.join(base, "plain-link"));
+    expect(await isRealQuizBank(path.join(base, "plain-link", "bank"))).toBe(true);
+    const other = path.join(base, "other-repo");
+    await mkdir(other, { recursive: true });
+    await testGit(other, "init", "-q");
+    await bankAt(path.join(other, "quiz"));
+    await mkdir(path.join(base, "links"));
+    await symlink(other, path.join(base, "links", "huginn-nav"));
+    expect(await isRealQuizBank(path.join(base, "links", "huginn-nav", "quiz"))).toBe(false);
+  }, 20_000);
 });
