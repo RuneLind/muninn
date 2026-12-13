@@ -293,10 +293,10 @@ export function railEffortIndex(
   // this, 131 unlisted control reports filled melosys-kode-wiki's 10 Activity
   // rows on 2026-12-13 and no fold formed. The head card leaves it off: its
   // tree lists the map's pages only. A page whose `effort:` names another
-  // effort the map knows, live or retired, stays out of the folder: it
-  // follows its own line (the join placed it, moved it out, or ignored it as
-  // older than the run). One naming the owner's effort, or a slug the map
-  // does not know, takes the folder's effort.
+  // effort the map knows, live or retired, stays out of the folder: it stays
+  // wherever the join left it, which may be no effort. One naming the
+  // owner's effort, or a slug the map does not know, takes the folder's
+  // effort.
   if (!opts.folders || themes) return out;
   const listed = new Map(out);
   const known = new Set([...(map.efforts ?? []).map((e) => e.id), ...(map.retired ?? []).map((r) => r.id)]);
