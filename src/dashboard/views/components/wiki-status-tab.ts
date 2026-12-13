@@ -20,6 +20,30 @@ export interface StatusView {
   readonly: boolean;
   /** A read of the list is in flight: the rows' hashes may be about to change, so writes wait. */
   reading?: boolean;
+  /** Rows whose last write got no answer within the bound: it may have been written, so writes wait for a fresh read. */
+  unsure?: ReadonlySet<string>;
+}
+
+/** The longest a list read or a write waits before it counts as unanswered (the Sync tab's read bound). */
+export const STATUS_REQUEST_TIMEOUT_MS = 30_000;
+
+/** The statuses the Status list shows and the write route takes. */
+export const OPEN_PLAN_STATUSES: ReadonlySet<string> = new Set(["proposed", "ready", "in-flight", "blocked"]);
+
+/** Can Still right or Set status be sent from this row? One rule for the markup and the controller's guard:
+ *  an open plan with a hash, no write in flight or of unknown outcome, a writable instance, and a good read in hand. */
+export function statusRowWritable(r: Pick<StatusRow, "relPath" | "planStatus" | "fileHash">, view: StatusView, failed: boolean): boolean {
+  const stale = failed && !view.reading;
+  return (
+    !!r.fileHash &&
+    r.planStatus !== null &&
+    OPEN_PLAN_STATUSES.has(r.planStatus) &&
+    view.runs[r.relPath]?.phase !== "posting" &&
+    !view.unsure?.has(r.relPath) &&
+    !view.readonly &&
+    !view.reading &&
+    !stale
+  );
 }
 
 /** The statuses Set status offers, the plan lifecycle's. */
@@ -50,12 +74,11 @@ function chipsHtml(r: StatusRow, open: boolean, sweptAt: string | null): string 
   );
 }
 
-function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor: (rel: string) => string, stale: boolean): string {
+function rowHtml(r: StatusRow, view: StatusView, sweptAt: string | null, hrefFor: (rel: string) => string, failed: boolean): string {
   const rel = esc(r.relPath);
   const open = view.open.has(r.relPath);
   const run = view.runs[r.relPath];
-  const busy = run?.phase === "posting" || view.readonly || !!view.reading || stale || !r.fileHash;
-  const dis = busy ? " disabled" : "";
+  const dis = statusRowWritable(r, view, failed) ? "" : " disabled";
   const href = esc(hrefFor(r.relPath));
   const reasons = open
     ? `<ul class="wiki-st-reasons">${[...r.verdicts, ...r.unknown].map((v) => `<li><b>${esc(v.label)}</b> ${esc(v.reason)}</li>`).join("")}</ul>`
@@ -88,7 +111,7 @@ export function statusTabHtml(body: StatusListBody | null, view: StatusView, fai
   const notice = stale ? '<div class="wiki-st-stale" role="status">Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.</div>' : "";
   if (!body.rows.length) return head + notice + '<div class="wiki-wm-empty">No open plan on this wiki.</div>';
   const intro = `<p class="wiki-src-intro">Every open plan against the last status sweep${body.jiraOn ? ", GitHub and the Jira snapshot" : " and GitHub"}. You make every change: Still right sets today's status_date, Set status the plan_status.</p>`;
-  return head + notice + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, stale)).join("")}</ul>`;
+  return head + notice + intro + `<ul class="wiki-st-list">${body.rows.map((r) => rowHtml(r, view, body.sweptAt, hrefFor, failed)).join("")}</ul>`;
 }
 
 /** The words for a write's answer. */

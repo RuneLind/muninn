@@ -51,6 +51,18 @@ describe("one test per table row", () => {
     const v = planVerdicts(r, asSwept(r), KODE).verdicts.find((x) => x.id === "line-behind")!;
     expect(v.reason).toBe("L11 says app#13 is «open», which its PR state contradicts");
   });
+  test("A line is behind: a status key the sweep did not see moves the line, when the moved line names the PR", () => {
+    const r = row("line-says"); // L11, swept with plan_status and status_date, no status_note
+    const page = ["---", "title: x", "plan_status: blocked", "status_date: 2026-12-01", "status_note: added", "owns: [TEST-501]", "---", "", "# x", "", "", "app #13 er åpen.", ""];
+    const reason = (lines: string[]) => planVerdicts(r, { ...asSwept(r), pageLines: lines }, KODE).verdicts.find((v) => v.id === "line-behind")!.reason;
+    expect(reason(page)).toBe("L12 says app#13 is «open», which its PR state contradicts");
+    // The moved line does not name the PR: the swept number, said as such.
+    expect(reason(page.map((l) => l.replace("#13", "#14")))).toBe("L11 of the page as swept says app#13 is «open», which its PR state contradicts");
+    // A key the sweep saw is gone now: one line up.
+    const noDate = page.filter((l) => !l.startsWith("status_date") && !l.startsWith("status_note"));
+    expect(noDate[9]).toBe("app #13 er åpen.");
+    expect(reason(noDate)).toBe("L10 says app#13 is «open», which its PR state contradicts");
+  });
   test("Prod claim to check: a prod-claim flag, the note unchanged, the wiki opted in", () => {
     const r = row("prod-claim");
     expect(ids(r)).toContain("prod-claim");

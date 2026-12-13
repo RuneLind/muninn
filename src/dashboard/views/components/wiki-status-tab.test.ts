@@ -66,6 +66,23 @@ describe("statusTabHtml", () => {
     }
   });
 
+  test("a closed plan, a row with no hash or one whose write outcome is unknown cannot be written; Copy stays", () => {
+    const off = [
+      [rowOf("two-own-keys", { planStatus: "shipped" }), view()],
+      [rowOf("two-own-keys", { fileHash: null }), view()],
+      [rowOf("two-own-keys"), view({ unsure: new Set(["plans/two-own-keys.mdx"]) })],
+    ] as const;
+    for (const [r, v] of off) {
+      const html = statusTabHtml(body([r]), v, false, href);
+      expect(html).toContain('data-st-still="plans/two-own-keys.mdx" disabled>');
+      expect(html).toContain('aria-label="Set status" disabled>');
+      expect(html).toContain('data-st-copy="plans/two-own-keys.mdx">');
+    }
+    const on = statusTabHtml(body([rowOf("two-own-keys")]), view(), false, href);
+    expect(on).toContain('data-st-still="plans/two-own-keys.mdx">');
+    expect(on).toContain('aria-label="Set status">');
+  });
+
   test("a row's write answer shows in the row; loading, failure and an empty list say so", () => {
     const html = statusTabHtml(body([rowOf("two-own-keys")]), view({ runs: { "plans/two-own-keys.mdx": { phase: "message", text: "Saved.", tone: "info" } } }), false, href);
     expect(html).toContain('<div class="wiki-st-msg" role="status">Saved.</div></li>');

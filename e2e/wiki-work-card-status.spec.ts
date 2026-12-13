@@ -28,6 +28,7 @@ import { TEST_DATABASE_URL as TEST_DB } from "../src/test/test-db-url.ts";
 import { createHash } from "node:crypto";
 import { contentHashText, pageText } from "../src/wiki/status-sweep/page-hash.ts";
 import { commitAll, mapJson, stubBootLine } from "./wiki-work-card-fixture.ts";
+import { STATUS_REQUEST_TIMEOUT_MS } from "../src/dashboard/views/components/wiki-status-tab.ts";
 
 const PORT = e2ePort("wiki-work-card-status");
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -72,7 +73,7 @@ function seedsFor(): Seed[] {
     {
       rel: "plans/behind.mdx",
       text: page("Behind plan", `plan_status: in-flight\nstatus_date: ${daysAgo(10)}\nowns: [TEST-11]`, "app #21 er åpen."),
-      row: { jira: [jira("TEST-11", "Under utvikling", 20)], prs: [pr(21, 3, false)], untracked: [], flags: [flag("line-says", { line: 9, pr: "example/app#21", says: "open" })] },
+      row: { jira: [jira("TEST-11", "Under utvikling", 20)], prs: [pr(21, 3, false)], untracked: [], flags: [flag("line-says", { line: 10, pr: "example/app#21", says: "open" })] },
     },
     {
       rel: "plans/done.mdx",
@@ -105,7 +106,8 @@ async function seed(name: string, remote: boolean): Promise<string> {
   const result = {
     version: 1,
     meta: { checkedAt: `${daysAgo(0)} 05:00`, wiki: root, jiraSnapshot: `${daysAgo(1)}T10:00:00`, missingPages: [], unreadablePages: [], releases: {}, pages: seeds.length },
-    report: seeds.filter((s) => s.row).map((s) => ({ page: s.rel, title: s.text.match(/title: (.*)/)![1], contentHash: contentHash(s.text), drafts: [], code: null, answers: [], stale: { row: null, flags: [] }, ...s.row })),
+    // As the sweep writes a row: `plan_status`, and `status_date` ("" when the page has none).
+    report: seeds.filter((s) => s.row).map((s) => ({ page: s.rel, title: s.text.match(/title: (.*)/)![1], plan_status: s.text.match(/plan_status: (.*)/)![1], status_date: s.text.match(/status_date: (.*)/)?.[1] ?? "", contentHash: contentHash(s.text), drafts: [], code: null, answers: [], stale: { row: null, flags: [] }, ...s.row })),
   };
   await writeFile(path.join(tmp, "home", ".muninn", "status-sweep", `${name}.json`), JSON.stringify(result), "utf8");
   roots[name] = root;
@@ -185,7 +187,7 @@ test("Status sits between Overview and Sync; rows with a verdict first, «not sw
   await expect(behind.locator(".wiki-st-reasons")).toHaveCount(0);
   await behind.getByRole("button", { name: "Why" }).click();
   await expect(behind.locator(".wiki-st-reasons li")).toHaveCount(3);
-  await expect(behind.locator(".wiki-st-reasons")).toContainText("L9 says app#21 is «open»");
+  await expect(behind.locator(".wiki-st-reasons")).toContainText("L10 says app#21 is «open»");
   await expect(behind.getByRole("button", { name: "Hide why" })).toBeFocused();
   // The title opens the page.
   await expect(behind.locator(".wiki-st-title")).toHaveAttribute("href", /relPath=plans%2Fbehind\.mdx/);
@@ -329,6 +331,122 @@ test("a retry after a failed first read shows «Reading…», by ↻ and by open
   await expect(empty).toHaveText("Reading the plans’ status…");
   held.open();
   await expect(card(page).locator(".wiki-st-row").first()).toBeVisible();
+});
+
+const PAST_BOUND_MS = STATUS_REQUEST_TIMEOUT_MS + 1_000;
+const closedAnswer = JSON.stringify({ relPath: "plans/calm.mdx", written: true, committed: true, planStatus: "superseded", statusDate: daysAgo(0), hash: "h-closed" });
+
+test("a Set status that closes the plan turns its row's writes off", async ({ page }) => {
+  await page.route((u) => u.pathname === "/api/wiki/plan-status", (route) => route.fulfill({ status: 200, contentType: "application/json", body: closedAnswer }));
+  await openStatus(page, A);
+  const calm = row(page, "plans/calm.mdx");
+  await calm.getByRole("combobox", { name: "Set status" }).selectOption("superseded");
+  await expect(calm.locator(".wiki-st-msg")).toContainText("The plan is superseded now");
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeDisabled();
+  await expect(calm.getByRole("combobox", { name: "Set status" })).toBeDisabled();
+});
+
+test("a ↻ read sent before a closing write answers does not bring the open row back", async ({ page }) => {
+  const post = gate();
+  const read = gate();
+  let holdRead = false;
+  await page.route((u) => u.pathname === "/api/wiki/plan-status", async (route) => {
+    await post.wait;
+    await route.fulfill({ status: 200, contentType: "application/json", body: closedAnswer });
+  });
+  await page.route((u) => isList(u.href), async (route) => {
+    if (holdRead) await read.wait;
+    await route.continue();
+  });
+  await openStatus(page, A);
+  const calm = row(page, "plans/calm.mdx");
+  await calm.getByRole("combobox", { name: "Set status" }).selectOption("superseded");
+  await expect(calm.locator(".wiki-st-msg")).toHaveText("Saving…");
+  holdRead = true;
+  const sent = page.waitForRequest((r) => isList(r.url()));
+  await card(page).locator("#wikiStatusReload").click();
+  await sent;
+  post.open();
+  await expect(calm.locator(".wiki-st-msg")).toContainText("The plan is superseded now");
+  // The read was sent before the write answered: it still says blocked, with the old hash.
+  const landed = page.waitForResponse((r) => isList(r.url()));
+  read.open();
+  await landed;
+  await expect(card(page).locator("#wikiStatusReload")).toBeEnabled();
+  await expect(calm.locator(".wiki-st-head .wiki-st-dim")).toContainText("superseded");
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeDisabled();
+  await expect(calm.locator(".wiki-st-msg")).toContainText("The plan is superseded now");
+});
+
+test("a write a deferred paint left live is refused by the controller too", async ({ page }) => {
+  let fail = false;
+  let posts = 0;
+  await page.route((u) => isList(u.href), async (route) => (fail ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.continue()));
+  await page.route((u) => u.pathname === "/api/wiki/plan-status", async (route) => {
+    posts++;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ written: true, planStatus: "blocked", statusDate: daysAgo(0), hash: "h" }) });
+  });
+  await openStatus(page, A);
+  const still = row(page, "plans/calm.mdx").getByRole("button", { name: "Still right" });
+  await expect(still).toBeEnabled();
+  fail = true;
+  // A selection on the card holds the card's paints, so the failed read's «writes off» is not drawn yet.
+  await page.evaluate(() => {
+    const r = document.createRange();
+    r.selectNodeContents(document.querySelector("#wikiWorkCard .wiki-st-title")!);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+  });
+  const failed = page.waitForResponse((r) => isList(r.url()) && r.status() === 500);
+  await page.evaluate(() => (document.getElementById("wikiStatusReload") as HTMLElement).click());
+  await failed;
+  await page.waitForTimeout(200);
+  await expect(still).toBeEnabled();
+  await page.evaluate(() => (document.querySelector('#wikiWorkCard [data-st-still="plans/calm.mdx"]') as HTMLElement).click());
+  await page.waitForTimeout(500);
+  expect(posts).toBe(0);
+});
+
+test("a list read with no answer within the bound fails like a failed read", async ({ page }) => {
+  await page.clock.install();
+  const never = gate();
+  let hold = false;
+  await page.route((u) => isList(u.href), async (route) => {
+    if (hold) await never.wait;
+    await route.continue().catch(() => {});
+  });
+  await openStatus(page, A);
+  hold = true;
+  const sent = page.waitForRequest((r) => isList(r.url()));
+  await card(page).locator("#wikiStatusReload").click();
+  await sent;
+  await page.clock.fastForward(PAST_BOUND_MS);
+  await expect(card(page).locator(".wiki-st-stale")).toHaveText("Couldn’t read the plans’ status again: the rows below are from the last read. ↻ reads them again.");
+  await expect(row(page, "plans/calm.mdx").getByRole("button", { name: "Still right" })).toBeDisabled();
+  hold = false;
+  await card(page).locator("#wikiStatusReload").click();
+  await expect(row(page, "plans/calm.mdx").getByRole("button", { name: "Still right" })).toBeEnabled();
+  never.open();
+});
+
+test("a write with no answer within the bound says its outcome is unknown; the row waits for a fresh read", async ({ page }) => {
+  await page.clock.install();
+  const never = gate();
+  await page.route((u) => u.pathname === "/api/wiki/plan-status", async (route) => {
+    await never.wait;
+    await route.abort().catch(() => {});
+  });
+  await openStatus(page, A);
+  const calm = row(page, "plans/calm.mdx");
+  await calm.getByRole("button", { name: "Still right" }).click();
+  await expect(calm.locator(".wiki-st-msg")).toHaveText("Saving…");
+  await page.clock.fastForward(PAST_BOUND_MS);
+  await expect(calm.locator(".wiki-st-msg")).toHaveText("No answer within 30 s: the page may have been saved. ↻ reads its real state.");
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeDisabled();
+  await expect(calm.getByRole("combobox", { name: "Set status" })).toBeDisabled();
+  await card(page).locator("#wikiStatusReload").click();
+  await expect(calm.getByRole("button", { name: "Still right" })).toBeEnabled();
+  never.open();
 });
 
 async function shots(p: Page): Promise<void> {

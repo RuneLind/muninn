@@ -58,6 +58,8 @@ export interface CurrentHalf {
   /** Decoded as the sweep decodes it (`decodedStatusNote`); null when absent. */
   statusNote: string | null;
   contentHash: string | null;
+  /** The page's lines as read now (BOM dropped, LF): «A line is behind» moves a swept line number by them. */
+  pageLines?: readonly string[] | null;
 }
 
 export interface VerdictContext {
@@ -185,6 +187,33 @@ function closeRule(want: "own" | "fallback") {
   };
 }
 
+const STATUS_KEYS = ["plan_status", "status_date", "status_note"] as const;
+
+/**
+ * Where swept line `line` is now, or null when that cannot be shown. With the content hash unchanged, the
+ * page differs from the swept one only in its status-key lines, all in the frontmatter above any flagged
+ * line. The sweep's row says which keys the swept page had (`status_date` is `""` when it had none); a key
+ * in both is taken to span the same lines, one the sweep saw and the page lost as one line. A moved line
+ * counts only when it names the flag's PR number.
+ */
+function lineNow(line: number, swept: Obj, cur: CurrentHalf, pr: string | null): number | null {
+  const lines = cur.pageLines;
+  let shift = 0;
+  if (lines) {
+    const close = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+    for (const key of STATUS_KEYS) {
+      const re = new RegExp(`^${key}[ \\t]*:`);
+      const now = close < 0 ? 0 : lines.slice(1, close).filter((l) => re.test(l)).length;
+      const had = typeof swept[key] === "string" && (key !== "status_date" || swept[key] !== "");
+      shift += now - (had ? now || 1 : 0);
+    }
+  }
+  if (shift === 0) return line;
+  const n = pr?.match(/#(\d+)$/)?.[1];
+  const text = lines?.[line + shift - 1];
+  return n && text !== undefined && new RegExp(`(?<![0-9])${n}(?![0-9])`).test(text) ? line + shift : null;
+}
+
 const SAYS: Record<string, string> = { open: "open", merged: "merged", "not-in-prod": "not in prod" };
 
 /** The plan's table, in its order. Quiet reads the others' answers and is decided last. */
@@ -201,7 +230,9 @@ export const VERDICT_TABLE: Readonly<Record<Exclude<VerdictId, "quiet">, (i: Dec
     const parts = flags.map((f) => {
       const pr = str(f.pr);
       const says = SAYS[str(f.says) ?? ""] ?? str(f.says) ?? "?";
-      return `${typeof f.line === "number" ? `L${f.line}` : "a line"} says ${pr ? `${shortPrId(pr)} is ` : ""}«${says}»`;
+      const at = typeof f.line === "number" ? lineNow(f.line, swept, cur, pr) : null;
+      const where = typeof f.line !== "number" ? "a line" : at === null ? `L${f.line} of the page as swept` : `L${at}`;
+      return `${where} says ${pr ? `${shortPrId(pr)} is ` : ""}«${says}»`;
     });
     return { kind: "yes", reason: `${parts.join("; ")}, which its PR state contradicts` };
   },

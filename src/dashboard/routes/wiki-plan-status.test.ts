@@ -154,6 +154,23 @@ describe("POST /api/wiki/plan-status", () => {
     expect(line.pageChanged).toBe(false);
   });
 
+  test("still-right on a page with no status_date: «A line is behind» names the line where it is now", async () => {
+    const noDate = ["---", "title: No date", "plan_status: blocked", "owns: [TEST-501]", "---", "", "# No date", "", "app #13 er åpen.", ""].join("\n");
+    const fx = JSON.parse(await readFile(FIXTURE, "utf8")) as { meta: Record<string, unknown>; report: Record<string, unknown>[] };
+    const base = fx.report.find((r) => r.page === "plans/line-says.mdx")!;
+    // The sweep writes `status_date: ""` for a page without one; the flag's line is the page's as swept.
+    const swept = { ...base, page: "plans/no-date.mdx", status_date: "", contentHash: contentHash(noDate), flags: [{ kind: "line-says", text: "unread", line: 9, key: null, pr: "example/app#13", says: "open" }] };
+    const s = await setup({ result: { ...fx, report: [swept] } });
+    await writeFile(path.join(s.root, "plans/no-date.mdx"), noDate);
+    const reason = async () => (await s.list()).body.rows.find((r) => r.relPath === "plans/no-date.mdx")!.verdicts.find((v) => v.id === "line-behind")?.reason;
+    expect(await reason()).toStartWith("L9 says app#13 is «open»");
+    const res = await s.post({ relPath: "plans/no-date.mdx", action: "still-right", baseHash: sha256(noDate) });
+    expect(res.status).toBe(200);
+    const after = await s.page("plans/no-date.mdx");
+    expect(after.split("\n")[9]).toBe("app #13 er åpen.");
+    expect(await reason()).toStartWith("L10 says app#13 is «open»");
+  });
+
   test("set-status sets plan_status and status_date; the closed plan leaves the list", async () => {
     const s = await setup({ jira: true });
     const res = await s.post({ relPath: "plans/two-own-keys.mdx", action: "set-status", status: "shipped", baseHash: sha256(TWO_KEYS) });

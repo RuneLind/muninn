@@ -48,8 +48,8 @@ import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLi
 import { decideSourcesRefresh, type SourcesTrigger } from "./sources-refresh.ts";
 import { INITIAL_SLOT, isCardKind, nextSlot, slotLive, slotView, type SlotEvent, type SlotState } from "./wiki-start-slot.ts";
 import type { SourcesBody } from "../../../wiki/sources/entries.ts";
-import type { StatusListBody } from "../../../wiki/status-sweep/status-row.ts";
-import { statusTabHtml, statusWriteText, type StatusRowRun } from "./wiki-status-tab.ts";
+import type { StatusListBody, StatusRow } from "../../../wiki/status-sweep/status-row.ts";
+import { OPEN_PLAN_STATUSES, STATUS_REQUEST_TIMEOUT_MS, statusRowWritable, statusTabHtml, statusWriteText, type StatusRowRun, type StatusView } from "./wiki-status-tab.ts";
 import { wikiReadonlyFlag, wikiReadonlyWikiFlag } from "./wiki-readonly-client.ts";
 import {
   parseWorkTab,
@@ -1178,7 +1178,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
         pill: pillHtml(sources.body?.pill ?? null, sources.failed && !sources.body),
         overview,
         sync: tab === "sync" ? syncTabHtml(sources.body, { runs: syncRuns(now) }, sources.failed, now) : "",
-        status: tab === "status" ? statusTabHtml(statusList.body, { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), reading: statusLoading }, statusList.failed, pageHref) : "",
+        status: tab === "status" ? statusTabHtml(statusList.body, statusView(), statusList.failed, pageHref) : "",
       });
   if (tab === "status" && !statusList.body && !statusList.failed && !statusLoading) loadStatus();
   // Before the early return: this listing has been rendered, so the next adopt
@@ -1375,6 +1375,11 @@ let statusSeq = 0;
 let statusRuns: Partial<Record<string, StatusRowRun>> = {};
 /** Rows whose reasons are open. */
 const statusOpen = new Set<string>();
+/** A write's answer per row and the newest read number sent before it: an older read's row does not overwrite it. */
+const statusPatches = new Map<string, { after: number; patch: Partial<StatusRow> }>();
+/** Rows whose write got no answer in time, with the newest read number sent before: writes wait for a later read. */
+const statusUnsure = new Map<string, number>();
+let statusReadCtl: AbortController | null = null;
 
 function resetStatus(): void {
   statusList = { body: null, failed: false };
@@ -1382,6 +1387,38 @@ function resetStatus(): void {
   statusSeq++;
   statusRuns = {};
   statusOpen.clear();
+  statusPatches.clear();
+  statusUnsure.clear();
+  statusReadCtl?.abort();
+  statusReadCtl = null;
+}
+
+/** What the tab is drawn from, and what the write guard reads: one rule for both. */
+function statusView(): StatusView {
+  return { runs: statusRuns, open: statusOpen, readonly: wikiReadonlyFlag() || wikiReadonlyWikiFlag(), reading: statusLoading, unsure: new Set(statusUnsure.keys()) };
+}
+
+/** A request the Status tab bounds at {@link STATUS_REQUEST_TIMEOUT_MS}; `done()` clears the bound once the body is read. */
+function boundedStatusFetch(url: string, init: RequestInit = {}): { res: Promise<Response>; ctl: AbortController; timedOut: () => boolean; done: () => void } {
+  const ctl = new AbortController();
+  let fired = false;
+  const timer = setTimeout(() => {
+    fired = true;
+    ctl.abort();
+  }, STATUS_REQUEST_TIMEOUT_MS);
+  return { res: fetch(url, { ...init, signal: ctl.signal }), ctl, timedOut: () => fired, done: () => clearTimeout(timer) };
+}
+
+/** A good read `seq`: a write answered after it was sent keeps its row; one sent after settles the row. */
+function settleStatusRead(body: StatusListBody, seq: number): StatusListBody {
+  for (const [rel, after] of statusUnsure) if (seq > after) statusUnsure.delete(rel);
+  if (!statusPatches.size) return body;
+  const rows = body.rows.map((r) => {
+    const p = statusPatches.get(r.relPath);
+    return p && seq <= p.after ? { ...r, ...p.patch } : r;
+  });
+  for (const [rel, p] of statusPatches) if (seq > p.after) statusPatches.delete(rel);
+  return { ...body, rows };
 }
 
 /** Read the list again; the newest read wins. */
@@ -1392,7 +1429,10 @@ function loadStatus(): void {
   // Writes wait for the read: they would send the hashes it is about to replace. A retry
   // after a failure shows the read too; the first read is painted by the paint that called it.
   if (statusList.body || statusList.failed) paintWorkCardIfChanged();
-  fetch(withWiki("/api/wiki/status"))
+  statusReadCtl?.abort(); // a newer read replaces the one in flight
+  const req = boundedStatusFetch(withWiki("/api/wiki/status"));
+  statusReadCtl = req.ctl;
+  req.res
     .then(async (res) => {
       const body = (await res.json().catch(() => null)) as StatusListBody | null;
       if (!res.ok || !body || !Array.isArray(body.rows)) throw new Error("HTTP " + res.status);
@@ -1401,40 +1441,49 @@ function loadStatus(): void {
     .then((body) => {
       if (!slotLive(slot, gen) || seq !== statusSeq) return;
       statusLoading = false;
-      statusList = { body, failed: false };
+      statusList = { body: settleStatusRead(body, seq), failed: false };
       paintWorkCardIfChanged();
     })
+    // An unanswered read past the bound fails like any failed read: the rows stay, writes off, ↻ retries.
     .catch(() => {
       if (!slotLive(slot, gen) || seq !== statusSeq) return;
       statusLoading = false;
       statusList = { ...statusList, failed: true };
       paintWorkCardIfChanged();
-    });
+    })
+    .finally(req.done);
 }
-
-const OPEN_STATUSES = new Set(["proposed", "ready", "in-flight", "blocked"]);
 
 /** Still right or Set status on one row, with the whole-file hash the row was drawn with. */
 function statusWrite(rel: string, action: "still-right" | "set-status", status?: string): void {
   const row = statusList.body?.rows.find((r) => r.relPath === rel);
-  if (!row?.fileHash || statusRuns[rel]?.phase === "posting") return;
+  // The markup's rule: a paint a selection holds back can leave a control live that this refuses.
+  if (!row || !statusRowWritable(row, statusView(), statusList.failed)) return;
   const gen = slot.gen;
   statusRuns = { ...statusRuns, [rel]: { phase: "posting" } };
   paintWorkCard();
-  fetch(withWiki("/api/wiki/plan-status"), {
+  const req = boundedStatusFetch(withWiki("/api/wiki/plan-status"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ relPath: rel, action, ...(status ? { status } : {}), baseHash: row.fileHash }),
-  })
+  });
+  req.res
     .then(async (r) => {
       const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       if (!slotLive(slot, gen)) return;
       const said = statusWriteText(r.status, body);
-      const closed = r.ok && typeof body.planStatus === "string" && !OPEN_STATUSES.has(body.planStatus);
+      const closed = r.ok && typeof body.planStatus === "string" && !OPEN_PLAN_STATUSES.has(body.planStatus);
       statusRuns = { ...statusRuns, [rel]: { phase: "message", ...(closed ? { ...said, text: `${said.text} The plan is ${body.planStatus} now and leaves this list at the next read (↻).` } : said) } };
       if (r.ok && statusList.body) {
-        // The row's own answer: its new status, date and hash, until the list is read again.
-        const rows = statusList.body.rows.map((x) => (x.relPath === rel ? { ...x, planStatus: (body.planStatus as string) ?? x.planStatus, statusDate: (body.statusDate as string) ?? x.statusDate, fileHash: (body.hash as string) ?? x.fileHash } : x));
+        // The row's own answer: its new status, date and hash, kept over any read sent before it.
+        const cur = statusList.body.rows.find((x) => x.relPath === rel);
+        const patch: Partial<StatusRow> = {
+          planStatus: (body.planStatus as string) ?? cur?.planStatus ?? null,
+          statusDate: (body.statusDate as string) ?? cur?.statusDate ?? null,
+          fileHash: (body.hash as string) ?? cur?.fileHash ?? null,
+        };
+        statusPatches.set(rel, { after: statusSeq, patch });
+        const rows = statusList.body.rows.map((x) => (x.relPath === rel ? { ...x, ...patch } : x));
         statusList = { ...statusList, body: { ...statusList.body, rows } };
       }
       paintWorkCard();
@@ -1442,9 +1491,15 @@ function statusWrite(rel: string, action: "still-right" | "set-status", status?:
     })
     .catch(() => {
       if (!slotLive(slot, gen)) return;
-      statusRuns = { ...statusRuns, [rel]: { phase: "message", text: "Not saved: the server did not answer.", tone: "warn" } };
+      // Past the bound the server may still have written: the row's hash may be old, so it waits for a fresh read.
+      if (req.timedOut()) statusUnsure.set(rel, statusSeq);
+      const text = req.timedOut()
+        ? `No answer within ${STATUS_REQUEST_TIMEOUT_MS / 1000} s: the page may have been saved. ↻ reads its real state.`
+        : "Not saved: the server did not answer.";
+      statusRuns = { ...statusRuns, [rel]: { phase: "message", text, tone: "warn" } };
       paintWorkCard();
-    });
+    })
+    .finally(req.done);
 }
 
 /** Copy Jira comment: the row's fixed text to the clipboard. */
