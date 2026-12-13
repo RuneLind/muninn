@@ -257,19 +257,19 @@ describe("PRs whose lookup failed", () => {
   test("named by the page, lookup failed, state unknown: listed and counted, never «none named»", () => {
     const text = statusFactsText(withFacts([], facts(["example/app#21", "example/app#77", "example/lib#5"], ["example/app#22"])));
     expect(text).not.toContain("none named by the page");
-    for (const id of ["example/app#21", "example/app#22", "example/lib#5"]) expect(text).toContain(`- ${id}: named by the page, lookup failed, state unknown`);
+    for (const id of ["example/app#21", "example/app#22", "example/lib#5"]) expect(text).toContain(`- ${id}: named by the page, lookup failed to answer, state unknown`);
     // Not on the page: another page's failure.
     expect(text).not.toContain("example/app#77");
     expect(text).toContain("PRs (3): 0 merged, 0 open, 0 closed, 3 lookup failed (state unknown).");
   });
   test("the run line names the lookup failures as a partial run, with the first one", () => {
     const text = statusFactsText(withFacts([], facts(["example/app#21", "example/app#77"], ["example/app#22"])));
-    expect(text).toContain("This sweep was a partial run: 3 PR lookups failed, first example/app#21: gh pr view failed: error connecting to api.github.com. A PR whose lookup failed has no state here.");
+    expect(text).toContain("This sweep was a partial run: 3 PR lookups failed to answer, first example/app#21: gh pr view failed: error connecting to api.github.com. A PR whose lookup failed to answer has no state here unless the row lists it.");
   });
   test("beside PRs that were read: counted with them; a recorded failure whose PR the row holds (its release lookup failed) is not one", () => {
     const text = statusFactsText(withFacts([pr(21)], facts(["example/app#21", "example/app#23"])));
     expect(text).toContain("PRs (2): 1 merged, 0 open, 0 closed, 1 lookup failed (state unknown); 1 not in a published release yet.");
-    expect(text).toContain("- example/app#23: named by the page, lookup failed, state unknown");
+    expect(text).toContain("- example/app#23: named by the page, lookup failed to answer, state unknown");
     expect(text).not.toContain("- example/app#21: named by the page");
     expect(text).toContain("- example/app#21 MERGED 2026-12-05");
   });
@@ -284,17 +284,115 @@ describe("PRs whose lookup failed", () => {
       { wiki: "e2e", relPath: REL, title: "Ferry plan", text: PAGE, index: index as never },
       { sweepResult: async () => ({ version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: f }, report: [{ ...sweptRow([]), contentHash: contentHash(PAGE) }] }), prodClaimWikis: [], lineBehindWikis: [], runOff: () => null, now: () => Date.parse("2026-12-12T12:00:00Z") },
     );
-    expect(await built({ readerConfig: { prGrammar: GRAMMAR } })).toContain("- example/app#21: named by the page, lookup failed, state unknown");
+    expect(await built({ readerConfig: { prGrammar: GRAMMAR } })).toContain("- example/app#21: named by the page, lookup failed to answer, state unknown");
     // Without the grammar `app #21` is not a reference the page makes.
     expect(await built({ readerConfig: {} })).not.toContain("- example/app#21: named by the page");
   });
   test("a bare #n is not known to be the page's: its failed lookup is not listed (the sweep records none for it)", () => {
     const bare = PAGE.replace("prs: [example/lib#5]", "repos: [app]").replace("example/app#23.", "#310.");
     const text = statusFactsText(input({ text: bare, prGrammar: GRAMMAR, result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: facts(["example/app#310", "example/app#21"]) }, report: [{ ...sweptRow([]), contentHash: contentHash(bare) }] } }));
-    expect(text).toContain("- example/app#21: named by the page, lookup failed, state unknown");
+    expect(text).toContain("- example/app#21: named by the page, lookup failed to answer, state unknown");
     expect(text).not.toContain("- example/app#310:");
   });
   test("no failure on the page and lookups recorded: «none named by the page» still holds", () => {
     expect(statusFactsText(withFacts([], facts(["example/app#77"])))).toContain("PRs: none named by the page.");
+  });
+});
+
+// Class check (round 3 on these lines): every failed lookup the sweep records is classified once —
+// kind × whether this row holds the PR × the list it is under — and the run line and the row's PR
+// lines read only that class. The table is the cross product, plus failure texts outside the three forms.
+describe("the facts text's failed lookups, by class", () => {
+  const GRAMMAR = { owner: "example", aliases: { app: "app" }, noProd: [] };
+  const PAGE = "---\ntitle: Ferry plan\nplan_status: in-flight\nstatus_date: 2026-11-01\nowns: [TEST-11]\n---\n\n# Ferry plan\n\nexample/app#23 is the change.\n";
+  const ID = "example/app#23";
+  // The sweep's own failure texts: sweep.ts `getPR` ("gh pr view failed: <gh error>") and sweep-lib.ts `prodState` (a release list or compare).
+  const KINDS = [
+    { kind: "not found", failure: "gh pr view failed: GraphQL: Could not resolve to a PullRequest with the number of 23. (repository.pullRequest)" },
+    { kind: "failed to answer", failure: "gh pr view failed: error connecting to api.github.com" },
+    { kind: "release", failure: "compare 0123456789...v1.4.0 in example/app failed" },
+  ] as const;
+  type Kind = (typeof KINDS)[number]["kind"];
+  const IN_ROW = [true, false] as const;
+  const LISTS = ["missing", "kept"] as const;
+  const held = { repo: "example/app", number: 23, state: "MERGED", mergedAt: "2026-12-05T10:00:00Z", url: null, title: "Ferry change 23", inProd: null, firstProd: null };
+  const build = (failure: string, inRow: boolean, list: "missing" | "kept") => statusFactsText(input({
+    text: PAGE,
+    prGrammar: GRAMMAR,
+    result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: { missing: [], kept: [], [list]: [{ id: ID, failure }], searchFailures: {} } }, report: [{ ...sweptRow(inRow ? [held] : []), contentHash: contentHash(PAGE) }] },
+  }));
+  const RUN: Record<Kind, (f: string) => string> = {
+    "failed to answer": (f) => `This sweep was a partial run: 1 PR lookup failed to answer, first ${ID}: ${f}. A PR whose lookup failed to answer has no state here unless the row lists it.`,
+    "not found": (f) => `1 PR reference on the swept pages does not resolve on GitHub, first ${ID}: ${f}. That is not a gap in the run: GitHub has no such PR.`,
+    release: (f) => `The release lookup failed for 1 merged PR, first ${ID}: ${f}. Such a PR was read, and a row that lists it shows «release unknown».`,
+  };
+  const LOST: Record<Kind, string> = {
+    "failed to answer": `- ${ID}: named by the page, lookup failed to answer, state unknown`,
+    "not found": `- ${ID}: named by the page, not found on GitHub (no such PR or repository)`,
+    release: `- ${ID}: named by the page, read by the sweep but not in this row (its release lookup failed), state unknown`,
+  };
+  const SUMMARY_LOST: Record<Kind, string> = {
+    "failed to answer": "PRs (1): 0 merged, 0 open, 0 closed, 1 lookup failed (state unknown). Listed open and unmerged first, then failed lookups, then merges newest first:",
+    "not found": "PRs (1): 0 merged, 0 open, 0 closed, 1 not found on GitHub. Listed open and unmerged first, then failed lookups, then merges newest first:",
+    release: "PRs (1): 0 merged, 0 open, 0 closed, 1 lookup failed (state unknown). Listed open and unmerged first, then failed lookups, then merges newest first:",
+  };
+  const SUMMARY_HELD = "PRs (1): 1 merged, 0 open, 0 closed; 0 not in a published release yet, 1 release unknown. Listed open and unmerged first, then merges newest first:";
+  const ROW_LINE = `- ${ID} MERGED 2026-12-05, release unknown — «Ferry change 23»`;
+
+  const check = (kind: Kind, failure: string, inRow: boolean, list: "missing" | "kept") => {
+    const text = build(failure, inRow, list);
+    const lines = text.split("\n");
+    // The run line: only a lookup that failed to answer makes the run partial; the other kinds are named apart.
+    for (const k of KINDS.map((x) => x.kind)) {
+      if (k === kind) expect(lines).toContain(RUN[k](failure));
+      else expect(text).not.toContain(RUN[k](failure).slice(0, 30));
+    }
+    if (kind !== "failed to answer") expect(text).not.toContain("partial run");
+    // The row's PR lines.
+    if (inRow) {
+      expect(lines).toContain(SUMMARY_HELD);
+      expect(lines).toContain(ROW_LINE);
+      expect(text).not.toContain(`- ${ID}:`);
+    } else {
+      expect(lines).toContain(SUMMARY_LOST[kind]);
+      expect(lines).toContain(LOST[kind]);
+      expect(text).not.toContain("none named by the page");
+    }
+    // Never «no state» for a PR the row holds, outside the partial line's «unless the row lists it».
+    if (inRow) for (const l of lines.filter((x) => x.includes(ID) && !x.startsWith("This sweep was a partial run"))) expect(l).not.toMatch(/no state|state unknown/);
+  };
+
+  const CELLS = KINDS.flatMap(({ kind, failure }) => IN_ROW.flatMap((inRow) => LISTS.map((list) => ({ kind, failure, inRow, list }))));
+  test("the table is the cross product: 3 kinds × in the row or not × missing or kept", () => {
+    expect(CELLS).toHaveLength(12);
+  });
+  for (const c of CELLS) {
+    test(`${c.kind}, ${c.inRow ? "in the row" : "not in the row"}, under ${c.list}`, () => check(c.kind, c.failure, c.inRow, c.list));
+  }
+  // Texts outside the three recognised forms: the sweep's fallback, and anything unrecognised, read as «failed to answer».
+  const EXTRA: { kind: Kind; failure: string }[] = [
+    { kind: "failed to answer", failure: "the network ate it" },
+    { kind: "failed to answer", failure: "gh pr view failed" },
+    { kind: "release", failure: "release list for example/app failed" },
+  ];
+  for (const c of EXTRA) {
+    test(`an outside text «${c.failure}» reads as ${c.kind}`, () => {
+      check(c.kind, c.failure, false, "missing");
+      check(c.kind, c.failure, true, "kept");
+    });
+  }
+
+  test("a failed lookup is listed after the unmerged PRs and before the merges, which the cut takes first", () => {
+    const page = PAGE.replace("example/app#23 is the change.", "example/app#23, example/app#21 and example/app#24.");
+    const open = { ...held, number: 24, state: "OPEN", mergedAt: null, title: "Ferry change 24" };
+    const text = statusFactsText(input({
+      text: page,
+      prGrammar: GRAMMAR,
+      result: { version: 1, meta: { checkedAt: "2026-12-12 05:00", facts: { missing: [{ id: ID, failure: KINDS[1].failure }], kept: [], searchFailures: {} } }, report: [{ ...sweptRow([pr(21), open]), contentHash: contentHash(page) }] },
+    }));
+    const at = (s: string) => text.indexOf(s);
+    expect(at("- example/app#24 OPEN")).toBeGreaterThan(-1);
+    expect(at("- example/app#24 OPEN")).toBeLessThan(at(`- ${ID}:`));
+    expect(at(`- ${ID}:`)).toBeLessThan(at("- example/app#21 MERGED"));
   });
 });

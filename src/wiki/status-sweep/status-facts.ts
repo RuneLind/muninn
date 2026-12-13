@@ -116,16 +116,39 @@ function searchFailedKeys(swept: Obj): string[] {
   return flags.flatMap((f) => (isObj(f) && f.kind === "search-failed" && typeof f.key === "string" ? [clean(f.key, 40)] : []));
 }
 
-/** The run's failed PR lookups (`owner/repo#n` → why): the sweep's facts report lists them under
- *  `missing` (no older facts entry) and `kept` (one). Null when the result does not record them. */
-function failedLookups(meta: unknown): Map<string, string> | null {
+/** A failed lookup's kind: the PR or repo does not resolve on GitHub, the PR lookup failed to answer, or the PR was read and its release lookup failed. */
+type LookupKind = "not-found" | "no-answer" | "release";
+
+interface FailedLookup {
+  id: string;
+  failure: string;
+  kind: LookupKind;
+  /** This page's row holds the PR (with a state). */
+  inRow: boolean;
+  /** The page names the PR. */
+  onPage: boolean;
+}
+
+/** The run's failed lookups, each classified once; null when the result does not record them. Both lists
+ *  (`missing`: no older facts entry, `kept`: one) read alike. Kind from the sweep's texts (`getPR`'s «gh pr view failed…»,
+ *  `prodState`'s release list or compare); an unrecognised text is «failed to answer». */
+function failedLookups(meta: unknown, rowIds: ReadonlySet<string>, pageIds: () => ReadonlySet<string>): FailedLookup[] | null {
   const facts = isObj(meta) ? meta.facts : null;
   if (!isObj(facts) || (!Array.isArray(facts.missing) && !Array.isArray(facts.kept))) return null;
-  const out = new Map<string, string>();
+  const out = new Map<string, FailedLookup>();
   for (const e of [...(Array.isArray(facts.missing) ? facts.missing : []), ...(Array.isArray(facts.kept) ? facts.kept : [])]) {
-    if (isObj(e) && typeof e.id === "string" && !out.has(e.id)) out.set(e.id, typeof e.failure === "string" ? e.failure : "no message");
+    if (!isObj(e) || typeof e.id !== "string" || out.has(e.id)) continue;
+    const failure = typeof e.failure === "string" ? e.failure : "no message";
+    const kind: LookupKind = /^(release list for \S+|compare \S+ in \S+) failed$/.test(failure)
+      ? "release"
+      : /^gh pr view failed\b[\s\S]*Could not resolve to a (PullRequest|Repository)\b/.test(failure) ? "not-found" : "no-answer";
+    out.set(e.id, { id: e.id, failure, kind, inRow: rowIds.has(e.id), onPage: false });
   }
-  return out;
+  if (out.size) {
+    const named = pageIds();
+    for (const f of out.values()) f.onPage = named.has(f.id);
+  }
+  return [...out.values()];
 }
 
 /** The PRs the page names, as the sweep reads them (`prRefs`, mirrored by `prMentions`): its body's
@@ -140,12 +163,32 @@ function pagePrIds(text: string, grammar: PrGrammar | null): Set<string> {
   return ids;
 }
 
-/** The run line's lookup clause: the count and the first failure, or null when none failed. */
-function lookupFailuresText(failed: ReadonlyMap<string, string> | null): string | null {
-  const first = failed ? [...failed][0] : undefined;
-  if (!first) return null;
-  return `${failed!.size} PR lookup${failed!.size === 1 ? "" : "s"} failed, first ${clean(first[0], 80)}: ${clean(first[1], 160)}`;
+/** «n <noun>s…, first id: failure» over one kind of the run's failed lookups. */
+const firstOf = (fs: readonly FailedLookup[]) => `first ${clean(fs[0]!.id, 80)}: ${clean(fs[0]!.failure, 160)}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The run lines the failed lookups add: a lookup that failed to answer makes the run partial (with the failed searches);
+ *  a PR GitHub does not know and a failed release lookup are named apart, as no gap and as «release unknown». */
+function runLines(searches: string | null, lookups: readonly FailedLookup[]): string[] {
+  const of = (k: LookupKind) => lookups.filter((f) => f.kind === k);
+  const [noAnswer, notFound, release] = [of("no-answer"), of("not-found"), of("release")];
+  const out: string[] = [];
+  if (searches || noAnswer.length) {
+    const what = [searches && clean(searches, 300), noAnswer.length && `${plural(noAnswer.length, "PR lookup")} failed to answer, ${firstOf(noAnswer)}`].filter(Boolean).join("; ");
+    const means = [searches ? "PRs that name a failed key but not the page were not searched." : "", noAnswer.length ? "A PR whose lookup failed to answer has no state here unless the row lists it." : ""].filter(Boolean).join(" ");
+    out.push(`This sweep was a partial run: ${what}. ${means}`);
+  }
+  if (notFound.length) out.push(`${plural(notFound.length, "PR reference")} on the swept pages ${notFound.length === 1 ? "does" : "do"} not resolve on GitHub, ${firstOf(notFound)}. That is not a gap in the run: GitHub has no such PR.`);
+  if (release.length) out.push(`The release lookup failed for ${plural(release.length, "merged PR")}, ${firstOf(release)}. Such a PR was read, and a row that lists it shows «release unknown».`);
+  return out;
 }
+
+/** A PR the page names that the row does not hold, by its lookup's kind. */
+const LOST_LINE: Record<LookupKind, string> = {
+  "no-answer": "named by the page, lookup failed to answer, state unknown",
+  "not-found": "named by the page, not found on GitHub (no such PR or repository)",
+  release: "named by the page, read by the sweep but not in this row (its release lookup failed), state unknown",
+};
 
 const PR_RANK = (p: StatusRow["prs"][number]) => (p.state === "OPEN" ? 0 : p.state !== "MERGED" ? 1 : 2);
 
@@ -155,35 +198,30 @@ function prsForText(prs: readonly StatusRow["prs"][number][]): StatusRow["prs"][
 }
 
 /** The PR counts by state, so «can this close» survives a cut list. */
-function prSummary(prs: readonly StatusRow["prs"][number][], failed: number): string {
+function prSummary(prs: readonly StatusRow["prs"][number][], lost: readonly FailedLookup[]): string {
   const n = (state: string) => prs.filter((p) => p.state === state).length;
   const merged = n("MERGED");
   const other = prs.length - merged - n("OPEN") - n("CLOSED");
   const notOut = prs.filter((p) => p.state === "MERGED" && p.inProd === false).length;
   const unknown = prs.filter((p) => p.state === "MERGED" && p.inProd === null).length;
   const release = merged ? `; ${notOut} not in a published release yet${unknown ? `, ${unknown} release unknown` : ""}` : "";
-  const lost = failed ? `, ${failed} lookup failed (state unknown)` : "";
-  return `PRs (${prs.length + failed}): ${merged} merged, ${n("OPEN")} open, ${n("CLOSED")} closed${other ? `, ${other} in another state` : ""}${lost}${release}. Listed open and unmerged first${failed ? ", then failed lookups" : ""}, then merges newest first:`;
+  const notFound = lost.filter((f) => f.kind === "not-found").length;
+  const unknownState = lost.length - notFound;
+  const lostText = `${unknownState ? `, ${unknownState} lookup failed (state unknown)` : ""}${notFound ? `, ${notFound} not found on GitHub` : ""}`;
+  return `PRs (${prs.length + lost.length}): ${merged} merged, ${n("OPEN")} open, ${n("CLOSED")} closed${other ? `, ${other} in another state` : ""}${lostText}${release}. Listed open and unmerged first${lost.length ? ", then failed lookups" : ""}, then merges newest first:`;
 }
 
 interface RunGaps {
   /** The run's failed PR searches (`searchFailuresError`), or null. */
   searches: string | null;
-  /** The run's failed PR lookups, or null when the result does not record them. */
-  lookups: ReadonlyMap<string, string> | null;
-  /** This page's PRs whose lookup failed: named by the page, not in the row. */
-  pageLost: readonly string[];
+  /** The run's failed lookups, classified, or null when the result does not record them. */
+  lookups: readonly FailedLookup[] | null;
 }
 
 /** The row as text, uncut. `failedKeys`: this page's failed key searches. */
 function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null, gaps: RunGaps, failedKeys: readonly string[]): string[] {
   const out = [`Status sweep as of ${sweptAtText(sweptAt)}: the facts below are as of then; the page's status lines above are read now.`];
-  const lookups = lookupFailuresText(gaps.lookups);
-  if (gaps.searches || lookups) {
-    const what = [gaps.searches && clean(gaps.searches, 300), lookups].filter(Boolean).join("; ");
-    const means = [gaps.searches ? "PRs that name a failed key but not the page were not searched." : "", lookups ? "A PR whose lookup failed has no state here." : ""].filter(Boolean).join(" ");
-    out.push(`This sweep was a partial run: ${what}. ${means}`);
-  }
+  out.push(...runLines(gaps.searches, gaps.lookups ?? []));
   // A failed key search touches only PRs off the page (`untracked`), which this text never lists.
   if (failedKeys.length) {
     const one = failedKeys.length === 1;
@@ -210,14 +248,15 @@ function rowText(r: StatusRow, sweptAt: string | null, snapshotAt: string | null
       : `Jira keys (${r.jira.length}), from huginn's Jira snapshot; the sweep stored no newest Jira change for it, and Jira changes after the snapshot was read are not visible:`);
     for (const j of r.jira) out.push(`- ${clean(j.key, 40)} (${j.own ? "own" : "fallback"}) ${clean(j.status, 40)}, last changed ${j.changedDay ?? "(unknown)"}`);
   }
-  const lost = gaps.pageLost;
-  if (r.prs.length || lost.length) out.push(prSummary(r.prs, lost.length));
+  // This page's PRs the row does not hold.
+  const lost = (gaps.lookups ?? []).filter((f) => f.onPage && !f.inRow);
+  if (r.prs.length || lost.length) out.push(prSummary(r.prs, lost));
   else out.push(gaps.lookups ? "PRs: none named by the page." : "PRs: none found by the sweep; this result does not record failed PR lookups, so the page may name PRs not listed.");
   const listed = prsForText(r.prs);
   const unmerged = listed.filter((p) => p.state !== "MERGED");
   for (const p of unmerged) out.push(prLine(p));
   // A failed lookup may be open: before the merges, which the cut takes first.
-  for (const id of lost) out.push(`- ${clean(id, 80)}: named by the page, lookup failed, state unknown`);
+  for (const f of lost) out.push(`- ${clean(f.id, 80)}: ${LOST_LINE[f.kind]}`);
   for (const p of listed.slice(unmerged.length)) out.push(prLine(p));
   return out;
 }
@@ -259,11 +298,8 @@ export function statusFactsText(input: StatusFactsInput): string {
   }
   const row = statusRow({ relPath: input.relPath, title: input.title }, cur, swept, input.ctx);
   const meta = (input.result as Obj).meta;
-  const lookups = failedLookups(meta);
-  const inRow = new Set(row.prs.map((p) => p.id));
-  const named = lookups && lookups.size ? pagePrIds(input.text, input.prGrammar ?? null) : new Set<string>();
-  const pageLost = lookups ? [...lookups.keys()].filter((id) => named.has(id) && !inRow.has(id)) : [];
-  const gaps = { searches: isObj(meta) ? searchFailuresError(meta) : null, lookups, pageLost };
+  const lookups = failedLookups(meta, new Set(row.prs.map((p) => p.id)), () => pagePrIds(input.text, input.prGrammar ?? null));
+  const gaps = { searches: isObj(meta) ? searchFailuresError(meta) : null, lookups };
   out.push(...rowText(row, sweptAt, jiraSnapshotOf(input.result), gaps, searchFailedKeys(swept)));
   return boundStatusFacts(out.join("\n"));
 }
