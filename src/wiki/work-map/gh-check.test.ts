@@ -292,7 +292,7 @@ describe("the cache", () => {
     const n = calls.length;
     const body = await run(r, deps(stubGh(table, calls)), map([{ title: "New", action: "Close #2", pages: ["plans/a.mdx"] }]), () => AT + 1);
     expect(calls.length).toBe(n);
-    expect(body.needs).toEqual([{ kind: "followup", title: "New", pr: 2, state: "CLOSED", mergedAt: null, asksForIt: true }]);
+    expect(body.needs).toEqual([{ kind: "followup", title: "New", pr: 2, state: "CLOSED", mergedAt: null, asksForIt: true, repo: WIDGETS }]);
   });
 
   test("a PR only a new map names is looked up in that request", async () => {
@@ -304,6 +304,13 @@ describe("the cache", () => {
     const body = await run(r, deps(stubGh(table, calls)), map([{ title: "T", action: "Merge #7", pages: ["plans/b.mdx"] }]), () => AT + 1);
     expect(calls.length).toBe(2);
     expect(body.needs[0]!.state).toBe("MERGED");
+  });
+
+  test("an entry names its repo; a bare #n two repos share gets none, and no state", async () => {
+    const r = wiki({ "plans/a.mdx": page("ready", [[url(WIDGETS, 1), "x", "open", ""], [url(GEARS, 1), "y", "open", ""], [url(GEARS, 7), "z", "open", ""]]) });
+    const table = { [`${WIDGETS}#1`]: { state: "MERGED", mergedAt: MERGED_AT }, [`${GEARS}#1`]: { state: "MERGED", mergedAt: MERGED_AT }, [`${GEARS}#7`]: { state: "OPEN" } } as Record<string, Pr>;
+    const body = await run(r, deps(stubGh(table)), map([{ title: "Both", action: "Merge #1", pages: ["plans/a.mdx"] }, { title: "One", action: "Merge #7", pages: ["plans/a.mdx"] }]));
+    expect(body.needs.map((n) => [n.title, n.pr, n.state, n.repo])).toEqual([["Both", 1, null, null], ["One", 7, "OPEN", GEARS]]);
   });
 });
 

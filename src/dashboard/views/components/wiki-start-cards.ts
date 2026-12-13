@@ -50,7 +50,7 @@ import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts"
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
-import { buildRespondQueue, defaultBatch, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
+import { buildRespondQueue, defaultBatch, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
 import { respondTabHtml, type BatchView } from "./wiki-respond-tab.ts";
 import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
@@ -1388,14 +1388,15 @@ function resetRespond(): void {
   respondBatch = { phase: "idle" };
 }
 
-/** The queue from what the card already holds: the map, the GitHub check's answer for it, the inbox, the Status list. */
-function respondQueue(now: number): { queue: RespondQueue; checksRead: boolean; inboxWaiting: boolean } {
+/** The queue from what the card already holds: the map, the GitHub check's answer for it, the inbox, the Status list.
+ *  `joined` gives each `waits` as the join rewrote it; the batch, which reads no waits, passes none. */
+function respondQueue(now: number, joined?: JoinedWorkMap<CardPage>): { queue: RespondQueue; checksRead: boolean; inboxWaiting: boolean } {
   const map = workBody!.map as WorkMap;
   const runAt = map.runAtMs;
   const checks = workChecks && workChecks.answerRunAt === runAt && workChecks.body ? workChecks.body.needs : null;
   const inbox = inboxForRespond();
   const queue = buildRespondQueue({
-    needs: map.needsYou,
+    needs: joined ? needsWithJoinedWaits(map.needsYou, joined.needsYou) : map.needsYou,
     efforts: map.efforts,
     done: parseDone(readDoneRaw(), runAt),
     checks,
@@ -1409,8 +1410,8 @@ function respondQueue(now: number): { queue: RespondQueue; checksRead: boolean; 
 }
 
 function respondHtml(pages: readonly CardPage[], now: number): string {
-  const { queue, checksRead, inboxWaiting } = respondQueue(now);
   const joined = joinWorkMap(workBody!.map as WorkMap, pages, now) as JoinedWorkMap<CardPage>;
+  const { queue, checksRead, inboxWaiting } = respondQueue(now, joined);
   const byKey = new Map<string, CardPage>(pages.map((p) => [normalizeRelPath(p.relPath), p]));
   const titleOf = (rel: string) => {
     const p = byKey.get(normalizeRelPath(rel));
@@ -1422,6 +1423,7 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
       needTitleHtml: (i) => proseHtml(joined.needsYou[i]?.title ?? "", byKey, pageHref),
       hrefFor: pageHref,
       pageTitle: titleOf,
+      proseHtml: (s) => proseHtml(s, byKey, pageHref),
       missing: { inbox: inboxWaiting, checks: !checksRead, status: statusList.body ? null : statusList.failed ? "failed" : "reading" },
       view: { open: respondOpen, batch: respondBatch },
     },

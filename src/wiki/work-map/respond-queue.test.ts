@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import * as queueModule from "./respond-queue.ts";
 import { buildRespondQueue, defaultBatch, needItemKey, type QueueInput, type RespondCard, type RespondCheck, type RespondStatusRow } from "./respond-queue.ts";
-import { needKey } from "../../dashboard/views/components/wiki-work-card.ts";
+import { needKey, needMarksReader, type ChecksView } from "../../dashboard/views/components/wiki-work-card.ts";
 
 const NOW = Date.UTC(2026, 11, 10, 12);
 const DAY = 86_400_000;
@@ -11,7 +12,8 @@ function card(over: Partial<RespondCard> = {}): RespondCard {
 function input(over: Partial<QueueInput> = {}): QueueInput {
   return { needs: [], efforts: [], done: new Set(), checks: [], cards: [], status: [], now: NOW, today: "2026-12-10", ...over };
 }
-const check = (title: string, pr: number, state: string | null, kind = "verify"): RespondCheck => ({ kind, title, pr, state, mergedAt: state === "MERGED" ? "2026-12-09T10:00:00Z" : null });
+const check = (title: string, pr: number, state: string | null, kind = "verify", asksForIt = true, repo: string | null = "o/r"): RespondCheck =>
+  ({ kind, title, pr, state, mergedAt: state === "MERGED" ? "2026-12-09T10:00:00Z" : null, asksForIt, repo }) as RespondCheck;
 const row = (relPath: string, prs: RespondStatusRow["prs"] = [], verdicts: string[] = []): RespondStatusRow => ({ relPath, title: `T ${relPath}`, verdicts: verdicts.map((id) => ({ id })), prs });
 
 describe("buildRespondQueue", () => {
@@ -44,19 +46,54 @@ describe("buildRespondQueue", () => {
     expect(q.bands.later[0]!.score.total).toBe(0);
   });
 
-  test("rule 2: an unknown state takes the sweep's when exactly one swept PR of the item's pages has that number", () => {
+  test("rule 2: an unknown state takes the sweep's only for the repo the check named; an entry with no repo stays unknown", () => {
     const needs = [{ kind: "verify", title: "t", pages: ["plans/a.mdx"] }];
     const merged = { id: "o/r#7", state: "MERGED", mergedDay: "2026-12-08" };
+    const movedOf = (q: ReturnType<typeof buildRespondQueue>) => q.bands.later[0]?.score.parts.map((p) => p.reason) ?? [];
+    // Named repo, swept as merged: a moved fact, never an overtaking (rule 3 reads GitHub's state only).
     const one = buildRespondQueue(input({ needs, checks: [check("t", 7, null)], status: [row("plans/a.mdx", [merged])] }));
-    expect(one.overtaken[0]!.overtakenBy).toEqual(["the sweep: #7 merged 08.12"]);
-    // Two repos with #7: no single PR, so nothing is known.
-    const two = buildRespondQueue(input({ needs, checks: [check("t", 7, null)], status: [row("plans/a.mdx", [merged, { id: "o/other#7", state: "MERGED", mergedDay: null }])] }));
-    expect(two.overtaken).toEqual([]);
+    expect(one.overtaken).toEqual([]);
+    expect(movedOf(one)).toEqual(["the facts moved: the sweep: #7 merged 08.12"]);
+    // No repo: the checker saw several candidates; the sweep holding one of them settles nothing.
+    const ambiguous = buildRespondQueue(input({ needs, checks: [check("t", 7, null, "verify", true, null)], status: [row("plans/a.mdx", [merged])] }));
+    expect(movedOf(ambiguous)).toEqual([]);
+    // Another repo's #7 is another PR.
+    const other = buildRespondQueue(input({ needs, checks: [check("t", 7, null)], status: [row("plans/a.mdx", [{ ...merged, id: "o/x#7" }])] }));
+    expect(movedOf(other)).toEqual([]);
     // A page the item does not name is not read.
     const elsewhere = buildRespondQueue(input({ needs, checks: [check("t", 7, null)], status: [row("plans/b.mdx", [merged])] }));
-    expect(elsewhere.overtaken).toEqual([]);
-    // A check with no answer yet: nothing overtaken.
-    expect(buildRespondQueue(input({ needs, checks: null, status: [row("plans/a.mdx", [merged])] })).overtaken).toEqual([]);
+    expect(movedOf(elsewhere)).toEqual([]);
+  });
+
+  test("rule 3: a merged PR the item does not ask for is a moved fact, not an overtaking", () => {
+    const q = buildRespondQueue(input({ needs: [{ kind: "verify", title: "check after #4", pages: [] }], checks: [check("check after #4", 4, "MERGED", "verify", false)] }));
+    expect(q.overtaken).toEqual([]);
+    expect(q.bands.later[0]!.score.parts).toEqual([{ points: 15, reason: "the facts moved: GitHub: #4 merged 09.12" }]);
+  });
+
+  test("rule 3: overtaken is exactly the set Overview strikes, for every need", () => {
+    const STATES = ["MERGED", "OPEN", "CLOSED", null] as const;
+    const singles = STATES.flatMap((state) => [true, false].map((asks) => ({ state, asks })));
+    const sets = [[], ...singles.map((s) => [s]), ...singles.flatMap((a) => singles.map((b) => [a, b]))];
+    const needs = sets.map((_, i) => ({ kind: "verify", title: `n${i}`, pages: ["plans/a.mdx"] }));
+    // asksForIt is per item in the checker: an item's entries share it (the first entry's).
+    const checks = sets.flatMap((set, i) => set.map((e, j) => ({ kind: "verify", title: `n${i}`, pr: 4 + j, state: e.state, mergedAt: e.state === "MERGED" ? "2026-12-09T10:00:00Z" : null, asksForIt: set[0]!.asks, repo: "o/r" })));
+    // A sweep that would merge every unknown entry: it must not change the strike.
+    const status = [row("plans/a.mdx", [{ id: "o/r#4", state: "MERGED", mergedDay: "2026-12-08" }, { id: "o/r#5", state: "MERGED", mergedDay: "2026-12-08" }])];
+    const q = buildRespondQueue(input({ needs, checks: checks as RespondCheck[], status }));
+    const marks = needMarksReader(needs, { answerRunAt: 1, body: { needs: checks } } as unknown as ChecksView, 1);
+    const struck = needs.filter((_, i) => marks(i).struck).map((n) => `need:${needItemKey(n)}`);
+    expect(struck.length).toBeGreaterThan(0);
+    expect(q.overtaken.map((it) => it.key).sort()).toEqual(struck.sort());
+  });
+
+  test("rule 8: waits is read as the join rewrote it: a marker to a page gone from the listing becomes its stem", () => {
+    const raw = [{ kind: "followup", title: "a", pages: [], waits: "fag on ⟦plans/gone.mdx⟧" }, { kind: "followup", title: "b", pages: [] }];
+    const joined = [{ waits: "fag on gone" }, {}];
+    const fn = (queueModule as Record<string, unknown>).needsWithJoinedWaits as ((r: typeof raw, j: typeof joined) => { kind: string; title: string; waits?: string }[]) | undefined;
+    expect(typeof fn).toBe("function");
+    const out = fn!(raw, joined);
+    expect(out.map((n) => [n.kind, n.title, n.waits])).toEqual([["followup", "a", "fag on gone"], ["followup", "b", undefined]]);
   });
 
   test("rule 4: the Status list's «Facts moved» on the item's page moves the facts, for a card too", () => {

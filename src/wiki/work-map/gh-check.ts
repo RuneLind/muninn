@@ -67,6 +67,8 @@ export interface ChecksNeed {
   state: GhState | null;
   mergedAt: string | null;
   asksForIt: boolean;
+  /** The repo the check resolved the PR to; null when its `#n` matched no single repo. */
+  repo: string | null;
 }
 
 /** `GET /api/wiki/work-map/checks`'s body. The two row lists feed the cell's drill list. */
@@ -790,7 +792,7 @@ function buildBody(s: Scan, c: WikiCache, refreshing: boolean, at: number): Work
   for (const need of s.needs) {
     for (const { n, ref } of need.prs) {
       const gh = ref ? known(ref) : null;
-      body.needs.push({ kind: need.kind, title: need.title, pr: n, state: gh?.state ?? null, mergedAt: gh?.mergedAt ?? null, asksForIt: need.asksForIt });
+      body.needs.push({ kind: need.kind, title: need.title, pr: n, state: gh?.state ?? null, mergedAt: gh?.mergedAt ?? null, asksForIt: need.asksForIt, repo: ref?.repo ?? null });
     }
   }
   for (const ref of s.refs.values()) {

@@ -10,7 +10,9 @@
  *    to `due` (overdue is negative); d ≤ 1 → 30, d ≤ 3 → 20, d ≤ 7 → 10, else 0.
  *    A missing or unreadable `due` gives no part.
  * 2. Someone waits: a non-blank `waits` → 15.
- * 3. The facts moved: a non-blank `factsMoved` → 15.
+ * 3. The facts moved: a non-blank `factsMoved` → 15. The queue's rule 4 sets it:
+ *    a merge the item does not ask for is a moved fact naming the PR, never an
+ *    overtaking (that is Overview's strike, the queue's rule 3).
  * 4. Effort: `active` → 15, `cooling` → 8, any other state or none → no part.
  * 5. Days waited: a finite `waitedDays` ≥ 3 → min(15, floor(days / 3)); else no part.
  * 6. One click answers it: a non-blank `oneClick` → 10.

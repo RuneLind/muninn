@@ -3,8 +3,11 @@
  * every cell of the cross product of the inputs it reads, with due scored and
  * not, against an oracle that encodes the numbered rules from lookup tables and
  * never calls the code under test.
+ *
+ * The queue's PR rules (`respond-queue.ts` header, rules 2–4) get the same treatment below.
  */
 import { expect, test } from "bun:test";
+import { buildRespondQueue } from "./respond-queue.ts";
 import { DUE_SCORED, respondScore, type ScoreInput } from "./respond-score.ts";
 
 const TODAY = "2026-12-10";
@@ -95,4 +98,76 @@ test("reasons name what they read", () => {
     "one click: already answered +10",
   ]);
   expect(s.band).toBe("now");
+});
+
+// ── The queue's rules 2–4 (`respond-queue.ts` header) as a table ─────────
+// Every Needs you item with zero to two PR entries, each entry one of five
+// kinds and each PR one of four sweep facts, asked for or not. The oracle reads
+// the rules from the lookup table below and never calls the queue or Overview.
+
+type EntryKind = "merged" | "open" | "closed" | "unknown-named" | "unknown-unnamed";
+type SweepFact = "none" | "merged-same" | "merged-same-case" | "merged-other";
+const KINDS: EntryKind[] = ["merged", "open", "closed", "unknown-named", "unknown-unnamed"];
+const SWEEPS: SweepFact[] = ["none", "merged-same", "merged-same-case", "merged-other"];
+/** Rule 2: who says the PR is merged. Only an entry that names its repo reads the sweep, and only that repo's PR. */
+const MERGED_BY: Record<EntryKind, Record<SweepFact, "github" | "sweep" | null>> = {
+  merged: { none: "github", "merged-same": "github", "merged-same-case": "github", "merged-other": "github" },
+  open: { none: null, "merged-same": null, "merged-same-case": null, "merged-other": null },
+  closed: { none: null, "merged-same": null, "merged-same-case": null, "merged-other": null },
+  "unknown-named": { none: null, "merged-same": "sweep", "merged-same-case": "sweep", "merged-other": null },
+  "unknown-unnamed": { none: null, "merged-same": null, "merged-same-case": null, "merged-other": null },
+};
+const STATE: Record<EntryKind, string | null> = { merged: "MERGED", open: "OPEN", closed: "CLOSED", "unknown-named": null, "unknown-unnamed": null };
+const SWEPT_ID: Record<SweepFact, ((n: number) => string) | null> = { none: null, "merged-same": (n) => `o/r#${n}`, "merged-same-case": (n) => `O/R#${n}`, "merged-other": (n) => `o/x#${n}` };
+
+function queueOracle(asks: boolean, entries: readonly { pr: number; kind: EntryKind; sweep: SweepFact }[]) {
+  const by = entries.map((e) => ({ pr: e.pr, who: MERGED_BY[e.kind][e.sweep] }));
+  // Rule 3: Overview's strike, from GitHub's state alone.
+  if (asks && entries.length > 0 && entries.every((e) => e.kind === "merged")) return { overtakenBy: entries.map((e) => `GitHub: #${e.pr} merged 09.12`), moved: null };
+  const first = by.find((b) => b.who !== null);
+  const moved = first ? (first.who === "github" ? `GitHub: #${first.pr} merged 09.12` : `the sweep: #${first.pr} merged 08.12`) : null;
+  return { overtakenBy: null, moved };
+}
+
+test("every cell of the queue's PR rules (2–4) matches the oracle", () => {
+  const singles = KINDS.flatMap((kind) => SWEEPS.map((sweep) => ({ kind, sweep })));
+  const sets: { kind: EntryKind; sweep: SweepFact }[][] = [[], ...singles.map((s) => [s]), ...singles.flatMap((a) => singles.map((b) => [a, b]))];
+  const bad: string[] = [];
+  let cells = 0;
+  for (const asks of [true, false])
+    for (const set of sets) {
+      cells++;
+      const entries = set.map((s, i) => ({ ...s, pr: 4 + i }));
+      const title = "t";
+      const checks = entries.map((e) => ({
+        kind: "verify",
+        title,
+        pr: e.pr,
+        state: STATE[e.kind],
+        mergedAt: e.kind === "merged" ? "2026-12-09T10:00:00Z" : null,
+        asksForIt: asks,
+        repo: e.kind === "unknown-unnamed" ? null : "o/r",
+      }));
+      const prs = entries.flatMap((e) => (SWEPT_ID[e.sweep] ? [{ id: SWEPT_ID[e.sweep]!(e.pr), state: "MERGED", mergedDay: "2026-12-08" }] : []));
+      const q = buildRespondQueue({
+        needs: [{ kind: "verify", title, pages: ["plans/a.mdx"] }],
+        efforts: [],
+        done: new Set(),
+        checks,
+        cards: [],
+        status: [{ relPath: "plans/a.mdx", title: "A", verdicts: [], prs }],
+        now: Date.UTC(2026, 11, 10, 12),
+        today: TODAY,
+      });
+      const want = queueOracle(asks, entries);
+      const banded = [...q.bands.now, ...q.bands.week, ...q.bands.later];
+      const got = {
+        overtakenBy: q.overtaken[0]?.overtakenBy ?? null,
+        moved: banded[0]?.score.parts.find((p) => p.reason.startsWith("the facts moved: "))?.reason.slice("the facts moved: ".length) ?? null,
+      };
+      const placed = q.overtaken.length + banded.length;
+      if (placed !== 1 || JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${JSON.stringify({ asks, set })}: got ${JSON.stringify(got)} (${placed} placed), want ${JSON.stringify(want)}`);
+    }
+  expect(cells).toBe(2 * (1 + 20 + 400));
+  expect({ bad: bad.length, first: bad.slice(0, 6) }).toEqual({ bad: 0, first: [] });
 });

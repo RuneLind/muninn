@@ -8,20 +8,26 @@
  * Rules, in order:
  * 1. A Needs you item marked done on the card, and a close card kept open in
  *    the inbox, are left out.
- * 2. A PR state for a Needs you item: its GitHub check entry; an entry with no
- *    state takes the stored sweep's state when the item's pages' swept PRs hold
- *    exactly one PR with that number.
- * 3. Overtaken: a Needs you item with at least one PR entry, every one merged by
- *    rule 2. It leaves the bands for the overtaken group, with each merge as its
- *    fact. A question card is never overtaken: the check reads no card.
- * 4. Facts moved: a Needs you item with a merged PR that is not overtaken; else
- *    any item whose page has the Status list's «Facts moved» verdict.
+ * 2. A PR state for a Needs you item: its GitHub check entry. An entry with no
+ *    state that names its repo (GitHub did not answer) takes the state of the
+ *    swept PR with that repo and number on the item's pages. An entry with no
+ *    repo stays unknown: the check found no single repo for its `#n`, and the
+ *    sweep's list may hold only one of the candidates.
+ * 3. Overtaken: exactly what Overview strikes ({@link needStruck}): at least one
+ *    entry, the item asks for its PRs, and GitHub says each is merged; a state
+ *    from the sweep never overtakes. It leaves the bands for the overtaken
+ *    group, with each merge as its fact. A question card is never overtaken.
+ * 4. Facts moved: a Needs you item not overtaken with a PR merged by rule 2 (one
+ *    it does not ask for, one of several, or one only the sweep reports): the
+ *    first such merge, naming the PR. Else any item whose page has the Status
+ *    list's «Facts moved» verdict.
  * 5. Effort: the item's own effort, else the effort holding its first page that
  *    one holds; a card's, the effort holding its page.
  * 6. Days waited: a card's, from `inboxBornMs`; a Needs you item has no date.
  * 7. One click: a close card (it is answered: close it); an ask or default card
  *    with a recommendation the viewer has not answered.
- * 8. Waits and due: a Needs you item's own fields; a card has neither.
+ * 8. Waits and due: a Needs you item's own fields, `waits` as the join rewrote
+ *    its page markers ({@link needsWithJoinedWaits}); a card has neither.
  * 9. Groups: overtaken; cards in the `default` lane in their own group (the
  *    Take the default button); everything else by its score's band. Each group
  *    sorts by score, then title, then key.
@@ -29,6 +35,7 @@
 
 import { inboxBornMs } from "../decision-triage/inbox.ts";
 import { normalizeRelPath } from "../rel-path.ts";
+import { needStruck } from "./need-strike.ts";
 import { respondScore, DUE_SCORED, type RespondBand, type Score } from "./respond-score.ts";
 
 export interface RespondNeed {
@@ -62,6 +69,9 @@ export interface RespondCheck {
   pr: number;
   state: string | null;
   mergedAt: string | null;
+  asksForIt: boolean;
+  /** Null (or absent, from an older server) when the check found no single repo. */
+  repo?: string | null;
 }
 
 /** The parts of a Status list row the queue reads. */
@@ -73,7 +83,7 @@ export interface RespondStatusRow {
 }
 
 export interface QueueInput {
-  /** The stored map's `needsYou`, in order. */
+  /** The stored map's `needsYou`, in order, with `waits` from the join ({@link needsWithJoinedWaits}). */
   needs: readonly RespondNeed[];
   efforts: readonly { id: string; state: string; pages: readonly { id: string }[] }[];
   /** Needs you keys marked done for this run. */
@@ -131,10 +141,9 @@ interface Resolved {
 function resolveChecks(entries: readonly RespondCheck[], rows: readonly RespondStatusRow[]): Resolved[] {
   return entries.map((e) => {
     if (e.state !== null) return { pr: e.pr, merged: e.state === "MERGED", fact: `GitHub: ${merged(e.pr, e.mergedAt)}` };
-    const hits = new Map<string, { state: string; mergedDay: string | null }>();
-    for (const r of rows) for (const p of r.prs) if (Number(p.id.slice(p.id.lastIndexOf("#") + 1)) === e.pr) hits.set(p.id.toLowerCase(), p);
-    const one = hits.size === 1 ? [...hits.values()][0]! : null;
-    return { pr: e.pr, merged: one?.state === "MERGED", fact: `the sweep: ${merged(e.pr, one?.mergedDay ?? null)}` };
+    const id = e.repo ? `${e.repo}#${e.pr}`.toLowerCase() : null;
+    const hit = id === null ? undefined : rows.flatMap((r) => r.prs).find((p) => p.id.toLowerCase() === id);
+    return { pr: e.pr, merged: hit?.state === "MERGED", fact: `the sweep: ${merged(e.pr, hit?.mergedDay ?? null)}` };
   });
 }
 
@@ -166,10 +175,11 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
     if (input.done.has(key) || seen.has(key)) return;
     seen.add(key);
     const pageRows = n.pages.flatMap((r) => rowOf.get(normalizeRelPath(r)) ?? []);
-    const prs = resolveChecks((input.checks ?? []).filter((c) => needItemKey(c) === key), pageRows);
+    const entries = (input.checks ?? []).filter((c) => needItemKey(c) === key);
+    const prs = resolveChecks(entries, pageRows);
     const effort = (n.effort !== undefined ? effortState.get(n.effort) : undefined) ?? n.pages.map((r) => effortOfPage.get(normalizeRelPath(r))).find((s) => s !== undefined) ?? null;
     const base = { key: `need:${key}`, need: i, needKey: key, kind: n.kind, title: n.title, pages: [...n.pages] };
-    if (prs.length && prs.every((p) => p.merged)) {
+    if (needStruck(entries)) {
       overtaken.push({ ...base, overtakenBy: prs.map((p) => p.fact), score: score({ due: n.due, waits: n.waits, moved: null, effort, waited: null, click: null }) });
       return;
     }
@@ -194,6 +204,19 @@ export function buildRespondQueue(input: QueueInput): RespondQueue {
   const bands: Record<RespondBand, RespondItem[]> = { now: [], week: [], later: [] };
   for (const it of rest.sort(order)) bands[it.score.band].push(it);
   return { overtaken: overtaken.sort(order), bands, defaults: defaults.sort(order) };
+}
+
+/**
+ * Rule 8's input: the stored items, keyed as stored (the done store and the
+ * check read the raw title), with each `waits` taken from the joined map at the
+ * same index, so a marker to a page renamed or gone reads as the join left it.
+ */
+export function needsWithJoinedWaits<N extends { waits?: string }>(raw: readonly N[], joined: readonly { waits?: string }[]): N[] {
+  return raw.map((n, i) => {
+    const { waits: _stored, ...rest } = n;
+    const waits = joined[i]?.waits;
+    return (typeof waits === "string" ? { ...rest, waits } : rest) as N;
+  });
 }
 
 /** The cards «Take the default» sends: the default lane's, each with a recommendation the viewer has not answered. */

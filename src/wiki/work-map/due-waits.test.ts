@@ -56,6 +56,9 @@ test("a model answer's due and waits survive normalize, the map write and the re
     // The join keeps both, and resolves a page marker in waits like the other prose.
     const joined = joinWorkMap(back!.map as WorkMap, [{ relPath: "plans/beta.mdx" }, { relPath: "plans/alpha.mdx" }], 2);
     expect(joined.needsYou[0]).toMatchObject({ due: "2026-12-20", waits: "fag on ⟦plans/beta.mdx⟧" });
+    // A marker to a page the listing no longer holds becomes its stem, in waits too.
+    const gone = joinWorkMap(back!.map as WorkMap, [{ relPath: "plans/alpha.mdx" }], 2);
+    expect(gone.needsYou[0]!.waits).toBe("fag on beta");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

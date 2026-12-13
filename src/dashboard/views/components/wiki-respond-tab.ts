@@ -3,7 +3,8 @@
  * Pure and DOM-free: `wiki-start-cards.ts` builds the queue (`respond-queue.ts`)
  * from what the card already holds, keeps the open rows and the batch, and
  * handles the clicks. Every model and page string is escaped; a Needs you
- * title goes through the card's `proseHtml`, so its page markers link.
+ * title and each score reason go through the card's `proseHtml`, so their page
+ * markers (a `waits` naming a page) link by title.
  */
 
 import { defaultBatch, type RespondItem, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
@@ -30,6 +31,8 @@ export interface RespondTabInput {
   needTitleHtml(i: number): string;
   hrefFor(rel: string): string;
   pageTitle(rel: string): string;
+  /** Escaped prose with `⟦relPath⟧` markers as page links (the card's `proseHtml`). */
+  proseHtml(text: string): string;
   /** What the queue could not read yet, each said above the groups. */
   missing: { inbox: boolean; checks: boolean; status: "reading" | "failed" | null };
   view: RespondView;
@@ -52,7 +55,7 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
   const title = it.card ? `<span class="wiki-rs-id">${esc(it.card.id)} · </span>${esc(it.title)}` : i.needTitleHtml(it.need!);
   const s = it.score;
   const breakdown = open
-    ? `<div class="wiki-rs-breakdown"><b>Score ${s.total}</b> = ${s.parts.length ? s.parts.map((p) => `<span class="wiki-rs-part">${esc(p.reason)} <span class="wiki-rs-pts">+${p.points}</span></span>`).join(" ") : "nothing counts yet"}</div>`
+    ? `<div class="wiki-rs-breakdown"><b>Score ${s.total}</b> = ${s.parts.length ? s.parts.map((p) => `<span class="wiki-rs-part">${i.proseHtml(p.reason)} <span class="wiki-rs-pts">+${p.points}</span></span>`).join(" ") : "nothing counts yet"}</div>`
     : "";
   const facts = it.overtakenBy?.length ? `<div class="wiki-rs-fact">${esc(it.overtakenBy.join(" · "))}</div>` : "";
   const done =
@@ -128,7 +131,7 @@ export function respondTabHtml(i: RespondTabInput, readonly: boolean): string {
   const total = q.overtaken.length + q.defaults.length + BANDS.reduce((n, b) => n + q.bands[b.band].length, 0);
   if (!total && i.view.batch.phase === "idle") return head + intro + notesHtml + '<div class="wiki-wm-empty">Nothing waits on you.</div>';
   const overtaken = q.overtaken.length
-    ? groupHtml("overtaken", "The facts overtook these", "every PR the card names is merged: drop it with Done, or open it and rewrite the ask", q.overtaken.map((it) => rowHtml(it, i, "overtaken")))
+    ? groupHtml("overtaken", "The facts overtook these", "GitHub merged every PR it asks for: drop it with Done, or open it and rewrite the ask", q.overtaken.map((it) => rowHtml(it, i, "overtaken")))
     : "";
   const bands = BANDS.map(({ band, label, sub }) => (q.bands[band].length ? groupHtml(band, label, sub, q.bands[band].map((it) => rowHtml(it, i, band))) : "")).join("");
   const batch = defaultBatch(q);

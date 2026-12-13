@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildRespondQueue, type QueueInput, type RespondCard } from "../../../wiki/work-map/respond-queue.ts";
+import { escHtml } from "./escape.ts";
 import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
 
 const NOW = Date.UTC(2026, 11, 10, 12);
@@ -13,6 +14,7 @@ function html(q: Partial<QueueInput>, view: { open?: Set<string>; batch?: BatchV
       needTitleHtml: (i) => `<i>need ${i}</i>`,
       hrefFor: (r) => `/wiki?relPath=${r}`,
       pageTitle: (r) => `title of ${r}`,
+      proseHtml: escHtml,
       missing: { inbox: false, checks: false, status: null },
       view: { open: view.open ?? new Set(), batch: view.batch ?? { phase: "idle" } },
       ...extra,
@@ -38,7 +40,7 @@ describe("respondTabHtml", () => {
   test("an overtaken item shows its fact and a Done keyed on the item; the bands follow", () => {
     const h = html({
       needs: [{ kind: "decision", title: "merge #4", pages: ["plans/a.mdx"] }, { kind: "verify", title: "other", pages: [] }],
-      checks: [{ kind: "decision", title: "merge #4", pr: 4, state: "MERGED", mergedAt: "2026-12-09T08:00:00Z" }],
+      checks: [{ kind: "decision", title: "merge #4", pr: 4, state: "MERGED", mergedAt: "2026-12-09T08:00:00Z", asksForIt: true, repo: "o/r" }],
     });
     expect(h).toContain('data-rs-group="overtaken"');
     expect(h).toContain("GitHub: #4 merged 09.12");
@@ -46,6 +48,17 @@ describe("respondTabHtml", () => {
     expect(h.match(/data-rs-done=/g)).toHaveLength(1);
     expect(h.indexOf('data-rs-group="overtaken"')).toBeLessThan(h.indexOf('data-rs-group="later"'));
     expect(h).toContain("<i>need 0</i>");
+  });
+
+  test("a waits page marker reads as the page's title in the score's parts, as Overview's prose renders it", () => {
+    const prose = (t: string) => t.replace(/⟦([^⟧]+)⟧/g, (_m, r: string) => `<a href="/wiki?relPath=${r}">title of ${r}</a>`);
+    const h = html(
+      { needs: [{ kind: "followup", title: "t", pages: [], waits: "fag on ⟦plans/x.mdx⟧" }] },
+      { open: new Set(["need:followup|t"]) },
+      { proseHtml: prose } as Partial<RespondTabInput>,
+    );
+    expect(h).toContain('waits: fag on <a href="/wiki?relPath=plans/x.mdx">title of plans/x.mdx</a> <span class="wiki-rs-pts">+15</span>');
+    expect(h).not.toContain("⟦");
   });
 
   test("a score opens its parts on demand", () => {

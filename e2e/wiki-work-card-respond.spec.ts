@@ -68,7 +68,7 @@ function mapJson(runAtMs: number): string {
 const RUN_AT = Date.now() - 2 * HOUR;
 const CHECKS: WorkMapChecksBody = {
   at: Date.now(), checked: 1, compared: 0, unchecked: 0, unlinked: 0, skipped: 0, contradictions: [], prs: {},
-  needs: [{ kind: "decision", title: MERGE, pr: 4, state: "MERGED", mergedAt: new Date(Date.now() - DAY).toISOString(), asksForIt: true }],
+  needs: [{ kind: "decision", title: MERGE, pr: 4, state: "MERGED", mergedAt: new Date(Date.now() - DAY).toISOString(), asksForIt: true, repo: "o/r" }],
   uncheckedRows: [], unlinkedRows: [],
 };
 

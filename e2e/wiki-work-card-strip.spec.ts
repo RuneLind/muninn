@@ -262,7 +262,7 @@ test("a new map shows no mark from the previous answer while its own GET is pend
   const held = new Promise<void>((r) => (release = r));
   const { card } = await refreshToNewMap(page, async (route) => {
     await held;
-    await route.fulfill({ json: checksBody({ needs: [{ kind: "followup", title: "Only mentions", pr: 3556, state: "MERGED", mergedAt: "2026-10-28T12:00:00Z", asksForIt: false }] }) });
+    await route.fulfill({ json: checksBody({ needs: [{ kind: "followup", title: "Only mentions", pr: 3556, state: "MERGED", mergedAt: "2026-10-28T12:00:00Z", asksForIt: false, repo: "o/r" }] }) });
   });
   const cell = card.locator('[data-wm-cell="github"]');
   await expect(card.locator(".wiki-wm-ghnote")).toHaveCount(0);
