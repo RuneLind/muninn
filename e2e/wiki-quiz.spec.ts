@@ -81,8 +81,8 @@ test.beforeAll(async ({}, info) => {
       quizBlock({ id: "decide", fagDecides: true, question: "Should a ferry ever pay no fee?" }),
       // Drafts for the utvikler group: in no view the fag member or the colleague
       // sees, they raise the role user's save rate (twice the bank's question
-      // count per 10 minutes) above the saves this spec makes.
-      ...[1, 2, 3, 4].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
+      // count per 10 minutes) above the saves this spec makes (15 with the follow-ups, counted at takeSaveSlot).
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
     ]),
     "utf8",
   );
@@ -246,6 +246,141 @@ test("batch 2: a «fag must decide» pick is changed in Kontroll, and the stored
   await page.locator('[data-quiz-pick="1"]').click();
   await expect.poll(pickRow).toEqual([1]);
   await expect(page.locator('[data-quiz-pick="1"]')).toHaveAttribute("aria-pressed", "true");
+});
+
+// Save-protocol follow-ups. K2u/I6: after a network error the pressed verdict
+// sends again; whatever the server then holds, the reply corrects the tab.
+test("follow-up K2u: after a lost verdict request, the stored verdict pressed again is posted", async ({ page }) => {
+  const draftRow = async () =>
+    (await sql!`SELECT verdict, revision FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'draft'`).map((r) => [r.verdict, r.revision]);
+  const before = await draftRow();
+  expect(before).toEqual([["feil", 2]]);
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await items(page).nth(1).locator("button").click();
+  await page.locator('[data-quiz-pick="0"]').click();
+  await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
+  const verdictPost = () => page.waitForRequest((r) => r.url().endsWith("/api/wiki/quiz/verdict") && r.method() === "POST");
+
+  // 1. The request never reaches the server: the tab settles on feil, and feil pressed again is posted.
+  await page.route("**/api/wiki/quiz/verdict", (route) => route.abort("failed"), { times: 1 });
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
+  const again = verdictPost();
+  await page.locator('[data-quiz-verdict="feil"]').click();
+  expect((await again).postDataJSON()).toMatchObject({ id: "draft", verdict: "feil", expectedRevision: 2 });
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  expect(await draftRow()).toEqual([["feil", 2]]);
+
+  // 2. The server stores stemmer but the reply is lost: feil pressed again is posted, its 409 shows stemmer.
+  await page.route(
+    "**/api/wiki/quiz/verdict",
+    async (route) => {
+      await route.fetch();
+      await route.abort("failed");
+    },
+    { times: 1 },
+  );
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
+  expect(await draftRow()).toEqual([["stemmer", 3]]);
+  const reassert = verdictPost();
+  await page.locator('[data-quiz-verdict="feil"]').click();
+  expect((await reassert).postDataJSON()).toMatchObject({ verdict: "feil", expectedRevision: 2 });
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "stale");
+  await expect(page.locator('[data-quiz-verdict="stemmer"]')).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-quiz-verdict="feil"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  expect(await draftRow()).toEqual([["feil", 4]]);
+
+  // 3. Lost again; feil pressed three times while the re-send is held reaches the server once (Q1a).
+  await page.route("**/api/wiki/quiz/verdict", (route) => route.abort("failed"), { times: 1 });
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  let reached = 0;
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  await page.route("**/api/wiki/quiz/verdict", async (route) => {
+    reached++;
+    await gate;
+    await route.continue();
+  });
+  for (let i = 0; i < 3; i++) await page.locator('[data-quiz-verdict="feil"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saving");
+  open();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  await page.waitForTimeout(500);
+  expect(reached).toBe(1);
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  expect(await draftRow()).toEqual([["feil", 4]]);
+  await page.unroute("**/api/wiki/quiz/verdict");
+
+  // 4. The same with a comment the preview never stores (fix round 2, F1): the
+  // first send and its 503 retry reach the server, the two duplicates do not.
+  await page.locator("[data-quiz-comment]").fill("bad");
+  await page.route("**/api/wiki/quiz/verdict", (route) => route.abort("failed"), { times: 1 });
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  const sent: unknown[] = [];
+  let openAgain!: () => void;
+  const gateAgain = new Promise<void>((r) => (openAgain = r));
+  await page.route("**/api/wiki/quiz/verdict", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await gateAgain;
+    await route.continue();
+  });
+  for (let i = 0; i < 3; i++) await page.locator('[data-quiz-verdict="feil"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saving");
+  openAgain();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
+  await page.waitForTimeout(500);
+  expect(sent).toMatchObject([
+    { verdict: "feil", comment: "bad", expectedRevision: 4 },
+    { verdict: "feil", comment: "", expectedRevision: 4 },
+  ]);
+  expect(sent.length).toBe(2);
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
+  expect(await draftRow()).toEqual([["feil", 4]]);
+  await page.unroute("**/api/wiki/quiz/verdict");
+});
+
+// K7: a save posts only comment text the user can see at the click.
+test("follow-up K7: a refused first «fag must decide» pick keeps the typed comment in sight, and the next pick posts it", async ({ page }) => {
+  await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await items(page).nth(2).locator("button").click();
+  await expect(page.locator(".wiki-quiz-ask")).toBeVisible();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route(
+    "**/api/wiki/quiz/verdict",
+    async (route) => {
+      await gate;
+      await route.fulfill({ status: 429, json: { code: "rate_limited", error: "x" } });
+    },
+    { times: 1 },
+  );
+  await page.locator('[data-quiz-pick="0"]').click();
+  await page.locator("[data-quiz-comment]").fill("Only when the ferry is empty.");
+  release();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  await expect(page.locator('[data-quiz-pick][aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator("[data-quiz-comment]")).toHaveValue("Only when the ferry is empty.");
+  await expect(page.locator("[data-quiz-save]")).toHaveCount(0);
+  const posted: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/wiki/quiz/verdict") && r.method() === "POST") posted.push(r.postDataJSON());
+  });
+  await page.locator('[data-quiz-pick="1"]').click();
+  // The preview has no scanner: the visible text is posted, refused, and the pick saved alone.
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
+  expect(posted).toMatchObject([
+    { option: 1, comment: "Only when the ferry is empty." },
+    { option: 1, comment: "" },
+  ]);
+  const rows = await sql!`SELECT picked_option, comment FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
+  expect(rows.map((r) => [r.picked_option, r.comment])).toEqual([[1, ""]]);
 });
 
 // Last: its stored `feil` hides the confirmed question from Øv for the rest of the run.

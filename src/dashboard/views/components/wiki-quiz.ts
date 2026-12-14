@@ -563,6 +563,10 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       confluenceHtml(q, w) +
       sourcesHtml(q, ui, w) +
       (ui.mode === "kontroll" ? verdictHtml(q, ui, w) : "");
+  } else if (changeable && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "")) {
+    // A refused first pick is un-pressed, but text in the box stays in sight: the
+    // next pick sends it, and a save posts only text the user can see (K7).
+    after = verdictHtml(q, ui, w);
   } else if (changeable && ui.saves[key]) {
     // A refused first pick is un-pressed (nothing is stored): its save line still says why.
     after = saveLineHtml(q, ui, w);

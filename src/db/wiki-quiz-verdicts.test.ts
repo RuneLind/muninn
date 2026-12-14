@@ -90,6 +90,53 @@ describe("wiki_quiz_verdicts", () => {
     expect(["saved" in samePick && samePick.saved.revision, "saved" in otherPick && otherPick.saved.revision]).toEqual([1, 2]);
   });
 
+  test("follow-up V1a (I3): a re-save equal but for the author's identity refreshes only oid, NAV ident and name", async () => {
+    const first = await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong" }), 0);
+    if (!("saved" in first)) throw new Error("first save refused");
+    expect(await markWikiQuizVerdictsExported(WIKI, [[first.saved.id, 1]])).toBe(1);
+    await age(first.saved.id, "updated_at", 1);
+    const [before] = await listWikiQuizVerdicts(WIKI);
+    const renamed = { ...kari, oid: "o9", navIdent: "C333333", name: "Kari Renamed" };
+    // At another revision: stale, and the author fields stay as they were.
+    expect("stale" in (await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong", author: renamed }), 0))).toBe(true);
+    expect((await listWikiQuizVerdicts(WIKI))[0]!.author).toEqual(kari);
+    const again = await saveWikiQuizVerdictAt(input({ verdict: "feil", comment: "the key is wrong", author: renamed }), 1);
+    if (!("saved" in again)) throw new Error("refresh refused");
+    expect([again.saved.id, again.saved.revision, again.saved.exportedAt, again.saved.updatedAt]).toEqual([first.saved.id, 1, before!.exportedAt, before!.updatedAt]);
+    expect(again.saved.author).toEqual(renamed);
+    expect((await listWikiQuizVerdicts(WIKI)).map((r) => [r.author.navIdent, r.revision])).toEqual([["C333333", 1]]);
+    expect((await listWikiQuizVerdicts(WIKI, { unexportedOnly: true })).length).toBe(0);
+    // The unconditional upsert refreshes the same way.
+    const back = await upsertWikiQuizVerdict(input({ verdict: "feil", comment: "the key is wrong" }));
+    expect([back.revision, back.author, back.exportedAt]).toEqual([1, kari, before!.exportedAt]);
+  });
+
+  test("follow-up V1a (I3): each author field alone (oid, NAV ident, name) is a refresh, revision, updated_at and export kept", async () => {
+    const fields = [
+      ["oid", { oid: "o9" }],
+      ["navIdent", { navIdent: "C333333" }],
+      ["name", { name: "Kari Renamed" }],
+    ] as const;
+    for (const [n, [field, change]] of fields.entries()) {
+      const questionId = `v1a-${field}`;
+      const first = await saveWikiQuizVerdictAt(input({ questionId, verdict: "feil", comment: "c" }), 0);
+      if (!("saved" in first)) throw new Error(`${field}: first save refused`);
+      expect(await markWikiQuizVerdictsExported(WIKI, [[first.saved.id, 1]])).toBe(1);
+      await age(first.saved.id, "updated_at", 1 + n);
+      const before = (await listWikiQuizVerdicts(WIKI)).find((r) => r.questionId === questionId)!;
+      const author = { ...kari, ...change };
+      const again = await saveWikiQuizVerdictAt(input({ questionId, verdict: "feil", comment: "c", author }), 1);
+      if (!("saved" in again)) throw new Error(`${field}: refresh refused`);
+      expect([field, again.saved.author]).toEqual([field, author]);
+      expect([field, again.saved.id, again.saved.revision, again.saved.updatedAt, again.saved.exportedAt]).toEqual([
+        field, first.saved.id, 1, before.updatedAt, before.exportedAt,
+      ]);
+      const stored = (await listWikiQuizVerdicts(WIKI)).find((r) => r.questionId === questionId)!;
+      expect([field, stored.author, stored.revision, stored.exportedAt]).toEqual([field, author, 1, before.exportedAt]);
+    }
+    expect((await listWikiQuizVerdicts(WIKI, { unexportedOnly: true })).length).toBe(0);
+  });
+
   test("another hash, another author: rows of their own", async () => {
     await upsertWikiQuizVerdict(input());
     await upsertWikiQuizVerdict(input({ questionHash: "bbbbbbbbbbbbbbbb" }));

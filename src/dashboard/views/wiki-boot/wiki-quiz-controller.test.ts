@@ -925,3 +925,465 @@ test("class check K5 (I4): a 422 retry answered after a wiki switch is not appli
   await settle();
   expect(posts.at(-1)).toMatchObject({ wiki: "other-wiki", verdict: "feil", comment: "", expectedRevision: 0 });
 });
+
+// Save-protocol follow-ups (the fag-quiz-save-followups PR's table, superseding
+// #986's): K2u and I6 (after a network error every answer sends again), K7 (a
+// save posts only text in sight), the edit counter of S1/S2/S4a (I5), and the
+// two mutants left unpinned (own objection from the stored verdict, the
+// no-answer guard).
+const FAIL = () => Promise.reject(new TypeError("Failed to fetch"));
+
+test("follow-up K2u (I6): after a network error the stored verdict, pressed again, is sent at the last known revision; its 409 corrects the tab", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = replyQueue(
+    FAIL,
+    { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 2, savedAt: 2 } } },
+    OK(3),
+  );
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  // The server held this tab's lost feil: a real S2, and the tab now shows it.
+  expect([pressedVerdict(), lineState()]).toEqual(["feil", "stale"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1], ["stemmer", 2]]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("follow-up K2u (I6): a reply that carries a row clears the unknown state; a refused one keeps it", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 0, comment: "", savedAt: 1, revision: 1 } }];
+  postReply = replyQueue(FAIL, { status: 429, body: { code: "rate_limited", error: "x" } }, OK(1));
+  await openQuiz();
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(pressedPick()).toBe("0");
+  // Refused (429): the server still may hold pick 1, so pick 0 sends again.
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.map((p) => [p.option, p.expectedRevision])).toEqual([[1, 1], [0, 1], [0, 1]]);
+  expect([pressedPick(), lineState()]).toEqual(["0", "saved"]);
+  // The 200 carried the row: the pressed pick is stored again and sends nothing.
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect(posts.length).toBe(3);
+});
+
+test("follow-up K7: a refused first «fag must decide» pick keeps typed text in sight, without «Lagre kommentaren»; the next pick sends that text", async () => {
+  groups = ["fag"];
+  qs = [decide()];
+  const held = deferred();
+  postReply = replyQueue(held.reply, { status: 503, body: { code: "scanner_unavailable", error: "x" } }, OK(1));
+  await openQuiz();
+  click(el('[data-quiz-pick="0"]'));
+  typeText("a reason");
+  held.release({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await settle();
+  expect([pressedPick(), lineState(), boxText()]).toEqual([null, "error", "a reason"]);
+  expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  // Scanner down: refused again, the text still in sight; the user empties the box and the pick saves.
+  expect([pressedPick(), lineState(), boxText()]).toEqual([null, "error", "a reason"]);
+  typeText("");
+  expect(wrap().querySelector("[data-quiz-comment]")).toBeNull();
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(posts.map((p) => [p.option, p.comment])).toEqual([[0, ""], [1, "a reason"], [1, ""]]);
+  expect([pressedPick(), lineState()]).toEqual(["1", "saved"]);
+});
+
+test("follow-up S1 (I5): text edited back to the old stored comment while the save is in flight is kept", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("new text");
+  press('[data-quiz-verdict="feil"]');
+  typeText("");
+  held.release(OK(1));
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "saved", ""]);
+  // The box differs from the stored "new text": «Lagre kommentaren» offers the empty one.
+  expect(wrap().querySelector("[data-quiz-save]")).not.toBeNull();
+});
+
+test("follow-up S2 (I5): a 409 adopt moves an untouched box, also one typed and deleted back to its text at the click (D1)", async () => {
+  groups = ["fag"];
+  const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 3, savedAt: 1 } } };
+  const held = deferred();
+  postReply = replyQueue(adopt, held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect([pressedVerdict(), boxText()]).toEqual(["feil", "from tab B"]);
+  press('[data-quiz-verdict="bred"]');
+  typeText("x");
+  typeText("from tab B");
+  held.release({ ...adopt, body: { ...adopt.body, current: { ...adopt.body.current, comment: "from tab C", revision: 4 } } });
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "stale", "from tab C"]);
+});
+
+test("follow-up S4a (I5): text retyped to the sent value during the never-stores refusal is cleared like untouched text (D1)", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(1));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("a reason");
+  press('[data-quiz-verdict="feil"]');
+  typeText("a reaso");
+  typeText("a reason");
+  held.release({ status: 503, body: { code: "comments_not_stored", error: "x" } });
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-refused", ""]);
+});
+
+test("follow-up: the own objection follows the stored verdict, not the pressed one of a save in flight", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), chip()]).toEqual(["feil", "confirmed"]);
+  held.release(OK(1));
+  await settle();
+  expect(chip()).toBe("objection");
+});
+
+test("follow-up: «Lagre kommentaren» with no answer pressed sends nothing", async () => {
+  groups = ["fag"];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("a reason");
+  expect(wrap().querySelector("[data-quiz-save]")).toBeNull();
+  // A stray button (a repaint the click raced): the controller itself refuses.
+  const stray = document.createElement("button");
+  stray.setAttribute("data-quiz-save", "");
+  el(".wiki-quiz-fb").appendChild(stray);
+  click(stray);
+  await settle();
+  expect(posts).toEqual([]);
+});
+
+// Fix round 1 batch 1 (#988): D1 a box back to its text at the queue is
+// untouched; D2/D3 a queued save equal to the known stored row is dropped (Q1a).
+test("fix D1 (S2, I5): text typed and deleted during a save leaves the box untouched; a 409 moves it and the next click posts the adopted comment", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "c0", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(3));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  typeText("c0x");
+  typeText("c0");
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "stemmer", option: null, comment: "c1", revision: 2, savedAt: 2 } } });
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "stale", "c1"]);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment])).toEqual([["feil", "c0"], ["feil", "c1"]]);
+});
+
+test("fix D1 (S2, I5): text edited back to the old stored comment, away from its text at the queue, is kept", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "x", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("y");
+  press('[data-quiz-verdict="feil"]');
+  typeText("x");
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "stemmer", option: null, comment: "z", revision: 2, savedAt: 2 } } });
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "stale", "x"]);
+});
+
+test("fix D2 (K2u, Q1a): the pressed verdict clicked 3 times after a network error posts once; the queued duplicates are dropped", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(FAIL, held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  held.release(OK(1));
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix D2 (K2u, Q1a): the pressed «fag must decide» pick clicked 3 times after a network error posts once", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 0, comment: "", savedAt: 1, revision: 1 } }];
+  const held = deferred();
+  postReply = replyQueue(FAIL, held.reply);
+  await openQuiz();
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(pressedPick()).toBe("0");
+  click(el('[data-quiz-pick="0"]'));
+  click(el('[data-quiz-pick="0"]'));
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  held.release(OK(1));
+  await settle();
+  expect(posts.map((p) => [p.option, p.expectedRevision])).toEqual([[1, 1], [0, 1]]);
+  expect([pressedPick(), lineState()]).toEqual(["0", "saved"]);
+});
+
+test("fix D3 (Q1a): a duplicate queued behind a re-send that stores the row is not posted, so a 429 can never mark it an error", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(FAIL, held.reply, { status: 429, body: { code: "rate_limited", error: "x" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  held.release(OK(1));
+  await settle();
+  expect(posts.length).toBe(2);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix D2 (Q1a, Z1): a click back to the stored verdict behind a refused save posts nothing and shows saved", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  press('[data-quiz-verdict="stemmer"]');
+  held.release({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["feil"]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix D1 (I5, pending > 0): a box an earlier reply moved, with no edit, is still untouched for the save queued behind it", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "usikker", option: null, comment: "c1", revision: 2, savedAt: 2 } } };
+  postReply = replyQueue(held.reply, OK(1), adopt);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("a reason");
+  press('[data-quiz-verdict="feil"]');
+  press('[data-quiz-verdict="bred"]');
+  held.release({ status: 503, body: { code: "comments_not_stored", error: "x" } });
+  await settle();
+  // S4a emptied the box (no input event); bred's own 409 then moves it to the adopted comment.
+  expect(posts.map((p) => [p.verdict, p.comment])).toEqual([["feil", "a reason"], ["feil", ""], ["bred", "a reason"]]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["usikker", "stale", "c1"]);
+});
+
+// Fix round 1 batch 2: the reply to a K2u re-send clears the S7 unknown state
+// directly, so K2 (the pressed, stored answer sends nothing) applies again.
+test("fix round 1 batch 2 (S7, K2u, K2): a 409 to the re-send adopts another row; that adopted verdict, pressed, posts nothing", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = replyQueue(FAIL, { status: 409, body: { code: "stale", error: "x", current: { verdict: "bred", option: null, comment: "", revision: 2, savedAt: 2 } } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["bred", "stale"]);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
+  expect(pressedVerdict()).toBe("bred");
+});
+
+test("fix round 1 batch 2 (S7, K2u, K2): a 200 to the re-send stores the row; the same verdict, pressed again, posts nothing", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = replyQueue(FAIL, OK(2));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+// Fix round 2: Q1a also drops a duplicate whose click comment a reply already
+// answered for the stored answer (`rowSave`), so a refused comment's K2u
+// duplicates post once; the gen/epoch check (Q1) runs before it; it compares
+// the click's comment, never the live box.
+const SCANNER_REFUSED: PostReply = { status: 422, body: { code: "scanner_refused", error: "x" } };
+const NEVER_STORES: PostReply = { status: 503, body: { code: "comments_not_stored", error: "x" } };
+
+test("fix round 2 F1 (K2u, Q1a, S3a): after a network error, 3 clicks on the pressed verdict with a refused comment post the first send and its retry, no more", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  let first = true;
+  postReply = (b) => {
+    if (first) return (first = false), FAIL();
+    return b.comment === "bad" ? SCANNER_REFUSED : OK(1);
+  };
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "bad", 1],
+    ["stemmer", "bad", 1],
+    ["stemmer", "", 1],
+  ]);
+  // The dropped duplicates say what their post would: the comment is still refused.
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "comment-scanner-refused", "bad"]);
+});
+
+test("fix round 2 F1 (K2u, Q1a, S4a): on an instance that never stores comments, 3 clicks after a network error post the first send and its retry, no more", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  let first = true;
+  postReply = (b) => {
+    if (first) return (first = false), FAIL();
+    return b.comment ? NEVER_STORES : OK(1);
+  };
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "bad", 1],
+    ["stemmer", "bad", 1],
+    ["stemmer", "", 1],
+  ]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "comment-refused", ""]);
+});
+
+test("fix round 2 F2 (Q1 before Q1a): a save queued before a 409 that adopts its own verdict is dropped by Q1, so the line stays stale", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  press('[data-quiz-verdict="bred"]');
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "bred", option: null, comment: "", revision: 2, savedAt: 2 } } });
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["feil"]);
+  expect([pressedVerdict(), lineState()]).toEqual(["bred", "stale"]);
+});
+
+test("fix round 2 F3 (Q1a, click text): a save queued with «y» posts «y» though the box is back at the stored «x» before its turn", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "x", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(2));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  expect(boxText()).toBe("x");
+  press('[data-quiz-verdict="feil"]');
+  typeText("y");
+  press('[data-quiz-verdict="stemmer"]');
+  typeText("x");
+  held.release({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "x", 1],
+    ["stemmer", "y", 1],
+  ]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix round 2 F1 (Q1a × S2): a 409 adopt clears the refused-comment record, so «Lagre kommentaren» with that text posts again", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 3, savedAt: 3 } } };
+  postReply = replyQueue(SCANNER_REFUSED, OK(2), adopt, SCANNER_REFUSED, OK(3));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-scanner-refused", "bad"]);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "stale", "bad"]);
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "bad", 1],
+    ["feil", "", 1],
+    ["bred", "bad", 2],
+    ["feil", "bad", 3],
+    ["feil", "", 3],
+  ]);
+  expect([pressedVerdict(), lineState()]).toEqual(["feil", "comment-scanner-refused"]);
+});
+
+test("fix round 2 F1 (Q1a × K5/K6): a refused-comment record from one wiki never drops a save in another wiki with the same question key", async () => {
+  groups = ["fag"];
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), mine: mineRow("stemmer", "", wiki === WIKI ? 1 : 5) }] });
+  postReply = (b) => (b.comment === "bad" ? SCANNER_REFUSED : OK(b.wiki === WIKI ? 1 : 5));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(lineState()).toBe("comment-scanner-refused");
+  wikiName = "other-wiki";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts.map((p) => [p.wiki, p.comment, p.expectedRevision])).toEqual([
+    [WIKI, "bad", 1],
+    [WIKI, "", 1],
+    ["other-wiki", "bad", 5],
+    ["other-wiki", "", 5],
+  ]);
+  expect(lineState()).toBe("comment-scanner-refused");
+});

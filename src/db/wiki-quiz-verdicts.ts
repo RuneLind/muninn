@@ -10,7 +10,9 @@ import { authorKeyOf, type WikiAnswerAuthor } from "./wiki-answers.ts";
  * A re-save on the same hash replaces the row in place (D6, D9): same `id`,
  * `revision` + 1, `exported_at` cleared, so the next export lists it again and
  * a confirm marks only the revision it exported. A re-save whose verdict, pick
- * and comment equal the stored row writes nothing and returns that row. Rows leave only through
+ * and comment equal the stored row writes nothing and returns that row, except
+ * that changed author identity fields (oid, NAV ident, name) are refreshed in
+ * place, revision, `updated_at` and export kept. Rows leave only through
  * {@link sweepWikiQuizVerdictRetention}, on the answer retention's windows.
  */
 
@@ -72,7 +74,9 @@ export type WikiQuizVerdictSave = { saved: WikiQuizVerdict } | { stale: WikiQuiz
  * `expectedRevision`; 0 expects no row. A row missing despite a revision > 0
  * (the retention sweep took it) is inserted. A row at that revision that
  * already holds this verdict, pick and comment is returned as saved, unwritten
- * (no revision bump, `exported_at` kept). Otherwise nothing is written and
+ * (no revision bump, `exported_at` kept), or with only its author fields
+ * refreshed when they changed (V1a: D8 and the objection check read `fag`
+ * membership from the stored NAV ident). Otherwise nothing is written and
  * the stored row comes back as `stale`, so a tab loaded before another tab's
  * save cannot silently replace it.
  */
@@ -99,6 +103,9 @@ async function currentRow(input: WikiQuizVerdictInput): Promise<any> {
 async function upsertRow(input: WikiQuizVerdictInput, expectedRevision: number | null): Promise<any> {
   const sql = getDb();
   const a = input.author;
+  // The stored verdict, pick or comment differs from the one being saved.
+  const contentChanged = sql`(wiki_quiz_verdicts.verdict, wiki_quiz_verdicts.picked_option, wiki_quiz_verdicts.comment)
+      IS DISTINCT FROM (EXCLUDED.verdict, EXCLUDED.picked_option, EXCLUDED.comment)`;
   const [row] = await sql`
     INSERT INTO wiki_quiz_verdicts (
       wiki, bank_file, question_id, question_hash, verdict, picked_option, comment,
@@ -114,12 +121,14 @@ async function upsertRow(input: WikiQuizVerdictInput, expectedRevision: number |
       author_oid = EXCLUDED.author_oid,
       author_nav_ident = EXCLUDED.author_nav_ident,
       author_name = EXCLUDED.author_name,
-      revision = wiki_quiz_verdicts.revision + 1,
-      updated_at = now(),
-      exported_at = NULL
-    -- An identical re-save writes nothing: no revision bump, export kept.
-    WHERE (wiki_quiz_verdicts.verdict, wiki_quiz_verdicts.picked_option, wiki_quiz_verdicts.comment)
-      IS DISTINCT FROM (EXCLUDED.verdict, EXCLUDED.picked_option, EXCLUDED.comment)
+      -- Only a changed verdict, pick or comment is a new revision; an author
+      -- refresh alone keeps revision, updated_at and the export (V1a).
+      revision = CASE WHEN ${contentChanged} THEN wiki_quiz_verdicts.revision + 1 ELSE wiki_quiz_verdicts.revision END,
+      updated_at = CASE WHEN ${contentChanged} THEN now() ELSE wiki_quiz_verdicts.updated_at END,
+      exported_at = CASE WHEN ${contentChanged} THEN NULL ELSE wiki_quiz_verdicts.exported_at END
+    -- An identical re-save, author identity included, writes nothing (V1).
+    WHERE (${contentChanged} OR (wiki_quiz_verdicts.author_oid, wiki_quiz_verdicts.author_nav_ident, wiki_quiz_verdicts.author_name)
+      IS DISTINCT FROM (EXCLUDED.author_oid, EXCLUDED.author_nav_ident, EXCLUDED.author_name))
     ${expectedRevision === null ? sql`` : sql`AND wiki_quiz_verdicts.revision = ${expectedRevision}`}
     RETURNING *
   `;
