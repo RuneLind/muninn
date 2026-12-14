@@ -58,7 +58,7 @@ let open: { view: number } | null = null;
  *  held here; a verdict (or a «fag must decide» pick) and its comment are saved
  *  to the server as they are given, and the GET's `mine` seeds them on load.
  *  The save protocol's state table is in PR #986 («Class check, save protocol»),
- *  superseded by the fag-quiz-save-followups PR's table (cells K2u, K7, S7, V1a; I5–I6). */
+ *  superseded by the fag-quiz-save-followups PR's table (cells K2u, K7, Q1a, S7, V1a; I5–I7). */
 let mode: QuizMode | null = null;
 let at = 0;
 /** Shown: the pressed pick (and a «fag must decide» question's answer) … */
@@ -74,6 +74,12 @@ type Answer = { verdict?: QuizVerdict; option?: number };
  *  clicked answer instead; the next reply that carries a row, or the GET, clears it (I6). */
 type Stored = { answer: Answer; comment: string; revision: number; unknown?: true };
 let stored: Record<string, Stored> = {};
+/** Per key: the last save whose reply carried a row (a 200, on the first send
+ *  or its 422/503 retry): its answer, the comment its click sent, and the line
+ *  that reply gave. Set only with `stored` by that reply; cleared wherever
+ *  `stored` is replaced otherwise (409, GET, wiki switch). Q1a reads it. */
+type RowSave = { answer: Answer; comment: string; line: QuizSaveState };
+let rowSaves: Record<string, RowSave> = {};
 const NO_ROW: Stored = { answer: {}, comment: "", revision: 0 };
 /** Per key: saves queued or in flight, and the 409 adopts so far (a save
  *  clicked before an adopt is dropped). */
@@ -138,6 +144,7 @@ export function setQuizListing(on: boolean): void {
     comments = {};
     saves = {};
     stored = {};
+    rowSaves = {};
     chains = {};
     edits = {};
     generation++;
@@ -231,6 +238,7 @@ function seedSaved(questions: readonly QuizQuestionView[]): void {
     const key = questionKey(q);
     const answer = rowAnswer(q, q.mine) ?? {};
     setStored(key, { answer, comment: q.mine.comment, revision: q.mine.revision }, true);
+    delete rowSaves[key];
     setAnswer(q, answer);
     if (!saves[key]) saves = { ...saves, [key]: { state: "saved" } };
   }
@@ -299,12 +307,21 @@ function saveVerdict(q: QuizQuestionView): Promise<void> {
 async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
   if (intent.gen !== generation || intent.epoch !== chain.epoch) return;
   const { q, key, answer } = intent;
-  // The server is known to hold exactly this answer and comment: post nothing,
-  // say what V1 would (Q1a). Repeated K2u clicks after one re-send end here.
+  // The server is known to hold this answer, and this click's comment is the
+  // stored one or the one a reply already answered for it: post nothing, say
+  // what that post would get (Q1a, I7). Repeated K2u clicks after one re-send end here.
   const known = stored[key];
-  if (known && !known.unknown && known.answer.verdict === answer.verdict && known.answer.option === answer.option && known.comment === intent.comment) {
-    saves = { ...saves, [key]: { state: "saved" } };
-    return;
+  const sameAnswer = (a: Answer) => a.verdict === answer.verdict && a.option === answer.option;
+  if (known && !known.unknown && sameAnswer(known.answer)) {
+    const prior = rowSaves[key];
+    if (known.comment === intent.comment) {
+      saves = { ...saves, [key]: { state: "saved" } };
+      return;
+    }
+    if (prior && sameAnswer(prior.answer) && prior.comment === intent.comment) {
+      saves = { ...saves, [key]: prior.line };
+      return;
+    }
   }
   const payload: Record<string, unknown> = { wiki: intent.wiki, file: q.file, id: q.id, hash: q.hash, expectedRevision: (stored[key] ?? NO_ROW).revision };
   if (q.fagDecides) payload.option = answer.option;
@@ -342,9 +359,11 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
       // The instance never stores comment text: the box empties only if it still holds what was sent, untouched (I5).
       if (refusedBy === "never-stores" && untouched() && (comments[key] ?? "") === intent.comment) comments = { ...comments, [key]: stored[key]!.comment };
       next = refusedBy === "never-stores" ? { state: "comment-refused" } : refusedBy === "scanner" ? { state: "comment-scanner-refused" } : { state: "saved" };
+      rowSaves = { ...rowSaves, [key]: { answer, comment: intent.comment, line: next } };
     } else if (res.status === 409 && res.body.code === "stale") {
       const cur = res.body.current ?? null;
       setStored(key, cur ? { answer: rowAnswer(q, cur) ?? {}, comment: cur.comment ?? "", revision: cur.revision ?? 0 } : NO_ROW, untouched());
+      delete rowSaves[key];
       chain.epoch++;
       next = { state: "stale" };
     } else {
@@ -593,6 +612,7 @@ export function resetQuizForTest(): void {
   comments = {};
   saves = {};
   stored = {};
+  rowSaves = {};
   chains = {};
   edits = {};
   generation++;

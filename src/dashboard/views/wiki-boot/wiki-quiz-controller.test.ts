@@ -1240,3 +1240,150 @@ test("fix round 1 batch 2 (S7, K2u, K2): a 200 to the re-send stores the row; th
   expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
   expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
 });
+
+// Fix round 2: Q1a also drops a duplicate whose click comment a reply already
+// answered for the stored answer (`rowSave`), so a refused comment's K2u
+// duplicates post once; the gen/epoch check (Q1) runs before it; it compares
+// the click's comment, never the live box.
+const SCANNER_REFUSED: PostReply = { status: 422, body: { code: "scanner_refused", error: "x" } };
+const NEVER_STORES: PostReply = { status: 503, body: { code: "comments_not_stored", error: "x" } };
+
+test("fix round 2 F1 (K2u, Q1a, S3a): after a network error, 3 clicks on the pressed verdict with a refused comment post the first send and its retry, no more", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  let first = true;
+  postReply = (b) => {
+    if (first) return (first = false), FAIL();
+    return b.comment === "bad" ? SCANNER_REFUSED : OK(1);
+  };
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "bad", 1],
+    ["stemmer", "bad", 1],
+    ["stemmer", "", 1],
+  ]);
+  // The dropped duplicates say what their post would: the comment is still refused.
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "comment-scanner-refused", "bad"]);
+});
+
+test("fix round 2 F1 (K2u, Q1a, S4a): on an instance that never stores comments, 3 clicks after a network error post the first send and its retry, no more", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  let first = true;
+  postReply = (b) => {
+    if (first) return (first = false), FAIL();
+    return b.comment ? NEVER_STORES : OK(1);
+  };
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "bad", 1],
+    ["stemmer", "bad", 1],
+    ["stemmer", "", 1],
+  ]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "comment-refused", ""]);
+});
+
+test("fix round 2 F2 (Q1 before Q1a): a save queued before a 409 that adopts its own verdict is dropped by Q1, so the line stays stale", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  press('[data-quiz-verdict="bred"]');
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "bred", option: null, comment: "", revision: 2, savedAt: 2 } } });
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["feil"]);
+  expect([pressedVerdict(), lineState()]).toEqual(["bred", "stale"]);
+});
+
+test("fix round 2 F3 (Q1a, click text): a save queued with «y» posts «y» though the box is back at the stored «x» before its turn", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "x", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(2));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  expect(boxText()).toBe("x");
+  press('[data-quiz-verdict="feil"]');
+  typeText("y");
+  press('[data-quiz-verdict="stemmer"]');
+  typeText("x");
+  held.release({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "x", 1],
+    ["stemmer", "y", 1],
+  ]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix round 2 F1 (Q1a × S2): a 409 adopt clears the refused-comment record, so «Lagre kommentaren» with that text posts again", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "", revision: 3, savedAt: 3 } } };
+  postReply = replyQueue(SCANNER_REFUSED, OK(2), adopt, SCANNER_REFUSED, OK(3));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-scanner-refused", "bad"]);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "stale", "bad"]);
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment, p.expectedRevision])).toEqual([
+    ["feil", "bad", 1],
+    ["feil", "", 1],
+    ["bred", "bad", 2],
+    ["feil", "bad", 3],
+    ["feil", "", 3],
+  ]);
+  expect([pressedVerdict(), lineState()]).toEqual(["feil", "comment-scanner-refused"]);
+});
+
+test("fix round 2 F1 (Q1a × K5/K6): a refused-comment record from one wiki never drops a save in another wiki with the same question key", async () => {
+  groups = ["fag"];
+  getReply = (wiki) => ({ state: "ok", wiki, groups, questions: [{ ...question("q1"), mine: mineRow("stemmer", "", wiki === WIKI ? 1 : 5) }] });
+  postReply = (b) => (b.comment === "bad" ? SCANNER_REFUSED : OK(b.wiki === WIKI ? 1 : 5));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(lineState()).toBe("comment-scanner-refused");
+  wikiName = "other-wiki";
+  ctl.setQuizListing(true);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("bad");
+  click(el("[data-quiz-save]"));
+  await settle();
+  expect(posts.map((p) => [p.wiki, p.comment, p.expectedRevision])).toEqual([
+    [WIKI, "bad", 1],
+    [WIKI, "", 1],
+    ["other-wiki", "bad", 5],
+    ["other-wiki", "", 5],
+  ]);
+  expect(lineState()).toBe("comment-scanner-refused");
+});

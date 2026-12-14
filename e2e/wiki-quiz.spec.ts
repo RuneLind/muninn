@@ -315,6 +315,34 @@ test("follow-up K2u: after a lost verdict request, the stored verdict pressed ag
   await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
   expect(await draftRow()).toEqual([["feil", 4]]);
   await page.unroute("**/api/wiki/quiz/verdict");
+
+  // 4. The same with a comment the preview never stores (fix round 2, F1): the
+  // first send and its 503 retry reach the server, the two duplicates do not.
+  await page.locator("[data-quiz-comment]").fill("bad");
+  await page.route("**/api/wiki/quiz/verdict", (route) => route.abort("failed"), { times: 1 });
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  const sent: unknown[] = [];
+  let openAgain!: () => void;
+  const gateAgain = new Promise<void>((r) => (openAgain = r));
+  await page.route("**/api/wiki/quiz/verdict", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await gateAgain;
+    await route.continue();
+  });
+  for (let i = 0; i < 3; i++) await page.locator('[data-quiz-verdict="feil"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saving");
+  openAgain();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
+  await page.waitForTimeout(500);
+  expect(sent).toMatchObject([
+    { verdict: "feil", comment: "bad", expectedRevision: 4 },
+    { verdict: "feil", comment: "", expectedRevision: 4 },
+  ]);
+  expect(sent.length).toBe(2);
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "comment-refused");
+  expect(await draftRow()).toEqual([["feil", 4]]);
+  await page.unroute("**/api/wiki/quiz/verdict");
 });
 
 // K7: a save posts only comment text the user can see at the click.
