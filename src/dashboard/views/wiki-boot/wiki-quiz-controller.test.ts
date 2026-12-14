@@ -1017,7 +1017,7 @@ test("follow-up S1 (I5): text edited back to the old stored comment while the sa
   expect(wrap().querySelector("[data-quiz-save]")).not.toBeNull();
 });
 
-test("follow-up S2 (I5): a 409 adopt moves an untouched box, and keeps one edited back to the old stored comment", async () => {
+test("follow-up S2 (I5): a 409 adopt moves an untouched box, also one typed and deleted back to its text at the click (D1)", async () => {
   groups = ["fag"];
   const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "feil", option: null, comment: "from tab B", revision: 3, savedAt: 1 } } };
   const held = deferred();
@@ -1032,10 +1032,10 @@ test("follow-up S2 (I5): a 409 adopt moves an untouched box, and keeps one edite
   typeText("from tab B");
   held.release({ ...adopt, body: { ...adopt.body, current: { ...adopt.body.current, comment: "from tab C", revision: 4 } } });
   await settle();
-  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "stale", "from tab B"]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "stale", "from tab C"]);
 });
 
-test("follow-up S4a (I5): text retyped to the sent value during the never-stores refusal is kept", async () => {
+test("follow-up S4a (I5): text retyped to the sent value during the never-stores refusal is cleared like untouched text (D1)", async () => {
   groups = ["fag"];
   const held = deferred();
   postReply = replyQueue(held.reply, OK(1));
@@ -1047,7 +1047,7 @@ test("follow-up S4a (I5): text retyped to the sent value during the never-stores
   typeText("a reason");
   held.release({ status: 503, body: { code: "comments_not_stored", error: "x" } });
   await settle();
-  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-refused", "a reason"]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["feil", "comment-refused", ""]);
 });
 
 test("follow-up: the own objection follows the stored verdict, not the pressed one of a save in flight", async () => {
@@ -1077,4 +1077,128 @@ test("follow-up: «Lagre kommentaren» with no answer pressed sends nothing", as
   click(stray);
   await settle();
   expect(posts).toEqual([]);
+});
+
+// Fix round 1 batch 1 (#988): D1 a box back to its text at the queue is
+// untouched; D2/D3 a queued save equal to the known stored row is dropped (Q1a).
+test("fix D1 (S2, I5): text typed and deleted during a save leaves the box untouched; a 409 moves it and the next click posts the adopted comment", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "c0", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply, OK(3));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  typeText("c0x");
+  typeText("c0");
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "stemmer", option: null, comment: "c1", revision: 2, savedAt: 2 } } });
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "stale", "c1"]);
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.comment])).toEqual([["feil", "c0"], ["feil", "c1"]]);
+});
+
+test("fix D1 (S2, I5): text edited back to the old stored comment, away from its text at the queue, is kept", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "x", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("y");
+  press('[data-quiz-verdict="feil"]');
+  typeText("x");
+  held.release({ status: 409, body: { code: "stale", error: "x", current: { verdict: "stemmer", option: null, comment: "z", revision: 2, savedAt: 2 } } });
+  await settle();
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["stemmer", "stale", "x"]);
+});
+
+test("fix D2 (K2u, Q1a): the pressed verdict clicked 3 times after a network error posts once; the queued duplicates are dropped", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(FAIL, held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  held.release(OK(1));
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix D2 (K2u, Q1a): the pressed «fag must decide» pick clicked 3 times after a network error posts once", async () => {
+  groups = ["fag"];
+  qs = [{ ...decide(), mine: { verdict: "usikker", option: 0, comment: "", savedAt: 1, revision: 1 } }];
+  const held = deferred();
+  postReply = replyQueue(FAIL, held.reply);
+  await openQuiz();
+  click(el('[data-quiz-pick="1"]'));
+  await settle();
+  expect(pressedPick()).toBe("0");
+  click(el('[data-quiz-pick="0"]'));
+  click(el('[data-quiz-pick="0"]'));
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  held.release(OK(1));
+  await settle();
+  expect(posts.map((p) => [p.option, p.expectedRevision])).toEqual([[1, 1], [0, 1]]);
+  expect([pressedPick(), lineState()]).toEqual(["0", "saved"]);
+});
+
+test("fix D3 (Q1a): a duplicate queued behind a re-send that stores the row is not posted, so a 429 can never mark it an error", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(FAIL, held.reply, { status: 429, body: { code: "rate_limited", error: "x" } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  press('[data-quiz-verdict="stemmer"]');
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  held.release(OK(1));
+  await settle();
+  expect(posts.length).toBe(2);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix D2 (Q1a, Z1): a click back to the stored verdict behind a refused save posts nothing and shows saved", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  const held = deferred();
+  postReply = replyQueue(held.reply);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  press('[data-quiz-verdict="stemmer"]');
+  held.release({ status: 429, body: { code: "rate_limited", error: "x" } });
+  await settle();
+  expect(posts.map((p) => p.verdict)).toEqual(["feil"]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});
+
+test("fix D1 (I5, pending > 0): a box an earlier reply moved, with no edit, is still untouched for the save queued behind it", async () => {
+  groups = ["fag"];
+  const held = deferred();
+  const adopt = { status: 409, body: { code: "stale", error: "x", current: { verdict: "usikker", option: null, comment: "c1", revision: 2, savedAt: 2 } } };
+  postReply = replyQueue(held.reply, OK(1), adopt);
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  typeText("a reason");
+  press('[data-quiz-verdict="feil"]');
+  press('[data-quiz-verdict="bred"]');
+  held.release({ status: 503, body: { code: "comments_not_stored", error: "x" } });
+  await settle();
+  // S4a emptied the box (no input event); bred's own 409 then moves it to the adopted comment.
+  expect(posts.map((p) => [p.verdict, p.comment])).toEqual([["feil", "a reason"], ["feil", ""], ["bred", "a reason"]]);
+  expect([pressedVerdict(), lineState(), boxText()]).toEqual(["usikker", "stale", "c1"]);
 });

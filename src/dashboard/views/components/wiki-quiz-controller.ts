@@ -80,7 +80,8 @@ const NO_ROW: Stored = { answer: {}, comment: "", revision: 0 };
 type Chain = { tail: Promise<void>; pending: number; epoch: number };
 let chains: Record<string, Chain> = {};
 /** Per key: input events in the comment box. A reply moves the box only when
- *  none happened since its save was queued (I5): edits, not the box's value, decide. */
+ *  none happened since its save was queued, or the box is back at its text
+ *  then (I5). */
 let edits: Record<string, number> = {};
 /** Bumped on a wiki switch: saves clicked before it are never sent, replies never applied (I4). */
 let generation = 0;
@@ -254,9 +255,9 @@ function setAnswer(q: QuizQuestionView, a: Answer): void {
 }
 
 /** Record what the server stores. A comment box that held the stored comment
- *  follows the new one, but only when `untouched`: no input event since the
- *  save was queued. Text typed since is kept, even text equal to the old
- *  stored comment (I5). */
+ *  follows the new one, but only when `untouched` (see `sendVerdict`). Text
+ *  edited since to anything but its text at the click is kept, even text
+ *  equal to the old stored comment (I5). */
 function setStored(key: string, next: Stored, untouched: boolean): void {
   const before = stored[key] ?? NO_ROW;
   stored = { ...stored, [key]: next };
@@ -298,6 +299,13 @@ function saveVerdict(q: QuizQuestionView): Promise<void> {
 async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
   if (intent.gen !== generation || intent.epoch !== chain.epoch) return;
   const { q, key, answer } = intent;
+  // The server is known to hold exactly this answer and comment: post nothing,
+  // say what V1 would (Q1a). Repeated K2u clicks after one re-send end here.
+  const known = stored[key];
+  if (known && !known.unknown && known.answer.verdict === answer.verdict && known.answer.option === answer.option && known.comment === intent.comment) {
+    saves = { ...saves, [key]: { state: "saved" } };
+    return;
+  }
   const payload: Record<string, unknown> = { wiki: intent.wiki, file: q.file, id: q.id, hash: q.hash, expectedRevision: (stored[key] ?? NO_ROW).revision };
   if (q.fagDecides) payload.option = answer.option;
   else payload.verdict = answer.verdict;
@@ -310,8 +318,9 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
       comment,
       body: ((await r.json().catch(() => null)) ?? {}) as { code?: string; error?: string; revision?: unknown; current?: StoredRow | null },
     }));
-  /** No input event in the box since this save was queued. */
-  const untouched = () => (edits[key] ?? 0) === intent.edits;
+  /** No input event in the box since this save was queued, or the box is back
+   *  at exactly its text then (typed and deleted again): I5, D1. */
+  const untouched = () => (edits[key] ?? 0) === intent.edits || (comments[key] ?? "") === intent.comment;
   let next: QuizSaveState;
   try {
     let res = await send(intent.comment);

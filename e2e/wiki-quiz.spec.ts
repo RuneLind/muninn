@@ -81,7 +81,7 @@ test.beforeAll(async ({}, info) => {
       quizBlock({ id: "decide", fagDecides: true, question: "Should a ferry ever pay no fee?" }),
       // Drafts for the utvikler group: in no view the fag member or the colleague
       // sees, they raise the role user's save rate (twice the bank's question
-      // count per 10 minutes) above the saves this spec makes (15 with the follow-ups).
+      // count per 10 minutes) above the saves this spec makes (16 with the follow-ups).
       ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
     ]),
     "utf8",
@@ -293,6 +293,28 @@ test("follow-up K2u: after a lost verdict request, the stored verdict pressed ag
   await page.locator('[data-quiz-verdict="feil"]').click();
   await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
   expect(await draftRow()).toEqual([["feil", 4]]);
+
+  // 3. Lost again; feil pressed three times while the re-send is held reaches the server once (Q1a).
+  await page.route("**/api/wiki/quiz/verdict", (route) => route.abort("failed"), { times: 1 });
+  await page.locator('[data-quiz-verdict="stemmer"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "error");
+  let reached = 0;
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  await page.route("**/api/wiki/quiz/verdict", async (route) => {
+    reached++;
+    await gate;
+    await route.continue();
+  });
+  for (let i = 0; i < 3; i++) await page.locator('[data-quiz-verdict="feil"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saving");
+  open();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  await page.waitForTimeout(500);
+  expect(reached).toBe(1);
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  expect(await draftRow()).toEqual([["feil", 4]]);
+  await page.unroute("**/api/wiki/quiz/verdict");
 });
 
 // K7: a save posts only comment text the user can see at the click.
