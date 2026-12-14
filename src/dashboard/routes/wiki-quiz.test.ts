@@ -48,7 +48,7 @@ let prevDir: string | undefined;
 
 /** An in-memory store with the table's rules: one row per author, question and
  *  hash; a re-save replaces it (revision + 1, export cleared), and an identical
- *  one at the expected revision writes nothing. */
+ *  one at the expected revision writes nothing but changed author fields. */
 let rows: WikiQuizVerdict[] = [];
 let storeFails = false;
 const memoryStore: WikiQuizStore = {
@@ -58,7 +58,12 @@ const memoryStore: WikiQuizStore = {
       (r) => r.wiki === input.wiki && r.bankFile === input.bankFile && r.questionId === input.questionId && r.questionHash === input.questionHash && authorKeyOf(r.author) === key,
     );
     if (old && old.revision !== expectedRevision) return { stale: old };
-    if (old && old.verdict === input.verdict && old.pickedOption === input.pickedOption && old.comment === input.comment) return { saved: old };
+    if (old && old.verdict === input.verdict && old.pickedOption === input.pickedOption && old.comment === input.comment) {
+      // V1a: an equal row keeps its revision, updated_at and export; changed author fields are refreshed.
+      const refreshed = { ...old, author: input.author };
+      rows = rows.map((r) => (r === old ? refreshed : r));
+      return { saved: refreshed };
+    }
     const row: WikiQuizVerdict = old
       ? { ...old, ...input, revision: old.revision + 1, updatedAt: Date.now(), exportedAt: null }
       : { ...input, id: crypto.randomUUID(), revision: 1, createdAt: Date.now(), updatedAt: Date.now(), exportedAt: null };

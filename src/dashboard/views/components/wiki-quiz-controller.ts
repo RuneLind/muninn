@@ -57,7 +57,8 @@ let open: { view: number } | null = null;
 /** The reader's state in the pane. Kontroll's picks, verdicts and comments are
  *  held here; a verdict (or a «fag must decide» pick) and its comment are saved
  *  to the server as they are given, and the GET's `mine` seeds them on load.
- *  The save protocol's whole state table is in PR #986 («Class check, save protocol»). */
+ *  The save protocol's state table is in PR #986 («Class check, save protocol»),
+ *  superseded by the fag-quiz-save-followups PR's table (cells K2u, K7, S7, V1a; I5–I6). */
 let mode: QuizMode | null = null;
 let at = 0;
 /** Shown: the pressed pick (and a «fag must decide» question's answer) … */
@@ -68,14 +69,19 @@ let comments: Record<string, string> = {};
 let saves: Record<string, QuizSaveState> = {};
 type Answer = { verdict?: QuizVerdict; option?: number };
 /** The row this tab knows is stored, from the last reply or the GET's `mine`.
- *  When no save is pending, the pressed verdict or pick is this row's (I1). */
-type Stored = { answer: Answer; comment: string; revision: number };
+ *  When no save is pending, the pressed verdict or pick is this row's (I1).
+ *  `unknown`: a save ended in a network error (S7), so the server may hold the
+ *  clicked answer instead; the next reply that carries a row, or the GET, clears it (I6). */
+type Stored = { answer: Answer; comment: string; revision: number; unknown?: true };
 let stored: Record<string, Stored> = {};
 const NO_ROW: Stored = { answer: {}, comment: "", revision: 0 };
 /** Per key: saves queued or in flight, and the 409 adopts so far (a save
  *  clicked before an adopt is dropped). */
 type Chain = { tail: Promise<void>; pending: number; epoch: number };
 let chains: Record<string, Chain> = {};
+/** Per key: input events in the comment box. A reply moves the box only when
+ *  none happened since its save was queued (I5): edits, not the box's value, decide. */
+let edits: Record<string, number> = {};
 /** Bumped on a wiki switch: saves clicked before it are never sent, replies never applied (I4). */
 let generation = 0;
 /** `QUIZ_CONFIRMING_GROUP` (`src/wiki/quiz/evaluate.ts`): whose objections count. */
@@ -132,6 +138,7 @@ export function setQuizListing(on: boolean): void {
     saves = {};
     stored = {};
     chains = {};
+    edits = {};
     generation++;
   }
   listing = { wiki: deps.WIKI(), on };
@@ -222,7 +229,7 @@ function seedSaved(questions: readonly QuizQuestionView[]): void {
     if (!q.mine || !q.kontroll) continue;
     const key = questionKey(q);
     const answer = rowAnswer(q, q.mine) ?? {};
-    setStored(key, { answer, comment: q.mine.comment, revision: q.mine.revision });
+    setStored(key, { answer, comment: q.mine.comment, revision: q.mine.revision }, true);
     setAnswer(q, answer);
     if (!saves[key]) saves = { ...saves, [key]: { state: "saved" } };
   }
@@ -247,23 +254,28 @@ function setAnswer(q: QuizQuestionView, a: Answer): void {
 }
 
 /** Record what the server stores. A comment box that held the stored comment
- *  follows the new one; text typed since is kept (I5). */
-function setStored(key: string, next: Stored): void {
+ *  follows the new one, but only when `untouched`: no input event since the
+ *  save was queued. Text typed since is kept, even text equal to the old
+ *  stored comment (I5). */
+function setStored(key: string, next: Stored, untouched: boolean): void {
   const before = stored[key] ?? NO_ROW;
   stored = { ...stored, [key]: next };
-  if ((comments[key] ?? "") === before.comment) comments = { ...comments, [key]: next.comment };
+  if (untouched && (comments[key] ?? "") === before.comment) comments = { ...comments, [key]: next.comment };
 }
+
+/** The stored row is unknown after a network error: the request may have landed (S7). */
+const storedUnknown = (key: string) => stored[key]?.unknown === true;
 
 type StoredRow = { verdict: string; option: number | null; comment: string; revision: number };
 
 /** What one click asked to save, where, and the adopt count it was made under. */
-type SaveIntent = { gen: number; wiki: string; q: QuizQuestionView; key: string; answer: Answer; comment: string; epoch: number };
+type SaveIntent = { gen: number; wiki: string; q: QuizQuestionView; key: string; answer: Answer; comment: string; epoch: number; edits: number };
 
 /** Queue a save of question `q`'s shown verdict (or pick) and its comment box, as they are now. */
 function saveVerdict(q: QuizQuestionView): Promise<void> {
   const key = questionKey(q);
   const chain = (chains[key] ??= { tail: Promise.resolve(), pending: 0, epoch: 0 });
-  const intent: SaveIntent = { gen: generation, wiki: deps.WIKI(), q, key, answer: currentAnswer(q), comment: comments[key] ?? "", epoch: chain.epoch };
+  const intent: SaveIntent = { gen: generation, wiki: deps.WIKI(), q, key, answer: currentAnswer(q), comment: comments[key] ?? "", epoch: chain.epoch, edits: edits[key] ?? 0 };
   if (intent.answer.verdict === undefined && intent.answer.option === undefined) return chain.tail;
   chain.pending++;
   chain.tail = chain.tail
@@ -298,6 +310,8 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
       comment,
       body: ((await r.json().catch(() => null)) ?? {}) as { code?: string; error?: string; revision?: unknown; current?: StoredRow | null },
     }));
+  /** No input event in the box since this save was queued. */
+  const untouched = () => (edits[key] ?? 0) === intent.edits;
   let next: QuizSaveState;
   try {
     let res = await send(intent.comment);
@@ -315,13 +329,13 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
     if (res.ok) {
       // The server stores what was sent (or, unchanged, already held it: no write).
       const revision = typeof res.body.revision === "number" ? res.body.revision : (stored[key] ?? NO_ROW).revision;
-      setStored(key, { answer, comment: res.comment, revision });
-      // The instance never stores comment text: the box empties only if it still holds what was sent (I5).
-      if (refusedBy === "never-stores" && (comments[key] ?? "") === intent.comment) comments = { ...comments, [key]: stored[key]!.comment };
+      setStored(key, { answer, comment: res.comment, revision }, untouched());
+      // The instance never stores comment text: the box empties only if it still holds what was sent, untouched (I5).
+      if (refusedBy === "never-stores" && untouched() && (comments[key] ?? "") === intent.comment) comments = { ...comments, [key]: stored[key]!.comment };
       next = refusedBy === "never-stores" ? { state: "comment-refused" } : refusedBy === "scanner" ? { state: "comment-scanner-refused" } : { state: "saved" };
     } else if (res.status === 409 && res.body.code === "stale") {
       const cur = res.body.current ?? null;
-      setStored(key, cur ? { answer: rowAnswer(q, cur) ?? {}, comment: cur.comment ?? "", revision: cur.revision ?? 0 } : NO_ROW);
+      setStored(key, cur ? { answer: rowAnswer(q, cur) ?? {}, comment: cur.comment ?? "", revision: cur.revision ?? 0 } : NO_ROW, untouched());
       chain.epoch++;
       next = { state: "stale" };
     } else {
@@ -332,6 +346,8 @@ async function sendVerdict(intent: SaveIntent, chain: Chain): Promise<void> {
     }
   } catch (err) {
     if (intent.gen !== generation) return;
+    // The request may have reached the server: the stored row is unknown (S7, I6).
+    stored = { ...stored, [key]: { ...(stored[key] ?? NO_ROW), unknown: true } };
     next = { state: "error", message: (err as Error).message };
   }
   saves = { ...saves, [key]: next };
@@ -471,8 +487,9 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     if (!q) return true;
     const n = Number(pick.getAttribute("data-quiz-pick"));
     // A «fag must decide» pick stays changeable in Kontroll (D9). The pick shown
-    // again is nothing: it is stored, or the latest click of a pending chain.
-    if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n) return true;
+    // again is nothing: it is stored, or the latest click of a pending chain;
+    // after a network error it sends again (K2u, I6).
+    if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n && !(q.fagDecides && storedUnknown(questionKey(q)))) return true;
     if (modeFor(currentState()) === "ov") setOvPick(questionKey(q), n);
     else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
     paint();
@@ -484,8 +501,9 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
   if (verdict) {
     const q = list()[at];
     const v = verdict.getAttribute("data-quiz-verdict") as QuizVerdict;
-    // The verdict pressed sends nothing: it is stored, or the latest click of a pending chain.
-    if (q && verdicts[questionKey(q)] === v) return true;
+    // The verdict pressed sends nothing: it is stored, or the latest click of a
+    // pending chain; after a network error it sends again (K2u, I6).
+    if (q && verdicts[questionKey(q)] === v && !storedUnknown(questionKey(q))) return true;
     if (q && (QUIZ_VERDICTS as readonly string[]).includes(v)) {
       // Saved at once; a stored verdict is changed by giving another, never withdrawn.
       verdicts = { ...verdicts, [questionKey(q)]: v };
@@ -522,6 +540,7 @@ export function handleQuizInput(target: HTMLElement): boolean {
   const q = list()[at];
   if (!q) return true;
   const key = questionKey(q);
+  edits = { ...edits, [key]: (edits[key] ?? 0) + 1 };
   const saved = (stored[key] ?? NO_ROW).comment;
   const was = (comments[key] ?? "") !== saved;
   comments = { ...comments, [key]: (target as HTMLTextAreaElement).value };
@@ -566,6 +585,7 @@ export function resetQuizForTest(): void {
   saves = {};
   stored = {};
   chains = {};
+  edits = {};
   generation++;
   ovHeld = null;
   ovWriteRefused = false;
