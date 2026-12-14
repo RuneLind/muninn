@@ -58,7 +58,7 @@ let open: { view: number } | null = null;
  *  held here; a verdict (or a «fag must decide» pick) and its comment are saved
  *  to the server as they are given, and the GET's `mine` seeds them on load.
  *  The save protocol's state table is in PR #986 («Class check, save protocol»),
- *  superseded by the fag-quiz-save-followups PR's table (cells K2u, K7, Q1a, S7, V1a; I5–I7). */
+ *  superseded by PR #988's table (cells K2u, K7, Q1a, S7, V1a; I5–I7). */
 let mode: QuizMode | null = null;
 let at = 0;
 /** Shown: the pressed pick (and a «fag must decide» question's answer) … */
@@ -76,8 +76,8 @@ type Stored = { answer: Answer; comment: string; revision: number; unknown?: tru
 let stored: Record<string, Stored> = {};
 /** Per key: the last save whose reply carried a row (a 200, on the first send
  *  or its 422/503 retry): its answer, the comment its click sent, and the line
- *  that reply gave. Set only with `stored` by that reply; cleared wherever
- *  `stored` is replaced otherwise (409, GET, wiki switch). Q1a reads it. */
+ *  that reply gave. Set only with `stored` by that reply; cleared on a 409,
+ *  the GET and a wiki switch; S7 keeps it, since `unknown` blocks Q1a. Q1a reads it. */
 type RowSave = { answer: Answer; comment: string; line: QuizSaveState };
 let rowSaves: Record<string, RowSave> = {};
 const NO_ROW: Stored = { answer: {}, comment: "", revision: 0 };

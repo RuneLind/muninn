@@ -81,7 +81,7 @@ test.beforeAll(async ({}, info) => {
       quizBlock({ id: "decide", fagDecides: true, question: "Should a ferry ever pay no fee?" }),
       // Drafts for the utvikler group: in no view the fag member or the colleague
       // sees, they raise the role user's save rate (twice the bank's question
-      // count per 10 minutes) above the saves this spec makes (16 with the follow-ups).
+      // count per 10 minutes) above the saves this spec makes (15 with the follow-ups, counted at takeSaveSlot).
       ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
     ]),
     "utf8",
