@@ -1202,3 +1202,41 @@ test("fix D1 (I5, pending > 0): a box an earlier reply moved, with no edit, is s
   expect(posts.map((p) => [p.verdict, p.comment])).toEqual([["feil", "a reason"], ["feil", ""], ["bred", "a reason"]]);
   expect([pressedVerdict(), lineState(), boxText()]).toEqual(["usikker", "stale", "c1"]);
 });
+
+// Fix round 1 batch 2: the reply to a K2u re-send clears the S7 unknown state
+// directly, so K2 (the pressed, stored answer sends nothing) applies again.
+test("fix round 1 batch 2 (S7, K2u, K2): a 409 to the re-send adopts another row; that adopted verdict, pressed, posts nothing", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = replyQueue(FAIL, { status: 409, body: { code: "stale", error: "x", current: { verdict: "bred", option: null, comment: "", revision: 2, savedAt: 2 } } });
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["bred", "stale"]);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
+  expect(pressedVerdict()).toBe("bred");
+});
+
+test("fix round 1 batch 2 (S7, K2u, K2): a 200 to the re-send stores the row; the same verdict, pressed again, posts nothing", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  postReply = replyQueue(FAIL, OK(2));
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "error"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(posts.map((p) => [p.verdict, p.expectedRevision])).toEqual([["feil", 1], ["stemmer", 1]]);
+  expect([pressedVerdict(), lineState()]).toEqual(["stemmer", "saved"]);
+});

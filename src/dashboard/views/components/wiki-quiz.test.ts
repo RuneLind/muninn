@@ -191,6 +191,22 @@ describe("P2: saved verdicts in Kontroll", () => {
     for (const m of ov.matchAll(/<button[^>]*data-quiz-pick="\d"[^>]*>/g)) expect(m[0]).toContain("disabled");
   });
 
+  test("K7 is Kontroll's only: in Øv (Kontroll offered or not) a «fag must decide» card shows no comment box or save line for unsaved Kontroll text, and locks a pick", () => {
+    const d = q("d", { fagDecides: true, ov: true, kontroll: true, options: [{ text: "A", right: false }, { text: "B", right: false }] });
+    const k = questionKey(d);
+    // A refused first pick in Kontroll left text in the box and a save line; the viewer switched to Øv.
+    const left = { comments: { [k]: "unsaved kontroll text" }, savedComments: {}, saves: { [k]: { state: "comment-refused" as const } } };
+    // The same state in Kontroll shows the box: the Øv assertions below are not vacuous.
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", ...left }))).toContain("unsaved kontroll text");
+    for (const groups of [["fag"], []]) {
+      const html = quizPaneHtml({ kind: "body", body: body(groups, [d]) }, ui({ mode: "ov", ...left }));
+      expect([groups, html.includes("data-quiz-comment"), html.includes("unsaved kontroll text"), html.includes("data-quiz-save-state")]).toEqual([groups, false, false, false]);
+      const picked = quizPaneHtml({ kind: "body", body: body(groups, [d]) }, ui({ mode: "ov", ...left, picked: { [k]: 1 } }));
+      expect([groups, picked.includes("data-quiz-comment"), picked.includes("aria-pressed=\"true\"><span class=\"k\">")]).toEqual([groups, false, false]);
+      for (const m of picked.matchAll(/<button[^>]*data-quiz-pick="\d"[^>]*>/g)) expect(m[0]).toContain("disabled");
+    }
+  });
+
   test("batch 2: the save line for a comment the scanner refused, and for another tab's newer save", () => {
     const m = member();
     const k = questionKey(m);
