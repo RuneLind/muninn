@@ -79,9 +79,10 @@ test.beforeAll(async ({}, info) => {
       quizBlock({ id: "confirmed", confirmedHash: hash, question: "Which fee does a ferry pay for a four-hour stay?" }),
       quizBlock({ id: "draft", question: "Which fee does a cargo ship pay?" }),
       quizBlock({ id: "decide", fagDecides: true, question: "Should a ferry ever pay no fee?" }),
-      // Drafts for the utvikler group: in no view the fag member or the colleague
-      // sees, they raise the role user's save rate (twice the bank's question
-      // count per 10 minutes) above the saves this spec makes (15 with the follow-ups, counted at takeSaveSlot).
+      // Drafts for the utvikler group. They raise the role user's save rate (twice
+      // the bank's question count per 10 minutes) above the saves this spec makes
+      // (15 with the follow-ups, counted at takeSaveSlot). Since D12 a member of
+      // any group sees them in Kontroll too, after the three above (KONTROLL).
       ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
     ]),
     "utf8",
@@ -107,6 +108,8 @@ test.afterAll(async () => {
 });
 
 const items = (page: Page) => page.locator("#wikiQuizPage .wiki-quiz-list > li");
+/** A group member's Kontroll: all 11 questions, whatever their audience (D12). */
+const KONTROLL = 11;
 
 test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the key and the verdict buttons", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}`);
@@ -115,7 +118,7 @@ test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the 
   await link.click();
   await expect(page).toHaveURL(/[?&]quiz=1/);
   await expect(page.locator('[data-quiz-mode="kontroll"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(items(page)).toHaveCount(3);
+  await expect(items(page)).toHaveCount(KONTROLL);
   await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="confirmed"]')).toBeVisible();
   // The key is hidden until an answer.
   await expect(page.locator(".wiki-quiz-opt.right")).toHaveCount(0);
@@ -168,7 +171,7 @@ test("the bank stays beside the wiki: its text is in no page payload", async () 
 
 test("going home from the quiz drops `?quiz=1`, pushes one entry, and Back returns to the quiz", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-  await expect(items(page)).toHaveCount(3);
+  await expect(items(page)).toHaveCount(KONTROLL);
   const before = await page.evaluate(() => history.length);
   await page.locator("body").press("h");
   await expect(page.locator("#wikiQuizPage")).toHaveCount(0);
@@ -182,7 +185,7 @@ test("going home from the quiz drops `?quiz=1`, pushes one entry, and Back retur
   expect(new URL(page.url()).searchParams.has("quiz")).toBe(false);
   await page.goBack();
   await expect(page).toHaveURL(/[?&]quiz=1/);
-  await expect(items(page)).toHaveCount(3);
+  await expect(items(page)).toHaveCount(KONTROLL);
 });
 
 test("the page links in the quiz navigate in-app: Kontroll's verdict survives «Rests on» and Back; the summary's links too", async ({ page }) => {
@@ -386,7 +389,7 @@ test("follow-up K7: a refused first «fag must decide» pick keeps the typed com
 // Last: its stored `feil` hides the confirmed question from Øv for the rest of the run.
 test("P2: a fag member's feil is saved from the browser, comes back after a reload, and hides the question from Øv", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-  await expect(items(page)).toHaveCount(3);
+  await expect(items(page)).toHaveCount(KONTROLL);
   await page.locator('[data-quiz-pick="0"]').click();
   await page.locator("[data-quiz-comment]").fill("Only for ferries under six hours.");
   await page.locator('[data-quiz-verdict="feil"]').click();

@@ -18,14 +18,15 @@
  *
  * The GET filters on the server (`questionsForViewer`): a viewer in no answer
  * group gets only the questions Øv may show; a member of a group
- * (`viewerGroupKeys` over `WIKI_ANSWER_GROUPS`) gets the Kontroll set for
- * their audience plus the Øv set, with their own saved verdict on each (`mine`).
+ * (`viewerGroupKeys` over `WIKI_ANSWER_GROUPS`) gets every question in
+ * Kontroll (D12) plus the Øv set, with their own saved verdict on each (`mine`).
  * Øv hides a question when a `fag` member's `feil` or `bred` is stored on its
  * current hash (D8); when those rows cannot be read the GET fails rather than
  * show Øv unchecked.
  *
- * The verdict POST (D6): the route refuses a viewer in no answer group, and a
- * member outside the question's audience. The question is found in the bank by
+ * The verdict POST (D6): the route refuses a viewer in no answer group; a
+ * member of any group may judge any question (D12), and only `fag` rows count
+ * toward confirmation (D8). The question is found in the bank by
  * file and id, and the POST names the hash it rendered: a question edited since
  * is a 409. An ordinary question takes a verdict and no option (D7); a «fag
  * must decide» question takes an option and stores the verdict `usikker` (D8).
@@ -290,7 +291,6 @@ export function registerWikiQuizVerdictRoutes(
     const bank = found.bank;
     const q = bank.questions.find((x) => x.file === file && x.id === id);
     if (!q) return err(c, 404, "unknown_question", `no question "${id}" in ${file}`);
-    if (!groups.includes(q.audience)) return err(c, 403, "not_your_audience", `this question is for the ${q.audience} group`);
     if (hash !== q.hash) return err(c, 409, "question_changed", "the question was changed since the quiz loaded: reload it");
 
     let verdict: QuizVerdictValue;

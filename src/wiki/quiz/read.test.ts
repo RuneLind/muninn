@@ -238,14 +238,11 @@ describe("evaluateQuiz and questionsForViewer", () => {
     expect(views.map((v) => [v.id, v.ov, v.kontroll])).toEqual([["ok", true, false]]);
   });
 
-  test("a fag member gets the fag Kontroll set plus the Øv set; an utvikler member the utvikler set plus Øv", async () => {
+  test("a member of any group gets every question in Kontroll, whatever its audience (D12)", async () => {
     const { questions, states } = await evaluated();
-    expect(questionsForViewer(questions, states, ["fag"]).map((v) => v.id)).toEqual([
-      "ok", "draft", "stale", "objected", "altered", "gone", "unpublished", "decide",
-    ]);
-    expect(questionsForViewer(questions, states, ["utvikler"]).map((v) => [v.id, v.kontroll])).toEqual([
-      ["ok", false],
-      ["dev", true],
-    ]);
+    const all = ["ok", "draft", "stale", "objected", "altered", "gone", "unpublished", "decide", "dev"];
+    for (const groups of [["fag"], ["utvikler"], ["utvikler", "fag"]]) {
+      expect(questionsForViewer(questions, states, groups).map((v) => [v.id, v.kontroll])).toEqual(all.map((id) => [id, true]));
+    }
   });
 });

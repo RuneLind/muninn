@@ -488,12 +488,12 @@ const saveLine = () => el("[data-quiz-save-state]").textContent ?? "";
 test("batch 5: a Norwegian reader's refused save reads in Norwegian, never the server's English or a bare HTTP status", async () => {
   lensMod.adoptRailListing(undefined, "no", undefined);
   groups = ["fag"];
-  postReply = () => ({ status: 403, body: { code: "not_your_audience", error: "this question is for the utvikler group" } });
+  postReply = () => ({ status: 403, body: { code: "not_in_group", error: "only a member of an answer group gives verdicts" } });
   await openQuiz();
   press('[data-quiz-pick="0"]');
   press('[data-quiz-verdict="stemmer"]');
   await settle();
-  expect(saveLine()).not.toContain("this question is for the utvikler group");
+  expect(saveLine()).not.toContain("only a member of an answer group gives verdicts");
   expect(saveLine()).not.toMatch(/HTTP 403/);
   // A reply with no code (a proxy's 502) is not a bare status either.
   postReply = () => ({ status: 502, body: "<html>bad gateway</html>" });

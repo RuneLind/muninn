@@ -17,7 +17,6 @@ export const QUIZ_VERDICT_ERROR_CODES = [
   "quiz_unavailable",
   "no_quiz",
   "unknown_question",
-  "not_your_audience",
   "question_changed",
   "bad_verdict",
   "bad_option",

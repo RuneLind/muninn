@@ -92,6 +92,44 @@ describe("quizPaneHtml", () => {
     expect(html).toContain("data-quiz-comment");
   });
 
+  test("D12: a member outside fag is told a fag-decides pick and a Kontroll verdict are advice, never that they decide the key", () => {
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
+    const picked = { [questionKey(d)]: 1 };
+    const cases = [
+      ["no", ["utvikler"], "Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag", "Takk. Svaret ditt er et råd til fag", "bare fags vurderinger bekrefter"],
+      ["en", ["utvikler"], "Fag must decide the rule; your answer is advice to fag", "Thanks. Your answer is advice to fag", "only fag's verdicts confirm"],
+    ] as const;
+    for (const [lang, groups, ask, thanks, foot] of cases) {
+      // The view escapes `'`; compare against the text as it is rendered.
+      const html = quizPaneHtml({ kind: "body", body: body([...groups], [d]) }, ui({ lang, mode: "kontroll", picked })).replaceAll("&#39;", "'");
+      expect(html).toContain(ask);
+      expect(html).toContain(thanks);
+      expect(html).toContain(foot);
+      expect(html).not.toContain(lang === "no" ? "avgjør fasiten" : "decides the key");
+      expect(html).not.toContain(lang === "no" ? "fagets forslag til fasit" : "fag's proposed key");
+    }
+    // A fag member (in utvikler too) keeps the deciding wording.
+    const fag = quizPaneHtml({ kind: "body", body: body(["utvikler", "fag"], [d]) }, ui({ mode: "kontroll", picked }));
+    expect(fag).toContain("svaret ditt er det som avgjør fasiten");
+    expect(fag).not.toContain("et råd til fag");
+  });
+
+  test("D12 fix round 2: neither the card nor the Kontroll summary tells a member outside fag that they decided", () => {
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
+    const picked = { [questionKey(d)]: 1 };
+    const deciding = [/avgjør fasiten/, /avgjort:/, /fagets forslag til fasit/, /decides the key/, /decided:/, /fag's proposed key/];
+    for (const lang of ["no", "en"] as const) {
+      for (const at of [0, 1]) {
+        const html = quizPaneHtml({ kind: "body", body: body(["utvikler"], [d]) }, ui({ lang, mode: "kontroll", at, picked })).replaceAll("&#39;", "'");
+        for (const re of deciding) expect(html).not.toMatch(re);
+      }
+      const summary = quizPaneHtml({ kind: "body", body: body(["utvikler"], [d]) }, ui({ lang, mode: "kontroll", at: 1, picked }));
+      expect(summary).toContain(lang === "no" ? "ditt råd: Two" : "your advice: Two");
+    }
+    // A fag member's summary keeps «avgjort:».
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", at: 1, picked }))).toContain("avgjort: Two");
+  });
+
   test("the mode buttons' group and every comment box have an accessible name, in the view's language", () => {
     const a = q("a", { kontroll: true });
     const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
