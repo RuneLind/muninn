@@ -3047,17 +3047,55 @@ function asOptionalScalar(v: unknown): string | undefined {
   return raw.trim() || undefined;
 }
 
+/** A YAML block-scalar header with any chomping and indentation indicator
+ *  (`>`, `|-`, `>2`, `|+1`, `>-2`): the parser keeps the header, not the body. */
+const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/;
+/** The plain scalars YAML reads as null. */
+const YAML_NULL_WORDS = new Set(["~", "null", "Null", "NULL"]);
+
+/** A quoted scalar as YAML reads it, when the closing quote is followed by
+ *  nothing or a `# comment`: `''` inside single quotes is one `'`, and a
+ *  double-quoted value takes its backslash escapes (JSON's). Undefined when the
+ *  value is not one well-formed quoted scalar. */
+function readQuotedScalar(t: string): string | undefined {
+  const closed = (end: number) => end > 0 && (t.length === end + 1 || /^\s+#/.test(t.slice(end + 1)));
+  if (t[0] === "'") {
+    for (let i = 1; i < t.length; i++) {
+      if (t[i] !== "'") continue;
+      if (t[i + 1] === "'") { i++; continue; }
+      return closed(i) ? t.slice(1, i).replace(/''/g, "'") : undefined;
+    }
+    return undefined;
+  }
+  if (t[0] === '"') {
+    for (let i = 1; i < t.length; i++) {
+      if (t[i] === "\\") { i++; continue; }
+      if (t[i] !== '"') continue;
+      if (!closed(i)) return undefined;
+      try {
+        const v: unknown = JSON.parse(t.slice(0, i + 1));
+        return typeof v === "string" ? v : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** `effort_label:` or `effort_label_declined:` (effort-names P2) as YAML reads
- *  the written line (`readCommentedScalar`): a `#` inside quotes kept, an
- *  unquoted trailing `# comment` dropped, and a bare block-scalar indicator
- *  absent, since the parser drops its body. A list reads as its first entry,
- *  as `series_label:` does. */
+ *  the written line: a quoted value unescaped with its `#` kept, an unquoted
+ *  one with a trailing `# comment` dropped (`readCommentedScalar`), and an
+ *  unquoted block-scalar header or null word absent, since the parser drops a
+ *  block's body. A list reads as its first entry, as `series_label:` does. */
 export function readEffortLabel(fm: Record<string, string | string[]>, content: string, key: "effort_label" | "effort_label_declined"): string | undefined {
   const parsed = fm[key];
   if (typeof parsed !== "string") return asOptionalScalar(parsed);
-  const written = writtenValue(content.slice(0, content.length - stripFrontmatter(content).length), key);
-  const v = (written === undefined ? parsed : readCommentedScalar(written)).trim();
-  return v && !YAML_BLOCK_SCALAR_INDICATORS.has(v) ? v : undefined;
+  const written = writtenValue(content.slice(0, content.length - stripFrontmatter(content).length), key) ?? parsed;
+  const quoted = readQuotedScalar(written.trim());
+  if (quoted !== undefined) return quoted.trim() || undefined;
+  const v = readCommentedScalar(written).trim();
+  return v && !BLOCK_SCALAR_HEADER_RE.test(v) && !YAML_NULL_WORDS.has(v) ? v : undefined;
 }
 
 /** A page's declared work-map effort (`effort:`, P6): `series:`' tolerance (a

@@ -2670,6 +2670,24 @@ describe("buildWikiIndex — series", () => {
     expect(index.resolve("Label Only Comment")!.effortLabel).toBeUndefined();
   });
 
+  test("`effort_label:` unescapes a quoted value as YAML does; an indentation indicator or a YAML null is absent", async () => {
+    await page("Label Single Escaped", ["effort: alpha", "effort_label: 'Rune''s effort' # hand-written"]);
+    await page("Label Double Escaped", ["effort: alpha", 'effort_label: "Say \\"hi\\" \\\\ done"']);
+    await page("Label Indent Block", ["effort: alpha", "effort_label: >2", "    Alpha", "effort_label_declined: |+1"]);
+    await page("Label Null", ["effort: alpha", "effort_label: ~", "effort_label_declined: null"]);
+    await page("Label Quoted Null", ["effort: alpha", 'effort_label: "~"', "effort_label_declined: '>2'"]);
+    const index = await buildWikiIndex(root);
+    expect(index.resolve("Label Single Escaped")!.effortLabel).toBe("Rune's effort");
+    expect(index.resolve("Label Double Escaped")!.effortLabel).toBe('Say "hi" \\ done');
+    expect(index.resolve("Label Indent Block")!.effortLabel).toBeUndefined();
+    expect(index.resolve("Label Indent Block")!.effortLabelDeclined).toBeUndefined();
+    expect(index.resolve("Label Null")!.effortLabel).toBeUndefined();
+    expect(index.resolve("Label Null")!.effortLabelDeclined).toBeUndefined();
+    // Quoted, they are strings.
+    expect(index.resolve("Label Quoted Null")!.effortLabel).toBe("~");
+    expect(index.resolve("Label Quoted Null")!.effortLabelDeclined).toBe(">2");
+  });
+
   test("both are trimmed, and a blank value is ABSENT rather than empty", async () => {
     await page("Padded", ["series:    wiki-provenance   ", "series_label:   Wiki provenance  "]);
     await page("Blank", ["series:", "series_label:"]);

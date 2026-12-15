@@ -173,6 +173,19 @@ describe("formerNames", () => {
     const n3 = night({ now: NIGHT3, index: base.map(({ effortLabel: _l, ...p }) => p), active: ACTIVE, efforts: [effort("alpha", [pg("plans/alpha.mdx")])], previous: prevOf(removed) });
     expect(find(n3, "alpha").formerNames).toEqual(["Alpha work", "Alpha old"]);
   });
+  test("a lost label joins formerNames under the same cap of 3, newest first", () => {
+    // Three relabels leave formerNames full; then the label goes.
+    let prev = firstNight();
+    let now = NIGHT1;
+    for (const label of ["Second", "Third", "Fourth"]) {
+      now += DAY;
+      const index = base.map((p) => (p.effortLabel ? { ...p, effortLabel: label } : p));
+      prev = night({ now, index, active: ACTIVE, efforts: [effort("alpha", [pg("plans/alpha.mdx")])], previous: prevOf(prev) });
+    }
+    expect(find(prev, "alpha").formerNames).toEqual(["Third", "Second", "Alpha work"]);
+    const lost = night({ now: now + DAY, index: base.map(({ effortLabel: _l, ...p }) => p), active: ACTIVE, efforts: [effort("alpha", [pg("plans/alpha.mdx")])], previous: prevOf(prev) });
+    expect(find(lost, "alpha").formerNames).toEqual(["Fourth", "Third", "Second"]);
+  });
 });
 
 describe("growth against the baseline", () => {
