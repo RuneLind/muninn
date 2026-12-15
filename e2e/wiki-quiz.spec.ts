@@ -83,7 +83,10 @@ test.beforeAll(async ({}, info) => {
       // the bank's question count per 10 minutes) above the saves this spec makes
       // (16 with the follow-ups and D13, counted at takeSaveSlot). Since D12 a member of
       // any group sees them in Kontroll too, after the three above (KONTROLL).
-      ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
+      // D14: their own topic, and two Confluence statuses, so the two groupings order them differently.
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
+        quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?`, topic: "Tables", confluenceStatus: n <= 4 ? "stemmer" : "ikke omtalt" }),
+      ),
     ]),
     "utf8",
   );
@@ -108,8 +111,19 @@ test.afterAll(async () => {
 });
 
 const items = (page: Page) => page.locator("#wikiQuizPage .wiki-quiz-list > li");
-/** A group member's Kontroll: all 11 questions, whatever their audience (D12). */
+/** A group member's Kontroll: all 11 questions, whatever their audience (D12).
+ *  D14 groups it; by Tema the order is decide (0) | Harbour: confirmed (1),
+ *  draft (2) | Tables: dev1–dev8 (3–10), and only the current question's group is open. */
 const KONTROLL = 11;
+/** Open list item `n`, opening its group first when it is closed. */
+async function goTo(page: Page, n: number): Promise<void> {
+  const li = items(page).nth(n);
+  const group = li.locator("xpath=ancestor::details[1]");
+  // `evaluate` waits for the list to render; `isVisible` would answer before it.
+  if (!(await group.evaluate((d) => (d as HTMLDetailsElement).open))) await group.locator("> summary").click();
+  await li.locator("button").click();
+}
+const focusMode = (page: Page) => page.locator(".wiki-layout.focus-mode");
 
 test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the key and the verdict buttons", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}`);
@@ -117,8 +131,11 @@ test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the 
   await expect(link).toBeVisible();
   await link.click();
   await expect(page).toHaveURL(/[?&]quiz=1/);
+  // D14: the rail link opens the quiz full page.
+  await expect(focusMode(page)).toHaveCount(1);
   await expect(page.locator('[data-quiz-mode="kontroll"]')).toHaveAttribute("aria-pressed", "true");
   await expect(items(page)).toHaveCount(KONTROLL);
+  await goTo(page, 1);
   await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="confirmed"]')).toBeVisible();
   // The key is hidden until an answer.
   await expect(page.locator(".wiki-quiz-opt.right")).toHaveCount(0);
@@ -130,13 +147,15 @@ test("a fag member: the rail's Quiz link opens Kontroll; answer first, then the 
   await page.locator('[data-quiz-verdict="stemmer"]').click();
   await expect(page.locator('[data-quiz-verdict="stemmer"]')).toHaveAttribute("aria-pressed", "true");
   // The fag-decides question asks for a pick and a comment, no verdict.
-  await items(page).nth(2).locator("button").click();
+  await goTo(page, 0);
   await expect(page.locator(".wiki-quiz-ask")).toBeVisible();
   await page.locator('[data-quiz-pick="1"]').click();
   await expect(page.locator("[data-quiz-verdict]")).toHaveCount(0);
   await expect(page.locator("[data-quiz-comment]")).toBeVisible();
-  // Øv holds the confirmed question only.
+  // Øv holds the confirmed question and, for a member, the 9 drafts with a key (D14).
   await page.locator('[data-quiz-mode="ov"]').click();
+  await expect(items(page)).toHaveCount(10);
+  await page.locator("[data-quiz-drafts]").uncheck();
   await expect(items(page)).toHaveCount(1);
 });
 
@@ -152,12 +171,78 @@ test("a colleague in no group: only the confirmed question, no Kontroll, and the
   await expect(items(page)).toHaveCount(1);
   await expect(page.locator("[data-quiz-mode]")).toHaveCount(0);
   await expect(page.locator("[data-quiz-status]")).toHaveCount(0);
+  // D14 changes nothing here but the full page (D6): no drafts toggle, marker or note.
+  await expect(page.locator("[data-quiz-drafts], [data-quiz-drafts-marker], [data-quiz-draft-note], [data-quiz-group-by]")).toHaveCount(0);
+  await expect(focusMode(page)).toHaveCount(1);
   await page.locator('[data-quiz-pick="1"]').click();
   await expect(page.locator(".wiki-quiz-verdict.ok")).toHaveText("Right.");
   await page.reload();
   await expect(page.locator(".wiki-quiz-verdict.ok")).toHaveText("Right.");
   await page.locator('[data-quiz-step="1"]').click();
   await expect(page.locator('[data-quiz-summary="ov"] h2')).toHaveText("1 of 1 right");
+});
+
+// D14 (no verdict saved here): Kontroll in groups with «Grupper etter», drafts in Øv, the quiz full page.
+test("D14: the quiz opens full page; Kontroll is grouped and the grouping persists; a member's Øv takes in the drafts", async ({ page }) => {
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await expect(items(page)).toHaveCount(KONTROLL);
+  await expect(focusMode(page)).toHaveCount(1);
+  await expect(page.locator("#wikiList")).toBeHidden();
+  const groups = page.locator("#wikiQuizPage details.wiki-quiz-group");
+  const summaries = groups.locator("> summary");
+  await expect(summaries.locator(".gname")).toHaveText(["Fag must decide", "Harbour", "Tables"]);
+  // The first two depend on what earlier tests saved; no test before this one touches Tables.
+  await expect(summaries.locator(".gcount")).toHaveText([/^[01]\/1$/, /^[0-2]\/2$/, "0/8"]);
+  await expect(page.locator("#wikiQuizPage details.wiki-quiz-group[open] > summary .gname")).toHaveText(["Fag must decide"]);
+  // Esc leaves focus mode, and a repaint (a group opened) does not bring it back.
+  await page.locator("body").press("Escape");
+  await expect(focusMode(page)).toHaveCount(0);
+  await goTo(page, 3);
+  await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 1?");
+  await expect(page.locator(".wiki-quiz-card .pos")).toHaveText("4 of 11");
+  await expect(focusMode(page)).toHaveCount(0);
+  // Hva som trengs: the same question, at its place in the new order, focus on the select.
+  await page.locator("[data-quiz-group-by]").focus();
+  await page.locator("[data-quiz-group-by]").selectOption("behov");
+  await expect(summaries.locator(".gname")).toHaveText(["Fag must decide", "Confluence is outdated", "Not in Confluence", "Agrees with Confluence"]);
+  await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 1?");
+  await expect(page.locator(".wiki-quiz-card .pos")).toHaveText("8 of 11");
+  await expect(page.locator("[data-quiz-group-by]")).toBeFocused();
+  await expect(page.locator("#wikiQuizPage details.wiki-quiz-group[open] .wiki-quiz-list .topic").first()).toHaveText("Tables");
+  // Neste follows the grouped order: dev1 is followed by dev2 in «stemmer».
+  await page.locator('[data-quiz-step="1"]').click();
+  await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 2?");
+  await page.reload();
+  await expect(page.locator("[data-quiz-group-by]")).toHaveValue("behov");
+  await expect(focusMode(page)).toHaveCount(1);
+
+  // Øv: the confirmed question and the drafts, each draft marked; the toggle off is today's Øv, and persists.
+  await page.locator('[data-quiz-mode="ov"]').click();
+  await expect(page.locator('[data-quiz-mode="ov"] [data-quiz-drafts-marker]')).toHaveText("drafts");
+  await expect(page.locator("[data-quiz-drafts]")).toBeChecked();
+  await expect(page.locator(".wiki-quiz-drafts")).toHaveText("Include drafts (9)");
+  await expect(items(page)).toHaveCount(10);
+  await expect(page.locator("[data-quiz-draft-note]")).toHaveCount(0);
+  await page.locator('[data-quiz-step="1"]').click();
+  await expect(page.locator("[data-quiz-draft-note]")).toHaveText("Draft. Fag has not checked the key yet, so it may change.");
+  // An Øv answer on a draft never reaches the server.
+  let posted = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("/api/wiki/quiz/verdict")) posted++;
+  });
+  await page.locator('[data-quiz-pick="0"]').click();
+  await expect(page.locator(".wiki-quiz-verdict")).toBeVisible();
+  expect(posted).toBe(0);
+  const scores = await page.evaluate((w) => [localStorage.getItem(`muninn.wiki.quiz.${w}`), localStorage.getItem(`muninn.wiki.quizDraftScore.${w}`)], WIKI);
+  expect(scores[0]).toBeNull();
+  expect(Object.keys(JSON.parse(scores[1] ?? "{}"))).toHaveLength(1);
+  await page.locator("[data-quiz-drafts]").uncheck();
+  await expect(items(page)).toHaveCount(1);
+  await expect(page.locator("[data-quiz-drafts-marker]")).toHaveCount(0);
+  await page.reload();
+  await page.locator('[data-quiz-mode="ov"]').click();
+  await expect(items(page)).toHaveCount(1);
+  await expect(page.locator("[data-quiz-drafts]")).not.toBeChecked();
 });
 
 test("the bank stays beside the wiki: its text is in no page payload", async () => {
@@ -178,6 +263,8 @@ test("going home from the quiz drops `?quiz=1`, pushes one entry, and Back retur
   expect(new URL(page.url()).searchParams.has("quiz")).toBe(false);
   expect(await page.evaluate(() => history.length)).toBe(before + 1);
   // The rail's Quiz link pushes the quiz again, and Back from there is the overview.
+  // Focus mode survives in-page navigation (wiki-panes.ts): leave it to reach the rail.
+  await page.locator("body").press("Escape");
   await page.locator("#wikiList .wiki-quiz-rail-link").click();
   await expect(page).toHaveURL(/[?&]quiz=1/);
   await page.goBack();
@@ -191,6 +278,7 @@ test("going home from the quiz drops `?quiz=1`, pushes one entry, and Back retur
 test("the page links in the quiz navigate in-app: Kontroll's verdict survives «Rests on» and Back; the summary's links too", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await page.evaluate(() => ((window as unknown as { __kept: number }).__kept = 1));
+  await goTo(page, 1);
   await page.locator('[data-quiz-pick="0"]').click();
   await page.locator('[data-quiz-verdict="stemmer"]').click();
   await page.locator(".wiki-quiz-src li", { hasText: "Rests on" }).locator("a").click();
@@ -199,8 +287,9 @@ test("the page links in the quiz navigate in-app: Kontroll's verdict survives «
   expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
   await page.goBack();
   await expect(page.locator('[data-quiz-verdict="stemmer"]')).toHaveAttribute("aria-pressed", "true");
-  // Øv's summary: «Read these pages» after a wrong answer.
+  // Øv's summary: «Read these pages» after a wrong answer, in the confirmed round.
   await page.locator('[data-quiz-mode="ov"]').click();
+  await page.locator("[data-quiz-drafts]").uncheck();
   await page.locator('[data-quiz-pick="0"]').click();
   await page.locator('[data-quiz-step="1"]').click();
   await page.locator('[data-quiz-summary="ov"] li a').click();
@@ -213,7 +302,7 @@ test("batch 2: a stale tab's comment save does not replace another tab's newer v
   const [a, b] = [await ctx.newPage(), await ctx.newPage()];
   const openDraft = async (p: Page) => {
     await p.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-    await items(p).nth(1).locator("button").click();
+    await goTo(p, 2);
     await expect(p.locator(".wiki-quiz-card h2")).toHaveText("Which fee does a cargo ship pay?");
     await p.locator('[data-quiz-pick="0"]').click();
   };
@@ -241,7 +330,7 @@ test("batch 2: a stale tab's comment save does not replace another tab's newer v
 test("batch 2: a «fag must decide» pick is changed in Kontroll, and the stored pick follows", async ({ page }) => {
   const pickRow = async () => (await sql!`SELECT picked_option FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`).map((r) => r.picked_option);
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-  await items(page).nth(2).locator("button").click();
+  await goTo(page, 0);
   await expect(page.locator(".wiki-quiz-ask")).toBeVisible();
   await page.locator('[data-quiz-pick="0"]').click();
   await expect.poll(pickRow).toEqual([0]);
@@ -259,7 +348,7 @@ test("follow-up K2u: after a lost verdict request, the stored verdict pressed ag
   const before = await draftRow();
   expect(before).toEqual([["feil", 2]]);
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-  await items(page).nth(1).locator("button").click();
+  await goTo(page, 2);
   await page.locator('[data-quiz-pick="0"]').click();
   await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   const verdictPost = () => page.waitForRequest((r) => r.url().endsWith("/api/wiki/quiz/verdict") && r.method() === "POST");
@@ -352,7 +441,7 @@ test("follow-up K2u: after a lost verdict request, the stored verdict pressed ag
 test("follow-up K7: a refused first «fag must decide» pick keeps the typed comment in sight, and the next pick posts it", async ({ page }) => {
   await sql!`DELETE FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-  await items(page).nth(2).locator("button").click();
+  await goTo(page, 0);
   await expect(page.locator(".wiki-quiz-ask")).toBeVisible();
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
@@ -402,7 +491,7 @@ test("D13: another member's row shows in Kontroll with name, group, comment and 
   expect(none).not.toContain("Kari Test");
 
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
-  await items(page).nth(3).locator("button").click();
+  await goTo(page, 3);
   await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 1?");
   // Not before the viewer has answered.
   await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
@@ -431,6 +520,7 @@ test("D13: another member's row shows in Kontroll with name, group, comment and 
 test("P2: a fag member's feil is saved from the browser, comes back after a reload, and hides the question from Øv", async ({ page }) => {
   await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await expect(items(page)).toHaveCount(KONTROLL);
+  await goTo(page, 1);
   await page.locator('[data-quiz-pick="0"]').click();
   await page.locator("[data-quiz-comment]").fill("Only for ferries under six hours.");
   await page.locator('[data-quiz-verdict="feil"]').click();
@@ -443,6 +533,7 @@ test("P2: a fag member's feil is saved from the browser, comes back after a relo
   await expect(page.locator('#wikiQuizPage .wiki-quiz-card [data-quiz-status="objection"]')).toBeVisible();
 
   await page.reload();
+  await goTo(page, 1);
   await page.locator('[data-quiz-pick="0"]').click();
   await expect(page.locator('[data-quiz-verdict="feil"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
@@ -453,6 +544,7 @@ test("P2: a fag member's feil is saved from the browser, comes back after a relo
   expect(none.questions).toEqual([]);
   await page.goto(`${NONE_BASE}/wiki?wiki=${WIKI}&quiz=1`);
   await expect(page.locator('[data-quiz-state="empty"]')).toBeVisible();
+  await expect(page.locator("[data-quiz-drafts]")).toHaveCount(0);
   const refused = await page.evaluate(async (wiki) => {
     const r = await fetch("/api/wiki/quiz/verdict", {
       method: "POST",

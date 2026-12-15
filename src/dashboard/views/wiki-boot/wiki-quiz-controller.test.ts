@@ -1436,3 +1436,174 @@ test("D13 round 2: a verdict pressed while its save is still in flight shows no 
   await settle();
   expect(hasOthers()).toBe(true);
 });
+
+// D14: Kontroll grouped with a dropdown, drafts in Øv, the quiz full page.
+const GROUP_BY_KEY = "muninn.wiki.quizGroupBy.v1";
+const DRAFTS_KEY = "muninn.wiki.quizDrafts.v1";
+const DRAFT_SCORE_KEY = `muninn.wiki.quizDraftScore.${WIKI}`;
+/** Bank order a, d1, b, c. Tema: d1 | Ferries a, c | Cargo b. Hva som trengs: d1 | utdatert b, c | stemmer a. */
+const mixed = (): QuizQuestionView[] => [
+  { ...question("a"), topic: "Ferries", confluence: { status: "stemmer" } },
+  { ...decide(), topic: "Ferries" },
+  { ...question("b"), topic: "Cargo", confluence: { status: "utdatert" }, status: "draft", ov: false },
+  { ...question("c"), topic: "Ferries", confluence: { status: "utdatert" }, status: "stale", ov: false },
+];
+const cardId = () => el("[data-quiz-key]")?.getAttribute("data-quiz-key")?.replace(/^bank\/demo\.md#([^@]+)@.*$/, "$1") ?? "summary";
+const listIds = () => Array.from(wrap().querySelectorAll("[data-quiz-go] .t"), (t) => t.textContent!.replace(/^Question (.+)\?$/, "$1"));
+/** Walk Neste to the summary: the ids the cards show. */
+const walk = () => {
+  const seen = [cardId()];
+  while (wrap().querySelector("[data-quiz-key]")) {
+    click(el('[data-quiz-step="1"]'));
+    seen.push(cardId());
+  }
+  return seen;
+};
+const reopen = async () => {
+  ctl.resetQuizForTest();
+  ctl.initQuiz(deps);
+  document.body.innerHTML = '<div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div>';
+  ctl.setQuizListing(true);
+  await openQuiz();
+};
+const choose = (sel: string, apply: (el: HTMLInputElement & HTMLSelectElement) => void) => {
+  const box = el(sel) as HTMLInputElement & HTMLSelectElement;
+  box.focus();
+  apply(box);
+  expect(ctl.handleQuizInput(box)).toBe(true);
+};
+
+test("D14: the «Grupper etter» select keeps the current question, keeps focus, and persists; a malformed value is Tema", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  expect(listIds()).toEqual(["d1", "a", "c", "b"]);
+  click(el('[data-quiz-go="1"]'));
+  expect(cardId()).toBe("a");
+  choose("[data-quiz-group-by]", (s) => (s.value = "behov"));
+  expect(listIds()).toEqual(["d1", "b", "c", "a"]);
+  expect(cardId()).toBe("a");
+  expect(el('[data-quiz-go][aria-current="true"]').getAttribute("data-quiz-go")).toBe("3");
+  expect(el(".wiki-quiz-card .pos").textContent).toBe("4 of 4");
+  expect(focused()).toBe("SELECT data-quiz-group-by=");
+  expect(localStorage.getItem(GROUP_BY_KEY)).toBe("behov");
+  await reopen();
+  expect((el("[data-quiz-group-by]") as HTMLSelectElement).value).toBe("behov");
+  expect(listIds()).toEqual(["d1", "b", "c", "a"]);
+  localStorage.setItem(GROUP_BY_KEY, "{bogus");
+  await reopen();
+  expect((el("[data-quiz-group-by]") as HTMLSelectElement).value).toBe("tema");
+  expect(listIds()).toEqual(["d1", "a", "c", "b"]);
+});
+
+test("D14: Neste walks the grouped order, in both groupings", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  expect(walk()).toEqual(["d1", "a", "c", "b", "summary"]);
+  click(el('[data-quiz-step="-1"]'));
+  choose("[data-quiz-group-by]", (s) => (s.value = "behov"));
+  click(el('[data-quiz-go="0"]'));
+  expect(walk()).toEqual(["d1", "b", "c", "a", "summary"]);
+});
+
+test("D14: a group opened or closed by hand stays so over a repaint, with focus on its summary", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  const isOpen = (key: string) => el(`[data-quiz-group="${key}"]`).parentElement!.hasAttribute("open");
+  expect([isOpen("fag"), isOpen("topic:Ferries"), isOpen("topic:Cargo")]).toEqual([true, false, false]);
+  press('[data-quiz-group="topic:Cargo"]');
+  press('[data-quiz-group="fag"]');
+  expect(focused()).toBe("SUMMARY data-quiz-group=fag");
+  expect([isOpen("fag"), isOpen("topic:Ferries"), isOpen("topic:Cargo")]).toEqual([false, false, true]);
+  // A repaint (an answer) keeps them; Neste into a closed group opens it.
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  expect([isOpen("fag"), isOpen("topic:Cargo")]).toEqual([false, true]);
+  // Ferries opened and closed again by hand: Neste into it opens it all the same.
+  press('[data-quiz-group="topic:Ferries"]');
+  press('[data-quiz-group="topic:Ferries"]');
+  expect(isOpen("topic:Ferries")).toBe(false);
+  click(el('[data-quiz-step="1"]'));
+  expect([cardId(), isOpen("topic:Ferries")]).toEqual(["a", true]);
+});
+
+test("D14: Øv takes in a member's drafts; the toggle turns them off, keeps focus, and persists", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  click(el('[data-quiz-mode="ov"]'));
+  expect(listIds()).toEqual(["a", "b", "c"]);
+  expect(wrap().querySelector("[data-quiz-drafts-marker]")).not.toBeNull();
+  choose("[data-quiz-drafts]", (b) => (b.checked = false));
+  expect(listIds()).toEqual(["a"]);
+  expect(wrap().querySelector("[data-quiz-drafts-marker]")).toBeNull();
+  expect(focused()).toBe("INPUT data-quiz-drafts=");
+  expect(localStorage.getItem(DRAFTS_KEY)).toBe("off");
+  await reopen();
+  click(el('[data-quiz-mode="ov"]'));
+  expect(listIds()).toEqual(["a"]);
+  expect((el("[data-quiz-drafts]") as HTMLInputElement).checked).toBe(false);
+  choose("[data-quiz-drafts]", (b) => (b.checked = true));
+  expect(listIds()).toEqual(["a", "b", "c"]);
+  expect(localStorage.getItem(DRAFTS_KEY)).toBeNull();
+});
+
+test("D14: a draft's Øv pick is kept apart from the confirmed score; the confirmed round does not see it", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  click(el('[data-quiz-mode="ov"]'));
+  click(el('[data-quiz-pick="0"]'));
+  click(el('[data-quiz-step="1"]'));
+  expect(cardId()).toBe("b");
+  click(el('[data-quiz-pick="1"]'));
+  const keyA = keyOf(qs[0]!);
+  const keyB = keyOf(qs[2]!);
+  expect(stored()).toEqual({ [keyA]: 0 });
+  expect(JSON.parse(localStorage.getItem(DRAFT_SCORE_KEY) ?? "{}")).toEqual({ [keyB]: 1 });
+  // The draft round's summary counts both; the confirmed round only its own.
+  click(el('[data-quiz-go="2"]'));
+  click(el('[data-quiz-step="1"]'));
+  expect(el('[data-quiz-summary="ov"] h2').textContent).toBe("1 of 3 right");
+  choose("[data-quiz-drafts]", (b) => (b.checked = false));
+  click(el('[data-quiz-go="0"]'));
+  click(el('[data-quiz-step="1"]'));
+  expect(el('[data-quiz-summary="ov"] h2').textContent).toBe("1 of 1 right");
+  expect(wrap().querySelector("[data-quiz-summary-drafts]")).toBeNull();
+});
+
+test("D14: a viewer in no group gets no toggle and writes no draft score, whatever the stored preference (D6)", async () => {
+  localStorage.setItem(DRAFTS_KEY, "off");
+  qs = mixed().filter((q) => q.ov);
+  await openQuiz();
+  expect(wrap().querySelector("[data-quiz-drafts]")).toBeNull();
+  expect(wrap().querySelector("[data-quiz-group-by]")).toBeNull();
+  expect(listIds()).toEqual(["a"]);
+  click(el('[data-quiz-pick="1"]'));
+  expect(stored()).toEqual({ [keyOf(qs[0]!)]: 1 });
+  expect(localStorage.getItem(DRAFT_SCORE_KEY)).toBeNull();
+});
+
+test("D14: opening the quiz enters the reader's focus mode; Esc leaves it, and no repaint or re-render of the same visit forces it back", async () => {
+  const panes = await import("../components/wiki-pane-toggle.ts");
+  const view = await import("../components/wiki-pane-view.ts");
+  document.body.innerHTML = '<div class="wiki-layout"><div id="wikiList"></div><div id="articleWrap"></div><div id="connBody"></div></div>';
+  panes.initPaneToggles();
+  const layout = document.querySelector(".wiki-layout")!;
+  groups = ["fag"];
+  await openQuiz();
+  expect(layout.classList.contains("focus-mode")).toBe(true);
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(layout.classList.contains("focus-mode")).toBe(false);
+  click(el('[data-quiz-pick="0"]'));
+  await settle();
+  ctl.renderQuiz();
+  await settle();
+  expect(layout.classList.contains("focus-mode")).toBe(false);
+  // Another view, then the quiz again: a new visit opens full page again.
+  view.enterView("page", "concepts/One.md");
+  ctl.renderQuiz();
+  expect(layout.classList.contains("focus-mode")).toBe(true);
+});
