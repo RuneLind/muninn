@@ -100,7 +100,17 @@ export interface QuizUi {
   saves: Readonly<Record<string, QuizSaveState>>;
   /** A reader link to a wiki page by relPath, or null when the listing has none. */
   pageHref(relPath: string): string | null;
+  /** D14: how Kontroll's list is grouped (default `tema`), whether a member's
+   *  Øv takes in the drafts (default on), and the groups the viewer opened or
+   *  closed by hand, by group key (absent: open only around the current question). */
+  groupBy?: QuizGroupBy;
+  drafts?: boolean;
+  groupOpen?: Readonly<Record<string, boolean>>;
 }
+
+/** Kontroll's grouping (D14): by topic, or by what the question needs. */
+export type QuizGroupBy = "tema" | "behov";
+export const QUIZ_GROUP_BYS: readonly QuizGroupBy[] = ["tema", "behov"];
 
 /** A question's identity across reloads: file, id and hash, so an edited
  *  question starts fresh. */
@@ -108,9 +118,57 @@ export function questionKey(q: Pick<QuizQuestionView, "file" | "id" | "hash">): 
   return `${q.file}#${q.id}@${q.hash}`;
 }
 
-/** The questions a mode shows, in bank order. */
-export function quizList(questions: readonly QuizQuestionView[], mode: QuizMode): QuizQuestionView[] {
-  return questions.filter((q) => (mode === "ov" ? q.ov : q.kontroll));
+type OkBody = Extract<QuizBody, { state: "ok" }>;
+
+/** A draft Øv may show a group member (D14): it has a key fag has not checked
+ *  yet. Never «fag must decide» (no key), an objection (fag said the key is
+ *  wrong) or page-changed (the page no longer holds the quote). */
+export function ovDraft(q: QuizQuestionView): boolean {
+  return !q.ov && !q.fagDecides && (q.status === "draft" || q.status === "stale");
+}
+
+/** The drafts this viewer's Øv may take in: a member's only, never a viewer in no group (D6). */
+export function ovDrafts(body: Pick<OkBody, "groups" | "questions">): QuizQuestionView[] {
+  return body.groups.length > 0 ? body.questions.filter(ovDraft) : [];
+}
+
+/** «Hva som trengs»: the order of the Confluence statuses after «Fag må avgjøre». */
+const NEED_ORDER = ["utdatert", "uenig med koden", "ikke omtalt", "stemmer"];
+
+export interface QuizGroup {
+  key: string;
+  kind: "fag" | "topic" | "need";
+  /** The topic, or the Confluence status. */
+  label: string;
+  questions: QuizQuestionView[];
+}
+
+/** Kontroll's groups, empty ones left out: «Fag må avgjøre» first, then one
+ *  group per topic in bank order, or per Confluence status in {@link NEED_ORDER}
+ *  (a status the view does not know last, so no question drops out). */
+export function quizGroups(questions: readonly QuizQuestionView[], by: QuizGroupBy): QuizGroup[] {
+  const out: QuizGroup[] = [];
+  const fag = questions.filter((q) => q.fagDecides);
+  if (fag.length) out.push({ key: "fag", kind: "fag", label: "", questions: fag });
+  const rest = questions.filter((q) => !q.fagDecides);
+  const of = (q: QuizQuestionView) => (by === "tema" ? q.topic : q.confluence.status);
+  const seen = [...new Set(rest.map(of))];
+  const labels = by === "tema" ? seen : [...NEED_ORDER.filter((s) => seen.includes(s)), ...seen.filter((s) => !NEED_ORDER.includes(s))];
+  for (const label of labels) {
+    out.push({ key: `${by === "tema" ? "topic" : "need"}:${label}`, kind: by === "tema" ? "topic" : "need", label, questions: rest.filter((q) => of(q) === label) });
+  }
+  return out;
+}
+
+/** The questions a mode shows, in the order Forrige/Neste walk them: Øv in
+ *  bank order, a member's drafts included unless `view.drafts` is false;
+ *  Kontroll in its groups' order. */
+export function quizList(body: Pick<OkBody, "groups" | "questions">, mode: QuizMode, view: Pick<QuizUi, "groupBy" | "drafts"> = {}): QuizQuestionView[] {
+  if (mode === "ov") {
+    const drafts = view.drafts !== false && body.groups.length > 0;
+    return body.questions.filter((q) => q.ov || (drafts && ovDraft(q)));
+  }
+  return quizGroups(body.questions.filter((q) => q.kontroll), view.groupBy ?? "tema").flatMap((g) => g.questions);
 }
 
 /** Kontroll is offered when the viewer is in an answer group. */
@@ -148,7 +206,7 @@ interface QuizWords {
   fagThanks: string;
   fagAsk: string;
   /** D12: the texts that claim a decision, for a Kontroll viewer outside fag, whose verdicts and picks are advice. */
-  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string; decided: (opt: string) => string };
+  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string; decided: (opt: string) => string; groupFagWhy: string };
   sources: string;
   forDevs: string;
   restsOn: string;
@@ -196,6 +254,20 @@ interface QuizWords {
   othersFag: (n: number) => string;
   othersOther: (n: number) => string;
   noGroup: string;
+  /** D14: Kontroll's «Grupper etter» select and its groups. */
+  groupBy: string;
+  groupByLabels: Record<QuizGroupBy, string>;
+  groupFag: string;
+  groupFagWhy: string;
+  /** Per Confluence status, in «Hva som trengs». */
+  needNames: Record<string, string>;
+  needWhy: Record<string, string>;
+  /** D14: drafts in a member's Øv. */
+  includeDrafts: (n: number) => string;
+  draftsMarker: string;
+  draftNote: string;
+  summaryDrafts: (n: number) => string;
+  ovFootDrafts: string;
 }
 
 const NO: QuizWords = {
@@ -230,6 +302,7 @@ const NO: QuizWords = {
     fagThanks: "Takk. Svaret ditt er et råd til fag.",
     fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag.",
     decided: (o) => `ditt råd: ${o}`,
+    groupFagWhy: "Ingen fasit ennå. Svaret ditt er et råd til fag.",
   },
   sources: "Kilder",
   forDevs: "For utviklere: hvor i koden",
@@ -307,6 +380,27 @@ const NO: QuizWords = {
   othersFag: (n) => `${n} fag`,
   othersOther: (n) => `${n} andre`,
   noGroup: "ingen gruppe",
+  groupBy: "Grupper etter",
+  groupByLabels: { tema: "Tema", behov: "Hva som trengs" },
+  groupFag: "Fag må avgjøre",
+  groupFagWhy: "Ingen fasit ennå. Svaret ditt avgjør regelen.",
+  needNames: {
+    utdatert: "Confluence er utdatert",
+    "uenig med koden": "Confluence er uenig med koden",
+    "ikke omtalt": "Ikke omtalt i Confluence",
+    stemmer: "Stemmer med Confluence",
+  },
+  needWhy: {
+    utdatert: "Wikien sier noe annet enn Confluence. Stemmer wikien?",
+    "uenig med koden": "Confluence sier noe annet enn koden. Stemmer det wikien sier?",
+    "ikke omtalt": "Bare wikien har dette. Ingen annen kilde å støtte seg på.",
+    stemmer: "Wikien og Confluence er enige. Raskest å sjekke.",
+  },
+  includeDrafts: (n) => `Ta med utkast (${n})`,
+  draftsMarker: "utkast",
+  draftNote: "Utkast. Fag har ikke sjekket fasiten ennå, så den kan endre seg.",
+  summaryDrafts: (n) => `${n} av spørsmålene i runden var utkast: fag har ikke sjekket fasiten ennå.`,
+  ovFootDrafts: "Bekreftede spørsmål og utkast fag ikke har sjekket ennå. Resultatet ditt lagres bare i denne nettleseren.",
 };
 
 const EN: QuizWords = {
@@ -342,6 +436,7 @@ const EN: QuizWords = {
     fagThanks: "Thanks. Your answer is advice to fag.",
     fagAsk: "This is not a quiz question yet. Fag must decide the rule; your answer is advice to fag.",
     decided: (o) => `your advice: ${o}`,
+    groupFagWhy: "No key yet. Your answer is advice to fag.",
   },
   sources: "Sources",
   forDevs: "For developers: where in the code",
@@ -419,6 +514,27 @@ const EN: QuizWords = {
   othersFag: (n) => `${n} fag`,
   othersOther: (n) => `${n} other${n === 1 ? "" : "s"}`,
   noGroup: "no group",
+  groupBy: "Group by",
+  groupByLabels: { tema: "Topic", behov: "What it needs" },
+  groupFag: "Fag must decide",
+  groupFagWhy: "No key yet. Your answer decides the rule.",
+  needNames: {
+    utdatert: "Confluence is outdated",
+    "uenig med koden": "Confluence disagrees with the code",
+    "ikke omtalt": "Not in Confluence",
+    stemmer: "Agrees with Confluence",
+  },
+  needWhy: {
+    utdatert: "The wiki says something other than Confluence. Is the wiki right?",
+    "uenig med koden": "Confluence says something other than the code. Does what the wiki says hold?",
+    "ikke omtalt": "Only the wiki has this. No other source to lean on.",
+    stemmer: "The wiki and Confluence agree. Quickest to check.",
+  },
+  includeDrafts: (n) => `Include drafts (${n})`,
+  draftsMarker: "drafts",
+  draftNote: "Draft. Fag has not checked the key yet, so it may change.",
+  summaryDrafts: (n) => `${n} of the questions in this round were drafts: fag has not checked the key yet.`,
+  ovFootDrafts: "Confirmed questions and drafts fag has not checked yet. Your score stays in this browser.",
 };
 
 export function quizWords(lang: QuestionLanguage): QuizWords {
@@ -462,42 +578,93 @@ function statusChip(q: QuizQuestionView, w: QuizWords): string {
   return `<span class="wiki-quiz-chip ${STATUS_TONE[q.status]}" data-quiz-status="${esc(q.status)}">${esc(w.status[q.status])}</span>`;
 }
 
-function tabsHtml(body: QuizBody, ui: QuizUi, w: QuizWords): string {
+/** D14: the drafts a member's Øv takes in right now (none when the toggle is off). */
+const draftsOn = (body: OkBody, ui: QuizUi) => (ui.drafts !== false ? ovDrafts(body).length : 0);
+
+function tabsHtml(body: OkBody, ui: QuizUi, w: QuizWords): string {
   if (!kontrollOffered(body)) return "";
-  const tab = (mode: QuizMode, label: string) =>
-    `<button type="button" data-quiz-mode="${mode}" aria-pressed="${ui.mode === mode}">${esc(label)}</button>`;
-  return `<div class="wiki-quiz-tabs" role="group" aria-label="${esc(w.modes)}">${tab("kontroll", w.kontroll)}${tab("ov", w.ov)}</div>`;
+  const marker = draftsOn(body, ui) ? ` <span class="wiki-quiz-chip info" data-quiz-drafts-marker>${esc(w.draftsMarker)}</span>` : "";
+  const tab = (mode: QuizMode, label: string, extra = "") =>
+    `<button type="button" data-quiz-mode="${mode}" aria-pressed="${ui.mode === mode}">${esc(label)}${extra}</button>`;
+  return `<div class="wiki-quiz-tabs" role="group" aria-label="${esc(w.modes)}">${tab("kontroll", w.kontroll)}${tab("ov", w.ov, marker)}</div>`;
 }
 
-function sideHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
-  const done = list.filter((q) => (ui.mode === "kontroll" ? ui.verdicts[questionKey(q)] !== undefined || (q.fagDecides && ui.picked[questionKey(q)] !== undefined) : ui.picked[questionKey(q)] !== undefined)).length;
-  const pct = list.length ? Math.round((100 * done) / list.length) : 0;
-  const items = list
-    .map((q, n) => {
-      const key = questionKey(q);
-      const p = ui.picked[key];
-      let mark = "";
-      if (ui.mode === "ov" && p !== undefined) {
-        mark = q.options[p]?.right
-          ? `<span class="wiki-quiz-chip ok">${esc(w.pickedRight)}</span>`
-          : `<span class="wiki-quiz-chip bad">${esc(w.pickedWrong)}</span>`;
-      }
-      const v = ui.verdicts[key];
-      if (ui.mode === "kontroll" && v) mark = `<span class="wiki-quiz-chip">${esc(w.verdictLabels[v])}</span>`;
+/** D14: Øv's «Ta med utkast (N)» for a member with drafts to take in; nothing otherwise (D6). */
+function draftsToggleHtml(body: OkBody, ui: QuizUi, w: QuizWords): string {
+  const n = ovDrafts(body).length;
+  if (ui.mode !== "ov" || n === 0) return "";
+  return `<label class="wiki-quiz-drafts"><input type="checkbox" data-quiz-drafts${ui.drafts !== false ? " checked" : ""}> ${esc(w.includeDrafts(n))}</label>`;
+}
+
+/** Judged by the viewer, as «X av Y vurdert av deg» counts it; in Øv, answered. */
+function isDone(q: QuizQuestionView, ui: QuizUi): boolean {
+  const key = questionKey(q);
+  return ui.mode === "kontroll" ? ui.verdicts[key] !== undefined || (q.fagDecides && ui.picked[key] !== undefined) : ui.picked[key] !== undefined;
+}
+
+/** One list row; `n` indexes the mode's whole list. `topic`: the small topic
+ *  line (Øv's flat list and «Hva som trengs»; Tema's group name says it). */
+function itemHtml(q: QuizQuestionView, n: number, ui: QuizUi, w: QuizWords, topic: "plain" | "line" | "none"): string {
+  const key = questionKey(q);
+  const p = ui.picked[key];
+  let mark = "";
+  if (ui.mode === "ov" && p !== undefined) {
+    mark = q.options[p]?.right
+      ? `<span class="wiki-quiz-chip ok">${esc(w.pickedRight)}</span>`
+      : `<span class="wiki-quiz-chip bad">${esc(w.pickedWrong)}</span>`;
+  }
+  const v = ui.verdicts[key];
+  if (ui.mode === "kontroll" && v) mark = `<span class="wiki-quiz-chip">${esc(w.verdictLabels[v])}</span>`;
+  const t = topic === "plain" ? `${esc(q.topic)}${ui.mode === "kontroll" ? " " + statusChip(q, w) : ""} ` : `${topic === "line" ? `<span class="topic">${esc(q.topic)}</span> ` : ""}${statusChip(q, w)} `;
+  return (
+    `<li><button type="button" data-quiz-go="${n}"${n === ui.at ? ' aria-current="true"' : ""}>` +
+    `<span class="t">${esc(q.question)}</span>` +
+    `<span class="m">${t}${mark}</span></button></li>`
+  );
+}
+
+/** Kontroll's list in groups (D14): the select, then each group with its count and bar. */
+function groupsHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+  const by = ui.groupBy ?? "tema";
+  const current = list[ui.at];
+  const select =
+    `<label class="wiki-quiz-groupby">${esc(w.groupBy)} <select data-quiz-group-by aria-label="${esc(w.groupBy)}">` +
+    QUIZ_GROUP_BYS.map((g) => `<option value="${g}"${g === by ? " selected" : ""}>${esc(w.groupByLabels[g])}</option>`).join("") +
+    `</select></label>`;
+  let offset = 0;
+  const groups = quizGroups(body.questions.filter((q) => q.kontroll), by)
+    .map((g) => {
+      const start = offset;
+      offset += g.questions.length;
+      const n = g.questions.filter((q) => isDone(q, ui)).length;
+      const pct = Math.round((100 * n) / g.questions.length);
+      const open = ui.groupOpen?.[g.key] ?? (current !== undefined && g.questions.includes(current));
+      const name = g.kind === "fag" ? w.groupFag : g.kind === "need" ? (w.needNames[g.label] ?? g.label) : g.label;
+      const why = g.kind === "fag" ? w.groupFagWhy : g.kind === "need" ? (w.needWhy[g.label] ?? "") : "";
+      const items = g.questions.map((q, i) => itemHtml(q, start + i, ui, w, by === "behov" ? "line" : "none")).join("");
       return (
-        `<li><button type="button" data-quiz-go="${n}"${n === ui.at ? ' aria-current="true"' : ""}>` +
-        `<span class="t">${esc(q.question)}</span>` +
-        `<span class="m">${esc(q.topic)}${ui.mode === "kontroll" ? " " + statusChip(q, w) : ""} ${mark}</span></button></li>`
+        `<details class="wiki-quiz-group"${open ? " open" : ""}><summary data-quiz-group="${esc(g.key)}">` +
+        `<span class="chev" aria-hidden="true">▸</span><span class="gname">${esc(name)}</span><span class="gcount">${n}/${g.questions.length}</span>` +
+        (why ? `<span class="gwhy">${esc(why)}</span>` : "") +
+        `<span class="gbar"><span style="width:${pct}%"></span></span></summary><ul class="wiki-quiz-list">${items}</ul></details>`
       );
     })
     .join("");
+  return select + groups;
+}
+
+function sideHtml(body: OkBody, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
+  const done = list.filter((q) => isDone(q, ui)).length;
+  const pct = list.length ? Math.round((100 * done) / list.length) : 0;
+  const items = ui.mode === "kontroll" ? groupsHtml(body, list, ui, w) : `<ul class="wiki-quiz-list">${list.map((q, n) => itemHtml(q, n, ui, w, "plain")).join("")}</ul>`;
   const head = ui.mode === "kontroll" ? w.kontrollHead : w.ovHead;
+  const foot = ui.mode === "kontroll" ? w.kontrollFoot : list.some(ovDraft) ? w.ovFootDrafts : w.ovFoot;
   return (
     `<aside class="wiki-quiz-side"><h2>${esc(head)}</h2>` +
     `<div class="wiki-quiz-progress"><span style="width:${pct}%"></span></div>` +
     `<div class="wiki-quiz-count">${esc(ui.mode === "kontroll" ? w.judged(done, list.length) : w.of(done, list.length))}</div>` +
-    `<ul class="wiki-quiz-list">${items}</ul>` +
-    `<div class="wiki-quiz-foot">${esc(ui.mode === "kontroll" ? w.kontrollFoot : w.ovFoot)}</div></aside>`
+    items +
+    `<div class="wiki-quiz-foot">${esc(foot)}</div></aside>`
   );
 }
 
@@ -640,6 +807,7 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
   const last = ui.at === list.length - 1;
   return (
     `<div class="wiki-quiz-card" data-quiz-key="${esc(key)}">` +
+    (ui.mode === "ov" && ovDraft(q) ? `<div class="wiki-quiz-draft-note" data-quiz-draft-note>${esc(w.draftNote)}</div>` : "") +
     `<div class="top"><span class="wiki-quiz-chip">${esc(q.topic)}</span>` +
     (q.audience !== "fag" ? `<span class="wiki-quiz-chip info">${esc(q.audience)}</span>` : "") +
     (ui.mode === "kontroll" ? statusChip(q, w) : "") +
@@ -668,8 +836,10 @@ function summaryHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords
           })
           .join("")}</ul>`
       : `<p>${esc(w.allRight)}</p>`;
+    const drafts = list.filter(ovDraft).length;
     return (
       `<div class="wiki-quiz-card summary" data-quiz-summary="ov"><h2>${esc(w.score(right.length, list.length))}</h2>${read}` +
+      (drafts ? `<p class="muted" data-quiz-summary-drafts>${esc(w.summaryDrafts(drafts))}</p>` : "") +
       `<p class="muted">${esc(w.ovScoreNote)}</p>` +
       `<div class="wiki-quiz-nav"><button type="button" class="ghost" data-quiz-step="-1">${esc(w.back)}</button>` +
       `<button type="button" data-quiz-restart>${esc(w.restart)}</button></div></div>`
@@ -715,18 +885,24 @@ export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
   if (body.state !== "ok") {
     return shell(`<p class="wiki-quiz-note warn" role="status" data-quiz-state="failed">${esc(w.failed)} <button type="button" data-quiz-retry>${esc(w.retry)}</button></p>`);
   }
-  const list = quizList(body.questions, ui.mode);
+  const list = quizList(body, ui.mode, ui);
   const skipped = body.skipped && kontrollOffered(body) ? `<p class="wiki-quiz-note warn">${esc(w.skipped(body.skipped))}</p>` : "";
   if (list.length === 0) {
     return shell(
-      tabsHtml(body, ui, w) + skipped + `<p class="wiki-quiz-note" data-quiz-state="empty">${esc(ui.mode === "kontroll" ? w.emptyKontroll : w.emptyOv)}</p>`,
+      tabsHtml(body, ui, w) +
+        draftsToggleHtml(body, ui, w) +
+        skipped +
+        `<p class="wiki-quiz-note" data-quiz-state="empty">${esc(ui.mode === "kontroll" ? w.emptyKontroll : w.emptyOv)}</p>`,
     );
   }
   const at = Math.max(0, Math.min(ui.at, list.length));
   const u = { ...ui, at };
   const main = at === list.length ? summaryHtml(list, u, w) : cardHtml(list[at]!, list, u, w);
   return shell(
-    tabsHtml(body, u, w) + skipped + `<div class="wiki-quiz-grid" data-quiz-mode-shown="${ui.mode}">${sideHtml(list, u, w)}<main>${main}</main></div>`,
+    tabsHtml(body, u, w) +
+      draftsToggleHtml(body, u, w) +
+      skipped +
+      `<div class="wiki-quiz-grid" data-quiz-mode-shown="${ui.mode}">${sideHtml(body, list, u, w)}<main>${main}</main></div>`,
   );
 }
 
@@ -761,7 +937,22 @@ export function quizStyles(): string {
     .wiki-quiz-list button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; }
     .wiki-quiz-list button:hover { background: var(--bg-surface); }
     .wiki-quiz-list button[aria-current="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--bg-panel)); }
-    .wiki-quiz-list .t { display: block; font-size: 13px; color: var(--text-primary); }
+    .wiki-quiz-list .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; color: var(--text-primary); }
+    .wiki-quiz-list .topic { color: var(--text-dim); }
+    .wiki-quiz-groupby { display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--text-secondary); margin: 4px 4px 8px; }
+    .wiki-quiz-groupby select { font: inherit; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border-secondary); border-radius: 6px; padding: 2px 6px; }
+    .wiki-quiz-group { border-top: 1px solid var(--border-primary); padding: 4px 0; }
+    .wiki-quiz-group > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 6px; align-items: center; padding: 6px 4px; border-radius: 8px; }
+    .wiki-quiz-group > summary::-webkit-details-marker { display: none; }
+    .wiki-quiz-group > summary .chev { color: var(--text-dim); transition: transform .15s; }
+    .wiki-quiz-group[open] > summary .chev { transform: rotate(90deg); }
+    .wiki-quiz-group .gname { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+    .wiki-quiz-group .gcount { font-size: 12px; color: var(--text-secondary); }
+    .wiki-quiz-group .gwhy { grid-column: 2 / 4; font-size: 12px; color: var(--text-secondary); }
+    .wiki-quiz-group .gbar { grid-column: 2 / 4; height: 4px; background: var(--bg-inset); border-radius: 99px; overflow: hidden; }
+    .wiki-quiz-group .gbar > span { display: block; height: 100%; background: var(--tone-good); }
+    .wiki-quiz-drafts { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-secondary); margin: 0 0 12px; cursor: pointer; }
+    .wiki-quiz-draft-note { border: 1px dashed var(--tone-info); background: var(--tint-info); border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; font-size: 13px; }
     .wiki-quiz-list .m { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
     .wiki-quiz-foot { font-size: 12px; color: var(--text-secondary); margin: 10px 4px 2px; border-top: 1px solid var(--border-primary); padding-top: 8px; }
     .wiki-quiz-chip { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--border-secondary); background: var(--bg-surface); color: var(--text-secondary); white-space: nowrap; }

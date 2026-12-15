@@ -90,6 +90,15 @@ export function leaveFocusMode(): void {
   if (focus) window.dispatchEvent(new Event("resize"));
 }
 
+/** Enter focus mode — for a view that opens full page (the fag quiz, D14). The
+ *  same state `F` toggles, and `Esc` or the exit pill leave it; not persisted. */
+export function enterFocusMode(): void {
+  if (!layoutEl || layoutEl.classList.contains(FOCUS)) return;
+  layoutEl.classList.add(FOCUS);
+  syncButtons();
+  window.dispatchEvent(new Event("resize"));
+}
+
 /** Open the rail panel and put focus on it: the article it replaces is hidden,
  *  so focus left on a control there (or on the button, the layout's last
  *  child) would have nowhere to Tab to. The pane, not the search box: an

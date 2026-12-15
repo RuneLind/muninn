@@ -388,3 +388,151 @@ describe("D13: what the others said", () => {
     }
   });
 });
+
+describe("D14: Kontroll grouped, drafts in Øv", () => {
+  // Kontroll for a member: every question, in groups. Topics and statuses are synthetic.
+  const k = (id: string, over: Partial<QuizQuestionView> = {}) => q(id, { kontroll: true, ov: false, status: "draft", question: `Q ${id}`, ...over });
+  const decide = (id: string, over: Partial<QuizQuestionView> = {}) => k(id, { fagDecides: true, status: "fag-decides", ...over });
+  const bank = () => [
+    k("a", { topic: "Ferries", confluence: { status: "stemmer" } }),
+    decide("d", { topic: "Ferries" }),
+    k("b", { topic: "Cargo", confluence: { status: "ikke omtalt" } }),
+    k("c", { topic: "Ferries", confluence: { status: "utdatert" } }),
+    k("e", { topic: "Cargo", confluence: { status: "uenig med koden" } }),
+  ];
+  const render = (over: Partial<QuizUi> = {}, questions = bank(), groups = ["fag"]) => quizPaneHtml({ kind: "body", body: body(groups, questions) }, ui({ mode: "kontroll", ...over }));
+  /** The groups in order: key, count, open. */
+  const groupsOf = (html: string) =>
+    [...html.matchAll(/<details class="wiki-quiz-group"([^>]*)><summary data-quiz-group="([^"]*)"[^>]*>[\s\S]*?<span class="gcount">([^<]*)<\/span>/g)].map((m) => [m[2], m[3], m[1]!.includes(" open")]);
+  /** The list's questions in order, with their go index. */
+  const itemsOf = (html: string) => [...html.matchAll(/data-quiz-go="(\d+)"[^>]*><span class="t">([^<]*)<\/span>/g)].map((m) => `${m[1]}:${m[2]}`);
+  const cardTitle = (html: string) => html.match(/<div class="wiki-quiz-card"[\s\S]*?<h2>([^<]*)<\/h2>/)?.[1];
+
+  test("Tema (default): «Fag må avgjøre» first, then one group per topic in bank order, fagDecides out of the topic groups", () => {
+    const html = render();
+    expect(groupsOf(html)).toEqual([
+      ["fag", "0/1", true],
+      ["topic:Ferries", "0/2", false],
+      ["topic:Cargo", "0/2", false],
+    ]);
+    expect(itemsOf(html)).toEqual(["0:Q d", "1:Q a", "2:Q c", "3:Q b", "4:Q e"]);
+    expect(html).toContain("Fag må avgjøre");
+    expect(html).toContain('<select data-quiz-group-by aria-label="Grupper etter">');
+    expect(html).toMatch(/<option value="tema" selected>Tema<\/option><option value="behov">Hva som trengs<\/option>/);
+  });
+
+  test("the count is the «vurdert av deg» definition, per group; the current question's group is the only one open", () => {
+    const qs = bank();
+    const html = render({ at: 3, verdicts: { [questionKey(qs[0]!)]: "stemmer" }, picked: { [questionKey(qs[1]!)]: 0 } });
+    expect(groupsOf(html)).toEqual([
+      ["fag", "1/1", false],
+      ["topic:Ferries", "1/2", false],
+      ["topic:Cargo", "0/2", true],
+    ]);
+    expect(html).toContain("2 av 5 vurdert av deg");
+    expect(html).toContain('style="width:50%"');
+    // «k av N» follows the grouped order: index 3 is b.
+    expect(cardTitle(html)).toBe("Q b");
+    expect(html).toContain('<span class="pos">4 av 5</span>');
+  });
+
+  test("a group the viewer opened or closed stays so; the summary opens none by default", () => {
+    expect(groupsOf(render({ groupOpen: { "topic:Cargo": true, fag: false } })).map((g) => g[2])).toEqual([false, false, true]);
+    expect(groupsOf(render({ at: 5 })).map((g) => g[2])).toEqual([false, false, false]);
+  });
+
+  test("Hva som trengs: «Fag må avgjøre», then utdatert, uenig med koden, ikke omtalt, stemmer, each with its why; items show their topic", () => {
+    const html = render({ groupBy: "behov" });
+    expect(groupsOf(html).map((g) => g[0])).toEqual(["fag", "need:utdatert", "need:uenig med koden", "need:ikke omtalt", "need:stemmer"]);
+    expect(itemsOf(html)).toEqual(["0:Q d", "1:Q c", "2:Q e", "3:Q b", "4:Q a"]);
+    expect(html).toMatch(/<option value="tema">Tema<\/option><option value="behov" selected>Hva som trengs<\/option>/);
+    expect(html).toContain("Wikien sier noe annet enn Confluence. Stemmer wikien?");
+    expect(html).toContain("Bare wikien har dette. Ingen annen kilde å støtte seg på.");
+    expect(html).toContain("Wikien og Confluence er enige. Raskest å sjekke.");
+    expect(html).toContain('<span class="topic">Cargo</span>');
+    expect(render()).not.toContain('<span class="topic">');
+  });
+
+  test("empty groups are not shown: no «Fag må avgjøre» without such a question, and only the statuses present", () => {
+    const qs = [k("a", { confluence: { status: "stemmer" } }), k("c", { confluence: { status: "utdatert" } })];
+    expect(groupsOf(render({ groupBy: "behov" }, qs)).map((g) => g[0])).toEqual(["need:utdatert", "need:stemmer"]);
+    expect(groupsOf(render({}, qs)).map((g) => g[0])).toEqual(["topic:Harbour"]);
+  });
+
+  test("a confluence status the view does not know gets a group of its own, last, so no question drops out", () => {
+    const qs = [k("x", { confluence: { status: "agrees" } }), k("a", { confluence: { status: "stemmer" } })];
+    expect(groupsOf(render({ groupBy: "behov" }, qs)).map((g) => g[0])).toEqual(["need:stemmer", "need:agrees"]);
+  });
+
+  test("English: the select, the group names and whys", () => {
+    const html = render({ lang: "en", groupBy: "behov" });
+    expect(html).toContain('aria-label="Group by"');
+    expect(html).toContain(">What it needs</option>");
+    expect(html).toContain("Fag must decide");
+    expect(html).toContain("Confluence is outdated");
+  });
+
+  test("the fag group's why is advice for a member outside fag (D12)", () => {
+    expect(render()).toContain("Ingen fasit ennå. Svaret ditt avgjør regelen.");
+    const advice = render({}, bank(), ["utvikler"]);
+    expect(advice).toContain("Ingen fasit ennå. Svaret ditt er et råd til fag.");
+    expect(advice).not.toContain("Svaret ditt avgjør regelen.");
+  });
+
+  // Øv: a member also gets the drafts with a key.
+  const ovBank = () => [
+    q("conf", { kontroll: true, question: "Q conf" }),
+    k("draft"),
+    k("stale", { status: "stale" }),
+    decide("dec"),
+    k("obj", { status: "objection" }),
+    k("moved", { status: "page-changed" }),
+  ];
+  const ov = (over: Partial<QuizUi> = {}, questions = ovBank(), groups = ["fag"]) => quizPaneHtml({ kind: "body", body: body(groups, questions) }, ui({ mode: "ov", ...over }));
+
+  test("Øv for a member: confirmed plus draft and stale, never fag-decides, objection or page-changed; the toggle is on", () => {
+    const html = ov();
+    expect(itemsOf(html)).toEqual(["0:Q conf", "1:Q draft", "2:Q stale"]);
+    expect(html).toMatch(/<input type="checkbox" data-quiz-drafts checked> Ta med utkast \(2\)/);
+    expect(html).toContain('data-quiz-mode="ov" aria-pressed="true">Øv <span class="wiki-quiz-chip info" data-quiz-drafts-marker>utkast</span>');
+    // Not grouped: Øv keeps its flat list.
+    expect(html).not.toContain("data-quiz-group-by");
+  });
+
+  test("a draft card in Øv says so; a confirmed card does not", () => {
+    expect(ov({ at: 0 })).not.toContain("data-quiz-draft-note");
+    for (const at of [1, 2]) expect(ov({ at })).toContain('data-quiz-draft-note>Utkast. Fag har ikke sjekket fasiten ennå, så den kan endre seg.');
+    expect(ov({ lang: "en", at: 1 })).toContain("Draft. Fag has not checked the key yet, so it may change.");
+  });
+
+  test("the toggle off: Øv is the confirmed set, no marker, the toggle unchecked; with nothing confirmed, today's empty text", () => {
+    const off = ov({ drafts: false });
+    expect(itemsOf(off)).toEqual(["0:Q conf"]);
+    expect(off).not.toContain("data-quiz-drafts-marker");
+    expect(off).toMatch(/<input type="checkbox" data-quiz-drafts> Ta med utkast \(2\)/);
+    const none = ov({ drafts: false }, ovBank().slice(1));
+    expect(none).toContain('data-quiz-state="empty">Fag har ikke bekreftet noen spørsmål ennå.');
+    // The toggle stays, so the drafts can be turned back on.
+    expect(none).toContain("data-quiz-drafts");
+  });
+
+  test("the Øv summary says when drafts were in the round", () => {
+    const qs = ovBank();
+    const withDrafts = ov({ at: 3, picked: { [questionKey(qs[1]!)]: 1 } });
+    expect(withDrafts).toContain("data-quiz-summary-drafts");
+    expect(withDrafts).toContain("2 av spørsmålene i runden var utkast");
+    expect(ov({ at: 1, drafts: false })).not.toContain("data-quiz-summary-drafts");
+  });
+
+  test("D6: a viewer in no group sees Øv exactly as before: the confirmed set, no toggle, no marker, no draft note", () => {
+    const html = ov({}, ovBank(), []);
+    expect(itemsOf(html)).toEqual(["0:Q conf"]);
+    expect(html).not.toContain("data-quiz-drafts");
+    expect(html).not.toContain("data-quiz-draft-note");
+    expect(html).not.toContain("utkast");
+    // Byte-identical whatever the toggle says: the preference does not reach this viewer.
+    expect(ov({ drafts: false }, ovBank(), [])).toBe(html);
+    expect(ov({}, [], [])).toContain('data-quiz-state="empty">Fag har ikke bekreftet noen spørsmål ennå.');
+    expect(ov({}, [], [])).not.toContain("data-quiz-drafts");
+  });
+});

@@ -13,13 +13,16 @@
  */
 import { urlWithJira, urlWithProject, type WikiFilters } from "./wiki-filter.ts";
 import { localStore } from "./wiki-local-store.ts";
-import { closeRailPanel } from "./wiki-pane-toggle.ts";
+import { closeRailPanel, enterFocusMode } from "./wiki-pane-toggle.ts";
 import { enterView, viewIsLive } from "./wiki-pane-view.ts";
 import { railLanguage } from "./wiki-rail-lens.ts";
 import {
   kontrollOffered,
+  ovDraft,
+  QUIZ_GROUP_BYS,
   QUIZ_PARAM,
   QUIZ_VERDICTS,
+  quizGroups,
   quizList,
   quizPaneHtml,
   quizRailLinkHtml,
@@ -27,6 +30,7 @@ import {
   questionKey,
   type QuizBody,
   type QuizFetchState,
+  type QuizGroupBy,
   type QuizMode,
   type QuizQuestionView,
   type QuizSaveState,
@@ -95,11 +99,22 @@ let generation = 0;
 const CONFIRMING_GROUP = "fag";
 
 const SCORE_KEY = (wiki: string) => `muninn.wiki.quiz.${wiki}`;
+/** D14: a draft's Øv picks, apart from the confirmed score, so a later
+ *  confirmed round is never mixed with draft results. */
+const DRAFT_SCORE_KEY = (wiki: string) => `muninn.wiki.quizDraftScore.${wiki}`;
 
-/** Øv's picks for this wiki, by question key: the score is in this browser only (D7). */
-function readOvPicks(): Record<string, number> {
+/** One Øv score in localStorage, by question key (D7). Held in memory too, so a
+ *  refused storage write still applies in this tab; another tab's write drops
+ *  it (the `storage` listener in {@link initQuiz}). `refused`: the last write
+ *  threw, so the held picks are newer than the store. */
+type ScoreStore = { key: (wiki: string) => string; held: { wiki: string; picks: Record<string, number> } | null; refused: boolean };
+const confirmedScore: ScoreStore = { key: SCORE_KEY, held: null, refused: false };
+const draftScore: ScoreStore = { key: DRAFT_SCORE_KEY, held: null, refused: false };
+const scoreFor = (q: QuizQuestionView) => (ovDraft(q) ? draftScore : confirmedScore);
+
+function readOvPicks(store: ScoreStore): Record<string, number> {
   try {
-    const raw = JSON.parse(localStore()?.getItem(SCORE_KEY(deps.WIKI())) ?? "null") as unknown;
+    const raw = JSON.parse(localStore()?.getItem(store.key(deps.WIKI())) ?? "null") as unknown;
     if (!raw || typeof raw !== "object") return {};
     const out: Record<string, number> = {};
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (Number.isInteger(v) && (v as number) >= 0) out[k] = v as number;
@@ -108,30 +123,68 @@ function readOvPicks(): Record<string, number> {
     return {};
   }
 }
-/** Held in memory too, so a refused storage write still applies in this tab.
- *  Another tab's write drops it (the `storage` listener in {@link initQuiz}). */
-let ovHeld: { wiki: string; picks: Record<string, number> } | null = null;
-/** The last storage write threw: the held picks are newer than the store. */
-let ovWriteRefused = false;
-function ovPicks(): Record<string, number> {
-  if (ovHeld?.wiki !== deps.WIKI()) ovHeld = { wiki: deps.WIKI(), picks: readOvPicks() };
-  return ovHeld.picks;
+function ovPicks(store: ScoreStore): Record<string, number> {
+  if (store.held?.wiki !== deps.WIKI()) store.held = { wiki: deps.WIKI(), picks: readOvPicks(store) };
+  return store.held.picks;
 }
 /** One pick, merged into what the store holds now, so another tab's picks survive. */
-function setOvPick(key: string, n: number): void {
-  const base = ovWriteRefused || !localStore() ? ovPicks() : readOvPicks();
-  writeOvPicks({ ...base, [key]: n });
+function setOvPick(store: ScoreStore, key: string, n: number): void {
+  const base = store.refused || !localStore() ? ovPicks(store) : readOvPicks(store);
+  writeOvPicks(store, { ...base, [key]: n });
 }
-function writeOvPicks(next: Record<string, number>): void {
-  ovHeld = { wiki: deps.WIKI(), picks: next };
-  ovWriteRefused = false;
+function writeOvPicks(store: ScoreStore, next: Record<string, number>): void {
+  store.held = { wiki: deps.WIKI(), picks: next };
+  store.refused = false;
   try {
-    if (Object.keys(next).length === 0) localStore()?.removeItem(SCORE_KEY(deps.WIKI()));
-    else localStore()?.setItem(SCORE_KEY(deps.WIKI()), JSON.stringify(next));
+    if (Object.keys(next).length === 0) localStore()?.removeItem(store.key(deps.WIKI()));
+    else localStore()?.setItem(store.key(deps.WIKI()), JSON.stringify(next));
   } catch {
-    ovWriteRefused = true; /* kept in memory for this tab */
+    store.refused = true; /* kept in memory for this tab */
   }
 }
+/** Øv's picks for the questions of `qs`, each from its own store. */
+function ovPicksFor(qs: readonly QuizQuestionView[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const q of qs) {
+    const p = ovPicks(scoreFor(q))[questionKey(q)];
+    if (p !== undefined) out[questionKey(q)] = p;
+  }
+  return out;
+}
+
+/** D14's two list preferences, for every wiki: Kontroll's grouping and whether a
+ *  member's Øv takes in the drafts. Versioned keys; anything but a known value
+ *  is the default (Tema, drafts on), and a refused write still holds in this tab. */
+const GROUP_BY_KEY = "muninn.wiki.quizGroupBy.v1";
+const DRAFTS_KEY = "muninn.wiki.quizDrafts.v1";
+let prefs: { groupBy: QuizGroupBy; drafts: boolean } | null = null;
+function listPrefs(): { groupBy: QuizGroupBy; drafts: boolean } {
+  if (prefs) return prefs;
+  let groupBy: QuizGroupBy = "tema";
+  let drafts = true;
+  try {
+    const g = localStore()?.getItem(GROUP_BY_KEY);
+    if ((QUIZ_GROUP_BYS as readonly (string | null | undefined)[]).includes(g)) groupBy = g as QuizGroupBy;
+    drafts = localStore()?.getItem(DRAFTS_KEY) !== "off";
+  } catch {
+    /* defaults */
+  }
+  return (prefs = { groupBy, drafts });
+}
+function setListPref(next: Partial<{ groupBy: QuizGroupBy; drafts: boolean }>): void {
+  prefs = { ...listPrefs(), ...next };
+  try {
+    if (prefs.groupBy === "tema") localStore()?.removeItem(GROUP_BY_KEY);
+    else localStore()?.setItem(GROUP_BY_KEY, prefs.groupBy);
+    if (prefs.drafts) localStore()?.removeItem(DRAFTS_KEY);
+    else localStore()?.setItem(DRAFTS_KEY, "off");
+  } catch {
+    /* kept in memory for this tab */
+  }
+}
+/** Kontroll's groups the viewer opened or closed by hand, by group key. The
+ *  group the current question moves into is open again (see {@link moveTo}). */
+let groupOpen: Record<string, boolean> = {};
 
 /** From each listing: does this wiki have a quiz bank? */
 export function setQuizListing(on: boolean): void {
@@ -147,6 +200,7 @@ export function setQuizListing(on: boolean): void {
     rowSaves = {};
     chains = {};
     edits = {};
+    groupOpen = {};
     generation++;
   }
   listing = { wiki: deps.WIKI(), on };
@@ -389,7 +443,22 @@ function modeFor(state: QuizFetchState): QuizMode {
 }
 
 /** The quiz control's own attributes: a focused one is found again after a repaint. */
-const FOCUS_ATTRS = ["data-quiz-comment", "data-quiz-save", "data-quiz-verdict", "data-quiz-pick", "data-quiz-step", "data-quiz-go", "data-quiz-mode", "data-quiz-restart", "data-quiz-retry"];
+const FOCUS_ATTRS = [
+  "data-quiz-comment",
+  "data-quiz-save",
+  "data-quiz-verdict",
+  "data-quiz-pick",
+  "data-quiz-step",
+  "data-quiz-go",
+  "data-quiz-mode",
+  "data-quiz-restart",
+  "data-quiz-retry",
+  "data-quiz-group-by",
+  "data-quiz-drafts",
+  "data-quiz-group",
+];
+/** An attribute value inside a `[attr="…"]` selector: a group key is a topic, free text. */
+const attrValue = (v: string) => v.replace(/["\\]/g, "\\$&");
 
 /** Where focus was in `wrap`, found again after a repaint: a quiz control by its
  *  own attribute; a link (source, «Hviler på») by its `href`, the dev note's
@@ -401,7 +470,7 @@ function focusedControl(wrap: HTMLElement): FocusMark | null {
   const a = document.activeElement;
   if (!(a instanceof HTMLElement) || !wrap.contains(a)) return null;
   const attr = FOCUS_ATTRS.find((n) => a.hasAttribute(n));
-  if (attr) return { sel: `[${attr}="${a.getAttribute(attr) ?? ""}"]`, nth: 0 };
+  if (attr) return { sel: `[${attr}="${attrValue(a.getAttribute(attr) ?? "")}"]`, nth: 0 };
   const href = a.getAttribute("href");
   const sel = a instanceof HTMLAnchorElement && href !== null ? `a[href="${href.replace(/["\\]/g, "\\$&")}"]` : a.tagName === "SUMMARY" ? "summary" : "";
   return { sel, nth: sel ? Array.from(wrap.querySelectorAll(sel)).indexOf(a) : 0 };
@@ -421,7 +490,7 @@ function restoreFocus(wrap: HTMLElement, mark: FocusMark): void {
     wrap.querySelector<HTMLElement>(".wiki-quiz-card h2") ??
     wrap.querySelector<HTMLElement>("#wikiQuizPage h1");
   if (!target) return;
-  if (!target.matches("button, textarea, a[href], [tabindex]")) target.setAttribute("tabindex", "-1");
+  if (!target.matches("button, textarea, select, input, summary, a[href], [tabindex]")) target.setAttribute("tabindex", "-1");
   target.focus({ preventScroll: true });
 }
 
@@ -445,11 +514,15 @@ function paint(): void {
   const state = currentState();
   const m = modeFor(state);
   const focusMark = focusedControl(wrap);
+  const { groupBy, drafts } = listPrefs();
   wrap.innerHTML = quizPaneHtml(state, {
     lang: railLanguage(),
     mode: m,
     at,
-    picked: m === "ov" ? ovPicks() : kontrollPicked,
+    picked: m === "ov" ? ovPicksFor(list()) : kontrollPicked,
+    groupBy,
+    drafts,
+    groupOpen,
     verdicts,
     comments,
     savedComments: savedComments(),
@@ -472,7 +545,11 @@ export function renderQuiz(): void {
   closeRailPanel();
   deps.applyPendingPages();
   if (!document.getElementById("articleWrap")) return;
+  // D14: the quiz opens full page, once per visit: a re-render of the quiz on
+  // screen (a listing reload) leaves a focus mode the reader left alone.
+  const entering = !shown();
   open = { view: enterView("quiz") };
+  if (entering) enterFocusMode();
   const conn = document.getElementById("connBody");
   if (conn) conn.innerHTML = "";
   deps.renderList();
@@ -483,7 +560,31 @@ export function renderQuiz(): void {
 function list() {
   const state = currentState();
   if (state.kind !== "body" || state.body.state !== "ok") return [];
-  return quizList(state.body.questions, modeFor(state));
+  return quizList(state.body, modeFor(state), listPrefs());
+}
+
+/** Show question `n` of the list (or the summary): the group it moves into opens again. */
+function moveTo(n: number): void {
+  at = n;
+  const q = list()[n];
+  if (!q) return;
+  const state = currentState();
+  // Kontroll's groups only: a step in Øv never undoes a group set by hand there.
+  if (state.kind !== "body" || state.body.state !== "ok" || modeFor(state) !== "kontroll") return;
+  const g = quizGroups(state.body.questions.filter((x) => x.kontroll), listPrefs().groupBy).find((x) => x.questions.includes(q));
+  if (g) delete groupOpen[g.key];
+}
+
+/** Change a list preference, keeping the current question when it is still in
+ *  the list (else the first); the summary stays the summary. */
+function changeList(next: Partial<{ groupBy: QuizGroupBy; drafts: boolean }>): void {
+  const before = list();
+  const cur = before[at];
+  setListPref(next);
+  groupOpen = {};
+  const after = list();
+  at = cur ? Math.max(0, after.indexOf(cur)) : at >= before.length ? after.length : 0;
+  paint();
 }
 
 /** The quiz's own clicks. True when the click was one of them. */
@@ -504,15 +605,26 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     paint();
     return true;
   }
+  // D14: a group's summary opens or closes it, and the repaint keeps that.
+  const group = target.closest<HTMLElement>("[data-quiz-group]");
+  if (group) {
+    e.preventDefault();
+    const key = group.getAttribute("data-quiz-group") ?? "";
+    groupOpen = { ...groupOpen, [key]: !group.parentElement?.hasAttribute("open") };
+    paint();
+    return true;
+  }
+  // The select and the toggle act on their `input` event (handleQuizInput); their clicks are theirs.
+  if (target.closest("[data-quiz-group-by], .wiki-quiz-drafts")) return true;
   const go = target.closest<HTMLElement>("[data-quiz-go]");
   if (go) {
-    at = Number(go.getAttribute("data-quiz-go")) || 0;
+    moveTo(Number(go.getAttribute("data-quiz-go")) || 0);
     paint();
     return true;
   }
   const step = target.closest<HTMLElement>("[data-quiz-step]");
   if (step && !(step as HTMLButtonElement).disabled) {
-    at = Math.max(0, Math.min(list().length, at + Number(step.getAttribute("data-quiz-step"))));
+    moveTo(Math.max(0, Math.min(list().length, at + Number(step.getAttribute("data-quiz-step")))));
     paint();
     document.getElementById("articleWrap")?.scrollTo?.(0, 0);
     return true;
@@ -526,7 +638,7 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     // again is nothing: it is stored, or the latest click of a pending chain;
     // after a network error it sends again (K2u, I6).
     if (modeFor(currentState()) === "kontroll" && kontrollPicked[questionKey(q)] === n && !(q.fagDecides && storedUnknown(questionKey(q)))) return true;
-    if (modeFor(currentState()) === "ov") setOvPick(questionKey(q), n);
+    if (modeFor(currentState()) === "ov") setOvPick(scoreFor(q), questionKey(q), n);
     else kontrollPicked = { ...kontrollPicked, [questionKey(q)]: n };
     paint();
     // A «fag must decide» pick in Kontroll is the answer itself: saved at once (D8).
@@ -554,7 +666,10 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
     return true;
   }
   if (target.closest("[data-quiz-restart]")) {
-    writeOvPicks({});
+    // The round's stores: the confirmed score, and the drafts' when they were in it.
+    const round = list();
+    writeOvPicks(confirmedScore, {});
+    if (round.some(ovDraft)) writeOvPicks(draftScore, {});
     at = 0;
     paint();
     return true;
@@ -572,6 +687,16 @@ export function handleQuizClick(target: HTMLElement, e: MouseEvent): boolean {
  *  the verdict or by «Save the comment», which appears once it differs from the
  *  saved one. The save line is updated in place so the textarea keeps focus. */
 export function handleQuizInput(target: HTMLElement): boolean {
+  // D14: «Grupper etter» and «Ta med utkast».
+  if (target.matches?.("#wikiQuizPage [data-quiz-group-by]")) {
+    const v = (target as HTMLSelectElement).value;
+    if ((QUIZ_GROUP_BYS as readonly string[]).includes(v)) changeList({ groupBy: v as QuizGroupBy });
+    return true;
+  }
+  if (target.matches?.("#wikiQuizPage [data-quiz-drafts]")) {
+    changeList({ drafts: (target as HTMLInputElement).checked });
+    return true;
+  }
   if (!target.matches?.("#wikiQuizPage [data-quiz-comment]")) return false;
   const q = list()[at];
   if (!q) return true;
@@ -600,9 +725,12 @@ export function initQuiz(d: QuizDeps): void {
   storageListening = true;
   // Another tab's pick or «Start på nytt»: drop the held picks and repaint.
   window.addEventListener("storage", (e) => {
-    if (e.key !== null && e.key !== SCORE_KEY(deps.WIKI())) return;
-    ovHeld = null;
-    ovWriteRefused = false;
+    const stores = [confirmedScore, draftScore].filter((s) => e.key === null || e.key === s.key(deps.WIKI()));
+    if (stores.length === 0) return;
+    for (const s of stores) {
+      s.held = null;
+      s.refused = false;
+    }
     if (shown() && modeFor(currentState()) === "ov") paint();
   });
 }
@@ -624,6 +752,10 @@ export function resetQuizForTest(): void {
   chains = {};
   edits = {};
   generation++;
-  ovHeld = null;
-  ovWriteRefused = false;
+  for (const s of [confirmedScore, draftScore]) {
+    s.held = null;
+    s.refused = false;
+  }
+  prefs = null;
+  groupOpen = {};
 }

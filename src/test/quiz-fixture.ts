@@ -24,6 +24,9 @@ export interface QuizBlockOpts {
   question?: string;
   codeNote?: string;
   extra?: string;
+  /** Defaults: `Harbour`, `utdatert` (the quote below is the one utdatert needs). */
+  topic?: string;
+  confluenceStatus?: "stemmer" | "utdatert" | "uenig med koden" | "ikke omtalt";
 }
 
 /** One fenced `quiz` block. */
@@ -32,7 +35,7 @@ export function quizBlock(o: QuizBlockOpts): string {
   return [
     "```quiz",
     `id: ${o.id}`,
-    "topic: Harbour",
+    `topic: ${o.topic ?? "Harbour"}`,
     `audience: ${o.audience ?? "fag"}`,
     `question: ${o.question ?? "Which fee does a ferry pay for a four-hour stay?"}`,
     "options:",
@@ -45,7 +48,7 @@ export function quizBlock(o: QuizBlockOpts): string {
     "",
     "  Cargo ships always pay the full fee.",
     "confluence:",
-    "  status: utdatert",
+    `  status: ${o.confluenceStatus ?? "utdatert"}`,
     "  quote: ferries pay the full fee",
     "  note: The older page predates the short-stay rule.",
     "sources:",
