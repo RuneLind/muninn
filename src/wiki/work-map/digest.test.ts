@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TouchRecord } from "../git-dates.ts";
 import type { WorkThread } from "../work-focus.ts";
-import { activePages, buildWorkMapDigest, cleanSessionTitle, parseLogEntries, type DigestInput, type DigestPage } from "./digest.ts";
+import { activePages, buildWorkMapDigest, WORK_MAP_SYSTEM_PROMPT, cleanSessionTitle, parseLogEntries, type DigestInput, type DigestPage } from "./digest.ts";
 import { WORK_MAP_VERSION, type WorkMap } from "./schema.ts";
 
 const NOW = Date.parse("2026-10-20T12:00:00Z");
@@ -161,6 +161,16 @@ describe("buildWorkMapDigest", () => {
     };
     const d = buildWorkMapDigest(fixture({ previous }));
     expect(d.text).toContain("## The previous map (2026-10-19) — keep an id while its pages overlap\nrail: Rail grouping (groups) — pages [p1] +1 not active now");
+    // Effort-names P2: an authored name is marked, with the proposal Keep turned down.
+    const labelled = buildWorkMapDigest(fixture({ previous, labels: new Map([["rail", { name: "Rail work", declined: "Rail and more" }]]) }));
+    expect(labelled.text).toContain("\nrail: Rail work (authored) (groups) — pages [p1] +1 not active now declined: «Rail and more»");
+    const plain = buildWorkMapDigest(fixture({ previous, labels: new Map([["rail", { name: "Rail work" }]]) }));
+    expect(plain.text).toContain("\nrail: Rail work (authored) (groups) — pages [p1] +1 not active now");
+    expect(plain.text).not.toContain("declined:");
+  });
+
+  test("the prompt says what (authored) and declined mean", () => {
+    expect(WORK_MAP_SYSTEM_PROMPT).toContain("An effort marked (authored) in the previous map has a name the owner chose: keep it in name. Never propose a name the line shows as declined: «…».");
   });
 });
 

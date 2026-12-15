@@ -6,6 +6,8 @@
  */
 
 import { isImplausibleFutureDate } from "../core/wiki-filter.ts";
+import { SERIES_DATE_RANK } from "../core/wiki-groups.ts";
+import { normalizeRel } from "../core/wiki-nav.ts";
 
 const OSLO_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Oslo", year: "numeric", month: "2-digit", day: "2-digit" });
 /** `YYYY-MM-DD` of `ms` in Europe/Oslo: the day key of an effort's `daily`. */
@@ -130,4 +132,96 @@ export function pageNewestMs(p: DatedPage, now: number = Date.now()): number {
  *  real post-run date implausible. */
 export function pageNewerThanRun(p: DatedPage, runAtMs: number, now: number = Date.now()): boolean {
   return p.gitDirty === true || pageNewestMs(p, Math.max(now, runAtMs)) > runAtMs;
+}
+
+// ── The effort's head page (plan muninn-wiki-effort-names, P2) ─────────────
+// An authored effort name lives on one page that declares the effort, in
+// `effort_label:` (and the turned-down proposal in `effort_label_declined:`).
+// Every reader (the join, the run and lint) picks that page through
+// {@link effortHead}, so they never disagree about which label wins. A label
+// counts for the effort its page declares now (plan D3): a re-declared head
+// page takes its name to the new effort.
+
+/** The listing fields {@link effortHead} and {@link effortHeadOrder} read. */
+export interface EffortHeadPage {
+  relPath: string;
+  effort?: string;
+  effortLabel?: string;
+  effortLabelDeclined?: string;
+  status_date?: string;
+  gitTouchedMs?: number;
+  mtimeMs?: number;
+}
+
+const UTC_DAY_MS = 86_400_000;
+
+function headKey(p: EffortHeadPage): { day: number; rank: number; ms: number } {
+  if (p.status_date && /^\d{4}-\d{2}-\d{2}$/.test(p.status_date)) {
+    const ms = Date.parse(p.status_date + "T00:00:00Z");
+    if (Number.isFinite(ms)) return { day: ms, rank: SERIES_DATE_RANK.asserted, ms };
+  }
+  for (const [ms, rank] of [
+    [p.gitTouchedMs, SERIES_DATE_RANK.git],
+    [p.mtimeMs, SERIES_DATE_RANK.mtime],
+  ] as const) {
+    if (typeof ms === "number" && Number.isFinite(ms)) return { day: Math.floor(ms / UTC_DAY_MS) * UTC_DAY_MS, rank, ms };
+  }
+  return { day: 0, rank: SERIES_DATE_RANK.none, ms: 0 };
+}
+
+/**
+ * Newest first, on `seriesDateSignal`'s rungs (`status_date`, else git touch,
+ * else mtime) but in UTC and by code unit, so a browser in Oslo and a server
+ * in UTC order the same pair the same way: the UTC day, then the rung, then the
+ * raw milliseconds, then `normalizeRel(relPath)` ascending.
+ */
+export function effortHeadOrder(a: EffortHeadPage, b: EffortHeadPage): number {
+  const ka = headKey(a);
+  const kb = headKey(b);
+  if (kb.day !== ka.day) return kb.day - ka.day;
+  if (kb.rank !== ka.rank) return kb.rank - ka.rank;
+  if (kb.ms !== ka.ms) return kb.ms - ka.ms;
+  const ra = normalizeRel(a.relPath);
+  const rb = normalizeRel(b.relPath);
+  return ra < rb ? -1 : ra > rb ? 1 : 0;
+}
+
+/**
+ * The head page of effort `id`: the newest ({@link effortHeadOrder}) page that
+ * declares `id` and carries `effort_label:`. Culled pages count.
+ */
+export function effortHead<T extends EffortHeadPage>(pages: readonly T[], id: string): T | undefined {
+  let best: T | undefined;
+  for (const p of pages) {
+    if (!p.effortLabel || declaredEffortOf(p) !== id) continue;
+    if (!best || effortHeadOrder(p, best) < 0) best = p;
+  }
+  return best;
+}
+
+/** Two effort names are the same when they differ only in case and spacing.
+ *  Here, not in `normalize.ts`, so the reader's join can read it without zod. */
+export function sameEffortName(a: string, b: string): boolean {
+  const key = (s: string) => s.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+  return key(a) === key(b);
+}
+
+/** An effort's live authored name, as the run reads it. */
+export interface EffortLabel {
+  name: string;
+  declined?: string;
+}
+
+/** {@link effortHead} for every declared effort at once. */
+export function effortLabelsOf(pages: readonly EffortHeadPage[]): Map<string, EffortLabel> {
+  const best = new Map<string, EffortHeadPage>();
+  for (const p of pages) {
+    const id = declaredEffortOf(p);
+    if (id === undefined || !p.effortLabel) continue;
+    const cur = best.get(id);
+    if (!cur || effortHeadOrder(p, cur) < 0) best.set(id, p);
+  }
+  const out = new Map<string, EffortLabel>();
+  for (const [id, p] of best) out.set(id, { name: p.effortLabel!, ...(p.effortLabelDeclined ? { declined: p.effortLabelDeclined } : {}) });
+  return out;
 }

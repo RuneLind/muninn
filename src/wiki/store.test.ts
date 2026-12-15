@@ -2646,6 +2646,56 @@ describe("buildWikiIndex — series", () => {
     expect(index.resolve("Member")!.seriesLabel).toBeUndefined();
   });
 
+  test("reads `effort_label:` and `effort_label_declined:` beside `effort:` (effort-names P2)", async () => {
+    await page("Effort Head", ["effort: alpha", "effort_label:   Alpha work ", "effort_label_declined: Alpha and beta"]);
+    await page("Effort Blank", ["effort: alpha", "effort_label:", "effort_label_declined:   "]);
+    const index = await buildWikiIndex(root);
+    expect(index.resolve("Effort Head")!.effortLabel).toBe("Alpha work");
+    expect(index.resolve("Effort Head")!.effortLabelDeclined).toBe("Alpha and beta");
+    expect(index.resolve("Effort Blank")!.effortLabel).toBeUndefined();
+    expect(index.resolve("Effort Blank")!.effortLabelDeclined).toBeUndefined();
+  });
+
+  test("`effort_label:` reads as YAML reads the written line: a quoted # kept, a trailing comment dropped, a block scalar absent", async () => {
+    await page("Label Quoted", ["effort: alpha", 'effort_label: "Issue #12 fix" # renamed', "effort_label_declined: Alpha and beta # kept 12-15"]);
+    await page("Label Comment", ["effort: alpha", "effort_label: Alpha work   # renamed by hand"]);
+    await page("Label Block", ["effort: alpha", "effort_label: >", "  Alpha", "  work", "effort_label_declined: |-"]);
+    await page("Label Only Comment", ["effort: alpha", "effort_label: # later"]);
+    const index = await buildWikiIndex(root);
+    expect(index.resolve("Label Quoted")!.effortLabel).toBe("Issue #12 fix");
+    expect(index.resolve("Label Quoted")!.effortLabelDeclined).toBe("Alpha and beta");
+    expect(index.resolve("Label Comment")!.effortLabel).toBe("Alpha work");
+    expect(index.resolve("Label Block")!.effortLabel).toBeUndefined();
+    expect(index.resolve("Label Block")!.effortLabelDeclined).toBeUndefined();
+    expect(index.resolve("Label Only Comment")!.effortLabel).toBeUndefined();
+  });
+
+  test("`effort_label:` takes YAML's whole double-quoted escape table and a literal tab", async () => {
+    await page("Label Tab", ["effort: alpha", 'effort_label: "Say \\"hi\\"\tthere" # c']);
+    await page("Label Hex", ["effort: alpha", 'effort_label: "caf\\xe9 \\U0001F600 a\\ b"']);
+    const index = await buildWikiIndex(root);
+    expect(index.resolve("Label Tab")!.effortLabel).toBe('Say "hi"\tthere');
+    expect(index.resolve("Label Hex")!.effortLabel).toBe("café 😀 a b");
+  });
+
+  test("`effort_label:` unescapes a quoted value as YAML does; an indentation indicator or a YAML null is absent", async () => {
+    await page("Label Single Escaped", ["effort: alpha", "effort_label: 'Rune''s effort' # hand-written"]);
+    await page("Label Double Escaped", ["effort: alpha", 'effort_label: "Say \\"hi\\" \\\\ done"']);
+    await page("Label Indent Block", ["effort: alpha", "effort_label: >2", "    Alpha", "effort_label_declined: |+1"]);
+    await page("Label Null", ["effort: alpha", "effort_label: ~", "effort_label_declined: null"]);
+    await page("Label Quoted Null", ["effort: alpha", 'effort_label: "~"', "effort_label_declined: '>2'"]);
+    const index = await buildWikiIndex(root);
+    expect(index.resolve("Label Single Escaped")!.effortLabel).toBe("Rune's effort");
+    expect(index.resolve("Label Double Escaped")!.effortLabel).toBe('Say "hi" \\ done');
+    expect(index.resolve("Label Indent Block")!.effortLabel).toBeUndefined();
+    expect(index.resolve("Label Indent Block")!.effortLabelDeclined).toBeUndefined();
+    expect(index.resolve("Label Null")!.effortLabel).toBeUndefined();
+    expect(index.resolve("Label Null")!.effortLabelDeclined).toBeUndefined();
+    // Quoted, they are strings.
+    expect(index.resolve("Label Quoted Null")!.effortLabel).toBe("~");
+    expect(index.resolve("Label Quoted Null")!.effortLabelDeclined).toBe(">2");
+  });
+
   test("both are trimmed, and a blank value is ABSENT rather than empty", async () => {
     await page("Padded", ["series:    wiki-provenance   ", "series_label:   Wiki provenance  "]);
     await page("Blank", ["series:", "series_label:"]);

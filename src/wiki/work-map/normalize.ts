@@ -21,8 +21,11 @@
  * 10. Put every active page (the digest's id map) that no effort holds into
  *     loose, wherever its member was dropped: schema, step 1, 2, 3, 5 or 8.
  *
- * At the end, a proposal whose name equals the effort's final name ({@link
- * sameEffortName}) is dropped, and `proposedWhy` gets the marker rewrite.
+ * Before step 9, {@link applyAuthoredNames} puts an authored name (effort-names
+ * P2, `effort_label:` on the effort's head page) on the efforts that have one,
+ * keeps their growth baseline and drops a proposal the effort has not grown
+ * into. At the end, a proposal whose name equals the effort's final name
+ * ({@link sameEffortName}) is dropped, and `proposedWhy` gets the marker rewrite.
  *
  * Steps 3 and 7 run again after step 8, since a dropped effort can leave a
  * reference to it. The model is never asked for numbers: step 9 counts them.
@@ -32,9 +35,12 @@ import type { TouchRecord } from "../git-dates.ts";
 import type { WorkEvent } from "../work-focus.ts";
 import { EFFORT_ID_RE, type WorkMap, type WorkMapAnswer, type WorkMapDaily, type WorkMapEffort, type WorkMapRetired } from "./schema.ts";
 
-import { osloDay, roleFromFolder, slugifyEffortId } from "./ids.ts";
+import path from "node:path";
 
-export { osloDay, slugifyEffortId };
+import { normalizeRelPath } from "../rel-path.ts";
+import { osloDay, roleFromFolder, sameEffortName, slugifyEffortId, type EffortLabel } from "./ids.ts";
+
+export { osloDay, sameEffortName, slugifyEffortId };
 
 const DAY = 86_400_000;
 
@@ -47,6 +53,9 @@ export interface DeclaredEfforts {
   previous: Pick<WorkMap, "efforts" | "retired"> | null;
   /** A page's newest `gitTouchedMs` or `workedMs`; 0 when it has neither. */
   lastWorkMs: (relPath: string) => number;
+  /** Effort id → its live authored name (`effortLabelsOf` over the full
+   *  index). Effort-names P2. */
+  labels?: ReadonlyMap<string, EffortLabel>;
 }
 
 /** An effort mid-normalization: page ids are relPaths after step 3. */
@@ -64,6 +73,12 @@ export interface NormalizeContext {
    *  (`WorkEvidence.contributions`); absent ⇒ the event counts alone. */
   sessionOf?: (relPath: string, lastMs: number) => string | undefined;
   declared?: DeclaredEfforts;
+  /** A page's added time (`pageAddedMs`, `now` = the run's start); 0 when it
+   *  has none. Growth and the re-baseline's day set read it (P2). */
+  addedMs?: (relPath: string) => number;
+  /** Every relPath in the index (P2): the day set and the moved-page
+   *  replacement read it. */
+  indexPaths?: ReadonlySet<string>;
 }
 
 export type NormalizedMap = Pick<WorkMap, "summary" | "needsYou" | "themes" | "efforts" | "loose"> & { retired: WorkMapRetired[] };
@@ -193,6 +208,9 @@ export function normalizeWorkMapAnswer(answer: WorkMapAnswer, ctx: NormalizeCont
   const held = new Set([...efforts.flatMap((e) => e.pages.map((p) => p.id)), ...loose]);
   for (const r of ctx.rel.values()) if (!held.has(r)) (held.add(r), loose.push(r));
 
+  // The authored names (effort-names P2): label, baseline, growth, proposals.
+  efforts = applyAuthoredNames(efforts, ctx);
+
   // 9. Daily activity, and the prose sigils. A proposal equal to the final name goes.
   const out: WorkMapEffort[] = efforts.map(({ proposedName, proposedWhy, ...e }) => ({
     ...e,
@@ -228,11 +246,134 @@ export function normalizeWorkMapAnswer(answer: WorkMapAnswer, ctx: NormalizeCont
   };
 }
 
-/** Two effort names are the same when they differ only in case and spacing. */
-export function sameEffortName(a: string, b: string): boolean {
-  const key = (s: string) => s.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
-  return key(a) === key(b);
+const UTC_DAY = 86_400_000;
+const utcDayStart = (ms: number) => Math.floor(ms / UTC_DAY) * UTC_DAY;
+const stemOf = (rel: string) => path.posix.basename(normalizeRelPath(rel)).replace(/\.[^.]+$/, "");
+
+/** `names` without repeats ({@link sameEffortName}), first spelling kept. */
+function distinctNames(names: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const n of names) if (!out.some((o) => sameEffortName(o, n))) out.push(n);
+  return out;
 }
+
+/** The model's aliases plus the former names they do not already hold. */
+function withFormerNames(aliases: readonly string[], former: readonly string[], name: string): string[] {
+  const add = former.filter((n) => !sameEffortName(n, name) && !aliases.some((a) => sameEffortName(a, n)));
+  return add.length ? [...aliases, ...distinctNames(add)] : [...aliases];
+}
+
+/**
+ * Effort-names P2: the authored name on every effort normalize emits (the
+ * model's and step 4's restores alike). An effort is authored when its head
+ * page carries `effort_label:` (`declared.labels`); a label counts for the
+ * effort its page declares now (plan D3).
+ *
+ * - `name` and `authoredName` are the label; `authoredDeclined` is the
+ *   declined value the run saw.
+ * - RE-BASELINE when the label or the declined value differs from the
+ *   previous map's for this id (or the previous map holds it unauthored or
+ *   not at all): `authoredPages` = tonight's pages + every index page that
+ *   declares the id, `authoredAtMs` = now, `authoredDayPages` = every other
+ *   index page added on this UTC day before now. The previous name joins
+ *   `formerNames` (newest first, at most 3, never the label).
+ * - Otherwise the four carry from the previous map; an `authoredPages` entry
+ *   the index no longer holds is replaced by every page with its file stem
+ *   that declares the id or that the effort holds tonight.
+ * - GREW: the effort holds a page outside `authoredPages` ∪ `authoredDayPages`
+ *   that declares the id or was added on or after `authoredAtMs`'s UTC day.
+ *   Without growth any proposal goes. With growth, a proposal equal to the
+ *   label or the declined value goes, and an effort left with none carries
+ *   the previous map's proposal unless that one equals either.
+ * An unauthored effort stores no authored fields; `formerNames` carries, and
+ * joins `aliases` either way. An effort that lost its label (removed, or its
+ * head page re-declared elsewhere) adds that label to `formerNames`, unless the
+ * run kept it as the name (the digest shows it unmarked as the previous name).
+ */
+export function applyAuthoredNames(efforts: NormalEffort[], ctx: NormalizeContext): NormalEffort[] {
+  const d = ctx.declared;
+  if (!d) return efforts;
+  const key = normalizeRelPath;
+  const prevById = new Map((d.previous?.efforts ?? []).map((e) => [e.id, e]));
+  const declaredBy = new Map<string, string[]>();
+  for (const [rel, slug] of d.pages) declaredBy.set(slug, [...(declaredBy.get(slug) ?? []), rel]);
+  const indexKeys = ctx.indexPaths ? new Set([...ctx.indexPaths].map(key)) : undefined;
+
+  return efforts.map((e) => {
+    const prev = prevById.get(e.id);
+    const former = prev?.formerNames ?? [];
+    const label = d.labels?.get(e.id);
+    if (!label) {
+      // A label this effort lost stays findable by the name it had.
+      const kept = distinctNames(prev?.authoredName !== undefined ? [prev.authoredName, ...former] : former)
+        .filter((n) => !sameEffortName(n, e.name))
+        .slice(0, 3);
+      return kept.length ? { ...e, aliases: withFormerNames(e.aliases, kept, e.name), formerNames: kept } : e;
+    }
+
+    const declaredHere = declaredBy.get(e.id) ?? [];
+    const tonight = e.pages.map((p) => p.id);
+    const rebase =
+      prev?.authoredName === undefined || prev.authoredName !== label.name || (prev.authoredDeclined ?? "") !== (label.declined ?? "");
+    let authoredPages: string[];
+    let authoredAtMs: number;
+    let authoredDayPages: string[];
+    let formerNames: string[];
+    if (rebase) {
+      authoredAtMs = ctx.nowMs;
+      authoredPages = [...new Map([...tonight, ...declaredHere].map((r) => [key(r), r])).values()];
+      const base = new Set(authoredPages.map(key));
+      const dayStart = utcDayStart(ctx.nowMs);
+      authoredDayPages =
+        ctx.addedMs && ctx.indexPaths
+          ? [...ctx.indexPaths].filter((r) => {
+              const added = ctx.addedMs!(r);
+              return added >= dayStart && added <= ctx.nowMs && !base.has(key(r));
+            })
+          : [];
+      formerNames = prev && !sameEffortName(prev.name, label.name) ? [prev.name, ...former] : [...former];
+    } else {
+      authoredAtMs = prev!.authoredAtMs ?? ctx.nowMs;
+      authoredDayPages = prev!.authoredDayPages ?? [];
+      formerNames = [...former];
+      // A page the index no longer holds was moved or deleted: every page with
+      // its stem that declares the id or sits in the effort tonight takes its place.
+      const candidates = [...tonight, ...declaredHere];
+      const replaced = (prev!.authoredPages ?? []).flatMap((r) =>
+        !indexKeys || indexKeys.has(key(r)) ? [r] : candidates.filter((c) => stemOf(c) === stemOf(r)),
+      );
+      authoredPages = [...new Map(replaced.map((r) => [key(r), r])).values()];
+    }
+    formerNames = distinctNames(formerNames).filter((n) => !sameEffortName(n, label.name)).slice(0, 3);
+
+    const base = new Set([...authoredPages, ...authoredDayPages].map(key));
+    const since = utcDayStart(authoredAtMs);
+    const grew = tonight.some((r) => !base.has(key(r)) && (d.pages.get(r) === e.id || (ctx.addedMs?.(r) ?? 0) >= since));
+    const blocked = (n: string) => sameEffortName(n, label.name) || (label.declined !== undefined && sameEffortName(n, label.declined));
+    const { proposedName: _n, proposedWhy: _w, ...rest } = e;
+    let proposal: Pick<NormalEffort, "proposedName" | "proposedWhy"> = {};
+    if (grew) {
+      if (e.proposedName !== undefined && !blocked(e.proposedName)) {
+        proposal = { proposedName: e.proposedName, ...(e.proposedWhy !== undefined ? { proposedWhy: e.proposedWhy } : {}) };
+      } else if (prev?.proposedName !== undefined && !blocked(prev.proposedName)) {
+        proposal = { proposedName: prev.proposedName, ...(prev.proposedWhy !== undefined ? { proposedWhy: prev.proposedWhy } : {}) };
+      }
+    }
+    return {
+      ...rest,
+      name: label.name,
+      aliases: withFormerNames(e.aliases, formerNames, label.name),
+      ...proposal,
+      authoredName: label.name,
+      ...(label.declined !== undefined ? { authoredDeclined: label.declined } : {}),
+      authoredPages,
+      authoredAtMs,
+      authoredDayPages,
+      ...(formerNames.length ? { formerNames } : {}),
+    };
+  });
+}
+
 
 /**
  * The pages each declared slug takes tonight, in active-set order: every page

@@ -23,6 +23,7 @@ export const LINT_LABELS: Record<LintCheck, string> = {
   "role-key": "Lane roles and question targets outside roleKeys",
   "case-board-labels": "<CaseBoard labels=> entries that name no case status",
   "effort-unknown": "effort: values that name no effort in the work map",
+  "effort-label": "effort_label: values no effort reads (a second label, no effort:, or another effort's name)",
   "log-kind": "log.md entries whose kind is outside logKinds",
   "plan-not-folded": "Shipped plans that name no durable page (folded_into)",
   "cross-page-id-unlinked": "Ids another page defines, named with no link to it",

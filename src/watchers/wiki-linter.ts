@@ -46,6 +46,7 @@ const CHECK_SUMMARY: Record<LintCheck, { one: string; many: string }> = {
   "role-key": { one: "unknown role key", many: "unknown role keys" },
   "case-board-labels": { one: "unusable CaseBoard label", many: "unusable CaseBoard labels" },
   "effort-unknown": { one: "unknown declared effort", many: "unknown declared efforts" },
+  "effort-label": { one: "misplaced effort label", many: "misplaced effort labels" },
   "log-kind": { one: "log entry with an unlisted kind", many: "log entries with an unlisted kind" },
   "plan-not-folded": { one: "shipped plan that names no durable page", many: "shipped plans that name no durable page" },
   "cross-page-id-unlinked": { one: "id from another page with no link to it", many: "ids from another page with no link to them" },

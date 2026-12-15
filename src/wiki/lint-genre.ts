@@ -34,7 +34,7 @@ import { WIKILINK_WITH_LABEL_RE, wikiLinkText } from "./decision-text.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
 import { isPictureScopePage } from "./lint-drift.ts";
 import type { LoadedPageFiles } from "./lint-components.ts";
-import { parseFrontmatter, readCommentedScalar, splitInlineArray, stripFrontmatter, type WikiPageMeta } from "./store.ts";
+import { parseFrontmatter, readCommentedScalar, splitInlineArray, stripFrontmatter, writtenValue, type WikiPageMeta } from "./store.ts";
 import type { LintFinding } from "./lint.ts";
 
 export const GENRE_LINT_CHECKS = ["genre-missing", "genre-picture"] as const;
@@ -269,18 +269,6 @@ function accepts(genre: Exclude<Genre, "none">, planStatus: string | undefined, 
 }
 
 export type GenrePageRef = Pick<WikiPageMeta, "relPath" | "plan_status" | "followups"> & { culled?: boolean };
-
-/** The value of the last top-level `key:` line that has one, as written: the
- *  parser's own last-wins rule, before its unquote loses whether a `#` sat
- *  inside quotes. */
-function writtenValue(frontmatter: string, key: string): string | undefined {
-  let v: string | undefined;
-  for (const line of frontmatter.split("\n")) {
-    const m = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line.replace(/\r$/, ""));
-    if (m && m[1] === key && m[2]!.trim()) v = m[2]!.trim();
-  }
-  return v;
-}
 
 export function checkGenre(page: GenrePageRef, rawContent: string, files?: LoadedPageFiles): LintFinding[] {
   if (!isGenreScope(page)) return [];

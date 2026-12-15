@@ -81,6 +81,13 @@ describe("the ARBEIDET line (D2)", () => {
     expect((l.match(/ sess"/g) ?? []).length).toBe(2);
   });
 
+  test("a hand-written effort_label: is the line's name at once (effort-names P2)", () => {
+    const pages = [page("plans/b.mdx", "Beta", { effort: "prod", effortLabel: "Drift og prod" } as Partial<WikiListing>), PAGES[1]!, PAGES[2]!];
+    const l = line(headCardHtml(input({ pages })));
+    expect(text(l)).toStartWith("ARBEIDET Drift og prod ·");
+    expect(l).toContain('aria-label="Innsats: Drift og prod"');
+  });
+
   test("an en wiki: the English line, the day as written", () => {
     const l = text(line(headCardHtml(input({ lang: "en" }))));
     expect(l).toContain(`EFFORT Prod · cooling · last worked ${ago(2)} · 3 pages`);

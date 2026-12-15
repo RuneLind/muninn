@@ -437,6 +437,9 @@ test("the REAL writer behind a series join and a /plans flip produces a metadata
   expect(classifyPageChange(before, changed("series", "wiki-provenance"))).toBe("metadata-only");
   expect(classifyPageChange(before, changed("plan_status", "shipped"))).toBe("metadata-only");
   expect(classifyPageChange(before, changed("title", "B"))).toBe("edit");
+  // Effort-names P2: Rename and Keep write the effort's name, not the page.
+  expect(classifyPageChange(before, changed("effort_label", "Alpha work"))).toBe("metadata-only");
+  expect(classifyPageChange(before, changed("effort_label_declined", "Alpha and beta"))).toBe("metadata-only");
 });
 
 test("classifyPageChange: an unterminated fence is not a frontmatter block", () => {

@@ -5,6 +5,7 @@
  * `schema.ts`; this file is its test.
  */
 import { describe, expect, test } from "bun:test";
+import { readMapFile } from "./map-file.ts";
 import { normalizeWorkMapAnswer, type NormalizeContext } from "./normalize.ts";
 import * as schema from "./schema.ts";
 import { WORK_MAP_VERSION, workMapAnswerSchema, workMapSchema } from "./schema.ts";
@@ -215,6 +216,26 @@ describe("work map answer schema, state space", () => {
     const back = schema.parseWorkMap(JSON.stringify(map!.data));
     expect(back?.efforts[0]).toMatchObject({ proposedName: "Alpha and beta", proposedWhy: "w" });
     expect("proposedName" in back!.efforts[1]!).toBe(false);
+  });
+
+  test("each authored-name field (effort-names P2) survives readMapFile; a map without them still reads", () => {
+    const authored = {
+      authoredName: "Alpha work",
+      authoredDeclined: "Alpha and beta",
+      authoredPages: ["plans/alpha.mdx"],
+      authoredAtMs: 1_700_000_000_000,
+      authoredDayPages: ["blogs/x.mdx"],
+      formerNames: ["Alpha old"],
+    };
+    const { map } = stored(fixture());
+    const data = map!.data as { efforts: Record<string, unknown>[] };
+    for (const [k, v] of Object.entries(authored)) {
+      const one = { ...data, efforts: [{ ...data.efforts[0]!, [k]: v }, ...data.efforts.slice(1)] };
+      const back = readMapFile(JSON.stringify(one));
+      expect(back?.kind === "work" ? (back.map.efforts[0] as Record<string, unknown>)[k] : "unread").toEqual(v);
+    }
+    const back = readMapFile(JSON.stringify(data));
+    expect(back?.kind === "work" ? "authoredName" in back.map.efforts[0]! : "unread").toBe(false);
   });
 
   test("efforts: [] is accepted; a non-empty efforts with no valid member rejects", () => {

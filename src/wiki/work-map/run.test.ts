@@ -145,6 +145,63 @@ describe("startWorkMapRun", () => {
     expect(parseWorkMap(writes[0]!.content)!.efforts[0]!.daily).toEqual([{ day: "2026-10-18", commits: 0, sessions: 1 }]);
   });
 
+  test("effort-names P2: an authored, grown effort keeps its proposal on a night the model omits it", async () => {
+    const labelled = [
+      { ...pages[0]!, effort: "alpha", effortLabel: "Alpha work" },
+      pages[1]!,
+      // Older than a and b, so the digest numbers it p3.
+      { relPath: "plans/c.mdx", title: "C", type: "plan", workedMs: NOW - 3 * DAY, aliases: [] },
+    ] as unknown as WikiPageMeta[];
+    let index = { ...fakeIndex, pages: labelled } as unknown as WikiIndex;
+    const answer = (over: Record<string, unknown>, ids = ["p1", "p2"]) =>
+      JSON.stringify({ summary: "", needsYou: [], themes: [], loose: [], efforts: [{ id: "alpha", name: "Model", oneLine: "", state: "active", pages: ids.map((id) => ({ id, role: "plan" })), why: "", confidence: 0.9, next: "", related: [], ...over }] });
+    let now = NOW;
+    let reply = answer({});
+    let stored: string | null = null;
+    const prompts: string[] = [];
+    const { d } = deps({
+      now: () => now,
+      // The sessions answer and the index's work facts move with the run's clock.
+      inputs: {
+        ...warm,
+        sessions: async () => ({ memo: { asOfMs: now } as never, timedOut: false }),
+        rebuildIndex: async () =>
+          ({ ...index, work: { ...fakeIndex.work!, asOfMs: now, sinceMs: now - 8 * DAY }, workedCoverage: { ...fakeIndex.workedCoverage!, asOfMs: now } }) as unknown as WikiIndex,
+      },
+      readText: async (file) => (file.endsWith(".work-map.json") ? stored : null),
+      model: async (req) => {
+        prompts.push(req.prompt);
+        return { text: reply };
+      },
+      write: async (opts) => {
+        stored = opts.content;
+        return { outcome: "written" };
+      },
+    });
+    const run = async () => {
+      const res = await startWorkMapRun("mimir", d).promise;
+      expect(res.outcome === "ok" ? "ok" : `${res.outcome}: ${"reason" in res ? res.reason : ""}`).toBe("ok");
+      return parseWorkMap(stored!)!.efforts.find((e) => e.id === "alpha")!;
+    };
+    // Night 1: the label is new, so the run re-baselines on a and b.
+    const n1 = await run();
+    expect(n1).toMatchObject({ name: "Alpha work", authoredName: "Alpha work", authoredAtMs: NOW });
+    // Night 2: c now declares alpha (growth), and the model proposes.
+    index = { ...fakeIndex, pages: labelled.map((p) => (p.relPath === "plans/c.mdx" ? { ...p, effort: "alpha" } : p)) } as unknown as WikiIndex;
+    now = NOW + DAY;
+    reply = answer({ proposedName: "Alpha and c", proposedWhy: "c joined" }, ["p1", "p2", "p3"]);
+    const n2 = await run();
+    expect(prompts[1]).toContain("alpha: Alpha work (authored)");
+    expect(n2.proposedName).toBe("Alpha and c");
+    // Night 3: the stub model omits it; the run keeps the previous one.
+    now = NOW + 2 * DAY;
+    reply = answer({}, ["p1", "p2", "p3"]);
+    const n3 = await run();
+    expect(n3.name).toBe("Alpha work");
+    expect(n3.proposedName).toBe("Alpha and c");
+    expect(n3.proposedWhy).toBe("c joined");
+  });
+
   test("a zod mismatch keeps the previous map: no write, a `failed` attempt", async () => {
     const { d, writes, state } = deps({ model: async () => ({ text: JSON.stringify({ summary: "s", efforts: "nope" }) }) });
     const res = await startWorkMapRun("mimir", d).promise;
