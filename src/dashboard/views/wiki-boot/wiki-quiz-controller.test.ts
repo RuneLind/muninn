@@ -1607,3 +1607,54 @@ test("D14: opening the quiz enters the reader's focus mode; Esc leaves it, and n
   ctl.renderQuiz();
   expect(layout.classList.contains("focus-mode")).toBe(true);
 });
+
+// Fix round 1 (#992 review).
+test("D14 fix 1: Neste in Øv onto a draft of a group opened by hand in Kontroll leaves that group open", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  const isOpen = (key: string) => el(`[data-quiz-group="${key}"]`).parentElement!.hasAttribute("open");
+  expect(isOpen("topic:Cargo")).toBe(false);
+  click(el('[data-quiz-group="topic:Cargo"]'));
+  expect(isOpen("topic:Cargo")).toBe(true);
+  click(el('[data-quiz-mode="ov"]'));
+  click(el('[data-quiz-step="1"]'));
+  expect(cardId()).toBe("b");
+  click(el('[data-quiz-mode="kontroll"]'));
+  expect(cardId()).toBe("d1");
+  expect(isOpen("topic:Cargo")).toBe(true);
+});
+
+test("D14 fix 2: «Start på nytt» after a round with drafts clears the draft score too", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  click(el('[data-quiz-mode="ov"]'));
+  click(el('[data-quiz-pick="0"]'));
+  click(el('[data-quiz-step="1"]'));
+  click(el('[data-quiz-pick="1"]'));
+  expect(JSON.parse(localStorage.getItem(DRAFT_SCORE_KEY) ?? "{}")).toEqual({ [keyOf(qs[2]!)]: 1 });
+  click(el('[data-quiz-go="2"]'));
+  click(el('[data-quiz-step="1"]'));
+  click(el("[data-quiz-restart]"));
+  expect(localStorage.getItem(DRAFT_SCORE_KEY)).toBeNull();
+  expect(localStorage.getItem(SCORE_KEY)).toBeNull();
+  // And the draft shows unanswered again.
+  click(el('[data-quiz-go="1"]'));
+  expect(wrap().querySelector(".wiki-quiz-verdict")).toBeNull();
+});
+
+test("D14 fix 3: another tab's draft pick (a storage event on the draft-score key) reaches this tab", async () => {
+  groups = ["fag"];
+  qs = mixed();
+  await openQuiz();
+  click(el('[data-quiz-mode="ov"]'));
+  click(el('[data-quiz-go="1"]'));
+  expect(cardId()).toBe("b");
+  expect(wrap().querySelector(".wiki-quiz-verdict")).toBeNull();
+  // Another tab answers b: this tab's held draft picks are stale until the event.
+  localStorage.setItem(DRAFT_SCORE_KEY, JSON.stringify({ [keyOf(qs[2]!)]: 0 }));
+  window.dispatchEvent(new StorageEvent("storage", { key: DRAFT_SCORE_KEY }));
+  expect(cardId()).toBe("b");
+  expect(wrap().querySelector(".wiki-quiz-verdict")).not.toBeNull();
+});

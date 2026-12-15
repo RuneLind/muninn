@@ -569,7 +569,8 @@ function moveTo(n: number): void {
   const q = list()[n];
   if (!q) return;
   const state = currentState();
-  if (state.kind !== "body" || state.body.state !== "ok") return;
+  // Kontroll's groups only: a step in Øv never undoes a group set by hand there.
+  if (state.kind !== "body" || state.body.state !== "ok" || modeFor(state) !== "kontroll") return;
   const g = quizGroups(state.body.questions.filter((x) => x.kontroll), listPrefs().groupBy).find((x) => x.questions.includes(q));
   if (g) delete groupOpen[g.key];
 }
