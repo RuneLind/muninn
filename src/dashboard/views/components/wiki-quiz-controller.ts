@@ -432,6 +432,13 @@ function savedComments(): Record<string, string> {
   return out;
 }
 
+/** Keys with a row known stored on this hash (the GET's `mine` or a save's reply). */
+function savedKeys(): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const [k, s] of Object.entries(stored)) if (s.revision > 0) out[k] = true;
+  return out;
+}
+
 function paint(): void {
   const wrap = document.getElementById("articleWrap");
   if (!wrap || !shown()) return;
@@ -446,6 +453,7 @@ function paint(): void {
     verdicts,
     comments,
     savedComments: savedComments(),
+    savedKeys: savedKeys(),
     saves,
     pageHref: (rel) => deps.pageHrefIfListed(rel),
   });

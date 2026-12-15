@@ -40,6 +40,7 @@ const ui = (over: Partial<QuizUi> = {}): QuizUi => ({
   verdicts: {},
   comments: {},
   savedComments: {},
+  savedKeys: {},
   saves: {},
   pageHref: (rel) => `/wiki?relPath=${encodeURIComponent(rel)}`,
   ...over,
@@ -318,7 +319,7 @@ describe("D13: what the others said", () => {
       ["en", "What the others said", "✓ The key holds: 2 fag · 1 other", "✗ The key is wrong: 1 other", "Only fag's verdicts confirm or block the question", "no group"],
     ] as const;
     for (const [lang, head, stemmer, feil, note, noGroup] of cases) {
-      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ lang, mode: "kontroll", picked: { [k]: 1 } })).replaceAll("&#39;", "'");
+      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ lang, mode: "kontroll", picked: { [k]: 1 }, savedKeys: { [k]: true } })).replaceAll("&#39;", "'");
       expect(html).toContain(head);
       expect(html).toContain(stemmer);
       expect(html).toContain(feil);
@@ -331,8 +332,19 @@ describe("D13: what the others said", () => {
     }
   });
 
+  test("fix round 1: an answer or a pressed verdict without a saved verdict shows no block; a saved one does", () => {
+    const pressed = ui({ mode: "kontroll", picked: { [k]: 1 }, verdicts: { [k]: "stemmer" } });
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, pressed)).not.toContain("data-quiz-others");
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, { ...pressed, savedKeys: { [k]: true } })).toContain("data-quiz-others");
+    // A «fag must decide» pick not yet saved: the others' picks stay hidden while it can still change.
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true, others });
+    const dk = questionKey(d);
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [dk]: 1 } }))).not.toContain("data-quiz-others");
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", picked: { [dk]: 1 }, savedKeys: { [dk]: true } }))).toContain("data-quiz-others");
+  });
+
   test("names and comments are escaped", () => {
-    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ mode: "kontroll", picked: { [k]: 1 } }));
+    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ mode: "kontroll", picked: { [k]: 1 }, savedKeys: { [k]: true } }));
     expect(html).not.toContain("<script>");
     expect(html).toContain("Kari &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co");
     expect(html).toContain("Holds &lt;script&gt;x()&lt;/script&gt; &amp; then some");
@@ -342,9 +354,9 @@ describe("D13: what the others said", () => {
   test("not before the viewer answers, never in Øv, nothing when absent", () => {
     expect(quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ mode: "kontroll" }))).not.toContain("data-quiz-others");
     const ovQ = q("o", { kontroll: true, ov: true, others });
-    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [ovQ]) }, ui({ mode: "ov", picked: { [questionKey(ovQ)]: 1 } }))).not.toContain("data-quiz-others");
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [ovQ]) }, ui({ mode: "ov", picked: { [questionKey(ovQ)]: 1 }, savedKeys: { [questionKey(ovQ)]: true } }))).not.toContain("data-quiz-others");
     const bare = q("b", { kontroll: true, ov: false, status: "draft" });
-    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [bare]) }, ui({ mode: "kontroll", picked: { [questionKey(bare)]: 1 } }))).not.toContain("data-quiz-others");
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [bare]) }, ui({ mode: "kontroll", picked: { [questionKey(bare)]: 1 }, savedKeys: { [questionKey(bare)]: true } }))).not.toContain("data-quiz-others");
   });
 
   test("a row with an empty comment is counted but gets no comment line and no empty quote", () => {
@@ -353,7 +365,7 @@ describe("D13: what the others said", () => {
       others: { counts: [{ verdict: "bred", option: null, fag: 1, other: 0 }],
         comments: [{ name: "Kari Test", groups: ["fag"], verdict: "bred", option: null, comment: " ", savedAt: 1 }] },
     });
-    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [silent]) }, ui({ mode: "kontroll", picked: { [questionKey(silent)]: 1 } }));
+    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [silent]) }, ui({ mode: "kontroll", picked: { [questionKey(silent)]: 1 }, savedKeys: { [questionKey(silent)]: true } }));
     expect(html).toContain("≈ Stemmer bare for noen saker: 1 fag");
     expect(html).not.toContain("wiki-quiz-others-c");
     expect(html).not.toContain("«»");
@@ -368,7 +380,7 @@ describe("D13: what the others said", () => {
       },
     });
     for (const [lang, other] of [["no", "2 andre"], ["en", "2 others"]] as const) {
-      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ lang, mode: "kontroll", picked: { [questionKey(d)]: 1 } }));
+      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ lang, mode: "kontroll", picked: { [questionKey(d)]: 1 }, savedKeys: { [questionKey(d)]: true } }));
       expect(html).toContain("A. One: 1 fag");
       expect(html).toContain(`B. Two: ${other}`);
       expect(html).toContain("(fag, utvikler)");

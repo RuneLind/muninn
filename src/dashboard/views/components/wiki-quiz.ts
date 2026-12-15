@@ -94,6 +94,9 @@ export interface QuizUi {
   comments: Readonly<Record<string, string>>;
   /** The comment as last saved, by key: the save button shows when it differs. */
   savedComments: Readonly<Record<string, string>>;
+  /** Keys with a verdict (or pick) stored on this hash: the GET's `mine` or a save in this tab.
+   *  D13's «what the others said» shows only then, so it never leads the viewer's own judgement. */
+  savedKeys: Readonly<Record<string, boolean>>;
   saves: Readonly<Record<string, QuizSaveState>>;
   /** A reader link to a wiki page by relPath, or null when the listing has none. */
   pageHref(relPath: string): string | null;
@@ -568,9 +571,9 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
 
 /** D13: the other members' verdicts on this hash, counted fag and other, and
  *  their comments, newest first. A row with no comment is counted, not listed. */
-function othersHtml(q: QuizQuestionView, w: QuizWords): string {
+function othersHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   const o = q.others;
-  if (!o || (o.counts.length === 0 && o.comments.length === 0)) return "";
+  if (!o || !ui.savedKeys[questionKey(q)] || (o.counts.length === 0 && o.comments.length === 0)) return "";
   // A «fag must decide» row is a pick (stored as `usikker`): label it by the option.
   const what = (verdict: string, option: number | null) =>
     option !== null ? `${letter(option)}. ${q.options[option]?.text ?? ""}`.trim() : (w.verdictLabels[verdict as QuizVerdict] ?? verdict);
@@ -625,7 +628,7 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` +
       confluenceHtml(q, w) +
       sourcesHtml(q, ui, w) +
-      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) + othersHtml(q, w) : "");
+      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) + othersHtml(q, ui, w) : "");
   } else if (changeable && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "")) {
     // A refused first pick is un-pressed, but text in the box stays in sight: the
     // next pick sends it, and a save posts only text the user can see (K7).

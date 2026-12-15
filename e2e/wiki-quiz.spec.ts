@@ -81,7 +81,7 @@ test.beforeAll(async ({}, info) => {
       quizBlock({ id: "decide", fagDecides: true, question: "Should a ferry ever pay no fee?" }),
       // Drafts for the utvikler group. They raise the role user's save rate (twice
       // the bank's question count per 10 minutes) above the saves this spec makes
-      // (15 with the follow-ups, counted at takeSaveSlot). Since D12 a member of
+      // (16 with the follow-ups and D13, counted at takeSaveSlot). Since D12 a member of
       // any group sees them in Kontroll too, after the three above (KONTROLL).
       ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
     ]),
@@ -407,6 +407,12 @@ test("D13: another member's row shows in Kontroll with name, group, comment and 
   // Not before the viewer has answered.
   await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
   await page.locator('[data-quiz-pick="0"]').click();
+  // Nor after the answer while no verdict is saved: it would lead the viewer's own (fix round 1).
+  await expect(page.locator("[data-quiz-verdict]")).toHaveCount(4);
+  await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
+  // A saved verdict shows it, from the payload already loaded, without a reload.
+  await page.locator('[data-quiz-verdict="usikker"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
   const others = page.locator("[data-quiz-others]");
   await expect(others).toBeVisible();
   await expect(others.locator(".counts li")).toHaveText(["✓ The key holds: 1 fag", "≈ Holds for some cases only: 1 other"]);
