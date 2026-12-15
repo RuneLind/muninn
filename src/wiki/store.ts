@@ -1004,6 +1004,15 @@ export interface WikiPageMeta {
    */
   effort?: string;
   /**
+   * The declared effort's authored NAME (`effort_label:`, plan
+   * `muninn-wiki-effort-names` P2), and the proposal Keep turned down
+   * (`effort_label_declined:`). Read like `series_label:`. The head page of an
+   * effort (`effortHead`, `work-map/ids.ts`) carries them; the reader's join
+   * shows the label at once, and the next run keeps it.
+   */
+  effortLabel?: string;
+  effortLabelDeclined?: string;
+  /**
    * ATTACHMENTS — the pages that fold under this one in the reader's rail, as
    * wiki-relative paths in the order the pairing pass found them. Absent (never
    * `[]`) on a page that adopted nothing, which is almost every page of every
@@ -3855,6 +3864,8 @@ export async function buildWikiIndex(
         series: asOptionalScalar(fm.series),
         seriesLabel: asOptionalScalar(fm.series_label),
         effort: readEffort(fm.effort),
+        effortLabel: asOptionalScalar(fm.effort_label),
+        effortLabelDeclined: asOptionalScalar(fm.effort_label_declined),
         // Plan lifecycle fields. Wiki-agnostic (any page may declare them) and
         // strictly validated — an invalid value is dropped here and only ever
         // surfaces as a count in the aggregated warn below.

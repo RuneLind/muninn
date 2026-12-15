@@ -214,6 +214,10 @@ export interface WikiListing {
    *  so at most one page per series has it, and the fold's label costs one string
    *  on one row. Absent everywhere else; the rail falls back to the key. */
   seriesLabel?: string;
+  /** The declared effort's authored name and declined proposal (store's
+   *  `WikiPageMeta.effortLabel`); on the head page only. */
+  effortLabel?: string;
+  effortLabelDeclined?: string;
   linkCount: number;
   backlinkCount: number;
 }
@@ -1160,7 +1164,7 @@ function addedSignal(
  * backfill did exactly that to 148 files, collapsing the sort into one day), which
  * is why the git date is in the mix.
  */
-export function pageAddedMs(p: WikiListing, now?: number): number {
+export function pageAddedMs(p: Pick<WikiListing, "created" | "gitCreatedMs" | "birthtimeMs">, now?: number): number {
   return addedSignal(p, now).ms;
 }
 

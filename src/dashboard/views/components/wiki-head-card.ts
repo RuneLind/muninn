@@ -312,7 +312,7 @@ export function focusSpotIn(card: Element, spot: FocusSpot): HTMLElement | null 
 function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: SeriesView | null): string {
   const raw = (map.efforts as readonly WorkMapEffort[]).find((e) => e.id === id);
   // A work map's efforts (the caller passes no themes map).
-  const joined = (joinWorkMap(map, i.pages, i.now).efforts as readonly { id: string; pages: Parameters<typeof lineageOrder<WikiListing>>[0] }[]).find((e) => e.id === id);
+  const joined = (joinWorkMap(map, i.pages, i.now).efforts as readonly { id: string; name: string; pages: Parameters<typeof lineageOrder<WikiListing>>[0] }[]).find((e) => e.id === id);
   if (!raw || !joined) return series ? seriesCardHtml(i, series, null, null) : "";
   const w = HEAD_CARD_WORDS[i.lang];
   const byKey = new Map<string, CardPage>(i.pages.map((p) => [normalizeRel(p.relPath), p as unknown as CardPage]));
@@ -348,7 +348,8 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const shown = i.lens === "overview" ? i.fold.overview : i.fold.all;
   return (
     `<div class="${EFFORT_CARD_CLASS}" data-effort="${esc(id)}" data-fold-overview="${foldWord(i.fold.overview)}" data-fold-all="${foldWord(i.fold.all)}">` +
-    effortLineHtml(i, raw, map.runAtMs, joined.pages.length, needs.length, sessionsSince, shown, bodyId) +
+    // The joined name: a label written since the run shows at once (effort-names P2).
+    effortLineHtml(i, { ...raw, name: joined.name }, map.runAtMs, joined.pages.length, needs.length, sessionsSince, shown, bodyId) +
     `<div class="${BODY_CLASS}" id="${esc(bodyId)}">` +
     (raw.oneLine ? `<p class="wiki-hc-oneline">${prose(raw.oneLine)}</p>` : "") +
     (needs.length ? `<div class="wiki-hc-needs"><span class="wiki-hc-label">✋ ${esc(w.needsYou)}</span><ul>${needs.join("")}</ul></div>` : "") +

@@ -15,7 +15,7 @@ import { normalizeRelPath } from "../rel-path.ts";
 import type { TouchRecord, MetadataFilterOutcome } from "../git-dates.ts";
 import type { WikiPageMeta } from "../store.ts";
 import type { WorkThread } from "../work-focus.ts";
-import { declaredEffortOf } from "./ids.ts";
+import { declaredEffortOf, type EffortLabel } from "./ids.ts";
 import type { WorkMap } from "./schema.ts";
 
 const DAY = 86_400_000;
@@ -65,6 +65,10 @@ export interface DigestInput {
   /** Resolve a `[[wikilink]]` target to a relPath (`WikiIndex.resolve`). */
   resolveLink: (target: string) => string | undefined;
   previous: WorkMap | null;
+  /** Effort id → its live authored name (effort-names P2, `effortLabelsOf`):
+   *  the previous-effort line shows it marked `(authored)`, with any declined
+   *  proposal. */
+  labels?: ReadonlyMap<string, EffortLabel>;
 }
 
 export interface WorkMapDigest {
@@ -166,6 +170,7 @@ Rules:
 - needsYou[].due and needsYou[].waits are facts, not judgement: due is the day a deadline the evidence states falls on (YYYY-MM-DD; a relative one like "by Friday" counted from Now), waits is who or what waits on the owner's move as the evidence names it (a person, a team, a review, a release). Omit either when the evidence does not state it; never infer a deadline from urgency.
 - Stability: when the previous map is given, keep an effort's id (and usually its name) while its pages overlap with what you group now. Mint a new id only for new work.
 - Name proposals: keep an effort's name in name. Propose a new one in proposedName and proposedWhy ONLY when (a) pages joined the effort from another effort of the previous map, or (b) the effort's newest live plan (not shipped) is about something its name does not cover. Otherwise omit both. Most nights no effort needs one.
+- An effort marked (authored) in the previous map has a name the owner chose: keep it in name. Never propose a name the line shows as declined: «…».
 - A page marked effort=<id> (declared, fixed) has declared its effort in its own frontmatter: put it in that effort, and keep that effort's id. Pages that declare nothing are yours to group; a declared page's effort may hold them too.
 - series= and supersededBy= are hints, not rules: a series can be a topic bucket that spans several efforts.
 - Retired efforts are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
@@ -290,7 +295,10 @@ export function buildWorkMapDigest(input: DigestInput): WorkMapDigest {
     const inSet = e.pages.map((pg) => ids.get(pg.id)).filter((x): x is string => !!x);
     const outside = e.pages.length - inSet.length;
     const aliases = e.aliases.length ? ` (${e.aliases.join(", ")})` : "";
-    return `${e.id}: ${e.name}${aliases}${e.parent ? ` parent=${e.parent}` : ""} — pages [${inSet.join(",")}]${outside ? ` +${outside} not active now` : ""}`;
+    const label = input.labels?.get(e.id);
+    const name = label ? `${label.name} (authored)` : e.name;
+    const declined = label?.declined ? ` declined: «${label.declined}»` : "";
+    return `${e.id}: ${name}${aliases}${e.parent ? ` parent=${e.parent}` : ""} — pages [${inSet.join(",")}]${outside ? ` +${outside} not active now` : ""}${declined}`;
   });
 
   const retiredLines = (input.previous?.retired ?? []).map((r) => `${r.id}: ${r.name} — last active ${r.lastActive ? new Date(r.lastActive).toISOString().slice(0, 10) : "–"}`);

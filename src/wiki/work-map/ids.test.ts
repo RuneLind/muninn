@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { pageNewerThanRun, pageNewestMs } from "./ids.ts";
+import { bySeriesDateDesc } from "../core/wiki-groups.ts";
+import { authoredHeadsOf, effortHead, effortHeadOrder, effortLabelsOf, labelMovedAway, pageNewerThanRun, pageNewestMs, type EffortHeadPage } from "./ids.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -52,5 +53,64 @@ describe("pageNewestMs", () => {
 
   test("a future mtime on a dirty page is ignored", () => {
     expect(pageNewestMs({ gitDirty: true, gitCreatedMs: RUN - 30 * DAY, mtimeMs: NOW + 365 * DAY }, NOW)).toBe(RUN - 30 * DAY);
+  });
+});
+
+describe("effortHeadOrder (effort-names P2)", () => {
+  // Restored to an explicit zone: `delete process.env.TZ` leaves the old one in place on Bun 1.3.
+  const PREV = process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // A git touch apart across UTC midnight; in Oslo (CEST) both fall on 10-20.
+  const older: EffortHeadPage = { relPath: "plans/a.mdx", effort: "x", effortLabel: "A", gitTouchedMs: Date.parse("2026-10-19T23:30:00Z") };
+  const newer: EffortHeadPage = { relPath: "plans/b.mdx", effort: "x", effortLabel: "B", gitTouchedMs: Date.parse("2026-10-20T00:30:00Z") };
+
+  test("orders the same pair the same way under TZ=UTC and TZ=Europe/Oslo", () => {
+    try {
+      for (const tz of ["UTC", "Europe/Oslo"]) {
+        process.env.TZ = tz;
+        expect([older, newer].sort(effortHeadOrder)[0]).toBe(newer);
+        expect(effortHead([older, newer], "x")).toBe(newer);
+      }
+      // The series comparator floors to the local day and ties to the lower relPath, so it flips in Oslo.
+      process.env.TZ = "Europe/Oslo";
+      expect([older, newer].sort((a, b) => bySeriesDateDesc({ ...a, status_date: undefined }, { ...b, status_date: undefined }))[0]).toBe(older);
+    } finally {
+      process.env.TZ = PREV;
+    }
+  });
+
+  test("status_date outranks a git touch on the same UTC day; ties go to the lower relPath by code unit", () => {
+    const asserted = { relPath: "plans/z.mdx", status_date: "2026-10-20" };
+    const touched = { relPath: "plans/a.mdx", gitTouchedMs: Date.parse("2026-10-20T15:00:00Z") };
+    expect([touched, asserted].sort(effortHeadOrder)[0]).toBe(asserted);
+    const upper = { relPath: "plans/B.mdx", status_date: "2026-10-20" };
+    const lower = { relPath: "plans/a.mdx", status_date: "2026-10-20" };
+    expect([upper, lower].sort(effortHeadOrder)[0]).toBe(lower);
+  });
+});
+
+describe("effortHead", () => {
+  test("takes the newest labelled page declaring the id; culled pages count; others are ignored", () => {
+    const pages = [
+      { relPath: "a.mdx", effort: "x", effortLabel: "Old", status_date: "2026-10-01", culled: true },
+      { relPath: "b.mdx", effort: "x", status_date: "2026-10-09" },
+      { relPath: "c.mdx", effort: "y", effortLabel: "Other", status_date: "2026-10-09" },
+      { relPath: "d.mdx", effortLabel: "Nobody", status_date: "2026-10-09" },
+    ];
+    expect(effortHead(pages, "x")?.relPath).toBe("a.mdx");
+    expect(effortLabelsOf(pages).get("x")).toEqual({ name: "Old", head: "a.mdx" });
+    expect(effortLabelsOf(pages).has("y")).toBe(true);
+    expect(effortHead(pages, "z")).toBeUndefined();
+  });
+
+  test("a page another effort records as its authoredHead does not count for the effort it now declares", () => {
+    const moved = { relPath: "Plans/A.mdx", effort: "beta", effortLabel: "Alpha work", status_date: "2026-10-09" };
+    const own = { relPath: "plans/b.mdx", effort: "beta", effortLabel: "Beta work", status_date: "2026-10-01" };
+    const heads = authoredHeadsOf([{ id: "alpha", authoredHead: "plans/a.mdx" }, { id: "beta" }]);
+    expect(effortHead([moved, own], "beta", heads)).toBe(own);
+    expect(effortLabelsOf([moved, own], heads).get("beta")?.name).toBe("Beta work");
+    expect(effortHead([moved], "beta", heads)).toBeUndefined();
+    expect(labelMovedAway(moved, "alpha")).toBe(true);
+    expect(labelMovedAway({ ...moved, effort: "alpha" }, "alpha")).toBe(false);
+    expect(labelMovedAway({ relPath: "x", effort: "beta" }, "alpha")).toBe(false);
   });
 });

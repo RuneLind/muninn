@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { declarationKey, joinWorkMap, type JoinablePage, type JoinedWorkMap } from "./join.ts";
 import { WORK_MAP_VERSION, type WorkMap } from "./schema.ts";
 import { readMapFile } from "./map-file.ts";
+import { authoredHeadsOf, effortLabelsOf } from "./ids.ts";
 import { fixtureTheme, fixtureThemeMap, fixtureThemePages, THEME_RUN_AT } from "../../test/theme-map-fixture.ts";
 
 /** Every prose field the map carries cites `m` once. */
@@ -238,5 +239,67 @@ describe("joinWorkMap on a themes map (theme map P2)", () => {
   test("a page declaring a theme joins it as a source", () => {
     const j = joinWorkMap(map, [...pages, { relPath: "plans/new.md", effort: "gamma", gitTouchedMs: THEME_RUN_AT + 60_000 }], THEME_RUN_AT + 120_000);
     expect(j.efforts.find((e) => e.id === "gamma")!.pages[0]).toMatchObject({ id: "plans/new.md", role: "source", joined: true });
+  });
+});
+
+describe("the authored name (effort-names P2)", () => {
+  const run = 1_000;
+  const base = (over: Partial<WorkMap["efforts"][number]> = {}): WorkMap => {
+    const m = mapCiting("x", ["plans/a.mdx", "plans/b.mdx"]);
+    m.runAtMs = run;
+    m.efforts[0] = { ...m.efforts[0]!, name: "Model name", proposedName: "Better", proposedWhy: "why", ...over };
+    return m;
+  };
+  const page = (relPath: string, over: Partial<JoinablePage> = {}): JoinablePage => ({ relPath, gitTouchedMs: 500, ...over });
+
+  test("a label written after the run is the name at once, hides the proposal and changes declarationKey", () => {
+    const before = [page("plans/a.mdx", { effort: "e" }), page("plans/b.mdx")];
+    const after = [page("plans/a.mdx", { effort: "e", effortLabel: "Chosen" }), page("plans/b.mdx")];
+    const j0 = joinWorkMap(base(), before).efforts[0]!;
+    expect(j0.name).toBe("Model name");
+    expect(j0.proposedName).toBe("Better");
+    const j1 = joinWorkMap(base(), after).efforts[0]!;
+    expect(j1.name).toBe("Chosen");
+    expect(j1.proposedName).toBeUndefined();
+    expect(j1.proposedWhy).toBeUndefined();
+    expect(declarationKey(after, run)).not.toBe(declarationKey(before, run));
+    const declined = [page("plans/a.mdx", { effort: "e", effortLabel: "Chosen", effortLabelDeclined: "Better" })];
+    expect(declarationKey(declined, run)).not.toBe(declarationKey(after, run));
+  });
+
+  test("the label the run saw keeps the proposal; one equal to the declined value or the name hides", () => {
+    const labelled = (over: Partial<JoinablePage>) => [page("plans/a.mdx", { effort: "e", effortLabel: "Chosen", ...over })];
+    const seen = base({ name: "Chosen", authoredName: "Chosen" });
+    expect(joinWorkMap(seen, labelled({})).efforts[0]!.proposedName).toBe("Better");
+    expect(joinWorkMap(seen, labelled({ effortLabelDeclined: "better" })).efforts[0]!.proposedName).toBeUndefined();
+    expect(joinWorkMap(base({ name: "Better", authoredName: "Better" }), labelled({ effortLabel: "Better" })).efforts[0]!.proposedName).toBeUndefined();
+  });
+
+  test("the join and the run pick the same head when two pages carry a label", () => {
+    const pages = [
+      page("plans/a.mdx", { effort: "e", effortLabel: "Older", status_date: "2026-10-01" }),
+      page("plans/b.mdx", { effort: "e", effortLabel: "Newer", status_date: "2026-10-02" }),
+    ];
+    expect(joinWorkMap(base(), pages).efforts[0]!.name).toBe("Newer");
+    expect(effortLabelsOf(pages, authoredHeadsOf(base().efforts)).get("e")?.name).toBe("Newer");
+  });
+
+  test("a label that moved with its page stays the old effort's name", () => {
+    const m = base({ name: "Chosen", authoredName: "Chosen", authoredHead: "plans/a.mdx" });
+    m.efforts.push({ ...m.efforts[0]!, id: "f", name: "F name", pages: [], authoredName: undefined, authoredHead: undefined, proposedName: undefined });
+    const pages = [page("plans/a.mdx", { effort: "f", effortLabel: "Chosen" }), page("plans/b.mdx")];
+    const j = joinWorkMap(m, pages);
+    expect(j.efforts.find((e) => e.id === "e")!.name).toBe("Chosen");
+    expect(j.efforts.find((e) => e.id === "e")!.proposedName).toBe("Better");
+    expect(j.efforts.find((e) => e.id === "f")!.name).toBe("F name");
+  });
+
+  test("a themes map is untouched", () => {
+    // Each theme's first page declares it and carries a label: a theme map still keeps its names.
+    const declares = new Map(fixtureThemeMap().efforts.flatMap((t) => (t.pages[0] ? [[t.pages[0].id, t.id] as const] : [])));
+    const pages = fixtureThemePages().map((p) => (declares.has(p.relPath) ? { ...p, effort: declares.get(p.relPath), effortLabel: "Renamed" } : p));
+    expect(declares.size).toBeGreaterThan(0);
+    const j = joinWorkMap(fixtureThemeMap(), pages);
+    expect(j.efforts.map((t) => t.name)).toEqual(fixtureThemeMap().efforts.map((t) => t.name));
   });
 });

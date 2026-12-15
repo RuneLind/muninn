@@ -382,7 +382,7 @@ function calendarDayMs(day: string | undefined): number | null {
 /** How much a series date is WORTH when two members land on the same day: an
  *  authored `status_date` outranks a git touch, which outranks an mtime. Only
  *  the order matters; the numbers are the rungs of the fallback chain. */
-const SERIES_DATE_RANK = { asserted: 3, git: 2, mtime: 1, none: 0 } as const;
+export const SERIES_DATE_RANK = { asserted: 3, git: 2, mtime: 1, none: 0 } as const;
 
 /**
  * The fields {@link seriesDateSignal} reads — a structural subset rather than
