@@ -18,6 +18,7 @@
 import type { QuizQuestion } from "./bank.ts";
 import { quoteOccurs } from "./normalise.ts";
 import { unpublishedPageReason } from "./read.ts";
+import type { QuizOthers } from "./others.ts";
 
 /** A question's state, one word, first match wins in this order. */
 export type QuizStatus =
@@ -108,6 +109,8 @@ export interface QuizQuestionView {
   mine?: { verdict: string; option: number | null; comment: string; savedAt: number; revision: number };
   /** The viewer saved a verdict on an earlier version of this question only. */
   mineEarlier?: boolean;
+  /** D13: the other members' rows on this hash, to a group member only; absent when there are none. */
+  others?: QuizOthers;
 }
 
 /** The questions this viewer gets, in bank order. `groups`: the viewer's

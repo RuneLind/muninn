@@ -51,6 +51,11 @@ export interface QuizQuestionView {
   mine?: { verdict: string; option: number | null; comment: string; savedAt: number; revision: number };
   /** The viewer saved a verdict on an earlier version only. */
   mineEarlier?: boolean;
+  /** D13: the other members' rows on this hash (a group member only; absent when none). */
+  others?: {
+    counts: { verdict: string; option: number | null; fag: number; other: number }[];
+    comments: { name: string; groups: string[]; verdict: string; option: number | null; comment: string; savedAt: number }[];
+  };
 }
 
 /** A Kontroll question's save state. */
@@ -89,6 +94,9 @@ export interface QuizUi {
   comments: Readonly<Record<string, string>>;
   /** The comment as last saved, by key: the save button shows when it differs. */
   savedComments: Readonly<Record<string, string>>;
+  /** Keys with a verdict (or pick) stored on this hash: the GET's `mine` or a save in this tab.
+   *  D13's «what the others said» shows only then, so it never leads the viewer's own judgement. */
+  savedKeys: Readonly<Record<string, boolean>>;
   saves: Readonly<Record<string, QuizSaveState>>;
   /** A reader link to a wiki page by relPath, or null when the listing has none. */
   pageHref(relPath: string): string | null;
@@ -182,6 +190,12 @@ interface QuizWords {
   skipped: (n: number) => string;
   status: Record<QuizStatus, string>;
   confluence: Record<string, string>;
+  /** D13: what the other members said, under a Kontroll question. */
+  othersHead: string;
+  othersNote: string;
+  othersFag: (n: number) => string;
+  othersOther: (n: number) => string;
+  noGroup: string;
 }
 
 const NO: QuizWords = {
@@ -288,6 +302,11 @@ const NO: QuizWords = {
     "uenig med koden": "Confluence er uenig med koden.",
     "ikke omtalt": "Confluence sier ikke noe om dette.",
   },
+  othersHead: "Det de andre sa",
+  othersNote: "Bare fags vurderinger bekrefter eller stopper spørsmålet; de andres er råd.",
+  othersFag: (n) => `${n} fag`,
+  othersOther: (n) => `${n} andre`,
+  noGroup: "ingen gruppe",
 };
 
 const EN: QuizWords = {
@@ -395,6 +414,11 @@ const EN: QuizWords = {
     "uenig med koden": "Confluence disagrees with the code.",
     "ikke omtalt": "Confluence says nothing about this.",
   },
+  othersHead: "What the others said",
+  othersNote: "Only fag's verdicts confirm or block the question; the others' are advice.",
+  othersFag: (n) => `${n} fag`,
+  othersOther: (n) => `${n} other${n === 1 ? "" : "s"}`,
+  noGroup: "no group",
 };
 
 export function quizWords(lang: QuestionLanguage): QuizWords {
@@ -545,6 +569,36 @@ function verdictHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
   );
 }
 
+/** D13: the other members' verdicts on this hash, counted fag and other, and
+ *  their comments, newest first. A row with no comment is counted, not listed. */
+function othersHtml(q: QuizQuestionView, ui: QuizUi, w: QuizWords): string {
+  const o = q.others;
+  if (!o || !ui.savedKeys[questionKey(q)] || (o.counts.length === 0 && o.comments.length === 0)) return "";
+  // A «fag must decide» row is a pick (stored as `usikker`): label it by the option.
+  const what = (verdict: string, option: number | null) =>
+    option !== null ? `${letter(option)}. ${q.options[option]?.text ?? ""}`.trim() : (w.verdictLabels[verdict as QuizVerdict] ?? verdict);
+  const counts = o.counts
+    .map((c) => {
+      const parts = [c.fag ? w.othersFag(c.fag) : "", c.other ? w.othersOther(c.other) : ""].filter(Boolean).join(" · ");
+      return `<li>${esc(what(c.verdict, c.option))}: ${esc(parts)}</li>`;
+    })
+    .join("");
+  const comments = o.comments
+    .filter((c) => c.comment.trim() !== "")
+    .map(
+      (c) =>
+        `<li class="wiki-quiz-others-c"><span class="who">${esc(c.name)}</span> <span class="grp">(${esc(c.groups.length ? c.groups.join(", ") : w.noGroup)})</span> · ` +
+        `<span class="v">${esc(what(c.verdict, c.option))}</span><blockquote>«${esc(c.comment)}»</blockquote></li>`,
+    )
+    .join("");
+  return (
+    `<div class="wiki-quiz-others" data-quiz-others><h3>${esc(w.othersHead)}</h3>` +
+    `<ul class="counts">${counts}</ul><p class="note">${esc(w.othersNote)}</p>` +
+    (comments ? `<ul class="comments">${comments}</ul>` : "") +
+    `</div>`
+  );
+}
+
 function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords): string {
   const key = questionKey(q);
   const p = ui.picked[key];
@@ -574,7 +628,7 @@ function cardHtml(q: QuizQuestionView, list: readonly QuizQuestionView[], ui: Qu
       `<div class="wiki-quiz-explain">${paragraphs(q.explanation)}</div>` +
       confluenceHtml(q, w) +
       sourcesHtml(q, ui, w) +
-      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) : "");
+      (ui.mode === "kontroll" ? verdictHtml(q, ui, w) + othersHtml(q, ui, w) : "");
   } else if (changeable && (ui.comments[key] ?? "") !== (ui.savedComments[key] ?? "")) {
     // A refused first pick is un-pressed, but text in the box stays in sight: the
     // next pick sends it, and a save posts only text the user can see (K7).
@@ -757,6 +811,13 @@ export function quizStyles(): string {
     .wiki-quiz-fb .hint.ok { color: var(--tone-good); }
     .wiki-quiz-fb .hint.warn { color: var(--tone-warn); }
     .wiki-quiz-fb .wiki-quiz-save { margin-left: 8px; border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 8px; padding: 3px 10px; font-size: 12.5px; }
+    .wiki-quiz-others { margin-top: 16px; border-top: 1px solid var(--border-primary); padding-top: 10px; font-size: 13.5px; }
+    .wiki-quiz-others h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); margin: 0 0 6px; }
+    .wiki-quiz-others ul { margin: 0; padding-left: 18px; }
+    .wiki-quiz-others .note { font-size: 12px; color: var(--text-secondary); margin: 6px 0; }
+    .wiki-quiz-others .comments li { margin: 6px 0; }
+    .wiki-quiz-others .who { font-weight: 600; color: var(--text-primary); }
+    .wiki-quiz-others .grp, .wiki-quiz-others .v { color: var(--text-secondary); }
     .wiki-quiz-ask { border: 1px dashed var(--tone-warn); background: var(--tint-warning); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-size: 13.5px; }
     .wiki-quiz-nav { display: flex; justify-content: space-between; margin-top: 18px; }
     .wiki-quiz-nav button { border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 7px 16px; }

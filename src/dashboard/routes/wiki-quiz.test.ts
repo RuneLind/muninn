@@ -329,6 +329,94 @@ describe("GET /api/wiki/quiz: stored fag objections (P2, D8)", () => {
   });
 });
 
+describe("GET /api/wiki/quiz: what the others said (D13)", () => {
+  // The viewer is the owner (auth off), "Kari (A123456)": a fag member.
+  const GROUPS = { fag: ["A123456", "C333333"], utvikler: ["D444444"] };
+  type Others = { counts: { verdict: string; option: number | null; fag: number; other: number }[]; comments: { name: string; groups: string[]; verdict: string; option: number | null; comment: string }[] };
+  const othersOf = async (app: Hono, id: string) =>
+    ((await get(app, "rowiki")).body.questions as unknown as { id: string; others?: Others }[]).find((q) => q.id === id)?.others;
+
+  test("a viewer in no answer group gets no others field at all, also on an Øv question others judged", async () => {
+    const app = appFor({ groups: GROUPS });
+    const confirmed = (await memberQuestions(app)).find((q) => q.id === "confirmed")!;
+    seed({ questionId: "confirmed", questionHash: confirmed.hash, navIdent: "C333333", verdict: "stemmer", comment: "agreed by Kari Test" });
+    const outsider = await get(appFor({ groups: { fag: ["C333333"] } }), "rowiki");
+    expect(outsider.body.questions!.map((q) => q.id)).toEqual(["confirmed"]);
+    expect(outsider.body.questions!.some((q) => "others" in q)).toBe(false);
+    expect(JSON.stringify(outsider.body)).not.toContain("agreed by Kari Test");
+  });
+
+  test("only rows on the current hash count; the viewer's own row is left out; fag and the rest counted apart", async () => {
+    const app = appFor({ groups: GROUPS });
+    const draft = (await memberQuestions(app)).find((q) => q.id === "draft")!;
+    // The viewer's own row (the owner's name key) is shown as `mine`, never in `others`.
+    expect((await post(app, { wiki: "rowiki", file: draft.file, id: "draft", hash: draft.hash, verdict: "feil", comment: "my own words" })).status).toBe(200);
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "C333333", verdict: "stemmer", comment: "fine by fag", updatedAt: 1000 });
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "D444444", verdict: "stemmer", comment: "dev agrees", updatedAt: 3000 });
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "E555555", verdict: "bred", comment: "", updatedAt: 2000 });
+    seed({ questionId: "draft", questionHash: "0000000000000000", navIdent: "C333333", verdict: "feil", comment: "older version" });
+    const others = (await othersOf(app, "draft"))!;
+    expect(others.counts).toEqual([
+      { verdict: "stemmer", option: null, fag: 1, other: 1 },
+      { verdict: "bred", option: null, fag: 0, other: 1 },
+    ]);
+    // Newest first; the empty comment is counted above but not listed; a member in no group says so by an empty list.
+    expect(others.comments.map((c) => [c.name, c.groups, c.verdict, c.comment])).toEqual([
+      ["Person D444444", ["utvikler"], "stemmer", "dev agrees"],
+      ["Person C333333", ["fag"], "stemmer", "fine by fag"],
+    ]);
+    expect(JSON.stringify(others)).not.toContain("my own words");
+    expect(JSON.stringify(others)).not.toContain("older version");
+    // A question nobody else judged carries no others.
+    expect(await othersOf(app, "dev")).toBeUndefined();
+  });
+
+  test("an author in no group now: counted as other, listed with no groups", async () => {
+    const app = appFor({ groups: GROUPS });
+    const draft = (await memberQuestions(app)).find((q) => q.id === "draft")!;
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "E555555", verdict: "feil", comment: "left the team" });
+    const others = (await othersOf(app, "draft"))!;
+    expect(others.counts).toEqual([{ verdict: "feil", option: null, fag: 0, other: 1 }]);
+    expect(others.comments.map((c) => c.groups)).toEqual([[]]);
+  });
+
+  test("a «fag must decide» question is counted per picked option", async () => {
+    const app = appFor({ groups: GROUPS });
+    const decide = (await memberQuestions(app)).find((q) => q.id === "decide")!;
+    seed({ questionId: "decide", questionHash: decide.hash, navIdent: "C333333", verdict: "usikker", pickedOption: 2 });
+    seed({ questionId: "decide", questionHash: decide.hash, navIdent: "D444444", verdict: "usikker", pickedOption: 0 });
+    seed({ questionId: "decide", questionHash: decide.hash, navIdent: "F666666", verdict: "usikker", pickedOption: 2 });
+    expect((await othersOf(app, "decide"))!.counts).toEqual([
+      { verdict: "usikker", option: 0, fag: 0, other: 1 },
+      { verdict: "usikker", option: 2, fag: 1, other: 1 },
+    ]);
+  });
+
+  test("info only: an utvikler member's feil neither blocks Øv nor changes the status (D8 unchanged)", async () => {
+    const app = appFor({ groups: GROUPS });
+    const confirmed = (await memberQuestions(app)).find((q) => q.id === "confirmed")!;
+    seed({ questionId: "confirmed", questionHash: confirmed.hash, navIdent: "D444444", verdict: "feil", comment: "dev doubts" });
+    const q = (await memberQuestions(app)).find((x) => x.id === "confirmed")!;
+    expect([q.status, q.ov]).toEqual(["confirmed", true]);
+    expect((await othersOf(app, "confirmed"))!.counts).toEqual([{ verdict: "feil", option: null, fag: 0, other: 1 }]);
+  });
+
+  test("when the others' rows cannot be read, the GET still answers, without others", async () => {
+    const app = appFor({ groups: GROUPS });
+    const draft = (await memberQuestions(app)).find((q) => q.id === "draft")!;
+    seed({ questionId: "draft", questionHash: draft.hash, navIdent: "C333333", verdict: "stemmer" });
+    const list = memoryStore.list;
+    memoryStore.list = async () => { throw new Error("db down"); };
+    try {
+      const { status, body } = await get(app, "rowiki");
+      expect(status).toBe(200);
+      expect(body.questions!.some((q) => "others" in q)).toBe(false);
+    } finally {
+      memoryStore.list = list;
+    }
+  });
+});
+
 describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
   const FAG = { fag: ["A123456"] };
   const target = async (app: Hono, id: string) => (await memberQuestions(app)).find((q) => q.id === id)!;

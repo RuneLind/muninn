@@ -81,7 +81,7 @@ test.beforeAll(async ({}, info) => {
       quizBlock({ id: "decide", fagDecides: true, question: "Should a ferry ever pay no fee?" }),
       // Drafts for the utvikler group. They raise the role user's save rate (twice
       // the bank's question count per 10 minutes) above the saves this spec makes
-      // (15 with the follow-ups, counted at takeSaveSlot). Since D12 a member of
+      // (16 with the follow-ups and D13, counted at takeSaveSlot). Since D12 a member of
       // any group sees them in Kontroll too, after the three above (KONTROLL).
       ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => quizBlock({ id: `dev${n}`, audience: "utvikler", question: `Which table holds fee ${n}?` })),
     ]),
@@ -384,6 +384,47 @@ test("follow-up K7: a refused first «fag must decide» pick keeps the typed com
   ]);
   const rows = await sql!`SELECT picked_option, comment FROM wiki_quiz_verdicts WHERE wiki = ${WIKI} AND question_id = 'decide'`;
   expect(rows.map((r) => [r.picked_option, r.comment])).toEqual([[1, ""]]);
+});
+
+// D13: what the others said, under a Kontroll question, once the viewer has answered.
+test("D13: another member's row shows in Kontroll with name, group, comment and count; a colleague in no group gets none of it", async ({ page }) => {
+  const member = (await (await fetch(`${FAG_BASE}/api/wiki/quiz?wiki=${WIKI}`)).json()) as { questions: { id: string; hash: string }[] };
+  const dev1 = member.questions.find((q) => q.id === "dev1")!;
+  const row = (userId: string, ident: string, name: string, verdict: string, comment: string) => sql!`
+    INSERT INTO wiki_quiz_verdicts (wiki, bank_file, question_id, question_hash, verdict, comment, author_key, author_user_id, author_nav_ident, author_name)
+    VALUES (${WIKI}, 'harbour.md', 'dev1', ${dev1.hash}, ${verdict}, ${comment}, ${`user:${userId}`}, ${userId}, ${ident}, ${name})`;
+  // An utvikler member with a comment, and a fag member whose comment was not stored.
+  await row("kari-test", "X900002", "Kari Test", "bred", "Only for tugs <b>& ferries</b>");
+  await row("per-test", "X900001", "Per Test", "stemmer", "");
+
+  const none = await (await fetch(`${NONE_BASE}/api/wiki/quiz?wiki=${WIKI}`)).text();
+  expect(none).not.toContain("others");
+  expect(none).not.toContain("Kari Test");
+
+  await page.goto(`${FAG_BASE}/wiki?wiki=${WIKI}&quiz=1`);
+  await items(page).nth(3).locator("button").click();
+  await expect(page.locator(".wiki-quiz-card h2")).toHaveText("Which table holds fee 1?");
+  // Not before the viewer has answered.
+  await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
+  await page.locator('[data-quiz-pick="0"]').click();
+  // Nor after the answer while no verdict is saved: it would lead the viewer's own (fix round 1).
+  await expect(page.locator("[data-quiz-verdict]")).toHaveCount(4);
+  await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
+  // A saved verdict shows it, from the payload already loaded, without a reload.
+  await page.locator('[data-quiz-verdict="usikker"]').click();
+  await expect(page.locator("[data-quiz-save-state]")).toHaveAttribute("data-quiz-save-state", "saved");
+  const others = page.locator("[data-quiz-others]");
+  await expect(others).toBeVisible();
+  await expect(others.locator(".counts li")).toHaveText(["✓ The key holds: 1 fag", "≈ Holds for some cases only: 1 other"]);
+  await expect(others.locator(".wiki-quiz-others-c")).toHaveCount(1);
+  await expect(others.locator(".wiki-quiz-others-c .who")).toHaveText("Kari Test");
+  await expect(others.locator(".wiki-quiz-others-c .grp")).toHaveText("(utvikler)");
+  await expect(others.locator(".wiki-quiz-others-c blockquote")).toHaveText("«Only for tugs <b>& ferries</b>»");
+  await expect(others).not.toContainText("Per Test");
+  // Øv never shows it.
+  await page.locator('[data-quiz-mode="ov"]').click();
+  await page.locator('[data-quiz-pick="0"]').click();
+  await expect(page.locator("[data-quiz-others]")).toHaveCount(0);
 });
 
 // Last: its stored `feil` hides the confirmed question from Øv for the rest of the run.

@@ -1387,3 +1387,52 @@ test("fix round 2 F1 (Q1a × K5/K6): a refused-comment record from one wiki neve
   ]);
   expect(lineState()).toBe("comment-scanner-refused");
 });
+
+// D13 fix round 2: the others' block waits for a row the server confirmed
+// stored, never for a pressed verdict whose save failed.
+const othersOf = () => ({ counts: [{ verdict: "feil", option: null, fag: 1, other: 0 }], comments: [] });
+const hasOthers = () => wrap().querySelector("[data-quiz-others]") !== null;
+
+test("D13 round 2: a refused save or a 409 with no stored row shows no others' block; a 200 then shows it", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), others: othersOf() }, question("q2")];
+  postReply = replyQueue(
+    { status: 429, body: { code: "rate_limited", error: "x" } },
+    { status: 409, body: { code: "stale", error: "x", current: null } },
+    OK(1),
+  );
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([lineState(), hasOthers()]).toEqual(["error", false]);
+  press('[data-quiz-verdict="bred"]');
+  await settle();
+  expect(hasOthers()).toBe(false);
+  press('[data-quiz-verdict="stemmer"]');
+  await settle();
+  expect(hasOthers()).toBe(true);
+});
+
+test("D13 round 2: the GET's `mine` shows the others' block once the question is answered", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), others: othersOf(), mine: mineRow("stemmer", "", 1) }, question("q2")];
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  expect(hasOthers()).toBe(true);
+});
+
+test("D13 round 2: a verdict pressed while its save is still in flight shows no others' block", async () => {
+  groups = ["fag"];
+  qs = [{ ...question("q1"), others: othersOf() }, question("q2")];
+  const held = deferred();
+  postReply = () => held.reply;
+  await openQuiz();
+  press('[data-quiz-pick="0"]');
+  press('[data-quiz-verdict="feil"]');
+  await settle();
+  expect([pressedVerdict(), hasOthers()]).toEqual(["feil", false]);
+  held.release(OK(1));
+  await settle();
+  expect(hasOthers()).toBe(true);
+});
