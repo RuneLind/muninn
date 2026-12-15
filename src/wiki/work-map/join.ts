@@ -7,7 +7,16 @@
 import path from "node:path";
 
 import { normalizeRelPath } from "../rel-path.ts";
-import { declaredEffortOf, pageNewerThanRun, pageNewestMs, roleFromFolder, type DatedPage } from "./ids.ts";
+import {
+  declaredEffortOf,
+  effortHead,
+  pageNewerThanRun,
+  pageNewestMs,
+  roleFromFolder,
+  sameEffortName,
+  type DatedPage,
+  type EffortHeadPage,
+} from "./ids.ts";
 import type { WorkMap, WorkMapEffort } from "./schema.ts";
 import type { ThemeMap, ThemeMapTheme } from "./theme-schema.ts";
 
@@ -50,8 +59,9 @@ export type JoinedWorkMap<P> = JoinedMapOf<WorkMap, JoinedEffort<P>, P>;
 export type JoinedThemeMap<P> = JoinedMapOf<ThemeMap, JoinedTheme<P>, P>;
 export type JoinedAnyMap<P> = JoinedWorkMap<P> | JoinedThemeMap<P>;
 
-/** The listing fields the join reads. */
-export type JoinablePage = { relPath: string; effort?: string } & DatedPage;
+/** The listing fields the join reads; the head-page fields (effort-names P2)
+ *  are what `effortHead` orders and overlays by. */
+export type JoinablePage = { relPath: string; effort?: string; plan_status?: string; culled?: boolean } & DatedPage & EffortHeadPage;
 
 /**
  * Keep only map pages the listing still holds, each joined to its page; a
@@ -97,6 +107,8 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
       const page = find(rel);
       return page ? `⟦${page.relPath}⟧` : path.posix.basename(rel).replace(/\.[^.]+$/, "");
     });
+  // Effort-names P2: the head page's live label is the effort's name at once.
+  const work = !themes;
   const efforts: JoinedEffort<P>[] = map.efforts
     .filter((e, i, all) => all.findIndex((x) => x.id === e.id) === i)
     .map((e) => {
@@ -110,10 +122,11 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
       const t = e as unknown as Partial<ThemeMapTheme>;
       return {
         ...e,
+        ...(work ? authoredOverlay(e, pages) : {}),
         oneLine: text(e.oneLine),
         ...(themes
           ? { takeaway: text(t.takeaway ?? ""), disagreement: text(t.disagreement ?? "") }
-          : { why: text(e.why), next: text(e.next), ...(e.proposedWhy !== undefined ? { proposedWhy: text(e.proposedWhy) } : {}) }),
+          : { why: text(e.why), next: text(e.next), ...(e.proposedWhy !== undefined && proposalShown(e, pages) ? { proposedWhy: text(e.proposedWhy) } : {}) }),
         related: e.related.map((r) => ({ ...r, why: text(r.why) })),
         pages: joined,
         movedOut: [],
@@ -166,6 +179,33 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
   } as JoinedAnyMap<P>;
 }
 
+/** The live authored name of a stored effort: its head page's label, if any. */
+function liveLabel(e: WorkMapEffort, pages: readonly JoinablePage[]): { name: string; declined?: string } | undefined {
+  const head = effortHead(pages, e.id);
+  return head ? { name: head.effortLabel!, ...(head.effortLabelDeclined ? { declined: head.effortLabelDeclined } : {}) } : undefined;
+}
+
+/** Whether the stored proposal still shows: not when the live label differs
+ *  from the one the run saw (`authoredName`), and not when it equals the live
+ *  name or the declined value. */
+function proposalShown(e: WorkMapEffort, pages: readonly JoinablePage[]): boolean {
+  if (e.proposedName === undefined) return false;
+  const live = liveLabel(e, pages);
+  if (live?.name !== e.authoredName) return false;
+  if (live && (sameEffortName(e.proposedName, live.name) || (live.declined !== undefined && sameEffortName(e.proposedName, live.declined)))) return false;
+  return true;
+}
+
+/** The name and proposal fields a work-map effort joins with (effort-names P2). */
+function authoredOverlay(e: WorkMapEffort, pages: readonly JoinablePage[]): Partial<WorkMapEffort> {
+  const live = liveLabel(e, pages);
+  const shown = proposalShown(e, pages);
+  return {
+    ...(live ? { name: live.name } : {}),
+    ...(shown ? {} : { proposedName: undefined, proposedWhy: undefined }),
+  };
+}
+
 /**
  * What the listing says about declared pages that a join reads: each valid
  * declaration with whether the page is newer than the run. The card re-joins
@@ -176,7 +216,9 @@ export function declarationKey(pages: readonly JoinablePage[], runAtMs: number, 
   return pages
     .flatMap((p) => {
       const slug = declaredEffortOf(p);
-      return slug === undefined ? [] : [`${normalizeRelPath(p.relPath)}\u0000${slug}\u0000${pageNewerThanRun(p, runAtMs, at) ? 1 : 0}\u0000${pageNewestMs(p, at)}`];
+      return slug === undefined
+        ? []
+        : [`${normalizeRelPath(p.relPath)}\u0000${slug}\u0000${pageNewerThanRun(p, runAtMs, at) ? 1 : 0}\u0000${pageNewestMs(p, at)}\u0000${p.effortLabel ?? ""}\u0000${p.effortLabelDeclined ?? ""}`];
     })
     .sort()
     .join("\u0001");

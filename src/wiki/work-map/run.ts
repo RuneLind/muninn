@@ -20,11 +20,12 @@ import type { BotConfig } from "../../bots/config.ts";
 import type { Config, MuninnProfile, WorkMapEffort } from "../../config.ts";
 import { runFencedOneShot } from "../../core/fenced-one-shot.ts";
 import { getLog } from "../../logging.ts";
+import { pageAddedMs } from "../core/wiki-filter.ts";
 import type { WikiRegistryEntry } from "../registry.ts";
 import { isReadonlyWikiRoot, isWikiReadonly } from "../readonly.ts";
 import { buildWorkMapDigest, WORK_MAP_SYSTEM_PROMPT, WORK_MAP_TOUCH_WINDOW_DAYS } from "./digest.ts";
 import { gatherWarmInputs, type WarmInputDeps } from "./inputs.ts";
-import { declaredEffortOf } from "./ids.ts";
+import { declaredEffortOf, effortLabelsOf } from "./ids.ts";
 import { normalizeWorkMapAnswer } from "./normalize.ts";
 import { WORK_MAP_VERSION, workMapAnswerSchema, type WorkMap, type WorkMapAnswer } from "./schema.ts";
 import { workMapKindFromReaderText } from "./kind.ts";
@@ -339,6 +340,8 @@ async function buildWorkKindMap(
 
   const previous = previousMapOf(await deps.readText(path.join(entry.root, WORK_MAP_FILE)), "work");
   const logText = await deps.readText(path.join(entry.root, "log.md"));
+  // Effort-names P2: each declared effort's authored name, from the full index.
+  const labels = effortLabelsOf(index.pages);
   const digest = buildWorkMapDigest({
     wiki: entry.name,
     nowMs: runStart,
@@ -352,6 +355,7 @@ async function buildWorkKindMap(
     logText,
     resolveLink: (t) => index.resolve(t)?.relPath,
     previous,
+    labels,
   });
 
   const warnings: string[] = [];
@@ -388,7 +392,13 @@ async function buildWorkKindMap(
       })),
       previous,
       lastWorkMs: (rel) => Math.max(byRel.get(rel)?.gitTouchedMs ?? 0, byRel.get(rel)?.workedMs ?? 0),
+      labels,
     },
+    addedMs: (rel) => {
+      const p = byRel.get(rel);
+      return p ? pageAddedMs(p, runStart) : 0;
+    },
+    indexPaths: new Set(index.pages.map((p) => p.relPath)),
   });
   const map: WorkMap = {
     version: WORK_MAP_VERSION,

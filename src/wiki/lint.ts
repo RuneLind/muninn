@@ -152,6 +152,12 @@
  *                      `EFFORT_ID_RE`, or names an id in neither `efforts` nor
  *                      `retired` of the wiki's `.work-map.json` (warning). Silent
  *                      on a wiki without a map; culled pages are not subjects.
+ * 25b. effort-label — an `effort_label:` (effort-names P2) to look at
+ *                      (warning): a second label on one effort (on the page
+ *                      `effortHead` did not pick), a label on a page with no
+ *                      valid `effort:`, and a label equal to another effort's
+ *                      name in the map (plan D3: a moved head page).
+ *                      Culled pages are subjects, as they count for the head.
  * 27. log-kind       — a `log.md` entry whose kind is outside
  *                      `.wiki-reader.json` `logKinds` (warning). Silent on a
  *                      wiki that declares none. Rules: `lint-log-kind.ts`.
@@ -213,7 +219,7 @@ import { checkDiagrams, DIAGRAM_LINT_CHECKS } from "./lint-diagram.ts";
 import { checkSteps, STEPS_LINT_CHECKS } from "./lint-steps.ts";
 import { checkSystemMapDrift, checkSystemMaps, SYSTEM_MAP_DRIFT_LINT_CHECKS, SYSTEM_MAP_LINT_CHECKS, type SystemMapPage } from "./lint-system-map.ts";
 import { isReservedBasename } from "./frontmatter-lists.ts";
-import { EFFORT_ID_RE } from "./work-map/ids.ts";
+import { declaredEffortOf, effortHead, EFFORT_ID_RE, sameEffortName } from "./work-map/ids.ts";
 import { checkLogKinds, LOG_KIND_LINT_CHECKS } from "./lint-log-kind.ts";
 import { checkCrossRefs, CROSS_REF_LINT_CHECKS, queryCardText, scanXrefPage, type XrefPageScan } from "./lint-cross-ref.ts";
 import { checkPlanFold, FOLD_LINT_CHECKS } from "./lint-fold.ts";
@@ -247,6 +253,7 @@ export const LINT_CHECKS = [
   "role-key",
   "case-board-labels",
   "effort-unknown",
+  "effort-label",
   ...SERIES_LINT_CHECKS,
   ...DRIFT_LINT_CHECKS,
   ...REPORT_TOP_LINT_CHECKS,
@@ -906,6 +913,53 @@ export function checkDeclaredEfforts(
   return out;
 }
 
+/**
+ * Check 25b: an `effort_label:` no effort reads. The head is `effortHead`'s
+ * pick, the one the join and the run take; `map` (null on a wiki without one)
+ * adds a label equal to another effort's name (plan D3).
+ */
+export function checkEffortLabels(
+  pages: readonly Pick<WikiPageMeta, "relPath" | "effort" | "effortLabel" | "status_date" | "gitTouchedMs" | "mtimeMs">[],
+  map: { efforts: readonly { id: string; name: string }[] } | null,
+): LintFinding[] {
+  const out: LintFinding[] = [];
+  const byEffort = new Map<string, typeof pages[number][]>();
+  for (const p of pages) {
+    if (!p.effortLabel) continue;
+    const id = declaredEffortOf(p);
+    if (id === undefined) {
+      out.push({ check: "effort-label", relPath: p.relPath, message: `effort_label: "${p.effortLabel}" on a page with no valid effort:; no effort reads it`, detail: p.effortLabel });
+      continue;
+    }
+    // D3: a label counts for the effort its page declares now, so a head page
+    // re-declared by hand takes its name along. Say so before the next run.
+    const other = map?.efforts.find((e) => e.id !== id && sameEffortName(e.name, p.effortLabel!));
+    if (other) {
+      out.push({
+        check: "effort-label",
+        relPath: p.relPath,
+        message: `effort_label: "${p.effortLabel}" names effort "${id}" but equals effort "${other.id}"'s name in the work map; if this page moved, "${other.id}" goes back to the run's name on the next run`,
+        detail: p.effortLabel,
+      });
+    }
+    byEffort.set(id, [...(byEffort.get(id) ?? []), p]);
+  }
+  for (const [id, labelled] of byEffort) {
+    if (labelled.length < 2) continue;
+    const head = effortHead(labelled, id)!;
+    for (const p of labelled) {
+      if (p === head) continue;
+      out.push({
+        check: "effort-label",
+        relPath: p.relPath,
+        message: `a second effort_label: for effort "${id}"; the name comes from ${head.relPath} ("${head.effortLabel}"), so this one is ignored`,
+        detail: p.effortLabel!,
+      });
+    }
+  }
+  return out;
+}
+
 /** Pages with no inbound links, discounting reserved-file linkers + subjects. */
 function checkOrphans(index: WikiIndex): LintFinding[] {
   const out: LintFinding[] = [];
@@ -1290,6 +1344,7 @@ export async function lintWiki(
   const mapText = await readFile(path.join(index.root, ".work-map.json"));
   const map = mapText === null ? null : parseWorkMap(mapText);
   if (map) findings.push(...checkDeclaredEfforts(index.pages, map));
+  findings.push(...checkEffortLabels(index.pages, map));
   // Check 27 — log.md entry kinds against the wiki's own list.
   const logKinds = index.readerConfig?.logKinds;
   const logText = logKinds ? await readFile(path.join(index.root, "log.md")) : null;

@@ -22,6 +22,8 @@
  * An effort's `proposedName` and `proposedWhy` (plan `muninn-wiki-effort-names`,
  * P1) are optional strings: a name the run suggests beside the current one, and
  * why. `normalize.ts` drops a proposal with no name or equal to the effort's name.
+ * P2 stores the authored-name fields (`authoredName` … `formerNames`) on the
+ * stored effort only; the model never writes them.
  *
  * A needs-you item's `due` (a day, `YYYY-MM-DD`) and `waits` (who or what waits
  * on the owner) are optional (status-loop PR 4): absent in a map written before
@@ -181,6 +183,22 @@ const storedEffort = z.object({
   proposedName: z.string().optional(),
   /** Why, with `⟦relPath⟧` markers; absent when the model gave none. */
   proposedWhy: z.string().optional(),
+  // ── An authored name (effort-names P2): present only on an effort whose head
+  // page carries `effort_label:`, all cleared together when the label goes.
+  /** The label the run saw on the head page. */
+  authoredName: z.string().optional(),
+  /** The `effort_label_declined:` value the run saw beside it. */
+  authoredDeclined: z.string().optional(),
+  /** The growth baseline: the effort's pages, plus every page declaring it,
+   *  at the run that first saw the current label or declined value. */
+  authoredPages: z.array(z.string()).optional(),
+  /** When that run started. */
+  authoredAtMs: z.number().optional(),
+  /** Pages added on that run's UTC day before it: not growth. */
+  authoredDayPages: z.array(z.string()).optional(),
+  /** Names this effort had before a Rename (or a label it lost), newest first,
+   *  at most 3; joined to `aliases` on every run. Kept when the label goes. */
+  formerNames: z.array(z.string()).optional(),
 });
 
 const retiredEffort = z.object({

@@ -458,6 +458,10 @@ export const METADATA_ONLY_FRONTMATTER_KEYS = [
   "code_at",
   // The work-map effort a page declares (P6): where the page sits, not what it says.
   "effort",
+  // Its authored name and the declined proposal (effort-names P2): Rename and
+  // Keep name the work, they do not edit the page.
+  "effort_label",
+  "effort_label_declined",
 ] as const;
 
 /** A frontmatter line whose KEY is one a mechanical writer owns. Column 0 and a

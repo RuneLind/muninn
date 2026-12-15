@@ -521,6 +521,18 @@ export function readCommentedScalar(raw: string): string {
   return t.startsWith("#") ? "" : stripTrailingComment(t);
 }
 
+/** The value of the last top-level `key:` line that has one, as written: the
+ *  parser's own last-wins rule, before its unquote loses whether a `#` sat
+ *  inside quotes. */
+export function writtenValue(frontmatter: string, key: string): string | undefined {
+  let v: string | undefined;
+  for (const line of frontmatter.split("\n")) {
+    const m = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line.replace(/\r$/, ""));
+    if (m && m[1] === key && m[2]!.trim()) v = m[2]!.trim();
+  }
+  return v;
+}
+
 /** A frontmatter `status_date` as the index reads it — comment-stripped,
  *  trimmed and a real `YYYY-MM-DD` day — or undefined. The one reading of the
  *  field: the reader's item dates (D20) take it from here too. */
@@ -1003,6 +1015,15 @@ export interface WikiPageMeta {
    * listing, so the reader's `joinWorkMap` places a page declared after the run.
    */
   effort?: string;
+  /**
+   * The declared effort's authored NAME (`effort_label:`, plan
+   * `muninn-wiki-effort-names` P2), and the proposal Keep turned down
+   * (`effort_label_declined:`). Read like `series_label:`. The head page of an
+   * effort (`effortHead`, `work-map/ids.ts`) carries them; the reader's join
+   * shows the label at once, and the next run keeps it.
+   */
+  effortLabel?: string;
+  effortLabelDeclined?: string;
   /**
    * ATTACHMENTS — the pages that fold under this one in the reader's rail, as
    * wiki-relative paths in the order the pairing pass found them. Absent (never
@@ -3026,6 +3047,19 @@ function asOptionalScalar(v: unknown): string | undefined {
   return raw.trim() || undefined;
 }
 
+/** `effort_label:` or `effort_label_declined:` (effort-names P2) as YAML reads
+ *  the written line (`readCommentedScalar`): a `#` inside quotes kept, an
+ *  unquoted trailing `# comment` dropped, and a bare block-scalar indicator
+ *  absent, since the parser drops its body. A list reads as its first entry,
+ *  as `series_label:` does. */
+export function readEffortLabel(fm: Record<string, string | string[]>, content: string, key: "effort_label" | "effort_label_declined"): string | undefined {
+  const parsed = fm[key];
+  if (typeof parsed !== "string") return asOptionalScalar(parsed);
+  const written = writtenValue(content.slice(0, content.length - stripFrontmatter(content).length), key);
+  const v = (written === undefined ? parsed : readCommentedScalar(written)).trim();
+  return v && !YAML_BLOCK_SCALAR_INDICATORS.has(v) ? v : undefined;
+}
+
 /** A page's declared work-map effort (`effort:`, P6): `series:`' tolerance (a
  *  list reads as its first entry), a trailing `# comment` and wrapping quotes
  *  dropped as `readCull` drops them. Kept otherwise as written: the run, the
@@ -3855,6 +3889,8 @@ export async function buildWikiIndex(
         series: asOptionalScalar(fm.series),
         seriesLabel: asOptionalScalar(fm.series_label),
         effort: readEffort(fm.effort),
+        effortLabel: readEffortLabel(fm, content, "effort_label"),
+        effortLabelDeclined: readEffortLabel(fm, content, "effort_label_declined"),
         // Plan lifecycle fields. Wiki-agnostic (any page may declare them) and
         // strictly validated — an invalid value is dropped here and only ever
         // surfaces as a count in the aggregated warn below.
