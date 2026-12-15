@@ -113,7 +113,7 @@ export function joinWorkMap<P extends JoinablePage>(anyMap: AnyWorkMap, pages: r
         oneLine: text(e.oneLine),
         ...(themes
           ? { takeaway: text(t.takeaway ?? ""), disagreement: text(t.disagreement ?? "") }
-          : { why: text(e.why), next: text(e.next) }),
+          : { why: text(e.why), next: text(e.next), ...(e.proposedWhy !== undefined ? { proposedWhy: text(e.proposedWhy) } : {}) }),
         related: e.related.map((r) => ({ ...r, why: text(r.why) })),
         pages: joined,
         movedOut: [],

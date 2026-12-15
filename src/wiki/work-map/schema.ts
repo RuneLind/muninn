@@ -19,6 +19,10 @@
  * A page a dropped member named still reaches loose: `normalize.ts` puts every
  * active page in no effort into loose.
  *
+ * An effort's `proposedName` and `proposedWhy` (plan `muninn-wiki-effort-names`,
+ * P1) are optional strings: a name the run suggests beside the current one, and
+ * why. `normalize.ts` drops a proposal with no name or equal to the effort's name.
+ *
  * A needs-you item's `due` (a day, `YYYY-MM-DD`) and `waits` (who or what waits
  * on the owner) are optional (status-loop PR 4): absent in a map written before
  * them, and a `due` that is not a real calendar day reads as absent.
@@ -94,6 +98,10 @@ const answerEffort = z.object({
   confidence: z.number().nullish().catch(0).transform((v) => v ?? 0),
   next: prose,
   related: list(answerRelated),
+  /** A new name the run suggests when the scope moved; never instead of `name`. */
+  proposedName: optionalString,
+  /** One sentence: why the name no longer fits. */
+  proposedWhy: optionalString,
 });
 
 const answerNeedsYou = z.object({
@@ -169,6 +177,10 @@ const storedEffort = z.object({
   next: z.string(),
   related: z.array(z.object({ id: effortId, why: z.string() })),
   daily: z.array(dailyActivity),
+  /** The run's suggested name (effort-names P1); absent when it proposed none. */
+  proposedName: z.string().optional(),
+  /** Why, with `⟦relPath⟧` markers; absent when the model gave none. */
+  proposedWhy: z.string().optional(),
 });
 
 const retiredEffort = z.object({

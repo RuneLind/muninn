@@ -19,6 +19,9 @@
  *  6. **Legible in every theme**: every element of the effort page and its
  *     Connections pane that paints text clears 4.5:1, the three state chips
  *     the card's board no longer draws included.
+ *  7. **A name proposal (effort-names P1)** shows under the title with Rename
+ *     and Keep both disabled, legible in every theme; an effort with none has
+ *     no line.
  *
  * One muninn on its own port over two temp wikis. `SCHEDULER_ENABLED=false`
  * keeps the work-map loop off. No model calls.
@@ -117,6 +120,9 @@ function mapJson(runAtMs: number, wiki = WIKI, driftName = "Drift check"): strin
         why: "The plan, its report and the follow-up grew from one another; ⟦plans/gone.mdx⟧ was removed.",
         related: [{ id: "visuals", why: "Shares the reader." }],
         daily: driftDaily(runAtMs),
+        // Effort-names P1: the run's suggested name, shown read-only.
+        proposedName: "Drift and stale checks",
+        proposedWhy: "⟦plans/drift-followup.mdx⟧ widened the work.",
       }),
       e("drift-ui", "Drift UI", [{ id: "plans/drift-ui.mdx", role: "plan" }], { parent: "drift", state: "proposed" }),
       e("grocery", "Grocery bot", [{ id: "plans/grocery.mdx", role: "plan" }], { state: "cooling" }),
@@ -394,3 +400,34 @@ const STATE_CHIPS = [
   { cls: "wm-state-blocked", effort: "held", pane: "#wikiEffortPage", ink: "--tone-warn" },
   { cls: "wm-state-shipped", effort: "drift", pane: "#connBody", ink: "--tone-good" },
 ];
+
+test("a name proposal shows under the title with Rename and Keep disabled, legible in every theme; none without one", async ({ page }) => {
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&effort=drift`);
+  const ef = page.locator("#wikiEffortPage");
+  await expect(ef.locator("h1")).toHaveText("Drift check");
+  const line = ef.locator(".wiki-ef-proposal");
+  await expect(line).toHaveText("Suggested name: «Drift and stale checks» — Drift follow-up widened the work. Rename · Keep");
+  const buttons = line.locator("button");
+  await expect(buttons).toHaveText(["Rename", "Keep"]);
+  for (const b of await buttons.all()) {
+    await expect(b).toBeDisabled();
+    await expect(b).toHaveAttribute("title", /only suggests a name/);
+  }
+  // The why's page link opens the page.
+  await expect(line.locator('a[href*="drift-followup"]')).toHaveText("Drift follow-up");
+  // Directly under the title.
+  expect(await ef.locator("h1 + .wiki-ef-proposal").count()).toBe(1);
+
+  for (const t of THEMES) {
+    await page.emulateMedia({ colorScheme: t.scheme });
+    await page.evaluate((v) => (v === null ? localStorage.removeItem("muninn-theme") : localStorage.setItem("muninn-theme", v)), t.stored);
+    await page.reload();
+    await expect(line).toBeVisible();
+    const { low } = await sweep(page, "#wikiEffortPage .wiki-ef-proposal", t.label);
+    expect(low).toEqual([]);
+  }
+
+  await page.goto(`${BASE}/wiki?wiki=${WIKI}&effort=grocery`);
+  await expect(ef.locator("h1")).toHaveText("Grocery bot");
+  await expect(ef.locator(".wiki-ef-proposal")).toHaveCount(0);
+});

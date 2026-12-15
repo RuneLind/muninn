@@ -61,7 +61,7 @@ const AT: Record<Level, (string | number)[]> = {
 type Rule = "req" | "opt" | "id";
 const FIELDS: Record<Level, Record<string, Rule>> = {
   top: { summary: "opt", needsYou: "opt", themes: "opt", efforts: "req", loose: "opt" },
-  effort: { id: "id", name: "req", aliases: "opt", oneLine: "opt", state: "req", parent: "opt", pages: "req", why: "opt", confidence: "opt", next: "opt", related: "opt" },
+  effort: { id: "id", name: "req", aliases: "opt", oneLine: "opt", state: "req", parent: "opt", pages: "req", why: "opt", confidence: "opt", next: "opt", related: "opt", proposedName: "opt", proposedWhy: "opt" },
   page: { id: "req", role: "req", derivedFrom: "opt" },
   related: { id: "id", why: "opt" },
   needsYou: { title: "req", kind: "req", why: "opt", action: "opt", pages: "opt", effort: "opt", due: "opt", waits: "opt" },
@@ -193,6 +193,28 @@ describe("work map answer schema, state space", () => {
     const shapes = (schema as Record<string, unknown>).ANSWER_SHAPES as Record<Level, Record<string, unknown>> | undefined;
     expect(shapes).toBeDefined();
     for (const level of Object.keys(FIELDS) as Level[]) expect([level, Object.keys(shapes![level]).sort()]).toEqual([level, Object.keys(FIELDS[level]).sort()]);
+  });
+
+  test("a name proposal of the wrong type, blank or equal to the current name is absent in the stored map", () => {
+    const proposal = (proposedName: unknown, proposedWhy: unknown = "w") => {
+      const a = fixture() as Record<string, unknown>;
+      Object.assign((a.efforts as Record<string, unknown>[])[0]!, { proposedName, proposedWhy });
+      const { map } = stored(a);
+      expect(map!.success).toBe(true);
+      const e = map!.data!.efforts[0]!;
+      return [e.proposedName, e.proposedWhy];
+    };
+    for (const odd of [42, { x: 1 }, ["Alpha 2"], null, "", "   ", "Alpha", " alpha "]) expect(proposal(odd)).toEqual([undefined, undefined]);
+    expect(proposal("Alpha and beta", 42)).toEqual(["Alpha and beta", undefined]);
+    expect(proposal("Alpha and beta", "  ")).toEqual(["Alpha and beta", undefined]);
+    expect(proposal("Alpha and beta")).toEqual(["Alpha and beta", "w"]);
+  });
+
+  test("a stored proposal survives parseWorkMap; a map without one still parses", () => {
+    const { map } = stored({ ...fixture(), efforts: [{ ...fixture().efforts[0]!, proposedName: "Alpha and beta", proposedWhy: "w" }, fixture().efforts[1]!] });
+    const back = schema.parseWorkMap(JSON.stringify(map!.data));
+    expect(back?.efforts[0]).toMatchObject({ proposedName: "Alpha and beta", proposedWhy: "w" });
+    expect("proposedName" in back!.efforts[1]!).toBe(false);
   });
 
   test("efforts: [] is accepted; a non-empty efforts with no valid member rejects", () => {

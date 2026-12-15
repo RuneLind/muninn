@@ -3,7 +3,8 @@
  * (plan `muninn-wiki-work-map`, Design, «Output»):
  *
  *  1. Slugify every effort id and every reference to one, then drop an effort
- *     whose id still fails `EFFORT_ID_RE`.
+ *     whose id still fails `EFFORT_ID_RE`. A name proposal (`proposedName`,
+ *     `proposedWhy`) is copied; step 4's restored efforts never carry one.
  *  2. Drop a second effort with an id already used.
  *  3. Map short page ids to relPaths; drop an unknown page id and a reference
  *     to an effort that does not exist.
@@ -19,6 +20,9 @@
  *  9. Compute daily activity.
  * 10. Put every active page (the digest's id map) that no effort holds into
  *     loose, wherever its member was dropped: schema, step 1, 2, 3, 5 or 8.
+ *
+ * At the end, a proposal whose name equals the effort's final name ({@link
+ * sameEffortName}) is dropped, and `proposedWhy` gets the marker rewrite.
  *
  * Steps 3 and 7 run again after step 8, since a dropped effort can leave a
  * reference to it. The model is never asked for numbers: step 9 counts them.
@@ -87,6 +91,8 @@ export function normalizeWorkMapAnswer(answer: WorkMapAnswer, ctx: NormalizeCont
       confidence: e.confidence,
       next: e.next,
       related: e.related.map((r) => ({ id: slugifyEffortId(r.id), why: r.why })),
+      ...(e.proposedName !== undefined ? { proposedName: e.proposedName.trim() } : {}),
+      ...(e.proposedWhy !== undefined ? { proposedWhy: e.proposedWhy.trim() } : {}),
     }))
     .filter((e) => EFFORT_ID_RE.test(e.id));
   let themes = answer.themes.map((t) => ({ name: t.name, efforts: t.efforts.map(slugifyEffortId) }));
@@ -187,9 +193,12 @@ export function normalizeWorkMapAnswer(answer: WorkMapAnswer, ctx: NormalizeCont
   const held = new Set([...efforts.flatMap((e) => e.pages.map((p) => p.id)), ...loose]);
   for (const r of ctx.rel.values()) if (!held.has(r)) (held.add(r), loose.push(r));
 
-  // 9. Daily activity, and the prose sigils.
-  const out: WorkMapEffort[] = efforts.map((e) => ({
+  // 9. Daily activity, and the prose sigils. A proposal equal to the final name goes.
+  const out: WorkMapEffort[] = efforts.map(({ proposedName, proposedWhy, ...e }) => ({
     ...e,
+    ...(proposedName !== undefined && !sameEffortName(proposedName, e.name)
+      ? { proposedName, ...(proposedWhy !== undefined ? { proposedWhy: link(proposedWhy) } : {}) }
+      : {}),
     oneLine: link(e.oneLine),
     why: link(e.why),
     next: link(e.next),
@@ -217,6 +226,12 @@ export function normalizeWorkMapAnswer(answer: WorkMapAnswer, ctx: NormalizeCont
     retired,
     loose,
   };
+}
+
+/** Two effort names are the same when they differ only in case and spacing. */
+export function sameEffortName(a: string, b: string): boolean {
+  const key = (s: string) => s.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+  return key(a) === key(b);
 }
 
 /**
