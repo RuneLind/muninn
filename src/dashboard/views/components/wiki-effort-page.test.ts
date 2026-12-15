@@ -343,3 +343,35 @@ describe("the Pages note over every (joined, moved, gone, remaining) combination
           });
         }
 });
+
+describe("the name proposal line (effort-names P1)", () => {
+  test("under the title: the name, the why with its page link, and Rename and Keep both disabled", () => {
+    const m = map({ efforts: [effort("a", ["plans/a.mdx", "plans/b.mdx"], { name: "Alpha", proposedName: "Alpha <and> beta", proposedWhy: "⟦plans/b.mdx⟧ moved in." })] });
+    const { article } = view(m, "a");
+    const line = article.match(/<p class="wiki-ef-proposal">.*?<\/p>/)?.[0] ?? "";
+    expect(article.indexOf("<h1>Alpha</h1>")).toBeLessThan(article.indexOf('class="wiki-ef-proposal"'));
+    expect(line).toContain("«Alpha &lt;and&gt; beta»");
+    expect(line).toContain(`href="${href("plans/b.mdx")}"`);
+    expect(line).toContain("Plan &lt;B&gt;");
+    const buttons = [...line.matchAll(/<button\b[^>]*>(\w+)<\/button>/g)];
+    expect(buttons.map((b) => b[1])).toEqual(["Rename", "Keep"]);
+    for (const b of buttons) expect(b[0]).toMatch(/\bdisabled\b/);
+  });
+
+  test("a why naming a page the listing no longer holds reads as its file stem", () => {
+    const m = map({ efforts: [effort("a", ["plans/a.mdx"], { proposedName: "New", proposedWhy: "⟦plans/gone.mdx⟧ joined." })] });
+    expect(view(m, "a").article).toContain("— gone joined.");
+  });
+
+  test("no proposal, no line; a proposal without a why shows the name and the buttons", () => {
+    expect(view(map({ efforts: [effort("a", ["plans/a.mdx"])] }), "a").article).not.toContain("wiki-ef-proposal");
+    const bare = view(map({ efforts: [effort("a", ["plans/a.mdx"], { proposedName: "New" })] }), "a").article;
+    expect(bare).toContain("«New»");
+    expect(bare).not.toContain("wiki-ef-proposal-why");
+  });
+
+  test("joinWorkMap rewrites the why's markers to the listing's spelling", () => {
+    const m = map({ efforts: [effort("a", ["plans/a.mdx"], { proposedName: "New", proposedWhy: "⟦Plans/B.mdx⟧ and ⟦plans/gone.mdx⟧" })] });
+    expect(joinWorkMap(m, PAGES, NOW).efforts[0]!.proposedWhy).toBe("⟦plans/b.mdx⟧ and gone");
+  });
+});

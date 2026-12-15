@@ -165,12 +165,13 @@ Rules:
 - needsYou is ONLY for things that genuinely wait on the owner: an open decision/owner question, a plan marked waits-on-owner, follow-ups open after shipping, in-progress work gone quiet 5+ days, a page that probably drifted because a linked page changed after it. Cite the evidence. No filler; fewer is better; at most 6.
 - needsYou[].due and needsYou[].waits are facts, not judgement: due is the day a deadline the evidence states falls on (YYYY-MM-DD; a relative one like "by Friday" counted from Now), waits is who or what waits on the owner's move as the evidence names it (a person, a team, a review, a release). Omit either when the evidence does not state it; never infer a deadline from urgency.
 - Stability: when the previous map is given, keep an effort's id (and usually its name) while its pages overlap with what you group now. Mint a new id only for new work.
+- Name proposals: keep an effort's name in name. Propose a new one in proposedName and proposedWhy ONLY when (a) pages joined the effort from another effort of the previous map, or (b) the effort's newest live plan (not shipped) is about something its name does not cover. Otherwise omit both. Most nights no effort needs one.
 - A page marked effort=<id> (declared, fixed) has declared its effort in its own frontmatter: put it in that effort, and keep that effort's id. Pages that declare nothing are yours to group; a declared page's effort may hold them too.
 - series= and supersededBy= are hints, not rules: a series can be a topic bucket that spans several efforts.
 - Retired efforts are listed by id and name: when tonight's work continues one, reuse its id rather than minting a new one.
 - Write names and prose in the language the wiki's titles use (Norwegian for a Norwegian wiki). Be concrete; never invent dates, statuses or numbers.
 
-Page ids: pages are given short ids (p1, p2, …). In the id fields — efforts[].pages[].id, efforts[].pages[].derivedFrom, needsYou[].pages and loose — write the bare id exactly as given ("p12"). In prose fields (summary, oneLine, why, next, title, action, waits, related[].why) cite a page ONLY as ⟨p12⟩, with those angle brackets; never write a bare page id in prose.
+Page ids: pages are given short ids (p1, p2, …). In the id fields — efforts[].pages[].id, efforts[].pages[].derivedFrom, needsYou[].pages and loose — write the bare id exactly as given ("p12"). In prose fields (summary, oneLine, why, next, title, action, waits, related[].why, proposedWhy) cite a page ONLY as ⟨p12⟩, with those angle brackets; never write a bare page id in prose.
 
 Effort ids: a short lowercase slug of a–z, 0–9 and "-" (e.g. "rail-activity"). parent, related[].id, themes[].efforts and needsYou[].effort name effort ids.
 
@@ -194,7 +195,9 @@ Answer with ONE JSON object and nothing else — no prose before or after, no co
                 "why": string,                      // why these pages belong together — the evidence
                 "confidence": number,               // 0–1
                 "next": string,
-                "related": [{ "id": effort id, "why": string }] }],
+                "related": [{ "id": effort id, "why": string }],
+                "proposedName": string or omitted,  // a better name, 2–5 words, only under the name-proposal rule
+                "proposedWhy": string or omitted }],  // one sentence: what the work now covers that the name does not
   "loose": [page id]                       // active pages you could not place with confidence
 }`;
 

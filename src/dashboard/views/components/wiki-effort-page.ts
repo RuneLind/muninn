@@ -355,6 +355,7 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     '<div class="wiki-article-head">' +
     crumbsHtml(input, tail) +
     `<h1>${esc(e.name)}</h1>` +
+    proposalHtml(e, prose) +
     `<div class="wiki-meta-row wiki-ef-metarow">${meta.join("")}</div>` +
     "</div>" +
     inShort +
@@ -368,6 +369,24 @@ export function effortView<P extends EffortPageListing>(input: EffortViewInput<P
     "</div>";
 
   return { article: withFocusKeys(article, "a"), connections: withFocusKeys(connectionsHtml(e, joined, themes, input, prose), "c") };
+}
+
+/** Why the two buttons are off: P1 of plan `muninn-wiki-effort-names` shows
+ *  the run's proposal read-only; P2 makes Rename and Keep write. */
+export const PROPOSAL_BUTTONS_OFF = "Not yet: for now the nightly run only suggests a name";
+
+/** The run's name proposal under the title: «name» — why · Rename · Keep, both
+ *  buttons disabled. "" when the effort carries none. */
+export function proposalHtml(e: { proposedName?: string; proposedWhy?: string }, prose: (s: string) => string): string {
+  if (!e.proposedName) return "";
+  const btn = (label: string) => `<button type="button" class="wiki-ef-proposal-btn" disabled title="${esc(PROPOSAL_BUTTONS_OFF)}">${label}</button>`;
+  return (
+    '<p class="wiki-ef-proposal">' +
+    `<span class="wiki-ef-proposal-label">Suggested name:</span> <span class="wiki-ef-proposal-name">«${esc(e.proposedName)}»</span>` +
+    (e.proposedWhy ? ` <span class="wiki-ef-proposal-why">— ${prose(e.proposedWhy)}</span>` : "") +
+    ` <span class="wiki-ef-proposal-acts">${btn("Rename")} · ${btn("Keep")}</span>` +
+    "</p>"
+  );
 }
 
 /** The opening tag of the elements a keyboard reaches here: links, buttons,

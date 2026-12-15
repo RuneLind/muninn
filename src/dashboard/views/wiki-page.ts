@@ -3554,6 +3554,11 @@ function buildWikiPageCss(): string {
       font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
       color: var(--accent-light); margin-bottom: 4px;
     }
+    .wiki-ef-proposal { margin: 2px 0 8px; font-size: 13px; line-height: 1.5; color: var(--text-soft); overflow-wrap: anywhere; }
+    .wiki-ef-proposal-name { color: var(--text-primary); font-weight: 600; }
+    .wiki-ef-proposal-acts { white-space: nowrap; }
+    .wiki-ef-proposal-btn { font: inherit; font-size: 12px; padding: 1px 8px; border: 1px solid var(--border-primary); border-radius: 4px; background: transparent; color: var(--text-soft); }
+    .wiki-ef-proposal-btn:disabled { cursor: not-allowed; }
     .wiki-ef-oneline, .wiki-ef-next { margin: 4px 0 0; font-size: 14px; line-height: 1.55; color: var(--text-primary); overflow-wrap: anywhere; }
     .wiki-ef-next-label { font-weight: 600; color: var(--text-secondary); }
     .wiki-ef-section { margin: 0 0 20px; }

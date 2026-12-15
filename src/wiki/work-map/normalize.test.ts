@@ -594,3 +594,65 @@ describe("declared efforts (P6)", () => {
     expect(n2.loose).toContain("blogs/alpha.mdx");
   });
 });
+
+describe("name proposals (effort-names P1)", () => {
+  const one = (over: Partial<Effort>) => normalizeWorkMapAnswer(answer([effort("a", [{ id: "p1", role: "plan" }], { name: "Alpha", ...over })]), ctx()).efforts[0]!;
+
+  test("a proposal is copied, trimmed, and its ⟨p⟩ markers become ⟦relPath⟧", () => {
+    const e = one({ proposedName: "  Alpha and beta ", proposedWhy: " ⟨p2⟩ joined the work; ⟨p99⟩ is unknown. " });
+    expect(e.proposedName).toBe("Alpha and beta");
+    expect(e.proposedWhy).toBe("⟦plans/beta.mdx⟧ joined the work; p99 is unknown.");
+  });
+
+  test("a proposal with no why keeps its name and carries no why", () => {
+    const e = one({ proposedName: "Alpha and beta" });
+    expect(e.proposedName).toBe("Alpha and beta");
+    expect("proposedWhy" in e).toBe(false);
+  });
+
+  test("a blank or absent name drops the proposal, why included", () => {
+    for (const proposedName of ["", "   ", undefined]) {
+      const e = one({ proposedName, proposedWhy: "a reason" });
+      expect(["proposedName" in e, "proposedWhy" in e]).toEqual([false, false]);
+    }
+  });
+
+  test("a name equal to the effort's name, in case and spacing too, drops the proposal", () => {
+    for (const proposedName of ["Alpha", "alpha", "  ALPHA  "]) {
+      const e = one({ proposedName, proposedWhy: "same" });
+      expect(["proposedName" in e, "proposedWhy" in e]).toEqual([false, false]);
+    }
+    const two = normalizeWorkMapAnswer(answer([effort("a", [{ id: "p1", role: "plan" }], { name: "Alpha  beta", proposedName: "alpha beta" })]), ctx()).efforts[0]!;
+    expect("proposedName" in two).toBe(false);
+  });
+
+  test("a declared effort step 4 restores carries no proposal, though the previous map stored one", () => {
+    const prev = prevMap([stored("drift", ["plans/alpha.mdx"], { proposedName: "Old proposal", proposedWhy: "old why" })]);
+    const out = normalizeWorkMapAnswer(
+      answer([effort("b", [{ id: "p1", role: "plan" }, { id: "p2", role: "plan" }], { proposedName: "Beta work", proposedWhy: "why" })]),
+      ctx({ declared: declaredCtx({ "plans/alpha.mdx": "drift" }, prev) }),
+    );
+    const drift = out.efforts.find((e) => e.id === "drift")!;
+    expect(drift.state).toBe("quiet");
+    expect(["proposedName" in drift, "proposedWhy" in drift]).toEqual([false, false]);
+    // The effort the model returned keeps its own.
+    expect(out.efforts.find((e) => e.id === "b")!.proposedName).toBe("Beta work");
+  });
+
+  test("an effort revived from `retired` carries no proposal", () => {
+    const out = normalizeWorkMapAnswer(
+      answer([effort("b", [{ id: "p1", role: "plan" }, { id: "p2", role: "plan" }])]),
+      ctx({ declared: declaredCtx({ "plans/alpha.mdx": "drift" }, prevMap([], [{ id: "drift", name: "Drift", lastActive: 0 }])) }),
+    );
+    const drift = out.efforts.find((e) => e.id === "drift")!;
+    expect(["proposedName" in drift, "proposedWhy" in drift]).toEqual([false, false]);
+  });
+
+  test("a declared effort the model returned keeps the model's proposal", () => {
+    const out = normalizeWorkMapAnswer(
+      answer([effort("drift", [], { name: "Drift", proposedName: "Drift and audit", proposedWhy: "⟨p1⟩ moved in" }), effort("b", [{ id: "p2", role: "plan" }])]),
+      ctx({ declared: declaredCtx({ "plans/alpha.mdx": "drift" }, prevMap([stored("drift", ["plans/alpha.mdx"])])) }),
+    );
+    expect(out.efforts.find((e) => e.id === "drift")).toMatchObject({ proposedName: "Drift and audit", proposedWhy: "⟦plans/alpha.mdx⟧ moved in" });
+  });
+});
