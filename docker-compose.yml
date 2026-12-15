@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17-trixie
     container_name: muninn-postgres
     restart: unless-stopped
     ports:

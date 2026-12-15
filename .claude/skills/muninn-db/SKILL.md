@@ -37,7 +37,7 @@ docker exec muninn-postgres psql -U muninn -d muninn -x -c "SELECT * FROM users 
 | Database | `muninn` |
 | Host port | `5435` |
 | Internal port | `5432` |
-| Image | `pgvector/pgvector:pg17` |
+| Image | `pgvector/pgvector:pg17-trixie` (pinned to Debian 13: a Debian major change shifts glibc collation and needs a reindex) |
 
 The app connects via `DATABASE_URL=postgresql://muninn:muninn@127.0.0.1:5435/muninn` (default password; see `POSTGRES_PASSWORD` in `.env.example`).
 
