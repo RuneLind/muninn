@@ -139,6 +139,8 @@ interface QuizWords {
   pickedWrong: string;
   fagThanks: string;
   fagAsk: string;
+  /** D12: the three texts above for a Kontroll viewer outside fag, whose verdicts and picks are advice. */
+  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string };
   sources: string;
   forDevs: string;
   restsOn: string;
@@ -209,6 +211,11 @@ const NO: QuizWords = {
   pickedWrong: "feil",
   fagThanks: "Takk. Svaret ditt er fagets forslag til fasit.",
   fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er det som avgjør fasiten.",
+  advice: {
+    kontrollFoot: "Her tester spørsmålene wikien, ikke deg. Svar først, se fasiten, og si om den stemmer. Vurderingen din er et råd: bare fags vurderinger bekrefter et spørsmål.",
+    fagThanks: "Takk. Svaret ditt er et råd til fag.",
+    fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag.",
+  },
   sources: "Kilder",
   forDevs: "For utviklere: hvor i koden",
   restsOn: "Hviler på",
@@ -310,6 +317,11 @@ const EN: QuizWords = {
   pickedWrong: "wrong",
   fagThanks: "Thanks. Your answer is fag's proposed key.",
   fagAsk: "This is not a quiz question yet. Fag must decide the rule, and your answer is what decides the key.",
+  advice: {
+    kontrollFoot: "Here the questions test the wiki, not you. Answer first, see the key, and say whether it holds. Your verdict is advice: only fag's verdicts confirm a question.",
+    fagThanks: "Thanks. Your answer is advice to fag.",
+    fagAsk: "This is not a quiz question yet. Fag must decide the rule; your answer is advice to fag.",
+  },
   sources: "Sources",
   forDevs: "For developers: where in the code",
   restsOn: "Rests on",
@@ -630,7 +642,10 @@ function summaryHtml(list: readonly QuizQuestionView[], ui: QuizUi, w: QuizWords
 
 /** The whole pane for a fetch state. */
 export function quizPaneHtml(state: QuizFetchState, ui: QuizUi): string {
-  const w = quizWords(ui.lang);
+  const base = quizWords(ui.lang);
+  // D12: Kontroll is open to every answer group, but only fag's verdicts and picks count (D8, D9).
+  const advice = state.kind === "body" && state.body.state === "ok" && !state.body.groups.includes("fag");
+  const w = advice ? { ...base, ...base.advice } : base;
   const shell = (inner: string) => `<div class="wiki-quiz" id="wikiQuizPage"><div class="wiki-quiz-head"><h1>${esc(w.title)}</h1></div>${inner}</div>`;
   if (state.kind === "loading") return shell(`<p class="wiki-quiz-note" role="status" data-quiz-state="loading">${esc(w.loading)}</p>`);
   if (state.kind === "failed") {
