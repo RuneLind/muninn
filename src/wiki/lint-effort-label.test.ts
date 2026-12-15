@@ -33,6 +33,10 @@ describe("checkEffortLabels", () => {
     const out = checkEffortLabels(pages, map);
     expect(out.map((f) => f.relPath)).toEqual(["plans/a.mdx", "plans/b.mdx"]);
     expect(out[0]!.message).toContain('names effort "beta" but equals effort "alpha"\'s name');
+    // The run does not rename alpha by itself (the model keeps a name it saw), so the message names the remedy.
+    expect(out[0]!.message).not.toContain("goes back");
+    expect(out[0]!.message).toContain('"alpha" keeps that name too');
+    expect(out[0]!.message).toContain("give one of them another effort_label:");
     // The moved label is beta's head: plans/b.mdx is the ignored second label.
     expect(out[1]!.message).toContain("the name comes from plans/a.mdx");
   });

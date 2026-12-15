@@ -932,13 +932,14 @@ export function checkEffortLabels(
       continue;
     }
     // D3: a label counts for the effort its page declares now, so a head page
-    // re-declared by hand takes its name along. Say so before the next run.
+    // re-declared by hand takes its name along, and the effort it left usually
+    // keeps the same name (the model keeps a name it saw). Report the clash.
     const other = map?.efforts.find((e) => e.id !== id && sameEffortName(e.name, p.effortLabel!));
     if (other) {
       out.push({
         check: "effort-label",
         relPath: p.relPath,
-        message: `effort_label: "${p.effortLabel}" names effort "${id}" but equals effort "${other.id}"'s name in the work map; if this page moved, "${other.id}" goes back to the run's name on the next run`,
+        message: `effort_label: "${p.effortLabel}" names effort "${id}" but equals effort "${other.id}"'s name in the work map; if this page moved from "${other.id}", "${other.id}" keeps that name too, since the run keeps a name it saw: give one of them another effort_label:`,
         detail: p.effortLabel,
       });
     }

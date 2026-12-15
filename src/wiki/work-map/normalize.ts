@@ -287,7 +287,8 @@ function withFormerNames(aliases: readonly string[], former: readonly string[], 
  *   the previous map's proposal unless that one equals either.
  * An unauthored effort stores no authored fields; `formerNames` carries, and
  * joins `aliases` either way. An effort that lost its label (removed, or its
- * head page re-declared elsewhere) adds that label to `formerNames`.
+ * head page re-declared elsewhere) adds that label to `formerNames`, unless the
+ * run kept it as the name (the digest shows it unmarked as the previous name).
  */
 export function applyAuthoredNames(efforts: NormalEffort[], ctx: NormalizeContext): NormalEffort[] {
   const d = ctx.declared;
