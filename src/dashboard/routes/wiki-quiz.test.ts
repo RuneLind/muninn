@@ -178,7 +178,7 @@ describe("GET /api/wiki/quiz", () => {
     expect("skipped" in body).toBe(false);
   });
 
-  test("a fag member gets the fag Kontroll set plus the Øv set", async () => {
+  test("a fag member gets every question in Kontroll (D12) plus the Øv set", async () => {
     const { body } = await get(appFor({ groups: { fag: ["A123456"] } }), "rowiki");
     expect(body.groups).toEqual(["fag"]);
     expect(body.skipped).toBe(1);
@@ -186,12 +186,15 @@ describe("GET /api/wiki/quiz", () => {
       ["confirmed", "confirmed", true, true],
       ["draft", "draft", false, true],
       ["decide", "fag-decides", false, true],
+      ["dev", "draft", false, true],
     ]);
   });
 
-  test("an utvikler member gets the utvikler set plus Øv", async () => {
+  test("an utvikler member gets every question too, fag's included (D12)", async () => {
     const { body } = await get(appFor({ groups: { utvikler: ["A123456"] } }), "rowiki");
-    expect(body.questions!.map((q) => q.id)).toEqual(["confirmed", "dev"]);
+    expect(body.questions!.map((q) => [q.id, q.kontroll])).toEqual([
+      ["confirmed", true], ["draft", true], ["decide", true], ["dev", true],
+    ]);
   });
 
   test("no bank configured, an unknown wiki", async () => {
@@ -338,10 +341,15 @@ describe("POST /api/wiki/quiz/verdict (P2, D6–D8)", () => {
     expect(rows).toEqual([]);
   });
 
-  test("a member outside the question's audience is refused", async () => {
+  test("an utvikler member judges a fag question (D12); the row is stored and never confirms or blocks it (D8)", async () => {
     const q = await target(appFor({ groups: FAG }), "draft");
-    const res = await post(appFor({ groups: { utvikler: ["A123456"] } }), { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: "stemmer" });
-    expect([res.status, res.body.code]).toEqual([403, "not_your_audience"]);
+    // Its own ident: an author's groups are read from the map at read time.
+    const dev = appFor({ groups: { fag: ["A123456"], utvikler: ["D444444"] }, owner: "Dev (D444444)" });
+    const res = await post(dev, { wiki: "rowiki", file: q.file, id: "draft", hash: q.hash, verdict: "feil" });
+    expect(res.status).toBe(200);
+    expect(rows.map((r) => r.verdict)).toEqual(["feil"]);
+    // A fag viewer's Kontroll still shows it as unconfirmed, not objected.
+    expect((await memberQuestions(appFor({ groups: FAG }))).find((x) => x.id === "draft")!.status).toBe("draft");
   });
 
   test("an ordinary question: a verdict and no option; a re-save replaces it", async () => {

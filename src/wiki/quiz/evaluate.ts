@@ -11,9 +11,9 @@
  *    D5's normal form; otherwise it shows in Kontroll as «siden er endret»;
  *  - it is not a «fag must decide» question (D3, D5).
  *
- * A viewer in no answer group gets the Øv set. A member of a group gets the
- * Kontroll set for their audience (questions whose `audience` is one of their
- * groups) plus the Øv set.
+ * A viewer in no answer group gets the Øv set. A member of any group gets
+ * every question in Kontroll, whatever its `audience` (D12), plus the Øv set.
+ * Only `fag` verdicts confirm or block a question (D8); other verdicts advise.
  */
 import type { QuizQuestion } from "./bank.ts";
 import { quoteOccurs } from "./normalise.ts";
@@ -121,7 +121,7 @@ export function questionsForViewer(
   for (const q of questions) {
     const s = states.get(q);
     if (!s) continue;
-    const kontroll = groups.includes(q.audience);
+    const kontroll = groups.length > 0; // D12
     if (!s.ov && !kontroll) continue;
     out.push({
       file: q.file,
