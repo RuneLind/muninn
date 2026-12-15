@@ -297,3 +297,82 @@ describe("fix round 1 batch 5", () => {
     expect(html).toContain("the saved one");
   });
 });
+
+describe("D13: what the others said", () => {
+  const others: NonNullable<QuizQuestionView["others"]> = {
+    counts: [
+      { verdict: "stemmer", option: null, fag: 2, other: 1 },
+      { verdict: "feil", option: null, fag: 0, other: 1 },
+    ],
+    comments: [
+      { name: "Kari <script>alert(1)</script> & Co", groups: ["fag"], verdict: "stemmer", option: null, comment: "Holds <script>x()</script> & then some", savedAt: 2 },
+      { name: "Ola Test", groups: [], verdict: "feil", option: null, comment: "Left the team", savedAt: 1 },
+    ],
+  };
+  const m = q("a", { kontroll: true, ov: false, status: "draft", others });
+  const k = questionKey(m);
+
+  test("after the viewer has answered: counts split fag and other, comments with name, group and verdict, in both languages", () => {
+    const cases = [
+      ["no", "Det de andre sa", "✓ Fasiten stemmer: 2 fag · 1 andre", "✗ Fasiten er feil: 1 andre", "Bare fags vurderinger bekrefter eller stopper spørsmålet", "ingen gruppe"],
+      ["en", "What the others said", "✓ The key holds: 2 fag · 1 other", "✗ The key is wrong: 1 other", "Only fag's verdicts confirm or block the question", "no group"],
+    ] as const;
+    for (const [lang, head, stemmer, feil, note, noGroup] of cases) {
+      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ lang, mode: "kontroll", picked: { [k]: 1 } })).replaceAll("&#39;", "'");
+      expect(html).toContain(head);
+      expect(html).toContain(stemmer);
+      expect(html).toContain(feil);
+      expect(html).toContain(note);
+      expect(html).toContain(noGroup);
+      expect(html).toContain("Ola Test");
+      expect(html).toContain("Left the team");
+      // After the verdict buttons: the block does not lead the answer.
+      expect(html.indexOf("data-quiz-others")).toBeGreaterThan(html.indexOf("data-quiz-verdict="));
+    }
+  });
+
+  test("names and comments are escaped", () => {
+    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ mode: "kontroll", picked: { [k]: 1 } }));
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("Kari &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co");
+    expect(html).toContain("Holds &lt;script&gt;x()&lt;/script&gt; &amp; then some");
+    expect(html).toContain("(fag)");
+  });
+
+  test("not before the viewer answers, never in Øv, nothing when absent", () => {
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [m]) }, ui({ mode: "kontroll" }))).not.toContain("data-quiz-others");
+    const ovQ = q("o", { kontroll: true, ov: true, others });
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [ovQ]) }, ui({ mode: "ov", picked: { [questionKey(ovQ)]: 1 } }))).not.toContain("data-quiz-others");
+    const bare = q("b", { kontroll: true, ov: false, status: "draft" });
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [bare]) }, ui({ mode: "kontroll", picked: { [questionKey(bare)]: 1 } }))).not.toContain("data-quiz-others");
+  });
+
+  test("a row with an empty comment is counted but gets no comment line and no empty quote", () => {
+    const silent = q("s", {
+      kontroll: true, ov: false, status: "draft",
+      others: { counts: [{ verdict: "bred", option: null, fag: 1, other: 0 }],
+        comments: [{ name: "Kari Test", groups: ["fag"], verdict: "bred", option: null, comment: " ", savedAt: 1 }] },
+    });
+    const html = quizPaneHtml({ kind: "body", body: body(["fag"], [silent]) }, ui({ mode: "kontroll", picked: { [questionKey(silent)]: 1 } }));
+    expect(html).toContain("≈ Stemmer bare for noen saker: 1 fag");
+    expect(html).not.toContain("wiki-quiz-others-c");
+    expect(html).not.toContain("«»");
+  });
+
+  test("a «fag must decide» question counts and lists by picked option", () => {
+    const d = q("f", {
+      fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true,
+      others: {
+        counts: [{ verdict: "usikker", option: 0, fag: 1, other: 0 }, { verdict: "usikker", option: 1, fag: 0, other: 2 }],
+        comments: [{ name: "Kari Test", groups: ["fag", "utvikler"], verdict: "usikker", option: 0, comment: "Per the circular", savedAt: 1 }],
+      },
+    });
+    for (const [lang, other] of [["no", "2 andre"], ["en", "2 others"]] as const) {
+      const html = quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ lang, mode: "kontroll", picked: { [questionKey(d)]: 1 } }));
+      expect(html).toContain("A. One: 1 fag");
+      expect(html).toContain(`B. Two: ${other}`);
+      expect(html).toContain("(fag, utvikler)");
+      expect(html).not.toContain(lang === "no" ? "? Usikker" : "? Unsure");
+    }
+  });
+});

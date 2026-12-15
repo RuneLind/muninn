@@ -19,7 +19,8 @@
  * The GET filters on the server (`questionsForViewer`): a viewer in no answer
  * group gets only the questions Øv may show; a member of a group
  * (`viewerGroupKeys` over `WIKI_ANSWER_GROUPS`) gets every question in
- * Kontroll (D12) plus the Øv set, with their own saved verdict on each (`mine`).
+ * Kontroll (D12) plus the Øv set, with their own saved verdict on each (`mine`)
+ * and what the other members said on its current hash (`others`, D13; info only).
  * Øv hides a question when a `fag` member's `feil` or `bred` is stored on its
  * current hash (D8); when those rows cannot be read the GET fails rather than
  * show Øv unchecked.
@@ -57,6 +58,7 @@ import { getLog } from "../../logging.ts";
 import { getWikiIndex, resolveWikiRoot } from "../../wiki/store.ts";
 import { evaluateQuiz, QUIZ_CONFIRMING_GROUP, questionsForViewer, quizVerdictKey } from "../../wiki/quiz/evaluate.ts";
 import { buildQuizExport, formatQuizExport, type QuizStoredObjection } from "../../wiki/quiz/export.ts";
+import { quizOthersByQuestion } from "../../wiki/quiz/others.ts";
 import { quizBankPlacementProblem } from "../../wiki/quiz/placement.ts";
 import { readQuizBank, readRestsOnPage, type BankRead } from "../../wiki/quiz/read.ts";
 import { getWikiRegistry } from "../../wiki/registry-memo.ts";
@@ -71,6 +73,7 @@ import {
   type QuizVerdictValue,
   type WikiQuizVerdict,
 } from "../../db/wiki-quiz-verdicts.ts";
+import { authorKeyOf } from "../../db/wiki-answers.ts";
 import { servesWikiReadSliceOnly } from "../route-groups.ts";
 import { answerAuthorFor, answerBodyLimit } from "./wiki-answers.ts";
 import { requireJsonRequest } from "./json-request.ts";
@@ -196,6 +199,18 @@ export function registerWikiQuizRoutes(app: Hono, config: Config, store?: WikiQu
           const cur = own.find((r) => r.questionHash === q.hash);
           if (cur) q.mine = mineOf(cur);
           else if (own.length) q.mineEarlier = true;
+        }
+      }
+      // D13: what the other members said on the current hash. Info only, so a failed read drops it, not the GET.
+      if (groups.length) {
+        try {
+          const others = quizOthersByQuestion(await s.list(entry.name), groupMap, author ? authorKeyOf(author) : null);
+          for (const q of questions) {
+            const o = q.kontroll ? others.get(quizVerdictKey(q.file, q.id, q.hash)) : undefined;
+            if (o) q.others = o;
+          }
+        } catch (e) {
+          log.warn("quiz others read failed for {wiki}: {error}", { wiki: entry.name, error: e instanceof Error ? e.message : String(e) });
         }
       }
       return c.json({
