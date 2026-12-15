@@ -114,6 +114,22 @@ describe("quizPaneHtml", () => {
     expect(fag).not.toContain("et råd til fag");
   });
 
+  test("D12 fix round 2: neither the card nor the Kontroll summary tells a member outside fag that they decided", () => {
+    const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });
+    const picked = { [questionKey(d)]: 1 };
+    const deciding = [/avgjør fasiten/, /avgjort:/, /fagets forslag til fasit/, /decides the key/, /decided:/, /fag's proposed key/];
+    for (const lang of ["no", "en"] as const) {
+      for (const at of [0, 1]) {
+        const html = quizPaneHtml({ kind: "body", body: body(["utvikler"], [d]) }, ui({ lang, mode: "kontroll", at, picked })).replaceAll("&#39;", "'");
+        for (const re of deciding) expect(html).not.toMatch(re);
+      }
+      const summary = quizPaneHtml({ kind: "body", body: body(["utvikler"], [d]) }, ui({ lang, mode: "kontroll", at: 1, picked }));
+      expect(summary).toContain(lang === "no" ? "ditt råd: Two" : "your advice: Two");
+    }
+    // A fag member's summary keeps «avgjort:».
+    expect(quizPaneHtml({ kind: "body", body: body(["fag"], [d]) }, ui({ mode: "kontroll", at: 1, picked }))).toContain("avgjort: Two");
+  });
+
   test("the mode buttons' group and every comment box have an accessible name, in the view's language", () => {
     const a = q("a", { kontroll: true });
     const d = q("f", { fagDecides: true, options: [{ text: "One", right: false }, { text: "Two", right: false }], status: "fag-decides", ov: false, kontroll: true });

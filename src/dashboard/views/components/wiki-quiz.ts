@@ -139,8 +139,8 @@ interface QuizWords {
   pickedWrong: string;
   fagThanks: string;
   fagAsk: string;
-  /** D12: the three texts above for a Kontroll viewer outside fag, whose verdicts and picks are advice. */
-  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string };
+  /** D12: the texts that claim a decision, for a Kontroll viewer outside fag, whose verdicts and picks are advice. */
+  advice: { kontrollFoot: string; fagThanks: string; fagAsk: string; decided: (opt: string) => string };
   sources: string;
   forDevs: string;
   restsOn: string;
@@ -215,6 +215,7 @@ const NO: QuizWords = {
     kontrollFoot: "Her tester spørsmålene wikien, ikke deg. Svar først, se fasiten, og si om den stemmer. Vurderingen din er et råd: bare fags vurderinger bekrefter et spørsmål.",
     fagThanks: "Takk. Svaret ditt er et råd til fag.",
     fagAsk: "Dette er ikke et quizspørsmål ennå. Fag må avgjøre hva regelen er, og svaret ditt er et råd til fag.",
+    decided: (o) => `ditt råd: ${o}`,
   },
   sources: "Kilder",
   forDevs: "For utviklere: hvor i koden",
@@ -321,6 +322,7 @@ const EN: QuizWords = {
     kontrollFoot: "Here the questions test the wiki, not you. Answer first, see the key, and say whether it holds. Your verdict is advice: only fag's verdicts confirm a question.",
     fagThanks: "Thanks. Your answer is advice to fag.",
     fagAsk: "This is not a quiz question yet. Fag must decide the rule; your answer is advice to fag.",
+    decided: (o) => `your advice: ${o}`,
   },
   sources: "Sources",
   forDevs: "For developers: where in the code",
