@@ -2670,6 +2670,14 @@ describe("buildWikiIndex — series", () => {
     expect(index.resolve("Label Only Comment")!.effortLabel).toBeUndefined();
   });
 
+  test("`effort_label:` takes YAML's whole double-quoted escape table and a literal tab", async () => {
+    await page("Label Tab", ["effort: alpha", 'effort_label: "Say \\"hi\\"\tthere" # c']);
+    await page("Label Hex", ["effort: alpha", 'effort_label: "caf\\xe9 \\U0001F600 a\\ b"']);
+    const index = await buildWikiIndex(root);
+    expect(index.resolve("Label Tab")!.effortLabel).toBe('Say "hi"\tthere');
+    expect(index.resolve("Label Hex")!.effortLabel).toBe("café 😀 a b");
+  });
+
   test("`effort_label:` unescapes a quoted value as YAML does; an indentation indicator or a YAML null is absent", async () => {
     await page("Label Single Escaped", ["effort: alpha", "effort_label: 'Rune''s effort' # hand-written"]);
     await page("Label Double Escaped", ["effort: alpha", 'effort_label: "Say \\"hi\\" \\\\ done"']);

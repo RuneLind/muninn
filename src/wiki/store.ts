@@ -14,6 +14,7 @@
 import { parsePrGrammar, type PrGrammar } from "./pr-grammar.ts";
 import { parseKeyKinds, type KeyKind } from "./key-kinds.ts";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { readdir, stat } from "node:fs/promises";
 import { getLog } from "../logging.ts";
 import { resolveServingProfile, resolveWikiAnswerConfig } from "../config.ts";
@@ -3055,7 +3056,7 @@ const YAML_NULL_WORDS = new Set(["~", "null", "Null", "NULL"]);
 
 /** A quoted scalar as YAML reads it, when the closing quote is followed by
  *  nothing or a `# comment`: `''` inside single quotes is one `'`, and a
- *  double-quoted value takes its backslash escapes (JSON's). Undefined when the
+ *  double-quoted value takes YAML's backslash escapes. Undefined when the
  *  value is not one well-formed quoted scalar. */
 function readQuotedScalar(t: string): string | undefined {
   const closed = (end: number) => end > 0 && (t.length === end + 1 || /^\s+#/.test(t.slice(end + 1)));
@@ -3072,8 +3073,9 @@ function readQuotedScalar(t: string): string | undefined {
       if (t[i] === "\\") { i++; continue; }
       if (t[i] !== '"') continue;
       if (!closed(i)) return undefined;
+      // YAML's escape table is wider than JSON's (\x, \U, "\ ", a literal tab).
       try {
-        const v: unknown = JSON.parse(t.slice(0, i + 1));
+        const v: unknown = parseYaml(t.slice(0, i + 1));
         return typeof v === "string" ? v : undefined;
       } catch {
         return undefined;

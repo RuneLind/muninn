@@ -430,6 +430,24 @@ describe("a label that moved with its page (D3)", () => {
     expect(a.aliases).toContain("Alpha work");
   });
 
+  test("when the model keeps the lost label as the left effort's name, it is the name and not a former name", () => {
+    const n1 = night({ now: NIGHT1, index: index1(), active: both, efforts: [effort("alpha", [pg("plans/alpha.mdx")]), effort("beta", [pg("plans/beta.mdx")])], previous: prev });
+    const index2 = index1().map((p) => (p.relPath === "plans/alpha.mdx" ? { ...p, effort: "beta" } : p));
+    const n2 = night({
+      now: NIGHT2,
+      index: index2,
+      active: both,
+      efforts: [effort("alpha", [pg("archive/alpha-report.mdx")], { name: "Alpha work" }), effort("beta", [pg("plans/beta.mdx")])],
+      previous: prevOf(n1),
+    });
+    const a = find(n2, "alpha");
+    expect(a.name).toBe("Alpha work");
+    expect(a.authoredName).toBeUndefined();
+    expect(a.formerNames).toEqual(["Alpha old"]);
+    expect(a.aliases).not.toContain("Alpha work");
+    expect(find(n2, "beta").name).toBe("Alpha work");
+  });
+
   test("when the destination's own label stays its head, it keeps its name and the moved page is growth", () => {
     const { a, b } = moveNights(index1({ effortLabel: "Beta work", status_date: "2026-10-25" }));
     expect(b.name).toBe("Beta work");

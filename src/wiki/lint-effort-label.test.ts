@@ -35,8 +35,11 @@ describe("checkEffortLabels", () => {
     expect(out[0]!.message).toContain('names effort "beta" but equals effort "alpha"\'s name');
     // The run does not rename alpha by itself (the model keeps a name it saw), so the message names the remedy.
     expect(out[0]!.message).not.toContain("goes back");
-    expect(out[0]!.message).toContain('"alpha" keeps that name too');
-    expect(out[0]!.message).toContain("give one of them another effort_label:");
+    const msg = out[0]!.message;
+    // The remedy holds whether or not the page moved, so it comes before the move clause.
+    expect(msg).toContain("give one of them another effort_label:");
+    expect(msg).toContain('If this page moved from "alpha", the run keeps that name for "alpha" too');
+    expect(msg.indexOf("give one of them")).toBeLessThan(msg.indexOf("If this page moved"));
     // The moved label is beta's head: plans/b.mdx is the ignored second label.
     expect(out[1]!.message).toContain("the name comes from plans/a.mdx");
   });

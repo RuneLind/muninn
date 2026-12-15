@@ -939,7 +939,7 @@ export function checkEffortLabels(
       out.push({
         check: "effort-label",
         relPath: p.relPath,
-        message: `effort_label: "${p.effortLabel}" names effort "${id}" but equals effort "${other.id}"'s name in the work map; if this page moved from "${other.id}", "${other.id}" keeps that name too, since the run keeps a name it saw: give one of them another effort_label:`,
+        message: `effort_label: "${p.effortLabel}" names effort "${id}" but equals effort "${other.id}"'s name in the work map; give one of them another effort_label:. If this page moved from "${other.id}", the run keeps that name for "${other.id}" too.`,
         detail: p.effortLabel,
       });
     }
