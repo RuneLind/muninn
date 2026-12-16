@@ -12,6 +12,8 @@ function html(q: Partial<QueueInput>, view: { open?: Set<string>; batch?: BatchV
     {
       queue,
       needTitleHtml: (i) => `<i>need ${i}</i>`,
+      needActionHtml: () => "",
+      needNotes: () => [],
       hrefFor: (r) => `/wiki?relPath=${r}`,
       pageTitle: (r) => `title of ${r}`,
       proseHtml: escHtml,
@@ -48,6 +50,34 @@ describe("respondTabHtml", () => {
     expect(h.match(/data-rs-done=/g)).toHaveLength(1);
     expect(h.indexOf('data-rs-group="overtaken"')).toBeLessThan(h.indexOf('data-rs-group="later"'));
     expect(h).toContain("<i>need 0</i>");
+  });
+
+  test("a Needs you row prints what it asks and what GitHub says; a card row prints neither", () => {
+    const h = html(
+      { needs: [{ kind: "decision", title: "pick", pages: [] }, { kind: "resume", title: "bare", pages: [] }], cards: [card("O1", { lane: "ask" })] },
+      {},
+      { needActionHtml: (i) => (i === 0 ? '<a href="/x">Pick</a> the rest' : ""), needNotes: (i) => (i === 0 ? [{ tone: "info", text: "GitHub: #9 merged 7.12 <b>" }, { tone: "warn", text: "GitHub: #8 closed without merge" }] : []) },
+    );
+    const row = (key: string) => new RegExp(`<li class="wiki-rs-row" data-rs-item="${key}">[\\s\\S]*?</li>`).exec(h)![0];
+    // The action is the caller's HTML; a note is text, escaped here. Both sit under the kind and page line.
+    expect(row("need:decision\\|pick")).toMatch(
+      /<div class="wiki-rs-sub">.*?<\/div><div class="wiki-rs-action"><a href="\/x">Pick<\/a> the rest<\/div><div class="wiki-rs-ghnote info">GitHub: #9 merged 7\.12 &lt;b&gt;<\/div><div class="wiki-rs-ghnote warn">GitHub: #8 closed without merge<\/div><\/div><\/li>$/,
+    );
+    expect(row("need:resume\\|bare")).not.toMatch(/wiki-rs-action|wiki-rs-ghnote/);
+    expect(row("card:plans/a.mdx#O1")).not.toMatch(/wiki-rs-action|wiki-rs-ghnote/);
+  });
+
+  test("an overtaken row prints its action, and its merge once: as the fact, not as a note too", () => {
+    const h = html(
+      {
+        needs: [{ kind: "decision", title: "merge #4", pages: [] }],
+        checks: [{ kind: "decision", title: "merge #4", pr: 4, state: "MERGED", mergedAt: "2026-12-09T08:00:00Z", asksForIt: true, repo: "o/r" }],
+      },
+      {},
+      { needActionHtml: () => "Merge #4.", needNotes: () => [{ tone: "done", text: "GitHub: #4 merged 9.12, this step is done" }] },
+    );
+    expect(h).toContain('<div class="wiki-rs-action">Merge #4.</div><div class="wiki-rs-fact">GitHub: #4 merged 09.12</div>');
+    expect(h).not.toContain("wiki-rs-ghnote");
   });
 
   test("a waits page marker reads as the page's title in the score's parts, as Overview's prose renders it", () => {

@@ -25,6 +25,7 @@ import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { localStore } from "./wiki-local-store.ts";
 import {
   needKey,
+  needMarksReader,
   proseHtml,
   parseDone,
   writeDone,
@@ -35,6 +36,7 @@ import {
   stripKey,
   workCardHtml,
   type CardPage,
+  type ChecksView,
   type StripCell,
   type GhFoldedGroup,
   type StripView,
@@ -50,7 +52,7 @@ import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts"
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
-import { buildRespondQueue, defaultBatch, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
+import { buildRespondQueue, defaultBatch, factDay, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
 import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
 import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
@@ -1194,12 +1196,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     refresh: workRefresh,
     waitsCounted: deps.waitsCounted ? deps.waitsCounted() : false,
     strip: stripView,
-    checks: {
-      body: workChecks?.body ?? null,
-      answerRunAt: workChecks?.answerRunAt ?? null,
-      failed: !!workChecks?.failed,
-      retrying: workChecksTimer !== null || workChecksGen === slot.gen,
-    },
+    checks: workChecksView(),
   }) + inboxHtml(pageHref, now);
   // A themes card gets no tabs; a work map's card wraps today's markup as its Overview panel, unchanged.
   const themes = isThemeMap(workBody.map);
@@ -1301,6 +1298,16 @@ let workChecksGen: number | null = null;
 let workChecksTimer: ReturnType<typeof setTimeout> | null = null;
 /** Fetches made because the last answer said `refreshing`. */
 let workChecksRetries = 0;
+
+/** The check as the card's readers take it (`ChecksView`): Overview and Respond read this one. */
+function workChecksView(): ChecksView {
+  return {
+    body: workChecks?.body ?? null,
+    answerRunAt: workChecks?.answerRunAt ?? null,
+    failed: !!workChecks?.failed,
+    retrying: workChecksTimer !== null || workChecksGen === slot.gen,
+  };
+}
 
 /** An answer older than this is fetched again when the start view renders. */
 const WORK_CHECKS_TTL_MS = 60 * 60_000;
@@ -1475,10 +1482,15 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
     const p = byKey.get(normalizeRelPath(rel));
     return p ? p.displayTitle ?? p.title : rel.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
   };
+  // Overview's own reading of the check; the day as the queue's facts write it, so a row's note and its score reason name one day.
+  // Overview's card writes the viewer's day, so late on a UTC day the two tabs differ by one.
+  const marks = needMarksReader((workBody!.map as WorkMap).needsYou, workChecksView(), (workBody!.map as WorkMap).runAtMs, factDay);
   return respondTabHtml(
     {
       queue,
       needTitleHtml: (i) => proseHtml(joined.needsYou[i]?.title ?? "", byKey, pageHref),
+      needActionHtml: (i) => proseHtml(joined.needsYou[i]?.action ?? "", byKey, pageHref),
+      needNotes: (i) => marks(i).notes,
       hrefFor: pageHref,
       pageTitle: titleOf,
       proseHtml: (s) => proseHtml(s, byKey, pageHref),

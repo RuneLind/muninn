@@ -130,8 +130,9 @@ export const cardItemKey = (c: { relPath: string; id: string }) => `${c.relPath}
 
 const LANE_KIND: Record<RespondLane, string> = { close: "close?", ask: "ask you", pass: "pass on", default: "take the default" };
 const DAY_MS = 86_400_000;
-const dm = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : "");
-const merged = (n: number, day: string | null) => `#${n} merged${dm(day) ? " " + dm(day) : ""}`;
+/** The day a fact of this queue names, `DD.MM` off the ISO text: a row's note is written with it too, so one row names one day. */
+export const factDay = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : "");
+const merged = (n: number, day: string | null) => `#${n} merged${factDay(day) ? " " + factDay(day) : ""}`;
 
 interface Resolved {
   pr: number;

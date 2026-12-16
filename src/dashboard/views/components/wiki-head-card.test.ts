@@ -103,6 +103,18 @@ describe("the ARBEIDET line (D2)", () => {
     expect((html.match(/<li data-need=/g) ?? []).length).toBe(1);
   });
 
+  test("a need prints its action under its title, page markers linked; a need with none prints only the title", () => {
+    const needsYou = [
+      { kind: "decision", title: "Godkjenn", effort: "prod", why: "", action: "Les ⟦plans/d.mdx⟧ <og> svar", pages: [] },
+      { kind: "decision", title: "Bare tittel", effort: "prod", why: "", action: "", pages: [] },
+    ];
+    const html = headCardHtml(input({ map: { ...MAP, needsYou } as unknown as AnyWorkMap }));
+    const items = html.match(/<li data-need=[\s\S]*?<\/li>/g)!;
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^<li data-need="decision\|Godkjenn">Godkjenn<div class="wiki-hc-need-action">Les <a [^>]*data-relpath="plans\/d\.mdx"[^>]*>Delta<\/a> &lt;og&gt; svar<\/div><\/li>$/);
+    expect(items[1]).toBe('<li data-need="decision|Bare tittel">Bare tittel</li>');
+  });
+
   test("the fold: one attribute per lens, aria-expanded from the lens on screen", () => {
     const html = headCardHtml(input({ fold: { overview: false, all: true }, lens: "overview" }));
     expect(html).toContain('data-fold-overview="folded" data-fold-all="open"');

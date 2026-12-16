@@ -3,8 +3,8 @@
  * Pure and DOM-free: `wiki-start-cards.ts` builds the queue (`respond-queue.ts`)
  * from what the card already holds, keeps the open rows and the batch, and
  * handles the clicks. Every model and page string is escaped; a Needs you
- * title and each score reason go through the card's `proseHtml`, so their page
- * markers (a `waits` naming a page) link by title.
+ * title, its action and each score reason go through the card's `proseHtml`,
+ * so their page markers (a `waits` naming a page) link by title.
  */
 
 import { defaultBatch, type RespondItem, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
@@ -29,6 +29,10 @@ export interface RespondTabInput {
   queue: RespondQueue;
   /** A Needs you item's title (the joined map's, so a renamed page still links), as HTML. */
   needTitleHtml(i: number): string;
+  /** A Needs you item's action (what it asks the reader to do), as HTML; "" when it has none. */
+  needActionHtml(i: number): string;
+  /** What GitHub says on a Needs you item, as Overview reads it (`needMarksReader`). */
+  needNotes(i: number): readonly { tone: "done" | "warn" | "info"; text: string }[];
   hrefFor(rel: string): string;
   pageTitle(rel: string): string;
   /** Escaped prose with `⟦relPath⟧` markers as page links (the card's `proseHtml`). */
@@ -63,6 +67,17 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
       `<div class="wiki-rs-breakdown"><b>Score ${s.total}</b> = ${s.parts.length ? s.parts.map((p) => `<span class="wiki-rs-part">${i.proseHtml(p.reason)}&nbsp;<span class="wiki-rs-pts">+${p.points}</span></span>`).join('<span class="wiki-wm-sep">&nbsp;· </span>') : "nothing counts yet"}</div>`
     : "";
   const facts = it.overtakenBy?.length ? `<div class="wiki-rs-fact">${esc(it.overtakenBy.join(" · "))}</div>` : "";
+  // Overview prints both for the same item; without them the row names a topic, not what to do.
+  const action = it.need !== undefined ? i.needActionHtml(it.need) : "";
+  const ask = action ? `<div class="wiki-rs-action">${action}</div>` : "";
+  // An overtaken row's merges are its facts line already.
+  const notes =
+    it.need !== undefined && band !== "overtaken"
+      ? i
+          .needNotes(it.need)
+          .map((n) => `<div class="wiki-rs-ghnote ${n.tone}">${esc(n.text)}</div>`)
+          .join("")
+      : "";
   const done =
     band === "overtaken" && it.needKey !== undefined
       ? `<button type="button" class="wiki-rs-done" data-rs-done="${esc(it.needKey)}" title="Mark done: it leaves this card for this run, as ✓ on Overview does">Done</button>`
@@ -73,6 +88,8 @@ function rowHtml(it: RespondItem, i: RespondTabInput, band: RespondBand | "overt
     `<button type="button" class="wiki-rs-score${cls}" data-rs-score="${esc(it.key)}" aria-expanded="${open}" title="How the score is built">${s.total}</button>` +
     `<div class="wiki-rs-main"><div class="wiki-rs-title">${title}</div>` +
     `<div class="wiki-rs-sub"><span class="wiki-rs-kind">${esc(it.kind)}</span>${pageLinks(it, i)}</div>` +
+    ask +
+    notes +
     facts +
     breakdown +
     `</div>${done}</li>`
