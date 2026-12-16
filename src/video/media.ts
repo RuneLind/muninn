@@ -7,6 +7,7 @@ import { getLog } from "../logging.ts";
 // route became its second caller: a wiki route must not import this module's
 // graph (yt-dlp, whisper, ffmpeg) to get a spawn.
 import { runProc } from "../utils/run-proc.ts";
+import { whisperFailureDetail } from "./whisper-error.ts";
 
 /** Every media child runs as its own process group, so a timeout's signals
  *  reach what it started too: yt-dlp shells out to ffmpeg for the bv*+ba merge
@@ -589,7 +590,7 @@ export async function transcribeVideo(
   );
   if (whisper.exitCode !== 0) {
     throw new Error(
-      `whisper-cli failed (exit ${whisper.exitCode}): ${whisper.stderr.slice(-500)}`,
+      `whisper-cli failed (exit ${whisper.exitCode}): ${whisperFailureDetail(whisper.stderr)}`,
     );
   }
 

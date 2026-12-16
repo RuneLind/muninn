@@ -525,3 +525,47 @@ test.skipIf(!Bun.which("ffmpeg"))("extractKeyframes leaves only the kept frames 
     rmSync(work, { recursive: true, force: true });
   }
 }, 60_000);
+
+// -- whisperFailureDetail -----------------------------------------------------
+// 2026-12-16: whisper aborted (exit 134) and the 500-char tail was all native
+// backtrace; the Metal error that named the cause was above it and got cut.
+import { whisperFailureDetail } from "./whisper-error.ts";
+
+const METAL_CAUSE = "ggml_metal_init: error: failed to initialize the Metal library";
+const ABORT_STDERR = [
+  "whisper_init_from_file_with_params_no_state: loading model from './models/ggml-base.bin'",
+  "the compiler is no longer active. Latest invalidation reason: Connection init failed at lookup with error 141",
+  METAL_CAUSE,
+  "whisper_backend_init_gpu: failed to initialize MTL0 backend",
+  ...Array.from({ length: 12 }, (_, i) =>
+    `${i}   libwhisper.1.8.3.dylib              0x0000000104cd8224 _ZL24whisper_sched_graph_init + ${i * 16}`,
+  ),
+].join("\n");
+
+test("whisperFailureDetail keeps a cause line that sits above the 500-char tail", () => {
+  expect(ABORT_STDERR.slice(-500)).not.toContain(METAL_CAUSE);
+  const detail = whisperFailureDetail(ABORT_STDERR);
+  expect(detail).toContain(METAL_CAUSE);
+  expect(detail).toContain("failed to initialize MTL0 backend");
+  expect(detail).toContain("error 141");
+  expect(detail.endsWith(ABORT_STDERR.slice(-500))).toBe(true);
+  expect(detail).not.toContain("loading model from");
+});
+
+test("whisperFailureDetail leaves out backtrace frames, even ones that say abort or failed", () => {
+  const stderr = `${"x".repeat(600)}\n7   libsystem_c.dylib   0x0000000191f2a7c8 failed_assert + 12\n${"y".repeat(600)}`;
+  expect(whisperFailureDetail(stderr)).toBe(stderr.slice(-500));
+});
+
+test("whisperFailureDetail is the plain tail when the cause is already in it", () => {
+  expect(whisperFailureDetail("failed to initialize whisper context")).toBe("failed to initialize whisper context");
+});
+
+test("whisperFailureDetail caps the cause lines at 5, each at 300 chars", () => {
+  const lines = Array.from({ length: 8 }, (_, i) => `error ${i}: ${"z".repeat(400)}`);
+  const stderr = `${lines.join("\n")}\n${"t".repeat(600)}`;
+  const cause = whisperFailureDetail(stderr).split("\n…\n")[0]!.split("\n");
+  expect(cause).toHaveLength(5);
+  expect(cause[0]).toHaveLength(300);
+  expect(cause[0]!.startsWith("error 0:")).toBe(true);
+});
