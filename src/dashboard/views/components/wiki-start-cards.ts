@@ -25,6 +25,7 @@ import { readActiveWikiName, withWikiParam } from "./wiki-param.ts";
 import { localStore } from "./wiki-local-store.ts";
 import {
   needKey,
+  needMarksReader,
   proseHtml,
   parseDone,
   writeDone,
@@ -35,6 +36,7 @@ import {
   stripKey,
   workCardHtml,
   type CardPage,
+  type ChecksView,
   type StripCell,
   type GhFoldedGroup,
   type StripView,
@@ -1194,12 +1196,7 @@ function paintWorkCard(override?: FocusKey, onlyIfChanged = false): void {
     refresh: workRefresh,
     waitsCounted: deps.waitsCounted ? deps.waitsCounted() : false,
     strip: stripView,
-    checks: {
-      body: workChecks?.body ?? null,
-      answerRunAt: workChecks?.answerRunAt ?? null,
-      failed: !!workChecks?.failed,
-      retrying: workChecksTimer !== null || workChecksGen === slot.gen,
-    },
+    checks: workChecksView(),
   }) + inboxHtml(pageHref, now);
   // A themes card gets no tabs; a work map's card wraps today's markup as its Overview panel, unchanged.
   const themes = isThemeMap(workBody.map);
@@ -1301,6 +1298,16 @@ let workChecksGen: number | null = null;
 let workChecksTimer: ReturnType<typeof setTimeout> | null = null;
 /** Fetches made because the last answer said `refreshing`. */
 let workChecksRetries = 0;
+
+/** The check as the card's readers take it (`ChecksView`): Overview and Respond read this one. */
+function workChecksView(): ChecksView {
+  return {
+    body: workChecks?.body ?? null,
+    answerRunAt: workChecks?.answerRunAt ?? null,
+    failed: !!workChecks?.failed,
+    retrying: workChecksTimer !== null || workChecksGen === slot.gen,
+  };
+}
 
 /** An answer older than this is fetched again when the start view renders. */
 const WORK_CHECKS_TTL_MS = 60 * 60_000;
@@ -1475,10 +1482,14 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
     const p = byKey.get(normalizeRelPath(rel));
     return p ? p.displayTitle ?? p.title : rel.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
   };
+  // Overview's own reading of the check, so a row and its card say the same.
+  const marks = needMarksReader((workBody!.map as WorkMap).needsYou, workChecksView(), (workBody!.map as WorkMap).runAtMs);
   return respondTabHtml(
     {
       queue,
       needTitleHtml: (i) => proseHtml(joined.needsYou[i]?.title ?? "", byKey, pageHref),
+      needActionHtml: (i) => proseHtml(joined.needsYou[i]?.action ?? "", byKey, pageHref),
+      needNotes: (i) => marks(i).notes,
       hrefFor: pageHref,
       pageTitle: titleOf,
       proseHtml: (s) => proseHtml(s, byKey, pageHref),

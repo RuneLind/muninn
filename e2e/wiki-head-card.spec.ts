@@ -41,7 +41,7 @@ function mapJson(wiki: string, runAtMs: number): string {
     version: 1, wiki, runAtMs, model: "test-model",
     coverage: { sessionsSinceMs: runAtMs - 8 * DAY, sessionsAsOfMs: runAtMs, touchWindowDays: 28, activePages: 3, threads: 1, logEntries: 1, logEntriesInWindow: 1, digestChars: 100, metadataFilter: { degraded: false }, warnings: [] },
     summary: "",
-    needsYou: [{ kind: "decision", title: "Godkjenn ⟦plans/b.mdx⟧", effort: "prod", why: "", action: "", pages: [] }],
+    needsYou: [{ kind: "decision", title: "Godkjenn ⟦plans/b.mdx⟧", effort: "prod", why: "", action: "Svar i dag.", pages: [] }],
     themes: [],
     efforts: [
       {
@@ -135,6 +135,8 @@ test.describe("Wiki reader: the effort card and the series card (D11–D13)", ()
     // opens in place too, as on every `[data-relpath]` link (the delegate's generic branch).
     await expect(card.locator('.wiki-hc-next a.wiki-wm-link[data-relpath="plans/d.mdx"]')).toHaveAttribute("href", /relPath=plans%2Fd\.mdx/);
     await expect(card.locator(".wiki-hc-needs")).toContainText("Godkjenn Beta");
+    // What the item asks, under its title: the title alone names a topic.
+    await expect(card.locator(".wiki-hc-needs li .wiki-hc-need-action")).toHaveText("Svar i dag.");
     await expect(card.locator(".wiki-hc-page.here")).toContainText("Gamma");
     await expect(card.locator(".wiki-hc-series .wiki-hc-bar .wiki-hc-cell")).toHaveCount(3);
     await expect(card.locator(".wiki-series-continue")).toBeVisible();

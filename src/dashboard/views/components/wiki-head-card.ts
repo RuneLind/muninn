@@ -322,7 +322,8 @@ function effortCardHtml(i: HeadCardInput, map: AnyWorkMap, id: string, series: S
   const sessionsSince = "sessionsSinceMs" in map.coverage ? map.coverage.sessionsSinceMs : undefined;
   const needs = openNeeds(effortNeedItems(map.needsYou, id), i.doneFor(map.runAtMs)).flatMap((n) => {
     const need = map.needsYou[n.i];
-    return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}</li>`] : [];
+    // The action says what to do; the title alone names a topic.
+    return need ? [`<li data-need="${esc(n.key)}">${prose(need.title)}${need.action ? `<div class="wiki-hc-need-action">${prose(need.action)}</div>` : ""}</li>`] : [];
   });
   const tree = lineageOrder(joined.pages)
     .map((r) => {
@@ -535,6 +536,8 @@ export function headCardCss(): string {
     .${BODY_CLASS} > :first-child { margin-top: 0; }
     .wiki-hc-needs { margin-top: 8px; }
     .wiki-hc-needs ul { margin: 4px 0 0; padding-left: 18px; }
+    .wiki-hc-need-action { color: var(--text-secondary); overflow-wrap: anywhere; }
+    .wiki-hc-need-action::before { content: "→ "; color: var(--accent-light); }
     .wiki-hc-tree { list-style: none; margin: 8px 0 0; padding: 0; }
     .wiki-hc-page { padding-left: calc(var(--hc-depth, 0) * 16px); line-height: 1.6; }
     .wiki-hc-go {

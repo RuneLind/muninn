@@ -187,6 +187,28 @@ test.describe.serial("the Respond tab", () => {
     await expect(tab(page, "Respond")).toHaveAttribute("aria-selected", "true");
   });
 
+  // The row says what it asks (the stored action) and what GitHub says, as Overview's card does.
+  test("a Needs you row prints its action and GitHub's note; a card row and an item with no action print none", async ({ page }) => {
+    const unasked = { kind: "resume", title: "Resume other", pr: 7, state: "MERGED" as const, mergedAt: new Date(Date.now() - DAY).toISOString(), asksForIt: false, repo: "o/r" };
+    await page.route((u) => u.pathname === "/api/wiki/work-map/checks", (route) => route.fulfill({ json: { ...CHECKS, needs: [...CHECKS.needs, unasked] } }));
+    await openRespond(page);
+    const followup = item(page, "need:followup|Answer fag on ⟦plans/cards.mdx⟧");
+    await expect(followup.locator(".wiki-rs-action")).toHaveText("Reply.");
+    await expect(followup.locator(".wiki-rs-ghnote")).toHaveCount(0);
+    // A merge the item does not ask for is said on the row; the item is not overtaken.
+    const resume = item(page, "need:resume|Resume other");
+    await expect(resume.locator(".wiki-rs-action")).toHaveCount(0);
+    await expect(resume.locator(".wiki-rs-ghnote")).toHaveText(/^GitHub: #7 merged \d+\.\d+$/);
+    // Overtaken: the ask shows, and the merge once, as its fact.
+    const over = group(page, "overtaken").locator(".wiki-rs-row");
+    await expect(over.locator(".wiki-rs-action")).toHaveText("Merge #4.");
+    await expect(over.locator(".wiki-rs-ghnote")).toHaveCount(0);
+    await expect(item(page, "card:plans/cards.mdx#O1").locator(".wiki-rs-action, .wiki-rs-ghnote")).toHaveCount(0);
+    // Overview says the same of the same item.
+    await tab(page, "Overview").click();
+    await expect(card(page).locator(".wiki-wm-need", { hasText: "Resume other" }).locator(".wiki-wm-ghnote")).toHaveText(/^GitHub: #7 merged \d+\.\d+$/);
+  });
+
   test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {
     await openRespond(page);
     await group(page, "overtaken").getByRole("button", { name: "Done" }).click();
