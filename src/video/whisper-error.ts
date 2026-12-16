@@ -7,8 +7,9 @@
  * initialize the Metal library`, visible only in the full stderr.
  *
  * Every distinct cause line goes in front of the tail, in the order it first
- * appears. Only past MAX_CAUSE_LINES, which real whisper failures do not
- * reach, are the middle ones left out, with a count. (A 5-line cap with a
+ * appears. Only past MAX_CAUSE_LINES (a Metal shader compile failure, one
+ * line per diagnostic, could get there) are the middle ones left out, with a
+ * count; ggml's summary line comes last, so it stays in the kept last half. (A 5-line cap with a
  * rule for which lines win lost a different arrangement on each of three
  * review rounds of #996.)
  */
