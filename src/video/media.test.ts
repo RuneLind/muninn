@@ -525,3 +525,114 @@ test.skipIf(!Bun.which("ffmpeg"))("extractKeyframes leaves only the kept frames 
     rmSync(work, { recursive: true, force: true });
   }
 }, 60_000);
+
+// -- whisperFailureDetail -----------------------------------------------------
+// 2026-12-16: whisper aborted (exit 134) and the 500-char tail was all native
+// backtrace; the Metal error that named the cause was above it and got cut.
+import { whisperFailureDetail } from "./whisper-error.ts";
+
+/** The cause lines `whisperFailureDetail` put ahead of the 500-char tail. */
+const causeLinesOf = (stderr: string) => {
+  const d = whisperFailureDetail(stderr);
+  return d.slice(0, d.length - stderr.slice(-500).length - "\n…\n".length).split("\n");
+};
+
+const METAL_CAUSE = "ggml_metal_init: error: failed to initialize the Metal library";
+const ABORT_STDERR = [
+  "whisper_init_from_file_with_params_no_state: loading model from './models/ggml-base.bin'",
+  "the compiler is no longer active. Latest invalidation reason: Connection init failed at lookup with error 141",
+  METAL_CAUSE,
+  "whisper_backend_init_gpu: failed to initialize MTL0 backend",
+  ...Array.from({ length: 12 }, (_, i) =>
+    `${i}   libwhisper.1.8.3.dylib              0x0000000104cd8224 _ZL24whisper_sched_graph_init + ${i * 16}`,
+  ),
+].join("\n");
+
+test("whisperFailureDetail keeps a cause line that sits above the 500-char tail", () => {
+  expect(ABORT_STDERR.slice(-500)).not.toContain(METAL_CAUSE);
+  const detail = whisperFailureDetail(ABORT_STDERR);
+  expect(detail).toContain(METAL_CAUSE);
+  expect(detail).toContain("failed to initialize MTL0 backend");
+  expect(detail).toContain("error 141");
+  expect(detail.endsWith(ABORT_STDERR.slice(-500))).toBe(true);
+  expect(detail).not.toContain("loading model from");
+});
+
+test("whisperFailureDetail leaves out backtrace frames, even ones that say abort or failed", () => {
+  const stderr = `${"x".repeat(600)}\n7   libsystem_c.dylib   0x0000000191f2a7c8 failed_assert + 12\n${"y".repeat(600)}`;
+  expect(whisperFailureDetail(stderr)).toBe(stderr.slice(-500));
+});
+
+test("whisperFailureDetail is the plain tail when the cause is already in it", () => {
+  expect(whisperFailureDetail("failed to initialize whisper context")).toBe("failed to initialize whisper context");
+});
+
+test("whisperFailureDetail keeps the summary line after a run of diagnostic error lines", () => {
+  // A Metal shader compile failure logs one diagnostic per line before ggml's own summary.
+  const diagnostics = Array.from({ length: 8 }, (_, i) => `program_source:${i}:1: error: unknown type name 'bfloat'`);
+  const frames = Array.from({ length: 12 }, (_, i) => `${i}   libggml-metal.dylib   0x0000000104cd8224 sym + ${i}`);
+  const stderr = [...diagnostics, METAL_CAUSE, ...frames].join("\n");
+  expect(stderr.slice(-500)).not.toContain(METAL_CAUSE);
+  expect(whisperFailureDetail(stderr)).toContain(METAL_CAUSE);
+});
+
+test("whisperFailureDetail keeps a cause line printed both before and after other cause lines", () => {
+  // whisper initializes the GPU backend more than once, so the Metal error can print twice.
+  const diagnostics = Array.from({ length: 6 }, (_, i) => `program_source:${i}:1: error: x`);
+  const stderr = [METAL_CAUSE, ...diagnostics, METAL_CAUSE, "t".repeat(600)].join("\n");
+  const cause = causeLinesOf(`d: error\nd2: error\n${stderr}`);
+  expect(cause).toContain(METAL_CAUSE);
+});
+
+test("whisperFailureDetail keeps an early cause followed by several follow-on failures", () => {
+  const first = "error: failed to read audio file 'a.wav'";
+  const followOn = Array.from({ length: 6 }, (_, i) => `whisper_full_with_state: failed to encode chunk ${i}`);
+  const stderr = [first, ...followOn, "t".repeat(600)].join("\n");
+  expect(whisperFailureDetail(stderr).startsWith(`${first}\n`)).toBe(true);
+});
+
+// The selection contract: up to 20 distinct cause lines are all kept, in the
+// order they first appear; past 20, the first 10, a count of the dropped ones,
+// then the last 10. Checked over every count up to 20 with several repeat
+// patterns, since a repeated line was what broke each earlier 5-line rule.
+test("whisperFailureDetail keeps every distinct cause line up to 20, whatever repeats", () => {
+  const misses: string[] = [];
+  for (let n = 1; n <= 20; n++) {
+    const distinct = Array.from({ length: n }, (_, i) => `line${i}: error`);
+    const repeats: Record<string, string[]> = {
+      none: [],
+      all: distinct,
+      firstTwo: distinct.slice(0, 2),
+      lastTwo: distinct.slice(-2),
+      middle: distinct.slice(Math.floor(n / 2), Math.floor(n / 2) + 1),
+    };
+    for (const [name, again] of Object.entries(repeats)) {
+      const stderr = [...distinct, ...again, "t".repeat(600)].join("\n");
+      const got = causeLinesOf(stderr);
+      if (JSON.stringify(got) !== JSON.stringify(distinct)) misses.push(`n=${n} repeats=${name}: ${got.join(" | ")}`);
+    }
+  }
+  expect(misses).toEqual([]);
+});
+
+test("whisperFailureDetail past 20 cause lines keeps the first 10 and the last 10 and counts the rest", () => {
+  const distinct = Array.from({ length: 25 }, (_, i) => `line${i}: error`);
+  const stderr = [...distinct, "t".repeat(600)].join("\n");
+  expect(causeLinesOf(stderr)).toEqual([
+    ...distinct.slice(0, 10),
+    "[5 more error lines left out]",
+    ...distinct.slice(-10),
+  ]);
+});
+
+test("whisperFailureDetail cuts each cause line at 300 chars", () => {
+  const stderr = `error: ${"z".repeat(400)}\n${"t".repeat(600)}`;
+  expect(causeLinesOf(stderr)).toEqual([`error: ${"z".repeat(293)}`]);
+});
+
+test("whisperFailureDetail keeps a cause line whose text is only part of a longer tail line", () => {
+  const cause = "error: failed to read audio file 'x.wav'";
+  const stderr = `${cause}\r\n${"p".repeat(600)}\r\nwhisper: ${cause} (retry 2)\r\n`;
+  const detail = whisperFailureDetail(stderr);
+  expect(detail.startsWith(`${cause}\n…\n`)).toBe(true);
+});

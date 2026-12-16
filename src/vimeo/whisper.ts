@@ -28,6 +28,7 @@ import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { getLog } from "../logging.ts";
 import { runProc, type ProcResult } from "../utils/run-proc.ts";
+import { whisperFailureDetail } from "../video/whisper-error.ts";
 import {
   chooseRepresentation,
   downloadRendition,
@@ -240,7 +241,7 @@ export async function transcribeOpusRendition(
   // surface is `<workDir>/frames`, which never holds them.)
   await Promise.all([unlink(audioPath).catch(() => {}), unlink(wavPath).catch(() => {})]);
   if (whisper.exitCode !== 0) {
-    throw new VimeoTranscriptionError(`whisper-cli failed (exit ${whisper.exitCode}): ${whisper.stderr.slice(-500)}`);
+    throw new VimeoTranscriptionError(`whisper-cli failed (exit ${whisper.exitCode}): ${whisperFailureDetail(whisper.stderr)}`);
   }
   let vtt: string;
   try {
