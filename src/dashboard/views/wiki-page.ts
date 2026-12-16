@@ -2786,6 +2786,10 @@ function buildWikiPageCss(): string {
       border-radius: 8px;
       background: #fff;
     }
+    /* The framed page's prefers-color-scheme is the frame's color-scheme, so an
+       explicit reader theme reaches it; System leaves "normal", which is the OS. */
+    html[data-theme="light"] :is(.wiki-explainer-frame, .wiki-embed-frame) { color-scheme: light; }
+    html[data-theme="dark"] :is(.wiki-explainer-frame, .wiki-embed-frame) { color-scheme: dark; }
     /* Specificity matters: .wiki-article a[target="_blank"] below is 0-2-1 and
        paints every new-tab link in the article's link blue; a bare .embed-open
        (0-1-0) lost to it, and .wiki-article a.embed-open (0-2-1) only TIED and
