@@ -54,10 +54,12 @@ function nodeText(n: Obj): string {
   return sub ? `${label} — ${sub}` : label;
 }
 
-function edgeLine(e: Obj, names: Map<string, string>): string {
+/** `From → To (label)`; `also` (a dataflow's classification) joins the
+ *  label inside the parentheses. */
+function edgeLine(e: Obj, names: Map<string, string>, also = ""): string {
   const from = str(e.from);
   const to = str(e.to);
-  const label = str(e.label);
+  const label = [str(e.label), also].filter(Boolean).join(", ");
   return `${names.get(from) ?? from} → ${names.get(to) ?? to}${label ? ` (${label})` : ""}`;
 }
 
@@ -85,14 +87,15 @@ export function humanizeId(id: string): string {
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";
 }
 
-/** One listed node: its line, the section it goes under, and where that
- *  section sorts (compared element by element, a prefix first). */
+/** One listed node: its line, the section it goes under, where that
+ *  section sorts (compared element by element, a prefix first), and where the
+ *  line sorts inside it. */
 interface Placed {
-  node: Obj;
   line: string;
   key: string;
   heading: string;
   rank: number[];
+  order: number;
 }
 
 function compareRank(a: number[], b: number[]): number {
@@ -101,13 +104,13 @@ function compareRank(a: number[], b: number[]): number {
 }
 
 /** Placed nodes as sections: one per key, sections by rank, each section's
- *  lines by `col` (stable). Every node is one line in one section. */
+ *  lines by `order` (stable). Every node is one line in one section. */
 function sectionsOf(placed: Placed[]): DiagramTextSection[] {
   const groups = new Map<string, Placed[]>();
   for (const p of placed) groups.set(p.key, [...(groups.get(p.key) ?? []), p]);
   return [...groups.values()]
     .sort((a, b) => compareRank(a[0]!.rank, b[0]!.rank))
-    .map((ps) => ({ heading: ps[0]!.heading, lines: [...ps].sort((a, b) => num(a.node.col) - num(b.node.col)).map((p) => p.line) }));
+    .map((ps) => ({ heading: ps[0]!.heading, lines: [...ps].sort((a, b) => a.order - b.order).map((p) => p.line) }));
 }
 
 /** The containers a node is inside that nest, outermost first. The innermost
@@ -164,9 +167,10 @@ function architectureSections(doc: Obj): DiagramTextSection[] {
     const id = str(c.id);
     const t = str(c.type);
     const inside = id ? enclosing(bounds, (b) => b.wraps.has(id), (o, i) => [...i.wraps].every((w) => o.wraps.has(w))) : [];
-    if (inside.length === 0) return { node: c, line: nodeText(c), key: `type:${t}`, heading: typeName(t), rank: [0, typeRank(t)] };
+    const order = num(c.col);
+    if (inside.length === 0) return { line: nodeText(c), key: `type:${t}`, heading: typeName(t), rank: [0, typeRank(t)], order };
     return {
-      node: c,
+      order,
       line: t ? `${nodeText(c)} (${typeName(t)})` : nodeText(c),
       key: `in:${inside.map((b) => b.index).join(",")}`,
       heading: `Inside ${inside.map((b) => b.label).join(" › ")}`,
@@ -202,7 +206,7 @@ function laneSections(doc: Obj, nodes: Obj[], groups: Obj[]): DiagramTextSection
     const col = typeof n.col === "number" && Number.isFinite(n.col) ? n.col : null;
     const inside = lane && col !== null ? enclosing(ranges, (g) => g.lane === lane && g.from <= col && col <= g.to, (o, i) => o.from <= i.from && i.to <= o.to) : [];
     return {
-      node: n,
+      order: num(n.col),
       line: nodeText(n),
       key: `${lane}\u0000${inside.map((g) => g.index).join(",")}`,
       heading: [laneName, ...inside.map((g) => g.label)].join(" › "),
@@ -230,9 +234,72 @@ function lifecycleSections(doc: Obj): DiagramTextSection[] {
   return sections;
 }
 
+/** Nodes under their stage's label (a stage with no entry or no label as
+ *  `Stage N`, a node with no stage last as `Other`), each stage's nodes by
+ *  `row`; then the flows, each with its classification after its label. */
+function dataflowSections(doc: Obj): DiagramTextSection[] {
+  const stages = objs(doc.stages);
+  const nodes = objs(doc.nodes);
+  const placed = nodes.map((n): Placed => {
+    const stage = typeof n.stage === "number" && Number.isInteger(n.stage) && n.stage >= 0 ? n.stage : null;
+    const heading = stage === null ? "Other" : str(stages[stage]?.label) || `Stage ${stage + 1}`;
+    return { line: nodeText(n), key: `${stage}`, heading, rank: [stage ?? Number.MAX_SAFE_INTEGER], order: num(n.row) };
+  });
+  const sections = sectionsOf(placed);
+  const names = nameMap(nodes);
+  const flows = objs(doc.flows);
+  if (flows.length) {
+    sections.push({ heading: "Flows", lines: flows.map((f) => edgeLine(f, names, str(f.classification))) });
+  }
+  return sections;
+}
+
+/** The participants in file order; then the messages top to bottom (`y`,
+ *  file order on a tie), each with its note, under the label of the first
+ *  segment whose y range holds it, a message outside every segment under
+ *  `Messages`. A run of messages in one segment is one section. */
+function sequenceSections(doc: Obj): DiagramTextSection[] {
+  const participants = objs(doc.participants);
+  const sections: DiagramTextSection[] = [];
+  if (participants.length) sections.push({ heading: "Participants", lines: participants.map(nodeText) });
+  const names = nameMap(participants);
+  const segments = objs(doc.segments).map((g) => ({ from: num(g.from), to: num(g.to), label: str(g.label) || "Segment" }));
+  const messages = objs(doc.messages)
+    .map((m, i) => ({ m, i, y: num(m.y) }))
+    .sort((a, b) => a.y - b.y || a.i - b.i);
+  let current = null as { segment: number; section: DiagramTextSection } | null;
+  for (const { m, y } of messages) {
+    const segment = segments.findIndex((g) => g.from <= y && y <= g.to);
+    if (current?.segment !== segment) {
+      current = { segment, section: { heading: segment < 0 ? "Messages" : segments[segment]!.label, lines: [] } };
+      sections.push(current.section);
+    }
+    const note = str(m.note);
+    current.section.lines.push(`${edgeLine(m, names)}${note ? ` — ${note}` : ""}`);
+  }
+  return sections;
+}
+
 /** A JSON reviver: every parsed string without a NUL or U+0001, so a
  *  `\u0000`/`\u0001` escape in a label spells no render sentinel (F29). */
 const dropDelimiters = (_key: string, v: unknown) => (typeof v === "string" ? withoutSentinelDelimiters(v) : v);
+
+const SECTIONS: Record<DiagramFlavor, (doc: Obj) => DiagramTextSection[]> = {
+  architecture: architectureSections,
+  workflow: workflowSections,
+  lifecycle: lifecycleSections,
+  dataflow: dataflowSections,
+  sequence: sequenceSections,
+};
+
+/** The key of each flavor's node list: the ids a view's or step's focus names. */
+export const DIAGRAM_NODE_LIST: Readonly<Record<DiagramFlavor, string>> = {
+  architecture: "components",
+  workflow: "nodes",
+  lifecycle: "states",
+  dataflow: "nodes",
+  sequence: "participants",
+};
 
 /** Read one diagram file's text. Null when it is not a JSON object. */
 export function readDiagram(flavor: DiagramFlavor, text: string): DiagramRead | null {
@@ -245,8 +312,7 @@ export function readDiagram(flavor: DiagramFlavor, text: string): DiagramRead | 
   if (!isObj(doc)) return null;
   const meta = isObj(doc.meta) ? doc.meta : {};
   const views = readViews(doc);
-  const sections =
-    flavor === "architecture" ? architectureSections(doc) : flavor === "workflow" ? workflowSections(doc) : lifecycleSections(doc);
+  const sections = SECTIONS[flavor](doc);
   const notes = views.filter((v) => v.note).map((v) => `${v.label}: ${v.note}`);
   if (notes.length) sections.push({ heading: "Views", lines: notes });
   return { flavor, title: str(meta.title), views, sections };
@@ -361,8 +427,8 @@ function drawnSize(svg: string): string {
 /** The html sibling is worth a link: it was read, whether or not it drew. */
 const siblingRead = (svg: DiagramSvgResult | undefined) => !!svg && (svg.svg !== null || svg.problem !== "missing");
 
-/** The node ids a diagram file defines: architecture `components`, workflow
- *  `nodes`, lifecycle `states`. Null when the file is not a JSON object. */
+/** The node ids a diagram file defines, from its {@link DIAGRAM_NODE_LIST}
+ *  list. Null when the file is not a JSON object. */
 export function diagramNodeIds(flavor: DiagramFlavor, text: string): Set<string> | null {
   let doc: unknown;
   try {
@@ -371,8 +437,7 @@ export function diagramNodeIds(flavor: DiagramFlavor, text: string): Set<string>
     return null;
   }
   if (!isObj(doc)) return null;
-  const list = flavor === "architecture" ? doc.components : flavor === "workflow" ? doc.nodes : doc.states;
-  return new Set(objs(list).map((n) => str(n.id)).filter(Boolean));
+  return new Set(objs(doc[DIAGRAM_NODE_LIST[flavor]]).map((n) => str(n.id)).filter(Boolean));
 }
 
 /** The reader's `<Diagram>`. */

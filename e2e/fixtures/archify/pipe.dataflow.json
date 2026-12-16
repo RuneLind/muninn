@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "Order pipeline",
+    "views": [
+      {
+        "id": "in",
+        "label": "Intake",
+        "focus": [
+          "shop",
+          "queue"
+        ],
+        "note": "Orders enter through the queue."
+      },
+      {
+        "id": "out",
+        "label": "Reports",
+        "focus": [
+          "warehouse",
+          "report"
+        ]
+      }
+    ]
+  },
+  "stages": [
+    {
+      "label": "Intake"
+    },
+    {
+      "label": "Queue"
+    },
+    {
+      "label": "Store"
+    },
+    {
+      "label": "Read"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "shop",
+      "type": "frontend",
+      "label": "Shop",
+      "stage": 0,
+      "row": 0
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "label": "Order queue",
+      "stage": 1,
+      "row": 0
+    },
+    {
+      "id": "warehouse",
+      "type": "database",
+      "label": "Warehouse",
+      "stage": 2,
+      "row": 0
+    },
+    {
+      "id": "report",
+      "type": "backend",
+      "label": "Reports",
+      "stage": 3,
+      "row": 0
+    }
+  ],
+  "flows": [
+    {
+      "from": "shop",
+      "to": "queue",
+      "label": "order"
+    },
+    {
+      "from": "queue",
+      "to": "warehouse",
+      "label": "rows",
+      "classification": "PII"
+    },
+    {
+      "from": "warehouse",
+      "to": "report",
+      "label": "daily totals"
+    }
+  ]
+}

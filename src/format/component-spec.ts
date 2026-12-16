@@ -457,7 +457,7 @@ export const COMPONENT_SPEC = {
   // and `##` heading (a `###` does not start one).
   Glossary: { attrs: {} },
   // An archify diagram: `src` names its JSON (`.architecture.json`,
-  // `.workflow.json`, `.lifecycle.json`); the picture is the one `<svg>` of the
+  // `.workflow.json`, `.lifecycle.json`, `.dataflow.json`, `.sequence.json`); the picture is the one `<svg>` of the
   // HTML sibling (`x.html`). See `src/format/diagram-block.ts`.
   Diagram: { attrs: { src: text }, selfClosing: true },
   // The same diagram stepped through: a numbered list whose items name their

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Order call",
+    "views": [
+      { "id": "check", "label": "Check", "focus": ["web", "api"], "note": "The API rejects a bad order before it stores anything." },
+      { "id": "store", "label": "Store", "focus": ["api", "db"] }
+    ]
+  },
+  "participants": [
+    { "id": "web", "type": "frontend", "label": "Web", "sublabel": "browser" },
+    { "id": "api", "type": "backend", "label": "Order API" },
+    { "id": "db", "type": "database", "label": "Orders DB" }
+  ],
+  "segments": [
+    { "from": 160, "to": 250, "label": "Check" },
+    { "from": 270, "to": 380, "label": "Store" }
+  ],
+  "messages": [
+    { "from": "web", "to": "api", "y": 180, "label": "POST /orders", "variant": "emphasis" },
+    { "from": "api", "to": "web", "y": 220, "label": "400 if invalid", "variant": "dashed" },
+    { "from": "api", "to": "db", "y": 300, "label": "INSERT order", "note": "one transaction" },
+    { "from": "db", "to": "api", "y": 340, "label": "id", "variant": "return" },
+    { "from": "api", "to": "web", "y": 420, "label": "201 Created", "variant": "return" }
+  ],
+  "activations": [
+    { "participant": "api", "from": 176, "to": 424, "type": "backend" },
+    { "participant": "db", "from": 296, "to": 344, "type": "database" }
+  ]
+}
