@@ -245,12 +245,13 @@ describe("readDiagram: a dataflow", () => {
     ] };
     // archify draws X at 328, Y at 242, Z at 142: top to bottom Z, Y, X.
     expect(readDiagram("dataflow", JSON.stringify(shifted))!.sections[0]).toEqual({ heading: "In", lines: ["Z", "Y", "X"] });
-    // Just under one step: archify draws P at 128 + 110 = 238, Q at 242.
+    // Either side of one step: archify draws Q at 242, P at 128 + 113 = 241, R at 128 + 115 = 243.
     const close = { stages: [{ label: "In" }], nodes: [
+      { id: "r", label: "R", stage: 0, row: 0, yOffset: 115 },
       { id: "q", label: "Q", stage: 0, row: 1 },
-      { id: "p", label: "P", stage: 0, row: 0, yOffset: 110 },
+      { id: "p", label: "P", stage: 0, row: 0, yOffset: 113 },
     ] };
-    expect(readDiagram("dataflow", JSON.stringify(close))!.sections[0]!.lines).toEqual(["P", "Q"]);
+    expect(readDiagram("dataflow", JSON.stringify(close))!.sections[0]!.lines).toEqual(["P", "Q", "R"]);
   });
 
   test("its node ids are its nodes", () => {
@@ -281,7 +282,7 @@ describe("readDiagram: a sequence", () => {
     ],
   };
 
-  test("participants in file order, then messages top to bottom under the innermost segment that holds each", () => {
+  test("participants in file order, then messages top to bottom under the segments that hold each", () => {
     expect(readDiagram("sequence", JSON.stringify(SEQ))!.sections).toEqual([
       { heading: "Participants", lines: ["Browser — user", "API", "DB"] },
       { heading: "Validate", lines: ["Browser → API (POST)", "API → ghost (log)", "API → Browser (400)"] },
@@ -347,7 +348,10 @@ describe("readDiagram: a sequence", () => {
       readDiagram("sequence", JSON.stringify({ ...SEQ, segments, messages: [{ from: "ui", to: "api", y: 300, label: "m" }] }))!.sections[1]!.heading;
     expect(at([{ from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("Check + Tail");
     expect(at([{ from: 160, to: 440, label: "Outer" }, { from: 160, to: 440, label: "Twin" }])).toBe("Outer + Twin");
-    expect(at([{ from: 100, to: 500, label: "All" }, { from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("All › Check + Tail");
+    expect(at([{ from: 100, to: 500, label: "All" }, { from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("All + Check + Tail");
+    // A strict chain only: A holds B, but C runs past A's frame.
+    expect(at([{ from: 100, to: 310, label: "A" }, { from: 150, to: 305, label: "B" }, { from: 250, to: 350, label: "C" }])).toBe("A + B + C");
+    expect(at([{ from: 100, to: 500, label: "A" }, { from: 150, to: 400, label: "B" }, { from: 250, to: 350, label: "C" }])).toBe("A › B › C");
   });
 
   test("every segment that holds a message heads a section, over seeded files", () => {
@@ -363,6 +367,15 @@ describe("readDiagram: a sequence", () => {
       const named = new Set(headings.flatMap((h) => h.split(/ › | \+ /)));
       const holding = segments.filter((g) => messages.some((m) => g.from <= m.y && m.y <= g.to)).map((g) => g.label);
       expect({ seed, missing: holding.filter((l) => !named.has(l)) }).toEqual({ seed, missing: [] });
+      // › only when every segment in the heading strictly contains every later one.
+      for (const h of headings.filter((x) => x.includes(" › "))) {
+        expect({ seed, h, plus: h.includes(" + ") }).toEqual({ seed, h, plus: false });
+        const chain = h.split(" › ").map((l) => segments.find((g) => g.label === l)!);
+        chain.slice(1).forEach((inner, k) => chain.slice(0, k + 1).forEach((outer) => {
+          const strict = outer.from <= inner.from && inner.to <= outer.to && (outer.from !== inner.from || outer.to !== inner.to);
+          expect({ seed, h, outer: outer.label, inner: inner.label, strict }).toEqual({ seed, h, outer: outer.label, inner: inner.label, strict: true });
+        }));
+      }
     }
   });
 
