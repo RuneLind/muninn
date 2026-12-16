@@ -260,11 +260,13 @@ function dataflowSections(doc: Obj): DiagramTextSection[] {
 }
 
 /** The participants in file order; then the messages top to bottom (`y`,
- *  file order on a tie), each with its note, under the innermost segment
- *  whose y range holds it, named with the segments that nest around it
- *  (`Whole call › Auth`, picked as {@link enclosing} picks), a message
- *  outside every segment under `Messages`. A run of messages under one
- *  heading is one section. */
+ *  file order on a tie), each with its note, under a heading naming EVERY
+ *  segment whose y range holds it: largest range first (file order on a
+ *  tie), two neighbours joined with `›` when the first strictly contains the
+ *  second and with `+` otherwise (a partial overlap or an equal range, which
+ *  archify draws as frames side by side or on top of each other, never
+ *  nested). A message outside every segment is under `Messages`. A run of
+ *  messages under one heading is one section. */
 function sequenceSections(doc: Obj): DiagramTextSection[] {
   const participants = objs(doc.participants);
   const sections: DiagramTextSection[] = [];
@@ -280,10 +282,13 @@ function sequenceSections(doc: Obj): DiagramTextSection[] {
     .sort((a, b) => a.y - b.y || a.i - b.i);
   let current = null as { key: string; section: DiagramTextSection } | null;
   for (const { m, y } of messages) {
-    const inside = enclosing(segments, (g) => g.from <= y && y <= g.to, (o, i) => o.from <= i.from && i.to <= o.to);
+    const inside = segments.filter((g) => g.from <= y && y <= g.to).sort((a, b) => b.size - a.size || a.index - b.index);
     const key = inside.map((g) => g.index).join(",");
     if (current?.key !== key) {
-      current = { key, section: { heading: inside.length ? inside.map((g) => g.label).join(" › ") : "Messages", lines: [] } };
+      const strictlyHolds = (o: (typeof inside)[number], i: (typeof inside)[number]) =>
+        o.from <= i.from && i.to <= o.to && (o.from !== i.from || o.to !== i.to);
+      const heading = inside.map((g, k) => (k === 0 ? g.label : `${strictlyHolds(inside[k - 1]!, g) ? " › " : " + "}${g.label}`)).join("");
+      current = { key, section: { heading: heading || "Messages", lines: [] } };
       sections.push(current.section);
     }
     const note = str(m.note);

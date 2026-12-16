@@ -245,6 +245,12 @@ describe("readDiagram: a dataflow", () => {
     ] };
     // archify draws X at 328, Y at 242, Z at 142: top to bottom Z, Y, X.
     expect(readDiagram("dataflow", JSON.stringify(shifted))!.sections[0]).toEqual({ heading: "In", lines: ["Z", "Y", "X"] });
+    // Just under one step: archify draws P at 128 + 110 = 238, Q at 242.
+    const close = { stages: [{ label: "In" }], nodes: [
+      { id: "q", label: "Q", stage: 0, row: 1 },
+      { id: "p", label: "P", stage: 0, row: 0, yOffset: 110 },
+    ] };
+    expect(readDiagram("dataflow", JSON.stringify(close))!.sections[0]!.lines).toEqual(["P", "Q"]);
   });
 
   test("its node ids are its nodes", () => {
@@ -334,6 +340,30 @@ describe("readDiagram: a sequence", () => {
       { heading: "Whole call › Auth", lines: ["API → DB (check)"] },
       { heading: "Whole call", lines: ["API → Browser (done)"] },
     ]);
+  });
+
+  test("partly overlapping or equal segments are all named, joined with + since neither is drawn inside the other", () => {
+    const at = (segments: object[]) =>
+      readDiagram("sequence", JSON.stringify({ ...SEQ, segments, messages: [{ from: "ui", to: "api", y: 300, label: "m" }] }))!.sections[1]!.heading;
+    expect(at([{ from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("Check + Tail");
+    expect(at([{ from: 160, to: 440, label: "Outer" }, { from: 160, to: 440, label: "Twin" }])).toBe("Outer + Twin");
+    expect(at([{ from: 100, to: 500, label: "All" }, { from: 160, to: 320, label: "Check" }, { from: 280, to: 440, label: "Tail" }])).toBe("All › Check + Tail");
+  });
+
+  test("every segment that holds a message heads a section, over seeded files", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      let a = seed;
+      const next = () => ((a = (a * 1103515245 + 12345) % 2147483648) / 2147483648);
+      const segments = Array.from({ length: 1 + Math.floor(next() * 4) }, (_, i) => {
+        const from = 150 + Math.floor(next() * 4) * 50;
+        return { from, to: from + 50 + Math.floor(next() * 4) * 50, label: `S${i}` };
+      });
+      const messages = Array.from({ length: 1 + Math.floor(next() * 10) }, (_, i) => ({ from: "ui", to: "api", y: 160 + Math.floor(next() * 400), label: `m${i}` }));
+      const headings = readDiagram("sequence", JSON.stringify({ ...SEQ, segments, messages }))!.sections.map((x) => x.heading);
+      const named = new Set(headings.flatMap((h) => h.split(/ › | \+ /)));
+      const holding = segments.filter((g) => messages.some((m) => g.from <= m.y && m.y <= g.to)).map((g) => g.label);
+      expect({ seed, missing: holding.filter((l) => !named.has(l)) }).toEqual({ seed, missing: [] });
+    }
   });
 
   test("its node ids are its participants", () => {
