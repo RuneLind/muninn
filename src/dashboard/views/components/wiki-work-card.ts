@@ -390,13 +390,14 @@ function shortDay(iso: string | null): string {
  * each stands, so a reader can see why it is not struck through. On an answer
  * GitHub did not just confirm, `unconfirmed`, only a merge is still said: it is
  * final, while an open or closed PR can have moved, and no note shows an age.
+ * `day` writes a merge's day: the card's own, or the Respond queue's for its rows.
  */
-export function needGhMarks(entries: readonly ChecksNeed[], unconfirmed = false): { struck: boolean; notes: GhNote[] } {
+export function needGhMarks(entries: readonly ChecksNeed[], unconfirmed = false, day: (iso: string | null) => string = shortDay): { struck: boolean; notes: GhNote[] } {
   const struck = needStruck(entries);
   const several = entries.length > 1;
   const notes: GhNote[] = [];
   for (const e of entries) {
-    const merged = `GitHub: #${e.pr} merged ${shortDay(e.mergedAt)}`.trim();
+    const merged = `GitHub: #${e.pr} merged ${day(e.mergedAt)}`.trim();
     if (e.state === "MERGED") notes.push(struck ? { tone: "done", text: `${merged}, this step is done` } : { tone: "info", text: merged });
     else if (unconfirmed && e.state !== null) continue;
     else if (e.state === "CLOSED") notes.push({ tone: "warn", text: `GitHub: #${e.pr} closed without merge` });
@@ -417,10 +418,10 @@ export type NeedMarks = (i: number) => { struck: boolean; notes: GhNote[] };
  * The one reading of the check for the Needs you cards and the board, so the two
  * cannot differ: only an answer for the map on the card marks its items.
  */
-export function needMarksReader(raw: readonly { kind: string; title: string }[], checks: ChecksView | undefined, runAtMs: number): NeedMarks {
+export function needMarksReader(raw: readonly { kind: string; title: string }[], checks: ChecksView | undefined, runAtMs: number, day?: (iso: string | null) => string): NeedMarks {
   const entries = checks?.answerRunAt === runAtMs ? (checks.body?.needs ?? []) : [];
   const unconfirmed = !!checks?.failed || (!!checks?.body?.refreshing && !checks.retrying);
-  return (i) => needGhMarks(entries.filter((c) => needKey(c) === needKey(raw[i]!)), unconfirmed);
+  return (i) => needGhMarks(entries.filter((c) => needKey(c) === needKey(raw[i]!)), unconfirmed, day);
 }
 
 /** A Needs-you why, clamped to two lines. Its expand control renders hidden

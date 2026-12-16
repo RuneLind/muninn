@@ -52,7 +52,7 @@ import { joinWorkMap, type JoinedWorkMap } from "../../../wiki/work-map/join.ts"
 import type { WorkMap } from "../../../wiki/work-map/schema.ts";
 import { osloDay } from "../../../wiki/work-map/ids.ts";
 import { normalizeRelPath } from "../../../wiki/rel-path.ts";
-import { buildRespondQueue, defaultBatch, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
+import { buildRespondQueue, defaultBatch, factDay, needsWithJoinedWaits, type RespondQueue } from "../../../wiki/work-map/respond-queue.ts";
 import { respondTabHtml, type BatchView, type RespondTabInput } from "./wiki-respond-tab.ts";
 import { BATCH_ANSWER_TIMEOUT_MS, postInboxAnswer, runDefaultBatch } from "./wiki-inbox-answer.ts";
 import { askBootLine, bootLineChanged, bootLineKey, currentBootLine, placeBootLine } from "./wiki-boot-line.ts";
@@ -1482,8 +1482,8 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
     const p = byKey.get(normalizeRelPath(rel));
     return p ? p.displayTitle ?? p.title : rel.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
   };
-  // Overview's own reading of the check, so a row and its card say the same.
-  const marks = needMarksReader((workBody!.map as WorkMap).needsYou, workChecksView(), (workBody!.map as WorkMap).runAtMs);
+  // Overview's own reading of the check, so a row and its card say the same; the day as the queue's facts write it.
+  const marks = needMarksReader((workBody!.map as WorkMap).needsYou, workChecksView(), (workBody!.map as WorkMap).runAtMs, factDay);
   return respondTabHtml(
     {
       queue,
