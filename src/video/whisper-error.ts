@@ -16,17 +16,20 @@ const MAX_CAUSE_LINE_CHARS = 300;
 export function whisperFailureDetail(stderr: string, tailChars = 500): string {
   const tail = stderr.slice(-tailChars);
   const tailLines = new Set(tail.split("\n").map((l) => l.trim()));
-  // The LAST matches: the summary line sits closest to the abort, after any
-  // per-line diagnostics that also say "error".
-  const cause = [
-    ...new Set(
-      stderr
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l && CAUSE_LINE.test(l) && !FRAME_LINE.test(l) && !tailLines.has(l)),
-    ),
-  ]
-    .slice(-MAX_CAUSE_LINES)
-    .map((l) => l.slice(0, MAX_CAUSE_LINE_CHARS));
+  // A repeated line counts where it last appears: whisper inits the GPU
+  // backend more than once, so the same error can print early and again near
+  // the abort.
+  const matches = new Set<string>();
+  for (const raw of stderr.split("\n")) {
+    const l = raw.trim();
+    if (!l || !CAUSE_LINE.test(l) || FRAME_LINE.test(l) || tailLines.has(l)) continue;
+    matches.delete(l);
+    matches.add(l);
+  }
+  // Over the cap: the first line (an early root cause) and the last four (the
+  // summary sits closest to the abort, after any per-line diagnostics).
+  const all = [...matches];
+  const kept = all.length > MAX_CAUSE_LINES ? [all[0]!, ...all.slice(-(MAX_CAUSE_LINES - 1))] : all;
+  const cause = kept.map((l) => l.slice(0, MAX_CAUSE_LINE_CHARS));
   return cause.length ? `${cause.join("\n")}\n…\n${tail}` : tail;
 }

@@ -561,13 +561,13 @@ test("whisperFailureDetail is the plain tail when the cause is already in it", (
   expect(whisperFailureDetail("failed to initialize whisper context")).toBe("failed to initialize whisper context");
 });
 
-test("whisperFailureDetail caps the cause lines at 5, each at 300 chars, keeping the last ones", () => {
+test("whisperFailureDetail caps the cause lines at 5, each at 300 chars: the first one and the last four", () => {
   const lines = Array.from({ length: 8 }, (_, i) => `error ${i}: ${"z".repeat(400)}`);
   const stderr = `${lines.join("\n")}\n${"t".repeat(600)}`;
   const cause = whisperFailureDetail(stderr).split("\n…\n")[0]!.split("\n");
   expect(cause).toHaveLength(5);
   expect(cause[0]).toHaveLength(300);
-  expect(cause.map((l) => l.slice(0, 7))).toEqual(["error 3", "error 4", "error 5", "error 6", "error 7"]);
+  expect(cause.map((l) => l.slice(0, 7))).toEqual(["error 0", "error 4", "error 5", "error 6", "error 7"]);
 });
 
 test("whisperFailureDetail keeps the summary line after more than 5 diagnostic error lines", () => {
@@ -577,6 +577,22 @@ test("whisperFailureDetail keeps the summary line after more than 5 diagnostic e
   const stderr = [...diagnostics, METAL_CAUSE, ...frames].join("\n");
   expect(stderr.slice(-500)).not.toContain(METAL_CAUSE);
   expect(whisperFailureDetail(stderr)).toContain(METAL_CAUSE);
+});
+
+test("whisperFailureDetail ranks a repeated cause line by its last appearance", () => {
+  // whisper initializes the GPU backend more than once, so the Metal error can print twice.
+  const diagnostics = Array.from({ length: 6 }, (_, i) => `program_source:${i}:1: error: x`);
+  const stderr = [METAL_CAUSE, ...diagnostics, METAL_CAUSE, "t".repeat(600)].join("\n");
+  const cause = whisperFailureDetail(stderr).split("\n…\n")[0]!.split("\n");
+  expect(cause).toHaveLength(5);
+  expect(cause.at(-1)).toBe(METAL_CAUSE);
+});
+
+test("whisperFailureDetail keeps an early cause followed by more than 5 follow-on failures", () => {
+  const first = "error: failed to read audio file 'a.wav'";
+  const followOn = Array.from({ length: 6 }, (_, i) => `whisper_full_with_state: failed to encode chunk ${i}`);
+  const stderr = [first, ...followOn, "t".repeat(600)].join("\n");
+  expect(whisperFailureDetail(stderr).startsWith(`${first}\n`)).toBe(true);
 });
 
 test("whisperFailureDetail keeps a cause line whose text is only part of a longer tail line", () => {
