@@ -63,6 +63,9 @@ const PAGE = [
 const ADAPT_REL = "blogs/adapt.mdx";
 const ADAPT_HTML_REL = "blogs/adapt.html";
 const ADAPT_HTML = `<!doctype html><html><head><meta name="color-scheme" content="light dark"><title>Adapt</title></head><body><p>${MARKER}</p></body></html>`;
+// A differently named html is an ordinary explainer entry, opened in the
+// explainer frame rather than embedded.
+const ADAPT_STANDALONE_REL = "blogs/adapt-standalone.html";
 const ADAPT_PAGE = ["---", "title: Adapt", "---", "", '<Embed src="./adapt.html" height="200" />', ""].join("\n");
 
 const ESCAPE_REL = "blogs/escape.mdx";
@@ -79,6 +82,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(root, ESCAPE_REL), ESCAPE_PAGE, "utf8");
   await writeFile(path.join(root, ADAPT_REL), ADAPT_PAGE, "utf8");
   await writeFile(path.join(root, ADAPT_HTML_REL), ADAPT_HTML, "utf8");
+  await writeFile(path.join(root, ADAPT_STANDALONE_REL), ADAPT_HTML, "utf8");
 
   server = spawn("bun", ["run", "src/index.ts"], {
     cwd: REPO_ROOT,
@@ -168,39 +172,64 @@ test.describe("Wiki reader: <Embed src>", () => {
   });
 
   test.describe("the frame follows the reader's theme", () => {
-    // Off, because Playwright's own scheme emulation overrides every frame and
-    // would hide what the frame's color-scheme does.
-    test.use({ colorScheme: null });
+    // Both frames, on a light OS and on a dark one: on a light OS a missing
+    // Light rule changes nothing, so only the dark OS pins it, and vice versa.
+    // Playwright's own scheme emulation stays off (colorScheme: null), because
+    // it overrides every frame and would hide what the frame's color-scheme
+    // does; the dark OS is Blink's preferredColorScheme setting (0 = dark).
+    const CASES = [
+      { name: "<Embed> frame", cls: "wiki-embed-frame", rel: ADAPT_REL },
+      { name: "explainer frame", cls: "wiki-explainer-frame", rel: ADAPT_STANDALONE_REL },
+    ];
+    for (const os of ["light", "dark"] as const) {
+      for (const c of CASES) {
+        test(`${c.name}, ${os} OS: Light and Dark reach the framed page, System leaves it on the OS`, async ({ playwright }) => {
+          const browser = await playwright.chromium.launch(
+            os === "dark" ? { args: ["--blink-settings=preferredColorScheme=0"] } : {},
+          );
+          try {
+            const page = await (await browser.newContext({ colorScheme: null })).newPage();
+            const sel = `iframe.${c.cls}`;
+            await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(c.rel)}`);
+            await expect(page.frameLocator(sel).locator("p")).toHaveText(MARKER);
+            const frame = page.frames().find((f) => f !== page.mainFrame() && f.url().includes("/api/wiki/html"))!;
+            const scheme = (f: { evaluate: typeof page.evaluate }) =>
+              f.evaluate(() => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+            expect(await scheme(page.mainFrame())).toBe(os);
+            // The frame element's own background: what shows behind the framed
+            // page's text when the two share a scheme. When they differ, Chromium
+            // paints the framed page's canvas opaque over it, so this is read
+            // only under an explicit theme, where they always share one.
+            const backdrop = () =>
+              page.locator(sel).evaluate((el) => {
+                const [r, g, b] = getComputedStyle(el).backgroundColor.match(/\d+/g)!.map(Number);
+                return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) / 255;
+              });
+            const text = () =>
+              frame.evaluate(() => {
+                const [r, g, b] = getComputedStyle(document.querySelector("p")!).color.match(/\d+/g)!.map(Number);
+                return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) / 255;
+              });
+            const setTheme = (t: string | null) =>
+              page.evaluate(
+                (v) => (v ? document.documentElement.setAttribute("data-theme", v) : document.documentElement.removeAttribute("data-theme")),
+                t,
+              );
 
-    test("an explicit Light or Dark reaches the framed page; System leaves it on the OS", async ({ page }) => {
-      await page.goto(`${BASE}/wiki?wiki=${WIKI}&relPath=${encodeURIComponent(ADAPT_REL)}`);
-      await expect(page.frameLocator(FRAME).locator("p")).toHaveText(MARKER);
-      const frame = page.frames().find((f) => f.url().includes("adapt.html"))!;
-      const scheme = (f: { evaluate: typeof page.evaluate }) =>
-        f.evaluate(() => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-      // Luminance of what the reader sees behind the framed page's text.
-      const backdrop = () =>
-        page.locator(FRAME).evaluate((el) => {
-          const [r, g, b] = getComputedStyle(el).backgroundColor.match(/\d+/g)!.map(Number);
-          return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) / 255;
+            for (const t of ["dark", "light"] as const) {
+              await setTheme(t);
+              await expect.poll(() => scheme(frame)).toBe(t);
+              // Light text on a dark backdrop, or dark on light: never the same side.
+              expect(Math.abs((await text()) - (await backdrop()))).toBeGreaterThan(0.5);
+            }
+            await setTheme(null);
+            await expect.poll(() => scheme(frame)).toBe(os);
+          } finally {
+            await browser.close();
+          }
         });
-      const text = () =>
-        frame.evaluate(() => {
-          const [r, g, b] = getComputedStyle(document.querySelector("p")!).color.match(/\d+/g)!.map(Number);
-          return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) / 255;
-        });
-      const setTheme = (t: string | null) =>
-        page.evaluate((v) => (v ? document.documentElement.setAttribute("data-theme", v) : document.documentElement.removeAttribute("data-theme")), t);
-
-      for (const t of ["dark", "light"] as const) {
-        await setTheme(t);
-        await expect.poll(() => scheme(frame)).toBe(t);
-        // Light text on a dark backdrop, or dark on light: never the same side.
-        expect(Math.abs((await text()) - (await backdrop()))).toBeGreaterThan(0.5);
       }
-      await setTheme(null);
-      await expect.poll(() => scheme(frame)).toBe(await scheme(page.mainFrame()));
-    });
+    }
   });
 
   test("a src that escapes the root leaves the fallback line and makes no request", async ({ page }) => {
