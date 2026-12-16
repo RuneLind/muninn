@@ -249,7 +249,9 @@ describe("the board", () => {
     const blank = checksFor(m.runAtMs, []);
     const checks = { ...blank, body: { ...(blank.body as object), needs: [{ kind: "followup", title: "Merged one", pr: 1, state: "MERGED", mergedAt: "2026-12-09T12:00:00Z", asksForIt: false }] } as never };
     expect(needMarksReader(m.needsYou, checks, m.runAtMs, (iso) => `day<${iso}>`)(0).notes).toEqual([{ tone: "info", text: "GitHub: #1 merged day<2026-12-09T12:00:00Z>" }]);
-    expect(needMarksReader(m.needsYou, checks, m.runAtMs)(0).notes).toEqual([{ tone: "info", text: "GitHub: #1 merged 9.12" }]);
+    // The card's own day is the machine's: unpadded day.month.
+    const at = new Date("2026-12-09T12:00:00Z");
+    expect(needMarksReader(m.needsYou, checks, m.runAtMs)(0).notes).toEqual([{ tone: "info", text: `GitHub: #1 merged ${at.getDate()}.${at.getMonth() + 1}` }]);
   });
 
   test("an item with no effort or an unknown effort moves nothing, and a parent's item does not roll up", () => {

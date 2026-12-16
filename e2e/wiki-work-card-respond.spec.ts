@@ -160,6 +160,9 @@ const answerPosts = (page: Page): string[] => {
   return ids;
 };
 
+// The day-shift case below needs a zone east of UTC; a runner is in UTC.
+test.use({ timezoneId: "Europe/Oslo" });
+
 test.describe.serial("the Respond tab", () => {
   test("Respond sits between Overview and Status; one queue in groups; a score opens its parts", async ({ page }) => {
     await openRespond(page);
@@ -208,9 +211,9 @@ test.describe.serial("the Respond tab", () => {
     await expect(over.locator(".wiki-rs-action")).toHaveText("Merge #4.");
     await expect(over.locator(".wiki-rs-ghnote")).toHaveCount(0);
     await expect(item(page, "card:plans/cards.mdx#O1").locator(".wiki-rs-action, .wiki-rs-ghnote")).toHaveCount(0);
-    // Overview says the same of the same item.
+    // Overview says the same of the same item, with the viewer's day: the next one in Oslo.
     await tab(page, "Overview").click();
-    await expect(card(page).locator(".wiki-wm-need", { hasText: "Resume other" }).locator(".wiki-wm-ghnote")).toHaveText(/^GitHub: #7 merged (9|10)\.12$/);
+    await expect(card(page).locator(".wiki-wm-need", { hasText: "Resume other" }).locator(".wiki-wm-ghnote")).toHaveText("GitHub: #7 merged 10.12");
   });
 
   test("Done on an overtaken item takes it off Respond and off Overview's Needs you", async ({ page }) => {

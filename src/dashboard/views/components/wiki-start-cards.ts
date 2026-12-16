@@ -1482,7 +1482,8 @@ function respondHtml(pages: readonly CardPage[], now: number): string {
     const p = byKey.get(normalizeRelPath(rel));
     return p ? p.displayTitle ?? p.title : rel.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
   };
-  // Overview's own reading of the check, so a row and its card say the same; the day as the queue's facts write it.
+  // Overview's own reading of the check; the day as the queue's facts write it, so a row's note and its score reason name one day.
+  // Overview's card writes the viewer's day, so late on a UTC day the two tabs differ by one.
   const marks = needMarksReader((workBody!.map as WorkMap).needsYou, workChecksView(), (workBody!.map as WorkMap).runAtMs, factDay);
   return respondTabHtml(
     {
