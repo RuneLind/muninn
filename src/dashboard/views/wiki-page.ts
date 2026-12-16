@@ -2775,7 +2775,7 @@ function buildWikiPageCss(): string {
       min-height: 480px;
       border: 1px solid var(--border-primary);
       border-radius: 8px;
-      background: #fff;
+      background: Canvas;
     }
 
     /* <Embed src> inside a markdown page: same sandbox, height from the tag. */
@@ -2784,10 +2784,12 @@ function buildWikiPageCss(): string {
       width: 100%;
       border: 1px solid var(--border-primary);
       border-radius: 8px;
-      background: #fff;
+      background: Canvas;
     }
     /* The framed page's prefers-color-scheme is the frame's color-scheme, so an
-       explicit reader theme reaches it; System leaves "normal", which is the OS. */
+       explicit reader theme reaches it; System leaves "normal", which is the OS.
+       Canvas follows the same scheme: a page that paints no background of its
+       own gets a dark backdrop under its light text, never white. */
     html[data-theme="light"] :is(.wiki-explainer-frame, .wiki-embed-frame) { color-scheme: light; }
     html[data-theme="dark"] :is(.wiki-explainer-frame, .wiki-embed-frame) { color-scheme: dark; }
     /* Specificity matters: .wiki-article a[target="_blank"] below is 0-2-1 and
