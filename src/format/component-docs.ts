@@ -205,7 +205,7 @@ export const COMPONENT_DOCS: { readonly [K in ComponentName]: ComponentDoc<Compo
     teach: WIKI,
   },
   Diagram: {
-    doc: "An archify diagram from a `.architecture.json`, `.workflow.json` or `.lifecycle.json` file beside the page; the wiki reader draws the SVG from its HTML sibling (`x.html`) with the file's views as buttons, every other surface names the file.",
+    doc: "An archify diagram from a `.architecture.json`, `.workflow.json`, `.lifecycle.json`, `.dataflow.json` or `.sequence.json` file beside the page; the wiki reader draws the SVG from its HTML sibling (`x.html`) with the file's views as buttons, every other surface names the file.",
     teach: WIKI,
     attrs: { src: { doc: "The diagram file, relative to the page", printType: '"./<name>.architecture.json"' } },
   },

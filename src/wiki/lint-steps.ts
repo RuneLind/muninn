@@ -7,7 +7,8 @@
  * last paragraph that has any);
  * with no list, the steps are the file's `meta.views` and their `focus`. A
  * file's ids are its nodes' (`diagramNodeIds`: architecture `components`,
- * workflow `nodes`, lifecycle `states`). A file that did not load, is not a
+ * workflow `nodes`, lifecycle `states`, dataflow `nodes`, sequence
+ * `participants`). A file that did not load, is not a
  * JSON object or defines no node ids is check 21's finding (`diagram-svg`),
  * which lands on every tag line that names the file, this `<Steps>` included.
  *

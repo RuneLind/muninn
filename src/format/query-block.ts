@@ -46,8 +46,9 @@ export type PageFileKind = "csv" | "sql" | "yaml" | "diagram";
  *  replaces). Here so the pure renderer never imports the sanitizer. */
 export const DIAGRAM_ID_MARK = "__dgm-id__";
 /** The archify JSON suffixes, one per diagram flavor. Never bare `.json`. */
-export const DIAGRAM_SUFFIXES = [".architecture.json", ".workflow.json", ".lifecycle.json"] as const;
-export type DiagramFlavor = "architecture" | "workflow" | "lifecycle";
+export const DIAGRAM_FLAVORS = ["architecture", "workflow", "lifecycle", "dataflow", "sequence"] as const;
+export type DiagramFlavor = (typeof DIAGRAM_FLAVORS)[number];
+export const DIAGRAM_SUFFIXES = DIAGRAM_FLAVORS.map((f) => `.${f}.json` as const);
 export const PAGE_FILE_KIND_EXTENSIONS: Readonly<Record<PageFileKind, readonly string[]>> = {
   csv: [".csv"],
   sql: [".sql"],
@@ -85,9 +86,7 @@ export function pageFileExtension(p: string): string {
 /** The flavor a `<Diagram src=>` value names by its suffix, or null. */
 export function diagramFlavor(ref: string): DiagramFlavor | null {
   const ext = pageFileExtension(ref);
-  if (ext === ".architecture.json") return "architecture";
-  if (ext === ".workflow.json") return "workflow";
-  return ext === ".lifecycle.json" ? "lifecycle" : null;
+  return DIAGRAM_FLAVORS.find((f) => ext === `.${f}.json`) ?? null;
 }
 
 /** The HTML sibling of a diagram file: the kind suffix dropped, `.html` added

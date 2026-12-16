@@ -4875,7 +4875,7 @@ Invariants:
   capped at 8 MB, an error body at 64 KB; a listing over 2000 objects is refused
   whole.
 - **Names**: pages (`.md .mdx .html`), data files (`.csv .sql .yaml .yml` and
-  the three archify suffixes, read by `pageFileExtension`, never a bare `.json`;
+  the five archify suffixes, read by `pageFileExtension`, never a bare `.json`;
   `PAGE_FILE_KIND_EXTENSIONS` — any such object in the bucket, whether a page
   names it or not; same lifecycle as a page: downloaded on a new generation,
   deleted when gone from the listing; the page index lists only pages), the
