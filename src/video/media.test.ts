@@ -561,11 +561,27 @@ test("whisperFailureDetail is the plain tail when the cause is already in it", (
   expect(whisperFailureDetail("failed to initialize whisper context")).toBe("failed to initialize whisper context");
 });
 
-test("whisperFailureDetail caps the cause lines at 5, each at 300 chars", () => {
+test("whisperFailureDetail caps the cause lines at 5, each at 300 chars, keeping the last ones", () => {
   const lines = Array.from({ length: 8 }, (_, i) => `error ${i}: ${"z".repeat(400)}`);
   const stderr = `${lines.join("\n")}\n${"t".repeat(600)}`;
   const cause = whisperFailureDetail(stderr).split("\n…\n")[0]!.split("\n");
   expect(cause).toHaveLength(5);
   expect(cause[0]).toHaveLength(300);
-  expect(cause[0]!.startsWith("error 0:")).toBe(true);
+  expect(cause.map((l) => l.slice(0, 7))).toEqual(["error 3", "error 4", "error 5", "error 6", "error 7"]);
+});
+
+test("whisperFailureDetail keeps the summary line after more than 5 diagnostic error lines", () => {
+  // A Metal shader compile failure logs one diagnostic per line before ggml's own summary.
+  const diagnostics = Array.from({ length: 8 }, (_, i) => `program_source:${i}:1: error: unknown type name 'bfloat'`);
+  const frames = Array.from({ length: 12 }, (_, i) => `${i}   libggml-metal.dylib   0x0000000104cd8224 sym + ${i}`);
+  const stderr = [...diagnostics, METAL_CAUSE, ...frames].join("\n");
+  expect(stderr.slice(-500)).not.toContain(METAL_CAUSE);
+  expect(whisperFailureDetail(stderr)).toContain(METAL_CAUSE);
+});
+
+test("whisperFailureDetail keeps a cause line whose text is only part of a longer tail line", () => {
+  const cause = "error: failed to read audio file 'x.wav'";
+  const stderr = `${cause}\r\n${"p".repeat(600)}\r\nwhisper: ${cause} (retry 2)\r\n`;
+  const detail = whisperFailureDetail(stderr);
+  expect(detail.startsWith(`${cause}\n…\n`)).toBe(true);
 });
