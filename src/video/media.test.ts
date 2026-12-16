@@ -567,15 +567,6 @@ test("whisperFailureDetail is the plain tail when the cause is already in it", (
   expect(whisperFailureDetail("failed to initialize whisper context")).toBe("failed to initialize whisper context");
 });
 
-test("whisperFailureDetail caps the cause lines at 5, each at 300 chars: the first two and the last three", () => {
-  const lines = Array.from({ length: 8 }, (_, i) => `error ${i}: ${"z".repeat(400)}`);
-  const stderr = `${lines.join("\n")}\n${"t".repeat(600)}`;
-  const cause = causeLinesOf(stderr);
-  expect(cause).toHaveLength(6);
-  expect(cause[0]).toHaveLength(300);
-  expect(cause.map((l) => l.slice(0, 7))).toEqual(["error 0", "error 1", "…", "error 5", "error 6", "error 7"]);
-});
-
 test("whisperFailureDetail keeps the summary line after more than 5 diagnostic error lines", () => {
   // A Metal shader compile failure logs one diagnostic per line before ggml's own summary.
   const diagnostics = Array.from({ length: 8 }, (_, i) => `program_source:${i}:1: error: unknown type name 'bfloat'`);
@@ -585,7 +576,7 @@ test("whisperFailureDetail keeps the summary line after more than 5 diagnostic e
   expect(whisperFailureDetail(stderr)).toContain(METAL_CAUSE);
 });
 
-test("whisperFailureDetail ranks a repeated cause line by its last appearance", () => {
+test("whisperFailureDetail keeps a cause line printed both before and after other cause lines", () => {
   // whisper initializes the GPU backend more than once, so the Metal error can print twice.
   const diagnostics = Array.from({ length: 6 }, (_, i) => `program_source:${i}:1: error: x`);
   const stderr = [METAL_CAUSE, ...diagnostics, METAL_CAUSE, "t".repeat(600)].join("\n");
@@ -601,31 +592,43 @@ test("whisperFailureDetail keeps an early cause followed by more than 5 follow-o
   expect(whisperFailureDetail(stderr).startsWith(`${first}\n`)).toBe(true);
 });
 
-// The selection contract, over every arrangement: a cause line C with `a`
-// distinct lines before it, `b` between, `c` after, printed once or twice.
-// C is kept when it is one of the first 2 distinct lines, or one of the 3
-// whose last appearance is latest.
-test("whisperFailureDetail keeps exactly the lines its contract promises, in every arrangement", () => {
-  const C = "ggml_metal_init: error: failed to initialize the Metal library";
-  const lines = (tag: string, n: number) => Array.from({ length: n }, (_, i) => `${tag}${i}: error`);
+// The selection contract: up to 20 distinct cause lines are all kept, in the
+// order they first appear; past 20, the first 10, a count of the dropped ones,
+// then the last 10. Checked over every count up to 20 with several repeat
+// patterns, since a repeated line was what broke each earlier 5-line rule.
+test("whisperFailureDetail keeps every distinct cause line up to 20, whatever repeats", () => {
   const misses: string[] = [];
-  for (const repeated of [false, true])
-    for (let a = 0; a <= 5; a++)
-      for (let b = 0; b <= 5; b++)
-        for (let c = 0; c <= 5; c++) {
-          const body = [...lines("before", a), C, ...lines("between", b), ...(repeated ? [C] : []), ...lines("after", c)];
-          const detail = whisperFailureDetail([...body, "t".repeat(600)].join("\n"));
-          const promised = a < 2 || (repeated ? c : b + c) < 3;
-          const prefix = detail.split("\n").slice(0, -1);
-          if (prefix.includes(C) !== promised) misses.push(`repeated=${repeated} a=${a} b=${b} c=${c}`);
-          if (prefix.filter((l) => l !== "…").length > 5) misses.push(`over cap: repeated=${repeated} a=${a} b=${b} c=${c}`);
-        }
+  for (let n = 1; n <= 20; n++) {
+    const distinct = Array.from({ length: n }, (_, i) => `line${i}: error`);
+    const repeats: Record<string, string[]> = {
+      none: [],
+      all: distinct,
+      firstTwo: distinct.slice(0, 2),
+      lastTwo: distinct.slice(-2),
+      middle: distinct.slice(Math.floor(n / 2), Math.floor(n / 2) + 1),
+    };
+    for (const [name, again] of Object.entries(repeats)) {
+      const stderr = [...distinct, ...again, "t".repeat(600)].join("\n");
+      const got = causeLinesOf(stderr);
+      if (JSON.stringify(got) !== JSON.stringify(distinct)) misses.push(`n=${n} repeats=${name}: ${got.join(" | ")}`);
+    }
+  }
   expect(misses).toEqual([]);
 });
 
-test("whisperFailureDetail marks the lines it skipped between two kept ones", () => {
-  const stderr = [...Array.from({ length: 7 }, (_, i) => `e${i}: error`), "t".repeat(600)].join("\n");
-  expect(causeLinesOf(stderr)).toEqual(["e0: error", "e1: error", "…", "e4: error", "e5: error", "e6: error"]);
+test("whisperFailureDetail past 20 cause lines keeps the first 10 and the last 10 and counts the rest", () => {
+  const distinct = Array.from({ length: 25 }, (_, i) => `line${i}: error`);
+  const stderr = [...distinct, "t".repeat(600)].join("\n");
+  expect(causeLinesOf(stderr)).toEqual([
+    ...distinct.slice(0, 10),
+    "[5 more error lines left out]",
+    ...distinct.slice(-10),
+  ]);
+});
+
+test("whisperFailureDetail cuts each cause line at 300 chars", () => {
+  const stderr = `error: ${"z".repeat(400)}\n${"t".repeat(600)}`;
+  expect(causeLinesOf(stderr)).toEqual([`error: ${"z".repeat(293)}`]);
 });
 
 test("whisperFailureDetail keeps a cause line whose text is only part of a longer tail line", () => {
