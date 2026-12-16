@@ -237,6 +237,16 @@ describe("readDiagram: a dataflow", () => {
     ]);
   });
 
+  test("a node's yOffset counts toward where it is drawn in its stage, as archify places it (row step 114 px)", () => {
+    const shifted = { stages: [{ label: "In" }], nodes: [
+      { id: "x", label: "X", stage: 0, row: 0, yOffset: 200 },
+      { id: "y", label: "Y", stage: 0, row: 1 },
+      { id: "z", label: "Z", stage: 0, row: 1, yOffset: -100 },
+    ] };
+    // archify draws X at 328, Y at 242, Z at 142: top to bottom Z, Y, X.
+    expect(readDiagram("dataflow", JSON.stringify(shifted))!.sections[0]).toEqual({ heading: "In", lines: ["Z", "Y", "X"] });
+  });
+
   test("its node ids are its nodes", () => {
     expect([...diagramNodeIds("dataflow", JSON.stringify(FLOW))!].sort()).toEqual(["api", "load", "lost", "mid", "src"]);
   });
@@ -265,11 +275,11 @@ describe("readDiagram: a sequence", () => {
     ],
   };
 
-  test("participants in file order, then messages top to bottom under the first segment that holds each", () => {
+  test("participants in file order, then messages top to bottom under the innermost segment that holds each", () => {
     expect(readDiagram("sequence", JSON.stringify(SEQ))!.sections).toEqual([
       { heading: "Participants", lines: ["Browser — user", "API", "DB"] },
       { heading: "Validate", lines: ["Browser → API (POST)", "API → ghost (log)", "API → Browser (400)"] },
-      { heading: "Store", lines: ["API → DB (insert) — one transaction"] },
+      { heading: "Overlap › Store", lines: ["API → DB (insert) — one transaction"] },
       { heading: "Overlap", lines: ["DB → API (ok)"] },
       { heading: "Messages", lines: ["API → Browser (200)"] },
     ]);
@@ -308,6 +318,22 @@ describe("readDiagram: a sequence", () => {
         .map(({ m }) => `${m.from.toUpperCase()} → ${m.to.toUpperCase()} (${m.label})`);
       expect({ seed, lines }).toEqual({ seed, lines: want });
     }
+  });
+
+  test("a message inside nested segments goes under its innermost one, named with the segments around it", () => {
+    const nested = { ...SEQ, segments: [
+      { from: 170, to: 420, label: "Whole call" },
+      { from: 230, to: 320, label: "Auth" },
+    ], messages: [
+      { from: "ui", to: "api", y: 200, label: "start" },
+      { from: "api", to: "db", y: 270, label: "check" },
+      { from: "api", to: "ui", y: 380, label: "done" },
+    ] };
+    expect(readDiagram("sequence", JSON.stringify(nested))!.sections.slice(1)).toEqual([
+      { heading: "Whole call", lines: ["Browser → API (start)"] },
+      { heading: "Whole call › Auth", lines: ["API → DB (check)"] },
+      { heading: "Whole call", lines: ["API → Browser (done)"] },
+    ]);
   });
 
   test("its node ids are its participants", () => {

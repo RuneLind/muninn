@@ -234,16 +234,21 @@ function lifecycleSections(doc: Obj): DiagramTextSection[] {
   return sections;
 }
 
+/** The px between two dataflow rows: archify's `rowYs` (128, 242, 356, …,
+ *  `renderers/dataflow/render-dataflow.mjs`), to which a node's `yOffset` adds. */
+const DATAFLOW_ROW_STEP = 114;
+
 /** Nodes under their stage's label (a stage with no entry or no label as
- *  `Stage N`, a node with no stage last as `Other`), each stage's nodes by
- *  `row`; then the flows, each with its classification after its label. */
+ *  `Stage N`, a node with no stage last as `Other`), each stage's nodes top
+ *  to bottom as drawn (`row`, then `yOffset`); then the flows, each with its
+ *  classification after its label. */
 function dataflowSections(doc: Obj): DiagramTextSection[] {
   const stages = objs(doc.stages);
   const nodes = objs(doc.nodes);
   const placed = nodes.map((n): Placed => {
     const stage = typeof n.stage === "number" && Number.isInteger(n.stage) && n.stage >= 0 ? n.stage : null;
     const heading = stage === null ? "Other" : str(stages[stage]?.label) || `Stage ${stage + 1}`;
-    return { line: nodeText(n), key: `${stage}`, heading, rank: [stage ?? Number.MAX_SAFE_INTEGER], order: num(n.row) };
+    return { line: nodeText(n), key: `${stage}`, heading, rank: [stage ?? Number.MAX_SAFE_INTEGER], order: DATAFLOW_ROW_STEP * num(n.row) + num(n.yOffset) };
   });
   const sections = sectionsOf(placed);
   const names = nameMap(nodes);
@@ -255,23 +260,30 @@ function dataflowSections(doc: Obj): DiagramTextSection[] {
 }
 
 /** The participants in file order; then the messages top to bottom (`y`,
- *  file order on a tie), each with its note, under the label of the first
- *  segment whose y range holds it, a message outside every segment under
- *  `Messages`. A run of messages in one segment is one section. */
+ *  file order on a tie), each with its note, under the innermost segment
+ *  whose y range holds it, named with the segments that nest around it
+ *  (`Whole call › Auth`, picked as {@link enclosing} picks), a message
+ *  outside every segment under `Messages`. A run of messages under one
+ *  heading is one section. */
 function sequenceSections(doc: Obj): DiagramTextSection[] {
   const participants = objs(doc.participants);
   const sections: DiagramTextSection[] = [];
   if (participants.length) sections.push({ heading: "Participants", lines: participants.map(nodeText) });
   const names = nameMap(participants);
-  const segments = objs(doc.segments).map((g) => ({ from: num(g.from), to: num(g.to), label: str(g.label) || "Segment" }));
+  const segments = objs(doc.segments).map((g, index) => {
+    const from = num(g.from);
+    const to = num(g.to);
+    return { index, size: to - from, from, to, label: str(g.label) || "Segment" };
+  });
   const messages = objs(doc.messages)
     .map((m, i) => ({ m, i, y: num(m.y) }))
     .sort((a, b) => a.y - b.y || a.i - b.i);
-  let current = null as { segment: number; section: DiagramTextSection } | null;
+  let current = null as { key: string; section: DiagramTextSection } | null;
   for (const { m, y } of messages) {
-    const segment = segments.findIndex((g) => g.from <= y && y <= g.to);
-    if (current?.segment !== segment) {
-      current = { segment, section: { heading: segment < 0 ? "Messages" : segments[segment]!.label, lines: [] } };
+    const inside = enclosing(segments, (g) => g.from <= y && y <= g.to, (o, i) => o.from <= i.from && i.to <= o.to);
+    const key = inside.map((g) => g.index).join(",");
+    if (current?.key !== key) {
+      current = { key, section: { heading: inside.length ? inside.map((g) => g.label).join(" › ") : "Messages", lines: [] } };
       sections.push(current.section);
     }
     const note = str(m.note);
